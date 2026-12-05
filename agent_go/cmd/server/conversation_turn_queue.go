@@ -136,16 +136,16 @@ type queuedConversationPrincipal struct {
 	DeliveredMessage            map[string]interface{} `json:"delivered_message,omitempty"`
 	OwnerOriginatedAgentMessage bool                   `json:"owner_originated_agent_message,omitempty"`
 	CrewAskInput                *crewAskInputScope     `json:"crew_ask_input,omitempty"`
-	CostAttribution         costledger.Attribution `json:"cost_attribution,omitempty"`
-	FeedbackOperationID     string                 `json:"feedback_operation_id,omitempty"`
-	Provider                string                 `json:"provider,omitempty"`
-	AccessTokenID           string                 `json:"access_token_id,omitempty"`
-	SlackTrustedApp         bool                   `json:"slack_trusted_app,omitempty"`
-	BotRouteGrant           string                 `json:"bot_route_grant,omitempty"`
-	BotRouteWorkflowID      string                 `json:"bot_route_workflow_id,omitempty"`
-	BotRouteProfileID       string                 `json:"bot_route_profile_id,omitempty"`
-	BotRouteConversationKey string                 `json:"bot_route_conversation_key,omitempty"`
-	BotRouteWorkspacePath   string                 `json:"bot_route_workspace_path,omitempty"`
+	CostAttribution             costledger.Attribution `json:"cost_attribution,omitempty"`
+	FeedbackOperationID         string                 `json:"feedback_operation_id,omitempty"`
+	Provider                    string                 `json:"provider,omitempty"`
+	AccessTokenID               string                 `json:"access_token_id,omitempty"`
+	SlackTrustedApp             bool                   `json:"slack_trusted_app,omitempty"`
+	BotRouteGrant               string                 `json:"bot_route_grant,omitempty"`
+	BotRouteWorkflowID          string                 `json:"bot_route_workflow_id,omitempty"`
+	BotRouteProfileID           string                 `json:"bot_route_profile_id,omitempty"`
+	BotRouteConversationKey     string                 `json:"bot_route_conversation_key,omitempty"`
+	BotRouteWorkspacePath       string                 `json:"bot_route_workspace_path,omitempty"`
 }
 
 type queuedConversationTurn struct {
@@ -190,14 +190,14 @@ func queuedPrincipalFromContext(ctx context.Context) queuedConversationPrincipal
 	}
 	delivery, _ := ctx.Value(deliveredAgentMessageKey{}).(map[string]interface{})
 	principal := queuedConversationPrincipal{
-		Attachments:          admittedChatAttachmentsFromContext(ctx),
+		Attachments:                 admittedChatAttachmentsFromContext(ctx),
 		DeliveredMessage:            maps.Clone(delivery),
 		DeliveredMessageUser:        claims.UserID,
 		OwnerOriginatedAgentMessage: isOwnerOriginatedAgentMessage(ctx),
 		CrewAskInput:                crewAskInputFromContext(ctx),
-		CostAttribution:      costobserver.AttributionFromContext(ctx),
-		FeedbackOperationID:  virtualtools.FeedbackOperationFromContext(ctx),
-		Provider:             claims.Provider, SlackTrustedApp: claims.SlackTrustedApp,
+		CostAttribution:             costobserver.AttributionFromContext(ctx),
+		FeedbackOperationID:         virtualtools.FeedbackOperationFromContext(ctx),
+		Provider:                    claims.Provider, SlackTrustedApp: claims.SlackTrustedApp,
 		BotRouteGrant: claims.BotRouteGrant, BotRouteWorkflowID: claims.BotRouteWorkflowID,
 		BotRouteProfileID: claims.BotRouteProfileID, BotRouteConversationKey: claims.BotRouteConversationKey,
 		BotRouteWorkspacePath: claims.BotRouteWorkspacePath,
@@ -1004,9 +1004,14 @@ func (api *StreamingAPI) finishQueuedConversationTurn(turn queuedConversationTur
 	if err == nil {
 		api.recordLiveInputConfirmed(turn.SessionID, turn.ID, outcome, proof, turn.Request.Provider, time.Since(turn.CreatedAt).Milliseconds(), queuedTurnDisplayID(turn))
 	}
-	log.Printf("[TURN_QUEUE] event=finished session=%s turn=%s submission=%s outcome=%s", turn.SessionID, turn.ID, queuedTurnDisplayID(turn), outcome)
+	// A failed turn says why on its finished line, so the line explains itself (log-health check, PLAT-746-2041).
+	failedWhy := ""
+	if err != nil {
+		failedWhy = fmt.Sprintf(" reason=%q", err.Error())
+	}
+	log.Printf("[TURN_QUEUE] event=finished session=%s turn=%s submission=%s outcome=%s%s", turn.SessionID, turn.ID, queuedTurnDisplayID(turn), outcome, failedWhy)
 	if command, known, _ := parseNativeGoalCommand(turn.Request.Query, turn.SessionID); known {
-		log.Printf("[AGENT_GOAL] session=%s event=command command=%s outcome=%s", turn.SessionID, command.Action, map[bool]string{true: "failed", false: "done"}[err != nil])
+		log.Printf("[AGENT_GOAL] session=%s event=command command=%s outcome=%s%s", turn.SessionID, command.Action, map[bool]string{true: "failed", false: "done"}[err != nil], failedWhy)
 	}
 	storageCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	if err != nil && turn.Request.TriggeredBy == "restart_continue" {
