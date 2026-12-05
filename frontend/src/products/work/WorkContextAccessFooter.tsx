@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { FolderSync, X, Globe, LayoutDashboard, Link2, ListChecks, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
+import { FolderSync, X, Globe, LayoutDashboard, Link2, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
 import { PendingAgentForks } from '../../components/chat/PendingAgentForks'
 import { SetupPrompt } from '../../components/workspace/SetupPrompt'
 import { WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
@@ -148,7 +148,7 @@ export function WorkContextAccessFooter({
     </div>)
     : <Row key={item.id} icon={item.icon} testId={item.id === 'mcp:team' ? TID.CONTEXT_TEAM : undefined} detail={item.id === 'mcp:team' && access?.co_owners ? accessTree.find(line => line.kind === 'team')?.detail : undefined} onClick={() => onOpen(item)}>{item.id === 'mcp:team' ? crewTeamTitle(accessTree, item) : item.label}</Row>
 
-  const teamTree = (teamLines.length > 0 || teamActive || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pt-1 pb-0.5' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} onCatchUp={teamState.target ? users => setCatchUp({ users }) : undefined} askAgent={askAgent} />{!teamActive && renderTreeLines(teamLines)}</div>
+  const teamTree = (teamLines.length > 0 || teamActive || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pt-1 pb-0.5' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} onCatchUp={teamState.target ? users => setCatchUp({ users }) : undefined} askAgent={askAgent} setupsToDo={!access?.co_owners ? setupsToDo : undefined} />{!teamActive && renderTreeLines(teamLines)}</div>
 
   const visibleItems = accessItems.filter(item => (item.id !== 'mcp:artifacts' || artifactLines.some(line => (line.count || 0) > 0)) 
     && !(item.id === 'mcp:online' && remoteHidden))
@@ -157,7 +157,6 @@ export function WorkContextAccessFooter({
     {visibleItems.map(item => <div key={item.id}>
       {item.id === 'mcp:artifacts' && artifactLines.length ? renderTreeLines(artifactLines) : renderAccessRow(item)}
       {item.id === 'mcp:team' ? (teamActive ? <>{teamTree}{renderTreeLines(teamLines.filter(line => line.kind === 'in_team'))}</> : access?.co_owners ? renderTreeLines(teamLines) : teamTree) : null}
-      {item.id === 'mcp:team' && !access?.co_owners && !selectedPerson && (setupsToDo ?? 0) > 0 ? <Row icon={ListChecks} detail={`${setupsToDo} to do`} onClick={() => { console.info('[TEAM_SETUP]', { event: 'open', project: projectId }); openCrewAccess(projectId, '', 'team', 'setups') }}>Team kit</Row> : null}
     </div>)}
     {catchUp && teamState.target && (
       <TeamCatchUpModal
