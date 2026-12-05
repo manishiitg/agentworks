@@ -33,9 +33,15 @@ function formatPresetEnd(secondsFromNow: number): string {
 }
 
 function useChatProject(sessionId: string) {
-  const tab = useChatStore(state => Object.values(state.chatTabs).find(item => item.sessionId === sessionId))
-  const projectId = tab?.metadata?.agentProfileId === 'work' ? tab.metadata.agentProfileProjectId : undefined
-  return projectId || ''
+  return useChatStore(state => {
+    if (!sessionId) return ''
+    for (const item of Object.values(state.chatTabs)) {
+      if (item.sessionId === sessionId) {
+        return item.metadata?.agentProfileId === 'work' ? item.metadata.agentProfileProjectId || '' : ''
+      }
+    }
+    return ''
+  })
 }
 
 function sourceIcon(source: ActiveWatchSource) {

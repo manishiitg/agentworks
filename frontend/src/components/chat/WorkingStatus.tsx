@@ -31,16 +31,19 @@ export function WorkingStatus({ realStatus, startedAt, lastOutputAt, phase, clas
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     if (reduced) return
-    const timer = window.setInterval(() => setWord((current) => {
-      recent.current = [...recent.current, current.index].slice(-16)
-      return { index: nextWorkingWordIndex(recent.current) }
-    }), WORKING_WORD_INTERVAL_MS)
+    const timer = window.setInterval(() => {
+      if (document.hidden) return
+      setWord((current) => {
+        recent.current = [...recent.current, current.index].slice(-16)
+        return { index: nextWorkingWordIndex(recent.current) }
+      })
+    }, WORKING_WORD_INTERVAL_MS)
     return () => window.clearInterval(timer)
   }, [reduced])
   useEffect(() => {
     if (startedAt === undefined && lastOutputAt === undefined && phase === undefined) return
     setNow(Date.now())
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    const timer = window.setInterval(() => { if (!document.hidden) setNow(Date.now()) }, 1000)
     return () => window.clearInterval(timer)
   }, [startedAt, lastOutputAt, phase?.since])
   // Only server state decides quiet/waiting. The clock uses the same last

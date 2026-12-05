@@ -32,6 +32,7 @@ import { ConversationImageRoot } from '../../components/ui/ConversationImageRoot
 import { ChatFilePaths, createChatFileLookup, resolveChatFilePaths } from '../../components/ui/chatFilePathLinks'
 import { useThemePanelDefault } from '../../hooks/useThemePanelDefault'
 import { useAppearanceStore } from '../../stores/useAppearanceStore'
+import { useChatTabsWithoutDrafts } from '../../hooks/useChatTabsWithoutDrafts'
 import { useCrewAgentsStore } from '../../components/chat/AgentCard'
 import { ProjectsEntry } from '../../components/workspace/ProjectsEntry'
 import { MobileCompanion } from '../../components/workspace/MobileCompanion'
@@ -790,10 +791,8 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   allowSideChats: boolean
   onOpenIdentity?: () => void
 }) {
-  const { chatTabs, activeTabId } = useChatStore(useShallow(state => ({
-    chatTabs: state.chatTabs,
-    activeTabId: state.activeTabId,
-  })))
+  const chatTabs = useChatTabsWithoutDrafts()
+  const activeTabId = useChatStore(state => state.activeTabId)
   const projectSeed = workProjectChatSeed(projectSession, profileId)
   const [importLocalChat, setImportLocalChat] = useState(false)
   const [discoverSkills, setDiscoverSkills] = useState(false)

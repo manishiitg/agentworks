@@ -6,6 +6,7 @@ import api, { agentApi } from '../services/api'
 import type { ActiveSessionInfo, PollingEvent } from '../services/api-types'
 import { useAuthStore } from '../stores/useAuthStore'
 import { useChatStore } from '../stores/useChatStore'
+import { useChatTabsWithoutDrafts } from '../hooks/useChatTabsWithoutDrafts'
 import { useLiveRefetch } from '../hooks/useLiveRefetch'
 import { NeedCard } from '../products/work/ActivitySection'
 import type { TeamNeed, TeamNeedAnswer } from '../products/work/TeamActivity'
@@ -108,7 +109,7 @@ export const NeedsYouTray: React.FC<{
   const [position, setPosition] = useState({ left: 0, top: 0 })
 
   const activeSessionsCache = useChatStore(state => state.activeSessionsCache) as ActiveSessionInfo[]
-  const chatTabs = useChatStore(state => state.chatTabs)
+  const chatTabs = useChatTabsWithoutDrafts()
   const tabEvents = useChatStore(state => state.tabEvents) as Record<string, PollingEvent[]>
   const { soloNeeds, taskGroups, answerSoloNeed } = useNeedsYouFeed()
   const [soundPrefs, updateSoundPrefs] = useNotificationSoundPrefs()
@@ -260,6 +261,7 @@ export const NeedsYouTray: React.FC<{
         <div
           ref={panelRef}
           role="dialog"
+          data-workspace-collapse-ignore="true"
           aria-label="Needs you"
           data-testid={TID.NEEDS_YOU_TRAY}
           data-state="open"

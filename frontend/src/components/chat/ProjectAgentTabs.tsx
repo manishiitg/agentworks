@@ -597,7 +597,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
             </> : <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />}
           </button>
           {moreOpen && createPortal(
-            <div ref={menuRef} style={menuPosition} className="fixed z-[100] flex w-80 max-w-[calc(100vw-1rem)] flex-col rounded-2xl border border-border bg-popover p-1.5 shadow-lg" role="dialog" aria-label="Agents">
+            <div ref={menuRef} style={menuPosition} className="fixed z-[100] flex w-80 max-w-[calc(100vw-1rem)] flex-col rounded-2xl border border-border bg-popover p-1.5 shadow-lg" role="dialog" data-workspace-collapse-ignore="true" aria-label="Agents">
               <div className="flex shrink-0 items-center gap-3 px-2.5 pb-2 pt-1.5">
                 <h2 className="text-sm font-semibold">Agents</h2>
                 <span className="ml-auto flex items-center gap-2"><CrewPlaceBadge place={place} word={placeWord} />

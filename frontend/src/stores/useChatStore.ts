@@ -1911,13 +1911,36 @@ export const useChatStore = create<ChatState>()(
         for (const [id] of work) delete _pendingStreamingChunks[id]
         if (work.length === 0) return
         set((initial) => {
-          let state = initial
+          // Mutate shallow-cloned working maps once per frame instead of cloning full ChatState per chunk.
+          const working: ChatState = {
+            ...initial,
+            streamingText: { ...initial.streamingText },
+            streamingStatus: { ...initial.streamingStatus },
+            streamingChatUIMode: { ...initial.streamingChatUIMode },
+            lastStreamingChunkIndex: { ...initial.lastStreamingChunkIndex },
+            completedStreamingText: { ...initial.completedStreamingText },
+          }
+          let changed = false
           for (const [id, pending] of work) {
             for (const piece of pending!) {
-              state = { ...state, ...applyStreamingChunk(state, id, piece.chunkIndex, piece.chunk, piece.meta) }
+              const patch = applyStreamingChunk(working, id, piece.chunkIndex, piece.chunk, piece.meta)
+              if (Object.keys(patch).length === 0) continue
+              changed = true
+              if (patch.streamingText) working.streamingText = patch.streamingText
+              if (patch.streamingStatus) working.streamingStatus = patch.streamingStatus
+              if (patch.streamingChatUIMode) working.streamingChatUIMode = patch.streamingChatUIMode
+              if (patch.lastStreamingChunkIndex) working.lastStreamingChunkIndex = patch.lastStreamingChunkIndex
+              if (patch.completedStreamingText) working.completedStreamingText = patch.completedStreamingText
             }
           }
-          return state
+          if (!changed) return initial
+          return {
+            streamingText: working.streamingText,
+            streamingStatus: working.streamingStatus,
+            streamingChatUIMode: working.streamingChatUIMode,
+            lastStreamingChunkIndex: working.lastStreamingChunkIndex,
+            completedStreamingText: working.completedStreamingText,
+          }
         })
       },
 
@@ -3348,22 +3371,27 @@ export const useChatStore = create<ChatState>()(
       },
       
       setTabMetadata: (tabId: string, metadataUpdate: Partial<NonNullable<ChatTab['metadata']>>) => {
-        const state = get()
-        const tab = state.chatTabs[tabId]
-        if (!tab) return
-        
-        set((state) => ({
-          chatTabs: {
-            ...state.chatTabs,
-            [tabId]: {
-              ...tab,
-              metadata: {
-                ...tab.metadata,
-                ...metadataUpdate
+        set((state) => {
+          const tab = state.chatTabs[tabId]
+          if (!tab) return state
+          const currentMeta = tab.metadata
+          const unchanged = Object.entries(metadataUpdate).every(([key, value]) =>
+            Object.is(currentMeta?.[key as keyof NonNullable<ChatTab['metadata']>], value),
+          )
+          if (unchanged) return state
+          return {
+            chatTabs: {
+              ...state.chatTabs,
+              [tabId]: {
+                ...tab,
+                metadata: {
+                  ...currentMeta,
+                  ...metadataUpdate
+                }
               }
             }
           }
-        }))
+        })
       },
       
       getTabStreamingStatus: (tabId: string) => {

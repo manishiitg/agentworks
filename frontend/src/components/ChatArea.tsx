@@ -10,7 +10,7 @@ import { useChatRuntimeActivity } from '../hooks/useChatRuntimeActivity'
 import type { ChatRuntimeActivity } from '../utils/chatRuntimeActivity'
 import { sessionStreamingState, type SessionActivitySnapshot } from '../utils/sessionStreamingState'
 import { isForegroundSessionEvent } from '../../shared/session/foreground'
-import { useEffect, useRef, useCallback, forwardRef, useImperativeHandle, useMemo, useState, Suspense, type ComponentType, type ForwardedRef, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useCallback, forwardRef, useImperativeHandle, useMemo, useState, Suspense, type ComponentType, type ForwardedRef, type ReactNode } from 'react'
 import { useProductNavigationToolbarStore } from '../stores/useProductNavigationToolbarStore'
 import { useYourComputerSummary } from '../products/work/YourComputerPanel'
 import { rememberIfVoice } from '../voice/voiceMessages'
@@ -555,6 +555,21 @@ export interface ChatAreaRef {
 // Global identity generation so auto-restore runs once per authenticated account/session
 let lastRestoredChatIdentity = -1
 
+// Isolates 60Hz streamingText/streamingStatus subscriptions from ChatAreaInner for custom product renderers.
+const ContentRendererWithLiveStream = memo(function ContentRendererWithLiveStream({
+  Renderer,
+  sessionId,
+  props,
+}: {
+  Renderer: ComponentType<ChatContentRendererProps>
+  sessionId?: string
+  props: Omit<ChatContentRendererProps, 'streamingText' | 'streamingStatus'>
+}) {
+  const streamingText = useChatStore((state) => (sessionId ? state.streamingText[sessionId] || '' : ''))
+  const streamingStatus = useChatStore((state) => (sessionId ? state.streamingStatus[sessionId] || '' : ''))
+  return <Renderer {...props} streamingText={streamingText} streamingStatus={streamingStatus} />
+})
+
 // Inner component for chat area
 const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAreaRef>) => {
   const { onNewChat, hideInput = false, compact = false, tabId, previousChatsCompact = false, previousChatsWorkspacePath, previousChatsRecentOnly = false, forcePreviousChats = false, workflowLandingContent, landingContent, contentRenderer: ContentRenderer, fullTurnStreaming = false, showConversationUsage = false, hideRuntimeStatus = false, showProductSteerAction = false, showNewChatAction = false , composerPlaceholder, knowledgebaseFolderPath, slashCommands, onSubmitOverride, onQuestionAnswerOverride} = props
@@ -810,13 +825,13 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       (activeTab?.metadata?.mode === 'workflow' ? activeWorkflowPreset?.selectedFolder?.filepath : undefined),
     !isExecutionConversationTab(activeTab) && !activeTab?.metadata?.externalTransport,
   )
-  const activeStreamingText = useChatStore((state) =>
-    activeSessionId ? state.streamingText[activeSessionId] || '' : ''
+  const hasActiveStreamingText = useChatStore((state) =>
+    Boolean(activeSessionId && state.streamingText[activeSessionId])
   )
   const streamingGeneration = useChatStore(state => activeSessionId ? state.streamingGeneration[activeSessionId] : undefined)
   const streamingChatUIMode = useChatStore(state => activeSessionId ? state.streamingChatUIMode[activeSessionId] : undefined)
-  const streamingStatus = useChatStore((state) =>
-    activeSessionId ? state.streamingStatus[activeSessionId] || '' : ''
+  const hasActiveStreamingStatus = useChatStore((state) =>
+    Boolean(activeSessionId && state.streamingStatus[activeSessionId])
   )
   const storedHistoryPagination = useChatStore((state) =>
     activeSessionId ? state.tabHistoryPagination[activeSessionId] : undefined
@@ -3515,6 +3530,17 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // full height regardless of which transcript surface is active.
   const shouldUseFullHeightContent = forcePreviousChats || !!ContentRenderer || hasActiveTranscript || showNormalPreviousChatsPanel || showWorkflowLandingContent
 
+  const handleComposerSubmit = useCallback((query: string, options?: ChatSubmissionOptions) => {
+    setSentHere(true)
+    return onSubmitOverride ? onSubmitOverride(query, options) : submitQueryWithQuery(query, undefined, options)
+  }, [onSubmitOverride, submitQueryWithQuery])
+
+  const handleComposerNewChat = useCallback(() => {
+    void handleNewChat(targetTabId ?? undefined)
+  }, [handleNewChat, targetTabId])
+
+  const handleContentSubmitQuery = useCallback((query: string) => submitQueryWithQuery(query), [submitQueryWithQuery])
+
   if (accessNotice) return <div role="alert" className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">{accessNotice}</div>
 
   const importConversationKey: string | undefined = activeTab?.metadata?.agentProfileConversationKey
@@ -3599,27 +3625,29 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
             <button type="button" className="text-primary hover:underline" onClick={historyRestore.retry}>Try again</button>
           </div>
         ) : ContentRenderer && selectedModeCategory !== 'workflow' ? (
-          <ContentRenderer
-            runtimeActivity={runtimeActivity}
-            events={transcriptEvents}
-            isStreaming={activeTabBusy}
-            // A tab whose history is still loading shows the loading state, not a blank pane (owner, 2026-10-28).
-            isRestoring={multiAgentSurface === 'restoring' || activeHistoryPending || (isLoadingHistory && transcriptEvents.length === 0)}
-            streamingText={activeStreamingText}
-                    streamingGeneration={streamingGeneration}
-            streamingChatUIMode={streamingChatUIMode}
-            streamingStatus={streamingStatus}
-            hasOlder={historyPagination?.hasMore ?? false}
-            loadingOlder={olderHistory.loading}
-            historyError={historyRestore.error || olderHistory.error}
-            onRetryHistory={historyRestore.error ? historyRestore.retry : loadOlderConversationPage}
-            onLoadOlder={historyPagination?.hasMore ? loadOlderConversationPage : undefined}
-            landingContent={landingContent}
-            onRetryLastMessage={retryLastProductMessage}
-            onAnswerCodingAgentQuestion={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : answerCodingAgentQuestion}
-            closedCodingAgentQuestions={closedCodingAgentQuestions}
-            dockedCodingAgentQuestion={canDockCodingAgentQuestion ? dockedCodingAgentPrompt?.promptId : undefined}
-            onSubmitQuery={(query) => submitQueryWithQuery(query)}
+          <ContentRendererWithLiveStream
+            Renderer={ContentRenderer}
+            sessionId={activeSessionId ?? undefined}
+            props={{
+              runtimeActivity,
+              events: transcriptEvents,
+              isStreaming: activeTabBusy,
+              // A tab whose history is still loading shows the loading state, not a blank pane (owner, 2026-10-28).
+              isRestoring: multiAgentSurface === 'restoring' || activeHistoryPending || (isLoadingHistory && transcriptEvents.length === 0),
+              streamingGeneration,
+              streamingChatUIMode,
+              hasOlder: historyPagination?.hasMore ?? false,
+              loadingOlder: olderHistory.loading,
+              historyError: historyRestore.error || olderHistory.error,
+              onRetryHistory: historyRestore.error ? historyRestore.retry : loadOlderConversationPage,
+              onLoadOlder: historyPagination?.hasMore ? loadOlderConversationPage : undefined,
+              landingContent,
+              onRetryLastMessage: retryLastProductMessage,
+              onAnswerCodingAgentQuestion: activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : answerCodingAgentQuestion,
+              closedCodingAgentQuestions,
+              dockedCodingAgentQuestion: canDockCodingAgentQuestion ? dockedCodingAgentPrompt?.promptId : undefined,
+              onSubmitQuery: handleContentSubmitQuery,
+            }}
           />
         ) : selectedModeCategory === 'workflow' ? (
           <>
@@ -3668,10 +3696,11 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     forkingFromMessage={Boolean(forkFeedback?.pending)}
                     onFixVisual={canFixVisual ? fixChatVisual : undefined}
                     onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
-                    streamingText={activeStreamingText}
+                    liveStreamSessionId={activeSessionId ?? undefined}
+                    hasStreamingText={hasActiveStreamingText}
                     streamingGeneration={streamingGeneration}
                     streamingChatUIMode={streamingChatUIMode}
-                    streamingStatus={streamingStatus}
+                    hasStreamingStatus={hasActiveStreamingStatus}
                     hasOlder={historyPagination?.hasMore ?? false}
                     loadingOlder={olderHistory.loading}
                     loading={activeHistoryPending}
@@ -3737,10 +3766,11 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     forkingFromMessage={Boolean(forkFeedback?.pending)}
                     onFixVisual={canFixVisual ? fixChatVisual : undefined}
                     onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
-                    streamingText={activeStreamingText}
+                    liveStreamSessionId={activeSessionId ?? undefined}
+                    hasStreamingText={hasActiveStreamingText}
                     streamingGeneration={streamingGeneration}
                     streamingChatUIMode={streamingChatUIMode}
-                    streamingStatus={streamingStatus}
+                    hasStreamingStatus={hasActiveStreamingStatus}
                     hasOlder={historyPagination?.hasMore ?? false}
                     loadingOlder={olderHistory.loading}
                     loading={activeHistoryPending}
@@ -3796,10 +3826,10 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           // foreground catch-up loop, which can drop another tab's completion
           // while a resumed chat is opening.
           key={targetTabId ?? 'inactive-chat-input'}
-          onSubmit={(query, options) => { setSentHere(true); return onSubmitOverride ? onSubmitOverride(query, options) : submitQueryWithQuery(query, undefined, options) }}
+          onSubmit={handleComposerSubmit}
           onStopStreaming={stopStreaming}
           onEarlyCancelTakeBack={canEditMessages ? handleEarlyCancelTakeBack : undefined}
-          onNewChat={() => void handleNewChat(targetTabId ?? undefined)}
+          onNewChat={handleComposerNewChat}
           tabId={targetTabId}
           hideRuntimeStatus={hideRuntimeStatus}
           showProductSteerAction={showProductSteerAction}

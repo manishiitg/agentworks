@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Bot, CalendarClock, CheckCircle2, Clock, Loader2, MessageSquare, Pause, Play, Square, Webhook, XCircle } from 'lucide-react'
 import type { ActiveSessionInfo, RunningWorkflowInfo } from '../services/api-types'
 import { useChatStore, type ChatTab } from '../stores/useChatStore'
+import { useChatTabsWithoutDrafts } from '../hooks/useChatTabsWithoutDrafts'
 import { useGlobalPresetStore } from '../stores/useGlobalPresetStore'
 import {
   isScheduledWorkflowSession,
@@ -206,7 +207,14 @@ export const GlobalActivityMonitor: React.FC<{
   useEffect(() => { if (!slot) setConfirmingStopId(null) }, [slot])
   const activeSessionsCache = useChatStore(state => state.activeSessionsCache)
   const getActiveSessions = useChatStore(state => state.getActiveSessions)
-  const chatTabs = useChatStore(state => state.chatTabs)
+  const chatTabs = useChatTabsWithoutDrafts()
+  const tabBySessionId = useMemo(() => {
+    const map = new Map<string, ChatTab>()
+    for (const tab of Object.values(chatTabs)) {
+      if (tab.sessionId) map.set(tab.sessionId, tab)
+    }
+    return map
+  }, [chatTabs])
   const workflowPresets = useGlobalPresetStore(state => state.workflowPresets)
   const currentWorkflowPreset = useGlobalPresetStore(state => {
     const presetId = state.activePresetIds.workflow
@@ -493,7 +501,7 @@ export const GlobalActivityMonitor: React.FC<{
               }
 
               const session = item.session
-              const tab = Object.values(chatTabs).find(t => t.sessionId === session.session_id)
+              const tab = tabBySessionId.get(session.session_id)
               const workflowPreset = isWorkflowSession(session)
                 ? workflowPresetForActivity(workflowPresets, session, tab)
                 : undefined
@@ -614,7 +622,7 @@ export const GlobalActivityMonitor: React.FC<{
                 </div>
                 {recentlyFinishedItems.map(item => {
                   const session = item.session
-                  const tab = Object.values(chatTabs).find(t => t.sessionId === session.session_id)
+                  const tab = tabBySessionId.get(session.session_id)
                   const workflowPreset = isWorkflowSession(session)
                     ? workflowPresetForActivity(workflowPresets, session, tab)
                     : undefined
