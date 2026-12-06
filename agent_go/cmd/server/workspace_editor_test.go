@@ -121,3 +121,34 @@ func TestWorkspaceEditorURLEncodesFileCharacters(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceEditorWindowsDrivePathsAndLocalGate(t *testing.T) {
+	if workspaceEditorHasIllegalColon(`C:\Users\example\project\a.ts`) {
+		t.Fatal("valid Windows drive letter should not be treated as an illegal colon")
+	}
+	if !workspaceEditorHasIllegalColon(`C:\Users\example\project\a:b.ts`) {
+		t.Fatal("colon inside Windows filename must be rejected")
+	}
+	if !workspaceEditorHasIllegalColon(`/Users/example/project/a:b.ts`) {
+		t.Fatal("colon inside Unix filename must be rejected")
+	}
+	got := workspaceEditorURL("vscode", `C:\Users\example\project\a b.ts`, 12)
+	if got != "vscode://file/C:/Users/example/project/a%20b.ts:12" {
+		t.Fatalf("Windows editor URL = %q", got)
+	}
+
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "")
+	if !workspaceEditorLocalAvailable() {
+		t.Fatal("expected local single-user desktop to allow workspace editor")
+	}
+	t.Setenv("MULTI_USER_MODE", "true")
+	if workspaceEditorLocalAvailable() {
+		t.Fatal("multi-user mode must refuse workspace editor")
+	}
+	t.Setenv("MULTI_USER_MODE", "")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	if workspaceEditorLocalAvailable() {
+		t.Fatal("server mode must refuse workspace editor")
+	}
+}
