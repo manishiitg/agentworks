@@ -65,6 +65,15 @@ const STRONG_FAILURE_MARKERS = [
   /^failed to (?:start|continue|complete) (?:streaming|the request|the conversation)/i,
 ]
 
+const EMPTY_RESPONSE_MARKER = /returned no answer|empty response|no content returned|stop reason:\s*end_turn/i
+const GENERIC_ADMIN_NEXT_STEP = /^open technical details and share them with your admin\.?$/i
+const GENERIC_INCOMPLETE_MESSAGE = /^the response could not be completed\.?$/i
+
+function sameSentence(a: string, b: string): boolean {
+  const norm = (value: string) => value.trim().replace(/[.!?]+$/, '').toLowerCase()
+  return norm(a) === norm(b)
+}
+
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined
 }
@@ -73,6 +82,7 @@ function providerFrom(raw: string, hint?: unknown): string | undefined {
   const explicit = text(hint)
   if (explicit) {
     if (/^muse(?:-cli)?$/i.test(explicit)) return 'Muse'
+    if (/^agy(?:-cli)?$/i.test(explicit)) return 'Antigravity'
     return explicit
   }
   if (/claude(?: code|code)?/i.test(raw) || /claudecode/i.test(raw)) return 'Claude Code'
@@ -80,6 +90,7 @@ function providerFrom(raw: string, hint?: unknown): string | undefined {
   if (/cursor(?: cli)?/i.test(raw)) return 'Cursor'
   if (/\bpi(?: cli)?\b/i.test(raw)) return 'Pi'
   if (/\bmuse(?:-cli| code)?\b/i.test(raw) || /accountscenter\.meta\.com\/muse_code/i.test(raw)) return 'Muse'
+  if (/agy(?:-cli)?|antigravity/i.test(raw)) return 'Antigravity'
   return undefined
 }
 
@@ -134,18 +145,38 @@ export function normalizeProductChatFailure(rawError: string, hints: FailureHint
       retryable: false, technicalDetails }
   }
 
+  // Empty / incomplete turn from a provider (e.g. "returned no answer (stop reason: end_turn)"):
+  // calm copy and always retryable (#5838).
+  if ((!normalizedCode || normalizedCode === 'internal_error' || normalizedCode === 'unknown') && EMPTY_RESPONSE_MARKER.test(evidence)) {
+    return {
+      code: 'internal_error',
+      title: 'No reply came back',
+      message: 'Try sending it again.',
+      provider,
+      retryable: true,
+      technicalDetails,
+    }
+  }
+
   // Failure events carry the server's classified, masked explanation.
   // The remaining parsing handles transport errors without server metadata.
   const providerMessage = text(hints.providerMessage)
   if (providerMessage && normalizedCode) {
+    const isGenericInternal = normalizedCode === 'internal_error' || normalizedCode === 'unknown'
+    const title = isGenericInternal ? 'Couldn’t finish this reply' : 'Couldn’t complete this reply'
+    const rawNext = text(hints.nextStep)
+    const nextStep = rawNext && !GENERIC_ADMIN_NEXT_STEP.test(rawNext) ? rawNext : undefined
+    const bodyMessage = (isGenericInternal && GENERIC_INCOMPLETE_MESSAGE.test(providerMessage)) || sameSentence(providerMessage, title)
+      ? undefined
+      : providerMessage
+    const retryNote = (normalizedCode === 'quota_exhausted' || normalizedCode === 'rate_limited') && (retryAt || resetLabel)
+      ? `You can retry after ${retryAt ? new Date(retryAt).toLocaleString() : resetLabel}.`
+      : nextStep
+    const combinedMessage = [bodyMessage, retryNote].filter(Boolean).join(' ')
     return {
-      code: normalizedCode as ProductChatFailureCode,
-      title: normalizedCode === 'internal_error' ? 'The response could not be completed' : 'The provider could not complete this response',
-      message: [providerMessage,
-        (normalizedCode === 'quota_exhausted' || normalizedCode === 'rate_limited') && (retryAt || resetLabel)
-          ? `You can retry after ${retryAt ? new Date(retryAt).toLocaleString() : resetLabel}.`
-          : text(hints.nextStep),
-      ].filter(Boolean).join(' '),
+      code: (normalizedCode === 'unknown' ? 'internal_error' : normalizedCode) as ProductChatFailureCode,
+      title,
+      message: combinedMessage || (isGenericInternal ? 'Try again, or open details if it keeps happening.' : ''),
       provider,
       ...((normalizedCode === 'quota_exhausted' || normalizedCode === 'rate_limited') ? {
         retryAt,
@@ -153,7 +184,7 @@ export function normalizeProductChatFailure(rawError: string, hints: FailureHint
         actionUrl,
         actionLabel: actionUrl ? 'Upgrade Muse' : undefined,
       } : {}),
-      retryable: hints.retryable === true,
+      retryable: isGenericInternal ? true : hints.retryable === true,
       technicalDetails,
     }
   }
@@ -281,8 +312,8 @@ export function normalizeProductChatFailure(rawError: string, hints: FailureHint
 
   return {
     code: 'internal_error',
-    title: 'The response could not be completed',
-    message: 'Something went wrong while generating the response. Retry, or open technical details if the problem continues.',
+    title: 'Couldn’t finish this reply',
+    message: 'Try again, or open details if it keeps happening.',
     provider,
     retryable: true,
     technicalDetails,
