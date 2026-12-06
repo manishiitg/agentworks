@@ -51,6 +51,7 @@ func setupDirectRemoteTestRouter(t *testing.T) (*mux.Router, *directRemoteManage
 	apiRouter.HandleFunc("/auth/login", api.handleLogin).Methods("POST")
 	apiRouter.HandleFunc("/auth/mode", api.handleGetAuthMode).Methods("GET")
 	apiRouter.HandleFunc("/auth/me", api.handleGetCurrentUser).Methods("GET")
+	apiRouter.HandleFunc("/capabilities", api.handleCapabilities).Methods("GET")
 	apiRouter.HandleFunc("/auth/phone/code", api.handlePhoneLoginCreate).Methods("POST")
 	apiRouter.HandleFunc("/auth/phone/code/{code_id}", api.handlePhoneLoginCode).Methods("GET", "DELETE")
 	apiRouter.HandleFunc("/auth/phone/exchange", api.handlePhoneLoginExchange).Methods("POST")
@@ -493,13 +494,46 @@ func TestDirectRemoteDevFrontendProxyOverridesStaleStaticAndRewritesHost(t *test
 		t.Fatalf("expected proxied Vite index.html (200), got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// 2. Vite JS module loads with 200 text/javascript.
+	// 2. Vite JS module loads with 200 text/javascript, and gzip-compresses when Accept-Encoding: gzip is sent.
 	req = httptest.NewRequest(http.MethodGet, "/src/main.tsx", nil)
+	req.Host = "amber-cedar-4821.trycloudflare.com"
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec = httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzipped proxied Vite JS module (200), got %d encoding=%q", rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+	gzReader, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	unzipped, err := io.ReadAll(gzReader)
+	_ = gzReader.Close()
+	if err != nil || !strings.Contains(string(unzipped), "vite-dev-ok") {
+		t.Fatalf("expected unzipped vite-dev-ok payload, got %q err=%v", string(unzipped), err)
+	}
+
+	// 2b. Cached pooled ReverseProxy is reused across requests (no per-request socket churn).
+	if p1, p2 := mgr.devFrontendProxy(), mgr.devFrontendProxy(); p1 == nil || p1 != p2 {
+		t.Fatalf("expected pooled devFrontendProxy to be cached and reused")
+	}
+
+	// 2c. GET /auth/phone is fast-pathed directly on the tunnel (never waits on Vite dev waterfall).
+	req = httptest.NewRequest(http.MethodGet, "/auth/phone", nil)
 	req.Host = "amber-cedar-4821.trycloudflare.com"
 	rec = httptest.NewRecorder()
 	tunnelHandler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "vite-dev-ok") {
-		t.Fatalf("expected proxied Vite JS module (200), got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/api/auth/phone/exchange") || !strings.Contains(rec.Body.String(), "auth_token") {
+		t.Fatalf("expected fast-path /auth/phone exchange HTML, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 2d. GET /api/capabilities is allowed on the tunnel (no 403 boot retry loop).
+	req = httptest.NewRequest(http.MethodGet, "/api/capabilities", nil)
+	req.Host = "amber-cedar-4821.trycloudflare.com"
+	rec = httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /api/capabilities over tunnel, got %d: %s", rec.Code, rec.Body.String())
 	}
 
 	// 3. /runtime-config.js is still intercepted by tunnel middleware with relative URLs and no loopback gatewayUrl.
@@ -522,5 +556,28 @@ func TestDirectRemoteDevFrontendProxyOverridesStaleStaticAndRewritesHost(t *test
 	mgr.setBackendPort(vitePort)
 	if proxy := mgr.devFrontendProxy(); proxy != nil {
 		t.Fatalf("expected nil devFrontendProxy when backendPort equals AGENTWORKS_CLI_BROWSER_URL port")
+	}
+}
+
+func TestDirectRemoteMethodFromNetwork(t *testing.T) {
+	cases := []struct {
+		in     string
+		method string
+		ok     bool
+	}{
+		{"local", directRemoteMethodInstant, true},
+		{"direct", directRemoteMethodInstant, true},
+		{"Just this Mac", directRemoteMethodInstant, true},
+		{"instant", directRemoteMethodInstant, true},
+		{"tailscale", directRemoteMethodTailscale, true},
+		{"domain", directRemoteMethodDomain, true},
+		{"agents.example.com", "", false},
+		{"", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := directRemoteMethodFromNetwork(tc.in)
+		if ok != tc.ok || got != tc.method {
+			t.Fatalf("directRemoteMethodFromNetwork(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.method, tc.ok)
+		}
 	}
 }
