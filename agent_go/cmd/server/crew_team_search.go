@@ -1421,17 +1421,43 @@ func (api *StreamingAPI) handleCrewTeamSearchAll(w http.ResponseWriter, r *http.
 		reply.Note = strings.TrimSpace(fmt.Sprintf("%d chat(s) across your Teams are still being prepared (the first search after a restart is slow), so these results are partial. Search again in a minute. %s", totalWarming, reply.Note))
 	}
 
+	forAgent := crewTeamSearchForAgent(r)
+	hidden := 0
+	if !forAgent {
+		for i := range reply.ActiveTeams {
+			hidden += crewTeamSearchHideSummariesText(reply.ActiveTeams[i].Chats)
+		}
+	}
 	data := crewTeamSearchAllEnforceBudget(&reply, crewTeamSearchAllMaxBytes)
-	log.Printf("[TEAM_SEARCH] project=all viewer=%s event=search_all mode=%s person_filter=%t query_len=%d regex=%t since=%q teams_checked=%d active_teams=%d quiet_teams=%d total_matches=%d warming=%d privacy_notice=%t truncated=%t bytes=%d duration_ms=%d",
-		claims.UserID, reply.Mode, params.Person != "", len(params.Query), params.Regex, reply.Since,
+	log.Printf("[TEAM_SEARCH] project=all viewer=%s event=search_all mode=%s for_agent=%t person_filter=%t query_len=%d regex=%t since=%q teams_checked=%d active_teams=%d quiet_teams=%d total_matches=%d summaries_text_hidden=%d warming=%d privacy_notice=%t truncated=%t bytes=%d duration_ms=%d",
+		claims.UserID, reply.Mode, forAgent, params.Person != "", len(params.Query), params.Regex, reply.Since,
 		reply.TeamsChecked, len(reply.ActiveTeams), len(reply.QuietTeams), reply.TotalMatches,
-		totalWarming, reply.PrivacyNotice != "", reply.Truncated, len(data), time.Since(started).Milliseconds(),
+		hidden, totalWarming, reply.PrivacyNotice != "", reply.Truncated, len(data), time.Since(started).Milliseconds(),
 	)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
+}
+
+// crewTeamSearchForAgent reports whether the caller is an agent tool (team_sync search), which sets for=agent.
+// Summaries-only chat text goes only to agents, which must summarise it; a person's screen gets who and when.
+func crewTeamSearchForAgent(r *http.Request) bool {
+	return strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("for")), "agent")
+}
+
+// crewTeamSearchHideSummariesText drops the words of Summaries-only hits for a person's screen and returns how many.
+func crewTeamSearchHideSummariesText(hits []crewTeamSearchChatHit) int {
+	hidden := 0
+	for i := range hits {
+		if hits[i].ChatShare != "summaries_only" {
+			continue
+		}
+		hits[i].Asked, hits[i].Reply, hits[i].Snippet = "", "", ""
+		hidden++
+	}
+	return hidden
 }
 
 // handleCrewTeamSearch serves GET /api/crew-teams/{project}/search (#5480, #5597).
@@ -1480,11 +1506,16 @@ func (api *StreamingAPI) handleCrewTeamSearch(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	forAgent := crewTeamSearchForAgent(r)
+	hidden := 0
+	if !forAgent {
+		hidden = crewTeamSearchHideSummariesText(reply.Chats)
+	}
 	data := crewTeamSearchEnforceBudget(&reply, crewTeamSearchMaxBytes)
-	log.Printf("[TEAM_SEARCH] project=%s viewer=%s event=search mode=%s person_filter=%t query_len=%d regex=%t since=%q matched_people=%d whole_chat=%d summaries_only=%d skipped_private=%d digest_hits=%d knowledge_hits=%d chat_hits=%d warming=%d privacy_notice=%t truncated=%t bytes=%d duration_ms=%d",
-		project, claims.UserID, reply.Mode, person != "", len(query), regex, reply.Since, len(reply.MatchedPeople),
+	log.Printf("[TEAM_SEARCH] project=%s viewer=%s event=search mode=%s for_agent=%t person_filter=%t query_len=%d regex=%t since=%q matched_people=%d whole_chat=%d summaries_only=%d skipped_private=%d digest_hits=%d knowledge_hits=%d chat_hits=%d summaries_text_hidden=%d warming=%d privacy_notice=%t truncated=%t bytes=%d duration_ms=%d",
+		project, claims.UserID, reply.Mode, forAgent, person != "", len(query), regex, reply.Since, len(reply.MatchedPeople),
 		reply.Visibility.WholeChatAgents, reply.Visibility.SummariesOnlyAgents, reply.Visibility.PrivateAgents,
-		len(reply.Digests), len(reply.Knowledge), len(reply.Chats), reply.Visibility.WarmingAgents, reply.PrivacyNotice != "", reply.Truncated, len(data), time.Since(started).Milliseconds(),
+		len(reply.Digests), len(reply.Knowledge), len(reply.Chats), hidden, reply.Visibility.WarmingAgents, reply.PrivacyNotice != "", reply.Truncated, len(data), time.Since(started).Milliseconds(),
 	)
 
 	w.Header().Set("Content-Type", "application/json")

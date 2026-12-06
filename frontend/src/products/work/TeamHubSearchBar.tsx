@@ -220,7 +220,7 @@ export function TeamHubSearchBar({
                     ))}
                     {(t.chats || []).slice(0, 2).map((c, idx) => (
                       <p key={`c-${idx}`} className="truncate text-muted-foreground">
-                        <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.snippet || c.reply || c.asked}
+                        <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.snippet || c.reply || c.asked || (c.chat_share === 'summaries_only' ? 'Shared as summaries only. Ask your agent for a summary.' : '')}
                       </p>
                     ))}
                   </div>
@@ -246,7 +246,7 @@ export function TeamHubSearchBar({
               ))}
               {(searchResult.chats || []).slice(0, 4).map((c, idx) => (
                 <p key={`sc-${idx}`} className="text-muted-foreground">
-                  <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.snippet || c.reply || c.asked}
+                  <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.snippet || c.reply || c.asked || (c.chat_share === 'summaries_only' ? 'Shared as summaries only. Ask your agent for a summary.' : '')}
                 </p>
               ))}
               {!searchResult.digests?.length && !searchResult.knowledge?.length && !searchResult.chats?.length && (
