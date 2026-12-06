@@ -10,7 +10,7 @@ import { latestTodo } from '../../utils/todoBar'
  * app's own to-do tool, never from reply text.
  */
 export function TodoBar({ sessionId, busy, onContinue }: { sessionId: string; busy: boolean; onContinue?: () => void }) {
-  const events = useChatStore(state => state.tabEvents[sessionId])
+  const events = useChatStore(state => state.tabEvents?.[sessionId])
   const todo = useMemo(() => latestTodo(events), [events])
   const [open, setOpen] = useState(false)
   const [hidden, setHidden] = useState('')
