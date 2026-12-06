@@ -636,7 +636,7 @@ function buildAskForMePrompt(person: string, name: string, address: string, ques
 /** Ask from the Team panel and terminal views (owner, 6 Dec, #6067: messages are for agents). Your own agent (self)
  * is messaged directly. A teammate's agent is asked by one of your own In-team agents, which brings the answer back
  * here; with none of yours in the Team, there is nothing to ask with. */
-export function TeammateAsk({target,address,name,person='',where,online,enabled,scope,agent,answersAbove,note,self=false,own=[],actions,beforeSend}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;answersAbove?:boolean;note?:string;self?:boolean;own?:OwnAskAgent[];actions?:ReactNode;beforeSend?:ReactNode}) {
+export function TeammateAsk({target,address,name,person='',where,online,enabled,scope,agent,answersAbove,note,self=false,own=[],actions,beforeSend,limit}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;answersAbove?:boolean;note?:string;self?:boolean;own?:OwnAskAgent[];actions?:ReactNode;beforeSend?:ReactNode;limit?:string}) {
  const offline=online===false
  if(self){
   const placeholder=offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers ${answersAbove?'in its chat above':'here'}.`
@@ -654,7 +654,7 @@ export function TeammateAsk({target,address,name,person='',where,online,enabled,
   </div>
  </div>
  // Fork sits with the box controls and Ask to pair beside Send (owner, 6 Dec, #6071).
- const chip=<>{actions}<span className="truncate px-1 text-[11px] text-muted-foreground" title={`Your ${helper.name} asks ${name} and brings back the answer`}>Your agent asks it for you</span></>
+ const chip=<>{actions}<span className="truncate px-1 text-[11px] text-muted-foreground" title={`Not a live chat: your ${helper.name} asks ${name} and brings back the answer.${limit?` ${limit}.`:''}`}>{limit?`${limit} · `:''}Your agent asks it for you</span></>
  return <AgentAskThread target={target} address={helper.address} label={`Ask ${name}`} scope={scope} thread={`relay:${helper.address}`} enabled={enabled&&!!address} sender={helper.name} chip={chip} beforeSend={beforeSend}
   placeholder={offline?`Ask ${name}… (it answers when it's back online)`:`Ask ${name}…`} wrap={question=>buildAskForMePrompt(person,name,address||'',question)} note={note}>
   {!enabled?`You can't ask ${name} right now.`:undefined}
