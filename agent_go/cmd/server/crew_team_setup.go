@@ -38,7 +38,6 @@ type crewTeamSetup struct {
 func crewTeamSetupPath(rel string) bool {
 	return rel == crewTeamSetupFile ||
 		rel == crewTeamInstructionsFile ||
-		rel == crewTeamDecisionsFile ||
 		rel == crewTeamKnowledgeFile ||
 		rel == crewTeamDigestInstructionsFile ||
 		rel == crewTeamDigestsDir ||
@@ -52,11 +51,10 @@ func crewTeamSetupPath(rel string) bool {
 // file (owner, 18 Nov); history keeps each version and who saved it.
 const crewTeamInstructionsFile = projectinstructions.TeamFileName
 
-// crewTeamDecisionsFile, crewTeamKnowledgeFile, crewTeamDigestInstructionsFile, and crewTeamDigestsDir hold the
-// daily team digest, optional team digest instructions (#5183), and Team knowledge (#5220: decisions + knowledge base),
+// crewTeamKnowledgeFile, crewTeamDigestInstructionsFile, and crewTeamDigestsDir hold the
+// daily team digest, optional team digest instructions (#5183), and Team knowledge (#5220, #6033),
 // always shared with every Team while root MEMORY.md and memory/ stay strictly personal (crewTeamPrivatePath).
 const (
-	crewTeamDecisionsFile          = projectinstructions.TeamDecisionsFileName
 	crewTeamKnowledgeFile          = projectinstructions.TeamKnowledgeFileName
 	crewTeamDigestInstructionsFile = "team/DIGEST.md"
 	crewTeamDigestsDir             = "team/digests"

@@ -80,14 +80,12 @@ func resolveRootProjectInstructions(ctx context.Context, user, folder string, pu
 				}
 			}
 		}
-		// Team knowledge pointer (#5220): instead of injecting a shared memory file on every turn, give agents one
-		// short pointer line to team/DECISIONS.md and team/KNOWLEDGE.md so they read them when relevant.
+		// Team knowledge pointer (#5220, #6033): instead of injecting a shared memory file on every turn, give agents one
+		// short pointer line to team/KNOWLEDGE.md so they read it when relevant.
 		inTeam := found
 		if IsLocalMode() {
 			if !inTeam {
-				if _, dFound, err := read(projectinstructions.TeamDecisionsFileName); err == nil && dFound {
-					inTeam = true
-				} else if _, kFound, err := read(projectinstructions.TeamKnowledgeFileName); err == nil && kFound {
+				if _, kFound, err := read(projectinstructions.TeamKnowledgeFileName); err == nil && kFound {
 					inTeam = true
 				}
 			}

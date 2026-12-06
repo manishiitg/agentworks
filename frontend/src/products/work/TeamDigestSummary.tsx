@@ -342,25 +342,12 @@ export function TeamDigestSummary({
                 </div>
                 <div className="flex items-center gap-1.5">
                   <span className="w-[62px] shrink-0 text-[10px] font-bold text-purple-600 dark:text-purple-400">
-                    {isLatest && view.config.last_decisions_added ? `${view.config.last_decisions_added} decisions` : 'Decisions'}
-                  </span>
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">team/DECISIONS.md</span>
-                  <button
-                    type="button"
-                    onClick={() => openCrewAccess(projectId, '', 'team', 'decisions')}
-                    className="shrink-0 rounded border border-primary/30 bg-primary/5 px-1.5 py-px text-[10px] font-medium text-primary hover:bg-primary/15"
-                  >
-                    open
-                  </button>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <span className="w-[62px] shrink-0 text-[10px] font-bold text-purple-600 dark:text-purple-400">
                     {isLatest && view.config.last_facts_added ? `${view.config.last_facts_added} facts` : 'Knowledge'}
                   </span>
                   <span className="min-w-0 flex-1 truncate text-muted-foreground">team/KNOWLEDGE.md</span>
                   <button
                     type="button"
-                    onClick={() => openCrewAccess(projectId, '', 'team', 'decisions')}
+                    onClick={() => openCrewAccess(projectId, '', 'team', 'setups')}
                     className="shrink-0 rounded border border-primary/30 bg-primary/5 px-1.5 py-px text-[10px] font-medium text-primary hover:bg-primary/15"
                   >
                     open

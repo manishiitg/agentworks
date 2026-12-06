@@ -219,7 +219,6 @@ type TeamAskTeamRun struct {
 	MessageID          string   `json:"message_id,omitempty"`
 	DigestsIncluded    int      `json:"digests_included"`
 	DigestDates        []string `json:"digest_dates,omitempty"`
-	HasDecisions       bool     `json:"has_decisions,omitempty"`
 	HasKnowledge       bool     `json:"has_knowledge,omitempty"`
 	WholeChatAgents    int      `json:"whole_chat_agents"`
 	SummariesOnlyCount int      `json:"summaries_only_count"`
@@ -265,7 +264,6 @@ type TeamDigestConfig struct {
 	LastRunStatus      string            `json:"last_run_status,omitempty"`
 	LastRunAgents      int               `json:"last_run_agents,omitempty"`
 	LastRunTurns       int               `json:"last_run_turns,omitempty"`
-	LastDecisionsAdded int               `json:"last_decisions_added,omitempty"`
 	LastFactsAdded     int               `json:"last_facts_added,omitempty"`
 	LastRunDurationMs  int64             `json:"last_run_duration_ms,omitempty"`
 	LastRunError       string            `json:"last_run_error,omitempty"`
@@ -359,37 +357,26 @@ type TeamDigestBriefing struct {
 	NeedsAttention []TeamDigestAttentionItem `json:"needs_attention,omitempty"`
 	Highlights     []TeamDigestHighlightItem `json:"highlights,omitempty"`
 	People         []TeamDigestPersonSection `json:"people,omitempty"`
-	DecisionsAdded int                       `json:"decisions_added,omitempty"`
 	FactsAdded     int                       `json:"facts_added,omitempty"`
 }
 
-type TeamDecisionPreview struct {
-	Title  string `json:"title"`
-	Detail string `json:"detail,omitempty"`
-}
-
 type TeamDigestView struct {
-	ProjectID        string                     `json:"project_id"`
-	TeamName         string                     `json:"team_name"`
-	GeneratedAt      string                     `json:"generated_at"`
-	Config           TeamDigestConfig           `json:"config"`
-	Placement        TeamDigestPlacement        `json:"placement"`
-	Counts           TeamDigestCounts           `json:"counts"`
-	SelectedDate     string                     `json:"selected_date,omitempty"`
-	DigestPath       string                     `json:"digest_path,omitempty"`
-	DigestContent    string                     `json:"digest_content,omitempty"`
-	DigestBriefing   *TeamDigestBriefing        `json:"digest_briefing,omitempty"`
-	AvailableDates   []TeamDigestEntry          `json:"available_dates"`
-	DecisionsPath    string                     `json:"decisions_path"`
-	DecisionsContent string                     `json:"decisions_content,omitempty"`
-	DecisionsBytes   int                        `json:"decisions_bytes"`
-	DecisionsHash    string                     `json:"decisions_hash,omitempty"`
-	RecentDecisions  []TeamDecisionPreview      `json:"recent_decisions,omitempty"`
-	Instructions     TeamDigestInstructionsFile `json:"instructions"`
-	Knowledge        TeamKnowledgeFile          `json:"knowledge"`
-	OwnAgents        []TeamCatchUpOwnAgent      `json:"own_agents,omitempty"`
-	LastPrompt       string                     `json:"last_prompt,omitempty"`
-	Next             string                     `json:"next,omitempty"`
+	ProjectID      string                     `json:"project_id"`
+	TeamName       string                     `json:"team_name"`
+	GeneratedAt    string                     `json:"generated_at"`
+	Config         TeamDigestConfig           `json:"config"`
+	Placement      TeamDigestPlacement        `json:"placement"`
+	Counts         TeamDigestCounts           `json:"counts"`
+	SelectedDate   string                     `json:"selected_date,omitempty"`
+	DigestPath     string                     `json:"digest_path,omitempty"`
+	DigestContent  string                     `json:"digest_content,omitempty"`
+	DigestBriefing *TeamDigestBriefing        `json:"digest_briefing,omitempty"`
+	AvailableDates []TeamDigestEntry          `json:"available_dates"`
+	Instructions   TeamDigestInstructionsFile `json:"instructions"`
+	Knowledge      TeamKnowledgeFile          `json:"knowledge"`
+	OwnAgents      []TeamCatchUpOwnAgent      `json:"own_agents,omitempty"`
+	LastPrompt     string                     `json:"last_prompt,omitempty"`
+	Next           string                     `json:"next,omitempty"`
 }
 
 // --- Crew People ---

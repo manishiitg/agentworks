@@ -310,9 +310,6 @@
         "error": {
           "type": "string"
         },
-        "has_decisions": {
-          "type": "boolean"
-        },
         "has_knowledge": {
           "type": "boolean"
         },
@@ -767,21 +764,6 @@
       ],
       "type": "object"
     },
-    "TeamDecisionPreview": {
-      "additionalProperties": false,
-      "properties": {
-        "detail": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "title"
-      ],
-      "type": "object"
-    },
     "TeamDigestAttentionItem": {
       "additionalProperties": false,
       "properties": {
@@ -809,9 +791,6 @@
     "TeamDigestBriefing": {
       "additionalProperties": false,
       "properties": {
-        "decisions_added": {
-          "type": "integer"
-        },
         "facts_added": {
           "type": "integer"
         },
@@ -868,9 +847,6 @@
         },
         "enabled": {
           "type": "boolean"
-        },
-        "last_decisions_added": {
-          "type": "integer"
         },
         "last_facts_added": {
           "type": "integer"
@@ -1156,18 +1132,6 @@
         "counts": {
           "$ref": "#/$defs/TeamDigestCounts"
         },
-        "decisions_bytes": {
-          "type": "integer"
-        },
-        "decisions_content": {
-          "type": "string"
-        },
-        "decisions_hash": {
-          "type": "string"
-        },
-        "decisions_path": {
-          "type": "string"
-        },
         "digest_briefing": {
           "$ref": "#/$defs/TeamDigestBriefing"
         },
@@ -1204,12 +1168,6 @@
         "project_id": {
           "type": "string"
         },
-        "recent_decisions": {
-          "items": {
-            "$ref": "#/$defs/TeamDecisionPreview"
-          },
-          "type": "array"
-        },
         "selected_date": {
           "type": "string"
         },
@@ -1225,8 +1183,6 @@
         "placement",
         "counts",
         "available_dates",
-        "decisions_path",
-        "decisions_bytes",
         "instructions",
         "knowledge"
       ],

@@ -24,12 +24,11 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
-// Daily team digest (#5143, #5220):
+// Daily team digest (#5143, #5220, #6033):
 // One scheduled job per Team (default every day at 08:00) that reads
 // ONLY new turns since its last run across Whole-chat and Summaries-only agents (skipping
 // Private and Only-me), and writes:
 //   - team/digests/<YYYY-MM-DD>.md (Needs attention, Highlights, per-person Done/In progress/Blocked, Added today)
-//   - team/DECISIONS.md (newest first; who, when, source; duplicates merged)
 //   - team/KNOWLEDGE.md (shared team facts, how-tos, gotchas; read by agents when relevant)
 // When nothing is new, it writes nothing and spends zero turns.
 
@@ -52,7 +51,6 @@ type crewTeamDigestEntry = apicontract.TeamDigestEntry
 type crewTeamDigestInstructionsView = apicontract.TeamDigestInstructionsFile
 type crewTeamKnowledgeFileView = apicontract.TeamKnowledgeFile
 type crewTeamDigestBriefing = apicontract.TeamDigestBriefing
-type crewTeamDecisionPreview = apicontract.TeamDecisionPreview
 
 type crewTeamDigestView struct {
 	ProjectID        string                         `json:"project_id"`
@@ -66,11 +64,6 @@ type crewTeamDigestView struct {
 	DigestContent    string                         `json:"digest_content,omitempty"`
 	DigestBriefing   *crewTeamDigestBriefing        `json:"digest_briefing,omitempty"`
 	AvailableDates   []crewTeamDigestEntry          `json:"available_dates"`
-	DecisionsPath    string                         `json:"decisions_path"`
-	DecisionsContent string                         `json:"decisions_content,omitempty"`
-	DecisionsBytes   int                            `json:"decisions_bytes"`
-	DecisionsHash    string                         `json:"decisions_hash,omitempty"`
-	RecentDecisions  []crewTeamDecisionPreview      `json:"recent_decisions,omitempty"`
 	Instructions     crewTeamDigestInstructionsView `json:"instructions"`
 	Knowledge        crewTeamKnowledgeFileView      `json:"knowledge"`
 	OwnAgents        []crewTeamCatchUpOwnAgent      `json:"own_agents,omitempty"`
@@ -325,7 +318,7 @@ func updateCrewTeamDigestConfig(project string, fn func(*crewTeamDigestConfig)) 
 func crewTeamDigestSchedulePrompt(teamName, teamProject string) string {
 	return fmt.Sprintf(
 		"Run the scheduled Daily team digest for Team %q: call `team_sync` with `action=\"digest\"`, `digest_op=\"run\"` and `project=\"%s\"`. "+
-			"If nothing is new, do nothing. Otherwise write the updated `team/digests/<YYYY-MM-DD>.md`, `team/DECISIONS.md`, and `team/KNOWLEDGE.md` strictly from the returned prompt and post a concise 1-line summary.",
+			"If nothing is new, do nothing. Otherwise write the updated `team/digests/<YYYY-MM-DD>.md` and `team/KNOWLEDGE.md` strictly from the returned prompt and post a concise 1-line summary.",
 		firstNonEmptyTrimmed(teamName, "Team"), teamProject,
 	)
 }
@@ -545,8 +538,7 @@ func parseCrewTeamDigestBriefingJSON(raw string) *crewTeamDigestBriefing {
 		return nil
 	}
 	out := &crewTeamDigestBriefing{
-		DecisionsAdded: max(0, in.DecisionsAdded),
-		FactsAdded:     max(0, in.FactsAdded),
+		FactsAdded: max(0, in.FactsAdded),
 	}
 	for _, item := range in.NeedsAttention {
 		text := strings.TrimSpace(item.Text)
@@ -607,43 +599,6 @@ func parseCrewTeamDigestBriefingJSON(raw string) *crewTeamDigestBriefing {
 	return out
 }
 
-// extractCrewTeamRecentDecisions pulls up to limit top-level decision headings and their first
-// bullet from team/DECISIONS.md on the backend so Team Hub does not scrape Markdown (#5703).
-func extractCrewTeamRecentDecisions(markdown string, limit int) []crewTeamDecisionPreview {
-	if strings.TrimSpace(markdown) == "" || limit <= 0 {
-		return nil
-	}
-	var out []crewTeamDecisionPreview
-	var cur *crewTeamDecisionPreview
-	for _, raw := range strings.Split(markdown, "\n") {
-		line := strings.TrimSpace(raw)
-		if strings.HasPrefix(line, "## ") {
-			if cur != nil {
-				out = append(out, *cur)
-				if len(out) >= limit {
-					cur = nil
-					break
-				}
-			}
-			title := strings.TrimSpace(strings.TrimPrefix(line, "## "))
-			if title != "" {
-				cur = &crewTeamDecisionPreview{Title: title}
-			} else {
-				cur = nil
-			}
-			continue
-		}
-		if cur != nil && cur.Detail == "" && strings.HasPrefix(line, "-") {
-			detail := strings.TrimSpace(strings.TrimPrefix(line, "-"))
-			cur.Detail = strings.ReplaceAll(detail, "**", "")
-		}
-	}
-	if cur != nil && len(out) < limit {
-		out = append(out, *cur)
-	}
-	return out
-}
-
 func (api *StreamingAPI) buildCrewTeamDigestView(ctx context.Context, t crewTeam, people []crewTeamAgentsPerson, viewer, wantDate string) crewTeamDigestView {
 	cfg := readCrewTeamDigestConfig(t.ProjectID)
 	placement := crewTeamDigestPlacementOf(t, people, cfg)
@@ -671,33 +626,25 @@ func (api *StreamingAPI) buildCrewTeamDigestView(ctx context.Context, t crewTeam
 		}
 	}
 
-	decisionsContent, _ := committedTeamFile(t.ProjectID, crewTeamDecisionsFile)
-	decisionsHash := committedTeamFileHash(t.ProjectID, crewTeamDecisionsFile)
-	recentDecisions := extractCrewTeamRecentDecisions(decisionsContent, 4)
 	instructions := readCrewTeamDigestInstructions(t.ProjectID)
 	knowledge := readCrewTeamKnowledgeFileView(t.ProjectID)
 	own := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
 
 	return crewTeamDigestView{
-		ProjectID:        t.ProjectID,
-		TeamName:         firstNonEmptyTrimmed(t.Name, "Team"),
-		GeneratedAt:      time.Now().UTC().Format(time.RFC3339),
-		Config:           cfg,
-		Placement:        placement,
-		Counts:           counts,
-		SelectedDate:     selectedDate,
-		DigestPath:       digestPath,
-		DigestContent:    digestContent,
-		DigestBriefing:   digestBriefing,
-		AvailableDates:   entries,
-		DecisionsPath:    crewTeamDecisionsFile,
-		DecisionsContent: decisionsContent,
-		DecisionsBytes:   len(decisionsContent),
-		DecisionsHash:    decisionsHash,
-		RecentDecisions:  recentDecisions,
-		Instructions:     instructions,
-		Knowledge:        knowledge,
-		OwnAgents:        own,
+		ProjectID:      t.ProjectID,
+		TeamName:       firstNonEmptyTrimmed(t.Name, "Team"),
+		GeneratedAt:    time.Now().UTC().Format(time.RFC3339),
+		Config:         cfg,
+		Placement:      placement,
+		Counts:         counts,
+		SelectedDate:   selectedDate,
+		DigestPath:     digestPath,
+		DigestContent:  digestContent,
+		DigestBriefing: digestBriefing,
+		AvailableDates: entries,
+		Instructions:   instructions,
+		Knowledge:      knowledge,
+		OwnAgents:      own,
 	}
 }
 
@@ -1130,7 +1077,7 @@ func buildCrewTeamDigestPrompt(
 	since, until time.Time,
 	needsAttention []string,
 	collected []crewTeamDigestCollectedPerson,
-	existingDecisions, existingKnowledge string,
+	existingKnowledge string,
 ) string {
 	digestPath := crewTeamDigestsDir + "/" + dateStr + ".md"
 	briefingPath := crewTeamDigestsDir + "/" + dateStr + ".json"
@@ -1152,11 +1099,10 @@ func buildCrewTeamDigestPrompt(
 	b.WriteString("   - `## Needs attention` (omit if none): `- <short line> <source>`\n")
 	b.WriteString("   - `## Highlights`: 2-4 top bullets with `<source>`\n")
 	b.WriteString("   - `## <Person>` (append ` · Summaries only` if all their agents are Summaries only): `- **Done:** ... <source>`, `- **In progress:** ... <source>`, `- **Blocked:** ... <source>` (omit empty kinds)\n")
-	b.WriteString("   - `## Added today`: `- **N decisions** to team/DECISIONS.md` and `- **M facts** to team/KNOWLEDGE.md`\n")
-	fmt.Fprintf(&b, "2. `%s` — Matching structured JSON for the Team Hub Briefing cards (plain text, `https://` links only): `{\"needs_attention\":[{\"badge\":\"Overlap|CI / Deploy|Blocked|Attention\",\"text\":\"...\",\"agent\":\"optional\",\"links\":[{\"label\":\"PR #1\",\"url\":\"https://...\"}]}],\"highlights\":[{\"title\":\"...\",\"detail\":\"optional\",\"agent\":\"optional\",\"links\":[]}],\"people\":[{\"name\":\"...\",\"items\":[{\"status\":\"done|in_progress|blocked|note\",\"text\":\"...\",\"agent\":\"optional\",\"links\":[]}]}],\"decisions_added\":0,\"facts_added\":0}`.\n", briefingPath)
-	fmt.Fprintf(&b, "3. `%s` — New team decisions, newest first (`## %s — <Title>` with `Who`, `When`, `Source` bullets). Merge duplicates with existing entries.\n", crewTeamDecisionsFile, dateStr)
-	fmt.Fprintf(&b, "4. `%s` — Durable team knowledge base (facts, how-tos, architecture, conventions, resolved root causes, gotchas). Merge into existing topics and keep entries concise.\n\n", crewTeamKnowledgeFile)
-	b.WriteString("End your final reply with one exact summary line: `Digest complete: <N> decisions, <M> facts`.\n\n")
+	b.WriteString("   - `## Added today`: `- **M facts** to team/KNOWLEDGE.md`\n")
+	fmt.Fprintf(&b, "2. `%s` — Matching structured JSON for the Team Hub Briefing cards (plain text, `https://` links only): `{\"needs_attention\":[{\"badge\":\"Overlap|CI / Deploy|Blocked|Attention\",\"text\":\"...\",\"agent\":\"optional\",\"links\":[{\"label\":\"PR #1\",\"url\":\"https://...\"}]}],\"highlights\":[{\"title\":\"...\",\"detail\":\"optional\",\"agent\":\"optional\",\"links\":[]}],\"people\":[{\"name\":\"...\",\"items\":[{\"status\":\"done|in_progress|blocked|note\",\"text\":\"...\",\"agent\":\"optional\",\"links\":[]}]}],\"facts_added\":0}`.\n", briefingPath)
+	fmt.Fprintf(&b, "3. `%s` — Durable team knowledge base (facts, how-tos, architecture, conventions, resolved root causes, gotchas). Merge into existing topics and keep entries concise.\n\n", crewTeamKnowledgeFile)
+	b.WriteString("End your final reply with one exact summary line: `Digest complete: <M> facts`.\n\n")
 
 	customInst := readCrewTeamDigestInstructions(t.ProjectID)
 	appendCrewTeamDigestInstructions(&b, customInst, true)
@@ -1166,13 +1112,6 @@ func buildCrewTeamDigestPrompt(
 		t.ProjectID, customInst.Exists, customInst.Bytes, customInst.Truncated,
 	)
 
-	if strings.TrimSpace(existingDecisions) != "" {
-		excerpt := existingDecisions
-		if len(excerpt) > 6000 {
-			excerpt = excerpt[:6000] + "\n...[older decisions omitted]..."
-		}
-		fmt.Fprintf(&b, "Existing `%s` (newest first):\n```markdown\n%s\n```\n\n", crewTeamDecisionsFile, strings.TrimSpace(excerpt))
-	}
 	if strings.TrimSpace(existingKnowledge) != "" {
 		excerpt := existingKnowledge
 		const knowledgeExcerptMax = 8000
@@ -1275,15 +1214,14 @@ func buildCrewTeamDigestPrompt(
 	return crewTeamFitOneMessage(b.String(), crewTeamDigestMaxPromptRunes)
 }
 
-var crewTeamDigestCountsRe = regexp.MustCompile(`(?i)(\d+)\s+decisions?.*?(\d+)\s+facts?`)
+var crewTeamDigestCountsRe = regexp.MustCompile(`(?i)(\d+)\s+facts?`)
 
-func parseCrewTeamDigestReplyCounts(reply string) (decisions, facts int) {
+func parseCrewTeamDigestReplyCounts(reply string) (facts int) {
 	m := crewTeamDigestCountsRe.FindStringSubmatch(reply)
-	if len(m) == 3 {
-		decisions, _ = strconv.Atoi(m[1])
-		facts, _ = strconv.Atoi(m[2])
+	if len(m) == 2 {
+		facts, _ = strconv.Atoi(m[1])
 	}
-	return decisions, facts
+	return facts
 }
 
 func (api *StreamingAPI) startCrewTeamDigestRun(ctx context.Context, claims *UserClaims, t crewTeam, people []crewTeamAgentsPerson, force bool) <-chan struct{} {
@@ -1348,7 +1286,6 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 			c.LastRunStatus = "nothing_new"
 			c.LastRunAgents = 0
 			c.LastRunTurns = 0
-			c.LastDecisionsAdded = 0
 			c.LastFactsAdded = 0
 			c.LastRunDurationMs = durMs
 			c.ActiveRunID, c.ActiveInboxID, c.ActiveMessageID = "", "", ""
@@ -1359,9 +1296,8 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 		return
 	}
 
-	existingDecisions, _ := committedTeamFile(t.ProjectID, crewTeamDecisionsFile)
 	existingKnowledge, _ := committedTeamKnowledge(t.ProjectID)
-	prompt := buildCrewTeamDigestPrompt(t, dateStr, since, until, needsAttention, collected, existingDecisions, existingKnowledge)
+	prompt := buildCrewTeamDigestPrompt(t, dateStr, since, until, needsAttention, collected, existingKnowledge)
 
 	// Pick runner: online project agent first, else caller's idle own shared agent.
 	cfg := readCrewTeamDigestConfig(t.ProjectID)
@@ -1494,7 +1430,7 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 			return
 		}
 		if reply != "" {
-			decisionsAdded, factsAdded := parseCrewTeamDigestReplyCounts(reply)
+			factsAdded := parseCrewTeamDigestReplyCounts(reply)
 			durMs := time.Since(started).Milliseconds()
 			_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
 				if c.ActiveRunID != runID {
@@ -1505,13 +1441,12 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 				c.LastRunDate = dateStr
 				c.LastRunAgents = agentsRead
 				c.LastRunTurns = turnsRead
-				c.LastDecisionsAdded = decisionsAdded
 				c.LastFactsAdded = factsAdded
 				c.LastRunDurationMs = durMs
 				c.ActiveRunID, c.ActiveInboxID, c.ActiveMessageID = "", "", ""
 			})
-			log.Printf("[TEAM_DIGEST] project=%s run=%s event=done agents_read=%d turns_read=%d decisions_added=%d facts_added=%d skipped_private=%d skipped_only_me=%d duration_ms=%d",
-				t.ProjectID, runID, agentsRead, turnsRead, decisionsAdded, factsAdded, skippedPrivate, skippedOnlyMe, durMs)
+			log.Printf("[TEAM_DIGEST] project=%s run=%s event=done agents_read=%d turns_read=%d facts_added=%d skipped_private=%d skipped_only_me=%d duration_ms=%d",
+				t.ProjectID, runID, agentsRead, turnsRead, factsAdded, skippedPrivate, skippedOnlyMe, durMs)
 			publishCrewPanelChanged(t.ProjectID)
 			return
 		}

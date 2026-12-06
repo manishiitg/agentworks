@@ -782,7 +782,6 @@ export function TeamCatchUpModal({
                 <p className="text-[11px] text-muted-foreground">
                   {ask.writer_name ? `${ask.writer_name} checked ` : 'Your agent checked '}
                   {ask.digests_included} {ask.digests_included === 1 ? 'digest' : 'digests'}
-                  {ask.has_decisions ? ' · team/DECISIONS.md' : ''}
                   {ask.has_knowledge ? ' · team/KNOWLEDGE.md' : ''}
                   {ask.whole_chat_agents > 0 ? ` · ${ask.whole_chat_agents} Whole-chat ${ask.whole_chat_agents === 1 ? 'agent' : 'agents'} available` : ''}
                 </p>

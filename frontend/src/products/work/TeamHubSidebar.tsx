@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Folder } from 'lucide-react'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
-import { openCrewFilesFolder, type CrewTeamSection } from './MacSharedAgents'
+import { openCrewFilesFolder } from './MacSharedAgents'
 import { teamFailure, teamRequest, type TeamDigestView, type TeamTarget } from './teamApi'
 
 const KNOWLEDGE_PATH = 'team/KNOWLEDGE.md'
@@ -13,7 +13,6 @@ export function TeamHubSidebar({
   digest,
   sharedFolder,
   syncLine,
-  onSelectTab,
   onReloadDigest,
 }: {
   target: TeamTarget
@@ -21,15 +20,12 @@ export function TeamHubSidebar({
   digest: TeamDigestView | null
   sharedFolder?: string
   syncLine?: string
-  onSelectTab: (tab: CrewTeamSection) => void
   onReloadDigest: () => Promise<void>
 }) {
   const [editingKnowledge, setEditingKnowledge] = useState(false)
   const [knowledgeDraft, setKnowledgeDraft] = useState('')
   const [savingKnowledge, setSavingKnowledge] = useState(false)
   const [knowledgeNotice, setKnowledgeNotice] = useState('')
-
-  const recentDecisions = digest?.recent_decisions || []
 
   const saveKnowledge = async () => {
     setSavingKnowledge(true)
@@ -57,31 +53,6 @@ export function TeamHubSidebar({
 
   return (
     <div className="min-w-0 space-y-4">
-      <section aria-label="Recent decisions" className="space-y-2.5 rounded-xl border border-border bg-card p-4">
-        <div className="flex items-center gap-2">
-          <h3 className="flex-1 text-sm font-semibold text-foreground">Recent decisions</h3>
-          <button
-            type="button"
-            onClick={() => onSelectTab('decisions')}
-            className="rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            See all
-          </button>
-        </div>
-        {recentDecisions.length === 0 ? (
-          <p className="text-xs text-muted-foreground">No decisions recorded in <code>team/DECISIONS.md</code> yet.</p>
-        ) : (
-          <div className="divide-y divide-border">
-            {recentDecisions.map((d, idx) => (
-              <div key={idx} className="py-2 first:pt-0 last:pb-0">
-                <p className="text-xs font-medium text-foreground">{d.title}</p>
-                {d.detail && <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{d.detail}</p>}
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
       <section aria-label="Team knowledge" className="space-y-2.5 rounded-xl border border-border bg-card p-4">
         <div className="flex items-center gap-2">
           <h3 className="flex-1 text-sm font-semibold text-foreground">Team knowledge</h3>

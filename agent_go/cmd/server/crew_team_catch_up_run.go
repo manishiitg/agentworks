@@ -1651,12 +1651,7 @@ func buildDeepCatchUpPrompt(
 		}
 	}
 
-	// Team knowledge (#5220): include committed team/DECISIONS.md and team/KNOWLEDGE.md so Catch me up uses them first.
-	if decisionsText, ok := crewTeamAskCommittedFile(t.ProjectID, crewTeamDecisionsFile); ok && strings.TrimSpace(decisionsText) != "" {
-		b.WriteString("\n### Team decisions (`team/DECISIONS.md`)\n")
-		b.WriteString(crewTeamClip(strings.TrimSpace(decisionsText), 2500))
-		b.WriteString("\n")
-	}
+	// Team knowledge (#5220, #6033): include committed team/KNOWLEDGE.md so Catch me up uses it first.
 	if knowledgeText, ok := crewTeamAskCommittedFile(t.ProjectID, crewTeamKnowledgeFile); ok && strings.TrimSpace(knowledgeText) != "" {
 		b.WriteString("\n### Team knowledge (`team/KNOWLEDGE.md`)\n")
 		b.WriteString(crewTeamClip(strings.TrimSpace(knowledgeText), 2500))

@@ -131,7 +131,6 @@ export interface TeamAskTeamRun {
   digests_included: number;
   duration_ms?: number;
   error?: string;
-  has_decisions?: boolean;
   has_knowledge?: boolean;
   id: string;
   inbox_id?: string;
@@ -262,7 +261,6 @@ export interface TeamDigestConfig {
   cadence: TeamDigestCadence;
   cron_expression: string;
   enabled: boolean;
-  last_decisions_added?: number;
   last_facts_added?: number;
   last_run_agents?: number;
   last_run_at?: string;
@@ -318,10 +316,6 @@ export interface TeamDigestView {
   available_dates: TeamDigestEntry[];
   config: TeamDigestConfig;
   counts: TeamDigestCounts;
-  decisions_bytes: number;
-  decisions_content?: string;
-  decisions_hash?: string;
-  decisions_path: string;
   digest_briefing?: TeamDigestBriefing;
   digest_content?: string;
   digest_path?: string;
@@ -333,12 +327,10 @@ export interface TeamDigestView {
   own_agents?: TeamCatchUpOwnAgent[];
   placement: TeamDigestPlacement;
   project_id: string;
-  recent_decisions?: TeamDecisionPreview[];
   selected_date?: string;
   team_name: string;
 }
 export interface TeamDigestBriefing {
-  decisions_added?: number;
   facts_added?: number;
   highlights?: TeamDigestHighlightItem[];
   needs_attention?: TeamDigestAttentionItem[];
@@ -378,10 +370,6 @@ export interface TeamKnowledgeFile {
   hash?: string;
   modified_at?: string;
   path: string;
-}
-export interface TeamDecisionPreview {
-  detail?: string;
-  title: string;
 }
 export interface TeamFolderListing {
   bytes: number;

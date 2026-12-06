@@ -20,7 +20,7 @@ import (
 //   carry owner_guidance, and trigger the mandatory top-level privacy_notice.
 // - Private teammate agents are never read (counted only in visibility.private_agents).
 // - Only-me teammate agents are never read, listed in live, or counted in visibility.
-// - Digest and multi-line DECISIONS.md sections match person + query cleanly.
+// - Digest and multi-line KNOWLEDGE.md sections match person + query cleanly.
 // - Browse mode skips pre-digest turns when a digest exists and enforces the 16 KB response budget.
 func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
@@ -116,8 +116,8 @@ func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 		switch rel {
 		case "team/digests/2026-12-03.md":
 			return "# Team summary · 2026-12-03\n\n## Highlights\n- Billing webhook retries shipped by asha [PR #410](https://example.com/pr/410)\n- Search indexing tuned by ravi\n\n## asha\n- **Done:** Updated billing invoice retry backoff [PR #410](https://example.com/pr/410)\n\n## ravi\n- **Done:** Checked billing alerts\n", true
-		case crewTeamDecisionsFile:
-			return "# Team Decisions\n\n## 2026-12-03 — Keep billing retries idempotent\n- **Who:** asha\n- **Summary:** Enforce idempotency keys on billing webhooks.\n", true
+		case crewTeamKnowledgeFile:
+			return "# Team Knowledge\n\n## 2026-12-03 — Keep billing retries idempotent\n- **Who:** asha\n- **Summary:** Enforce idempotency keys on billing webhooks.\n", true
 		}
 		return "", false
 	}
@@ -241,7 +241,7 @@ func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 		t.Fatalf("summaries_only must not search tool output lines, got chats=%+v notice=%q", toolOnlyReply.Chats, toolOnlyReply.PrivacyNotice)
 	}
 
-	// 4. Person-scoped search matches Asha's digest + multi-line DECISIONS.md without Ravi's hits, and omits PrivacyNotice.
+	// 4. Person-scoped search matches Asha's digest + multi-line KNOWLEDGE.md without Ravi's hits, and omits PrivacyNotice.
 	ashaReply, err := api.crewTeamSearchFor(context.Background(), team, people, reachRows, live, "owner", "asha", "billing", false, "7d", "")
 	if err != nil {
 		t.Fatalf("person-scoped search failed: %v", err)
@@ -250,7 +250,7 @@ func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 		t.Fatalf("unexpected privacy_notice when no summaries_only hit returned: %q", ashaReply.PrivacyNotice)
 	}
 	if len(ashaReply.Digests) == 0 || len(ashaReply.Knowledge) == 0 {
-		t.Fatalf("expected both digest and multi-line DECISIONS.md hits for asha+billing, got digests=%+v knowledge=%+v", ashaReply.Digests, ashaReply.Knowledge)
+		t.Fatalf("expected both digest and multi-line KNOWLEDGE.md hits for asha+billing, got digests=%+v knowledge=%+v", ashaReply.Digests, ashaReply.Knowledge)
 	}
 	for _, d := range ashaReply.Digests {
 		if strings.Contains(strings.ToLower(d.Section), "ravi") || strings.Contains(strings.ToLower(d.Text), "ravi") {
@@ -286,7 +286,7 @@ func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 // Protects #5597 cross-team search (GET /api/crew-teams/all/search):
 // - Unauthenticated callers and single-Crew scoped tokens (AllCrews=false) are refused with 403.
 // - Non-member Teams are strictly excluded (never listed in active_teams or quiet_teams, not counted in teams_checked).
-// - Browse mode separates active Teams from quiet Teams (old DECISIONS.md alone does not mark a quiet Team active),
+// - Browse mode separates active Teams from quiet Teams (old KNOWLEDGE.md alone does not mark a quiet Team active),
 //   while query mode searches knowledge across all admitted Teams.
 // - Summaries-only hits trigger top-level privacy_notice and strip turn/address/tools; Private chats stay unread;
 //   teammate Only-me agents stay invisible.
@@ -402,11 +402,11 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 
 	crewTeamSearchDigestListFn = func(p string) []crewTeamDigestEntry { return nil }
 	crewTeamSearchFileFn = func(p, rel string) (string, bool) {
-		if p == projBeta && rel == crewTeamDecisionsFile {
-			return "# Team Decisions\n\n## 2026-11-20 — Database migration checklist\n- **Who:** asha\n- **Summary:** Run dry-run migration before deploy.\n", true
+		if p == projBeta && rel == crewTeamKnowledgeFile {
+			return "# Team Knowledge\n\n## 2026-11-20 — Database migration checklist\n- **Who:** asha\n- **Summary:** Run dry-run migration before deploy.\n", true
 		}
-		if p == projGamma && rel == crewTeamDecisionsFile {
-			return "# Team Decisions\n\n## 2026-12-04 — Secret gamma migration\n- **Summary:** Must never leak to non-member.\n", true
+		if p == projGamma && rel == crewTeamKnowledgeFile {
+			return "# Team Knowledge\n\n## 2026-12-04 — Secret gamma migration\n- **Summary:** Must never leak to non-member.\n", true
 		}
 		return "", false
 	}
@@ -544,7 +544,7 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 		t.Fatal("agent search lost the summaries_only text it must summarise")
 	}
 
-	// 4. Query mode (query=migration): matches Beta's DECISIONS.md so Beta becomes active, Gamma still excluded.
+	// 4. Query mode (query=migration): matches Beta's KNOWLEDGE.md so Beta becomes active, Gamma still excluded.
 	qRec := doReq("/api/crew-teams/all/search?query=migration&since=7d", managerClaims)
 	if qRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for query search, got %d: %s", qRec.Code, qRec.Body.String())

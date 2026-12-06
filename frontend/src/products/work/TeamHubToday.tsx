@@ -22,7 +22,7 @@ import {
 
 /**
  * Expanded Team Hub › Today (#5666, #5703):
- * Coordinates Team search, Daily digest summary, Live team board, Recent decisions,
+ * Coordinates Team search, Daily digest summary, Live team board, Team knowledge, and Shared files.
  * Team knowledge, Shared Team files, and Catch me up via focused subcomponents.
  */
 export function TeamHubToday({
@@ -160,7 +160,6 @@ export function TeamHubToday({
           digest={digest}
           sharedFolder={sharedFolder}
           syncLine={view.sync?.line}
-          onSelectTab={onSelectTab}
           onReloadDigest={() => loadDigest()}
         />
       </div>

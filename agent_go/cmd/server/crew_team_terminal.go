@@ -159,7 +159,7 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 				instructions = strings.TrimSpace(instructions + "\n\n" + section)
 			}
 		}
-		// Team knowledge pointer (#5220): one short pointer line to team/DECISIONS.md and team/KNOWLEDGE.md.
+		// Team knowledge pointer (#5220, #6033): one short pointer line to team/KNOWLEDGE.md.
 		instructions = strings.TrimSpace(instructions + "\n\n" + projectinstructions.TeamKnowledgePointer())
 	}
 

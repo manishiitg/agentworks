@@ -83,17 +83,8 @@ func (api *StreamingAPI) crewTeamKit(ctx context.Context, claims *UserClaims, pr
 		}
 		view.Items = append(view.Items, item)
 	}
-	// Team knowledge (#5220): team/DECISIONS.md (main) and team/KNOWLEDGE.md (facts, how-tos, gotchas),
+	// Team knowledge (#5220, #6033): team/KNOWLEDGE.md (facts, how-tos, gotchas),
 	// written by the daily digest and editable by anyone in the Team; read by agents when relevant.
-	if allowed(crewTeamDecisionsFile) {
-		item := crewKitItem{Section: "knowledge", Kind: "knowledge", ID: crewTeamDecisionsFile, Name: "Decisions", Everyone: true, Mine: "auto"}
-		if v, ok := state.Versions[crewTeamDecisionsFile]; ok && v.File != nil {
-			item.Line, item.By, item.ByVerb, item.At = "Team decisions (who, when, source) written by the daily digest or by hand.", label(v.Author), "Updated by", v.ModifiedAt
-		} else {
-			item.Line = "None yet. Written by the Daily team digest or added by anyone in the Team."
-		}
-		view.Items = append(view.Items, item)
-	}
 	if allowed(crewTeamKnowledgeFile) {
 		item := crewKitItem{Section: "knowledge", Kind: "knowledge", ID: crewTeamKnowledgeFile, Name: "Knowledge base", Everyone: true, Mine: "auto"}
 		if v, ok := state.Versions[crewTeamKnowledgeFile]; ok && v.File != nil {

@@ -721,22 +721,15 @@ func crewTeamSearchCollectDigests(projectID string, w crewTeamChatWindow, now ti
 
 func crewTeamSearchCollectKnowledge(projectID string, matcher *crewTeamSearchMatcher, personTokens []string, browse bool) []crewTeamSearchDocHit {
 	const knowledgeBudget = 8
-	var hits []crewTeamSearchDocHit
-	for _, rel := range []string{crewTeamDecisionsFile, crewTeamKnowledgeFile} {
-		if len(hits) >= knowledgeBudget {
-			break
-		}
-		content, ok := crewTeamSearchReadFile(projectID, rel)
-		if !ok || strings.TrimSpace(content) == "" {
-			continue
-		}
-		limit := knowledgeBudget - len(hits)
-		if browse && rel != crewTeamDecisionsFile && len(personTokens) == 0 {
-			limit = min(limit, 3)
-		}
-		hits = append(hits, crewTeamSearchScanMarkdown(rel, "", content, matcher, personTokens, browse, limit)...)
+	content, ok := crewTeamSearchReadFile(projectID, crewTeamKnowledgeFile)
+	if !ok || strings.TrimSpace(content) == "" {
+		return nil
 	}
-	return hits
+	limit := knowledgeBudget
+	if browse && len(personTokens) == 0 {
+		limit = min(limit, 3)
+	}
+	return crewTeamSearchScanMarkdown(crewTeamKnowledgeFile, "", content, matcher, personTokens, browse, limit)
 }
 
 type crewTeamSearchAgentTarget struct {

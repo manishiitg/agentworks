@@ -73,7 +73,7 @@ function InstructionsText({ target }: { target: TeamTarget }) {
   return text ? <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 text-[11px]">{text}</pre> : <p className="text-muted-foreground">None yet. Anyone in the Team can add them by asking their agent.</p>
 }
 
-function KnowledgeFileEditor({ target, path, projectId, onChanged }: { target: TeamTarget; path: string; projectId: string; onChanged: (line: string) => void }) {
+function KnowledgeFileEditor({ target, path, onChanged }: { target: TeamTarget; path: string; onChanged: (line: string) => void }) {
   const [text, setText] = useState<string | null>()
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
@@ -113,8 +113,7 @@ function KnowledgeFileEditor({ target, path, projectId, onChanged }: { target: T
   return <div className="space-y-2">
     {text ? <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 text-[11px]">{text}</pre> : <p className="text-muted-foreground">None yet. The Daily team digest writes <code>{path}</code> automatically, or anyone in the Team can edit it.</p>}
     <div className="flex flex-wrap gap-2">
-      <button type="button" onClick={() => { setDraft(text || (path.endsWith('DECISIONS.md') ? '# Team Decisions\n\n' : '# Team Knowledge\n\n')); setEditing(true) }} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 hover:bg-muted"><Pencil className="h-3 w-3" aria-hidden="true" /> Edit {path}</button>
-      <button type="button" onClick={() => openCrewAccess(projectId, '', 'team', 'decisions')} className="rounded-lg border border-border px-2.5 py-1 text-muted-foreground hover:bg-muted hover:text-foreground">Open in Decisions tab</button>
+      <button type="button" onClick={() => { setDraft(text || '# Team Knowledge\n\n'); setEditing(true) }} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 hover:bg-muted"><Pencil className="h-3 w-3" aria-hidden="true" /> Edit {path}</button>
     </div>
   </div>
 }
@@ -144,7 +143,7 @@ function KitRow({ item, names, target, projectId, onChanged }: { item: TeamKitIt
     </button>
     {open && <div className="space-y-2 border-t border-border px-3 py-2.5 text-xs">
       {item.kind === 'instructions' && <InstructionsText target={target} />}
-      {item.kind === 'knowledge' && <KnowledgeFileEditor target={target} path={item.id} projectId={projectId} onChanged={onChanged} />}
+      {item.kind === 'knowledge' && <KnowledgeFileEditor target={target} path={item.id} onChanged={onChanged} />}
       {!!item.people?.length && <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5">{item.people.map(p => <li key={p.person_id} className={p.state === 'have' ? 'text-emerald-500' : p.state === 'missing' ? 'text-amber-500' : 'text-muted-foreground'}>
         {p.state === 'have' ? '✓' : p.state === 'missing' ? '–' : '?'} {names[p.person_id] || 'Someone'}{p.total ? ` · ${p.done ?? 0} of ${p.total}` : p.state === 'unknown' ? ' · not checked yet' : ''}</li>)}</ul>}
       <div className="flex flex-wrap gap-2">
@@ -172,7 +171,7 @@ function ByPerson({ view }: { view: TeamKitView }) {
   </div>
 }
 
-export function TeamKit({ target, projectId, list, refreshKey, folder, tabView, onSelectTab }: { target: TeamTarget; projectId: string; list?: TeamSetupList; refreshKey: number; folder?: string; tabView?: TeamTabView; onSelectTab?: (tab: 'today' | 'people' | 'agents' | 'decisions' | 'sync' | 'setups') => void }) {
+export function TeamKit({ target, projectId, list, refreshKey, folder, tabView, onSelectTab }: { target: TeamTarget; projectId: string; list?: TeamSetupList; refreshKey: number; folder?: string; tabView?: TeamTabView; onSelectTab?: (tab: 'today' | 'people' | 'agents' | 'sync' | 'setups') => void }) {
   const { view, error } = useTeamKit(target, refreshKey)
   const [filter, setFilter] = useState<Filter>('all')
   const [byPerson, setByPerson] = useState(false)

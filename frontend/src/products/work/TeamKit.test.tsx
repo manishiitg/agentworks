@@ -17,7 +17,6 @@ afterEach(async()=>{await act(async()=>root.render(null));localStorage.clear();v
 it('shows who has each item and sends Apply and Connect to the person own agent',async()=>{
  vi.mocked(teamKit).mockResolvedValue({people:[{person_id:'me',name:'Me',you:true},{person_id:'peer',name:'Colleague'}],have:1,total:2,missing:1,apply_ask:'Set me up with the Team kit.',items:[
   {section:'instructions',kind:'instructions',id:'TEAM_INSTRUCTIONS.md',name:'Team instructions',everyone:true,mine:'auto',by:'Owner',by_verb:'Changed by'},
-  {section:'knowledge',kind:'knowledge',id:'team/DECISIONS.md',name:'Decisions',everyone:true,mine:'auto'},
   {section:'knowledge',kind:'knowledge',id:'team/KNOWLEDGE.md',name:'Knowledge base',everyone:true,mine:'auto'},
   {section:'tools',kind:'key',id:'key:EXAMPLE_KEY',name:'EXAMPLE_KEY',everyone:true,mine:'auto'},
   {section:'tools',kind:'sign_in',id:'sign_in:example',name:'Example app',mine:'missing',people:[{person_id:'me',state:'missing'},{person_id:'peer',state:'have'}]},
