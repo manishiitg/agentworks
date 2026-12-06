@@ -164,8 +164,7 @@ func claudeMirrorLandlockReads(policy *llmtypes.CLISecurityPolicy, workingDir st
 func claudeLandlockReads(args []string, workingDir string) []string {
 	read := clisandbox.ArgFilePaths(args)
 	configs := append(append([]string(nil), read...), filepath.Join(workingDir, ".mcp.json"))
-	read = append(read, clisandbox.MCPCommandPaths(configs)...)
-	read = append(read, clisandbox.JSONFilePaths(configs)...)
+	read = append(read, clisandbox.ConfigFilePaths(configs)...)
 	return append(read, filepath.Join(os.TempDir(), "claude-code-hooks"))
 }
 
