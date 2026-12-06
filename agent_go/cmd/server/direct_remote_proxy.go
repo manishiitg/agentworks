@@ -9,7 +9,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -93,11 +93,13 @@ func (m *directRemoteManager) wrapTunnelHandler(next http.Handler) http.Handler 
 		// 6. Track last-seen timestamp for signed-in remote devices.
 		m.touchDeviceFromRequest(r)
 
-		// 7. Source-dev fallback: when running from source without built static/index.html,
-		// reverse-proxy non-API frontend requests to the local dev server (never redirect
-		// the phone to http://127.0.0.1:<vitePort>).
+		// 7. Source-dev frontend proxy: when AGENTWORKS_CLI_BROWSER_URL points to a
+		// separate local dev server (e.g. Vite on 127.0.0.1:51733), reverse-proxy
+		// non-API frontend requests to it even if a stale static/index.html exists
+		// on disk (matching localFrontendRedirect), rewriting Host/Origin so Vite
+		// never rejects tunnel domains with 403.
 		if !strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/ws") && !strings.HasPrefix(p, "/d/") && !strings.HasPrefix(p, "/p/") {
-			if devProxy := directTunnelDevFrontendProxy(); devProxy != nil {
+			if devProxy := m.devFrontendProxy(); devProxy != nil {
 				devProxy.ServeHTTP(w, r)
 				return
 			}
@@ -138,25 +140,49 @@ func directTunnelBlockedPath(p string) bool {
 		p == vaultMCPPath
 }
 
-func directTunnelDevFrontendProxy() http.Handler {
-	indexPath := filepath.Join(staticFrontendDir(), "index.html")
-	if _, err := os.Stat(indexPath); err == nil {
-		return nil
-	}
+func (m *directRemoteManager) devFrontendProxy() http.Handler {
+	m.mu.Lock()
+	backendPort := m.backendPort
+	tunnelPort := m.tunnelPort
+	m.mu.Unlock()
+	return directTunnelDevFrontendProxy(backendPort, tunnelPort)
+}
+
+func directTunnelDevFrontendProxy(backendPort, tunnelPort int) http.Handler {
 	raw := strings.TrimSpace(os.Getenv("AGENTWORKS_CLI_BROWSER_URL"))
 	if raw == "" {
 		return nil
 	}
 	target, err := url.Parse(raw)
-	if err != nil || target.Host == "" {
+	if err != nil || target.Host == "" || (target.Scheme != "http" && target.Scheme != "https") {
 		return nil
 	}
 	host := target.Hostname()
 	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
 		return nil
 	}
+	// Never proxy back to this server's own HTTP or tunnel port (packaged builds
+	// serve bundled static/ directly).
+	targetPort := target.Port()
+	if targetPort != "" {
+		if (backendPort > 0 && targetPort == strconv.Itoa(backendPort)) ||
+			(tunnelPort > 0 && targetPort == strconv.Itoa(tunnelPort)) {
+			return nil
+		}
+	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
+	defaultDirector := proxy.Director
+	targetOrigin := target.Scheme + "://" + target.Host
+	proxy.Director = func(req *http.Request) {
+		defaultDirector(req)
+		// Rewrite Host so Vite 6's allowedHosts check accepts tunnel domains.
+		req.Host = target.Host
+		if req.Header.Get("Origin") != "" {
+			req.Header.Set("Origin", targetOrigin)
+		}
+	}
+	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		log.Printf("[DIRECT_TUNNEL] event=dev_frontend_proxy_error target=%s path=%s err=%v", target.Host, r.URL.Path, err)
 		http.Error(w, "Local frontend preview is unavailable.", http.StatusBadGateway)
 	}
 	return proxy

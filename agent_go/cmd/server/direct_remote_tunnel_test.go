@@ -12,9 +12,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -438,5 +440,87 @@ func TestDirectRemoteCloudflaredDownloadChecksumVerification(t *testing.T) {
 	}
 	if !bytes.Equal(gotBytes, fakeBinaryBytes) {
 		t.Fatalf("installed binary content mismatch")
+	}
+}
+
+func TestDirectRemoteDevFrontendProxyOverridesStaleStaticAndRewritesHost(t *testing.T) {
+	router, mgr, _ := setupDirectRemoteTestRouter(t)
+
+	// Simulate a stale static/index.html on disk (without assets/) as found in source checkouts.
+	staleStaticDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(staleStaticDir, "index.html"), []byte("<html>stale-static</html>"), 0o644); err != nil {
+		t.Fatalf("write stale index.html: %v", err)
+	}
+	t.Setenv("STATIC_DIR", staleStaticDir)
+	t.Setenv("CAPLAYER_SERVICE_URL", "http://127.0.0.1:18745")
+
+	// Mock Vite 6 dev server that enforces Host == target.Host (403 on tunnel hosts).
+	var expectedHost string
+	mockVite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != expectedHost {
+			http.Error(w, "Blocked request. This host is not allowed.", http.StatusForbidden)
+			return
+		}
+		if r.Header.Get("Origin") != "" && r.Header.Get("Origin") != "http://"+expectedHost {
+			http.Error(w, "Unexpected origin: "+r.Header.Get("Origin"), http.StatusForbidden)
+			return
+		}
+		if r.URL.Path == "/src/main.tsx" {
+			w.Header().Set("Content-Type", "text/javascript")
+			_, _ = w.Write([]byte("console.log('vite-dev-ok')"))
+			return
+		}
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<html><script type=\"module\" src=\"/src/main.tsx\"></script></html>"))
+	}))
+	defer mockVite.Close()
+	parsedVite, err := url.Parse(mockVite.URL)
+	if err != nil {
+		t.Fatalf("parse mockVite URL: %v", err)
+	}
+	expectedHost = parsedVite.Host
+	t.Setenv("AGENTWORKS_CLI_BROWSER_URL", mockVite.URL)
+
+	tunnelHandler := mgr.wrapTunnelHandler(router)
+
+	// 1. Root page proxies to Vite even though stale static/index.html exists, with Host/Origin rewritten.
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "amber-cedar-4821.trycloudflare.com"
+	req.Header.Set("Origin", "https://amber-cedar-4821.trycloudflare.com")
+	rec := httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/src/main.tsx") {
+		t.Fatalf("expected proxied Vite index.html (200), got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Vite JS module loads with 200 text/javascript.
+	req = httptest.NewRequest(http.MethodGet, "/src/main.tsx", nil)
+	req.Host = "amber-cedar-4821.trycloudflare.com"
+	rec = httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "vite-dev-ok") {
+		t.Fatalf("expected proxied Vite JS module (200), got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. /runtime-config.js is still intercepted by tunnel middleware with relative URLs and no loopback gatewayUrl.
+	req = httptest.NewRequest(http.MethodGet, "/runtime-config.js", nil)
+	req.Host = "amber-cedar-4821.trycloudflare.com"
+	rec = httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `apiBaseUrl: ""`) {
+		t.Fatalf("expected relative runtime-config.js, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "127.0.0.1:18745") {
+		t.Fatalf("tunnel runtime-config.js leaked loopback gatewayUrl:\n%s", rec.Body.String())
+	}
+
+	// 4. Self-proxy guard: if backendPort matches AGENTWORKS_CLI_BROWSER_URL's port, never proxy back to self.
+	vitePort, err := strconv.Atoi(parsedVite.Port())
+	if err != nil {
+		t.Fatalf("parse mockVite port: %v", err)
+	}
+	mgr.setBackendPort(vitePort)
+	if proxy := mgr.devFrontendProxy(); proxy != nil {
+		t.Fatalf("expected nil devFrontendProxy when backendPort equals AGENTWORKS_CLI_BROWSER_URL port")
 	}
 }

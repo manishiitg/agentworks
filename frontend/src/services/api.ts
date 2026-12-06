@@ -246,7 +246,7 @@ export function connectionApiBase(id: string): string {
 
 export function getLocalApiBaseUrl(): string {
   const runtime = getRuntimeConfig()
-  if (runtime.apiBaseUrl) {
+  if (typeof runtime.apiBaseUrl === 'string') {
     logResolvedUrlOnce('apiBaseUrl', { source: 'runtime-config', resolved: runtime.apiBaseUrl, runtime })
     return runtime.apiBaseUrl
   }

@@ -86,6 +86,7 @@ type directRemotePersistedConfig struct {
 type directRemoteManager struct {
 	mu          sync.Mutex
 	baseHandler http.Handler
+	backendPort int
 
 	status   string
 	method   string
@@ -129,6 +130,12 @@ func (m *directRemoteManager) setHandler(h http.Handler) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.baseHandler = h
+}
+
+func (m *directRemoteManager) setBackendPort(port int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.backendPort = port
 }
 
 func directRemoteDisabledByPolicy() bool {

@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DirectRemoteControlCard } from './DirectRemoteControlCard'
-import { directRemoteApi, type DirectRemoteStatusResponse } from '../../services/api'
+import { directRemoteApi, getLocalApiBaseUrl, type DirectRemoteStatusResponse } from '../../services/api'
 
 vi.mock('../../components/providers/ProvidersOverview', () => ({
   ConnectServerForm: () => <div data-testid="connect-server-form">Connect Server Form</div>,
@@ -259,6 +259,17 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
     } finally {
       await act(async () => root.unmount())
       vi.useRealTimers()
+    }
+  })
+
+  it('respects explicit empty apiBaseUrl from tunnel runtime-config even in DEV mode', () => {
+    const win = window as Window & { __APP_RUNTIME_CONFIG__?: { apiBaseUrl?: string } }
+    const prev = win.__APP_RUNTIME_CONFIG__
+    try {
+      win.__APP_RUNTIME_CONFIG__ = { apiBaseUrl: '' }
+      expect(getLocalApiBaseUrl()).toBe('')
+    } finally {
+      win.__APP_RUNTIME_CONFIG__ = prev
     }
   })
 })
