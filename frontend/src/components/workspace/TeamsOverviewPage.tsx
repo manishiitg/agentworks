@@ -5,6 +5,7 @@ import { Avatar, type AvatarFields } from '../ui/Avatar'
 import { CodingCliIcon } from '../chat/CodingCliIcon'
 import { timeAgo } from '../scheduler/scheduleRuns/helpers'
 import { openCrewTeam, useTeamCrews, type AdminPerson, type MonitorSource } from './TeamMonitor'
+import { useTeamMonitorInHeader } from './teamMonitorPref'
 import type { TeamLiveView } from './TeamLiveAgents'
 import { TeamOverviewDetails, type TeamOverviewPerson } from '../../products/work/TeamOverview'
 import { WorkContextChip } from '../../products/work/WorkContextChip'
@@ -110,6 +111,7 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
   const [view, setView] = useState<'team' | 'person' | 'company'>('team')
   const [catchUp, setCatchUp] = useState<{ target: TeamTarget; teamName: string; members?: CatchUpMemberOption[]; users?: string[] } | null>(null)
   const { sources, notice, people, summary, loading } = useTeamCrews(period)
+  const [showInHeader, setShowInHeader] = useTeamMonitorInHeader()
   const seen = new Set<string>()
   const cards: Card[] = []
   for (const source of sources) for (const crew of source.crews) {
@@ -147,6 +149,15 @@ export default function TeamsOverviewPage({ embedded = false }: { embedded?: boo
           <p className="min-w-0 flex-1 text-sm text-muted-foreground">{summary ? <>{lead.includes('working') ? <b className="font-semibold text-emerald-700 dark:text-emerald-400">{lead}</b> : lead}{rest.map(part => ` · ${part}`).join('')}</> : loading ? 'Loading Teams…' : 'Nothing happening in your Teams.'}</p>
           <Segmented label="Period" value={period} onChange={setPeriod} options={[['day', 'Today'], ['week', 'This week']]} />
           <Segmented label="Group" value={view} onChange={setView} options={[['team', 'By Team'], ['person', 'By person'], ...(company.length ? [['company', 'Company'] as ['company', string]] : [])]} />
+          <button
+            type="button"
+            aria-pressed={showInHeader}
+            onClick={() => setShowInHeader(!showInHeader)}
+            title={showInHeader ? 'Remove Team monitor pill from the top header (stays in Company › Teams)' : 'Pin Team monitor pill back to the top header'}
+            className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            {showInHeader ? 'Hide from top bar' : 'Show in top bar'}
+          </button>
         </div>
         {notice && <p role="status" className="mt-2 text-xs text-warning">{notice}</p>}
         <div className="-mt-2">

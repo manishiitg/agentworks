@@ -26,6 +26,7 @@ const root = createRoot(host)
 
 afterEach(async () => {
   await act(async () => root.render(null))
+  localStorage.clear()
   vi.clearAllMocks()
 })
 
@@ -78,4 +79,11 @@ it('shows people count, waiting-on-a-person badge, Open action, and hides standa
   expect(openBtn).toBeTruthy()
   await act(async () => openBtn.click())
   expect(openCrewTeam).toHaveBeenCalledWith('srv-1', 'team-proj')
+
+  const toggleBtn = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('top bar'))!
+  expect(toggleBtn().textContent?.trim()).toBe('Hide from top bar')
+  await act(async () => toggleBtn().click())
+  expect(toggleBtn().textContent?.trim()).toBe('Show in top bar')
+  await act(async () => toggleBtn().click())
+  expect(toggleBtn().textContent?.trim()).toBe('Hide from top bar')
 })

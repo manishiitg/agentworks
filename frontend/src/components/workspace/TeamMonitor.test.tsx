@@ -4,14 +4,15 @@ import {createPortal} from 'react-dom'
 import {createRoot} from 'react-dom/client'
 import {expect,it,vi} from 'vitest'
 import {TeamMonitor} from './TeamMonitor'
-const f=vi.hoisted(()=>({list:vi.fn(),request:vi.fn(),pairManage:vi.fn(),pairRequest:vi.fn(),draft:vi.fn(()=>true),openTeam:vi.fn(),openProject:vi.fn(),openInPlace:vi.fn(),openTeammate:vi.fn(),queueTeammate:vi.fn(),page:vi.fn(),ownSummary:{working:0,needsInput:0,stuck:0,totalCount:0},surface:{productSurface:'work',selectedWorkProjectId:'' as string|null}}))
+const f=vi.hoisted(()=>({list:vi.fn(),request:vi.fn(),pairManage:vi.fn(),pairRequest:vi.fn(),draft:vi.fn(()=>true),openTeam:vi.fn(),openProject:vi.fn(),openInPlace:vi.fn(),openTeammate:vi.fn(),queueTeammate:vi.fn(),page:vi.fn(),companyShow:vi.fn(),companySetOpen:vi.fn(),ownSummary:{working:0,needsInput:0,stuck:0,totalCount:0},surface:{productSurface:'work',selectedWorkProjectId:'' as string|null}}))
 vi.mock('../../stores/useAppStore',()=>({useAppStore:{getState:()=>({setAdminPage:f.page})}}))
+vi.mock('../../products/work/company/companyPageStore',()=>({useCompanyPageStore:{getState:()=>({show:f.companyShow,setOpen:f.companySetOpen})}}))
 vi.mock('../../stores/useProductSurfaceStore',()=>({useProductSurfaceStore:{getState:()=>f.surface}}))
 vi.mock('../../services/api',()=>({default:{get:f.list},getApiBaseUrl:()=>'',getAuthToken:()=>'',getDesktopApiBaseUrl:()=>'',getLocalApiBaseUrl:()=>'',agentApi:{listWorkspaceNavigation:vi.fn()}}))
 vi.mock('../../stores/useAuthStore',()=>({useAuthStore:(select:(s:unknown)=>unknown)=>select({user:{id:'viewer',allowed_products:['work']}})}))
 vi.mock('../../stores/useConnectedWorkStore',()=>({hasDesktopConnections:()=>false,useConnectedWorkPolling:()=>{},connectedLocations:()=>[],useConnectedWorkStore:()=>({connections:[]})}))
 vi.mock('../../hooks/useLiveRefetch',()=>({useLiveRefetch:()=>{}}))
-vi.mock('../../utils/chatIdentity',()=>({captureChatIdentity:()=>1,isChatIdentityCurrent:()=>true}))
+vi.mock('../../utils/chatIdentity',()=>({captureChatIdentity:()=>1,isChatIdentityCurrent:()=>true,getAccountScopedStorageKey:(k:string)=>k}))
 vi.mock('../../stores/useChatStore',()=>({useChatStore:{getState:()=>({addToast:vi.fn(),chatTabs:{},activeTabId:''}),subscribe:()=>()=>{}}}))
 vi.mock('../../stores/useWorkspaceConnectionStore',()=>({getRawActiveWorkspaceId:()=> 'local',getWorkspaceScopedStorageKey:(key:string)=>key,useWorkspaceConnectionStore:(select:(s:unknown)=>unknown)=>select({activeWorkspaceId:'local'})}))
 vi.mock('../../utils/desktopConnection',()=>({getRawActiveWorkspaceId:()=> 'local'}))
@@ -51,8 +52,8 @@ it('groups server-admitted working agents by Team, pins personal needs, and expa
   expect(f.openTeam).toHaveBeenLastCalledWith('crew','','team','agents')
   await act(async()=>host.querySelector('button')!.click())
   await act(async()=>button('Open overview').click())
-  // Open overview is one page for every Team, not one Team's tab (owner, 25 Nov).
-  expect(f.page).toHaveBeenLastCalledWith('teams')
+  // Open overview routes directly into Company › Teams (owner, 6 Dec).
+  expect(f.companyShow).toHaveBeenLastCalledWith('teams')
   await act(async()=>host.querySelector('button')!.click())
   await act(async()=>panel().querySelector<HTMLButtonElement>('[aria-label="Show Colleague\'s agents"]')!.click())
   expect(panel().querySelectorAll('[role="menuitem"]')).toHaveLength(2)
@@ -61,6 +62,10 @@ it('groups server-admitted working agents by Team, pins personal needs, and expa
   expect(panel().querySelectorAll('[role="menuitem"] .font-medium')[0].textContent).toBe('Builder (fork)')
   expect(panel().querySelectorAll('[aria-label="Show Colleague\'s agents"]')).toHaveLength(1) // person header only
   await act(async()=>button('Ask my agent to ask').click());expect(f.draft).toHaveBeenCalledOnce()
+  await act(async()=>panel().querySelector<HTMLButtonElement>('[aria-label="Back to all Teams"]')!.click())
+  await act(async()=>button('Hide from top bar').click())
+  expect(host.querySelector('[aria-label="Open Team monitor"]')).toBeNull()
+  localStorage.clear()
  }finally{await act(async()=>root.unmount());host.remove()}
 })
 

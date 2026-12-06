@@ -15,6 +15,8 @@ import { Users } from 'lucide-react'
 import api from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useAppStore } from '../../stores/useAppStore'
+import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
+import { useTeamMonitorInHeader } from './teamMonitorPref'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
@@ -70,14 +72,18 @@ export function useTeamCrews(period:'day'|'week'='day'):{sources:MonitorSource[]
 }
 
 export function openCrewTeam(connectionId: string, crewId: string) {
+  useCompanyPageStore.getState().setOpen(false)
   // A Crew on another server opens in place too (#3383, #4331), with its Team panel.
   if (connectionId === getRawActiveWorkspaceId()) openSidebarProject('crew', crewId)
   else openProjectInPlace(connectionId, { surface: 'work', id: crewId })
   openCrewAccess(crewId, '', 'team', 'agents')
 }
 
-// Open overview: one full page for every Team and person, not a tab in one Team (owner, 25 Nov).
-export const openTeamsOverview=()=>useAppStore.getState().setAdminPage('teams')
+// Open overview: opens the Company page's Teams tab (owner, 6 Dec: one shared Teams overview in Company).
+export const openTeamsOverview=()=>{
+  useAppStore.getState().setAdminPage(null)
+  useCompanyPageStore.getState().show('teams')
+}
 
 /** The header's Team (owner, 12 Nov, mockup "Monitor with Team" v4): the faces of teammates across every Crew, a
  * ring on those whose agents work or wait, and a panel of who is working where. The server decides every state and
@@ -85,6 +91,7 @@ export const openTeamsOverview=()=>useAppStore.getState().setAdminPage('teams')
 export function TeamMonitor() {
  const viewerId=useAuthStore(state=>state.user?.id||'')
  const {sources,notice,people,summary,loading}=useTeamCrews()
+ const [showInHeader,setShowInHeader]=useTeamMonitorInHeader()
  const [view,setView]=useState<'team'|'person'|'company'>('team'),[openPerson,setOpenPerson]=useState('')
  const [open,setOpen]=useState(false),[only,setOnly]=useState(''),[revision,setRevision]=useState(0)
  const [pairOpen,setPairOpen]=useState(false),[ownPairOpen,setOwnPairOpen]=useState(false),[pairToast,setPairToast]=useState<Row|null>(null)
@@ -466,9 +473,9 @@ export function TeamMonitor() {
  if(!notice&&!teams.length&&!companySources.length)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}{needsTray}</div>
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
   {own}{ownPill}{needsTray}{ownPairPill}{pairPill}{pairInviteToast}{pairRequestToast}
-  {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. */}
-  <button type="button" data-testid={TID.TEAM_MONITOR} data-state={open?'open':'closed'} onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" title={`Team · ${workingPeople} working${needsInput>0?` · ${needsInput} needs you`:''}`} className="hidden h-7 items-center gap-1 rounded-full border border-border px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground md:flex"><Users className="h-3 w-3 shrink-0" aria-hidden="true"/><span>{workingPeople}</span>{needsInput>0&&<span className="text-warning">· {needsInput}</span>}</button>
-  {open&&createPortal(<div ref={panelRef} role="dialog" data-workspace-collapse-ignore="true" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
+  {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. Users can also hide this pill and use Company › Teams (owner, 6 Dec). */}
+  {showInHeader&&<button type="button" data-testid={TID.TEAM_MONITOR} data-state={open?'open':'closed'} onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" title={`Team · ${workingPeople} working${needsInput>0?` · ${needsInput} needs you`:''}`} className="hidden h-7 items-center gap-1 rounded-full border border-border px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground md:flex"><Users className="h-3 w-3 shrink-0" aria-hidden="true"/><span>{workingPeople}</span>{needsInput>0&&<span className="text-warning">· {needsInput}</span>}</button>}
+  {showInHeader&&open&&createPortal(<div ref={panelRef} role="dialog" data-workspace-collapse-ignore="true" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
    {selected?<><div className="flex items-center gap-2 border-b border-border px-1 pb-1">{avatar(selected)}<b className="text-xs">{selected.name}</b><span className="text-[10px] text-muted-foreground">{listed.length} agents</span><button type="button" aria-label="Back to all Teams" className="ml-auto text-xs" onClick={()=>setOnly('')}>×</button></div>{listed.map(rowView)}{!listed.length&&<p className="p-2 text-xs text-muted-foreground">{selected.name} hasn't added an agent to this Team yet.</p>}{listed.length>0&&<button type="button" onClick={askPerson} className="px-2 py-1 text-left text-xs text-primary">✦ Ask my agent to ask {selected.name}’s agents…</button>}</>:<>
     {(needs.length>0||pairReqs.length>0)&&<section aria-label="Needs you"><h3 className={section}>Needs you</h3><ol className="divide-y divide-amber-500/20 rounded-lg border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5">
      {pairReqs.map(entry=>{
@@ -495,7 +502,7 @@ export function TeamMonitor() {
      </>:byTeam}
     </section>
    </>}
-   {!selected&&(teams[0]||notice)&&<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-2 pt-2 text-[11px]">{teams[0]&&<button type="button" onClick={()=>{setOpen(false);openTeamsOverview()}} className="flex-1 text-left font-medium text-emerald-700 dark:text-emerald-400">Open overview →</button>}{notice&&<span role="status" className="text-[10px] text-warning">{notice}</span>}</div>}
+   {!selected&&(teams[0]||notice)&&<div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border px-2 pt-2 text-[11px]">{teams[0]&&<button type="button" onClick={()=>{setOpen(false);openTeamsOverview()}} className="flex-1 text-left font-medium text-emerald-700 dark:text-emerald-400">Open overview →</button>}<button type="button" onClick={()=>{setOpen(false);setShowInHeader(false);useChatStore.getState?.()?.addToast?.('Team monitor hidden from top bar. Re-enable anytime in Company › Teams.','info')}} className="shrink-0 text-muted-foreground hover:text-foreground">Hide from top bar</button>{notice&&<span role="status" className="w-full text-[10px] text-warning">{notice}</span>}</div>}
   </div>,document.body)}
  </div>
 }
