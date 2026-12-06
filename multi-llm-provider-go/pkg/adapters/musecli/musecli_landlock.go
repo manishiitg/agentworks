@@ -39,8 +39,7 @@ func museLandlockGrants(args []string, env []string) (read, write []string) {
 	read = clisandbox.ArgFilePaths(args)
 	if configHome != "" {
 		settings := []string{filepath.Join(configHome, "muse", "settings.json")}
-		read = append(read, clisandbox.MCPCommandPaths(settings)...)
-		read = append(read, clisandbox.JSONFilePaths(settings)...)
+		read = append(read, clisandbox.ConfigFilePaths(settings)...)
 		read = append(read, museManagedHooksDirs(settings)...)
 		write = append(write, configHome)
 	}

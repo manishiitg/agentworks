@@ -597,50 +597,108 @@ func ArgFilePaths(args []string) []string {
 	return paths
 }
 
-// MCPCommandPaths returns the MCP server programs named in MCP config files
-// (`{"mcpServers":{"x":{"command":"/abs/bin", "args":[…]}}}`), plus any
-// absolute file arguments, so a confined CLI can still start its MCP
-// servers — in production the AgentWorks bridge.
-func MCPCommandPaths(configFiles []string) []string {
+const maxSandboxConfigJSONBytes = 1 << 20
+
+// loadSandboxConfigJSON stat-checks file size before reading so large CLI
+// binaries present in argv (e.g. node, claude) are never read into memory only
+// to be discarded by the 1 MiB JSON config cap.
+func loadSandboxConfigJSON(file string) (root any, bytesRead int64, skipReason string) {
+	info, err := os.Stat(file)
+	if err != nil {
+		return nil, 0, "stat_error"
+	}
+	if !info.Mode().IsRegular() {
+		return nil, 0, "not_regular"
+	}
+	if info.Size() <= 0 {
+		return nil, 0, "empty"
+	}
+	if info.Size() > maxSandboxConfigJSONBytes {
+		return nil, 0, "too_large"
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, 0, "read_error"
+	}
+	data, readErr := io.ReadAll(io.LimitReader(f, maxSandboxConfigJSONBytes+1))
+	_ = f.Close()
+	if readErr != nil {
+		return nil, 0, "read_error"
+	}
+	if len(data) > maxSandboxConfigJSONBytes {
+		return nil, int64(len(data)), "too_large"
+	}
+	var parsed any
+	if json.Unmarshal(data, &parsed) != nil {
+		return nil, int64(len(data)), "not_json"
+	}
+	return parsed, int64(len(data)), ""
+}
+
+func jsonObjectField(obj map[string]any, name string) (any, bool) {
+	if v, ok := obj[name]; ok {
+		return v, true
+	}
+	for k, v := range obj {
+		if strings.EqualFold(k, name) {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+func extractMCPCommandPaths(root any) []string {
+	obj, ok := root.(map[string]any)
+	if !ok {
+		return nil
+	}
+	serversRaw, ok := jsonObjectField(obj, "mcpServers")
+	if !ok {
+		return nil
+	}
+	servers, ok := serversRaw.(map[string]any)
+	if !ok {
+		return nil
+	}
 	var paths []string
-	for _, file := range configFiles {
-		data, err := os.ReadFile(file)
-		if err != nil || len(data) > 1<<20 {
+	for _, entry := range servers {
+		server, ok := entry.(map[string]any)
+		if !ok {
 			continue
 		}
-		var config struct {
-			MCPServers map[string]struct {
-				Command string   `json:"command"`
-				Args    []string `json:"args"`
-			} `json:"mcpServers"`
-		}
-		if json.Unmarshal(data, &config) != nil {
-			continue
-		}
-		for _, server := range config.MCPServers {
-			if command := strings.TrimSpace(server.Command); command != "" {
-				if !filepath.IsAbs(command) {
-					if resolved, err := exec.LookPath(command); err == nil {
-						command = resolved
+		if cmdRaw, ok := jsonObjectField(server, "command"); ok {
+			if cmdStr, ok := cmdRaw.(string); ok {
+				if command := strings.TrimSpace(cmdStr); command != "" {
+					if !filepath.IsAbs(command) {
+						if resolved, err := exec.LookPath(command); err == nil {
+							command = resolved
+						}
 					}
-				}
-				if filepath.IsAbs(command) {
-					paths = append(paths, command)
-					if real, err := filepath.EvalSymlinks(command); err == nil {
-						paths = append(paths, real)
+					if filepath.IsAbs(command) {
+						paths = append(paths, command)
+						if real, err := filepath.EvalSymlinks(command); err == nil {
+							paths = append(paths, real)
+						}
 					}
 				}
 			}
-			paths = append(paths, ArgFilePaths(server.Args)...)
+		}
+		if argsRaw, ok := jsonObjectField(server, "args"); ok {
+			if rawList, ok := argsRaw.([]any); ok {
+				args := make([]string, 0, len(rawList))
+				for _, item := range rawList {
+					if s, ok := item.(string); ok {
+						args = append(args, s)
+					}
+				}
+				paths = append(paths, ArgFilePaths(args)...)
+			}
 		}
 	}
 	return paths
 }
 
-// JSONFilePaths returns absolute paths of existing files mentioned anywhere
-// in JSON config files, including inside command strings such as
-// `sh /tmp/helper.sh` or `python3 /tmp/hooks/x.py`.
-func JSONFilePaths(configFiles []string) []string {
+func extractJSONFilePaths(root any) []string {
 	var paths []string
 	var walk func(any)
 	walk = func(value any) {
@@ -657,15 +715,77 @@ func JSONFilePaths(configFiles []string) []string {
 			paths = append(paths, ArgFilePaths(strings.Fields(v))...)
 		}
 	}
+	walk(root)
+	return paths
+}
+
+// ConfigFilePaths reads each candidate config file at most once (stat-checking
+// size <= 1 MiB before reading), parses valid JSON once, and returns both MCP
+// server program paths and absolute file paths referenced anywhere in the JSON.
+func ConfigFilePaths(configFiles []string) []string {
+	var (
+		paths          []string
+		configsRead    int
+		bytesRead      int64
+		skippedLarge   int
+		skippedNotJSON int
+	)
+	seen := make(map[string]struct{}, len(configFiles))
 	for _, file := range configFiles {
-		data, err := os.ReadFile(file)
-		if err != nil || len(data) > 1<<20 {
+		cleaned := filepath.Clean(file)
+		if _, dup := seen[cleaned]; dup {
 			continue
 		}
-		var root any
-		if json.Unmarshal(data, &root) == nil {
-			walk(root)
+		seen[cleaned] = struct{}{}
+		root, n, reason := loadSandboxConfigJSON(file)
+		bytesRead += n
+		if reason != "" {
+			switch reason {
+			case "too_large":
+				skippedLarge++
+			case "not_json":
+				skippedNotJSON++
+			}
+			continue
 		}
+		configsRead++
+		paths = append(paths, extractMCPCommandPaths(root)...)
+		paths = append(paths, extractJSONFilePaths(root)...)
+	}
+	if configsRead > 0 || skippedLarge > 0 {
+		log.Printf("[CLISANDBOX] event=config_reads files=%d configs_read=%d bytes_read=%d skipped_large=%d skipped_not_json=%d paths=%d",
+			len(seen), configsRead, bytesRead, skippedLarge, skippedNotJSON, len(paths))
+	}
+	return paths
+}
+
+// MCPCommandPaths returns the MCP server programs named in MCP config files
+// (`{"mcpServers":{"x":{"command":"/abs/bin", "args":[…]}}}`), plus any
+// absolute file arguments, so a confined CLI can still start its MCP
+// servers — in production the AgentWorks bridge.
+func MCPCommandPaths(configFiles []string) []string {
+	var paths []string
+	for _, file := range configFiles {
+		root, _, reason := loadSandboxConfigJSON(file)
+		if reason != "" {
+			continue
+		}
+		paths = append(paths, extractMCPCommandPaths(root)...)
+	}
+	return paths
+}
+
+// JSONFilePaths returns absolute paths of existing files mentioned anywhere
+// in JSON config files, including inside command strings such as
+// `sh /tmp/helper.sh` or `python3 /tmp/hooks/x.py`.
+func JSONFilePaths(configFiles []string) []string {
+	var paths []string
+	for _, file := range configFiles {
+		root, _, reason := loadSandboxConfigJSON(file)
+		if reason != "" {
+			continue
+		}
+		paths = append(paths, extractJSONFilePaths(root)...)
 	}
 	return paths
 }

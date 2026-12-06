@@ -23,16 +23,14 @@ func piLandlockReads(args []string, env ...string) []string {
 		if auth, err := filepath.EvalSymlinks(filepath.Join(agentDir, "auth.json")); err == nil {
 			read = append(read, auth)
 		}
-		read = append(read, clisandbox.MCPCommandPaths(config)...)
-		read = append(read, clisandbox.JSONFilePaths(config)...)
+		read = append(read, clisandbox.ConfigFilePaths(config)...)
 	}
 	for _, file := range read {
 		if filepath.Base(file) == "launch-pi.sh" {
 			dir := filepath.Dir(file)
 			read = append(read, dir)
 			configs := clisandbox.ConfigDirFiles(dir)
-			read = append(read, clisandbox.MCPCommandPaths(configs)...)
-			read = append(read, clisandbox.JSONFilePaths(configs)...)
+			read = append(read, clisandbox.ConfigFilePaths(configs)...)
 		}
 	}
 	return read

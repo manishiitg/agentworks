@@ -17,8 +17,7 @@ func cursorLandlockReads(opts *llmtypes.CallOptions, args []string, workingDir s
 	artifacts := llmtypes.CLIArtifactDirectory(opts, workingDir)
 	configs := clisandbox.ConfigDirFiles(filepath.Join(artifacts, ".cursor"))
 	read := clisandbox.ArgFilePaths(args)
-	read = append(read, clisandbox.MCPCommandPaths(configs)...)
-	read = append(read, clisandbox.JSONFilePaths(configs)...)
+	read = append(read, clisandbox.ConfigFilePaths(configs)...)
 	return append(read, cursorBridgeTokenDirFor(artifacts))
 }
 
