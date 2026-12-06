@@ -1817,13 +1817,13 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var qPreAcceptMS, qAdmitMS, qAccountMS, qGoalMS, qAcceptMS, qIdleMS, qRetainedMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS int64
+	var qPreAcceptMS, qAdmitMS, qAccountMS, qGoalMS, qAcceptMS, qIdleMS, qRetainedMS, qRetainedPrepWallMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS int64
 	rCtx, journalWait := events.WithJournalWaitTracker(r.Context())
 	r = r.WithContext(rCtx)
 	defer func() {
 		if totalMS := time.Since(startTime).Milliseconds(); totalMS >= 300 {
-			log.Printf("[QUERY_HANDLE_SLOW] session=%s total_ms=%d pre_accept_ms=%d admit_ms=%d account_ms=%d goal_ms=%d journal_wait_ms=%d accept_ms=%d idle_ms=%d retained_ms=%d retained_policy_ms=%d retained_secrets_ms=%d live_deliver_ms=%d lane_ms=%d",
-				sessionID, totalMS, qPreAcceptMS, qAdmitMS, qAccountMS, qGoalMS, journalWait.WaitMS(), qAcceptMS, qIdleMS, qRetainedMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS)
+			log.Printf("[QUERY_HANDLE_SLOW] session=%s total_ms=%d pre_accept_ms=%d admit_ms=%d account_ms=%d goal_ms=%d journal_wait_ms=%d accept_ms=%d idle_ms=%d retained_ms=%d retained_prep_wall_ms=%d retained_policy_ms=%d retained_secrets_ms=%d live_deliver_ms=%d lane_ms=%d",
+				sessionID, totalMS, qPreAcceptMS, qAdmitMS, qAccountMS, qGoalMS, journalWait.WaitMS(), qAcceptMS, qIdleMS, qRetainedMS, qRetainedPrepWallMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS)
 		}
 	}()
 
@@ -2253,9 +2253,25 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// so a stale target surfaces as "no live target" below and starts a
 	// normal new turn instead of hanging behind one.
 	retainedDeliveryEligible := preferRetainedDelivery && retainedProfileCompatible
-	retainedPolicyStart := time.Now()
-	retainedWorkflowCompatible, runtimeChanged, policyErr := api.prepareWorkflowRetainedDeliveryWithProfile(r.Context(), sessionID, req, resolvedProfile, retainedDeliveryEligible)
-	qRetainedPolicyMS = time.Since(retainedPolicyStart).Milliseconds()
+	retainedPrep := runRetainedPolicyAndSecretsPrep(
+		retainedDeliveryEligible && !otherRoleTurn,
+		func() (bool, bool, error) {
+			return api.prepareWorkflowRetainedDeliveryWithProfile(r.Context(), sessionID, req, resolvedProfile, retainedDeliveryEligible)
+		},
+		func() map[string]string {
+			return api.turnSelectedSecretEnv(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly, nil)
+		},
+	)
+	retainedWorkflowCompatible, runtimeChanged, policyErr := retainedPrep.compatible, retainedPrep.runtimeChanged, retainedPrep.policyErr
+	qRetainedPolicyMS = retainedPrep.policyMS
+	qRetainedSecretsMS = retainedPrep.secretsMS
+	qRetainedPrepWallMS = retainedPrep.wallMS
+	if retainedPrep.secretsReady {
+		if savedMS := retainedPrep.policyMS + retainedPrep.secretsMS - retainedPrep.wallMS; retainedPrep.wallMS >= 50 || savedMS >= 20 {
+			log.Printf("[QUERY_PREP] session=%s stage=retained wall_ms=%d policy_ms=%d secrets_ms=%d saved_ms=%d compatible=%t refused=%t",
+				sessionID, retainedPrep.wallMS, retainedPrep.policyMS, retainedPrep.secretsMS, savedMS, retainedWorkflowCompatible, policyErr != nil)
+		}
+	}
 	if policyErr != nil {
 		if writeWorkspaceAdmissionUnavailable(w, policyErr) {
 			return
@@ -2290,10 +2306,13 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			// Refresh this turn's selected SECRET_* keys so retained coding CLIs
 			// see newly selected/saved keys (and Run/Ask turns see none) in
 			// shell and browser secret typing without a relaunch.
-			retainedSecretsStart := time.Now()
-			turnSecrets := api.turnSelectedSecretEnv(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly, nil)
+			turnSecrets := retainedPrep.turnSecrets
+			if !retainedPrep.secretsReady {
+				retainedSecretsStart := time.Now()
+				turnSecrets = api.turnSelectedSecretEnv(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly, nil)
+				qRetainedSecretsMS = time.Since(retainedSecretsStart).Milliseconds()
+			}
 			virtualtools.ReplaceSessionShellSecrets(sessionID, turnSecrets)
-			qRetainedSecretsMS = time.Since(retainedSecretsStart).Milliseconds()
 		}
 	}
 	r = r.WithContext(context.WithValue(r.Context(), retainedQueueInputKey{}, retainedQueueInput{Request: req}))

@@ -708,46 +708,315 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 	req.SelectedSkills = appendUniqueStrings(req.SelectedSkills, profile.Skills...)
 	// The acting person's own Vault, as handleQuery admits it (projectSecretsOwner).
 	secretsPerson := api.projectSecretsOwner(userID, workspacePath)
-	if profile.Runtime.Capabilities.Secrets == agentprofiles.CapabilityDisabled {
-		// Product profiles may explicitly opt out of the shared secret runtime.
-		// Clear the selection after saved chat configuration has been applied,
-		// so a profile cannot inherit credentials accidentally.
-		noGlobalSecrets := []string{}
-		req.SelectedGlobalSecrets = &noGlobalSecrets
-	} else if !isGlobalScope && api.chatStore != nil && userID != "" {
-		// Only the Vault secrets the product's runtime manifest selects enter the
-		// coding-agent environment, lent by the project's owner. A server Crew's vault is made on its first real turn.
+	turnSecretsOwner := api.turnSecretsOwner(sessionID, userID, workspacePath)
+	runtimeWorkspace := agentProfileRuntimeWorkspace(userID, workspacePath)
+	if profile.Runtime.Capabilities.Secrets != agentprofiles.CapabilityDisabled && !isGlobalScope && api.chatStore != nil && userID != "" {
+		// A server Crew's vault is made on its first real turn before secrets/apps are read.
 		api.ensureCrewVaultForTurn(ctx, workspacePath)
-		selectedGlobals, globalSecretErr := productSelectedGlobalSecrets(ctx, profile.ID, workspacePath)
-		if globalSecretErr != nil {
-			if _, selectedAccountUnavailable := globalSecretErr.(githubProjectSelectionError); selectedAccountUnavailable {
-				return nil, globalSecretErr
-			}
-			log.Printf("[SECRETS] Failed to read product secret selection for %s (%s): %v", userID, workspacePath, globalSecretErr)
-			noGlobalSecrets := []string{}
-			req.SelectedGlobalSecrets = &noGlobalSecrets
-		} else {
-			req.SelectedGlobalSecrets = selectedGlobals
-			if len(*selectedGlobals) > 0 {
-				req.secretsWorkspacePath = agentProfileRuntimeWorkspace(userID, workspacePath)
-			}
-		}
 	}
-	mark("secrets")
-	browserRequirement := profile.Runtime.Capabilities.Browser
-	if browserRequirement != agentprofiles.CapabilityDisabled && isProjectWorkspacePath(workspacePath) {
-		settings, err := readWorkspaceBrowserSettings(ctx, agentProfileRuntimeWorkspace(userID, workspacePath))
-		if err != nil {
-			return nil, fmt.Errorf("read project browser settings: %w", err)
+
+	// Capture immutable inputs so parallel prep goroutines never touch *req.
+	origSelectedGlobalSecrets := req.SelectedGlobalSecrets
+	origProvider := req.Provider
+	origModelID := req.ModelID
+	origConnectionID := req.ConnectionID
+	origReasoningEffort := req.ReasoningEffort
+	origEnabledServers := append([]string(nil), req.EnabledServers...)
+
+	requestHasExplicitModel := strings.TrimSpace(origProvider) != "" && strings.TrimSpace(origModelID) != ""
+	resolvedModelProvider, resolvedModelID := resolveProfileRuntimeModel(profile.Runtime, origProvider, origModelID)
+	if resolvedModelProvider != "" && resolvedModelID != "" && isGlobalScope && requestHasExplicitModel {
+		resolvedModelProvider, resolvedModelID = origProvider, origModelID
+	}
+	rootProvider, rootModelID := origProvider, origModelID
+	if resolvedModelProvider != "" && resolvedModelID != "" {
+		rootProvider, rootModelID = resolvedModelProvider, resolvedModelID
+	}
+	if publication != nil {
+		rootProvider, rootModelID = publication.Provider, publication.ModelID
+	}
+
+	var (
+		// Branch 1: secrets selection, validation, and chat secret names
+		selectedGlobalSecrets   = origSelectedGlobalSecrets
+		secretsSelectionChanged bool
+		secretsWorkspacePath    string
+		secretsErr              error
+		validateSecretErr       error
+		chatSecrets             []string
+		secretsMS               int64
+		chatSecretsMS           int64
+
+		// Branch 2: browser settings
+		browserRequirement = profile.Runtime.Capabilities.Browser
+		browserSettings    workspaceBrowserSettings
+		hasBrowserSettings bool
+		browserErr         error
+		browserMS          int64
+
+		// Branch 3: project instructions + publication instructions
+		projectInstructions string
+		instructionsMS      int64
+
+		// Branch 4: model options, default connection, API keys, publication keys
+		modelLLMOptions   map[string]interface{}
+		modelConnectionID = origConnectionID
+		resolvedKeys      *llm.ProviderAPIKeys
+		modelKeysErr      error
+		pubKeys           *llm.ProviderAPIKeys
+		pubKeysErr        error
+		modelKeysMS       int64
+
+		// Branch 5: MCP selected servers
+		mcpSelected    []string
+		mcpInitialized bool
+		mcpErr         error
+		mcpMS          int64
+
+		// Branch 6: Vault MCP connections
+		connections   []string
+		connectionsMS int64
+
+		// Branch 7: root project instructions (AGENTS.md / CLAUDE.md)
+		rootGuidance projectinstructions.RootResult
+		rootInstrMS  int64
+	)
+
+	prepStart := time.Now()
+	var prepWG sync.WaitGroup
+
+	// Branch 1: secrets selection + admission validation + chatSecretNames
+	prepWG.Add(1)
+	go func() {
+		defer prepWG.Done()
+		sStart := time.Now()
+		if profile.Runtime.Capabilities.Secrets == agentprofiles.CapabilityDisabled {
+			// Product profiles may explicitly opt out of the shared secret runtime.
+			// Clear the selection after saved chat configuration has been applied,
+			// so a profile cannot inherit credentials accidentally.
+			noGlobalSecrets := []string{}
+			selectedGlobalSecrets = &noGlobalSecrets
+			secretsSelectionChanged = true
+		} else if !isGlobalScope && api.chatStore != nil && userID != "" {
+			// Only the Vault secrets the product's runtime manifest selects enter the
+			// coding-agent environment, lent by the project's owner.
+			selectedGlobals, globalSecretErr := productSelectedGlobalSecrets(ctx, profile.ID, workspacePath)
+			if globalSecretErr != nil {
+				if _, selectedAccountUnavailable := globalSecretErr.(githubProjectSelectionError); selectedAccountUnavailable {
+					secretsErr = globalSecretErr
+					secretsMS = time.Since(sStart).Milliseconds()
+					return
+				}
+				log.Printf("[SECRETS] Failed to read product secret selection for %s (%s): %v", userID, workspacePath, globalSecretErr)
+				noGlobalSecrets := []string{}
+				selectedGlobalSecrets = &noGlobalSecrets
+				secretsSelectionChanged = true
+			} else {
+				selectedGlobalSecrets = selectedGlobals
+				secretsSelectionChanged = true
+				if len(*selectedGlobals) > 0 {
+					secretsWorkspacePath = runtimeWorkspace
+				}
+			}
 		}
-		req.BrowserMode = settings.runtimeMode()
-		req.BrowserAlsoModes = append([]string(nil), settings.AlsoModes...)
-		if settings.Mode == "" {
+		// The selected secrets are checked against the acting person, as the turn's SECRET_* are resolved.
+		validateSecretErr = validateWorkspaceSecretSelection(ctx, turnSecretsOwner, workspacePath, selectedGlobalSecrets)
+		secretsMS = time.Since(sStart).Milliseconds()
+		if validateSecretErr != nil {
+			return
+		}
+		csStart := time.Now()
+		chatSecrets = api.chatSecretNames(ctx, userID, &QueryRequest{
+			SelectedFolder:        workspacePath,
+			SelectedGlobalSecrets: selectedGlobalSecrets,
+		})
+		chatSecretsMS = time.Since(csStart).Milliseconds()
+	}()
+
+	// Branch 2: browser settings
+	if browserRequirement != agentprofiles.CapabilityDisabled && isProjectWorkspacePath(workspacePath) {
+		prepWG.Add(1)
+		go func() {
+			defer prepWG.Done()
+			bStart := time.Now()
+			browserSettings, browserErr = readWorkspaceBrowserSettings(ctx, runtimeWorkspace)
+			hasBrowserSettings = true
+			browserMS = time.Since(bStart).Milliseconds()
+		}()
+	}
+
+	// Branch 3: PROJECT_INSTRUCTIONS.md + publication instructions
+	if (!isGlobalScope && isProjectProfileID(profile.ID)) || publication != nil {
+		prepWG.Add(1)
+		go func() {
+			defer prepWG.Done()
+			iStart := time.Now()
+			var sb strings.Builder
+			if !isGlobalScope && isProjectProfileID(profile.ID) {
+				file := runtimeWorkspace + "/" + projectinstructions.FileName
+				instructionsCtx := ctx
+				if publication != nil && publication.AgentID != "" {
+					instructionsCtx = contextWithoutPublication(ctx)
+				}
+				if content, found, err := readFileFromWorkspace(instructionsCtx, file); err != nil {
+					log.Printf("[PROJECT INSTRUCTIONS] Failed to read %s: %v", file, err)
+				} else if found {
+					sb.WriteString(projectinstructions.Section(content))
+				}
+			}
+			if publication != nil {
+				for _, name := range []string{projectinstructions.FileName} {
+					if publication.AgentID == "" && name == projectinstructions.FileName {
+						continue
+					}
+					if content, found, err := readFileFromWorkspace(ctx, publication.sourceRoot()+"/"+name); err == nil && found && strings.TrimSpace(content) != "" {
+						sb.WriteString("\n\n## Published agent instructions (" + name + ")\n" + projectinstructions.SourceSection(name, content))
+					}
+				}
+			}
+			projectInstructions = sb.String()
+			instructionsMS = time.Since(iStart).Milliseconds()
+		}()
+	}
+
+	// Branch 4: model options, default account, API keys, and publication keys
+	if (resolvedModelProvider != "" && resolvedModelID != "") || publication != nil {
+		prepWG.Add(1)
+		go func() {
+			defer prepWG.Done()
+			mStart := time.Now()
+			if resolvedModelProvider != "" && resolvedModelID != "" {
+				modelLLMOptions = providerOptionRuntimeOptions(profile.Runtime, resolvedModelProvider, resolvedModelID)
+				if effort := strings.TrimSpace(origReasoningEffort); effort != "" {
+					if modelLLMOptions == nil {
+						modelLLMOptions = map[string]interface{}{}
+					}
+					modelLLMOptions["reasoning_effort"] = effort
+				}
+				// No account chosen: a person who added their own account for this provider uses it
+				// (owner decision 2026-09-30), typed or not (owner, 4 Nov: agent messages and schedules use
+				// the account the person selected too). Choosing an account, the server one included, wins.
+				if publication == nil && strings.TrimSpace(modelConnectionID) == "" && !isGlobalScope {
+					modelConnectionID = ownDefaultProviderAccountID(ctx, userID, resolvedModelProvider)
+				}
+				if strings.EqualFold(strings.TrimSpace(profile.Runtime.CredentialScope), agentprofiles.CredentialScopeGlobal) {
+					// Some products intentionally use the server-wide coding-agent login.
+					// Do not layer a previously saved project credential when the profile
+					// makes that choice, or the effective account would disagree with the UI.
+					resolvedKeys = MergedProviderAPIKeys(ctx)
+				} else if api.chatStore != nil {
+					keys, credentialErr := api.resolveEffectiveAPIKeys(ctx, userID, workspacePath, nil)
+					if credentialErr != nil {
+						modelKeysErr = credentialErr
+						modelKeysMS = time.Since(mStart).Milliseconds()
+						return
+					}
+					resolvedKeys = keys
+				}
+			}
+			if publication != nil {
+				pubKeys, pubKeysErr = api.connectionAPIKeys(ctx, providerAccountScope{Principal: publication.OwnerID, WorkspacePath: publication.Root, Product: publication.ProfileID}, publication.Provider, publication.ConnectionID)
+			}
+			modelKeysMS = time.Since(mStart).Milliseconds()
+		}()
+	}
+
+	// Branch 5: MCP selected servers
+	if !isGlobalScope && agentprofiles.HasFeature(profile, "mcp") {
+		prepWG.Add(1)
+		go func() {
+			defer prepWG.Done()
+			mcpStart := time.Now()
+			mcpSelected, mcpInitialized, mcpErr = productSelectedServers(ctx, profile.ID, workspacePath)
+			mcpMS = time.Since(mcpStart).Milliseconds()
+		}()
+	}
+
+	// Branch 6: Vault MCP connections
+	if isProjectProfileID(profile.ID) {
+		prepWG.Add(1)
+		go func() {
+			defer prepWG.Done()
+			cStart := time.Now()
+			connections = chatMCPConnections(ctx, profile.ID, secretsPerson, workspacePath)
+			connectionsMS = time.Since(cStart).Milliseconds()
+		}()
+	}
+
+	// Branch 7: root project instructions (AGENTS.md / CLAUDE.md)
+	if !isGlobalScope && isProjectProfileID(profile.ID) {
+		prepWG.Add(1)
+		go func() {
+			defer prepWG.Done()
+			rStart := time.Now()
+			rg, err := resolveRootProjectInstructions(ctx, userID, workspacePath, publication, rootProvider, rootModelID)
+			if err != nil {
+				// Imported AGENTS.md/CLAUDE.md are optional guidance: an unreadable file (an offline laptop folder, a
+				// permission blip) must not stop every chat in the Crew. Log it once per turn, no content, and go on.
+				log.Printf("[PROJECT_INSTRUCTIONS] workspace=%q provider=%q root guidance skipped: %v", workspacePath, rootProvider, err)
+				rg = projectinstructions.RootResult{}
+			}
+			rootGuidance = rg
+			rootInstrMS = time.Since(rStart).Milliseconds()
+		}()
+	}
+
+	prepWG.Wait()
+	prepWallMS := time.Since(prepStart).Milliseconds()
+	prepSerialSumMS := secretsMS + browserMS + instructionsMS + modelKeysMS + mcpMS + connectionsMS + rootInstrMS + chatSecretsMS
+	steps = append(steps,
+		fmt.Sprintf("prep_wall:%d", prepWallMS),
+		fmt.Sprintf("prep_sum:%d", prepSerialSumMS),
+		fmt.Sprintf("secrets:%d", secretsMS),
+		fmt.Sprintf("browser:%d", browserMS),
+		fmt.Sprintf("instructions:%d", instructionsMS),
+		fmt.Sprintf("model_keys:%d", modelKeysMS),
+		fmt.Sprintf("mcp:%d", mcpMS),
+		fmt.Sprintf("connections:%d", connectionsMS),
+		fmt.Sprintf("root_instructions:%d", rootInstrMS),
+		fmt.Sprintf("chat_secrets:%d", chatSecretsMS),
+	)
+	last = time.Now()
+	if savedMS := prepSerialSumMS - prepWallMS; prepWallMS >= 100 || savedMS >= 50 {
+		log.Printf("[QUERY_PREP] session=%s stage=profile wall_ms=%d serial_sum_ms=%d saved_ms=%d secrets_ms=%d browser_ms=%d instructions_ms=%d model_keys_ms=%d mcp_ms=%d connections_ms=%d root_instructions_ms=%d chat_secrets_ms=%d",
+			sessionID, prepWallMS, prepSerialSumMS, savedMS, secretsMS, browserMS, instructionsMS, modelKeysMS, mcpMS, connectionsMS, rootInstrMS, chatSecretsMS)
+	}
+
+	// Enforce deterministic original error priority before mutating *req.
+	if secretsErr != nil {
+		return nil, secretsErr
+	}
+	if browserErr != nil {
+		return nil, fmt.Errorf("read project browser settings: %w", browserErr)
+	}
+	if modelKeysErr != nil {
+		return nil, fmt.Errorf("load agent profile %s credential: %w", resolvedModelProvider, modelKeysErr)
+	}
+	if mcpErr != nil {
+		return nil, fmt.Errorf("load product MCP selection: %w", mcpErr)
+	}
+	if validateSecretErr != nil {
+		return nil, validateSecretErr
+	}
+	if pubKeysErr != nil {
+		return nil, pubKeysErr
+	}
+
+	if secretsSelectionChanged {
+		req.SelectedGlobalSecrets = selectedGlobalSecrets
+	}
+	if secretsWorkspacePath != "" {
+		req.secretsWorkspacePath = secretsWorkspacePath
+	}
+	if hasBrowserSettings {
+		req.BrowserMode = browserSettings.runtimeMode()
+		req.BrowserAlsoModes = append([]string(nil), browserSettings.AlsoModes...)
+		if browserSettings.Mode == "" {
 			log.Printf("[BROWSER_CONFIGURATION] session=%s workspace=%s unavailable_choice=true chat_browser_tools=false", sessionID, workspacePath)
 		}
 		req.CdpPort, req.resolvedCDPPorts = nil, nil
-		if browser.CDPEnabled() && settings.allowsMode("cdp") {
-			port := settings.Port
+		if browser.CDPEnabled() && browserSettings.allowsMode("cdp") {
+			port := browserSettings.Port
 			req.CdpPort = &port
 			req.resolvedCDPPorts = []int{port}
 		}
@@ -763,120 +1032,32 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 			req.BrowserMode = browser.DefaultMode()
 		}
 	}
-	mark("browser")
-	projectInstructions := ""
-	if !isGlobalScope && isProjectProfileID(profile.ID) {
-		file := agentProfileRuntimeWorkspace(userID, workspacePath) + "/" + projectinstructions.FileName
-		instructionsCtx := ctx
-		if publication != nil && publication.AgentID != "" {
-			instructionsCtx = contextWithoutPublication(ctx)
-		}
-		if content, found, err := readFileFromWorkspace(instructionsCtx, file); err != nil {
-			log.Printf("[PROJECT INSTRUCTIONS] Failed to read %s: %v", file, err)
-		} else if found {
-			projectInstructions = projectinstructions.Section(content)
-		}
-	}
-
-	if publication != nil {
-		for _, name := range []string{projectinstructions.FileName} {
-			if publication.AgentID == "" && name == projectinstructions.FileName {
-				continue
-			}
-			if content, found, err := readFileFromWorkspace(ctx, publication.sourceRoot()+"/"+name); err == nil && found && strings.TrimSpace(content) != "" {
-				projectInstructions += "\n\n## Published agent instructions (" + name + ")\n" + projectinstructions.SourceSection(name, content)
-			}
-		}
-	}
-
-	mark("instructions")
-	var resolvedKeys *llm.ProviderAPIKeys
-	requestHasExplicitModel := strings.TrimSpace(req.Provider) != "" && strings.TrimSpace(req.ModelID) != ""
-	if provider, modelID := resolveProfileRuntimeModel(profile.Runtime, req.Provider, req.ModelID); provider != "" && modelID != "" {
-		// A profile-owned model binding is authoritative over the user's global
-		// AgentWorks chat selection for a project-scoped product (Video Studio):
-		// the whole point is a curated, pinned choice. A global-scoped profile
-		// global profile is meant to feel like a profile-less chat -- any
-		// published LLM the user already picked wins; the declared binding is
-		// only the starting default for a brand-new chat with no selection yet.
-		if isGlobalScope && requestHasExplicitModel {
-			provider, modelID = req.Provider, req.ModelID
-		}
-		req.Provider = provider
-		req.ModelID = modelID
-		llmOptions := providerOptionRuntimeOptions(profile.Runtime, provider, modelID)
-		if effort := strings.TrimSpace(req.ReasoningEffort); effort != "" {
-			// providerOptionRuntimeOptions returns a fresh copy per call — safe
-			// to mutate here without touching the profile's own declared options.
-			if llmOptions == nil {
-				llmOptions = map[string]interface{}{}
-			}
-			llmOptions["reasoning_effort"] = effort
-		}
-		// No account chosen: a person who added their own account for this provider uses it
-		// (owner decision 2026-09-30), typed or not (owner, 4 Nov: agent messages and schedules use
-		// the account the person selected too). Choosing an account, the server one included, wins.
-		if publication == nil && strings.TrimSpace(req.ConnectionID) == "" && !isGlobalScope {
-			req.ConnectionID = ownDefaultProviderAccountID(ctx, userID, provider)
-		}
-		req.LLMConfig = &orchestrator.LLMConfig{Primary: orchestrator.LLMModel{Provider: provider, ModelID: modelID, Options: llmOptions, ConnectionID: req.ConnectionID}}
+	if resolvedModelProvider != "" && resolvedModelID != "" {
+		req.Provider = resolvedModelProvider
+		req.ModelID = resolvedModelID
+		req.ConnectionID = modelConnectionID
+		req.LLMConfig = &orchestrator.LLMConfig{Primary: orchestrator.LLMModel{Provider: resolvedModelProvider, ModelID: resolvedModelID, Options: modelLLMOptions, ConnectionID: req.ConnectionID}}
 		req.LLMConfigSource = llmConfigSourceAgentProfile
-		if strings.EqualFold(strings.TrimSpace(profile.Runtime.CredentialScope), agentprofiles.CredentialScopeGlobal) {
-			// Some products intentionally use the server-wide coding-agent login.
-			// Do not layer a previously saved project credential when the profile
-			// makes that choice, or the effective account would disagree with the UI.
-			resolvedKeys = MergedProviderAPIKeys(ctx)
-		} else if api.chatStore != nil {
-			// Product workspaces use the same encrypted per-project credential store
-			// as AgentWorks workflows (Claude Code's setup token, Cursor's API key).
-			// It stays scoped to this user/workspace and is injected only into the
-			// provider runtime, never into a prompt or tool. resolveEffectiveAPIKeys
-			// always checks both supported providers and is a no-op for whichever
-			// one isn't in use, so this call needs no gate on the resolved provider
-			// name — that gate existed before and silently excluded cursor-cli.
-			keys, credentialErr := api.resolveEffectiveAPIKeys(ctx, userID, workspacePath, nil)
-			if credentialErr != nil {
-				return nil, fmt.Errorf("load agent profile %s credential: %w", provider, credentialErr)
-			}
-			// Returned on resolvedAgentProfile, NOT written back onto req.LLMConfig.
-			// The query path reads the resolver's result, so a credential can never
-			// originate from the request body.
-			resolvedKeys = keys
-		}
 	}
-	mark("model_keys")
 	if strings.TrimSpace(req.SessionTitle) == "" {
 		req.SessionTitle = promptContext.ProjectTitle
 	}
-	selectedServers := append([]string(nil), req.EnabledServers...)
-	if !isGlobalScope && agentprofiles.HasFeature(profile, "mcp") {
-		selected, initialized, err := productSelectedServers(ctx, profile.ID, workspacePath)
-		if err != nil {
-			return nil, fmt.Errorf("load product MCP selection: %w", err)
-		}
-		if initialized {
-			selectedServers = selected
-			req.EnabledServers = append([]string(nil), selected...)
-			req.Servers = nil
-		}
-	}
-	// The selected secrets are checked against the acting person, as the turn's SECRET_* are resolved.
-	if err := validateWorkspaceSecretSelection(ctx, api.turnSecretsOwner(sessionID, userID, req.SelectedFolder), req.SelectedFolder, req.SelectedGlobalSecrets); err != nil {
-		return nil, err
+	selectedServers := origEnabledServers
+	if mcpInitialized {
+		selectedServers = mcpSelected
+		req.EnabledServers = append([]string(nil), mcpSelected...)
+		req.Servers = nil
 	}
 	if !slashCommand {
 		if turnLocalTime != "" {
 			req.Query = appendTurnContextNote(req.Query, turnLocalTime)
 		}
-		if skippedNote := takeCrewSkippedSecretsNote(sessionID, ctx, api.turnSecretsOwner(sessionID, userID, req.SelectedFolder), req.SelectedFolder, req.SelectedGlobalSecrets); skippedNote != "" {
+		if skippedNote := takeCrewSkippedSecretsNote(sessionID, ctx, turnSecretsOwner, workspacePath, req.SelectedGlobalSecrets); skippedNote != "" {
 			// Caller-specific note goes in the trailing turn context block (once per missing-secret set)
 			// so block 0 of the system prompt stays cached across callers without growing history.
 			req.Query = appendTurnContextNote(req.Query, skippedNote)
 		}
 	}
-	mark("mcp")
-	connections := chatMCPConnections(ctx, profile.ID, secretsPerson, req.SelectedFolder)
-	mark("connections")
 	knowledgeKey := knowledgeRuntimeConfigKey(workspacePath)
 	if publication != nil {
 		req.Provider, req.ModelID, req.ConnectionID = publication.Provider, publication.ModelID, publication.ConnectionID
@@ -885,34 +1066,19 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 			req.LLMConfig.Primary.ModelID = publication.ModelID
 			req.LLMConfig.Primary.ConnectionID = publication.ConnectionID
 		}
-		keys, err := api.connectionAPIKeys(ctx, providerAccountScope{Principal: publication.OwnerID, WorkspacePath: publication.Root, Product: publication.ProfileID}, publication.Provider, publication.ConnectionID)
-		if err != nil {
-			return nil, err
-		}
-		resolvedKeys = keys
+		resolvedKeys = pubKeys
 		identityKey += ":published:" + publication.Revision
 		rendered += "\n\n" + publishedSourceNotice + "\nThis published agent saves working data under " + publication.runtimeRoot() + ". AGENTWORKS_PUBLICATION_SOURCE and AGENTWORKS_PUBLICATION_RUNTIME name its source and working-data directories in scripts."
 		if publishedBuilderHandoff(req, !crewOwned) {
 			rendered += "\n\nPrivate Builder handoff summary:\n" + publicationHistorySummary(publication)
 		}
 	}
-	instructionFilesFolder := workspacePath
 	rootInstructionKey := ""
 	if !isGlobalScope && isProjectProfileID(profile.ID) {
-		rootGuidance, err := resolveRootProjectInstructions(ctx, userID, instructionFilesFolder, publication, req.Provider, req.ModelID)
-		if err != nil {
-			// Imported AGENTS.md/CLAUDE.md are optional guidance: an unreadable file (an offline laptop folder, a
-			// permission blip) must not stop every chat in the Crew. Log it once per turn, no content, and go on.
-			log.Printf("[PROJECT_INSTRUCTIONS] workspace=%q provider=%q root guidance skipped: %v", instructionFilesFolder, req.Provider, err)
-			rootGuidance = projectinstructions.RootResult{}
-		}
 		rootInstructionKey = rootGuidance.Key
 		// Shared Crew rules stay last, after imported root guidance.
 		projectInstructions = strings.TrimSpace(rootGuidance.Section + "\n\n" + projectInstructions)
 	}
-	mark("root_instructions")
-	chatSecrets := api.chatSecretNames(ctx, userID, req)
-	mark("chat_secrets")
 	return &resolvedAgentProfile{Definition: profile, Publication: publication, Prompt: rendered, AgentRolePrompt: agentRole, APIKeys: resolvedKeys, SelectedServers: selectedServers, IdentityKey: identityKey, KnowledgeKey: knowledgeKey, ProjectInstructions: projectInstructions, ProjectInstructionSourcesKey: rootInstructionKey,
 		ChatConnections: connections, ChatSecrets: chatSecrets}, nil
 }
