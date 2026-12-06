@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const {
   prepareDesktopUpdate,
   desktopUpdateAsset,
@@ -182,6 +182,7 @@ test('Windows prepareDesktopUpdate stages PowerShell helper via SystemRoot with 
     const scriptPath = spec.args[spec.args.indexOf('-File') + 1];
     staged = path.dirname(scriptPath);
     assert.equal(spec.mode, 'windows-nsis');
+    assert.equal(spec.detached, false);
     assert.equal(spec.windowsHide, true);
     assert.equal(spec.usesOwnLog, true);
     assert.equal(spec.command, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
@@ -194,6 +195,38 @@ test('Windows prepareDesktopUpdate stages PowerShell helper via SystemRoot with 
     const scriptText = fs.readFileSync(scriptPath, 'utf8');
     assert.ok(!scriptText.includes("O'Neil"), 'paths must not be interpolated into script source');
   } finally {
+    if (staged) fs.rmSync(staged, { recursive: true, force: true });
+  }
+});
+
+test('Windows prepareDesktopUpdate helper executes live with CREATE_NO_WINDOW and writes update log', async () => {
+  if (process.platform !== 'win32') return;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentworks-win-helper-test-'));
+  const logFile = path.join(dir, 'update-install.log');
+  const dummyExe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'where.exe');
+  let staged;
+  try {
+    const spec = prepareDesktopUpdate('', dummyExe, '1.2.3', dummyExe, {
+      platform: 'win32',
+      env: process.env,
+      pid: 999999,
+      logPath: logFile,
+    });
+    staged = path.dirname(spec.args[spec.args.indexOf('-File') + 1]);
+    await new Promise((resolve, reject) => {
+      const child = spawn(spec.command, spec.args, {
+        detached: spec.detached,
+        windowsHide: Boolean(spec.windowsHide),
+        stdio: 'ignore',
+      });
+      child.on('error', reject);
+      child.on('exit', () => resolve());
+    });
+    const log = fs.readFileSync(logFile, 'utf8');
+    assert.ok(log.includes('[UPDATE] event=helper_start platform=win32'), `Missing helper_start in log:\n${log}`);
+    assert.ok(log.includes('[UPDATE] event=installer_exit platform=win32'), `Missing installer_exit in log:\n${log}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
     if (staged) fs.rmSync(staged, { recursive: true, force: true });
   }
 });
@@ -273,6 +306,38 @@ test('Linux deb prepareDesktopUpdate uses pkexec when present and falls back to 
     assert.equal(debSpec.args[3], '/opt/AgentWorks/agentworks');
     assert.equal(debSpec.args[4], '/usr/bin/pkexec');
   } finally {
+    if (staged) fs.rmSync(staged, { recursive: true, force: true });
+  }
+});
+
+test('Windows prepareDesktopUpdate helper executes live with CREATE_NO_WINDOW and writes update log', async () => {
+  if (process.platform !== 'win32') return;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentworks-win-helper-test-'));
+  const logFile = path.join(dir, 'update-install.log');
+  const dummyExe = path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'where.exe');
+  let staged;
+  try {
+    const spec = prepareDesktopUpdate('', dummyExe, '1.2.3', dummyExe, {
+      platform: 'win32',
+      env: process.env,
+      pid: 999999,
+      logPath: logFile,
+    });
+    staged = path.dirname(spec.args[spec.args.indexOf('-File') + 1]);
+    await new Promise((resolve, reject) => {
+      const child = spawn(spec.command, spec.args, {
+        detached: spec.detached,
+        windowsHide: Boolean(spec.windowsHide),
+        stdio: 'ignore',
+      });
+      child.on('error', reject);
+      child.on('exit', () => resolve());
+    });
+    const log = fs.readFileSync(logFile, 'utf8');
+    assert.ok(log.includes('[UPDATE] event=helper_start platform=win32'), `Missing helper_start in log:\n${log}`);
+    assert.ok(log.includes('[UPDATE] event=installer_exit platform=win32'), `Missing installer_exit in log:\n${log}`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
     if (staged) fs.rmSync(staged, { recursive: true, force: true });
   }
 });

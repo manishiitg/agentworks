@@ -321,6 +321,7 @@ async function main() {
   const updateLogPath = path.join(userDataDir, 'update-install.log');
 
   let childN = null;
+  let helperDiag = '';
   let combinedOutput = '';
   const appendOutput = (chunk) => {
     combinedOutput += chunk.toString('utf8');
@@ -395,9 +396,10 @@ async function main() {
     assert.equal(install.mode, wantMode, `Expected install.mode=${wantMode}, got ${install.mode} (${install.reason || ''})`);
 
     let helper;
+    const detached = install.detached !== false;
     if (install.usesOwnLog) {
       helper = spawn(install.command, install.args, {
-        detached: true,
+        detached,
         env: smokeEnv,
         windowsHide: Boolean(install.windowsHide),
         stdio: 'ignore',
@@ -405,13 +407,15 @@ async function main() {
     } else {
       const logFd = fs.openSync(updateLogPath, 'a', 0o600);
       helper = spawn(install.command, install.args, {
-        detached: true,
+        detached,
         env: smokeEnv,
         windowsHide: Boolean(install.windowsHide),
         stdio: ['ignore', logFd, logFd],
       });
       fs.closeSync(logFd);
     }
+    helper.on('error', (e) => { helperDiag += `helper error: ${e.message}\n`; });
+    helper.on('exit', (code, sig) => { helperDiag += `helper exit: code=${code} signal=${sig}\n`; });
     helper.unref();
 
     // Quit version N cleanly so the detached helper replaces files and relaunches N+1.
@@ -438,6 +442,7 @@ async function main() {
     console.log(`[SMOKE] update_n_to_n_plus_1 ok platform=${process.platform} mode=${install.mode} from=${args.fromVersion} to=${bootedNext.version} agent=${bootedNext.agentPort} relaunched=true`);
   } catch (err) {
     console.error('[SMOKE] UPDATE FAILURE:', err && err.stack ? err.stack : err);
+    if (helperDiag) console.error('--- helper diag ---\n' + helperDiag);
     console.error('--- update-install.log ---\n' + readTail(updateLogPath));
     console.error('--- main.log ---\n' + readTail(path.join(userDataDir, 'logs', 'main.log')));
     console.error('--- agent.log ---\n' + readTail(path.join(userDataDir, 'logs', 'agent.log')));

@@ -302,6 +302,7 @@ function prepareDesktopUpdate(resources, executable, version, downloadedAsset, o
       mode: 'darwin-dmg',
       command: '/bin/bash',
       args: ['-c', 'sleep 2; exec /bin/bash "$@"', 'agentworks-update', installer, '--update', '--version', releaseTag(version), '--dmg', downloadedAsset, '--app-dir', path.posix.resolve(path.posix.dirname(executable), '../../..')],
+      detached: true,
     };
   }
 
@@ -327,6 +328,11 @@ function prepareDesktopUpdate(resources, executable, version, downloadedAsset, o
       mode: 'windows-nsis',
       command: resolveWindowsPowerShell(env),
       args,
+      // On Windows, detached:true sets DETACHED_PROCESS which breaks
+      // powershell.exe ConsoleHost init on headless/server sessions;
+      // detached:false + windowsHide:true sets CREATE_NO_WINDOW and
+      // child processes still outlive the exiting parent app once unref()'d.
+      detached: false,
       windowsHide: true,
       usesOwnLog: Boolean(logPath),
     };
@@ -360,6 +366,7 @@ function prepareDesktopUpdate(resources, executable, version, downloadedAsset, o
         mode: 'linux-appimage',
         command: '/bin/sh',
         args: [script, String(pid), downloadedAsset, targetAppImage, ...safeRelaunchArgs],
+        detached: true,
       };
     }
 
@@ -380,6 +387,7 @@ function prepareDesktopUpdate(resources, executable, version, downloadedAsset, o
       mode: 'linux-deb',
       command: '/bin/sh',
       args: [script, String(pid), downloadedAsset, executable || '/opt/AgentWorks/agentworks', pkexecPath, ...safeRelaunchArgs],
+      detached: true,
     };
   }
 
