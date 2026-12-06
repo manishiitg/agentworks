@@ -19,6 +19,8 @@ func TestLocalBootstrapDoesNotOverrideSelectedLogin(t *testing.T) {
 	defer os.RemoveAll(root)
 	t.Setenv("HOME", root)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("XDG_STATE_HOME", filepath.Join(root, "state"))
 	for _, key := range []string{"AGENTWORKS_CONFIG", "AGENTWORKS_SERVER", "AGENTWORKS_TOKEN"} {
 		t.Setenv(key, "")
 	}

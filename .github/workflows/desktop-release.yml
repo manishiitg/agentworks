@@ -206,7 +206,8 @@ jobs:
           node --test desktop/lib/vault.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js
           (cd agent_go && go test -v ./internal/noderuntime -run "^(TestInstallWindowsZipChecksChecksumAndActivates|TestFetchRefusesNonHTTPS|TestExtractZipRefusesPathTraversal)$")
           (cd agent_go && AGENTWORKS_SMOKE_LIVE_NODE=1 go test -v ./internal/noderuntime -run "^TestLiveNodeDownloadSmoke$")
-          (cd agent_go && go test -v -tags novoice ./cmd/server -run "^(TestRuntimeFallbackDirsWindowsAbsoluteOnly|TestRuntimeLookupWindowsFindsCmdInFallbackDir|TestWorkspaceEditorWindowsDrivePathsAndLocalGate|TestLocalDesktopImportSplitPreservesConfinement)$")
+          (cd agent_go && go test -v ./pkg/agentworksclient -run "^TestLocalAppWindowsSDDLAndOwnerCheck$")
+          (cd agent_go && go test -v -tags novoice ./cmd/server -run "^(TestRuntimeFallbackDirsWindowsAbsoluteOnly|TestRuntimeLookupWindowsFindsCmdInFallbackDir|TestWorkspaceEditorWindowsDrivePathsAndLocalGate|TestLocalDesktopImportSplitPreservesConfinement|TestLocalAgentSocketWindowsDACLFirstInstanceAndClientVerify|TestStartLocalAgentSocketRefusesMultiUserAndNonLoopback)$")
       - name: Package Windows installer
         run: |
           cd desktop
@@ -301,7 +302,8 @@ jobs:
           (cd mcp-gateway && go test -v ./internal/store/... -run TestPrivateACL)
           (cd agent_go && go test -v ./internal/noderuntime -run "^(TestInstallChecksPublishedChecksumAndActivates|TestInstallWindowsZipChecksChecksumAndActivates|TestFetchRefusesNonHTTPS|TestExtractZipRefusesPathTraversal)$")
           (cd agent_go && AGENTWORKS_SMOKE_LIVE_NODE=1 go test -v ./internal/noderuntime -run "^TestLiveNodeDownloadSmoke$")
-          (cd agent_go && go test -v -tags novoice ./cmd/server -run "^(TestRuntime|TestWorkspaceEditor|TestLocalDesktopImportSplitPreservesConfinement)")
+          (cd agent_go && go test -v ./pkg/agentworksclient -run "^TestLocalAppUnixSocketPathAndValidation$")
+          (cd agent_go && go test -v -tags novoice ./cmd/server -run "^(TestRuntime|TestWorkspaceEditor|TestLocalDesktopImportSplitPreservesConfinement|TestLocalAgentSocket|TestStartLocalAgentSocket|TestLocalBootstrapNativeRoundTripWithoutServerLogin)")
       - name: Package Linux AppImage and deb
         run: |
           cd desktop
