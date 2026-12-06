@@ -269,6 +269,9 @@ func NativeSkillInvocable(name string) bool {
 // caller removes it with the launch's other files when the CLI exits.
 func writeClaudeSkillScopedSettings(opts *llmtypes.CallOptions, settings map[string]any) (string, error) {
 	claudeAddSkillScopeSettings(settings)
+	if _, err := claudeAddReadMediaGuardHook(settings); err != nil {
+		return "", err
+	}
 	raw, err := json.Marshal(settings)
 	if err != nil {
 		return "", err
