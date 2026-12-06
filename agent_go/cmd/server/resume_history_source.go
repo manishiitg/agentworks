@@ -19,6 +19,8 @@ type resumeHistorySource struct {
 	persistedTurns        int
 	prefixStable          bool
 	persistedSystem       bool
+	unstableReason        string
+	unstableMismatchIdx   int
 }
 
 func statResumeHistory(user, workspace, path string) *resumeHistorySource {
@@ -216,9 +218,28 @@ func (api *StreamingAPI) replaceConversationHistoryLocked(session string, next [
 	if source := api.resumeHistorySources[session]; source != nil && source.prefixStable {
 		oldBody, newBody := chatHistoryBody(api.conversationHistory[session]), chatHistoryBody(next)
 		n := source.persistedBody
-		if source.persistedSystem && (len(next) == 0 || next[0].Role != llmtypes.ChatMessageTypeSystem) || !appendableHistoryShape(next) || len(oldBody) < n || len(newBody) < n || !samePersistedPrefix(oldBody, newBody, n) {
+		reason := ""
+		mismatchIdx := -1
+		switch {
+		case source.persistedSystem && (len(next) == 0 || next[0].Role != llmtypes.ChatMessageTypeSystem):
+			reason = "missing_system"
+		case !appendableHistoryShape(next):
+			reason = "bad_shape"
+		case len(oldBody) < n:
+			reason = "shorter_old"
+		case len(newBody) < n:
+			reason = "shorter_new"
+		default:
+			if idx := firstPersistedPrefixMismatch(oldBody, newBody, n); idx >= 0 {
+				reason = "prefix_mismatch"
+				mismatchIdx = idx
+			}
+		}
+		if reason != "" {
 			invalid := *source
 			invalid.prefixStable = false
+			invalid.unstableReason = reason
+			invalid.unstableMismatchIdx = mismatchIdx
 			api.resumeHistorySources[session] = &invalid
 		}
 	}
@@ -244,13 +265,16 @@ func appendableHistoryShape(history []llmtypes.MessageContent) bool {
 	return true
 }
 
-func samePersistedPrefix(old, next []llmtypes.MessageContent, n int) bool {
+func firstPersistedPrefixMismatch(old, next []llmtypes.MessageContent, n int) int {
 	if len(old) < n || len(next) < n {
-		return false
+		if len(old) < len(next) {
+			return len(old)
+		}
+		return len(next)
 	}
 	for i := 0; i < n; i++ {
 		if old[i].Role != next[i].Role || len(old[i].Parts) != len(next[i].Parts) {
-			return false
+			return i
 		}
 		// Wrapper snapshots copy message structs, not immutable content parts.
 		// Shared parts need no reflective walk, JSON encoding or key allocation.
@@ -258,8 +282,12 @@ func samePersistedPrefix(old, next []llmtypes.MessageContent, n int) bool {
 			continue
 		}
 		if !reflect.DeepEqual(old[i], next[i]) {
-			return false
+			return i
 		}
 	}
-	return true
+	return -1
+}
+
+func samePersistedPrefix(old, next []llmtypes.MessageContent, n int) bool {
+	return firstPersistedPrefixMismatch(old, next, n) == -1
 }

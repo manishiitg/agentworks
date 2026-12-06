@@ -41,11 +41,11 @@ func visibleResumeUserCount(history []llmtypes.MessageContent) int {
 // A proven saved prefix means full alignment's cursor ends at the old tail:
 // every remaining incoming row is new, even when its text repeats an old row.
 func (api *StreamingAPI) persistableChatTail(user, session, path string, history []llmtypes.MessageContent) (*resumeHistorySource, []llmtypes.MessageContent, bool) {
-	source, tail, _, fallback := api.persistableChatTailWithReason(user, session, session, path, history)
+	source, tail, _, fallback, _, _ := api.persistableChatTailWithReason(user, session, session, path, history)
 	return source, tail, fallback == ""
 }
 
-func (api *StreamingAPI) persistableChatTailWithReason(user, liveSession, persistSession, path string, history []llmtypes.MessageContent) (*resumeHistorySource, []llmtypes.MessageContent, string, string) {
+func (api *StreamingAPI) persistableChatTailWithReason(user, liveSession, persistSession, path string, history []llmtypes.MessageContent) (*resumeHistorySource, []llmtypes.MessageContent, string, string, string, int) {
 	api.conversationMux.RLock()
 	lookupSession := liveSession
 	source := api.resumeHistorySources[lookupSession]
@@ -57,50 +57,50 @@ func (api *StreamingAPI) persistableChatTailWithReason(user, liveSession, persis
 	}
 	api.conversationMux.RUnlock()
 	if source == nil {
-		return nil, nil, lookupSession, "no_source"
+		return nil, nil, lookupSession, "no_source", "", -1
 	}
 	if !source.prefixStable {
-		return nil, nil, lookupSession, "prefix_unstable"
+		return nil, nil, lookupSession, "prefix_unstable", source.unstableReason, source.unstableMismatchIdx
 	}
 	if source.user != user {
-		return nil, nil, lookupSession, "owner_mismatch"
+		return nil, nil, lookupSession, "owner_mismatch", "", -1
 	}
 	if source.path != path {
-		return nil, nil, lookupSession, "path_mismatch"
+		return nil, nil, lookupSession, "path_mismatch", "", -1
 	}
 	currentStat := statResumeHistory(user, source.workspace, path)
 	if currentStat == nil {
-		return nil, nil, lookupSession, "file_changed"
+		return nil, nil, lookupSession, "file_changed", "", -1
 	}
 	if !source.same(currentStat) {
 		// Allow header-only metadata updates (e.g. title rename) when the
 		// append-only history log file itself is unchanged and the header
 		// still points to the same jsonl-v1 log at the expected row count.
 		if source.log == nil || !sameResumeFile(source.log, currentStat.log) {
-			return nil, nil, lookupSession, "file_changed"
+			return nil, nil, lookupSession, "file_changed", "", -1
 		}
 		_, isLog, historyCount, err := readChatConversationHeaderWithLogState(path)
 		if err != nil || !isLog || historyCount != source.persistedBody+source.target.Base {
-			return nil, nil, lookupSession, "file_changed"
+			return nil, nil, lookupSession, "file_changed", "", -1
 		}
 	}
 	body, canonical := chatHistoryBody(history), chatHistoryBody(current)
 	if source.persistedSystem && (len(history) == 0 || history[0].Role != llmtypes.ChatMessageTypeSystem) {
-		return nil, nil, lookupSession, "missing_system"
+		return nil, nil, lookupSession, "missing_system", "", -1
 	}
 	if !appendableHistoryShape(history) {
-		return nil, nil, lookupSession, "bad_shape"
+		return nil, nil, lookupSession, "bad_shape", "", -1
 	}
 	if len(body) < source.persistedBody {
-		return nil, nil, lookupSession, "shorter_history"
+		return nil, nil, lookupSession, "shorter_history", "", -1
 	}
 	if len(canonical) < source.persistedBody {
-		return nil, nil, lookupSession, "shorter_canonical"
+		return nil, nil, lookupSession, "shorter_canonical", "", -1
 	}
-	if !samePersistedPrefix(body, canonical, source.persistedBody) {
-		return nil, nil, lookupSession, "prefix_mismatch"
+	if idx := firstPersistedPrefixMismatch(body, canonical, source.persistedBody); idx >= 0 {
+		return nil, nil, lookupSession, "prefix_mismatch", "", idx
 	}
-	return source, body[source.persistedBody:], lookupSession, ""
+	return source, body[source.persistedBody:], lookupSession, "", "", -1
 }
 
 func readChatConversationHeader(path string) (map[string]interface{}, error) {
@@ -139,10 +139,17 @@ func readChatConversationHeaderWithLogState(path string) (map[string]interface{}
 }
 
 func (api *StreamingAPI) tryPersistChatTail(liveSession, persistSession, mode, user string, history []llmtypes.MessageContent, runtime *ChatHistoryAgentRuntime, ui []internalevents.Event, path string, patch map[string]interface{}, now time.Time, bot *ChatHistoryBotMetadata) (bool, string) {
-	source, tail, lookupSession, fallback := api.persistableChatTailWithReason(user, liveSession, persistSession, path, history)
+	source, tail, lookupSession, fallback, detailReason, mismatchIdx := api.persistableChatTailWithReason(user, liveSession, persistSession, path, history)
 	if fallback != "" {
 		if fallback != "no_source" {
-			log.Printf("[CHAT_PERSIST_TAIL] session=%s persist_session=%s fallback=%s", liveSession, persistSession, fallback)
+			switch {
+			case fallback == "prefix_unstable" && detailReason != "":
+				log.Printf("[CHAT_PERSIST_TAIL] session=%s persist_session=%s fallback=%s reason=%s mismatch_idx=%d", liveSession, persistSession, fallback, detailReason, mismatchIdx)
+			case fallback == "prefix_mismatch":
+				log.Printf("[CHAT_PERSIST_TAIL] session=%s persist_session=%s fallback=%s mismatch_idx=%d history_len=%d", liveSession, persistSession, fallback, mismatchIdx, len(history))
+			default:
+				log.Printf("[CHAT_PERSIST_TAIL] session=%s persist_session=%s fallback=%s", liveSession, persistSession, fallback)
+			}
 		}
 		return false, fallback
 	}
