@@ -1,8 +1,11 @@
 package filesnapshots
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -85,5 +88,87 @@ func TestCheckoutMakersFindTheReplyThatMadeAWorktree(t *testing.T) {
 	}
 	if s.CheckoutMadeAt("app/.worktrees/fix").IsZero() || !s.CheckoutMadeAt("app").IsZero() {
 		t.Fatal("CheckoutMadeAt reads only a worktree's .git file")
+	}
+}
+
+func TestCheckoutMakersIncrementalPerTurnFileIndex(t *testing.T) {
+	s := Store{Root: t.TempDir(), Private: t.TempDir()}
+	if err := os.MkdirAll(filepath.Join(s.dir(), "turns"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	id := func(n byte) string { return "0000000000000000000000000000001" + string([]byte{'0' + n}) }
+	for i := byte(1); i <= 4; i++ {
+		if err := s.save(Record{
+			ID:        id(i),
+			StartedAt: at.Add(time.Duration(i) * time.Minute),
+			Status:    "complete",
+			NewRepos:  map[string]string{"app/.worktrees/wt-" + string([]byte{'0' + i}): "t"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	// Cold load reads all 4 turn files.
+	makers, err := s.CheckoutMakers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := makers.Maker("app/.worktrees/wt-1", time.Time{}); got != id(1) {
+		t.Fatalf("cold wt-1 = %q, want %q", got, id(1))
+	}
+	if !strings.Contains(logBuf.String(), "[FILE_SNAPSHOT] event=checkout_makers total=4 reused=0 read=4 removed=0") {
+		t.Fatalf("expected cold checkout_makers log, got:\n%s", logBuf.String())
+	}
+
+	// Second call with no changes hits cache quietly (0 reads, no log).
+	logBuf.Reset()
+	if _, err := s.CheckoutMakers(); err != nil {
+		t.Fatal(err)
+	}
+	if logBuf.Len() != 0 {
+		t.Fatalf("expected quiet cache hit, got:\n%s", logBuf.String())
+	}
+
+	// Adding 1 new turn file reuses all 4 existing files and reads only 1.
+	if err := s.save(Record{
+		ID:        id(5),
+		StartedAt: at.Add(5 * time.Minute),
+		Status:    "complete",
+		NewRepos:  map[string]string{"app/.worktrees/wt-5": "t5"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	logBuf.Reset()
+	makers, err = s.CheckoutMakers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := makers.Maker("app/.worktrees/wt-5", time.Time{}); got != id(5) {
+		t.Fatalf("incremental wt-5 = %q, want %q", got, id(5))
+	}
+	if !strings.Contains(logBuf.String(), "[FILE_SNAPSHOT] event=checkout_makers total=5 reused=4 read=1 removed=0") {
+		t.Fatalf("expected incremental reuse log, got:\n%s", logBuf.String())
+	}
+
+	// Removing 1 pruned turn evicts only that file with 0 reads.
+	if err := os.Remove(filepath.Join(s.dir(), "turns", id(5)+".json")); err != nil {
+		t.Fatal(err)
+	}
+	logBuf.Reset()
+	makers, err = s.CheckoutMakers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, how := makers.Maker("app/.worktrees/wt-5", time.Time{}); got != "" || how != "unknown" {
+		t.Fatalf("after remove wt-5 = %q %q, want empty/unknown", got, how)
+	}
+	if !strings.Contains(logBuf.String(), "[FILE_SNAPSHOT] event=checkout_makers total=4 reused=4 read=0 removed=1") {
+		t.Fatalf("expected removal reuse log, got:\n%s", logBuf.String())
 	}
 }
