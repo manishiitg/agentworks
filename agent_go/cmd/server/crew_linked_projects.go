@@ -23,7 +23,6 @@ type crewLinkedProjectItem struct {
 	Access             string   `json:"access"`
 	Shared             bool     `json:"shared,omitempty"`
 	Icon               string   `json:"icon,omitempty"`
-	AgentWorks         bool     `json:"agent_works,omitempty"`
 	AgentMode          string   `json:"agent_mode,omitempty"`
 	SelectedAgents     []string `json:"selected_agents,omitempty"`
 	SelectedAgentNames []string `json:"selected_agent_names,omitempty"`
@@ -232,27 +231,13 @@ func resolveLinkableCrewTarget(ctx context.Context, userID, sourceWorkspace, req
 	return item, targetCanonical, nil
 }
 
-func isAgentWorksHomeProject(ctx context.Context, workspacePath string) bool {
-	if strings.TrimSpace(workspacePath) == "" {
-		return false
-	}
-	raw, exists, err := readFileFromWorkspace(ctx, filepath.ToSlash(filepath.Join(workspacePath, "product.json")))
-	if err != nil || !exists {
-		return false
-	}
-	var doc struct {
-		Role string `json:"role"`
-	}
-	return json.Unmarshal([]byte(raw), &doc) == nil && strings.EqualFold(strings.TrimSpace(doc.Role), "agentworks")
-}
-
-func linkedProjectItemFromAccessible(ctx context.Context, userID string, row map[string]interface{}) crewLinkedProjectItem {
+func linkedProjectItemFromAccessible(_ context.Context, _ string, row map[string]interface{}) crewLinkedProjectItem {
 	id, _ := row["id"].(string)
 	name, _ := row["name"].(string)
 	workspacePath, _ := row["workspace_path"].(string)
 	owner, _ := row["owner"].(string)
 	access, _ := row["access"].(string)
-	item := crewLinkedProjectItem{
+	return crewLinkedProjectItem{
 		ID:            id,
 		Name:          name,
 		WorkspacePath: workspacePath,
@@ -260,10 +245,6 @@ func linkedProjectItemFromAccessible(ctx context.Context, userID string, row map
 		Access:        access,
 		Shared:        access != "owner",
 	}
-	if ref, ok := resolveCrewPath(ctx, userID, workspacePath); ok {
-		item.AgentWorks = access == "owner" && isAgentWorksHomeProject(ctx, ref.Root)
-	}
-	return item
 }
 
 func saveLinkedProject(ctx context.Context, userID, sourceWorkspace, targetPath string) (crewLinkedProjectItem, bool, error) {

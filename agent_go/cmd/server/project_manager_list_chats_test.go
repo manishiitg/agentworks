@@ -23,16 +23,15 @@ func TestProjectManagerListChats(t *testing.T) {
 	f.API.agentProfiles = registry
 	f.API.projectActions = NewProjectActionDispatcher(f.API, registry)
 
-	// Home project (role="agentworks", owned by fixtureUserA).
-	home := f.Layout.CrewPhysical(fixtureUserA, "home-folder")
-	f.put(home+"/product.json", `{"schema_version":1,"product":"work","role":"agentworks","id":"home-crew","title":"AgentWorks Home","session_id":"work:project:home-crew","owner_id":"`+fixtureUserA+`"}`)
-	f.put(home+"/workflow.json", `{"schema_version":1,"id":"home-crew","label":"AgentWorks Home","capabilities":{}}`)
-	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "home-folder", OwnerID: fixtureUserA, ProjectID: "home-crew", Shared: true}); err != nil {
+	// Private owned project (no role="agentworks", no co-owners, Users, or Team).
+	priv := f.Layout.CrewPhysical(fixtureUserA, "private-folder")
+	f.put(priv+"/product.json", `{"schema_version":1,"product":"work","id":"private-crew","title":"Private Owned","session_id":"work:project:private-crew","owner_id":"`+fixtureUserA+`"}`)
+	f.put(priv+"/workflow.json", `{"schema_version":1,"id":"private-crew","label":"Private Owned","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "private-folder", OwnerID: fixtureUserA, ProjectID: "private-crew", Shared: false}); err != nil {
 		t.Fatal(err)
 	}
-	shareCrewBotForTest(t, home, fixtureUserB)
 
-	// Second owned project (normal project, no role="agentworks", owned by fixtureUserA).
+	// Second private owned project.
 	beta := f.Layout.CrewPhysical(fixtureUserA, "beta-folder")
 	f.put(beta+"/product.json", `{"schema_version":1,"product":"work","id":"beta-crew","title":"Beta Owned","session_id":"work:project:beta-crew","owner_id":"`+fixtureUserA+`"}`)
 	f.put(beta+"/workflow.json", `{"schema_version":1,"id":"beta-crew","label":"Beta Owned","capabilities":{}}`)
@@ -40,14 +39,45 @@ func TestProjectManagerListChats(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Owned project shared with a co-owner (fixtureUserB) — must be refused as caller with project_shared,
+	// and must refuse fixtureUserB with not_owner.
+	coowned := f.Layout.CrewPhysical(fixtureUserA, "coowned-folder")
+	f.put(coowned+"/product.json", `{"schema_version":1,"product":"work","id":"coowned-crew","title":"Co-Owned Project","session_id":"work:project:coowned-crew","owner_id":"`+fixtureUserA+`"}`)
+	f.put(coowned+"/workflow.json", `{"schema_version":1,"id":"coowned-crew","label":"Co-Owned Project","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product:   "work",
+		Folder:    "coowned-folder",
+		OwnerID:   fixtureUserA,
+		ProjectID: "coowned-crew",
+		Shared:    true,
+		CoOwners:  []string{fixtureUserB},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Owned project shared with a User (fixtureUserB) — must be refused as caller with project_shared.
+	usersProj := f.Layout.CrewPhysical(fixtureUserA, "users-folder")
+	f.put(usersProj+"/product.json", `{"schema_version":1,"product":"work","id":"users-crew","title":"Users Project","session_id":"work:project:users-crew","owner_id":"`+fixtureUserA+`"}`)
+	f.put(usersProj+"/workflow.json", `{"schema_version":1,"id":"users-crew","label":"Users Project","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product:   "work",
+		Folder:    "users-folder",
+		OwnerID:   fixtureUserA,
+		ProjectID: "users-crew",
+		Shared:    true,
+		Users:     []string{fixtureUserB},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Shared project owned by fixtureUserB and shared with fixtureUserA (must NEVER be included).
-	shared := f.Layout.CrewPhysical(fixtureUserB, "shared-folder")
-	f.put(shared+"/product.json", `{"schema_version":1,"product":"work","id":"shared-crew","title":"Shared From B","session_id":"work:project:shared-crew","owner_id":"`+fixtureUserB+`"}`)
-	f.put(shared+"/workflow.json", `{"schema_version":1,"id":"shared-crew","label":"Shared From B","capabilities":{}}`)
+	sharedFromB := f.Layout.CrewPhysical(fixtureUserB, "shared-folder")
+	f.put(sharedFromB+"/product.json", `{"schema_version":1,"product":"work","id":"shared-crew","title":"Shared From B","session_id":"work:project:shared-crew","owner_id":"`+fixtureUserB+`"}`)
+	f.put(sharedFromB+"/workflow.json", `{"schema_version":1,"id":"shared-crew","label":"Shared From B","capabilities":{}}`)
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "shared-folder", OwnerID: fixtureUserB, ProjectID: "shared-crew", Shared: true}); err != nil {
 		t.Fatal(err)
 	}
-	shareCrewBotForTest(t, shared, fixtureUserA)
+	shareCrewBotForTest(t, sharedFromB, fixtureUserA)
 
 	call := func(userID string, args map[string]any) (int, map[string]any) {
 		req := httptest.NewRequest(http.MethodPost, "/api/external/call", nil)
@@ -64,10 +94,10 @@ func TestProjectManagerListChats(t *testing.T) {
 		t.Fatalf("side_open in beta-crew failed: code=%d out=%v", code, out)
 	}
 
-	// 1. Home project lists ONLY fixtureUserA's owned projects; shared-crew is excluded.
-	code, out := call(fixtureUserA, map[string]any{"crew_id": "home-crew", "action": "list", "all_projects": true})
+	// 1. Private owned project lists ONLY fixtureUserA's owned projects; shared-crew (owned by B) is excluded.
+	code, out := call(fixtureUserA, map[string]any{"crew_id": "private-crew", "action": "list", "all_projects": true})
 	if code != http.StatusOK {
-		t.Fatalf("home all_projects list failed: code=%d out=%v", code, out)
+		t.Fatalf("private all_projects list failed: code=%d out=%v", code, out)
 	}
 	if _, leaked := out["provider_connections"]; leaked {
 		t.Fatalf("cross-project list must return metadata only, found provider_connections: %v", out)
@@ -82,14 +112,14 @@ func TestProjectManagerListChats(t *testing.T) {
 		id, _ := m["project_id"].(string)
 		foundIDs[id] = m
 	}
-	if _, ok := foundIDs["home-crew"]; !ok {
-		t.Fatalf("expected home-crew in owned projects list, got %v", foundIDs)
+	if _, ok := foundIDs["private-crew"]; !ok {
+		t.Fatalf("expected private-crew in owned projects list, got %v", foundIDs)
 	}
 	if _, ok := foundIDs["beta-crew"]; !ok {
 		t.Fatalf("expected beta-crew in owned projects list, got %v", foundIDs)
 	}
 	if _, leaked := foundIDs["shared-crew"]; leaked {
-		t.Fatalf("shared project shared-crew must be excluded, got %v", foundIDs)
+		t.Fatalf("other owner's shared project shared-crew must be excluded, got %v", foundIDs)
 	}
 	betaChats, _ := foundIDs["beta-crew"]["chats"].([]any)
 	sawOps := false
@@ -109,13 +139,13 @@ func TestProjectManagerListChats(t *testing.T) {
 		t.Fatalf("expected Ops Helper chat metadata in beta-crew, got %v", betaChats)
 	}
 
-	// 2. Home project targeting a shared project explicitly is refused with 403 not_owner.
-	if code, out := call(fixtureUserA, map[string]any{"crew_id": "home-crew", "action": "list", "project_id": "shared-crew"}); code != http.StatusForbidden {
+	// 2. Private owned project targeting another owner's shared project explicitly is refused with 403 not_owner.
+	if code, out := call(fixtureUserA, map[string]any{"crew_id": "private-crew", "action": "list", "project_id": "shared-crew"}); code != http.StatusForbidden {
 		t.Fatalf("expected 403 for shared project_id, got %d out=%v", code, out)
 	}
 
-	// 3. Home project targeting a single owned project returns only that project.
-	code, single := call(fixtureUserA, map[string]any{"crew_id": "home-crew", "action": "list", "project_id": "beta-crew"})
+	// 3. Private owned project targeting a single owned project returns only that project.
+	code, single := call(fixtureUserA, map[string]any{"crew_id": "private-crew", "action": "list", "project_id": "beta-crew"})
 	if code != http.StatusOK {
 		t.Fatalf("single owned project_id failed: code=%d out=%v", code, single)
 	}
@@ -123,21 +153,23 @@ func TestProjectManagerListChats(t *testing.T) {
 		t.Fatalf("expected 1 project for project_id=beta-crew, got %v", single)
 	}
 
-	// 4. Non-home project is refused for all_projects=true and project_id=...
-	if code, out := call(fixtureUserA, map[string]any{"crew_id": "beta-crew", "action": "list", "all_projects": true}); code != http.StatusForbidden {
-		t.Fatalf("non-home project all_projects must be refused with 403, got %d out=%v", code, out)
-	}
-	if code, out := call(fixtureUserA, map[string]any{"crew_id": "beta-crew", "action": "list", "project_id": "home-crew"}); code != http.StatusForbidden {
-		t.Fatalf("non-home project project_id must be refused with 403, got %d out=%v", code, out)
-	}
-
-	// 5. Non-home project without all_projects/project_id keeps working normally as today.
-	if code, out := call(fixtureUserA, map[string]any{"crew_id": "beta-crew", "action": "list"}); code != http.StatusOK || out["chats"] == nil {
-		t.Fatalf("normal list on non-home project should still succeed, got %d out=%v", code, out)
+	// 4. Owned projects shared with co-owners or Users are refused with 403 project_shared.
+	for _, sharedCaller := range []string{"coowned-crew", "users-crew"} {
+		if code, out := call(fixtureUserA, map[string]any{"crew_id": sharedCaller, "action": "list", "all_projects": true}); code != http.StatusForbidden {
+			t.Fatalf("shared caller %s all_projects must be refused with 403, got %d out=%v", sharedCaller, code, out)
+		}
+		if code, out := call(fixtureUserA, map[string]any{"crew_id": sharedCaller, "action": "list", "project_id": "beta-crew"}); code != http.StatusForbidden {
+			t.Fatalf("shared caller %s project_id must be refused with 403, got %d out=%v", sharedCaller, code, out)
+		}
 	}
 
-	// 6. Non-owner calling all_projects on someone else's shared home project is refused with 403 not_owner.
-	if code, out := call(fixtureUserB, map[string]any{"crew_id": "home-crew", "action": "list", "all_projects": true}); code != http.StatusForbidden {
-		t.Fatalf("non-owner all_projects on shared home project must be refused with 403, got %d out=%v", code, out)
+	// 5. Shared caller project without all_projects/project_id keeps working normally as today.
+	if code, out := call(fixtureUserA, map[string]any{"crew_id": "coowned-crew", "action": "list"}); code != http.StatusOK || out["chats"] == nil {
+		t.Fatalf("normal list on shared caller project should still succeed, got %d out=%v", code, out)
+	}
+
+	// 6. Co-owner (fixtureUserB) calling all_projects on coowned-crew is refused with 403 not_owner.
+	if code, out := call(fixtureUserB, map[string]any{"crew_id": "coowned-crew", "action": "list", "all_projects": true}); code != http.StatusForbidden {
+		t.Fatalf("co-owner all_projects must be refused with 403, got %d out=%v", code, out)
 	}
 }
