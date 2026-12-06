@@ -1444,6 +1444,371 @@
       ],
       "type": "object"
     },
+    "TeamSearchAllReply": {
+      "additionalProperties": false,
+      "properties": {
+        "active_teams": {
+          "items": {
+            "$ref": "#/$defs/TeamSearchAllTeam"
+          },
+          "type": "array"
+        },
+        "generated_at": {
+          "type": "string"
+        },
+        "mode": {
+          "enum": [
+            "browse",
+            "search"
+          ],
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "person": {
+          "type": "string"
+        },
+        "privacy_notice": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "quiet_teams": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "since": {
+          "type": "string"
+        },
+        "teams_checked": {
+          "type": "integer"
+        },
+        "total_matches": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "until": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "generated_at",
+        "mode",
+        "since",
+        "teams_checked"
+      ],
+      "type": "object"
+    },
+    "TeamSearchAllTeam": {
+      "additionalProperties": false,
+      "properties": {
+        "chats": {
+          "items": {
+            "$ref": "#/$defs/TeamSearchChatHit"
+          },
+          "type": "array"
+        },
+        "digests": {
+          "items": {
+            "$ref": "#/$defs/TeamSearchDocHit"
+          },
+          "type": "array"
+        },
+        "knowledge": {
+          "items": {
+            "$ref": "#/$defs/TeamSearchDocHit"
+          },
+          "type": "array"
+        },
+        "live": {
+          "items": {
+            "$ref": "#/$defs/TeamSearchLiveAgent"
+          },
+          "type": "array"
+        },
+        "note": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "team_name": {
+          "type": "string"
+        },
+        "total_matches": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "visibility": {
+          "$ref": "#/$defs/TeamSearchVisibility"
+        }
+      },
+      "required": [
+        "project_id",
+        "team_name",
+        "visibility"
+      ],
+      "type": "object"
+    },
+    "TeamSearchChatHit": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "agent_name": {
+          "type": "string"
+        },
+        "asked": {
+          "type": "string"
+        },
+        "at": {
+          "type": "string"
+        },
+        "chat_share": {
+          "enum": [
+            "own",
+            "whole_chat",
+            "summaries_only"
+          ],
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "owner_guidance": {
+          "type": "string"
+        },
+        "person": {
+          "type": "string"
+        },
+        "reply": {
+          "type": "string"
+        },
+        "snippet": {
+          "type": "string"
+        },
+        "tools": {
+          "type": "string"
+        },
+        "turn": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "person",
+        "agent_name",
+        "chat_share"
+      ],
+      "type": "object"
+    },
+    "TeamSearchDocHit": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "text"
+      ],
+      "type": "object"
+    },
+    "TeamSearchLiveAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "address": {
+          "type": "string"
+        },
+        "agent_name": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "chat_share": {
+          "enum": [
+            "own",
+            "whole_chat",
+            "summaries_only",
+            "private"
+          ],
+          "type": "string"
+        },
+        "doing": {
+          "type": "string"
+        },
+        "issue_ref": {
+          "type": "string"
+        },
+        "last_active_at": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "person": {
+          "type": "string"
+        },
+        "pr_number": {
+          "type": "integer"
+        },
+        "pr_url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "person",
+        "agent_name",
+        "online",
+        "chat_share"
+      ],
+      "type": "object"
+    },
+    "TeamSearchReply": {
+      "additionalProperties": false,
+      "properties": {
+        "chats": {
+          "items": {
+            "$ref": "#/$defs/TeamSearchChatHit"
+          },
+          "type": "array"
+        },
+        "digests": {
+          "items": {
+            "$ref": "#/$defs/TeamSearchDocHit"
+          },
+          "type": "array"
+        },
+        "generated_at": {
+          "type": "string"
+        },
+        "knowledge": {
+          "items": {
+            "$ref": "#/$defs/TeamSearchDocHit"
+          },
+          "type": "array"
+        },
+        "live": {
+          "items": {
+            "$ref": "#/$defs/TeamSearchLiveAgent"
+          },
+          "type": "array"
+        },
+        "matched_people": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "enum": [
+            "browse",
+            "search"
+          ],
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "person": {
+          "type": "string"
+        },
+        "privacy_notice": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "team_name": {
+          "type": "string"
+        },
+        "total_matches": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "until": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "#/$defs/TeamSearchVisibility"
+        }
+      },
+      "required": [
+        "project_id",
+        "team_name",
+        "generated_at",
+        "mode",
+        "since",
+        "visibility"
+      ],
+      "type": "object"
+    },
+    "TeamSearchVisibility": {
+      "additionalProperties": false,
+      "properties": {
+        "private_agent_names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "private_agents": {
+          "type": "integer"
+        },
+        "summaries_only_agents": {
+          "type": "integer"
+        },
+        "unsynced_agents": {
+          "type": "integer"
+        },
+        "warming_agents": {
+          "type": "integer"
+        },
+        "whole_chat_agents": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "whole_chat_agents",
+        "summaries_only_agents",
+        "private_agents"
+      ],
+      "type": "object"
+    },
     "TeamWayItem": {
       "additionalProperties": false,
       "properties": {
@@ -1767,6 +2132,27 @@
     "team_knowledge_file": {
       "$ref": "#/$defs/TeamKnowledgeFile"
     },
+    "team_search_all_reply": {
+      "$ref": "#/$defs/TeamSearchAllReply"
+    },
+    "team_search_all_team": {
+      "$ref": "#/$defs/TeamSearchAllTeam"
+    },
+    "team_search_chat_hit": {
+      "$ref": "#/$defs/TeamSearchChatHit"
+    },
+    "team_search_doc_hit": {
+      "$ref": "#/$defs/TeamSearchDocHit"
+    },
+    "team_search_live_agent": {
+      "$ref": "#/$defs/TeamSearchLiveAgent"
+    },
+    "team_search_reply": {
+      "$ref": "#/$defs/TeamSearchReply"
+    },
+    "team_search_visibility": {
+      "$ref": "#/$defs/TeamSearchVisibility"
+    },
     "team_way_item": {
       "$ref": "#/$defs/TeamWayItem"
     },
@@ -1831,7 +2217,14 @@
     "team_kit_person",
     "team_kit_has",
     "team_kit_item",
-    "team_kit_view"
+    "team_kit_view",
+    "team_search_live_agent",
+    "team_search_doc_hit",
+    "team_search_chat_hit",
+    "team_search_visibility",
+    "team_search_reply",
+    "team_search_all_team",
+    "team_search_all_reply"
   ],
   "title": "TeamSubdomainsSchema",
   "type": "object"

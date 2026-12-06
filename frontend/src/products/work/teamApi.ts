@@ -70,6 +70,13 @@ import type {
   TeamKitPerson,
   TeamKitView,
   TeamKnowledgeFile,
+  TeamSearchAllReply,
+  TeamSearchAllTeam,
+  TeamSearchChatHit,
+  TeamSearchDocHit,
+  TeamSearchLiveAgent,
+  TeamSearchReply,
+  TeamSearchVisibility,
   TeamWayItem,
   TeamWayView,
   TeamWizardAgent,
@@ -126,6 +133,13 @@ export type {
   TeamOverlap,
   TeamPairRequest,
   TeamPairState,
+  TeamSearchAllReply,
+  TeamSearchAllTeam,
+  TeamSearchChatHit,
+  TeamSearchDocHit,
+  TeamSearchLiveAgent,
+  TeamSearchReply,
+  TeamSearchVisibility,
   TeamSharedPath,
   TeamTabAgent,
   TeamTabPerson,
@@ -778,56 +792,7 @@ export async function saveTeamDigestSchedule(
   return saved
 }
 
-export interface TeamSearchHitLine {
-  source?: string
-  section?: string
-  date?: string
-  path?: string
-  line?: string
-  text?: string
-  person?: string
-  agent_name?: string
-  chat_share?: string
-  at?: string
-  asked?: string
-  reply?: string
-  snippet?: string
-  turn?: number
-}
-
-export interface TeamSearchTeamSection {
-  project_id: string
-  team_name: string
-  digests?: TeamSearchHitLine[]
-  knowledge?: TeamSearchHitLine[]
-  chats?: TeamSearchHitLine[]
-  live?: { person?: string; agent_name?: string; activity?: string; branch?: string; pr_title?: string }[]
-  total_matches?: number
-}
-
-export interface TeamSearchResult {
-  project_id: string
-  team_name?: string
-  mode: string
-  query?: string
-  since?: string
-  teams_checked?: number
-  active_teams?: TeamSearchTeamSection[]
-  quiet_teams?: string[]
-  digests?: TeamSearchHitLine[]
-  knowledge?: TeamSearchHitLine[]
-  chats?: TeamSearchHitLine[]
-  live?: { person?: string; agent_name?: string; activity?: string; branch?: string; pr_title?: string }[]
-  privacy_notice?: string
-  truncated?: boolean
-  total_matches?: number
-  visibility?: {
-    whole_chat_agents?: number
-    summaries_only_agents?: number
-    private_agents?: number
-    warming_agents?: number
-  }
-}
+export type TeamSearchResult = TeamSearchReply | TeamSearchAllReply
 
 /** Fast read-only Team search across one Team or all Teams (project="all"). */
 export function teamSearch(
