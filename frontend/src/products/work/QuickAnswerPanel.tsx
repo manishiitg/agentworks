@@ -85,16 +85,16 @@ export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarl
  }
  return <div data-testid="quick-answer-panel" data-status={answer?'done':error?'error':'answering'} className={panel}>
   <div className={head}>
-   <span className="font-semibold">{isSummary?'Summary':'Quick answer'}</span>
-   <span className="min-w-0 truncate text-muted-foreground">· via {item.helper} · {name} isn&apos;t disturbed</span>
+   <span className="font-semibold" title={`Answered by your ${item.helper}`}>{isSummary?'Summary':'Answer'}</span>
+   <span className="min-w-0 truncate text-muted-foreground">· from {name}&apos;s chat · {name} isn&apos;t interrupted</span>
    {earlier>1&&<button type="button" className="ml-auto shrink-0 underline-offset-2 hover:underline" onClick={onEarlier}>Earlier ({earlier})</button>}
-   <button type="button" aria-label={isSummary?'Dismiss summary':'Dismiss quick answer'} title="Dismiss (Esc)" className={`${earlier>1?'':'ml-auto '}${closeButton}`} onClick={onDismiss}><X className="h-3.5 w-3.5"/></button>
+   <button type="button" aria-label={isSummary?'Dismiss summary':'Dismiss answer'} title="Dismiss (Esc)" className={`${earlier>1?'':'ml-auto '}${closeButton}`} onClick={onDismiss}><X className="h-3.5 w-3.5"/></button>
   </div>
   {!isSummary&&<div className="shrink-0 px-3 text-[12.5px] text-muted-foreground">{item.question}</div>}
   <div data-testid={TID.TEAM_ASK_ANSWER} data-status={answer?'done':error?'error':'running'} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-1.5 text-[13.5px]">
    {answer?<MarkdownRenderer content={answer} untrustedContent disablePathLinking copyableCode/>
     :error?<span className="text-red-600 dark:text-red-400">{error}</span>
-    :<span className="inline-flex items-center gap-1.5 text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin"/>{statusLine||`${item.helper} is reading ${name}'s chat…`}</span>}
+    :<span className="inline-flex items-center gap-1.5 text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin"/>{statusLine||`Reading ${name}'s chat…`}</span>}
   </div>
   {answer&&<p className="shrink-0 px-3 pb-1.5 text-[11.5px] text-muted-foreground">From {name}&apos;s chat up to {new Date(item.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})} · Tip: continue in your own agent for deeper follow-up questions.</p>}
   <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-blue-100 px-3 pb-2.5 pt-2 dark:border-blue-900">
@@ -112,7 +112,7 @@ export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarl
 export function QuickAnswerHistory({name,items,onOpen,onClose}:{name:string;items:QuickAnswerItem[];onOpen:(item:QuickAnswerItem)=>void;onClose:()=>void}) {
  return <div data-testid="quick-answer-history" className={panel}>
   <div className={head}>
-   <span className="font-semibold">Quick answers about {name}</span>
+   <span className="font-semibold">Your questions about {name}</span>
    <button type="button" aria-label="Close" className={`ml-auto ${closeButton}`} onClick={onClose}><X className="h-3.5 w-3.5"/></button>
   </div>
   <div className="min-h-0 overflow-y-auto">

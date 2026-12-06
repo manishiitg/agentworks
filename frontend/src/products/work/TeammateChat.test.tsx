@@ -71,23 +71,23 @@ it('identifies the observed person and Mac in one line and asks the agent direct
  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Stop your ask"]')!.click())
  expect(f.post).toHaveBeenLastCalledWith('/api/external/v1/call',expect.objectContaining({arguments:{action:'stop',inbox_id:'inbox-1',message_id:'m1'}}),expect.anything())
  expect(host.querySelector('[aria-label="Stop your ask"]')).toBeNull()
- // Option 1A (owner, 6 Dec, #6059): with an own In-team agent and a readable chat, the box defaults to Ask my agent,
- // so a question never reaches the teammate's agent unless Message <agent> is picked.
+ // Owner, 6 Dec (#6061, replacing #6059's toggle): the box always messages the agent; the header's Ask about this chat
+ // routes the question to your own In-team agent, so the teammate's agent is never messaged.
  f.team.view.agents.push({id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'});f.team.view.reachable[0].chat_readable=true
  f.post.mockReset();f.post.mockResolvedValue({data:{inbox_id:'inbox-2',message_id:'m2',delivery:'delivered'}})
- await act(async()=>root.render(null));await render()
- const radio=(label:string)=>[...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="How to ask"] [role="radio"]')].find(button=>button.textContent===label)!
- expect(radio('Ask my agent').getAttribute('aria-checked')).toBe('true')
- await act(async()=>radio('Message Peer agent').click());expect(radio('Message Peer agent').getAttribute('aria-checked')).toBe('true')
- await act(async()=>radio('Ask my agent').click())
- await type('What did it work on last?')
- await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
+ await act(async()=>root.render(null));await act(async()=>root.render(<><TeammateChatIdentity tabId="watch"/><TeamAgentAsk tabId="watch"/></>))
+ expect(host.querySelector('[role="radiogroup"]')).toBeNull()
+ await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Ask about this chat"]')!.click())
+ const about=host.querySelector<HTMLTextAreaElement>('[role="dialog"][aria-label="Ask about this chat"] textarea')!
+ await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(about,'What did it work on last?');about.dispatchEvent(new Event('input',{bubbles:true}))})
+ await act(async()=>host.querySelector('[role="dialog"][aria-label="Ask about this chat"] form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
+ expect(host.querySelector('[role="dialog"][aria-label="Ask about this chat"]')).toBeNull()
  expect(f.post).toHaveBeenCalledWith('/api/external/v1/call',expect.objectContaining({arguments:expect.objectContaining({action:'ask',target:'agent:viewer/helper',message:expect.stringContaining('What did it work on last?')})}),expect.anything())
  expect(JSON.stringify(f.post.mock.calls)).not.toContain('"target":"agent:colleague/review"')
  // The answer shows in a panel above the box and stays through a Team view reload.
  const panel=()=>host.querySelector('[data-testid="quick-answer-panel"]')
  expect(panel()!.textContent).toContain('What did it work on last?')
- const reach=f.team.view.reachable;f.team.view.reachable=[];await render();expect(panel()).not.toBeNull();f.team.view.reachable=reach
+ const reach=f.team.view.reachable;f.team.view.reachable=[];await act(async()=>root.render(<><TeammateChatIdentity tabId="watch"/><TeamAgentAsk tabId="watch"/></>));expect(panel()).not.toBeNull();f.team.view.reachable=reach
  // It also stays open when the Team view draws this box again from scratch, until dismissed.
  await act(async()=>root.render(null));await render();expect(panel()).not.toBeNull()
  f.team.view.reachable=[];await act(async()=>root.render(null));await render();expect(textbox().disabled).toBe(true)
