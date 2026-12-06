@@ -7,6 +7,16 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
+import {
+  httpRequest,
+  parseArgs,
+  pollOk,
+  readTail,
+  sleep,
+  stopProcessTree,
+  windowsSystemTool,
+} from './lib/desktop-smoke.mjs';
+
 const require = createRequire(import.meta.url);
 const {
   desktopUpdateAsset,
@@ -16,69 +26,15 @@ const {
   verifyFileSha256,
 } = require('../desktop/lib/updateInstaller');
 
-function windowsSystemTool(name) {
-  const root = String(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows').trim() || 'C:\\Windows';
-  return path.win32.join(root, 'System32', name);
-}
-
-function parseArgs(argv) {
-  const out = {
-    exe: '',
-    fromVersion: '',
-    toVersion: '',
-    nextAsset: '',
-    nextSha256: '',
-    extraArgs: [],
-    timeoutMs: 120000,
-  };
-  for (let i = 0; i < argv.length; i += 1) {
-    const a = argv[i];
-    if (a === '--exe') out.exe = argv[++i] || '';
-    else if (a.startsWith('--exe=')) out.exe = a.slice('--exe='.length);
-    else if (a === '--from-version') out.fromVersion = argv[++i] || '';
-    else if (a.startsWith('--from-version=')) out.fromVersion = a.slice('--from-version='.length);
-    else if (a === '--to-version') out.toVersion = argv[++i] || '';
-    else if (a.startsWith('--to-version=')) out.toVersion = a.slice('--to-version='.length);
-    else if (a === '--next-asset') out.nextAsset = argv[++i] || '';
-    else if (a.startsWith('--next-asset=')) out.nextAsset = a.slice('--next-asset='.length);
-    else if (a === '--next-sha256') out.nextSha256 = argv[++i] || '';
-    else if (a.startsWith('--next-sha256=')) out.nextSha256 = a.slice('--next-sha256='.length);
-    else if (a === '--extra-arg') out.extraArgs.push(argv[++i] || '');
-    else if (a.startsWith('--extra-arg=')) out.extraArgs.push(a.slice('--extra-arg='.length));
-    else if (a === '--timeout-ms') out.timeoutMs = Number(argv[++i] || '120000');
-    else if (a.startsWith('--timeout-ms=')) out.timeoutMs = Number(a.slice('--timeout-ms='.length));
-    else throw new Error(`Unknown argument: ${a}`);
-  }
-  for (const key of ['exe', 'fromVersion', 'toVersion', 'nextAsset', 'nextSha256']) {
-    if (!out[key]) throw new Error(`Missing required argument: ${key}`);
-  }
-  return out;
-}
-
-function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-function readTail(filePath, maxBytes = 8000) {
-  try {
-    const text = fs.readFileSync(filePath, 'utf8');
-    return text.length > maxBytes ? text.slice(-maxBytes) : text;
-  } catch {
-    return '<missing>';
-  }
-}
-
-function httpGetBuffer(url, timeoutMs = 15000) {
-  return new Promise((resolve, reject) => {
-    const req = http.get(url, { timeout: timeoutMs }, (res) => {
-      const chunks = [];
-      res.on('data', (c) => chunks.push(c));
-      res.on('end', () => resolve({ status: res.statusCode || 0, body: Buffer.concat(chunks) }));
-    });
-    req.on('timeout', () => req.destroy(new Error(`timeout fetching ${url}`)));
-    req.on('error', reject);
-  });
-}
+const UPDATE_ARG_SPEC = {
+  stringFlags: {
+    '--from-version': 'fromVersion',
+    '--to-version': 'toVersion',
+    '--next-asset': 'nextAsset',
+    '--next-sha256': 'nextSha256',
+  },
+  required: ['exe', 'fromVersion', 'toVersion', 'nextAsset', 'nextSha256'],
+};
 
 function downloadToFile(url, destPath, timeoutMs = 60000) {
   return new Promise((resolve, reject) => {
@@ -97,44 +53,6 @@ function downloadToFile(url, destPath, timeoutMs = 60000) {
     req.on('timeout', () => req.destroy(new Error(`timeout downloading ${url}`)));
     req.on('error', reject);
   });
-}
-
-async function pollOk(url) {
-  try {
-    const res = await httpGetBuffer(url, 2000);
-    return res.status === 200;
-  } catch {
-    return false;
-  }
-}
-
-async function stopProcessTree(child) {
-  if (!child || child.exitCode !== null) return;
-  if (process.platform === 'win32') {
-    try {
-      execFileSync(windowsSystemTool('taskkill.exe'), ['/T', '/F', '/PID', String(child.pid)], {
-        stdio: 'ignore',
-        windowsHide: true,
-      });
-    } catch {
-      try { child.kill(); } catch {}
-    }
-    for (let i = 0; i < 40 && child.exitCode === null; i += 1) {
-      await sleep(100);
-    }
-    return;
-  }
-  try { process.kill(-child.pid, 'SIGTERM'); } catch {
-    try { child.kill('SIGTERM'); } catch {}
-  }
-  for (let i = 0; i < 50 && child.exitCode === null; i += 1) {
-    await sleep(100);
-  }
-  if (child.exitCode === null) {
-    try { process.kill(-child.pid, 'SIGKILL'); } catch {
-      try { child.kill('SIGKILL'); } catch {}
-    }
-  }
 }
 
 function linuxAncestorPids() {
@@ -156,10 +74,7 @@ function linuxAncestorPids() {
 
 function cleanupRelaunchedProcesses(userDataDir, exePath) {
   if (process.platform === 'win32') {
-    const ps = path.win32.join(
-      String(process.env.SystemRoot || 'C:\\Windows').trim() || 'C:\\Windows',
-      'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe',
-    );
+    const ps = windowsSystemTool(path.win32.join('WindowsPowerShell', 'v1.0', 'powershell.exe'));
     try {
       execFileSync(
         ps,
@@ -287,7 +202,7 @@ function startFixtureServer(toVersion, assetName, nextAssetPath, nextSha256Path)
 }
 
 async function main() {
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseArgs(process.argv.slice(2), UPDATE_ARG_SPEC);
   assert.ok(fs.existsSync(args.exe), `Version N executable missing: ${args.exe}`);
   assert.ok(fs.existsSync(args.nextAsset), `Version N+1 asset missing: ${args.nextAsset}`);
   assert.ok(fs.existsSync(args.nextSha256), `Version N+1 sha256 missing: ${args.nextSha256}`);
@@ -347,7 +262,7 @@ async function main() {
     console.log(`[SMOKE] update_boot_n ok platform=${process.platform} version=${bootedN.version} pid=${childN.pid} agent=${bootedN.agentPort}`);
 
     // 2. Discover N+1 from the local fixture and prove a tampered asset (SHA-256 mismatch) is refused.
-    const relRes = await httpGetBuffer(`${fixtureBase}/releases`);
+    const relRes = await httpRequest(`${fixtureBase}/releases`, { timeoutMs: 15000, binary: true });
     assert.equal(relRes.status, 200, `Fixture /releases returned HTTP ${relRes.status}`);
     const releases = JSON.parse(relRes.body.toString('utf8'));
     const nightly = args.toVersion.includes('-nightly.');
@@ -360,7 +275,7 @@ async function main() {
     assert.equal(picked.version, args.toVersion);
     assert.equal(picked.assetName, expectedAsset);
 
-    const shaRes = await httpGetBuffer(`${fixtureBase}/download/${expectedAsset}.sha256`);
+    const shaRes = await httpRequest(`${fixtureBase}/download/${expectedAsset}.sha256`, { timeoutMs: 15000, binary: true });
     assert.equal(shaRes.status, 200, `Fixture .sha256 returned HTTP ${shaRes.status}`);
     const sha256Text = shaRes.body.toString('utf8');
 

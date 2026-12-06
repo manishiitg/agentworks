@@ -2,79 +2,23 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 
+import {
+  httpRequest,
+  parseArgs,
+  pollOk,
+  readTail,
+  sleep,
+  stopProcessTree,
+  windowsSystemTool,
+} from './lib/desktop-smoke.mjs';
+
 const require = createRequire(import.meta.url);
 const { normalizeEditorUrl, jetbrainsCommand } = require('../desktop/lib/editorOpen');
 const { CLI_MODULE_MARKER, bundledCLITarget } = require('../desktop/lib/nativeAutoSetup');
-
-function windowsSystemTool(name) {
-  const root = String(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows').trim() || 'C:\\Windows';
-  return path.win32.join(root, 'System32', name);
-}
-
-function parseArgs(argv) {
-  const out = { exe: '', extraArgs: [], timeoutMs: 120000 };
-  for (let i = 0; i < argv.length; i += 1) {
-    const a = argv[i];
-    if (a === '--exe') {
-      out.exe = argv[++i] || '';
-    } else if (a.startsWith('--exe=')) {
-      out.exe = a.slice('--exe='.length);
-    } else if (a === '--extra-arg') {
-      out.extraArgs.push(argv[++i] || '');
-    } else if (a.startsWith('--extra-arg=')) {
-      out.extraArgs.push(a.slice('--extra-arg='.length));
-    } else if (a === '--timeout-ms') {
-      out.timeoutMs = Number(argv[++i] || '120000');
-    } else if (a.startsWith('--timeout-ms=')) {
-      out.timeoutMs = Number(a.slice('--timeout-ms='.length));
-    } else {
-      throw new Error(`Unknown argument: ${a}`);
-    }
-  }
-  if (!out.exe) throw new Error('Missing required --exe <path>');
-  return out;
-}
-
-function httpRequest(url, { method = 'GET', headers = {}, body = null, timeoutMs = 4000 } = {}) {
-  return new Promise((resolve, reject) => {
-    const req = http.request(url, { method, headers, timeout: timeoutMs }, (res) => {
-      let data = '';
-      res.on('data', (chunk) => { data += chunk; });
-      res.on('end', () => resolve({ status: res.statusCode || 0, body: data }));
-    });
-    req.on('timeout', () => req.destroy(new Error(`timeout calling ${url}`)));
-    req.on('error', reject);
-    if (body !== null) req.write(body);
-    req.end();
-  });
-}
-
-async function pollOk(url) {
-  try {
-    const res = await httpRequest(url, { timeoutMs: 2000 });
-    return res.status === 200;
-  } catch {
-    return false;
-  }
-}
-
-function sleep(ms) {
-  return new Promise((r) => setTimeout(r, ms));
-}
-
-function readTail(filePath, maxBytes = 6000) {
-  try {
-    const content = fs.readFileSync(filePath, 'utf8');
-    return content.length > maxBytes ? content.slice(-maxBytes) : content;
-  } catch {
-    return '<missing>';
-  }
-}
 
 function verifyInstalledResources(exePath) {
   assert.ok(fs.existsSync(exePath), `Installed executable not found: ${exePath}`);
@@ -276,25 +220,6 @@ function verifyTray(userDataDir, combinedOutput) {
   console.log(`[SMOKE] tray ok log="${expected}"`);
 }
 
-async function stopProcessTree(child) {
-  if (!child || child.exitCode !== null) return;
-  if (process.platform === 'win32') {
-    try {
-      execFileSync(windowsSystemTool('taskkill.exe'), ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true });
-    } catch {
-      try { child.kill(); } catch {}
-    }
-    return;
-  }
-  try { child.kill('SIGTERM'); } catch {}
-  for (let i = 0; i < 50 && child.exitCode === null; i += 1) {
-    await sleep(100);
-  }
-  if (child.exitCode === null) {
-    try { child.kill('SIGKILL'); } catch {}
-  }
-}
-
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   verifyInstalledResources(args.exe);
@@ -328,6 +253,7 @@ async function main() {
       CLI_UPDATE_ENABLED: 'false',
       ELECTRON_ENABLE_LOGGING: '1',
     },
+    detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
