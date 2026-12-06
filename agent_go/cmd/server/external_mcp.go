@@ -531,14 +531,27 @@ func externalMCPErrorText(rec *externalMCPRecorder) string {
 // by product, for get_api_spec's description. Clients send tool descriptions
 // to the model with every message, so the model sees the current names from
 // the menu instead of an old get_api_spec answer in its history. The
-// fingerprint changes whenever the names do.
+// fingerprint covers each tool's name and its narrowed allowed actions/members,
+// so any role, scope or product grant change invalidates the session with 404.
 func externalMCPToolIndex(allowed []externalTool) (string, string) {
 	order := []string{"Goals", "Builder", "Flows", "Projects", "Dashboards", "Needs you", "Brain", "Vault", "Project review", "Account", "Help"}
 	groups := map[string][]string{}
-	names := make([]string, 0, len(allowed))
+	entries := make([]string, 0, len(allowed))
 	for _, tool := range allowed {
 		name := tool.Name
-		names = append(names, name)
+		entry := name
+		if len(tool.actionOrder) > 0 {
+			parts := make([]string, 0, len(tool.actionOrder))
+			for _, action := range tool.actionOrder {
+				if members := tool.actions[action]; members != "" {
+					parts = append(parts, action+"="+members)
+				} else {
+					parts = append(parts, action)
+				}
+			}
+			entry += ":" + strings.Join(parts, ",")
+		}
+		entries = append(entries, entry)
 		group := "Goals"
 		switch {
 		case strings.Contains(name, "dashboard") || name == "get_report_link":
@@ -568,8 +581,8 @@ func externalMCPToolIndex(allowed []externalTool) (string, string) {
 			b.WriteString("\n" + group + ": " + strings.Join(groups[group], ", "))
 		}
 	}
-	sort.Strings(names)
-	sum := sha256.Sum256([]byte("dashboard-app-v1\n" + strings.Join(names, "\n")))
+	sort.Strings(entries)
+	sum := sha256.Sum256([]byte("dashboard-app-v1\n" + strings.Join(entries, "\n")))
 	return b.String(), "aw1-" + hex.EncodeToString(sum[:12])
 }
 

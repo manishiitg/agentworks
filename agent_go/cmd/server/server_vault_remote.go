@@ -628,8 +628,11 @@ func (api *StreamingAPI) addServerVaultSecrets(ctx context.Context, userID, fold
 }
 
 const (
-	serverVaultSecretFresh     = time.Minute
-	serverVaultSecretStaleMax  = 15 * time.Minute
+	// Secret values use a short fresh TTL with synchronous revalidation on expiry
+	// (never stale-while-revalidate) so revoked or rotated secrets on the company
+	// server stop working promptly (#5290). Refusals carry no secret value and
+	// remain safe to serve stale-while-revalidate.
+	serverVaultSecretFresh     = 30 * time.Second
 	serverVaultRefusedFresh    = time.Minute
 	serverVaultRefusedStaleMax = 10 * time.Minute
 )
@@ -721,35 +724,7 @@ func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, fol
 		if cached, ok := serverVaultSecretCache.Load(cacheKey); ok {
 			entry := cached.(serverVaultSecretCached)
 			age := time.Since(entry.at)
-			if entry.result == "ok" && age < serverVaultSecretStaleMax {
-				if age >= serverVaultSecretFresh {
-					// Stale-while-revalidate: serve recent secret immediately so message send
-					// does not block on a remote Vault round-trip, and refresh in background.
-					if _, already := serverVaultSecretRefreshing.LoadOrStore(cacheKey, struct{}{}); !already {
-						go func(owner, cacheKey, name string, conn desktopConnection) {
-							defer serverVaultSecretRefreshing.Delete(cacheKey)
-							bgRound, bgCancel := context.WithTimeout(context.Background(), serverVaultRequestTimeout)
-							started := time.Now()
-							body, result := serverVaultGet(bgRound, owner, conn, "/api/vault/me/secret/"+url.PathEscape(name))
-							bgCancel()
-							logServerVault(owner, conn, "secret", name, result, started)
-							var out struct {
-								Value string `json:"value"`
-							}
-							if result == "ok" && (json.Unmarshal(body, &out) != nil || out.Value == "") {
-								result = "refused"
-							}
-							switch result {
-							case "ok":
-								serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: "ok", value: out.Value})
-							case "refused":
-								serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: "refused"})
-							case "sign_in":
-								serverVaultSecretCache.Delete(cacheKey)
-							}
-						}(owner, cacheKey, name, p.conn)
-					}
-				}
+			if entry.result == "ok" && age < serverVaultSecretFresh {
 				if !got[short] {
 					got[short] = true
 					have = append(have, resolvedSecret{Name: short, Value: entry.value})

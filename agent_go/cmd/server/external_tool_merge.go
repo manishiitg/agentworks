@@ -264,11 +264,14 @@ func externalMergedForClaims(claims *UserClaims, tool externalTool) (externalToo
 	passThrough := false
 	changes := false
 	allowedNames := []string{}
+	narrowedActions := make(map[string]string, len(tool.actionOrder))
 	for _, action := range tool.actionOrder {
 		var members []externalTool
+		var memberNames []string
 		for _, name := range externalMemberNames(tool.actions[action]) {
 			if member, ok := externalCatalogTool(name); ok && externalTokenAllows(claims, member) {
 				members = append(members, member)
+				memberNames = append(memberNames, name)
 				allowedNames = append(allowedNames, name)
 			}
 		}
@@ -276,6 +279,7 @@ func externalMergedForClaims(claims *UserClaims, tool externalTool) (externalToo
 			continue
 		}
 		allowed = append(allowed, action)
+		narrowedActions[action] = strings.Join(memberNames, "|")
 		membersOf[action] = members
 		// A scoped tool (automations) describes each kind of an action on its own line.
 		groups := [][]externalTool{members}
@@ -352,6 +356,8 @@ func externalMergedForClaims(claims *UserClaims, tool externalTool) (externalToo
 	// A globally multi-action tool always requires action, even when this
 	// connection sees only one. Dispatch uses the same full object contract.
 	out.InputSchema = map[string]any{"type": "object", "properties": props, "required": externalMergedRequired(tool.actionOrder), "additionalProperties": passThrough}
+	out.actionOrder = allowed
+	out.actions = narrowedActions
 	return out, true
 }
 
