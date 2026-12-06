@@ -232,6 +232,20 @@ func resolveLinkableCrewTarget(ctx context.Context, userID, sourceWorkspace, req
 	return item, targetCanonical, nil
 }
 
+func isAgentWorksHomeProject(ctx context.Context, workspacePath string) bool {
+	if strings.TrimSpace(workspacePath) == "" {
+		return false
+	}
+	raw, exists, err := readFileFromWorkspace(ctx, filepath.ToSlash(filepath.Join(workspacePath, "product.json")))
+	if err != nil || !exists {
+		return false
+	}
+	var doc struct {
+		Role string `json:"role"`
+	}
+	return json.Unmarshal([]byte(raw), &doc) == nil && strings.EqualFold(strings.TrimSpace(doc.Role), "agentworks")
+}
+
 func linkedProjectItemFromAccessible(ctx context.Context, userID string, row map[string]interface{}) crewLinkedProjectItem {
 	id, _ := row["id"].(string)
 	name, _ := row["name"].(string)
@@ -247,14 +261,7 @@ func linkedProjectItemFromAccessible(ctx context.Context, userID string, row map
 		Shared:        access != "owner",
 	}
 	if ref, ok := resolveCrewPath(ctx, userID, workspacePath); ok {
-		if raw, exists, err := readFileFromWorkspace(ctx, filepath.ToSlash(filepath.Join(ref.Root, "product.json"))); err == nil && exists {
-			var doc struct {
-				Role string `json:"role"`
-			}
-			if json.Unmarshal([]byte(raw), &doc) == nil {
-				item.AgentWorks = access == "owner" && strings.EqualFold(strings.TrimSpace(doc.Role), "agentworks")
-			}
-		}
+		item.AgentWorks = access == "owner" && isAgentWorksHomeProject(ctx, ref.Root)
 	}
 	return item
 }
