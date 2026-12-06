@@ -3,7 +3,7 @@ import { TID } from '../../testids'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud, Eye, FolderInput, GitFork, Loader2, MailOpen, MessageSquare, Pencil, SquareTerminal, Trash2, Webhook, Workflow, Wrench, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud, Cog, Eye, FolderInput, GitFork, Loader2, MailOpen, MessageSquare, Pencil, SquareTerminal, Trash2, Webhook, Workflow, X } from 'lucide-react'
 import { create } from 'zustand'
 import { useChatStore } from '../../stores/useChatStore'
 import { AGENT_KEY, AgentPlaceMark, enabledAgentAutomations } from './AgentIcon'
@@ -472,7 +472,7 @@ function HeaderWorkerBadge({ workerFor, onStop }: { workerFor: string; onStop?: 
       <button type="button" data-agent-header-worker aria-label={`Worker for ${workerFor}`}
         title={`Worker for ${workerFor}: click to see what this does`}
         className="hidden min-w-0 shrink items-center gap-1 rounded-full border border-border/80 bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-input hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground sm:inline-flex">
-        <Wrench aria-hidden="true" className="h-3 w-3 shrink-0" />
+        <Cog aria-hidden="true" className="h-2.5 w-2.5 shrink-0" strokeWidth={1.75} />
         <span className="max-w-44 truncate">Worker for {workerFor}</span>
         <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 opacity-70" />
       </button>
@@ -481,7 +481,7 @@ function HeaderWorkerBadge({ workerFor, onStop }: { workerFor: string; onStop?: 
       <Menu.Content side="bottom" align="start" sideOffset={6} collisionPadding={12} data-testid="header-worker-popover"
         className="z-[100] w-[min(300px,calc(100vw-24px))] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-lg">
         <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold">
-          <Wrench aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <Cog aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
           <span className="truncate">Worker for {workerFor}</span>
         </div>
         <ul className="space-y-1.5 text-xs leading-snug text-muted-foreground">
