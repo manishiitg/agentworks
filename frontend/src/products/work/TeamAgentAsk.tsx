@@ -7,6 +7,7 @@ import { ChatComposerArea, ChatComposerAttachmentTiles, ChatComposerBand, ChatCo
 import { ComposerAttachButton } from '../../components/chat/ComposerActionsMenu'
 import { getClipboardImageFiles } from '../../components/clipboardImages'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
+import { TodoBar } from '../../components/chat/TodoBar'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { cn } from '../../lib/utils'
 import { copyToClipboard } from '../../utils/textUtils'
@@ -249,9 +250,9 @@ function createOptimisticPairUserMessage(
  * (instant optimistic send, attachments, image paste/drop, compact Send button) and lets the teammate cancel only
  * their own unstarted queued messages. Owner controls stay locked/hidden. */
 function TeamPairComposer({
- tabId, target, agentId, name, person, place, working, runtime, actions, onPairEnded,
+ tabId, sessionId, target, agentId, name, person, place, working, runtime, actions, onPairEnded,
 }: {
- tabId: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
+ tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
 }) {
  const authUser = useAuthStore(s => s.user)
  const viewerLabel = (authUser?.username || authUser?.email || 'You').split('@')[0].trim() || 'You'
@@ -396,6 +397,7 @@ function TeamPairComposer({
   </div>}
   <ChatComposerBand product className="shadow-none">
    <ChatComposerArea product className="px-3">
+    {sessionId && <TodoBar key={sessionId} sessionId={sessionId} busy={working} />}
     {error && <p role="alert" className="mb-1 px-1 text-xs text-destructive">{error}</p>}
     <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-0.5 text-[11px] text-muted-foreground">
      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">
@@ -548,10 +550,11 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  }, [tabId, identity])
 
  if(!identity)return null
- const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,fork}=identity
+ const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,fork,sessionId}=identity
  const forkAction = fork ? <ForkTeammateAgent compact target={fork.target} agent={fork.agent} name={name} /> : undefined
  const hasComposerActions = Boolean((!identity.hidden && readable && ask.address) || (!canPairWrite && identity.inTeam && !identity.terminal && ask.target && agentId) || fork)
  const composerActions = hasComposerActions ? <TeammateComposerActions tabId={tabId} identity={identity} /> : undefined
+ const todoBar = sessionId ? <TodoBar key={sessionId} sessionId={sessionId} busy={Boolean(working)} /> : undefined
  const canPairLive = Boolean(canPairWrite && !pairRevokedNow && online !== false && ask.target && agentId)
  if (canPairLive && ask.target && agentId) {
   return <>
@@ -570,7 +573,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
      extraAction={forkAction}
     />
    )}
-   <TeamPairComposer tabId={tabId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} actions={composerActions}
+   <TeamPairComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} actions={composerActions}
     onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
      const isPrivate = code === 'pair_ended_private' || !identity.inTeam
@@ -607,14 +610,14 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    <span className="min-w-0 flex-1 font-medium">{activePairEnded.message}</span>
    <button type="button" onClick={() => setPairEnded(null)} className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground">Dismiss</button>
   </div>}
-  <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable} note={offlinePairNote || note} allowDirectAsk={allowDirectAsk} quickRefresh={quickRefresh} extraQuickAction={forkAction} composerActions={composerActions}/>
+  <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable} note={offlinePairNote || note} allowDirectAsk={allowDirectAsk} quickRefresh={quickRefresh} extraQuickAction={forkAction} composerActions={composerActions} todoBar={todoBar}/>
  </>
 }
 
 export type OwnAskAgent={name:string;address:string;runtime:AskAgentRuntime;ready?:boolean;used?:boolean}
 const quickAgentStorageKey = () => getAccountScopedStorageKey('agentworks:quick-answer-agent')
 
-export function TeammateAsk({target,address,name,person,where,online,enabled,scope,agent,quick,answersAbove,note,allowDirectAsk=true,quickRefresh=0,extraQuickAction,composerActions}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string;allowDirectAsk?:boolean;quickRefresh?:number;extraQuickAction?:ReactNode;composerActions?:ReactNode}) {
+export function TeammateAsk({target,address,name,person,where,online,enabled,scope,agent,quick,answersAbove,note,allowDirectAsk=true,quickRefresh=0,extraQuickAction,composerActions,todoBar}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string;allowDirectAsk?:boolean;quickRefresh?:number;extraQuickAction?:ReactNode;composerActions?:ReactNode;todoBar?:ReactNode}) {
  const offline=online===false,canQuick=!!quick?.agents.length
  // Owner decision (6 Dec, #6003 Option A): single input box with no mode tabs.
  // Online shared chats message the teammate's agent directly; offline readable chats automatically answer via your own agent.
@@ -644,7 +647,7 @@ export function TeammateAsk({target,address,name,person,where,online,enabled,sco
  const above=earlierOpen&&answers.length?<QuickAnswerHistory name={name} items={answers} onOpen={item=>{setOpenAnswer(item);setEarlierOpen(false)}} onClose={dismiss}/>
   :openAnswer?<QuickAnswerPanel target={target} read={teamAgentMail} name={name} item={openAnswer} earlier={answers.length} onDismiss={dismiss} onEarlier={()=>setEarlierOpen(true)} onAskAgent={panelAsk} extraAction={extraQuickAction}/>:undefined
  const earlierButton = isQuick&&!above&&answers.length>0?<button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={()=>setEarlierOpen(true)}>Earlier answers ({answers.length})</button>:undefined
- const top=(composerActions||earlierButton)?<div className="mb-1 flex flex-wrap items-center gap-0.5 px-0.5">{composerActions}{earlierButton&&<span className="ml-auto">{earlierButton}</span>}</div>:undefined
+ const top=(todoBar||composerActions||earlierButton)?<>{todoBar}{(composerActions||earlierButton)&&<div className="mb-1 flex flex-wrap items-center gap-0.5 px-0.5">{composerActions}{earlierButton&&<span className="ml-auto">{earlierButton}</span>}</div>}</>:undefined
  const helperRuntime=quickAgent?[quickAgent.runtime.cli||quickAgent.runtime.engine,quickAgent.runtime.model_id].filter(Boolean).join(' · '):''
  const chip=quickAgent?<label title="Which of your agents answers" className="inline-flex min-w-0 max-w-64 items-center gap-1 rounded px-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">
   <CodingCliIcon provider={quickAgent.runtime.cli||quickAgent.runtime.engine} className="inline-flex h-3 w-3 shrink-0 items-center"/>
