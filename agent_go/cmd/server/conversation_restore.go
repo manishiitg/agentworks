@@ -139,6 +139,11 @@ func (api *StreamingAPI) restorePersistedConversationHistory(sessionID, userID, 
 		return false
 	}
 
+	var source *resumeHistorySource
+	normWorkspace := normalizeConversationWorkspace(workspacePath)
+	if path, okPath, errPath := FindChatHistoryConversationPathForSession(userID, sessionID, workspacePath); errPath == nil && okPath {
+		source = statResumeHistory(userID, normWorkspace, path)
+	}
 	target, ok, err := readRestoredChatHistoryPersistTargetForSession(userID, sessionID, workspacePath)
 	if err != nil {
 		log.Printf("[CHAT_HISTORY] Failed to restore durable conversation for session %s: %v", sessionID, err)
@@ -146,6 +151,9 @@ func (api *StreamingAPI) restorePersistedConversationHistory(sessionID, userID, 
 	}
 	if !ok || target == nil || len(target.History) == 0 {
 		return false
+	}
+	if source != nil && (source.path != target.ConversationPath || !source.same(statResumeHistory(userID, normWorkspace, target.ConversationPath))) {
+		source = nil
 	}
 	restoredMode := target.WorkshopMode
 	if target.Runtime != nil {
@@ -168,6 +176,17 @@ func (api *StreamingAPI) restorePersistedConversationHistory(sessionID, userID, 
 		api.conversationHistory = make(map[string][]llmtypes.MessageContent)
 	}
 	api.replaceConversationHistoryLocked(sessionID, history)
+	if source != nil && source.log != nil {
+		api.rememberResumeHistorySourceLocked(sessionID, &resolvedResumeTarget{
+			source:           source,
+			SessionID:        target.SessionID,
+			WorkspacePath:    normWorkspace,
+			ConversationPath: target.ConversationPath,
+			History:          history,
+			Runtime:          target.Runtime,
+			WorkshopMode:     target.WorkshopMode,
+		})
+	}
 	api.conversationMux.Unlock()
 
 	// Keep writing to the same conversation JSON after recovery. This matters

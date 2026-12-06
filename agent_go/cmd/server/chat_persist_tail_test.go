@@ -697,3 +697,145 @@ func TestProjectChatSessionWorkspaceFromFileNamesAndHeader(t *testing.T) {
 		t.Fatal("a session with no transcript in the project counted as the project's")
 	}
 }
+
+func TestAttachTrustedResumeTargetPreservesAcrossQueryRequestMap(t *testing.T) {
+	target := &resolvedResumeTarget{
+		SessionID:        "sess-1",
+		ConversationPath: "Crew/example/builder/conversation/2026-12-06/session-sess-1-conversation.json",
+		Base:             42,
+	}
+	req := QueryRequest{Query: "hello", resolvedResumeTarget: target}
+	reqMap, err := queryRequestToMap(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, present := reqMap["_trusted_resume_target"]; present {
+		t.Fatal("queryRequestToMap must stay JSON-clean by default")
+	}
+	attachTrustedResumeTarget(reqMap, req)
+	got, ok := reqMap["_trusted_resume_target"].(*resolvedResumeTarget)
+	if !ok || got != target {
+		t.Fatalf("attachTrustedResumeTarget lost target: got=%v ok=%v", got, ok)
+	}
+}
+
+func TestPersistTailPreservesLiveInputPrefixAndHistoricalUncleanRows(t *testing.T) {
+	docs := t.TempDir()
+	t.Setenv("WORKSPACE_DOCS_PATH", docs)
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	priorDocs := viper.Get("docs-dir")
+	viper.Set("docs-dir", docs)
+	t.Cleanup(func() { viper.Set("docs-dir", priorDocs) })
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"}]}`)
+
+	const root = "Workflow/example"
+	const session = "persist-causes-test"
+	path := root + "/builder/conversation/2026-12-06/" + chatHistoryConversationFileName(session)
+	local := filepath.Join(docs, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(local), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Historical human row intentionally has trailing whitespace (as preserved by oldRaw).
+	saved := []llmtypes.MessageContent{
+		llmtypes.TextPart(llmtypes.ChatMessageTypeSystem, "system"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "historical prompt with trailing space   "),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "historical reply"),
+	}
+	rawDoc, err := json.Marshal(map[string]interface{}{
+		"session_id":           session,
+		"user_id":              "owner",
+		"agent_mode":           "multi-agent",
+		"conversation_history": saved,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chatlog.Save(local, rawDoc); err != nil {
+		t.Fatal(err)
+	}
+
+	var fullReads, fullWrites atomic.Int64
+	router := gin.New()
+	router.Any("/api/documents/*filepath", func(c *gin.Context) {
+		p := strings.TrimPrefix(c.Param("filepath"), "/")
+		if p == path && c.Request.Method == http.MethodGet && c.Query("header_only") != "true" && c.Query("tail") == "" {
+			fullReads.Add(1)
+		}
+		if p == path && c.Request.Method == http.MethodPut {
+			fullWrites.Add(1)
+		}
+		workspacehandlers.HandleDocumentRequest(c)
+	})
+	upstream := httptest.NewServer(router)
+	defer upstream.Close()
+	t.Setenv("WORKSPACE_API_URL", upstream.URL)
+
+	api := &StreamingAPI{
+		conversationHistory:  map[string][]llmtypes.MessageContent{},
+		resumeHistorySources: map[string]*resumeHistorySource{},
+	}
+
+	// 1. Cold restorePersistedConversationHistory must seed resumeHistorySources (no_source fix).
+	if !api.restorePersistedConversationHistory(session, "owner", root, "") {
+		t.Fatal("restorePersistedConversationHistory returned false")
+	}
+	api.conversationMux.RLock()
+	restoredSource := api.resumeHistorySources[session]
+	historyForAgent := append([]llmtypes.MessageContent(nil), api.conversationHistory[session]...)
+	api.conversationMux.RUnlock()
+	if restoredSource == nil || !restoredSource.prefixStable {
+		t.Fatalf("expected restorePersistedConversationHistory to seed prefixStable source, got %+v", restoredSource)
+	}
+	fullReads.Store(0)
+
+	// 2. Mid-turn live-input append advances persistedBody while historyForAgent is stale (shorter_new fix).
+	api.appendLiveInputToPersistedChatHistory("owner", session, root, "steered mid-turn")
+
+	// Simulate streaming chunk before agent history includes the steer.
+	api.conversationMux.Lock()
+	base := api.persistedPrefixSnapshotLocked(session, historyForAgent)
+	incremental := mergeNativeContinuationChatHistory(base, []llmtypes.MessageContent{
+		llmtypes.TextPart(llmtypes.ChatMessageTypeSystem, "system"),
+	})
+	api.replaceConversationHistoryLocked(session, incremental)
+	midSource := api.resumeHistorySources[session]
+	api.conversationMux.Unlock()
+	if midSource == nil || !midSource.prefixStable {
+		t.Fatalf("mid-turn merge broke prefixStable: %+v", midSource)
+	}
+
+	// 3. Turn finishes with a new human message containing trailing spaces + reply;
+	// cleanChatHistoryTailForPersistence must clean only the new tail and leave historical row 1 intact (prefix_mismatch fix).
+	api.conversationMux.RLock()
+	finalBase := api.persistedPrefixSnapshotLocked(session, historyForAgent)
+	api.conversationMux.RUnlock()
+	finalHistory := mergeNativeContinuationChatHistory(finalBase, []llmtypes.MessageContent{
+		llmtypes.TextPart(llmtypes.ChatMessageTypeSystem, "system"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "new turn with spaces   "),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "new reply"),
+	})
+	api.conversationMux.RLock()
+	cleanStart := api.persistedCleanStartLocked(session, finalHistory)
+	api.conversationMux.RUnlock()
+	cleaned := cleanChatHistoryTailForPersistence(finalHistory, cleanStart)
+	if cleaned[1].Parts[0].(llmtypes.TextContent).Text != "historical prompt with trailing space   " {
+		t.Fatalf("historical persisted row was mutated: %q", cleaned[1].Parts[0].(llmtypes.TextContent).Text)
+	}
+	if cleaned[len(cleaned)-2].Parts[0].(llmtypes.TextContent).Text != "new turn with spaces" {
+		t.Fatalf("new tail row was not cleaned: %q", cleaned[len(cleaned)-2].Parts[0].(llmtypes.TextContent).Text)
+	}
+
+	api.conversationMux.Lock()
+	api.replaceConversationHistoryLocked(session, cleaned)
+	finalSource := api.resumeHistorySources[session]
+	api.conversationMux.Unlock()
+	if finalSource == nil || !finalSource.prefixStable {
+		t.Fatalf("final clean+replace broke prefixStable: %+v", finalSource)
+	}
+
+	// 4. Persist must take the tail-append path with 0 full reads and 0 full writes!
+	api.persistChatConversationToPathWithTerminalSession(session, "", "multi-agent", "owner", cleaned, nil, nil, path)
+	if fullReads.Load() != 0 || fullWrites.Load() != 0 {
+		t.Fatalf("persist fell back to full rewrite: reads=%d writes=%d", fullReads.Load(), fullWrites.Load())
+	}
+}

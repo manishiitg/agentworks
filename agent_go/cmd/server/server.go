@@ -6131,8 +6131,11 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			incrementalHistory := llmAgent.GetHistory()
 			if modeChangedThisTurn {
 				incrementalHistory = mergeModeChangedChatHistory(preModeChangeSnapshot, incrementalHistory)
-			} else if len(historyForAgent) > 0 && !replayHistoryToAgent {
-				incrementalHistory = mergeNativeContinuationChatHistory(historyForAgent, incrementalHistory)
+			} else if !replayHistoryToAgent {
+				baseHistory := api.persistedPrefixSnapshotLocked(sessionID, historyForAgent)
+				if len(baseHistory) > 0 {
+					incrementalHistory = mergeNativeContinuationChatHistory(baseHistory, incrementalHistory)
+				}
 			}
 			api.replaceConversationHistoryLocked(sessionID, incrementalHistory)
 			api.conversationMux.Unlock()
@@ -6184,14 +6187,19 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			// reconnects and cross-provider resumes before durable persistence.
 			finalHistory = mergeCodingAgentFallbackChatHistory(historyForAgent, finalHistory, codingFallbackHistoryBase, codingFallbackInjectedMessages)
 			log.Printf("[CONVERSATION DEBUG] Coding-agent fallback merge: removed %d injected context messages, retained %d prior messages, final history now %d messages for session %s", codingFallbackInjectedMessages, len(historyForAgent), len(finalHistory), sessionID)
-		} else if !modeChangedThisTurn && len(historyForAgent) > 0 && !replayHistoryToAgent {
-			// Native coding-agent continuation owns model context, so the prior UI
-			// transcript was intentionally not replayed into this wrapper. Merge it
-			// back only for durable/UI history; otherwise every follow-up replaces
-			// the conversation JSON with the latest turn even though the provider
-			// itself correctly continued the same conversation.
-			finalHistory = mergeNativeContinuationChatHistory(historyForAgent, finalHistory)
-			log.Printf("[CONVERSATION DEBUG] Native continuation merge: retained %d prior messages, final history now %d messages for session %s", len(historyForAgent), len(finalHistory), sessionID)
+		} else if !modeChangedThisTurn && !replayHistoryToAgent {
+			api.conversationMux.RLock()
+			baseHistory := api.persistedPrefixSnapshotLocked(sessionID, historyForAgent)
+			api.conversationMux.RUnlock()
+			if len(baseHistory) > 0 {
+				// Native coding-agent continuation owns model context, so the prior UI
+				// transcript was intentionally not replayed into this wrapper. Merge it
+				// back only for durable/UI history; otherwise every follow-up replaces
+				// the conversation JSON with the latest turn even though the provider
+				// itself correctly continued the same conversation.
+				finalHistory = mergeNativeContinuationChatHistory(baseHistory, finalHistory)
+				log.Printf("[CONVERSATION DEBUG] Native continuation merge: retained %d prior messages, final history now %d messages for session %s", len(baseHistory), len(finalHistory), sessionID)
+			}
 		}
 		// Every answer Claude finished inside this turn, also when the turn was
 		// released or cancelled before its final reply (PLAT-872).
@@ -6222,7 +6230,10 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		// covers CLI providers, which keep their own rollout/transcript. This is
 		// the generic query path: for an API-backed chat there is no provider
 		// transcript behind it, so this file is the only record that exists.
-		persistedHistory = cleanChatHistoryForPersistence(persistedHistory)
+		api.conversationMux.RLock()
+		cleanStart := api.persistedCleanStartLocked(sessionID, persistedHistory)
+		api.conversationMux.RUnlock()
+		persistedHistory = cleanChatHistoryTailForPersistence(persistedHistory, cleanStart)
 		api.conversationMux.Lock()
 		api.replaceConversationHistoryLocked(sessionID, persistedHistory)
 		api.conversationMux.Unlock()

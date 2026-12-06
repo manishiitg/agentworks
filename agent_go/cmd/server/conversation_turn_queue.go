@@ -959,6 +959,7 @@ func (api *StreamingAPI) executeQueuedConversationTurn(turn queuedConversationTu
 		reqMap, mapErr := queryRequestToMap(prepared.Request)
 		err = mapErr
 		if err == nil {
+			attachTrustedResumeTarget(reqMap, prepared.Request)
 			ctx, principalErr := api.queuedConversationTurnContext(prepared, reqMap)
 			err = principalErr
 			if err == nil {

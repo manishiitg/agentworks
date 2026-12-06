@@ -1654,6 +1654,12 @@ func chatHistoryHasPrefix(history, prefix []llmtypes.MessageContent) bool {
 }
 
 func chatHistoryMessagesEqual(a, b llmtypes.MessageContent) bool {
+	if a.Role != b.Role || len(a.Parts) != len(b.Parts) {
+		return false
+	}
+	if len(a.Parts) == 0 || &a.Parts[0] == &b.Parts[0] {
+		return true
+	}
 	aJSON, aErr := json.Marshal(a)
 	bJSON, bErr := json.Marshal(b)
 	return aErr == nil && bErr == nil && string(aJSON) == string(bJSON)
@@ -3324,11 +3330,23 @@ func persistChatHistoryTitleInIndex(userID, sessionID, conversationPath, title s
 // appends for model-only use. Persisting that context causes chained /resume
 // selections to point at older conversations instead of the visible user turn.
 func cleanChatHistoryForPersistence(history []llmtypes.MessageContent) []llmtypes.MessageContent {
+	return cleanChatHistoryTailForPersistence(history, 0)
+}
+
+func cleanChatHistoryTailForPersistence(history []llmtypes.MessageContent, start int) []llmtypes.MessageContent {
 	if len(history) == 0 {
 		return history
 	}
+	if start < 0 {
+		start = 0
+	}
+	if start >= len(history) {
+		return history
+	}
 	cleaned := make([]llmtypes.MessageContent, len(history))
-	for i, msg := range history {
+	copy(cleaned[:start], history[:start])
+	for i := start; i < len(history); i++ {
+		msg := history[i]
 		cleaned[i] = msg
 		role := strings.ToLower(strings.TrimSpace(string(msg.Role)))
 		if msg.Role == llmtypes.ChatMessageTypeSystem {

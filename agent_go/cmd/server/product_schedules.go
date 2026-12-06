@@ -1872,6 +1872,7 @@ func (s *ProjectActionDispatcher) executeAutomationRun(runCtx context.Context, c
 			runErr = err
 			break
 		}
+		attachTrustedResumeTarget(reqMap, req)
 		reqMap["triggered_by"] = firstNonEmptyTrimmed(triggerSource, "cron")
 		if !job.RunAsOwner {
 			applyCrewGuestCaller(reqMap, job.GuestCallerID)
@@ -1995,6 +1996,16 @@ func queryRequestToMap(req QueryRequest) (map[string]interface{}, error) {
 		return nil, err
 	}
 	return out, nil
+}
+
+// attachTrustedResumeTarget carries a server-resolved resume target across
+// internal startSessionInternal* calls where QueryRequest crosses a map
+// boundary (bot_session_starter strips _trusted_resume_target before JSON wire
+// encoding and restores it onto the request context).
+func attachTrustedResumeTarget(reqMap map[string]interface{}, req QueryRequest) {
+	if reqMap != nil && req.resolvedResumeTarget != nil {
+		reqMap["_trusted_resume_target"] = req.resolvedResumeTarget
+	}
 }
 
 // RunsWorkspace selects a job's user-scoped history namespace.

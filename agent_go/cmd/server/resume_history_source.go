@@ -291,3 +291,44 @@ func firstPersistedPrefixMismatch(old, next []llmtypes.MessageContent, n int) in
 func samePersistedPrefix(old, next []llmtypes.MessageContent, n int) bool {
 	return firstPersistedPrefixMismatch(old, next, n) == -1
 }
+
+// persistedPrefixSnapshotLocked returns the exact already-persisted prefix from
+// api.conversationHistory[session] when a mid-turn live-input append advanced
+// source.persistedBody beyond fallback, preventing incremental or final native
+// continuation merges from dropping committed live-input rows (shorter_new).
+func (api *StreamingAPI) persistedPrefixSnapshotLocked(session string, fallback []llmtypes.MessageContent) []llmtypes.MessageContent {
+	source := api.resumeHistorySources[session]
+	if source == nil || !source.prefixStable {
+		return fallback
+	}
+	if source.persistedBody <= len(chatHistoryBody(fallback)) {
+		return fallback
+	}
+	current := api.conversationHistory[session]
+	currentBody := chatHistoryBody(current)
+	if len(currentBody) < source.persistedBody {
+		return fallback
+	}
+	lead := len(current) - len(currentBody)
+	prefixEnd := lead + source.persistedBody
+	out := make([]llmtypes.MessageContent, prefixEnd)
+	copy(out, current[:prefixEnd])
+	return out
+}
+
+// persistedCleanStartLocked returns the slice index where newly appended
+// messages begin in history when session holds a stable persisted prefix.
+// Cleaning only history[start:] avoids mutating already-persisted historical
+// rows (which otherwise trips prefix_mismatch on every subsequent turn).
+func (api *StreamingAPI) persistedCleanStartLocked(session string, history []llmtypes.MessageContent) int {
+	source := api.resumeHistorySources[session]
+	if source == nil || !source.prefixStable || source.persistedBody <= 0 {
+		return 0
+	}
+	lead := len(history) - len(chatHistoryBody(history))
+	start := lead + source.persistedBody
+	if start <= 0 || start > len(history) {
+		return 0
+	}
+	return start
+}
