@@ -1,4 +1,5 @@
 import { intermediateUpdateFromTranscriptChunk } from './transcriptChunkUpdates'
+import { parseAutomationRunReceipt } from './transcript/automationRunReceipt'
 // Rebuilds a conversation's event stream from the persisted chat history
 // (`GET /api/chat-history/sessions/{id}`), which is the durable record: the
 // live event store is in memory and empty after a server restart. Moved here
@@ -274,6 +275,35 @@ export function conversationToRestoredEvents(conversation: RestorableConversatio
     } else if (role === 'ai' || role === 'assistant') {
       const visibleContent = sanitizeProviderTranscriptContent(content)
       if (!visibleContent) continue
+      const autoMeta = message.automation && typeof message.automation === 'object'
+        ? message.automation
+        : undefined
+      const autoStatus = typeof autoMeta?.status === 'string' ? autoMeta.status.trim().toLowerCase() : ''
+      const autoRunId = typeof autoMeta?.run_id === 'string' ? autoMeta.run_id.trim() : ''
+      if (autoMeta && autoRunId && ['started', 'completed', 'failed', 'stopped'].includes(autoStatus)) {
+        // Automation lifecycle receipts are standalone compact pills (#5555),
+        // not foreground assistant replies (so they must not emit a
+        // unified_completion card or lose `metadata.automation`).
+        flushAssistant()
+        const metaTimestamp =
+          (typeof autoMeta.completed_at === 'string' && autoMeta.completed_at) ||
+          (typeof autoMeta.started_at === 'string' && autoMeta.started_at) ||
+          restoredMessageTimestamp(message)
+        const restored = makeRestoredEvent(sessionId, 'llm_generation_end', {
+          status: 'completed',
+          content: visibleContent,
+          result: visibleContent,
+          restored_intermediate_update: true,
+          metadata: { automation: autoMeta },
+          ...(metaTimestamp ? { timestamp: metaTimestamp } : {}),
+        }, eventIndexBase + events.length)
+        const receiptId = typeof message.automation_receipt_id === 'string' ? message.automation_receipt_id.trim() : ''
+        if (receiptId) {
+          restored.id = `automation-receipt:${receiptId}-update`
+        }
+        events.push(restored)
+        continue
+      }
       // Coding providers persist commentary and tool markers as separate AI
       // messages. The final ordinary AI message before the next user message
       // is the completed reply that belongs in the resumed chat.
@@ -323,6 +353,9 @@ function restoredEventText(event: PollingEvent): string {
 }
 
 function transcriptCarrierKey(event: PollingEvent): string | undefined {
+  const receipt = parseAutomationRunReceipt(event)
+  if (receipt) return `automation:${receipt.runId}:${receipt.status}`
+
   const type = event.type || ''
   const content = restoredEventText(event).replace(/\s+/g, ' ').trim().toLowerCase()
   if (!content) return undefined
