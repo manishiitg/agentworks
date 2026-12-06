@@ -57,3 +57,30 @@ func agentDirectoryAddresses(row map[string]any) []string {
 	addresses, _ := row["addresses"].([]string)
 	return addresses
 }
+
+// excludeLocalOwnAppChatRows drops remote network rows that represent an own
+// app chat already returned by GET /api/agent-directory?scope=local on this
+// device (the exact rows mergeOwnAppChatRows folds into the local row).
+func excludeLocalOwnAppChatRows(rows []map[string]any, entries map[string]ProductConversationRecord, device string) []map[string]any {
+	if device == "" || len(rows) == 0 {
+		return rows
+	}
+	byApp := map[string]bool{}
+	for _, record := range entries {
+		if record.ConversationID == "" || record.ProfileID != crewProfileID {
+			continue
+		}
+		byApp[desktopAppAgentName(device, record.ConversationID)] = true
+	}
+	if len(byApp) == 0 {
+		return rows
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		if row["yours"] == true && row["provider"] == "agentworks" && byApp[stringField(row["agent_name"])] {
+			continue
+		}
+		out = append(out, row)
+	}
+	return out
+}
