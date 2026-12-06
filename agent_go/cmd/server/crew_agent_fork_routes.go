@@ -34,7 +34,20 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 	}
 	mu := crewTeamRecordMutex(dir)
 	mu.Lock()
-	defer mu.Unlock()
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			mu.Unlock()
+		}
+	}
+	lock := func() {
+		if !locked {
+			mu.Lock()
+			locked = true
+		}
+	}
+	defer unlock()
 	team, err := readCrewTeam(project)
 	if err != nil || !team.On || !team.member(claims.UserID) || ownerOfCrewProjectID(project) != team.OwnerID || !crewTeamAccountActive(team.OwnerID) {
 		fail(403, "This project's Team is not available to you.")
@@ -120,9 +133,9 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 		if !macSource {
 			// Native export may be slow. Do not hold the membership lock during
 			// capture; recheck current admission when committing the snapshot.
-			mu.Unlock()
+			unlock()
 			payload, captureErr := api.captureCrewAgentFork(r.Context(), claims, offer)
-			mu.Lock()
+			lock()
 			// Cancellation during export must not resurrect the pending record.
 			pending, pendingErr := readCrewAgentFork(project, offer.ID)
 			if captureErr == nil {
@@ -179,9 +192,9 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 		}
 		log.Printf("[AGENT_FORK] project=%s fork=%s copy=%s actor=%s event=accept_started", project, id, copy.ID, claims.UserID)
 		if !macSource {
-			mu.Unlock()
+			unlock()
 			destination, importErr := api.acceptCrewAgentForkOnServer(r, offer)
-			mu.Lock()
+			lock()
 			current, readErr := readCrewTeam(project)
 			if importErr == nil {
 				importErr = readErr
@@ -243,9 +256,9 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 			fail(409, "Could not prepare storage for this copy.")
 			return
 		}
-		mu.Unlock()
+		unlock()
 		stored, _, recErr := receiveChunks(r.Body, store)
-		mu.Lock()
+		lock()
 		if recErr != nil {
 			log.Printf("[AGENT_FORK] project=%s fork=%s event=chunk_upload_failed reason=%q", project, id, crewAgentForkFailureReason(recErr))
 			fail(409, "Could not upload this copy's files.")
@@ -259,10 +272,10 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 			fail(403, "Only the maker can finish uploading this copy.")
 			return
 		}
-		mu.Unlock()
+		unlock()
 		var payload crewAgentForkPayload
 		decodeErr := json.NewDecoder(io.LimitReader(r.Body, 128<<20)).Decode(&payload)
-		mu.Lock()
+		lock()
 		if decodeErr != nil {
 			fail(400, "This copy's payload is unreadable.")
 			return
@@ -296,6 +309,9 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 				return
 			}
 			defer f.Close()
+			// Release the Team record mutex before streaming potentially tens of MB so concurrent
+			// GET /agent-forks and Team reads never block on slow clients (#6009).
+			unlock()
 			log.Printf("[AGENT_FORK] project=%s fork=%s actor=%s event=downloaded", project, id, claims.UserID)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Vary", "Accept-Encoding")
@@ -320,6 +336,7 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 			fail(409, "Could not read this fork's files.")
 			return
 		}
+		unlock()
 		serveChunks(w, r, store, func() (map[string]bool, error) {
 			allowed := map[string]bool{}
 			for _, file := range nativeFiles {

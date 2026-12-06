@@ -764,6 +764,51 @@ func TestCompleteCrewAgentForkAcceptsMemberMacPrefixedChatKey(t *testing.T) {
 	}
 }
 
+// #6009: retrying Fork to my Mac supersedes stale pending self-forks for the same (recipient, source agent)
+// without removing maker-sent copies or self-forks of other agents/recipients.
+func TestSupersedePendingSelfForksRemovesOnlyMatchingStaleSelfForks(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	newExternalCrewCommandFixture(t)
+	now := time.Now().UTC()
+	sourceA := crewTeamAgentIDPrefix + "11111111-1111-4111-8111-111111111111"
+	sourceB := crewTeamAgentIDPrefix + "22222222-2222-4222-8222-222222222222"
+	makeOffer := func(id, recipient, source string, self bool) crewAgentFork {
+		return crewAgentFork{
+			ID:          id,
+			Project:     "team",
+			Sender:      "owner",
+			Recipient:   recipient,
+			CopyAgentID: crewTeamAgentIDPrefix + id,
+			Agent:       crewTeamRegisteredAgent{ID: source, OwnerID: "owner", Tab: "main", ChatKey: "team:chat:main", Name: "Helper", Place: "mac", InTeam: true},
+			SelfFork:    self,
+			Created:     now,
+			Expires:     now.Add(time.Hour),
+			Ready:       true,
+		}
+	}
+	staleSelf := makeOffer("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "member", sourceA, true)
+	freshSelf := makeOffer("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "member", sourceA, true)
+	makerSent := makeOffer("cccccccc-cccc-4ccc-8ccc-cccccccccccc", "member", sourceA, false)
+	otherAgent := makeOffer("dddddddd-dddd-4ddd-8ddd-dddddddddddd", "member", sourceB, true)
+	otherPerson := makeOffer("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee", "teammate2", sourceA, true)
+	for _, o := range []crewAgentFork{staleSelf, freshSelf, makerSent, otherAgent, otherPerson} {
+		if err := saveCrewAgentFork(o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := supersedePendingSelfForks("team", "member", sourceA, freshSelf.ID); n != 1 {
+		t.Fatalf("superseded=%d want 1", n)
+	}
+	if _, err := readCrewAgentFork("team", staleSelf.ID); err == nil {
+		t.Fatalf("stale self-fork %s should have been removed", staleSelf.ID)
+	}
+	for _, keep := range []crewAgentFork{freshSelf, makerSent, otherAgent, otherPerson} {
+		if _, err := readCrewAgentFork("team", keep.ID); err != nil {
+			t.Fatalf("fork %s should have been kept: %v", keep.ID, err)
+		}
+	}
+}
+
 type unreadableUserDirectory struct{ userDirectoryBackend }
 
 func (unreadableUserDirectory) Version(context.Context) (string, error) {

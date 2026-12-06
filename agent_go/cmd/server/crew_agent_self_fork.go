@@ -66,6 +66,9 @@ func (api *StreamingAPI) selfForkCrewAgent(t crewTeam, viewer, agentID string, n
 		return crewAgentFork{}, crewAgentCopyRefusal("Connect your own Mac to this project before forking an agent.")
 	}
 	offer, err := api.forkCrewAgentFromSyncedCopy(t, a, viewer, true, now)
+	if err == nil {
+		supersedePendingSelfForks(t.ProjectID, viewer, a.ID, offer.ID)
+	}
 	if err == nil && a.OwnerID != viewer {
 		// Forks are reported to the owner like reads (owner, 1 Dec), through the same return path. The caller holds
 		// the Team record lock.

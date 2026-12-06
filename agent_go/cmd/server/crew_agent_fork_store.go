@@ -228,6 +228,42 @@ func listCrewAgentForks(project, person string, now time.Time) ([]crewAgentFork,
 	return out, nil
 }
 
+// supersedePendingSelfForks removes older pending self-forks of the same source agent for the same recipient
+// so a retried Fork to my Mac doesn't leave a stale failed attempt behind in Agent copies (#6009).
+// Caller holds the Team record lock.
+func supersedePendingSelfForks(project, recipient, sourceAgentID, keepForkID string) int {
+	if project == "" || recipient == "" || sourceAgentID == "" {
+		return 0
+	}
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		return 0
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "agent-forks"))
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, entry := range entries {
+		if !entry.IsDir() || entry.Name() == keepForkID {
+			continue
+		}
+		offer, err := readCrewAgentFork(project, entry.Name())
+		if err != nil {
+			continue
+		}
+		if !offer.SelfFork || offer.Recipient != recipient || offer.Agent.ID != sourceAgentID {
+			continue
+		}
+		if err := removeCrewAgentFork(offer); err != nil {
+			continue
+		}
+		removed++
+		log.Printf("[AGENT_FORK] project=%s fork=%s replaced_by=%s source=%s recipient=%s event=superseded", project, offer.ID, keepForkID, sourceAgentID, recipient)
+	}
+	return removed
+}
+
 // Maintenance has no viewing identity; this scans only fork metadata in
 // private Team state. It never reads or logs the staged conversation itself.
 func expireCrewAgentForks(ctx context.Context, project string, now time.Time) error {
