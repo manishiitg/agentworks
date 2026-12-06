@@ -12,7 +12,7 @@ import { NeedCard } from '../products/work/ActivitySection'
 import type { TeamNeed, TeamNeedAnswer } from '../products/work/TeamActivity'
 import type { TaskFileContent } from '../products/work/TaskAttachments'
 import type { NeedAnswerRequest, NeedAnswerResponse, NeedsYouListResponse, ProjectTaskNeedGroup } from '../generated/needs-you'
-import { projectTaskAnswer, projectTaskMessage } from '../products/work/ProjectTasksRow'
+import { dismissProjectTask, projectTaskAnswer, projectTaskMessage } from '../products/work/ProjectTasksRow'
 import { openSidebarProject } from './workspace/SidebarServerGroup'
 import { fillLastAgentDraft } from '../utils/agentPurposeDraft'
 import { openGlobalTab } from '../utils/globalProductNavigation'
@@ -487,7 +487,7 @@ export const NeedsYouTray: React.FC<{
                             ))}
                             <button
                               type="button"
-                              onClick={() => draftProjectTaskAnswer(group.project_id, projectTaskMessage('dismiss', task))}
+                              onClick={() => { void dismissProjectTask(group.project_id, task) }}
                               className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] hover:bg-muted"
                             >
                               Dismiss

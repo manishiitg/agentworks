@@ -344,6 +344,7 @@ func (c *conditionService) writeProjectTasks(ctx context.Context, base productSc
 	}
 	if pid := strings.TrimSpace(base.ProjectID); pid != "" {
 		livefeed.Default.PublishProject(livefeed.NeedsYou, pid)
+		publishCrewPanelChanged(pid)
 	}
 	return nil
 }
