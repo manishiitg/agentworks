@@ -6,7 +6,6 @@ import { Button } from '../../components/ui/Button'
 import { Input } from '../../components/ui/Input'
 import { StatusBanner } from '../../components/workflow/bots/StatusBanner'
 import { EntityIdentityIcon } from '../../components/ui/EntityIdentityIcon'
-import { AgentWorksIcon, agentWorksFirst } from '../../components/ui/AgentWorksIdentity'
 import { normalizeWorkspacePath } from '../../utils/workspacePathUtils'
 
 export interface CrewLinkedProjectItem {
@@ -17,7 +16,6 @@ export interface CrewLinkedProjectItem {
   access: string
   shared?: boolean
   icon?: string
-  agent_works?: boolean
   agent_mode?: 'all' | 'specific'
   selected_agents?: string[]
   selected_agent_names?: string[]
@@ -293,15 +291,12 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
   }, [projectId, load])
 
   const effectiveCanEdit = canEdit && data?.can_edit !== false
-  const linked = useMemo(
-    () => agentWorksFirst(data?.linked_projects || [], item => Boolean(item.agent_works)),
-    [data?.linked_projects],
-  )
+  const linked = useMemo(() => data?.linked_projects || [], [data?.linked_projects])
   const available = useMemo(() => {
-    const sorted = agentWorksFirst(data?.available_projects || [], item => Boolean(item.agent_works))
+    const items = data?.available_projects || []
     const q = query.trim().toLowerCase()
-    if (!q) return sorted
-    return sorted.filter(item =>
+    if (!q) return items
+    return items.filter(item =>
       item.name.toLowerCase().includes(q) ||
       item.workspace_path.toLowerCase().includes(q) ||
       item.owner.toLowerCase().includes(q),
@@ -576,7 +571,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
               return (
                 <div key={item.workspace_path} className="py-2.5">
                   <div className="flex items-center gap-2.5">
-                    {item.agent_works ? <AgentWorksIcon /> : <EntityIdentityIcon icon={item.icon} label={item.name} />}
+                    <EntityIdentityIcon icon={item.icon} label={item.name} />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
@@ -661,7 +656,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
                     return (
                       <div key={item.workspace_path} className="py-2.5">
                         <div className="flex items-center gap-2.5">
-                          {item.agent_works ? <AgentWorksIcon /> : <EntityIdentityIcon icon={item.icon} label={item.name} />}
+                          <EntityIdentityIcon icon={item.icon} label={item.name} />
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
                               <span className="truncate text-sm font-medium text-foreground">{item.name}</span>

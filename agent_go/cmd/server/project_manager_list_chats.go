@@ -41,9 +41,30 @@ func isStrictProjectOwner(binding crewProjectBinding, userID string) bool {
 	return true
 }
 
+func isProjectSharedWithAnyone(projectID, workspacePath string) bool {
+	if len(crewCoOwnerIDs(workspacePath)) > 0 {
+		return true
+	}
+	if rec, found := crewOwnerRecordAt(workspacePath); found {
+		if len(rec.CoOwners) > 0 || len(rec.Users) > 0 || len(crewProjectTeamUserIDs(rec)) > 0 {
+			return true
+		}
+	}
+	if strings.TrimSpace(projectID) != "" {
+		if t, err := readCrewTeamReadOnly(projectID); err == nil && t.On {
+			return true
+		}
+		if st := readCrewTeamState(projectID); st.TeamOn || strings.TrimSpace(st.MemberOf) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 // handleProjectManagerListChats implements read-only cross-project chat metadata
 // listing (#4678 Slice 1). Scope is strictly server-decided:
-//   - Only callable from the caller's own role="agentworks" home project.
+//   - Only callable from a project strictly owned by the caller that is not
+//     shared with anyone (no co-owners, Users, or Team).
 //   - Only includes projects strictly owned by claims.UserID (never shared,
 //     co-owned, or Team projects).
 //   - Returns metadata only (chat id, title, purpose, engine/model, activity);
@@ -62,12 +83,12 @@ func (api *StreamingAPI) handleProjectManagerListChats(
 
 	if !isStrictProjectOwner(callerCrew, claims.UserID) {
 		log.Printf("[PROJECT_MANAGER] event=refused caller_project=%s reason=not_owner", callerProjectID)
-		externalError(w, http.StatusForbidden, "not_owner", "Only the owner of the AgentWorks home project can list chats across owned projects.")
+		externalError(w, http.StatusForbidden, "not_owner", "Only the project owner can list chats across owned projects.")
 		return
 	}
-	if !isAgentWorksHomeProject(ctx, callerWorkspace) {
-		log.Printf("[PROJECT_MANAGER] event=refused caller_project=%s reason=not_home_project", callerProjectID)
-		externalError(w, http.StatusForbidden, "not_home_project", "Cross-project chat listing is only available from your AgentWorks home project.")
+	if isProjectSharedWithAnyone(callerProjectID, callerWorkspace) {
+		log.Printf("[PROJECT_MANAGER] event=refused caller_project=%s reason=project_shared", callerProjectID)
+		externalError(w, http.StatusForbidden, "project_shared", "Cross-project chat listing is only available from a private project you own (not shared with co-owners, Users, or a Team).")
 		return
 	}
 
