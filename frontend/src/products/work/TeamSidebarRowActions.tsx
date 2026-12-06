@@ -1,4 +1,4 @@
-import { MessageSquare, Users } from 'lucide-react'
+import { MessageSquare, Sparkles, Users } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
@@ -12,6 +12,7 @@ export type SidebarActionRow = {
   address?: string
   in_team?: boolean
   terminal?: boolean
+  chat_share?: string
   can_pair_write?: boolean
   in_chat?: boolean
   can_fork?: boolean
@@ -29,16 +30,24 @@ export function TeamSidebarRowActions({
   onAsk: () => void
 }) {
   const showAsk = Boolean(row.address)
+  const showCatchUp = Boolean(row.address && row.chat_share !== 'agent')
   const showPair = Boolean(row.in_team && !row.terminal)
   const showFork = Boolean(row.can_fork)
-  if (!showAsk && !showPair && !showFork) return null
+  if (!showAsk && !showCatchUp && !showPair && !showFork) return null
 
-  const askThroughOwnAgent = () => {
-    const prompt = `Ask ${row.person}’s ${row.name}: `
+  const draftToOwnAgent = (prompt: string) => {
     const localProject = target.localProject || target.project
     if (!fillLastAgentDraft(localProject, prompt) && !fillLastAgentDraft('', prompt)) {
       useChatStore.getState().addToast('Open one of your own agents first.', 'info')
     }
+  }
+
+  const askThroughOwnAgent = () => {
+    draftToOwnAgent(`Ask ${row.person}’s ${row.name}: `)
+  }
+
+  const catchUpThroughOwnAgent = () => {
+    draftToOwnAgent(`Catch me up on what ${row.person}’s ${row.name} is working on, what’s done so far, and any blockers (read its chat without interrupting it).`)
   }
 
   return (
@@ -56,6 +65,18 @@ export function TeamSidebarRowActions({
         >
           <MessageSquare aria-hidden="true" className="h-3 w-3 shrink-0" />
           <span>Ask</span>
+        </button>
+      )}
+      {showCatchUp && (
+        <button
+          type="button"
+          onClick={catchUpThroughOwnAgent}
+          aria-label={`Catch up on ${row.name}`}
+          title={`Have your own agent summarize ${row.person}'s ${row.name} without interrupting it`}
+          className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0" />
+          <span>Catch up</span>
         </button>
       )}
       {showPair && (
