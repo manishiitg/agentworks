@@ -20,27 +20,6 @@ export type ReplyWaitConfig = {
   auto_reply?: boolean
 }
 
-export interface SlackPickerTarget {
-  kind: 'dm' | 'group_dm' | 'thread' | 'channel'
-  channel_id: string
-  thread_ts?: string
-  label: string
-  channel_name?: string
-  preview?: string
-  link?: string
-}
-
-export interface SlackPickerResponse {
-  connected: boolean
-  reason?: string
-  owner_name?: string
-  error?: string
-  connection_id?: string
-  team_name?: string
-  resolved?: SlackPickerTarget
-  targets: SlackPickerTarget[]
-}
-
 export const CONDITION_TRIGGERS_CHANGED_EVENT = 'agentworks:condition-triggers-changed'
 
 export interface ConditionTrigger {
@@ -140,12 +119,6 @@ export const conditionTriggersApi = {
     const name = source === 'slack' ? `Slack replies: ${label || 'a Slack message'}` : `${label || 'Reply wait'}`
     return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `reply-wait-again:${source}:${target_id}:${sent_id || thread_id || ''}:${Date.now()}`, trigger: { name, reply_wait: { source, connection_id, target_id, ...(thread_id ? { thread_id } : {}), ...(sent_id ? { sent_id } : {}), link, label, ...(preview ? { preview } : {}), ...(ongoing ? { ongoing: true } : {}) }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => { invalidateConditionTriggersCache(projectId); return r.data })
   },
-  /** List the project owner's recent Slack DMs/channels or resolve a pasted Slack archive URL (#5963). */
-  listSlackTargets: (projectId: string, query?: string): Promise<SlackPickerResponse> =>
-    axios.get<SlackPickerResponse>('/api/condition-triggers/slack-targets', {
-      ...config(),
-      params: { project_id: projectId, ...(query?.trim() ? { q: query.trim() } : {}) },
-    }).then(r => r.data),
   /** Assign an agent chat to watch a Slack DM, group DM, channel, or thread (#5963). */
   watchSlack: (
     projectId: string,

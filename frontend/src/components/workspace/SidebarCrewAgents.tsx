@@ -20,7 +20,6 @@ import { sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarGroupHeaderC
 import { AgentRowLine, PersonInitial, agentRowThemeProps } from './SidebarAgentRowLine'
 import { useProjectActiveWatches } from './SidebarWatchMarks'
 import type { SessionActiveWatches } from '../../utils/slackWaits'
-import { SlackWatchModal } from '../chat/SlackWatchPicker'
 
 // The phone drawer closes once something is opened from it.
 const closeDrawer = () => window.dispatchEvent(new Event('close-app-sidebar'))
@@ -135,7 +134,6 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   const [groupPickingTarget, setGroupPickingTarget] = useState('')
   const [moveAgentDialog, setMoveAgentDialog] = useState<{ agent: CrewAgentRow; target: CrewAgentRow; makeWorker: boolean; busy?: boolean; error?: string } | null>(null)
   const [moveGroupDialog, setMoveGroupDialog] = useState<{ group: string; target: CrewAgentRow; makeWorker: boolean; busy?: boolean; error?: string } | null>(null)
-  const [slackWatchAgent, setSlackWatchAgent] = useState<{ agent: CrewAgentRow; sessionId?: string; chatId?: string } | null>(null)
   const [failed, setFailed] = useState('')
   const [forkFailed, setForkFailed] = useState<{ message: string; retry: () => void } | null>(null)
   // The Team tab's one server reading: each agent's availability and every person, by account, with their name.
@@ -397,11 +395,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
       onNestGroup={editable && agent.key ? groupName => { requestNestGroupUnder(groupName, agent) } : undefined}
       nestTargets={nestTargets}
       onNestUnder={editable ? target => { requestNestUnder(agent, target) } : undefined}
-      onWatchSlack={editable && !agent.ownerId ? () => {
-        const sid = tabSessions[agent.tabId] || agent.sessionId
-        const chatId = agent.key && agent.key.includes(':chat:') ? agent.key.slice(agent.key.lastIndexOf(':chat:') + 6) : undefined
-        setSlackWatchAgent({ agent, sessionId: sid, chatId })
-      } : undefined}
+      onWatchSlack={editable && !agent.ownerId && agent.actions?.watchSlack ? () => { agent.actions?.watchSlack?.(); closeDrawer() } : undefined}
       onSelect={agent.onOpen ? () => agent.onOpen?.() : agent.ownerId && agent.key ? () => { openTeammateAgent(projectId, agent.key!, agent.ownerId); closeDrawer() } : onSelect || openAgent} />
   }
   // An agent and the forks under it; the arrow folds its forks (with a count and a dot while folded).
@@ -562,15 +556,6 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
       {showHidden && hidden.map(agent => 'tabId' in agent ? row(agent, false) : closedRow(agent))}
     </SidebarHiddenAgents>
     <OwnTerminalAgents projectId={projectId} connection={connectionId} nested />
-    {editable && slackWatchAgent && (
-      <SlackWatchModal
-        projectId={projectId}
-        sessionId={slackWatchAgent.sessionId}
-        chatId={slackWatchAgent.chatId}
-        agentName={slackWatchAgent.agent.name}
-        onClose={() => setSlackWatchAgent(null)}
-      />
-    )}
     {editable && moveAgentDialog && (() => {
       const { agent, target, makeWorker, busy, error } = moveAgentDialog
       const confirmMove = async () => {
@@ -779,7 +764,7 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
         {onWatchSlack && <div className="mb-0.5 border-b border-border pb-0.5">
           <button type="button" role="menuitem" data-testid="sidebar-watch-slack" className={menuItem} onClick={() => { setMenu(false); onWatchSlack() }}>
             <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <span>Watch Slack…</span>
+            <span>Watch Slack</span>
           </button>
         </div>}
         <AgentActionsMenu name={agent.name} actions={actions || {}} sidebarHidden={agent.sidebarHidden} onMarkUnread={canMarkUnread ? () => markUnread(agent.tabId) : undefined} onRemove={agent.info?.onRemove} onDone={() => setMenu(false)} />
