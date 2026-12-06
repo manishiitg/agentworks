@@ -1,5 +1,5 @@
 import React, { useContext } from 'react'
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
+import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism'
 import { oneDark, prism } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import { ThemeContext } from '../../contexts/ThemeContext'
 

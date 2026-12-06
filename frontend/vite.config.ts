@@ -79,6 +79,12 @@ export default defineConfig({
   },
   optimizeDeps: {
     esbuildOptions: { plugins: [postcssNodeStubs] },
+    // Keep lucide-react/dynamic out of esbuild pre-bundling: its dynamic import
+    // map for all ~1,600 icons causes esbuild code-splitting to shatter the main
+    // lucide-react barrel into 1,615 separate chunk-*.js requests on every dev
+    // page load (stalling remote tunnels for minutes). lucide-react/dynamic is
+    // pure ESM and loads individual icons on demand without pre-bundling.
+    exclude: ['lucide-react/dynamic'],
     // Scan every source file at start, not only what index.html reaches: a dependency found later (the code editor,
     // the virtual list, QR codes) made Vite re-bundle and reload while the page held the old React copy, and the app
     // crashed with "Cannot read properties of null (reading 'useState')".
