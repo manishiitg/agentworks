@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
 // PLAT-746: discovering a shared dashboard must not expose another Crew or
@@ -76,19 +78,37 @@ func TestCrewDashboardDiscoveryKeepsProjectAccessWithoutTrackingStore(t *testing
 // answers 404. That used to fail the whole project's dashboard list.
 func TestCrewDashboardListSkipsWorkflowWithoutStorage(t *testing.T) {
 	ensureProjectStateRoot(t)
-	status := http.StatusNotFound
+	var status atomic.Int32
+	var hits atomic.Int32
+	status.Store(http.StatusNotFound)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(status)
+		hits.Add(1)
+		w.WriteHeader(int(status.Load()))
 		_, _ = w.Write([]byte(`{"error":"project unavailable"}`))
 	}))
-	t.Cleanup(server.Close)
+	t.Cleanup(func() {
+		invalidateDashboardListCache(server.URL, "")
+		server.Close()
+	})
 	t.Setenv("WORKSPACE_API_URL", server.URL)
 	if found, err := crewPublishedDashboardExists(t.Context(), "Workflow/not-run-yet"); found || err != nil {
 		t.Fatalf("missing storage should mean no dashboards: found=%v err=%v", found, err)
 	}
-	status = http.StatusServiceUnavailable
-	if _, err := crewPublishedDashboardExists(t.Context(), "Workflow/not-run-yet"); err == nil {
-		t.Fatal("a real dashboard service failure must still be reported")
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("hits after 404 = %d, want 1", got)
+	}
+	// dashboardWorkspaceRequest intentionally caches 404 for uninitialized roots
+	// for dashboardListCacheTTL (76bac6c795); query an uncached root to verify
+	// a real 503 failure is reported and never cached.
+	status.Store(http.StatusServiceUnavailable)
+	for i := 1; i <= 2; i++ {
+		_, err := crewPublishedDashboardExists(t.Context(), "Workflow/service-unavailable")
+		if err == nil || wf.StatusCode(err) != http.StatusServiceUnavailable {
+			t.Fatalf("attempt %d: a real dashboard service failure must still be reported with 503, got %v", i, err)
+		}
+		if got := hits.Load(); got != int32(1+i) {
+			t.Fatalf("attempt %d: 503 must not be cached, hits = %d, want %d", i, got, 1+i)
+		}
 	}
 }
 
