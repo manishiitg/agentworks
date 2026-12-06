@@ -5,7 +5,7 @@ import { AgentDetailSection } from '../../components/chat/AgentDetailSection'
 import { Avatar } from '../../components/ui/Avatar'
 import { useEffect, useState, type ReactNode } from 'react'
 import { openTerminalConversation } from './terminalConversationSelection'
-import { ArrowLeft, ChevronDown, ChevronRight, X } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronRight, Search, X } from 'lucide-react'
 import { Switch } from '../../components/ui/Switch'
 import { Button } from '../../components/ui/Button'
 import ModalPortal from '../../components/ui/ModalPortal'
@@ -78,10 +78,86 @@ export function ShareCrew({ projectId, onBack, goOnline }: { projectId: string; 
 
 /** Team › Agents: teammates first, then own sharing cards and actions, then "Who can use these". */
 
+function matchesAgentSearch(needle: string, parts: Array<string | number | undefined>): boolean {
+  if (!needle) return true
+  return parts.some(part => part !== undefined && String(part).toLowerCase().includes(needle))
+}
+
 function ShareAgents({ page, target, projectId, onPeople }: { page: CrewSharePage; target: TeamTarget; projectId: string; onPeople: () => void }) {
   const [wizard, setWizard] = useState('')
-  const shared = page.shared_with_you || []
+  const [query, setQuery] = useState('')
+  const needle = query.trim().toLowerCase()
+  const allShared = page.shared_with_you || []
+  const totalAgents = allShared.reduce((sum, person) => sum + person.items.length, 0) + page.agents.length
+  const shared = needle
+    ? allShared
+        .map(person => ({
+          ...person,
+          items: person.items.filter(item =>
+            matchesAgentSearch(needle, [
+              person.name,
+              person.where,
+              item.name,
+              item.purpose,
+              item.line,
+              item.copy_line,
+              item.work_context?.branch,
+              item.work_context?.issue_ref,
+              item.work_context?.pr_number ? `#${item.work_context.pr_number}` : undefined,
+              item.work_context?.pr_title,
+            ]),
+          ),
+        }))
+        .filter(person => person.items.length > 0)
+    : allShared
+  const ownAgents = needle
+    ? page.agents.filter(agent =>
+        matchesAgentSearch(needle, [
+          agent.name,
+          agent.line,
+          agent.hint,
+          agent.team_name,
+          agent.ask?.purpose,
+          agent.row?.purpose,
+          agent.row?.work_context?.branch,
+          agent.row?.work_context?.issue_ref,
+          agent.row?.work_context?.pr_number ? `#${agent.row.work_context.pr_number}` : undefined,
+          agent.row?.work_context?.pr_title,
+        ]),
+      )
+    : page.agents
+  const matchedAgents = shared.reduce((sum, person) => sum + person.items.length, 0) + ownAgents.length
   return <div className="space-y-2.5">
+    {totalAgents > 0 && (
+      <div className="relative flex items-center">
+        <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+        <input
+          type="text"
+          value={query}
+          onChange={e => setQuery(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery('') } }}
+          placeholder="Search agents by name, person, purpose, PR, or issue…"
+          aria-label="Search agents"
+          className="w-full rounded-lg border border-border bg-background py-1.5 pl-8 pr-20 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+        />
+        {query && (
+          <span className="absolute right-1.5 flex items-center gap-1 text-[11px] text-muted-foreground">
+            <span>{matchedAgents} of {totalAgents}</span>
+            <button
+              type="button"
+              aria-label="Clear agent search"
+              onClick={() => setQuery('')}
+              className="grid h-5 w-5 place-items-center rounded hover:bg-muted hover:text-foreground"
+            >
+              <X className="h-3 w-3" aria-hidden="true" />
+            </button>
+          </span>
+        )}
+      </div>
+    )}
+    {needle && matchedAgents === 0 && (
+      <p className="px-1 text-xs text-muted-foreground">No agents match “{query.trim()}”.</p>
+    )}
     {/* Teammates' agents (owner, 18 Nov mock, #3084): one group per person, then one line per agent: name · state,
         Watch only when its chat is shared live, Ask through the viewer's own agent. No switches, they are the teammate's. */}
     {shared.length > 0 && <>
@@ -103,10 +179,10 @@ function ShareAgents({ page, target, projectId, onPeople }: { page: CrewSharePag
         })}
       </div>)}
     </>}
-    {page.agents.length > 0 && <div className="flex items-center gap-2 px-1"><p className="text-xs font-medium text-muted-foreground">Your agents</p>
+    {ownAgents.length > 0 && <div className="flex items-center gap-2 px-1"><p className="text-xs font-medium text-muted-foreground">Your agents</p>
       {page.agents_setup_ask && <button type="button" onClick={() => toOwnAgent(projectId, page.agents_setup_ask || '')} className="ml-auto text-xs text-primary hover:underline">✦ Ask AI to configure</button>}</div>}
-    {page.agents.map(agent => <ShareAgentCard key={`${agent.team || ''}:${agent.key}`} agent={agent} target={target} projectId={projectId} />)}
-    {page.agents_empty && <p className="text-xs text-muted-foreground">{page.agents_empty}</p>}
+    {ownAgents.map(agent => <ShareAgentCard key={`${agent.team || ''}:${agent.key}`} agent={agent} target={target} projectId={projectId} />)}
+    {!needle && page.agents_empty && <p className="text-xs text-muted-foreground">{page.agents_empty}</p>}
     {/* Actions run only on the hosting server; its reply decides visibility. */}
     <ShareActions group={page.actions_group} target={target} projectId={projectId} onWizard={setWizard} />
     <p className="px-1 text-xs text-muted-foreground">{page.who_can_use} · <button type="button" onClick={onPeople} className="text-primary hover:underline">change</button></p>
