@@ -18,7 +18,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
-// Project tasks (approved mockup 24 Nov): one curated task list per project,
+// Tasks (approved mockup 24 Nov): one curated task list per project,
 // shared by everyone who can open the project and their agents. Watchers send
 // what they find to the project's lead agent; the lead drops noise, adds an
 // event to the task it belongs to, or creates a task, and hands tasks to the
@@ -27,7 +27,7 @@ import (
 // moved it. The server only stores the list and checks steps; agents decide.
 
 const (
-	projectTasksOpenShown = 200 // the Project tasks panel lists every open task
+	projectTasksOpenShown = 200 // the Tasks panel lists every open task
 	projectTasksDoneShown = 20
 	projectTaskGroupsMax  = 8
 	projectTasksDoneKept  = 100
@@ -519,7 +519,7 @@ func (s *ProjectActionDispatcher) teamAgentCLI(ctx context.Context, project stri
 	}
 }
 
-// projectTasksRow is the side panel's one Project tasks row, or false when the
+// projectTasksRow is the side panel's one Tasks row, or false when the
 // project has no task list yet.
 func (c *conditionService) projectTasksRow(ctx context.Context, viewer, project string) (crewPanelRow, bool, error) {
 	return c.projectTasksRowWithConvs(ctx, viewer, project, nil)
@@ -536,7 +536,7 @@ func (c *conditionService) projectTasksRowWithConvs(ctx context.Context, viewer,
 	}
 	row := crewPanelRow{
 		ID:                   "project-tasks",
-		Label:                "Project tasks",
+		Label:                "Tasks",
 		Group:                "project-tasks",
 		Detail:               "No tasks yet",
 		crewPanelActivityRow: crewPanelActivityRow{Steps: list.steps(), Rules: list.Rules},
@@ -597,10 +597,10 @@ func projectTasksStep(list projectTaskList, arg string) (string, error) {
 	return "", fmt.Errorf("%q isn't one of this project's steps (%s); use one of them, or change the steps with task_settings", arg, strings.Join(list.steps(), " → "))
 }
 
-// projectTasksAction runs the Project tasks actions of the Watcher tool.
+// projectTasksAction runs the Tasks actions of the Watcher tool.
 func (c *conditionService) projectTasksAction(ctx context.Context, actor, profile, project, action string, args map[string]interface{}) (interface{}, error) {
 	if profile != crewProfileID {
-		return nil, errors.New("Project tasks are only in a project")
+		return nil, errors.New("Tasks are only in a project")
 	}
 	base, err := c.projectTasksBase(ctx, actor, project)
 	if err != nil {

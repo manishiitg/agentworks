@@ -103,7 +103,7 @@ Approve, Changes needed, Ask my agent):
   top-bar **Needs you** tray. Use this for background/scheduled/ad-hoc asks
   that need an immediate owner decision (when the person is right here in live
   chat, just reply in chat; for tracked ongoing project blockers with due dates
-  or checklists, use Project tasks `waiting`/`choices` instead).
+  or checklists, use Tasks `waiting`/`choices` instead).
 - **Teammate in a Team:** `target=person:<name>` pins a Needs-you card for that
   person in their **Needs you** tray and Team panel, showing links, attached
   files (a PR, a plan `.md`) and a note box.

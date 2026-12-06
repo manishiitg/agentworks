@@ -150,7 +150,7 @@ type ProjectFeedMove struct {
 	Note string `json:"note,omitempty"`
 }
 
-// ProjectFeedItem is one activity row item shared by Project activity and Project tasks.
+// ProjectFeedItem is one activity row item shared by Project activity and Tasks.
 type ProjectFeedItem struct {
 	ID      string            `json:"id,omitempty"`
 	Title   string            `json:"title"`

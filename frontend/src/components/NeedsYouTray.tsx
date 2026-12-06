@@ -92,7 +92,7 @@ function useNeedsYouFeed() {
 }
 
 /** Dedicated top-bar Needs-you tray (#5073): surfaces every item waiting on the user
- * across all projects and Teams (Blocked now + Team + collapsible Project tasks),
+ * across all projects and Teams (Blocked now + Team + collapsible Tasks),
  * keeping the Process Monitor strictly for live running agents. */
 export const NeedsYouTray: React.FC<{
   teamNeeds: TrayTeamNeedEntry[]
@@ -311,7 +311,7 @@ export const NeedsYouTray: React.FC<{
               ['all', `All (${totalCount})`],
               ...(blockedNowCount > 0 ? [['now', `Blocked now (${blockedNowCount})`] as const] : []),
               ...(teamCount > 0 ? [['team', `Team (${teamCount})`] as const] : []),
-              ...(taskCount > 0 ? [['tasks', `Project tasks (${taskCount})`] as const] : []),
+              ...(taskCount > 0 ? [['tasks', `Tasks (${taskCount})`] as const] : []),
             ] as readonly (readonly [TrayFilter, string])[]).map(([key, label]) => (
               <button
                 key={key}
@@ -411,9 +411,9 @@ export const NeedsYouTray: React.FC<{
             )}
 
             {showTasks && taskCount > 0 && (
-              <section aria-label="Project tasks needing you" className="flex flex-col gap-2">
+              <section aria-label="Tasks needing you" className="flex flex-col gap-2">
                 <div className="flex items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  <span>Project tasks · {taskCount} across {taskGroups.length} {taskGroups.length === 1 ? 'project' : 'projects'}</span>
+                  <span>Tasks · {taskCount} across {taskGroups.length} {taskGroups.length === 1 ? 'project' : 'projects'}</span>
                   <span className="font-normal normal-case tracking-normal">Click to expand</span>
                 </div>
                 {taskGroups.map((group, idx) => {
@@ -439,7 +439,7 @@ export const NeedsYouTray: React.FC<{
                       {group.tasks.map(task => (
                         <div key={task.id} className="px-3 py-2 text-xs">
                           <div className="flex items-center justify-between gap-2 text-[10.5px] text-muted-foreground">
-                            <span>{task.due ? `Due ${task.due}` : (group.lead || 'Project task')}{task.at ? ` · ${formatRelativeSeconds(task.at)}` : ''}</span>
+                            <span>{task.due ? `Due ${task.due}` : (group.lead || 'Task')}{task.at ? ` · ${formatRelativeSeconds(task.at)}` : ''}</span>
                             <button
                               type="button"
                               onClick={() => { onClose(); openSidebarProject('crew', group.project_id) }}

@@ -6,7 +6,7 @@ import (
 	"github.com/invopop/jsonschema"
 )
 
-// CrewPanelTasksMode selects how the project lead handles new Project tasks.
+// CrewPanelTasksMode selects how the project lead handles new Tasks.
 type CrewPanelTasksMode string
 
 const (
@@ -285,14 +285,14 @@ type ProjectGoal struct {
 	QuietDays  int               `json:"quiet_days,omitempty"`
 }
 
-// ProjectTaskGroup is one named group the lead organizes Project tasks into.
+// ProjectTaskGroup is one named group the lead organizes Tasks into.
 type ProjectTaskGroup struct {
 	Name   string `json:"name"`
 	Note   string `json:"note,omitempty"`
 	Folded bool   `json:"folded,omitempty"`
 }
 
-// ProjectTaskMove is one entry in "What the lead did" on a Project tasks list.
+// ProjectTaskMove is one entry in "What the lead did" on a Tasks list.
 type ProjectTaskMove struct {
 	At     int64  `json:"at"`
 	By     string `json:"by,omitempty"`
@@ -420,7 +420,7 @@ type CrewPanelActivityRow struct {
 	DoneCount int               `json:"done_count,omitempty"`
 }
 
-// CrewPanelProjectTasksRow holds shared Project tasks list metadata.
+// CrewPanelProjectTasksRow holds shared Tasks list metadata.
 type CrewPanelProjectTasksRow struct {
 	Tasks         []ProjectTask      `json:"tasks,omitempty"`
 	Lead          string             `json:"lead,omitempty"`

@@ -10,7 +10,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
-// Goals in Project tasks (owner, 29 Nov): a target the lead works toward, such
+// Goals in Tasks (owner, 29 Nov): a target the lead works toward, such
 // as "X followers to 5,000 by 31 March". The lead saves it, records a reading
 // of the number each day (from a schedule it sets up), plans tasks for it
 // (task goal_id) and says what it is trying and what worked. The server works

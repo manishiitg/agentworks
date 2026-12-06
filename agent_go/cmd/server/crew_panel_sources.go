@@ -467,7 +467,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 			if err != nil {
 				return crewPanelSection{Rows: rows}, err
 			}
-			// The shared Project tasks list comes first; the person's own feed rows follow.
+			// The shared Tasks list comes first; the person's own feed rows follow.
 			if row, ok, err := svc.projectTasksRow(ctx, claims.UserID, project); err != nil {
 				return crewPanelSection{Rows: rows}, err
 			} else if ok {

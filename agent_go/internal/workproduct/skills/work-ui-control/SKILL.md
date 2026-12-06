@@ -22,7 +22,7 @@ Artifacts page lists only Artifacts and motion pages.
   and database tools for that.
 - For any other page, tell the person where it is in the project menu, or
   Ctrl+K (Cmd+K on Mac) and the page name. Project menu names: Files,
-  Database, Schedules, Project tasks, Artifacts, Bots, Automations, Chat history,
+  Database, Schedules, Tasks, Artifacts, Bots, Automations, Chat history,
   Memory, Skills, Models, Instructions & identity, Costs & usage. Accounts,
   secrets and connected apps live in Connections / Vault (no separate personal
   Vault page). Do changes in chat with the matching tools.

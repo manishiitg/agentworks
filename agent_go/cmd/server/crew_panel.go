@@ -32,7 +32,7 @@ type crewPanelDashboardRow = apicontract.CrewPanelDashboardRow
 // crewPanelActivityRow holds Project activity feed metadata (#3476, #3625).
 type crewPanelActivityRow = apicontract.CrewPanelActivityRow
 
-// crewPanelProjectTasksRow holds shared Project tasks list metadata.
+// crewPanelProjectTasksRow holds shared Tasks list metadata.
 type crewPanelProjectTasksRow = apicontract.CrewPanelProjectTasksRow
 
 // PLAT-856-542: one read for the Crew menu. Detail/edit APIs keep their own
@@ -48,7 +48,7 @@ type crewPanelRow struct {
 	Connected   bool      `json:"connected,omitempty"`
 	Attention   bool      `json:"attention,omitempty"`
 	Path        string    `json:"path,omitempty"`
-	// Shared grouping and compact badge text (Git checkouts, Project activity, Project tasks).
+	// Shared grouping and compact badge text (Git checkouts, Project activity, Tasks).
 	Group string `json:"group,omitempty"`
 	Count string `json:"count,omitempty"`
 

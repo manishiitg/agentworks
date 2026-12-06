@@ -9,7 +9,7 @@ import { TID } from '../../testids'
 import api from '../../services/api'
 import { useChatStore } from '../../stores/useChatStore'
 
-// Project tasks (approved mockups 24 Nov; tidy list and task page #3788): one
+// Tasks (approved mockups 24 Nov; tidy list and task page #3788): one
 // shared, curated list per project. The list shows Needs you first, then the
 // rest, each task in two lines; the lead, Pause, the mode and setup sit in one
 // footer with ⋯. Clicking a task opens its page in the side panel: what you need
@@ -22,7 +22,7 @@ type Draft = (message: string) => void
 
 type TaskMessage = 'approve' | 'reassign' | 'hold' | 'unhold' | 'move' | 'reply' | 'keep' | 'done'
 export function projectTaskMessage(kind: TaskMessage, task: ProjectTask): string {
-  const what = `Project task ${task.id} "${task.title}"`
+  const what = `Task ${task.id} "${task.title}"`
   if (kind === 'approve') return `Approve handing ${what} to ${task.proposed}: set them as assignee, send them the ask and link it to the task.`
   if (kind === 'reassign') return `Reassign ${what}${task.assignee ? ` (now with ${task.assignee})` : ''}. Suggest the best-fitting agent by purpose and ask me which one, then hand it over, link the new ask and tell the old agent.`
   if (kind === 'hold') return `Don't chase ${what} (task_update held=true): it stays on the list, and the lead stops handing it out, nudging or reassigning it.`
@@ -44,23 +44,23 @@ export async function dismissProjectTask(projectId: string, task: ProjectTask): 
 }
 
 export function projectTaskAnswer(task: ProjectTask, answer: string): string {
-  return `My answer on Project task ${task.id} "${task.title}" ("${task.needs_you}"): ${answer}. Pass it to whoever asked, then clear waiting.`
+  return `My answer on Task ${task.id} "${task.title}" ("${task.needs_you}"): ${answer}. Pass it to whoever asked, then clear waiting.`
 }
 
 export function projectTaskTick(task: ProjectTask, index: number, done: boolean): string {
   const item = task.checklist?.[index]
-  return `On Project task ${task.id} "${task.title}", ${done ? 'tick' : 'untick'} checklist item ${index + 1} "${item?.text || ''}" (task_update ${done ? 'checklist_done' : 'checklist_open'}=${index + 1}).`
+  return `On Task ${task.id} "${task.title}", ${done ? 'tick' : 'untick'} checklist item ${index + 1} "${item?.text || ''}" (task_update ${done ? 'checklist_done' : 'checklist_open'}=${index + 1}).`
 }
 
 export function projectLeadMessage(kind: 'pause' | 'resume' | 'auto' | 'ask' | 'off', lead = 'the lead'): string {
-  if (kind === 'off') return `Switch Project tasks to off: task_settings mode=off. Keep it a plain list: ${lead} still adds and tidies tasks, but doesn't hand work out, nudge or reassign.`
-  if (kind === 'pause') return `Pause the Project tasks lead (${lead}): task_settings paused=true. New events wait until I resume it.`
-  if (kind === 'resume') return `Resume the Project tasks lead (${lead}): task_settings paused=false.`
-  if (kind === 'ask') return `Switch Project tasks to ask me first: task_settings mode=ask. ${lead} should propose an agent for each new task and wait for my approval, and ask me before reassigning stuck work.`
-  return `Switch Project tasks to auto: task_settings mode=auto. ${lead} hands new tasks out by itself and chases them until they're done.`
+  if (kind === 'off') return `Switch Tasks to off: task_settings mode=off. Keep it a plain list: ${lead} still adds and tidies tasks, but doesn't hand work out, nudge or reassign.`
+  if (kind === 'pause') return `Pause the Tasks lead (${lead}): task_settings paused=true. New events wait until I resume it.`
+  if (kind === 'resume') return `Resume the Tasks lead (${lead}): task_settings paused=false.`
+  if (kind === 'ask') return `Switch Tasks to ask me first: task_settings mode=ask. ${lead} should propose an agent for each new task and wait for my approval, and ask me before reassigning stuck work.`
+  return `Switch Tasks to auto: task_settings mode=auto. ${lead} hands new tasks out by itself and chases them until they're done.`
 }
 
-export const projectActivityChangeMessage = 'I want to change Project activity for this project. Show me what it watches now, the lead agent, and the steps and rules of the Project tasks list, then ask what to add, change or remove.'
+export const projectActivityChangeMessage = 'I want to change Project activity for this project. Show me what it watches now, the lead agent, and the steps and rules of the Tasks list, then ask what to add, change or remove.'
 
 const kindLetter: Record<string, string> = { slack: 'S', mail: 'M', tasks: 'T', github: 'G', notion: 'N', drive: 'D', other: '•' }
 const kindTone: Record<string, string> = { slack: 'bg-purple-500/15 text-purple-700 dark:text-purple-300', mail: 'bg-blue-500/15 text-blue-700 dark:text-blue-300', tasks: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300', github: 'bg-foreground/10 text-foreground', notion: 'bg-foreground/10 text-foreground', drive: 'bg-amber-500/15 text-amber-700 dark:text-amber-300', other: 'bg-muted text-muted-foreground' }
@@ -154,7 +154,7 @@ function LeadMenu({ row, onAgent }: { row: CrewPanelRow; onAgent: Draft }) {
     { label: 'Change setup', detail: 'What it watches, the lead, steps and rules', message: projectActivityChangeMessage },
   ]
   return <div ref={ref} className="relative shrink-0">
-    <button type="button" aria-label="Project tasks options" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}
+    <button type="button" aria-label="Tasks options" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}
       className={`flex h-4 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/40 hover:text-foreground ${ring}`}><MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5"/></button>
     {open && <div role="menu" className="absolute bottom-5 right-0 z-20 w-56 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg">
       {items.map(item => <button key={item.label} type="button" role="menuitem" onClick={() => { setOpen(false); onAgent(item.message) }}
@@ -171,7 +171,7 @@ function LeadMenu({ row, onAgent }: { row: CrewPanelRow; onAgent: Draft }) {
 export function ProjectTasksSummary({ row, projectId, storageKey, onAgent, onOpenTask, onOpenTasks }: { row: CrewPanelRow; projectId: string; storageKey: string; onAgent?: Draft; onOpenTask: (id: string) => void; onOpenTasks: () => void }) {
   const needs = (row.tasks || []).filter(t => !t.done && t.needs_you).length
   const open = row.open_count || 0
-  return <WorkspaceCompactGroup flush title="Project tasks" icon={ListChecks}
+  return <WorkspaceCompactGroup flush title="Tasks" icon={ListChecks}
     detail={<>{needs ? <span className="text-amber-600 dark:text-amber-400">{needs} need{needs === 1 ? 's' : ''} you</span> : null}
       {needs && open > needs ? ' · ' : ''}{open > needs || !needs ? `${open} open` : ''}</>}>
     {/* The open-wide icon sits inside the open list, not on the row (owner, 27 Nov). */}
@@ -192,7 +192,7 @@ function useFolded(storageKey: string, groups: ProjectTaskGroup[]) {
   return [isFolded, toggle] as const
 }
 
-// The full Project tasks panel (#4294): the lead's focus line, Needs you, then
+// The full Tasks panel (#4294): the lead's focus line, Needs you, then
 // the lead's own groups in its order (Other for the rest), each foldable with a
 // done bar; the done list; the lead's controls.
 export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenTask, onOpenWide, wide = false }: { row: CrewPanelRow; projectId: string; storageKey: string; onAgent?: Draft; onOpenTask: (id: string) => void; onOpenWide?: () => void; wide?: boolean }) {
@@ -278,7 +278,7 @@ function Drive({ row, onAgent, onOpenWide }: { row: CrewPanelRow; onAgent?: Draf
           className={`border-border px-2 py-0.5 text-[10.5px] [&:not(:first-child)]:border-l ${mode === m.id ? 'bg-foreground text-background' : 'hover:bg-background/40'} ${ring}`}>{m.label}</button>)}
       </span> : <span className="shrink-0">{modes.find(m => m.id === mode)?.label}</span>}
       {onAgent && <LeadMenu row={row} onAgent={onAgent}/>}
-      {onOpenWide && <button type="button" onClick={onOpenWide} aria-label="Open Project tasks wide" title="Open wide"
+      {onOpenWide && <button type="button" onClick={onOpenWide} aria-label="Open Tasks wide" title="Open wide"
         className={`flex h-4 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background/40 hover:text-foreground ${ring}`}><Maximize2 aria-hidden="true" className="h-3 w-3"/></button>}
     </div>
     {mode === 'off'
@@ -397,7 +397,7 @@ export function ProjectTaskPage({ row, projectId, task, onAgent }: { row: CrewPa
   </div>
 }
 
-// What a Project tasks page id opens: a task, or a goal ("goal:<id>") with its tasks.
+// What a Tasks page id opens: a task, or a goal ("goal:<id>") with its tasks.
 export function projectTasksItemTitle(row: CrewPanelRow, id: string): string | undefined {
   if (id.startsWith('goal:')) return row.goals?.find(g => g.id === id.slice(5))?.name
   return row.tasks?.find(t => t.id === id)?.title

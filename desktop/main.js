@@ -1848,7 +1848,7 @@ function startNotifications() {
       const activeWindow = require('./lib/notify').notificationWindowActive(mainWindow, process.platform);
       const event = ['finished', 'failed', 'needs_you', 'team_clash'].includes(msg.event) ? msg.event : 'finished';
       const session = typeof msg.session === 'string' ? msg.session : '';
-      // An urgent Project task shows even while the window is in front (owner, 6 Dec).
+      // An urgent Task shows even while the window is in front (owner, 6 Dec).
       const urgent = msg.urgent === true;
       const showOsBanner = !(process.platform === 'darwin' && activeWindow && !urgent) && Notification.isSupported() && typeof msg.title === 'string';
       // Always forward to renderer for our distinct Web Audio chime (renderer suppresses only if that exact chat has keyboard focus, and deduplicates with livefeed).

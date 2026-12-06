@@ -361,7 +361,7 @@
     "name": "task_add",
     "scope": "watcher",
     "member": "project_watchers_task_add",
-    "description": "Create a Project task from something a Watcher found, or for work an agent starts that nobody asked for (title, source, step, assignee, linked ask, checklist).",
+    "description": "Create a Task from something a Watcher found, or for work an agent starts that nobody asked for (title, source, step, assignee, linked ask, checklist).",
     "source": "manage_condition_triggers",
     "source_action": "task_add"
   },
@@ -370,7 +370,7 @@
     "name": "task_update",
     "scope": "watcher",
     "member": "project_watchers_task_update",
-    "description": "Change a Project task: move its step, rename it, set who has it, put it in a group, pin it or set a due date, link an ask, add a source, a linked resource (ticket, doc, thread, pull request) or an activity line, or add and tick off checklist items, or mark chasing (nudged, stuck), tie it to a goal, attach a draft to approve, or dismiss it as not needed.",
+    "description": "Change a Task: move its step, rename it, set who has it, put it in a group, pin it or set a due date, link an ask, add a source, a linked resource (ticket, doc, thread, pull request) or an activity line, or add and tick off checklist items, or mark chasing (nudged, stuck), tie it to a goal, attach a draft to approve, or dismiss it as not needed.",
     "source": "manage_condition_triggers",
     "source_action": "task_update"
   },
