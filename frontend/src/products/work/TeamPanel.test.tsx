@@ -251,13 +251,9 @@ it('renders compact Ask, Pair and Fork actions on teammate rows when target is s
  expect(privateActions.querySelector('button[aria-label="Ask Colleague to pair"]')).toBeTruthy()
  expect(privateActions.querySelector('button[aria-label="Fork Perf audit to my Mac"]')).toBeNull()
 
- // #5962: active Pair chats stay pinned once in Pairing sessions (never duplicated in Working now) and show In chat when active.
+ // #5962 / #5987: active Pair chats never duplicate in Working now, and hide from the right-sidebar Pairing card while you are already in that chat.
  expect(host.querySelector('[aria-label="Working now"]')?.textContent).not.toContain('Live debug')
- const inChatBtn=host.querySelector<HTMLButtonElement>('[aria-label="Pairing sessions"] button[aria-label="In Colleague\'s Live debug"]')!
- expect(inChatBtn).toBeTruthy()
- expect(inChatBtn.textContent).toContain('In chat')
- await act(async()=>inChatBtn.click())
- expect(ask).toHaveBeenCalledWith(pairedRow)
+ expect(host.querySelector('[aria-label="Pairing sessions"]')).toBeNull()
 
  // #5974: when viewing a teammate's filtered agent list, an active Pair row shows In chat instead of Join pair.
  await act(async()=>root.render(
