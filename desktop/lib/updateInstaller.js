@@ -185,12 +185,30 @@ const WINDOWS_UPDATE_SCRIPT = [
   '',
 ].join('\r\n');
 
+const SAFE_LINUX_RELAUNCH_FLAGS = new Set([
+  '--no-sandbox',
+  '--disable-gpu',
+  '--disable-dev-shm-usage',
+]);
+
+function filterSafeLinuxRelaunchArgs(args) {
+  if (!Array.isArray(args)) return [];
+  const out = [];
+  for (const a of args) {
+    if (typeof a === 'string' && SAFE_LINUX_RELAUNCH_FLAGS.has(a) && !out.includes(a)) {
+      out.push(a);
+    }
+  }
+  return out;
+}
+
 const LINUX_APPIMAGE_UPDATE_SCRIPT = [
   '#!/bin/sh',
   'set -eu',
   'PARENT_PID="$1"',
   'NEW_IMG="$2"',
   'TARGET="$3"',
+  'shift 3',
   'echo "[UPDATE] event=helper_start platform=linux mode=appimage parent_pid=$PARENT_PID target=$TARGET"',
   'i=0',
   'while [ "$i" -lt 60 ]; do',
@@ -213,7 +231,7 @@ const LINUX_APPIMAGE_UPDATE_SCRIPT = [
   'fi',
   'rm -f "$BAK" || true',
   'echo "[UPDATE] event=replaced platform=linux mode=appimage target=$TARGET"',
-  'nohup "$TARGET" >/dev/null 2>&1 &',
+  'nohup "$TARGET" "$@" >/dev/null 2>&1 &',
   'echo "[UPDATE] event=relaunched platform=linux mode=appimage"',
   '',
 ].join('\n');
@@ -225,6 +243,7 @@ const LINUX_DEB_UPDATE_SCRIPT = [
   'DEB_PATH="$2"',
   'RELAUNCH="$3"',
   'PKEXEC="$4"',
+  'shift 4',
   'echo "[UPDATE] event=helper_start platform=linux mode=deb parent_pid=$PARENT_PID deb=$DEB_PATH"',
   'i=0',
   'while [ "$i" -lt 60 ]; do',
@@ -246,7 +265,7 @@ const LINUX_DEB_UPDATE_SCRIPT = [
   '  exit "$RC"',
   'fi',
   'if [ -n "$RELAUNCH" ] && [ -x "$RELAUNCH" ]; then',
-  '  nohup "$RELAUNCH" >/dev/null 2>&1 &',
+  '  nohup "$RELAUNCH" "$@" >/dev/null 2>&1 &',
   '  echo "[UPDATE] event=relaunched platform=linux mode=deb exe=$RELAUNCH"',
   'fi',
   '',
@@ -293,6 +312,7 @@ function prepareDesktopUpdate(resources, executable, version, downloadedAsset, o
   }
 
   if (platform === 'linux') {
+    const safeRelaunchArgs = filterSafeLinuxRelaunchArgs(options.relaunchArgs);
     if (isAppImageEnv(env)) {
       const targetAppImage = env.APPIMAGE.trim();
       let writableRegularFile = false;
@@ -318,7 +338,7 @@ function prepareDesktopUpdate(resources, executable, version, downloadedAsset, o
       return {
         mode: 'linux-appimage',
         command: '/bin/sh',
-        args: [script, String(pid), downloadedAsset, targetAppImage],
+        args: [script, String(pid), downloadedAsset, targetAppImage, ...safeRelaunchArgs],
       };
     }
 
@@ -338,7 +358,7 @@ function prepareDesktopUpdate(resources, executable, version, downloadedAsset, o
     return {
       mode: 'linux-deb',
       command: '/bin/sh',
-      args: [script, String(pid), downloadedAsset, executable || '/opt/AgentWorks/agentworks', pkexecPath],
+      args: [script, String(pid), downloadedAsset, executable || '/opt/AgentWorks/agentworks', pkexecPath, ...safeRelaunchArgs],
     };
   }
 

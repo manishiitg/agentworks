@@ -243,6 +243,35 @@ jobs:
           echo "[SMOKE] installed_exe=$WIN_EXE"
           powershell.exe -NoProfile -Command "Get-Process AgentWorks,agent-server,workspace-server,agentworks-vault -ErrorAction SilentlyContinue | Stop-Process -Force" || true
           node scripts/smoke-desktop-install.mjs --exe "$WIN_EXE"
+      - name: Smoke-test Windows in-app update (N -> N+1, tampered SHA-256 refusal, relaunch)
+        run: |
+          set -euo pipefail
+          PROGRAMS_DIR="$(cygpath -u "$LOCALAPPDATA")/Programs"
+          EXE="$(find "$PROGRAMS_DIR" -maxdepth 3 -iname 'AgentWorks.exe' 2>/dev/null | head -n 1 || true)"
+          test -n "$EXE"
+          WIN_EXE="$(cygpath -wa "$EXE")"
+          FROM_VER="$(node -p 'require("./desktop/package.json").version')"
+          TO_VER="$(node -e 'const v = process.argv[1]; const m = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d+))?$/.exec(v); if (!m) process.exit(1); console.log(m[4] !== undefined ? `${m[1]}.${m[2]}.${m[3]}-nightly.${Number(m[4]) + 1}` : `${m[1]}.${m[2]}.${Number(m[3]) + 1}`);' "$FROM_VER")"
+          cleanup_next() {
+            (cd desktop && npm pkg set version="$FROM_VER" >/dev/null 2>&1) || true
+            rm -rf desktop/dist-update-smoke
+          }
+          trap cleanup_next EXIT
+          (
+            cd desktop
+            npm pkg set version="$TO_VER"
+            npx electron-builder --win nsis --x64 --publish never --config.directories.output=dist-update-smoke
+            cd dist-update-smoke
+            for asset in *.exe; do sha256sum "$asset" > "$asset.sha256"; done
+          )
+          NEXT_EXE="$(cygpath -wa "desktop/dist-update-smoke/AgentWorks-Setup-${TO_VER}-x64.exe")"
+          NEXT_SHA="$(cygpath -wa "desktop/dist-update-smoke/AgentWorks-Setup-${TO_VER}-x64.exe.sha256")"
+          node scripts/smoke-desktop-update.mjs \
+            --exe "$WIN_EXE" \
+            --from-version "$FROM_VER" \
+            --to-version "$TO_VER" \
+            --next-asset "$NEXT_EXE" \
+            --next-sha256 "$NEXT_SHA"
       - uses: actions/upload-artifact@v4
         with:
           name: AgentWorks-windows-x64
@@ -357,6 +386,39 @@ jobs:
           done
           rm -rf "$TMP_AI"
           echo "[SMOKE] appimage_extract ok asset=$(basename "$APPIMAGE")"
+      - name: Smoke-test Linux AppImage in-app update (N -> N+1, tampered SHA-256 refusal, relaunch)
+        run: |
+          set -euo pipefail
+          APPIMAGE="$(ls desktop/dist/AgentWorks-*-linux-x86_64.AppImage | head -n 1)"
+          test -f "$APPIMAGE"
+          FROM_VER="$(node -p 'require("./desktop/package.json").version')"
+          TO_VER="$(node -e 'const v = process.argv[1]; const m = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d+))?$/.exec(v); if (!m) process.exit(1); console.log(m[4] !== undefined ? `${m[1]}.${m[2]}.${m[3]}-nightly.${Number(m[4]) + 1}` : `${m[1]}.${m[2]}.${Number(m[3]) + 1}`);' "$FROM_VER")"
+          TMP_AI_DIR="$(mktemp -d)"
+          cleanup_next() {
+            (cd desktop && npm pkg set version="$FROM_VER" >/dev/null 2>&1) || true
+            rm -rf desktop/dist-update-smoke "$TMP_AI_DIR"
+          }
+          trap cleanup_next EXIT
+          (
+            cd desktop
+            npm pkg set version="$TO_VER"
+            npx electron-builder --linux AppImage --x64 --publish never --config.directories.output=dist-update-smoke
+            cd dist-update-smoke
+            for asset in *.AppImage; do sha256sum "$asset" > "$asset.sha256"; done
+          )
+          cp "$APPIMAGE" "$TMP_AI_DIR/AgentWorks.AppImage"
+          chmod +x "$TMP_AI_DIR/AgentWorks.AppImage"
+          NEXT_AI="$(realpath "desktop/dist-update-smoke/AgentWorks-${TO_VER}-linux-x86_64.AppImage")"
+          NEXT_SHA="$(realpath "desktop/dist-update-smoke/AgentWorks-${TO_VER}-linux-x86_64.AppImage.sha256")"
+          dbus-run-session -- xvfb-run -a node scripts/smoke-desktop-update.mjs \
+            --exe "$TMP_AI_DIR/AgentWorks.AppImage" \
+            --from-version "$FROM_VER" \
+            --to-version "$TO_VER" \
+            --next-asset "$NEXT_AI" \
+            --next-sha256 "$NEXT_SHA" \
+            --extra-arg=--no-sandbox \
+            --extra-arg=--disable-gpu \
+            --extra-arg=--disable-dev-shm-usage
       - uses: actions/upload-artifact@v4
         with:
           name: AgentWorks-linux-x64
