@@ -17,6 +17,7 @@ import { CrewWhereRow } from './CrewWorksElsewhere'
 import { TeamWizard } from './TeamWizard'
 import { TeamKit } from './TeamKit'
 import { TeamHubToday } from './TeamHubToday'
+import { TeamHubLiveBoard } from './TeamHubLiveBoard'
 import { useTeamSetupsList } from './useTeamSetupsList'
 import ProfileSettings from '../../components/workspace/ProfileSettings'
 
@@ -123,6 +124,8 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   }, [error, projectId, retryTeam])
   const setups=useTeamSetupsList(target,projectId,!!view?.team.on&&!error)
   const [notice, setNotice] = useState('') // the server's line after a partly saved wizard, until dismissed
+  const [liveRefusalNote, setLiveRefusalNote] = useState('')
+  useEffect(() => { setLiveRefusalNote('') }, [projectId, section?.tab])
   useEffect(() => {
     const show = (event: Event) => setNotice(String((event as CustomEvent).detail || ''))
     window.addEventListener('agentworks:team-notice', show)
@@ -156,9 +159,11 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   const { team } = view
   const requested = team.on && section?.project === projectId ? section.tab : team.on ? 'today' : 'people'
   // Today is the default Team Hub landing tab (#5666, approved team-hub-mockup).
+  // Live holds the Live team board as its own top-level tab (#6041).
   // Kit always has a tab: the Team instructions, skills, tools and keys, and setup steps (#3141).
   // No Activity tab (owner, 29 Nov, #4730) and no Decisions tab (owner, 6 Dec, #6033).
-  const tabs: CrewTeamSection[] = ['today', 'people', 'agents', 'sync', 'setups']
+  const tabs: CrewTeamSection[] = ['today', 'live', 'people', 'agents', 'sync', 'setups']
+  const liveWorkingCount = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
   const selected = requested
   if (team.on) wentOnline.delete(projectId)
   if (view.new_team && !noTeam) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
@@ -179,7 +184,16 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
             document.getElementById(`${tabId}-${next}`)?.focus()
           }}
           className={`relative shrink-0 px-2.5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected === tab ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
-          <span className="inline-flex items-center whitespace-nowrap">{({ today: 'Today', people: 'People', agents: 'Agents', sync: 'Sync', setups: 'Kit' })[tab]}{tab==='setups'&&setups.data&&<span className="ml-1 text-[10px] font-normal text-muted-foreground">{setups.data.to_do}</span>}</span>
+          <span className="inline-flex items-center whitespace-nowrap">
+            {({ today: 'Today', live: 'Live', people: 'People', agents: 'Agents', sync: 'Sync', setups: 'Kit' })[tab]}
+            {tab === 'live' && liveWorkingCount > 0 && (
+              <span className="ml-1.5 inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                {liveWorkingCount}
+              </span>
+            )}
+            {tab === 'setups' && setups.data && <span className="ml-1 text-[10px] font-normal text-muted-foreground">{setups.data.to_do}</span>}
+          </span>
         </button>)}
       </div>
     </div>}
@@ -187,6 +201,26 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
       <div role={team.on ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={team.on ? `${tabId}-${selected}` : undefined} tabIndex={0} className="space-y-3">
         {selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} />}
+        {selected === 'live' && (
+          <div className="space-y-3">
+            {liveRefusalNote && (
+              <div role="status" className="flex items-start justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
+                <span>{liveRefusalNote}</span>
+                <button type="button" aria-label="Dismiss notice" onClick={() => setLiveRefusalNote('')} className="shrink-0 text-muted-foreground hover:text-foreground">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+            <TeamHubLiveBoard
+              target={target}
+              projectId={projectId}
+              teamState={state}
+              view={view}
+              onSelectTab={tab => setSection({ project: projectId, tab })}
+              onRefusalNote={setLiveRefusalNote}
+            />
+          </div>
+        )}
         {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path} tabView={view} onSelectTab={tab => setSection({ project: projectId, tab })}/>)}
         {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && <LeaveTeam target={target} confirm={view.leave_confirm} />}</>}
         {selected === 'agents' && <section aria-label="Agents" className="space-y-3">{agents}</section>}

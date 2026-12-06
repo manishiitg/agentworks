@@ -89,6 +89,9 @@ import type {
   TeamKitItem,
   TeamKitPerson,
   TeamKitView,
+  TeamOnlineSchedule,
+  TeamOnlineScheduleRunReply,
+  TeamOnlineSchedulesView,
   TeamSearchAllReply,
   TeamSearchAllTeam,
   TeamSearchChatHit,
@@ -168,6 +171,9 @@ export type {
   TeamKitPerson,
   TeamKitView,
   TeamOnlineProject,
+  TeamOnlineSchedule,
+  TeamOnlineScheduleRunReply,
+  TeamOnlineSchedulesView,
   TeamOverlap,
   TeamPairRequest,
   TeamPairState,
@@ -346,6 +352,18 @@ export function teamAskTeamGet(target: TeamTarget, signal?: AbortSignal): Promis
 
 export function teamAskTeamPost(target: TeamTarget, body: TeamAskTeamPostRequest, signal?: AbortSignal): Promise<TeamAskTeamView> {
   return teamRequest<TeamAskTeamView>(target, '/ask-team', 'POST', body, false, signal)
+}
+
+export function teamOnlineSchedules(target: TeamTarget, signal?: AbortSignal): Promise<TeamOnlineSchedulesView> {
+  return teamRequest<TeamOnlineSchedulesView>(target, '/online-schedules', 'GET', undefined, false, signal)
+}
+
+export function runTeamOnlineSchedule(target: TeamTarget, onlineProjectId: string, scheduleId: string): Promise<TeamOnlineScheduleRunReply> {
+  return teamRequest<TeamOnlineScheduleRunReply>(
+    target,
+    `/online-schedules/${encodeURIComponent(onlineProjectId)}/${encodeURIComponent(scheduleId)}/run`,
+    'POST',
+  )
 }
 
 /** unbound: the Mac app's own Crew before Mac online pairs it, so there is no Team on a server yet (Team is off). */
