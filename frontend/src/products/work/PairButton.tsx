@@ -40,6 +40,14 @@ function pairPillLabel(agent: TeamTabAgent): string {
   return `Pairing · ${names[0]} +${names.length - 1}`
 }
 
+function pairComposerLabel(agent: TeamTabAgent): string {
+  const pair = agent.pair
+  if (!pair?.active) return 'Pair'
+  if (pair.scope === 'whole_team') return 'Pairing · All'
+  const count = (pair.people || []).filter(p => Boolean(p.name || p.user_id)).length
+  return count > 1 ? `Pairing · ${count}` : 'Pairing'
+}
+
 /** Owner's Pair control (#5108): starts/updates/stops a temporary live Pair session on any own chat
  * (including Private / Only me chats) without touching Share settings. */
 export function OwnerPairButton({
@@ -185,13 +193,16 @@ export function OwnerPairButton({
   const isComposer = variant === 'composer'
   const triggerClass = isComposer
     ? pair
-      ? 'relative inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/45 bg-emerald-500/10 px-2 text-[11px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-300'
-      : 'relative inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+      ? 'relative inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-1.5 text-[10px] font-medium leading-none text-emerald-700 transition-colors hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-300'
+      : 'relative inline-flex h-5 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
     : `relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
         pair
           ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300'
           : 'border-border bg-background text-foreground hover:bg-muted'
       }`
+
+  const fullLabel = pairPillLabel(agent)
+  const displayLabel = isComposer ? pairComposerLabel(agent) : fullLabel
 
   return (
     <>
@@ -202,8 +213,8 @@ export function OwnerPairButton({
         onClick={() => setOpen(v => !v)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        aria-label={pair ? `${pairPillLabel(agent)} — manage Pair session` : 'Pair with teammates in this chat'}
-        title={pair ? 'Pairing live — click to manage or stop' : 'Pair with teammates in this chat (works even when private)'}
+        aria-label={pair ? `${fullLabel} — manage Pair session` : 'Pair with teammates in this chat'}
+        title={pair ? `${fullLabel} — click to manage or stop` : 'Pair with teammates in this chat (works even when private)'}
         className={triggerClass}
       >
         {pair ? (
@@ -211,8 +222,8 @@ export function OwnerPairButton({
         ) : (
           <Users aria-hidden="true" className={`${isComposer ? 'h-3 w-3' : 'h-3.5 w-3.5 text-muted-foreground'} shrink-0`} />
         )}
-        <span className={`${isComposer ? 'max-w-36' : 'max-w-40'} truncate`}>{pairPillLabel(agent)}</span>
-        <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 opacity-60" />
+        <span className={`${isComposer ? 'max-w-24' : 'max-w-40'} truncate`}>{displayLabel}</span>
+        <ChevronDown aria-hidden="true" className={`${isComposer ? 'h-2.5 w-2.5' : 'h-3 w-3'} shrink-0 opacity-60`} />
         {pendingForAgent.length > 0 && (
           <span
             aria-label={`${pendingForAgent.length} pair request${pendingForAgent.length > 1 ? 's' : ''}`}
