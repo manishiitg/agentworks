@@ -70,6 +70,21 @@ func TestProjectManagerListChats(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Owned project with a shared chat/agent — must be refused as caller with project_shared.
+	chatShared := f.Layout.CrewPhysical(fixtureUserA, "chatshared-folder")
+	f.put(chatShared+"/product.json", `{"schema_version":1,"product":"work","id":"chatshared-crew","title":"Chat Shared Project","session_id":"work:project:chatshared-crew","owner_id":"`+fixtureUserA+`"}`)
+	f.put(chatShared+"/workflow.json", `{"schema_version":1,"id":"chatshared-crew","label":"Chat Shared Project","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{
+		Product:      "work",
+		Folder:       "chatshared-folder",
+		OwnerID:      fixtureUserA,
+		ProjectID:    "chatshared-crew",
+		Shared:       true,
+		SharedAgents: []string{"chatshared-crew:chat:shared-1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Shared project owned by fixtureUserB and shared with fixtureUserA (must NEVER be included).
 	sharedFromB := f.Layout.CrewPhysical(fixtureUserB, "shared-folder")
 	f.put(sharedFromB+"/product.json", `{"schema_version":1,"product":"work","id":"shared-crew","title":"Shared From B","session_id":"work:project:shared-crew","owner_id":"`+fixtureUserB+`"}`)
@@ -153,8 +168,8 @@ func TestProjectManagerListChats(t *testing.T) {
 		t.Fatalf("expected 1 project for project_id=beta-crew, got %v", single)
 	}
 
-	// 4. Owned projects shared with co-owners or Users are refused with 403 project_shared.
-	for _, sharedCaller := range []string{"coowned-crew", "users-crew"} {
+	// 4. Owned projects shared with co-owners, Users, or chat shares are refused with 403 project_shared.
+	for _, sharedCaller := range []string{"coowned-crew", "users-crew", "chatshared-crew"} {
 		if code, out := call(fixtureUserA, map[string]any{"crew_id": sharedCaller, "action": "list", "all_projects": true}); code != http.StatusForbidden {
 			t.Fatalf("shared caller %s all_projects must be refused with 403, got %d out=%v", sharedCaller, code, out)
 		}
