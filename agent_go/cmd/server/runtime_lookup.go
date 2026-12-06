@@ -1,6 +1,8 @@
 package server
 
 import (
+	"errors"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,25 +11,79 @@ import (
 	"sync"
 )
 
-// A Mac app opened from the Dock starts with a short PATH, and the person's login shell may not add the folders the
-// coding CLIs install into (Cursor's installer puts cursor-agent in ~/.local/bin). A program that is installed there
-// must not read as "not installed" (#5246), so the lookup also checks these folders and, when it finds the program,
-// adds its folder to this process's PATH so the chat runtime, which looks the program up again, finds the same one.
-var runtimeFallbackDirs = func() []string {
+// runtimeLookupHostOS is the host OS used for fallback path discovery (overridable in tests).
+var runtimeLookupHostOS = runtime.GOOS
+
+func isAbsoluteFallbackDir(dir string) bool {
+	cleaned := strings.TrimSpace(dir)
+	if cleaned == "" {
+		return false
+	}
+	if strings.Contains(cleaned, "..") {
+		for _, part := range strings.FieldsFunc(cleaned, func(r rune) bool { return r == '/' || r == '\\' }) {
+			if part == ".." {
+				return false
+			}
+		}
+	}
+	if filepath.IsAbs(cleaned) {
+		return true
+	}
+	// Recognize Windows drive-letter paths (e.g. C:\Users\...) even during cross-OS tests on Linux/macOS.
+	if len(cleaned) >= 3 && ((cleaned[0] >= 'A' && cleaned[0] <= 'Z') || (cleaned[0] >= 'a' && cleaned[0] <= 'z')) && cleaned[1] == ':' && (cleaned[2] == '\\' || cleaned[2] == '/') {
+		return true
+	}
+	return false
+}
+
+func fixedEnvDir(envName string) string {
+	val := strings.TrimSpace(os.Getenv(envName))
+	if val == "" {
+		return ""
+	}
+	if !isAbsoluteFallbackDir(val) {
+		log.Printf("[RUNTIME] event=fallback_dir_refused env=%s reason=not_absolute", envName)
+		return ""
+	}
+	return filepath.Clean(val)
+}
+
+func runtimeFallbackDirsForOS(goos string) []string {
 	dirs := []string{}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if goos == "windows" {
+		if appData := fixedEnvDir("APPDATA"); appData != "" {
+			dirs = append(dirs, filepath.Join(appData, "npm"))
+		}
+		if localAppData := fixedEnvDir("LOCALAPPDATA"); localAppData != "" {
+			dirs = append(dirs,
+				filepath.Join(localAppData, "agentworks"),
+				filepath.Join(localAppData, "Programs", "cursor-agent"),
+				filepath.Join(localAppData, "Microsoft", "WinGet", "Links"),
+			)
+		}
+		return dirs
+	}
+	if home, err := os.UserHomeDir(); err == nil && isAbsoluteFallbackDir(home) {
 		dirs = append(dirs, filepath.Join(home, ".local", "bin"))
 	}
-	if runtime.GOOS == "darwin" {
+	if goos == "darwin" {
 		dirs = append(dirs, "/opt/homebrew/bin", "/usr/local/bin")
 	}
 	return dirs
 }
 
+// A desktop app launched from Dock/Start Menu can start with a short PATH, and
+// the login shell may not add folders where coding CLIs install (e.g. ~/.local/bin
+// on Unix or %APPDATA%\npm on Windows). Check only fixed absolute directories so
+// installed programs do not read as missing (#5246), never cwd or workspace folders.
+var runtimeFallbackDirs = func() []string {
+	return runtimeFallbackDirsForOS(runtimeLookupHostOS)
+}
+
 // cursorAppPaths are where the Cursor editor app lives on a Mac. The app does not include cursor-agent, which
 // AgentWorks runs, so "Cursor is installed" and "cursor-agent not found" are both true for many people.
 var cursorAppPaths = func() []string {
-	if runtime.GOOS != "darwin" {
+	if runtimeLookupHostOS != "darwin" {
 		return nil
 	}
 	paths := []string{"/Applications/Cursor.app"}
@@ -39,16 +95,50 @@ var cursorAppPaths = func() []string {
 
 var runtimePathMu sync.Mutex
 
+func runtimeCandidateNames(command, goos string) []string {
+	if goos != "windows" {
+		return []string{command}
+	}
+	lower := strings.ToLower(command)
+	if strings.HasSuffix(lower, ".exe") || strings.HasSuffix(lower, ".cmd") || strings.HasSuffix(lower, ".bat") {
+		return []string{command}
+	}
+	return []string{command + ".exe", command + ".cmd", command + ".bat", command}
+}
+
+func findInFallbackDir(dir, command, goos string) (string, bool) {
+	for _, name := range runtimeCandidateNames(command, goos) {
+		candidate := filepath.Join(dir, name)
+		info, statErr := os.Stat(candidate)
+		if statErr != nil || info.IsDir() {
+			continue
+		}
+		if goos != "windows" && info.Mode()&0o111 == 0 {
+			continue
+		}
+		return candidate, true
+	}
+	return "", false
+}
+
 // lookupRuntimeBinary finds command on PATH, else in runtimeFallbackDirs (then adding that folder to PATH).
+// Go's exec.ErrDot refusal is always preserved: a program in the working directory is never accepted.
 func lookupRuntimeBinary(command string) (string, error) {
 	path, err := exec.LookPath(command)
 	if err == nil {
 		return path, nil
 	}
+	if errors.Is(err, exec.ErrDot) {
+		log.Printf("[RUNTIME] event=lookup_refused program=%s reason=err_dot", command)
+		return command, err
+	}
 	for _, dir := range runtimeFallbackDirs() {
-		candidate := filepath.Join(dir, command)
-		info, statErr := os.Stat(candidate)
-		if statErr != nil || info.IsDir() || info.Mode()&0o111 == 0 {
+		if !isAbsoluteFallbackDir(dir) {
+			log.Printf("[RUNTIME] event=fallback_dir_refused reason=not_absolute")
+			continue
+		}
+		candidate, ok := findInFallbackDir(dir, command, runtimeLookupHostOS)
+		if !ok {
 			continue
 		}
 		runtimePathMu.Lock()
