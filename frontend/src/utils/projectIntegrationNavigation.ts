@@ -1,10 +1,10 @@
 import type { IntegrationSection } from '../components/integrations/ProjectIntegrationPanel'
 import { useChatStore, waitForChatStoreHydration, type ChatTab } from '../stores/useChatStore'
 import { useGlobalPresetStore } from '../stores/useGlobalPresetStore'
+import { useProductSurfaceStore } from '../stores/useProductSurfaceStore'
 import { useWorkflowStore } from '../stores/useWorkflowStore'
 import { activateTab } from './activateTab'
 import { openProductWorkspace } from './productWorkspaceNavigation'
-import { writeWorkspaceViewPreference } from './workspaceViewPreference'
 import { setWorkspaceViewTarget } from '../hooks/useWorkspaceViewTarget'
 
 const integrationNavigationEvent = 'agentworks:open-project-integrations'
@@ -35,7 +35,7 @@ export function isProjectIntegrationChat(tab: ChatTab | undefined): tab is ChatT
 export function revealProjectIntegrationChat(tab: ChatTab, openVault = false, target: IntegrationSection = 'connected') {
   if (!isProjectIntegrationChat(tab)) throw new Error('Open your own project or Goal tab to manage integrations.')
   const crew = tab.metadata?.agentProfileId === 'work'
-  if (crew && openVault) writeWorkspaceViewPreference('work', tab.metadata!.agentProfileProjectId!, 'mcp')
+  if (crew && openVault) useProductSurfaceStore.getState().setPendingWorkView('mcp')
   openProductWorkspace(crew ? 'work' : 'agentworks')
   if (!activateTab(tab.tabId)) throw new Error('This project chat is no longer available.')
   if (openVault) {

@@ -23,7 +23,8 @@ import { useWorkspaceReturn } from '../../hooks/useWorkspaceReturn'
 import { currentProductRoute, productRoutePath, routeView } from '../../utils/productRoutes'
 import { useProductUrlView } from '../../hooks/useProductUrlView'
 import { replaceProductSelection } from '../../utils/productUrlNavigation'
-import { readWorkspaceViewPreference, writeWorkspaceViewPreference } from '../../utils/workspaceViewPreference'
+import { writeWorkspaceViewPreference } from '../../utils/workspaceViewPreference'
+import { isBrowserReload, resolveWorkInitialView } from './workInitialView'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
@@ -155,15 +156,6 @@ export function normalizeWorkWorkspaceView(saved: unknown): WorkWorkspaceView | 
   if (typeof saved !== 'string') return null
   if (Object.hasOwn(WORK_UI_PRESENTATION_VIEWS, saved)) return WORK_UI_PRESENTATION_VIEWS[saved as WorkUIPresentationView]
   return WORKSPACE_VIEW_IDS.has(saved as WorkWorkspaceView) ? saved as WorkWorkspaceView : null
-}
-
-function readWorkWorkspaceView(projectId: string | undefined, product: 'work'): WorkWorkspaceView | null {
-  return readWorkspaceViewPreference(product, projectId, normalizeWorkWorkspaceView, () =>
-    normalizeWorkWorkspaceView(window.localStorage.getItem(`${WORK_VIEW_PREFERENCE_KEY}:${projectId}`)))
-}
-
-function writeWorkWorkspaceView(projectId: string | undefined, product: 'work', view: WorkWorkspaceView) {
-  writeWorkspaceViewPreference(product, projectId, view)
 }
 
 function workSplitStorageKey(projectId: string): string {
@@ -1438,7 +1430,21 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     root.dataset.rightPanelOpen = rightPanelShown ? 'true' : 'false'
     return () => { delete root.dataset.rightPanelOpen }
   }, [rightPanelShown])
-  const [workspaceView, setWorkspaceView] = useState<WorkWorkspaceView>(() => routeView(product.profileId, selected?.id, normalizeWorkWorkspaceView, product.defaultView) ?? readWorkWorkspaceView(selected?.id, product.profileId) ?? product.defaultView)
+  const pageReloadRef = useRef<boolean | null>(null)
+  if (pageReloadRef.current === null) pageReloadRef.current = isBrowserReload()
+  const [workspaceView, setWorkspaceView] = useState<WorkWorkspaceView>(() => {
+    const initialRoute = currentProductRoute()
+    const normalized = initialRoute?.surface === product.profileId && initialRoute.id && initialRoute.id === selected?.id
+      ? normalizeWorkWorkspaceView(initialRoute.view)
+      : null
+    const target = normalized ? ({ share: 'share', slack: isLocalDeployment() ? 'slack-account' : 'slack-bot', dashboards: 'dashboards' } as Record<string, string>)[initialRoute?.view ?? ''] : undefined
+    return resolveWorkInitialView({
+      routeLink: normalized ? { view: normalized, target } : null,
+      defaultView: product.defaultView,
+      isRunMode: isWorkSessionRun(selected),
+      reload: Boolean(pageReloadRef.current),
+    })
+  })
   const [accessPageOpen, setAccessPageOpen] = useState(false)
   useEffect(() => { if (workspaceView !== 'mcp') setAccessPageOpen(false) }, [workspaceView])
   const [viewNavigationRevision, setViewNavigationRevision] = useState(0)
@@ -1448,9 +1454,9 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     : selected && conversationKey?.startsWith(`${selected.id}:schedule:`) ? conversationKey.slice(selected.id.length + 1)
     : selected && conversationKey === selected.id ? 'main'
       : requestedRoute?.surface === product.profileId && requestedRoute.id === selected?.id ? requestedRoute.agent : undefined
-  // A Run person's project always opens on its dashboard pane, so the link names only the project and the agent, not
-  // "/dashboard" (owner, 25 Nov: a User's chat link read /projects/<id>/dashboard?agent=…).
-  useProductUrlView(product.profileId, { id: selected?.id, view: selected && !(isWorkSessionRun(selected) && workspaceView === 'dashboard') ? workspaceView : undefined, agent: selectedAgent }, viewNavigationRevision)
+  // Right-pane sub-views (Team, Remote Control, Artifacts, MCPs, Changes, etc.) are transient from the Project Menu
+  // (context), so keep the URL scoped to project + agent and always land cleanly on Project Menu on refresh (#5892).
+  useProductUrlView(product.profileId, { id: selected?.id, view: undefined, agent: selectedAgent }, viewNavigationRevision)
   const pendingWorkflowRun = useWorkflowRunNavigation(state => state.target)
   const pendingWorkView = useProductSurfaceStore(state => state.pendingWorkView)
   const setPendingWorkView = useProductSurfaceStore(state => state.setPendingWorkView)
@@ -1585,8 +1591,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     setPanelOpen(true)
     setMobilePane('workspace')
     if (navigation) setViewNavigationRevision(value => value + 1)
-    writeWorkWorkspaceView(selected?.id, product.profileId, allowedView)
-  }, [selected?.id, product.profileId])
+  }, [])
 
   useEffect(() => {
     const open = (event: Event) => {
@@ -1964,16 +1969,40 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [product, selected?.id])
 
   // Capture the deep link's view on first render, before the URL projection
-  // or any later effect can rewrite the address bar and hide it.
+  // or any later effect can rewrite the address bar and hide it. On a browser
+  // refresh (Cmd+R), ignore any stale URL sub-view so we always land on the
+  // Project Menu (#5892).
   const initialRouteView = useRef<{ id: string; view: WorkWorkspaceView; target?: string } | null | undefined>(undefined)
   if (initialRouteView.current === undefined) {
-    const route = currentProductRoute()
-    const view = route?.surface === product.profileId && route.id ? normalizeWorkWorkspaceView(route.view) : null
-    initialRouteView.current = view && route?.id ? { id: route.id, view, target: ({ share: 'share', slack: isLocalDeployment() ? 'slack-account' : 'slack-bot', dashboards: 'dashboards' } as Record<string, string>)[route.view ?? ''] } : null
+    if (pageReloadRef.current) {
+      initialRouteView.current = null
+    } else {
+      const route = currentProductRoute()
+      const view = route?.surface === product.profileId && route.id ? normalizeWorkWorkspaceView(route.view) : null
+      const target = ({ share: 'share', slack: isLocalDeployment() ? 'slack-account' : 'slack-bot', dashboards: 'dashboards' } as Record<string, string>)[route?.view ?? '']
+      initialRouteView.current = view && route?.id && !(view === 'mcp' && !target) ? { id: route.id, view, target } : null
+    }
   }
-  const routeSuppliedView = selected
-    ? (initialRouteView.current?.id === selected.id ? initialRouteView.current.view : routeView(product.profileId, selected.id, normalizeWorkWorkspaceView, product.defaultView))
+  const routeSuppliedView = selected && !pageReloadRef.current
+    ? (initialRouteView.current?.id === selected.id ? initialRouteView.current.view : (() => {
+        const next = routeView(product.profileId, selected.id, normalizeWorkWorkspaceView, product.defaultView)
+        return next === 'mcp' ? null : next
+      })())
     : null
+
+  // If the user refreshed an older URL that still carried a sub-view (e.g. /projects/<id>/mcp),
+  // clean the address bar back to the project + agent route on mount, then clear the reload flag (#5892).
+  useEffect(() => {
+    if (!pageReloadRef.current || !selected) return
+    const route = currentProductRoute()
+    if (route?.surface === product.profileId && route.id === selected.id && route.view) {
+      const cleanPath = productRoutePath({ surface: product.profileId, id: selected.id, agent: selectedAgent })
+      if (cleanPath !== window.location.pathname + window.location.search) {
+        window.history.replaceState({}, '', cleanPath)
+      }
+    }
+    pageReloadRef.current = false
+  }, [product.profileId, selected?.id, selectedAgent])
 
   // Explicit panel deep links win over the theme's starting layout. A manual
   // toggle/restored workspace choice likewise survives later theme refreshes.
@@ -1982,14 +2011,20 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [routeSuppliedView, setPanelOpen])
 
   useLayoutEffect(() => {
-    const savedView = routeSuppliedView ?? routeView(product.profileId, selected?.id, normalizeWorkWorkspaceView, product.defaultView) ?? readWorkWorkspaceView(selected?.id, product.profileId)
+    const initialTarget = initialRouteView.current?.id === selected?.id ? initialRouteView.current.target : undefined
+    const nextView = resolveWorkInitialView({
+      routeLink: routeSuppliedView ? { view: routeSuppliedView, target: initialTarget } : null,
+      defaultView: product.defaultView,
+      isRunMode: isWorkSessionRun(selected),
+      reload: Boolean(pageReloadRef.current),
+    })
     // The captured link view is spent once applied (and is keyed to its
     // project), so switching projects never reapplies an old ?view.
     if (initialRouteView.current?.id === selected?.id) {
       if (initialRouteView.current?.target) setWorkspaceViewTarget('mcp', initialRouteView.current.target)
       initialRouteView.current = null
     }
-    setWorkspaceView(isWorkSessionRun(selected) ? 'dashboard' : savedView ?? product.defaultView)
+    setWorkspaceView(nextView)
     const nextRatio = readWorkSplitRatio(selected?.id)
     splitRatioRef.current = nextRatio
     setSplitRatioState(nextRatio)
@@ -2016,24 +2051,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     setChatOpen(true)
   }, [selected?.id, workspaceView])
 
-  const landingProjectId = selected?.id
-  const landingWorkspacePath = selected?.workspacePath
-  const landingIsShared = isWorkSessionRun(selected)
-  const dashboardAllowed = isWorkWorkspaceViewEnabled('dashboard', enabledWorkspacePanels)
-  // A fresh deep link names its view (?view=shell): it is the person's
-  // explicit choice, so neither the content-based landing guess nor the
-  // panel list arriving later may replace it on first load.
-  useEffect(() => {
-    // Code is files-first: it never lands on the dashboard on its own.
-    if (!product.hasIdentity || !landingProjectId || !landingWorkspacePath || landingIsShared || routeSuppliedView || readWorkWorkspaceView(landingProjectId, product.profileId)) return
-    let cancelled = false
-    void Promise.resolve('context' as const).then(view => {
-      if (cancelled || selectedProjectIdFor(product) !== landingProjectId || readWorkWorkspaceView(landingProjectId, product.profileId)) return
-      setWorkspaceView(view)
-    })
-    return () => { cancelled = true }
-  }, [landingProjectId, landingWorkspacePath, landingIsShared, dashboardAllowed, product])
-
   useEffect(() => {
     const sync = () => setReportPreviewPreference(readReportPreviewPreference(selected?.workspacePath))
     window.addEventListener(REPORT_PREVIEW_PREFERENCE_CHANGED_EVENT, sync as EventListener)
@@ -2055,10 +2072,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     // and person; a link to a disabled view still falls back below.
     if (routeSuppliedView && workspaceView === routeSuppliedView && isWorkWorkspaceViewEnabled(routeSuppliedView, enabledWorkspacePanels)) return
     if (!isWorkWorkspaceViewEnabled(workspaceView, enabledWorkspacePanels)) {
-      // A disabled saved view cannot be shown. For an unsaved project, keep
-      // Identity temporary while the content-based landing check runs.
-      if (readWorkWorkspaceView(selected?.id, product.profileId)) selectWorkspaceView(product.defaultView, false)
-      else setWorkspaceView(product.defaultView)
+      setWorkspaceView(product.defaultView)
     }
   }, [enabledWorkspacePanels, product.defaultView, product.profileId, projectUser, selectWorkspaceView, selected?.id, selected?.shared, showShell, workspaceView, routeSuppliedView])
 
@@ -2104,7 +2118,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
         setPanelOpen(true)
         if (!imported) {
           setWorkspaceView('context')
-          writeWorkWorkspaceView(created.id, product.profileId, 'context')
         }
       }
       setCreateOpen(false)
