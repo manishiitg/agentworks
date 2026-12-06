@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -532,5 +533,132 @@ func TestCrewTeamPairKeepOpenAndJoinedState(t *testing.T) {
 	}
 	if v := saved.pairViewForViewer("team-agent-1", "priya", now); v == nil || v.Joined {
 		t.Fatalf("expected fresh Pair session to clear prior joined state, got %+v", v)
+	}
+}
+
+// Regression test (#6042): local Mac "default" owner never emits "unknown" in the Paired Queued bar (emits "Owner"
+// locally and the owner's real display name on server relay), and leading owner-only offline read-audit/receipt
+// blockquote lines and [AGENTWORKS SESSION] headers are stripped while preserving real message text and teammate/agent rows.
+func TestCrewTeamPairQueuedBarOwnerLabelAndReceiptSanitization(t *testing.T) {
+	ws, _ := newFakeWorkspaceServer(t)
+	t.Setenv("WORKSPACE_API_URL", ws.URL)
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "false")
+
+	api := &StreamingAPI{}
+	now := time.Now().UTC()
+	handbackPrefix := crewOfflineAppReturnsText([]crewOfflineReturnedAnswer{
+		{ID: "r1", At: now, Asker: "priya", Name: "Priya", Question: "read turn 1", Answer: "checked"},
+	})
+	ownerMsgWithReceipt := handbackPrefix + "\nship the fix\n\n> keep user quote"
+	ownerMsgWithSession := withSessionMode(sessionModeOpen+"\nrestricted mode\n"+sessionModeClose, "check the logs")
+
+	turns := []queuedConversationTurn{
+		{
+			ID: "q-owner-receipt", UserID: "default", SessionID: "sess-local", CreatedAt: now,
+			Request: QueryRequest{Query: ownerMsgWithReceipt},
+		},
+		{
+			ID: "q-owner-session", UserID: "default", SessionID: "sess-local", CreatedAt: now,
+			Request: QueryRequest{Query: ownerMsgWithSession},
+		},
+		{
+			ID: "q-pair-priya", UserID: "default", SessionID: "sess-local", CreatedAt: now,
+			Request: QueryRequest{Query: crewPairPromptWithAttachments("Priya", "looks good", nil)},
+			Principal: queuedConversationPrincipal{
+				DeliveredMessageSession: "sess-local", DeliveredMessageUser: "default",
+				DeliveredMessage: map[string]interface{}{
+					"source":          "team_pair",
+					"sender_user_id":  "priya",
+					"sender_label":    "Priya",
+					"display_content": "looks good",
+				},
+			},
+		},
+		{
+			ID: "q-agent-msg", UserID: "default", SessionID: "sess-local", CreatedAt: now,
+			Request: QueryRequest{Query: "[Agent message from claude-helper]\ntests passed"},
+			Principal: queuedConversationPrincipal{
+				DeliveredMessageSession: "sess-local", DeliveredMessageUser: "default",
+				DeliveredMessage: map[string]interface{}{
+					"source":          "agent_message",
+					"sender_label":    "claude-helper",
+					"display_content": "tests passed",
+				},
+			},
+		},
+	}
+	if err := api.writeConversationTurnQueue(t.Context(), "default", turns); err != nil {
+		t.Fatal(err)
+	}
+
+	localRows := api.crewPairQueuedMessages(t.Context(), "default", "sess-local", "priya")
+	if len(localRows) != 4 {
+		t.Fatalf("expected 4 queued rows, got %d: %+v", len(localRows), localRows)
+	}
+	if localRows[0].SenderLabel != "Owner" || localRows[0].Message != "ship the fix\n\n> keep user quote" || localRows[0].CanCancel {
+		t.Fatalf("local owner handback row mismatch: %+v", localRows[0])
+	}
+	if strings.Contains(localRows[0].Message, "Teammates' agents read this chat") || strings.Contains(localRows[0].Message, "AgentWorks offline receipt:") {
+		t.Fatalf("owner-only handback/receipt leaked into queued preview: %q", localRows[0].Message)
+	}
+	if localRows[1].SenderLabel != "Owner" || localRows[1].Message != "check the logs" {
+		t.Fatalf("local owner session-wrapped row mismatch: %+v", localRows[1])
+	}
+	if localRows[2].SenderLabel != "Priya" || localRows[2].Message != "looks good" || !localRows[2].CanCancel {
+		t.Fatalf("teammate team_pair row mismatch: %+v", localRows[2])
+	}
+	if localRows[3].SenderLabel != "claude-helper" || localRows[3].Message != "tests passed" || localRows[3].CanCancel {
+		t.Fatalf("agent_message row mismatch: %+v", localRows[3])
+	}
+
+	// Server-side Mac relay rewrites placeholder sender labels ("Owner", "unknown", "") to the owner's real display
+	// name and sanitizes any unstripped handback preamble from older Mac builds, while keeping teammate/agent labels.
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"alex","role":"creator","products":["work"]},
+		{"id":"priya","username":"priya","role":"creator","products":["work"]}
+	]}`)
+
+	macRows := append(localRows,
+		crewPairQueuedRow{ID: "q-legacy-unknown", SenderLabel: "unknown", Message: ownerMsgWithReceipt},
+		crewPairQueuedRow{ID: "q-legacy-empty", SenderLabel: "", Message: "plain follow-up"},
+	)
+	rawBody, err := json.Marshal(map[string]any{"messages": macRows})
+	if err != nil {
+		t.Fatal(err)
+	}
+	relayed := rewriteCrewPairQueueMacResult(
+		crewChatResult{Status: http.StatusOK, Body: rawBody},
+		crewPairResolvedOwnerLabel(crewPersonShortName("owner"), "owner"),
+	)
+	var decoded struct {
+		Messages []crewPairQueuedRow `json:"messages"`
+	}
+	if err := json.Unmarshal(relayed.Body, &decoded); err != nil {
+		t.Fatalf("failed to decode relayed pair queue body: %v", err)
+	}
+	if len(decoded.Messages) != 6 {
+		t.Fatalf("expected 6 relayed rows, got %d: %+v", len(decoded.Messages), decoded.Messages)
+	}
+	if decoded.Messages[0].SenderLabel != "alex" || decoded.Messages[0].Message != "ship the fix\n\n> keep user quote" {
+		t.Fatalf("expected relayed Owner row rewritten to alex, got %+v", decoded.Messages[0])
+	}
+	if decoded.Messages[2].SenderLabel != "Priya" || decoded.Messages[2].Message != "looks good" || !decoded.Messages[2].CanCancel {
+		t.Fatalf("expected teammate row preserved on relay, got %+v", decoded.Messages[2])
+	}
+	if decoded.Messages[3].SenderLabel != "claude-helper" || decoded.Messages[3].Message != "tests passed" {
+		t.Fatalf("expected agent_message row preserved on relay, got %+v", decoded.Messages[3])
+	}
+	if decoded.Messages[4].SenderLabel != "alex" || decoded.Messages[4].Message != "ship the fix\n\n> keep user quote" {
+		t.Fatalf("expected legacy unknown/unstripped row rewritten and sanitized, got %+v", decoded.Messages[4])
+	}
+	if decoded.Messages[5].SenderLabel != "alex" || decoded.Messages[5].Message != "plain follow-up" {
+		t.Fatalf("expected empty sender label rewritten to alex, got %+v", decoded.Messages[5])
+	}
+	if fallback := crewPairResolvedOwnerLabel("unknown", "missing-owner"); fallback != "Owner" {
+		t.Fatalf("expected unresolved owner fallback to Owner, got %q", fallback)
 	}
 }
