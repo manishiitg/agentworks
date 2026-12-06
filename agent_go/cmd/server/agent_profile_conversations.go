@@ -286,7 +286,7 @@ func (api *StreamingAPI) handleDeleteAgentProfileConversation(w http.ResponseWri
 		return
 	}
 	if isCrewProjectPath(slot.binding.WorkspacePath) {
-		if data, e := ReadChatHistoryConversation(userID, sessionID, slot.binding.WorkspacePath); e == nil {
+		if data, e := ReadChatHistoryConversationHeader(userID, sessionID, slot.binding.WorkspacePath); e == nil {
 			author, _ := chatHistoryConversationIdentity(data)
 			if author != "" && author != userID {
 				externalError(w, 403, "tab_owner", "Only this tab’s owner can delete it.")

@@ -486,7 +486,7 @@ func (api *StreamingAPI) uncertainChatSubmissionOutcome(ctx context.Context, rec
 		return submissionUnknown
 	}
 
-	raw, err := ReadChatHistoryConversation(record.Owner, record.Session, record.Project)
+	raw, err := ReadChatHistoryConversationHeader(record.Owner, record.Session, record.Project)
 	if err != nil || len(raw) == 0 {
 		return submissionUnknown
 	}
@@ -827,7 +827,7 @@ func nativeSteerBindingDigest(runtime claudeNativeTranscriptRuntime) string {
 }
 
 func queuedSteerNativeBinding(turn queuedConversationTurn) string {
-	raw, err := ReadChatHistoryConversation(turn.UserID, turn.SessionID, turn.Request.SelectedFolder)
+	raw, err := ReadChatHistoryConversationHeader(turn.UserID, turn.SessionID, turn.Request.SelectedFolder)
 	if err != nil {
 		return ""
 	}

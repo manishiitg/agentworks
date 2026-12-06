@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -3384,11 +3385,43 @@ func ReadChatHistoryConversation(userID, sessionID, workspacePath string) (json.
 	return readChatHistoryConversation(userID, sessionID, workspacePath, readConversationFileDirect)
 }
 
+var chatHistoryHeaderReadBatch = struct {
+	reads       atomic.Int64
+	bytes       atomic.Int64
+	lastLogNano atomic.Int64
+}{}
+
+func noteChatHistoryHeaderRead(n int) {
+	chatHistoryHeaderReadBatch.reads.Add(1)
+	chatHistoryHeaderReadBatch.bytes.Add(int64(n))
+	now := time.Now().UnixNano()
+	last := chatHistoryHeaderReadBatch.lastLogNano.Load()
+	if last != 0 && now-last < int64(time.Minute) {
+		return
+	}
+	if !chatHistoryHeaderReadBatch.lastLogNano.CompareAndSwap(last, now) {
+		return
+	}
+	if last == 0 {
+		return
+	}
+	reads := chatHistoryHeaderReadBatch.reads.Swap(0)
+	totalBytes := chatHistoryHeaderReadBatch.bytes.Swap(0)
+	if reads == 0 {
+		return
+	}
+	log.Printf("[CHAT_HISTORY] event=header_read_batch header_reads=%d bytes=%d", reads, totalBytes)
+}
+
 // ReadChatHistoryConversationHeader reads the persisted conversation header JSON
 // for a session without reassembling the append-only history log. Non-history
 // fields such as ui_events and metadata are stored in the header file.
 func ReadChatHistoryConversationHeader(userID, sessionID, workspacePath string) (json.RawMessage, error) {
-	return readChatHistoryConversation(userID, sessionID, workspacePath, readConversationFileHeaderDirect)
+	data, err := readChatHistoryConversation(userID, sessionID, workspacePath, readConversationFileHeaderDirect)
+	if err == nil {
+		noteChatHistoryHeaderRead(len(data))
+	}
+	return data, err
 }
 
 // StatChatHistoryConversation returns a lightweight local-disk fingerprint for a
@@ -3507,7 +3540,7 @@ func ReadChatHistoryRuntimeFromPath(userID, conversationPath string) (*ChatHisto
 		return nil, false, nil
 	}
 
-	data, exists, err := readChatHistoryConversationDataFromPath(normalizedPath)
+	data, exists, err := readChatHistoryConversationHeaderDataFromPath(normalizedPath)
 	if err != nil || !exists {
 		return nil, exists, err
 	}
@@ -3520,7 +3553,7 @@ func ReadChatHistoryRuntimeFromPath(userID, conversationPath string) (*ChatHisto
 }
 
 func ReadChatHistoryRuntimeForSession(userID, sessionID, workspacePath string) (*ChatHistoryAgentRuntime, bool, error) {
-	data, err := ReadChatHistoryConversation(userID, sessionID, workspacePath)
+	data, err := ReadChatHistoryConversationHeader(userID, sessionID, workspacePath)
 	if err != nil {
 		if strings.Contains(err.Error(), "conversation not found") {
 			return nil, false, nil
@@ -3540,7 +3573,7 @@ func ReadChatHistoryTerminalSnapshotsFromPath(userID, conversationPath string) (
 		return nil, false, nil
 	}
 
-	data, exists, err := readChatHistoryConversationDataFromPath(normalizedPath)
+	data, exists, err := readChatHistoryConversationHeaderDataFromPath(normalizedPath)
 	if err != nil || !exists {
 		return nil, exists, err
 	}
@@ -3553,7 +3586,7 @@ func ReadChatHistoryTerminalSnapshotsFromPath(userID, conversationPath string) (
 }
 
 func ReadChatHistoryTerminalSnapshotsForSession(userID, sessionID, workspacePath string) ([]terminals.Snapshot, bool, error) {
-	data, err := ReadChatHistoryConversation(userID, sessionID, workspacePath)
+	data, err := ReadChatHistoryConversationHeader(userID, sessionID, workspacePath)
 	if err != nil {
 		if strings.Contains(err.Error(), "conversation not found") {
 			return nil, false, nil
@@ -3565,6 +3598,33 @@ func ReadChatHistoryTerminalSnapshotsForSession(userID, sessionID, workspacePath
 		return nil, true, err
 	}
 	return snapshots, true, nil
+}
+
+func readChatHistoryConversationHeaderDataFromPath(normalizedPath string) ([]byte, bool, error) {
+	normalizedPath = chatHistoryStoragePath(normalizedPath)
+	normalizedPath = strings.TrimSpace(filepath.ToSlash(normalizedPath))
+	if normalizedPath == "" {
+		return nil, false, nil
+	}
+	localPath, resolveErr := fsutil.WorkspacePath(fsutil.WorkspaceDocsRoot(), normalizedPath)
+	if resolveErr != nil {
+		return nil, false, resolveErr
+	}
+	if localData, err := readConversationFileHeaderDirect(localPath); err == nil {
+		noteChatHistoryHeaderRead(len(localData))
+		return localData, true, nil
+	} else if !os.IsNotExist(err) {
+		return nil, false, err
+	}
+	workspaceData, exists, err := readFileFromWorkspaceQuery(context.Background(), normalizedPath, "header_only=true")
+	if err != nil {
+		return nil, false, err
+	}
+	if !exists {
+		return nil, false, nil
+	}
+	noteChatHistoryHeaderRead(len(workspaceData))
+	return []byte(workspaceData), true, nil
 }
 
 func readChatHistoryConversationDataFromPath(normalizedPath string) ([]byte, bool, error) {

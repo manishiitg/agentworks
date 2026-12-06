@@ -1468,7 +1468,7 @@ func (api *StreamingAPI) handleCloseAgentProfileSideChat(w http.ResponseWriter, 
 		// The slot admits its owner; retain the transcript author check used by
 		// individual history deletion before removing any of its saved sessions.
 		if isCrewProjectPath(binding.WorkspacePath) {
-			if data, e := ReadChatHistoryConversation(userID, record.SessionID, binding.WorkspacePath); e == nil {
+			if data, e := ReadChatHistoryConversationHeader(userID, record.SessionID, binding.WorkspacePath); e == nil {
 				author, _ := chatHistoryConversationIdentity(data)
 				if author != "" && author != userID {
 					externalError(w, 403, "tab_owner", "Only this tab’s owner can delete it.")
