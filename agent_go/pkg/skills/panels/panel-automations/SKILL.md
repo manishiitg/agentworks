@@ -1,8 +1,8 @@
 ---
 name: panel-automations
-description: "Schedules, webhooks, Watchers, and Project tasks/goals."
+description: "Schedules, webhooks, Watchers, and Tasks/goals."
 metadata:
-  version: 2.9.10
+  version: 2.9.11
   panel-tools:
     work: [automations]
     agentworks: [automations]
@@ -22,8 +22,8 @@ Start with the person's request and the current product. Read only the relevant 
 - Schedules: read `references/schedules/SKILL.md` when needed.
 - Webhooks: read `references/webhooks/SKILL.md` when needed.
 - Watchers (including automatic "Wait for Slack replies" thread Watchers bound to a sent personal Slack message): read `references/watchers/SKILL.md` when needed.
-- Setting up Project tasks (a lead agent, never the default agent, fed by Watchers or schedules on Slack, mail, Drive, task trackers and GitHub): read `references/project-activity/SKILL.md`.
-- Working from Project tasks (as the lead, working a task, adding your own, good practice): read `references/project-tasks/SKILL.md`.
-- Project goals ("I want to set up goals for this project", a target number by a date such as followers or customers, driven by the Project tasks lead; not a Goal workflow): read `references/project-tasks/SKILL.md`, section Goals.
+- Setting up Tasks (a lead agent, never the default agent, fed by Watchers or schedules on Slack, mail, Drive, task trackers and GitHub): read `references/project-activity/SKILL.md`.
+- Working from Tasks (as the lead, working a task, adding your own, good practice): read `references/project-tasks/SKILL.md`.
+- Project goals ("I want to set up goals for this project", a target number by a date such as followers or customers, driven by the Tasks lead; not a Goal workflow): read `references/project-tasks/SKILL.md`, section Goals.
 
 Verify the saved result or returned run result, then give the person one clear next step. Keep their existing notes and omitted settings.

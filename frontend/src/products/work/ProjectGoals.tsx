@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Target } from 'lucide-react'
 import type { CrewPanelRow, ProjectGoal } from './useCrewPanel'
 
-// Goals in Project tasks (approved mockup, 29 Nov): what the lead works
+// Goals in Tasks (approved mockup, 29 Nov): what the lead works
 // toward, with the number now against the target, the needed pace and on
 // track or behind. The server works all of it out; the panel only draws it.
 // Each control drafts a message in the project chat, like the rest of the list.

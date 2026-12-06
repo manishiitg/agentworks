@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// The shared Project tasks list keeps every open task however many finished
+// The shared Tasks list keeps every open task however many finished
 // ones pile up, and a step outside the project's list is refused.
 func TestProjectTasksKeepOpenWorkAndOwnSteps(t *testing.T) {
 	list := projectTaskList{Steps: []string{"New", "Doing", "Done"}}

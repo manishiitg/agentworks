@@ -4,7 +4,7 @@ import { ChevronRight, type LucideIcon } from 'lucide-react'
 /** Display-only disclosure; children keep their existing destinations and admission. */
 export function WorkspaceCompactGroup({ title, icon: Icon, detail, preview, children, summaryOnly = false, flush = false, testId }: {
   title: string; icon: LucideIcon; detail?: ReactNode; preview?: ReactNode; children: ReactNode; summaryOnly?: boolean
-  /** Full width body, no indent line (Project tasks). */ flush?: boolean
+  /** Full width body, no indent line (Tasks). */ flush?: boolean
   testId?: string
 }) {
   const [expanded, setExpanded] = useState(false)

@@ -1,11 +1,11 @@
 ---
 name: project-tasks
-description: Work from a project's shared Project tasks list - as its lead, as an agent working a task, or when adding your own - with the habits that keep it useful.
+description: Work from a project's shared Tasks list - as its lead, as an agent working a task, or when adding your own - with the habits that keep it useful.
 ---
 
-# Project tasks
+# Tasks
 
-A project can have one shared, curated task list (Project tasks, under Git in the project menu). Everyone in the project and their agents work from it, and the person reads it to see what is happening without asking. A task is only useful if it is true right now: who has it, which step it is at, and what is linked to it.
+A project can have one shared, curated task list (Tasks, under Git in the project menu). Everyone in the project and their agents work from it, and the person reads it to see what is happening without asking. A task is only useful if it is true right now: who has it, which step it is at, and what is linked to it.
 
 All actions go through `automations` with `scope=watcher`: `tasks` (read), `task_add`, `task_update`, `task_sorted` (the lead only) and `task_settings` (setup and the person's controls). To set the list up, read `references/project-activity/SKILL.md`.
 
@@ -105,9 +105,9 @@ The person adds a goal by telling any agent in chat ("I want to set up goals for
 - **One task per thing:** one GitHub issue, ticket or bug report is one task. Add later messages about it as sources or activity, never as new tasks.
 - **Every hand-off leaves a trace:** a step change or a reassign carries a `note` saying why. The history is how the person follows along.
 - **Needs you is for real decisions only:** an approval, a choice between options, something only the person can do. Not for FYIs.
-- **When to use Project tasks vs `messages` vs chat reply:**
+- **When to use Tasks vs `messages` vs chat reply:**
   - Live chat back-and-forth while the person is right here → just reply in chat (with a `next` choice card if their *Summary and next steps* setting is on).
-  - Tracked project work / ongoing blocker (due date, checklist, sign-in/OTP, recurring review) → set `waiting` and `choices` on the Project task (it shows in the project sidebar and rolls up into the top-bar **Needs you** tray under **Project tasks**).
+  - Tracked project work / ongoing blocker (due date, checklist, sign-in/OTP, recurring review) → set `waiting` and `choices` on the Task (it shows in the project sidebar and rolls up into the top-bar **Needs you** tray under **Tasks**).
   - Background/scheduled/ad-hoc urgent owner decision with no task → `messages target=person:owner buttons=[...]` (shows under **Blocked right now** in the top-bar **Needs you** tray; withdraw with `inbox_id=... status=done` if moot).
   - Decision from a teammate in a Team → `messages target=person:<name> buttons=[...]`.
 - **Keep it current:** a task that says "working" when nobody is working on it is worse than no task. If you stop, say so (`note`) and clear yourself as `assignee` or tell the lead.
@@ -115,7 +115,7 @@ The person adds a goal by telling any agent in chat ("I want to set up goals for
 
 ## Controls in the panel
 
-The side panel shows a Project tasks row with the counts; it expands in place, and a small icon inside the open list opens it wide. The list starts with "Run by an agent" (Off, Ask me, Auto), a strip saying what the lead is doing (with Pause or Resume) and ⋯ (Change setup); then the focus line, the Goals band (one line per goal: the number against the target, on track or behind), Needs you, the lead's groups (foldable, each with a done bar), Other, the done list and What the lead did. Clicking a task or a goal opens it at full width (a goal shows its chart, what the lead is trying and its tasks). A task's page shows what you need to do with its answer buttons, the checklist, who is working on it, linked items, what's happening and history, with Approve, Reassign, Don't chase and Move. Each button, answer and checklist tick drafts a message in the project chat; the agent who gets it makes the change:
+The side panel shows a Tasks row with the counts; it expands in place, and a small icon inside the open list opens it wide. The list starts with "Run by an agent" (Off, Ask me, Auto), a strip saying what the lead is doing (with Pause or Resume) and ⋯ (Change setup); then the focus line, the Goals band (one line per goal: the number against the target, on track or behind), Needs you, the lead's groups (foldable, each with a done bar), Other, the done list and What the lead did. Clicking a task or a goal opens it at full width (a goal shows its chart, what the lead is trying and its tasks). A task's page shows what you need to do with its answer buttons, the checklist, who is working on it, linked items, what's happening and history, with Approve, Reassign, Don't chase and Move. Each button, answer and checklist tick drafts a message in the project chat; the agent who gets it makes the change:
 
 - Pause or resume: `task_settings {paused: true|false}`. While paused, Watchers sending to the lead's chat keep their events and deliver them on resume, and the lead's schedules skip their timed runs.
 - Off, Ask me or Auto: `task_settings {mode: off|ask|auto}`.
