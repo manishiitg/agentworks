@@ -156,8 +156,8 @@ export function TeamHowWeShipCard({
   const rows: RowSpec[] = [
     {
       id: 'rules',
-      title: 'Company rules & best practices',
-      subtitle: "Written once in TEAM_INSTRUCTIONS.md — every teammate's agent reads it automatically.",
+      title: 'Company rules',
+      subtitle: "TEAM_INSTRUCTIONS.md — every teammate's agent follows it automatically.",
       done: hasRules,
       status: hasRules ? '✓ Set · Everyone gets it' : 'Not set yet',
       cta: hasRules ? 'View rules' : 'Set up with agent',
@@ -175,7 +175,7 @@ export function TeamHowWeShipCard({
     {
       id: 'tools',
       title: 'Shared tools, secrets & skills',
-      subtitle: 'Approved MCP connections, Vault secret names, and deploy/review skills shared with the Team.',
+      subtitle: 'Approved MCP tools, Vault key names, and deploy/review skills.',
       done: hasToolsOrSkills,
       status: hasToolsOrSkills ? `✓ ${toolParts.join(' · ')}` : 'Nothing shared yet',
       cta: hasToolsOrSkills ? 'Manage' : 'Share tool or key',
@@ -193,7 +193,7 @@ export function TeamHowWeShipCard({
     {
       id: 'agent',
       title: 'Online review / deploy agent',
-      subtitle: 'Always-on Team agent that checks work against company rules, runs CI/CD deploys, and asks via Needs-you.',
+      subtitle: 'Always-on agent that checks rules, runs deploys, and asks via Needs-you.',
       done: hasOnlineAgent,
       status: agentStatus,
       cta: hasOnlineAgent ? 'Open Agents' : 'Set up online agent',
@@ -210,8 +210,8 @@ export function TeamHowWeShipCard({
     },
     {
       id: 'commands',
-      title: '1-click shortcuts for teammates',
-      subtitle: 'Saved Team commands so non-devs can check policies or ship without knowing git or CI.',
+      title: '1-click shortcuts',
+      subtitle: 'Saved Team commands so anyone can check policies or ship in one click.',
       done: hasCommands,
       status: hasCommands
         ? `✓ ${sharedCounts.commands} ${sharedCounts.commands === 1 ? 'shortcut' : 'shortcuts'}`
@@ -239,57 +239,55 @@ export function TeamHowWeShipCard({
   return (
     <section
       aria-label="How this team builds & ships"
-      className="rounded-xl border border-border bg-card px-4 py-3 text-sm"
+      className="rounded-xl border border-border bg-card px-3.5 py-2.5 text-sm"
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="font-semibold">How this team builds &amp; ships</h3>
-            <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${pillClass}`}>
-              {readyCount} of {rows.length} ready
-            </span>
-          </div>
-          {!collapsed && (
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Uses your existing Team features — rules, shared tools/keys/skills, an online review/deploy agent, and 1-click commands.
-            </p>
-          )}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h3 className="text-[13px] font-semibold">How this team builds &amp; ships</h3>
+          <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${pillClass}`}>
+            {readyCount} of {rows.length} ready
+          </span>
         </div>
         <button
           type="button"
           aria-expanded={!collapsed}
           onClick={toggleCollapsed}
-          className="shrink-0 rounded-lg px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="shrink-0 rounded-md px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
         >
           {collapsed ? 'Show' : 'Hide'}
         </button>
       </div>
 
       {!collapsed && (
-        <ol className="mt-3 space-y-1.5">
+        <ol className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
           {rows.map((row, index) => (
             <li
               key={row.id}
               data-how-we-ship-row={row.id}
               data-ready={row.done ? 'true' : 'false'}
-              className="flex flex-wrap items-center gap-2.5 rounded-lg border border-border bg-muted/20 px-3 py-2 sm:flex-nowrap"
+              className="flex min-w-0 flex-col justify-between gap-2 rounded-lg border border-border bg-muted/20 p-2.5"
             >
-              <span
-                aria-hidden="true"
-                className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[11px] font-semibold ${
-                  row.done
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
-                    : 'border-border bg-background text-muted-foreground'
-                }`}
-              >
-                {row.done ? '✓' : index + 1}
-              </span>
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-medium">{row.title}</div>
-                <p className="text-[11px] text-muted-foreground">{row.subtitle}</p>
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-start gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border text-[10px] font-semibold ${
+                      row.done
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-500'
+                        : 'border-border bg-background text-muted-foreground'
+                    }`}
+                  >
+                    {row.done ? '✓' : index + 1}
+                  </span>
+                  <div className="min-w-0 text-xs font-semibold leading-snug text-foreground">{row.title}</div>
+                </div>
+                <p className="line-clamp-2 text-[11px] leading-snug text-muted-foreground">{row.subtitle}</p>
               </div>
-              <div className="flex w-full shrink-0 items-center justify-between gap-2 pl-7 sm:w-auto sm:justify-end sm:pl-0">
-                <span className={`max-w-[180px] truncate text-[11px] ${row.done ? 'font-medium text-emerald-500' : 'text-amber-500'}`}>
+              <div className="mt-auto flex flex-col gap-1.5 pt-0.5">
+                <span
+                  title={row.status}
+                  className={`truncate text-[11px] ${row.done ? 'font-medium text-emerald-500' : 'text-amber-500'}`}
+                >
                   {row.status}
                 </span>
                 <button
@@ -297,8 +295,8 @@ export function TeamHowWeShipCard({
                   onClick={row.onAction}
                   className={
                     row.done
-                      ? 'shrink-0 rounded-lg border border-border px-2.5 py-1 text-xs font-medium hover:bg-muted'
-                      : 'shrink-0 rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90'
+                      ? 'w-full rounded-md border border-border px-2 py-1 text-[11px] font-medium hover:bg-muted'
+                      : 'w-full rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90'
                   }
                 >
                   {row.cta}

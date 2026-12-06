@@ -188,13 +188,18 @@ export function TeamKit({ target, projectId, list, refreshKey, folder, tabView, 
     else useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again. Nothing was sent.', 'info')
   }
   return <div data-testid={TID.TEAM_KIT} className="space-y-3 text-sm">
-    <section aria-label="Team kit" className="space-y-2 rounded-xl border border-border px-4 py-3">
-      <div className="flex flex-wrap items-start gap-3">
-        <div className="min-w-0 flex-1"><h3 className="font-semibold">Team kit</h3><p className="text-xs text-muted-foreground">What every agent in this Team works with. Apply it and your agent sets up each piece and checks it. Key values stay in the Vault.</p></div>
-        {view && view.total > 0 && <div className="w-52 shrink-0 space-y-1.5 rounded-lg border border-border p-2.5 text-xs">
-          <p><span className="font-medium">You:</span> {view.have} of {view.total} set up</p>
-          <div role="progressbar" aria-label="Your kit" aria-valuemin={0} aria-valuemax={view.total} aria-valuenow={view.have} className="h-1.5 overflow-hidden rounded bg-muted"><div className="h-full rounded bg-emerald-500" style={{ width: `${Math.round(view.have / view.total * 100)}%` }} /></div>
-          {view.missing > 0 ? <button type="button" onClick={apply} className="w-full rounded-lg bg-primary px-2.5 py-1.5 font-semibold text-primary-foreground hover:opacity-90">Apply what's missing</button> : <p className="text-emerald-500">All set ✓</p>}
+    <section aria-label="Team kit" className="space-y-1.5 rounded-xl border border-border px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-1">
+          <h3 className="text-sm font-semibold">Team kit</h3>
+          <p className="text-xs text-muted-foreground">What every agent in this Team works with. Key values stay in the Vault.</p>
+        </div>
+        {view && view.total > 0 && <div className="flex shrink-0 flex-wrap items-center gap-2.5 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="whitespace-nowrap"><span className="font-medium">You:</span> {view.have} of {view.total} set up</span>
+            <div role="progressbar" aria-label="Your kit" aria-valuemin={0} aria-valuemax={view.total} aria-valuenow={view.have} className="h-1.5 w-20 overflow-hidden rounded bg-muted"><div className="h-full rounded bg-emerald-500" style={{ width: `${Math.round(view.have / view.total * 100)}%` }} /></div>
+          </div>
+          {view.missing > 0 ? <button type="button" onClick={apply} className="shrink-0 rounded-lg bg-primary px-2.5 py-1 font-semibold text-primary-foreground hover:opacity-90">Apply what's missing</button> : <span className="font-medium text-emerald-500">All set ✓</span>}
         </div>}
       </div>
       {line && <p role="status" className="text-xs text-muted-foreground">{line}</p>}
