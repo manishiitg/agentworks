@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
@@ -154,25 +155,47 @@ func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.Response
 	for _, ref := range history.Replies {
 		ids = append(ids, ref.ID)
 	}
-	decisions := history.replyFileDecisions(ctx, store, ids, allow)
 	workspace := requestWorkflowWorkspacePath(r)
-	status, _, err := workspaceGitStatusForWorkspace(ctx, r, workspace)
-	if err != nil && r.Context().Err() != nil {
+	var (
+		decisions   map[string]replyAttribution
+		decisionsMS int64
+		status      workspaceGitStatusResult
+		gitErr      error
+		gitMS       int64
+	)
+	var initWG sync.WaitGroup
+	initWG.Add(2)
+	go func() {
+		defer initWG.Done()
+		t0 := time.Now()
+		decisions = history.replyFileDecisions(ctx, store, ids, allow)
+		decisionsMS = time.Since(t0).Milliseconds()
+	}()
+	go func() {
+		defer initWG.Done()
+		t0 := time.Now()
+		status, _, gitErr = workspaceGitStatusForWorkspace(ctx, r, workspace)
+		gitMS = time.Since(t0).Milliseconds()
+	}()
+	initWG.Wait()
+	if gitErr != nil && r.Context().Err() != nil {
 		// The screen moved on (a newer read replaced this one): not a Git failure.
 		logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=canceled session=%s replies=%d elapsed_ms=%d", sessionID, len(ids), time.Since(started).Milliseconds())
 		return
 	}
-	if err != nil {
-		logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=refused session=%s reason=git_status error=%q", sessionID, err.Error())
+	if gitErr != nil {
+		logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=refused session=%s reason=git_status error=%q", sessionID, gitErr.Error())
 		externalError(w, http.StatusServiceUnavailable, "git_unavailable", "Could not read Git for this project. Refresh and try again.")
 		return
 	}
 	result := chatCheckouts(decisions, history.Replies, status.Repos, workspace)
 	result.GitUnavailable = status.Unavailable
+	othersStart := time.Now()
 	result.Others = api.otherCheckouts(r, store, root, sessionID, status.Repos, result.Checkouts)
+	othersMS := time.Since(othersStart).Milliseconds()
 	var made int
 	result.Checkouts, made = withMadeCheckouts(result.Checkouts, result.Others, status.Repos, workspace)
-	withCheckoutBaseStates(ctx, r, workspace, sessionID, result.Checkouts, status.Repos)
+	baseMS, baseSumMS := withCheckoutBaseStates(ctx, r, workspace, sessionID, result.Checkouts, status.Repos)
 	for i := range result.Outside.Paths {
 		result.Outside.Paths[i] = prefix + result.Outside.Paths[i]
 	}
@@ -183,8 +206,9 @@ func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.Response
 	// Logged when the answer changes, not on every read.
 	logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=listed session=%s replies=%d decided=%d checkouts=%d made_here=%d outside=%d pending=%t git_repos=%d roots=%q",
 		sessionID, len(ids), len(decisions), len(result.Checkouts), made, result.Outside.Count, result.Pending, len(status.Repos), strings.Join(roots, ","))
-	if ms := time.Since(started).Milliseconds(); ms >= 1000 {
-		logOnChange("chat_checkouts_slow:"+sessionID, "[CHAT_CHECKOUTS] event=slow session=%s replies=%d elapsed_ms=%d", sessionID, len(ids), ms)
+	if ms := time.Since(started).Milliseconds(); ms >= 200 {
+		logOnChange("chat_checkouts_slow:"+sessionID, "[CHAT_CHECKOUTS] event=slow session=%s replies=%d checkouts=%d elapsed_ms=%d git_ms=%d decisions_ms=%d others_ms=%d base_ms=%d base_sum_ms=%d",
+			sessionID, len(ids), len(result.Checkouts), ms, gitMS, decisionsMS, othersMS, baseMS, baseSumMS)
 	}
 	externalJSON(w, result)
 }

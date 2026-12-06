@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func checkoutBaseTestRepo(t *testing.T) string {
@@ -93,5 +94,49 @@ func TestCheckoutBaseStateUpToDateOnBaseAndMidMerge(t *testing.T) {
 	state, reason := checkoutBaseState(ctx, dir, repo)
 	if state == nil || state.Conflict != "merge" || !reflect.DeepEqual(state.ConflictFiles, []string{"a.txt"}) || reason != "in_progress" {
 		t.Fatalf("mid merge: state=%+v reason=%s", state, reason)
+	}
+}
+
+func TestWithCheckoutBaseStatesParallelChecksMultipleCheckouts(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var checkouts []chatCheckout
+	var repos []workspaceGitRepo
+	for _, name := range []string{"repo-a", "repo-b", "repo-c"} {
+		dir := filepath.Join(realRoot, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		runTestGit(t, dir, "init", "-q", "-b", "main")
+		mustWriteFile(t, filepath.Join(dir, "a.txt"), "base\n")
+		runTestGit(t, dir, "add", ".")
+		runTestGit(t, dir, "commit", "-q", "-m", "init")
+		runTestGit(t, dir, "checkout", "-q", "-b", "feature-"+name)
+		commitFile(t, dir, "a.txt", "feature-"+name+"\n", "feature edit")
+		runTestGit(t, dir, "checkout", "-q", "main")
+		mustWriteFile(t, filepath.Join(dir, "b.txt"), "main-"+name+"\n")
+		runTestGit(t, dir, "add", "b.txt")
+		runTestGit(t, dir, "commit", "-q", "-m", "main edit")
+		runTestGit(t, dir, "checkout", "-q", "feature-"+name)
+
+		repo := checkoutBaseRepoState(t, dir, "feature-"+name)
+		repo.Root = name
+		repos = append(repos, repo)
+		checkouts = append(checkouts, chatCheckout{Root: name, Name: name, Branch: repo.Branch})
+	}
+
+	wallMS, sumMS := withCheckoutBaseStatesInRoot(ctx, realRoot, "sess-parallel-base", checkouts, repos, time.Now())
+	if wallMS < 0 || sumMS < 0 {
+		t.Fatalf("unexpected negative timings: wall=%d sum=%d", wallMS, sumMS)
+	}
+	for i, c := range checkouts {
+		if c.BaseState == nil || c.BaseState.Base != "main" || c.BaseState.Ahead != 1 || c.BaseState.Behind != 1 {
+			t.Fatalf("checkout[%d] (%s) BaseState = %+v, want main ahead=1 behind=1", i, c.Root, c.BaseState)
+		}
 	}
 }

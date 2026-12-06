@@ -59,6 +59,68 @@ func workspaceGitResolveRef(ctx context.Context, dir, ref string) string {
 // default branch. It never returns the checked-out branch itself, and the
 // branch's upstream is not a candidate.
 func workspaceGitDefaultBase(ctx context.Context, dir, branch string, pr *workspaceGitPullRequest) (string, string) {
+	patterns := []string{
+		"refs/remotes/origin/HEAD",
+		"refs/remotes/origin/main",
+		"refs/heads/main",
+		"refs/remotes/origin/master",
+		"refs/heads/master",
+	}
+	prBase := ""
+	if pr != nil && pr.Base != "" && workspaceGitRefRe.MatchString(pr.Base) && !strings.Contains(pr.Base, "..") && !strings.HasSuffix(pr.Base, ".lock") {
+		prBase = pr.Base
+		patterns = append([]string{"refs/remotes/origin/" + prBase, "refs/heads/" + prBase}, patterns...)
+	}
+	args := append([]string{"for-each-ref", "--format=%(refname)\t%(objectname)\t%(symref:short)"}, patterns...)
+	if raw, ok := workspaceGitOutput(ctx, dir, args...); ok {
+		byShort := map[string]string{}
+		originHead := ""
+		for _, line := range strings.Split(raw, "\n") {
+			if line == "" {
+				continue
+			}
+			parts := strings.SplitN(line, "\t", 3)
+			if len(parts) < 2 {
+				continue
+			}
+			refname, sha := strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
+			symref := ""
+			if len(parts) == 3 {
+				symref = strings.TrimSpace(parts[2])
+			}
+			if !workspaceGitCommitRe.MatchString(sha) {
+				continue
+			}
+			if refname == "refs/remotes/origin/HEAD" && symref != "" && workspaceGitRefRe.MatchString(symref) {
+				originHead = symref
+				byShort[symref] = sha
+				continue
+			}
+			if rest, ok := strings.CutPrefix(refname, "refs/remotes/"); ok {
+				byShort[rest] = sha
+			} else if rest, ok := strings.CutPrefix(refname, "refs/heads/"); ok {
+				byShort[rest] = sha
+			}
+		}
+		candidates := make([]string, 0, 7)
+		if prBase != "" {
+			candidates = append(candidates, "origin/"+prBase, prBase)
+		}
+		if originHead != "" {
+			candidates = append(candidates, originHead)
+		}
+		candidates = append(candidates, "origin/main", "main", "origin/master", "master")
+		for _, candidate := range candidates {
+			if candidate == branch {
+				continue
+			}
+			if sha := byShort[candidate]; sha != "" {
+				return candidate, sha
+			}
+		}
+		return "", ""
+	}
+	// Fallback if for-each-ref is unavailable.
 	candidates := []string{}
 	if pr != nil && pr.Base != "" {
 		candidates = append(candidates, "origin/"+pr.Base, pr.Base)

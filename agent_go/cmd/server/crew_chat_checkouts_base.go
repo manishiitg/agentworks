@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
@@ -31,26 +32,47 @@ type chatCheckoutBaseKey struct{ dir, head, base string }
 // merge-tree's answer only changes when either commit moves.
 var chatCheckoutMergeCache sync.Map // chatCheckoutBaseKey -> []string (nil: merges cleanly)
 
-// withCheckoutBaseStates fills BaseState for up to chatCheckoutBaseMax checkouts.
-func withCheckoutBaseStates(ctx context.Context, r *http.Request, workspace, sessionID string, checkouts []chatCheckout, repos []workspaceGitRepo) {
+// withCheckoutBaseStates fills BaseState in parallel for up to
+// chatCheckoutBaseMax checkouts and returns (wallMS, serialSumMS).
+func withCheckoutBaseStates(ctx context.Context, r *http.Request, workspace, sessionID string, checkouts []chatCheckout, repos []workspaceGitRepo) (int64, int64) {
+	started := time.Now()
 	base, ok := workspaceGitPhysicalPath(r, workspace)
 	if !ok {
-		return
+		return 0, 0
 	}
 	realBase, ok := workspaceGitConfined(base, base)
 	if !ok {
-		return
+		return 0, 0
 	}
-	byRoot := map[string]workspaceGitRepo{}
+	return withCheckoutBaseStatesInRoot(ctx, realBase, sessionID, checkouts, repos, started)
+}
+
+func withCheckoutBaseStatesInRoot(ctx context.Context, realBase, sessionID string, checkouts []chatCheckout, repos []workspaceGitRepo, started time.Time) (int64, int64) {
+	limit := min(len(checkouts), chatCheckoutBaseMax)
+	if limit == 0 {
+		return 0, 0
+	}
+	byRoot := make(map[string]workspaceGitRepo, len(repos))
 	for _, repo := range repos {
 		byRoot[repo.Root] = repo
 	}
 	gitCtx, cancel := context.WithTimeout(context.WithValue(ctx, workspaceGitRootKey{}, realBase), workspaceGitTimeout)
 	defer cancel()
-	for i := range checkouts {
-		if i >= chatCheckoutBaseMax || gitCtx.Err() != nil {
-			return
-		}
+
+	type baseResult struct {
+		checked bool
+		state   *chatCheckoutBase
+		reason  string
+		ms      int64
+	}
+	results := make([]baseResult, limit)
+	type job struct {
+		idx  int
+		dir  string
+		repo workspaceGitRepo
+	}
+	jobs := make([]job, 0, limit)
+	for i := 0; i < limit; i++ {
 		repo, ok := byRoot[checkouts[i].Root]
 		if !ok {
 			continue
@@ -59,16 +81,47 @@ func withCheckoutBaseStates(ctx context.Context, r *http.Request, workspace, ses
 		if !ok {
 			continue
 		}
-		state, reason := checkoutBaseState(gitCtx, dir, repo)
-		checkouts[i].BaseState = state
+		jobs = append(jobs, job{idx: i, dir: dir, repo: repo})
+	}
+	if len(jobs) == 1 {
+		j := jobs[0]
+		t0 := time.Now()
+		state, reason := checkoutBaseState(gitCtx, j.dir, j.repo)
+		results[j.idx] = baseResult{checked: true, state: state, reason: reason, ms: time.Since(t0).Milliseconds()}
+	} else if len(jobs) > 1 {
+		var wg sync.WaitGroup
+		wg.Add(len(jobs))
+		for _, j := range jobs {
+			go func(j job) {
+				defer wg.Done()
+				if gitCtx.Err() != nil {
+					return
+				}
+				t0 := time.Now()
+				state, reason := checkoutBaseState(gitCtx, j.dir, j.repo)
+				results[j.idx] = baseResult{checked: true, state: state, reason: reason, ms: time.Since(t0).Milliseconds()}
+			}(j)
+		}
+		wg.Wait()
+	}
+
+	var sumMS int64
+	for i := 0; i < limit; i++ {
+		res := results[i]
+		if !res.checked {
+			continue
+		}
+		sumMS += res.ms
+		checkouts[i].BaseState = res.state
 		key := "chat_checkouts_base:" + sessionID + ":" + checkouts[i].Root
-		if state == nil {
-			logOnChange(key, "[CHAT_CHECKOUTS] event=base_state session=%s root=%q shown=none reason=%s", sessionID, checkouts[i].Root, reason)
+		if res.state == nil {
+			logOnChange(key, "[CHAT_CHECKOUTS] event=base_state session=%s root=%q shown=none reason=%s", sessionID, checkouts[i].Root, res.reason)
 			continue
 		}
 		logOnChange(key, "[CHAT_CHECKOUTS] event=base_state session=%s root=%q base=%s behind=%d ahead=%d conflict=%s conflict_files=%d fetched_at=%d reason=%s",
-			sessionID, checkouts[i].Root, state.Base, state.Behind, state.Ahead, state.Conflict, len(state.ConflictFiles), state.FetchedAt, reason)
+			sessionID, checkouts[i].Root, res.state.Base, res.state.Behind, res.state.Ahead, res.state.Conflict, len(res.state.ConflictFiles), res.state.FetchedAt, res.reason)
 	}
+	return time.Since(started).Milliseconds(), sumMS
 }
 
 // checkoutBaseState decides one checkout's badge, with the reason for the log.

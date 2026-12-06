@@ -1,8 +1,12 @@
 package filesnapshots
 
 import (
+	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -60,30 +64,57 @@ func (m CheckoutMakers) Maker(root string, made time.Time) (string, string) {
 	return found, "time"
 }
 
-// CheckoutMakers reads the saved replies once and caches them until a record
-// is written or removed (each save renames into the turns folder, which moves
-// its modification time).
-func (s Store) CheckoutMakers() (CheckoutMakers, error) {
-	dir := filepath.Join(s.dir(), "turns")
-	info, err := os.Stat(dir)
-	if os.IsNotExist(err) {
-		return CheckoutMakers{}, nil
-	}
+type checkoutMakerDiskRecord struct {
+	ID          string            `json:"id"`
+	StartedAt   time.Time         `json:"started_at"`
+	CompletedAt *time.Time        `json:"completed_at,omitempty"`
+	BeforeRepos []string          `json:"before_repos"`
+	NewRepos    map[string]string `json:"new_repos,omitempty"`
+	MadeRepos   []MadeCheckout    `json:"made_repos,omitempty"`
+}
+
+type cachedMakerFile struct {
+	modNano int64
+	size    int64
+	rec     checkoutMakerDiskRecord
+}
+
+type checkoutMakersEntry struct {
+	byFile map[string]cachedMakerFile
+	makers CheckoutMakers
+}
+
+var makersCache = struct {
+	sync.Mutex
+	byDir map[string]checkoutMakersEntry
+}{byDir: map[string]checkoutMakersEntry{}}
+
+func readCheckoutMakerFile(path string) (checkoutMakerDiskRecord, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
-		return CheckoutMakers{}, err
+		return checkoutMakerDiskRecord{}, err
 	}
-	makersCache.Lock()
-	cached, ok := makersCache.byDir[dir]
-	makersCache.Unlock()
-	if ok && cached.mod.Equal(info.ModTime()) {
-		return cached.makers, nil
+	var rec checkoutMakerDiskRecord
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return checkoutMakerDiskRecord{}, err
 	}
-	records, err := s.List()
-	if err != nil {
-		return CheckoutMakers{}, err
+	return rec, nil
+}
+
+func buildCheckoutMakers(byFile map[string]cachedMakerFile) CheckoutMakers {
+	records := make([]checkoutMakerDiskRecord, 0, len(byFile))
+	for _, entry := range byFile {
+		records = append(records, entry.rec)
 	}
+	// Match Store.List order (newest first) so the oldest reply that found a
+	// folder in NewRepos overwrites later ones and wins.
+	sort.SliceStable(records, func(i, j int) bool {
+		if !records[i].StartedAt.Equal(records[j].StartedAt) {
+			return records[i].StartedAt.After(records[j].StartedAt)
+		}
+		return records[i].ID > records[j].ID
+	})
 	out := CheckoutMakers{fromNew: map[string]string{}, made: map[string][]string{}}
-	// List is newest first; the oldest reply that found a folder new made it.
 	for _, record := range records {
 		for root := range record.NewRepos {
 			out.fromNew[root] = record.ID
@@ -101,9 +132,108 @@ func (s Store) CheckoutMakers() (CheckoutMakers, error) {
 		}
 		out.turns = append(out.turns, turn)
 	}
+	return out
+}
+
+// CheckoutMakers maintains a per-turn-file index of saved replies so saving or
+// pruning one turn reads only the changed file instead of rescanning the whole
+// turns directory.
+func (s Store) CheckoutMakers() (CheckoutMakers, error) {
+	started := time.Now()
+	dir := filepath.Join(s.dir(), "turns")
+	entries, err := os.ReadDir(dir)
+	if os.IsNotExist(err) {
+		makersCache.Lock()
+		delete(makersCache.byDir, dir)
+		makersCache.Unlock()
+		return CheckoutMakers{}, nil
+	}
+	if err != nil {
+		return CheckoutMakers{}, err
+	}
+
 	makersCache.Lock()
-	makersCache.byDir[dir] = checkoutMakersEntry{mod: info.ModTime(), makers: out}
+	prev, hasPrev := makersCache.byDir[dir]
+	var prevFiles map[string]cachedMakerFile
+	if hasPrev {
+		prevFiles = prev.byFile
+	}
 	makersCache.Unlock()
+
+	type fileStat struct {
+		name    string
+		modNano int64
+		size    int64
+	}
+	current := make([]fileStat, 0, len(entries))
+	present := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		id := strings.TrimSuffix(name, ".json")
+		if !validID(id) {
+			continue
+		}
+		info, statErr := entry.Info()
+		if os.IsNotExist(statErr) {
+			continue
+		}
+		if statErr != nil {
+			return CheckoutMakers{}, statErr
+		}
+		present[name] = struct{}{}
+		current = append(current, fileStat{
+			name:    name,
+			modNano: info.ModTime().UnixNano(),
+			size:    info.Size(),
+		})
+	}
+
+	reused := 0
+	toRead := make([]fileStat, 0)
+	nextFiles := make(map[string]cachedMakerFile, len(current))
+	for _, f := range current {
+		if prevEntry, ok := prevFiles[f.name]; ok && prevEntry.modNano == f.modNano && prevEntry.size == f.size {
+			nextFiles[f.name] = prevEntry
+			reused++
+		} else {
+			toRead = append(toRead, f)
+		}
+	}
+	removed := 0
+	for name := range prevFiles {
+		if _, ok := present[name]; !ok {
+			removed++
+		}
+	}
+
+	if hasPrev && len(toRead) == 0 && removed == 0 {
+		return prev.makers, nil
+	}
+
+	readCount := 0
+	for _, f := range toRead {
+		rec, readErr := readCheckoutMakerFile(filepath.Join(dir, f.name))
+		if os.IsNotExist(readErr) {
+			continue
+		}
+		if readErr != nil {
+			return CheckoutMakers{}, readErr
+		}
+		nextFiles[f.name] = cachedMakerFile{modNano: f.modNano, size: f.size, rec: rec}
+		readCount++
+	}
+
+	out := buildCheckoutMakers(nextFiles)
+	makersCache.Lock()
+	makersCache.byDir[dir] = checkoutMakersEntry{byFile: nextFiles, makers: out}
+	makersCache.Unlock()
+	if readCount > 0 || removed > 0 {
+		log.Printf("[FILE_SNAPSHOT] event=checkout_makers total=%d reused=%d read=%d removed=%d elapsed_ms=%d",
+			len(nextFiles), reused, readCount, removed, time.Since(started).Milliseconds())
+	}
 	return out, nil
 }
 
@@ -116,13 +246,3 @@ func (s Store) CheckoutMadeAt(root string) time.Time {
 	}
 	return info.ModTime()
 }
-
-type checkoutMakersEntry struct {
-	mod    time.Time
-	makers CheckoutMakers
-}
-
-var makersCache = struct {
-	sync.Mutex
-	byDir map[string]checkoutMakersEntry
-}{byDir: map[string]checkoutMakersEntry{}}
