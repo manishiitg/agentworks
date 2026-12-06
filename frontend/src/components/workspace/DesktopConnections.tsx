@@ -33,7 +33,7 @@ import { PinnedCrewOrderMenu } from './PinnedCrewOrderMenu'
 import { useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
-import { ArrowLeftRight, ChevronRight, Cloud, Laptop, ListPlus, Pin, Search } from 'lucide-react'
+import { ArrowLeftRight, ChevronRight, Cloud, Laptop, ListPlus, Pin, Search, X } from 'lucide-react'
 import { SidebarSectionBlock, hasDraggedProject, readDraggedProjectKey } from './SidebarSectionBlock'
 import { TID } from '../../testids'
 import { useSidebarExpansionStore, sidebarExpansionKey } from '../../stores/useSidebarExpansionStore'
@@ -359,7 +359,16 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
           ))}
 
           {creatingSection ? (
-            <form className="mb-2 flex items-center gap-1 px-1 pt-1" onSubmit={event => { event.preventDefault(); commitNewSection() }}>
+            <form
+              className="mb-2 flex items-center gap-1 px-1 pt-1"
+              onSubmit={event => { event.preventDefault(); commitNewSection() }}
+              onBlur={event => {
+                if (!newSectionName.trim() && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                  setCreatingSection(null)
+                  setNewSectionName('')
+                }
+              }}
+            >
               <input
                 type="text"
                 aria-label="New section name"
@@ -371,6 +380,15 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
                 className="h-7 min-w-0 flex-1 rounded-md border border-primary/50 bg-background px-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
               />
               <button type="submit" disabled={!newSectionName.trim()} className="h-7 shrink-0 rounded-md bg-foreground px-2.5 text-xs font-medium text-background disabled:opacity-40">Add</button>
+              <button
+                type="button"
+                aria-label="Cancel new section"
+                title="Cancel"
+                onClick={() => { setCreatingSection(null); setNewSectionName('') }}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
             </form>
           ) : (
             canPin && rows.length > 0 && (

@@ -137,6 +137,16 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     const newSectionBtn = button('New section', side())
     const moreToggle = [...side().querySelectorAll('button')].find(b => b.textContent?.includes('More projects'))!
     expect(newSectionBtn.compareDocumentPosition(moreToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // New section form can be canceled via its Cancel button or by blurring away while empty (#5925).
+    await act(async () => newSectionBtn.click())
+    expect(side().querySelector('input[aria-label="New section name"]')).not.toBeNull()
+    await click('Cancel new section', side())
+    expect(side().querySelector('input[aria-label="New section name"]')).toBeNull()
+    await act(async () => button('New section', side()).click())
+    const newSectionInput = side().querySelector<HTMLInputElement>('input[aria-label="New section name"]')!
+    expect(newSectionInput).not.toBeNull()
+    await act(async () => { newSectionInput.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: moreToggle })) })
+    expect(side().querySelector('input[aria-label="New section name"]')).toBeNull()
     expect(moreToggle.getAttribute('aria-expanded')).toBe('true')
     await act(async () => moreToggle.click())
     expect(moreToggle.getAttribute('aria-expanded')).toBe('false')
