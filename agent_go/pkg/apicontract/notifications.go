@@ -124,6 +124,8 @@ type NotifyMessage struct {
 	Event      string `json:"event"`
 	Sound      bool   `json:"sound"`
 	Connection string `json:"connection,omitempty"`
+	// Urgent (owner, 6 Dec): an urgent Project task; it shows even while the app is in front.
+	Urgent bool `json:"urgent,omitempty"`
 }
 
 // NotificationsSchema is the root container reflected by cmd/schema-gen into

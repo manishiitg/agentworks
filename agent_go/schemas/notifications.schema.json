@@ -143,6 +143,9 @@
         },
         "title": {
           "type": "string"
+        },
+        "urgent": {
+          "type": "boolean"
         }
       },
       "required": [
