@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // The share reply (owner, 9 Nov, approved mocks "Share a Crew" and "Share in Slack"; 11 Nov: Share split into Team and
@@ -26,145 +28,16 @@ import (
 // It is its own reply, not part of /tab: /tab is re-read by every screen on each panel notice, and this reads the
 // Crew's actions, which are needed only while the page is open.
 
-type crewShareOption struct {
-	// Key is team.
-	Key    string   `json:"key"`
-	Title  string   `json:"title"`
-	Line   string   `json:"line"`
-	Chips  []string `json:"chips"`
-	Status string   `json:"status"`
-	On     bool     `json:"on"`
-	// Open: the page opens this option's setup when it first shows.
-	Open bool `json:"open"`
-}
-
-// crewShareAsk is an agent's share part: who can ask it and what teammates see of its chat (owner, 1 Dec; layout #5126); the owner's own rule is the only limit on what it does for them. Every line is
-// the server's; the page prints them.
-type crewShareAsk struct {
-	On        bool `json:"on"`
-	CanChange bool `json:"can_change"`
-	// Title is the switch's line ("Teammates can ask it"); Line is its sub line, for on and off.
-	Title   string `json:"title"`
-	Line    string `json:"line"`
-	Summary string `json:"summary"`
-	// Fixed says why the switch cannot be changed now; Note is one plain line under it.
-	Fixed string `json:"fixed,omitempty"`
-	Note  string `json:"note,omitempty"`
-	// CanEdit: the viewer sets the permissions (their own agent).
-	CanEdit   bool   `json:"can_edit"`
-	ChatShare string `json:"chat_share"`
-	// Share is who can ask it (crewShareMode): only_me or team; ShareOptions are its options, each with
-	// its plain line. Saving one sends agent-rule {share}. Under Team, ChatOptions are what teammates see of the chat
-	// (Whole chat / Summaries only / Private); ChatLevel is the saved choice, sent as agent-rule {chat_level}
-	// (keep_chat_private is boolean shorthand for private/whole).
-	Share        string                `json:"share"`
-	ShareOptions []crewShareChatOption `json:"share_options"`
-	ChatLevel    string                `json:"chat_level"` // "whole" | "summaries" | "private"
-	ChatPrivate  bool                  `json:"chat_private"`
-	ChatOptions  []crewShareChatOption `json:"chat_options"`
-	// RulesLabel is the link to the agent's permissions ("Permissions…").
-	RulesLabel string `json:"rules_label"`
-	// SetupAsk is the draft "✦ Ask AI to configure" opens in the viewer's own agent for this card.
-	SetupAsk string `json:"setup_ask,omitempty"`
-	// Purpose and Limits (#4715): an agent is shared only with both, set up in its own chat. NeedsSetup: one is
-	// missing, so a share option opens "Set up in chat" (its option's SetupAsk) instead of saving; ChangeAsk is what
-	// "Change in chat" sends to the agent's own chat.
-	Purpose    string `json:"purpose"`
-	Limits     string `json:"limits"`
-	NeedsSetup bool   `json:"needs_setup"`
-	ChangeAsk  string `json:"change_ask,omitempty"`
-	// CopyLine is the state of the agent's chat copy on the server (crewOfflineCopyLine), for its owner.
-	CopyLine string `json:"copy_line,omitempty"`
-}
-
-type crewShareChatOption struct {
-	Value string `json:"value"`
-	Label string `json:"label"`
-	Line  string `json:"line"`
-	// SetupAsk: what choosing it sends to the agent's own chat while the agent still needs a purpose or limits.
-	SetupAsk string `json:"setup_ask,omitempty"`
-}
-
-// crewShareAction is one action (a Crew function the owner declared): its name (sent
-// back with POST action), the words people see, its input names as tags and its own on/off.
-type crewShareAction struct {
-	Name      string   `json:"name"`
-	Title     string   `json:"title"`
-	Line      string   `json:"line,omitempty"`
-	Inputs    []string `json:"inputs"`
-	On        bool     `json:"on"`
-	CanChange bool     `json:"can_change"`
-	Fixed     string   `json:"fixed,omitempty"`
-	// Starts is what it starts: "Asks the agent <name>".
-	Starts string `json:"starts"`
-	// Who is "Who can ask: ..." (people allowed, and "N other Crews" that may call it; no ids).
-	Who string `json:"who"`
-}
-
-// crewShareAgent is one card of Team › Agents: one of the viewer's own agents, with its Ask part. Actions are not per
-// agent: they are one group below the cards.
-type crewShareAgent struct {
-	Key  string `json:"key"`
-	Name string `json:"name"`
-	Line string `json:"line,omitempty"`
-	// Hint is optional hover text for the agent's placement.
-	Hint string        `json:"hint,omitempty"`
-	Ask  *crewShareAsk `json:"ask,omitempty"`
-	// Team and TeamKey: an online project's agent is shared in the Team the project is in, not in the project itself
-	// (owner, 26 Nov); its card shows that Team's settings and changes go to that Team's routes with TeamKey.
-	Team     string `json:"team,omitempty"`
-	TeamKey  string `json:"team_key,omitempty"`
-	TeamName string `json:"team_name,omitempty"`
-	// Row and Members are that Team's row for the agent and its people, for the card's settings, because the viewer
-	// reads them here rather than from a Team panel of their own.
-	Row     *crewTeamTabAgent   `json:"row,omitempty"`
-	Members []crewTeamTabPerson `json:"members,omitempty"`
-}
-
-// crewShareActionsGroup is the one "Actions" group: every action the Crew declared, once.
-type crewShareActionsGroup struct {
-	Hidden bool   `json:"hidden,omitempty"`
-	Title  string `json:"title"`
-	// Line is the intro under the title, or the muted "None yet." when there are no rows.
-	Line string            `json:"line"`
-	Rows []crewShareAction `json:"rows"`
-	// SetupAsk is the draft "✦ Ask AI to set up an action" opens in the viewer's Main; WizardFor names what the
-	// first-time wizard sets up for (no actions yet). Both empty when the viewer cannot set up actions here.
-	SetupAsk  string `json:"setup_ask,omitempty"`
-	WizardFor string `json:"wizard_for,omitempty"`
-}
-
-// crewSharePage feeds the Team page: its team option's title and line, and its Agents tab.
-type crewSharePage struct {
-	Options []crewShareOption `json:"options"`
-	// Agents: the cards, the line under them ("Who can use these: ..."), and its empty line.
-	Agents      []crewShareAgent `json:"agents"`
-	AgentsIntro string           `json:"agents_intro"`
-	AgentsEmpty string           `json:"agents_empty,omitempty"`
-	// AgentsSetupAsk is the draft the list's "✦ Ask AI to configure" opens, for all of the viewer's agents.
-	AgentsSetupAsk string `json:"agents_setup_ask,omitempty"`
-	WhoCanUse      string `json:"who_can_use"`
-	// ActionsGroup: all actions in one group under the agents.
-	ActionsGroup crewShareActionsGroup `json:"actions_group"`
-	// SharedWithYou: what other people in this Crew share with the viewer (people -> agents -> actions), read only.
-	// Empty (the page prints no heading) when nobody shares anything.
-	SharedWithYou []crewShareSharedPerson `json:"shared_with_you"`
-	// Slack: the Slack option's "Who can talk to it" lines; nil when the Slack option is not shown.
-	Slack *crewShareSlack `json:"slack,omitempty"`
-}
-
-// crewShareSlack is Share › Slack's "Who can talk to it": today's Slack message rules in plain words (no new rule).
-type crewShareSlack struct {
-	Rules []crewShareSlackRule `json:"rules"`
-	Note  string               `json:"note"`
-}
-
-// crewShareSlackRule is one line: who may talk to the Crew there (Allowed) or who is refused.
-type crewShareSlackRule struct {
-	Allowed bool   `json:"allowed"`
-	Where   string `json:"where,omitempty"`
-	Line    string `json:"line"`
-}
+type crewShareOption = apicontract.CrewShareOption
+type crewShareAsk = apicontract.CrewShareAsk
+type crewShareChatOption = apicontract.CrewShareChatOption
+type crewShareChatLevelOption = apicontract.CrewShareChatLevelOption
+type crewShareAction = apicontract.CrewShareAction
+type crewShareAgent = apicontract.CrewShareAgent
+type crewShareActionsGroup = apicontract.CrewShareActionsGroup
+type crewSharePage = apicontract.CrewSharePage
+type crewShareSlack = apicontract.CrewShareSlack
+type crewShareSlackRule = apicontract.CrewShareSlackRule
 
 // crewShareSlackRules words today's rules: a channel @mention answers as the Crew's owner in a thread (Run mode, no
 // changes to the Crew); a direct message runs as its sender with their own access, for people the Crew is shared with;
@@ -256,39 +129,10 @@ func (api *StreamingAPI) crewSlackBotChoiceFor(r *http.Request, workspace string
 }
 
 // crewShareSharedPerson is one person whose agents (and, for the Crew's owner, actions) are shared with the viewer.
-type crewShareSharedPerson struct {
-	userAvatarFields
-	Name string `json:"name"`
-	// Role is "Owner of this Crew" or "Team member". Where says where their agents run now: "Mac on", "Mac off" or
-	// "agents on the server" (from their rows' places, the same words as the Team header).
-	Role  string                 `json:"role"`
-	Where string                 `json:"where,omitempty"`
-	Items []crewShareSharedEntry `json:"items"`
-}
+type crewShareSharedPerson = apicontract.CrewShareShared
 
 // crewShareSharedEntry is one shared agent or action: its name, where it runs or what it takes, and what the viewer can do.
-type crewShareSharedEntry struct {
-	TerminalAgentID string `json:"terminal_agent_id,omitempty"`
-	Name            string `json:"name"`
-	Line            string `json:"line"`
-	// Purpose is the agent's one line, shown under its name so teammates know what to ask it (#4730).
-	Purpose string `json:"purpose,omitempty"`
-	// Working: it is working now. Watch: its chat is shared live, so the viewer may watch it. Address is the agent's
-	// AgentBridge address for "Ask" from the viewer's own agent; empty for an action.
-	Working bool   `json:"working,omitempty"`
-	Watch   bool   `json:"watch,omitempty"`
-	Address string `json:"address,omitempty"`
-	// Key is a teammate agent's chat key (the same watch key the Team panel opens), so its row opens that
-	// agent (owner, 12 Nov); empty for an action. OwnerID picks that person's view of the chat.
-	Key     string `json:"key,omitempty"`
-	OwnerID string `json:"owner_id,omitempty"`
-	// AgentID is the Team agent's ID for Fork, set only when the viewer may fork it now (its chat is Live); CopyLine
-	// is the state and size of its chat copy on this server (crewOfflineCopyLine).
-	AgentID     string               `json:"agent_id,omitempty"`
-	CopyLine    string               `json:"copy_line,omitempty"`
-	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
-	Overlaps    []crewTeamOverlap    `json:"overlaps,omitempty"`
-}
+type crewShareSharedEntry = apicontract.CrewShareSharedEntry
 
 // crewShareSharedWithYou lists the agents other people share with the viewer, from the Team tab's own rows, and the
 // Crew owner's enabled actions when the viewer is not the owner. The viewer's rights come from the same rules the
@@ -304,7 +148,7 @@ func crewShareSharedWithYou(t crewTeam, viewer string, rows []crewTeamTabAgent, 
 			if id == t.OwnerID {
 				role = "Owner of this project"
 			}
-			out = append(out, crewShareSharedPerson{userAvatarFields: avatarFieldsFor(id, t.ProjectID), Name: name, Role: role, Items: []crewShareSharedEntry{}})
+			out = append(out, crewShareSharedPerson{UserAvatarFields: avatarFieldsFor(id, t.ProjectID), Name: name, Role: role, Items: []crewShareSharedEntry{}})
 			i = len(out) - 1
 			at[id] = i
 		}
@@ -431,7 +275,7 @@ func crewShareModeOptions(onMac bool) []crewShareChatOption {
 
 // crewShareChatOptions are what teammates see of a shared agent's chat (#5143):
 // Whole chat, Summaries only (server copy for the daily digest only), or Private (no server copy).
-func crewShareChatOptions(onMac, hasOnlineProject bool) []crewShareChatOption {
+func crewShareChatOptions(onMac, hasOnlineProject bool) []crewShareChatLevelOption {
 	whole := "Your exact chat. They can read it, catch up on it and fork it. It goes into the team digest."
 	summaries := "They can ask it, but can't open or fork your chat. It's kept on the server only for the team digest, decisions and Catch me up."
 	if !hasOnlineProject {
@@ -441,7 +285,7 @@ func crewShareChatOptions(onMac, hasOnlineProject bool) []crewShareChatOption {
 	if onMac {
 		whole = "Your exact chat. They can read it, catch up on it and fork it, even while your Mac is off. It goes into the team digest."
 	}
-	return []crewShareChatOption{
+	return []crewShareChatLevelOption{
 		{Value: "whole", Label: "Whole chat", Line: whole},
 		{Value: "summaries", Label: "Summaries only", Line: summaries},
 		{Value: "private", Label: "Private", Line: private},

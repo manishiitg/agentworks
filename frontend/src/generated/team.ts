@@ -5,16 +5,16 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type TeamPairScope = "chosen" | "whole_team";
-export type TeamOverviewPeriod = "day" | "week";
-export type TeamPairRequestStatus = "pending" | "declined";
-export type TeamSyncDirection = "upload" | "download";
 export type TeamActivityStatus = "running" | "waiting";
+export type TeamTabPersonNote = "owner" | "you" | "invited" | "co-owner" | "Team";
+export type TeamTabPresenceTone = "on" | "server" | "away";
+export type TeamPairScope = "chosen" | "whole_team";
+export type TeamPairRequestStatus = "pending" | "declined";
 export type SidebarProjectLocation = "mac" | "server";
 export type TeamTabPlaceTone = "ok" | "wait" | "server";
 export type TeamSetupReach = "" | "team";
-export type TeamTabPersonNote = "owner" | "you" | "invited" | "co-owner" | "Team";
-export type TeamTabPresenceTone = "on" | "server" | "away";
+export type TeamOverviewPeriod = "day" | "week";
+export type TeamSyncDirection = "upload" | "download";
 export type SidebarProjectWhere = "mac" | "web";
 
 export interface TeamSchema {
@@ -24,6 +24,25 @@ export interface TeamSchema {
   audience_person: TeamAudiencePerson;
   bridge_event: TeamBridgeEvent;
   catch_up_badge: TeamCatchUpBadge;
+  chat_presence_payload: ChatPresencePayload;
+  chat_presence_person: ChatPresencePerson;
+  crew_dashboards_tab: CrewDashboardsTab;
+  crew_dashboards_tab_empty: CrewDashboardsTabEmpty;
+  crew_dashboards_tab_filter: CrewDashboardsTabFilter;
+  crew_dashboards_tab_item: CrewDashboardsTabItem;
+  crew_dashboards_tab_kind: CrewDashboardsTabKind;
+  crew_share_action: CrewShareAction;
+  crew_share_actions_group: CrewShareActionsGroup;
+  crew_share_agent: CrewShareAgent;
+  crew_share_ask: CrewShareAsk;
+  crew_share_chat_level_option: CrewShareChatLevelOption;
+  crew_share_chat_option: CrewShareChatOption;
+  crew_share_option: CrewShareOption;
+  crew_share_page: CrewSharePage;
+  crew_share_shared: CrewShareShared;
+  crew_share_shared_entry: CrewShareSharedEntry;
+  crew_share_slack: CrewShareSlack;
+  crew_share_slack_rule: CrewShareSlackRule;
   feed_item: TeamFeedItem;
   folder: TeamFolder;
   help_line: TeamHelpLine;
@@ -43,6 +62,8 @@ export interface TeamSchema {
   overview_now: TeamOverviewNow;
   overview_person: TeamOverviewPerson;
   overview_tokens: TeamOverviewTokens;
+  pair_attachment: PairAttachment;
+  pair_queued_message: PairQueuedMessage;
   pair_request: TeamPairRequest;
   pair_state: TeamPairState;
   panel_reachable_agent: TeamPanelReachableAgent;
@@ -103,6 +124,331 @@ export interface TeamCatchUpBadge {
   last_catch_up_at?: string;
   new_agents: number;
   run_status?: string;
+}
+export interface ChatPresencePayload {
+  people: ChatPresencePerson[];
+}
+export interface ChatPresencePerson {
+  avatar_color?: string;
+  avatar_icon?: string;
+  avatar_url?: string;
+  name: string;
+  role: "owner" | "can_message" | "watching";
+  user_id: string;
+}
+export interface CrewDashboardsTab {
+  can_change: boolean;
+  empty?: CrewDashboardsTabEmpty;
+  filter: string;
+  filters: CrewDashboardsTabFilter[];
+  intro: string;
+  items: CrewDashboardsTabItem[];
+  note?: string;
+  on_mac?: boolean;
+  put_online?: boolean;
+  workspace: string;
+}
+export interface CrewDashboardsTabEmpty {
+  ask?: string;
+  example?: string;
+  kinds?: CrewDashboardsTabKind[];
+  line: string;
+  title: string;
+}
+export interface CrewDashboardsTabKind {
+  line: string;
+  name: string;
+}
+export interface CrewDashboardsTabFilter {
+  ask?: string;
+  count: number;
+  hint?: string;
+  key: string;
+  label: string;
+}
+export interface CrewDashboardsTabItem {
+  can_delete?: boolean;
+  can_share_team?: boolean;
+  from_team?: boolean;
+  group: string;
+  id: string;
+  kind: "dashboard" | "artifact" | "motion";
+  line: string;
+  path: string;
+  team_shared?: boolean;
+  title: string;
+  when?: string;
+  who: string;
+  workspace?: string;
+}
+export interface CrewShareAction {
+  can_change: boolean;
+  fixed?: string;
+  inputs: string[];
+  line?: string;
+  name: string;
+  on: boolean;
+  starts: string;
+  title: string;
+  who: string;
+}
+export interface CrewShareActionsGroup {
+  hidden?: boolean;
+  line: string;
+  rows: CrewShareAction[];
+  setup_ask?: string;
+  title: string;
+  wizard_for?: string;
+}
+export interface CrewShareAgent {
+  ask?: CrewShareAsk;
+  hint?: string;
+  key: string;
+  line?: string;
+  members?: TeamTabPerson[];
+  name: string;
+  row?: TeamTabAgent;
+  team?: string;
+  team_key?: string;
+  team_name?: string;
+}
+export interface CrewShareAsk {
+  can_change: boolean;
+  can_edit: boolean;
+  change_ask?: string;
+  chat_level: "whole" | "summaries" | "private";
+  chat_options: CrewShareChatLevelOption[];
+  chat_private: boolean;
+  chat_share: string;
+  copy_line?: string;
+  fixed?: string;
+  limits: string;
+  line: string;
+  needs_setup: boolean;
+  note?: string;
+  on: boolean;
+  purpose: string;
+  rules_label: string;
+  setup_ask?: string;
+  share: string;
+  share_options: CrewShareChatOption[];
+  summary: string;
+  title: string;
+}
+export interface CrewShareChatLevelOption {
+  label: string;
+  line: string;
+  setup_ask?: string;
+  value: "whole" | "summaries" | "private";
+}
+export interface CrewShareChatOption {
+  label: string;
+  line: string;
+  setup_ask?: string;
+  value: string;
+}
+export interface TeamTabPerson {
+  active: boolean;
+  active_label?: string;
+  activity?: TeamActivityStatus;
+  avatar_color?: string;
+  avatar_icon?: string;
+  avatar_url?: string;
+  can_remove: boolean;
+  name: string;
+  note?: TeamTabPersonNote;
+  presence?: TeamTabPresence;
+  user_id: string;
+  you: boolean;
+}
+export interface TeamTabPresence {
+  line: string;
+  online: boolean;
+  tone: TeamTabPresenceTone;
+}
+export interface TeamTabAgent {
+  activity?: TeamActivityStatus;
+  address?: string;
+  audience?: TeamPairScope;
+  avatar_color?: string;
+  avatar_icon?: string;
+  avatar_url?: string;
+  can_change: boolean;
+  can_edit_rule: boolean;
+  can_fork?: boolean;
+  can_pair_write?: boolean;
+  can_set_purpose: boolean;
+  chat_private_line?: string;
+  chat_share: string;
+  chosen_people?: TeamAudiencePerson[];
+  cli?: string;
+  client_build?: string;
+  detail: string;
+  engine?: string;
+  examples?: string[];
+  fixed?: string;
+  has_rule: boolean;
+  id?: string;
+  in_team: boolean;
+  key: string;
+  kind?: string;
+  last_message?: string;
+  last_message_at?: string;
+  mine: boolean;
+  model_id?: string;
+  name: string;
+  needs_setup?: boolean;
+  not_shared_line?: string;
+  online: boolean;
+  online_project?: string;
+  overlaps?: TeamOverlap[];
+  owner_id: string;
+  owner_name: string;
+  pair?: TeamPairState;
+  pair_request?: TeamPairRequest;
+  place: SidebarProjectLocation;
+  place_label?: string;
+  place_tone?: TeamTabPlaceTone;
+  presence_count?: number;
+  purpose: string;
+  reasoning_effort?: string;
+  setup?: TeamTabSetup;
+  status_label?: string;
+  tab: string;
+  title?: string;
+  typing?: boolean;
+  update_needed?: boolean;
+  uses: TeamAgentUse[];
+  uses_note?: string;
+  watch_key?: string;
+  when_others_ask: string;
+  when_others_line: string;
+  work_context?: SidebarWorkContext;
+}
+export interface TeamOverlap {
+  files?: string[];
+  kind: string;
+  peer_address?: string;
+  peer_branch?: string;
+  peer_chat_key?: string;
+  peer_id: string;
+  peer_mine?: boolean;
+  peer_name: string;
+  peer_online?: boolean;
+  peer_owner: string;
+  peer_owner_id: string;
+  peer_share?: string;
+  peer_tab?: string;
+  peer_watch_key?: string;
+  repo: string;
+}
+export interface TeamPairState {
+  active: boolean;
+  expires_at?: string;
+  last_activity_at?: string;
+  people?: TeamAudiencePerson[];
+  scope: TeamPairScope;
+  started_at?: string;
+}
+export interface TeamPairRequest {
+  agent_id: string;
+  agent_name?: string;
+  created_at?: string;
+  id: string;
+  note?: string;
+  owner_id: string;
+  requester_id: string;
+  requester_name?: string;
+  status: TeamPairRequestStatus;
+}
+export interface TeamTabSetup {
+  automations: TeamTabAutomation[];
+  bot?: TeamTabBot;
+  next_automation?: string;
+  reach: TeamSetupReach;
+  starts_on_own: boolean;
+  when_offline?: TeamAgentWhenOffline;
+}
+export interface TeamTabAutomation {
+  kind: string;
+  line: string;
+  name: string;
+  next_run_at?: string;
+  on: boolean;
+  tab: string;
+}
+export interface TeamTabBot {
+  avatar_color?: string;
+  avatar_icon?: string;
+  avatar_url?: string;
+  functions: number;
+  icon?: string;
+  line: string;
+}
+export interface SidebarWorkContext {
+  branch?: string;
+  ci_state?: string;
+  issue_ref?: string;
+  issue_url?: string;
+  pr_number?: number;
+  pr_state?: string;
+  pr_title?: string;
+  pr_url?: string;
+  repo?: string;
+  updated_at?: string;
+}
+export interface CrewShareOption {
+  chips: string[];
+  key: "team";
+  line: string;
+  on: boolean;
+  open: boolean;
+  status: string;
+  title: string;
+}
+export interface CrewSharePage {
+  actions_group: CrewShareActionsGroup;
+  agents: CrewShareAgent[];
+  agents_empty?: string;
+  agents_intro: string;
+  agents_setup_ask?: string;
+  options: CrewShareOption[];
+  shared_with_you: CrewShareShared[];
+  slack?: CrewShareSlack;
+  who_can_use: string;
+}
+export interface CrewShareShared {
+  avatar_color?: string;
+  avatar_icon?: string;
+  avatar_url?: string;
+  items: CrewShareSharedEntry[];
+  name: string;
+  role: string;
+  where?: string;
+}
+export interface CrewShareSharedEntry {
+  address?: string;
+  agent_id?: string;
+  copy_line?: string;
+  key?: string;
+  line: string;
+  name: string;
+  overlaps?: TeamOverlap[];
+  owner_id?: string;
+  purpose?: string;
+  terminal_agent_id?: string;
+  watch?: boolean;
+  work_context?: SidebarWorkContext;
+  working?: boolean;
+}
+export interface CrewShareSlack {
+  note: string;
+  rules: CrewShareSlackRule[];
+}
+export interface CrewShareSlackRule {
+  allowed: boolean;
+  line: string;
+  where?: string;
 }
 export interface TeamFeedItem {
   at: string;
@@ -180,43 +526,6 @@ export interface TeamLiveAgent {
   watch_key?: string;
   work_context?: SidebarWorkContext;
   you?: boolean;
-}
-export interface TeamOverlap {
-  files?: string[];
-  kind: string;
-  peer_address?: string;
-  peer_branch?: string;
-  peer_chat_key?: string;
-  peer_id: string;
-  peer_mine?: boolean;
-  peer_name: string;
-  peer_online?: boolean;
-  peer_owner: string;
-  peer_owner_id: string;
-  peer_share?: string;
-  peer_tab?: string;
-  peer_watch_key?: string;
-  repo: string;
-}
-export interface TeamPairState {
-  active: boolean;
-  expires_at?: string;
-  last_activity_at?: string;
-  people?: TeamAudiencePerson[];
-  scope: TeamPairScope;
-  started_at?: string;
-}
-export interface SidebarWorkContext {
-  branch?: string;
-  ci_state?: string;
-  issue_ref?: string;
-  issue_url?: string;
-  pr_number?: number;
-  pr_state?: string;
-  pr_title?: string;
-  pr_url?: string;
-  repo?: string;
-  updated_at?: string;
 }
 export interface TeamLivePerson {
   avatar_color?: string;
@@ -341,17 +650,6 @@ export interface TeamOverviewAgentTokens {
   agent: string;
   tokens: number;
 }
-export interface TeamPairRequest {
-  agent_id: string;
-  agent_name?: string;
-  created_at?: string;
-  id: string;
-  note?: string;
-  owner_id: string;
-  requester_id: string;
-  requester_name?: string;
-  status: TeamPairRequestStatus;
-}
 export interface TeamMonitorWork {
   label?: string;
   last_worked_at?: string;
@@ -379,6 +677,17 @@ export interface TeamOnlineProject {
   line: string;
   name: string;
   project_id: string;
+}
+export interface PairAttachment {
+  file_base64: string;
+  file_name: string;
+}
+export interface PairQueuedMessage {
+  can_cancel: boolean;
+  id: string;
+  message: string;
+  sender_label: string;
+  started?: boolean;
 }
 export interface TeamPanelReachableAgent {
   activity?: string;
@@ -478,108 +787,6 @@ export interface TeamSyncProgress {
   direction: TeamSyncDirection;
   files: number;
   started: string;
-}
-export interface TeamTabAgent {
-  activity?: TeamActivityStatus;
-  address?: string;
-  audience?: TeamPairScope;
-  avatar_color?: string;
-  avatar_icon?: string;
-  avatar_url?: string;
-  can_change: boolean;
-  can_edit_rule: boolean;
-  can_fork?: boolean;
-  can_pair_write?: boolean;
-  can_set_purpose: boolean;
-  chat_private_line?: string;
-  chat_share: string;
-  chosen_people?: TeamAudiencePerson[];
-  cli?: string;
-  client_build?: string;
-  detail: string;
-  engine?: string;
-  examples?: string[];
-  fixed?: string;
-  has_rule: boolean;
-  id?: string;
-  in_team: boolean;
-  key: string;
-  kind?: string;
-  last_message?: string;
-  last_message_at?: string;
-  mine: boolean;
-  model_id?: string;
-  name: string;
-  needs_setup?: boolean;
-  not_shared_line?: string;
-  online: boolean;
-  online_project?: string;
-  overlaps?: TeamOverlap[];
-  owner_id: string;
-  owner_name: string;
-  pair?: TeamPairState;
-  pair_request?: TeamPairRequest;
-  place: SidebarProjectLocation;
-  place_label?: string;
-  place_tone?: TeamTabPlaceTone;
-  presence_count?: number;
-  purpose: string;
-  reasoning_effort?: string;
-  setup?: TeamTabSetup;
-  status_label?: string;
-  tab: string;
-  title?: string;
-  typing?: boolean;
-  update_needed?: boolean;
-  uses: TeamAgentUse[];
-  uses_note?: string;
-  watch_key?: string;
-  when_others_ask: string;
-  when_others_line: string;
-  work_context?: SidebarWorkContext;
-}
-export interface TeamTabSetup {
-  automations: TeamTabAutomation[];
-  bot?: TeamTabBot;
-  next_automation?: string;
-  reach: TeamSetupReach;
-  starts_on_own: boolean;
-  when_offline?: TeamAgentWhenOffline;
-}
-export interface TeamTabAutomation {
-  kind: string;
-  line: string;
-  name: string;
-  next_run_at?: string;
-  on: boolean;
-  tab: string;
-}
-export interface TeamTabBot {
-  avatar_color?: string;
-  avatar_icon?: string;
-  avatar_url?: string;
-  functions: number;
-  icon?: string;
-  line: string;
-}
-export interface TeamTabPerson {
-  active: boolean;
-  active_label?: string;
-  activity?: TeamActivityStatus;
-  avatar_color?: string;
-  avatar_icon?: string;
-  avatar_url?: string;
-  can_remove: boolean;
-  name: string;
-  note?: TeamTabPersonNote;
-  presence?: TeamTabPresence;
-  user_id: string;
-  you: boolean;
-}
-export interface TeamTabPresence {
-  line: string;
-  online: boolean;
-  tone: TeamTabPresenceTone;
 }
 export interface TeamTabSync {
   attention?: boolean;

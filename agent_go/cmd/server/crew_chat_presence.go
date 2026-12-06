@@ -9,24 +9,15 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Live presence ("Here now") for shared Crew chats (#4863). Kept purely in memory on the server and driven by active
 // SSE subscribers (events/stream) on both Mac relay streams and server chat streams; a short leave grace prevents
 // flicker on quick reconnects.
 
-type crewChatPresencePerson struct {
-	UserID      string `json:"user_id"`
-	Name        string `json:"name"`
-	AvatarURL   string `json:"avatar_url,omitempty"`
-	AvatarIcon  string `json:"avatar_icon,omitempty"`
-	AvatarColor string `json:"avatar_color,omitempty"`
-	Role        string `json:"role"` // "owner", "can_message", or "watching"
-}
-
-type crewChatPresencePayload struct {
-	People []crewChatPresencePerson `json:"people"`
-}
+type crewChatPresencePerson = apicontract.ChatPresencePerson
+type crewChatPresencePayload = apicontract.ChatPresencePayload
 
 type crewChatPresenceEntry struct {
 	person crewChatPresencePerson

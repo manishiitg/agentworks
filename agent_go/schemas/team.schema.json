@@ -1,5 +1,719 @@
 {
   "$defs": {
+    "ChatPresencePayload": {
+      "additionalProperties": false,
+      "properties": {
+        "people": {
+          "items": {
+            "$ref": "#/$defs/ChatPresencePerson"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "people"
+      ],
+      "type": "object"
+    },
+    "ChatPresencePerson": {
+      "additionalProperties": false,
+      "properties": {
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "owner",
+            "can_message",
+            "watching"
+          ],
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id",
+        "name",
+        "role"
+      ],
+      "type": "object"
+    },
+    "CrewDashboardsTab": {
+      "additionalProperties": false,
+      "properties": {
+        "can_change": {
+          "type": "boolean"
+        },
+        "empty": {
+          "$ref": "#/$defs/CrewDashboardsTabEmpty"
+        },
+        "filter": {
+          "type": "string"
+        },
+        "filters": {
+          "items": {
+            "$ref": "#/$defs/CrewDashboardsTabFilter"
+          },
+          "type": "array"
+        },
+        "intro": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/CrewDashboardsTabItem"
+          },
+          "type": "array"
+        },
+        "note": {
+          "type": "string"
+        },
+        "on_mac": {
+          "type": "boolean"
+        },
+        "put_online": {
+          "type": "boolean"
+        },
+        "workspace": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace",
+        "intro",
+        "can_change",
+        "filter",
+        "filters",
+        "items"
+      ],
+      "type": "object"
+    },
+    "CrewDashboardsTabEmpty": {
+      "additionalProperties": false,
+      "properties": {
+        "ask": {
+          "type": "string"
+        },
+        "example": {
+          "type": "string"
+        },
+        "kinds": {
+          "items": {
+            "$ref": "#/$defs/CrewDashboardsTabKind"
+          },
+          "type": "array"
+        },
+        "line": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "line"
+      ],
+      "type": "object"
+    },
+    "CrewDashboardsTabFilter": {
+      "additionalProperties": false,
+      "properties": {
+        "ask": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "count"
+      ],
+      "type": "object"
+    },
+    "CrewDashboardsTabItem": {
+      "additionalProperties": false,
+      "properties": {
+        "can_delete": {
+          "type": "boolean"
+        },
+        "can_share_team": {
+          "type": "boolean"
+        },
+        "from_team": {
+          "type": "boolean"
+        },
+        "group": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "dashboard",
+            "artifact",
+            "motion"
+          ],
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "team_shared": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "when": {
+          "type": "string"
+        },
+        "who": {
+          "type": "string"
+        },
+        "workspace": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "path",
+        "kind",
+        "line",
+        "who",
+        "group"
+      ],
+      "type": "object"
+    },
+    "CrewDashboardsTabKind": {
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "line"
+      ],
+      "type": "object"
+    },
+    "CrewShareAction": {
+      "additionalProperties": false,
+      "properties": {
+        "can_change": {
+          "type": "boolean"
+        },
+        "fixed": {
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "line": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "starts": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "who": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "title",
+        "inputs",
+        "on",
+        "can_change",
+        "starts",
+        "who"
+      ],
+      "type": "object"
+    },
+    "CrewShareActionsGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "hidden": {
+          "type": "boolean"
+        },
+        "line": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/CrewShareAction"
+          },
+          "type": "array"
+        },
+        "setup_ask": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "wizard_for": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "line",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "CrewShareAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "ask": {
+          "$ref": "#/$defs/CrewShareAsk"
+        },
+        "hint": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/TeamTabPerson"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "row": {
+          "$ref": "#/$defs/TeamTabAgent"
+        },
+        "team": {
+          "type": "string"
+        },
+        "team_key": {
+          "type": "string"
+        },
+        "team_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "name"
+      ],
+      "type": "object"
+    },
+    "CrewShareAsk": {
+      "additionalProperties": false,
+      "properties": {
+        "can_change": {
+          "type": "boolean"
+        },
+        "can_edit": {
+          "type": "boolean"
+        },
+        "change_ask": {
+          "type": "string"
+        },
+        "chat_level": {
+          "enum": [
+            "whole",
+            "summaries",
+            "private"
+          ],
+          "type": "string"
+        },
+        "chat_options": {
+          "items": {
+            "$ref": "#/$defs/CrewShareChatLevelOption"
+          },
+          "type": "array"
+        },
+        "chat_private": {
+          "type": "boolean"
+        },
+        "chat_share": {
+          "type": "string"
+        },
+        "copy_line": {
+          "type": "string"
+        },
+        "fixed": {
+          "type": "string"
+        },
+        "limits": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "needs_setup": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "rules_label": {
+          "type": "string"
+        },
+        "setup_ask": {
+          "type": "string"
+        },
+        "share": {
+          "type": "string"
+        },
+        "share_options": {
+          "items": {
+            "$ref": "#/$defs/CrewShareChatOption"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "on",
+        "can_change",
+        "title",
+        "line",
+        "summary",
+        "can_edit",
+        "chat_share",
+        "share",
+        "share_options",
+        "chat_level",
+        "chat_private",
+        "chat_options",
+        "rules_label",
+        "purpose",
+        "limits",
+        "needs_setup"
+      ],
+      "type": "object"
+    },
+    "CrewShareChatLevelOption": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "setup_ask": {
+          "type": "string"
+        },
+        "value": {
+          "enum": [
+            "whole",
+            "summaries",
+            "private"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label",
+        "line"
+      ],
+      "type": "object"
+    },
+    "CrewShareChatOption": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "setup_ask": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value",
+        "label",
+        "line"
+      ],
+      "type": "object"
+    },
+    "CrewShareOption": {
+      "additionalProperties": false,
+      "properties": {
+        "chips": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "key": {
+          "enum": [
+            "team"
+          ],
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "open": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "title",
+        "line",
+        "chips",
+        "status",
+        "on",
+        "open"
+      ],
+      "type": "object"
+    },
+    "CrewSharePage": {
+      "additionalProperties": false,
+      "properties": {
+        "actions_group": {
+          "$ref": "#/$defs/CrewShareActionsGroup"
+        },
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/CrewShareAgent"
+          },
+          "type": "array"
+        },
+        "agents_empty": {
+          "type": "string"
+        },
+        "agents_intro": {
+          "type": "string"
+        },
+        "agents_setup_ask": {
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/CrewShareOption"
+          },
+          "type": "array"
+        },
+        "shared_with_you": {
+          "items": {
+            "$ref": "#/$defs/CrewShareShared"
+          },
+          "type": "array"
+        },
+        "slack": {
+          "$ref": "#/$defs/CrewShareSlack"
+        },
+        "who_can_use": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "options",
+        "agents",
+        "agents_intro",
+        "who_can_use",
+        "actions_group",
+        "shared_with_you"
+      ],
+      "type": "object"
+    },
+    "CrewShareShared": {
+      "additionalProperties": false,
+      "properties": {
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/CrewShareSharedEntry"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "role",
+        "items"
+      ],
+      "type": "object"
+    },
+    "CrewShareSharedEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "agent_id": {
+          "type": "string"
+        },
+        "copy_line": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "overlaps": {
+          "items": {
+            "$ref": "#/$defs/TeamOverlap"
+          },
+          "type": "array"
+        },
+        "owner_id": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "terminal_agent_id": {
+          "type": "string"
+        },
+        "watch": {
+          "type": "boolean"
+        },
+        "work_context": {
+          "$ref": "#/$defs/SidebarWorkContext"
+        },
+        "working": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "line"
+      ],
+      "type": "object"
+    },
+    "CrewShareSlack": {
+      "additionalProperties": false,
+      "properties": {
+        "note": {
+          "type": "string"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/CrewShareSlackRule"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "rules",
+        "note"
+      ],
+      "type": "object"
+    },
+    "CrewShareSlackRule": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "line": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "allowed",
+        "line"
+      ],
+      "type": "object"
+    },
     "NeedTaskFile": {
       "additionalProperties": false,
       "properties": {
@@ -17,6 +731,49 @@
         "id",
         "name",
         "size"
+      ],
+      "type": "object"
+    },
+    "PairAttachment": {
+      "additionalProperties": false,
+      "properties": {
+        "file_base64": {
+          "type": "string"
+        },
+        "file_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "file_name",
+        "file_base64"
+      ],
+      "type": "object"
+    },
+    "PairQueuedMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "can_cancel": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "sender_label": {
+          "type": "string"
+        },
+        "started": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "message",
+        "sender_label",
+        "can_cancel"
       ],
       "type": "object"
     },
@@ -2282,6 +3039,63 @@
     "catch_up_badge": {
       "$ref": "#/$defs/TeamCatchUpBadge"
     },
+    "chat_presence_payload": {
+      "$ref": "#/$defs/ChatPresencePayload"
+    },
+    "chat_presence_person": {
+      "$ref": "#/$defs/ChatPresencePerson"
+    },
+    "crew_dashboards_tab": {
+      "$ref": "#/$defs/CrewDashboardsTab"
+    },
+    "crew_dashboards_tab_empty": {
+      "$ref": "#/$defs/CrewDashboardsTabEmpty"
+    },
+    "crew_dashboards_tab_filter": {
+      "$ref": "#/$defs/CrewDashboardsTabFilter"
+    },
+    "crew_dashboards_tab_item": {
+      "$ref": "#/$defs/CrewDashboardsTabItem"
+    },
+    "crew_dashboards_tab_kind": {
+      "$ref": "#/$defs/CrewDashboardsTabKind"
+    },
+    "crew_share_action": {
+      "$ref": "#/$defs/CrewShareAction"
+    },
+    "crew_share_actions_group": {
+      "$ref": "#/$defs/CrewShareActionsGroup"
+    },
+    "crew_share_agent": {
+      "$ref": "#/$defs/CrewShareAgent"
+    },
+    "crew_share_ask": {
+      "$ref": "#/$defs/CrewShareAsk"
+    },
+    "crew_share_chat_level_option": {
+      "$ref": "#/$defs/CrewShareChatLevelOption"
+    },
+    "crew_share_chat_option": {
+      "$ref": "#/$defs/CrewShareChatOption"
+    },
+    "crew_share_option": {
+      "$ref": "#/$defs/CrewShareOption"
+    },
+    "crew_share_page": {
+      "$ref": "#/$defs/CrewSharePage"
+    },
+    "crew_share_shared": {
+      "$ref": "#/$defs/CrewShareShared"
+    },
+    "crew_share_shared_entry": {
+      "$ref": "#/$defs/CrewShareSharedEntry"
+    },
+    "crew_share_slack": {
+      "$ref": "#/$defs/CrewShareSlack"
+    },
+    "crew_share_slack_rule": {
+      "$ref": "#/$defs/CrewShareSlackRule"
+    },
     "feed_item": {
       "$ref": "#/$defs/TeamFeedItem"
     },
@@ -2338,6 +3152,12 @@
     },
     "overview_tokens": {
       "$ref": "#/$defs/TeamOverviewTokens"
+    },
+    "pair_attachment": {
+      "$ref": "#/$defs/PairAttachment"
+    },
+    "pair_queued_message": {
+      "$ref": "#/$defs/PairQueuedMessage"
     },
     "pair_request": {
       "$ref": "#/$defs/TeamPairRequest"
@@ -2441,7 +3261,28 @@
     "tab_sync",
     "help_line",
     "catch_up_badge",
-    "tab_view"
+    "tab_view",
+    "crew_dashboards_tab_item",
+    "crew_dashboards_tab_filter",
+    "crew_dashboards_tab_kind",
+    "crew_dashboards_tab_empty",
+    "crew_dashboards_tab",
+    "crew_share_option",
+    "crew_share_chat_option",
+    "crew_share_chat_level_option",
+    "crew_share_ask",
+    "crew_share_action",
+    "crew_share_agent",
+    "crew_share_actions_group",
+    "crew_share_slack_rule",
+    "crew_share_slack",
+    "crew_share_shared_entry",
+    "crew_share_shared",
+    "crew_share_page",
+    "chat_presence_person",
+    "chat_presence_payload",
+    "pair_queued_message",
+    "pair_attachment"
   ],
   "title": "TeamSchema",
   "type": "object"
