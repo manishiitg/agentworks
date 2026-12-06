@@ -72,6 +72,15 @@ const agyShellRedirectReason = `This shell has no platform credentials, so this 
 // shell in Full mode. No single quotes: it is embedded in a python literal.
 const agyNativeShellOffReason = `The built-in shell is turned off in this chat. Run shell commands through the call_mcp_tool tool on the api-bridge MCP server (ServerName starting with agentworks-api-bridge) with ToolName execute_shell_command. File read and edit tools still work.`
 
+// Unreadable PDF/media reasons shown when read_file targets a file that Gemini
+// will reject with 400 INVALID_ARGUMENT and poison the conversation history.
+// No single quotes: embedded in python string literals.
+const (
+	agyReadEncryptedPDFReason = `Cannot read_file on a password-protected (encrypted) PDF: Gemini rejects encrypted PDFs with 400 INVALID_ARGUMENT and poisons this chat. Extract its text using python3 (pypdf/pymupdf) with the PDF password instead.`
+	agyReadMalformedPDFReason = `Cannot read_file on an empty or malformed PDF (missing %PDF- header): Gemini rejects it with 400 INVALID_ARGUMENT and poisons this chat. Inspect the file with a shell command or python3 instead.`
+	agyReadEmptyMediaReason   = `Cannot read_file on an empty (0-byte) media file: Gemini rejects empty media with 400 INVALID_ARGUMENT and poisons this chat. Check or regenerate the file first.`
+)
+
 // AGY has no --tools allowlist. Its PreToolUse hook is the execution gate:
 // mcp_only fails closed for every native tool except search_web; Full CLI
 // admits the CLI's native toolset alongside MCP. search_web is read-only and
@@ -93,7 +102,7 @@ func agyToolModeHookCommand(python, mode string, hostPorts ...string) string {
 	if agyFullNativeToolsMode(mode) && !nativeshell.Enabled() {
 		shellOff = "True"
 	}
-	program := `import json,sys,signal,re
+	program := `import json,sys,signal,re,os
 def timeout(_signum,_frame):
     raise TimeoutError("AGY hook input timed out")
 if hasattr(signal,"SIGALRM"):
@@ -112,6 +121,42 @@ allowed=isinstance(name,str) and bool(name) and (bridge or name=="search_web" or
 if ` + shellOff + ` and name in ("run_command","send_command_input"):
     print(json.dumps({"decision":"deny","reason":'` + agyNativeShellOffReason + `'}))
     sys.exit(0)
+if ` + fullEnabled + ` and name in ("read_file","view_file"):
+    args=call.get("args")
+    p=None
+    if isinstance(args,dict):
+        for k in ("Path","path","AbsolutePath","file_path"):
+            v=args.get(k)
+            if isinstance(v,str) and v.strip():
+                p=v.strip()
+                break
+    if p:
+        ext=os.path.splitext(p)[1].lower()
+        media_exts=(".png",".jpg",".jpeg",".webp",".gif",".bmp",".tif",".tiff",".heic",".mp3",".wav",".aac",".ogg",".flac",".m4a",".mp4",".mov",".webm",".mkv")
+        try:
+            if ext==".pdf" and os.path.isfile(p):
+                sz=os.path.getsize(p)
+                if sz==0:
+                    print(json.dumps({"decision":"deny","reason":'` + agyReadMalformedPDFReason + `'}))
+                    sys.exit(0)
+                with open(p,"rb") as f:
+                    head=f.read(65536)
+                    if b"%PDF-" not in head[:1024]:
+                        print(json.dumps({"decision":"deny","reason":'` + agyReadMalformedPDFReason + `'}))
+                        sys.exit(0)
+                    if sz>262144:
+                        f.seek(-262144,2)
+                        tail=f.read(262144)
+                    else:
+                        tail=head+f.read()
+                if re.search(rb"/Encrypt\s+(?:\d+\s+\d+\s+R|<<)",head) or re.search(rb"/Encrypt\s+(?:\d+\s+\d+\s+R|<<)",tail):
+                    print(json.dumps({"decision":"deny","reason":'` + agyReadEncryptedPDFReason + `'}))
+                    sys.exit(0)
+            elif ext in media_exts and os.path.isfile(p) and os.path.getsize(p)==0:
+                print(json.dumps({"decision":"deny","reason":'` + agyReadEmptyMediaReason + `'}))
+                sys.exit(0)
+        except Exception:
+            pass
 if ` + fullEnabled + ` and name=="run_command":
     args=call.get("args")
     command=args.get("CommandLine") if isinstance(args,dict) else None
