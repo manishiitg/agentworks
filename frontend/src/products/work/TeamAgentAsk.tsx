@@ -690,7 +690,7 @@ function TeammateChatAskAbout({target,address,name,person,online,enabled,canAsk,
  }
  const earlierButton=!above&&answers.length>0?<button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={()=>setEarlierOpen(true)}>Earlier answers ({answers.length})</button>:undefined
  const top=(todoBar||earlierButton)?<>{todoBar}{earlierButton&&<div className="mb-1 flex justify-end px-0.5">{earlierButton}</div>}</>:undefined
- const chip=<>{boxActions}<span className="truncate px-1 text-[11px] text-muted-foreground" title={`Answered by your ${helper.name}`}>{name} isn&apos;t interrupted</span></>
+ const chip=<>{boxActions}<span className="truncate px-1 text-[11px] text-muted-foreground" title={`Not a live chat with ${name}: your ${helper.name} answers from what ${name} already said, so ${name} isn't interrupted. Ask to pair to chat live.`}>Not a live chat · answered from what it already said</span></>
  return <AgentAskThread target={target} address={helper.address} label={`Ask about ${name}'s work`} scope={scope} thread={`quick:${helper.address}`} enabled={enabled} sender={helper.name}
   top={top} chip={chip} beforeSend={pairAction} placeholder={online===false?`Ask about ${name}'s work… (answered from the saved copy)`:`Ask about ${name}'s work…`}
   wrap={question=>buildAskAboutPrompt(person,name,address||'',question)} note={note} onSent={sent} above={above}/>
