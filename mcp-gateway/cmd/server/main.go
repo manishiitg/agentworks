@@ -81,10 +81,12 @@ func validateExposure(bind, publicURL string) error {
 	// The service and its local debugging OAuth must stay private. Managed
 	// installations publish the product's SSO-bound /api/vault/mcp endpoint.
 	if !loopbackURL(publicURL) {
+		log.Printf("[VAULT] event=startup_refused reason=non_loopback_public_url")
 		return errors.New("Vault service must stay private; publish the product /api/vault/mcp endpoint")
 	}
 	ip := net.ParseIP(bind)
 	if bind != "localhost" && (ip == nil || !ip.IsLoopback()) {
+		log.Printf("[VAULT] event=startup_refused reason=non_loopback_bind")
 		return errors.New("Vault service must bind to loopback")
 	}
 	return nil
@@ -104,7 +106,7 @@ func localAdminToken(stateDir string) (string, error) {
 		return "", err
 	}
 	defer os.Remove(f.Name())
-	if err := f.Chmod(0600); err != nil {
+	if err := store.ProtectPrivateFile(f.Name()); err != nil {
 		f.Close()
 		return "", err
 	}
@@ -119,6 +121,9 @@ func localAdminToken(stateDir string) (string, error) {
 	if err := os.Rename(f.Name(), path); err != nil {
 		return "", err
 	}
+	if err := store.ProtectPrivateFile(path); err != nil {
+		return "", err
+	}
 	log.Printf("gateway: local admin token written to %s", path)
 	return token, nil
 }
@@ -128,6 +133,9 @@ func run() (runErr error) {
 	publicURL := env("GATEWAY_PUBLIC_URL", "http://127.0.0.1:"+port)
 	stateDir := env("GATEWAY_STATE_DIR", filepath.Join(".", "var"))
 	if err := os.MkdirAll(stateDir, 0700); err != nil {
+		return err
+	}
+	if err := store.ProtectPrivateDir(stateDir); err != nil {
 		return err
 	}
 	humanToken := os.Getenv("GATEWAY_HUMAN_TOKEN")

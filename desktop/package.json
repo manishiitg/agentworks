@@ -116,6 +116,10 @@
           "to": "workspace-server.exe"
         },
         {
+          "from": "resources/win/agentworks-vault.exe",
+          "to": "agentworks-vault.exe"
+        },
+        {
           "from": "resources/win/bin",
           "to": "bin"
         }

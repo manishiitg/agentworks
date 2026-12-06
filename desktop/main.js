@@ -1126,9 +1126,6 @@ function spawnWorkspace(userDataPath, ports) {
 // Reserve distinct agent, workspace, and Vault ports up front before spawning
 // Workspace and Vault in parallel so a busy default port cannot cause a clash.
 async function planLocalPorts() {
-  if (process.platform === 'win32') {
-    return { agent: AGENT_PORT, workspace: WORKSPACE_PORT, vault: 0, moved: false };
-  }
   const settings = loadSettings();
   const ports = await localPorts(settings.localPorts);
   if (settings.localPorts?.agent !== ports.agent || settings.localPorts?.vault !== ports.vault) {
@@ -1154,14 +1151,14 @@ async function startLocalServers(userDataPath) {
   await spawnAgent(userDataPath, ports);
 }
 
-// Every Mac runs its own Vault (owner, 5 Nov). The agent and Vault keep the
-// ports they used last time; when one is busy a free one is saved instead and
-// the person is told that an app signed in through Vault may need signing in again.
+// Every local desktop installation runs its own Vault on loopback (127.0.0.1).
+// The agent and Vault keep the ports they used last time; when one is busy a
+// free one is saved instead and the person is told that an app signed in through
+// Vault may need signing in again.
 async function spawnVault(userDataPath, ports) {
-  // The Windows app does not ship Vault yet (Windows comes later): it runs without one, as before.
-  if (process.platform === 'win32') return;
   const bin = getBinaryPath('agentworks-vault');
   if (!fs.existsSync(bin)) {
+    diagLog(`[VAULT] event=start_refused reason=binary_missing platform=${process.platform}`);
     throw new Error(`Vault binary not found at ${bin}. Run desktop/dev-setup.sh to build it.`);
   }
   const resolvedPorts = ports || await planLocalPorts();

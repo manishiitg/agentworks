@@ -54,6 +54,9 @@ func openSQLiteAuditMode(path string, retention time.Duration, maxBytes int64, m
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
+	if err := ProtectPrivateDir(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
 	if info, err := os.Lstat(path); err == nil && (info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular()) {
 		return nil, errors.New("audit database must be a regular file")
 	}
@@ -62,7 +65,7 @@ func openSQLiteAuditMode(path string, retention time.Duration, maxBytes int64, m
 		return nil, err
 	}
 	f.Close()
-	if err = os.Chmod(path, 0600); err != nil {
+	if err = ProtectPrivateFile(path); err != nil {
 		return nil, err
 	}
 	leaseDB, lease, err := acquireStoreLease(path + ".lock")

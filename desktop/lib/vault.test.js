@@ -7,7 +7,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 
-const { localPorts, freePort, vaultState, vaultEnv, startVault } = require('./vault');
+const { localPorts, freePort, vaultState, vaultEnv, startVault, parseWindowsUserSID, windowsIcaclsArgs } = require('./vault');
 const { createBoundedLogWriter } = require('./boundedLog');
 
 function listenOn(port) {
@@ -81,7 +81,7 @@ test('localPorts reserves distinct agent, workspace, and Vault ports even when d
   assert.equal(res.moved, false);
 });
 
-test('startVault spawns Vault once without GATEWAY_BOOTSTRAP_ONLY, waits for /healthz, and logs output', async () => {
+test('startVault spawns Vault once without GATEWAY_BOOTSTRAP_ONLY, waits for /healthz, and logs output', { skip: process.platform === 'win32' }, async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'awvault-'));
   try {
     const port = await freePort(48200);
@@ -196,9 +196,63 @@ test('vaultState and vaultEnv strip inherited gateway vars and keep private perm
       docsDir: '/tmp/docs',
     });
     assert.equal(env.GATEWAY_PORT, '45680');
+    assert.equal(env.GATEWAY_BIND, '127.0.0.1');
+    assert.equal(env.GATEWAY_PUBLIC_URL, 'http://127.0.0.1:45680');
     assert.equal(env.GATEWAY_PRODUCT_URL, 'http://127.0.0.1:45678');
     assert.equal(env.VAULT_OLD, undefined);
     assert.equal(env.CAPLAYER_X, undefined);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Windows vaultState applies owner-only DACL via icacls before writing token bytes and refuses on ACL error', () => {
+  assert.equal(parseWindowsUserSID('"DESKTOP\\alice","S-1-5-21-100-200-300-1001"\r\n'), 'S-1-5-21-100-200-300-1001');
+  assert.throws(() => parseWindowsUserSID('"DESKTOP\\alice","bad-sid"'), /SID/);
+
+  const dirArgs = windowsIcaclsArgs('C:\\state\\vault', 'S-1-5-21-1-2-3-1001', true);
+  assert.deepEqual(dirArgs, [
+    'C:\\state\\vault',
+    '/inheritance:r',
+    '/grant:r',
+    '*S-1-5-18:(OI)(CI)F',
+    '*S-1-5-32-544:(OI)(CI)F',
+    '*S-1-5-21-1-2-3-1001:(OI)(CI)F',
+  ]);
+  assert.equal(dirArgs.some(a => /Everyone|Users|S-1-1-0|S-1-5-32-545/i.test(a)), false);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'awvault-win-'));
+  try {
+    const calls = [];
+    const tokenSizesAtAcl = [];
+    const state = vaultState(dir, {
+      platform: 'win32',
+      execFileSync: (cmd, args) => {
+        calls.push([cmd, args]);
+        if (cmd === 'whoami') return '"HOST\\owner","S-1-5-21-111-222-333-1001"\r\n';
+        if (cmd === 'icacls' && args[0].endsWith('service-token')) {
+          tokenSizesAtAcl.push(fs.statSync(args[0]).size);
+        }
+        return '';
+      },
+    });
+    assert.equal(tokenSizesAtAcl[0], 0, 'token file must be empty when owner-only ACL is applied');
+    assert.equal(fs.readFileSync(state.tokenFile, 'utf8').length, 64);
+    const icaclsCalls = calls.filter(([cmd]) => cmd === 'icacls');
+    assert.equal(icaclsCalls.length, 2);
+    assert.ok(icaclsCalls[0][1].includes('/inheritance:r'));
+    assert.ok(icaclsCalls[1][1].includes('*S-1-5-21-111-222-333-1001:F'));
+
+    // Failing ACL must stop token creation (fail closed).
+    const failDir = path.join(dir, 'fail');
+    assert.throws(() => vaultState(failDir, {
+      platform: 'win32',
+      execFileSync: (cmd) => {
+        if (cmd === 'whoami') return '"HOST\\owner","S-1-5-21-111-222-333-1001"\r\n';
+        throw new Error('icacls denied');
+      },
+    }), /icacls denied/);
+    assert.equal(fs.existsSync(path.join(failDir, 'vault', 'service-token')), false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
