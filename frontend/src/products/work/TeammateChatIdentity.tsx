@@ -62,9 +62,8 @@ export function rankOwnAskAgents(agents:TeamTabAgent[]|undefined,viewer?:string)
 
 export type TeammateChatIdentityData = NonNullable<ReturnType<typeof useTeammateChatIdentity>>
 
-/** Identity header for a teammate's agent (owner, 6 Dec, #6003/#6012/#6014/#6059): back, avatar + never-squished name +
- * short status/purpose, conflict overlap chip, and Summarize · Fork at the right. Asking about the chat and Ask to
- * pair live in the bottom box (#6065). */
+/** Identity header for a teammate's agent (owner, 6 Dec, #6003/#6012/#6065/#6071): back, avatar + never-squished name +
+ * short status/purpose and conflict overlap chip only. Summarize, Fork and Ask to pair live at the box. */
 export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  const identity=useTeammateChatIdentity(tabId)
  const tabs=useChatStore(state=>state.chatTabs)
@@ -86,12 +85,12 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
   {project&&<button type="button" aria-label={back?`Back to ${back.name}`:'Back'} title={back?`Back to ${back.name}`:'Back'} onClick={()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project})} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
   <TeammateAgentIdentity identity={identity}/>
   {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch} hasOwnAgent={identity.own.length>0}/>}
-  {tabId&&<TeammateHeaderActions tabId={tabId} identity={identity}/>}
  </div>
 }
 
-/** Summarize · Fork at the right of the teammate header (#6059, #6065): they read or copy this chat, never message it. */
-function TeammateHeaderActions({tabId,identity}:{tabId:string;identity:TeammateChatIdentityData}) {
+/** Summarize · Fork at the box (owner, 6 Dec, #6071): Summarize is a ready-made question your own agent answers from
+ * this chat (same panel and Earlier list as your own questions); Fork copies the agent when the server allows it. */
+export function TeammateBoxActions({tabId,identity}:{tabId:string;identity:TeammateChatIdentityData}) {
  const canSummarize=!identity.hidden&&identity.readable&&Boolean(identity.ask.address)
  if(!canSummarize&&!identity.fork)return null
  const summarize=()=>{
@@ -101,17 +100,17 @@ function TeammateHeaderActions({tabId,identity}:{tabId:string;identity:TeammateC
   }
   window.dispatchEvent(new CustomEvent(CATCH_ME_UP_EVENT,{detail:{tabId}}))
  }
- const btn='inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
- return <span className="ml-auto flex shrink-0 items-center gap-0.5">
+ const btn='inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+ return <span className="flex shrink-0 items-center gap-0.5">
   {canSummarize&&<button type="button" onClick={summarize} aria-label={`Summarize ${identity.name}`} title={`Summarize what ${identity.name} is working on. ${identity.name} isn't interrupted`} className={btn}>
-   <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0"/>
+   <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0"/>
    <span>Summarize</span>
   </button>}
   {identity.fork&&<ForkTeammateAgent target={identity.fork.target} agent={identity.fork.agent} name={identity.name} label="Fork" size="xs"/>}
  </span>
 }
 
-/** Ask to pair beside Send in a teammate's chat (#6014, #6065); Summarize and Fork sit in the header. */
+/** Ask to pair beside Send in a teammate's chat (#6014, #6065). */
 export function TeammateComposerActions({identity}:{identity:TeammateChatIdentityData}) {
  const canPair=!identity.canPairWrite&&identity.inTeam&&!identity.terminal&&Boolean(identity.ask.target)&&Boolean(identity.agentId)
  if(!canPair||!identity.ask.target||!identity.agentId)return null

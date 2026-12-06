@@ -20,8 +20,7 @@ import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIden
 import { createUserMessageEvent, withoutOptimisticUserMessage } from '../../utils/chatSubmitHelpers'
 import { clientMessageEventId } from '../../utils/clientMessageIdentity'
 import { crewPairCancelQueued, crewPairManage, crewPairQueue, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget, type WorkContext } from './teamApi'
-import { CATCH_ME_UP_EVENT, TeammateComposerActions, useTeammateChatIdentity } from './TeammateChatIdentity'
-import { ForkTeammateAgent } from './ForkTeammateAgent'
+import { CATCH_ME_UP_EVENT, TeammateBoxActions, TeammateComposerActions, useTeammateChatIdentity } from './TeammateChatIdentity'
 import { formatWorkContextSummary } from './WorkContextChip'
 import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
 import { TID } from '../../testids'
@@ -568,11 +567,12 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  }, [tabId, identity?.workContext]) // eslint-disable-line react-hooks/exhaustive-deps
 
  if(!identity)return null
- const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,fork,sessionId}=identity
- const forkAction = fork ? <ForkTeammateAgent compact target={fork.target} agent={fork.agent} name={name} /> : undefined
+ const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,sessionId}=identity
  const hasComposerActions = Boolean(!canPairWrite && identity.inTeam && !identity.terminal && ask.target && agentId)
  const composerActions = hasComposerActions ? <TeammateComposerActions identity={identity} /> : undefined
  const todoBar = sessionId ? <TodoBar key={sessionId} sessionId={sessionId} busy={Boolean(working)} /> : undefined
+ // Summarize · Fork at the box (#6071): in the box when not paired, on the Pairing row when paired.
+ const boxActions = <TeammateBoxActions tabId={tabId} identity={identity} />
  const canPairLive = Boolean(canPairWrite && !pairRevokedNow && online !== false && ask.target && agentId)
  if (canPairLive && ask.target && agentId) {
   return <>
@@ -588,10 +588,9 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
       if (ask.address) keepQuickAnswerOpen(ask.address, null)
      }}
      onEarlier={() => {}}
-     extraAction={forkAction}
     />
    )}
-   <TeamPairComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} keepOpen={Boolean(identity.pair?.keep_open)} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at} actions={composerActions}
+   <TeamPairComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} keepOpen={Boolean(identity.pair?.keep_open)} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at} actions={boxActions}
     onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
      const isPrivate = code === 'pair_ended_private' || !identity.inTeam
@@ -624,7 +623,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    <span className="min-w-0 flex-1 font-medium">{activePairEnded.message}</span>
    <button type="button" onClick={() => setPairEnded(null)} className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground">Dismiss</button>
   </div>}
-  <TeammateChatAskAbout target={ask.target} address={ask.address} name={name} person={person} online={online} enabled={ask.enabled} canAsk={canQuick && !identity.hidden} privateChat={Boolean(identity.hidden || !readable)} own={own} project={identity.project} scope={`${tabId}:${ask.address||''}`} note={offlinePairNote || note} quickRefresh={quickRefresh} extraQuickAction={forkAction} pairAction={composerActions} todoBar={todoBar}/>
+  <TeammateChatAskAbout target={ask.target} address={ask.address} name={name} person={person} online={online} enabled={ask.enabled} canAsk={canQuick && !identity.hidden} privateChat={Boolean(identity.hidden || !readable)} own={own} project={identity.project} scope={`${tabId}:${ask.address||''}`} note={offlinePairNote || note} quickRefresh={quickRefresh} pairAction={composerActions} boxActions={boxActions} todoBar={todoBar}/>
  </>
 }
 
@@ -637,7 +636,7 @@ function buildAskForMePrompt(person: string, name: string, address: string, ques
 /** Ask from the Team panel and terminal views (owner, 6 Dec, #6067: messages are for agents). Your own agent (self)
  * is messaged directly. A teammate's agent is asked by one of your own In-team agents, which brings the answer back
  * here; with none of yours in the Team, there is nothing to ask with. */
-export function TeammateAsk({target,address,name,person='',where,online,enabled,scope,agent,answersAbove,note,self=false,own=[]}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;answersAbove?:boolean;note?:string;self?:boolean;own?:OwnAskAgent[]}) {
+export function TeammateAsk({target,address,name,person='',where,online,enabled,scope,agent,answersAbove,note,self=false,own=[],actions,beforeSend}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;answersAbove?:boolean;note?:string;self?:boolean;own?:OwnAskAgent[];actions?:ReactNode;beforeSend?:ReactNode}) {
  const offline=online===false
  if(self){
   const placeholder=offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers ${answersAbove?'in its chat above':'here'}.`
@@ -649,10 +648,14 @@ export function TeammateAsk({target,address,name,person='',where,online,enabled,
  const helper=own[0]
  if(!helper)return <div className={note?'flex min-h-0 flex-1 flex-col':''}>
   {note&&<p role="note" className="flex flex-1 items-center justify-center px-4 py-3 text-center text-sm text-muted-foreground">{note}</p>}
-  <p role="status" className="mx-3 my-3 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-foreground">To ask {name}, share one of your own agents with this Team. Your agent asks it for you and brings back the answer.</p>
+  <div role="status" className="mx-3 my-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-foreground">
+   <span className="min-w-0 flex-1">To ask {name}, share one of your own agents with this Team. Your agent asks it for you and brings back the answer.</span>
+   {actions}{beforeSend}
+  </div>
  </div>
- const chip=<span className="truncate px-1 text-[11px] text-muted-foreground" title={`Your ${helper.name} asks ${name} and brings back the answer`}>Your agent asks it for you</span>
- return <AgentAskThread target={target} address={helper.address} label={`Ask ${name}`} scope={scope} thread={`relay:${helper.address}`} enabled={enabled&&!!address} sender={helper.name} chip={chip}
+ // Fork sits with the box controls and Ask to pair beside Send (owner, 6 Dec, #6071).
+ const chip=<>{actions}<span className="truncate px-1 text-[11px] text-muted-foreground" title={`Your ${helper.name} asks ${name} and brings back the answer`}>Your agent asks it for you</span></>
+ return <AgentAskThread target={target} address={helper.address} label={`Ask ${name}`} scope={scope} thread={`relay:${helper.address}`} enabled={enabled&&!!address} sender={helper.name} chip={chip} beforeSend={beforeSend}
   placeholder={offline?`Ask ${name}… (it answers when it's back online)`:`Ask ${name}…`} wrap={question=>buildAskForMePrompt(person,name,address||'',question)} note={note}>
   {!enabled?`You can't ask ${name} right now.`:undefined}
  </AgentAskThread>
@@ -661,7 +664,7 @@ export function TeammateAsk({target,address,name,person='',where,online,enabled,
 /** Not-paired box in a teammate's chat (owner, 6 Dec, #6065): asks about the chat through your own In-team agent
  * (picked silently: own is ranked ready + used first). Answers and Summarize show in the panel above, kept by this
  * agent's address so a Team view reload that briefly drops it doesn't close them. Ask to pair sits beside Send. */
-function TeammateChatAskAbout({target,address,name,person,online,enabled,canAsk,privateChat,own,project,scope,note,quickRefresh,extraQuickAction,pairAction,todoBar}:{target?:TeamTarget;address?:string;name:string;person:string;online?:boolean;enabled:boolean;canAsk:boolean;privateChat:boolean;own:OwnAskAgent[];project?:string;scope:string;note?:string;quickRefresh:number;extraQuickAction?:ReactNode;pairAction?:ReactNode;todoBar?:ReactNode}) {
+function TeammateChatAskAbout({target,address,name,person,online,enabled,canAsk,privateChat,own,project,scope,note,quickRefresh,pairAction,boxActions,todoBar}:{target?:TeamTarget;address?:string;name:string;person:string;online?:boolean;enabled:boolean;canAsk:boolean;privateChat:boolean;own:OwnAskAgent[];project?:string;scope:string;note?:string;quickRefresh:number;pairAction?:ReactNode;boxActions?:ReactNode;todoBar?:ReactNode}) {
  const helper=canAsk?own[0]:undefined
  const about=useRef(address||'');if(address)about.current=address
  const [answers,setAnswers]=useState<QuickAnswerItem[]>(()=>about.current?quickAnswers(about.current):[])
@@ -675,18 +678,19 @@ function TeammateChatAskAbout({target,address,name,person,online,enabled,canAsk,
   setAnswers(saveQuickAnswer(about.current,item));setOpenAnswer(item);setEarlierOpen(false)
  }
  const above=earlierOpen&&answers.length?<QuickAnswerHistory name={name} items={answers} onOpen={item=>{setOpenAnswer(item);setEarlierOpen(false)}} onClose={dismiss}/>
-  :openAnswer?<QuickAnswerPanel target={target} read={teamAgentMail} name={name} item={openAnswer} earlier={answers.length} onDismiss={dismiss} onEarlier={()=>setEarlierOpen(true)} extraAction={extraQuickAction}/>:undefined
+  :openAnswer?<QuickAnswerPanel target={target} read={teamAgentMail} name={name} item={openAnswer} earlier={answers.length} onDismiss={dismiss} onEarlier={()=>setEarlierOpen(true)}/>:undefined
  if(!helper){
   // Nothing to ask with: a private chat can only be paired; otherwise you need one of your agents in this Team.
   return <>{above}<div role="status" className="mx-3 my-3 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-foreground">
    <span className="min-w-0 flex-1">{privateChat?`${person||'The owner'} keeps this chat private. Ask to pair to talk in it.`:'To ask about this chat, share one of your own agents with this Team.'}</span>
    {!privateChat&&project&&<button type="button" onClick={()=>openAppProduct({surface:'work',id:project})} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted">Go to my agents</button>}
+   {boxActions}
    {pairAction}
   </div></>
  }
  const earlierButton=!above&&answers.length>0?<button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={()=>setEarlierOpen(true)}>Earlier answers ({answers.length})</button>:undefined
  const top=(todoBar||earlierButton)?<>{todoBar}{earlierButton&&<div className="mb-1 flex justify-end px-0.5">{earlierButton}</div>}</>:undefined
- const chip=<span className="truncate px-1 text-[11px] text-muted-foreground" title={`Answered by your ${helper.name}`}>Answered from its chat · {name} isn&apos;t interrupted</span>
+ const chip=<>{boxActions}<span className="truncate px-1 text-[11px] text-muted-foreground" title={`Answered by your ${helper.name}`}>{name} isn&apos;t interrupted</span></>
  return <AgentAskThread target={target} address={helper.address} label={`Ask about ${name}'s work`} scope={scope} thread={`quick:${helper.address}`} enabled={enabled} sender={helper.name}
   top={top} chip={chip} beforeSend={pairAction} placeholder={online===false?`Ask about ${name}'s work… (answered from the saved copy)`:`Ask about ${name}'s work…`}
   wrap={question=>buildAskAboutPrompt(person,name,address||'',question)} note={note} onSent={sent} above={above}/>

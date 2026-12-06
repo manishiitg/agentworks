@@ -68,13 +68,25 @@ it('keeps hidden teammate journals private and asks the agent through my own age
   vi.mocked(teamRequest).mockReset()
   f.team = { view: { team: { on: true }, agents: [{ id: 'terminal', name: 'Helper', owner_name: 'Colleague', chat_share: 'agent' }], reachable: [{ agent_id: 'terminal', address: 'agent:colleague/helper' }] } }
   await act(async () => root.render(<TerminalConversation selection={{ ...selection, owner: false }} />))
-  expect(host.textContent).toContain("Colleague shares this agent, not the chat")
+  expect(host.textContent).toContain("Colleague shares this agent, not its chat")
   expect(host.querySelector('textarea')).toBeNull()
   f.team.view.agents.push({ id: 'mine', name: 'My agent', mine: true, in_team: true, address: 'agent:owner/mine' })
   await act(async () => root.render(<TerminalConversation selection={{ ...selection, owner: false }} key="with-own" />))
   expect(vi.mocked(teamRequest)).not.toHaveBeenCalled()
   expect(host.querySelector('textarea')?.disabled).toBe(false)
   expect(host.querySelector('[role="dialog"]')).toBeNull()
+})
+
+// #6071: a Summaries-only agent shows only its lines from today's daily Team summary, never its chat.
+it('shows a Summaries-only agent its Today lines from the daily summary and never reads its chat', async () => {
+  vi.mocked(teamRequest).mockReset()
+  vi.mocked(teamRequest).mockResolvedValue({ digest_briefing: { people: [{ name: 'Colleague', items: [{ agent: 'Helper', status: 'done', text: 'Shipped the login fix' }, { agent: 'Other', text: 'Not this agent' }] }] } } as any)
+  f.team = { view: { team: { on: true }, agents: [{ id: 'terminal', name: 'Helper', owner_name: 'Colleague', chat_share: 'summaries' }], reachable: [{ agent_id: 'terminal', address: 'agent:colleague/helper' }] } }
+  await act(async () => root.render(<TerminalConversation selection={{ ...selection, owner: false, kind: 'app' }} />))
+  await act(async () => {})
+  expect(host.querySelector('[aria-label="Today"]')?.textContent).toContain('Shipped the login fix')
+  expect(host.textContent).not.toContain('Not this agent')
+  expect(vi.mocked(teamRequest).mock.calls.map(call => call[1])).toEqual(['/digest'])
 })
 
 it('does not accept native text from a request finished after the account changed', async () => {

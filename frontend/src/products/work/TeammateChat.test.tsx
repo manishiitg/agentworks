@@ -9,7 +9,8 @@ const render=async()=>act(async()=>root.render(<TeamAgentAsk tabId="watch"/>))
 const textbox=()=>host.querySelector('textarea')!
 const type=async(value:string)=>act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(textbox(),value);textbox().dispatchEvent(new Event('input',{bubbles:true}))})
 import { openTeammateAgent } from './openTeammateAgent'
-import { TeammateChatIdentity } from './TeammateChatIdentity'
+import { TeammateBoxActions, TeammateChatIdentity, useTeammateChatIdentity } from './TeammateChatIdentity'
+function BoxActions({tabId}:{tabId:string}){const identity=useTeammateChatIdentity(tabId);return identity?<TeammateBoxActions tabId={tabId} identity={identity}/>:null}
 import { TeamAgentAsk, TeammateAsk } from './TeamAgentAsk'
 import { useChatShareLines } from './ChatEmptyState'
 import { useCrewWorksElsewhere } from './CrewWorksElsewhere'
@@ -123,11 +124,13 @@ it('offers Fork only when the server allows it and shows a later Hidden refusal 
  f.team={target:{project:'remote-crew',connection:'saved',localProject:'crew'},view:{agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',in_team:true,chat_share:'agent'}]}}
  const request=vi.fn().mockResolvedValue({ok:false,json:async()=>({error:{message:"This chat is hidden. You can't fork it."}})})
  vi.stubGlobal('fetch',request)
- // Fork sits in the teammate header (#6059).
- await act(async()=>root.render(<TeammateChatIdentity tabId="watch"/>))
+ // Fork sits at the box, never in the header (#6071).
+ await act(async()=>root.render(<BoxActions tabId="watch"/>))
  expect(host.querySelector('[aria-label="Fork Peer agent to my Mac"]')).toBeNull()
  f.team.view.agents[0]={...f.team.view.agents[0],can_fork:true}
- await act(async()=>root.render(<TeammateChatIdentity tabId="watch" key="allowed"/>))
+ await act(async()=>root.render(<TeammateChatIdentity tabId="watch" key="header"/>))
+ expect(host.querySelector('[aria-label="Fork Peer agent to my Mac"]')).toBeNull()
+ await act(async()=>root.render(<BoxActions tabId="watch" key="allowed"/>))
  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Fork Peer agent to my Mac"]')!.click())
  expect(request).not.toHaveBeenCalled()
  const submit=()=>[...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button=>button.textContent==='Fork to my Mac')!
