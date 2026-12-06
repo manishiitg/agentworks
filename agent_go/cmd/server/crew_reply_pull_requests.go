@@ -40,6 +40,21 @@ type linkedPullRequest struct {
 	Title      string `json:"title,omitempty"`
 	Branch     string `json:"branch,omitempty"`
 	State      string `json:"state"` // open, merged or closed
+	Files      int    `json:"files,omitempty"`
+	Additions  int    `json:"additions,omitempty"`
+	Deletions  int    `json:"deletions,omitempty"`
+}
+
+func githubPullRequestStats(ctx context.Context, token, repo string, number int) (files, additions, deletions int, ok bool) {
+	var detail struct {
+		Changed   int `json:"changed_files"`
+		Additions int `json:"additions"`
+		Deletions int `json:"deletions"`
+	}
+	if !githubGET(ctx, token, "/repos/"+repo+"/pulls/"+strconv.Itoa(number), &detail) {
+		return 0, 0, 0, false
+	}
+	return detail.Changed, detail.Additions, detail.Deletions, true
 }
 
 // replyTurnToolTexts returns each tool call's arguments and result as one
@@ -292,12 +307,23 @@ func (api *StreamingAPI) linkTurnPullRequests(snapshot *crewTurnSnapshot, roots 
 			if pr.Body != "" {
 				prBodies[key] = pr.Body
 			}
-			linked = append(linked, linkedPullRequest{Repository: name, Number: pr.Number, URL: pr.URL, Title: pr.Title, Branch: pr.Head.Ref, State: state})
+			files, additions, deletions, statsOK := githubPullRequestStats(ctx, token, name, pr.Number)
+			if !statsOK {
+				log.Printf("[REPLY_PR] session=%s execution=%s repo=%s pr=%d stats=unavailable", snapshot.sessionID, snapshot.executionID, name, pr.Number)
+			}
+			linked = append(linked, linkedPullRequest{
+				Repository: name, Number: pr.Number, URL: pr.URL, Title: pr.Title, Branch: pr.Head.Ref, State: state,
+				Files: files, Additions: additions, Deletions: deletions,
+			})
 		}
 	}
 	names := make([]string, 0, len(linked))
 	for _, pr := range linked {
-		names = append(names, pr.Repository+"#"+strconv.Itoa(pr.Number)+":"+pr.State)
+		entry := pr.Repository + "#" + strconv.Itoa(pr.Number) + ":" + pr.State
+		if pr.Files > 0 {
+			entry += "(" + strconv.Itoa(pr.Files) + "f +" + strconv.Itoa(pr.Additions) + "/-" + strconv.Itoa(pr.Deletions) + ")"
+		}
+		names = append(names, entry)
 	}
 	log.Printf("[REPLY_PR] session=%s execution=%s repos=%s updated_in_turn=%d linked=%s start_sequence=%d end_sequence=%d", snapshot.sessionID, snapshot.executionID, strings.Join(repos, ","), candidates, firstNonEmptyString(strings.Join(names, ","), "none"), snapshot.startSequence, end)
 	api.captureTurnWorkContext(ctx, snapshot, roots, end, linked, prBodies, token)

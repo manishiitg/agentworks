@@ -61,7 +61,18 @@ const boundReply = (replies: PollingEvent[], event: PollingEvent, data: Record<s
 
 // A pull request the server linked to a turn because the turn's own tool
 // calls opened or pushed to it (no file change needed).
-export type ReplyLinkedPullRequest = { repository: string; number: number; url: string; title?: string; branch?: string; state: string }
+export type ReplyLinkedPullRequest = {
+  repository: string
+  number: number
+  url: string
+  title?: string
+  branch?: string
+  state: string
+  workspace_path?: string
+  files?: number
+  additions?: number
+  deletions?: number
+}
 
 export function replyPullRequestsByMessage(events: PollingEvent[], replyIds: ReadonlySet<string>): Map<string, ReplyLinkedPullRequest[]> {
   const replies = normalizeTranscriptChunkEvents(events).filter(event => replyIds.has(event.id))
@@ -71,7 +82,13 @@ export function replyPullRequestsByMessage(events: PollingEvent[], replyIds: Rea
     const data = event.data?.data as Record<string, unknown> | undefined
     if (!data || !Array.isArray(data.pull_requests) || typeof data.start_sequence !== 'number' || typeof data.end_sequence !== 'number') continue
     const reply = boundReply(replies, event, data)
-    if (reply) result.set(reply.id, data.pull_requests as ReplyLinkedPullRequest[])
+    const workspacePath = typeof data.workspace_path === 'string' && data.workspace_path ? data.workspace_path : undefined
+    if (reply) {
+      result.set(
+        reply.id,
+        (data.pull_requests as ReplyLinkedPullRequest[]).map(pr => (workspacePath && !pr.workspace_path ? { ...pr, workspace_path: workspacePath } : pr)),
+      )
+    }
   }
   return result
 }
