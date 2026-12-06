@@ -1,6 +1,11 @@
 package server
 
-import "testing"
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 // Several chats can share one GitHub login, so a turn links only the pull
 // requests its own tool calls name (PLAT-746). These cases pin that rule.
@@ -29,5 +34,28 @@ func TestReplyTurnNamesOnlyItsOwnPullRequests(t *testing.T) {
 	}
 	if repos := replyTurnRepos([]string{gitPush, ghCreate}); len(repos) != 1 || repos[0] != "example/app" {
 		t.Errorf("repos = %v, want [example/app]", repos)
+	}
+}
+
+func TestGitHubPullRequestStats(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/example/app/pulls/42":
+			_, _ = w.Write([]byte(`{"changed_files":5,"additions":232,"deletions":38}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	old := githubAPIURL
+	githubAPIURL = srv.URL
+	defer func() { githubAPIURL = old }()
+
+	files, add, del, ok := githubPullRequestStats(context.Background(), "tok", "example/app", 42)
+	if !ok || files != 5 || add != 232 || del != 38 {
+		t.Fatalf("got (%d, %d, %d, %v), want (5, 232, 38, true)", files, add, del, ok)
+	}
+	if _, _, _, ok := githubPullRequestStats(context.Background(), "tok", "example/app", 999); ok {
+		t.Fatal("missing PR should report ok=false")
 	}
 }
