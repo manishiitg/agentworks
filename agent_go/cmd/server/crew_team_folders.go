@@ -22,12 +22,38 @@ import (
 
 const crewTeamMacOffFolders = "Your Mac is offline, so its folders can't be listed. Open the Mac app, or type a folder name:"
 
+// crewTeamTabRefusalReason classifies why crewTeamForTab refused a request so
+// clients can stop polling on steady refusals (not_team_project, not_team_member,
+// owner_inactive, owner_mismatch) while keeping polling active on transient
+// read failures (team_read_failed) (#5871).
+func crewTeamTabRefusalReason(err error, owner string, t crewTeam) string {
+	switch {
+	case os.IsNotExist(err):
+		return "not_team_project"
+	case err != nil:
+		return "team_read_failed"
+	case !crewTeamAccountActive(owner):
+		return "owner_inactive"
+	case t.OwnerID != owner:
+		return "owner_mismatch"
+	case !t.On:
+		return "not_team_project"
+	default:
+		return "not_team_member"
+	}
+}
+
 // crewTeamForTab is the Team the caller may open on the Team tab: its owner and anyone in the Team (the /tab check).
 func crewTeamForTab(w http.ResponseWriter, r *http.Request, write bool) (crewTeam, *UserClaims, bool) {
 	claims := GetUserFromContext(r.Context())
 	project := mux.Vars(r)["project"]
 	if !crewTeamClaims(claims, project, write) {
-		externalError(w, 403, "team_forbidden", "Use your own account to open this team.")
+		caller := ""
+		if claims != nil {
+			caller = claims.UserID
+		}
+		logOnChange("tab_refused|"+project+"|"+caller+"|account_mismatch", "[CREW_TEAM] project=%s event=tab_refused user=%s reason=account_mismatch", project, caller)
+		externalErrorWithReason(w, 403, "team_forbidden", "account_mismatch", "Use your own account to open this team.")
 		return crewTeam{}, nil, false
 	}
 	owner := ownerOfCrewProjectID(project)
@@ -37,9 +63,10 @@ func crewTeamForTab(w http.ResponseWriter, r *http.Request, write bool) (crewTea
 		t.OwnerID = owner
 	}
 	if err != nil || (!crewTeamCanManage(t, claims.UserID) && !serverBuilder) || t.OwnerID != owner || !crewTeamAccountActive(owner) {
+		reason := crewTeamTabRefusalReason(err, owner, t)
 		// err names why the Team could not be read (it was only read_err=true, and stayed unexplained for days).
-		logOnChange("tab_refused|"+project+"|"+claims.UserID, "[CREW_TEAM] project=%s event=tab_refused user=%s read_err=%t err=%q can_manage=%t owner_match=%t owner_active=%t", project, claims.UserID, err != nil, crewTeamErrText(err), err == nil && crewTeamCanManage(t, claims.UserID), t.OwnerID == owner, crewTeamAccountActive(owner))
-		externalError(w, 403, "team_forbidden", "The Team tab is for people in this project's Team. Ask its owner to add you.")
+		logOnChange("tab_refused|"+project+"|"+claims.UserID+"|"+reason, "[CREW_TEAM] project=%s event=tab_refused user=%s reason=%s read_err=%t err=%q can_manage=%t owner_match=%t owner_active=%t", project, claims.UserID, reason, err != nil, crewTeamErrText(err), err == nil && crewTeamCanManage(t, claims.UserID), t.OwnerID == owner, crewTeamAccountActive(owner))
+		externalErrorWithReason(w, 403, "team_forbidden", reason, "The Team tab is for people in this project's Team. Ask its owner to add you.")
 		return crewTeam{}, nil, false
 	}
 	return t, claims, true

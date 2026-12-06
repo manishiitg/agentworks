@@ -31,7 +31,9 @@ type crewOwnTerminalAgent struct {
 // rows are present; merely attached sessions remain in the network directory.
 func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *http.Request) {
 	if !websiteDeviceClaims(GetUserFromContext(r.Context())) {
-		externalError(w, 403, "terminal_forbidden", "Open your own project in AgentWorks.")
+		project := mux.Vars(r)["project"]
+		logOnChange("terminal_refused|"+project+"|account_mismatch", "[CREW_TEAM] project=%s event=terminal_agents_refused reason=account_mismatch", project)
+		externalErrorWithReason(w, 403, "terminal_forbidden", "account_mismatch", "Open your own project in AgentWorks.")
 		return
 	}
 	t, claims, ok := crewTeamForTab(w, r, false)
@@ -98,7 +100,10 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 	// Re-read after metadata I/O; leaving or revoking membership cannot leave rows.
 	current, err := terminalCrewAdmission(t.ProjectID, claims.UserID)
 	if err != nil {
-		externalError(w, 403, "terminal_forbidden", "This project is no longer available.")
+		latest, readErr := readCrewTeamOrNew(t.ProjectID, claims.UserID)
+		reason := crewTeamTabRefusalReason(readErr, ownerOfCrewProjectID(t.ProjectID), latest)
+		logOnChange("terminal_refused|"+t.ProjectID+"|"+claims.UserID+"|"+reason, "[CREW_TEAM] project=%s event=terminal_agents_refused user=%s reason=%s", t.ProjectID, claims.UserID, reason)
+		externalErrorWithReason(w, 403, "terminal_forbidden", reason, "This project is no longer available.")
 		return
 	}
 	// Only keys feed the existing pending-message projection; no bodies or

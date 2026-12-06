@@ -7,13 +7,13 @@ import { clearOwnTerminalAgentsCache, OwnTerminalAgents } from './OwnTerminalAge
 import { closeTerminalConversation, useTerminalConversationSelection } from './terminalConversationSelection'
 import { teamRequest } from './teamApi'
 const f = vi.hoisted(() => ({ identity: 1, draft: vi.fn(), navigate: vi.fn(), team: {} as any }))
-vi.mock('./teamApi', () => ({ crewTerminalTarget: async () => ({ project: 'example', connection: 'saved-server' }), teamRequest: vi.fn(), teamFailure: (error: Error) => ({ message: error.message }), useTeamTab: () => f.team }))
-vi.mock('../../utils/chatIdentity', () => ({ captureChatIdentity: () => f.identity, isChatIdentityCurrent: (identity: number) => identity === f.identity }))
+vi.mock('./teamApi', () => ({ crewTerminalTarget: async () => ({ project: 'example', connection: 'saved-server' }), isSteadyTeamRefusal: () => false, teamRequest: vi.fn(), teamFailure: (error: Error) => ({ message: error.message }), teamUpdateMatchesProject: () => true, useTeamTab: () => f.team }))
+vi.mock('../../utils/chatIdentity', () => ({ captureChatIdentity: () => f.identity, isChatIdentityCurrent: (identity: number) => identity === f.identity, onChatIdentityInvalidate: () => () => {} }))
 vi.mock('../../utils/appNavigation', () => ({ openAppProduct: (...args: unknown[]) => f.navigate(...args) }))
 vi.mock('../../utils/agentPurposeDraft', () => ({ fillAskFromMyAgentDraft: (...args: unknown[]) => { f.draft(...args); return true } }))
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: (select: any) => select({ user: { id: 'owner' } }) }))
 vi.mock('../../stores/useChatStore', () => ({ useChatStore: Object.assign((select: any) => select({ chatTabs: {} }), { getState: () => ({ addToast: vi.fn() }) }) }))
-vi.mock('../../services/api', () => ({ default: { post: vi.fn() }, getAuthToken: () => '', getDesktopApiBaseUrl: () => '' }))
+vi.mock('../../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() }, agentApi: { get: vi.fn(), post: vi.fn() }, dedupedGet: vi.fn(), invalidateDedupedGetPrefix: vi.fn(), getApiBaseUrl: () => '', getAuthToken: () => '', getDesktopApiBaseUrl: () => '', getLocalApiBaseUrl: () => '', onAuthTokenChange: () => () => {} }))
 vi.mock('../../components/ui/MarkdownRenderer', async () => {
   const { default: Markdown } = await import('react-markdown')
   return { MarkdownRenderer: ({ content }: { content: string }) => <Markdown>{content}</Markdown> }

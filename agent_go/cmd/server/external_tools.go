@@ -442,9 +442,16 @@ func externalTools() ([]externalTool, error) {
 	return externalCatalog, externalCatalogErr
 }
 func externalError(w http.ResponseWriter, status int, code, message string) {
+	externalErrorWithReason(w, status, code, "", message)
+}
+func externalErrorWithReason(w http.ResponseWriter, status int, code, reason, message string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": message}})
+	payload := map[string]string{"code": code, "message": message}
+	if reason != "" {
+		payload["reason"] = reason
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": payload})
 }
 func externalJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")

@@ -1,28 +1,224 @@
 // @vitest-environment happy-dom
-import { expect, it, vi } from 'vitest'
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-const { request } = vi.hoisted(() => ({ request: vi.fn() }))
-vi.mock('../../services/api', () => ({ default: { request }, getAuthToken: () => '', getDesktopApiBaseUrl: () => '', getLocalApiBaseUrl: () => '', onAuthTokenChange: () => () => {} }))
+const { request, get, liveSubscribe, liveUnsubscribe, liveCallbacks } = vi.hoisted(() => {
+  const liveUnsubscribe = vi.fn()
+  const liveCallbacks: Array<() => void> = []
+  const liveSubscribe = vi.fn((_kinds: unknown, _conn: unknown, cb: () => void) => {
+    liveCallbacks.push(cb)
+    return liveUnsubscribe
+  })
+  return {
+    request: vi.fn(),
+    get: vi.fn(),
+    liveSubscribe,
+    liveUnsubscribe,
+    liveCallbacks,
+  }
+})
 
-import { teamRequest } from './teamApi'
+vi.mock('../../services/api', () => ({
+  default: { request, get },
+  getAuthToken: () => 'tok',
+  getDesktopApiBaseUrl: () => 'http://127.0.0.1:8000',
+  getLocalApiBaseUrl: () => 'http://127.0.0.1:8000',
+  onAuthTokenChange: () => () => {},
+}))
+vi.mock('../../services/liveFeed', () => ({
+  liveFeed: { subscribe: liveSubscribe },
+}))
+vi.mock('../../stores/useAuthStore', () => ({
+  useAuthStore: (select: (s: { user: { id: string } }) => unknown) => select({ user: { id: 'viewer' } }),
+}))
+vi.mock('../../stores/useWorkspaceConnectionStore', () => ({
+  useWorkspaceConnectionStore: (select: (s: { activeWorkspaceId: string }) => unknown) => select({ activeWorkspaceId: 'local' }),
+}))
+vi.mock('../../stores/useCapabilitiesStore', () => ({
+  useCapabilitiesStore: { getState: () => ({ capabilities: { local_mode: true } }) },
+}))
+vi.mock('../../stores/useConnectedWorkStore', () => ({
+  hasDesktopConnections: () => true,
+  useConnectedWorkStore: { getState: () => ({ connections: [] }) },
+}))
+vi.mock('../../utils/desktopConnection', () => ({
+  getRawActiveWorkspaceId: () => 'local',
+}))
+
+import { forgetOnlineProjects, isSteadyTeamRefusal, onlineAgentSideChats, teamChanged, teamFailure, teamRequest, useTeamTab } from './teamApi'
 import { invalidateChatIdentity } from '../../utils/chatIdentity'
 
-// #3760: a refused Team read was asked again every few seconds for an hour; a 403 is a steady answer until the Team changes.
-it('answers a refused Team read without asking the server again until the Team changes or identity invalidates', async () => {
-  request.mockRejectedValue(Object.assign(new Error('not in this Team'), { response: { status: 403, data: { error: { code: 'team_forbidden' } } } }))
-  await expect(teamRequest({ project: 'p' }, '/terminal-agents')).rejects.toThrow('not in this Team')
-  await expect(teamRequest({ project: 'p' }, '/terminal-agents')).rejects.toThrow('not in this Team')
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+function steadyRefusalError(reason = 'not_team_project', message = 'not in this Team') {
+  return Object.assign(new Error(message), {
+    response: { status: 403, data: { error: { code: 'team_forbidden', reason, message } } },
+  })
+}
+
+function remoteFetchResponse(status: number, body: unknown) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as unknown as Response
+}
+
+beforeEach(() => {
+  request.mockReset()
+  get.mockReset()
+  liveSubscribe.mockClear()
+  liveUnsubscribe.mockClear()
+  liveCallbacks.length = 0
+  invalidateChatIdentity()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  invalidateChatIdentity()
+})
+
+// #5871: steady 403 reasons stop re-asking for that project while transient 403s stay retryable.
+it('stops teamRequest on steady 403 reason, ignores unrelated project updates, and retries transient team_read_failed', async () => {
+  request.mockRejectedValue(steadyRefusalError('not_team_project'))
+  await expect(teamRequest({ project: 'p1' }, '/terminal-agents')).rejects.toThrow('not in this Team')
+  await expect(teamRequest({ project: 'p1' }, '/terminal-agents')).rejects.toThrow('not in this Team')
   expect(request).toHaveBeenCalledTimes(1)
-  window.dispatchEvent(new CustomEvent('agentworks:team-updated'))
-  request.mockResolvedValue({ data: { agents: [] } })
-  await expect(teamRequest({ project: 'p' }, '/terminal-agents')).resolves.toEqual({ agents: [] })
+
+  // An update for another project must not re-arm p1.
+  teamChanged('other-project')
+  await expect(teamRequest({ project: 'p1' }, '/terminal-agents')).rejects.toThrow('not in this Team')
+  expect(request).toHaveBeenCalledTimes(1)
+
+  // A matching project update or unscoped membership update re-arms p1.
+  teamChanged('p1')
+  request.mockResolvedValueOnce({ data: { agents: [] } })
+  await expect(teamRequest({ project: 'p1' }, '/terminal-agents')).resolves.toEqual({ agents: [] })
   expect(request).toHaveBeenCalledTimes(2)
 
-  // Account switch / logout must also clear cached 403 refusals (#5774).
-  request.mockRejectedValueOnce(Object.assign(new Error('forbidden for user A'), { response: { status: 403 } }))
+  // Transient 403 (team_read_failed) must NOT stop future reads.
+  request.mockRejectedValueOnce(steadyRefusalError('team_read_failed', 'temporary read failure'))
+  await expect(teamRequest({ project: 'p-transient' }, '/terminal-agents')).rejects.toThrow('temporary read failure')
+  request.mockResolvedValueOnce({ data: { agents: ['recovered'] } })
+  await expect(teamRequest({ project: 'p-transient' }, '/terminal-agents')).resolves.toEqual({ agents: ['recovered'] })
+  expect(request).toHaveBeenCalledTimes(4)
+
+  // Account switch / logout clears stopped endpoints (#5774, #5871).
+  request.mockRejectedValueOnce(steadyRefusalError('not_team_member', 'forbidden for user A'))
   await expect(teamRequest({ project: 'p2' }, '/terminal-agents')).rejects.toThrow('forbidden for user A')
   invalidateChatIdentity()
   request.mockResolvedValueOnce({ data: { agents: ['user-b'] } })
   await expect(teamRequest({ project: 'p2' }, '/terminal-agents')).resolves.toEqual({ agents: ['user-b'] })
-  expect(request).toHaveBeenCalledTimes(4)
+  expect(request).toHaveBeenCalledTimes(6)
+})
+
+it('exposes error.reason on remote connection fetch and stops polling on steady 403 (#5871)', async () => {
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    remoteFetchResponse(403, { error: { code: 'team_forbidden', reason: 'not_team_project', message: 'No team' } }),
+  )
+  let caught: unknown
+  try {
+    await teamRequest({ project: 'remote-p', connection: 'conn-1' }, '/tab')
+  } catch (err) {
+    caught = err
+  }
+  expect(teamFailure(caught)).toMatchObject({ status: 403, code: 'team_forbidden', reason: 'not_team_project', message: 'No team' })
+  expect(isSteadyTeamRefusal(caught)).toBe(true)
+
+  // Second read stays stopped without hitting fetch again.
+  await expect(teamRequest({ project: 'remote-p', connection: 'conn-1' }, '/tab')).rejects.toThrow('No team')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  // Transient team_read_failed on remote connection does NOT stop subsequent reads.
+  fetchMock.mockResolvedValueOnce(
+    remoteFetchResponse(403, { error: { code: 'team_forbidden', reason: 'team_read_failed', message: 'Read failed' } }),
+  )
+  await expect(teamRequest({ project: 'remote-transient', connection: 'conn-1' }, '/tab')).rejects.toThrow('Read failed')
+  fetchMock.mockResolvedValueOnce(remoteFetchResponse(200, { ok: true }))
+  await expect(teamRequest({ project: 'remote-transient', connection: 'conn-1' }, '/tab')).resolves.toEqual({ ok: true })
+  expect(fetchMock).toHaveBeenCalledTimes(3)
+})
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 10; i++) await Promise.resolve()
+}
+
+it('stops watchTeamTab timers, liveFeed, and second-subscriber retry on steady 403 and re-arms on retry or matching update (#5871)', async () => {
+  vi.useFakeTimers()
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    remoteFetchResponse(403, { error: { code: 'team_forbidden', reason: 'not_team_project', message: 'No team' } }),
+  )
+
+  let retryFn: (() => void) | undefined
+  function Probe({ second = false }: { second?: boolean }) {
+    const state = useTeamTab('remote-non-team', 'conn-1')
+    if (!second) retryFn = state.retry
+    return React.createElement('span', { 'data-testid': second ? 'second' : 'first' }, state.view ? 'ok' : state.error)
+  }
+
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () => {
+      root.render(React.createElement(Probe))
+      await flushMicrotasks()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(liveUnsubscribe).toHaveBeenCalledTimes(1)
+
+    // Mounting a second subscriber on the errored entry must not re-fetch while stopped.
+    await act(async () => {
+      root.render(React.createElement(React.Fragment, null, React.createElement(Probe), React.createElement(Probe, { second: true })))
+      await flushMicrotasks()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // Advancing 20 minutes, firing visibilitychange, or unrelated team-updated must not poll.
+    await act(async () => {
+      vi.advanceTimersByTime(20 * 60_000)
+      document.dispatchEvent(new Event('visibilitychange'))
+      teamChanged('some-other-project')
+      await flushMicrotasks()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // Explicit retry() re-arms and reads afresh.
+    fetchMock.mockResolvedValueOnce(remoteFetchResponse(200, { team: { on: true, folder: { id: 'f1' } }, agents: [] }))
+    await act(async () => {
+      retryFn?.()
+      await flushMicrotasks()
+    })
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(host.querySelector('[data-testid="first"]')?.textContent).toBe('ok')
+  } finally {
+    await act(async () => root.unmount())
+  }
+})
+
+it('stops onlineAgentSideChats /tab reads on steady 403 not_team_project until forgetOnlineProjects (#5871)', async () => {
+  get.mockResolvedValue({ data: { binding: { connection_id: 'conn-1', peer_project_id: 'peer-p', side: 'local' } } })
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    remoteFetchResponse(403, { error: { code: 'team_forbidden', reason: 'not_team_project', message: 'No team' } }),
+  )
+
+  expect(await onlineAgentSideChats('work', 'local-p', 'local')).toEqual([])
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  // Second call stays stopped without hitting /tab again.
+  expect(await onlineAgentSideChats('work', 'local-p', 'local')).toEqual([])
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  // Unrelated project update does not re-arm.
+  teamChanged('unrelated-p')
+  expect(await onlineAgentSideChats('work', 'local-p', 'local')).toEqual([])
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+
+  // forgetOnlineProjects re-arms.
+  forgetOnlineProjects('local-p')
+  fetchMock.mockResolvedValueOnce(remoteFetchResponse(200, { online_projects: [] }))
+  expect(await onlineAgentSideChats('work', 'local-p', 'local')).toEqual([])
+  expect(fetchMock).toHaveBeenCalledTimes(2)
 })

@@ -204,6 +204,28 @@ func invalidateDesktopProxyCacheScoped(owner, connID string, keepAvatars bool, p
 	desktopProxyCache.Unlock()
 }
 
+// invalidateDesktopProxyCacheOnAuthStatus keeps a full connection cache wipe on
+// 401 (expired/revoked session) and non-project 403s, while scoping a 403 on a
+// single /api/crew-teams/{project}/... route to that project so one non-team
+// remote project cannot evict healthy cached responses for other projects (#5871).
+func invalidateDesktopProxyCacheOnAuthStatus(owner, connID, path string, statusCode int) {
+	if statusCode == http.StatusUnauthorized {
+		invalidateDesktopProxyCache(owner, connID)
+		return
+	}
+	if statusCode != http.StatusForbidden {
+		return
+	}
+	if strings.HasPrefix(path, "/api/crew-teams/") {
+		rest := strings.TrimPrefix(path, "/api/crew-teams/")
+		if project, _, ok := strings.Cut(rest, "/"); ok && project != "" {
+			invalidateDesktopProxyCacheScoped(owner, connID, true, "/api/crew-teams/"+project+"/")
+			return
+		}
+	}
+	invalidateDesktopProxyCache(owner, connID)
+}
+
 func resetDesktopProxyCacheForTest() {
 	desktopProxyCache.Lock()
 	desktopProxyCache.entries = map[string]desktopProxyCacheEntry{}
@@ -448,7 +470,7 @@ func fetchDesktopProxyGET(ctx context.Context, owner string, c desktopConnection
 		return desktopProxyFetchResult{err: readErr}
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		invalidateDesktopProxyCache(owner, c.ID)
+		invalidateDesktopProxyCacheOnAuthStatus(owner, c.ID, path, resp.StatusCode)
 	}
 	return desktopProxyFetchResult{
 		status:  resp.StatusCode,

@@ -90,7 +90,7 @@ function KnowledgeFileEditor({ target, path, projectId, onChanged }: { target: T
       setText(draft)
       setEditing(false)
       onChanged(`Saved ${path}.`)
-      window.dispatchEvent(new Event('agentworks:team-updated'))
+      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project: target.localProject || target.project } }))
     } catch (e) {
       onChanged(teamFailure(e).message || `Could not save ${path}.`)
     } finally {

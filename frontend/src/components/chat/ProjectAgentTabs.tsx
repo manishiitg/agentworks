@@ -137,7 +137,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       setMakingOnline(true)
       try {
         const made = await createOnlineAgent(teamState.target, online.project_id, name)
-        teamChanged()
+        teamChanged(placeProject || teamState.target.localProject || teamState.target.project)
         useChatStore.getState().addToast(`Created ${name} in ${online.name} on the server. It runs 24/7, even with your Mac off.`, 'success')
         setNewTabName(null); setAddMode(null); setNewWhere('mac')
         // It opens as a tab here at once: the strip lists it again and opens it (WorkSurface open-team-agent).

@@ -138,7 +138,7 @@ export function TeamDecisions({
         content,
         true,
       )
-      window.dispatchEvent(new Event('agentworks:team-updated'))
+      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project: target.localProject || target.project } }))
       await load()
       return true
     } catch (e) {
