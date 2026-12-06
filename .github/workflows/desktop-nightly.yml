@@ -1,6 +1,6 @@
 name: Desktop nightly
 
-# One Mac nightly build a day, only when main changed since the last nightly.
+# One nightly build a day (Mac, Windows, and Linux), only when main changed since the last nightly.
 # Nightlies are pre-releases offered only to apps with "Get Nightly Builds"
 # ticked; tagged vX.Y.Z releases stay a manual scripts/desktop-release.sh run.
 on:
@@ -55,14 +55,16 @@ jobs:
             echo
             echo "Nightly build nightly-$version, built from main $head. Nightly builds may be unstable."
             echo
-            echo "To get nightly builds, tick **Get Nightly Builds** in the AgentWorks menu. Untick it to go back to releases with the next release."
+            echo "To get nightly builds on Mac, tick **Get Nightly Builds** in the AgentWorks menu. Untick it to go back to releases with the next release."
+            echo
+            echo "Windows and Linux nightlies are unsigned and have no auto-update yet, so download them manually."
           } > "$RUNNER_TEMP/notes.md"
           echo "[NIGHTLY] event=planned version=$version head=$head since=$since"
           echo "build=true" >> "$GITHUB_OUTPUT"
           echo "tag=nightly-$version" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Tag main and start the Mac build
+      - name: Tag main and start the nightly build
         if: steps.plan.outputs.build == 'true'
         id: build
         run: |
@@ -81,14 +83,54 @@ jobs:
           done
           [[ -n "$run_id" ]] || { echo "Desktop DMG run for $tag did not start"; exit 1; }
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
-          gh run watch "$run_id" --exit-status --interval 60
+          # Do not fail on Windows/Linux failures alone: wait until the run finishes,
+          # then verify that the Mac publish job succeeded.
+          gh run watch "$run_id" --interval 60 || true
+          while true; do
+            status="$(gh run view "$run_id" --json status --jq .status 2>/dev/null || echo in_progress)"
+            [[ "$status" == "completed" ]] && break
+            sleep 15
+          done
+          jobs_json="$(gh api "/repos/$GH_REPO/actions/runs/$run_id/jobs?per_page=100")"
+          publish_result="$(jq -r '.jobs[] | select(.name == "publish") | .conclusion // .status' <<<"$jobs_json" | head -n 1)"
+          win_result="$(jq -r '.jobs[] | select(.name == "windows") | .conclusion // .status' <<<"$jobs_json" | head -n 1)"
+          linux_result="$(jq -r '.jobs[] | select(.name == "linux") | .conclusion // .status' <<<"$jobs_json" | head -n 1)"
+          publish_result="${publish_result:-missing}"
+          win_result="${win_result:-missing}"
+          linux_result="${linux_result:-missing}"
+          echo "publish_result=$publish_result" >> "$GITHUB_OUTPUT"
+          echo "win_result=$win_result" >> "$GITHUB_OUTPUT"
+          echo "linux_result=$linux_result" >> "$GITHUB_OUTPUT"
+          if [[ "$publish_result" != "success" ]]; then
+            echo "[NIGHTLY] event=failed tag=$tag run=$run_id publish=$publish_result windows=$win_result linux=$linux_result"
+            exit 1
+          fi
 
       - name: Add notes and keep the newest 7 nightlies
         if: steps.plan.outputs.build == 'true'
+        env:
+          WIN_RESULT: ${{ steps.build.outputs.win_result }}
+          LINUX_RESULT: ${{ steps.build.outputs.linux_result }}
         run: |
           tag="${{ steps.plan.outputs.tag }}"
+          skipped_notes=""
+          if [[ "$WIN_RESULT" != "success" ]]; then
+            echo "[NIGHTLY] event=os_skipped os=windows reason=$WIN_RESULT"
+            skipped_notes+="- Windows build was omitted from this nightly (status: \`$WIN_RESULT\`)."$'\n'
+          fi
+          if [[ "$LINUX_RESULT" != "success" ]]; then
+            echo "[NIGHTLY] event=os_skipped os=linux reason=$LINUX_RESULT"
+            skipped_notes+="- Linux build was omitted from this nightly (status: \`$LINUX_RESULT\`)."$'\n'
+          fi
+          if [[ -n "$skipped_notes" ]]; then
+            {
+              echo
+              echo "### Omitted platforms"
+              printf '%s' "$skipped_notes"
+            } >> "$RUNNER_TEMP/notes.md"
+          fi
           gh release edit "$tag" --title "${{ steps.plan.outputs.version }} nightly" --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
-          echo "[NIGHTLY] event=published tag=$tag run=${{ steps.build.outputs.run_id }}"
+          echo "[NIGHTLY] event=published tag=$tag run=${{ steps.build.outputs.run_id }} windows=$WIN_RESULT linux=$LINUX_RESULT"
           old="$(gh release list --limit 200 --json tagName,isPrerelease --jq '.[] | select(.isPrerelease) | .tagName' |
             grep -E '^nightly-[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$' | sort -V | head -n -7 || true)"
           for t in $old; do
