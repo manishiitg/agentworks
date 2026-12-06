@@ -733,7 +733,9 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
         {surface === 'work' && !watchingOther && openTab && (() => {
           const ownTeamRow = teamAgentForTab(teamState, openTab.metadata?.agentProfileConversationKey, openTab.tabId === canonicalTabId, true)
           if (!ownTeamRow) return null
-          const showPresence = Boolean(teamState.target && (ownTeamRow.can_pair_write || (ownTeamRow.in_team && ownTeamRow.chat_share !== 'agent')))
+          // During active Pairing, the left menu pill + composer Pairing button already show live status/controls;
+          // keep header presence pills for non-paired shared chats only (#5980).
+          const showPresence = Boolean(teamState.target && !ownTeamRow.can_pair_write && ownTeamRow.in_team && ownTeamRow.chat_share !== 'agent')
           const showOverlap = Boolean(teamState.target && ownTeamRow.overlaps?.length)
           if (!showPresence && !showOverlap) return null
           return <>
