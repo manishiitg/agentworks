@@ -91,14 +91,16 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
   const cli = agent?.cli || reachable?.cli || ''
   const provider = /codex/i.test(engine + cli) ? (/desktop/i.test(cli) ? 'Codex desktop' : 'Codex') : /claude/i.test(engine + cli) ? 'Claude Code' : selection.agent.provider_name || ''
   const person = agent?.owner_name || reachable?.person || 'your teammate'
-  const place = selection.owner ? 'this Mac' : `${person.split('@')[0]}'s Mac`
+  const place = (agent?.place === 'server' || agent?.online_project || reachable?.online_project) ? 'the server' : selection.owner ? 'this Mac' : `${person.split('@')[0]}'s Mac`
   const online = reachable?.online ?? agent?.online
   const state = agent?.activity === 'running' || reachable?.activity === 'running' ? 'Working' : online === true ? 'Idle' : online === false ? 'Offline' : ''
   const line = selection.kind === 'app'
     ? `${provider ? `${provider} agent` : 'Agent'} on ${place}`
     : `Native agent${provider ? ` · ${provider}` : ''} running in ${selection.owner ? 'your' : 'a'} terminal on ${place}`
-  const hidden = !selection.owner && (selection.kind === 'app' || agent?.chat_share === 'agent' || reachable?.chat_share === 'agent' || !!agent?.chat_private_line)
-  const privateLine = agent?.chat_private_line || `${person.split('@')[0]} shares this agent, not the chat. Ask it what it's working on, how to do something, or hand it a task.`
+  const hidden = selection.kind === 'app' || (!selection.owner && (agent?.chat_share === 'agent' || reachable?.chat_share === 'agent' || !!agent?.chat_private_line))
+  const privateLine = selection.owner && selection.kind === 'app'
+    ? 'Online agent on the server. Ask it directly here.'
+    : agent?.chat_private_line || `${person.split('@')[0]} shares this agent, not the chat. Ask it what it's working on, how to do something, or hand it a task.`
   const purpose = (agent?.purpose || '').trim()
   const examples = (agent?.examples || []).map(item => item.trim()).filter(Boolean)
   const workContext = reachable?.work_context || agent?.work_context

@@ -117,34 +117,83 @@ export function TeamHubSidebar({
 
   const onlineAgents = useMemo(() => {
     const projectNames = new Map((view.online_projects || []).map(p => [p.project_id, p.name]))
-    return (view.reachable || [])
-      .filter(row => Boolean(row.online_project))
-      .map(row => {
-        const match = view.agents.find(a => a.id === row.agent_id)
-        const onlinePid = (row.online_project || '').replace(/^project:/, '')
-        const projectName = projectNames.get(onlinePid) || row.person || 'Online project'
-        const working = row.activity === 'running' || row.activity === 'waiting'
-        const chatShare = row.chat_share || match?.chat_share
-        return {
-          ...row,
-          id: row.agent_id,
-          onlinePid,
-          projectName,
-          working,
-          purpose: (row.purpose || match?.purpose || '').trim(),
-          address: row.address || match?.address || '',
-          chatShare,
-          canPairWrite: Boolean(match?.can_pair_write),
-          isSummaries: chatShare === 'summaries',
-          isPrivate: chatShare === 'agent' || Boolean(match?.chat_private_line),
-          match,
-        }
+    const seen = new Set<string>()
+    const rows: Array<{
+      id: string
+      name: string
+      onlinePid: string
+      projectName: string
+      working: boolean
+      mine: boolean
+      purpose: string
+      address: string
+      last_message?: string
+      last_message_at?: string
+      chatShare?: string
+      canPairWrite: boolean
+      isSummaries: boolean
+      isPrivate: boolean
+      match?: TeamTabView['agents'][number]
+    }> = []
+    for (const row of view.reachable || []) {
+      if (!row.online_project) continue
+      const match = view.agents.find(a => a.id === row.agent_id)
+      const onlinePid = row.online_project.replace(/^project:/, '')
+      const projectName = projectNames.get(onlinePid) || row.person || 'Online project'
+      const working = row.activity === 'running' || row.activity === 'waiting'
+      const chatShare = row.chat_share || match?.chat_share
+      seen.add(row.agent_id)
+      rows.push({
+        id: row.agent_id,
+        name: row.name,
+        onlinePid,
+        projectName,
+        working,
+        mine: false,
+        purpose: (row.purpose || match?.purpose || '').trim(),
+        address: row.address || match?.address || '',
+        last_message: row.last_message,
+        last_message_at: row.last_message_at,
+        chatShare,
+        canPairWrite: Boolean(match?.can_pair_write),
+        isSummaries: chatShare === 'summaries',
+        isPrivate: chatShare === 'agent' || Boolean(match?.chat_private_line),
+        match,
       })
-      .sort((a, b) =>
-        Number(b.working) - Number(a.working)
-        || (b.last_message_at || '').localeCompare(a.last_message_at || '')
-        || a.name.localeCompare(b.name),
-      )
+    }
+    // Include the viewer's own shared online-project agents (#6057): view.reachable excludes own agents,
+    // while view.agents already projects them with mine=true, in_team=true, online_project=<id>.
+    for (const agent of view.agents || []) {
+      if (!agent.mine || !agent.in_team || !agent.online_project) continue
+      const id = agent.id || agent.key
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      const onlinePid = agent.online_project.replace(/^project:/, '')
+      const projectName = projectNames.get(onlinePid) || agent.owner_name || 'Online project'
+      const working = agent.activity === 'running' || agent.activity === 'waiting'
+      rows.push({
+        id,
+        name: agent.name,
+        onlinePid,
+        projectName,
+        working,
+        mine: true,
+        purpose: (agent.purpose || '').trim(),
+        address: agent.address || '',
+        last_message: agent.last_message,
+        last_message_at: agent.last_message_at,
+        chatShare: agent.chat_share,
+        canPairWrite: true,
+        isSummaries: false,
+        isPrivate: false,
+        match: agent,
+      })
+    }
+    return rows.sort((a, b) =>
+      Number(b.working) - Number(a.working)
+      || (b.last_message_at || '').localeCompare(a.last_message_at || '')
+      || a.name.localeCompare(b.name),
+    )
   }, [view.reachable, view.agents, view.online_projects])
 
   const workingOnlineCount = useMemo(() => onlineAgents.filter(a => a.working).length, [onlineAgents])
@@ -156,11 +205,21 @@ export function TeamHubSidebar({
       onRefusalNote(`"${row.name}" does not have a direct ask address yet. Open its online project instead.`)
       return
     }
-    openTerminalConversation(projectId, target, { id: row.id, name: row.name, address: row.address }, false, 'app')
+    openTerminalConversation(projectId, target, { id: row.id, name: row.name, address: row.address }, row.mine, 'app')
   }
 
   const openOnlineAgent = (row: (typeof onlineAgents)[number]) => {
     onRefusalNote('')
+    if (row.mine) {
+      if (row.onlinePid) {
+        openOnlineProject(row.onlinePid)
+        return
+      }
+      if (row.address) {
+        openTerminalConversation(projectId, target, { id: row.id, name: row.name, address: row.address }, true, 'app')
+      }
+      return
+    }
     if (!row.canPairWrite && (row.isSummaries || row.isPrivate)) {
       onRefusalNote(
         row.isSummaries
@@ -245,17 +304,43 @@ export function TeamHubSidebar({
 
         {onlineAgents.length === 0 ? (
           <div className="space-y-2 rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-            <p>
-              No 24/7 online agents are linked to this Team yet. Add this Team to a server project’s{' '}
-              <strong>Access › Users</strong> to share its always-on agents here.
-            </p>
-            <button
-              type="button"
-              onClick={() => onSelectTab('agents')}
-              className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90"
-            >
-              Add online project
-            </button>
+            {view.online_projects?.[0]?.project_id ? (
+              <>
+                <p>
+                  No agents from <strong>{view.online_projects[0].name || 'the linked online project'}</strong> are shared with this Team yet. Share an agent there or in <strong>Agents</strong> to see it here.
+                </p>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openOnlineProject(view.online_projects![0].project_id)}
+                    className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90"
+                  >
+                    Open {view.online_projects[0].name || 'online project'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('agents')}
+                    className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+                  >
+                    Manage in Agents
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <p>
+                  No 24/7 online agents are linked to this Team yet. Add this Team to a server project’s{' '}
+                  <strong>Access › Users</strong> to share its always-on agents here.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onSelectTab('agents')}
+                  className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90"
+                >
+                  Add online project
+                </button>
+              </>
+            )}
           </div>
         ) : (
           <div className="space-y-2">

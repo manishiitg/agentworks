@@ -158,6 +158,8 @@ it('renders grouped working rows (people + online projects) and opens an online 
   {...agents[1],id:'agent-2',name:'release-bot',chat_share:'full',purpose:'Tracks releases',last_message:'Checking release build'},
   {id:'online-idle',name:'docs-helper',person:'Project: design-ops online',person_id:'project:proj-online/maker',online_project:'proj-online',mine:false,online:true,place:'server',purpose:'Maintains docs',cli:'Claude Code'},
   {id:'online-run',name:'sync-worker',person:'Project: design-ops online',person_id:'project:proj-online/maker',online_project:'proj-online',mine:false,online:true,place:'server',activity:'running',last_message:'Running check',cli:'Claude Code'},
+  {id:'online-own-shared',name:'my-online-bot',person:'Project: design-ops online',person_id:'project:proj-online/me',online_project:'proj-online',mine:true,in_team:true,online:true,place:'server',purpose:'Shared online helper',cli:'Claude Code'},
+  {id:'online-own-private',name:'my-private-bot',person:'Project: design-ops online',person_id:'project:proj-online/me',online_project:'proj-online',mine:true,in_team:false,online:true,place:'server',purpose:'Private draft',cli:'Claude Code'},
  ]
  await act(async()=>root.render(
   <TeamPanel
@@ -206,9 +208,12 @@ it('renders grouped working rows (people + online projects) and opens an online 
  ))
  const list=host.querySelector('[aria-label="design-ops online\'s agents"]')!
  const projectBtns=list.querySelectorAll('button[aria-label^="Open"]')
- expect(projectBtns).toHaveLength(2)
+ // Includes own shared online-project agents (#6057) while keeping unshared Only-me ones hidden.
+ expect(projectBtns).toHaveLength(3)
  expect(projectBtns[0].textContent).toContain('sync-worker')
  expect(projectBtns[1].textContent).toContain('docs-helper')
+ expect(projectBtns[2].textContent).toContain('my-online-bot')
+ expect(list.textContent).not.toContain('my-private-bot')
  expect(projectBtns[1].classList.contains('opacity-65')).toBe(true)
  expect(list.textContent).toContain('Idle')
  await click('Open ↗');expect(openProject).toHaveBeenCalledTimes(2)

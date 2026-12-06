@@ -64,7 +64,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
  const personal=selectedUser
   ?[...agents.filter(row=>row.person_id===selectedUser.user_id)].sort((a,b)=>Number(working(b))-Number(working(a)))
   :selectedProject
-   ?[...rows.filter(row=>row.online_project===selectedProject.project_id)].sort((a,b)=>Number(working(b))-Number(working(a)))
+   ?[...agents.filter(row=>row.online_project===selectedProject.project_id&&(!row.mine||row.in_team!==false))].sort((a,b)=>Number(working(b))-Number(working(a)))
    :[]
  const globeBadge=<span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"><Globe aria-hidden="true" className="h-2.5 w-2.5"/><span className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/></span>
  const button='flex w-full min-w-0 items-start gap-2 rounded-md px-1 py-1.5 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'

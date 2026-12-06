@@ -42,7 +42,7 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
   return {...row,connection:target?.connection,id:row.agent_id,name:row.name,person:row.person||'Team',mine:false,address:row.address||match?.address,in_team:match?Boolean(match.in_team):true,terminal:Boolean(row.terminal||match?.kind==='terminal'),can_fork:Boolean(match?.can_fork),pair_request:match?.pair_request,pair_joined:Boolean(match?.pair?.joined),in_chat:inChat,online:row.online,place:row.place||'',activity:row.activity,last_message:row.last_message,last_message_at:row.last_message_at,typing:row.typing,cli:row.cli||match?.cli,engine:row.engine||match?.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort,chat_share:row.chat_share||match?.chat_share,can_pair_write:Boolean(match?.can_pair_write),presence_count:match?.presence_count,work_context:row.work_context||match?.work_context,overlaps:row.overlaps||match?.overlaps}
  })
  // Own rows come only from the own-agent Team projection, and remain out of the default teammate list.
- for(const agent of team.view.agents.filter(row=>row.mine)) rows.push({...agent,id:agent.id||agent.key,person_id:agent.owner_id,person:agent.owner_name,mine:true,online:agent.activity==='running'||agent.activity==='waiting',activity:agent.activity,place:agent.place})
+ for(const agent of team.view.agents.filter(row=>row.mine)) rows.push({...agent,id:agent.id||agent.key,person_id:agent.owner_id,person:agent.owner_name,mine:true,in_team:Boolean(agent.in_team),online:Boolean(agent.online)||agent.place==='server'||Boolean(agent.online_project)||agent.activity==='running'||agent.activity==='waiting',activity:agent.activity,place:agent.place})
  const direct = !!askAgent
  const asked = direct ? team.view.reachable?.find(agent => agent.agent_id === askAgent) : undefined
  const askName = asked ? `${asked.person || 'Team'} · ${asked.name}` : 'Agent unavailable'
@@ -53,6 +53,7 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
   if (native && native.id && target) { openTerminalConversation(projectId, target, {id:native.id,name:native.name}, native.mine); return }
   if(row.mine) {
    const own=team.view!.agents.find(agent=>agent.mine&&(agent.id||agent.key)===row.id)
+   if(own?.online_project) {openProject(own.online_project);clickLog(row.id,'online_project_opened');return}
    const tab=own&&teamAgentChatTab(team,projectId,own.key)
    if(tab) {openAgentTab(tab.tabId);clickLog(row.id,'chat_opened');return}
   } else {
