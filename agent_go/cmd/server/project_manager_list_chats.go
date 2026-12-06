@@ -46,11 +46,14 @@ func isProjectSharedWithAnyone(projectID, workspacePath string) bool {
 		return true
 	}
 	if rec, found := crewOwnerRecordAt(workspacePath); found {
-		if len(rec.CoOwners) > 0 || len(rec.Users) > 0 || len(crewProjectTeamUserIDs(rec)) > 0 {
+		if len(rec.CoOwners) > 0 || len(rec.Users) > 0 || len(crewProjectTeamUserIDs(rec)) > 0 || len(rec.SharedAgents) > 0 || len(rec.Bots) > 0 {
 			return true
 		}
 	}
 	if strings.TrimSpace(projectID) != "" {
+		if len(readMacSharedAgents(projectID)) > 0 {
+			return true
+		}
 		if t, err := readCrewTeamReadOnly(projectID); err == nil && t.On {
 			return true
 		}
