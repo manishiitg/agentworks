@@ -168,7 +168,12 @@ func (api *StreamingAPI) readAgentStatus(ctx context.Context, claims *UserClaims
 		}
 	}
 	if yours && !publicOnly {
-		if doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(claims.UserID)); err == nil {
+		registryPath := productConversationRegistryPath(claims.UserID)
+		registryMu := productConversationRegistryMutex(registryPath)
+		registryMu.RLock()
+		doc, docErr := defaultProductConversationRegistryStore().directoryReadDocument(ctx, registryPath)
+		registryMu.RUnlock()
+		if docErr == nil {
 			for _, record := range doc.Entries {
 				if key, _ := row["chat_id"].(string); key != "" && key == record.ConversationKey || row["agent_name"] == desktopAppAgentName(desktopMachineID(), record.ConversationID) {
 					api.addAgentRecent(row, claims.UserID, record, recent)

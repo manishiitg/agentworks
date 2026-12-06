@@ -84,9 +84,9 @@ func observeHostedSessionView(ctx context.Context, owner, session string) func()
 	}
 	path := productConversationRegistryPath(owner)
 	mu := productConversationRegistryMutex(path)
-	mu.Lock()
-	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, path)
-	mu.Unlock()
+	mu.RLock()
+	doc, err := defaultProductConversationRegistryStore().directoryReadDocument(ctx, path)
+	mu.RUnlock()
 	if err != nil {
 		return func() {}
 	}

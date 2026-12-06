@@ -459,9 +459,9 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	} else {
 		registryPath := productConversationRegistryPath(claims.UserID)
 		registryMu := productConversationRegistryMutex(registryPath)
-		registryMu.Lock()
-		preferences, preferenceErr = defaultProductConversationRegistryStore().loadDocument(ctx, registryPath)
-		registryMu.Unlock()
+		registryMu.RLock()
+		preferences, preferenceErr = defaultProductConversationRegistryStore().directoryReadDocument(ctx, registryPath)
+		registryMu.RUnlock()
 	}
 	if preferenceErr == nil {
 		annotateDirectoryHiddenAgents(agents, preferences, desktopMachineID())
@@ -570,9 +570,9 @@ func listAgentDirectoryRemote(ctx context.Context, claims *UserClaims, apis ...*
 		} else {
 			registryPath := productConversationRegistryPath(claims.UserID)
 			registryMu := productConversationRegistryMutex(registryPath)
-			registryMu.Lock()
-			preferences, preferenceErr = defaultProductConversationRegistryStore().loadDocument(ctx, registryPath)
-			registryMu.Unlock()
+			registryMu.RLock()
+			preferences, preferenceErr = defaultProductConversationRegistryStore().directoryReadDocument(ctx, registryPath)
+			registryMu.RUnlock()
 		}
 		if preferenceErr == nil {
 			annotateDirectoryHiddenAgents(agents, preferences, desktopMachineID())

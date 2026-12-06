@@ -214,16 +214,11 @@ func (api *StreamingAPI) goalSessionRecord(ctx context.Context, session string) 
 	if owner == "" {
 		return ProductConversationRecord{}, "", false
 	}
-	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(owner))
-	if err != nil {
+	record, found, err := defaultProductConversationRegistryStore().lookupSessionRecord(ctx, owner, goalChatProfile, session)
+	if err != nil || !found {
 		return ProductConversationRecord{}, "", false
 	}
-	for _, record := range doc.Entries {
-		if record.ProfileID == goalChatProfile && record.SessionID == session {
-			return record, owner, true
-		}
-	}
-	return ProductConversationRecord{}, "", false
+	return record, owner, true
 }
 
 func (api *StreamingAPI) goalTabForSession(ctx context.Context, session string) (goalOwnerTab, string, bool) {

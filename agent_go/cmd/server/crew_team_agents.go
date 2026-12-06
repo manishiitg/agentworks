@@ -366,9 +366,9 @@ func memberTeamAgentsWithDefault(ctx context.Context, t crewTeam, member, caller
 	store := defaultProductConversationRegistryStore()
 	path := productConversationRegistryPath(member)
 	mu := productConversationRegistryMutex(path)
-	mu.Lock()
-	doc, err := store.loadDocument(ctx, path)
-	mu.Unlock()
+	mu.RLock()
+	doc, err := store.directoryReadDocument(ctx, path)
+	mu.RUnlock()
 	if err != nil {
 		return out
 	}

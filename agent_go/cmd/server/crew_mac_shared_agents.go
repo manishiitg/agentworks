@@ -298,13 +298,9 @@ func crewOwnerDefaultAgentKey(project string) string {
 	if err != nil || manifest.ID != project || manifest.DefaultAgentKey == "" {
 		return ""
 	}
-	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(owner))
-	if err != nil {
-		return ""
-	}
 	key := manifest.DefaultAgentKey
-	record, ok := doc.Entries[productConversationRegistryEntryKey(crewProfileID, key)]
-	if !ok || record.ConversationKey != key || !validProjectMainRecord(owner, crewProfileID, project, root, record) {
+	record, ok, err := defaultProductConversationRegistryStore().lookupEntry(ctx, owner, crewProfileID, key)
+	if err != nil || !ok || record.ConversationKey != key || !validProjectMainRecord(owner, crewProfileID, project, root, record) {
 		return ""
 	}
 	return key

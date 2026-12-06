@@ -262,7 +262,11 @@ func (api *StreamingAPI) crewServerStreamPresence(r *http.Request, sessionID str
 	if owner == "" {
 		return "", "", crewChatPresencePerson{}, false
 	}
-	doc, err := defaultProductConversationRegistryStore().loadDocument(r.Context(), productConversationRegistryPath(owner))
+	registryPath := productConversationRegistryPath(owner)
+	registryMu := productConversationRegistryMutex(registryPath)
+	registryMu.RLock()
+	doc, err := defaultProductConversationRegistryStore().directoryReadDocument(r.Context(), registryPath)
+	registryMu.RUnlock()
 	if err != nil {
 		return "", "", crewChatPresencePerson{}, false
 	}

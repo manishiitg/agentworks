@@ -255,9 +255,9 @@ func agentRolePrompt(ctx context.Context, userID, profileID, conversationKey, wo
 	}
 	path := productConversationRegistryPath(userID)
 	mutex := productConversationRegistryMutex(path)
-	mutex.Lock()
-	document, err := defaultProductConversationRegistryStore().loadDocument(ctx, path)
-	mutex.Unlock()
+	mutex.RLock()
+	document, err := defaultProductConversationRegistryStore().directoryReadDocument(ctx, path)
+	mutex.RUnlock()
 	if err != nil {
 		return ""
 	}

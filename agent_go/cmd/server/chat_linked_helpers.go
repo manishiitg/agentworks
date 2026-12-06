@@ -48,7 +48,11 @@ func (api *StreamingAPI) chatLinkedHelpers(ctx context.Context, owner, sessionID
 	if err != nil {
 		return nil, err
 	}
-	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(owner))
+	registryPath := productConversationRegistryPath(owner)
+	registryMu := productConversationRegistryMutex(registryPath)
+	registryMu.RLock()
+	doc, err := defaultProductConversationRegistryStore().directoryReadDocument(ctx, registryPath)
+	registryMu.RUnlock()
 	if err != nil {
 		return nil, err
 	}
