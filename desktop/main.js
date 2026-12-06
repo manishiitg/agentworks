@@ -1797,7 +1797,7 @@ async function installDownloadedUpdate() {
       process.execPath,
       updateState.version,
       updateState.dmgPath,
-      { platform: process.platform, env: process.env, pid: process.pid },
+      { platform: process.platform, env: process.env, pid: process.pid, relaunchArgs: process.argv.slice(1) },
     );
   } catch (err) {
     dialog.showErrorBox('Update failed to start', String(err?.message || err));

@@ -215,17 +215,19 @@ test('Linux AppImage prepareDesktopUpdate refuses symlinks and atomically replac
     assert.equal(symlinkSpec.mode, 'manual');
     assert.equal(symlinkSpec.reason, 'appimage_not_writable');
 
-    // Regular writable AppImage gets an argv-only /bin/sh helper.
+    // Regular writable AppImage gets an argv-only /bin/sh helper and forwards only allowlisted relaunch flags.
     const spec = prepareDesktopUpdate('', '/tmp/ignored', '1.2.3', downloaded, {
       platform: 'linux',
       env: { APPIMAGE: target },
       pid: 999999,
+      relaunchArgs: ['--no-sandbox', '--arbitrary-flag', '--disable-gpu', '--no-sandbox'],
     });
     staged = path.dirname(spec.args[0]);
     assert.equal(spec.mode, 'linux-appimage');
     assert.equal(spec.command, '/bin/sh');
     assert.equal(spec.args[2], downloaded);
     assert.equal(spec.args[3], target);
+    assert.deepEqual(spec.args.slice(4), ['--no-sandbox', '--disable-gpu']);
     assert.ok(!fs.readFileSync(spec.args[0], 'utf8').includes('quoted'));
 
     // Execute the staged helper against a dead PID and confirm atomic replacement + relaunch.
