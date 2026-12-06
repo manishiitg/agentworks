@@ -34,7 +34,7 @@ They are never sent to us.
 
 ## Sandbox
 
-Each agent can reach only the folders and tools its project was given. macOS enforces this with sandbox-exec, and Linux with Landlock ([FolderGuard](core/folder_guard_system.md)).
+On Linux, Landlock limits each agent to the folders its project was granted. On macOS, `sandbox-exec` protects AgentWorks' own data folders (outside what the chat was granted) and blocks app scripting (`open`, `osascript`, Apple Events), while the rest of your home folder stays reachable as in your own terminal. Tool and MCP access stays scoped to the project on both platforms ([what an agent can touch](features/sandbox.md)).
 
 ## Check it yourself
 
