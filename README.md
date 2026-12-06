@@ -2,13 +2,15 @@
 
 **Multiplayer AI across multiple coding CLIs — inside one unified team workspace.**
 
-AgentWorks is an MIT open-source workspace where developers, product managers, QA, and business teams work together with their AI agents on one company network. Run the coding CLIs you already use side by side from day one — **Claude Code, OpenAI Codex CLI, Cursor CLI, Antigravity, Pi CLI**, or our own agent with any model — then move from private single-player chats to multiplayer work on your own Mac or Linux servers.
+AgentWorks is an MIT open-source workspace where developers, product managers, QA, and business teams work together with their AI agents on one company network. Run the coding CLIs you already use side by side from day one — **Claude Code, OpenAI Codex CLI, Cursor CLI, Antigravity, Pi CLI**, or our own agent with any model — then move from private single-player chats to multiplayer work on your own desktop (macOS, Windows, Linux) or Linux servers.
 
 [![Latest Release](https://img.shields.io/github/v/release/manishiitg/agentworks?label=release)](https://github.com/manishiitg/agentworks/releases/latest)
 ![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?logo=apple)
+[![Windows](https://img.shields.io/badge/Windows-x64%20preview%20%7C%20nightly-0078D4?logo=windows)](https://github.com/manishiitg/agentworks/releases)
+[![Linux](https://img.shields.io/badge/Linux-x64%20.deb%20%7C%20AppImage%20preview%20%7C%20nightly-FCC624?logo=linux&logoColor=000)](https://github.com/manishiitg/agentworks/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-[Website](https://agentworkshq.com) · [Features](docs/features/README.md) · [Docs](docs/README.md) · [User guides](https://agentworkshq.com/docs/) · [First workflow](docs/getting-started/first-workflow.md) · [Releases](https://github.com/manishiitg/agentworks/releases/latest) · [Book a call](https://calendar.google.com/calendar/appointments/schedules/AcZssZ1IrGuhEQLUL5dEFGm4OWRJvz5M0KOaizd2SH2-oadqBESndvBRGq8s1MF41uOI931Xu1NrhfZu)
+[Website](https://agentworkshq.com) · [Features](docs/features/README.md) · [Docs](docs/README.md) · [User guides](https://agentworkshq.com/docs/) · [First workflow](docs/getting-started/first-workflow.md) · [Releases](https://github.com/manishiitg/agentworks/releases) · [Book a call](https://calendar.google.com/calendar/appointments/schedules/AcZssZ1IrGuhEQLUL5dEFGm4OWRJvz5M0KOaizd2SH2-oadqBESndvBRGq8s1MF41uOI931Xu1NrhfZu)
 
 https://github.com/user-attachments/assets/58dac251-ed83-417d-9130-555dab3603d5
 
@@ -22,7 +24,7 @@ https://github.com/user-attachments/assets/58dac251-ed83-417d-9130-555dab3603d5
 - **Cross-model `/review` ("Review with…"):** Have another connected model audit any reply or Plan card in a fresh isolated fork (e.g., Codex reviewing Claude's plan or vice versa), return selectable `Must fix`, `Risk`, and `Suggestion` findings, and send chosen items back in one click.
 - **Per-message spend & step limits + `/limits`:** Cap runaway turns with a dollar or step limit per message, inspect tightest quota bars in `/limits`, and switch connected accounts in one click.
 - **Agent Process Monitor:** Compact top-bar pill (`running · waiting`) showing live step text, turn counts, current-run cost, stuck-loop alerts, and one-click `Stop` across parallel agents.
-- **Mobile Companion for your local Mac:** Approve plans, answer your cross-project `Needs you` inbox, inspect diffs, and get Web Push alerts straight from your phone — connected directly to your local Mac agents with no cloud sandbox needed.
+- **Mobile Companion for your local desktop:** Approve plans, answer your cross-project `Needs you` inbox, inspect diffs, and get Web Push alerts straight from your phone — connected directly to your local agents with no cloud sandbox needed.
 - **Developer-grade workspace:** Multi-repo worktrees (`.agentworks/worktree.json`), batch inline diff comments across Changes & PRs, 1-click **Watch & fix PRs** (never auto-merges), in-app dev-server **Preview** & live CDP browser, unified Plan mode, `/btw` side questions, and built-in terminals.
 
 ### For teams: Multiplayer AI & unified team workspace
@@ -35,12 +37,14 @@ https://github.com/user-attachments/assets/dbf80a43-7e77-4f7f-8b8b-d9558a1bc369
 |---|---|
 | **Unified team workspace** | Every team gets one shared workspace where relevant **skills, MCP tools, Vault access, and shared Brain memory** are already configured and immediately available the moment a teammate joins — no per-laptop re-setup. |
 | **Deep context & decisions from shared agents** | Share any working agent as `Only me`, `Agent only`, `Full chat`, or live multiplayer **`Chat together`**. Teammates and their agents pull exact reasoning, history, and past decisions straight from each other's shared sessions without interrupting them, while approvals and secrets stay owner-only. |
-| **Faster cross-team handoffs & 24/7 Bots** | Engineering, QA, product, and business teams delegate tasks with structured status (`ask`, `queue`, `send`). Move any Mac session to your server with **Continue online**, publish company **Bots** anyone can ask without joining a project, and share live Dashboards and Artifacts by link. |
+| **Faster cross-team handoffs & 24/7 Bots** | Engineering, QA, product, and business teams delegate tasks with structured status (`ask`, `queue`, `send`). Move any local session to your server with **Continue online**, publish company **Bots** anyone can ask without joining a project, and share live Dashboards and Artifacts by link. |
 | **Visibility without meetings & controlled spend** | Daily **Catch me up** digests and **Ask the team** replace status pings across scattered private tabs. Track who ran what and what it cost across every project and provider, route routine jobs to lower-cost models, and save repeatable work as versioned Python **Workflows** with schedules, Watchers, and Webhooks ([First workflow](docs/getting-started/first-workflow.md)). |
 
 Everyone works at their own level: developers get multi-repo worktrees, pull requests, terminals, and coding CLIs; PMs, QA, ops, and business teams reach the same work through plain chat, Slack, WhatsApp, and dashboards.
 
-## Install (macOS)
+## Install
+
+### macOS
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/manishiitg/agentworks/main/install.sh | bash
@@ -53,7 +57,7 @@ It installs **AgentWorks.app** (Apple Silicon or Intel) and the `agentworks` CLI
 To update, use **Check for Updates** in the app, or run the same install command again.
 
 <details>
-<summary>Manual install, and the "AgentWorks is damaged and can't be opened" message</summary>
+<summary>Manual macOS install, and the "AgentWorks is damaged and can't be opened" message</summary>
 
 Download `AgentWorks-<version>-arm64.dmg` (Apple Silicon) or `AgentWorks-<version>-x64.dmg` (Intel) from the [latest release](https://github.com/manishiitg/agentworks/releases/latest) and drag the app to Applications.
 
@@ -66,11 +70,23 @@ xattr -cr /Applications/AgentWorks.app
 If macOS still complains, also run `xattr -cr ~/Downloads/AgentWorks-*.dmg`. No `sudo` is needed. Signing and notarization are on the roadmap.
 </details>
 
+### Windows & Linux (preview / nightly)
+
+Windows and Linux desktop builds currently ship on **`nightly-*`** and **`*-preview-*`** pre-releases on the [Releases page](https://github.com/manishiitg/agentworks/releases) (not yet attached to stable `Latest` releases).
+
+- **Windows (x64):** Download `AgentWorks-Setup-<version>-x64.exe` from the latest nightly or `windows-preview-*` release and run the installer. Builds are not yet code-signed, so Windows SmartScreen will prompt on first run (**More info → Run anyway**). On launch, the app installs the bundled `agentworks` CLI to `%LOCALAPPDATA%\agentworks` and adds it to your user `PATH`.
+- **Linux (x64):** Download from the latest nightly or `linux-preview-*` release:
+  - **Ubuntu / Debian** (recommended on Ubuntu 24.04+): `sudo apt install ./AgentWorks-<version>-linux-amd64.deb`
+  - **AppImage:** `chmod +x AgentWorks-<version>-linux-x86_64.AppImage && ./AgentWorks-<version>-linux-x86_64.AppImage` (add `--no-sandbox` if Ubuntu 24.04+ AppArmor restricts unprivileged user namespaces)
+  - On launch, the app installs the bundled `agentworks` CLI to `~/.local/bin/agentworks`.
+
+**Updates & local CLI:** On Windows and Linux, enable **File → Get Nightly Builds** and use **Check for Updates** for SHA-256-verified in-app updates. Across macOS, Windows, and Linux, the installed `agentworks` CLI connects automatically to the running desktop app over a local user-private socket or named pipe so `agentworks attach` works without a separate login.
+
 ## Works with
 
-- **Coding CLIs & providers:** Claude Code, OpenAI Codex CLI, Cursor CLI, Antigravity, Pi CLI (Gemini, OpenRouter, and other providers), and our own agent with any model. Use the subscriptions you already pay for, or the company accounts your server lends to your Mac.
+- **Coding CLIs & providers:** Claude Code, OpenAI Codex CLI, Cursor CLI, Antigravity, Pi CLI (Gemini, OpenRouter, and other providers), and our own agent with any model. Use the subscriptions you already pay for, or the company accounts your server lends to your desktop.
 - **Channels:** Slack and WhatsApp for two-way conversations; Gmail and Google Workspace for email, Drive, Sheets, and Slides.
-- **Tools:** any MCP server (with 1-click Mac MCP import), project files, shared **Brain** knowledge, and a persistent, isolated browser per project or workflow ([browser docs](docs/core/browser.md)).
+- **Tools:** any MCP server (with 1-click desktop MCP import), project files, shared **Brain** knowledge, and a persistent, isolated browser per project or workflow ([browser docs](docs/core/browser.md)).
 - **Your AI app:** AgentWorks is also an MCP server. Connect ChatGPT, Claude (Desktop, Code, Cowork), or any MCP client to work with your projects and start workflows with the same permissions as in the app ([CLI and MCP](docs/getting-started/agentworks-cli-mcp.md)).
 
 AgentWorks runs each vendor's own agent (model plus harness), not a bare model API, so you get everything each CLI can do. Pick the provider and model that fit each chat or step: your strongest for judgment, a cheaper one for routine work.
@@ -79,7 +95,7 @@ AgentWorks runs each vendor's own agent (model plus harness), not a bare model A
 
 - **Sharing:** Every agent starts `Only me`. Share with your Team (`Agent only`, `Full chat`, or live `Chat together`) or share a server project with co-owners and Users. Approvals, file boundaries, and secrets stay owner-only; being in the company is not access ([sharing](docs/security/sharing.md)).
 - **4-scope Vault:** Separate Personal, Team, Project, and Company secrets with admin isolation. Credentials reach tools as runtime environment variables or via `$SECRET_NAME` browser typing, never shown in chat or logs ([secrets](docs/design/vault-secrets.md)).
-- **OS-level sandboxing:** On Linux, Landlock/namespaces limit each agent to the folders its project or workflow is granted. On macOS, `sandbox-exec` protects AgentWorks' own data folders and blocks app scripting (`open`, `osascript`, Apple Events), while leaving the rest of your home folder reachable. Tool and MCP access stays scoped to the project on both ([what an agent can touch](docs/features/sandbox.md)).
+- **OS-level sandboxing:** On Linux, Landlock/namespaces limit each agent to the folders its project or workflow is granted. On macOS, `sandbox-exec` protects AgentWorks' own data folders and blocks app scripting (`open`, `osascript`, Apple Events), while leaving the rest of your home folder reachable. On Windows, per-user file and named-pipe ACLs protect local Vault and bridge state while OS process sandboxing is not yet enforced. Tool and MCP access stays scoped to the project across platforms ([what an agent can touch](docs/features/sandbox.md)).
 - **Zero telemetry:** No analytics, tracking, or crash-reporting SDKs; see [where your data goes](docs/PRIVACY.md).
 - **Run logs & cost attribution:** Every step, tool call, and model cost is recorded, with who spent what on which project ([cost and logs](docs/workflow/cost_and_log_measurement.md)).
 - **Human decisions:** Outward messages, payments, and pull-request merges wait for human approval by default. Workflows run with saved inputs and return clear outcomes ([questions and inputs](docs/workflow/human_feedback_system.md)).
@@ -129,7 +145,7 @@ Make changes in your own git worktree per task, started from `origin/main`, then
 
 ## Self-hosting
 
-Run AgentWorks on your Mac, or on your own Linux server (AWS, GCP, Hetzner, or any Ubuntu/Debian x86_64 VM) with one command:
+Run AgentWorks locally on macOS, Windows, or Linux, or self-host for your team on a Linux server (AWS, GCP, Hetzner, or any Ubuntu/Debian x86_64 VM) with one command:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/manishiitg/agentworks/main/deploy/server/install.sh | sudo bash
