@@ -651,7 +651,7 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 			}
 			if json.Unmarshal(data, &resp) == nil && resp.ScheduledSkipped {
 				// Auto-disable this Mac's stale local digest schedule so it stops firing and spending turns (#6020).
-				_, _ = api.syncLocalMacCrewTeamDigestSchedule(ctx, caller.UserID, manifest.ID, project, manifest.Name, crewTeamDigestConfig{Enabled: false, ScheduleMode: "online"})
+				_, _ = api.syncLocalMacCrewTeamDigestSchedule(ctx, caller.UserID, manifest.ID, project, project, crewTeamDigestConfig{Enabled: false, ScheduleMode: "online"})
 			}
 		}
 		if action == "finding" {
