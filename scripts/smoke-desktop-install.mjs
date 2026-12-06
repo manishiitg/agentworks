@@ -201,9 +201,13 @@ async function verifyOpenInEditor(agentPort, repoDir) {
     op: 'reveal',
     file: 'app',
   });
+  const normPath = (p) => {
+    const resolved = fs.realpathSync.native(p);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
   assert.equal(
-    fs.realpathSync(reveal.launch?.reveal),
-    fs.realpathSync(repoDir),
+    normPath(reveal.launch?.reveal),
+    normPath(repoDir),
     `Reveal path mismatch: got=${reveal.launch?.reveal} want=${repoDir}`,
   );
   console.log(`[SMOKE] open_in_editor ok vscode_url=${vscode.launch.url} jetbrains_bin=${jbCmd.bin} reveal=${reveal.launch.reveal}`);
