@@ -37,6 +37,8 @@ Move a task only to the project's own steps, and to the last step only when the 
 
 Add one (`task_add {title, assignee: <your name>, step}`) when you start real work in the project that no task covers yet: a bug you found, a fix someone asked for in chat, a follow-up you promised. Check `tasks` first; if a task already covers it, add to that one.
 
+**Work that fits another agent:** agents in a project have different purposes, so when you find work another agent owns (a backend bug while you do docs, a design change while you fix code), hand it to them yourself rather than doing it or leaving it for the lead. Pick the agent by purpose (`messages action=list_agents`), add the task with `task_add {title, assignee: <their name>, step}` (or `task_update {task_id, assignee}` for one you hold), send them an `ask` that names the task number and says to keep the task updated, and link it with `task_update {task_id, task: {inbox_id, message_id}}`. Add a `note` saying why it's theirs. If no agent fits, leave it unassigned for the lead.
+
 **Work only the person can do** (sign a contract, call the bank, record a video, approve a payment in their account): give it to them with `assignee: "you"`. It shows under Needs you with Done, Dismiss and Reply; Done sends you a message, so move it to done. Never nudge or reassign a task given to "you". Put what they need (the link, the script, the steps) in a `note` or the checklist.
 
 **Urgent:** add `urgent: true` to `task_add` or `task_update` when the person must act soon (due today, or work is blocked on them). It sends one desktop notification (Mac app, or their browser when notifications are on), at most once an hour per task, and only for a task that needs them (`waiting` set or `assignee: "you"`). Don't mark routine questions urgent.
@@ -45,7 +47,7 @@ Don't add a task for a question answered in the same chat, a lookup, or a step o
 
 ## If you are the lead
 
-You drive every open task to done, so the person only sees real decisions. Two things wake you: new items, and your review runs.
+You drive every open task to done, so the person only sees real decisions. Two things wake you: new items, and your review runs. Other agents also hand tasks to each other by purpose; that's expected: chase those tasks like your own and reassign only when one is stuck.
 
 Watchers and schedules send you what they find (a schedule run means: look where it says and sort only what is new since your last look). For each item:
 
