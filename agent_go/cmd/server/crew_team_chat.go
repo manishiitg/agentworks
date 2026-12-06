@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -121,8 +122,11 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 				return crewWorkPersonal(ctx, manifest.ID, caller.UserID, crewTeamRegisteredAgent{OwnerID: caller.UserID, ChatKey: key, Name: title}, args)
 			}
 		}
-		if sharedSender != "" && project != manifest.ID && !strings.HasPrefix(action, "work_") {
-			return "", fmt.Errorf("This shared agent uses only this project's team. Open your own chat for another team")
+		// A shared agent or a teammate's ask (sourceKey) acts only on this project's Team: it must not read
+		// another Team, or all of the owner's Teams, on behalf of someone who is not in them.
+		if (sharedSender != "" || sourceKey != "") && !strings.EqualFold(project, manifest.ID) && !strings.HasPrefix(action, "work_") {
+			log.Printf("[TEAM_SYNC] project=%s event=refused action=%s target=%s shared_agent=%t teammate_ask=%t reason=shared_ask_other_team", manifest.ID, action, project, sharedSender != "", sourceKey != "")
+			return "", fmt.Errorf("This agent was asked by someone else, so it can use only this project's Team. Open your own chat to look at another Team")
 		}
 		currentTeamProject := manifest.ID
 		var connection *desktopConnection
