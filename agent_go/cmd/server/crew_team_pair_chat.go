@@ -340,6 +340,112 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 
 type crewPairQueuedRow = apicontract.PairQueuedMessage
 
+const (
+	crewPairOfflineReadNoticePrefix = "> Teammates' agents read this chat"
+	crewPairOfflineReceiptPrefix    = "> AgentWorks offline receipt:"
+)
+
+func crewPairPlaceholderSenderLabel(label string) bool {
+	trimmed := strings.TrimSpace(label)
+	return trimmed == "" || strings.EqualFold(trimmed, "unknown") || strings.EqualFold(trimmed, "owner")
+}
+
+func crewPairOwnerSenderLabel(ownerID string) string {
+	trimmedID := strings.TrimSpace(ownerID)
+	if IsLocalMode() || trimmedID == "" || strings.EqualFold(trimmedID, "default") {
+		return "Owner"
+	}
+	name := strings.TrimSpace(crewPersonShortName(trimmedID))
+	if name == "" || strings.EqualFold(name, "unknown") {
+		return "Owner"
+	}
+	return name
+}
+
+func crewPairResolvedOwnerLabel(ownerName, ownerID string) string {
+	for _, candidate := range []string{ownerName, crewPersonShortName(ownerID)} {
+		trimmed := strings.TrimSpace(candidate)
+		if trimmed != "" && !strings.EqualFold(trimmed, "unknown") {
+			return trimmed
+		}
+	}
+	return "Owner"
+}
+
+func isCrewOfflineHandbackQuoteLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	return strings.HasPrefix(trimmed, crewPairOfflineReadNoticePrefix) ||
+		strings.HasPrefix(trimmed, crewPairOfflineReceiptPrefix)
+}
+
+// sanitizeCrewPairQueuedMessage strips internal leading wrappers that must not leak into
+// teammates' Paired Queued bar: [AGENTWORKS SESSION] blocks and owner-only offline
+// read-audit / receipt blockquote lines prepended by crewOfflineAppHandbackInput.
+func sanitizeCrewPairQueuedMessage(text string) string {
+	cur := strings.TrimSpace(text)
+	for {
+		prev := cur
+		if stripped := strings.TrimSpace(stripSessionMode(cur)); stripped != cur {
+			cur = stripped
+		} else if strings.HasPrefix(cur, sessionModeOpen) {
+			if _, rest, ok := strings.Cut(cur, sessionModeClose); ok {
+				cur = strings.TrimSpace(rest)
+			}
+		}
+		lines := strings.Split(cur, "\n")
+		i := 0
+		stripped := false
+		for i < len(lines) {
+			trimmed := strings.TrimSpace(lines[i])
+			if isCrewOfflineHandbackQuoteLine(trimmed) {
+				stripped = true
+				i++
+				continue
+			}
+			if stripped && trimmed == "" {
+				i++
+				continue
+			}
+			break
+		}
+		if stripped {
+			cur = strings.TrimSpace(strings.Join(lines[i:], "\n"))
+		}
+		if cur == prev {
+			break
+		}
+	}
+	return strings.TrimSpace(cur)
+}
+
+func rewriteCrewPairQueueMacResult(res crewChatResult, ownerLabel string) crewChatResult {
+	if res.Status != http.StatusOK || len(res.Body) == 0 {
+		return res
+	}
+	var payload struct {
+		Messages []crewPairQueuedRow `json:"messages"`
+	}
+	if err := json.Unmarshal(res.Body, &payload); err != nil {
+		return res
+	}
+	resolvedOwner := firstNonEmptyTrimmed(ownerLabel, "Owner")
+	if payload.Messages == nil {
+		payload.Messages = []crewPairQueuedRow{}
+	}
+	for i := range payload.Messages {
+		if crewPairPlaceholderSenderLabel(payload.Messages[i].SenderLabel) {
+			payload.Messages[i].SenderLabel = resolvedOwner
+		} else {
+			payload.Messages[i].SenderLabel = strings.TrimSpace(payload.Messages[i].SenderLabel)
+		}
+		payload.Messages[i].Message = sanitizeCrewPairQueuedMessage(payload.Messages[i].Message)
+	}
+	if body, err := json.Marshal(payload); err == nil {
+		res.Body = body
+	}
+	return res
+}
+
 func (api *StreamingAPI) crewPairQueuedMessages(ctx context.Context, ownerID, sessionID, viewerID string) []crewPairQueuedRow {
 	turns, err := api.readConversationTurnQueue(ctx, ownerID)
 	if err != nil {
@@ -356,10 +462,12 @@ func (api *StreamingAPI) crewPairQueuedMessages(ctx context.Context, ownerID, se
 		senderID, _ := meta["sender_user_id"].(string)
 		text, _ := meta["display_content"].(string)
 		if strings.TrimSpace(text) == "" {
-			text = turn.Request.Query
+			text = sanitizeCrewPairQueuedMessage(turn.Request.Query)
 		}
 		if strings.TrimSpace(senderLabel) == "" {
-			senderLabel = firstNonEmptyTrimmed(crewPersonShortName(ownerID), "Owner")
+			senderLabel = crewPairOwnerSenderLabel(ownerID)
+		} else {
+			senderLabel = strings.TrimSpace(senderLabel)
 		}
 		canCancel := src == "team_pair" && senderID != "" && senderID == viewerID && turn.StartedAt == nil && !turn.Steering
 		out = append(out, crewPairQueuedRow{
@@ -435,7 +543,7 @@ func (api *StreamingAPI) handleCrewTeamPairQueue(w http.ResponseWriter, r *http.
 			externalJSON(w, map[string]any{"messages": []crewPairQueuedRow{}})
 			return
 		}
-		writeCrewChatResult(w, res)
+		writeCrewChatResult(w, rewriteCrewPairQueueMacResult(res, crewPairResolvedOwnerLabel(admitted.ownerName, admitted.ownerID)))
 		return
 	}
 	doc, err := defaultProductConversationRegistryStore().loadDocument(r.Context(), productConversationRegistryPath(admitted.ownerID))
