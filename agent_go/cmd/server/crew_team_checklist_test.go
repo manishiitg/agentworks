@@ -211,6 +211,16 @@ func TestTeamChecklistUsesCurrentMembershipFilesAndOwnAgent(t *testing.T) {
 	if _, err = shared.exec(context.WithValue(t.Context(), UserContextKey, member), progress); err == nil {
 		t.Fatal("shared ask filled the runtime owner's checklist")
 	}
+	// A teammate's ask (no shared sender) must not reach the owner's other Teams through search.
+	asked := &singleToolCaptureRegistrar{}
+	if err = f.api.registerCrewTeamChatTool(asked, newProductToolGate(nil), member, false, "session-two", externalCommandCrewRoot, "", "team:chat:two"); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"all", "another-team"} {
+		if _, err = asked.exec(context.WithValue(t.Context(), UserContextKey, member), map[string]any{"action": "search", "project": target}); err == nil {
+			t.Fatalf("teammate's ask searched project=%s outside this Team", target)
+		}
+	}
 	// Real admission is re-evaluated after removal, not a stored setup grant.
 	team.People = nil
 	if err = writeCrewTeamAgentFixture(team); err != nil {
