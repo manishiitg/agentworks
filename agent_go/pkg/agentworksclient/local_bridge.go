@@ -814,7 +814,7 @@ func (b *localBridge) recoverSessionLogin(ctx context.Context, s *localSession, 
 	server := s.client.baseURL
 	b.mu.Unlock()
 	cfg, err := LoadConfig(in.ConfigPath)
-	if err != nil || cfg.Server != server || cfg.Token == "" && cfg.RefreshToken == "" {
+	if err != nil || cfg.Server != server || (cfg.Server != LocalAppServer && cfg.Token == "" && cfg.RefreshToken == "") {
 		return false
 	}
 	fingerprint := liveHash(cfg.Server, cfg.Token, cfg.RefreshToken)

@@ -17,18 +17,27 @@ func desktopBundle(executable string) string {
 	if err != nil {
 		return ""
 	}
-	const suffix = "/Contents/Resources/bin/agentworks"
-	if !strings.HasSuffix(filepath.ToSlash(resolved), suffix) {
-		return ""
+	slashed := filepath.ToSlash(resolved)
+	const macSuffix = "/Contents/Resources/bin/agentworks"
+	if strings.HasSuffix(slashed, macSuffix) {
+		bundle := strings.TrimSuffix(resolved, filepath.FromSlash(macSuffix))
+		if filepath.Ext(bundle) != ".app" {
+			return ""
+		}
+		if _, err := os.Stat(filepath.Join(bundle, "Contents", "Info.plist")); err != nil {
+			return ""
+		}
+		return bundle
 	}
-	bundle := strings.TrimSuffix(resolved, filepath.FromSlash(suffix))
-	if filepath.Ext(bundle) != ".app" {
-		return ""
+	for _, suffix := range []string{"/resources/bin/agentworks", "/resources/bin/agentworks.exe"} {
+		if strings.HasSuffix(strings.ToLower(slashed), suffix) {
+			appRoot := resolved[:len(resolved)-len(suffix)]
+			if _, err := os.Stat(filepath.Join(appRoot, "resources", "app.asar")); err == nil {
+				return appRoot
+			}
+		}
 	}
-	if _, err := os.Stat(filepath.Join(bundle, "Contents", "Info.plist")); err != nil {
-		return ""
-	}
-	return bundle
+	return ""
 }
 
 func bundledDesktop() string {

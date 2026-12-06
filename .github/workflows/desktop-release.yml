@@ -205,7 +205,8 @@ jobs:
           "$OUT/bin/agentworks.exe" --version
       - name: Test desktop helpers and Windows Go parity suites
         run: |
-          node --test desktop/lib/vault.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js desktop/lib/updateInstaller.test.js
+          node --test desktop/lib/vault.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js desktop/lib/updateInstaller.test.js desktop/lib/nativeAutoSetup.test.js
+          (cd agent_go && go test -v ./cmd/agentworks -run "^(TestLocalBootstrapWindowsPipeDoesNotOverrideSelectedLogin|TestDesktopBundleRecognizesLinkedCLIOnlyInsideApp)$")
           (cd agent_go && go test -v ./internal/noderuntime -run "^(TestInstallWindowsZipChecksChecksumAndActivates|TestFetchRefusesNonHTTPS|TestExtractZipRefusesPathTraversal)$")
           (cd agent_go && AGENTWORKS_SMOKE_LIVE_NODE=1 go test -v ./internal/noderuntime -run "^TestLiveNodeDownloadSmoke$")
           (cd agent_go && go test -v ./pkg/agentworksclient -run "^TestLocalAppWindowsSDDLAndOwnerCheck$")
@@ -313,7 +314,8 @@ jobs:
           "$OUT/bin/agentworks" --version
       - name: Test desktop helpers and Linux Go parity suites
         run: |
-          node --test desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js desktop/lib/updateInstaller.test.js
+          node --test desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js desktop/lib/updateInstaller.test.js desktop/lib/nativeAutoSetup.test.js
+          (cd agent_go && go test -v ./cmd/agentworks -run "^(TestLocalBootstrapDoesNotOverrideSelectedLogin|TestDesktopBundleRecognizesLinkedCLIOnlyInsideApp)$")
           (cd mcp-gateway && go test -v ./internal/store/... -run TestPrivateACL)
           (cd agent_go && go test -v ./internal/noderuntime -run "^(TestInstallChecksPublishedChecksumAndActivates|TestInstallWindowsZipChecksChecksumAndActivates|TestFetchRefusesNonHTTPS|TestExtractZipRefusesPathTraversal)$")
           (cd agent_go && AGENTWORKS_SMOKE_LIVE_NODE=1 go test -v ./internal/noderuntime -run "^TestLiveNodeDownloadSmoke$")

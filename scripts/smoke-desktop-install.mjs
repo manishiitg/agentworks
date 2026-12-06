@@ -9,6 +9,7 @@ import path from 'node:path';
 
 const require = createRequire(import.meta.url);
 const { normalizeEditorUrl, jetbrainsCommand } = require('../desktop/lib/editorOpen');
+const { CLI_MODULE_MARKER, bundledCLITarget } = require('../desktop/lib/nativeAutoSetup');
 
 function windowsSystemTool(name) {
   const root = String(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows').trim() || 'C:\\Windows';
@@ -213,6 +214,52 @@ async function verifyOpenInEditor(agentPort, repoDir) {
   console.log(`[SMOKE] open_in_editor ok vscode_url=${vscode.launch.url} jetbrains_bin=${jbCmd.bin} reveal=${reveal.launch.reveal}`);
 }
 
+function verifyInstalledCLIAndLocalTransport(exePath, cliTarget, stubContent) {
+  assert.ok(fs.existsSync(cliTarget), `Installed CLI missing at ${cliTarget}`);
+  const st = fs.lstatSync(cliTarget);
+  if (st.isSymbolicLink()) {
+    const linkDest = fs.readlinkSync(cliTarget);
+    const wantBundled = path.join(path.dirname(exePath), 'resources', 'bin', 'agentworks');
+    assert.equal(
+      fs.realpathSync.native(linkDest),
+      fs.realpathSync.native(wantBundled),
+      `CLI symlink ${cliTarget} -> ${linkDest}, expected ${wantBundled}`,
+    );
+  } else {
+    const installedBytes = fs.readFileSync(cliTarget);
+    assert.equal(
+      installedBytes.equals(stubContent),
+      false,
+      `Installed CLI at ${cliTarget} was not overwritten over the pre-existing stub`,
+    );
+  }
+
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.AGENTWORKS_CONFIG;
+  delete cleanEnv.AGENTWORKS_SERVER;
+  delete cleanEnv.AGENTWORKS_TOKEN;
+
+  const verOut = execFileSync(cliTarget, ['--version'], {
+    encoding: 'utf8',
+    env: cleanEnv,
+    timeout: 15000,
+    windowsHide: true,
+  }).trim();
+  assert.ok(verOut.startsWith('agentworks version '), `Unexpected CLI --version output: ${verOut}`);
+
+  // Run the installed CLI with no login; it must discover the running app's
+  // local Unix socket (Linux) or named pipe (Windows) and succeed.
+  const agentsOut = execFileSync(cliTarget, ['agents', '--json'], {
+    encoding: 'utf8',
+    env: cleanEnv,
+    timeout: 20000,
+    windowsHide: true,
+  });
+  const parsed = JSON.parse(agentsOut);
+  assert.ok(parsed && typeof parsed === 'object' && ('agents' in parsed || 'directories' in parsed), `Unexpected agents --json output: ${agentsOut}`);
+  console.log(`[SMOKE] cli_install_and_local_transport ok platform=${process.platform} target=${cliTarget} version="${verOut}"`);
+}
+
 function verifyTray(userDataDir, combinedOutput) {
   const mainLog = readTail(path.join(userDataDir, 'logs', 'main.log'), 64000);
   const combined = `${mainLog}\n${combinedOutput}`;
@@ -258,6 +305,14 @@ async function main() {
   fs.mkdirSync(repoDir, { recursive: true });
   execFileSync('git', ['init', '-q'], { cwd: repoDir, windowsHide: true });
   fs.writeFileSync(path.join(repoDir, 'hello.txt'), 'hello smoke\n', 'utf8');
+
+  // Pre-plant a fake older AgentWorks CLI containing the Go module marker so
+  // startup proves the packaged app overwrites an existing CLI on this OS.
+  const { target: cliTarget } = bundledCLITarget(os.homedir(), { platform: process.platform, env: process.env });
+  fs.mkdirSync(path.dirname(cliTarget), { recursive: true });
+  const stubContent = Buffer.concat([Buffer.from('#!/bin/sh\n# stale-agentworks-cli\n'), CLI_MODULE_MARKER, Buffer.from('\n')]);
+  try { fs.unlinkSync(cliTarget); } catch {}
+  fs.writeFileSync(cliTarget, stubContent, { mode: 0o755 });
 
   let combinedOutput = '';
   const appendOutput = (chunk) => {
@@ -319,6 +374,7 @@ async function main() {
 
     verifyVaultStateAndACLs(userDataDir);
     await verifyOpenInEditor(agentPort, repoDir);
+    verifyInstalledCLIAndLocalTransport(args.exe, cliTarget, stubContent);
     verifyTray(userDataDir, combinedOutput);
     console.log(`[SMOKE] ALL CHECKS PASSED platform=${process.platform}`);
   } catch (err) {
