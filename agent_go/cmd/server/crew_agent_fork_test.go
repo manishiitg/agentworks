@@ -572,6 +572,77 @@ func TestCrewAgentForkShowsOnlyItsOwnRefusals(t *testing.T) {
 	}
 }
 
+// #5904: a Mac tab refresh running mid-download must not prune the pending fork's reserved
+// CopyAgentID before /complete runs, while still pruning genuinely deleted Mac agents.
+func TestPruneDeletedCrewMacAgentsKeepsPendingForkCopy(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["work"]},{"id":"recipient","username":"recipient","can_create":true,"products":["work"]}]}`)
+	sourceID := crewTeamAgentIDPrefix + "11111111-1111-1111-1111-111111111111"
+	staleID := crewTeamAgentIDPrefix + "22222222-2222-2222-2222-222222222222"
+	copyID := crewTeamAgentIDPrefix + "33333333-3333-3333-3333-333333333333"
+	now := time.Now().UTC()
+	team := crewTeam{
+		ProjectID: "team-fork-prune",
+		OwnerID:   "owner",
+		On:        true,
+		People:    []crewTeamPerson{{UserID: "recipient", MacPair: "recipient-pair"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			sourceID: {ID: sourceID, OwnerID: "owner", Tab: "work", ChatKey: "team-fork-prune:chat:work", Name: "Workflows", Place: "mac", InTeam: true},
+			staleID:  {ID: staleID, OwnerID: "recipient", Tab: "gone-tab", ChatKey: "team-fork-prune:chat:gone-tab", Name: "Gone", Place: "mac", InTeam: true},
+		},
+	}
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	team, err := readCrewTeam(team.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offer := crewAgentFork{
+		ID:          "44444444-4444-4444-4444-444444444444",
+		Project:     team.ProjectID,
+		Sender:      "owner",
+		Recipient:   "recipient",
+		CopyAgentID: copyID,
+		Agent:       team.Agents[sourceID],
+		Created:     now,
+		Expires:     now.Add(time.Hour),
+		Ready:       true,
+	}
+	if err := saveCrewAgentFork(offer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := prepareCrewAgentForkCopy(team, offer, "recipient", "mac", now); err != nil {
+		t.Fatalf("prepareCrewAgentForkCopy: %v", err)
+	}
+	// Simulate a Mac tab refresh mid-download where neither gone-tab nor fork-fork-5904 is on the Mac yet.
+	pruneDeletedCrewMacAgents(team.ProjectID, "recipient", map[string]bool{})
+	after, err := readCrewTeam(team.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := after.Agents[staleID]; ok {
+		t.Fatalf("deleted Mac agent %s was not pruned", staleID)
+	}
+	if _, ok := after.Agents[copyID]; !ok {
+		t.Fatalf("pending fork copy %s was pruned mid-download", copyID)
+	}
+	if err := completeCrewAgentFork(after, offer, "recipient", now); err != nil {
+		t.Fatalf("completeCrewAgentFork failed after prune: %v", err)
+	}
+	// Once the fork offer is completed (removed), a missing tab can be pruned normally.
+	pruneDeletedCrewMacAgents(team.ProjectID, "recipient", map[string]bool{})
+	final, err := readCrewTeam(team.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := final.Agents[copyID]; ok {
+		t.Fatalf("completed fork copy %s stayed after tab disappeared", copyID)
+	}
+}
+
 type unreadableUserDirectory struct{ userDirectoryBackend }
 
 func (unreadableUserDirectory) Version(context.Context) (string, error) {

@@ -219,9 +219,10 @@ func pruneDeletedCrewMacAgents(project, person string, present map[string]bool) 
 		mu.Unlock()
 		return
 	}
+	reserved := pendingCrewAgentForkCopyIDs(project, time.Now().UTC())
 	removed := []string{}
 	for id, a := range t.Agents {
-		if stale(a) {
+		if stale(a) && !reserved[id] {
 			delete(t.Agents, id)
 			removed = append(removed, id)
 		}
