@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react'
-import { BarChart3, Bot, Building2, DollarSign, ExternalLink, Settings2, X } from 'lucide-react'
+import { BarChart3, Bot, Building2, DollarSign, ExternalLink, Settings2, Users, X } from 'lucide-react'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
 import { connectedLocations, useConnectedWorkStore } from '../../../stores/useConnectedWorkStore'
@@ -13,6 +13,7 @@ import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
 
 const DashboardsPage = lazy(() => import('../../../components/DashboardsPage').then(module => ({ default: module.DashboardsPage })))
 const CostsOverview = lazy(() => import('../../../components/providers/CostsOverview'))
+const TeamsOverviewPage = lazy(() => import('../../../components/workspace/TeamsOverviewPage'))
 
 /**
  * Company (owner, 6 Dec 2026): the left menu's one entry for what the whole company shares, in tabs, replacing the
@@ -43,6 +44,7 @@ function CompanyTabs() {
   const tabs: { id: CompanyTab; label: string; icon: ReactNode; count?: number }[] = [
     ...(hasBots ? [{ id: 'bots' as const, label: 'Bots', icon: <Bot aria-hidden="true" className="h-3.5 w-3.5" />, count: bots.bots?.length }] : []),
     ...(hasVault ? [{ id: 'vault' as const, label: 'Vault', icon: <VaultMark className="h-3.5 w-3.5" /> }] : []),
+    { id: 'teams', label: 'Teams', icon: <Users aria-hidden="true" className="h-3.5 w-3.5" /> },
     { id: 'dashboards', label: 'Dashboards', icon: <BarChart3 aria-hidden="true" className="h-3.5 w-3.5" /> },
     ...(canSeeCosts ? [{ id: 'costs' as const, label: 'Costs', icon: <DollarSign aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
   ]
@@ -72,6 +74,7 @@ function CompanyTabs() {
         </div>
         <CompanyKeysPanel />
       </div>}
+      {current === 'teams' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><TeamsOverviewPage embedded /></div></Suspense>}
       {current === 'dashboards' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><DashboardsPage embedded /></div></Suspense>}
       {current === 'costs' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7"><CostsOverview /></div></Suspense>}
     </div>
