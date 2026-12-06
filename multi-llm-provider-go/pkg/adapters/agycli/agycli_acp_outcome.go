@@ -86,6 +86,15 @@ func agyACPOutcomeError(model, stop, carrier string, now time.Time) error {
 	return agyACPOutcomeErrorAfter(model, stop, carrier, now, false)
 }
 
+// agyUnreadableMediaInput matches Gemini's 400 INVALID_ARGUMENT when an attached
+// file or media payload (such as a password-protected, empty, or corrupted PDF/image)
+// cannot be decoded. Retrying in the same conversation will always fail with the same 400.
+func agyUnreadableMediaInput(text string) bool {
+	lower := strings.ToLower(text)
+	return strings.Contains(lower, "file or media data is empty, corrupted, or malformed") ||
+		(strings.Contains(lower, "unable to process input") && strings.Contains(lower, "media"))
+}
+
 // reachedModel: the model answered within this turn before the error.
 func agyACPOutcomeErrorAfter(model, stop, carrier string, now time.Time, reachedModel bool) error {
 	quota := stop == "refusal" || strings.Contains(carrier, "reason:QUOTA_EXHAUSTED") || strings.Contains(carrier, "QUOTA_EXHAUSTED")
@@ -103,11 +112,22 @@ func agyACPOutcomeErrorAfter(model, stop, carrier string, now time.Time, reached
 			}
 			message = fmt.Sprintf("Antigravity stopped this turn: %s (%s).", strings.TrimRight(text, "."), label)
 		}
+		unreadableMedia := status == 400 && agyUnreadableMediaInput(text)
+		badAPIKey := strings.Contains(carrier, "API_KEY_INVALID") || strings.Contains(strings.ToLower(text), "api key not valid")
 		// A 404 before the model answered is an unknown or unentitled model; after, a transient edge error. A bare
-		// 400 INVALID_ARGUMENT after the model answered is the same kind of one-off rejection (not a bad key).
-		transientNotFound = reachedModel && (status == 404 ||
-			status == 400 && strings.Contains(carrier, "INVALID_ARGUMENT") && !strings.Contains(carrier, "API_KEY_INVALID"))
+		// 400 INVALID_ARGUMENT after the model answered is the same kind of one-off rejection (not a bad key or
+		// an unreadable file/media attachment already in conversation history).
+		transientNotFound = reachedModel && !badAPIKey && !unreadableMedia && (status == 404 ||
+			status == 400 && strings.Contains(carrier, "INVALID_ARGUMENT"))
 		switch {
+		case badAPIKey:
+			// Google answers a bad Gemini key with 400 API_KEY_INVALID. It is the account's sign-in, not the request: say so,
+			// so the chat reads "This account's API key was rejected. Update this account's key in Providers." instead of a
+			// bare "stopped because of an error".
+			kind, message = llmerrors.KindAuth, "Antigravity's Gemini API key was rejected: API key not valid."
+		case unreadableMedia:
+			kind = llmerrors.KindInvalidRequest
+			message = "Antigravity could not process an attached file or media (empty, corrupted, malformed, or password-protected PDF). Rewind or fork this chat before that file was read, or extract its text first (400 INVALID_ARGUMENT)."
 		case transientNotFound:
 			kind = llmerrors.KindServerError
 		case status == 429:
@@ -118,12 +138,6 @@ func agyACPOutcomeErrorAfter(model, stop, carrier string, now time.Time, reached
 			kind = llmerrors.KindAuth
 		default:
 			kind = llmerrors.KindInvalidRequest
-		}
-		// Google answers a bad Gemini key with 400 API_KEY_INVALID. It is the account's sign-in, not the request: say so,
-		// so the chat reads "This account's API key was rejected. Update this account's key in Providers." instead of a
-		// bare "stopped because of an error".
-		if strings.Contains(carrier, "API_KEY_INVALID") || strings.Contains(strings.ToLower(text), "api key not valid") {
-			kind, message = llmerrors.KindAuth, "Antigravity's Gemini API key was rejected: API key not valid."
 		}
 	}
 	if quota {
@@ -270,7 +284,9 @@ func (w agyACPOutcomeWatch) failure(model, stop string) error {
 		if at := llmerrors.RetryAtOrZero(failure); !at.IsZero() {
 			reset = at.UTC().Format(time.RFC3339)
 		}
-		log.Printf("[AGY_OUTCOME] session=%s kind=%s retry_at=%s", w.session, llmerrors.KindOf(failure), reset)
+		var resumable acpcli.ResumableFailure
+		log.Printf("[AGY_OUTCOME] session=%s kind=%s resumable=%t reached_model=%t retry_at=%s",
+			w.session, llmerrors.KindOf(failure), errors.As(failure, &resumable), reachedModel, reset)
 	}
 	return failure
 }

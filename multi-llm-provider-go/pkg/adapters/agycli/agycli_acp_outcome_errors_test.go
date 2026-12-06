@@ -116,4 +116,20 @@ func TestAgyACPMidTurnInvalidArgumentIsResumable(t *testing.T) {
 	if failure := agyACPOutcomeErrorAfter("example-model", "end_turn", key, now, true); errors.As(failure, &resumable) || llmerrors.KindOf(failure) != llmerrors.KindAuth {
 		t.Fatalf("rejected key mid-turn = %v, want an auth error that is not resent", failure)
 	}
+	keyNoDetails := "Error 400, Message: API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT"
+	if failure := agyACPOutcomeErrorAfter("example-model", "end_turn", keyNoDetails, now, true); errors.As(failure, &resumable) || llmerrors.KindOf(failure) != llmerrors.KindAuth {
+		t.Fatalf("rejected key without details mid-turn = %v, want an auth error that is not resent", failure)
+	}
+	for _, media := range []string{
+		"INVALID_ARGUMENT (code 400): Unable to process input: the file or media data is empty, corrupted, or malformed.",
+		"Error 400, Message: Unable to process input: the file or media data is empty, corrupted, or malformed., Status: INVALID_ARGUMENT, Details: []",
+	} {
+		failure := agyACPOutcomeErrorAfter("example-model", "end_turn", media, now, true)
+		if errors.As(failure, &resumable) || llmerrors.KindOf(failure) != llmerrors.KindInvalidRequest || llmerrors.IsRetryable(failure) {
+			t.Fatalf("unreadable media mid-turn (%q) = %v, want non-retryable invalid_request", media, failure)
+		}
+		if !strings.Contains(failure.Error(), "password-protected PDF") || !strings.Contains(failure.Error(), "Rewind or fork") {
+			t.Fatalf("unreadable media error missing actionable hint: %v", failure)
+		}
+	}
 }
