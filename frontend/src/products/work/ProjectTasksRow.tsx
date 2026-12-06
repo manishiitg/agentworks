@@ -6,6 +6,8 @@ import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { formatRelativeSeconds } from '../../utils/relativeTime'
 import { GoalCards, GoalPage } from './ProjectGoals'
 import { TID } from '../../testids'
+import api from '../../services/api'
+import { useChatStore } from '../../stores/useChatStore'
 
 // Project tasks (approved mockups 24 Nov; tidy list and task page #3788): one
 // shared, curated list per project. The list shows Needs you first, then the
@@ -18,20 +20,27 @@ import { TID } from '../../testids'
 
 type Draft = (message: string) => void
 
-type TaskMessage = 'approve' | 'reassign' | 'hold' | 'unhold' | 'move' | 'reply' | 'dismiss' | 'keep' | 'done'
+type TaskMessage = 'approve' | 'reassign' | 'hold' | 'unhold' | 'move' | 'reply' | 'keep' | 'done'
 export function projectTaskMessage(kind: TaskMessage, task: ProjectTask): string {
   const what = `Project task ${task.id} "${task.title}"`
   if (kind === 'approve') return `Approve handing ${what} to ${task.proposed}: set them as assignee, send them the ask and link it to the task.`
   if (kind === 'reassign') return `Reassign ${what}${task.assignee ? ` (now with ${task.assignee})` : ''}. Suggest the best-fitting agent by purpose and ask me which one, then hand it over, link the new ask and tell the old agent.`
   if (kind === 'hold') return `Don't chase ${what} (task_update held=true): it stays on the list, and the lead stops handing it out, nudging or reassigning it.`
   if (kind === 'unhold') return `Let the lead chase ${what} again (task_update held=false).`
-  // Not needed (owner, 2 Dec; one click, no reason, 5 Dec).
-  if (kind === 'dismiss') return `Dismiss ${what}: it's not needed (task_update dismissed=true).`
   // Tasks for you (owner, 6 Dec): the owner did it themselves.
   if (kind === 'done') return `I've done ${what}. Move it to done.`
   if (kind === 'keep') return `${what} is still needed. Check where it stands and update it (a note or the next step) so it no longer looks old.`
   if (kind === 'move') return `Move ${what} (now at ${task.step}) to the step I name, with a short note: `
   return `About ${what}${task.needs_you ? ` ("${task.needs_you}")` : ''}: `
+}
+
+// Dismiss is one click (owner, 6 Dec): it closes the task itself, no message to an agent.
+export async function dismissProjectTask(projectId: string, task: ProjectTask): Promise<void> {
+  try {
+    await api.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'task_update', task_id: task.id, dismissed: true, by: 'You' })
+  } catch {
+    useChatStore.getState().addToast(`Couldn't dismiss "${task.title}". Try again.`, 'error')
+  }
 }
 
 export function projectTaskAnswer(task: ProjectTask, answer: string): string {
@@ -90,7 +99,7 @@ function dueLabel(due: string): string {
 
 // One task in two lines, full width: the title, then who has it (with their
 // CLI logo) or what you need to do, the checklist, due date and counts.
-function TaskLine({ task, onOpen, onAgent, answers = false }: { task: ProjectTask; onOpen: () => void; onAgent?: Draft; answers?: boolean }) {
+function TaskLine({ task, onOpen, onAgent, onDismiss, answers = false }: { task: ProjectTask; onOpen: () => void; onAgent?: Draft; onDismiss?: (task: ProjectTask) => void; answers?: boolean }) {
   const day = Date.now() / 1000 - 24 * 3600
   const fresh = task.activity?.filter(a => a.at >= day).length || 0
   const checks = task.checklist || []
@@ -123,7 +132,7 @@ function TaskLine({ task, onOpen, onAgent, answers = false }: { task: ProjectTas
       {task.yours && <button type="button" onClick={() => onAgent!(projectTaskMessage('done', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Done</button>}
       {task.proposed && !task.held && <button type="button" onClick={() => onAgent!(projectTaskMessage('approve', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Approve</button>}
       {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent!(projectTaskAnswer(task, choice))} className={i === 0 && !task.proposed && !task.yours ? `${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90` : button}>{choice}</button>)}
-      <button type="button" onClick={() => onAgent!(projectTaskMessage('dismiss', task))} className={button} title="Close it as not needed">Dismiss</button>
+      {onDismiss && <button type="button" onClick={() => onDismiss(task)} className={button} title="Close it as not needed">Dismiss</button>}
       <button type="button" onClick={() => onAgent!(projectTaskMessage('reply', task))} className={button}>Reply…</button>
     </div> : null}
   </div>
@@ -159,14 +168,14 @@ function LeadMenu({ row, onAgent }: { row: CrewPanelRow; onAgent: Draft }) {
 // In the side panel: the usual hide/show row (owner, 26 Nov). Expanding it
 // shows the list in place; a small icon opens it wide, like Team, for those
 // who want more room.
-export function ProjectTasksSummary({ row, storageKey, onAgent, onOpenTask, onOpenTasks }: { row: CrewPanelRow; storageKey: string; onAgent?: Draft; onOpenTask: (id: string) => void; onOpenTasks: () => void }) {
+export function ProjectTasksSummary({ row, projectId, storageKey, onAgent, onOpenTask, onOpenTasks }: { row: CrewPanelRow; projectId: string; storageKey: string; onAgent?: Draft; onOpenTask: (id: string) => void; onOpenTasks: () => void }) {
   const needs = (row.tasks || []).filter(t => !t.done && t.needs_you).length
   const open = row.open_count || 0
   return <WorkspaceCompactGroup flush title="Project tasks" icon={ListChecks}
     detail={<>{needs ? <span className="text-amber-600 dark:text-amber-400">{needs} need{needs === 1 ? 's' : ''} you</span> : null}
       {needs && open > needs ? ' · ' : ''}{open > needs || !needs ? `${open} open` : ''}</>}>
     {/* The open-wide icon sits inside the open list, not on the row (owner, 27 Nov). */}
-    <ProjectTasksPanel row={row} storageKey={storageKey} onAgent={onAgent} onOpenTask={onOpenTask} onOpenWide={onOpenTasks}/>
+    <ProjectTasksPanel row={row} projectId={projectId} storageKey={storageKey} onAgent={onAgent} onOpenTask={onOpenTask} onOpenWide={onOpenTasks}/>
   </WorkspaceCompactGroup>
 }
 
@@ -186,7 +195,8 @@ function useFolded(storageKey: string, groups: ProjectTaskGroup[]) {
 // The full Project tasks panel (#4294): the lead's focus line, Needs you, then
 // the lead's own groups in its order (Other for the rest), each foldable with a
 // done bar; the done list; the lead's controls.
-export function ProjectTasksPanel({ row, storageKey, onAgent, onOpenTask, onOpenWide, wide = false }: { row: CrewPanelRow; storageKey: string; onAgent?: Draft; onOpenTask: (id: string) => void; onOpenWide?: () => void; wide?: boolean }) {
+export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenTask, onOpenWide, wide = false }: { row: CrewPanelRow; projectId: string; storageKey: string; onAgent?: Draft; onOpenTask: (id: string) => void; onOpenWide?: () => void; wide?: boolean }) {
+  const onDismiss = (task: ProjectTask) => { void dismissProjectTask(projectId, task) }
   const [showDone, setShowDone] = useState(false)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const groups = row.task_groups || []
@@ -198,7 +208,7 @@ export function ProjectTasksPanel({ row, storageKey, onAgent, onOpenTask, onOpen
   // Old tasks (owner, 2 Dec): a week without an update; settle each with one click.
   const old = rest.filter(t => t.quiet_days)
   const [showOld, setShowOld] = useState(false)
-  const line = (task: ProjectTask, answers = false) => <TaskLine key={task.id} task={task} onAgent={onAgent} answers={answers} onOpen={() => task.id && onOpenTask(task.id)}/>
+  const line = (task: ProjectTask, answers = false) => <TaskLine key={task.id} task={task} onAgent={onAgent} onDismiss={onDismiss} answers={answers} onOpen={() => task.id && onOpenTask(task.id)}/>
   const sections = [...groups.map(g => ({ name: g.name, note: g.note })), { name: 'Other', note: '' }]
     .map(g => ({ ...g, tasks: rest.filter(t => (t.group || 'Other') === g.name), all: all.filter(t => (t.group || 'Other') === g.name) }))
     .filter(g => g.tasks.length)
@@ -220,7 +230,7 @@ export function ProjectTasksPanel({ row, storageKey, onAgent, onOpenTask, onOpen
       {showOld && old.map(task => <div key={task.id} className="flex items-center gap-1.5 px-1.5 py-0.5">
         <button type="button" onClick={() => task.id && onOpenTask(task.id)} className={`min-w-0 flex-1 truncate rounded text-left text-foreground hover:underline ${ring}`}>{task.title}</button>
         <span className="shrink-0 text-[10px] text-muted-foreground">{task.quiet_days}d</span>
-        <button type="button" onClick={() => onAgent(projectTaskMessage('dismiss', task))} className={button}>Dismiss</button>
+        <button type="button" onClick={() => onDismiss(task)} className={button}>Dismiss</button>
         <button type="button" onClick={() => onAgent(projectTaskMessage('keep', task))} className={button}>Still needed</button>
       </div>)}
     </section> : null}
@@ -308,7 +318,8 @@ function Ref({ item }: { item: ProjectTaskRef }) {
 }
 
 // One task's page; it takes the whole side panel so nothing is squeezed.
-export function ProjectTaskPage({ row, task, onAgent }: { row: CrewPanelRow; task: ProjectTask; onAgent?: Draft }) {
+export function ProjectTaskPage({ row, projectId, task, onAgent }: { row: CrewPanelRow; projectId: string; task: ProjectTask; onAgent?: Draft }) {
+  const dismiss = () => { void dismissProjectTask(projectId, task) }
   const steps = row.steps || []
   const at = Math.max(0, steps.indexOf(task.step || steps[0]))
   const checks = task.checklist || []
@@ -338,7 +349,7 @@ export function ProjectTaskPage({ row, task, onAgent }: { row: CrewPanelRow; tas
         {task.yours && <button type="button" onClick={() => onAgent(projectTaskMessage('done', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Done</button>}
         {task.proposed && !task.held && <button type="button" onClick={() => onAgent(projectTaskMessage('approve', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Approve → {task.proposed}</button>}
         {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent(projectTaskAnswer(task, choice))} className={i === 0 && !task.yours ? `${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90` : button}>{choice}</button>)}
-        <button type="button" onClick={() => onAgent(projectTaskMessage('dismiss', task))} className={button} title="Close it as not needed">Dismiss</button>
+        <button type="button" onClick={dismiss} className={button} title="Close it as not needed">Dismiss</button>
         <button type="button" onClick={() => onAgent(projectTaskMessage('reply', task))} className={button}>Reply…</button>
       </div>}
     </div>}
@@ -381,7 +392,7 @@ export function ProjectTaskPage({ row, task, onAgent }: { row: CrewPanelRow; tas
       <button type="button" onClick={() => onAgent(projectTaskMessage('reassign', task))} className={button}>Reassign</button>
       {!task.yours && <button type="button" onClick={() => onAgent(projectTaskMessage(task.held ? 'unhold' : 'hold', task))} className={button} title={task.held ? 'The lead hands out, nudges and reassigns it again' : 'Stays on the list; the lead leaves it alone'}>{task.held ? 'Let the lead chase it' : "Don't chase"}</button>}
       <button type="button" onClick={() => onAgent(projectTaskMessage('move', task))} className={button}>Move…</button>
-      {!task.needs_you && <button type="button" onClick={() => onAgent(projectTaskMessage('dismiss', task))} className={button} title="Close it as not needed">Not needed</button>}
+      {!task.needs_you && <button type="button" onClick={dismiss} className={button} title="Close it as not needed">Not needed</button>}
     </div>}
   </div>
 }
@@ -392,17 +403,17 @@ export function projectTasksItemTitle(row: CrewPanelRow, id: string): string | u
   return row.tasks?.find(t => t.id === id)?.title
 }
 
-export function ProjectTasksItem({ row, id, onAgent, onOpenTask }: { row: CrewPanelRow; id: string; onAgent?: Draft; onOpenTask: (id: string) => void }) {
+export function ProjectTasksItem({ row, projectId, id, onAgent, onOpenTask }: { row: CrewPanelRow; projectId: string; id: string; onAgent?: Draft; onOpenTask: (id: string) => void }) {
   if (id.startsWith('goal:')) {
     const goal = row.goals?.find(g => g.id === id.slice(5))
     if (!goal) return null
     const tasks = (row.tasks || []).filter(t => t.goal === goal.id && !t.done)
     return <GoalPage g={goal} onAgent={onAgent}>
       <p className="mb-1 mt-3 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Tasks for this goal <span className="font-normal normal-case tracking-normal">{tasks.length}</span></p>
-      {tasks.length ? tasks.map(t => <TaskLine key={t.id} task={t} onAgent={onAgent} answers onOpen={() => t.id && onOpenTask(t.id)}/>)
+      {tasks.length ? tasks.map(t => <TaskLine key={t.id} task={t} onAgent={onAgent} onDismiss={task => { void dismissProjectTask(projectId, task) }} answers onOpen={() => t.id && onOpenTask(t.id)}/>)
         : <p className="text-[10.5px] text-muted-foreground">No open tasks yet; the lead plans them at its next review.</p>}
     </GoalPage>
   }
   const task = row.tasks?.find(t => t.id === id)
-  return task ? <ProjectTaskPage row={row} task={task} onAgent={onAgent}/> : null
+  return task ? <ProjectTaskPage row={row} projectId={projectId} task={task} onAgent={onAgent}/> : null
 }

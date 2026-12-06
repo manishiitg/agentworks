@@ -60,8 +60,8 @@ export function ProjectTasksPage({ projectId, workspacePath = '', onBack }: { pr
     </div>
     <div className="mx-auto max-w-5xl space-y-3 p-4">
       {!row ? <p role="status" className="text-sm text-muted-foreground">{error || (data ? 'This project has no task list yet. Set up Project activity from the side panel.' : 'Loading…')}</p>
-        : title && taskId ? <div className="max-w-2xl"><ProjectTasksItem row={row} id={taskId} onAgent={onAgent} onOpenTask={open}/></div>
-        : <ProjectTasksPanel wide row={row} storageKey={getAccountScopedStorageKey(`agentworks.task-groups-folded:${projectId || workspacePath}`, user?.id ?? null)} onAgent={onAgent} onOpenTask={open}/>}
+        : title && taskId ? <div className="max-w-2xl"><ProjectTasksItem row={row} projectId={projectId} id={taskId} onAgent={onAgent} onOpenTask={open}/></div>
+        : <ProjectTasksPanel wide row={row} projectId={projectId} storageKey={getAccountScopedStorageKey(`agentworks.task-groups-folded:${projectId || workspacePath}`, user?.id ?? null)} onAgent={onAgent} onOpenTask={open}/>}
     </div>
   </section>
 }
