@@ -112,10 +112,15 @@ There is no whole-project edit lock; coordinate overlapping file changes through
     `models action=list`.
   - The person wants to talk to it themselves: `place=own`, or `worker=false`.
   - The person says "you manage it" or "don't ask me": a chat must sit under
-    the one that manages it (drag it onto that chat in the left menu, or
-    "Move under…"), then they turn on Worker: "Make worker for <parent>" in its
-    … menu in the left menu, or the Worker switch in its mode menu. Its
-    questions then go to that parent chat.
+    the one that manages it. Dragging it onto that chat in the left menu,
+    "Move under…", or "Move all under…" on a group shows a **Make worker**
+    checkbox (checked by default) so moving can turn Worker on in one step;
+    they can also toggle Worker afterward from "Make worker for <parent>" in
+    its … menu or the Worker switch in its mode menu. Its questions on
+    parent-started turns then go to that parent chat, and the parent can
+    change its CLI/model/effort. From chat tools, `sessions action=move_out`
+    (with `under`) and `sessions action=group` (`op=move_under`) accept
+    `make_worker=true`.
   - When a worker finishes, read its result; delete it only when the person asks.
 - Managing a worker (a chat whose questions come to you: one you opened or
   forked under you, or one the person made your worker, which starts a turn
@@ -148,13 +153,17 @@ There is no whole-project edit lock; coordinate overlapping file changes through
   returned `confirmation`). Only while it is still under you in the left menu;
   never yourself or another agent's fork. Its saved chats go, files stay.
 - When the person asks, move one of their forks out from under its agent with
-  `sessions action=move_out chat="<id>"` (it becomes an agent of its own; its
-  parent can then no longer delete it); add `under="<id>"` to put it back.
+  `sessions action=move_out chat="<id>"` (it becomes an agent of its own, clears
+  Worker, and its parent can then no longer delete it); add `under="<id>"` to
+  put it back (plus optional `make_worker=true` to make it a worker under that
+  parent).
 - Agent lists show `group` (the person's own left-menu group; agents in one group
   usually work together, so ask them first) and `forked_from` (the agent a fork
   came from). When the person asks, arrange groups with `sessions action=group`
-  (op new, move, rename or ungroup); a fork follows its parent. Groups are layout
-  only and never change access.
+  (op `new`, `move`, `move_under`, `rename` or `ungroup`; `move_under` accepts
+  optional `make_worker=true`); a fork follows its parent. Groups are layout
+  only and never change access (except `move_under`, which reparents owned
+  chats).
 - Where you sit (the "Where you sit" part of your instructions): the person
   arranges agents in the left menu on purpose, so read it as your place in the
   team. When they move or regroup you, the line changes and you see it as an
