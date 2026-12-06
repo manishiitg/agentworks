@@ -215,7 +215,7 @@ function inCurrentTurn(helper: ChatHelper, turnStartedAt?: number): boolean {
  * with its actions on the line, open its conversation (or its tab) and stop
  * (owner, 19 Nov). Finished helpers are not shown.
  */
-export function ChatAgentsStrip({ sessionId, tabId, helpers, turnStartedAt }: { sessionId: string; tabId?: string; helpers: ChatHelper[]; turnStartedAt?: number }) {
+export function ChatAgentsStrip({ sessionId, tabId, helpers, turnStartedAt, onPinnedChange }: { sessionId: string; tabId?: string; helpers: ChatHelper[]; turnStartedAt?: number; onPinnedChange?: (pinned: boolean, sessionId: string) => void }) {
   // Everything else running for this chat (background commands, workflow runs, steps, calls) sits here too, so it
   // is in one place with its Stop (owner, 25 Nov: no "N running" in the menu). A helper already listed is not repeated.
   const work = useSessionBackgroundWork(tabId, true)
@@ -237,7 +237,14 @@ export function ChatAgentsStrip({ sessionId, tabId, helpers, turnStartedAt }: { 
   })
   const helperStops = new Set(helpers.map(helper => helper.stopId).filter(Boolean))
   const others = work.items.filter(item => !helperStops.has(item.id) && !hidden.has(`work:${item.id}`))
-  if (!active.length && !others.length && !conversation) return null
+  const hasPinned = active.length > 0 || others.length > 0
+  // Tell the transcript when this strip owns a live background task card so the
+  // transcript drops duplicate live wait steps and background-only footer text (#5506).
+  useEffect(() => {
+    onPinnedChange?.(hasPinned, sessionId)
+    return () => { onPinnedChange?.(false, sessionId) }
+  }, [hasPinned, sessionId, onPinnedChange])
+  if (!hasPinned && !conversation) return null
   const shown = all ? active : active.slice(0, STRIP_SHOWN)
   const more = active.length - shown.length
   return <>

@@ -930,6 +930,11 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   const chatGoal = useMemo(() => currentNativeGoal(transcriptEvents), [transcriptEvents])
   // Every helper this chat started, from any coding app (#3245).
   const chatHelpers = useChatHelpers(activeSessionId ?? undefined, transcriptEvents)
+  // Tracks which session currently renders a pinned background-task card in ChatAgentsStrip (#5506).
+  const [pinnedBackgroundSessionId, setPinnedBackgroundSessionId] = useState<string | null>(null)
+  const handlePinnedBackgroundChange = useCallback((pinned: boolean, sessionId: string) => {
+    setPinnedBackgroundSessionId(current => (pinned ? sessionId : current === sessionId ? null : current))
+  }, [])
   // When the current turn began: the last message the person sent (#3245).
   const lastUserMessageAt = useMemo(() => {
     for (let index = transcriptEvents.length - 1; index >= 0; index--) {
@@ -1126,6 +1131,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // restoring (while events load) or active (once present) and never lets them
   // bounce to the previous-chats landing panel (the "schedule-bounce" fix).
   const observingOwnerTab = activeTab?.metadata?.agentProfileTabCanWrite === false
+  const hasPinnedBackgroundTask = Boolean(!hideInput && !observingOwnerTab && activeSessionId && pinnedBackgroundSessionId === activeSessionId)
   const scheduleOwnChat = !!activeTab?.metadata?.agentProfileConversationKey?.includes(':schedule:')
   const isReadOnlyRunView =
     !!activeTab?.metadata?.isScheduledRun || !!activeTab?.metadata?.isBotRun
@@ -3684,6 +3690,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     scrollKey={transcriptReadingKey(activeTab.tabId, activeSessionId)}
                     nextStepsSlot={activeTab.tabId}
                     runtimeActivity={runtimeActivity}
+                    hasPinnedBackgroundTask={hasPinnedBackgroundTask}
                     events={transcriptEvents}
                     terminal={null}
                     onAnswerCodingAgentQuestion={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : answerCodingAgentQuestion}
@@ -3754,6 +3761,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     scrollKey={transcriptReadingKey(activeTab.tabId, activeSessionId)}
                     nextStepsSlot={activeTab.tabId}
                     runtimeActivity={runtimeActivity}
+                    hasPinnedBackgroundTask={hasPinnedBackgroundTask}
                     events={transcriptEvents}
                     terminal={null}
                     onAnswerCodingAgentQuestion={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : answerCodingAgentQuestion}
@@ -3806,7 +3814,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
         <ContinueOnlinePlanCard key={`${activeTab.tabId}:${activeSessionId}`} project={activeTab.metadata.agentProfileProjectId} chatKey={activeSessionId} tabId={activeTab.tabId} streaming={activeTabIsStreaming} />
       )}
       {sentHere && !hideInput && !observingOwnerTab && <NotifyNudge agentName={activeTab?.name || 'the agent'} />}
-      {!hideInput && !observingOwnerTab && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} tabId={activeTab?.tabId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} />}
+      {!hideInput && !observingOwnerTab && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} tabId={activeTab?.tabId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} onPinnedChange={handlePinnedBackgroundChange} />}
       {!hideInput && !observingOwnerTab && activeSessionId && activeTab?.tabId && (
         <ComposerReviewChip key={`${activeTab.tabId}:${activeSessionId}`} tabId={activeTab.tabId} sessionId={activeSessionId} workspacePath={activeTabProfileWorkspace || activeWorkflowPreset?.selectedFolder?.filepath || ''} canSend={!activeTab.metadata?.isViewOnly && !isReadOnlyRunView} />
       )}

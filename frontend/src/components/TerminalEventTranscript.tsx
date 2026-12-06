@@ -37,7 +37,7 @@ import React, { memo, createContext, useContext, useCallback, useEffect, useMemo
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { prependedIndex, transcriptReadingState, useTranscriptScroll, type TranscriptReadingState } from './useTranscriptScroll'
 import { AlertCircle, Bookmark, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FilePlus, FileText, Globe, Hourglass, ListChecks, Mic, Pencil, RotateCcw, Search, Terminal as TerminalIcon, Wrench, XCircle } from 'lucide-react'
-import { describeToolStep, summarizeSteps, type StepDescription, type StepKind } from '../utils/describeToolStep'
+import { describeToolStep, isBackgroundWaitTool, summarizeSteps, type StepDescription, type StepKind } from '../utils/describeToolStep'
 import { isVoiceMessage } from '../voice/voiceMessages'
 import { WorkspaceImage } from './ui/WorkspaceImage'
 import { getDisplaySafeUserMessageContent, getUserMessageAttachmentPaths, isImageAttachmentPath, attachmentDisplayName } from '../utils/chatMessageContent'
@@ -161,11 +161,69 @@ type TranscriptHistoryContext = {
   loadingOlder: boolean
   onLoadOlder: () => void
   activity?: ChatRuntimeActivity
+  hasPinnedBackgroundTask?: boolean
   usage?: LiveUsageSummary
   turnStartedAt?: number
   lastOutputAt?: number
   turnPhase?: TurnPhase
   nextStepsSlot?: string
+}
+
+const BACKGROUND_ACTIVITY_LABELS = new Set(['background running', 'waiting for background agents'])
+
+function omitRunningWaitFromTools(item: Extract<TranscriptItem, { kind: 'tools' }>): Extract<TranscriptItem, { kind: 'tools' }> | null {
+  const pairs = pairToolCalls(item.events)
+  const hidden = new Set<PollingEvent>()
+  let remainingCount = 0
+  for (const pair of pairs) {
+    if (pair.status === 'running' && isBackgroundWaitTool(pair.name)) {
+      for (const event of pair.events) hidden.add(event)
+    } else {
+      remainingCount += 1
+    }
+  }
+  if (hidden.size === 0) return item
+  if (remainingCount === 0) return null
+  const remainingEvents = item.events.filter(event => !hidden.has(event))
+  if (remainingEvents.length === 0) return null
+  return { ...item, events: remainingEvents, toolCount: remainingCount }
+}
+
+// While a running background task has its pinned card above the composer (ChatAgentsStrip),
+// drop running background-wait tool calls (wait_for_background_tasks, TaskOutput, etc.) from
+// live step rows so the same task is not shown twice (#5506). Completed waits still appear.
+function omitRunningBackgroundWaitTools(items: TranscriptRenderItem[]): TranscriptRenderItem[] {
+  let changed = false
+  const out: TranscriptRenderItem[] = []
+  for (const item of items) {
+    if (item.kind === 'tools') {
+      const next = omitRunningWaitFromTools(item)
+      if (next !== item) changed = true
+      if (next) out.push(next)
+      continue
+    }
+    if (item.kind === 'working') {
+      let stepChanged = false
+      const nextSteps: WorkingStep[] = []
+      for (const step of item.steps) {
+        if (step.kind === 'tools') {
+          const next = omitRunningWaitFromTools(step)
+          if (next !== step) stepChanged = true
+          if (next) nextSteps.push(next)
+        } else {
+          nextSteps.push(step)
+        }
+      }
+      if (!stepChanged) { out.push(item); continue }
+      changed = true
+      if (nextSteps.length === 0) continue
+      if (nextSteps.length === 1) out.push(nextSteps[0])
+      else out.push({ ...item, steps: nextSteps, events: nextSteps.flatMap(step => step.events) })
+      continue
+    }
+    out.push(item)
+  }
+  return changed ? out : items
 }
 
 // Keep history navigation inside the virtual scroller. A fixed sibling header
@@ -192,7 +250,12 @@ const ACTIVITY_TEXT: Record<string, string> = {
 // single truncating line inside the min-h-7 row; it grows by one small line only when a tip appears under the working line.
 const TranscriptActivityFooter = ({ context }: { context?: TranscriptHistoryContext }) => {
   const activity = context?.activity
-  const working = activity !== undefined && activity.state !== 'ready'
+  // When a background task already has a pinned card above the composer, drop the
+  // redundant background-only footer line (#5506) instead of repeating it.
+  const hideBackgroundActivity = Boolean(
+    context?.hasPinnedBackgroundTask && activity && BACKGROUND_ACTIVITY_LABELS.has(activity.label),
+  )
+  const working = activity !== undefined && activity.state !== 'ready' && !hideBackgroundActivity
   const usage = context?.usage
   return <>
   {context?.nextStepsSlot && <NextStepsSlotHost slotId={context.nextStepsSlot} />}
@@ -1494,6 +1557,8 @@ interface TerminalEventTranscriptProps {
   assistantIcon?: React.ReactNode
   /** Main chat lifecycle, scoped to this chat; never inferred from a retained terminal. */
   runtimeActivity?: ChatRuntimeActivity
+  /** True when the pinned task strip above the composer owns at least one running background task (#5506). */
+  hasPinnedBackgroundTask?: boolean
   /** Opt in only on the mounted main chat, never an execution inspector. */
   searchable?: boolean
   /** Pause, Resume and Clear of the pinned goal bar (main chat only): sends the /goal command the person would type. */
@@ -1538,6 +1603,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   assistantLabel = 'Agent',
   assistantIcon,
   runtimeActivity,
+  hasPinnedBackgroundTask = false,
   nextStepsSlot,
   searchable = false,
   readingState,
@@ -1605,24 +1671,25 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     }
     const keyed = rawItems.map(item => item.kind === 'event' && item.event.generation_id && completed.get(item.event.generation_id) === item.key
       ? { ...item, key: `generation:${item.event.generation_id}` } : item)
-    if (!isCaptureMode()) return keyed
+    const deduped = hasPinnedBackgroundTask ? omitRunningBackgroundWaitTools(keyed) : keyed
+    if (!isCaptureMode()) return deduped
     // In screenshot capture mode (?capture=1), hide retry/error lines older than the last assistant reply.
     let lastReplyIdx = -1
-    for (let i = keyed.length - 1; i >= 0; i--) {
-      const entry = keyed[i]
+    for (let i = deduped.length - 1; i >= 0; i--) {
+      const entry = deduped[i]
       if (entry.kind === 'event' && isAgentResponseEvent(entry.event)) {
         lastReplyIdx = i
         break
       }
     }
-    if (lastReplyIdx <= 0) return keyed
-    return keyed.filter((entry, idx) => {
+    if (lastReplyIdx <= 0) return deduped
+    return deduped.filter((entry, idx) => {
       if (idx >= lastReplyIdx || entry.kind !== 'event') return true
       const type = entry.event.type || ''
       if (type === 'llm_generation_with_retry' || type === 'agent_error' || type === 'error') return false
       return !turnFailureText(entry.event)
     })
-  }, [rawItems])
+  }, [rawItems, hasPinnedBackgroundTask])
   const replyAliases = useMemo(() => {
     const aliases = new Map<string, string[]>()
     const nativeRows = new Map<string, string>()
@@ -1657,6 +1724,9 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const [isAtTranscriptEnd, setIsAtTranscriptEnd] = useState(true)
   const hasLiveText = liveStreamSessionId ? Boolean(hasStreamingText) : Boolean(streamingText.trim())
   const hasLiveStatus = liveStreamSessionId ? Boolean(hasStreamingStatus) : Boolean(streamingStatus)
+  const hideBackgroundActivity = Boolean(
+    hasPinnedBackgroundTask && runtimeActivity && BACKGROUND_ACTIVITY_LABELS.has(runtimeActivity.label),
+  )
   const listData = useMemo<TranscriptRenderItem[]>(() => {
     const completed = streamingGeneration ? [...items].reverse().find(item => item.kind === 'event'
       && item.event.generation_id === streamingGeneration.id && typeof item.event.reply_remainder !== 'string' && isAgentResponseEvent(item.event)
@@ -1666,7 +1736,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     if (completed) return items
     const snapshotLiveText = liveStreamSessionId ? (useChatStore.getState().streamingText[liveStreamSessionId] || '') : streamingText
     const showLive = ((hasLiveText || hasLiveStatus) && !liveTextAlreadyCommitted(items, snapshotLiveText))
-      || (runtimeActivity?.state !== undefined && runtimeActivity.state !== 'ready' && (!items.length || isUserItem(items.at(-1))))
+      || (runtimeActivity?.state !== undefined && runtimeActivity.state !== 'ready' && !hideBackgroundActivity && (!items.length || isUserItem(items.at(-1))))
     if (!showLive) return items
     const live: TranscriptRenderItem = { kind: 'live', key: streamingGeneration ? `generation:${streamingGeneration.id}` : '__live-stream__', text: streamingText, status: streamingStatus, sessionId: liveStreamSessionId }
     // Without native framing there is no earlier block position to preserve.
@@ -1683,7 +1753,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         && (transcriptEventPayload(item.event).metadata as Record<string, unknown>).provisional === true
     })
     return at < 0 ? [...items, live] : [...items.slice(0, at), live, ...items.slice(at)]
-  }, [items, streamingGeneration, hasLiveStatus, hasLiveText, liveStreamSessionId, streamingStatus, streamingText, runtimeActivity?.state])
+  }, [items, streamingGeneration, hasLiveStatus, hasLiveText, liveStreamSessionId, streamingStatus, streamingText, runtimeActivity?.state, hideBackgroundActivity])
   // The person's latest message carries the limit-for-each-message count (#4897).
   const latestUserKey = useMemo(() => {
     for (let i = listData.length - 1; i >= 0; i--) {
@@ -1935,20 +2005,22 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     const last = items[items.length - 1]
     return workingNow && last !== undefined && (last.kind === 'tools' || last.kind === 'working') && pairToolCalls(last.events).some(tool => tool.status === 'running')
   }, [items, workingNow])
-  const turnPhase = useMemo(() => serverPhase?.waitingFor && runningStepShown
+  const waitingOnPinnedBackground = Boolean(hasPinnedBackgroundTask && serverPhase?.waitingFor === 'a background command')
+  const turnPhase = useMemo(() => serverPhase?.waitingFor && (runningStepShown || waitingOnPinnedBackground)
     ? { ...serverPhase, text: `Still working · no update for ${serverPhase.quietMinutes ?? 0} min` }
-    : serverPhase, [serverPhase, runningStepShown])
+    : serverPhase, [serverPhase, runningStepShown, waitingOnPinnedBackground])
   const historyContext = useMemo<TranscriptHistoryContext>(() => ({
     hasOlder: Boolean(hasOlder && onLoadOlder),
     loadingOlder,
     onLoadOlder: handleEarlierMessages,
     activity: runtimeActivity,
+    hasPinnedBackgroundTask,
     usage,
     turnStartedAt,
     lastOutputAt,
     turnPhase,
     nextStepsSlot,
-  }), [hasOlder, loadingOlder, onLoadOlder, handleEarlierMessages, runtimeActivity, usage, turnStartedAt, lastOutputAt, turnPhase, nextStepsSlot])
+  }), [hasOlder, loadingOlder, onLoadOlder, handleEarlierMessages, runtimeActivity, hasPinnedBackgroundTask, usage, turnStartedAt, lastOutputAt, turnPhase, nextStepsSlot])
 
   if (listData.length === 0) {
     const state = (terminal?.state || '').trim().toLowerCase()
