@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"path"
 	"strings"
@@ -44,25 +45,35 @@ func (api *StreamingAPI) projectExtensionAccess(r *http.Request, workspace, prof
 	}
 	return api.browserWorkspaceAccess(r, workspace, profile, true)
 }
-func (api *StreamingAPI) browserExtensionStatusForRequest(r *http.Request, workspace, profile string) (browserrelay.Status, string, int, error) {
+func (api *StreamingAPI) browserExtensionStatusForRequest(r *http.Request, workspace, profile string) (browserrelay.Status, workspaceBrowserSettings, int, error) {
 	physical, err := api.projectExtensionAccess(r, workspace, profile)
 	if err != nil {
-		return browserrelay.Status{}, "", http.StatusForbidden, err
+		return browserrelay.Status{}, workspaceBrowserSettings{}, http.StatusForbidden, err
 	}
 	user := GetUserFromContext(r.Context()).UserID
 	scope := browserSessionForWorkspace(user, workspace)
 	if scope == "" {
-		return browserrelay.Status{}, "", http.StatusBadRequest, fmt.Errorf("Open a project or workflow browser")
+		return browserrelay.Status{}, workspaceBrowserSettings{}, http.StatusBadRequest, fmt.Errorf("Open a project or workflow browser")
 	}
 	settings, err := readWorkspaceBrowserSettings(r.Context(), physical)
 	if err != nil {
-		return browserrelay.Status{}, "", http.StatusBadGateway, fmt.Errorf("Cannot load project browser settings")
+		return browserrelay.Status{}, workspaceBrowserSettings{}, http.StatusBadGateway, fmt.Errorf("Cannot load project browser settings")
 	}
 	status := browserrelay.Default.Status(user, scope)
-	if settings.Mode != "extension" {
+	if !settings.allowsMode("extension") {
 		status.Selected, status.Connected = false, false
 	}
-	return status, settings.Mode, http.StatusOK, nil
+	return status, settings, http.StatusOK, nil
+}
+
+func removeBrowserMode(modes []string, target string) []string {
+	var out []string
+	for _, m := range modes {
+		if !strings.EqualFold(strings.TrimSpace(m), target) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +83,7 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 		return
 	}
 	if r.Method == http.MethodGet {
-		status, mode, code, err := api.browserExtensionStatusForRequest(r, workspace, r.URL.Query().Get("profile_id"))
+		status, settings, code, err := api.browserExtensionStatusForRequest(r, workspace, r.URL.Query().Get("profile_id"))
 		if err != nil {
 			http.Error(w, err.Error(), code)
 			return
@@ -82,8 +93,9 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 		json.NewEncoder(w).Encode(struct {
 			browserrelay.Status
 			Mode         string   `json:"mode"`
+			AlsoModes    []string `json:"also_modes,omitempty"`
 			AllowedModes []string `json:"allowed_modes"`
-		}{status, mode, browser.VisibleModes()})
+		}{status, settings.Mode, settings.AlsoModes, browser.VisibleModes()})
 		return
 	}
 	physical, err := api.projectExtensionAccess(r, workspace, r.URL.Query().Get("profile_id"))
@@ -109,6 +121,7 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 			BrowserID string `json:"browser_id"`
 			Mode      string `json:"mode"`
 			Port      int    `json:"port"`
+			KeepAlso  bool   `json:"keep_also"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req) != nil {
 			http.Error(w, "Invalid browser request", 400)
@@ -135,11 +148,17 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 				http.Error(w, "Cannot load project browser settings", 502)
 				return
 			}
+			prevMode := settings.Mode
 			settings.Mode = "extension"
+			if req.KeepAlso && (prevMode == "cdp" || prevMode == "headless") {
+				settings.AlsoModes = append(settings.AlsoModes, prevMode)
+			}
+			settings.AlsoModes = browser.FilterVisibleAlsoModes(settings.Mode, settings.AlsoModes)
 			if err := saveWorkspaceBrowserSettings(r.Context(), physical, settings); err != nil {
 				http.Error(w, "Cannot save project browser choice", 502)
 				return
 			}
+			log.Printf("[BROWSER_MODE] event=connect workspace=%q mode=%s also_modes=%v keep_also=%v", workspace, settings.Mode, settings.AlsoModes, req.KeepAlso)
 			browserrelay.Default.RequestProjectConnection(user, scope)
 		case "workspace":
 			if req.Mode != "cdp" && req.Mode != "headless" && req.Mode != "none" {
@@ -155,7 +174,16 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 				http.Error(w, "Cannot load project browser settings", 502)
 				return
 			}
+			prevMode := settings.Mode
 			settings.Mode = req.Mode
+			if req.Mode == "none" {
+				settings.AlsoModes = nil
+			} else {
+				if req.KeepAlso && (prevMode == "extension" || prevMode == "cdp" || prevMode == "headless") && prevMode != req.Mode {
+					settings.AlsoModes = append(settings.AlsoModes, prevMode)
+				}
+				settings.AlsoModes = browser.FilterVisibleAlsoModes(settings.Mode, settings.AlsoModes)
+			}
 			if req.Port != 0 {
 				if req.Port < 1 || req.Port > 65535 {
 					http.Error(w, "Invalid Chrome port", 400)
@@ -167,14 +195,77 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 				http.Error(w, "Cannot save project browser choice", 502)
 				return
 			}
-			if err := browserrelay.Default.Disconnect(user, scope); err != nil {
-				http.Error(w, "Cannot release the previous browser", 503)
+			log.Printf("[BROWSER_MODE] event=workspace workspace=%q mode=%s also_modes=%v keep_also=%v", workspace, settings.Mode, settings.AlsoModes, req.KeepAlso)
+			if !settings.allowsMode("extension") {
+				if err := browserrelay.Default.Disconnect(user, scope); err != nil {
+					http.Error(w, "Cannot release the previous browser", 503)
+					return
+				}
+			}
+		case "also_mode":
+			target := strings.ToLower(strings.TrimSpace(req.Mode))
+			if target != "cdp" && target != "headless" {
+				http.Error(w, "Choose an available browser mode", 400)
 				return
 			}
+			if !browser.IsVisibleMode(target) {
+				http.Error(w, fmt.Sprintf("Choose additional browser modes from %s", strings.Join(browser.VisibleModes(), ", ")), 400)
+				return
+			}
+			settings, err := readWorkspaceBrowserSettings(r.Context(), physical)
+			if err != nil {
+				http.Error(w, "Cannot load project browser settings", 502)
+				return
+			}
+			if req.Port != 0 {
+				if req.Port < 1 || req.Port > 65535 {
+					http.Error(w, "Invalid Chrome port", 400)
+					return
+				}
+				settings.Port = req.Port
+			}
+			if settings.Mode == "" || settings.Mode == "none" {
+				settings.Mode = target
+			} else if settings.Mode != target {
+				settings.AlsoModes = browser.FilterVisibleAlsoModes(settings.Mode, append(settings.AlsoModes, target))
+			}
+			if err := saveWorkspaceBrowserSettings(r.Context(), physical, settings); err != nil {
+				http.Error(w, "Cannot save project browser choice", 502)
+				return
+			}
+			log.Printf("[BROWSER_MODE] event=also_mode workspace=%q mode=%s also_modes=%v", workspace, settings.Mode, settings.AlsoModes)
+		case "stop_also_mode":
+			target := strings.ToLower(strings.TrimSpace(req.Mode))
+			if target != "cdp" && target != "headless" && target != "extension" {
+				http.Error(w, "Choose an available browser mode", 400)
+				return
+			}
+			settings, err := readWorkspaceBrowserSettings(r.Context(), physical)
+			if err != nil {
+				http.Error(w, "Cannot load project browser settings", 502)
+				return
+			}
+			settings.AlsoModes = removeBrowserMode(settings.AlsoModes, target)
+			if err := saveWorkspaceBrowserSettings(r.Context(), physical, settings); err != nil {
+				http.Error(w, "Cannot save project browser choice", 502)
+				return
+			}
+			if target == "extension" && settings.Mode != "extension" {
+				if err := browserrelay.Default.Disconnect(user, scope); err != nil {
+					http.Error(w, "Cannot release the browser", 503)
+					return
+				}
+			}
+			log.Printf("[BROWSER_MODE] event=stop_also_mode workspace=%q target=%s mode=%s also_modes=%v", workspace, target, settings.Mode, settings.AlsoModes)
 		case "disconnect":
 			if err := browserrelay.Default.Disconnect(user, scope); err != nil {
 				http.Error(w, "Cannot save browser selection", 503)
 				return
+			}
+			settings, err := readWorkspaceBrowserSettings(r.Context(), physical)
+			if err == nil && settings.hasAlsoMode("extension") {
+				settings.AlsoModes = removeBrowserMode(settings.AlsoModes, "extension")
+				_ = saveWorkspaceBrowserSettings(r.Context(), physical, settings)
 			}
 		case "also":
 			// Also use another saved browser here, next to the main one (each keeps its own sign-ins).
@@ -190,10 +281,35 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 				http.Error(w, err.Error(), 400)
 				return
 			}
+			settings, err := readWorkspaceBrowserSettings(r.Context(), physical)
+			if err != nil {
+				http.Error(w, "Cannot load project browser settings", 502)
+				return
+			}
+			if settings.Mode != "extension" {
+				if settings.Mode == "" || settings.Mode == "none" {
+					settings.Mode = "extension"
+				} else {
+					settings.AlsoModes = browser.FilterVisibleAlsoModes(settings.Mode, append(settings.AlsoModes, "extension"))
+				}
+				if err := saveWorkspaceBrowserSettings(r.Context(), physical, settings); err != nil {
+					http.Error(w, "Cannot save project browser choice", 502)
+					return
+				}
+				log.Printf("[BROWSER_MODE] event=also_extension workspace=%q mode=%s also_modes=%v", workspace, settings.Mode, settings.AlsoModes)
+			}
 		case "stop_also":
 			if err := browserrelay.Default.StopAlsoBrowser(user, scope, req.BrowserID); err != nil {
 				http.Error(w, "Cannot save browser selection", 503)
 				return
+			}
+			settings, err := readWorkspaceBrowserSettings(r.Context(), physical)
+			if err == nil && settings.hasAlsoMode("extension") {
+				st := browserrelay.Default.Status(user, scope)
+				if !st.Selected && len(st.AlsoBrowsers) == 0 {
+					settings.AlsoModes = removeBrowserMode(settings.AlsoModes, "extension")
+					_ = saveWorkspaceBrowserSettings(r.Context(), physical, settings)
+				}
 			}
 		default:
 			http.Error(w, "Unknown action", 400)
@@ -206,14 +322,15 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 		return
 	}
 	status := browserrelay.Default.Status(user, scope)
-	if settings.Mode != "extension" {
+	if !settings.allowsMode("extension") {
 		status.Selected, status.Connected = false, false
 	}
 	json.NewEncoder(w).Encode(struct {
 		browserrelay.Status
 		Mode         string   `json:"mode"`
+		AlsoModes    []string `json:"also_modes,omitempty"`
 		AllowedModes []string `json:"allowed_modes"`
-	}{status, settings.Mode, browser.VisibleModes()})
+	}{status, settings.Mode, settings.AlsoModes, browser.VisibleModes()})
 }
 func (api *StreamingAPI) handleBrowserExtensionConnect(w http.ResponseWriter, r *http.Request) {
 	browserrelay.Default.ServeExtensionAuthorizedWithNames(w, r, func(user, scope, workspace, profile string) error {

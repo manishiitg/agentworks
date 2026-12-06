@@ -136,6 +136,7 @@ type WorkflowCapabilities struct {
 	SelectedSkills            []string                       `json:"selected_skills"`
 	SelectedGlobalSecretNames *[]string                      `json:"selected_global_secret_names"` // nil = none, [] = none
 	BrowserMode               string                         `json:"browser_mode"`
+	BrowserAlsoModes          []string                       `json:"browser_also_modes,omitempty"`
 	BrowserCDPPort            int                            `json:"browser_cdp_port,omitempty"`
 	UseCodeExecutionMode      bool                           `json:"use_code_execution_mode"`
 	LLMConfig                 *workflowtypes.PresetLLMConfig `json:"llm_config,omitempty"`

@@ -27,7 +27,7 @@ func GetToolDefinition() llmtypes.Tool {
 					},
 					"browser": map[string]interface{}{
 						"type":        "string",
-						"description": "Chrome extension only: the name of another browser this project uses (status lists them under browsers), for example a second Chrome profile signed in to a different account. Omit to use the project's main browser. Keep using the same name for the tabs you open in it.",
+						"description": "Optional target browser when this project uses multiple browsers or modes (status lists them under browsers and also_modes). Omit to use the project's main browser. Pass a connected Chrome/Edge name (or 'extension') to target an extension browser, 'cdp' to target the project's configured CDP Chrome (with --cdp <endpoint> in args), or 'headless' to target the server browser (without --cdp). Keep using the same value for the tabs you open in it.",
 					},
 					"active": map[string]interface{}{
 						"type":        "boolean",

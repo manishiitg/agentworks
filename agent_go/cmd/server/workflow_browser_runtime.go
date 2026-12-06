@@ -39,6 +39,7 @@ func workflowBrowserExecutors(sessionID, workspacePath string, readManifest func
 		}
 		mode := "none"
 		var ports []int
+		var alsoModes []string
 		if found && manifest != nil {
 			switch strings.ToLower(strings.TrimSpace(manifest.Capabilities.BrowserMode)) {
 			case "", "none", "extension", "headless", "cdp":
@@ -49,10 +50,19 @@ func workflowBrowserExecutors(sessionID, workspacePath string, readManifest func
 			default:
 				return "", fmt.Errorf("%s", projectBrowserChoiceMessage)
 			}
+			alsoModes = browser.FilterVisibleAlsoModes(mode, manifest.Capabilities.BrowserAlsoModes)
 			port := manifest.Capabilities.BrowserCDPPort
 			ports = configuredCDPPortsForMode(mode, &port, nil)
+			if len(ports) == 0 && browser.CDPEnabled() {
+				for _, m := range alsoModes {
+					if m == "cdp" {
+						ports = configuredCDPPorts(&port, nil)
+						break
+					}
+				}
+			}
 		}
-		execs := virtualtools.CreateWorkspaceBrowserToolExecutorsWithRuntime(sessionID, browser.NewBrowserRuntimeConfig(mode, ports))
+		execs := virtualtools.CreateWorkspaceBrowserToolExecutorsWithRuntime(sessionID, browser.NewBrowserRuntimeConfig(mode, ports, alsoModes...))
 		return execs["agent_browser"](ctx, args)
 	}}
 }

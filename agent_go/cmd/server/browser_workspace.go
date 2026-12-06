@@ -18,8 +18,27 @@ import (
 const projectBrowserChoiceMessage = "Choose a browser in this project's Browser panel"
 
 type workspaceBrowserSettings struct {
-	Mode string `json:"mode"`
-	Port int    `json:"port"`
+	Mode      string   `json:"mode"`
+	Port      int      `json:"port"`
+	AlsoModes []string `json:"also_modes,omitempty"`
+}
+
+func (settings workspaceBrowserSettings) hasAlsoMode(mode string) bool {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	for _, m := range settings.AlsoModes {
+		if strings.EqualFold(strings.TrimSpace(m), mode) {
+			return true
+		}
+	}
+	return false
+}
+
+func (settings workspaceBrowserSettings) allowsMode(mode string) bool {
+	mode = strings.ToLower(strings.TrimSpace(mode))
+	if mode == "" || mode == "none" {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(settings.Mode), mode) || settings.hasAlsoMode(mode)
 }
 
 func normalBrowserMode(mode string) string {
@@ -45,6 +64,7 @@ func readWorkspaceBrowserSettings(ctx context.Context, workspace string) (worksp
 		if manifest.Capabilities.BrowserCDPPort > 0 {
 			settings.Port = manifest.Capabilities.BrowserCDPPort
 		}
+		settings.AlsoModes = browser.FilterVisibleAlsoModes(settings.Mode, manifest.Capabilities.BrowserAlsoModes)
 	}
 	// An unavailable saved choice is configuration to repair, not a manifest
 	// read failure. Keep it unset so the panel can save a valid explicit choice.
@@ -62,6 +82,10 @@ func saveWorkspaceBrowserSettings(ctx context.Context, workspace string, setting
 	if err := browser.ValidateMode(settings.Mode); err != nil {
 		return err
 	}
+	alsoModes, err := browser.ValidateAlsoModes(settings.Mode, settings.AlsoModes)
+	if err != nil {
+		return err
+	}
 	manifest, found, err := ReadWorkflowManifest(ctx, workspace)
 	if err != nil {
 		return err
@@ -70,6 +94,7 @@ func saveWorkspaceBrowserSettings(ctx context.Context, workspace string, setting
 		return fmt.Errorf("Project settings could not be found")
 	}
 	manifest.Capabilities.BrowserMode = settings.Mode
+	manifest.Capabilities.BrowserAlsoModes = alsoModes
 	manifest.Capabilities.BrowserCDPPort = settings.Port
 	return WriteWorkflowManifest(ctx, workspace, manifest)
 }
@@ -171,9 +196,10 @@ func (api *StreamingAPI) handleWorkspaceBrowser(w http.ResponseWriter, r *http.R
 	}
 	if r.Method == http.MethodPost {
 		var req struct {
-			Action string `json:"action"`
-			Mode   string `json:"mode"`
-			Port   int    `json:"port"`
+			Action    string    `json:"action"`
+			Mode      string    `json:"mode"`
+			Port      int       `json:"port"`
+			AlsoModes *[]string `json:"also_modes,omitempty"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req) != nil {
 			http.Error(w, "Invalid browser request", 400)
@@ -188,18 +214,31 @@ func (api *StreamingAPI) handleWorkspaceBrowser(w http.ResponseWriter, r *http.R
 				http.Error(w, "Invalid Chrome port", 400)
 				return
 			}
-			settings = workspaceBrowserSettings{Mode: req.Mode, Port: req.Port}
+			alsoModes := settings.AlsoModes
+			if req.AlsoModes != nil {
+				alsoModes = *req.AlsoModes
+			}
+			alsoModes, err = browser.ValidateAlsoModes(req.Mode, alsoModes)
+			if err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			settings = workspaceBrowserSettings{Mode: req.Mode, Port: req.Port, AlsoModes: alsoModes}
 			err = saveWorkspaceBrowserSettings(r.Context(), physical, settings)
 			if err != nil {
 				http.Error(w, "Cannot save browser settings", 502)
 				return
 			}
 		} else if req.Action == "start" || req.Action == "recover" {
-			if settings.Mode != "cdp" && settings.Mode != "headless" {
+			startMode := strings.ToLower(strings.TrimSpace(req.Mode))
+			if startMode == "" {
+				startMode = settings.Mode
+			}
+			if (startMode != "cdp" && startMode != "headless") || !settings.allowsMode(startMode) {
 				http.Error(w, projectBrowserChoiceMessage, 400)
 				return
 			}
-			if settings.Mode == "headless" && !browser.ManagedEnabled() {
+			if startMode == "headless" && !browser.ManagedEnabled() {
 				http.Error(w, "This installation uses the extension or local Chrome", 400)
 				return
 			}
@@ -215,16 +254,16 @@ func (api *StreamingAPI) handleWorkspaceBrowser(w http.ResponseWriter, r *http.R
 			client := browser.NewClient(workspaceBrowserEndpoint())
 			args := browser.HeadlessLaunchArgsForSession(session)
 			cdpPort := 0
-			if req.Action == "recover" && (browser.ViewerCDPPort(session) > 0 || settings.Mode == "cdp") {
+			if req.Action == "recover" && (browser.ViewerCDPPort(session) > 0 || startMode == "cdp") {
 				http.Error(w, "Reconnect local Chrome manually", 409)
 				return
 			}
-			if req.Action != "recover" && browser.CDPEnabled() && settings.Mode == "cdp" {
+			if req.Action != "recover" && browser.CDPEnabled() && startMode == "cdp" {
 				connected, _, checkErr := client.CheckCDP(r.Context(), settings.Port)
 				if connected && checkErr == nil {
 					cdpPort = settings.Port
 					args = []string{"--cdp", browser.ConfiguredCDPEndpoint(settings.Port), "--pin-tab"}
-				} else if settings.Mode == "cdp" {
+				} else if startMode == "cdp" {
 					http.Error(w, "Start the configured local Chrome first", 409)
 					return
 				}

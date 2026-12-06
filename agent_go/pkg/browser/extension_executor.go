@@ -39,6 +39,22 @@ func extensionBinding(ctx context.Context, name string) (*browserrelay.Binding, 
 	return nil, "", nil
 }
 
+func extensionCrewBrowsers(ctx context.Context) []browserrelay.CrewBrowser {
+	user := common.SessionUserIDFromContext(ctx)
+	if user == "" {
+		return nil
+	}
+	for _, key := range []interface{}{common.ChatSessionIDKey, common.WorkflowSessionIDKey} {
+		id, _ := ctx.Value(key).(string)
+		if scope := common.SandboxBrowserSession(id); scope != "" {
+			if list := browserrelay.Default.CrewBrowsers(user, scope); len(list) > 0 {
+				return list
+			}
+		}
+	}
+	return nil
+}
+
 func browserExecuteOptions(ctx context.Context, agentSessionID, workflowSessionID string, timeout time.Duration) (*ExecuteOptions, *common.SessionShellConfig, error) {
 	var folderGuard *FolderGuardConfig
 	workingDir := "."
@@ -162,6 +178,29 @@ func (e *Executor) handleExtensionBrowser(ctx context.Context, args map[string]i
 			owner = agent
 		}
 		result["shared_tabs"] = b.ConversationTabs(owner)
+		if alsoModes := e.alsoBrowserModes(); len(alsoModes) > 0 {
+			result["also_modes"] = alsoModes
+			result["also_modes_note"] = alsoModesUsageNote
+			if e.allowsBrowserMode("cdp") && CDPEnabled() {
+				cdpStatus := e.liveBrowserStatusForMode(ctx, "cdp")
+				result["cdp_supported"] = true
+				if len(cdpStatus.ConfiguredCDPPorts) > 0 {
+					result["configured_cdp_ports"] = cdpStatus.ConfiguredCDPPorts
+				}
+				if len(cdpStatus.ReachableCDPPorts) > 0 {
+					result["reachable_cdp_ports"] = cdpStatus.ReachableCDPPorts
+				}
+				if len(cdpStatus.AuthorizedEndpoints) > 0 {
+					result["authorized_endpoints"] = cdpStatus.AuthorizedEndpoints
+				}
+				if len(cdpStatus.CheckErrors) > 0 {
+					result["check_errors"] = cdpStatus.CheckErrors
+				}
+			}
+			if e.allowsBrowserMode("headless") && ManagedEnabled() {
+				result["headless_available"] = true
+			}
+		}
 
 		if opts, _, err := browserExecuteOptions(ctx, agent, workflow, time.Second); err == nil && opts.FolderGuard != nil {
 			result["screenshot_write_paths"] = opts.FolderGuard.WritePaths

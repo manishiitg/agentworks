@@ -10,6 +10,16 @@ import (
 
 const maxCDPPortsPerRun = 4
 
+func reqHasAlsoBrowserMode(req QueryRequest, target string) bool {
+	target = strings.ToLower(strings.TrimSpace(target))
+	for _, m := range req.BrowserAlsoModes {
+		if strings.EqualFold(strings.TrimSpace(m), target) {
+			return true
+		}
+	}
+	return false
+}
+
 // getCdpPorts returns the ordered, unique CDP ports explicitly authorized for
 // this run. Multiple ports are reserved for separate Chrome profiles/login
 // identities inside one workflow; ordinary concurrent workflows share one.
@@ -18,7 +28,8 @@ func getCdpPorts(req QueryRequest) []int {
 		return nil
 	}
 	mode := strings.ToLower(strings.TrimSpace(req.BrowserMode))
-	if mode == "none" || mode == "extension" || mode == "headless" {
+	alsoCDP := reqHasAlsoBrowserMode(req, "cdp")
+	if mode == "none" || ((mode == "extension" || mode == "headless") && !alsoCDP) {
 		return nil
 	}
 	candidates := make([]int, 0, 1+len(req.resolvedCDPPorts))
@@ -38,7 +49,7 @@ func getCdpPorts(req QueryRequest) []int {
 			break
 		}
 	}
-	if len(ports) == 0 && strings.EqualFold(strings.TrimSpace(req.BrowserMode), "cdp") {
+	if len(ports) == 0 && (strings.EqualFold(strings.TrimSpace(req.BrowserMode), "cdp") || alsoCDP) {
 		return []int{defaultCDPPort}
 	}
 	return ports

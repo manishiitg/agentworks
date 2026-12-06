@@ -334,3 +334,73 @@ func TestExtensionTabCloseLastTabClosesTarget(t *testing.T) {
 	extConn.Close()
 	<-done
 }
+
+// Protects multi-mode browser routing (#5881): a project keeps one primary mode
+// and may enable additional modes via browser_also_modes; unenabled modes are
+// refused explicitly without silent fallback.
+func TestMultiBrowserModeRouting(t *testing.T) {
+	cfg := NewBrowserRuntimeConfig("extension", []int{9222}, "cdp", "headless", "extension", "none", "cdp")
+	if got := cfg.AlsoModes(); len(got) != 2 || got[0] != "cdp" || got[1] != "headless" {
+		t.Fatalf("AlsoModes = %v, want [cdp headless]", got)
+	}
+	if !cfg.AllowsMode("extension") || !cfg.AllowsMode("cdp") || !cfg.AllowsMode("headless") || cfg.AllowsMode("none") {
+		t.Fatalf("AllowsMode mismatch for %v", cfg.AlsoModes())
+	}
+
+	// Single-mode extension executor refuses explicit cdp and headless requests.
+	extOnly := NewExecutor(NewClient("http://127.0.0.1:1"), WithBrowserRuntimeConfig(NewBrowserRuntimeConfig("extension", nil)))
+	if _, err := extOnly.HandleAgentBrowser(context.Background(), map[string]interface{}{
+		"command": "status",
+		"session": "default",
+		"browser": "cdp",
+	}); err == nil || !strings.Contains(err.Error(), "CDP_NOT_ENABLED") {
+		t.Fatalf("cdp without also_mode = %v, want CDP_NOT_ENABLED", err)
+	}
+	if _, err := extOnly.HandleAgentBrowser(context.Background(), map[string]interface{}{
+		"command": "status",
+		"session": "default",
+		"browser": "headless",
+	}); err == nil || !strings.Contains(err.Error(), "HEADLESS_NOT_ENABLED") {
+		t.Fatalf("headless without also_mode = %v, want HEADLESS_NOT_ENABLED", err)
+	}
+
+	// Single-mode headless executor refuses explicit extension requests.
+	headlessOnly := NewExecutor(NewClient("http://127.0.0.1:1"), WithBrowserRuntimeConfig(NewBrowserRuntimeConfig("headless", nil)))
+	if _, err := headlessOnly.HandleAgentBrowser(context.Background(), map[string]interface{}{
+		"command": "status",
+		"session": "default",
+		"browser": "Edge",
+	}); err == nil || !strings.Contains(err.Error(), "EXTENSION_NOT_ENABLED") {
+		t.Fatalf("extension without also_mode = %v, want EXTENSION_NOT_ENABLED", err)
+	}
+
+	// Multi-mode extension + headless: when ManagedEnabled(), browser="headless"
+	// routes to headless status while default status stays extension.
+	if ManagedEnabled() {
+		multi := NewExecutor(NewClient("http://127.0.0.1:1"), WithBrowserRuntimeConfig(NewBrowserRuntimeConfig("extension", nil, "headless")))
+		out, err := multi.HandleAgentBrowser(context.Background(), map[string]interface{}{
+			"command": "status",
+			"session": "default",
+			"browser": "headless",
+		})
+		if err != nil {
+			t.Fatalf("status browser=headless: %v", err)
+		}
+		if !strings.Contains(out, `"effective_mode": "headless"`) || !strings.Contains(out, `"also_modes"`) {
+			t.Fatalf("unexpected headless status: %s", out)
+		}
+
+		// Primary headless + also_modes=["extension"] reports also_modes on default status.
+		multiHeadless := NewExecutor(NewClient("http://127.0.0.1:1"), WithBrowserRuntimeConfig(NewBrowserRuntimeConfig("headless", nil, "extension")))
+		out, err = multiHeadless.HandleAgentBrowser(context.Background(), map[string]interface{}{
+			"command": "status",
+			"session": "default",
+		})
+		if err != nil {
+			t.Fatalf("status default headless: %v", err)
+		}
+		if !strings.Contains(out, `"effective_mode": "headless"`) || !strings.Contains(out, `"extension"`) {
+			t.Fatalf("unexpected default headless status: %s", out)
+		}
+	}
+}

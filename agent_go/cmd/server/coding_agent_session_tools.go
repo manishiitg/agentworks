@@ -90,8 +90,8 @@ func registerCodingToolGroup(
 // differ.
 func registerCodingBrowserTools(registrar interface {
 	RegisterCustomTool(string, string, map[string]interface{}, func(context.Context, map[string]interface{}) (string, error), string) error
-}, sessionID, configuredMode string, cdpPorts []int, guard codingToolGuard) error {
-	runtime := browser.NewBrowserRuntimeConfig(configuredMode, cdpPorts)
+}, sessionID, configuredMode string, cdpPorts []int, guard codingToolGuard, alsoModes ...string) error {
+	runtime := browser.NewBrowserRuntimeConfig(configuredMode, cdpPorts, alsoModes...)
 	execs := virtualtools.CreateWorkspaceBrowserToolExecutorsWithRuntime(sessionID, runtime)
 	if guard != nil {
 		execs = guard(execs)
