@@ -3,14 +3,15 @@
 // coding CLIs all need Node; a fresh laptop often lacks it, and asking
 // non-technical people to install it (or to manage nvm) is the wrong first step.
 //
-// The current Node LTS is downloaded from nodejs.org into the app's state
-// folder, checked against the release's published SHA-256 list, and its bin
-// folder is put first on this process's PATH so every child process finds it.
-// A Node already on the computer is always used as it is.
+// The current Node LTS is downloaded over HTTPS from nodejs.org into the app's
+// state folder, checked against the release's published SHA-256 list, and its
+// binary folder is put first on this process's PATH so every child process
+// finds it. A Node already on the computer is always used as it is.
 package noderuntime
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bufio"
 	"compress/gzip"
 	"context"
@@ -20,7 +21,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,11 +33,18 @@ import (
 	"time"
 )
 
-// distBase is the Node.js release server; tests point it at a local server.
+// distBase is the Node.js release server; tests point it at a local TLS server.
 var distBase = "https://nodejs.org/dist"
 
+// Package-level hooks for deterministic cross-platform tests.
+var (
+	hostOS     = runtime.GOOS
+	hostArch   = runtime.GOARCH
+	httpClient = http.DefaultClient
+)
+
 // Runtime is one private Node.js folder: <root>/<version>/ with <root>/current
-// pointing at the active version.
+// pointing at the active version (or holding the active version directly on Windows).
 type Runtime struct {
 	root string
 	mu   sync.Mutex
@@ -80,13 +90,26 @@ func DefaultDir() string {
 // New returns the runtime kept under root (for example <state>/node).
 func New(root string) *Runtime { return &Runtime{root: root} }
 
-func (r *Runtime) binDir() string { return filepath.Join(r.root, "current", "bin") }
+func (r *Runtime) binDir() string {
+	if hostOS == "windows" {
+		// Official Windows Node.js zips place node.exe, npm.cmd and npx.cmd at the root.
+		return filepath.Join(r.root, "current")
+	}
+	return filepath.Join(r.root, "current", "bin")
+}
+
+func nodeBinaryName() string {
+	if hostOS == "windows" {
+		return "node.exe"
+	}
+	return "node"
+}
 
 // Activate puts an already installed private Node first on PATH. It reports
 // whether one was found.
 func (r *Runtime) Activate() bool {
 	bin := r.binDir()
-	if _, err := os.Stat(filepath.Join(bin, "node")); err != nil {
+	if _, err := os.Stat(filepath.Join(bin, nodeBinaryName())); err != nil {
 		return false
 	}
 	path := os.Getenv("PATH")
@@ -129,12 +152,20 @@ func available() bool {
 }
 
 func platform() (string, error) {
-	osName := map[string]string{"darwin": "darwin", "linux": "linux"}[runtime.GOOS]
-	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
+	osName := map[string]string{"darwin": "darwin", "linux": "linux", "windows": "win"}[hostOS]
+	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[hostArch]
 	if osName == "" || arch == "" {
-		return "", fmt.Errorf("no Node.js download for %s/%s", runtime.GOOS, runtime.GOARCH)
+		log.Printf("[NODERUNTIME] event=download_refused os=%s arch=%s reason=unsupported_platform", hostOS, hostArch)
+		return "", fmt.Errorf("no Node.js download for %s/%s", hostOS, hostArch)
 	}
 	return osName + "-" + arch, nil
+}
+
+func archiveExtension() string {
+	if hostOS == "windows" {
+		return ".zip"
+	}
+	return ".tar.gz"
 }
 
 func (r *Runtime) install(ctx context.Context) error {
@@ -148,8 +179,9 @@ func (r *Runtime) install(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	ext := archiveExtension()
 	name := "node-" + version + "-" + plat
-	file := name + ".tar.gz"
+	file := name + ext
 	want, err := publishedSHA256(ctx, version, file)
 	if err != nil {
 		return err
@@ -157,7 +189,7 @@ func (r *Runtime) install(ctx context.Context) error {
 	if err := os.MkdirAll(r.root, 0o755); err != nil {
 		return err
 	}
-	archive, err := os.CreateTemp(r.root, "download-*.tar.gz")
+	archive, err := os.CreateTemp(r.root, "download-*"+ext)
 	if err != nil {
 		return err
 	}
@@ -168,7 +200,12 @@ func (r *Runtime) install(ctx context.Context) error {
 		return err
 	}
 	if got := hex.EncodeToString(sum.Sum(nil)); got != want {
+		log.Printf("[NODERUNTIME] event=download_refused file=%s reason=sha256_mismatch", file)
 		return fmt.Errorf("download of %s did not match its published checksum", file)
+	}
+	info, err := archive.Stat()
+	if err != nil {
+		return err
 	}
 	if _, err := archive.Seek(0, io.SeekStart); err != nil {
 		return err
@@ -178,8 +215,36 @@ func (r *Runtime) install(ctx context.Context) error {
 		return err
 	}
 	defer os.RemoveAll(staging)
-	if err := extract(archive, name, staging); err != nil {
-		return err
+	if ext == ".zip" {
+		if err := extractZip(archive, info.Size(), name, staging); err != nil {
+			return err
+		}
+	} else {
+		if err := extract(archive, name, staging); err != nil {
+			return err
+		}
+	}
+	if hostOS == "windows" {
+		// Windows unprivileged accounts cannot create symlinks without Developer Mode.
+		// Swap staging directly into <root>/current via atomic directory rename.
+		current := filepath.Join(r.root, "current")
+		prev := filepath.Join(r.root, "current.prev")
+		_ = os.RemoveAll(prev)
+		hadCurrent := false
+		if _, statErr := os.Stat(current); statErr == nil {
+			if err := os.Rename(current, prev); err != nil {
+				return err
+			}
+			hadCurrent = true
+		}
+		if err := os.Rename(staging, current); err != nil {
+			if hadCurrent {
+				_ = os.Rename(prev, current)
+			}
+			return err
+		}
+		_ = os.RemoveAll(prev)
+		return nil
 	}
 	final := filepath.Join(r.root, version)
 	_ = os.RemoveAll(final)
@@ -226,24 +291,110 @@ func publishedSHA256(ctx context.Context, version, file string) (string, error) 
 			return strings.ToLower(fields[0]), nil
 		}
 	}
+	log.Printf("[NODERUNTIME] event=download_refused file=%s reason=checksum_missing", file)
 	return "", fmt.Errorf("no published checksum for %s", file)
 }
 
-func fetch(ctx context.Context, url string, dst io.Writer) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+func fetch(ctx context.Context, rawURL string, dst io.Writer) error {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" {
+		log.Printf("[NODERUNTIME] event=download_refused reason=non_https_url")
+		return fmt.Errorf("refusing non-HTTPS Node.js download URL")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := http.DefaultClient.Do(req)
+	baseClient := httpClient
+	if baseClient == nil {
+		baseClient = http.DefaultClient
+	}
+	client := *baseClient
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if !strings.EqualFold(next.URL.Scheme, "https") {
+			log.Printf("[NODERUNTIME] event=download_refused reason=non_https_redirect")
+			return errors.New("refusing non-HTTPS Node.js redirect")
+		}
+		if len(via) >= 10 {
+			log.Printf("[NODERUNTIME] event=download_refused reason=too_many_redirects")
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s returned %s", url, resp.Status)
+		log.Printf("[NODERUNTIME] event=download_refused status=%d reason=http_status", resp.StatusCode)
+		return fmt.Errorf("%s returned %s", rawURL, resp.Status)
 	}
 	_, err = io.Copy(dst, resp.Body)
 	return err
+}
+
+// extractZip unpacks a Windows Node.js .zip release archive, dropping its top
+// folder (name). Entries outside that folder, symlinks, or path traversals are refused.
+func extractZip(r io.ReaderAt, size int64, name, dest string) error {
+	zr, err := zip.NewReader(r, size)
+	if err != nil {
+		log.Printf("[NODERUNTIME] event=extract_refused reason=invalid_zip")
+		return err
+	}
+	for _, f := range zr.File {
+		cleaned := filepath.ToSlash(filepath.Clean(f.Name))
+		rel, ok := strings.CutPrefix(cleaned, name)
+		rel = strings.TrimPrefix(rel, "/")
+		if !ok || rel == "" {
+			if ok && f.FileInfo().IsDir() {
+				continue
+			}
+			log.Printf("[NODERUNTIME] event=extract_refused reason=unexpected_archive_entry")
+			return fmt.Errorf("unexpected archive entry %q", f.Name)
+		}
+		target := filepath.Join(dest, filepath.FromSlash(rel))
+		if !within(dest, target) {
+			log.Printf("[NODERUNTIME] event=extract_refused reason=path_traversal")
+			return fmt.Errorf("archive entry %q leaves the install folder", f.Name)
+		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			log.Printf("[NODERUNTIME] event=extract_refused reason=zip_symlink_unsupported")
+			return fmt.Errorf("archive entry %q is an unsupported zip symlink", f.Name)
+		}
+		if f.FileInfo().IsDir() {
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return err
+		}
+		mode := f.Mode().Perm()
+		if mode == 0 {
+			mode = 0o644
+		}
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode&0o755|0o600)
+		if err != nil {
+			rc.Close()
+			return err
+		}
+		_, copyErr := io.Copy(out, rc)
+		closeErr := out.Close()
+		rc.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+	}
+	return nil
 }
 
 // extract unpacks the release archive, dropping its top folder (name). Entries
@@ -269,10 +420,12 @@ func extract(r io.Reader, name, dest string) error {
 			if ok && header.Typeflag == tar.TypeDir {
 				continue
 			}
+			log.Printf("[NODERUNTIME] event=extract_refused reason=unexpected_archive_entry")
 			return fmt.Errorf("unexpected archive entry %q", header.Name)
 		}
 		target := filepath.Join(dest, filepath.FromSlash(rel))
 		if !within(dest, target) {
+			log.Printf("[NODERUNTIME] event=extract_refused reason=path_traversal")
 			return fmt.Errorf("archive entry %q leaves the install folder", header.Name)
 		}
 		switch header.Typeflag {
@@ -297,6 +450,7 @@ func extract(r io.Reader, name, dest string) error {
 			}
 		case tar.TypeSymlink:
 			if filepath.IsAbs(header.Linkname) || !within(dest, filepath.Join(filepath.Dir(target), header.Linkname)) {
+				log.Printf("[NODERUNTIME] event=extract_refused reason=symlink_escape")
 				return fmt.Errorf("archive link %q leaves the install folder", header.Name)
 			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {

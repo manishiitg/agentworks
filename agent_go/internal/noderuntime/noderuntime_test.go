@@ -2,6 +2,7 @@ package noderuntime
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -16,11 +17,15 @@ import (
 )
 
 // A private Node is installed only when the download matches the release's
-// published SHA-256; a matching one lands first on PATH with its npm/npx links.
+// published SHA-256 over HTTPS; a matching one lands first on PATH with its npm/npx links.
 func TestInstallChecksPublishedChecksumAndActivates(t *testing.T) {
+	origOS, origArch := hostOS, hostArch
+	t.Cleanup(func() { hostOS, hostArch = origOS, origArch })
+	hostOS, hostArch = "linux", "amd64"
+
 	plat, err := platform()
 	if err != nil {
-		t.Skip(err)
+		t.Fatal(err)
 	}
 	name := "node-v1.2.3-" + plat
 	archive := tarball(t, name)
@@ -33,7 +38,7 @@ func TestInstallChecksPublishedChecksumAndActivates(t *testing.T) {
 		{"tampered download is refused", sha([]byte("other")), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/index.json":
 					_, _ = w.Write([]byte(`[{"version":"v1.3.0","lts":false},{"version":"v1.2.3","lts":"Test"}]`))
@@ -46,9 +51,9 @@ func TestInstallChecksPublishedChecksumAndActivates(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			old := distBase
-			distBase = srv.URL
-			defer func() { distBase = old }()
+			oldBase, oldClient := distBase, httpClient
+			distBase, httpClient = srv.URL, srv.Client()
+			defer func() { distBase, httpClient = oldBase, oldClient }()
 			t.Setenv("PATH", t.TempDir())
 
 			rt := New(t.TempDir())
@@ -73,6 +78,120 @@ func TestInstallChecksPublishedChecksumAndActivates(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInstallWindowsZipChecksChecksumAndActivates(t *testing.T) {
+	origOS, origArch := hostOS, hostArch
+	t.Cleanup(func() { hostOS, hostArch = origOS, origArch })
+	hostOS, hostArch = "windows", "amd64"
+
+	plat, err := platform()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plat != "win-x64" {
+		t.Fatalf("platform = %q, want win-x64", plat)
+	}
+	name := "node-v22.14.0-" + plat
+	archive := zipArchive(t, map[string]string{
+		name + "/node.exe": "MZ",
+		name + "/npm.cmd":  "@echo off\r\n",
+		name + "/npx.cmd":  "@echo off\r\n",
+	})
+	for _, tc := range []struct {
+		name     string
+		checksum string
+		wantErr  bool
+	}{
+		{"matching zip checksum installs and activates", sha(archive), false},
+		{"tampered zip is refused before extraction", sha([]byte("tampered")), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/index.json":
+					_, _ = w.Write([]byte(`[{"version":"v22.14.0","lts":"Jod"}]`))
+				case "/v22.14.0/SHASUMS256.txt":
+					_, _ = w.Write([]byte(tc.checksum + "  " + name + ".zip\n"))
+				case "/v22.14.0/" + name + ".zip":
+					_, _ = w.Write(archive)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			oldBase, oldClient := distBase, httpClient
+			distBase, httpClient = srv.URL, srv.Client()
+			defer func() { distBase, httpClient = oldBase, oldClient }()
+			t.Setenv("PATH", t.TempDir())
+
+			rt := New(t.TempDir())
+			err := rt.install(context.Background())
+			if tc.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "checksum") {
+					t.Fatalf("tampered zip installed: %v", err)
+				}
+				if rt.Activate() {
+					t.Fatal("refused zip left an activatable Node behind")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !rt.Activate() || !strings.HasPrefix(os.Getenv("PATH"), rt.binDir()) {
+				t.Fatalf("Windows private Node not first on PATH: %s", os.Getenv("PATH"))
+			}
+			if _, err := os.Stat(filepath.Join(rt.binDir(), "node.exe")); err != nil {
+				t.Fatalf("node.exe missing in %s: %v", rt.binDir(), err)
+			}
+		})
+	}
+}
+
+func TestFetchRefusesNonHTTPS(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+	var buf bytes.Buffer
+	err := fetch(context.Background(), srv.URL+"/index.json", &buf)
+	if err == nil || !strings.Contains(err.Error(), "non-HTTPS") {
+		t.Fatalf("expected non-HTTPS refusal, got %v", err)
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("non-HTTPS body was written: %q", buf.String())
+	}
+}
+
+func TestExtractZipRefusesPathTraversal(t *testing.T) {
+	bad := zipArchive(t, map[string]string{
+		"node-v22.14.0-win-x64/../../evil.exe": "bad",
+	})
+	dest := t.TempDir()
+	err := extractZip(bytes.NewReader(bad), int64(len(bad)), "node-v22.14.0-win-x64", dest)
+	if err == nil {
+		t.Fatal("expected path traversal zip entry to be refused")
+	}
+}
+
+func zipArchive(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
 
 func tarball(t *testing.T, name string) []byte {
