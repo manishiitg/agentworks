@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
@@ -17,7 +16,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 )
 
-var workspaceEditorLocalAvailable = func() bool { return IsLocalMode() && runtime.GOOS == "darwin" }
+var workspaceEditorLocalAvailable = func() bool { return IsLocalMode() && !IsMultiUserMode() }
 
 type workspaceEditorChoice struct {
 	ID    string `json:"id"`
@@ -195,7 +194,7 @@ func (api *StreamingAPI) workspaceEditor(w http.ResponseWriter, r *http.Request,
 		externalJSON(w, map[string]any{"available": true, "preferred_editor": req.Editor, "editors": workspaceEditors})
 		return
 	}
-	if req.Editor != "jetbrains" && strings.Contains(target, ":") {
+	if req.Editor != "jetbrains" && workspaceEditorHasIllegalColon(target) {
 		refuse(400, "unsupported_path", "This filename contains a colon, which this editor's file links cannot open reliably.")
 		return
 	}
@@ -217,10 +216,28 @@ func (api *StreamingAPI) workspaceEditor(w http.ResponseWriter, r *http.Request,
 	reason = "resolved"
 	externalJSON(w, map[string]any{"available": true, "request_id": requestID, "editor": req.Editor, "launch": launch, "line": req.Line, "next": "Use this editor target in the Mac app. Resolving it has not opened an app or run a command."})
 }
+func isWindowsDrivePath(p string) bool {
+	return len(p) >= 3 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+}
+
+func workspaceEditorHasIllegalColon(target string) bool {
+	rest := target
+	if isWindowsDrivePath(rest) {
+		rest = rest[2:]
+	}
+	return strings.Contains(rest, ":")
+}
+
 func workspaceEditorURL(editor, target string, line int) string {
-	u := url.URL{Scheme: editor, Host: "file", Path: filepath.ToSlash(target)}
-	path := strings.ReplaceAll(u.EscapedPath(), ":", "%3A")
-	uri := editor + "://file" + path
+	slashed := strings.ReplaceAll(filepath.ToSlash(target), "\\", "/")
+	drivePrefix := ""
+	if isWindowsDrivePath(slashed) {
+		drivePrefix = "/" + slashed[:2]
+		slashed = slashed[2:]
+	}
+	u := url.URL{Scheme: editor, Host: "file", Path: slashed}
+	escaped := strings.ReplaceAll(u.EscapedPath(), ":", "%3A")
+	uri := editor + "://file" + drivePrefix + escaped
 	if line > 0 {
 		uri += ":" + strconv.Itoa(line)
 	}
