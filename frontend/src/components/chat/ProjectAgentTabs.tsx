@@ -6,7 +6,6 @@ import { TeammateChatIdentity } from '../../products/work/TeammateChatIdentity'
 import { ChatPresencePills } from '../../products/work/ChatPresencePills'
 import { OverlapChip } from '../../products/work/OverlapChip'
 import { OnlineAgentLine } from '../../products/work/OnlineAgentLine'
-import { PendingAgentForks } from './PendingAgentForks'
 import { LocalMcpImportDialog } from '../../products/work/LocalMcpImport'
 import { ForkToTeammate } from './ForkToTeammate'
 import { ForkToProjectDialog } from '../../products/work/ForkToProjectDialog'
@@ -734,7 +733,6 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
             {showPresence && teamState.target && <ChatPresencePills target={teamState.target} agentId={ownTeamRow.id} sessionId={openTab.sessionId ?? undefined} isOwner chatTogether={Boolean(ownTeamRow.can_pair_write)} />}
           </>
         })()}
-        <PendingAgentForks state={teamState} />
       </div>
       {surface !== 'work' && <div ref={stripRef} className="hidden md:flex min-w-[84px] items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0" data-testid="work-chat-tab-strip" aria-label="Chat tabs">
       {stripTabs.map((tab, index) => {

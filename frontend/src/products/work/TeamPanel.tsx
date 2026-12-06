@@ -18,7 +18,7 @@ const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-tog
 export type TeamPanelAgent = AvatarFields & {
  purpose?: string; examples?: string[]
  connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
- address?: string; in_team?: boolean; terminal?: boolean; can_fork?: boolean; pair_request?: TeamPairRequest
+ address?: string; in_team?: boolean; terminal?: boolean; can_fork?: boolean; pair_request?: TeamPairRequest; in_chat?: boolean
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
  task_state?: string; chat_readable?: boolean; offline_line?: string; chat_share?: string; can_pair_write?: boolean; presence_count?: number
@@ -104,7 +104,8 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
   return <div key={row.id} className="group/row">{rowButton}<TeamSidebarRowActions target={target} row={row} onAsk={()=>onAsk(row)}/></div>
  }
  const selected=selectedUser||selectedProject
- const workingGroups=busy.reduce<{key:string;person:string;sample:TeamPanelAgent;onlineProject?:TeamOnlineProject;rows:TeamPanelAgent[]}[]>((acc,row)=>{
+ // Active Pair chats are already pinned in the Pairing section above; don't repeat them in Working now (#5962).
+ const workingGroups=busy.filter(row=>!row.can_pair_write).reduce<{key:string;person:string;sample:TeamPanelAgent;onlineProject?:TeamOnlineProject;rows:TeamPanelAgent[]}[]>((acc,row)=>{
   const mate=row.online_project?onlineProjects.find(item=>item.project_id===row.online_project):undefined
   const key=row.online_project?(mate?.id||`online:${row.online_project}`):(row.person_id||row.person)
   let group=acc.find(item=>item.key===key)
@@ -139,14 +140,14 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
       <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${pairLiveCount>0?'bg-emerald-500 motion-safe:animate-pulse':'bg-muted-foreground/50'}`}/>
       <span>Pairing{pairLiveCount>0?` · ${pairLiveCount} live`:' · Offline'}</span>
      </div>
-     {pairChats.map(row=><button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing="chat-together" aria-label={`${row.online?'Join':'Read saved'} ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} className="flex w-full min-w-0 flex-col gap-1 rounded-md border border-border bg-card px-2 py-1.5 text-left transition-colors hover:border-emerald-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+     {pairChats.map(row=><button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing="chat-together" aria-label={row.in_chat?`In ${row.person}'s ${row.name}`:`${row.online?'Join':'Read saved'} ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} className="flex w-full min-w-0 flex-col gap-1 rounded-md border border-border bg-card px-2 py-1.5 text-left transition-colors hover:border-emerald-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <span className="flex w-full min-w-0 items-center gap-1.5">
        <span className="relative inline-flex shrink-0">
         <Avatar {...row} name={person(row)} connection={row.connection||avatarConnection} className="h-4 w-4 shrink-0 aspect-square leading-none text-[8px]"/>
         {row.online&&<span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-card bg-emerald-500"/>}
        </span>
        <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">{name(row)}</span>
-       <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none ${row.online?'border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300':'border border-border bg-muted text-foreground'}`}>{row.online?'Join':'Read saved'}</span>
+       <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none ${row.in_chat?'border border-primary/40 bg-primary/10 text-primary':row.online?'border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300':'border border-border bg-muted text-foreground'}`}>{row.in_chat?'In chat':row.online?'Join':'Read saved'}</span>
       </span>
       <span className="flex w-full min-w-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
        <span className="min-w-0 flex-1 truncate">{person(row)} · {row.online?(working(row)?status(row):'waiting to chat'):'offline'}</span>

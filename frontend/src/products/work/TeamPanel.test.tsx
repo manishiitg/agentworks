@@ -235,7 +235,7 @@ it('pins Pairing sessions at the top of Team live view even when idle and distin
 it('renders compact Ask, Pair and Fork actions on teammate rows when target is set (#5930)',async()=>{
  const sharedRow:TeamPanelAgent={...agents[1],id:'shared-1',name:'Tunnel POC',person:'Colleague',address:'agent:peer/shared-1',in_team:true,can_fork:true}
  const privateRow:TeamPanelAgent={...agents[1],id:'priv-1',name:'Perf audit',person:'Colleague',address:'agent:peer/priv-1',in_team:true,chat_share:'agent',can_fork:false}
- const pairedRow:TeamPanelAgent={...agents[1],id:'paired-1',name:'Live debug',person:'Colleague',address:'agent:peer/paired-1',in_team:true,can_pair_write:true,can_fork:true}
+ const pairedRow:TeamPanelAgent={...agents[1],id:'paired-1',name:'Live debug',person:'Colleague',address:'agent:peer/paired-1',in_team:true,can_pair_write:true,in_chat:true,can_fork:true}
  await act(async()=>root.render(
   <WorkspaceContextCard>
    <TeamPanel scope="sidebar-actions" target={{project:'team-proj',connection:'srv-1'}} agents={[sharedRow,privateRow,pairedRow]} view="live" onNavigate={navigate} onAsk={ask}/>
@@ -251,10 +251,12 @@ it('renders compact Ask, Pair and Fork actions on teammate rows when target is s
  expect(privateActions.querySelector('button[aria-label="Ask Colleague to pair"]')).toBeTruthy()
  expect(privateActions.querySelector('button[aria-label="Fork Perf audit to my Mac"]')).toBeNull()
 
- const pairedActions=host.querySelector('[aria-label="Actions for Live debug"]')!
- const joinPairBtn=pairedActions.querySelector<HTMLButtonElement>('button[aria-label="Join pair in Live debug"]')!
- expect(joinPairBtn).toBeTruthy()
- await act(async()=>joinPairBtn.click())
+ // #5962: active Pair chats stay pinned once in Pairing sessions (never duplicated in Working now) and show In chat when active.
+ expect(host.querySelector('[aria-label="Working now"]')?.textContent).not.toContain('Live debug')
+ const inChatBtn=host.querySelector<HTMLButtonElement>('[aria-label="Pairing sessions"] button[aria-label="In Colleague\'s Live debug"]')!
+ expect(inChatBtn).toBeTruthy()
+ expect(inChatBtn.textContent).toContain('In chat')
+ await act(async()=>inChatBtn.click())
  expect(ask).toHaveBeenCalledWith(pairedRow)
 })
 

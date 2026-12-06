@@ -63,7 +63,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, perso
     <AgentPlaceMark place={place} />
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
-    {pairJoin && <span title={pairJoin === 'live' ? 'Pairing: click to join and message directly' : 'Pairing: owner offline'} className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none ${pairJoin === 'live' ? 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-muted text-muted-foreground'}`}>{pairJoin === 'live' ? 'Join' : 'Offline'}</span>}
+    {pairJoin && <span title={pairJoin === 'live' ? (active ? 'Pairing: you are in this chat' : 'Pairing: click to join and message directly') : 'Pairing: owner offline'} className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none ${pairJoin === 'live' ? (active ? 'border border-primary/40 bg-primary/10 text-primary' : 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400') : 'bg-muted text-muted-foreground'}`}>{pairJoin === 'live' ? (active ? 'In chat' : 'Join') : 'Offline'}</span>}
     <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
     {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}
     <SidebarWatchMarks watches={watches} />
