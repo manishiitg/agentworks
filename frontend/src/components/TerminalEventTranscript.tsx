@@ -2126,7 +2126,29 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           const linkedPRs = origins.map(id => linkedPullRequests.get(id)).find(Boolean)
           const reviewOutcome = origins.map(id => reviewOutcomes.get(id)).find(Boolean)
           const slackWaitsHere = item.kind === 'event' && item.event.id ? slackWaitRows.get(item.event.id) : undefined
-          const displayedBody = <SearchMatchContext.Provider value={match}>{body}{changeRef && <ReplyFileChanges reference={changeRef} />}{linkedPRs && item.kind === 'event' && <ReplyLinkedPullRequests pullRequests={linkedPRs} sessionId={item.event.session_id || terminal?.session_id || ''} workspacePath={changeRef?.workspacePath} cardGroups={changeRef?.summary?.groups} />}{slackWaitsHere && <ReplySlackWaits waits={slackWaitsHere} sessionId={slackSessionId} onChange={refreshSlackWaits} />}{reviewOutcome && <ReplyReviewOutcome outcome={reviewOutcome} />}</SearchMatchContext.Provider>
+          const replySessionId = item.kind === 'event' ? item.event.session_id || terminal?.session_id || '' : ''
+          const displayedBody = (
+            <SearchMatchContext.Provider value={match}>
+              {body}
+              {changeRef && <ReplyFileChanges reference={changeRef} />}
+              {linkedPRs && item.kind === 'event' && (
+                <ReplyLinkedPullRequests
+                  pullRequests={linkedPRs}
+                  sessionId={replySessionId}
+                  workspacePath={changeRef?.workspacePath}
+                  cardGroups={changeRef?.summary?.groups}
+                />
+              )}
+              {slackWaitsHere && (
+                <ReplySlackWaits
+                  waits={slackWaitsHere}
+                  sessionId={slackSessionId}
+                  onChange={refreshSlackWaits}
+                />
+              )}
+              {reviewOutcome && <ReplyReviewOutcome outcome={reviewOutcome} />}
+            </SearchMatchContext.Provider>
+          )
           const matchStyle = match
             ? 'ring-1 ring-inset ring-yellow-400/70 bg-yellow-400/5'
             : railJumpKey === item.key
