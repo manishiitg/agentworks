@@ -277,6 +277,7 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 		if connection != nil && (action == "agents" || action == "agent_visibility" || action == "agent_rule") {
 			api.refreshMacSharedPurposes(ctx, manifest.ID)
 		}
+		var digestScheduledRun bool
 		switch action {
 		case "work_brief", "work_answer":
 			actor, err := api.crewTeamActivityAgentForSession(ctx, caller, connection, manifest.ID, project, sessionID, sourceKey)
@@ -372,7 +373,19 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 			digestOp := strings.ToLower(strings.TrimSpace(externalArg(args, "digest_op")))
 			if digestOp == "run" || digestOp == "cancel" {
 				op, method = "digest/run", http.MethodPost
-				body, _ = json.Marshal(map[string]any{"action": digestOp})
+				payload := map[string]any{"action": digestOp}
+				if digestOp == "run" {
+					if _, serr := crewScheduleTurnName(sessionID, manifest.ID, caller.UserID); serr == nil {
+						digestScheduledRun = true
+						payload["scheduled"] = true
+						if IsLocalMode() {
+							payload["schedule_mode"] = "mac"
+						} else {
+							payload["schedule_mode"] = "online"
+						}
+					}
+				}
+				body, _ = json.Marshal(payload)
 			} else if digestOp == "settings" {
 				if sharedSender != "" || readOnly {
 					return "", fmt.Errorf("Change the Daily digest from your own chat")
@@ -626,6 +639,15 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 						data, _ = json.Marshal(reply)
 					}
 				}
+			}
+		}
+		if action == "digest" && digestScheduledRun && IsLocalMode() {
+			var resp struct {
+				ScheduledSkipped bool `json:"scheduled_skipped"`
+			}
+			if json.Unmarshal(data, &resp) == nil && resp.ScheduledSkipped {
+				// Auto-disable this Mac's stale local digest schedule so it stops firing and spending turns (#6020).
+				_, _ = api.syncLocalMacCrewTeamDigestSchedule(ctx, caller.UserID, manifest.ID, project, manifest.Name, crewTeamDigestConfig{Enabled: false, ScheduleMode: "online"})
 			}
 		}
 		if action == "finding" {

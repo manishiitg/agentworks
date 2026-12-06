@@ -28,9 +28,11 @@ func (api *StreamingAPI) syncCrewTeamDigestSchedule(ctx context.Context, t crewT
 		if api.projectActions != nil && prev.RunnerProject != "" && prev.ScheduleJobID != "" {
 			if _, prevProj, _, ok := parseProjectScheduleJobID(prev.ScheduleJobID); ok && prevProj == prev.RunnerProject {
 				if owner := ownerOfCrewProjectID(prevProj); owner != "" {
-					_, _ = api.projectActions.UpdateProjectSchedule(ctx, owner, prev.ScheduleJobID, func(s *productschedule.Schedule) {
+					if _, uerr := api.projectActions.UpdateProjectSchedule(ctx, owner, prev.ScheduleJobID, func(s *productschedule.Schedule) {
 						s.Enabled = false
-					})
+					}); uerr != nil && !strings.Contains(strings.ToLower(uerr.Error()), "not found") {
+						return refuse("pause_online_failed", fmt.Sprintf("Could not pause the old online digest schedule: %s", uerr.Error()))
+					}
 				}
 			}
 		}
@@ -62,8 +64,22 @@ func (api *StreamingAPI) syncCrewTeamDigestSchedule(ctx context.Context, t crewT
 		s.Timezone, s.Enabled = next.Timezone, next.Enabled
 	}
 	action := "update"
+	existingJobID := ""
 	if _, project, _, ok := parseProjectScheduleJobID(prev.ScheduleJobID); ok && project == online {
-		if job, uerr := api.projectActions.UpdateProjectSchedule(ctx, owner, prev.ScheduleJobID, apply); uerr == nil {
+		existingJobID = prev.ScheduleJobID
+	} else {
+		// Reuse any previously paused online digest schedule when switching back from Mac (#6020).
+		if jobs, jerr := api.projectActions.JobsForUserProject(ctx, owner, online); jerr == nil {
+			for _, job := range jobs {
+				if strings.EqualFold(strings.TrimSpace(job.Schedule.Name), crewTeamDigestScheduleName) {
+					existingJobID = projectScheduleJobID(job.Profile.ID, job.ProjectID, job.Schedule.ID)
+					break
+				}
+			}
+		}
+	}
+	if existingJobID != "" {
+		if job, uerr := api.projectActions.UpdateProjectSchedule(ctx, owner, existingJobID, apply); uerr == nil {
 			jobID = projectScheduleJobID(job.Profile.ID, job.ProjectID, job.Schedule.ID)
 		}
 	}
@@ -132,22 +148,26 @@ func (api *StreamingAPI) syncLocalMacCrewTeamDigestSchedule(ctx context.Context,
 // updates the paired Team's digest config on the remote server and keeps this Mac project's local schedule in step.
 func (api *StreamingAPI) handleCrewTeamMacDigestSchedule(w http.ResponseWriter, r *http.Request) {
 	if !IsLocalMode() {
+		log.Printf("[TEAM_DIGEST] event=mac_schedule_refused reason=not_local_mode")
 		externalError(w, http.StatusNotFound, "not_local_mode", "Mac digest scheduling is only available in the Mac app.")
 		return
 	}
 	claims := GetUserFromContext(r.Context())
 	localProject := strings.TrimSpace(mux.Vars(r)["project"])
 	if !crewTeamClaims(claims, localProject, true) {
+		log.Printf("[TEAM_DIGEST] local_project=%s event=mac_schedule_refused reason=team_forbidden", localProject)
 		externalError(w, http.StatusForbidden, "team_forbidden", "Open this project from your own AgentWorks account.")
 		return
 	}
 	raw, rerr := io.ReadAll(io.LimitReader(r.Body, 16<<10))
 	if rerr != nil || len(strings.TrimSpace(string(raw))) == 0 {
+		log.Printf("[TEAM_DIGEST] local_project=%s event=mac_schedule_refused reason=invalid_config", localProject)
 		externalError(w, http.StatusBadRequest, "invalid_config", "Invalid Daily digest settings.")
 		return
 	}
 	localClaims, binding, connection, err := api.desktopCrewChatBinding(r.Context(), localProject)
 	if err != nil {
+		log.Printf("[TEAM_DIGEST] local_project=%s event=mac_schedule_refused reason=team_unavailable error=%q", localProject, err.Error())
 		externalError(w, http.StatusConflict, "team_unavailable", err.Error())
 		return
 	}
@@ -157,11 +177,13 @@ func (api *StreamingAPI) handleCrewTeamMacDigestSchedule(w http.ResponseWriter, 
 	_ = json.Unmarshal(raw, &meta)
 	var saved crewTeamDigestConfig
 	if err = crewTeamRemoteJSON(r.Context(), localClaims.UserID, connection, http.MethodPut, "/api/crew-teams/"+url.PathEscape(binding.PeerProjectID)+"/digest/config", json.RawMessage(raw), &saved); err != nil {
+		log.Printf("[TEAM_DIGEST] local_project=%s project=%s event=mac_schedule_refused reason=remote_save_failed error=%q", localProject, binding.PeerProjectID, err.Error())
 		externalError(w, http.StatusConflict, "digest_schedule", err.Error())
 		return
 	}
 	teamName := firstNonEmptyTrimmed(meta.TeamName, localProject)
 	if _, serr := api.syncLocalMacCrewTeamDigestSchedule(r.Context(), localClaims.UserID, localProject, binding.PeerProjectID, teamName, saved); serr != nil {
+		log.Printf("[TEAM_DIGEST] local_project=%s project=%s event=mac_schedule_refused reason=local_sync_failed error=%q", localProject, binding.PeerProjectID, serr.Error())
 		externalError(w, http.StatusConflict, "digest_schedule", serr.Error())
 		return
 	}
