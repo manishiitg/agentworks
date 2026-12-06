@@ -291,6 +291,32 @@ func expireAllCrewAgentForks(ctx context.Context, now time.Time) {
 	}
 }
 
+// pendingCrewAgentForkCopyIDs returns CopyAgentIDs reserved by non-expired pending fork offers
+// so Mac tab refreshes running mid-download never prune an in-flight fork copy (#5904).
+// Caller holds the Team record lock.
+func pendingCrewAgentForkCopyIDs(project string, now time.Time) map[string]bool {
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "agent-forks"))
+	if err != nil {
+		return nil
+	}
+	reserved := map[string]bool{}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		offer, err := readCrewAgentFork(project, entry.Name())
+		if err != nil || !now.Before(offer.Expires) || offer.CopyAgentID == "" {
+			continue
+		}
+		reserved[offer.CopyAgentID] = true
+	}
+	return reserved
+}
+
 // The named recipient starts acceptance by reserving the copy's identity as
 // Only me, before creating a local/server chat can trigger normal discovery.
 // Caller holds the Team record lock. Repeated acceptance addresses the same
