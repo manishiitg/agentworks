@@ -463,12 +463,21 @@ func (api *StreamingAPI) importLocalMCP(ctx context.Context, person, workspace s
 	return result
 }
 
-// handleLocalMCPImport is GET (list) and POST (import) /api/vault/local-mcp, on the person's own Mac only.
+// handleLocalMCPImport is GET (list) and POST (import) /api/vault/local-mcp, on a single-user local desktop install only.
 func (api *StreamingAPI) handleLocalMCPImport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	claims := GetUserFromContext(r.Context())
-	if claims == nil || claims.AccessToken != nil || !cliPersonalMac() || !localGitHubCLIAllowed(claims.UserID) {
-		externalError(w, 404, "not_found", "Importing your own MCP servers works in the AgentWorks Mac app.")
+	if claims == nil || claims.AccessToken != nil || !localDesktopImportAllowed() || !localGitHubCLIAllowed(claims.UserID) {
+		reason := "local_desktop_required"
+		if claims == nil {
+			reason = "unauthenticated"
+		} else if claims.AccessToken != nil {
+			reason = "access_token_not_allowed"
+		} else if localDesktopImportAllowed() {
+			reason = "owner_required"
+		}
+		log.Printf("[LOCAL_MCP_IMPORT] event=import_refused reason=%s", reason)
+		externalError(w, 404, "not_found", "Importing your own MCP servers works in the AgentWorks desktop app.")
 		return
 	}
 	var in struct {

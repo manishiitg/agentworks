@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path"
@@ -72,8 +73,9 @@ func (api *StreamingAPI) nativeSkillSources(r *http.Request) ([]skills.NativeSou
 			sources = append(sources, skills.NativeSource{Root: roots.Files, Directory: dir, Label: "Project · " + provider})
 		}
 	}
-	if !cliPersonalMac() {
-		return sources, "Personal native discovery is available on your own Mac. Import from GitHub or a ZIP here."
+	if !localDesktopImportAllowed() {
+		log.Printf("[NATIVE_SKILLS] event=discovery_refused reason=local_desktop_required")
+		return sources, "Personal native discovery is available in the AgentWorks desktop app. Import from GitHub or a ZIP here."
 	}
 	// Reuse native account admission. A shared/lent login's private home is
 	// never admitted by localNativeSources; only this person's own accounts are.
