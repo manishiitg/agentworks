@@ -41,6 +41,9 @@ export interface TeamSubdomainsSchema {
   team_kit_item: TeamKitItem;
   team_kit_person: TeamKitPerson;
   team_kit_view: TeamKitView;
+  team_online_schedule: TeamOnlineSchedule;
+  team_online_schedule_run_reply: TeamOnlineScheduleRunReply;
+  team_online_schedules_view: TeamOnlineSchedulesView;
   team_search_all_reply: TeamSearchAllReply;
   team_search_all_team: TeamSearchAllTeam;
   team_search_chat_hit: TeamSearchChatHit;
@@ -396,6 +399,38 @@ export interface TeamKitView {
   missing: number;
   people: TeamKitPerson[];
   total: number;
+}
+export interface TeamOnlineSchedule {
+  cadence: string;
+  can_run: boolean;
+  description?: string;
+  enabled: boolean;
+  id: string;
+  job_id: string;
+  last_run_at?: string;
+  last_status?: "running" | "ok" | "failed" | "paused" | "stopped";
+  name: string;
+  next_run_at?: string;
+  online_project: string;
+  online_project_id: string;
+  refusal_reason?: string;
+  run_session_id?: string;
+  running: boolean;
+}
+export interface TeamOnlineScheduleRunReply {
+  already_running?: boolean;
+  job_id?: string;
+  message?: string;
+  ok: boolean;
+  online_project_id: string;
+  schedule_id: string;
+  session_id?: string;
+}
+export interface TeamOnlineSchedulesView {
+  paused_reason?: string;
+  project_id: string;
+  scheduler_paused: boolean;
+  schedules: TeamOnlineSchedule[];
 }
 export interface TeamSearchAllReply {
   active_teams?: TeamSearchAllTeam[];

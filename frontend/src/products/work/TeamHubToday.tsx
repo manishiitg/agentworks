@@ -8,7 +8,6 @@ import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
 import { TeamCatchUpModal } from './TeamCatchUp'
 import { TeamHubSearchBar } from './TeamHubSearchBar'
 import { TeamHubSummaryCard } from './TeamHubSummaryCard'
-import { TeamHubLiveBoard } from './TeamHubLiveBoard'
 import { TeamHubSidebar } from './TeamHubSidebar'
 import './TeamHubToday.css'
 import {
@@ -21,9 +20,9 @@ import {
 } from './teamApi'
 
 /**
- * Expanded Team Hub › Today (#5666, #5703):
- * Coordinates Team search, Daily digest summary, Live team board, and Shared files.
- * Team knowledge, Shared Team files, and Catch me up via focused subcomponents.
+ * Expanded Team Hub › Today (#5666, #5703, #6041):
+ * Coordinates Team search, Daily digest summary on the left, and Online agents,
+ * Online schedules, and Shared Team files on the right.
  */
 export function TeamHubToday({
   target,
@@ -144,20 +143,16 @@ export function TeamHubToday({
             onReload={loadDigest}
             onAskInChat={askInProjectChat}
           />
-          <TeamHubLiveBoard
-            target={target}
-            projectId={projectId}
-            teamState={teamState}
-            view={view}
-            onSelectTab={onSelectTab}
-            onRefusalNote={setRefusalNote}
-          />
         </div>
 
         <TeamHubSidebar
+          target={target}
           projectId={projectId}
+          view={view}
           sharedFolder={sharedFolder}
           syncLine={view.sync?.line}
+          onSelectTab={onSelectTab}
+          onRefusalNote={setRefusalNote}
         />
       </div>
 

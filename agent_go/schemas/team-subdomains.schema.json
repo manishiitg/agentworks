@@ -1356,6 +1356,133 @@
       ],
       "type": "object"
     },
+    "TeamOnlineSchedule": {
+      "additionalProperties": false,
+      "properties": {
+        "cadence": {
+          "type": "string"
+        },
+        "can_run": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "last_run_at": {
+          "type": "string"
+        },
+        "last_status": {
+          "enum": [
+            "running",
+            "ok",
+            "failed",
+            "paused",
+            "stopped"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "next_run_at": {
+          "type": "string"
+        },
+        "online_project": {
+          "type": "string"
+        },
+        "online_project_id": {
+          "type": "string"
+        },
+        "refusal_reason": {
+          "type": "string"
+        },
+        "run_session_id": {
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "job_id",
+        "name",
+        "online_project_id",
+        "online_project",
+        "cadence",
+        "enabled",
+        "running",
+        "can_run"
+      ],
+      "type": "object"
+    },
+    "TeamOnlineScheduleRunReply": {
+      "additionalProperties": false,
+      "properties": {
+        "already_running": {
+          "type": "boolean"
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "online_project_id": {
+          "type": "string"
+        },
+        "schedule_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "online_project_id",
+        "schedule_id"
+      ],
+      "type": "object"
+    },
+    "TeamOnlineSchedulesView": {
+      "additionalProperties": false,
+      "properties": {
+        "paused_reason": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "scheduler_paused": {
+          "type": "boolean"
+        },
+        "schedules": {
+          "items": {
+            "$ref": "#/$defs/TeamOnlineSchedule"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "project_id",
+        "scheduler_paused",
+        "schedules"
+      ],
+      "type": "object"
+    },
     "TeamSearchAllReply": {
       "additionalProperties": false,
       "properties": {
@@ -2029,6 +2156,15 @@
     "team_kit_view": {
       "$ref": "#/$defs/TeamKitView"
     },
+    "team_online_schedule": {
+      "$ref": "#/$defs/TeamOnlineSchedule"
+    },
+    "team_online_schedule_run_reply": {
+      "$ref": "#/$defs/TeamOnlineScheduleRunReply"
+    },
+    "team_online_schedules_view": {
+      "$ref": "#/$defs/TeamOnlineSchedulesView"
+    },
     "team_search_all_reply": {
       "$ref": "#/$defs/TeamSearchAllReply"
     },
@@ -2120,7 +2256,10 @@
     "team_search_visibility",
     "team_search_reply",
     "team_search_all_team",
-    "team_search_all_reply"
+    "team_search_all_reply",
+    "team_online_schedule",
+    "team_online_schedules_view",
+    "team_online_schedule_run_reply"
   ],
   "title": "TeamSubdomainsSchema",
   "type": "object"

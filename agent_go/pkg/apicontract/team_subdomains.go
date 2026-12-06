@@ -633,6 +633,44 @@ type TeamSearchAllReply struct {
 	Note          string              `json:"note,omitempty"`
 }
 
+// TeamOnlineSchedule is one schedule belonging to an online project linked to a Team (#6041).
+type TeamOnlineSchedule struct {
+	ID              string `json:"id"`
+	JobID           string `json:"job_id"`
+	Name            string `json:"name"`
+	Description     string `json:"description,omitempty"`
+	OnlineProjectID string `json:"online_project_id"`
+	OnlineProject   string `json:"online_project"`
+	Cadence         string `json:"cadence"`
+	Enabled         bool   `json:"enabled"`
+	Running         bool   `json:"running"`
+	RunSessionID    string `json:"run_session_id,omitempty"`
+	LastStatus      string `json:"last_status,omitempty" jsonschema:"enum=running,enum=ok,enum=failed,enum=paused,enum=stopped"`
+	LastRunAt       string `json:"last_run_at,omitempty"`
+	NextRunAt       string `json:"next_run_at,omitempty"`
+	CanRun          bool   `json:"can_run"`
+	RefusalReason   string `json:"refusal_reason,omitempty"`
+}
+
+// TeamOnlineSchedulesView is GET /api/crew-teams/{project}/online-schedules (#6041).
+type TeamOnlineSchedulesView struct {
+	ProjectID       string               `json:"project_id"`
+	SchedulerPaused bool                 `json:"scheduler_paused"`
+	PausedReason    string               `json:"paused_reason,omitempty"`
+	Schedules       []TeamOnlineSchedule `json:"schedules"`
+}
+
+// TeamOnlineScheduleRunReply is POST /api/crew-teams/{project}/online-schedules/{onlineProject}/{scheduleId}/run (#6041).
+type TeamOnlineScheduleRunReply struct {
+	OK              bool   `json:"ok"`
+	OnlineProjectID string `json:"online_project_id"`
+	ScheduleID      string `json:"schedule_id"`
+	JobID           string `json:"job_id,omitempty"`
+	SessionID       string `json:"session_id,omitempty"`
+	AlreadyRunning  bool   `json:"already_running,omitempty"`
+	Message         string `json:"message,omitempty"`
+}
+
 // TeamSubdomainsSchema is the root container reflected by cmd/schema-gen into
 // agent_go/schemas/team-subdomains.schema.json -> frontend/src/generated/team-subdomains.ts.
 type TeamSubdomainsSchema struct {
@@ -681,4 +719,7 @@ type TeamSubdomainsSchema struct {
 	TeamSearchReply            TeamSearchReply            `json:"team_search_reply"`
 	TeamSearchAllTeam          TeamSearchAllTeam          `json:"team_search_all_team"`
 	TeamSearchAllReply         TeamSearchAllReply         `json:"team_search_all_reply"`
+	TeamOnlineSchedule         TeamOnlineSchedule         `json:"team_online_schedule"`
+	TeamOnlineSchedulesView    TeamOnlineSchedulesView    `json:"team_online_schedules_view"`
+	TeamOnlineScheduleRunReply TeamOnlineScheduleRunReply `json:"team_online_schedule_run_reply"`
 }
