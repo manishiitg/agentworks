@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -226,5 +227,119 @@ func TestWorkspaceGitWatchIgnoresGitignoredUntrackedNoise(t *testing.T) {
 	w.mu.Unlock()
 	if !cleared {
 		t.Fatal("editing .gitignore did not clear ignore cache")
+	}
+}
+
+// #5873: noteBatch must coalesce uncached paths into one git check-ignore call
+// per repo, skip redundant probes once a repo is already marked in the batch,
+// and keep refs/remotes fetches from invalidating filesnapshots reuse tokens.
+func TestWorkspaceGitWatchNoteBatchSingleGitCallAndRemoteRefIsolation(t *testing.T) {
+	root := t.TempDir()
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	repo := filepath.Join(root, "app")
+	if err := os.MkdirAll(filepath.Join(repo, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("logs/\n*.tmp\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".gitignore", "app.go")
+	runGit("commit", "-q", "-m", "init")
+
+	gitDir := filepath.Join(repo, ".git")
+	w := &workspaceGitWatch{root: root, gen: 1, repos: map[string]*workspaceGitCached{}}
+	w.store(repo, w.begin(repo), workspaceGitRepo{Branch: "main", Upstream: "origin/main"}, gitDir, gitDir)
+	snapWatch := crewSnapshotWatch{w: w}
+	tok0, ok := snapWatch.Token(repo)
+	if !ok {
+		t.Fatal("expected snapshot watch token")
+	}
+
+	var singleCalls, batchCalls atomic.Int32
+	origSingle := workspaceGitPathIgnored
+	origBatch := workspaceGitPathsIgnored
+	workspaceGitPathIgnored = func(dir, rel string) bool {
+		singleCalls.Add(1)
+		return origSingle(dir, rel)
+	}
+	workspaceGitPathsIgnored = func(dir string, rels []string) map[string]bool {
+		batchCalls.Add(1)
+		return origBatch(dir, rels)
+	}
+	t.Cleanup(func() {
+		workspaceGitPathIgnored = origSingle
+		workspaceGitPathsIgnored = origBatch
+	})
+
+	// 1. 25 uncached ignored files in one batch -> 1 batched git call, 0 invalidation.
+	events := make([]crewTreeEvent, 0, 25)
+	for i := range 25 {
+		events = append(events, crewTreeEvent{name: filepath.Join(repo, "logs", fmt.Sprintf("f%02d.log", i))})
+	}
+	w.noteBatch(events)
+	if batchCalls.Load() != 1 || singleCalls.Load() != 0 {
+		t.Fatalf("expected 1 batched check-ignore call and 0 single calls, got batch=%d single=%d", batchCalls.Load(), singleCalls.Load())
+	}
+	if _, ok := w.cached(repo); !ok {
+		t.Fatal("batched gitignored writes invalidated cached status")
+	}
+	if tok1, _ := snapWatch.Token(repo); tok1 != tok0 {
+		t.Fatalf("batched gitignored writes changed snapshot token: %d -> %d", tok0, tok1)
+	}
+
+	// 2. If the batch already invalidates the repo (e.g. .git/index), skip probing 20 more paths.
+	batchCalls.Store(0)
+	singleCalls.Store(0)
+	markedEvents := []crewTreeEvent{{name: filepath.Join(gitDir, "index")}}
+	for i := range 20 {
+		markedEvents = append(markedEvents, crewTreeEvent{name: filepath.Join(repo, fmt.Sprintf("new_%02d.go", i))})
+	}
+	w.noteBatch(markedEvents)
+	if batchCalls.Load() != 0 || singleCalls.Load() != 0 {
+		t.Fatalf("expected 0 check-ignore calls when repo already marked in batch, got batch=%d single=%d", batchCalls.Load(), singleCalls.Load())
+	}
+	if _, ok := w.cached(repo); ok {
+		t.Fatal(".git/index failed to invalidate cached status")
+	}
+	tokAfterIndex, _ := snapWatch.Token(repo)
+	if tokAfterIndex == tok0 {
+		t.Fatal(".git/index failed to advance snapshot token")
+	}
+
+	// 3. Upstream fetch (refs/remotes/origin/main.lock) invalidates Changes view status
+	//    but must NOT advance filesnapshots' snapshot token.
+	w.store(repo, w.begin(repo), workspaceGitRepo{Branch: "main", Upstream: "origin/main"}, gitDir, gitDir)
+	tokBeforeFetch, _ := snapWatch.Token(repo)
+	w.noteBatch([]crewTreeEvent{{name: filepath.Join(gitDir, "refs", "remotes", "origin", "main.lock")}})
+	if _, ok := w.cached(repo); ok {
+		t.Fatal("refs/remotes/origin/main.lock failed to invalidate Changes view status")
+	}
+	if tokAfterFetch, _ := snapWatch.Token(repo); tokAfterFetch != tokBeforeFetch {
+		t.Fatalf("refs/remotes/origin/main.lock unexpectedly invalidated snapshot token: %d -> %d", tokBeforeFetch, tokAfterFetch)
+	}
+
+	// 4. Local branch ref (refs/heads/main.lock) invalidates BOTH status and snapshot token.
+	w.store(repo, w.begin(repo), workspaceGitRepo{Branch: "main", Upstream: "origin/main"}, gitDir, gitDir)
+	w.noteBatch([]crewTreeEvent{{name: filepath.Join(gitDir, "refs", "heads", "main.lock")}})
+	if _, ok := w.cached(repo); ok {
+		t.Fatal("refs/heads/main.lock failed to invalidate Changes view status")
+	}
+	if tokAfterHead, _ := snapWatch.Token(repo); tokAfterHead == tokBeforeFetch {
+		t.Fatal("refs/heads/main.lock failed to advance snapshot token")
 	}
 }
