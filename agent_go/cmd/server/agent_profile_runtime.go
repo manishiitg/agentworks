@@ -1014,11 +1014,16 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		if browserSettings.Mode == "" {
 			log.Printf("[BROWSER_CONFIGURATION] session=%s workspace=%s unavailable_choice=true chat_browser_tools=false", sessionID, workspacePath)
 		}
-		req.CdpPort, req.resolvedCDPPorts = nil, nil
+		req.CdpPort, req.resolvedCDPPorts, req.resolvedCDPEntries = nil, nil, nil
 		if browser.CDPEnabled() && browserSettings.allowsMode("cdp") {
-			port := browserSettings.Port
-			req.CdpPort = &port
-			req.resolvedCDPPorts = []int{port}
+			entries := browserSettings.cdpEntries()
+			ports := browserSettings.allCDPPorts()
+			req.resolvedCDPEntries = entries
+			req.resolvedCDPPorts = ports
+			if len(ports) > 0 {
+				port := ports[0]
+				req.CdpPort = &port
+			}
 		}
 	}
 	if browserRequirement == agentprofiles.CapabilityRequired || browserRequirement == agentprofiles.CapabilityPreferred || browserRequirement == agentprofiles.CapabilityOptional {

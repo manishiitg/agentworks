@@ -15,6 +15,7 @@ import (
 	"time"
 
 	virtualtools "github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/virtual-tools"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browser"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
@@ -346,7 +347,9 @@ func (api *StreamingAPI) externalCrewExecutionCall(w http.ResponseWriter, r *htt
 			return
 		}
 		common.SetSessionBrowserMode(session, settings.Mode)
-		if err = registerCodingBrowserTools(crewCapabilityRegistrarBrowser(executors), session, settings.Mode, []int{settings.Port}, nil, settings.AlsoModes...); err != nil {
+		runtime := browser.NewBrowserRuntimeConfig(settings.Mode, settings.allCDPPorts(), settings.AlsoModes...)
+		runtime.SetCDPNames(settings.cdpEntries())
+		if err = registerCodingBrowserToolsWithRuntime(crewCapabilityRegistrarBrowser(executors), session, runtime, nil); err != nil {
 			externalFailure(w, err)
 			return
 		}

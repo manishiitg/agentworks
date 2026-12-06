@@ -142,12 +142,20 @@ func (e *Executor) allowsBrowserMode(target string) bool {
 
 const alsoModesUsageNote = "Additional browser modes are enabled for this project. Omit browser to use the main mode; pass browser=\"cdp\" (with --cdp <endpoint> in args), browser=\"headless\" (without --cdp), or browser=\"<name>\" / browser=\"extension\" (for a connected Chrome/Edge extension browser, without --cdp)."
 
+type CDPBrowserInfo struct {
+	Port      int    `json:"port"`
+	Name      string `json:"name,omitempty"`
+	Endpoint  string `json:"endpoint"`
+	Reachable bool   `json:"reachable"`
+}
+
 type browserRuntimeStatus struct {
 	ConfiguredMode      string                     `json:"configured_mode"`
 	EffectiveMode       string                     `json:"effective_mode"`
 	AlsoModes           []string                   `json:"also_modes,omitempty"`
 	AlsoModesNote       string                     `json:"also_modes_note,omitempty"`
 	Browsers            []browserrelay.CrewBrowser `json:"browsers,omitempty"`
+	CDPBrowsers         []CDPBrowserInfo           `json:"cdp_browsers,omitempty"`
 	CDPSupported        bool                       `json:"cdp_supported"`
 	CDPDisabledReason   string                     `json:"cdp_disabled_reason,omitempty"`
 	ConfiguredCDPPorts  []int                      `json:"configured_cdp_ports,omitempty"`
@@ -208,6 +216,12 @@ func (e *Executor) liveBrowserStatusForMode(ctx context.Context, mode string) br
 			ordered[item.index] = item
 		}
 		for _, item := range ordered {
+			status.CDPBrowsers = append(status.CDPBrowsers, CDPBrowserInfo{
+				Port:      item.port,
+				Name:      e.RuntimeConfig.CDPName(item.port),
+				Endpoint:  ConfiguredCDPEndpoint(item.port),
+				Reachable: item.connected,
+			})
 			if item.connected {
 				status.ReachableCDPPorts = append(status.ReachableCDPPorts, item.port)
 				continue
@@ -410,8 +424,9 @@ func (e *Executor) HandleAgentBrowser(ctx context.Context, args map[string]inter
 	browserLower := strings.ToLower(browserArg)
 
 	targetMode := primaryMode
+	_, matchedCDPName := e.RuntimeConfig.CDPPortByName(browserArg)
 	switch {
-	case browserLower == "cdp":
+	case browserLower == "cdp" || strings.HasPrefix(browserLower, "cdp:") || matchedCDPName:
 		if !e.allowsBrowserMode("cdp") {
 			log.Printf("[BROWSER] event=route_refused configured_mode=%s target_mode=cdp browser_arg=%q also_modes=%v reason=mode_not_enabled", primaryMode, browserArg, e.alsoBrowserModes())
 			return "", fmt.Errorf("CDP_NOT_ENABLED: CDP is not enabled for this project; enable AgentWorks' own Chrome in this project's Browser panel")

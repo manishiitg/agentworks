@@ -5,6 +5,45 @@ import (
 	"sync"
 )
 
+const MaxCDPPorts = 4
+
+// CDPEntry identifies one configured local CDP Chrome port and its optional label.
+type CDPEntry struct {
+	Port int    `json:"port"`
+	Name string `json:"name,omitempty"`
+}
+
+func sanitizeCDPName(name string) string {
+	name = strings.TrimSpace(name)
+	runes := []rune(name)
+	if len(runes) > 60 {
+		return strings.TrimSpace(string(runes[:60]))
+	}
+	return name
+}
+
+// NormalizeCDPEntries deduplicates valid CDP port entries (1..65535), trims
+// optional names, and caps the list at MaxCDPPorts. If entries is empty and
+// primaryPort is valid, a single unnamed entry for primaryPort is returned.
+func NormalizeCDPEntries(primaryPort int, entries []CDPEntry) []CDPEntry {
+	seen := make(map[int]bool, len(entries)+1)
+	out := make([]CDPEntry, 0, len(entries)+1)
+	add := func(port int, name string) {
+		if port < 1 || port > 65535 || seen[port] || len(out) >= MaxCDPPorts {
+			return
+		}
+		seen[port] = true
+		out = append(out, CDPEntry{Port: port, Name: sanitizeCDPName(name)})
+	}
+	for _, entry := range entries {
+		add(entry.Port, entry.Name)
+	}
+	if len(out) == 0 && primaryPort >= 1 && primaryPort <= 65535 {
+		add(primaryPort, "")
+	}
+	return out
+}
+
 // BrowserRuntimeConfig stores browser intent, not browser availability.
 //
 // Mode is the user/workflow primary configuration (extension, cdp, headless,
@@ -18,6 +57,7 @@ type BrowserRuntimeConfig struct {
 	mu        sync.RWMutex
 	mode      string
 	cdpPorts  []int
+	cdpNames  map[int]string
 	alsoModes []string
 }
 
@@ -108,4 +148,51 @@ func (c *BrowserRuntimeConfig) AllowsMode(target string) bool {
 		}
 	}
 	return false
+}
+
+// SetCDPNames records optional user-defined names for configured CDP ports.
+func (c *BrowserRuntimeConfig) SetCDPNames(entries []CDPEntry) {
+	if c == nil {
+		return
+	}
+	names := make(map[int]string, len(entries))
+	for _, entry := range entries {
+		if entry.Port >= 1 && entry.Port <= 65535 {
+			if name := sanitizeCDPName(entry.Name); name != "" {
+				names[entry.Port] = name
+			}
+		}
+	}
+	c.mu.Lock()
+	c.cdpNames = names
+	c.mu.Unlock()
+}
+
+// CDPName returns the optional label for a CDP port.
+func (c *BrowserRuntimeConfig) CDPName(port int) string {
+	if c == nil {
+		return ""
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.cdpNames[port]
+}
+
+// CDPPortByName resolves a configured CDP port by its optional label (case-insensitive).
+func (c *BrowserRuntimeConfig) CDPPortByName(name string) (int, bool) {
+	if c == nil {
+		return 0, false
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return 0, false
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, port := range c.cdpPorts {
+		if label := c.cdpNames[port]; label != "" && strings.EqualFold(label, name) {
+			return port, true
+		}
+	}
+	return 0, false
 }

@@ -10,7 +10,7 @@ export { extensionVersionOlder } from '../../utils/extensionVersion'
 
 export interface ChromeExtensionStatus {
   update_needed?: boolean; update_url?: string
-  mode?: 'none' | 'extension' | 'headless' | 'cdp'; also_modes?: ('extension' | 'headless' | 'cdp')[]; allowed_modes?: ('extension' | 'headless' | 'cdp')[]; selected: boolean; connected: boolean; account_connected?: boolean; tabs: number; workspace?: string; connection_id?: string; tab_titles?: string[]
+  mode?: 'none' | 'extension' | 'headless' | 'cdp'; also_modes?: ('extension' | 'headless' | 'cdp')[]; allowed_modes?: ('extension' | 'headless' | 'cdp')[]; cdp_browsers?: { port: number; name?: string }[]; selected: boolean; connected: boolean; account_connected?: boolean; tabs: number; workspace?: string; connection_id?: string; tab_titles?: string[]
   browser_id?: string; also_browsers?: { id: string; name: string; connected: boolean }[]; browsers?: SavedBrowserConnection[]; message?: string; extension_version?: string; latest_extension_version?: string
 }
 
@@ -54,11 +54,11 @@ export function useChromeExtensionConnection(workspacePath: string | null, profi
   }, [workspacePath, profileId, readOnly])
   useLiveRefetch(() => refreshRef.current(), { kinds: ['browser'], fallbackMs: 2500, safetyMs: 20_000, minIntervalMs: 500, enabled: !!workspacePath && !readOnly })
 
-  const select = async (action: 'connect' | 'disconnect' | 'workspace' | 'also' | 'stop_also' | 'also_mode' | 'stop_also_mode', browserId?: string, mode?: string, port?: number, keepAlso?: boolean) => {
+  const select = async (action: 'connect' | 'disconnect' | 'workspace' | 'also' | 'stop_also' | 'also_mode' | 'stop_also_mode' | 'add_cdp' | 'update_cdp' | 'remove_cdp', browserId?: string, mode?: string, port?: number, keepAlso?: boolean, name?: string) => {
     const turn = generation.current
     revision.current += 1; setBusy(true); setError('')
     try {
-      const { data } = await api.post<ChromeExtensionStatus>('/api/browser/extension', { action, ...(browserId ? { browser_id: browserId } : {}), ...(mode ? { mode, ...(port ? { port } : {}) } : {}), ...(keepAlso ? { keep_also: true } : {}) }, { params: { workspace_path: workspacePath, profile_id: profileId }, skipSessionContext: true })
+      const { data } = await api.post<ChromeExtensionStatus>('/api/browser/extension', { action, ...(browserId ? { browser_id: browserId } : {}), ...(mode ? { mode } : {}), ...(port ? { port } : {}), ...(keepAlso ? { keep_also: true } : {}), ...(name !== undefined ? { name } : {}) }, { params: { workspace_path: workspacePath, profile_id: profileId }, skipSessionContext: true })
       if (generation.current !== turn) return false
       setStatus(data)
       return true
@@ -67,7 +67,7 @@ export function useChromeExtensionConnection(workspacePath: string | null, profi
       return false
     } finally { if (generation.current === turn) setBusy(false) }
   }
-  return { status, loading, busy, error: error || checkingError, refresh: () => refreshRef.current(), connect: (browserId?: string, keepAlso?: boolean) => select('connect', browserId, undefined, undefined, keepAlso), disconnect: () => select('disconnect'), alsoUse: (browserId: string) => select('also', browserId), stopAlso: (browserId: string) => select('stop_also', browserId), alsoUseMode: (mode: 'cdp' | 'headless', port?: number) => select('also_mode', undefined, mode, port), stopAlsoMode: (mode: 'cdp' | 'headless' | 'extension') => select('stop_also_mode', undefined, mode), selectWorkspace: (mode: string, port?: number, keepAlso?: boolean) => select('workspace', undefined, mode, port, keepAlso), download }
+  return { status, loading, busy, error: error || checkingError, refresh: () => refreshRef.current(), connect: (browserId?: string, keepAlso?: boolean) => select('connect', browserId, undefined, undefined, keepAlso), disconnect: () => select('disconnect'), alsoUse: (browserId: string) => select('also', browserId), stopAlso: (browserId: string) => select('stop_also', browserId), alsoUseMode: (mode: 'cdp' | 'headless', port?: number) => select('also_mode', undefined, mode, port), stopAlsoMode: (mode: 'cdp' | 'headless' | 'extension') => select('stop_also_mode', undefined, mode), addCdp: (port: number, name?: string) => select('add_cdp', undefined, undefined, port, undefined, name ?? ''), updateCdp: (port: number, name: string) => select('update_cdp', undefined, undefined, port, undefined, name), removeCdp: (port: number) => select('remove_cdp', undefined, undefined, port), selectWorkspace: (mode: string, port?: number, keepAlso?: boolean) => select('workspace', undefined, mode, port, keepAlso), download }
 }
 export type ChromeExtensionController = ReturnType<typeof useChromeExtensionConnection>
 

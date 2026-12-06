@@ -51,16 +51,25 @@ func workflowBrowserExecutors(sessionID, workspacePath string, readManifest func
 				return "", fmt.Errorf("%s", projectBrowserChoiceMessage)
 			}
 			alsoModes = browser.FilterVisibleAlsoModes(mode, manifest.Capabilities.BrowserAlsoModes)
+			cdpEntries := browser.NormalizeCDPEntries(manifest.Capabilities.BrowserCDPPort, manifest.Capabilities.BrowserCDPPorts)
+			var entryPorts []int
+			for _, entry := range cdpEntries {
+				entryPorts = append(entryPorts, entry.Port)
+			}
 			port := manifest.Capabilities.BrowserCDPPort
-			ports = configuredCDPPortsForMode(mode, &port, nil)
+			ports = configuredCDPPortsForMode(mode, &port, entryPorts)
 			if len(ports) == 0 && browser.CDPEnabled() {
 				for _, m := range alsoModes {
 					if m == "cdp" {
-						ports = configuredCDPPorts(&port, nil)
+						ports = configuredCDPPorts(&port, entryPorts)
 						break
 					}
 				}
 			}
+			runtime := browser.NewBrowserRuntimeConfig(mode, ports, alsoModes...)
+			runtime.SetCDPNames(cdpEntries)
+			execs := virtualtools.CreateWorkspaceBrowserToolExecutorsWithRuntime(sessionID, runtime)
+			return execs["agent_browser"](ctx, args)
 		}
 		execs := virtualtools.CreateWorkspaceBrowserToolExecutorsWithRuntime(sessionID, browser.NewBrowserRuntimeConfig(mode, ports, alsoModes...))
 		return execs["agent_browser"](ctx, args)

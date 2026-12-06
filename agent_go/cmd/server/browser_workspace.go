@@ -18,9 +18,36 @@ import (
 const projectBrowserChoiceMessage = "Choose a browser in this project's Browser panel"
 
 type workspaceBrowserSettings struct {
-	Mode      string   `json:"mode"`
-	Port      int      `json:"port"`
-	AlsoModes []string `json:"also_modes,omitempty"`
+	Mode      string             `json:"mode"`
+	Port      int                `json:"port"`
+	CDPPorts  []browser.CDPEntry `json:"cdp_ports,omitempty"`
+	AlsoModes []string           `json:"also_modes,omitempty"`
+}
+
+func (settings workspaceBrowserSettings) cdpEntries() []browser.CDPEntry {
+	primary := settings.Port
+	if primary < 1 || primary > 65535 {
+		primary = defaultCDPPort
+	}
+	return browser.NormalizeCDPEntries(primary, settings.CDPPorts)
+}
+
+func (settings workspaceBrowserSettings) allCDPPorts() []int {
+	entries := settings.cdpEntries()
+	ports := make([]int, 0, len(entries))
+	for _, entry := range entries {
+		ports = append(ports, entry.Port)
+	}
+	return ports
+}
+
+func (settings workspaceBrowserSettings) hasCDPPort(port int) bool {
+	for _, p := range settings.allCDPPorts() {
+		if p == port {
+			return true
+		}
+	}
+	return false
 }
 
 func (settings workspaceBrowserSettings) hasAlsoMode(mode string) bool {
@@ -64,7 +91,13 @@ func readWorkspaceBrowserSettings(ctx context.Context, workspace string) (worksp
 		if manifest.Capabilities.BrowserCDPPort > 0 {
 			settings.Port = manifest.Capabilities.BrowserCDPPort
 		}
+		settings.CDPPorts = browser.NormalizeCDPEntries(settings.Port, manifest.Capabilities.BrowserCDPPorts)
+		if len(settings.CDPPorts) > 0 {
+			settings.Port = settings.CDPPorts[0].Port
+		}
 		settings.AlsoModes = browser.FilterVisibleAlsoModes(settings.Mode, manifest.Capabilities.BrowserAlsoModes)
+	} else {
+		settings.CDPPorts = browser.NormalizeCDPEntries(settings.Port, nil)
 	}
 	// An unavailable saved choice is configuration to repair, not a manifest
 	// read failure. Keep it unset so the panel can save a valid explicit choice.
@@ -93,9 +126,15 @@ func saveWorkspaceBrowserSettings(ctx context.Context, workspace string, setting
 	if !found || manifest == nil {
 		return fmt.Errorf("Project settings could not be found")
 	}
+	entries := settings.cdpEntries()
 	manifest.Capabilities.BrowserMode = settings.Mode
 	manifest.Capabilities.BrowserAlsoModes = alsoModes
-	manifest.Capabilities.BrowserCDPPort = settings.Port
+	if len(entries) > 0 {
+		manifest.Capabilities.BrowserCDPPort = entries[0].Port
+	} else {
+		manifest.Capabilities.BrowserCDPPort = settings.Port
+	}
+	manifest.Capabilities.BrowserCDPPorts = entries
 	return WriteWorkflowManifest(ctx, workspace, manifest)
 }
 
@@ -223,7 +262,13 @@ func (api *StreamingAPI) handleWorkspaceBrowser(w http.ResponseWriter, r *http.R
 				http.Error(w, err.Error(), 400)
 				return
 			}
-			settings = workspaceBrowserSettings{Mode: req.Mode, Port: req.Port, AlsoModes: alsoModes}
+			cdpEntries := settings.cdpEntries()
+			if len(cdpEntries) > 0 {
+				cdpEntries[0].Port = req.Port
+			} else {
+				cdpEntries = []browser.CDPEntry{{Port: req.Port}}
+			}
+			settings = workspaceBrowserSettings{Mode: req.Mode, Port: req.Port, CDPPorts: browser.NormalizeCDPEntries(req.Port, cdpEntries), AlsoModes: alsoModes}
 			err = saveWorkspaceBrowserSettings(r.Context(), physical, settings)
 			if err != nil {
 				http.Error(w, "Cannot save browser settings", 502)
@@ -259,10 +304,18 @@ func (api *StreamingAPI) handleWorkspaceBrowser(w http.ResponseWriter, r *http.R
 				return
 			}
 			if req.Action != "recover" && browser.CDPEnabled() && startMode == "cdp" {
-				connected, _, checkErr := client.CheckCDP(r.Context(), settings.Port)
+				targetPort := settings.Port
+				if req.Port > 0 {
+					if !settings.hasCDPPort(req.Port) {
+						http.Error(w, "Configured Chrome port not found in this project", 400)
+						return
+					}
+					targetPort = req.Port
+				}
+				connected, _, checkErr := client.CheckCDP(r.Context(), targetPort)
 				if connected && checkErr == nil {
-					cdpPort = settings.Port
-					args = []string{"--cdp", browser.ConfiguredCDPEndpoint(settings.Port), "--pin-tab"}
+					cdpPort = targetPort
+					args = []string{"--cdp", browser.ConfiguredCDPEndpoint(targetPort), "--pin-tab"}
 				} else if startMode == "cdp" {
 					http.Error(w, "Start the configured local Chrome first", 409)
 					return
