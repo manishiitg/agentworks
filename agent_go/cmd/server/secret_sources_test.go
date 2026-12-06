@@ -120,3 +120,76 @@ func TestSecretSourcesCrewShareAndPrivateAccess(t *testing.T) {
 		}
 	})
 }
+
+func TestSecretSourcesServerCrewUsesCrewVaultAndCompanyKeys(t *testing.T) {
+	f := newServerCrewVaultTestFixture(t)
+	markCompanyKeysMoved("test")
+	if _, err := f.registry.AddCoOwner("work", f.crewFolder, "ann"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.registry.AddUser("work", f.crewFolder, "cara"); err != nil {
+		t.Fatal(err)
+	}
+
+	projFull, err := vaultSecretName(f.crewVault, "PROJ_KEY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	personalFull, err := vaultSecretName("v-personal-owner", "OWNER_PERSONAL_KEY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const compName = "COMP_KEY"
+
+	prevGlobals := managedGlobals
+	managedGlobals = map[string]string{
+		projFull:     "proj-secret-canary",
+		personalFull: "personal-secret-canary",
+		compName:     "company-secret-canary",
+	}
+	t.Cleanup(func() { managedGlobals = prevGlobals })
+
+	// Legacy workflow.json selection must be ignored on server Crews.
+	f.ws.files[f.crewRoot+"/workflow.json"] = `{"schema_version":1,"id":"` + f.projectID + `","label":"Online Project","created_by":"owner","capabilities":{"selected_global_secret_names":["VLT_LEGACY01__STALE_KEY"]}}`
+	f.crewVaultSecrets = []string{projFull}
+	f.runtimeSecrets["owner|"+f.crewVault] = []string{projFull, personalFull, compName}
+	// Co-owner ann is not yet synced into the Crew vault in gateway (triggers main-owner scoped fallback).
+	f.runtimeSecrets["ann|"+f.crewVault] = []string{compName}
+
+	for _, actor := range []string{"owner", "ann", "cara"} {
+		view := f.api.secretSources(t.Context(), actor, f.crewRoot)
+		raw, _ := json.Marshal(view)
+		if strings.Contains(string(raw), "canary") {
+			t.Fatalf("actor=%s leaked secret value: %s", actor, raw)
+		}
+		if view.Status != "available" {
+			t.Fatalf("actor=%s status=%q want available (warnings=%v)", actor, view.Status, view.Warnings)
+		}
+		byDisplay := map[string]secretSourceRow{}
+		for _, row := range view.Secrets {
+			byDisplay[row.DisplayName] = row
+		}
+		if row, ok := byDisplay["PROJ_KEY"]; !ok || row.ConfiguredSource != "vault" || row.VaultAvailable == nil || !*row.VaultAvailable {
+			t.Fatalf("actor=%s missing/unavailable PROJ_KEY: %+v", actor, view.Secrets)
+		}
+		if row, ok := byDisplay[compName]; !ok || row.ConfiguredSource != "vault" || row.VaultAvailable == nil || !*row.VaultAvailable {
+			t.Fatalf("actor=%s missing/unavailable COMP_KEY: %+v", actor, view.Secrets)
+		}
+		if _, leaked := byDisplay["OWNER_PERSONAL_KEY"]; leaked {
+			t.Fatalf("actor=%s leaked personal key into secret_sources: %+v", actor, view.Secrets)
+		}
+		if _, stale := byDisplay["STALE_KEY"]; stale {
+			t.Fatalf("actor=%s returned stale workflow.json key on server Crew: %+v", actor, view.Secrets)
+		}
+	}
+
+	// Vault outage must report partial rather than silently hiding failures.
+	forgetCrewVaultContents(f.projectID)
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	defer down.Close()
+	t.Setenv("CAPLAYER_SERVICE_URL", down.URL)
+	partial := f.api.secretSources(t.Context(), "owner", f.crewRoot)
+	if partial.Status != "partial" || len(partial.Warnings) == 0 {
+		t.Fatalf("expected partial status on Vault failure, got %+v", partial)
+	}
+}

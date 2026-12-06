@@ -59,3 +59,96 @@ func TestSessionSecretReadFollowsTheChatsOwnSelection(t *testing.T) {
 		t.Fatalf("a token that is not a session token was accepted: %d", code)
 	}
 }
+
+func TestSessionSecretReadServerCrewOwnKeyParity(t *testing.T) {
+	common.SetBridgeTokenSecret("test-bridge-secret")
+	f := newServerCrewVaultTestFixture(t)
+	markCompanyKeysMoved("test")
+
+	crewFull, err := vaultSecretName(f.crewVault, "CREW_KEY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	crewSharedFull, err := vaultSecretName(f.crewVault, "SHARED_KEY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownFull, err := vaultSecretName("v-personal-owner", "OWN_KEY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownSharedFull, err := vaultSecretName("v-personal-owner", "SHARED_KEY")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const compName = "COMP_KEY"
+
+	prevGlobals := managedGlobals
+	managedGlobals = map[string]string{
+		crewFull:       "crew-val",
+		crewSharedFull: "crew-shared-val",
+		ownFull:        "own-val",
+		ownSharedFull:  "own-shared-val",
+		compName:       "comp-val",
+	}
+	t.Cleanup(func() { managedGlobals = prevGlobals })
+
+	f.crewVaultSecrets = []string{crewFull, crewSharedFull}
+	f.personalApps["owner"] = []map[string]any{{"id": "c-personal-dummy"}}
+	f.runtimeSecrets["owner|"+f.crewVault] = []string{crewFull, crewSharedFull, compName}
+	f.runtimeSecrets["owner|"] = []string{ownFull, ownSharedFull, compName}
+
+	const sessionID = "chat-server-crew-parity"
+	recordSessionSecretSource(sessionID, sessionSecretSource{
+		User:        "owner",
+		Folder:      f.crewRoot,
+		CrewProfile: true,
+		ProfileID:   crewProfileID,
+	})
+	f.api.setSessionBusy(sessionID, true)
+	t.Cleanup(func() {
+		sessionSecretSources.Delete(sessionID)
+		ownChatTurns.Delete(sessionID)
+		ownerOriginatedTurns.Delete(sessionID)
+		f.api.setSessionBusy(sessionID, false)
+	})
+
+	token := common.BridgeTokenForSession(sessionID + mcpagent.SecretReadTokenSuffix)
+	read := func(name string) (int, string) {
+		r := httptest.NewRequest(http.MethodPost, "/bridge/secret-read", strings.NewReader(`{"name":"`+name+`"}`))
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		f.api.handleSessionSecretRead(w, r)
+		return w.Code, w.Body.String()
+	}
+
+	// Owner-eligible turn: personal key resolves alongside Crew vault + company keys, and Crew vault wins on clash.
+	markOwnChatTurn(sessionID, "owner", f.crewRoot, true)
+	if code, body := read("CREW_KEY"); code != 200 || !strings.Contains(body, `"crew-val"`) {
+		t.Fatalf("CREW_KEY on allowed turn: %d %s", code, body)
+	}
+	if code, body := read("OWN_KEY"); code != 200 || !strings.Contains(body, `"own-val"`) {
+		t.Fatalf("OWN_KEY on allowed turn: %d %s", code, body)
+	}
+	if code, body := read("SHARED_KEY"); code != 200 || !strings.Contains(body, `"crew-shared-val"`) {
+		t.Fatalf("SHARED_KEY precedence on allowed turn: %d %s", code, body)
+	}
+	if code, body := read(compName); code != 200 || !strings.Contains(body, `"comp-val"`) {
+		t.Fatalf("COMP_KEY on allowed turn: %d %s", code, body)
+	}
+
+	// Blocked turn (teammate ask / bot / webhook): personal key must NOT resolve; Crew vault key still resolves.
+	markOwnChatTurn(sessionID, "owner", f.crewRoot, false)
+	if code, body := read("CREW_KEY"); code != 200 || !strings.Contains(body, `"crew-val"`) {
+		t.Fatalf("CREW_KEY on blocked turn: %d %s", code, body)
+	}
+	if code, body := read("OWN_KEY"); code != 404 || strings.Contains(body, "own-val") {
+		t.Fatalf("OWN_KEY leaked on blocked turn: %d %s", code, body)
+	}
+
+	// Different person marked on turn must never unlock owner's personal key.
+	markOwnChatTurn(sessionID, "cara", f.crewRoot, true)
+	if code, body := read("OWN_KEY"); code != 404 || strings.Contains(body, "own-val") {
+		t.Fatalf("OWN_KEY leaked when another person was marked on turn: %d %s", code, body)
+	}
+}

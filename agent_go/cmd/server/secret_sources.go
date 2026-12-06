@@ -45,6 +45,9 @@ func (api *StreamingAPI) secretSources(ctx context.Context, userID, workspace st
 	if globalRaw, ok := saved.Capabilities["selected_global_secret_names"]; ok && json.Unmarshal(globalRaw, &selected) != nil {
 		return unavailableSecretSources()
 	}
+	if project := serverCrewForPath(workspace); project != "" && vaultConfigured() {
+		return api.crewVaultSecretSources(ctx, userID, project)
+	}
 	owner := api.projectSecretsOwner(userID, workspace)
 	globals, globalErr := permittedGlobalSecrets(ctx, owner)
 	if globalErr != nil {
@@ -72,6 +75,80 @@ func (api *StreamingAPI) secretSources(ctx context.Context, userID, workspace st
 			available := false
 			row.VaultAvailable = &available
 			row.ConfiguredSource, row.Explanation = "unavailable", "Selected, but the project's owner can no longer use it. Add it again or unselect it."
+		}
+		view.Secrets = append(view.Secrets, row)
+	}
+	sort.Slice(view.Secrets, func(i, j int) bool { return view.Secrets[i].Name < view.Secrets[j].Name })
+	return view
+}
+
+// crewVaultSecretSources explains a server Crew's effective project secrets: its Crew vault plus company keys
+// (ignoring legacy workflow.json selections, and never leaking any member's personal vault keys).
+func (api *StreamingAPI) crewVaultSecretSources(ctx context.Context, userID, project string) secretSourceView {
+	view := secretSourceView{
+		Status:   "available",
+		Note:     "Saved setup, not a running session. Values, account identities and whether a token works are not checked. Online projects use their project vault and company keys (your own turns also get your personal Vault keys).",
+		Warnings: []string{},
+		Secrets:  []secretSourceRow{},
+	}
+	contents, crewErr := api.readCrewVault(ctx, project)
+	if crewErr != nil {
+		view.Status = "partial"
+		view.Warnings = append(view.Warnings, "Project vault could not be checked; try again after Vault is available.")
+	}
+	vaultID := crewVaultID(project)
+	vaultCtx := withCrewVaultScope(ctx, vaultID)
+	selected := withProjectCompanyKeys(contents.SecretNames)
+	reader := crewVaultReader(vaultCtx, userID)
+	globals, globalErr := permittedGlobalSecrets(vaultCtx, reader)
+	if globalErr != nil {
+		view.Status = "partial"
+		view.Warnings = append(view.Warnings, "Vault access could not be checked; try again after Vault is available.")
+	} else {
+		globals = crewVaultRowsOnly(vaultCtx, globals)
+		wanted := make(map[string]bool, len(selected))
+		for _, name := range selected {
+			wanted[name] = true
+		}
+		if reader == userID && crewVaultMissingSecret(vaultID, globals, wanted) {
+			if _, mainOwner, ok := crewVaultCoOwnerFallbackReader(vaultCtx, userID); ok {
+				if fallbackRows, fallbackErr := permittedGlobalSecrets(vaultCtx, mainOwner); fallbackErr == nil {
+					globals = crewVaultRowsOnly(vaultCtx, fallbackRows)
+				} else {
+					globalErr = fallbackErr
+					view.Status = "partial"
+					view.Warnings = append(view.Warnings, "Vault access could not be checked; try again after Vault is available.")
+				}
+			}
+		}
+	}
+	usable := map[string]bool{}
+	for _, secret := range globals {
+		usable[secret.Name] = true
+	}
+	for _, name := range selected {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		short := vaultSecretShortName(name)
+		isCompany := isCompanyKeyName(name) && companyKeysOn()
+		row := secretSourceRow{Name: name, DisplayName: short, ConfiguredSource: "vault"}
+		switch {
+		case globalErr != nil:
+			row.ConfiguredSource, row.Explanation = "unavailable", "In this project, but Vault could not be checked."
+		case usable[name]:
+			available := true
+			row.VaultAvailable = &available
+			if isCompany {
+				row.Explanation = "Company key used automatically by this online project. Scripts read it as $SECRET_" + short + ". Its value is not checked."
+			} else {
+				row.Explanation = "In this project's vault. Scripts read it as $SECRET_" + short + ". Its value is not checked."
+			}
+		default:
+			available := false
+			row.VaultAvailable = &available
+			row.ConfiguredSource, row.Explanation = "unavailable", "Listed in this project's vault, but no usable value is stored yet. Add its value in the project vault."
 		}
 		view.Secrets = append(view.Secrets, row)
 	}
