@@ -614,7 +614,7 @@ export function AskToPairButton({
             }`}
       >
         <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
-        <span>{compact ? (isPending ? 'Pair requested' : 'Pair') : isPending ? 'Pair requested' : isDeclined ? 'Not now · Ask again' : 'Ask to pair'}</span>
+        <span>{isPending ? 'Pair requested' : isDeclined && !compact ? 'Ask again' : 'Pair'}</span>
       </button>
 
       {open && createPortal(

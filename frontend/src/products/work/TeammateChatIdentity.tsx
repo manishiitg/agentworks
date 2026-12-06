@@ -1,6 +1,6 @@
-import { ArrowLeft, Sparkles } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, GitFork, MoreHorizontal, Sparkles } from 'lucide-react'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
-import { ChatPresencePills } from './ChatPresencePills'
 import { AskToPairButton } from './PairButton'
 import { WorkContextChip } from './WorkContextChip'
 import { OverlapChip } from './OverlapChip'
@@ -37,17 +37,29 @@ export function useTeammateChatIdentity(tabId?:string|null) {
   workContext:reach?.work_context||agent?.work_context,
   overlaps:reach?.overlaps||agent?.overlaps,
   teamState:team,
-  // Your own In-team agents in this Team, for Quick answer & Catch me up (#5989: Only-me agents are refused by Team mail).
+  // Your own In-team agents in this Team, for Catch me up & offline answers (#5989: Only-me agents are refused by Team mail).
   own:(team.view?.agents||[]).filter(row=>row.mine&&row.in_team&&!!row.address).map(row=>({name:row.name,address:row.address!,runtime:{cli:row.cli,engine:row.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort}}))}
 }
 
-/** One header line for a teammate's agent (owner, 20 Nov): back, the agent, whose computer and its state, work context, presence, Catch me up, Fork.
- * No banner or Back row; the Ask / Chat together box sits at the bottom of the conversation. */
+/** Clean teammate header (owner, 6 Dec, #6003 Option A): back, avatar + never-squished agent name + short status/subline,
+ * Pair button, and a compact "..." menu for Catch me up & Fork. */
 export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  const identity=useTeammateChatIdentity(tabId)
  const tabs=useChatStore(state=>state.chatTabs)
  const viewer=useAuthStore(state=>state.user?.id)
  const project=tabs[tabId||'']?.metadata?.agentProfileProjectId
+ const [menuOpen,setMenuOpen]=useState(false)
+ const [forkOpen,setForkOpen]=useState(false)
+ const menuRef=useRef<HTMLDivElement|null>(null)
+ useEffect(()=>{setMenuOpen(false);setForkOpen(false)},[tabId])
+ useEffect(()=>{
+  if(!menuOpen)return
+  const onDown=(event:MouseEvent)=>{if(menuRef.current&&!menuRef.current.contains(event.target as Node))setMenuOpen(false)}
+  const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setMenuOpen(false)}
+  document.addEventListener('mousedown',onDown)
+  document.addEventListener('keydown',onKey)
+  return()=>{document.removeEventListener('mousedown',onDown);document.removeEventListener('keydown',onKey)}
+ },[menuOpen])
  // Existing visit timestamps remember the previous own chat, even when it
  // belongs to another Crew. Never return to a watched or automated history.
  const own=Object.values(tabs).filter(tab=>{
@@ -60,7 +72,10 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  // The last agent you used, else your first agent here (owner, 25 Nov, #4046: the default agent is not special).
  const back=previous||own.find(tab=>tab.metadata?.agentProfileProjectId===project)
  if(!identity)return null
+ const canCatchUp=!identity.hidden&&identity.readable&&Boolean(identity.ask.address)
+ const canMore=canCatchUp||Boolean(identity.fork)
  const catchMeUp=()=>{
+  setMenuOpen(false)
   if(!identity.own.length||!identity.ask.target||!identity.ask.address){
    useChatStore.getState().addToast('Add one of your own agents to this Team to use Catch me up.','info')
    return
@@ -70,27 +85,42 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  return <div className="flex min-w-0 flex-1 items-center gap-1.5">
   {project&&<button type="button" aria-label={back?`Back to ${back.name}`:'Back'} title={back?`Back to ${back.name}`:'Back'} onClick={()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project})} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
   <TeammateAgentIdentity identity={identity}/>
-  {identity.workContext&&<WorkContextChip workContext={identity.workContext} interactive/>}
   {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch} hasOwnAgent={identity.own.length>0}/>}
-  {(identity.canPairWrite||!identity.hidden)&&identity.ask.target&&identity.agentId&&<ChatPresencePills target={identity.ask.target} agentId={identity.agentId} sessionId={identity.sessionId}/>}
   {!identity.canPairWrite&&identity.inTeam&&!identity.terminal&&identity.ask.target&&identity.agentId&&<AskToPairButton target={identity.ask.target} agentId={identity.agentId} ownerName={identity.person} request={identity.pairRequest}/>}
-  {!identity.hidden&&identity.readable&&identity.ask.address&&<button type="button" onClick={catchMeUp} title={identity.own.length?`Summarize ${identity.name}'s current progress using your own agent without interrupting it`:'Add one of your own agents to this Team to use Catch me up'} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Sparkles aria-hidden="true" className="h-3 w-3 text-primary"/><span>Catch me up</span></button>}
-  {identity.fork&&<ForkTeammateAgent compact target={identity.fork.target} agent={identity.fork.agent} name={identity.name}/>}
+  {canMore&&<div ref={menuRef} className="relative shrink-0">
+   <button type="button" aria-label={`More actions for ${identity.name}`} title="More actions" aria-haspopup="menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(v=>!v)} className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <MoreHorizontal className="h-4 w-4"/>
+   </button>
+   {menuOpen&&<div role="menu" aria-label={`Actions for ${identity.name}`} className="absolute right-0 top-full z-50 mt-1 w-48 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-lg">
+    {canCatchUp&&<button type="button" role="menuitem" onClick={catchMeUp} className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-muted">
+     <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-primary"/>
+     <span>Catch me up</span>
+    </button>}
+    {identity.fork&&<button type="button" role="menuitem" aria-label={`Fork ${identity.name} to my Mac`} onClick={()=>{setMenuOpen(false);setForkOpen(true)}} className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-muted">
+     <GitFork aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground"/>
+     <span>Fork to my Mac</span>
+    </button>}
+   </div>}
+  </div>}
+  {identity.fork&&<ForkTeammateAgent hideTrigger externalOpen={forkOpen} onExternalOpenChange={setForkOpen} target={identity.fork.target} agent={identity.fork.agent} name={identity.name}/>}
  </div>
 }
 
 export function TeammateAgentIdentity({identity}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext}}) {
- const {name,projectName,purpose,person,place,online,working,hidden,avatar,connection}=identity
+ const {name,purpose,person,place,online,working,hidden,avatar,connection,workContext}=identity
  const state=working?'Working':online===true?'Online':online===false?'Offline':''
- return <div data-agent-header aria-label="Teammate agent" className="flex min-w-0 items-center gap-2 px-1 py-1 text-sm">
+ const whereLabel=place==='the server'?'the server':person
+ return <div data-agent-header aria-label="Teammate agent" className="flex min-w-0 flex-1 items-center gap-2 px-1 py-1 text-sm">
   <span aria-hidden="true" className="relative h-7 w-7 shrink-0"><Avatar name={person} {...avatar} connection={connection} className="h-7 w-7 text-xs font-semibold"/><span className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-background ${online?'bg-emerald-500':'bg-muted-foreground/50'}`}/></span>
-  {/* Its purpose under the name (#4730), so whoever opens it knows what to ask it. */}
-  <span className="flex min-w-0 flex-col">
-   <span className="flex min-w-0 items-center gap-2">
-    <span className="min-w-0 shrink truncate font-semibold">{name}</span>
-    <span className="min-w-0 truncate text-xs text-muted-foreground">{projectName&&<>{projectName} · </>}{place}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}{hidden&&<> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">Private chat</span></>}</span>
+  <span className="flex min-w-0 flex-1 flex-col">
+   <span className="flex min-w-0 items-center gap-1.5">
+    <span className="shrink-0 font-semibold text-foreground">{name}</span>
+    <span className="min-w-0 truncate text-xs text-muted-foreground" title={place}>{whereLabel}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}{hidden&&<> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">Private chat</span></>}</span>
    </span>
-   {purpose&&<span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground" title={purpose}>{purpose}</span>}
+   {(purpose||workContext)&&<span className="flex min-w-0 items-center gap-1.5">
+    {workContext&&<WorkContextChip workContext={workContext} interactive/>}
+    {purpose&&<span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground" title={purpose}>{purpose}</span>}
+   </span>}
   </span>
  </div>
 }
