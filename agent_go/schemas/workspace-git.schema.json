@@ -1,5 +1,142 @@
 {
   "$defs": {
+    "ChatCheckout": {
+      "additionalProperties": false,
+      "properties": {
+        "base_state": {
+          "$ref": "#/$defs/CheckoutBaseState"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "changed": {
+          "items": {
+            "$ref": "#/$defs/ChatCheckoutFile"
+          },
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "files_count": {
+          "type": "integer"
+        },
+        "github_repo": {
+          "type": "string"
+        },
+        "made": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "not_committed": {
+          "type": "integer"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "sync": {
+          "type": "string"
+        },
+        "unpushed": {
+          "type": "integer"
+        },
+        "worktree": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "root",
+        "name",
+        "branch",
+        "not_committed",
+        "unpushed",
+        "sync",
+        "files",
+        "files_count",
+        "changed"
+      ],
+      "type": "object"
+    },
+    "ChatCheckoutFile": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ChatCheckoutsOutside": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "count",
+        "paths"
+      ],
+      "type": "object"
+    },
+    "ChatCheckoutsResult": {
+      "additionalProperties": false,
+      "properties": {
+        "checkouts": {
+          "items": {
+            "$ref": "#/$defs/ChatCheckout"
+          },
+          "type": "array"
+        },
+        "git_unavailable": {
+          "type": "boolean"
+        },
+        "others": {
+          "items": {
+            "$ref": "#/$defs/OtherCheckout"
+          },
+          "type": "array"
+        },
+        "outside": {
+          "$ref": "#/$defs/ChatCheckoutsOutside"
+        },
+        "pending": {
+          "type": "boolean"
+        },
+        "replies": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "checkouts",
+        "outside",
+        "replies",
+        "pending",
+        "others"
+      ],
+      "type": "object"
+    },
     "ChatReviewAttribution": {
       "additionalProperties": false,
       "properties": {
@@ -111,6 +248,44 @@
       },
       "required": [
         "text"
+      ],
+      "type": "object"
+    },
+    "CheckoutBaseState": {
+      "additionalProperties": false,
+      "properties": {
+        "ahead": {
+          "type": "integer"
+        },
+        "base": {
+          "type": "string"
+        },
+        "behind": {
+          "type": "integer"
+        },
+        "conflict": {
+          "enum": [
+            "would_conflict",
+            "merge",
+            "rebase",
+            "cherry_pick"
+          ],
+          "type": "string"
+        },
+        "conflict_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fetched_at": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "base",
+        "behind",
+        "ahead"
       ],
       "type": "object"
     },
@@ -490,6 +665,24 @@
       ],
       "type": "object"
     },
+    "OtherCheckout": {
+      "additionalProperties": false,
+      "properties": {
+        "chat": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "this_chat": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "root"
+      ],
+      "type": "object"
+    },
     "PRPostComment": {
       "additionalProperties": false,
       "properties": {
@@ -630,6 +823,229 @@
         "background",
         "repo",
         "worktree_name"
+      ],
+      "type": "object"
+    },
+    "ReviewThread": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "created_by": {
+          "type": "string"
+        },
+        "end_line": {
+          "type": "integer"
+        },
+        "file": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "replies": {
+          "items": {
+            "$ref": "#/$defs/ReviewThreadReply"
+          },
+          "type": "array"
+        },
+        "repo_root": {
+          "type": "string"
+        },
+        "scope_label": {
+          "type": "string"
+        },
+        "sent_sequence": {
+          "type": "integer"
+        },
+        "sequence": {
+          "type": "integer"
+        },
+        "side": {
+          "enum": [
+            "before",
+            "after"
+          ],
+          "type": "string"
+        },
+        "snapshot_params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "snippet": {
+          "type": "string"
+        },
+        "start_line": {
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "draft",
+            "sent",
+            "addressed",
+            "replied",
+            "resolved"
+          ],
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "updated_by": {
+          "type": "string"
+        },
+        "view_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "side",
+        "start_line",
+        "end_line",
+        "body",
+        "state",
+        "created_at",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "ReviewThreadReply": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "end_sequence": {
+          "type": "integer"
+        },
+        "snapshot_id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "addressed",
+            "asked"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "who": {
+          "enum": [
+            "person",
+            "agent"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "who",
+        "text",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ReviewThreadRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "create",
+            "edit",
+            "delete",
+            "send",
+            "resolve",
+            "reopen",
+            "reply"
+          ],
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "end_line": {
+          "type": "integer"
+        },
+        "file": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "repo_root": {
+          "type": "string"
+        },
+        "scope_label": {
+          "type": "string"
+        },
+        "side": {
+          "enum": [
+            "before",
+            "after"
+          ],
+          "type": "string"
+        },
+        "snapshot_params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "snippet": {
+          "type": "string"
+        },
+        "start_line": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        },
+        "view_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "type": "object"
+    },
+    "ReviewThreadsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "can_review": {
+          "type": "boolean"
+        },
+        "threads": {
+          "items": {
+            "$ref": "#/$defs/ReviewThread"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "threads",
+        "can_review"
       ],
       "type": "object"
     },
@@ -947,6 +1363,18 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
+    "chat_checkout": {
+      "$ref": "#/$defs/ChatCheckout"
+    },
+    "chat_checkout_file": {
+      "$ref": "#/$defs/ChatCheckoutFile"
+    },
+    "chat_checkouts_outside": {
+      "$ref": "#/$defs/ChatCheckoutsOutside"
+    },
+    "chat_checkouts_result": {
+      "$ref": "#/$defs/ChatCheckoutsResult"
+    },
     "chat_review_attribution": {
       "$ref": "#/$defs/ChatReviewAttribution"
     },
@@ -961,6 +1389,9 @@
     },
     "chat_start_message": {
       "$ref": "#/$defs/ChatStartMessage"
+    },
+    "checkout_base_state": {
+      "$ref": "#/$defs/CheckoutBaseState"
     },
     "developer_tools_status": {
       "$ref": "#/$defs/DeveloperToolsStatus"
@@ -998,6 +1429,9 @@
     "git_stash": {
       "$ref": "#/$defs/GitStash"
     },
+    "other_checkout": {
+      "$ref": "#/$defs/OtherCheckout"
+    },
     "pr_post_comment": {
       "$ref": "#/$defs/PRPostComment"
     },
@@ -1009,6 +1443,18 @@
     },
     "project_worktree_job": {
       "$ref": "#/$defs/ProjectWorktreeJob"
+    },
+    "review_thread": {
+      "$ref": "#/$defs/ReviewThread"
+    },
+    "review_thread_reply": {
+      "$ref": "#/$defs/ReviewThreadReply"
+    },
+    "review_thread_request": {
+      "$ref": "#/$defs/ReviewThreadRequest"
+    },
+    "review_threads_response": {
+      "$ref": "#/$defs/ReviewThreadsResponse"
     },
     "version_history_action_result": {
       "$ref": "#/$defs/VersionHistoryActionResult"
@@ -1056,7 +1502,17 @@
     "chat_snapshot_reference",
     "chat_review_point",
     "chat_review_summary",
-    "chat_review_attribution"
+    "chat_review_attribution",
+    "chat_checkout_file",
+    "checkout_base_state",
+    "chat_checkout",
+    "chat_checkouts_outside",
+    "other_checkout",
+    "chat_checkouts_result",
+    "review_thread_reply",
+    "review_thread",
+    "review_thread_request",
+    "review_threads_response"
   ],
   "title": "WorkspaceGitSchema",
   "type": "object"

@@ -1,43 +1,22 @@
 import { useEffect, useState } from 'react'
 import api from '../services/api'
+import type {
+  ChatCheckout,
+  ChatCheckoutFile,
+  ChatCheckoutsOutside,
+  ChatCheckoutsResult,
+  CheckoutBaseState,
+  OtherCheckout,
+} from '../generated/workspace-git'
 
-/** A repository or worktree this chat edited in, as the server decides it from
- * the chat's own reply files, with git's counts now (git-first Changes, 2 Dec). */
-export type ChatCheckout = {
-  root: string
-  name: string
-  repository?: string
-  branch: string
-  worktree?: boolean
-  /** Files not committed in the checkout: git's count, the same as the Git panel. */
-  not_committed: number
-  unpushed: number
-  sync: string
-  github_repo?: string
-  /** This chat's files in the checkout, relative to root. */
-  files: string[]
-  files_count: number
-  /** What Git says is not committed in the checkout, relative to root (capped). */
-  changed?: { path: string; status: string }[]
-  /** A worktree a reply in this chat made (#5428); with no files yet it is "made here". */
-  made?: boolean
-  /** Behind or clashing with its base branch (#5627); absent when Git could not tell or on the base itself. */
-  base_state?: CheckoutBaseState
+export type {
+  ChatCheckout,
+  ChatCheckoutFile,
+  ChatCheckoutsOutside,
+  CheckoutBaseState,
+  OtherCheckout,
 }
-/** A checkout against its base branch, from what was last fetched (#5627). */
-export type CheckoutBaseState = {
-  base: string
-  behind: number
-  ahead: number
-  conflict?: 'would_conflict' | 'merge' | 'rebase' | 'cherry_pick'
-  conflict_files?: string[]
-  /** When the repository last fetched (Unix seconds; absent when it never did). */
-  fetched_at?: number
-}
-/** A worktree this chat has not edited in, with the chat whose reply made it
- * (only chats the viewer may read are named); this_chat: made here, no edits yet. */
-export type OtherCheckout = { root: string; chat?: string; this_chat?: boolean }
-export type ChatCheckouts = { checkouts: ChatCheckout[]; outside: { count: number; paths: string[] }; replies: number; pending: boolean; others?: OtherCheckout[] }
+export type ChatCheckouts = ChatCheckoutsResult
 
 /** "made by <chat>" / "made in this chat" for another checkout's row; '' when unknown. */
 export function checkoutMaker(data: ChatCheckouts | null, root: string): string {

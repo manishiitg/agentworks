@@ -15,8 +15,8 @@ describe('chat changed paths (#5364)', () => {
     expect(isChatPath(inRepo, 'README.md')).toBe(false)
   })
   it('joins each checkout\'s files to its root', () => {
-    const checkout = { name: '', branch: 'main', not_committed: 0, unpushed: 0, sync: '', files_count: 1 }
-    expect([...chatChangedPaths({ checkouts: [{ ...checkout, root: 'app', files: ['prices.py'] }, { ...checkout, root: '', files: ['notes.md'] }], outside: { count: 0, paths: [] }, replies: 2, pending: false })!]).toEqual(['app/prices.py', 'notes.md'])
+    const checkout = { name: '', branch: 'main', not_committed: 0, unpushed: 0, sync: '', files_count: 1, changed: [] }
+    expect([...chatChangedPaths({ checkouts: [{ ...checkout, root: 'app', files: ['prices.py'] }, { ...checkout, root: '', files: ['notes.md'] }], outside: { count: 0, paths: [] }, replies: 2, pending: false, others: [] })!]).toEqual(['app/prices.py', 'notes.md'])
     expect(chatChangedPaths(null)).toBeNull()
   })
   it('commits only the chat files Git still lists', () => {

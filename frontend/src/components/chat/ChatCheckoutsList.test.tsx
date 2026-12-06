@@ -36,7 +36,7 @@ it('a checkout row opens a working view in the chat', async () => {
   git.branchCompare.mockResolvedValue({ branch: 'fix', base: 'main', base_sha: 'b', head_sha: 'h', unpushed: 0, truncated: false, note: '',
     files: [{ path: 'prices.py', status: 'modified', added: 4, removed: 1 }], pr: { number: 12, url: 'https://github.com/example/app/pull/12', base: 'main' } })
   git.act.mockResolvedValue({})
-  const data: ChatCheckouts = { replies: 2, pending: false, outside: { count: 0, paths: [] }, checkouts: [{
+  const data: ChatCheckouts = { replies: 2, pending: false, outside: { count: 0, paths: [] }, others: [], checkouts: [{
     root, name: 'fix', repository: 'app', worktree: true, branch: 'fix', not_committed: 2, unpushed: 0, sync: 'up to date',
     files: ['README.md'], files_count: 1, changed: [{ path: 'README.md', status: 'modified' }],
   }] }

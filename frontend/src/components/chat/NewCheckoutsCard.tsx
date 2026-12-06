@@ -20,7 +20,7 @@ export function newCheckoutsTitle(checkouts: ReplyNewCheckout[]) {
 
 const asCheckout = (made: ReplyNewCheckout): ChatCheckout => ({
   root: made.root, name: made.name, repository: made.repository, branch: made.branch || '', worktree: made.worktree,
-  not_committed: 0, unpushed: 0, sync: '', files: [], files_count: 0, made: true,
+  not_committed: 0, unpushed: 0, sync: '', files: [], files_count: 0, changed: [], made: true,
 })
 
 /** "in review-loop-check maker-label-test from main": where the checkout is. */
