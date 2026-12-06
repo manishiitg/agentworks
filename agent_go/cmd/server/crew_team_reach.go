@@ -204,10 +204,6 @@ func annotateTeamReachableHierarchy(rows []crewTeamReachableAgent, meta []teamRe
 	childrenByParent := map[scopeTab][]string{}
 	workersByParent := map[scopeTab][]string{}
 	for i, m := range meta {
-		if m.worker {
-			rows[i].Worker = true
-			workersCount++
-		}
 		if m.parentTab == "" {
 			continue
 		}
@@ -218,6 +214,10 @@ func annotateTeamReachableHierarchy(rows []crewTeamReachableAgent, meta []teamRe
 		}
 		rows[i].Parent = parentName
 		parentsCount++
+		if m.worker {
+			rows[i].Worker = true
+			workersCount++
+		}
 		if rows[i].Name != "" {
 			if !slices.Contains(childrenByParent[parentKey], rows[i].Name) {
 				childrenByParent[parentKey] = append(childrenByParent[parentKey], rows[i].Name)

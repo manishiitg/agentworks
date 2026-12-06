@@ -214,7 +214,7 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 			}
 			api.noteForkCopyAnswered(r.Context(), offer, "accepted")
 			publishCrewPanelChanged(project)
-			go pushCrewTeamRecordChanged(current)
+			go pushCrewTeamRecordChangedForce(current)
 			externalJSON(w, map[string]any{"accepted": true, "copy": copy, "conversation_key": destination.ConversationKey, "session_id": destination.SessionID})
 			return
 		}
@@ -229,7 +229,7 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 		}
 		api.noteForkCopyAnswered(r.Context(), offer, "accepted")
 		publishCrewPanelChanged(project)
-		go pushCrewTeamRecordChanged(team)
+		go pushCrewTeamRecordChangedForce(team)
 		externalJSON(w, map[string]bool{"accepted": true})
 		return
 	}
@@ -242,7 +242,7 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 			api.noteForkCopyAnswered(r.Context(), offer, "declined")
 		}
 		publishCrewPanelChanged(project)
-		go pushCrewTeamRecordChanged(team)
+		go pushCrewTeamRecordChangedForce(team)
 		externalJSON(w, map[string]bool{"removed": true})
 		return
 	}

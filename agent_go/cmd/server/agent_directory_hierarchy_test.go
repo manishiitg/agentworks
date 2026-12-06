@@ -335,8 +335,8 @@ func TestTeamReachableHierarchyExposesAdmittedWorkersAndHidesPrivateRelatives(t 
 	if exposed.Parent != "" {
 		t.Fatalf("Exposed Worker leaked Only-me parent name: %q", exposed.Parent)
 	}
-	if !exposed.Worker {
-		t.Fatalf("Exposed Worker lost worker=true flag")
+	if exposed.Worker {
+		t.Fatalf("Exposed Worker must not leak Only-me parent via worker=true (#6023)")
 	}
 
 	// Verify directory projection + compactAgentDirectory preserve cross-Team parent/children/worker/workers
