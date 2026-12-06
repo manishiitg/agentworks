@@ -154,6 +154,9 @@ func completeCrewAgentFork(team crewTeam, offer crewAgentFork, person string, no
 	if err := removeCrewAgentFork(offer); err != nil {
 		return err
 	}
+	if offer.SelfFork {
+		supersedePendingSelfForks(offer.Project, person, offer.Agent.ID, offer.ID)
+	}
 	log.Printf("[AGENT_FORK] project=%s fork=%s source=%s copy=%s actor=%s event=accepted", offer.Project, offer.ID, offer.Agent.ID, copy.ID, person)
 	return nil
 }
