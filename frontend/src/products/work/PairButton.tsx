@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, Clock, Lock, Users, X } from 'lucide-react'
+import { Check, ChevronDown, Clock, GitFork, Lock, Users, X } from 'lucide-react'
+import { actOnAgentFork } from '../../components/chat/agentForkApi'
 import { Avatar } from '../../components/ui/Avatar'
 import { useChatStore } from '../../stores/useChatStore'
 import { openCrewAccess } from './MacSharedAgents'
@@ -63,7 +64,9 @@ export function OwnerPairButton({
   placement?: 'bottom' | 'top'
 }) {
   const [open, setOpen] = useState(false)
+  const [mode, setMode] = useState<'pair' | 'copy'>('pair')
   const [busy, setBusy] = useState(false)
+  const [copyError, setCopyError] = useState('')
   const [scope, setScope] = useState<'chosen' | 'whole_team'>(agent.pair?.scope || 'chosen')
   const [selected, setSelected] = useState<string[]>(() => (agent.pair?.people || []).map(p => p.user_id))
   const [position, setPosition] = useState({ left: 0, top: 0 })
@@ -78,6 +81,8 @@ export function OwnerPairButton({
 
   useEffect(() => {
     if (!open) return
+    setMode('pair')
+    setCopyError('')
     setScope(pair?.scope || 'chosen')
     setSelected((pair?.people || []).map(p => p.user_id))
   }, [open, pair?.scope, pair?.people?.map(p => p.user_id).join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -116,10 +121,45 @@ export function OwnerPairButton({
     place()
     window.addEventListener('resize', place)
     return () => window.removeEventListener('resize', place)
-  }, [open, placement, pendingForAgent.length, teammates.length, scope])
+  }, [open, placement, pendingForAgent.length, teammates.length, scope, mode])
 
   const togglePerson = (userId: string) => {
     setSelected(curr => (curr.includes(userId) ? curr.filter(id => id !== userId) : [...curr, userId]))
+  }
+
+  const runSendCopy = async () => {
+    if (!target || busy) return
+    const recipients = scope === 'whole_team'
+      ? teammates
+      : teammates.filter(p => selected.includes(p.user_id))
+    if (!recipients.length) return
+    setBusy(true)
+    setCopyError('')
+    const sent: string[] = []
+    const failed: string[] = []
+    let lastError = ''
+    for (const person of recipients) {
+      try {
+        await actOnAgentFork(target, 'send', { agent_id: agent.id, recipient_id: person.user_id })
+        sent.push(person.name)
+      } catch (cause) {
+        failed.push(person.name)
+        lastError = teamError(cause)
+      }
+    }
+    setBusy(false)
+    if (sent.length > 0 && failed.length === 0) {
+      const label = sent.length === 1 ? sent[0] : `${sent.length} teammates`
+      useChatStore.getState?.()?.addToast?.(`Copy sent to ${label} — they can accept it in their project.`, 'success')
+      setOpen(false)
+      return
+    }
+    if (sent.length > 0) {
+      useChatStore.getState?.()?.addToast?.(`Copy sent to ${sent.join(', ')}.`, 'success')
+      setCopyError(`Couldn't send to ${failed.join(', ')}: ${lastError}`)
+      return
+    }
+    setCopyError(lastError || 'Could not send copy. Try again.')
   }
 
   const runManage = async (body: { action: 'start' | 'stop'; scope?: 'chosen' | 'whole_team'; people?: string[] }) => {
@@ -205,9 +245,13 @@ export function OwnerPairButton({
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <p className="text-xs font-semibold text-foreground">{pair ? 'Pairing live' : 'Pair in this chat'}</p>
+              <p className="text-xs font-semibold text-foreground">
+                {mode === 'copy' ? 'Send a forked copy' : pair ? 'Pairing live' : 'Pair in this chat'}
+              </p>
               <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
-                Work in this chat together live. Stop anytime.
+                {mode === 'copy'
+                  ? 'Give teammates their own private copy of this conversation.'
+                  : 'Work in this chat together live. Stop anytime.'}
               </p>
             </div>
             <button type="button" aria-label="Close Pair menu" onClick={() => setOpen(false)} className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -231,7 +275,30 @@ export function OwnerPairButton({
             </div>
           ) : (
             <>
-              {pendingForAgent.length > 0 && (
+              <div role="tablist" aria-label="Collaboration mode" className="mt-2.5 grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-0.5">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'pair'}
+                  onClick={() => { setMode('pair'); setCopyError('') }}
+                  className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${mode === 'pair' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                >
+                  <Users aria-hidden="true" className="h-3 w-3" />
+                  Pair live
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === 'copy'}
+                  onClick={() => { setMode('copy'); setCopyError('') }}
+                  className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${mode === 'copy' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                >
+                  <GitFork aria-hidden="true" className="h-3 w-3" />
+                  Send copy
+                </button>
+              </div>
+
+              {mode === 'pair' && pendingForAgent.length > 0 && (
                 <div className="mt-2.5 space-y-1.5">
                   {pendingForAgent.map(req => (
                     <div key={req.id} className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2">
@@ -336,19 +403,51 @@ export function OwnerPairButton({
               <div className="mt-2.5 flex items-start gap-1.5 rounded-lg border border-border/70 bg-muted/35 px-2.5 py-2 text-[11px] leading-snug text-muted-foreground">
                 <Lock aria-hidden="true" className="mt-0.5 h-3 w-3 shrink-0" />
                 <span>
-                  {isPrivate
-                    ? 'Private chat: only the teammates you pick see and type here while Pair is on. Stopping makes it private again.'
-                    : 'Your Share setting stays unchanged. Stopping Pair returns to teammates can ask and read.'}
+                  {mode === 'copy'
+                    ? 'Works even if this chat is private — your Share setting stays unchanged. Their copy starts Only me without files, memory, skills or logins.'
+                    : isPrivate
+                      ? 'Private chat: only the teammates you pick see and type here while Pair is on. Stopping makes it private again.'
+                      : 'Your Share setting stays unchanged. Stopping Pair returns to teammates can ask and read.'}
                 </span>
               </div>
 
-              <div className="mt-2 flex items-center gap-1 text-[10.5px] text-muted-foreground">
-                <Clock aria-hidden="true" className="h-3 w-3 shrink-0" />
-                <span>{pair ? formatIdleRemaining(pair.expires_at) : 'Auto-stops after 2 h idle'}</span>
-              </div>
+              {mode === 'pair' ? (
+                <div className="mt-2 flex items-center gap-1 text-[10.5px] text-muted-foreground">
+                  <Clock aria-hidden="true" className="h-3 w-3 shrink-0" />
+                  <span>{pair ? formatIdleRemaining(pair.expires_at) : 'Auto-stops after 2 h idle'}</span>
+                </div>
+              ) : (
+                <div className="mt-2 flex items-center gap-1 text-[10.5px] text-muted-foreground">
+                  <Clock aria-hidden="true" className="h-3 w-3 shrink-0" />
+                  <span>Unaccepted copies expire after 7 days</span>
+                </div>
+              )}
+
+              {mode === 'copy' && copyError && (
+                <p role="alert" className="mt-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-[11px] text-destructive">
+                  {copyError}
+                </p>
+              )}
 
               <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5">
-                {pair ? (
+                {mode === 'copy' ? (
+                  <button
+                    type="button"
+                    disabled={busy || !canSubmit || teammates.length === 0}
+                    onClick={() => void runSendCopy()}
+                    className="w-full rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                  >
+                    {busy
+                      ? 'Sending copy…'
+                      : scope === 'whole_team'
+                        ? `Send copy to Everyone (${teammates.length})`
+                        : selected.length === 1
+                          ? `Send copy to ${teammates.find(p => p.user_id === selected[0])?.name || '1 person'}`
+                          : selected.length > 1
+                            ? `Send copy to ${selected.length} people`
+                            : 'Send copy'}
+                  </button>
+                ) : pair ? (
                   <>
                     <button
                       type="button"

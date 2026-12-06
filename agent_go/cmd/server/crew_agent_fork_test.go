@@ -643,6 +643,85 @@ func TestPruneDeletedCrewMacAgentsKeepsPendingForkCopy(t *testing.T) {
 	}
 }
 
+// #5914: the maker can upload a one-off copy of a Private / Only me Mac chat without changing its
+// Share setting; non-senders cannot upload chunks or commit someone else's fork.
+func TestCrewAgentForkDirectUploadAllowsPrivateAgentAndRejectsNonSender(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	sourceID := crewTeamAgentIDPrefix + "55555555-5555-5555-5555-555555555555"
+	team := crewTeam{
+		ProjectID: "team",
+		OwnerID:   "owner",
+		On:        true,
+		People:    []crewTeamPerson{{UserID: "other", Where: "mac", MacPair: "recipient-pair"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			sourceID: {
+				ID: sourceID, OwnerID: "owner", Tab: "private-tab", ChatKey: "team:chat:private-tab",
+				Name: "Private Work", Place: "mac", InTeam: false,
+			},
+		},
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	if err := crewroot.WriteSync("team", crewroot.SyncBinding{Mode: "relay", Side: "server", Editing: "local", PairID: "owner-pair", PeerProjectID: "owner-mac"}); err != nil {
+		t.Fatal(err)
+	}
+	// Create unready upload offer for the Private / Only me agent.
+	createReq := mux.SetURLVars(sharedSecretsRequest(http.MethodPost, "/api/crew-teams/team/agent-forks?pair=owner-pair", "owner", map[string]any{
+		"operation": "upload", "agent_id": sourceID, "recipient_id": "other",
+	}), map[string]string{"project": "team"})
+	createResp := httptest.NewRecorder()
+	f.api.handleCrewAgentFork(createResp, createReq)
+	if createResp.Code != 200 {
+		t.Fatalf("create upload offer: %d %s", createResp.Code, createResp.Body.String())
+	}
+	var offer crewAgentFork
+	if err := json.Unmarshal(createResp.Body.Bytes(), &offer); err != nil || offer.ID == "" || offer.Ready {
+		t.Fatalf("unexpected upload offer: %+v err=%v", offer, err)
+	}
+	// Non-sender must be refused chunk upload and commit.
+	badChunkReq := mux.SetURLVars(sharedSecretsRequest(http.MethodPut, "/api/crew-teams/team/agent-forks/"+offer.ID+"/chunks?pair=recipient-pair", "other", nil), map[string]string{"project": "team", "fork": offer.ID, "op": "chunks"})
+	badChunkResp := httptest.NewRecorder()
+	f.api.handleCrewAgentFork(badChunkResp, badChunkReq)
+	if badChunkResp.Code != 403 {
+		t.Fatalf("non-sender chunk upload should be 403, got %d", badChunkResp.Code)
+	}
+	badCommitReq := mux.SetURLVars(sharedSecretsRequest(http.MethodPost, "/api/crew-teams/team/agent-forks/"+offer.ID+"/commit?pair=recipient-pair", "other", crewAgentForkPayload{}), map[string]string{"project": "team", "fork": offer.ID, "op": "commit"})
+	badCommitResp := httptest.NewRecorder()
+	f.api.handleCrewAgentFork(badCommitResp, badCommitReq)
+	if badCommitResp.Code != 403 {
+		t.Fatalf("non-sender commit should be 403, got %d", badCommitResp.Code)
+	}
+	// Maker commits portable conversation payload; offer becomes Ready without changing InTeam.
+	payload := crewAgentForkPayload{
+		Conversation: &crewHandoffConversation{
+			ConversationID: "conversation-private-copy",
+			History:        []llmtypes.MessageContent{llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "private-copy-secret-free-text")},
+		},
+	}
+	commitReq := mux.SetURLVars(sharedSecretsRequest(http.MethodPost, "/api/crew-teams/team/agent-forks/"+offer.ID+"/commit?pair=owner-pair", "owner", payload), map[string]string{"project": "team", "fork": offer.ID, "op": "commit"})
+	commitResp := httptest.NewRecorder()
+	f.api.handleCrewAgentFork(commitResp, commitReq)
+	if commitResp.Code != 200 {
+		t.Fatalf("commit upload offer: %d %s", commitResp.Code, commitResp.Body.String())
+	}
+	var ready crewAgentFork
+	if err := json.Unmarshal(commitResp.Body.Bytes(), &ready); err != nil || !ready.Ready {
+		t.Fatalf("committed offer not ready: %+v err=%v", ready, err)
+	}
+	after, err := readCrewTeam("team")
+	if err != nil || after.Agents[sourceID].InTeam {
+		t.Fatalf("private agent sharing changed after sending copy: err=%v in_team=%v", err, after.Agents[sourceID].InTeam)
+	}
+	// Recipient can download the committed copy.
+	dlReq := mux.SetURLVars(sharedSecretsRequest(http.MethodPost, "/api/crew-teams/team/agent-forks/"+offer.ID+"/download?pair=recipient-pair", "other", nil), map[string]string{"project": "team", "fork": offer.ID, "op": "download"})
+	dlResp := httptest.NewRecorder()
+	f.api.handleCrewAgentFork(dlResp, dlReq)
+	if dlResp.Code != 200 || !bytes.Contains(dlResp.Body.Bytes(), []byte("private-copy-secret-free-text")) {
+		t.Fatalf("recipient download failed: %d %s", dlResp.Code, dlResp.Body.String())
+	}
+}
+
 type unreadableUserDirectory struct{ userDirectoryBackend }
 
 func (unreadableUserDirectory) Version(context.Context) (string, error) {

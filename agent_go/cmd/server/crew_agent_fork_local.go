@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -65,6 +66,12 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 		}
 		var offer crewAgentFork
 		err = crewTeamRemoteJSON(context.WithValue(r.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout), claims.UserID, connection, http.MethodPost, base+query, map[string]string{"agent_id": in.Agent, "recipient_id": in.Recipient}, &offer)
+		// Owner decision (6 Dec, #5914): sending a copy works on Private / Only me chats too,
+		// uploading a one-off snapshot directly from the Mac without changing Share settings.
+		var remote *crewRemoteHTTPError
+		if err != nil && errors.As(err, &remote) && (remote.Status == http.StatusForbidden || remote.Status == http.StatusConflict) {
+			offer, err = api.sendCrewAgentForkDirectFromMac(r.Context(), claims, project, connection, binding.PeerProjectID, base, query, in.Agent, in.Recipient)
+		}
 		if err == nil && (offer.Project != binding.PeerProjectID || offer.Sender != connection.User.ID || !offer.Ready) {
 			err = fmt.Errorf("the copy on the server changed; send it again")
 		}
@@ -215,4 +222,81 @@ func (api *StreamingAPI) acceptCrewAgentForkOnMac(r *http.Request, project strin
 	}
 	log.Printf("[AGENT_FORK] project=%s fork=%s copy=%s session=%s event=local_accepted", project, offer.ID, offer.CopyAgentID, destination.SessionID)
 	return map[string]any{"accepted": true, "conversation_key": destination.ConversationKey, "session_id": destination.SessionID}, nil
+}
+
+// sendCrewAgentForkDirectFromMac uploads a one-off copy directly from this Mac so the maker can
+// send Private / Only me chats without turning on Team sharing (#5914).
+func (api *StreamingAPI) sendCrewAgentForkDirectFromMac(ctx context.Context, claims *UserClaims, localProject string, connection desktopConnection, remoteProject, base, query, agentID, recipientID string) (crewAgentFork, error) {
+	transferCtx := context.WithValue(ctx, crewTeamTimeoutKey{}, crewForkTransferTimeout)
+	var offer crewAgentFork
+	if err := crewTeamRemoteJSON(transferCtx, claims.UserID, connection, http.MethodPost, base+query, map[string]string{"operation": "upload", "agent_id": agentID, "recipient_id": recipientID}, &offer); err != nil {
+		return crewAgentFork{}, err
+	}
+	if offer.ID == "" || offer.Project != remoteProject || offer.Sender != connection.User.ID {
+		return crewAgentFork{}, fmt.Errorf("could not start uploading this copy")
+	}
+	route := base + "/" + url.PathEscape(offer.ID)
+	cancelOffer := func() {
+		_ = crewTeamRemoteJSON(transferCtx, claims.UserID, connection, http.MethodPost, route+"/cancel"+query, nil, nil)
+	}
+	localOffer := offer
+	localOffer.Project, localOffer.Sender = localProject, claims.UserID
+	if localDir, err := crewAgentForkDirectory(localProject, offer.ID); err == nil {
+		defer os.RemoveAll(localDir)
+	}
+	localKey := localProject + codeChatSideMarker + offer.Agent.Tab
+	if offer.Agent.Tab == "" || offer.Agent.Tab == macDefaultTab {
+		localKey = localProject
+	}
+	payload, err := api.captureCrewAgentForkAtKey(transferCtx, claims, localOffer, localProject, localKey)
+	if err != nil && (offer.Agent.Tab == "" || offer.Agent.Tab == macDefaultTab) {
+		payload, err = api.captureCrewAgentForkAtKey(transferCtx, claims, localOffer, localProject, crewOwnerDefaultAgentKey(localProject))
+	}
+	if err != nil {
+		cancelOffer()
+		return crewAgentFork{}, err
+	}
+	if len(payload.NativeFiles) > 0 {
+		store, err := crewAgentForkChunkStore(localOffer)
+		if err != nil {
+			cancelOffer()
+			return crewAgentFork{}, err
+		}
+		seen := map[string]bool{}
+		chunks := []transferChunk{}
+		for _, file := range payload.NativeFiles {
+			for _, chunk := range file.Chunks {
+				if !seen[chunk.ID] {
+					seen[chunk.ID] = true
+					chunks = append(chunks, chunk)
+				}
+			}
+		}
+		for i := 0; i < len(chunks); {
+			var frames bytes.Buffer
+			for ; i < len(chunks) && (frames.Len() == 0 || int64(frames.Len())+chunkMaxBytes <= chunkBatchBytes); i++ {
+				data, rerr := readChunk(store, chunks[i])
+				if rerr == nil {
+					rerr = writeChunkFrame(&frames, chunks[i].ID, data)
+				}
+				if rerr != nil {
+					cancelOffer()
+					return crewAgentFork{}, rerr
+				}
+			}
+			resp, uerr := crewTeamRemoteDo(transferCtx, claims.UserID, connection, http.MethodPut, route+"/chunks"+query, "application/octet-stream", &frames)
+			if uerr != nil {
+				cancelOffer()
+				return crewAgentFork{}, uerr
+			}
+			resp.Body.Close()
+		}
+	}
+	var ready crewAgentFork
+	if err := crewTeamRemoteJSON(transferCtx, claims.UserID, connection, http.MethodPost, route+"/commit"+query, payload, &ready); err != nil {
+		cancelOffer()
+		return crewAgentFork{}, err
+	}
+	log.Printf("[AGENT_FORK] project=%s fork=%s agent=%s event=local_direct_sent native=%t", localProject, ready.ID, agentID, payload.Conversation.Native != nil)
+	return ready, nil
 }

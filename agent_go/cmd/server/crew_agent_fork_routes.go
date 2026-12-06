@@ -83,7 +83,7 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 			externalJSON(w, publicCrewAgentFork(offer))
 			return
 		}
-		if macSource {
+		if macSource && in.Operation != "upload" {
 			if !crewTeamMacPairAdmitted(project, claims.UserID, r.URL.Query().Get("pair")) {
 				fail(403, "Use your own paired computer for this project.")
 				return
@@ -101,6 +101,10 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 				return
 			}
 			externalJSON(w, publicCrewAgentFork(offer))
+			return
+		}
+		if macSource && !crewTeamMacPairAdmitted(project, claims.UserID, r.URL.Query().Get("pair")) {
+			fail(403, "Use your own paired computer for this project.")
 			return
 		}
 		offer, err := newCrewAgentFork(team, claims.UserID, in.Recipient, in.AgentID, now)
@@ -224,6 +228,61 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 		}
 		publishCrewPanelChanged(project)
 		externalJSON(w, map[string]bool{"removed": true})
+		return
+	}
+	if op == "chunks" && r.Method == http.MethodPut {
+		if claims.UserID != offer.Sender || offer.Ready || (macSource && !crewTeamMacPairAdmitted(project, claims.UserID, r.URL.Query().Get("pair"))) {
+			fail(403, "Only the maker can upload this copy.")
+			return
+		}
+		store, err := crewAgentForkChunkStore(offer)
+		if err != nil {
+			fail(409, "Could not prepare storage for this copy.")
+			return
+		}
+		mu.Unlock()
+		stored, _, recErr := receiveChunks(r.Body, store)
+		mu.Lock()
+		if recErr != nil {
+			log.Printf("[AGENT_FORK] project=%s fork=%s event=chunk_upload_failed reason=%q", project, id, crewAgentForkFailureReason(recErr))
+			fail(409, "Could not upload this copy's files.")
+			return
+		}
+		externalJSON(w, map[string]int{"stored": stored})
+		return
+	}
+	if op == "commit" && r.Method == http.MethodPost {
+		if claims.UserID != offer.Sender || offer.Ready || (macSource && !crewTeamMacPairAdmitted(project, claims.UserID, r.URL.Query().Get("pair"))) {
+			fail(403, "Only the maker can finish uploading this copy.")
+			return
+		}
+		mu.Unlock()
+		var payload crewAgentForkPayload
+		decodeErr := json.NewDecoder(io.LimitReader(r.Body, 128<<20)).Decode(&payload)
+		mu.Lock()
+		if decodeErr != nil {
+			fail(400, "This copy's payload is unreadable.")
+			return
+		}
+		pending, err := readCrewAgentFork(project, offer.ID)
+		if err != nil || pending.Ready || pending.CopyAgentID != offer.CopyAgentID {
+			fail(409, "This fork changed during upload. Try sending again.")
+			return
+		}
+		current, err := readCrewTeam(project)
+		if err != nil {
+			fail(409, "Could not read this project's Team.")
+			return
+		}
+		if err = stageCrewAgentFork(current, pending, claims.UserID, payload, time.Now().UTC()); err != nil {
+			log.Printf("[AGENT_FORK] project=%s fork=%s event=commit_failed reason=%q", project, id, crewAgentForkFailureReason(err))
+			fail(409, "Could not finish staging this copy.")
+			return
+		}
+		pending.Ready = true
+		publishCrewPanelChanged(project)
+		log.Printf("[AGENT_FORK] project=%s fork=%s source=%s event=ready mode=direct_upload", project, pending.ID, pending.Agent.ID)
+		externalJSON(w, publicCrewAgentFork(pending))
 		return
 	}
 	if download {
