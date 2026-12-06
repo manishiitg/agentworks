@@ -37,6 +37,12 @@ func (b *lockedWinBuffer) String() string {
 }
 
 func TestLocalAgentSocketWindowsDACLFirstInstanceAndClientVerify(t *testing.T) {
+	if !pathStrictlyOutside(`D:\workspace-docs`, `C:\Users\example\state`) {
+		t.Fatal("expected distinct Windows drive volumes to be strictly outside each other")
+	}
+	if pathStrictlyOutside(`C:\workspace-docs`, `C:\workspace-docs\sub`) {
+		t.Fatal("expected nested Windows subdir to be rejected")
+	}
 	_ = newTriggerLinkEnv(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
 	t.Setenv("MULTI_USER_MODE", "false")

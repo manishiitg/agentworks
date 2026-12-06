@@ -73,6 +73,19 @@ type mcpOAuthGrant struct {
 	Expires         time.Time
 }
 
+func pathStrictlyOutside(base, target string) bool {
+	if !filepath.IsAbs(base) || !filepath.IsAbs(target) {
+		return false
+	}
+	// On Windows, absolute paths on different drive volumes (e.g. C:\ vs D:\)
+	// cannot share a subtree; filepath.Rel returns an error across volumes.
+	if bv, tv := filepath.VolumeName(base), filepath.VolumeName(target); bv != "" && tv != "" && !strings.EqualFold(bv, tv) {
+		return true
+	}
+	rel, err := filepath.Rel(base, target)
+	return err == nil && rel != "." && (rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+}
+
 func mcpOAuthSecret() (string, error) {
 	if err := ValidateConfiguredAuthSecret(); err != nil {
 		return "", err
@@ -87,8 +100,7 @@ func mcpOAuthSecret() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	rel, err := filepath.Rel(docs, root)
-	if err != nil || rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if !pathStrictlyOutside(docs, root) {
 		return "", errors.New("MCP OAuth state must be outside workspace documents")
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
@@ -101,8 +113,7 @@ func mcpOAuthSecret() (string, error) {
 	if actualDocs, e := filepath.EvalSymlinks(docs); e == nil {
 		docs = actualDocs
 	}
-	rel, err = filepath.Rel(docs, resolved)
-	if err != nil || rel == "." || rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if !pathStrictlyOutside(docs, resolved) {
 		return "", errors.New("MCP OAuth state must be outside workspace documents")
 	}
 	authority := sha256.Sum256(GetAuthSecret())
