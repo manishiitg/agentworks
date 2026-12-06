@@ -233,6 +233,9 @@ func TestInboxWatcherCheckpointAndNoPublicEventSecret(t *testing.T) {
 // Real Inbox snapshot -> Python filter -> existing durable Watcher ledger/receipt.
 // No Google request or model is needed to decide whether mail matches.
 func TestAgentEmailWatcherRealPythonAndDurableCursor(t *testing.T) {
+	// The check writes run history under the workspace folder; without its own
+	// folder the history path fails with "path leaves the workspace".
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	env, ctx, root := agentEmailCrewFixture(t)
@@ -372,7 +375,20 @@ func TestPersonalGmailWatcherKeepsMailPrivateAndPinsOwnerSource(t *testing.T) {
 	id := "cond-" + conditiontrigger.Hash("owner\x00work\x00mail-checks\x00personal-watch")[:32]
 	blocked := productScheduleJob{UserID: "owner", Profile: agentprofiles.Profile{ID: "work"}, ProjectID: "mail-checks", Schedule: productschedule.Schedule{ID: id}}
 	c.wakeWorkers.Store(conditionWakeID(blocked), true)
-	args := map[string]interface{}{"action": "create", "request_id": "personal-watch", "trigger": map[string]interface{}{"name": "Personal Gmail", "check_mode": "inbox", "email_source": "personal_gmail", "script_content": "import json\nprint(json.dumps({'events':[],'state':{}}))\n", "target": map[string]interface{}{"kind": "agent", "message": "Summarize selected email data"}}}
+	// A Watcher names its agent; the project chat is no stand-in for Main (#4046).
+	profile, err := env.svc.registry.Resolve("work", 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, _, err := resolveConversationBindingForUser(ctx, "owner", profile, "mail-checks:chat:mail")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentChat, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, "owner", profile, binding, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]interface{}{"action": "create", "request_id": "personal-watch", "trigger": map[string]interface{}{"name": "Personal Gmail", "check_mode": "inbox", "email_source": "personal_gmail", "script_content": "import json\nprint(json.dumps({'events':[],'state':{}}))\n", "target": map[string]interface{}{"kind": "agent", "chat_id": "mail", "message": "Summarize selected email data"}}}
 	out, err := c.manage(ctx, "owner", "work", "mail-checks", args)
 	if err != nil {
 		t.Fatal(err)
@@ -472,7 +488,7 @@ print(json.dumps({"events":[{"id":page["messages"][0]["id"],"payload":{"summary"
 	}
 	select {
 	case session := <-turn:
-		if session != "sess-mail-checks" {
+		if session != agentChat.SessionID {
 			t.Fatal("selected mail reached another chat", session)
 		}
 	case <-time.After(5 * time.Second):
