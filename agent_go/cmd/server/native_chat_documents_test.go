@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -65,5 +67,38 @@ func TestNativeChatPDFGoesToClaudeOnly(t *testing.T) {
 	if r, _, _, err := fake[0].Open(context.Background()); err == nil {
 		r.Close()
 		t.Fatal("a file without a PDF header was sent")
+	}
+	lockedPDF := "%PDF-1.4\n1 0 obj << /Filter /Standard >> endobj\ntrailer << /Encrypt 5 0 R >>\n%%EOF\n"
+	lockedReq, lockedCtx := attach("locked.pdf", lockedPDF, "d")
+	locked := llmtypes.NativeImageInputsForSession(env.api.withNativeChatImages(lockedCtx, "owner", "chat", "claude-code", lockedReq), "chat")
+	if len(locked) != 1 {
+		t.Fatal("encrypted PDF reference missing")
+	}
+	if r, _, _, err := locked[0].Open(context.Background()); err == nil {
+		r.Close()
+		t.Fatal("an encrypted PDF was sent natively")
+	} else if !strings.Contains(err.Error(), "document_encrypted") {
+		t.Fatalf("unexpected error for encrypted PDF: %v", err)
+	}
+	if env.api.eventStore == nil {
+		env.api.eventStore = storeevents.NewEventStore(10)
+	}
+	locked[0].Skipped("image_unavailable")
+	gotEvents := env.api.eventStore.GetEvents("chat", storeevents.GetEventsOptions{})
+	rawEvents, _ := json.Marshal(gotEvents.Events)
+	if !strings.Contains(string(rawEvents), "password-protected PDF") {
+		t.Fatalf("events=%s, want password-protected PDF notice", rawEvents)
+	}
+	largeLocked := "%PDF-1.7\n" + strings.Repeat("a", 300*1024) + "\ntrailer << /Encrypt << /V 4 >> >>\n%%EOF\n"
+	largeReq, largeCtx := attach("large-locked.pdf", largeLocked, "e")
+	large := llmtypes.NativeImageInputsForSession(env.api.withNativeChatImages(largeCtx, "owner", "chat", "claude-code", largeReq), "chat")
+	if len(large) != 1 {
+		t.Fatal("large encrypted PDF reference missing")
+	}
+	if r, _, _, err := large[0].Open(context.Background()); err == nil {
+		r.Close()
+		t.Fatal("a large encrypted PDF was sent natively")
+	} else if !strings.Contains(err.Error(), "document_encrypted") {
+		t.Fatalf("unexpected error for large encrypted PDF: %v", err)
 	}
 }
