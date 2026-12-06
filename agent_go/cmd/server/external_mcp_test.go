@@ -349,6 +349,36 @@ func TestExternalMCPToolMenuNamesToolsAndExpiresWhenToolsChange(t *testing.T) {
 	}
 }
 
+// #4698: Changing a connection's role/product/scope that narrows or widens
+// actions inside an existing merged tool (same top-level tool names) must
+// change the session fingerprint so Validate returns 404 and forces reconnect.
+func TestExternalMCPToolIndexFingerprintChangesWhenMergedActionsChange(t *testing.T) {
+	readOnly := []externalTool{
+		{Name: "dashboard", actionOrder: []string{"list", "link"}, actions: map[string]string{"list": "list_dashboards", "link": "get_dashboard_link"}},
+		{Name: "workflow", actionOrder: []string{"list", "get"}, actions: map[string]string{"list": "list_workflows", "get": "get_workflow"}},
+	}
+	author := []externalTool{
+		{Name: "dashboard", actionOrder: []string{"list", "link", "create", "publish"}, actions: map[string]string{"list": "list_dashboards", "link": "get_dashboard_link", "create": "create_dashboard", "publish": "publish_dashboard"}},
+		{Name: "workflow", actionOrder: []string{"list", "get"}, actions: map[string]string{"list": "list_workflows", "get": "get_workflow"}},
+	}
+	dualMember := []externalTool{
+		{Name: "dashboard", actionOrder: []string{"list", "link"}, actions: map[string]string{"list": "list_dashboards", "link": "get_dashboard_link"}},
+		{Name: "workflow", actionOrder: []string{"list", "get"}, actions: map[string]string{"list": "list_workflows|list_crews", "get": "get_workflow"}},
+	}
+	_, fpRead := externalMCPToolIndex(readOnly)
+	_, fpAuthor := externalMCPToolIndex(author)
+	_, fpDual := externalMCPToolIndex(dualMember)
+	if fpRead == fpAuthor {
+		t.Fatalf("fingerprint unchanged when merged actions changed: %s", fpRead)
+	}
+	if fpRead == fpDual {
+		t.Fatalf("fingerprint unchanged when merged action members changed: %s", fpRead)
+	}
+	if _, err := (externalMCPCatalogSession{fingerprint: fpRead}).Validate(fpAuthor); err == nil {
+		t.Fatal("session with revoked merged actions was not invalidated")
+	}
+}
+
 // search_tools finds listed tools by keyword, never returns fewer than ten per page, and pages with next_offset.
 func TestExternalMCPSearchToolsFindsByKeywordAndPages(t *testing.T) {
 	var listed []externalTool

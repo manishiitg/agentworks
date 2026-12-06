@@ -271,7 +271,11 @@ func (api *StreamingAPI) handleReportPreviewFile(w http.ResponseWriter, r *http.
 		return
 	}
 	full := filepath.ToSlash(filepath.Join(workspacePath, relative))
-	data, err := api.reportPreviewWorkspaceClient(r.Context(), claims, workspacePath).DownloadFile(r.Context(), publishedReadPath(r.Context(), full))
+	readCtx := r.Context()
+	if strings.HasPrefix(relative, "db/") {
+		readCtx = withDashboardPageRead(readCtx, workspacePath)
+	}
+	data, err := api.reportPreviewWorkspaceClient(readCtx, claims, workspacePath).DownloadFile(readCtx, publishedReadPath(readCtx, full))
 	if err != nil {
 		status := http.StatusNotFound
 		if !strings.Contains(strings.ToLower(err.Error()), "not found") && !strings.Contains(err.Error(), "404") {
@@ -322,7 +326,8 @@ func (api *StreamingAPI) handleReportPreviewQuery(w http.ResponseWriter, r *http
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": false, "error": "sql is required"})
 		return
 	}
-	result, err := api.reportPreviewWorkspaceClient(r.Context(), claims, workspacePath).QueryAuthorizedWorkflowDB(r.Context(), workspace.QueryWorkflowDBParams{
+	queryCtx := withDashboardPageRead(r.Context(), workspacePath)
+	result, err := api.reportPreviewWorkspaceClient(queryCtx, claims, workspacePath).QueryAuthorizedWorkflowDB(queryCtx, workspace.QueryWorkflowDBParams{
 		DBPath: filepath.ToSlash(filepath.Join(workspacePath, "db", "db.sqlite")),
 		SQL:    body.SQL,
 		Params: body.Params,

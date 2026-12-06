@@ -749,7 +749,7 @@ func init() {
 	workspacepkg.FileWriteReceipt = teamPlanSaved
 	workspacepkg.BeforeFileUpdate = teamManagedWrite
 	workspacepkg.AdditionalPathPolicy = func(ctx context.Context, path string, write bool) error {
-		if err := requireCurrentCrewPathAccess(ctx, path); err != nil {
+		if err := requireCurrentCrewPathAccessFor(ctx, path, write); err != nil {
 			return err
 		}
 		if write {

@@ -14,9 +14,29 @@ import (
 
 var errLinkedCrewUnavailable = errors.New("This linked project is unavailable or you no longer have access. Remove the link or choose a project you can open.")
 
+type dashboardPageReadKey struct{}
+
+// withDashboardPageRead scopes a read-only workspace client call inside
+// handleReportPreviewFile / handleReportPreviewQuery to one project's db/ tree
+// so a dashboard-only viewer (#4545: crewPageAccess without crewAccessFor) can
+// read published dashboard pages and db/ data without opening general project
+// file access.
+func withDashboardPageRead(ctx context.Context, workspaceRoot string) context.Context {
+	return context.WithValue(ctx, dashboardPageReadKey{}, workspaceProxyCleanPath(workspaceRoot))
+}
+
+func dashboardPageReadRoot(ctx context.Context) string {
+	root, _ := ctx.Value(dashboardPageReadKey{}).(string)
+	return root
+}
+
 // Recheck the registered Crew and its current audience for every workspace file operation.
 // A session's saved folder grant never supplies permission by itself.
 func requireCurrentCrewPathAccess(ctx context.Context, raw string) error {
+	return requireCurrentCrewPathAccessFor(ctx, raw, false)
+}
+
+func requireCurrentCrewPathAccessFor(ctx context.Context, raw string, write bool) error {
 	docs := fsutil.WorkspaceDocsRoot()
 	logical := workspaceProxyCleanPath(raw)
 	// Classify the path before requiring a person: non-Crew system work keeps
@@ -40,7 +60,12 @@ func requireCurrentCrewPathAccess(ctx context.Context, raw string) error {
 	}
 	ref.OwnerID = record.OwnerID
 	if crewAccessFor(claims, ref) == crewAccessNone {
-		return errLinkedCrewUnavailable
+		// Dashboard-only viewers (#4545) may read published pages and db/ data
+		// strictly through the report preview endpoints after live crewPageAccess check.
+		pageRoot := dashboardPageReadRoot(ctx)
+		if write || pageRoot == "" || pageRoot != ref.Root || (ref.Rest != "db" && !strings.HasPrefix(ref.Rest, "db/")) || !crewPageAccess(claims, ref) {
+			return errLinkedCrewUnavailable
+		}
 	}
 	if _, err := fsutil.WorkspacePath(docs, logical); err != nil {
 		return errLinkedCrewUnavailable

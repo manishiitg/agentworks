@@ -29,11 +29,16 @@ func TestServerVaultSelectedCachesHitsAndRefusals(t *testing.T) {
 	var okCalls atomic.Int32
 	var refusedCalls atomic.Int32
 	var allowRefused atomic.Bool
+	var revokeOK atomic.Bool
 
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/vault/me/secret/VLT_TEST1__API_KEY":
 			okCalls.Add(1)
+			if revokeOK.Load() {
+				http.NotFound(w, r)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"value": "secret-val-1"})
 		case "/api/vault/me/secret/VLT_TEST1__MISSING_KEY":
 			refusedCalls.Add(1)
@@ -140,6 +145,23 @@ func TestServerVaultSelectedCachesHitsAndRefusals(t *testing.T) {
 	}
 	if !foundAllowed {
 		t.Fatalf("expected background refresh to promote refused secret to ok, got=%+v", got4)
+	}
+
+	// Revoked secret after TTL expiry must NEVER return a stale cached value (#5290).
+	revokeOK.Store(true)
+	serverVaultSecretCache.Store(okKey, serverVaultSecretCached{
+		at:     time.Now().Add(-serverVaultSecretFresh - time.Second),
+		result: "ok",
+		value:  "revoked-stale-val",
+	})
+	got5 := api.addServerVaultSelected(context.Background(), owner, folder, nil, &sel)
+	for _, s := range got5 {
+		if s.Name == "API_KEY" {
+			t.Fatalf("revoked secret leaked from expired cache: %+v", got5)
+		}
+	}
+	if okCalls.Load() != 3 {
+		t.Fatalf("expected synchronous revocation recheck (3rd ok call), got %d", okCalls.Load())
 	}
 }
 
