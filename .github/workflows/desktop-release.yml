@@ -227,7 +227,7 @@ jobs:
           test -n "$EXE"
           WIN_EXE="$(cygpath -w "$EXE")"
           echo "[SMOKE] installed_exe=$WIN_EXE"
-          powershell.exe -NoProfile -Command "Get-Process AgentWorks,agent-server,workspace-server,agentworks-vault -ErrorAction SilentlyContinue | Stop-Process -Force"
+          powershell.exe -NoProfile -Command "Get-Process AgentWorks,agent-server,workspace-server,agentworks-vault -ErrorAction SilentlyContinue | Stop-Process -Force" || true
           node scripts/smoke-desktop-install.mjs --exe "$WIN_EXE"
       - uses: actions/upload-artifact@v4
         with:
