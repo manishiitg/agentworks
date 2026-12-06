@@ -29,13 +29,13 @@ import { timeAgo } from '../scheduler/scheduleRuns/helpers'
 import { NeedCard } from '../../products/work/ActivitySection'
 import type { TeamNeed, TeamNeedAnswer } from '../../products/work/TeamActivity'
 import type { TaskFileContent } from '../../products/work/TaskAttachments'
-import { crewPairRequest, teamError, teamRequest, type TeamPairRequest, type TeamTarget } from '../../products/work/teamApi'
+import { crewPairManage, crewPairRequest, teamError, teamRequest, type TeamPairRequest, type TeamPairState, type TeamTarget } from '../../products/work/teamApi'
 import { GlobalActivityMonitor, type OwnActivitySummary } from '../GlobalActivityMonitor'
 import { NeedsYouTray, type TrayTeamNeedEntry } from '../NeedsYouTray'
 import { TID } from '../../testids'
 
 type Crew = { id: string; name: string; team_live?: TeamLiveView }
-type Row = AvatarFields & { you?:boolean; id?:string; owner_id?:string; tab?:string; chat_key?:string; watch_key?:string; can_pair_write?:boolean; online?:boolean; place?:string; presence_count?:number; projectId:string; localProjectId?:string; connectionId:string; target?:TeamTarget; purpose?: string; examples?: string[]; cli?:string; engine?:string; typing?: boolean; last_message?: string; last_message_at?: string; private?: boolean; can_fork?: boolean; key: string; personKey: string; person: string; network: string; agent: string; crew: string; activity: string; doing?: string; waiting?: string; open: () => void }
+type Row = AvatarFields & { you?:boolean; id?:string; owner_id?:string; tab?:string; chat_key?:string; watch_key?:string; can_pair_write?:boolean; pair?:TeamPairState; online?:boolean; place?:string; presence_count?:number; projectId:string; localProjectId?:string; connectionId:string; target?:TeamTarget; purpose?: string; examples?: string[]; cli?:string; engine?:string; typing?: boolean; last_message?: string; last_message_at?: string; private?: boolean; can_fork?: boolean; key: string; personKey: string; person: string; network: string; agent: string; crew: string; activity: string; doing?: string; waiting?: string; open: () => void }
 type Face = AvatarFields & { connection?: string; key: string; name: string; network: string; online: boolean; line: string; working: number; waiting: number; idle: number }
 
 
@@ -112,6 +112,7 @@ export function TeamMonitor() {
  const pairBtnRef=useRef<HTMLButtonElement>(null),pairPanelRef=useRef<HTMLDivElement>(null)
  const seenPairKeysRef=useRef<Set<string>|null>(null)
  const seenPairReqKeysRef=useRef<Set<string>|null>(null)
+ const joinSentKeysRef=useRef<Set<string>>(new Set())
  const [position,setPosition]=useState({left:0,top:0}),[ownPosition,setOwnPosition]=useState({left:0,top:0}),[pairPosition,setPairPosition]=useState({left:0,top:0})
  const closeOwn=useCallback(()=>setOwnOpen(false),[])
  useEffect(()=>useChatStore.subscribe?.(state=>{const nextSig=readActiveTabSig(state);setActiveTabState(current=>current.sig===nextSig?current:{id:state.activeTabId||'',sig:nextSig})}),[])
@@ -142,7 +143,8 @@ export function TeamMonitor() {
  },[sources,revision])
  const rows=teams.flatMap(team=>team.rows),workingRows=rows.filter(workingRow)
  const rawPairRows=rows.filter(row=>!row.you&&row.can_pair_write&&row.online)
- const rawPairSig=rawPairRows.map(row=>row.key).join('|')
+ const pairSessionKey=(row:Row)=>`${row.key}:${row.pair?.started_at||''}`
+ const rawPairSig=rawPairRows.map(pairSessionKey).join('|')
  const isViewingProject=(projectId:string)=>{
   const surface=useProductSurfaceStore.getState?.()
   const app=useAppStore.getState?.() as {adminPage?:unknown;showSchedulesOverview?:boolean}|undefined
@@ -157,24 +159,39 @@ export function TeamMonitor() {
    &&(((active.metadata.agentProfileProjectId===row.projectId||active.metadata.agentProfileProjectId===row.localProjectId)&&active.metadata.agentProfileConversationKey===watchKey)
     ||active.metadata.agentProfileConversationKey?.endsWith(`:team:${watchKey}`))
  }
- // Owner decision (6 Dec, #5974): once pairing is accepted, hide the top-bar Pairing heading pill for both users
- // (left menu + right sidebar still carry active Pair rows).
+ const persistPairJoin=(row:Row)=>{
+  const sessionKey=pairSessionKey(row)
+  if(row.pair?.joined||!row.target||!row.id||joinSentKeysRef.current.has(sessionKey))return
+  joinSentKeysRef.current.add(sessionKey)
+  void Promise.resolve(crewPairManage(row.target,{agent_id:row.id,action:'join'})).catch(()=>{joinSentKeysRef.current.delete(sessionKey)})
+ }
+ // Owner decision (6 Dec, #5974, #6031): once pairing is accepted (persisted on server via pair.joined, or
+ // already open), keep it hidden from the top bar and never re-toast across reloads or brief offline flickers.
  useEffect(()=>{
   setAcceptedPairKeys(current=>{
-   const live=new Set(rawPairRows.map(row=>row.key))
-   const next=new Set([...current].filter(key=>live.has(key)))
-   for(const row of rawPairRows)if(isPairActive(row))next.add(row.key)
-   return next.size===current.size&&[...next].every(key=>current.has(key))?current:next
+   let changed=false
+   const next=new Set(current)
+   for(const row of rawPairRows){
+    const sessionKey=pairSessionKey(row)
+    if(row.pair?.joined||isPairActive(row)){
+     if(!next.has(sessionKey)){next.add(sessionKey);changed=true}
+     if(isPairActive(row)&&!row.pair?.joined)persistPairJoin(row)
+    }
+   }
+   return changed?next:current
   })
  },[rawPairSig,activeTabState.sig]) // eslint-disable-line react-hooks/exhaustive-deps
- const pairRows=rawPairRows.filter(row=>!isPairActive(row)&&!acceptedPairKeys.has(row.key))
- const pairKeySig=pairRows.map(row=>row.key).join('|')
- // Join a teammate's Chat together session (#4952, #4968): switch directly when already in the project to avoid
- // triggering a full route reload and restoreWorkspaceChat snap-back; queue cleanly when navigating across projects.
+ const isPairAccepted=(row:Row)=>Boolean(row.pair?.joined)||isPairActive(row)||acceptedPairKeys.has(pairSessionKey(row))
+ const pairRows=rawPairRows.filter(row=>!isPairAccepted(row))
+ const pairKeySig=pairRows.map(pairSessionKey).join('|')
+ // Join a teammate's Chat together session (#4952, #4968, #6031): persist joined state on the server so it stays
+ // accepted across reloads, switch directly when already in the project, and queue cleanly across projects.
  const joinPair=(row:Row)=>{
+  const sessionKey=pairSessionKey(row)
   setPairOpen(false);setOpen(false);setOwnOpen(false)
-  setPairToast(current=>current?.key===row.key?null:current)
-  setAcceptedPairKeys(current=>current.has(row.key)?current:new Set(current).add(row.key))
+  setPairToast(current=>current&&pairSessionKey(current)===sessionKey?null:current)
+  setAcceptedPairKeys(current=>current.has(sessionKey)?current:new Set(current).add(sessionKey))
+  persistPairJoin(row)
   const watchKey=row.watch_key||row.chat_key
   const existingTab=watchKey?findTeammateAgentTab(row.localProjectId||row.projectId,watchKey,row.owner_id):undefined
   const targetProjectId=existingTab?.metadata?.agentProfileProjectId||row.localProjectId||row.projectId
@@ -226,14 +243,16 @@ export function TeamMonitor() {
  const needsTray=<NeedsYouTray teamNeeds={ownTeamNeeds} open={needsOpen} onToggle={toggleNeeds} onClose={closeNeeds}/>
  useEffect(()=>{if(!hasOwn)setOwnOpen(false)},[hasOwn])
  useEffect(()=>{if(pairRows.length<2)setPairOpen(false)},[pairRows.length])
- useEffect(()=>{seenPairKeysRef.current=null;seenPairReqKeysRef.current=null;setPairToast(null);setPairReqToast(null);setAcceptedPairKeys(new Set());setAnsweredPairReqKeys(new Set())},[viewerId])
+ useEffect(()=>{seenPairKeysRef.current=null;seenPairReqKeysRef.current=null;joinSentKeysRef.current=new Set();setPairToast(null);setPairReqToast(null);setAcceptedPairKeys(new Set());setAnsweredPairReqKeys(new Set())},[viewerId])
  useEffect(()=>{
   if(loading)return
-  if(seenPairKeysRef.current===null){seenPairKeysRef.current=new Set(pairRows.map(row=>row.key));return}
-  const fresh=pairRows.find(row=>!seenPairKeysRef.current!.has(row.key)&&!isPairActive(row))
-  for(const row of pairRows)seenPairKeysRef.current.add(row.key)
-  setPairToast(current=>fresh||(current&&pairRows.some(row=>row.key===current.key)&&!isPairActive(current)?current:null))
- },[loading,pairKeySig]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Track seen sessions against all rawPairRows (keyed by started_at) so an active or already-joined session
+  // never pops the "started pairing" toast later after a tab switch or brief offline flicker (#6031).
+  if(seenPairKeysRef.current===null){seenPairKeysRef.current=new Set(rawPairRows.map(pairSessionKey));return}
+  const fresh=pairRows.find(row=>!seenPairKeysRef.current!.has(pairSessionKey(row))&&!isPairAccepted(row))
+  for(const row of rawPairRows)seenPairKeysRef.current.add(pairSessionKey(row))
+  setPairToast(current=>fresh||(current&&pairRows.some(row=>pairSessionKey(row)===pairSessionKey(current))&&!isPairAccepted(current)?current:null))
+ },[loading,rawPairSig,pairKeySig]) // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{
   if(loading)return
   if(seenPairReqKeysRef.current===null){seenPairReqKeysRef.current=new Set(pairReqs.map(entry=>entry.key));return}

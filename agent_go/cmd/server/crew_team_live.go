@@ -201,7 +201,7 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 					row.CanPairWrite = registered.Kind != "terminal" && t.pairViewFor(agent.ID, pairNow) != nil
 				}
 				if row.CanPairWrite {
-					row.Pair = t.pairViewFor(agent.ID, pairNow)
+					row.Pair = t.pairViewForViewer(agent.ID, viewer, pairNow)
 					row.PairScope, row.PairNames = t.pairDisplayNames(agent.ID, pairNow)
 					if row.Pair != nil {
 						row.PairExpiresAt = row.Pair.ExpiresAt

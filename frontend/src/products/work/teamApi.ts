@@ -661,10 +661,10 @@ export type CrewShareOptionKey = CrewShareOption['key']
 export function crewSharePage(target: TeamTarget): Promise<CrewSharePage> {
   return teamRequest<CrewSharePage>({ project: target.project, connection: target.connection }, '/share')
 }
-/** Start, update, or stop a standalone Pair session on one of your own chats (#5108). Never changes Share. */
+/** Start, update, join, or stop a standalone Pair session (#5108, #6031). Never changes Share. */
 export async function crewPairManage(
   target: TeamTarget,
-  body: { agent_id?: string; agent_key?: string; action: 'start' | 'stop' | 'add' | 'remove'; scope?: 'chosen' | 'whole_team'; people?: string[] },
+  body: { agent_id?: string; agent_key?: string; action: 'start' | 'stop' | 'add' | 'remove' | 'join'; scope?: 'chosen' | 'whole_team'; people?: string[]; keep_open?: boolean },
 ): Promise<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }> {
   const res = await teamRequest<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }>({ project: target.project, connection: target.connection }, '/pair', 'POST', body)
   changed(target.localProject || target.project)

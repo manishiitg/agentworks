@@ -664,7 +664,7 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("co-owner agent-rule update failed: %v", err)
 	}
-	if _, _, pairView, err := setCrewTeamPairSession(otherCtx, "team", "other", otherChat.ConversationKey, "start", crewTeamAudienceWholeTeam, nil); err != nil || pairView == nil || !pairView.Active {
+	if _, _, pairView, err := setCrewTeamPairSession(otherCtx, "team", "other", otherChat.ConversationKey, "start", crewTeamAudienceWholeTeam, nil, nil); err != nil || pairView == nil || !pairView.Active {
 		t.Fatalf("co-owner Pair start failed: err=%v pair=%+v", err, pairView)
 	}
 	teamRecord, err = readCrewTeam("team")

@@ -371,7 +371,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			PlaceLabel:       crewServerAgentPlaceLabel,
 		}
 		if row.CanPairWrite {
-			row.Pair = t.pairViewFor(id, pairNow)
+			row.Pair = t.pairViewForViewer(id, viewer, pairNow)
 			row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, id, viewer))
 		} else if admitted && reg.Kind != "terminal" {
 			row.PairRequest = t.pairRequestForTeammate(id, viewer, pairNow)

@@ -35,8 +35,8 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, perso
   setup?: ComponentProps<typeof AgentSetupMark>['setup']
   place?: 'mac' | 'server'
   status?: string
-  /** Teammate Chat together joinability (#4952) or owner's own live Pair session (#5968). */
-  pairJoin?: 'live' | 'offline' | 'hosting'
+  /** Teammate Chat together joinability (#4952, #6031) or owner's own live Pair session (#5968). */
+  pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'
   /** Active Slack/Gmail/Google/GitHub watches on this chat (#5723): shown at rest while live. */
   watches?: SessionActiveWatches
   /** When it was last active; left out while it shows a mark or status. */
@@ -63,7 +63,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, perso
     <AgentPlaceMark place={place} />
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
-    {pairJoin && <span title={pairJoin === 'hosting' ? 'Pairing live with teammates' : pairJoin === 'live' ? (active ? 'Pairing: you are in this chat' : 'Pairing: click to join and message directly') : 'Pairing: owner offline'} className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none ${pairJoin === 'hosting' ? 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : pairJoin === 'live' ? (active ? 'border border-primary/40 bg-primary/10 text-primary' : 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400') : 'bg-muted text-muted-foreground'}`}>{pairJoin === 'hosting' ? 'Pairing' : pairJoin === 'live' ? (active ? 'In chat' : 'Join') : 'Offline'}</span>}
+    {pairJoin && <span title={pairJoin === 'hosting' ? 'Pairing live with teammates' : pairJoin === 'joined' ? (active ? 'Pairing: you are in this chat' : 'Paired: you joined this chat — click to open') : pairJoin === 'live' ? (active ? 'Pairing: you are in this chat' : 'Pairing: click to join and message directly') : 'Pairing: owner offline'} className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none ${pairJoin === 'hosting' ? 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : pairJoin === 'joined' ? (active ? 'border border-primary/40 bg-primary/10 text-primary' : 'border border-border bg-muted/70 text-muted-foreground') : pairJoin === 'live' ? (active ? 'border border-primary/40 bg-primary/10 text-primary' : 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400') : 'bg-muted text-muted-foreground'}`}>{pairJoin === 'hosting' ? 'Pairing' : pairJoin === 'joined' ? (active ? 'In chat' : 'Paired') : pairJoin === 'live' ? (active ? 'In chat' : 'Join') : 'Offline'}</span>}
     <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
     {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}
     <SidebarWatchMarks watches={watches} />

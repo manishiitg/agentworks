@@ -62,6 +62,7 @@ it('groups server-admitted working agents by Team, pins personal needs, and expa
   expect(panel().querySelectorAll('[role="menuitem"] .font-medium')[0].textContent).toBe('Builder (fork)')
   expect(panel().querySelectorAll('[aria-label="Show Colleague\'s agents"]')).toHaveLength(1) // person header only
   await act(async()=>button('Ask my agent to ask').click());expect(f.draft).toHaveBeenCalledOnce()
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Open Team monitor"]')!.click())
   await act(async()=>panel().querySelector<HTMLButtonElement>('[aria-label="Back to all Teams"]')!.click())
   await act(async()=>button('Hide from top bar').click())
   expect(host.querySelector('[aria-label="Open Team monitor"]')).toBeNull()
@@ -168,6 +169,15 @@ it('shows the top-bar Pairing Join pill, multi-session popover, and one-time Joi
   await act(async()=>remainingPill.click())
   expect(f.openProject).not.toHaveBeenCalled()
   expect(f.openTeammate).toHaveBeenCalledWith('crew','crew:chat:pair-1','peer')
+  expect(host.querySelector('[aria-label="Join Alex\'s Checkout refactor"]')).toBeNull()
+  expect(f.pairManage).toHaveBeenCalledWith({project:'crew',connection:undefined},{agent_id:'pair-1',action:'join'})
+
+  // Transient offline flicker + reconnect must NOT re-show the "started pairing" toast for already-accepted sessions (#6031).
+  f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[],idle:[],needs:[]}]}]}})
+  await act(async()=>{window.dispatchEvent(new Event('agentworks:team-updated'));await Promise.resolve()})
+  f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[pair2],idle:[pair1],needs:[]}]}]}})
+  await act(async()=>{window.dispatchEvent(new Event('agentworks:team-updated'));await Promise.resolve()})
+  expect(document.querySelector('[aria-label="Pairing invitation"]')).toBeNull()
   expect(host.querySelector('[aria-label="Join Alex\'s Checkout refactor"]')).toBeNull()
  }finally{f.surface.selectedWorkProjectId='';await act(async()=>root.unmount());host.remove()}
 })

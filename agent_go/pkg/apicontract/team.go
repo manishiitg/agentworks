@@ -314,6 +314,8 @@ type TeamPairState struct {
 	Active         bool                 `json:"active"`
 	Scope          TeamPairScope        `json:"scope"`
 	People         []TeamAudiencePerson `json:"people,omitempty"`
+	KeepOpen       bool                 `json:"keep_open,omitempty"`
+	Joined         bool                 `json:"joined,omitempty"`
 	StartedAt      string               `json:"started_at,omitempty"`
 	LastActivityAt string               `json:"last_activity_at,omitempty"`
 	ExpiresAt      string               `json:"expires_at,omitempty"`
