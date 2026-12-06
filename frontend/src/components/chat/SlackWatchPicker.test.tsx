@@ -6,11 +6,10 @@ import type { ConditionTrigger } from '../../api/conditionTriggers'
 import type { PollingEvent } from '../../services/api-types'
 import { extractFirstSlackArchiveUrl, parseSlackArchiveUrl, slackReadTargetsByReply } from '../../utils/slackWaits'
 import { ReplySlackReadOffers } from './ReplySlackWaits'
-import { SlackWatchComposerChip, SlackWatchPicker } from './SlackWatchPicker'
+import { ActiveSlackWatchList, SlackWatchComposerChip } from './SlackWatchPicker'
 
 const api = vi.hoisted(() => ({
   list: vi.fn().mockResolvedValue({ triggers: [] }),
-  listSlackTargets: vi.fn(),
   watchSlack: vi.fn().mockResolvedValue({ id: 'cond-new' }),
   manage: vi.fn().mockResolvedValue({}),
   waitReplies: vi.fn().mockResolvedValue({}),
@@ -56,7 +55,6 @@ it('parses Slack channel, thread, and DM archive URLs accurately', () => {
     threadTs: '1796284443.679519',
     isDirect: false,
   })
-  // DM message link without ?thread_ts watches the whole DM.
   expect(parseSlackArchiveUrl('https://example.slack.com/archives/D0DIRECT01/p1796284443679519')).toEqual({
     url: 'https://example.slack.com/archives/D0DIRECT01/p1796284443679519',
     channelId: 'D0DIRECT01',
@@ -95,62 +93,44 @@ it('extracts unread Slack read tool targets per reply and omits already-watched 
   }])
 })
 
-it('SlackWatchPicker lists DMs/channels and starts an ongoing watch with auto_reply off by default', async () => {
-  api.listSlackTargets.mockResolvedValue({
-    connected: true,
-    connection_id: 'vault_c-1',
-    team_name: 'Example Co',
-    targets: [
-      { kind: 'dm', channel_id: 'D0DIRECT01', label: 'Alex Rivera', link: 'https://example.slack.com/archives/D0DIRECT01' },
-      { kind: 'channel', channel_id: 'C0CHAN0001', label: '#incidents', preview: 'Prod alerts' },
-    ],
-  })
+it('ActiveSlackWatchList stops watches and hands off adding a new watch to the chat agent', async () => {
   const onChanged = vi.fn()
+  const onAskWatchSlack = vi.fn()
+  const onClose = vi.fn()
+  const active: ConditionTrigger[] = [{
+    id: 'cond-1', name: 'Watch Slack: #incidents', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-1',
+    target: { kind: 'agent', chat_id: 'abc' },
+    reply_wait: { source: 'slack', session_id: 'chat-1', target_id: 'C0CHAN0001', label: '#incidents', ongoing: true },
+  }]
   host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
   await act(async () => {
-    root.render(<SlackWatchPicker projectId="project-1" sessionId="chat-1" agentName="Developer features" activeWaits={[]} onChanged={onChanged} />)
+    root.render(
+      <ActiveSlackWatchList
+        projectId="project-1"
+        activeWaits={active}
+        onChanged={onChanged}
+        onAskWatchSlack={onAskWatchSlack}
+        onClose={onClose}
+      />,
+    )
   })
-  await act(async () => { await new Promise(r => setTimeout(r, 10)) })
-
-  expect(host.textContent).toContain('Alex Rivera')
   expect(host.textContent).toContain('#incidents')
+  expect(host.textContent).toContain('Keep watching')
 
-  const alexBtn = [...host.querySelectorAll('[role="option"]')].find(el => el.textContent?.includes('Alex Rivera')) as HTMLButtonElement
-  await act(async () => alexBtn.click())
-  const ongoingDur = host.querySelector('[data-testid="slack-picker-dur-ongoing"]') as HTMLButtonElement
-  await act(async () => ongoingDur.click())
-  const autoBox = host.querySelector('[data-testid="slack-picker-auto-reply"]') as HTMLInputElement
-  expect(autoBox.checked).toBe(false)
-
-  const submit = host.querySelector('[data-testid="slack-picker-submit"]') as HTMLButtonElement
-  await act(async () => submit.click())
-
-  expect(api.watchSlack).toHaveBeenCalledWith('project-1', expect.objectContaining({
-    sessionId: 'chat-1',
-    connectionId: 'vault_c-1',
-    ongoing: true,
-    autoReply: false,
-    target: expect.objectContaining({ channel_id: 'D0DIRECT01', label: 'Alex Rivera' }),
-  }))
+  const stopBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Stop') as HTMLButtonElement
+  await act(async () => stopBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-1', { enabled: false }, 'rev-1', 'work')
   expect(onChanged).toHaveBeenCalledTimes(1)
+
+  const addBtn = host.querySelector('[data-testid="active-slack-watch-add"]') as HTMLButtonElement
+  await act(async () => addBtn.click())
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(onAskWatchSlack).toHaveBeenCalledTimes(1)
 })
 
-it('SlackWatchComposerChip detects pasted Slack link and starts watching in one click', async () => {
-  api.listSlackTargets.mockResolvedValue({
-    connected: true,
-    connection_id: 'vault_c-1',
-    resolved: {
-      kind: 'thread',
-      channel_id: 'C0CHAN0001',
-      thread_ts: '1796284443.679519',
-      label: '#incidents',
-      preview: 'Deploy looks slow',
-      link: 'https://example.slack.com/archives/C0CHAN0001/p1796284443679519',
-    },
-    targets: [],
-  })
+it('SlackWatchComposerChip detects pasted Slack link client-side and starts watching in one click', async () => {
   const onStarted = vi.fn()
   host = document.createElement('div')
   document.body.appendChild(host)
@@ -165,18 +145,17 @@ it('SlackWatchComposerChip detects pasted Slack link and starts watching in one 
       />,
     )
   })
-  await act(async () => { await Promise.resolve() })
 
-  expect(host.querySelector('[data-testid="slack-watch-composer-chip"]')?.textContent).toContain('#incidents')
+  expect(host.querySelector('[data-testid="slack-watch-composer-chip"]')?.textContent).toContain('Slack thread')
   const ongoingBtn = host.querySelector('[data-testid="slack-composer-watch-ongoing"]') as HTMLButtonElement
   await act(async () => ongoingBtn.click())
 
   expect(api.watchSlack).toHaveBeenCalledWith('project-1', expect.objectContaining({
     sessionId: 'chat-1',
     ongoing: true,
-    target: expect.objectContaining({ channel_id: 'C0CHAN0001', thread_ts: '1796284443.679519', label: '#incidents' }),
+    target: expect.objectContaining({ channel_id: 'C0CHAN0001', thread_ts: '1796284443.679519', link: 'https://example.slack.com/archives/C0CHAN0001/p1796284443679519' }),
   }))
-  expect(onStarted).toHaveBeenCalledWith('https://example.slack.com/archives/C0CHAN0001/p1796284443679519', '#incidents')
+  expect(onStarted).toHaveBeenCalledWith('https://example.slack.com/archives/C0CHAN0001/p1796284443679519', 'Slack thread')
 })
 
 it('ReplySlackReadOffers starts a 1-click watch for a Slack thread read during the turn', async () => {

@@ -126,8 +126,8 @@ it('marks an agent unread from its actions menu without opening the chat', async
   expect(host.querySelector('[title="Mark as unread"]')).toBeNull()
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="More for Second"]')!.click())
   // "Remove agent…" lives here, last, not in the agent's top menu (owner, 20 Nov).
-  expect([...host.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(['Watch Slack…', 'Mark as unread', 'Fork chat', 'Remove agent…'])
-  const unread = [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent === 'Mark as unread')!
+  expect([...host.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(['Mark as unread', 'Fork chat', 'Remove agent…'])
+  const unread = host.querySelector<HTMLButtonElement>('[role="menuitem"]')!
   expect(unread.textContent).toBe('Mark as unread')
   await act(async () => unread.click())
   expect(f.markUnread).toHaveBeenCalledWith('b')

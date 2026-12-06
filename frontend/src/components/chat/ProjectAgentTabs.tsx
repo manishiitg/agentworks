@@ -31,6 +31,7 @@ import { openCrewAccess, openCrewAskThread, useCrewAsking, useCrewLivesOnMac, us
 import { agentSetupForTab, createOnlineAgent, forgetOnlineProjects, teamAgentForTab, teamChanged, teamFailure, useTeamTab } from '../../products/work/teamApi'
 import type { ChatTabPillProps } from './ChatTabPill'
 import { AgentHeaderLine, useCrewAgentsStore, useOpenAgentStore, type CrewAgentActions, type CrewAgentRow, type CrewClosedAgent } from './AgentCard'
+import { WATCH_SLACK_CHAT_PROMPT } from './SlackWatchPicker'
 import { agentMessagePrompt } from './AgentMessageFrom'
 import { agentTeamShareFromRow } from './AgentInTeamMark'
 import { useChatRuntimeActivity } from '../../hooks/useChatRuntimeActivity'
@@ -331,13 +332,12 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
         // Bots live on the server (#4545); the server checks the agent is yours.
         bot: !isLocalDeployment() && canControl(tab) && tab.metadata?.agentProfileWorkspace && tab.metadata?.agentProfileConversationKey
           ? { workspace: tab.metadata.agentProfileWorkspace, agentKey: tab.metadata.agentProfileConversationKey, ask: (message: string) => { sendToTab(tab.tabId, message) } } : undefined,
-        // Owner's project agents can watch Slack DMs/threads directly from the header menu (#5963).
-        slackWatch: surface === 'work' && placeProject && canControl(tab)
-          ? (() => {
-            const key = sideChatKey(tab)
-            const chatId = key && key.includes(':chat:') ? key.slice(key.lastIndexOf(':chat:') + 6) : undefined
-            return { projectId: placeProject, sessionId: tab.sessionId || listedFor(tab)?.session_id || undefined, chatId }
-          })()
+        // Chat-first Watch Slack handoff (#5985); active pill still reflects live watches (#5963).
+        onWatchSlack: surface === 'work' && placeProject && canControl(tab)
+          ? () => { sendToTab(tab.tabId, WATCH_SLACK_CHAT_PROMPT) }
+          : undefined,
+        slackWatchSession: surface === 'work' && placeProject && canControl(tab)
+          ? { projectId: placeProject, sessionId: tab.sessionId || listedFor(tab)?.session_id || undefined }
           : undefined,
       },
     }
@@ -372,6 +372,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       forkParent: key && ownedSideChat && onForkParent ? (parentKey, makeWorker) => onForkParent(key, parentKey, makeWorker) : undefined,
       setWorker: key && ownedSideChat && onSetWorker && listedFor(tab)?.forked_from && listedFor(tab)?.session_id ? on => onSetWorker(key, listedFor(tab)!.session_id, on) : undefined,
       setSidebarHidden: surface === 'work' && key && ownedSideChat && onSetSidebarHidden ? hidden => { void saveSidebarHidden(key, hidden) } : undefined,
+      watchSlack: surface === 'work' && placeProject && isAgentTab(tab) && canControl(tab) ? () => { sendToTab(tab.tabId, WATCH_SLACK_CHAT_PROMPT) } : undefined,
     }
   }
   // The left menu and shortcuts keep the saved order regardless of selection. Cmd/Ctrl+1..5 and the arrows
