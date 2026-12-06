@@ -10,7 +10,9 @@ import (
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 type accessibleProjectIdentity struct {
@@ -52,6 +54,7 @@ func listAccessibleCrewProjects(ctx context.Context, userID, query string) ([]ma
 
 // listCrewProjectsForOwner lists one owner's Crew projects as seen by userID.
 func listCrewProjectsForOwner(ctx context.Context, userID, ownerID, query string) ([]map[string]interface{}, error) {
+	ctx = crewroot.EnsureReadResolver(ctx, fsutil.WorkspaceDocsRoot())
 	product := crewProduct
 	root := agentProfileRuntimeWorkspace(ownerID, product.ProjectsRoot)
 	store := defaultProductProjectStore()

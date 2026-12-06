@@ -3,11 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,6 +19,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	workspaceutils "github.com/manishiitg/coding-agent-loop/workspace/utils"
 )
 
@@ -141,7 +145,8 @@ func (x *workflowManifestIndex) discover(ctx context.Context, freshness time.Dur
 	if err != nil {
 		return nil, err
 	}
-	full := !x.built || now.Sub(x.fullAt) >= manifestIndexFullReadInterval || manifestDirtyAll.Swap(false)
+	dirtyAll := manifestDirtyAll.Swap(false)
+	full := !x.built || now.Sub(x.fullAt) >= manifestIndexFullReadInterval || dirtyAll
 
 	next := make(map[string]manifestIndexEntry, len(folders))
 	order := make([]string, 0, len(folders))
@@ -240,12 +245,13 @@ func listWorkflowFoldersWithManifestStamps(ctx context.Context) ([]string, map[s
 	if len(bindings) > 0 && colocatedWorkspace() {
 		autoStamp, hasAutoStamp = crewPanelAutomationStamp(ctx)
 	}
+	ctx = crewroot.EnsureReadResolver(ctx, fsutil.WorkspaceDocsRoot())
 	for _, binding := range bindings {
 		if binding.Kind == "script" {
 			if !slices.Contains(folders, binding.Root) {
 				folders = append(folders, binding.Root)
 			}
-			stamps[binding.Root] = crewScriptManifestStamp(binding, autoStamp, hasAutoStamp)
+			stamps[binding.Root] = crewScriptManifestStamp(ctx, binding, autoStamp, hasAutoStamp)
 		}
 	}
 	return folders, stamps, nil
@@ -255,46 +261,58 @@ func listWorkflowFoldersWithManifestStamps(ctx context.Context) ([]string, map[s
 // script manifest on a colocated workspace. Without a known stamp, every 5s
 // discovery expiry re-read every script's script.json and parent Crew manifest
 // while holding workflowManifests.mu.
-func crewScriptManifestStamp(binding crewExecutableBinding, autoStamp string, hasAutoStamp bool) manifestStamp {
+func crewScriptManifestStamp(ctx context.Context, binding crewExecutableBinding, autoStamp string, hasAutoStamp bool) manifestStamp {
 	if !hasAutoStamp || !colocatedWorkspace() {
 		return manifestStamp{present: true}
 	}
 	docs := fsutil.WorkspaceDocsRoot()
-	fileToken := func(virtual string, required bool) (string, int64, bool) {
-		physical, err := workspaceutils.ResolveUserPath(docs, virtual, "")
+	resolver, _, _ := crewroot.ReadResolverForContext(ctx, docs)
+	var automationDir string
+	fileToken := func(virtual string, required bool) (string, int64, string, bool) {
+		physical, err := workspaceutils.ResolveUserPathWithResolver(docs, virtual, "", resolver)
 		if err != nil {
-			return "", 0, false
+			if !required && automationDir != "" && errors.Is(err, crewroot.ErrCrewFolderMissing) {
+				if info, statErr := os.Stat(automationDir); statErr == nil && info.IsDir() {
+					if ct, ok := hotChangeTime(info); ok {
+						return fmt.Sprintf("d:%d:%d:%d", info.ModTime().UnixNano(), ct[0], ct[1]), 0, "", true
+					}
+				}
+			}
+			return "", 0, "", false
 		}
 		st, state := statHotDocument(physical)
 		switch state {
 		case hotPresent:
 			ct, ok := hotChangeTime(st.file)
 			if !ok {
-				return "", 0, false
+				return "", 0, "", false
 			}
-			return fmt.Sprintf("p:%d:%d:%d:%d", st.file.Size(), st.file.ModTime().UnixNano(), ct[0], ct[1]), st.file.Size(), true
+			return fmt.Sprintf("p:%d:%d:%d:%d", st.file.Size(), st.file.ModTime().UnixNano(), ct[0], ct[1]), st.file.Size(), physical, true
 		case hotMissing:
 			if required {
-				return "", 0, false
+				return "", 0, "", false
 			}
 			ct, ok := hotChangeTime(st.file)
 			if !ok {
-				return "", 0, false
+				return "", 0, "", false
 			}
-			return fmt.Sprintf("m:%d:%d:%d", st.file.ModTime().UnixNano(), ct[0], ct[1]), 0, true
+			return fmt.Sprintf("m:%d:%d:%d", st.file.ModTime().UnixNano(), ct[0], ct[1]), 0, physical, true
 		default:
-			return "", 0, false
+			return "", 0, "", false
 		}
 	}
-	scriptTok, scriptSize, ok := fileToken(path.Join(binding.Root, "code/script.json"), true)
+	scriptTok, scriptSize, scriptPhysical, ok := fileToken(path.Join(binding.Root, "code/script.json"), true)
 	if !ok {
 		return manifestStamp{present: true}
 	}
-	productTok, _, ok := fileToken(path.Join(binding.CrewRoot, "product.json"), false)
+	// scriptPhysical is <automation>/code/<id>/script.json; if .agentworks/settings/
+	// has not been created yet, stamp <automation> so creating settings/ invalidates.
+	automationDir = filepath.Dir(filepath.Dir(filepath.Dir(scriptPhysical)))
+	productTok, _, _, ok := fileToken(path.Join(binding.CrewRoot, "product.json"), false)
 	if !ok {
 		return manifestStamp{present: true}
 	}
-	runtimeTok, _, ok := fileToken(path.Join(binding.CrewRoot, "workflow.json"), false)
+	runtimeTok, _, _, ok := fileToken(path.Join(binding.CrewRoot, "workflow.json"), false)
 	if !ok {
 		return manifestStamp{present: true}
 	}

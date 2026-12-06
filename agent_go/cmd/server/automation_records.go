@@ -54,15 +54,31 @@ var automationRecords struct {
 // automationRecordPath returns the physical file a workspace path names when
 // that path is an automation record kept in the database.
 func automationRecordPath(file string) (string, bool) {
+	return automationRecordPathWithContext(context.Background(), file, false)
+}
+
+// automationRecordPathWithContext resolves an automation record path. When
+// readOnly is true, it reuses any request-scoped read-only Resolver without
+// provisioning folders; writes keep full provisioning via NewResolver.
+func automationRecordPathWithContext(ctx context.Context, file string, readOnly bool) (string, bool) {
 	file = strings.Trim(path.Clean("/"+strings.TrimSpace(file)), "/")
 	if !automationRecordNames[path.Base(file)] || !colocatedWorkspace() {
 		return "", false
 	}
 	docs := fsutil.WorkspaceDocsRoot()
+	var (
+		q   *crewroot.Resolver
+		err error
+	)
+	if readOnly {
+		q, _, err = crewroot.ReadResolverForContext(ctx, docs)
+	} else {
+		q, err = crewroot.NewResolver(docs)
+	}
 	parts := strings.Split(file, "/")
 	if len(parts) == 3 && parts[0] == "Workflow" && !strings.HasPrefix(parts[1], ".") {
-		physical, err := workspaceutils.ResolveUserPath(docs, file, "")
-		if err != nil {
+		physical, resolveErr := workspaceutils.ResolveUserPathWithResolver(docs, file, "", q)
+		if resolveErr != nil {
 			return "", false
 		}
 		return physical, true // a Goal or Relay outside any Crew
@@ -70,7 +86,7 @@ func automationRecordPath(file string) (string, bool) {
 	// Resolve and check the Crew root using a single crewroot.Resolver so
 	// rootsForOperation (EvalSymlinks + ReadSync + Lstat) runs once instead of
 	// twice (ResolveUserPath + crewroot.Reverse).
-	if q, err := crewroot.NewResolver(docs); err == nil {
+	if err == nil && q != nil {
 		if physical, bound, resolveErr := q.Resolve(file); resolveErr == nil && bound {
 			if len(parts) >= 2 && strings.EqualFold(parts[0], "Crew") {
 				if roots, ok, lookupErr := q.Lookup(file); lookupErr == nil && ok {
@@ -87,12 +103,19 @@ func automationRecordPath(file string) (string, bool) {
 			return physical, true
 		}
 	}
-	physical, err := workspaceutils.ResolveUserPath(docs, file, "")
-	if err != nil {
+	physical, resolveErr := workspaceutils.ResolveUserPathWithResolver(docs, file, "", q)
+	if resolveErr != nil {
 		return "", false
 	}
-	_, roots, bound, err := crewroot.Reverse(docs, physical)
-	if err != nil || !bound || roots.SettingsDir() == "" || !crewroot.Within(roots.SettingsDir(), physical) {
+	if err == nil && q != nil {
+		_, roots, bound, revErr := q.Reverse(physical)
+		if revErr != nil || !bound || roots.SettingsDir() == "" || !crewroot.Within(roots.SettingsDir(), physical) {
+			return "", false
+		}
+		return physical, true
+	}
+	_, roots, bound, revErr := crewroot.Reverse(docs, physical)
+	if revErr != nil || !bound || roots.SettingsDir() == "" || !crewroot.Within(roots.SettingsDir(), physical) {
 		return "", false
 	}
 	return physical, true
@@ -283,7 +306,7 @@ func currentAutomationRowLocked(ctx context.Context, db *sql.DB, file, physical 
 // handled is false for any other path, or while the record's folder does not
 // exist (the workspace then answers as it always did).
 func readAutomationRecord(ctx context.Context, file string) (content string, found, handled bool, err error) {
-	physical, ok := automationRecordPath(file)
+	physical, ok := automationRecordPathWithContext(ctx, file, true)
 	if !ok {
 		return "", false, false, nil
 	}
@@ -308,7 +331,7 @@ func readAutomationRecord(ctx context.Context, file string) (content string, fou
 // record. handled is false where readAutomationRecord would not answer: the
 // workspace then creates the folder and file, and the next read moves it in.
 func writeAutomationRecord(ctx context.Context, file string, content *string) (bool, error) {
-	physical, ok := automationRecordPath(file)
+	physical, ok := automationRecordPathWithContext(ctx, file, false)
 	if !ok {
 		return false, nil
 	}

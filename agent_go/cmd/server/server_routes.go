@@ -33,6 +33,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 
 	// API routes
 	apiRouter := router.PathPrefix("/api").Subrouter()
+	apiRouter.Use(api.crewRootRequestMiddleware)
 	apiRouter.Use(api.apiRequestLogMiddleware)
 	apiRouter.Use(agentBridgeAPIMiddleware)
 	apiRouter.Use(api.crewChatRelayMiddleware)

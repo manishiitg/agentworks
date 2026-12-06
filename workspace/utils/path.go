@@ -206,9 +206,26 @@ func IsPerUserPath(relPath string) bool {
 // Per-user folders (Chats/, Downloads/) are routed to _users/{userID}/.
 // Shared folders (skills/, Workflow/, etc.) resolve to docsDir directly.
 func ResolveUserPath(docsDir, requestedPath, userID string) (string, error) {
+	return ResolveUserPathWithResolver(docsDir, requestedPath, userID, nil)
+}
+
+// ResolveUserPathWithResolver resolves a requested path using an optional
+// request-scoped crewroot.Resolver. When resolver is nil, it falls back to
+// crewroot.Resolve. Per-file containment checks always run on the final path.
+func ResolveUserPathWithResolver(docsDir, requestedPath, userID string, resolver *crewroot.Resolver) (string, error) {
 	cleanPath := SanitizeInputPath(requestedPath, docsDir)
-	if resolved, bound, err := crewroot.Resolve(docsDir, cleanPath); bound || err != nil {
-		return resolved, err
+	var (
+		crewResolved string
+		bound        bool
+		err          error
+	)
+	if resolver != nil {
+		crewResolved, bound, err = resolver.Resolve(cleanPath)
+	} else {
+		crewResolved, bound, err = crewroot.Resolve(docsDir, cleanPath)
+	}
+	if bound || err != nil {
+		return crewResolved, err
 	}
 
 	var resolved string

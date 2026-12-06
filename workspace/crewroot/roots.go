@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 const FilesSegment = "_files"
@@ -73,21 +74,29 @@ func records() (map[string]Record, error) {
 var ErrCrewFolderMissing = fmt.Errorf("the project folder no longer exists: %w", fs.ErrNotExist)
 
 func unchangedDirectory(dir string, allowMissing bool) error {
+	_, err := unchangedDirectoryExists(dir, allowMissing)
+	return err
+}
+
+// unchangedDirectoryExists verifies dir (or, when allowMissing is true, its
+// nearest existing ancestor) is a real directory with no symlink along its path.
+// It returns exists=true only when dir itself existed on disk and passed.
+func unchangedDirectoryExists(dir string, allowMissing bool) (bool, error) {
 	for current := dir; ; current = filepath.Dir(current) {
 		info, err := os.Lstat(current)
 		if err == nil {
 			real, evalErr := filepath.EvalSymlinks(current)
 			if evalErr != nil || real != current || !info.IsDir() {
-				return fmt.Errorf("the project folder is unavailable or has changed; restore its original folder")
+				return false, fmt.Errorf("the project folder is unavailable or has changed; restore its original folder")
 			}
-			return nil
+			return current == dir, nil
 		}
 		if !allowMissing && os.IsNotExist(err) {
 			// A deleted Crew still in the registry: its files are simply not there (#4105).
-			return ErrCrewFolderMissing
+			return false, ErrCrewFolderMissing
 		}
 		if !allowMissing || !os.IsNotExist(err) || filepath.Dir(current) == current {
-			return fmt.Errorf("the project folder is unavailable or has changed; restore its original folder")
+			return false, fmt.Errorf("the project folder is unavailable or has changed; restore its original folder")
 		}
 	}
 }
@@ -100,11 +109,45 @@ func PrivateRoot(docs, id string) (string, error) {
 	return filepath.Join(docs, filepath.FromSlash(PrivateDirectory), id), nil
 }
 
+func (q *Resolver) resolveRealDocs() (string, error) {
+	q.mu.Lock()
+	cached := q.realDocs
+	q.mu.Unlock()
+	if cached != "" {
+		return cached, nil
+	}
+	realDocs, err := filepath.EvalSymlinks(q.docs)
+	if err != nil {
+		return "", err
+	}
+	q.mu.Lock()
+	q.realDocs = realDocs
+	q.mu.Unlock()
+	return realDocs, nil
+}
+
+func (q *Resolver) recordUnchanged(dir string) {
+	q.mu.Lock()
+	if q.unchangedOK == nil {
+		q.unchangedOK = make(map[string]bool)
+	}
+	q.unchangedOK[dir] = true
+	if q.realRoots == nil {
+		q.realRoots = make(map[string]string)
+	}
+	q.realRoots[dir] = dir
+	q.mu.Unlock()
+}
+
 func rootsForOperation(docs string, r Record, allowMissing bool) (Roots, error) {
+	return (&Resolver{docs: docs, allowMissing: allowMissing}).rootsForOperation(r)
+}
+
+func (q *Resolver) rootsForOperation(r Record) (Roots, error) {
 	if r.Product != "work" || r.Owner == "" || r.Folder == "" || strings.ContainsAny(r.Folder, "/\\") || strings.HasPrefix(r.Folder, ".") {
 		return Roots{}, fmt.Errorf("invalid project binding")
 	}
-	realDocs, err := filepath.EvalSymlinks(docs)
+	realDocs, err := q.resolveRealDocs()
 	if err != nil {
 		return Roots{}, err
 	}
@@ -128,20 +171,32 @@ func rootsForOperation(docs string, r Record, allowMissing bool) (Roots, error) 
 	if sync != nil && sync.Side == "server" && sync.SplitFiles {
 		files = filepath.Join(files, FilesSegment)
 	}
-	for _, dir := range []string{files, resources} {
-		if err := unchangedDirectory(dir, allowMissing); err != nil {
+	dirs := []string{files}
+	if resources != files {
+		dirs = append(dirs, resources)
+	}
+	for _, dir := range dirs {
+		crewrootMetrics.unchangedChecked.Add(1)
+		exists, err := unchangedDirectoryExists(dir, q.allowMissing)
+		if err != nil {
 			return Roots{}, err
+		}
+		if exists {
+			q.recordUnchanged(dir)
 		}
 	}
 	// The private root holds only chats and program runtime (PLAT-746-924), so a
 	// Crew may not have one yet: it is made on first use, like .agentworks.
-	if _, statErr := os.Lstat(private); os.IsNotExist(statErr) && !allowMissing {
+	if _, statErr := os.Lstat(private); os.IsNotExist(statErr) && !q.allowMissing {
 		if _, err := EnsurePrivateRoot(realDocs, r.ID, files); err != nil {
 			return Roots{}, err
 		}
 	}
-	if err := unchangedDirectory(private, allowMissing); err != nil {
+	crewrootMetrics.unchangedChecked.Add(1)
+	if exists, err := unchangedDirectoryExists(private, q.allowMissing); err != nil {
 		return Roots{}, err
+	} else if exists {
+		q.recordUnchanged(private)
 	}
 	if r.DatabaseRoot != "" {
 		parts := strings.Split(r.DatabaseRoot, "/")
@@ -157,7 +212,7 @@ func rootsForOperation(docs string, r Record, allowMissing bool) (Roots, error) 
 		automation = resources
 	}
 	out := Roots{DatabaseRoot: r.DatabaseRoot, ID: r.ID, Owner: r.Owner, Virtual: "Crew/" + r.Folder, Files: files, Resources: resources, Private: private, Automation: automation, Local: r.LocalRoot != ""}
-	if !allowMissing {
+	if !q.allowMissing {
 		if err := out.EnsureAutomation(); err != nil {
 			return Roots{}, err
 		}
@@ -179,10 +234,13 @@ type reverseEntry struct {
 }
 
 // Resolver keeps resolved roots within one request. Registry records come from
-// an immutable, stat-validated snapshot; each path still receives current root
-// and containment checks.
+// an immutable, stat-validated snapshot; each path still receives current
+// per-file containment checks. Resolver is safe for concurrent use by
+// goroutines sharing one request context.
 type Resolver struct {
+	mu           sync.Mutex
 	docs         string
+	realDocs     string
 	records      map[string]Record
 	roots        map[string]Roots
 	execCache    map[string]cachedExecutable
@@ -223,12 +281,22 @@ func NewReadResolver(docs string) (*Resolver, error) {
 }
 
 func (q *Resolver) root(rec Record) (Roots, error) {
-	if r, ok := q.roots[rec.ID]; ok {
+	q.mu.Lock()
+	r, ok := q.roots[rec.ID]
+	q.mu.Unlock()
+	if ok {
+		crewrootMetrics.rootsReused.Add(1)
 		return r, nil
 	}
-	r, err := rootsForOperation(q.docs, rec, q.allowMissing)
+	crewrootMetrics.rootsLoaded.Add(1)
+	r, err := q.rootsForOperation(rec)
 	if err == nil {
+		q.mu.Lock()
+		if q.roots == nil {
+			q.roots = make(map[string]Roots)
+		}
 		q.roots[rec.ID] = r
+		q.mu.Unlock()
 	}
 	return r, err
 }
@@ -344,58 +412,71 @@ func ResolveContained(root, rel string) (string, error) {
 }
 
 func (q *Resolver) resolveContained(root, rel string) (string, error) {
+	target, _, err := q.resolveContainedWithReal(root, rel)
+	return target, err
+}
+
+func (q *Resolver) resolveContainedWithReal(root, rel string) (string, string, error) {
 	target := root
 	if rel != "" {
 		target = filepath.Join(root, filepath.FromSlash(rel))
 	}
 	if !Within(root, target) {
-		return "", fmt.Errorf("path leaves the project folder")
+		return "", "", fmt.Errorf("path leaves the project folder")
 	}
+	q.mu.Lock()
 	realRoot, ok := q.realRoots[root]
+	q.mu.Unlock()
 	if !ok {
 		var err error
 		realRoot, err = filepath.EvalSymlinks(root)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
+		q.mu.Lock()
 		if q.realRoots == nil {
 			q.realRoots = make(map[string]string)
 		}
 		q.realRoots[root] = realRoot
+		q.mu.Unlock()
 	}
 	current := target
 	for {
 		if _, err := os.Lstat(current); err == nil {
 			real, err := filepath.EvalSymlinks(current)
 			if err != nil || !Within(realRoot, real) {
-				return "", fmt.Errorf("path links outside the project folder")
+				return "", "", fmt.Errorf("path links outside the project folder")
 			}
-			return target, nil
+			return target, real, nil
 		} else if !os.IsNotExist(err) {
-			return "", err
+			return "", "", err
 		}
 		if current == root {
-			return "", fmt.Errorf("project folder is unavailable")
+			return "", "", fmt.Errorf("project folder is unavailable")
 		}
 		current = filepath.Dir(current)
 	}
 }
 
 func (q *Resolver) checkUnchanged(root string) error {
-	if q.unchangedOK[root] {
+	q.mu.Lock()
+	ok := q.unchangedOK[root]
+	q.mu.Unlock()
+	if ok {
+		crewrootMetrics.unchangedReused.Add(1)
 		return nil
 	}
+	crewrootMetrics.unchangedChecked.Add(1)
 	if err := unchangedDirectory(root, false); err != nil {
 		return err
 	}
-	if q.unchangedOK == nil {
-		q.unchangedOK = make(map[string]bool)
-	}
-	q.unchangedOK[root] = true
+	q.recordUnchanged(root)
 	return nil
 }
 
 func (q *Resolver) initReverseIndex() error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
 	if q.revBuilt {
 		return nil
 	}
@@ -425,10 +506,38 @@ func (q *Resolver) initReverseIndex() error {
 	return nil
 }
 
+func checkNoParentTraversal(virtual string) error {
+	for _, part := range strings.Split(filepath.ToSlash(virtual), "/") {
+		if part == ".." {
+			return fmt.Errorf("path leaves the project folder")
+		}
+	}
+	return nil
+}
+
+func mayBeCrewOrExecutableVirtual(virtual string) bool {
+	slash := filepath.ToSlash(virtual)
+	first, rest, ok := strings.Cut(slash, "/")
+	if !ok || rest == "" {
+		return false
+	}
+	if first == "Workflow" {
+		second, _, _ := strings.Cut(rest, "/")
+		return second != "" && !strings.HasPrefix(second, ".")
+	}
+	return strings.EqualFold(first, "Crew")
+}
+
 // Resolve translates only a registered virtual path. A private manifest is
 // never taken from a similarly named file in the person's selected folder.
 func Resolve(docs, virtual string) (string, bool, error) {
 	if filepath.IsAbs(virtual) {
+		return "", false, nil
+	}
+	if err := checkNoParentTraversal(virtual); err != nil {
+		return "", false, err
+	}
+	if !mayBeCrewOrExecutableVirtual(virtual) {
 		return "", false, nil
 	}
 	q, err := NewResolver(docs)
@@ -442,11 +551,17 @@ func (q *Resolver) Resolve(virtual string) (string, bool, error) {
 	if filepath.IsAbs(virtual) {
 		return "", false, nil
 	}
-	for _, part := range strings.Split(filepath.ToSlash(virtual), "/") {
-		if part == ".." {
-			return "", false, fmt.Errorf("path leaves the project folder")
-		}
+	if err := checkNoParentTraversal(virtual); err != nil {
+		return "", false, err
 	}
+	if !mayBeCrewOrExecutableVirtual(virtual) {
+		return "", false, nil
+	}
+	crewrootMetrics.resolves.Add(1)
+	if q.allowMissing {
+		crewrootMetrics.readOnlyResolves.Add(1)
+	}
+	maybeLogCrewrootBatch()
 	if p, found, err := q.resolveExecutable(virtual); found || err != nil {
 		return p, found, err
 	}
@@ -476,24 +591,10 @@ func (q *Resolver) Resolve(virtual string) (string, bool, error) {
 	if err := q.checkUnchanged(root); err != nil {
 		return "", true, err
 	}
-	path, err := q.resolveContained(root, rel)
+	path, realTarget, err := q.resolveContainedWithReal(root, rel)
 	if err == nil && r.Local && r.SeparateFiles() && root == r.Files {
-		for existing := path; ; existing = filepath.Dir(existing) {
-			if _, statErr := os.Lstat(existing); statErr == nil {
-				real, evalErr := filepath.EvalSymlinks(existing)
-				if evalErr != nil {
-					return "", true, evalErr
-				}
-				if Within(r.Resources, real) {
-					return "", true, fmt.Errorf("use the project resource paths for .agentworks files")
-				}
-				break
-			} else if !os.IsNotExist(statErr) {
-				return "", true, statErr
-			}
-			if existing == root {
-				break
-			}
+		if Within(r.Resources, realTarget) {
+			return "", true, fmt.Errorf("use the project resource paths for .agentworks files")
 		}
 	}
 	return path, true, err
@@ -513,13 +614,19 @@ func (q *Resolver) Reverse(physical string) (string, Roots, bool, error) {
 	if err := q.initReverseIndex(); err != nil {
 		return "", Roots{}, true, err
 	}
-	if len(q.revEntries) == 0 {
+	q.mu.Lock()
+	revEntries := q.revEntries
+	revHasLocal := q.revHasLocal
+	revCrewBase := q.revCrewBase
+	revPrivBase := q.revPrivBase
+	q.mu.Unlock()
+	if len(revEntries) == 0 {
 		return "", Roots{}, false, nil
 	}
-	if !q.revHasLocal && !Within(q.revCrewBase, physical) && !Within(q.revPrivBase, physical) {
+	if !revHasLocal && !Within(revCrewBase, physical) && !Within(revPrivBase, physical) {
 		return "", Roots{}, false, nil
 	}
-	for _, entry := range q.revEntries {
+	for _, entry := range revEntries {
 		if !Within(entry.managed, physical) && !Within(entry.private, physical) && (entry.localRoot == "" || !Within(entry.localRoot, physical)) {
 			continue
 		}
@@ -604,7 +711,16 @@ func PrivateStateFor(physical string) (string, bool, error) {
 // ScopeRoot chooses the physical editor root for a validated relative request.
 // Resources and settings share a virtual identity, but never a physical root.
 func ScopeRoot(docs, virtual, rel string) (string, bool, error) {
-	if l, found, err := LookupExecutable(docs, virtual); found || err != nil {
+	q, err := NewResolver(docs)
+	if err != nil {
+		return "", false, err
+	}
+	return q.ScopeRoot(virtual, rel)
+}
+
+// ScopeRoot resolves the physical editor root using this request's Resolver.
+func (q *Resolver) ScopeRoot(virtual, rel string) (string, bool, error) {
+	if l, found, err := q.LookupExecutable(virtual); found || err != nil {
 		if err != nil {
 			return "", found, err
 		}
@@ -617,7 +733,7 @@ func ScopeRoot(docs, virtual, rel string) (string, bool, error) {
 			}
 		}
 	}
-	r, bound, err := Lookup(docs, virtual)
+	r, bound, err := q.Lookup(virtual)
 	if err != nil || !bound {
 		return "", bound, err
 	}
@@ -636,15 +752,28 @@ func ScopeRoot(docs, virtual, rel string) (string, bool, error) {
 // records (.agentworks/settings/) are a blocked write for every Crew grant, so
 // schedules, webhooks and functions change only through their tools.
 func NativeGrants(docs string, read, write []string) (reads, writes, blocked, blockedWrites []string) {
-	read = executableGrants(docs, read)
-	write = executableGrants(docs, write)
+	q, qErr := NewResolver(docs)
+	lookup := func(clean string) (Roots, bool, error) {
+		if qErr != nil {
+			return Roots{}, false, qErr
+		}
+		return q.Lookup(clean)
+	}
+	reverse := func(clean string) (string, Roots, bool, error) {
+		if qErr != nil {
+			return "", Roots{}, false, qErr
+		}
+		return q.Reverse(clean)
+	}
+	read = executableGrantsWithResolver(q, docs, read)
+	write = executableGrantsWithResolver(q, docs, write)
 	reads = append([]string(nil), read...)
 	protect := map[string]bool{}
 	for _, grant := range append(append([]string{}, read...), write...) {
 		clean := strings.TrimSuffix(grant, "/")
-		r, found, err := Lookup(docs, clean)
+		r, found, err := lookup(clean)
 		if filepath.IsAbs(clean) {
-			_, r, found, err = Reverse(docs, clean)
+			_, r, found, err = reverse(clean)
 		}
 		if err == nil && found && r.SettingsDir() != "" {
 			protect[r.SettingsDir()] = true
@@ -652,7 +781,7 @@ func NativeGrants(docs string, read, write []string) (reads, writes, blocked, bl
 	}
 	for _, grant := range read {
 		clean := strings.TrimSuffix(grant, "/")
-		if r, found, err := Lookup(docs, clean); err == nil && found && clean == r.Virtual {
+		if r, found, err := lookup(clean); err == nil && found && clean == r.Virtual {
 			for _, name := range []string{"db.sqlite", "db.sqlite-wal", "db.sqlite-shm", "db.sqlite-journal"} {
 				blocked = append(blocked, filepath.Join(r.Automation, "db", name))
 			}
@@ -662,13 +791,13 @@ func NativeGrants(docs string, read, write []string) (reads, writes, blocked, bl
 	caches := map[string]bool{}
 	for _, grant := range write {
 		clean := strings.TrimSuffix(grant, "/")
-		r, found, err := Lookup(docs, clean)
+		r, found, err := lookup(clean)
 		suffix := ""
 		if found && err == nil {
 			suffix = strings.TrimPrefix(strings.TrimPrefix(clean, r.Virtual), "/")
 		}
 		if filepath.IsAbs(clean) {
-			logical, roots, match, e := Reverse(docs, clean)
+			logical, roots, match, e := reverse(clean)
 			r, found, err = roots, match, e
 			if match && e == nil {
 				suffix = strings.TrimPrefix(strings.TrimPrefix(logical, r.Virtual), "/")
@@ -704,5 +833,8 @@ func NativeGrants(docs string, read, write []string) (reads, writes, blocked, bl
 		blockedWrites = append(blockedWrites, dir)
 	}
 	sort.Strings(blockedWrites)
+	if qErr == nil {
+		return reads, q.syncWriteGrants(writes), blocked, blockedWrites
+	}
 	return reads, SyncWriteGrants(docs, writes), blocked, blockedWrites
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 var agentWakeLastSlowScanLog atomic.Int64
@@ -230,7 +231,7 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 	}
 	appPresence := map[string]*agentLiveStream{}
 	wakePresence := map[string]*agentLiveStream{}
-	streamCtx, stop := context.WithCancel(r.Context())
+	streamCtx, stop := context.WithCancel(crewroot.WithoutReadResolver(r.Context()))
 	defer stop()
 	r = r.WithContext(streamCtx)
 	defer func() {
