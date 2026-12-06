@@ -59,7 +59,7 @@ const fileBase64=(file:File)=>new Promise<string>((resolve,reject)=>{const reade
 // copy: nothing is sent; the button copies copy(text) for the person to paste into an agent of their own.
 // onSent: every send starts its own conversation and its answer is shown by the caller (Quick answer's panel, in above).
 // prefill: words put in the box (Quick answer's "Ask <agent> this"); n changes each time.
-export function AgentAskThread({target,address,label,scope,thread='',enabled,sender,agent,children,answersAbove=false,top,chip,placeholder,wrap,onQuick,note,copy,onSent,above,prefill}:{target?:TeamTarget;address?:string;label:string;scope:string;thread?:string;enabled:boolean;sender?:string;agent?:AskAgentRuntime;children?:ReactNode;answersAbove?:boolean;top?:ReactNode;chip?:ReactNode;placeholder?:string;wrap?:(text:string)=>string;onQuick?:()=>void;note?:string;copy?:(text:string)=>string;onSent?:(inbox:string,text:string,message?:string)=>void;above?:ReactNode;prefill?:{text:string;n:number}}) {
+export function AgentAskThread({target,address,label,scope,thread='',enabled,sender,agent,children,answersAbove=false,top,lead,chip,placeholder,wrap,onQuick,note,copy,onSent,above,prefill}:{target?:TeamTarget;address?:string;label:string;scope:string;thread?:string;enabled:boolean;sender?:string;agent?:AskAgentRuntime;children?:ReactNode;answersAbove?:boolean;top?:ReactNode;lead?:ReactNode;chip?:ReactNode;placeholder?:string;wrap?:(text:string)=>string;onQuick?:()=>void;note?:string;copy?:(text:string)=>string;onSent?:(inbox:string,text:string,message?:string)=>void;above?:ReactNode;prefill?:{text:string;n:number}}) {
  const [threadScope,setThreadScope]=useState(scope)
  const [draft,setDraft]=useState(''),[error,setError]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false)
  const [replies,setReplies]=useState<Reply[]>([]),[inbox,setInbox]=useState('')
@@ -180,6 +180,7 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
      <ChatComposerControls>
       <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
        {!copy&&<ComposerAttachButton uploading={busy&&files.length>0} onAttach={()=>{if(admitted&&!running)picker.current?.click()}}/>}
+       {lead}
        {chip??(runtime&&<span title="This is their agent, so its AI is their choice" className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground"><CodingCliIcon provider={agent?.cli||agent?.engine} className="inline-flex h-3 w-3 shrink-0 items-center"/><span className="truncate">{runtime}</span></span>)}
       </span>
       <span className="flex shrink-0 items-center gap-1">
@@ -476,10 +477,11 @@ function buildCatchMeUpPrompt(person: string, name: string, address: string, wor
  ].filter(Boolean).join('\n')
 }
 
-/** The bottom of a teammate's agent view (owner, 6 Dec, #6003 Option A):
+/** The bottom of a teammate's agent view (owner, 6 Dec, #6003, #6059 Option 1A):
  * - Paired (online): direct live chat composer only.
- * - Shared with the Team (online): single Message <agent> box — no mode tabs.
- * - Offline & readable (with own In-team agent): automatically answers via your own agent without interrupting it. */
+ * - Readable with an own In-team agent: one box with an inline toggle, Ask my agent (default, the teammate's agent
+ *   is not disturbed) or Message <agent>.
+ * - Otherwise: single Message <agent> box. */
 export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const identity=useTeammateChatIdentity(tabId)
  const [pairEnded, setPairEnded] = useState<{ scope: string; message: string; revoked?: boolean; isPrivate?: boolean } | null>(null)
@@ -562,8 +564,8 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  if(!identity)return null
  const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,fork,sessionId}=identity
  const forkAction = fork ? <ForkTeammateAgent compact target={fork.target} agent={fork.agent} name={name} /> : undefined
- const hasComposerActions = Boolean((!identity.hidden && readable && ask.address) || (!canPairWrite && identity.inTeam && !identity.terminal && ask.target && agentId) || fork)
- const composerActions = hasComposerActions ? <TeammateComposerActions tabId={tabId} identity={identity} /> : undefined
+ const hasComposerActions = Boolean(!canPairWrite && identity.inTeam && !identity.terminal && ask.target && agentId)
+ const composerActions = hasComposerActions ? <TeammateComposerActions identity={identity} /> : undefined
  const todoBar = sessionId ? <TodoBar key={sessionId} sessionId={sessionId} busy={Boolean(working)} /> : undefined
  const canPairLive = Boolean(canPairWrite && !pairRevokedNow && online !== false && ask.target && agentId)
  if (canPairLive && ask.target && agentId) {
@@ -629,11 +631,13 @@ const quickAgentStorageKey = () => getAccountScopedStorageKey('agentworks:quick-
 
 export function TeammateAsk({target,address,name,person,where,online,enabled,scope,agent,quick,answersAbove,note,allowDirectAsk=true,quickRefresh=0,extraQuickAction,composerActions,todoBar}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string;allowDirectAsk?:boolean;quickRefresh?:number;extraQuickAction?:ReactNode;composerActions?:ReactNode;todoBar?:ReactNode}) {
  const offline=online===false,canQuick=!!quick?.agents.length
- // Owner decision (6 Dec, #6003 Option A): single input box with no mode tabs.
- // Online shared chats message the teammate's agent directly; offline readable chats automatically answer via your own agent.
+ // Owner decision (6 Dec, #6059 Option 1A, replacing #6003's online default): one box with an inline toggle.
+ // Ask my agent is the default whenever you have an own In-team agent and the chat is readable, so asking never
+ // interrupts the teammate's agent by accident; one click switches to Message <agent>.
  const [overrideMode,setOverrideMode]=useState<'agent'|'quick'|null>(null)
- useEffect(()=>{setOverrideMode(null)},[scope,offline,allowDirectAsk])
- const mode: 'agent' | 'quick' = !allowDirectAsk ? 'quick' : overrideMode ?? (canQuick && offline ? 'quick' : 'agent')
+ useEffect(()=>{setOverrideMode(null)},[scope,allowDirectAsk])
+ const mode: 'agent' | 'quick' = !allowDirectAsk ? 'quick' : overrideMode ?? (canQuick ? 'quick' : 'agent')
+ const canToggle=allowDirectAsk&&canQuick
  const [picked,setPicked]=useState(()=>{try{return localStorage.getItem(quickAgentStorageKey())||''}catch{return ''}})
  const helper=quick?.agents.find(row=>row.address===picked)||quick?.agents[0]
  const quickAgent=mode==='quick'?helper:undefined,isQuick=!!quickAgent
@@ -666,14 +670,19 @@ export function TeammateAsk({target,address,name,person,where,online,enabled,sco
   </select>
  </label>:undefined
  const quickOnlyUnavailable = !allowDirectAsk && !isQuick
- const placeholder=quickAgent?`Offline — ask your ${quickAgent.name} from what ${name} said earlier.`
+ const toggle=canToggle?<span role="radiogroup" aria-label="How to ask" className="inline-flex shrink-0 items-center rounded-md border border-border p-0.5 text-[11px]">
+  {([['quick','Ask my agent',`Your own agent answers from ${name}'s chat — ${name} isn't disturbed`],['agent',`Message ${name}`,`Sends your message to ${person ? `${person}'s ` : ''}${name}`]] as const).map(([value,text,title])=>
+   <button key={value} type="button" role="radio" aria-checked={mode===value} title={title} onClick={()=>setOverrideMode(value)} className={cn('max-w-40 truncate rounded px-1.5 py-0.5 leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',mode===value?'bg-muted font-medium text-foreground':'text-muted-foreground hover:text-foreground')}>{text}</button>)}
+ </span>:undefined
+ const placeholder=quickAgent?(offline?`Offline — ask your ${quickAgent.name} from what ${name} said earlier.`:`Ask your ${quickAgent.name} anything about ${name}'s chat — ${name} isn't disturbed.`)
   :quickOnlyUnavailable?`Messaging resumes when ${person || 'the owner'}'s Mac is back. Add an agent in this Team to ask from saved history meanwhile.`
   :offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers ${answersAbove?'in its chat above':'here'}.`
+ // The toggle and placeholder say who answers; a footer line only for states they can't show (#6059 dropped the Tip line).
  const footerNote = !allowDirectAsk
   ? (quickOnlyUnavailable ? `Messaging here resumes when ${person || 'the owner'}'s Mac is back. Add an agent in this Team to ask from saved history meanwhile.` : `Answered by your ${quickAgent?.name || 'agent'} from saved history — ${name} isn't disturbed.`)
-  : (!enabled?`You can't ask ${name} right now.`:offline&&!isQuick?`${where.charAt(0).toUpperCase()}${where.slice(1)} is offline. Your message reaches it when it's back.`:`Tip: Asking or summarizing from your own agent is more efficient — it has your full context and asks better questions.`)
+  : (!enabled?`You can't ask ${name} right now.`:offline&&!isQuick?`${where.charAt(0).toUpperCase()}${where.slice(1)} is offline. Your message reaches it when it's back.`:undefined)
  return <AgentAskThread target={target} address={quickAgent?quickAgent.address:(allowDirectAsk?address:undefined)} label={allowDirectAsk?`Ask ${name}`:`Ask about ${name}`} scope={scope} thread={quickAgent?`quick:${quickAgent.address}`:'agent'} enabled={allowDirectAsk?enabled:enabled&&isQuick} sender={quickAgent?quickAgent.name:name}
-  agent={isQuick||!allowDirectAsk?undefined:agent} answersAbove={allowDirectAsk&&!isQuick&&answersAbove} top={top} chip={chip} placeholder={placeholder} wrap={quickAgent&&quick?quick.prompt:undefined} onQuick={canQuick?()=>setOverrideMode('quick'):undefined} note={note}
+  agent={isQuick||!allowDirectAsk?undefined:agent} answersAbove={allowDirectAsk&&!isQuick&&answersAbove} top={top} lead={toggle} chip={chip} placeholder={placeholder} wrap={quickAgent&&quick?quick.prompt:undefined} onQuick={canQuick?()=>setOverrideMode('quick'):undefined} note={note}
   onSent={isQuick?sent:undefined} above={above} prefill={prefill}>
   {footerNote}
  </AgentAskThread>

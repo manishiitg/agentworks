@@ -71,14 +71,15 @@ it('identifies the observed person and Mac in one line and asks the agent direct
  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Stop your ask"]')!.click())
  expect(f.post).toHaveBeenLastCalledWith('/api/external/v1/call',expect.objectContaining({arguments:{action:'stop',inbox_id:'inbox-1',message_id:'m1'}}),expect.anything())
  expect(host.querySelector('[aria-label="Stop your ask"]')).toBeNull()
- // Option A (owner, 6 Dec, #6003): no composer mode tabs; online asks the agent directly, offline readable auto-uses your own agent.
+ // Option 1A (owner, 6 Dec, #6059): with an own In-team agent and a readable chat, the box defaults to Ask my agent,
+ // so a question never reaches the teammate's agent unless Message <agent> is picked.
  f.team.view.agents.push({id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'});f.team.view.reachable[0].chat_readable=true
  f.post.mockReset();f.post.mockResolvedValue({data:{inbox_id:'inbox-2',message_id:'m2',delivery:'delivered'}})
  await act(async()=>root.render(null));await render()
- expect(host.querySelector('[role="radiogroup"][aria-label="How to ask"]')).toBeNull()
- // When the teammate's agent goes offline, the same single box automatically routes through your own In-team agent.
- f.team.view.reachable[0].online=false
- await act(async()=>root.render(null));await render()
+ const radio=(label:string)=>[...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="How to ask"] [role="radio"]')].find(button=>button.textContent===label)!
+ expect(radio('Ask my agent').getAttribute('aria-checked')).toBe('true')
+ await act(async()=>radio('Message Peer agent').click());expect(radio('Message Peer agent').getAttribute('aria-checked')).toBe('true')
+ await act(async()=>radio('Ask my agent').click())
  await type('What did it work on last?')
  await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
  expect(f.post).toHaveBeenCalledWith('/api/external/v1/call',expect.objectContaining({arguments:expect.objectContaining({action:'ask',target:'agent:viewer/helper',message:expect.stringContaining('What did it work on last?')})}),expect.anything())
@@ -114,10 +115,11 @@ it('offers Fork only when the server allows it and shows a later Hidden refusal 
  f.team={target:{project:'remote-crew',connection:'saved',localProject:'crew'},view:{agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',in_team:true,chat_share:'agent'}]}}
  const request=vi.fn().mockResolvedValue({ok:false,json:async()=>({error:{message:"This chat is hidden. You can't fork it."}})})
  vi.stubGlobal('fetch',request)
- await act(async()=>root.render(<TeamAgentAsk tabId="watch"/>))
+ // Fork sits in the teammate header (#6059).
+ await act(async()=>root.render(<TeammateChatIdentity tabId="watch"/>))
  expect(host.querySelector('[aria-label="Fork Peer agent to my Mac"]')).toBeNull()
  f.team.view.agents[0]={...f.team.view.agents[0],can_fork:true}
- await act(async()=>root.render(<TeamAgentAsk tabId="watch" key="allowed"/>))
+ await act(async()=>root.render(<TeammateChatIdentity tabId="watch" key="allowed"/>))
  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Fork Peer agent to my Mac"]')!.click())
  expect(request).not.toHaveBeenCalled()
  const submit=()=>[...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button=>button.textContent==='Fork to my Mac')!

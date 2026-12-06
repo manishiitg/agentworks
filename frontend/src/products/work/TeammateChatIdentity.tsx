@@ -57,8 +57,8 @@ export function useTeammateChatIdentity(tabId?:string|null) {
 
 export type TeammateChatIdentityData = NonNullable<ReturnType<typeof useTeammateChatIdentity>>
 
-/** Pure identity header for a teammate's agent (owner, 6 Dec, #6003/#6012/#6014): back, avatar + never-squished name +
- * short status/subline, and conflict overlap chip only. Catch up · Pair · Fork sit right above the chat input. */
+/** Identity header for a teammate's agent (owner, 6 Dec, #6003/#6012/#6014/#6059): back, avatar + never-squished name +
+ * short status/purpose, conflict overlap chip, and Summarize · Fork at the right (reading this chat). Pair stays at the composer. */
 export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  const identity=useTeammateChatIdentity(tabId)
  const tabs=useChatStore(state=>state.chatTabs)
@@ -80,15 +80,14 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
   {project&&<button type="button" aria-label={back?`Back to ${back.name}`:'Back'} title={back?`Back to ${back.name}`:'Back'} onClick={()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project})} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
   <TeammateAgentIdentity identity={identity}/>
   {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch} hasOwnAgent={identity.own.length>0}/>}
+  {tabId&&<TeammateHeaderActions tabId={tabId} identity={identity}/>}
  </div>
 }
 
-/** Flat Summarize · Pair · Fork action strip matching TeamSidebarRowActions, rendered right above the chat input (#6014, #6018). */
-export function TeammateComposerActions({tabId,identity}:{tabId:string;identity:TeammateChatIdentityData}) {
+/** Summarize · Fork at the right of the teammate header (#6059): both read or copy this chat, never message it. */
+function TeammateHeaderActions({tabId,identity}:{tabId:string;identity:TeammateChatIdentityData}) {
  const canSummarize=!identity.hidden&&identity.readable&&Boolean(identity.ask.address)
- const canPair=!identity.canPairWrite&&identity.inTeam&&!identity.terminal&&Boolean(identity.ask.target)&&Boolean(identity.agentId)
- const canFork=Boolean(identity.fork)
- if(!canSummarize&&!canPair&&!canFork)return null
+ if(!canSummarize&&!identity.fork)return null
  const summarize=()=>{
   if(!identity.own.length||!identity.ask.target||!identity.ask.address){
    useChatStore.getState().addToast('Add one of your own agents to this Team to use Summarize.','info')
@@ -96,14 +95,20 @@ export function TeammateComposerActions({tabId,identity}:{tabId:string;identity:
   }
   window.dispatchEvent(new CustomEvent(CATCH_ME_UP_EVENT,{detail:{tabId}}))
  }
- return <>
-  {canSummarize&&<button type="button" onClick={summarize} aria-label={`Summarize ${identity.name}`} title={identity.own.length?`Your own agent reads and summarizes ${identity.person}'s ${identity.name} without disturbing it — for deeper follow-ups, ask from your own agent`:'Add one of your own agents to this Team to use Summarize'} className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-   <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0"/>
+ return <span className="ml-auto flex shrink-0 items-center gap-0.5">
+  {canSummarize&&<button type="button" onClick={summarize} aria-label={`Summarize ${identity.name}`} title={identity.own.length?`Your own agent reads and summarizes ${identity.person}'s ${identity.name} without disturbing it`:'Add one of your own agents to this Team to use Summarize'} className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+   <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0"/>
    <span>Summarize</span>
   </button>}
-  {canPair&&identity.ask.target&&identity.agentId&&<AskToPairButton compact target={identity.ask.target} agentId={identity.agentId} ownerName={identity.person} request={identity.pairRequest}/>}
   {identity.fork&&<ForkTeammateAgent target={identity.fork.target} agent={identity.fork.agent} name={identity.name} label="Fork" size="xs"/>}
- </>
+ </span>
+}
+
+/** Pair by the chat input (#6014, #6059): the only action left at the composer; Summarize and Fork sit in the header. */
+export function TeammateComposerActions({identity}:{identity:TeammateChatIdentityData}) {
+ const canPair=!identity.canPairWrite&&identity.inTeam&&!identity.terminal&&Boolean(identity.ask.target)&&Boolean(identity.agentId)
+ if(!canPair||!identity.ask.target||!identity.agentId)return null
+ return <AskToPairButton compact target={identity.ask.target} agentId={identity.agentId} ownerName={identity.person} request={identity.pairRequest}/>
 }
 
 export function TeammateAgentIdentity({identity}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext}}) {
