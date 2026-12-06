@@ -298,6 +298,9 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 	log.Printf("[CREW_RELAY] desktop connect connection=%s crews=%d", connectionID, len(crews))
 	desktopRelayLive.Store(connectionID, true)
 	defer desktopRelayLive.Delete(connectionID)
+	// A reconnect may follow a brief offline window: force an immediate full Team sync round
+	// to pull missed changes and clear any saved offline error (#5886).
+	crewTeamWakeFor("", true)
 	var pairsMu sync.Mutex
 	followers := &desktopRelayFollowers{api: api, send: send, active: map[string]*desktopRelayFollower{}}
 	go func() {
