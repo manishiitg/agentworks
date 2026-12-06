@@ -1,10 +1,13 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"log"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -59,7 +62,8 @@ type workspaceGitCached struct {
 	repo             workspaceGitRepo
 	gitDir           string
 	common           string
-	changes, read    uint64 // fresh while read == changes
+	changes, read    uint64 // Changes view fresh while read == changes
+	snapshotChanges  uint64 // filesnapshots reuse token (excludes upstream refs/remotes)
 	at               time.Time
 	has              bool
 	ignored          map[string]bool // working-tree rel paths known gitignored and untracked
@@ -117,6 +121,40 @@ var workspaceGitPathIgnored = func(dir, rel string) bool {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "-C", dir, "check-ignore", "-q", "--", rel)
 	return cmd.Run() == nil
+}
+
+// workspaceGitPathsIgnored checks a batch of working-tree paths inside dir in a
+// single git check-ignore -z --stdin subprocess. Returned map contains true for
+// paths that are gitignored AND untracked. Any fatal error returns nil so
+// callers conservatively treat all paths in the batch as not ignored.
+var workspaceGitPathsIgnored = func(dir string, rels []string) map[string]bool {
+	if len(rels) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	var stdin bytes.Buffer
+	for _, rel := range rels {
+		stdin.WriteString(rel)
+		stdin.WriteByte(0)
+	}
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "check-ignore", "-z", "--stdin")
+	cmd.Stdin = &stdin
+	out, err := cmd.Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return map[string]bool{}
+		}
+		return nil
+	}
+	ignored := make(map[string]bool, len(rels))
+	for _, entry := range bytes.Split(out, []byte{0}) {
+		if len(entry) > 0 {
+			ignored[string(entry)] = true
+		}
+	}
+	return ignored
 }
 
 // workspaceGitDirIgnoredAndUntracked reports whether rel (a directory inside
@@ -244,104 +282,207 @@ func workspaceGitCloneRepo(repo workspaceGitRepo) workspaceGitRepo {
 // Gitignored, untracked working-tree writes (for example server logs or build caches inside a checkout)
 // are skipped so continuous background noise does not invalidate cached Git status or reply snapshots.
 func (w *workspaceGitWatch) note(name string, structural bool) {
-	name = filepath.Clean(name)
-	type ignoreProbe struct {
-		dir string
-		rel string
+	w.noteBatch([]crewTreeEvent{{name: name, structural: structural}})
+}
+
+// noteBatch processes a whole watcher batch under one lock and batches any
+// uncached git check-ignore probes into one subprocess per still-unmarked repo.
+func (w *workspaceGitWatch) noteBatch(events []crewTreeEvent) {
+	if len(events) == 0 {
+		return
 	}
-	var probes []ignoreProbe
+	started := time.Now()
+	markedStatus := make(map[string]bool)
+	markedSnap := make(map[string]bool)
+	probesByRepo := make(map[string]map[string]struct{})
+	var lastWidePath string
 
 	w.mu.Lock()
-	looseBumped := false
-	if structural {
-		if rel, err := filepath.Rel(w.root, name); err == nil && strings.Count(filepath.ToSlash(rel), "/") < workspaceGitListDepth {
-			w.listChanges++
-			w.looseChanges++
-			looseBumped = true
-		}
-	}
-	insideKnownRepo := false
-	marked := 0
-	for dir, c := range w.repos {
-		if workspaceGitUnder(name, dir) || (c.common != "" && workspaceGitUnder(name, c.common)) || (c.gitDir != "" && workspaceGitUnder(name, c.gitDir)) {
-			insideKnownRepo = true
-			if structural && !looseBumped && (name == dir || filepath.Base(name) == ".git") {
+	for _, ev := range events {
+		name := filepath.Clean(ev.name)
+		looseBumped := false
+		if ev.structural {
+			if rel, err := filepath.Rel(w.root, name); err == nil && strings.Count(filepath.ToSlash(rel), "/") < workspaceGitListDepth {
+				w.listChanges++
 				w.looseChanges++
 				looseBumped = true
 			}
 		}
-		if !workspaceGitChangeAffects(dir, c, name) {
-			continue
-		}
-		inGitMeta := (c.common != "" && workspaceGitUnder(name, c.common)) || (c.gitDir != "" && workspaceGitUnder(name, c.gitDir))
-		if inGitMeta {
-			base := filepath.Base(name)
-			if base == "index" || base == "exclude" || base == "config" {
-				c.clearIgnoreCache()
+		insideKnownRepo := false
+		evMarked := 0
+		for dir, c := range w.repos {
+			if workspaceGitUnder(name, dir) || (c.common != "" && workspaceGitUnder(name, c.common)) || (c.gitDir != "" && workspaceGitUnder(name, c.gitDir)) {
+				insideKnownRepo = true
+				if ev.structural && !looseBumped && (name == dir || filepath.Base(name) == ".git") {
+					w.looseChanges++
+					looseBumped = true
+				}
 			}
-			c.changes++
-			marked++
-			continue
+			affectsStatus, affectsSnap := workspaceGitChangeImpact(dir, c, name)
+			if !affectsStatus && !affectsSnap {
+				continue
+			}
+			inGitMeta := (c.common != "" && workspaceGitUnder(name, c.common)) || (c.gitDir != "" && workspaceGitUnder(name, c.gitDir))
+			if inGitMeta {
+				base := filepath.Base(name)
+				if base == "index" || base == "exclude" || base == "config" {
+					c.clearIgnoreCache()
+				}
+				if affectsStatus {
+					c.changes++
+					markedStatus[dir] = true
+					evMarked++
+				}
+				if affectsSnap {
+					c.snapshotChanges++
+					markedSnap[dir] = true
+				}
+				if markedStatus[dir] && markedSnap[dir] {
+					delete(probesByRepo, dir)
+				}
+				continue
+			}
+			if filepath.Base(name) == ".gitignore" {
+				c.clearIgnoreCache()
+				c.changes++
+				c.snapshotChanges++
+				markedStatus[dir] = true
+				markedSnap[dir] = true
+				delete(probesByRepo, dir)
+				evMarked++
+				continue
+			}
+			if c.common == "" || name == dir {
+				c.changes++
+				c.snapshotChanges++
+				markedStatus[dir] = true
+				markedSnap[dir] = true
+				delete(probesByRepo, dir)
+				evMarked++
+				continue
+			}
+			rel, err := filepath.Rel(dir, name)
+			if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+				c.changes++
+				c.snapshotChanges++
+				markedStatus[dir] = true
+				markedSnap[dir] = true
+				delete(probesByRepo, dir)
+				evMarked++
+				continue
+			}
+			rel = filepath.ToSlash(rel)
+			if markedStatus[dir] && markedSnap[dir] {
+				continue
+			}
+			if c.ignored[rel] {
+				continue
+			}
+			if c.notIgnored[rel] {
+				c.changes++
+				c.snapshotChanges++
+				markedStatus[dir] = true
+				markedSnap[dir] = true
+				delete(probesByRepo, dir)
+				evMarked++
+				continue
+			}
+			set := probesByRepo[dir]
+			if set == nil {
+				set = make(map[string]struct{})
+				probesByRepo[dir] = set
+			}
+			set[rel] = struct{}{}
 		}
-		if filepath.Base(name) == ".gitignore" {
-			c.clearIgnoreCache()
-			c.changes++
-			marked++
-			continue
+		if !looseBumped && (!insideKnownRepo || name == w.root || name == filepath.Join(w.root, ".gitignore")) {
+			w.looseChanges++
 		}
-		if c.common == "" || name == dir {
-			c.changes++
-			marked++
-			continue
+		if evMarked > 3 {
+			lastWidePath = name
 		}
-		rel, err := filepath.Rel(dir, name)
-		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
-			c.changes++
-			marked++
-			continue
-		}
-		rel = filepath.ToSlash(rel)
-		if c.ignored[rel] {
-			continue
-		}
-		if c.notIgnored[rel] {
-			c.changes++
-			marked++
-			continue
-		}
-		probes = append(probes, ignoreProbe{dir: dir, rel: rel})
 	}
-	if !looseBumped && (!insideKnownRepo || name == w.root || name == filepath.Join(w.root, ".gitignore")) {
-		w.looseChanges++
-	}
-	if marked > 3 {
-		w.logWide("change", name, marked)
+	if len(markedStatus) > 3 && lastWidePath != "" {
+		w.logWide("change", lastWidePath, len(markedStatus))
 	}
 	w.mu.Unlock()
 
-	if len(probes) == 0 {
+	if len(probesByRepo) == 0 {
 		return
 	}
-	results := make([]bool, len(probes))
-	for i, p := range probes {
-		results[i] = workspaceGitPathIgnored(p.dir, p.rel)
+
+	type repoProbeResult struct {
+		dir     string
+		rels    []string
+		ignored map[string]bool
 	}
+	probeDirs := make([]string, 0, len(probesByRepo))
+	for dir := range probesByRepo {
+		probeDirs = append(probeDirs, dir)
+	}
+	sort.Strings(probeDirs)
+	probeCount := 0
+	gitCalls := 0
+	results := make([]repoProbeResult, 0, len(probeDirs))
+	for _, dir := range probeDirs {
+		set := probesByRepo[dir]
+		rels := make([]string, 0, len(set))
+		for rel := range set {
+			rels = append(rels, rel)
+		}
+		sort.Strings(rels)
+		probeCount += len(rels)
+		gitCalls++
+		var ignored map[string]bool
+		if len(rels) == 1 {
+			if workspaceGitPathIgnored(dir, rels[0]) {
+				ignored = map[string]bool{rels[0]: true}
+			} else {
+				ignored = map[string]bool{}
+			}
+		} else {
+			ignored = workspaceGitPathsIgnored(dir, rels)
+		}
+		results = append(results, repoProbeResult{dir: dir, rels: rels, ignored: ignored})
+	}
+
 	w.mu.Lock()
-	for i, p := range probes {
-		c := w.repos[p.dir]
+	for _, res := range results {
+		c := w.repos[res.dir]
 		if c == nil {
 			continue
 		}
-		c.rememberIgnoredPath(p.rel, results[i])
-		if !results[i] {
+		if res.ignored == nil {
+			// Fatal git error: conservatively invalidate without poisoning ignore caches.
 			c.changes++
-			marked++
+			c.snapshotChanges++
+			markedStatus[res.dir] = true
+			markedSnap[res.dir] = true
+			continue
+		}
+		anyNotIgnored := false
+		for _, rel := range res.rels {
+			isIgnored := res.ignored[rel]
+			c.rememberIgnoredPath(rel, isIgnored)
+			if !isIgnored {
+				anyNotIgnored = true
+			}
+		}
+		if anyNotIgnored {
+			c.changes++
+			c.snapshotChanges++
+			markedStatus[res.dir] = true
+			markedSnap[res.dir] = true
 		}
 	}
-	if marked > 3 {
-		w.logWide("change", name, marked)
+	if len(markedStatus) > 3 && lastWidePath == "" {
+		w.logWide("change", filepath.Clean(events[0].name), len(markedStatus))
 	}
 	w.mu.Unlock()
+
+	elapsed := time.Since(started)
+	if gitCalls > 0 && (len(events) > 1 || elapsed >= 50*time.Millisecond) {
+		log.Printf("[WORKSPACE_GIT] event=watch_batch events=%d probes=%d git_calls=%d marked=%d elapsed_ms=%d", len(events), probeCount, gitCalls, len(markedStatus), elapsed.Milliseconds())
+	}
 }
 
 // logWide names a change that made several checkouts read again (#3878 proof run: every checkout lost its reuse at
@@ -365,29 +506,44 @@ func (w *workspaceGitWatch) logWide(kind, name string, marked int) {
 // packed-refs every checkout, and the rest (index, HEAD, config) only its main checkout; objects, logs and FETCH_HEAD
 // affect none.
 func workspaceGitChangeAffects(dir string, c *workspaceGitCached, name string) bool {
+	affectsStatus, _ := workspaceGitChangeImpact(dir, c, name)
+	return affectsStatus
+}
+
+// workspaceGitChangeImpact separates Changes-view staleness (which includes
+// upstream ahead/behind tracking refs) from filesnapshots staleness (which only
+// reads HEAD, working-tree dirty files, and remote.origin.url).
+func workspaceGitChangeImpact(dir string, c *workspaceGitCached, name string) (affectsStatus, affectsSnapshot bool) {
 	if c.common == "" || !workspaceGitUnder(name, c.common) {
-		return workspaceGitUnder(name, dir)
+		under := workspaceGitUnder(name, dir)
+		return under, under
 	}
 	if c.gitDir != c.common && workspaceGitUnder(name, c.gitDir) {
-		return true // this linked worktree's own index and HEAD
+		return true, true // this linked worktree's own index and HEAD
 	}
 	rel := filepath.ToSlash(strings.TrimPrefix(strings.TrimPrefix(name, c.common), string(filepath.Separator)))
 	first, _, _ := strings.Cut(rel, "/")
 	switch first {
 	case "objects", "logs", "worktrees", "FETCH_HEAD":
-		return false
+		return false, false
 	case "refs":
 		ref := strings.TrimSuffix(rel, ".lock")
 		r := c.repo
 		if r.Detached || r.Branch == "" {
-			return false
+			return false, false
 		}
-		return ref == "refs/heads/"+r.Branch ||
-			(r.Upstream != "" && (ref == "refs/remotes/"+r.Upstream || ref == "refs/heads/"+r.Upstream))
+		if ref == "refs/heads/"+r.Branch {
+			return true, true
+		}
+		if r.Upstream != "" && (ref == "refs/remotes/"+r.Upstream || ref == "refs/heads/"+r.Upstream) {
+			return true, false
+		}
+		return false, false
 	case "packed-refs":
-		return true
+		return true, true
 	}
-	return c.gitDir == c.common
+	same := c.gitDir == c.common
+	return same, same
 }
 
 func workspaceGitUnder(name, dir string) bool {
@@ -439,6 +595,7 @@ func (w *workspaceGitWatch) rescan(name string) {
 		}
 		c.clearIgnoreCache()
 		c.changes++
+		c.snapshotChanges++
 		marked++
 	}
 	if !looseBumped && (!insideKnownRepo || name == w.root) {
@@ -466,6 +623,7 @@ func (w *workspaceGitWatch) rescan(name string) {
 		if !results[i] {
 			c.clearIgnoreCache()
 			c.changes++
+			c.snapshotChanges++
 			marked++
 		}
 	}
@@ -484,6 +642,7 @@ func (w *workspaceGitWatch) overflow() {
 	for _, c := range w.repos {
 		c.clearIgnoreCache()
 		c.changes++
+		c.snapshotChanges++
 	}
 	w.logWide("dropped_events", w.root, len(w.repos))
 }
@@ -514,6 +673,7 @@ func workspaceGitStatusChanged(dir string) {
 			for _, other := range w.repos {
 				if other == c || (common != "" && other.common == common) {
 					other.changes++
+					other.snapshotChanges++
 					marked++
 				}
 			}
@@ -560,7 +720,7 @@ func (c crewSnapshotWatch) Token(dir string) (uint64, bool) {
 		e = &workspaceGitCached{}
 		w.repos[real] = e
 	}
-	return w.gen<<40 | e.changes, true
+	return w.gen<<40 | e.snapshotChanges, true
 }
 
 func (c crewSnapshotWatch) Located(dir, gitDir, common string) {

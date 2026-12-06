@@ -98,10 +98,22 @@ func crewTeamWatchPending(dir string) bool {
 	return w.full || len(w.changed) > 0 || time.Since(w.lastFull) > every
 }
 
+// crewTreeEvent is one filesystem notification delivered in a watcher batch.
+type crewTreeEvent struct {
+	name       string
+	structural bool
+}
+
 // crewTreeSink receives the changes one watcher sees: a Team copy's watch, or the Changes view's (workspace_git_cache.go).
 type crewTreeSink interface {
 	note(name string, structural bool)
 	overflow()
+}
+
+// crewTreeBatchSink is an optional crewTreeSink extension that processes a
+// whole event batch at once (single lock acquisition and batched ignore probes).
+type crewTreeBatchSink interface {
+	noteBatch(events []crewTreeEvent)
 }
 
 // crewTreeRescanner is a sink that can handle "everything below this folder may have changed" without starting
@@ -345,23 +357,41 @@ func (w *crewTeamWatch) overflow() {
 
 // note records a change at name (a full path under the copy); structural is a create, remove or rename.
 func (w *crewTeamWatch) note(name string, structural bool) {
-	rel, err := filepath.Rel(w.root, name)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return
+	w.noteBatch([]crewTreeEvent{{name: name, structural: structural}})
+}
+
+// noteBatch records a whole watcher batch under a single lock and timer reset.
+func (w *crewTeamWatch) noteBatch(events []crewTreeEvent) {
+	type parsed struct {
+		rel        string
+		structural bool
 	}
-	rel = filepath.ToSlash(rel)
-	if rel == "." {
-		rel = ""
+	rels := make([]parsed, 0, len(events))
+	for _, ev := range events {
+		rel, err := filepath.Rel(w.root, ev.name)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "." {
+			rel = ""
+		}
+		rels = append(rels, parsed{rel: rel, structural: ev.structural})
+	}
+	if len(rels) == 0 {
+		return
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if path.Base(rel) == ".gitignore" {
-		w.full = true // what is ignored may have changed anywhere below it
-	} else {
-		if w.changed == nil {
-			w.changed = map[string]bool{}
+	for _, item := range rels {
+		if path.Base(item.rel) == ".gitignore" {
+			w.full = true // what is ignored may have changed anywhere below it
+		} else {
+			if w.changed == nil {
+				w.changed = map[string]bool{}
+			}
+			w.changed[item.rel] = w.changed[item.rel] || item.structural
 		}
-		w.changed[rel] = w.changed[rel] || structural
 	}
 	if w.timer == nil {
 		w.timer = time.AfterFunc(crewTeamWakeDelay, func() {

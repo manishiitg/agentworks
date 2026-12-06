@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 )
 
 type fakeLooseWatch struct {
@@ -154,4 +155,53 @@ func TestFinishGitTurnBatchedCommittedBeforeImagesAndCompareReviewReuse(t *testi
 	if fileComp.Diff == "" || fileComp.Changes[0].Path != "app/pkg/sub/file_05.txt" {
 		t.Fatalf("expected non-empty diff for batched committed file, got %+v", fileComp)
 	}
+}
+
+// #5873: FinishGitTurn must release s.lock and run retention pruning via
+// async scheduleMaintenance instead of synchronously scanning turns/*.json
+// while holding the store gate.
+func TestFinishGitTurnSchedulesMaintenanceAsyncWithoutBlockingLock(t *testing.T) {
+	f := newCrew(t)
+	f.repo("app", map[string]string{"a.txt": "v1\n"})
+	ctx := t.Context()
+
+	origDelay := gcIdleDelay
+	gcIdleDelay = 40 * time.Millisecond
+	t.Cleanup(func() { gcIdleDelay = origDelay })
+
+	if err := f.s.init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// Seed an expired unreviewed turn record that prune() will remove.
+	expired := Record{
+		ID:          ID("expired-old-turn"),
+		ExecutionID: "expired-old-turn",
+		StartedAt:   time.Now().UTC().Add(-30 * 24 * time.Hour),
+		Status:      "complete",
+	}
+	if err := f.s.save(expired); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.s.BeginGitTurn(ctx, "async-prune-1"); err != nil {
+		t.Fatalf("BeginGitTurn: %v", err)
+	}
+	f.put("app/a.txt", "v2\n")
+	if _, err := f.s.FinishGitTurn(ctx, "async-prune-1"); err != nil {
+		t.Fatalf("FinishGitTurn: %v", err)
+	}
+	// Immediately after FinishGitTurn returns, the expired record should still
+	// be on disk (not pruned synchronously inside FinishGitTurn's lock).
+	if _, err := f.s.read(expired.ID); err != nil {
+		t.Fatalf("expected FinishGitTurn not to prune synchronously under lock, read err=%v", err)
+	}
+	// Background scheduleMaintenance should prune it shortly after gcIdleDelay.
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := f.s.read(expired.ID); os.IsNotExist(err) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("async scheduleMaintenance did not prune expired turn record after FinishGitTurn")
 }

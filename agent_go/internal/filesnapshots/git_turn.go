@@ -653,7 +653,12 @@ func (s Store) FinishGitTurn(ctx context.Context, execution string) (Record, err
 	if lockErr != nil {
 		return Record{}, lockErr
 	}
-	defer unlock()
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			unlock()
+		}
+	}()
 	r, readErr := s.read(ID(execution))
 	if readErr != nil || r.Status != "capturing" {
 		return r, readErr
@@ -912,7 +917,9 @@ func (s Store) FinishGitTurn(ctx context.Context, execution string) (Record, err
 	r.AfterCapture.Captured = len(after)
 	err = s.save(r)
 	if err == nil {
-		s.prune(ctx)
+		unlock()
+		unlocked = true
+		s.scheduleMaintenance()
 	}
 	return r, err
 }

@@ -16,7 +16,12 @@ import (
 // watched name and ran Macs with many Team copies out of files), so the name budget does not apply.
 const crewTeamTreeWatching = true
 
-const crewTeamEventsLatency = 500 * time.Millisecond
+const (
+	crewTeamEventsLatency = 500 * time.Millisecond
+	// Buffer FSEvents batches so fsevtCallback on macOS's serial dispatch queue
+	// does not stall behind Go-side batch processing and trigger UserDropped.
+	crewTeamEventsBuffer = 256
+)
 
 type crewTeamTreeWatcher struct {
 	es      *fsevents.EventStream
@@ -31,7 +36,7 @@ type crewTeamTreeWatcher struct {
 }
 
 // logDrop names an event that made the watcher lose detail, at most every 10 s per folder.
-func (t *crewTeamTreeWatcher) logDrop(root, name string, flags fsevents.EventFlags) {
+func (t *crewTeamTreeWatcher) logDrop(root, name string, flags fsevents.EventFlags, batchLen int) {
 	if time.Since(t.dropLogAt) < 10*time.Second {
 		return
 	}
@@ -49,7 +54,7 @@ func (t *crewTeamTreeWatcher) logDrop(root, name string, flags fsevents.EventFla
 	case flags&fsevents.UserDropped != 0:
 		kind = "user_dropped"
 	}
-	log.Printf("[TREE_WATCH] event=lost_detail kind=%s path=%q", kind, filepath.ToSlash(rel))
+	log.Printf("[TREE_WATCH] event=lost_detail kind=%s path=%q batch=%d", kind, filepath.ToSlash(rel), batchLen)
 }
 
 func newCrewTeamWatcher(root string, w crewTreeSink) (crewTeamWatcher, error) {
@@ -58,11 +63,17 @@ func newCrewTeamWatcher(root string, w crewTreeSink) (crewTeamWatcher, error) {
 	if r, err := filepath.EvalSymlinks(root); err == nil {
 		real = r
 	}
-	es := &fsevents.EventStream{Paths: []string{root}, Latency: crewTeamEventsLatency, Flags: fsevents.FileEvents | fsevents.WatchRoot}
+	es := &fsevents.EventStream{
+		Events:  make(chan []fsevents.Event, crewTeamEventsBuffer),
+		Paths:   []string{root},
+		Latency: crewTeamEventsLatency,
+		Flags:   fsevents.FileEvents | fsevents.WatchRoot,
+	}
 	if err := es.Start(); err != nil {
 		return nil, err
 	}
 	t := &crewTeamTreeWatcher{es: es, done: make(chan struct{}), stopped: make(chan struct{}), settled: make(chan chan struct{})}
+	batchSink, _ := w.(crewTreeBatchSink)
 	go func() {
 		for {
 			select {
@@ -78,6 +89,14 @@ func newCrewTeamWatcher(root string, w crewTreeSink) (crewTeamWatcher, error) {
 			case ack := <-t.settled:
 				close(ack) // every batch before it has been noted
 			case batch := <-es.Events:
+				var pending []crewTreeEvent
+				flushPending := func() {
+					if len(pending) == 0 {
+						return
+					}
+					batchSink.noteBatch(pending)
+					pending = pending[:0]
+				}
 				for _, ev := range batch {
 					name := ev.Path
 					if !strings.HasPrefix(name, "/") {
@@ -87,7 +106,8 @@ func newCrewTeamWatcher(root string, w crewTreeSink) (crewTeamWatcher, error) {
 						name = root + strings.TrimPrefix(name, real)
 					}
 					if ev.Flags&(fsevents.UserDropped|fsevents.KernelDropped|fsevents.RootChanged) != 0 {
-						t.logDrop(root, name, ev.Flags)
+						flushPending()
+						t.logDrop(root, name, ev.Flags, len(batch))
 						w.overflow()
 						continue
 					}
@@ -95,7 +115,8 @@ func newCrewTeamWatcher(root string, w crewTreeSink) (crewTeamWatcher, error) {
 						// macOS coalesced the changes below one folder: only that folder is unknown (#3878: treating
 						// it as a drop of everything made every checkout of a busy project read again every few
 						// minutes).
-						t.logDrop(root, name, ev.Flags)
+						flushPending()
+						t.logDrop(root, name, ev.Flags, len(batch))
 						if r, ok := w.(crewTreeRescanner); ok {
 							r.rescan(name)
 						} else {
@@ -103,8 +124,14 @@ func newCrewTeamWatcher(root string, w crewTreeSink) (crewTeamWatcher, error) {
 						}
 						continue
 					}
-					w.note(name, ev.Flags&(fsevents.ItemCreated|fsevents.ItemRemoved|fsevents.ItemRenamed) != 0)
+					structural := ev.Flags&(fsevents.ItemCreated|fsevents.ItemRemoved|fsevents.ItemRenamed) != 0
+					if batchSink != nil {
+						pending = append(pending, crewTreeEvent{name: name, structural: structural})
+					} else {
+						w.note(name, structural)
+					}
 				}
+				flushPending()
 			}
 		}
 	}()
