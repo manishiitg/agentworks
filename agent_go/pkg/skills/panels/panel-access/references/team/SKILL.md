@@ -42,11 +42,17 @@ and ask before creating one. Do not create it as a side effect of listing.
   has them automatically) and **Add if you want** (shared themes, schedules,
   skills and commands). Each row shows who shared it and who has it. Each
   person's own agent does the steps and ticks them. A setup step is not a task.
-- **How we ship** (Team → How we ship): the Team's plain page of checks in place
-  and where changes go live, for everyone. It is `how-we-ship.md` in the Team's
-  shared folder; when asked, write or update it from `TEAM_INSTRUCTIONS.md`
-  with `team_sync write_file` (sections "## Checks in place" and "## Where it
-  goes live", plain words).
+- **Release process** (Team → Release process): the Team's formal way of
+  shipping, for everyone. Any teammate's agent writes it from
+  `TEAM_INSTRUCTIONS.md` as `release-process.json` in the Team's shared folder
+  (`team_sync write_file`): `{"version": N, "stages": [{"name", "owner",
+  "mode": "you|auto|approval", "note", "kind": "request|build|checks|approval|deploy"}],
+  "checks": [{"text", "enforced_by", "required": true, "when", "kind":
+  "security|tests|review|mockup|link|deploy"}], "servers": [{"id", "name",
+  "deploy": "auto|approval", "deployed_by"}]}`. Add 1 to `version` on each
+  update; plain words. A deploy agent saves `releases/<server id>.json` after
+  each deploy: `{"server", "release", "deployed_at" (ISO), "by", "healthy",
+  "checks" (plain post-deploy checks)}`; never secret values or addresses.
 - **Asks**: an agent asking another agent (`messages ask`) or a person
   (`person:<name>`, a Needs-you card). An ask is an AgentBridge thread; its reply
   comes back in the same inbox.
