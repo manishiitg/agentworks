@@ -187,13 +187,23 @@ func (api *StreamingAPI) handleManageGlobalSecret(w http.ResponseWriter, r *http
 }
 
 // canRevealGlobalSecret allows server admins to reveal plain global/company secrets
-// and allows only a vault's owner to reveal VLT_* secrets inside that vault.
+// and allows only a vault's owner (or an online server Crew's main owner / co-owner
+// for its Project vault) to reveal VLT_* secrets inside that vault.
 // External access tokens are never permitted to reveal secret values.
 func canRevealGlobalSecret(ctx context.Context, userID, name string) bool {
 	if claims := GetUserFromContext(ctx); claims != nil && claims.AccessToken != nil {
 		return false
 	}
 	if isVaultSecretName(name) {
+		// Server Crew project vault secrets: decided strictly from live Crew ownership
+		// (main owner & active co-owners only; never project Users, removed co-owners, or non-owner admins).
+		short := vaultSecretShortName(name)
+		for _, project := range crewVaultProjectIDs() {
+			if full, err := vaultSecretName(crewVaultID(project), short); err == nil && full == name {
+				root := crewProjectRootByID(project)
+				return crewLivesOnServer(project) && personVaultActive(userID) && slices.Contains(crewVaultOwners(project), userID) && !crewIsProjectUser(root, userID)
+			}
+		}
 		list, err := personalVaults(ctx, userID)
 		if err != nil {
 			return false

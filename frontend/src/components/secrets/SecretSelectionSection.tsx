@@ -12,10 +12,12 @@ import { useChatStore } from '../../stores/useChatStore'
 import { WorkspacePanelActions } from '../workspace/WorkspacePanelHeaderSlots'
 import SecretSourceView from './SecretSourceView'
 
-interface SecretSelectionSectionProps {
- /** A project's Vault picker; the project's own list and its Add form sit around it. */
- inventory?: ReactNode
- selectedGlobalSecrets?:string[]|null;onGlobalSecretChange?:(names:string[]|null)=>void|Promise<unknown>
+ interface SecretSelectionSectionProps {
+  /** A project's Vault picker; the project's own list and its Add form sit around it. */
+  inventory?: ReactNode
+  /** Hides the legacy "Add a secret" header button when the inventory renders its own Project vault controls. */
+  hideAddAction?: boolean
+  selectedGlobalSecrets?:string[]|null;onGlobalSecretChange?:(names:string[]|null)=>void|Promise<unknown>
  workflowPath?:string;fillAvailableHeight?:boolean;workspaceNoun?:string;workspaceSecretHeading?:string;showGlobalSecrets?:boolean
  projectSource?:'project'|'vault';persistExplicitGlobalSelection?:boolean
  mode?:'project'|'vault'
@@ -26,7 +28,7 @@ type Row={name:string;managed?:boolean}
 const displayName=(name:string)=>name.replace(/^VLT_[^_]+__/, '')
 /** Vault secrets: the administrator's company keys, or the secrets a project uses. A project's new
  * secret is saved in its owner's Vault (My accounts) and used by the project in one step. */
-export function SecretSelectionSection({selectedGlobalSecrets=[],onGlobalSecretChange,workflowPath='',workspaceSecretHeading,projectSource='project',mode='project',onRemove,inventory}:SecretSelectionSectionProps){
+export function SecretSelectionSection({selectedGlobalSecrets=[],onGlobalSecretChange,workflowPath='',workspaceSecretHeading,projectSource='project',mode='project',onRemove,inventory,hideAddAction=false}:SecretSelectionSectionProps){
  const [rows,setRows]=useState<Row[]>([]);const [loading,setLoading]=useState(true);const [error,setError]=useState('');const [revealed,setRevealed]=useState<Record<string,string>>({})
  const [editing,setEditing]=useState(false)
  const [secretName,setSecretName]=useState('')
@@ -35,7 +37,7 @@ export function SecretSelectionSection({selectedGlobalSecrets=[],onGlobalSecretC
  const [copied,setCopied]=useState('')
  const canWrite=useCanWriteWorkflow(workflowPath||undefined)
  const listed=mode!=='project'||projectSource==='vault'
- const canAdd=mode==='project'&&projectSource==='project'&&canWrite
+ const canAdd=mode==='project'&&projectSource==='project'&&canWrite&&!hideAddAction
  const canReveal=mode==='vault'
  const load=useCallback(async()=>{if(!listed){setLoading(false);return}setLoading(true);try{setRows((await secretsApi.getGlobalSecrets(mode==='vault')).filter(row=>mode!=='vault'||!row.name.startsWith('VLT_')));setError('')}catch(cause){setError(cause instanceof Error?cause.message:'Secrets are unavailable.')}finally{setLoading(false)}},[listed,mode])
  // Values belong to one view: forget them, and drop late replies, when the view changes.

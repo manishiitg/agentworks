@@ -30,6 +30,7 @@ import (
 // who asked), or in the background, one Crew at a time, after a real turn of that Crew or a co-owner change.
 
 var errNotServerCrew = errors.New("Only a project made on the server has a project vault; a project on a Mac uses each person's own Vault and its Team.")
+var errCrewVaultOwner = errors.New("Only the project's owner and co-owners can change its project vault. Ask one of them.")
 
 // crewVaultCache remembers each Crew's vault and the owners last sent, so a turn does not call the Vault service again
 // until the owners change.
@@ -219,11 +220,12 @@ func (api *StreamingAPI) ensureCrewVault(ctx context.Context, project string) (s
 type crewVaultContents struct {
 	VaultID string `json:"vault_id"`
 	Apps    []struct {
-		ID       string `json:"id"`
-		Label    string `json:"label"`
-		Provider string `json:"provider"`
-		Status   string `json:"status"`
-		SignIn   bool   `json:"sign_in,omitempty"`
+		ID          string `json:"id"`
+		Label       string `json:"label"`
+		Provider    string `json:"provider"`
+		Status      string `json:"status"`
+		SignInError string `json:"sign_in_error,omitempty"`
+		SignIn      bool   `json:"sign_in,omitempty"`
 	} `json:"connections"`
 	// SecretNames are the Vault names (VLT_<vault>__NAME); Secrets are the names people use.
 	SecretNames []string `json:"secret_names"`
@@ -269,7 +271,7 @@ func readCrewVaultNow(ctx context.Context, owner, id string) (crewVaultContents,
 	if err != nil {
 		return out, err
 	}
-	if json.Unmarshal(data, &out) != nil {
+	if json.Unmarshal(withVaultSignInErrors(data), &out) != nil {
 		return out, errors.New("The project vault could not be read.")
 	}
 	out.VaultID = id
@@ -357,7 +359,8 @@ func (api *StreamingAPI) crewVaultFor(ctx context.Context, person, project strin
 		return "", errNotServerCrew
 	}
 	if !slices.Contains(crewVaultOwners(project), person) {
-		return "", errors.New("Only the project's owner and co-owners can change its project vault. Ask one of them.")
+		log.Printf("[CREW_VAULT] event=manage_refused project=%s person=%s reason=not_vault_owner", project, logUsernameForUserID(person))
+		return "", errCrewVaultOwner
 	}
 	return api.ensureCrewVault(ctx, project)
 }

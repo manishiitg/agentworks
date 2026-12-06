@@ -139,10 +139,18 @@ func argString(args map[string]interface{}, key string) string {
 
 func (api *StreamingAPI) myVaultsOperation(ctx context.Context, person string, args map[string]interface{}) (string, error) {
 	// In a project's own chat the project is the chat's; callers often leave workspace_path out.
-	if op := argString(args, "operation"); (op == "project" || op == "project_select" || strings.HasPrefix(op, "github_")) && argString(args, "workspace_path") == "" {
+	if op := argString(args, "operation"); (op == "project" || op == "project_select" || op == "project_copy_secret" || strings.HasPrefix(op, "github_")) && argString(args, "workspace_path") == "" {
 		if root := api.projectRootForSession(executor.SessionIDFromContext(ctx)); root != "" {
 			args["workspace_path"] = root
 		}
+	}
+	if argString(args, "operation") == "project_copy_secret" {
+		data, err := api.copyPersonalSecretToProjectVault(ctx, person, argString(args, "workspace_path"), argString(args, "name"))
+		if err != nil {
+			return "", err
+		}
+		raw, err := json.Marshal(data)
+		return string(raw), err
 	}
 	if argString(args, "operation") == "project_select" {
 		selected, ok := args["selected"].(bool)
@@ -193,6 +201,19 @@ func (api *StreamingAPI) myVaultsOperation(ctx context.Context, person string, a
 		if native != "" {
 			if !vaultConnectionID.MatchString(connectionID) {
 				return "", errors.New("Choose an exact saved connection")
+			}
+			if crew := argString(args, "crew_id"); crew != "" {
+				if _, err := api.crewVaultFor(ctx, person, crew); err != nil {
+					return "", err
+				}
+				if saved, err := vaultSavedConnection(ctx, connectionID); err != nil || saved.VaultID != crewVaultID(crew) {
+					return "", errors.New("Choose an app from this project's vault")
+				}
+				defer forgetCrewVaultContents(crew)
+			} else if saved, err := vaultSavedConnection(ctx, connectionID); err == nil && saved.VaultID != "" {
+				if p := crewProjectIDForVault(saved.VaultID); p != "" {
+					defer forgetCrewVaultContents(p)
+				}
 			}
 			in := map[string]interface{}{"_vault_only": true, "_screen": true, "name": vaultServerName(connectionID)}
 			for _, field := range []string{"label", "url", "api_key", "api_key_header", "api_key_format", "client_id", "client_secret"} {
@@ -278,6 +299,12 @@ func (api *StreamingAPI) myVaultsOperation(ctx context.Context, person string, a
 	case "remove_secret":
 		if err := api.removeVaultSecret(ctx, person, vaultID, argString(args, "name")); err != nil {
 			return "", err
+		}
+		if crew := argString(args, "crew_id"); crew != "" {
+			if root := crewProjectRootByID(crew); root != "" {
+				markWorkflowSecretsChanged(root)
+			}
+			publishCrewPanelForPerson(person)
 		}
 		return "Removed the secret from the vault; its value is deleted.", nil
 	case "sync":
