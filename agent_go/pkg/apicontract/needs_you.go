@@ -188,6 +188,7 @@ type ProjectTask struct {
 	NeedsYou    string             `json:"needs_you,omitempty"`
 	Dismissed   bool               `json:"dismissed,omitempty"`  // closed as not needed
 	QuietDays   int                `json:"quiet_days,omitempty"` // open with no update for this many days (from 7)
+	Yours       bool               `json:"yours,omitempty"`      // open work the project owner does themselves (assignee "you")
 }
 
 // ProjectTaskNeedGroup groups open project tasks that need the signed-in person

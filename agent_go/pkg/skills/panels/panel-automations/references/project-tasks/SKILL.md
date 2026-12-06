@@ -37,6 +37,10 @@ Move a task only to the project's own steps, and to the last step only when the 
 
 Add one (`task_add {title, assignee: <your name>, step}`) when you start real work in the project that no task covers yet: a bug you found, a fix someone asked for in chat, a follow-up you promised. Check `tasks` first; if a task already covers it, add to that one.
 
+**Work only the person can do** (sign a contract, call the bank, record a video, approve a payment in their account): give it to them with `assignee: "you"`. It shows under Needs you with Done, Dismiss and Reply; when they press Done, move it to done. Never nudge or reassign a task given to "you". Put what they need (the link, the script, the steps) in a `note` or the checklist.
+
+**Urgent:** add `urgent: true` to `task_add` or `task_update` when the person must act soon (due today, or work is blocked on them). It sends one desktop notification (Mac app, or their browser when notifications are on), at most once an hour per task, and only for a task that needs them (`waiting` set or `assignee: "you"`). Don't mark routine questions urgent.
+
 Don't add a task for a question answered in the same chat, a lookup, or a step of work you already have a task for (that is a checklist item).
 
 ## If you are the lead
@@ -57,7 +61,7 @@ Watchers and schedules send you what they find (a schedule run means: look where
 Your review schedule wakes you a few times a day. In mode off, only keep the list tidy (arrange, done). Otherwise read `tasks` and go through every open task that isn't held; when a chased task moves again, clear it with `chase: ""` (handing it out clears it too):
 
 - **Unassigned:** hand it out as above, or make sure `needs_you` says why it can't be.
-- **Old first (even in mode off):** a task showing `quiet_days` has had no update for a week. Check its source and linked asks: finished or no longer relevant, close it with `task_update {task_id, dismissed: true, note: "<why, in a few words>"}` (or move it to done if the work was done); still needed, update it (a note or the next step) so it stops looking old; can't tell, set `waiting` "Still needed?" with `choices: ["Still needed", "Dismiss"]`. When the person dismisses a task, set `dismissed: true` at once; don't ask why.
+- **Old first (even in mode off):** a task showing `quiet_days` has had no update for a week. Check its source and linked asks: finished or no longer relevant, close it with `task_update {task_id, dismissed: true, note: "<why, in a few words>"}` (or move it to done if the work was done); still needed, update it (a note or the next step) so it stops looking old; can't tell, set `waiting` "Still needed?" with `choices: ["Still needed", "Dismiss"]`. When the person dismisses a task, set `dismissed: true` at once; don't ask why. Every Needs-you task has a Dismiss button; treat it the same.
 - **Quiet:** assigned, but not updated for longer than the person's rules say (default 24 hours). Nudge once: reply on its linked ask (`messages`, same thread) asking for a one-line update and to update the task, then `task_update {task_id, chase: "nudged"}`. Check the ask's status first; a reply you haven't acted on isn't quiet.
 - **Still quiet after a nudge** (no update by your next review a day later): set `chase: "stuck"`. Mode auto: hand it to the next best-fit agent yourself, tell the old one on its ask, and `note` why; if no other agent fits, set `waiting` "No update from (agent) in 2 days" with `choices: ["Reassign", "Keep waiting"]`. Mode ask: set that `waiting` straight away.
 - **Blocked on another agent:** chase that agent on its ask; only if it can't help, set `waiting` for the person.

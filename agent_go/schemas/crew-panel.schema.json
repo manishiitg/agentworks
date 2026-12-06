@@ -935,6 +935,9 @@
         },
         "url": {
           "type": "string"
+        },
+        "yours": {
+          "type": "boolean"
         }
       },
       "required": [

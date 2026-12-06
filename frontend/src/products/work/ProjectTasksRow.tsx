@@ -18,7 +18,7 @@ import { TID } from '../../testids'
 
 type Draft = (message: string) => void
 
-type TaskMessage = 'approve' | 'reassign' | 'hold' | 'unhold' | 'move' | 'reply' | 'dismiss' | 'keep'
+type TaskMessage = 'approve' | 'reassign' | 'hold' | 'unhold' | 'move' | 'reply' | 'dismiss' | 'keep' | 'done'
 export function projectTaskMessage(kind: TaskMessage, task: ProjectTask): string {
   const what = `Project task ${task.id} "${task.title}"`
   if (kind === 'approve') return `Approve handing ${what} to ${task.proposed}: set them as assignee, send them the ask and link it to the task.`
@@ -27,6 +27,8 @@ export function projectTaskMessage(kind: TaskMessage, task: ProjectTask): string
   if (kind === 'unhold') return `Let the lead chase ${what} again (task_update held=false).`
   // Not needed (owner, 2 Dec; one click, no reason, 5 Dec).
   if (kind === 'dismiss') return `Dismiss ${what}: it's not needed (task_update dismissed=true).`
+  // Tasks for you (owner, 6 Dec): the owner did it themselves.
+  if (kind === 'done') return `I've done ${what}. Move it to done.`
   if (kind === 'keep') return `${what} is still needed. Check where it stands and update it (a note or the next step) so it no longer looks old.`
   if (kind === 'move') return `Move ${what} (now at ${task.step}) to the step I name, with a short note: `
   return `About ${what}${task.needs_you ? ` ("${task.needs_you}")` : ''}: `
@@ -66,6 +68,7 @@ const ring = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring
 const button = `rounded-md border border-border px-2 py-0.5 text-[11px] hover:bg-background/40 ${ring}`
 
 function who(task: ProjectTask): string {
+  if (task.yours) return 'you'
   if (task.held) return 'not chased'
   if (task.proposed) return `suggest ${task.proposed}`
   if (!task.assignee) return 'not handed out yet'
@@ -92,7 +95,8 @@ function TaskLine({ task, onOpen, onAgent, answers = false }: { task: ProjectTas
   const fresh = task.activity?.filter(a => a.at >= day).length || 0
   const checks = task.checklist || []
   const ticked = checks.filter(c => c.done).length
-  const quick = answers && onAgent && task.needs_you && (task.choices?.length || (task.proposed && !task.held))
+  // Every Needs-you task has Dismiss (owner, 6 Dec), so the buttons always show.
+  const quick = answers && onAgent && task.needs_you
   return <div data-testid={TID.PROJECT_TASK} data-id={task.id} className="rounded-md hover:bg-background/40">
     <button type="button" onClick={onOpen} className={`block w-full rounded-md px-1.5 py-1 text-left ${ring}`}>
       <span className="flex items-start gap-1.5 text-[11.5px]">
@@ -116,8 +120,10 @@ function TaskLine({ task, onOpen, onAgent, answers = false }: { task: ProjectTas
     </button>
     {answers && task.draft && task.needs_you ? <p className="mx-1.5 mb-1 line-clamp-4 whitespace-pre-line rounded-r-md border-l-2 border-border bg-muted/50 px-2 py-1 text-[11px] text-foreground">{task.draft}</p> : null}
     {quick ? <div className="flex flex-wrap gap-1 px-1.5 pb-1">
+      {task.yours && <button type="button" onClick={() => onAgent!(projectTaskMessage('done', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Done</button>}
       {task.proposed && !task.held && <button type="button" onClick={() => onAgent!(projectTaskMessage('approve', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Approve</button>}
-      {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent!(projectTaskAnswer(task, choice))} className={i === 0 && !task.proposed ? `${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90` : button}>{choice}</button>)}
+      {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent!(projectTaskAnswer(task, choice))} className={i === 0 && !task.proposed && !task.yours ? `${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90` : button}>{choice}</button>)}
+      <button type="button" onClick={() => onAgent!(projectTaskMessage('dismiss', task))} className={button} title="Close it as not needed">Dismiss</button>
       <button type="button" onClick={() => onAgent!(projectTaskMessage('reply', task))} className={button}>Reply…</button>
     </div> : null}
   </div>
@@ -313,7 +319,7 @@ export function ProjectTaskPage({ row, task, onAgent }: { row: CrewPanelRow; tas
     <h3 className="text-[13px] font-semibold leading-snug text-foreground">{task.title}</h3>
     <p className="flex flex-wrap items-center gap-1 text-[10.5px] text-muted-foreground">
       {source && <><Kind kind={source.kind}/><span>From {kindName[source.kind] || source.kind}</span><span>·</span></>}
-      <span>{task.done ? 'finished' : task.assignee ? `with ${task.assignee}` : task.proposed ? `suggested: ${task.proposed}` : 'not handed out yet'}</span><span>·</span><span>{formatRelativeSeconds(task.at, { style: 'long' })}</span>
+      <span>{task.done ? 'finished' : task.yours ? 'yours to do' : task.assignee ? `with ${task.assignee}` : task.proposed ? `suggested: ${task.proposed}` : 'not handed out yet'}</span><span>·</span><span>{formatRelativeSeconds(task.at, { style: 'long' })}</span>
       {task.held && <span className="rounded bg-muted px-1 text-muted-foreground">not chased</span>}
       {task.quiet_days ? <span className="rounded bg-muted px-1 text-muted-foreground">no update for {task.quiet_days} days</span> : null}
       {task.dismissed && <span className="rounded bg-muted px-1 text-muted-foreground">dismissed</span>}
@@ -329,8 +335,10 @@ export function ProjectTaskPage({ row, task, onAgent }: { row: CrewPanelRow; tas
       <p><span className="font-semibold text-amber-600 dark:text-amber-400">Needs you:</span> <span className="text-foreground">{task.needs_you}</span></p>
       {task.draft ? <p className="mt-1.5 whitespace-pre-line rounded-r-md border-l-2 border-border bg-background/70 px-2 py-1.5 text-foreground">{task.draft}</p> : null}
       {onAgent && <div className="mt-1.5 flex flex-wrap gap-1.5">
+        {task.yours && <button type="button" onClick={() => onAgent(projectTaskMessage('done', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Done</button>}
         {task.proposed && !task.held && <button type="button" onClick={() => onAgent(projectTaskMessage('approve', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Approve → {task.proposed}</button>}
-        {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent(projectTaskAnswer(task, choice))} className={i === 0 ? `${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90` : button}>{choice}</button>)}
+        {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent(projectTaskAnswer(task, choice))} className={i === 0 && !task.yours ? `${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90` : button}>{choice}</button>)}
+        <button type="button" onClick={() => onAgent(projectTaskMessage('dismiss', task))} className={button} title="Close it as not needed">Dismiss</button>
         <button type="button" onClick={() => onAgent(projectTaskMessage('reply', task))} className={button}>Reply…</button>
       </div>}
     </div>}
@@ -371,9 +379,9 @@ export function ProjectTaskPage({ row, task, onAgent }: { row: CrewPanelRow; tas
     </> : null}
     {onAgent && !task.done && <div className="flex flex-wrap gap-1.5 pt-3">
       <button type="button" onClick={() => onAgent(projectTaskMessage('reassign', task))} className={button}>Reassign</button>
-      <button type="button" onClick={() => onAgent(projectTaskMessage(task.held ? 'unhold' : 'hold', task))} className={button} title={task.held ? 'The lead hands out, nudges and reassigns it again' : 'Stays on the list; the lead leaves it alone'}>{task.held ? 'Let the lead chase it' : "Don't chase"}</button>
+      {!task.yours && <button type="button" onClick={() => onAgent(projectTaskMessage(task.held ? 'unhold' : 'hold', task))} className={button} title={task.held ? 'The lead hands out, nudges and reassigns it again' : 'Stays on the list; the lead leaves it alone'}>{task.held ? 'Let the lead chase it' : "Don't chase"}</button>}
       <button type="button" onClick={() => onAgent(projectTaskMessage('move', task))} className={button}>Move…</button>
-      <button type="button" onClick={() => onAgent(projectTaskMessage('dismiss', task))} className={button} title="Close it as not needed">Not needed</button>
+      {!task.needs_you && <button type="button" onClick={() => onAgent(projectTaskMessage('dismiss', task))} className={button} title="Close it as not needed">Not needed</button>}
     </div>}
   </div>
 }

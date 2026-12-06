@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -68,6 +69,14 @@ func TestProjectTasksNeedsYou(t *testing.T) {
 	}
 	if v := projectTaskView(list, projectTask{Step: "Done", Dismissed: true, Updated: weekAgo}, nil); !v.Done || !v.Dismissed || v.QuietDays != 0 {
 		t.Errorf("dismissed: done %v dismissed %v quiet %d", v.Done, v.Dismissed, v.QuietDays)
+	}
+	// Tasks for you (owner, 6 Dec): "me" means the owner; it needs them and is never chased.
+	if v := projectTaskView(list, projectTask{Assignee: projectTaskAssignee("Me"), Step: "Merged", Chase: "nudged"}, nil); !v.Yours || v.NeedsYou == "" || v.Chase != "" {
+		t.Errorf("yours: yours %v needs you %q chase %q", v.Yours, v.NeedsYou, v.Chase)
+	}
+	// Urgent sends only for a task that needs the person.
+	if got := notifyUrgentProjectTask(productScheduleJob{UserID: "owner"}, "p1", projectTaskView(list, projectTask{ID: "t1", Assignee: "Docs agent"}, nil)); !strings.HasPrefix(got, "not sent") {
+		t.Errorf("urgent on an agent's task: %q", got)
 	}
 	// The person's answer buttons come only with an open question.
 	if v := projectTaskView(list, projectTask{Waiting: "Fix now or later?", Choices: []string{"Fix now", "Later"}}, nil); len(v.Choices) != 2 {
