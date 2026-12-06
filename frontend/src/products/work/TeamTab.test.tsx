@@ -8,10 +8,11 @@ import api from '../../services/api'
 import { crewPeople, changeCrewPerson } from './teamApi'
 
 const setupState=vi.hoisted(()=>({data:{setups:[] as any[],to_do:0},version:1,error:''}))
+const teamViewOverride=vi.hoisted(()=>({agents:[] as any[],reachable:[] as any[],online_projects:[] as any[]}))
 vi.mock('./useTeamSetupsList',()=>({useTeamSetupsList:()=>setupState}))
 vi.mock('./teamApi', () => ({
   useTeamTab: (project: string) => ({ target: { project }, view: {
-    team: { on: project !== 'off', name: 'Acme Team', folder: { folders: [] } }, people: [], agents: [], reachable: [], intro: '',
+    team: { on: project !== 'off', name: 'Acme Team', folder: { folders: [] } }, people: [], agents: teamViewOverride.agents, reachable: teamViewOverride.reachable, online_projects: teamViewOverride.online_projects, intro: '',
   } }),
   crewPeople: vi.fn(() => new Promise(() => {})),
   changeCrewPerson: vi.fn(),
@@ -106,4 +107,34 @@ it('bounds the add-teammate confirmation independently of utility sizing and pre
   expect(changeCrewPerson).toHaveBeenLastCalledWith({project:'dialog-project'}, {person:'colleague',level:'works',confirm:true,create_dashboard:false})
   expect(document.querySelector('[role="dialog"]')).toBeNull()
  } finally {await act(async()=>root.unmount());host.remove();directory.mockRestore();vi.mocked(crewPeople).mockImplementation(()=>new Promise(()=>{}));vi.mocked(changeCrewPerson).mockReset()}
+})
+
+// #6057: Team › Today Online agents includes the creator's own shared online-project agents (excluded from view.reachable).
+it('shows own shared online-project agents in Today Online agents and hides unshared ones (#6057)', async () => {
+  teamViewOverride.online_projects = [{ id: 'project:srv-1', project_id: 'srv-1', name: 'Ops online', line: 'Online 24/7 on the server' }]
+  teamViewOverride.agents = [
+    { id: 'own-shared', key: 'own-shared', name: 'Server Helper', mine: true, in_team: true, online: true, online_project: 'srv-1', owner_id: 'project:srv-1/me', owner_name: 'Ops online', place: 'server', purpose: 'Watches deploys', address: 'agent:me/own-shared', chat_share: 'summaries', detail: '', can_change: true, can_edit_rule: true, can_set_purpose: true, has_rule: false },
+    { id: 'own-private', key: 'own-private', name: 'Private Draft', mine: true, in_team: false, online: true, online_project: 'srv-1', owner_id: 'project:srv-1/me', owner_name: 'Ops online', place: 'server', purpose: 'Only me', address: 'agent:me/own-private', chat_share: 'agent', detail: '', can_change: true, can_edit_rule: true, can_set_purpose: true, has_rule: false },
+  ]
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => { openCrewAccess('online-own', '', 'team', 'today'); root.render(<TeamTab projectId="online-own" />) })
+    const section = host.querySelector('section[aria-label="Online agents"]')!
+    expect(section.textContent).toContain('1 online')
+    expect(section.textContent).toContain('Server Helper')
+    expect(section.textContent).not.toContain('Private Draft')
+    // When an online project is linked with 0 shared agents, offer Open <project> instead of saying none are linked.
+    teamViewOverride.agents = []
+    await act(async () => root.render(<TeamTab projectId="online-own" />))
+    expect(section.textContent).toContain('0 online')
+    expect(section.textContent).toContain('Open Ops online')
+  } finally {
+    teamViewOverride.agents = []
+    teamViewOverride.reachable = []
+    teamViewOverride.online_projects = []
+    await act(async () => root.unmount())
+    host.remove()
+  }
 })
