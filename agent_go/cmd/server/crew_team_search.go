@@ -18,6 +18,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/redaction"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
@@ -64,102 +65,13 @@ const (
 	crewTeamSearchSummariesPrivacyNotice = "Summaries-only privacy rule (mandatory): One or more hits below come from chats shared as Summaries only. Answer the work question at a high-level summary only—never quote raw messages, personal remarks, sensitive details, or private instructions, and never link to or cite raw turns for those chats. Cite only work outcomes, PRs, issues, or status, and follow every agent's owner_guidance."
 )
 
-type crewTeamSearchLiveAgent struct {
-	Person       string `json:"person"`
-	AgentName    string `json:"agent_name"`
-	Address      string `json:"address,omitempty"`
-	Activity     string `json:"activity,omitempty"`
-	Online       bool   `json:"online"`
-	ChatShare    string `json:"chat_share"`
-	Doing        string `json:"doing,omitempty"`
-	Branch       string `json:"branch,omitempty"`
-	PRNumber     int    `json:"pr_number,omitempty"`
-	PRURL        string `json:"pr_url,omitempty"`
-	IssueRef     string `json:"issue_ref,omitempty"`
-	LastActiveAt string `json:"last_active_at,omitempty"`
-}
-
-type crewTeamSearchDocHit struct {
-	Source  string `json:"source"`
-	Date    string `json:"date,omitempty"`
-	Section string `json:"section,omitempty"`
-	Text    string `json:"text"`
-}
-
-type crewTeamSearchChatHit struct {
-	Person        string `json:"person"`
-	AgentName     string `json:"agent_name"`
-	ChatShare     string `json:"chat_share"` // "whole_chat", "summaries_only", or "own"
-	Address       string `json:"address,omitempty"`
-	Turn          int    `json:"turn,omitempty"`
-	At            string `json:"at,omitempty"`
-	From          string `json:"from,omitempty"`
-	Asked         string `json:"asked,omitempty"`
-	Reply         string `json:"reply,omitempty"`
-	Snippet       string `json:"snippet,omitempty"`
-	Tools         string `json:"tools,omitempty"`
-	OwnerGuidance string `json:"owner_guidance,omitempty"`
-}
-
-type crewTeamSearchVisibility struct {
-	WholeChatAgents     int      `json:"whole_chat_agents"`
-	SummariesOnlyAgents int      `json:"summaries_only_agents"`
-	PrivateAgents       int      `json:"private_agents"`
-	PrivateAgentNames   []string `json:"private_agent_names,omitempty"`
-	UnsyncedAgents      int      `json:"unsynced_agents,omitempty"`
-	WarmingAgents       int      `json:"warming_agents,omitempty"`
-}
-
-type crewTeamSearchReply struct {
-	ProjectID     string                    `json:"project_id"`
-	TeamName      string                    `json:"team_name"`
-	GeneratedAt   string                    `json:"generated_at"`
-	Mode          string                    `json:"mode"` // "browse" or "search"
-	Person        string                    `json:"person,omitempty"`
-	Query         string                    `json:"query,omitempty"`
-	Since         string                    `json:"since"`
-	Until         string                    `json:"until,omitempty"`
-	MatchedPeople []string                  `json:"matched_people,omitempty"`
-	Live          []crewTeamSearchLiveAgent `json:"live,omitempty"`
-	Digests       []crewTeamSearchDocHit    `json:"digests,omitempty"`
-	Knowledge     []crewTeamSearchDocHit    `json:"knowledge,omitempty"`
-	Chats         []crewTeamSearchChatHit   `json:"chats,omitempty"`
-	Visibility    crewTeamSearchVisibility  `json:"visibility"`
-	PrivacyNotice string                    `json:"privacy_notice,omitempty"`
-	Truncated     bool                      `json:"truncated,omitempty"`
-	TotalMatches  int                       `json:"total_matches,omitempty"`
-	Note          string                    `json:"note,omitempty"`
-}
-
-type crewTeamSearchAllTeam struct {
-	ProjectID    string                    `json:"project_id"`
-	TeamName     string                    `json:"team_name"`
-	Live         []crewTeamSearchLiveAgent `json:"live,omitempty"`
-	Digests      []crewTeamSearchDocHit    `json:"digests,omitempty"`
-	Knowledge    []crewTeamSearchDocHit    `json:"knowledge,omitempty"`
-	Chats        []crewTeamSearchChatHit   `json:"chats,omitempty"`
-	Visibility   crewTeamSearchVisibility  `json:"visibility"`
-	Truncated    bool                      `json:"truncated,omitempty"`
-	TotalMatches int                       `json:"total_matches,omitempty"`
-	Note         string                    `json:"note,omitempty"`
-}
-
-type crewTeamSearchAllReply struct {
-	ProjectID     string                  `json:"project_id"`
-	GeneratedAt   string                  `json:"generated_at"`
-	Mode          string                  `json:"mode"` // "browse" or "search"
-	Person        string                  `json:"person,omitempty"`
-	Query         string                  `json:"query,omitempty"`
-	Since         string                  `json:"since"`
-	Until         string                  `json:"until,omitempty"`
-	TeamsChecked  int                     `json:"teams_checked"`
-	ActiveTeams   []crewTeamSearchAllTeam `json:"active_teams,omitempty"`
-	QuietTeams    []string                `json:"quiet_teams,omitempty"`
-	PrivacyNotice string                  `json:"privacy_notice,omitempty"`
-	Truncated     bool                    `json:"truncated,omitempty"`
-	TotalMatches  int                     `json:"total_matches,omitempty"`
-	Note          string                  `json:"note,omitempty"`
-}
+type crewTeamSearchLiveAgent = apicontract.TeamSearchLiveAgent
+type crewTeamSearchDocHit = apicontract.TeamSearchDocHit
+type crewTeamSearchChatHit = apicontract.TeamSearchChatHit
+type crewTeamSearchVisibility = apicontract.TeamSearchVisibility
+type crewTeamSearchReply = apicontract.TeamSearchReply
+type crewTeamSearchAllTeam = apicontract.TeamSearchAllTeam
+type crewTeamSearchAllReply = apicontract.TeamSearchAllReply
 
 // Test seams (nil in production).
 var (

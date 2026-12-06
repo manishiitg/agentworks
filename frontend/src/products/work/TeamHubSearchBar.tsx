@@ -200,9 +200,9 @@ export function TeamHubSearchBar({
               Clear
             </button>
           </div>
-          {searchResult.active_teams ? (
+          {'teams_checked' in searchResult ? (
             <div className="space-y-2">
-              {searchResult.active_teams.length === 0 ? (
+              {!searchResult.active_teams?.length ? (
                 <p className="text-muted-foreground">No active Teams matched in this window.</p>
               ) : (
                 searchResult.active_teams.map(t => (
@@ -215,7 +215,7 @@ export function TeamHubSearchBar({
                     </div>
                     {(t.digests || []).slice(0, 2).map((d, idx) => (
                       <p key={`d-${idx}`} className="truncate text-muted-foreground">
-                        <span className="font-medium text-foreground">{d.date}:</span> {d.line || d.text}
+                        <span className="font-medium text-foreground">{d.date || 'Digest'}:</span> {d.text}
                       </p>
                     ))}
                     {(t.chats || []).slice(0, 2).map((c, idx) => (
@@ -236,12 +236,12 @@ export function TeamHubSearchBar({
             <div className="space-y-1.5">
               {(searchResult.digests || []).slice(0, 4).map((d, idx) => (
                 <p key={`sd-${idx}`} className="text-muted-foreground">
-                  <span className="font-medium text-foreground">{d.date || 'Digest'}:</span> {d.line || d.text}
+                  <span className="font-medium text-foreground">{d.date || 'Digest'}:</span> {d.text}
                 </p>
               ))}
               {(searchResult.knowledge || []).slice(0, 3).map((k, idx) => (
                 <p key={`sk-${idx}`} className="text-muted-foreground">
-                  <span className="font-medium text-foreground">{k.source || k.path || 'Knowledge'}:</span> {k.line || k.text}
+                  <span className="font-medium text-foreground">{k.source || 'Knowledge'}:</span> {k.text}
                 </p>
               ))}
               {(searchResult.chats || []).slice(0, 4).map((c, idx) => (

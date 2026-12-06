@@ -42,6 +42,13 @@ export interface TeamSubdomainsSchema {
   team_kit_person: TeamKitPerson;
   team_kit_view: TeamKitView;
   team_knowledge_file: TeamKnowledgeFile;
+  team_search_all_reply: TeamSearchAllReply;
+  team_search_all_team: TeamSearchAllTeam;
+  team_search_chat_hit: TeamSearchChatHit;
+  team_search_doc_hit: TeamSearchDocHit;
+  team_search_live_agent: TeamSearchLiveAgent;
+  team_search_reply: TeamSearchReply;
+  team_search_visibility: TeamSearchVisibility;
   team_way_item: TeamWayItem;
   team_way_view: TeamWayView;
   team_wizard_agent: TeamWizardAgent;
@@ -415,6 +422,96 @@ export interface TeamKitView {
   missing: number;
   people: TeamKitPerson[];
   total: number;
+}
+export interface TeamSearchAllReply {
+  active_teams?: TeamSearchAllTeam[];
+  generated_at: string;
+  mode: "browse" | "search";
+  note?: string;
+  person?: string;
+  privacy_notice?: string;
+  project_id: string;
+  query?: string;
+  quiet_teams?: string[];
+  since: string;
+  teams_checked: number;
+  total_matches?: number;
+  truncated?: boolean;
+  until?: string;
+}
+export interface TeamSearchAllTeam {
+  chats?: TeamSearchChatHit[];
+  digests?: TeamSearchDocHit[];
+  knowledge?: TeamSearchDocHit[];
+  live?: TeamSearchLiveAgent[];
+  note?: string;
+  project_id: string;
+  team_name: string;
+  total_matches?: number;
+  truncated?: boolean;
+  visibility: TeamSearchVisibility;
+}
+export interface TeamSearchChatHit {
+  address?: string;
+  agent_name: string;
+  asked?: string;
+  at?: string;
+  chat_share: "own" | "whole_chat" | "summaries_only";
+  from?: string;
+  owner_guidance?: string;
+  person: string;
+  reply?: string;
+  snippet?: string;
+  tools?: string;
+  turn?: number;
+}
+export interface TeamSearchDocHit {
+  date?: string;
+  section?: string;
+  source: string;
+  text: string;
+}
+export interface TeamSearchLiveAgent {
+  activity?: string;
+  address?: string;
+  agent_name: string;
+  branch?: string;
+  chat_share: "own" | "whole_chat" | "summaries_only" | "private";
+  doing?: string;
+  issue_ref?: string;
+  last_active_at?: string;
+  online: boolean;
+  person: string;
+  pr_number?: number;
+  pr_url?: string;
+}
+export interface TeamSearchVisibility {
+  private_agent_names?: string[];
+  private_agents: number;
+  summaries_only_agents: number;
+  unsynced_agents?: number;
+  warming_agents?: number;
+  whole_chat_agents: number;
+}
+export interface TeamSearchReply {
+  chats?: TeamSearchChatHit[];
+  digests?: TeamSearchDocHit[];
+  generated_at: string;
+  knowledge?: TeamSearchDocHit[];
+  live?: TeamSearchLiveAgent[];
+  matched_people?: string[];
+  mode: "browse" | "search";
+  note?: string;
+  person?: string;
+  privacy_notice?: string;
+  project_id: string;
+  query?: string;
+  since: string;
+  team_name: string;
+  total_matches?: number;
+  truncated?: boolean;
+  until?: string;
+  visibility: TeamSearchVisibility;
 }
 export interface TeamWayItem {
   added_by?: string;

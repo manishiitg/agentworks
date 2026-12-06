@@ -96,16 +96,16 @@ export interface AgentGroupEditRequest {
   op: AgentGroupOp;
   project_id: string;
 }
-export interface AgentGroupMoveSkipped {
-  key: string;
-  reason: string;
-}
 export interface AgentGroupsResponse {
   groups: {
     [k: string]: string;
   };
   moved?: string[];
   skipped?: AgentGroupMoveSkipped[];
+}
+export interface AgentGroupMoveSkipped {
+  key: string;
+  reason: string;
 }
 export interface DesktopInventoryResponse {
   projects: DesktopProject[];

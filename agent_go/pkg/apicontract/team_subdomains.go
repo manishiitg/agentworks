@@ -563,6 +563,105 @@ type TeamKitView struct {
 	ApplyAsk string          `json:"apply_ask,omitempty"`
 }
 
+// --- Team Search (GET /api/crew-teams/{project}/search and project=all) ---
+
+type TeamSearchLiveAgent struct {
+	Person       string `json:"person"`
+	AgentName    string `json:"agent_name"`
+	Address      string `json:"address,omitempty"`
+	Activity     string `json:"activity,omitempty"`
+	Online       bool   `json:"online"`
+	ChatShare    string `json:"chat_share" jsonschema:"enum=own,enum=whole_chat,enum=summaries_only,enum=private"`
+	Doing        string `json:"doing,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	PRNumber     int    `json:"pr_number,omitempty"`
+	PRURL        string `json:"pr_url,omitempty"`
+	IssueRef     string `json:"issue_ref,omitempty"`
+	LastActiveAt string `json:"last_active_at,omitempty"`
+}
+
+type TeamSearchDocHit struct {
+	Source  string `json:"source"`
+	Date    string `json:"date,omitempty"`
+	Section string `json:"section,omitempty"`
+	Text    string `json:"text"`
+}
+
+type TeamSearchChatHit struct {
+	Person        string `json:"person"`
+	AgentName     string `json:"agent_name"`
+	ChatShare     string `json:"chat_share" jsonschema:"enum=own,enum=whole_chat,enum=summaries_only"`
+	Address       string `json:"address,omitempty"`
+	Turn          int    `json:"turn,omitempty"`
+	At            string `json:"at,omitempty"`
+	From          string `json:"from,omitempty"`
+	Asked         string `json:"asked,omitempty"`
+	Reply         string `json:"reply,omitempty"`
+	Snippet       string `json:"snippet,omitempty"`
+	Tools         string `json:"tools,omitempty"`
+	OwnerGuidance string `json:"owner_guidance,omitempty"`
+}
+
+type TeamSearchVisibility struct {
+	WholeChatAgents     int      `json:"whole_chat_agents"`
+	SummariesOnlyAgents int      `json:"summaries_only_agents"`
+	PrivateAgents       int      `json:"private_agents"`
+	PrivateAgentNames   []string `json:"private_agent_names,omitempty"`
+	UnsyncedAgents      int      `json:"unsynced_agents,omitempty"`
+	WarmingAgents       int      `json:"warming_agents,omitempty"`
+}
+
+type TeamSearchReply struct {
+	ProjectID     string                `json:"project_id"`
+	TeamName      string                `json:"team_name"`
+	GeneratedAt   string                `json:"generated_at"`
+	Mode          string                `json:"mode" jsonschema:"enum=browse,enum=search"`
+	Person        string                `json:"person,omitempty"`
+	Query         string                `json:"query,omitempty"`
+	Since         string                `json:"since"`
+	Until         string                `json:"until,omitempty"`
+	MatchedPeople []string              `json:"matched_people,omitempty"`
+	Live          []TeamSearchLiveAgent `json:"live,omitempty"`
+	Digests       []TeamSearchDocHit    `json:"digests,omitempty"`
+	Knowledge     []TeamSearchDocHit    `json:"knowledge,omitempty"`
+	Chats         []TeamSearchChatHit   `json:"chats,omitempty"`
+	Visibility    TeamSearchVisibility  `json:"visibility"`
+	PrivacyNotice string                `json:"privacy_notice,omitempty"`
+	Truncated     bool                  `json:"truncated,omitempty"`
+	TotalMatches  int                   `json:"total_matches,omitempty"`
+	Note          string                `json:"note,omitempty"`
+}
+
+type TeamSearchAllTeam struct {
+	ProjectID    string                `json:"project_id"`
+	TeamName     string                `json:"team_name"`
+	Live         []TeamSearchLiveAgent `json:"live,omitempty"`
+	Digests      []TeamSearchDocHit    `json:"digests,omitempty"`
+	Knowledge    []TeamSearchDocHit    `json:"knowledge,omitempty"`
+	Chats        []TeamSearchChatHit   `json:"chats,omitempty"`
+	Visibility   TeamSearchVisibility  `json:"visibility"`
+	Truncated    bool                  `json:"truncated,omitempty"`
+	TotalMatches int                   `json:"total_matches,omitempty"`
+	Note         string                `json:"note,omitempty"`
+}
+
+type TeamSearchAllReply struct {
+	ProjectID     string              `json:"project_id"`
+	GeneratedAt   string              `json:"generated_at"`
+	Mode          string              `json:"mode" jsonschema:"enum=browse,enum=search"`
+	Person        string              `json:"person,omitempty"`
+	Query         string              `json:"query,omitempty"`
+	Since         string              `json:"since"`
+	Until         string              `json:"until,omitempty"`
+	TeamsChecked  int                 `json:"teams_checked"`
+	ActiveTeams   []TeamSearchAllTeam `json:"active_teams,omitempty"`
+	QuietTeams    []string            `json:"quiet_teams,omitempty"`
+	PrivacyNotice string              `json:"privacy_notice,omitempty"`
+	Truncated     bool                `json:"truncated,omitempty"`
+	TotalMatches  int                 `json:"total_matches,omitempty"`
+	Note          string              `json:"note,omitempty"`
+}
+
 // TeamSubdomainsSchema is the root container reflected by cmd/schema-gen into
 // agent_go/schemas/team-subdomains.schema.json -> frontend/src/generated/team-subdomains.ts.
 type TeamSubdomainsSchema struct {
@@ -605,4 +704,11 @@ type TeamSubdomainsSchema struct {
 	TeamKitHas                 TeamKitHas                 `json:"team_kit_has"`
 	TeamKitItem                TeamKitItem                `json:"team_kit_item"`
 	TeamKitView                TeamKitView                `json:"team_kit_view"`
+	TeamSearchLiveAgent        TeamSearchLiveAgent        `json:"team_search_live_agent"`
+	TeamSearchDocHit           TeamSearchDocHit           `json:"team_search_doc_hit"`
+	TeamSearchChatHit          TeamSearchChatHit          `json:"team_search_chat_hit"`
+	TeamSearchVisibility       TeamSearchVisibility       `json:"team_search_visibility"`
+	TeamSearchReply            TeamSearchReply            `json:"team_search_reply"`
+	TeamSearchAllTeam          TeamSearchAllTeam          `json:"team_search_all_team"`
+	TeamSearchAllReply         TeamSearchAllReply         `json:"team_search_all_reply"`
 }
