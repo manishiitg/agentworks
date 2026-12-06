@@ -122,6 +122,17 @@ func NewSQLiteStoreWithKey(path, keyPath string) (*MemoryStore, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
+	if err := ProtectPrivateDir(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	if keyDir := filepath.Dir(keyPath); keyDir != filepath.Dir(path) {
+		if err := os.MkdirAll(keyDir, 0700); err != nil {
+			return nil, err
+		}
+		if err := ProtectPrivateDir(keyDir); err != nil {
+			return nil, err
+		}
+	}
 	leaseDB, lease, err := acquireStoreLease(path + ".lock")
 	if err != nil {
 		return nil, err
@@ -146,6 +157,12 @@ func NewSQLiteStoreWithKey(path, keyPath string) (*MemoryStore, error) {
 		if createErr != nil {
 			return nil, createErr
 		}
+		// Enforce owner-only ACL before writing key bytes to disk.
+		if aclErr := ProtectPrivateFile(keyPath); aclErr != nil {
+			_ = file.Close()
+			_ = os.Remove(keyPath)
+			return nil, aclErr
+		}
 		_, err = file.Write(key)
 		if err == nil {
 			err = file.Sync()
@@ -161,7 +178,7 @@ func NewSQLiteStoreWithKey(path, keyPath string) (*MemoryStore, error) {
 	if len(key) != 32 {
 		return nil, errors.New("invalid gateway configuration key")
 	}
-	if err = os.Chmod(keyPath, 0600); err != nil {
+	if err = ProtectPrivateFile(keyPath); err != nil {
 		return nil, err
 	}
 	block, err := aes.NewCipher(key)
@@ -178,7 +195,7 @@ func NewSQLiteStoreWithKey(path, keyPath string) (*MemoryStore, error) {
 		return nil, err
 	}
 	f.Close()
-	if err = os.Chmod(path, 0600); err != nil {
+	if err = ProtectPrivateFile(path); err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", path)
@@ -336,7 +353,7 @@ func acquireStoreLease(path string) (*sql.DB, *sql.Conn, error) {
 		return nil, nil, err
 	}
 	_ = f.Close()
-	if err = os.Chmod(path, 0600); err != nil {
+	if err = ProtectPrivateFile(path); err != nil {
 		return nil, nil, err
 	}
 	db, err := sql.Open("sqlite", path)
@@ -383,6 +400,9 @@ func MigrateSQLiteConfiguration(from, to, keyPath string) error {
 	if err = os.MkdirAll(filepath.Dir(to), 0700); err != nil {
 		return err
 	}
+	if err = ProtectPrivateDir(filepath.Dir(to)); err != nil {
+		return err
+	}
 	leaseDB, lease, err := acquireStoreLease(to + ".lock")
 	if err != nil {
 		return err
@@ -394,6 +414,10 @@ func MigrateSQLiteConfiguration(from, to, keyPath string) error {
 		return err
 	}
 	_ = file.Close()
+	if err = ProtectPrivateFile(to); err != nil {
+		_ = os.Remove(to)
+		return err
+	}
 	if _, err = old.persistence.db.Exec("VACUUM INTO ?", to); err != nil {
 		_ = os.Remove(to)
 		return err

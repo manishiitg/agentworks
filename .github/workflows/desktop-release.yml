@@ -72,7 +72,7 @@ jobs:
       # Every Mac runs its own Vault and Brain, so the Mac app includes their screens.
       - name: Build frontend static assets
         env:
-          VITE_DEPLOYMENT_MODE: local-full
+          VITE_DEPLOYMENT_MODE: local-full-full
         run: |
           cd frontend
           npm run build
@@ -160,7 +160,7 @@ jobs:
             desktop/package-lock.json
       - name: Build frontend static assets
         env:
-          VITE_DEPLOYMENT_MODE: local
+          VITE_DEPLOYMENT_MODE: local-full
         run: |
           cd frontend
           npm ci
@@ -191,7 +191,13 @@ jobs:
           cd ../workspace
           go mod download
           go build -trimpath -ldflags "-s -w" -o "$OUT/workspace-server.exe" .
+          cd ../mcp-gateway
+          go mod download
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$OUT/agentworks-vault.exe" ./cmd/server
+          go test ./internal/store/... -run TestWindowsPrivateACL
           "$OUT/bin/agentworks.exe" --version
+      - name: Test desktop Vault helpers on Windows
+        run: node --test desktop/lib/vault.test.js desktop/lib/localProducts.test.js
       - name: Package Windows installer
         run: |
           cd desktop
@@ -231,7 +237,7 @@ jobs:
             desktop/package-lock.json
       - name: Build frontend static assets
         env:
-          VITE_DEPLOYMENT_MODE: local-full
+          VITE_DEPLOYMENT_MODE: local-full-full
         run: |
           cd frontend
           npm ci

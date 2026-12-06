@@ -8,7 +8,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { spawn } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 const net = require('net');
 const { waitForHealth } = require('./health');
 
@@ -47,17 +47,80 @@ async function freePort(preferred, taken = []) {
   throw new Error(`No free local port near ${preferred}. Quit other programs using ports ${preferred}+ and open AgentWorks again.`);
 }
 
+const WINDOWS_SID_RE = /^S-1-5-\d+(?:-\d+)+$/;
+
+function parseWindowsUserSID(output) {
+  const line = String(output || '').trim().split(/\r?\n/).find(Boolean) || '';
+  const match = line.match(/"([^"]+)","([^"]+)"/);
+  const sid = match ? match[2].trim() : '';
+  if (!WINDOWS_SID_RE.test(sid)) {
+    throw new Error('Could not resolve current Windows user SID for Vault ACL');
+  }
+  return sid;
+}
+
+function windowsIcaclsArgs(targetPath, userSid, isDir) {
+  if (!WINDOWS_SID_RE.test(String(userSid || ''))) {
+    throw new Error('Invalid Windows user SID for Vault ACL');
+  }
+  const perm = isDir ? '(OI)(CI)F' : 'F';
+  return [
+    targetPath,
+    '/inheritance:r',
+    '/grant:r',
+    `*S-1-5-18:${perm}`,
+    `*S-1-5-32-544:${perm}`,
+    `*${userSid}:${perm}`,
+  ];
+}
+
+function protectWindowsPath(targetPath, isDir, run = execFileSync) {
+  const op = isDir ? 'dir' : 'file';
+  let userSid;
+  try {
+    const out = run('whoami', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
+    userSid = parseWindowsUserSID(out);
+  } catch (err) {
+    console.warn(`[VAULT] event=acl_refused op=${op} reason=whoami_failed`);
+    throw err;
+  }
+  try {
+    run('icacls', windowsIcaclsArgs(targetPath, userSid, isDir), { encoding: 'utf8', windowsHide: true });
+  } catch (err) {
+    console.warn(`[VAULT] event=acl_refused op=${op} reason=icacls_failed`);
+    throw err;
+  }
+}
+
 // vaultState makes the private state folder and the service credential the agent
-// and Vault share (64 hex characters, owner-only).
-function vaultState(stateRoot) {
+// and Vault share (64 hex characters, owner-only). On Windows, owner-only DACLs
+// are applied before writing any secret bytes.
+function vaultState(stateRoot, opts = {}) {
+  const platform = opts.platform || process.platform;
+  const run = opts.execFileSync || execFileSync;
   const dir = path.join(stateRoot, 'vault');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(dir, 0o700);
-  const tokenFile = path.join(dir, 'service-token');
-  if (!fs.existsSync(tokenFile) || fs.statSync(tokenFile).size === 0) {
-    fs.writeFileSync(tokenFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
+  if (platform === 'win32') {
+    protectWindowsPath(dir, true, run);
+  } else {
+    fs.chmodSync(dir, 0o700);
   }
-  fs.chmodSync(tokenFile, 0o600);
+  const tokenFile = path.join(dir, 'service-token');
+  const needsToken = !fs.existsSync(tokenFile) || fs.statSync(tokenFile).size === 0;
+  if (needsToken) {
+    // Pre-create empty file and restrict ACL before writing token bytes.
+    fs.writeFileSync(tokenFile, '', { mode: 0o600 });
+    if (platform === 'win32') {
+      protectWindowsPath(tokenFile, false, run);
+    } else {
+      fs.chmodSync(tokenFile, 0o600);
+    }
+    fs.writeFileSync(tokenFile, crypto.randomBytes(32).toString('hex'), { mode: 0o600 });
+  } else if (platform === 'win32') {
+    protectWindowsPath(tokenFile, false, run);
+  } else {
+    fs.chmodSync(tokenFile, 0o600);
+  }
   return { dir, tokenFile };
 }
 
@@ -146,4 +209,4 @@ function startVault({ bin, env, log, onExit, readyUrl, readyTimeoutMs = 30000, p
   });
 }
 
-module.exports = { localPorts, freePort, vaultState, vaultEnv, startVault, AGENT_PORT, WORKSPACE_PORT, VAULT_PORT };
+module.exports = { localPorts, freePort, vaultState, vaultEnv, startVault, parseWindowsUserSID, windowsIcaclsArgs, protectWindowsPath, AGENT_PORT, WORKSPACE_PORT, VAULT_PORT };
