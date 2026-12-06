@@ -10,7 +10,7 @@ import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 // Watch & fix (#4323): one click starts the server's PR Watcher for this chat. It wakes the chat to fix failing
 // checks, conflicts, an out-of-date branch and review comments until the PR is merge-ready; it never merges
 // (the person or their team does). The menu also offers talking it through first (custom watches).
-export function PRWatcherControls({ group, sessionId }: { compact?: boolean; group: Pick<ReplyFileGroup, 'root' | 'github_repo' | 'pr'>; sessionId: string }) {
+export function PRWatcherControls({ compact = false, group, sessionId }: { compact?: boolean; group: Pick<ReplyFileGroup, 'root' | 'github_repo' | 'pr'>; sessionId: string }) {
   const [watchers, setWatchers] = useState<ConditionTrigger[]>([])
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState(false)
@@ -68,14 +68,17 @@ export function PRWatcherControls({ group, sessionId }: { compact?: boolean; gro
   }
   const active = watchers.filter(item => item.enabled)
   const readyWatch = active.some(item => item.github_pr?.mode === 'ready')
-  const iconBtn = 'inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  const iconBtn = compact
+    ? 'inline-flex h-[18px] shrink-0 items-center gap-1 whitespace-nowrap px-1.5 text-[11px] leading-none text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
+    : 'inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap px-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  const pillBorder = compact ? 'rounded border border-border/70' : 'rounded-md border border-border'
   return <span className="relative inline-flex shrink-0 items-center gap-2">
     {active.length === 0
-      ? <span className="inline-flex items-center rounded-md border border-border">
-        <button type="button" disabled={busy} data-testid="pr-watch-fix" title="Fix failing checks, conflicts and review comments until the PR is ready to merge. It never merges: you or your team do." className={`${iconBtn} rounded-l-md`} onClick={() => void start()}><Eye className="h-3.5 w-3.5" aria-hidden="true" />Watch &amp; fix</button>
+      ? <span className={`inline-flex items-center ${pillBorder}`}>
+        <button type="button" disabled={busy} data-testid="pr-watch-fix" title="Fix failing checks, conflicts and review comments until the PR is ready to merge. It never merges: you or your team do." className={`${iconBtn} ${compact ? 'rounded-l' : 'rounded-l-md'}`} onClick={() => void start()}><Eye className={compact ? 'h-3 w-3' : 'h-3.5 w-3.5'} aria-hidden="true" />Watch &amp; fix</button>
         <Menu.Root open={menu} onOpenChange={setMenu}>
           <Menu.Trigger asChild>
-            <button type="button" disabled={busy} aria-label="More watch options" className={`${iconBtn} rounded-r-md border-l border-border px-1`}><ChevronDown className="h-3 w-3" aria-hidden="true" /></button>
+            <button type="button" disabled={busy} aria-label="More watch options" className={`${iconBtn} ${compact ? 'rounded-r border-l border-border/70 px-1' : 'rounded-r-md border-l border-border px-1'}`}><ChevronDown className={compact ? 'h-2.5 w-2.5' : 'h-3 w-3'} aria-hidden="true" /></button>
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Content align="start" sideOffset={4} collisionPadding={8} className="z-50 flex w-72 flex-col rounded-lg border border-border bg-popover p-1 text-left text-xs text-popover-foreground shadow-lg">
@@ -86,8 +89,8 @@ export function PRWatcherControls({ group, sessionId }: { compact?: boolean; gro
           </Menu.Portal>
         </Menu.Root>
       </span>
-      : <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs">
-        <span data-testid="pr-watch-status" className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-primary"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" aria-hidden="true" />{readyWatch ? 'Watching · until merge-ready' : 'Watching · fixing'}</span>
+      : <span className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap ${compact ? 'text-[11px]' : 'text-xs'}`}>
+        <span data-testid="pr-watch-status" className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-primary/10 text-primary ${compact ? 'px-1.5 py-0.5 leading-none' : 'px-2 py-0.5'}`}><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" aria-hidden="true" />{readyWatch ? 'Watching · until merge-ready' : 'Watching · fixing'}</span>
         <button type="button" disabled={busy} className="shrink-0 whitespace-nowrap rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => void Promise.all(active.map(stop))}>Stop</button>
       </span>}
     {sent && <span role="status" className="text-xs text-muted-foreground">Sent to chat</span>}
