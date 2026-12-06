@@ -4,7 +4,7 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { Button } from '../ui/Button'
 import WorkflowEmailPanel from '../workflow/WorkflowEmailPanel'
-import { ProjectMcpPanel } from './ProjectMcpPanel'
+import { ProjectMcpPanel, type ProjectMcpVaultMode } from './ProjectMcpPanel'
 import { ProjectSecretsPanel } from './ProjectSecretsPanel'
 import { ProductSlackPanel } from './ProductSlackPanel'
 import { CompanySignInSetup } from './CompanySignInSetup'
@@ -36,14 +36,16 @@ export function ProjectIntegrationPanel(props: Props) {
 }
 function ProjectIntegrationContents({ workspacePath, tabId, placeNoun, section = 'connected', canEdit, onAsk, laptop, onAppsSaved, github = false, ...secrets }: Props) {
   const [apps, setApps] = useState<'connected' | 'available'>(section === 'available' ? 'available' : 'connected')
+  const [vaultMode, setVaultMode] = useState<ProjectMcpVaultMode>()
   useEffect(() => { if (section === 'connected' || section === 'available') setApps(section) }, [section])
   const kinds: Record<IntegrationSection, VaultItemKind[]> = {github:[],connected:['mcp'],available:['mcp'],secrets:['shared_secret'],gmail:['google'],'slack-account':['slack'],laptop:['computer']}
   if (section === 'github' && (!canEdit || !github)) return <p className="text-sm text-muted-foreground">Open your own project to manage your GitHub connection.</p>
   if (!canEdit) return <ProjectVaultPanel workspacePath={workspacePath} tabId={tabId} disabled title={INTEGRATION_LABELS[section]} itemKinds={kinds[section]} />
+  const canAddApp = !vaultMode?.projectVaultMode || vaultMode.canEditProjectVault
   return <div className="space-y-5" aria-label={INTEGRATION_LABELS[section]}>
     {(section === 'connected' || section === 'available') && <>
-      <WorkspacePanelActions><Button size="sm" variant="outline" onClick={() => setApps(apps === 'connected' ? 'available' : 'connected')}>{apps === 'connected' ? 'Add an app' : 'Back to connected apps'}</Button></WorkspacePanelActions>
-      <ProjectMcpPanel view={apps} workspacePath={workspacePath} tabId={tabId} placeNoun={placeNoun} canEdit={canEdit} onAsk={onAsk} onSelectionSaved={onAppsSaved} />
+      {canAddApp && <WorkspacePanelActions><Button size="sm" variant="outline" onClick={() => setApps(apps === 'connected' ? 'available' : 'connected')}>{apps === 'connected' ? 'Add an app' : 'Back to connected apps'}</Button></WorkspacePanelActions>}
+      <ProjectMcpPanel view={apps} workspacePath={workspacePath} tabId={tabId} placeNoun={placeNoun} canEdit={canEdit} onAsk={onAsk} onSelectionSaved={onAppsSaved} onVaultModeChange={setVaultMode} />
 
     </>}
     {section === 'github' && github && <GitHubVaultCard workspacePath={workspacePath} changeConnectionOpen />}

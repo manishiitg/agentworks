@@ -283,7 +283,7 @@ func (api *StreamingAPI) handleStoreWorkflowSecret(w http.ResponseWriter, r *htt
 		return
 	}
 	full, _, err := api.saveProjectSecret(r.Context(), userID, workspacePath, req.Name, plaintext, "")
-	if errors.Is(err, errProjectSecretOwner) {
+	if errors.Is(err, errProjectSecretOwner) || errors.Is(err, errCrewVaultOwner) {
 		http.Error(w, err.Error()+".", http.StatusForbidden)
 		return
 	}
@@ -292,11 +292,14 @@ func (api *StreamingAPI) handleStoreWorkflowSecret(w http.ResponseWriter, r *htt
 		http.Error(w, "Could not save this secret: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	if err := selectProjectSecret(r.Context(), crewProfileID, workspacePath, full); err != nil {
-		log.Printf("[SECRETS] Saved a project secret but could not select it: %v", err)
-		http.Error(w, "The secret was saved in your Vault, but this project could not be set to use it. Tick it in the list.", http.StatusInternalServerError)
-		return
+	if serverCrewForPath(workspacePath) == "" {
+		if err := selectProjectSecret(r.Context(), crewProfileID, workspacePath, full); err != nil {
+			log.Printf("[SECRETS] Saved a project secret but could not select it: %v", err)
+			http.Error(w, "The secret was saved in your Vault, but this project could not be set to use it. Tick it in the list.", http.StatusInternalServerError)
+			return
+		}
 	}
+	publishCrewPanelForPerson(userID)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]bool{"success": true})
