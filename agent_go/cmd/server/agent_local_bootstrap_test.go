@@ -46,6 +46,8 @@ func TestLocalBootstrapNativeRoundTripWithoutServerLogin(t *testing.T) {
 			defer os.RemoveAll(home)
 			t.Setenv("HOME", home)
 			t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+			t.Setenv("XDG_RUNTIME_DIR", "")
+			t.Setenv("XDG_STATE_HOME", filepath.Join(home, "state"))
 			localAppLogin.family, localAppLogin.access = "", ""
 			socketPath, err := agentworksclient.LocalAppSocketPath()
 			if err != nil {
@@ -237,5 +239,37 @@ func TestLocalBootstrapNativeRoundTripWithoutServerLogin(t *testing.T) {
 			}
 			t.Logf("[AGENTBRIDGE] event=local_contract provider=%s saved_networks=0 request=delivered reply=live_same_thread closed_chat=reopened provider_boundary=fixture", provider)
 		})
+	}
+}
+
+func TestStartLocalAgentSocketRefusesMultiUserAndNonLoopback(t *testing.T) {
+	noop := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	loopback := &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 45678}
+	wildcard := &net.TCPAddr{IP: net.ParseIP("0.0.0.0"), Port: 45678}
+
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "true")
+	if ln, err := startLocalAgentSocket(noop, loopback); ln != nil || err != nil {
+		if ln != nil {
+			ln.Close()
+		}
+		t.Fatalf("multi-user mode must not start local app socket: ln=%v err=%v", ln, err)
+	}
+
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	if ln, err := startLocalAgentSocket(noop, loopback); ln != nil || err != nil {
+		if ln != nil {
+			ln.Close()
+		}
+		t.Fatalf("server mode must not start local app socket: ln=%v err=%v", ln, err)
+	}
+
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	if ln, err := startLocalAgentSocket(noop, wildcard); ln != nil || err != nil {
+		if ln != nil {
+			ln.Close()
+		}
+		t.Fatalf("non-loopback listener must not start local app socket: ln=%v err=%v", ln, err)
 	}
 }
