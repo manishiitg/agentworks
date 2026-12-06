@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"strings"
 	"testing"
@@ -69,6 +70,11 @@ func TestProjectTasksNeedsYou(t *testing.T) {
 	}
 	if v := projectTaskView(list, projectTask{Step: "Done", Dismissed: true, Updated: weekAgo}, nil); !v.Done || !v.Dismissed || v.QuietDays != 0 {
 		t.Errorf("dismissed: done %v dismissed %v quiet %d", v.Done, v.Dismissed, v.QuietDays)
+	}
+	// A list saved while Dismiss stored its reason as text (2 to 5 Dec) still loads.
+	var saved projectTaskList
+	if err := json.Unmarshal([]byte(`{"tasks":[{"id":"t1","dismissed":"covered by t2"},{"id":"t2","dismissed":true}]}`), &saved); err != nil || !saved.Tasks[0].Dismissed || !saved.Tasks[1].Dismissed {
+		t.Errorf("old dismissed text: err %v tasks %+v", err, saved.Tasks)
 	}
 	// Tasks for you (owner, 6 Dec): "me" means the owner; it needs them and is never chased.
 	if v := projectTaskView(list, projectTask{Assignee: projectTaskAssignee("Me"), Step: "Merged", Chase: "nudged"}, nil); !v.Yours || v.NeedsYou == "" || v.Chase != "" {
