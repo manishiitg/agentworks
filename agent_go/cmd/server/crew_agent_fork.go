@@ -124,6 +124,21 @@ func removeCrewAgentFork(offer crewAgentFork) error {
 	return nil
 }
 
+// crewAgentForkCopyMatches verifies the registered copy row belongs to this recipient and fork.
+// A non-owner Mac member's registry sync rewrites ChatKey from "<project>:chat:fork-<id>" to
+// "<project>:chat:mac-<user>-fork-<id>" once the Mac imports the tab; accept both exact keys (#5991).
+func crewAgentForkCopyMatches(offer crewAgentFork, person string, copy crewTeamRegisteredAgent) bool {
+	expectedTab := "fork-" + offer.ID
+	expectedKey := crewAgentForkChatKey(offer)
+	memberMacKey := crewMacTabRow(offer.Project, crewMacTeamTab{Person: person, Tab: expectedTab}).ConversationKey
+	return copy.ID != offer.Agent.ID &&
+		copy.OwnerID == person &&
+		!copy.InTeam &&
+		copy.Tab == expectedTab &&
+		copy.ChatKey != offer.Agent.ChatKey &&
+		(copy.ChatKey == expectedKey || copy.ChatKey == memberMacKey)
+}
+
 // Completion is an acknowledgement of a registered recipient-owned import,
 // never permission to mutate the maker. The importer must register the fresh
 // copy as Only me before any discovery can expose it. Caller holds the Team
@@ -133,8 +148,7 @@ func completeCrewAgentFork(team crewTeam, offer crewAgentFork, person string, no
 		return err
 	}
 	copy, ok := team.Agents[offer.CopyAgentID]
-	if !ok || copy.ID == offer.Agent.ID || copy.OwnerID != person || copy.InTeam ||
-		copy.ChatKey != crewAgentForkChatKey(offer) || copy.ChatKey == offer.Agent.ChatKey || copy.Tab == "" {
+	if !ok || !crewAgentForkCopyMatches(offer, person, copy) {
 		return fmt.Errorf("import this fork as your own new private agent first")
 	}
 	if err := removeCrewAgentFork(offer); err != nil {
