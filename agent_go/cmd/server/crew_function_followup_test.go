@@ -16,6 +16,10 @@ func TestFunctionUpdateUsesAdmittedRunAndCurrentTarget(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
 			env := newCrewFunctionEnv(t)
+			// Under #4545, another owner's project admits Run-mode callers via a shared Bot (or People),
+			// and saved cross-project reach requires Alpha to link Gamma.
+			shareCrewBotForTest(t, linkGammaPath, "owner")
+			env.mock.files[linkAlphaPath+"/workflow.json"] = `{"schema_version":1,"product":"work","id":"alpha","linked_projects":["Crew/beta","Crew/gamma"]}`
 			ctx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "owner"})
 			ownerCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "other"})
 			target, err := resolveTriggerTarget(ownerCtx, &UserClaims{UserID: "other"}, "Gamma")
@@ -75,9 +79,7 @@ func TestFunctionUpdateUsesAdmittedRunAndCurrentTarget(t *testing.T) {
 				tools = env.beta
 				want = "only the caller"
 			case "revoked audience":
-				if err := defaultProjectOwners().SetAudience("work", "gamma", true, nil); err != nil {
-					t.Fatal(err)
-				}
+				stopCrewBotForTest(t, linkGammaPath)
 				want = "access denied"
 			case "finished call":
 				call.finish("completed", "done", "")
