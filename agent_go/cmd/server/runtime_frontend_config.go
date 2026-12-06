@@ -46,7 +46,7 @@ func runtimeFrontendConfigJSWithBase(apiBaseURL, workspaceURL string) string {
 	if local {
 		b.WriteString(",\n  deploymentMode: \"local\"")
 		fmt.Fprintf(&b, ",\n  localServerProducts: %t", localOptIn)
-		if localOptIn && vaultConfigured() {
+		if apiBaseURL != "" && localOptIn && vaultConfigured() {
 			fmt.Fprintf(&b, ",\n  gatewayUrl: %q", strings.TrimRight(strings.TrimSpace(os.Getenv("CAPLAYER_SERVICE_URL")), "/"))
 		}
 	}

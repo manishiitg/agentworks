@@ -1493,6 +1493,7 @@ func runServer(cmd *cobra.Command, args []string) {
 		Handler:      router,
 	}
 	directRemote.setHandler(router)
+	directRemote.setBackendPort(actualPort)
 
 	// Initialize tool cache BEFORE starting HTTP server so the first getTools()
 	// request from the frontend gets real data instead of an empty list.
