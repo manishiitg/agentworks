@@ -116,30 +116,129 @@ func SourceStamp(provider, path string) (string, error) {
 	return stampPaths(paths)
 }
 
+// ReadStats reports the incremental I/O work performed by one Reader.Read call.
+type ReadStats struct {
+	Files            int
+	BytesRead        int64
+	SkippedUnchanged int
+	Resets           int
+}
+
+type fileState struct {
+	info       os.FileInfo
+	size       int64
+	modNano    int64
+	offset     int64
+	caughtUp   bool
+	gaps       int
+	turn       string
+	model      string
+	models     map[string]string
+	ambiguous  map[string]bool
+	byID       map[string]Record
+	cumulative map[string]Totals
+	private    PrivateUsage
+	hasPrivate bool
+}
+
+func newFileState() *fileState {
+	return &fileState{
+		caughtUp:   true,
+		models:     map[string]string{},
+		ambiguous:  map[string]bool{},
+		byID:       map[string]Record{},
+		cumulative: map[string]Totals{},
+	}
+}
+
+// Reader incrementally reads native usage files, skipping unchanged files and
+// seeking to the last complete line offset on appends. Truncation or rotation
+// (changed inode/file identity or smaller file size) resets that file to offset 0.
+type Reader struct {
+	provider string
+	session  string
+	rootPath string
+	files    map[string]*fileState
+}
+
+// NewReader creates an incremental native usage reader for one runtime session.
+func NewReader() *Reader {
+	return &Reader{files: map[string]*fileState{}}
+}
+
+// Reset discards all cached per-file offsets and parser state.
+func (r *Reader) Reset() {
+	r.provider = ""
+	r.session = ""
+	r.rootPath = ""
+	r.files = map[string]*fileState{}
+}
+
 // Read includes owned helper files under this runtime only. It returns no
 // historical billing decision: the host applies its durable coverage boundary.
 func Read(ctx context.Context, provider, session, path string) (Snapshot, error) {
+	s, _, err := NewReader().Read(ctx, provider, session, path)
+	return s, err
+}
+
+// Read refreshes the usage snapshot incrementally for provider/session/path.
+func (r *Reader) Read(ctx context.Context, provider, session, path string) (Snapshot, ReadStats, error) {
 	s := Snapshot{Supported: Supported(provider), CaughtUp: true, Positions: map[string]int64{}, Cumulative: map[string]Totals{}}
+	var stats ReadStats
 	if !s.Supported {
-		return s, nil
+		return s, stats, nil
 	}
 	if session == "" || path == "" {
-		return s, fmt.Errorf("exact native session and source required")
+		return s, stats, fmt.Errorf("exact native session and source required")
+	}
+	if r.files == nil || r.provider != provider || r.session != session || r.rootPath != path {
+		r.provider = provider
+		r.session = session
+		r.rootPath = path
+		r.files = map[string]*fileState{}
 	}
 	paths, err := sourcePaths(provider, path)
 	if err != nil {
-		return s, err
+		return s, stats, err
 	}
-	// Capture before reading. A concurrent append then guarantees a changed
-	// stamp on the next poll, even if it raced this reader's end of file.
-	s.SourceStamp, err = stampPaths(paths)
-	if err != nil {
-		return s, err
+	stats.Files = len(paths)
+	active := make(map[string]struct{}, len(paths))
+	for _, p := range paths {
+		active[p] = struct{}{}
 	}
+	for existing := range r.files {
+		if _, ok := active[existing]; !ok {
+			delete(r.files, existing)
+		}
+	}
+
+	var stamp strings.Builder
+	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return s, stats, err
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			delete(r.files, p)
+			return s, stats, err
+		}
+		fmt.Fprintf(&stamp, "%s\x00%d\x00%d\n", p, info.Size(), info.ModTime().UnixNano())
+
+		fs := r.files[p]
+		if fs != nil && fs.info != nil && os.SameFile(fs.info, info) && fs.size == info.Size() && fs.modNano == info.ModTime().UnixNano() {
+			stats.SkippedUnchanged++
+			continue
+		}
+		if err := r.readFileIncremental(ctx, provider, session, path, p, &stats); err != nil {
+			return s, stats, err
+		}
+	}
+	s.SourceStamp = stamp.String()
+
 	byID := map[string]Record{}
 	models := map[string]string{}
 	ambiguousModels := map[string]bool{}
-	setModel := func(turn, model string) {
+	setMergedModel := func(turn, model string) {
 		if model == "" {
 			return
 		}
@@ -148,228 +247,48 @@ func Read(ctx context.Context, provider, session, path string) (Snapshot, error)
 		}
 		models[turn] = model
 	}
+
 	for _, p := range paths {
-		if err := ctx.Err(); err != nil {
-			return s, err
+		fs := r.files[p]
+		if fs == nil {
+			continue
 		}
-		f, err := os.Open(p)
-		if err != nil {
-			return s, err
+		s.Positions[p] = fs.offset
+		if !fs.caughtUp {
+			s.CaughtUp = false
 		}
-		reader := bufio.NewReader(f)
-		var offset int64
-		turn, model := "", ""
-		for {
-			if err := ctx.Err(); err != nil {
-				_ = f.Close()
-				return s, err
-			}
-			line, e := reader.ReadBytes('\n')
-			if e == io.EOF {
-				if len(line) > 0 {
-					s.CaughtUp = false
-				}
-				break
-			}
-			if e != nil {
-				_ = f.Close()
-				return s, e
-			}
-			offset += int64(len(line))
-			if len(line) > 8<<20 {
-				s.Gaps++
-				continue
-			}
-			var row map[string]any
-			if json.Unmarshal(line, &row) != nil {
-				s.Gaps++
-				continue
-			}
-			r := Record{NativeSessionID: session, Path: p, Offset: offset, Timestamp: timestamp(row)}
-			switch provider {
-			case "claude-code":
-				if p == path && str(row, "sessionId") != "" && str(row, "sessionId") != session {
-					_ = f.Close()
-					return s, fmt.Errorf("native session mismatch")
-				}
-				if str(row, "type") == "user" {
-					turn = str(row, "uuid")
-				}
-				if str(row, "type") == "cost-state" {
-					for name, v := range obj(row["modelUsage"]) {
-						u := obj(v)
-						s.Cumulative[name] = Totals{num(u, "inputTokens"), num(u, "outputTokens"), num(u, "cacheReadInputTokens"), num(u, "cacheCreationInputTokens")}
-					}
-					continue
-				}
-				if str(row, "type") != "assistant" {
-					continue
-				}
-				m := obj(row["message"])
-				u := obj(m["usage"])
-				r.ID = str(m, "id")
-				r.Model = str(m, "model")
-				r.TurnID = turn
-				sidechain, _ := row["isSidechain"].(bool)
-				if p != path || sidechain {
-					r.TaskID = strings.TrimSuffix(filepath.Base(p), ".jsonl")
-					r.OwnerType = "helper"
-				}
-				r.Input = num(u, "input_tokens")
-				r.Output = num(u, "output_tokens")
-				r.CacheRead = num(u, "cache_read_input_tokens")
-				r.CacheWrite = num(u, "cache_creation_input_tokens")
-				// The main thread's latest prompt is what fills the window; Claude
-				// does not write the window size, so callers use the model's.
-				if r.OwnerType == "" {
-					if used := r.Input + r.CacheRead + r.CacheWrite; used > 0 {
-						s.Private.ContextUsed = used
-					}
-				}
-			case "codex-cli":
-				p := obj(row["payload"])
-				if str(row, "type") == "session_meta" && str(p, "id") != "" && str(p, "id") != session {
-					_ = f.Close()
-					return s, fmt.Errorf("native session mismatch")
-				}
-				if str(row, "type") == "turn_context" {
-					turn = str(p, "turn_id")
-					model = str(p, "model")
-					models[turn] = model
-				}
-				if str(row, "type") == "event_msg" && str(p, "type") == "token_count" {
-					info := obj(p["info"])
-					u := obj(info["total_token_usage"])
-					s.Cumulative[session] = Totals{num(u, "input_tokens"), num(u, "output_tokens"), num(u, "cached_input_tokens"), num(u, "cache_write_input_tokens")}
-					last := obj(info["last_token_usage"])
-					s.Private.ContextUsed = num(last, "total_tokens")
-					s.Private.ContextWindow = num(info, "model_context_window")
-					limits := obj(p["rate_limits"])
-					s.Private.Limits = nil
-					for _, name := range []string{"primary", "secondary"} {
-						if w := obj(limits[name]); w != nil {
-							percent, ok := w["used_percent"].(float64)
-							if ok {
-								s.Private.Limits = append(s.Private.Limits, Limit{name, percent, num(w, "window_minutes"), num(w, "resets_at")})
-							}
-						}
-					}
-					continue
-				}
-				if str(row, "type") != "token_usage_record" {
-					continue
-				}
-				u := obj(p["usage"])
-				r.ID = str(p, "response_id")
-				r.TurnID = str(p, "turn_id")
-				r.Model = models[r.TurnID]
-				if r.Model == "" {
-					r.Model = model
-				}
-				r.InputIncludesCache = true
-				r.Input = num(u, "input_tokens")
-				r.Output = num(u, "output_tokens")
-				r.CacheRead = num(u, "cached_input_tokens")
-				r.CacheWrite = num(u, "cache_write_input_tokens")
-				r.Reasoning = num(u, "reasoning_output_tokens")
-			case "muse-cli":
-				w := obj(row["payload"])
-				e := obj(w["event"])
-				if e == nil {
-					continue
-				}
-				r.TurnID = str(w, "run_id")
-				if str(e, "kind") == "model_completed" {
-					if name := str(e, "model"); name != "" {
-						setModel(r.TurnID, name)
-					}
-					continue
-				}
-				if str(e, "kind") == "run_model" {
-					rec := obj(e["record"])
-					setModel(str(obj(rec["run_stream"]), "id"), str(rec, "model_id"))
-					continue
-				}
-				if str(e, "kind") != "goal_usage_attribution" {
-					continue
-				}
-				rec := obj(e["record"])
-				u := obj(rec["quantity"])
-				reported, _ := u["reported"].(bool)
-				if str(rec, "usage_family") != "provider" || str(u, "unit") != "tokens" || !reported {
-					continue
-				}
-				o := obj(rec["owner"])
-				r.ID = str(rec, "usage_id")
-				r.OwnerType = str(o, "owner_type")
-				r.TaskID = str(o, "owner_id")
-				r.InputIncludesCache = true
-				if ownerRun := str(o, "run_id"); ownerRun != "" && ownerRun != r.TurnID {
-					r.ParentTurnID = r.TurnID
-					r.TurnID = ownerRun
-				}
-				r.Input = num(u, "input_tokens")
-				r.Output = num(u, "output_tokens")
-				r.CacheRead = num(u, "cached_tokens")
-				r.CacheWrite = num(u, "cache_write_tokens")
-				r.Reasoning = num(u, "reasoning_tokens")
-			case "pi-cli":
-				if str(row, "type") == "session" && str(row, "id") != session {
-					_ = f.Close()
-					return s, fmt.Errorf("native session mismatch")
-				}
-				m := obj(row["message"])
-				if str(row, "type") != "message" || str(m, "role") != "assistant" {
-					continue
-				}
-				u := obj(m["usage"])
-				r.ID = str(row, "id")
-				r.Model = str(m, "model")
-				r.Input = num(u, "input")
-				r.Output = num(u, "output")
-				r.CacheRead = num(u, "cacheRead")
-				r.CacheWrite = num(u, "cacheWrite")
-			}
-			if r.Input+r.Output+r.CacheRead+r.CacheWrite == 0 {
-				continue
-			}
-			if r.ID == "" {
-				s.Gaps++
-				continue
-			}
-			if old, ok := byID[r.ID]; ok {
-				if r.OwnerType == "" && old.OwnerType != "" {
-					r.OwnerType, r.TaskID = old.OwnerType, old.TaskID
-				}
-				r.Input = max(r.Input, old.Input)
-				r.Output = max(r.Output, old.Output)
-				r.CacheRead = max(r.CacheRead, old.CacheRead)
-				r.CacheWrite = max(r.CacheWrite, old.CacheWrite)
-				r.Reasoning = max(r.Reasoning, old.Reasoning)
-				if r.Model == "" {
-					r.Model = old.Model
-				}
-				// Growing observations keep the call's first timestamp. Moving
-				// it into a later generation could charge the same call twice.
-				if !old.Timestamp.IsZero() && (r.Timestamp.IsZero() || old.Timestamp.Before(r.Timestamp)) {
-					r.Timestamp = old.Timestamp
-				}
-			}
-			byID[r.ID] = r
+		s.Gaps += fs.gaps
+		for name, totals := range fs.cumulative {
+			s.Cumulative[name] = totals
 		}
-		_ = f.Close()
-		s.Positions[p] = offset
+		if fs.hasPrivate {
+			s.Private = fs.private
+		}
+		for turn, model := range fs.models {
+			if fs.ambiguous[turn] {
+				ambiguousModels[turn] = true
+			}
+			setMergedModel(turn, model)
+		}
+		for id, rec := range fs.byID {
+			if old, ok := byID[id]; ok {
+				byID[id] = mergeUsageRecord(old, rec)
+			} else {
+				byID[id] = rec
+			}
+		}
 	}
-	for _, r := range byID {
+
+	for _, rec := range byID {
 		if provider == "muse-cli" {
-			if !ambiguousModels[r.TurnID] {
-				r.Model = models[r.TurnID]
+			if !ambiguousModels[rec.TurnID] {
+				rec.Model = models[rec.TurnID]
 			}
-			if r.Model == "" && !ambiguousModels[r.ParentTurnID] {
-				r.ParentModel = models[r.ParentTurnID]
+			if rec.Model == "" && !ambiguousModels[rec.ParentTurnID] {
+				rec.ParentModel = models[rec.ParentTurnID]
 			}
 		}
-		s.Records = append(s.Records, r)
+		s.Records = append(s.Records, rec)
 	}
 	sort.Slice(s.Records, func(i, j int) bool {
 		a, b := s.Records[i], s.Records[j]
@@ -378,7 +297,274 @@ func Read(ctx context.Context, provider, session, path string) (Snapshot, error)
 		}
 		return a.Timestamp.Before(b.Timestamp)
 	})
-	return s, nil
+	return s, stats, nil
+}
+
+func (r *Reader) readFileIncremental(ctx context.Context, provider, session, rootPath, p string, stats *ReadStats) error {
+	f, err := os.Open(p)
+	if err != nil {
+		delete(r.files, p)
+		return err
+	}
+	defer f.Close()
+
+	openInfo, err := f.Stat()
+	if err != nil {
+		delete(r.files, p)
+		return err
+	}
+
+	fs := r.files[p]
+	if fs == nil || fs.info == nil || !os.SameFile(fs.info, openInfo) || openInfo.Size() < fs.offset {
+		if fs != nil {
+			stats.Resets++
+		}
+		fs = newFileState()
+		r.files[p] = fs
+	}
+	if fs.offset > 0 {
+		if _, err := f.Seek(fs.offset, io.SeekStart); err != nil {
+			fs = newFileState()
+			r.files[p] = fs
+			if _, seekErr := f.Seek(0, io.SeekStart); seekErr != nil {
+				return seekErr
+			}
+		}
+	}
+
+	setModel := func(turn, model string) {
+		if model == "" {
+			return
+		}
+		if old := fs.models[turn]; old != "" && old != model {
+			fs.ambiguous[turn] = true
+		}
+		fs.models[turn] = model
+	}
+
+	reader := bufio.NewReader(f)
+	fs.caughtUp = true
+	for {
+		if err := ctx.Err(); err != nil {
+			// Preserve offset progress without stamping openInfo.Size(), so the
+			// next poll resumes from fs.offset instead of restarting at byte 0.
+			fs.info = openInfo
+			fs.size = fs.offset
+			fs.modNano = 0
+			fs.caughtUp = false
+			return err
+		}
+		line, e := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			stats.BytesRead += int64(len(line))
+		}
+		if e == io.EOF {
+			if len(line) > 0 {
+				fs.caughtUp = false
+			}
+			break
+		}
+		if e != nil {
+			fs.info = openInfo
+			fs.size = fs.offset
+			fs.modNano = 0
+			fs.caughtUp = false
+			return e
+		}
+		fs.offset += int64(len(line))
+		if len(line) > 8<<20 {
+			fs.gaps++
+			continue
+		}
+		var row map[string]any
+		if json.Unmarshal(line, &row) != nil {
+			fs.gaps++
+			continue
+		}
+		rec := Record{NativeSessionID: session, Path: p, Offset: fs.offset, Timestamp: timestamp(row)}
+		switch provider {
+		case "claude-code":
+			if p == rootPath && str(row, "sessionId") != "" && str(row, "sessionId") != session {
+				delete(r.files, p)
+				return fmt.Errorf("native session mismatch")
+			}
+			if str(row, "type") == "user" {
+				fs.turn = str(row, "uuid")
+			}
+			if str(row, "type") == "cost-state" {
+				for name, v := range obj(row["modelUsage"]) {
+					u := obj(v)
+					fs.cumulative[name] = Totals{num(u, "inputTokens"), num(u, "outputTokens"), num(u, "cacheReadInputTokens"), num(u, "cacheCreationInputTokens")}
+				}
+				continue
+			}
+			if str(row, "type") != "assistant" {
+				continue
+			}
+			m := obj(row["message"])
+			u := obj(m["usage"])
+			rec.ID = str(m, "id")
+			rec.Model = str(m, "model")
+			rec.TurnID = fs.turn
+			sidechain, _ := row["isSidechain"].(bool)
+			if p != rootPath || sidechain {
+				rec.TaskID = strings.TrimSuffix(filepath.Base(p), ".jsonl")
+				rec.OwnerType = "helper"
+			}
+			rec.Input = num(u, "input_tokens")
+			rec.Output = num(u, "output_tokens")
+			rec.CacheRead = num(u, "cache_read_input_tokens")
+			rec.CacheWrite = num(u, "cache_creation_input_tokens")
+			// The main thread's latest prompt is what fills the window; Claude
+			// does not write the window size, so callers use the model's.
+			if rec.OwnerType == "" {
+				if used := rec.Input + rec.CacheRead + rec.CacheWrite; used > 0 {
+					fs.private.ContextUsed = used
+					fs.hasPrivate = true
+				}
+			}
+		case "codex-cli":
+			payload := obj(row["payload"])
+			if str(row, "type") == "session_meta" && str(payload, "id") != "" && str(payload, "id") != session {
+				delete(r.files, p)
+				return fmt.Errorf("native session mismatch")
+			}
+			if str(row, "type") == "turn_context" {
+				fs.turn = str(payload, "turn_id")
+				fs.model = str(payload, "model")
+				fs.models[fs.turn] = fs.model
+			}
+			if str(row, "type") == "event_msg" && str(payload, "type") == "token_count" {
+				infoObj := obj(payload["info"])
+				u := obj(infoObj["total_token_usage"])
+				fs.cumulative[session] = Totals{num(u, "input_tokens"), num(u, "output_tokens"), num(u, "cached_input_tokens"), num(u, "cache_write_input_tokens")}
+				last := obj(infoObj["last_token_usage"])
+				fs.private.ContextUsed = num(last, "total_tokens")
+				fs.private.ContextWindow = num(infoObj, "model_context_window")
+				limits := obj(payload["rate_limits"])
+				fs.private.Limits = nil
+				for _, name := range []string{"primary", "secondary"} {
+					if w := obj(limits[name]); w != nil {
+						percent, ok := w["used_percent"].(float64)
+						if ok {
+							fs.private.Limits = append(fs.private.Limits, Limit{name, percent, num(w, "window_minutes"), num(w, "resets_at")})
+						}
+					}
+				}
+				fs.hasPrivate = true
+				continue
+			}
+			if str(row, "type") != "token_usage_record" {
+				continue
+			}
+			u := obj(payload["usage"])
+			rec.ID = str(payload, "response_id")
+			rec.TurnID = str(payload, "turn_id")
+			rec.Model = fs.models[rec.TurnID]
+			if rec.Model == "" {
+				rec.Model = fs.model
+			}
+			rec.InputIncludesCache = true
+			rec.Input = num(u, "input_tokens")
+			rec.Output = num(u, "output_tokens")
+			rec.CacheRead = num(u, "cached_input_tokens")
+			rec.CacheWrite = num(u, "cache_write_input_tokens")
+			rec.Reasoning = num(u, "reasoning_output_tokens")
+		case "muse-cli":
+			w := obj(row["payload"])
+			ev := obj(w["event"])
+			if ev == nil {
+				continue
+			}
+			rec.TurnID = str(w, "run_id")
+			if str(ev, "kind") == "model_completed" {
+				if name := str(ev, "model"); name != "" {
+					setModel(rec.TurnID, name)
+				}
+				continue
+			}
+			if str(ev, "kind") == "run_model" {
+				recObj := obj(ev["record"])
+				setModel(str(obj(recObj["run_stream"]), "id"), str(recObj, "model_id"))
+				continue
+			}
+			if str(ev, "kind") != "goal_usage_attribution" {
+				continue
+			}
+			recObj := obj(ev["record"])
+			u := obj(recObj["quantity"])
+			reported, _ := u["reported"].(bool)
+			if str(recObj, "usage_family") != "provider" || str(u, "unit") != "tokens" || !reported {
+				continue
+			}
+			o := obj(recObj["owner"])
+			rec.ID = str(recObj, "usage_id")
+			rec.OwnerType = str(o, "owner_type")
+			rec.TaskID = str(o, "owner_id")
+			rec.InputIncludesCache = true
+			if ownerRun := str(o, "run_id"); ownerRun != "" && ownerRun != rec.TurnID {
+				rec.ParentTurnID = rec.TurnID
+				rec.TurnID = ownerRun
+			}
+			rec.Input = num(u, "input_tokens")
+			rec.Output = num(u, "output_tokens")
+			rec.CacheRead = num(u, "cached_tokens")
+			rec.CacheWrite = num(u, "cache_write_tokens")
+			rec.Reasoning = num(u, "reasoning_tokens")
+		case "pi-cli":
+			if str(row, "type") == "session" && str(row, "id") != session {
+				delete(r.files, p)
+				return fmt.Errorf("native session mismatch")
+			}
+			m := obj(row["message"])
+			if str(row, "type") != "message" || str(m, "role") != "assistant" {
+				continue
+			}
+			u := obj(m["usage"])
+			rec.ID = str(row, "id")
+			rec.Model = str(m, "model")
+			rec.Input = num(u, "input")
+			rec.Output = num(u, "output")
+			rec.CacheRead = num(u, "cacheRead")
+			rec.CacheWrite = num(u, "cacheWrite")
+		}
+		if rec.Input+rec.Output+rec.CacheRead+rec.CacheWrite == 0 {
+			continue
+		}
+		if rec.ID == "" {
+			fs.gaps++
+			continue
+		}
+		if old, ok := fs.byID[rec.ID]; ok {
+			rec = mergeUsageRecord(old, rec)
+		}
+		fs.byID[rec.ID] = rec
+	}
+
+	fs.info = openInfo
+	fs.size = openInfo.Size()
+	fs.modNano = openInfo.ModTime().UnixNano()
+	return nil
+}
+
+func mergeUsageRecord(old, r Record) Record {
+	if r.OwnerType == "" && old.OwnerType != "" {
+		r.OwnerType, r.TaskID = old.OwnerType, old.TaskID
+	}
+	r.Input = max(r.Input, old.Input)
+	r.Output = max(r.Output, old.Output)
+	r.CacheRead = max(r.CacheRead, old.CacheRead)
+	r.CacheWrite = max(r.CacheWrite, old.CacheWrite)
+	r.Reasoning = max(r.Reasoning, old.Reasoning)
+	if r.Model == "" {
+		r.Model = old.Model
+	}
+	// Growing observations keep the call's first timestamp. Moving
+	// it into a later generation could charge the same call twice.
+	if !old.Timestamp.IsZero() && (r.Timestamp.IsZero() || old.Timestamp.Before(r.Timestamp)) {
+		r.Timestamp = old.Timestamp
+	}
+	return r
 }
 
 func obj(v any) map[string]any              { m, _ := v.(map[string]any); return m }

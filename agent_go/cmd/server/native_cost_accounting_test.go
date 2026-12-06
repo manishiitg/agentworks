@@ -1,8 +1,11 @@
 package server
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -78,5 +81,91 @@ func TestNativeCostCountingRunsOnlyAroundTurnsAndResumesFromCheckpoint(t *testin
 	third.stopNativeCostAccounting()
 	if _, err := os.Stat(filepath.Join(os.Getenv("AGENTWORKS_STATE_ROOT"), "native-cost")); err != nil {
 		t.Fatalf("checkpoint folder: %v", err)
+	}
+}
+
+func TestNativeCostPollIncrementalLogsAndStopsNonRunningSession(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AGENTWORKS_STATE_ROOT", dir)
+
+	mainPath := filepath.Join(dir, "native.jsonl")
+	subDir := filepath.Join(dir, "native", "subagents")
+	if err := os.MkdirAll(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	childPath := filepath.Join(subDir, "agent-sub1.jsonl")
+
+	// Include one malformed line so s.Gaps > 0; verify pollLocked stamps after
+	// reading to EOF and does not spin re-reading unchanged files.
+	initial := "not-json\n" +
+		`{"type":"assistant","sessionId":"native-1","timestamp":"2026-12-06T12:00:00Z","message":{"id":"m1","model":"model-a","usage":{"input_tokens":10,"output_tokens":5}}}` + "\n"
+	child := `{"type":"assistant","sessionId":"native-1","timestamp":"2026-12-06T12:00:01Z","message":{"id":"c1","model":"model-b","usage":{"input_tokens":3,"output_tokens":1}}}` + "\n"
+	if err := os.WriteFile(mainPath, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte(child), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	api := &StreamingAPI{costLedger: costledger.NewLedger("http://127.0.0.1:1")}
+	a := &nativeCostAccountant{
+		api:  api,
+		file: filepath.Join(dir, "native-cost", "chat-dead.json"),
+		state: nativeCostState{
+			Current:  costledger.Entry{SessionID: "chat-dead", UserID: "user-1", Timestamp: time.Now()},
+			Provider: "claude-code",
+			NativeID: "native-1",
+			Path:     mainPath,
+			Active:   true,
+			Contexts: map[string]costledger.Entry{},
+		},
+		running:    true,
+		done:       make(chan struct{}),
+		lastActive: time.Now(),
+	}
+
+	// First poll reads both files, logs event=poll, stamps despite historical gap,
+	// and stops immediately because chat-dead has no live session and no active background tasks.
+	if keepRunning := a.poll(); keepRunning {
+		t.Fatal("expected dead bound session to stop polling after final caught-up read")
+	}
+	firstLog := logBuf.String()
+	if !strings.Contains(firstLog, "[NATIVE_COST] event=poll") || !strings.Contains(firstLog, "files=2") || !strings.Contains(firstLog, "skipped_unchanged=0") {
+		t.Fatalf("expected initial poll telemetry log, got:\n%s", firstLog)
+	}
+	if !strings.Contains(firstLog, "reason=session_not_running") {
+		t.Fatalf("expected session_not_running stop reason, got:\n%s", firstLog)
+	}
+
+	// Re-arm and poll with unchanged files: stamp matches so 0 bytes read and no event=poll spam.
+	logBuf.Reset()
+	a.mu.Lock()
+	a.pollLocked()
+	a.mu.Unlock()
+	if strings.Contains(logBuf.String(), "event=poll") {
+		t.Fatalf("expected quiet unchanged poll, got:\n%s", logBuf.String())
+	}
+
+	// Append 1 line to mainPath only: child file is skipped unchanged, only tail bytes read.
+	tail := `{"type":"assistant","sessionId":"native-1","timestamp":"2026-12-06T12:01:00Z","message":{"id":"m2","model":"model-a","usage":{"input_tokens":15,"output_tokens":4}}}` + "\n"
+	f, err := os.OpenFile(mainPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(tail)
+	_ = f.Close()
+
+	logBuf.Reset()
+	a.mu.Lock()
+	a.pollLocked()
+	a.mu.Unlock()
+	appendLog := logBuf.String()
+	if !strings.Contains(appendLog, "[NATIVE_COST] event=poll") || !strings.Contains(appendLog, "skipped_unchanged=1") {
+		t.Fatalf("expected incremental append log with skipped_unchanged=1, got:\n%s", appendLog)
 	}
 }

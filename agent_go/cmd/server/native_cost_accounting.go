@@ -49,6 +49,7 @@ type nativeCostAccountant struct {
 	done    chan struct{}
 	gap     string
 	usage   nativeusage.PrivateUsage
+	reader  *nativeusage.Reader
 	stamp   string
 	retired bool
 	running bool
@@ -281,6 +282,7 @@ func (a *nativeCostAccountant) bindNativeID(id string) {
 		a.state.Path, a.state.WorkingDir, a.state.RuntimeDir = "", "", ""
 		a.state.PendingForeground = false
 		a.usage = nativeusage.PrivateUsage{}
+		a.reader = nil
 		a.stamp = ""
 		a.gap = ""
 		log.Printf("[NATIVE_COST] runtime_reset session=%s provider=%s reason=native_session_changed", a.state.Current.SessionID, a.state.Provider)
@@ -288,17 +290,20 @@ func (a *nativeCostAccountant) bindNativeID(id string) {
 	a.state.NativeID = id
 }
 
-func (a *nativeCostAccountant) read() (nativeusage.Snapshot, error) {
+func (a *nativeCostAccountant) read() (nativeusage.Snapshot, nativeusage.ReadStats, error) {
 	if err := a.bind(); err != nil {
-		return nativeusage.Snapshot{}, err
+		return nativeusage.Snapshot{}, nativeusage.ReadStats{}, err
+	}
+	if a.reader == nil {
+		a.reader = nativeusage.NewReader()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	s, err := nativeusage.Read(ctx, a.state.Provider, a.state.NativeID, a.state.Path)
+	s, stats, err := a.reader.Read(ctx, a.state.Provider, a.state.NativeID, a.state.Path)
 	if err == nil {
 		a.usage = s.Private
 	}
-	return s, err
+	return s, stats, err
 }
 func (a *nativeCostAccountant) contextFor(r nativeusage.Record) costledger.Entry {
 	if r.TurnID == "" && r.Path == a.state.Path {
@@ -382,7 +387,7 @@ func (a *nativeCostAccountant) Record(base costledger.Entry) bool {
 	if a.retired {
 		return false
 	}
-	s, err := a.read()
+	s, _, err := a.read()
 	c, e := a.api.costLedger.NativeCoverage(a.runtimeKey())
 	if e != nil {
 		a.reportGap("ledger_receipt_read")
@@ -454,7 +459,11 @@ func (a *nativeCostAccountant) Record(base costledger.Entry) bool {
 		return false
 	}
 	a.state.PendingForeground = false
-	a.stamp = ""
+	if err == nil && s.CaughtUp && s.SourceStamp != "" {
+		a.stamp = s.SourceStamp
+	} else {
+		a.stamp = ""
+	}
 	a.save()
 	a.copyEntries(entries, c)
 	log.Printf("[NATIVE_COST] generation session=%s provider=%s native=%s execution=%s mode=%s sources=%d entries=%d caught_up=%t gaps=%d", base.SessionID, a.state.Provider, a.state.NativeID, base.ExecutionID, mode, len(records), len(entries), s.CaughtUp, s.Gaps)
@@ -502,28 +511,38 @@ func (a *nativeCostAccountant) run(done chan struct{}) {
 }
 
 // poll reads new usage once and reports whether counting keeps running. It
-// stops once the chat has had no turn and no new usage for nativeCostIdleStop.
+// stops once the chat has had no turn and no new usage for nativeCostIdleStop,
+// or immediately after a final caught-up read when its native runtime is no
+// longer running and no background tasks remain active.
 func (a *nativeCostAccountant) poll() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.retired || !a.running {
 		return false
 	}
-	if session, ok := mcpagent.LookupSession(a.state.Current.SessionID); ok && session.ActiveTurnID() != "" {
+	session, liveSession := mcpagent.LookupSession(a.state.Current.SessionID)
+	if liveSession && session.ActiveTurnID() != "" {
 		a.lastActive = time.Now()
 		return true
 	}
 	a.pollLocked()
-	if a.api.nativeBackgroundKeepsAccounting(a.state.Current.SessionID, a.state.Provider, a.state.NativeID) {
+	bgActive := a.api.nativeBackgroundKeepsAccounting(a.state.Current.SessionID, a.state.Provider, a.state.NativeID)
+	if bgActive {
 		a.lastActive = time.Now()
 	}
-	if time.Since(a.lastActive) < nativeCostIdleStop {
+	stopReason := ""
+	if !liveSession && !bgActive && a.state.NativeID != "" && a.stamp != "" {
+		stopReason = "session_not_running"
+	} else if time.Since(a.lastActive) >= nativeCostIdleStop {
+		stopReason = "idle"
+	}
+	if stopReason == "" {
 		return true
 	}
 	a.stopLocked()
 	a.state.Active = false
 	a.save()
-	log.Printf("[NATIVE_COST] idle_stop session=%s provider=%s native=%s", a.state.Current.SessionID, a.state.Provider, a.state.NativeID)
+	log.Printf("[NATIVE_COST] idle_stop session=%s provider=%s native=%s reason=%s", a.state.Current.SessionID, a.state.Provider, a.state.NativeID, stopReason)
 	return false
 }
 
@@ -534,9 +553,18 @@ func (a *nativeCostAccountant) pollLocked() {
 	if stamp, err := nativeusage.SourceStamp(a.state.Provider, a.state.Path); err == nil && stamp != "" && stamp == a.stamp {
 		return
 	}
-	s, err := a.read()
+	started := time.Now()
+	s, stats, err := a.read()
+	elapsedMS := time.Since(started).Milliseconds()
+	if stats.BytesRead > 0 || elapsedMS >= 50 {
+		log.Printf("[NATIVE_COST] event=poll session=%s provider=%s files=%d bytes_read=%d skipped_unchanged=%d ms=%d",
+			a.state.Current.SessionID, a.state.Provider, stats.Files, stats.BytesRead, stats.SkippedUnchanged, elapsedMS)
+	}
 	if err != nil || !s.CaughtUp || s.Gaps > 0 {
 		a.reportGap("runtime_source_gap")
+		if err == nil && s.CaughtUp && s.SourceStamp != "" {
+			a.stamp = s.SourceStamp
+		}
 		return
 	}
 	c, err := a.api.costLedger.NativeCoverage(a.runtimeKey())
