@@ -510,6 +510,9 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/live", api.handleLiveFeed).Methods("GET")
 	apiRouter.HandleFunc("/sessions/{session_id}/reconnect", api.handleReconnectSession).Methods("POST")
 	apiRouter.HandleFunc("/sessions/{session_id}/status", api.handleGetSessionStatus).Methods("GET")
+	// Mac-relayed chat attachment and changes reads (#5051, #5968): intercepted by crewChatRelayMiddleware for paired-mac sessions.
+	apiRouter.HandleFunc("/sessions/{session_id}/file", api.handlePairedMacSessionRelayOnly).Methods("GET", "OPTIONS")
+	apiRouter.HandleFunc("/sessions/{session_id}/changes", api.handlePairedMacSessionRelayOnly).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/sessions/{session_id}/instructions", api.handleGetSessionInstructions).Methods("GET")
 	apiRouter.HandleFunc("/sessions/{session_id}/tool-changes", api.handleSessionToolChanges).Methods("GET", "POST")
 	apiRouter.HandleFunc("/sessions/{session_id}/usage-messages", api.handleUsageTurnMessages).Methods("GET")

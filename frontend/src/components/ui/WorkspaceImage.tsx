@@ -47,6 +47,11 @@ export function WorkspaceImage({ path, alt, className, renderImage, noun = 'imag
     const fallbackError = (status?: number, serverMessage?: string) =>
       serverMessage || (status === 404 ? `${noun === 'video' ? 'Video' : 'Image'} not found` : status === 401 || status === 403 ? `You don’t have access to this ${noun}` : `${noun === 'video' ? 'Video' : 'Image'} could not be loaded`)
 
+    if (effectiveSessionId && isMacRelayedSessionId(effectiveSessionId) && !isCrewImagePath(path) && !path.includes('/')) {
+      // Optimistic attachment in a paired Mac chat carries only the local filename until the server persists Crew/.../uploads/... (#5968).
+      return () => { controller.abort() }
+    }
+
     if (effectiveSessionId && isMacRelayedSessionId(effectiveSessionId) && isCrewImagePath(path)) {
       // Teammate or own Mac-relayed chat: load chat attachments through the session relay (#5051).
       void api.get<{ content_base64?: string }>(`/api/sessions/${encodeURIComponent(effectiveSessionId)}/file`, { params: { path }, signal: controller.signal })

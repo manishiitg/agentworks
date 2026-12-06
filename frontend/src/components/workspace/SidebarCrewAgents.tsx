@@ -324,8 +324,11 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   }
 
   const status = (agent: CrewAgentRow) => teamRowFor(agent)?.status_label || ''
-  const pairJoinFor = (agent: CrewAgentRow): 'live' | 'offline' | undefined => {
-    if (!agent.ownerId) return undefined
+  const pairJoinFor = (agent: CrewAgentRow): 'live' | 'offline' | 'hosting' | undefined => {
+    if (!agent.ownerId) {
+      const ownRow = teamState ? teamAgentForTab(teamState, agent.key || '', agent.isDefault, true) : undefined
+      return ownRow?.pair?.active ? 'hosting' : undefined
+    }
     const row = teamAgentFor(team?.agents, teammateKeys[agent.tabId] || agent.key)
     if (!row?.can_pair_write) return undefined
     const reach = team?.reachable?.find(item => item.agent_id === row.id)
@@ -651,7 +654,7 @@ function rowDropMode(clientY: number, rect: { top: number; height: number }, can
   return canReorder ? 'before' : null
 }
 
-function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, active, dragging, onDrag, draggingGroup, onDragGroupEnd, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'offline'; teamProvider?: string; watches?: SessionActiveWatches; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
+function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, active, dragging, onDrag, draggingGroup, onDragGroupEnd, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
   const state = useSidebarAgentState(projectId, agent)
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
   const tabLastActivity = useChatStore(store => {

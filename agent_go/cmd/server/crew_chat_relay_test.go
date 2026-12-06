@@ -965,4 +965,22 @@ func TestCrewMacTeamWatchChatAttachmentFileAccess(t *testing.T) {
 	if w := call(&UserClaims{UserID: "other"}, "uploads/shot.png"); w.Code != http.StatusForbidden {
 		t.Fatalf("Agent-only teammate reading upload got %d %s, want 403", w.Code, w.Body.String())
 	}
+
+	// #5968: verify the real apiRouter registers /api/sessions/{session_id}/file so paired-mac
+	// attachment reads enter crewChatRelayMiddleware instead of hitting SPA 404.
+	router := mux.NewRouter()
+	apiRouter := router.PathPrefix("/api").Subrouter()
+	apiRouter.Use(f.api.crewChatRelayMiddleware)
+	apiRouter.HandleFunc("/sessions/{session_id}/file", f.api.handlePairedMacSessionRelayOnly).Methods("GET", "OPTIONS")
+	session := crewChatSessionID("team", "conv-attach")
+	req := httptest.NewRequest(http.MethodGet, "/api/sessions/"+session+"/file?path="+url.QueryEscape("uploads/shot.png"), nil)
+	req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: "other"}))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code == http.StatusNotFound {
+		t.Fatalf("GET /api/sessions/{id}/file fell through to 404: %s", rec.Body.String())
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("Agent-only viewer via router got %d %s, want 403", rec.Code, rec.Body.String())
+	}
 }
