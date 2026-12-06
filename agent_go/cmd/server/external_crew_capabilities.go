@@ -98,7 +98,7 @@ func externalCrewCapabilityDefinitions(add func(string, string, bool, bool, map[
 		"crew_skills":     "Discover, search, install, import or uninstall skills in this project. Use settings to select installed skills. GitHub imports accept the same optional private-repository token as the website tool.",
 		"crew_mcp":        "List connections/catalog, search, install/attach using the exact name returned by list, or catalog; for a new verified remote MCP pass name and url. Complete API key or OAuth app setup in chat using the install action's encrypted credential fields, return the real sign-in link, then verify discovery. Never repeat credentials. Removing detaches only this project, preserving other projects and logins. Use settings to select connections.",
 		"crew_folders":    "List, attach or detach this account's additional server folders within administrator-assigned roots. This changes all of the account's projects, so it requires consent for all projects without a file guard.",
-		"crew_references": "List accessible workflows and projects, or save/remove one-way agent-only project links so agents in this project can reach linked projects' agents without # tagging (project files stay separate). Target access and connection bounds apply.",
+		"crew_references": "List accessible workflows and projects, or save/remove agents-only project links (two-way for projects you own, one-way for shared projects) so agents can reach linked projects' agents without # tagging (project files stay separate). Target access and connection bounds apply.",
 	}
 	for _, group := range groups {
 		reg, err := api.crewCapabilityTools(group, "", "Chats/Work/projects/catalog")

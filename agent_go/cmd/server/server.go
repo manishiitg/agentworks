@@ -2323,12 +2323,14 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	qRetainedMS = time.Since(retainedStageStart).Milliseconds()
 	// A /plan message never goes into a terminal as typed text; the turn's program refuses plan mode there.
 	if retainedWorkflowCompatible && !llmtypes.NativePlanModeForSession(r.Context(), sessionID) {
+		restoreTurnRefs := api.updateLiveTurnReachRefs(sessionID, req)
 		liveDeliverStart := time.Now()
 		delivered := api.tryDeliverQueryAsLiveInput(w, r, sessionID, req.Query, queryID, &recoveredInput, requestReceivedAt)
 		qLiveDeliverMS = time.Since(liveDeliverStart).Milliseconds()
 		if delivered {
 			return
 		}
+		restoreTurnRefs()
 	}
 	if len(recoveredInput) > 0 {
 		req.Query = strings.Join(append(recoveredInput, req.Query), "\n\n")

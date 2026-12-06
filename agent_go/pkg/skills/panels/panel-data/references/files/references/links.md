@@ -44,7 +44,8 @@ Resolve the authorized root before reading:
 
 A `#` project selection applies only to that message (granting one-turn file
 and agent/function access for that turn only). For ongoing agent messaging and
-function calls between projects without re-tagging `#`, save a one-way,
-agents-only link with `workspace action=link_project` (or remove it with
+function calls between projects without re-tagging `#`, save an agents-only
+link with `workspace action=link_project` (two-way automatically when you own
+or co-own both projects; one-way for shared projects; remove with
 `unlink_project`) using a `workspace_path` from `workspace action=references_list`.
 Saved project links never mount the linked project's files.
