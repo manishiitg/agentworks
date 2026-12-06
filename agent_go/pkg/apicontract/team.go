@@ -852,51 +852,283 @@ type TeamTabView struct {
 	CatchUp         *TeamCatchUpBadge         `json:"catch_up,omitempty"`
 }
 
+// --- Dashboards tab (GET /api/crew-teams/{project}/dashboards-tab) ---
+
+type CrewDashboardsTabItem struct {
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Path         string `json:"path"`
+	Workspace    string `json:"workspace,omitempty"`
+	Kind         string `json:"kind" jsonschema:"enum=dashboard,enum=artifact,enum=motion"`
+	Line         string `json:"line"`
+	Who          string `json:"who"`
+	When         string `json:"when,omitempty"`
+	Group        string `json:"group"`
+	CanDelete    bool   `json:"can_delete,omitempty"`
+	CanShareTeam bool   `json:"can_share_team,omitempty"`
+	TeamShared   bool   `json:"team_shared,omitempty"`
+	FromTeam     bool   `json:"from_team,omitempty"`
+}
+
+type CrewDashboardsTabFilter struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Count int    `json:"count"`
+	Hint  string `json:"hint,omitempty"`
+	Ask   string `json:"ask,omitempty"`
+}
+
+type CrewDashboardsTabKind struct {
+	Name string `json:"name"`
+	Line string `json:"line"`
+}
+
+type CrewDashboardsTabEmpty struct {
+	Title   string                  `json:"title"`
+	Line    string                  `json:"line"`
+	Kinds   []CrewDashboardsTabKind `json:"kinds,omitempty"`
+	Ask     string                  `json:"ask,omitempty"`
+	Example string                  `json:"example,omitempty"`
+}
+
+type CrewDashboardsTab struct {
+	Workspace string                    `json:"workspace"`
+	Intro     string                    `json:"intro"`
+	CanChange bool                      `json:"can_change"`
+	OnMac     bool                      `json:"on_mac,omitempty"`
+	PutOnline bool                      `json:"put_online,omitempty"`
+	Note      string                    `json:"note,omitempty"`
+	Filter    string                    `json:"filter"`
+	Filters   []CrewDashboardsTabFilter `json:"filters"`
+	Items     []CrewDashboardsTabItem   `json:"items"`
+	Empty     *CrewDashboardsTabEmpty   `json:"empty,omitempty"`
+}
+
+// --- Share page (GET /api/crew-teams/{project}/share) ---
+
+type CrewShareOption struct {
+	Key    string   `json:"key" jsonschema:"enum=team"`
+	Title  string   `json:"title"`
+	Line   string   `json:"line"`
+	Chips  []string `json:"chips"`
+	Status string   `json:"status"`
+	On     bool     `json:"on"`
+	Open   bool     `json:"open"`
+}
+
+type CrewShareChatOption struct {
+	Value    string `json:"value"`
+	Label    string `json:"label"`
+	Line     string `json:"line"`
+	SetupAsk string `json:"setup_ask,omitempty"`
+}
+
+type CrewShareChatLevelOption struct {
+	Value    string `json:"value" jsonschema:"enum=whole,enum=summaries,enum=private"`
+	Label    string `json:"label"`
+	Line     string `json:"line"`
+	SetupAsk string `json:"setup_ask,omitempty"`
+}
+
+type CrewShareAsk struct {
+	On           bool                       `json:"on"`
+	CanChange    bool                       `json:"can_change"`
+	Title        string                     `json:"title"`
+	Line         string                     `json:"line"`
+	Summary      string                     `json:"summary"`
+	Fixed        string                     `json:"fixed,omitempty"`
+	Note         string                     `json:"note,omitempty"`
+	CanEdit      bool                       `json:"can_edit"`
+	ChatShare    string                     `json:"chat_share"`
+	Share        string                     `json:"share"`
+	ShareOptions []CrewShareChatOption      `json:"share_options"`
+	ChatLevel    string                     `json:"chat_level" jsonschema:"enum=whole,enum=summaries,enum=private"`
+	ChatPrivate  bool                       `json:"chat_private"`
+	ChatOptions  []CrewShareChatLevelOption `json:"chat_options"`
+	RulesLabel   string                     `json:"rules_label"`
+	SetupAsk     string                     `json:"setup_ask,omitempty"`
+	Purpose      string                     `json:"purpose"`
+	Limits       string                     `json:"limits"`
+	NeedsSetup   bool                       `json:"needs_setup"`
+	ChangeAsk    string                     `json:"change_ask,omitempty"`
+	CopyLine     string                     `json:"copy_line,omitempty"`
+}
+
+type CrewShareAction struct {
+	Name      string   `json:"name"`
+	Title     string   `json:"title"`
+	Line      string   `json:"line,omitempty"`
+	Inputs    []string `json:"inputs"`
+	On        bool     `json:"on"`
+	CanChange bool     `json:"can_change"`
+	Fixed     string   `json:"fixed,omitempty"`
+	Starts    string   `json:"starts"`
+	Who       string   `json:"who"`
+}
+
+type CrewShareAgent struct {
+	Key      string          `json:"key"`
+	Name     string          `json:"name"`
+	Line     string          `json:"line,omitempty"`
+	Hint     string          `json:"hint,omitempty"`
+	Ask      *CrewShareAsk   `json:"ask,omitempty"`
+	Team     string          `json:"team,omitempty"`
+	TeamKey  string          `json:"team_key,omitempty"`
+	TeamName string          `json:"team_name,omitempty"`
+	Row      *TeamTabAgent   `json:"row,omitempty"`
+	Members  []TeamTabPerson `json:"members,omitempty"`
+}
+
+type CrewShareActionsGroup struct {
+	Hidden    bool              `json:"hidden,omitempty"`
+	Title     string            `json:"title"`
+	Line      string            `json:"line"`
+	Rows      []CrewShareAction `json:"rows"`
+	SetupAsk  string            `json:"setup_ask,omitempty"`
+	WizardFor string            `json:"wizard_for,omitempty"`
+}
+
+type CrewShareSlackRule struct {
+	Allowed bool   `json:"allowed"`
+	Where   string `json:"where,omitempty"`
+	Line    string `json:"line"`
+}
+
+type CrewShareSlack struct {
+	Rules []CrewShareSlackRule `json:"rules"`
+	Note  string               `json:"note"`
+}
+
+type CrewShareSharedEntry struct {
+	TerminalAgentID string              `json:"terminal_agent_id,omitempty"`
+	Name            string              `json:"name"`
+	Line            string              `json:"line"`
+	Purpose         string              `json:"purpose,omitempty"`
+	Working         bool                `json:"working,omitempty"`
+	Watch           bool                `json:"watch,omitempty"`
+	Address         string              `json:"address,omitempty"`
+	Key             string              `json:"key,omitempty"`
+	OwnerID         string              `json:"owner_id,omitempty"`
+	AgentID         string              `json:"agent_id,omitempty"`
+	CopyLine        string              `json:"copy_line,omitempty"`
+	WorkContext     *SidebarWorkContext `json:"work_context,omitempty"`
+	Overlaps        []TeamOverlap       `json:"overlaps,omitempty"`
+}
+
+type CrewShareShared struct {
+	UserAvatarFields
+	Name  string                 `json:"name"`
+	Role  string                 `json:"role"`
+	Where string                 `json:"where,omitempty"`
+	Items []CrewShareSharedEntry `json:"items"`
+}
+
+type CrewSharePage struct {
+	Options        []CrewShareOption     `json:"options"`
+	Agents         []CrewShareAgent      `json:"agents"`
+	AgentsIntro    string                `json:"agents_intro"`
+	AgentsEmpty    string                `json:"agents_empty,omitempty"`
+	AgentsSetupAsk string                `json:"agents_setup_ask,omitempty"`
+	WhoCanUse      string                `json:"who_can_use"`
+	ActionsGroup   CrewShareActionsGroup `json:"actions_group"`
+	SharedWithYou  []CrewShareShared     `json:"shared_with_you"`
+	Slack          *CrewShareSlack       `json:"slack,omitempty"`
+}
+
+// --- Chat presence & Pair queue ---
+
+type ChatPresencePerson struct {
+	UserID      string `json:"user_id"`
+	Name        string `json:"name"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+	AvatarIcon  string `json:"avatar_icon,omitempty"`
+	AvatarColor string `json:"avatar_color,omitempty"`
+	Role        string `json:"role" jsonschema:"enum=owner,enum=can_message,enum=watching"`
+}
+
+type ChatPresencePayload struct {
+	People []ChatPresencePerson `json:"people"`
+}
+
+type PairQueuedMessage struct {
+	ID          string `json:"id"`
+	Message     string `json:"message"`
+	SenderLabel string `json:"sender_label"`
+	CanCancel   bool   `json:"can_cancel"`
+	Started     bool   `json:"started,omitempty"`
+}
+
+type PairAttachment struct {
+	FileName   string `json:"file_name"`
+	FileBase64 string `json:"file_base64"`
+}
+
 // TeamSchema is the root container reflected by cmd/schema-gen into
 // agent_go/schemas/team.schema.json -> frontend/src/generated/team.ts.
 type TeamSchema struct {
-	UserAvatarFields    UserAvatarFields        `json:"user_avatar_fields"`
-	AudiencePerson      TeamAudiencePerson      `json:"audience_person"`
-	Overlap             TeamOverlap             `json:"overlap"`
-	PairState           TeamPairState           `json:"pair_state"`
-	PairRequest         TeamPairRequest         `json:"pair_request"`
-	BridgeEvent         TeamBridgeEvent         `json:"bridge_event"`
-	FeedItem            TeamFeedItem            `json:"feed_item"`
-	OverviewCounts      TeamOverviewCounts      `json:"overview_counts"`
-	OverviewNow         TeamOverviewNow         `json:"overview_now"`
-	OverviewItem        TeamOverviewItem        `json:"overview_item"`
-	OverviewChat        TeamOverviewChat        `json:"overview_chat"`
-	OverviewAgentTokens TeamOverviewAgentTokens `json:"overview_agent_tokens"`
-	OverviewTokens      TeamOverviewTokens      `json:"overview_tokens"`
-	OverviewPerson      TeamOverviewPerson      `json:"overview_person"`
-	Overview            TeamOverview            `json:"overview"`
-	MonitorWork         TeamMonitorWork         `json:"monitor_work"`
-	LiveAgent           TeamLiveAgent           `json:"live_agent"`
-	LivePerson          TeamLivePerson          `json:"live_person"`
-	LiveView            TeamLiveView            `json:"live_view"`
-	AdminPerson         TeamAdminPerson         `json:"admin_person"`
-	MonitorConnection   TeamMonitorConnection   `json:"monitor_connection"`
-	MonitorResponse     TeamMonitorResponse     `json:"monitor_response"`
-	SharedPath          TeamSharedPath          `json:"shared_path"`
-	Folder              TeamFolder              `json:"folder"`
-	Person              TeamPerson              `json:"person"`
-	ServerData          TeamServerData          `json:"server_data"`
-	Team                Team                    `json:"team"`
-	PanelRuntime        TeamPanelRuntime        `json:"panel_runtime"`
-	ReachableAgent      TeamReachableAgent      `json:"reachable_agent"`
-	PanelReachableAgent TeamPanelReachableAgent `json:"panel_reachable_agent"`
-	OnlineProject       TeamOnlineProject       `json:"online_project"`
-	TabPresence         TeamTabPresence         `json:"tab_presence"`
-	TabPerson           TeamTabPerson           `json:"tab_person"`
-	AgentUse            TeamAgentUse            `json:"agent_use"`
-	AgentWhenOffline    TeamAgentWhenOffline    `json:"agent_when_offline"`
-	TabAutomation       TeamTabAutomation       `json:"tab_automation"`
-	TabBot              TeamTabBot              `json:"tab_bot"`
-	TabSetup            TeamTabSetup            `json:"tab_setup"`
-	TabAgent            TeamTabAgent            `json:"tab_agent"`
-	SyncProgress        TeamSyncProgress        `json:"sync_progress"`
-	TabSync             TeamTabSync             `json:"tab_sync"`
-	HelpLine            TeamHelpLine            `json:"help_line"`
-	CatchUpBadge        TeamCatchUpBadge        `json:"catch_up_badge"`
-	TabView             TeamTabView             `json:"tab_view"`
+	UserAvatarFields         UserAvatarFields         `json:"user_avatar_fields"`
+	AudiencePerson           TeamAudiencePerson       `json:"audience_person"`
+	Overlap                  TeamOverlap              `json:"overlap"`
+	PairState                TeamPairState            `json:"pair_state"`
+	PairRequest              TeamPairRequest          `json:"pair_request"`
+	BridgeEvent              TeamBridgeEvent          `json:"bridge_event"`
+	FeedItem                 TeamFeedItem             `json:"feed_item"`
+	OverviewCounts           TeamOverviewCounts       `json:"overview_counts"`
+	OverviewNow              TeamOverviewNow          `json:"overview_now"`
+	OverviewItem             TeamOverviewItem         `json:"overview_item"`
+	OverviewChat             TeamOverviewChat         `json:"overview_chat"`
+	OverviewAgentTokens      TeamOverviewAgentTokens  `json:"overview_agent_tokens"`
+	OverviewTokens           TeamOverviewTokens       `json:"overview_tokens"`
+	OverviewPerson           TeamOverviewPerson       `json:"overview_person"`
+	Overview                 TeamOverview             `json:"overview"`
+	MonitorWork              TeamMonitorWork          `json:"monitor_work"`
+	LiveAgent                TeamLiveAgent            `json:"live_agent"`
+	LivePerson               TeamLivePerson           `json:"live_person"`
+	LiveView                 TeamLiveView             `json:"live_view"`
+	AdminPerson              TeamAdminPerson          `json:"admin_person"`
+	MonitorConnection        TeamMonitorConnection    `json:"monitor_connection"`
+	MonitorResponse          TeamMonitorResponse      `json:"monitor_response"`
+	SharedPath               TeamSharedPath           `json:"shared_path"`
+	Folder                   TeamFolder               `json:"folder"`
+	Person                   TeamPerson               `json:"person"`
+	ServerData               TeamServerData           `json:"server_data"`
+	Team                     Team                     `json:"team"`
+	PanelRuntime             TeamPanelRuntime         `json:"panel_runtime"`
+	ReachableAgent           TeamReachableAgent       `json:"reachable_agent"`
+	PanelReachableAgent      TeamPanelReachableAgent  `json:"panel_reachable_agent"`
+	OnlineProject            TeamOnlineProject        `json:"online_project"`
+	TabPresence              TeamTabPresence          `json:"tab_presence"`
+	TabPerson                TeamTabPerson            `json:"tab_person"`
+	AgentUse                 TeamAgentUse             `json:"agent_use"`
+	AgentWhenOffline         TeamAgentWhenOffline     `json:"agent_when_offline"`
+	TabAutomation            TeamTabAutomation        `json:"tab_automation"`
+	TabBot                   TeamTabBot               `json:"tab_bot"`
+	TabSetup                 TeamTabSetup             `json:"tab_setup"`
+	TabAgent                 TeamTabAgent             `json:"tab_agent"`
+	SyncProgress             TeamSyncProgress         `json:"sync_progress"`
+	TabSync                  TeamTabSync              `json:"tab_sync"`
+	HelpLine                 TeamHelpLine             `json:"help_line"`
+	CatchUpBadge             TeamCatchUpBadge         `json:"catch_up_badge"`
+	TabView                  TeamTabView              `json:"tab_view"`
+	CrewDashboardsTabItem    CrewDashboardsTabItem    `json:"crew_dashboards_tab_item"`
+	CrewDashboardsTabFilter  CrewDashboardsTabFilter  `json:"crew_dashboards_tab_filter"`
+	CrewDashboardsTabKind    CrewDashboardsTabKind    `json:"crew_dashboards_tab_kind"`
+	CrewDashboardsTabEmpty   CrewDashboardsTabEmpty   `json:"crew_dashboards_tab_empty"`
+	CrewDashboardsTab        CrewDashboardsTab        `json:"crew_dashboards_tab"`
+	CrewShareOption          CrewShareOption          `json:"crew_share_option"`
+	CrewShareChatOption      CrewShareChatOption      `json:"crew_share_chat_option"`
+	CrewShareChatLevelOption CrewShareChatLevelOption `json:"crew_share_chat_level_option"`
+	CrewShareAsk             CrewShareAsk             `json:"crew_share_ask"`
+	CrewShareAction          CrewShareAction          `json:"crew_share_action"`
+	CrewShareAgent           CrewShareAgent           `json:"crew_share_agent"`
+	CrewShareActionsGroup    CrewShareActionsGroup    `json:"crew_share_actions_group"`
+	CrewShareSlackRule       CrewShareSlackRule       `json:"crew_share_slack_rule"`
+	CrewShareSlack           CrewShareSlack           `json:"crew_share_slack"`
+	CrewShareSharedEntry     CrewShareSharedEntry     `json:"crew_share_shared_entry"`
+	CrewShareShared          CrewShareShared          `json:"crew_share_shared"`
+	CrewSharePage            CrewSharePage            `json:"crew_share_page"`
+	ChatPresencePerson       ChatPresencePerson       `json:"chat_presence_person"`
+	ChatPresencePayload      ChatPresencePayload      `json:"chat_presence_payload"`
+	PairQueuedMessage        PairQueuedMessage        `json:"pair_queued_message"`
+	PairAttachment           PairAttachment           `json:"pair_attachment"`
 }

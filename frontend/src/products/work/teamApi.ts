@@ -13,6 +13,27 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
 import type {
+  ChatPresencePayload,
+  ChatPresencePerson,
+  CrewDashboardsTab,
+  CrewDashboardsTabEmpty,
+  CrewDashboardsTabFilter,
+  CrewDashboardsTabItem,
+  CrewDashboardsTabKind,
+  CrewShareAction,
+  CrewShareActionsGroup,
+  CrewShareAgent,
+  CrewShareAsk,
+  CrewShareChatLevelOption,
+  CrewShareChatOption,
+  CrewShareOption,
+  CrewSharePage,
+  CrewShareShared,
+  CrewShareSharedEntry,
+  CrewShareSlack,
+  CrewShareSlackRule,
+  PairAttachment,
+  PairQueuedMessage,
   SidebarWorkContext,
   Team,
   TeamCatchUpBadge,
@@ -88,6 +109,13 @@ import type {
 } from '../../generated/team-subdomains'
 
 export type {
+  ChatPresencePayload,
+  ChatPresencePerson,
+  CrewDashboardsTab,
+  CrewDashboardsTabEmpty,
+  CrewDashboardsTabFilter,
+  CrewDashboardsTabItem,
+  CrewDashboardsTabKind,
   CrewPeopleChange,
   CrewPeopleLevel,
   CrewPeopleLevelKey,
@@ -96,6 +124,20 @@ export type {
   CrewPeoplePreview,
   CrewPeopleReply,
   CrewPeopleView,
+  CrewShareAction,
+  CrewShareActionsGroup,
+  CrewShareAgent,
+  CrewShareAsk,
+  CrewShareChatLevelOption,
+  CrewShareChatOption,
+  CrewShareOption,
+  CrewSharePage,
+  CrewShareShared,
+  CrewShareSharedEntry,
+  CrewShareSlack,
+  CrewShareSlackRule,
+  PairAttachment,
+  PairQueuedMessage,
   Team,
   TeamAskTeamPostRequest,
   TeamAskTeamRun,
@@ -481,13 +523,8 @@ export function teamAgentForTab(state: TeamTabState, key: string | undefined, is
  * Mac over Mac online) and, with that Mac off, says so in offline (crew_team_folders.go).
  * TeamFolderListing is generated from agent_go/pkg/apicontract/team_subdomains.go. */
 /** The Dashboards tab (crew_dashboards_tab.go): everything the Crew publishes, each with who can open it and, on a
- * server Crew, its public link. Every line is the server's; the card shows them. */
-export type CrewDashboardsTab = {
-  workspace: string; intro: string; can_change: boolean; on_mac?: boolean; note?: string; filter: string
-  filters: { key: string; label: string; count: number; hint?: string; ask?: string }[]
-  items: { workspace?: string; id: string; title: string; path: string; kind: 'dashboard' | 'artifact' | 'motion'; line: string; who: string; when?: string; group: string; can_delete?: boolean; can_share_team?: boolean; team_shared?: boolean; from_team?: boolean }[]
-  empty?: { title: string; line: string; kinds?: { name: string; line: string }[]; ask?: string; example?: string }
-}
+ * server Crew, its public link. Every line is the server's; the card shows them.
+ * CrewDashboardsTab is generated from agent_go/pkg/apicontract/team.go. */
 export function crewDashboardsTab(target: TeamTarget, kind: string): Promise<CrewDashboardsTab> {
   return teamRequest<CrewDashboardsTab>({ project: target.project, connection: target.connection }, `/dashboards-tab?kind=${encodeURIComponent(kind)}`)
 }
@@ -507,38 +544,11 @@ export function teamFolders(target: TeamTarget, query: string): Promise<TeamFold
   return teamRequest<TeamFolderListing>({ project: target.project, connection: target.connection }, `/folders?${query}`)
 }
 
-/** The Share page (crew_share_page.go, owner 9 Nov mocks): four options with the server's status and chips, the
- * viewer's agents (the share switch with its permissions) and the owner's actions, the who-can-use line and the dashboards
- * count. Every word and every "may change" is the server's; the page prints them and sends the person's change. */
-export type CrewShareOptionKey = 'team'
-export type CrewShareOption = { key: CrewShareOptionKey; title: string; line: string; chips: string[]; status: string; on: boolean; open: boolean }
-export type CrewShareAsk = { on: boolean; can_change: boolean; fixed?: string; note?: string; can_edit: boolean
-  title: string; line: string; summary?: string;
-  chat_share: string; share: string; share_options: { value: string; label: string; line: string; setup_ask?: string }[]; rules_label: string; setup_ask?: string
-  /** #4715: sharing needs both; needs_setup sends a share option's setup_ask to the agent's own chat instead of saving. */
-  purpose: string; limits: string; needs_setup: boolean; change_ask?: string
-  /** Its chat copy on the server: copied (size, when), copying, or why not (crew_share_page.go crewOfflineCopyLine). */
-  copy_line?: string
-  /** What teammates see of the chat under Team (#5143): Whole chat, Summaries only, or Private (agent-rule chat_level). */
-  chat_level?: 'whole' | 'summaries' | 'private'
-  chat_private?: boolean
-  chat_options?: { value: 'whole' | 'summaries' | 'private'; label: string; line: string }[] }
-export type CrewShareAction = { name: string; title: string; line?: string; inputs: string[]; on: boolean; can_change: boolean; fixed?: string; starts: string; who: string }
-/** team/team_key/row/members: an online project's agent, shared in the Team the project is in (crew_share_page.go). */
-export type CrewShareAgent = { key: string; name: string; line?: string; hint?: string; ask?: CrewShareAsk; team?: string; team_key?: string; team_name?: string; row?: TeamTabAgent; members?: TeamTabPerson[] }
-/** The one "Actions" group (crew_share_page.go crewShareActionsGroup). */
-export type CrewShareActionsGroup = { hidden?: boolean; title: string; line: string; rows: CrewShareAction[]; setup_ask?: string; wizard_for?: string }
-/** What other people share with the viewer (crew_share_page.go crewShareSharedWithYou): people, then their agents and actions. */
-export type CrewShareShared = AvatarFields & { name: string; role: string; where?: string; items: { name: string; line: string; purpose?: string; working?: boolean; watch?: boolean; address?: string; key?: string; owner_id?: string; terminal_agent_id?: string; agent_id?: string; copy_line?: string; work_context?: WorkContext; overlaps?: TeamOverlap[] }[] }
-/** Share › Slack's Who can talk to it (crew_share_page.go crewShareSlack): one line per rule, then a note. */
-export type CrewShareSlack = { rules: { allowed: boolean; where?: string; line: string }[]; note?: string }
-export type CrewSharePage = { options: CrewShareOption[]; slack?: CrewShareSlack; agents: CrewShareAgent[]; agents_intro: string; agents_empty?: string; agents_setup_ask?: string; who_can_use: string; actions_group: CrewShareActionsGroup; shared_with_you: CrewShareShared[] }
+/** The Share page (crew_share_page.go, owner 9 Nov mocks): generated from agent_go/pkg/apicontract/team.go. */
+export type CrewShareOptionKey = CrewShareOption['key']
 export function crewSharePage(target: TeamTarget): Promise<CrewSharePage> {
   return teamRequest<CrewSharePage>({ project: target.project, connection: target.connection }, '/share')
 }
-export type ChatPresencePerson = AvatarFields & { user_id: string; name: string; role: 'owner' | 'can_message' | 'watching' }
-export type PairQueuedMessage = { id: string; message: string; sender_label: string; can_cancel: boolean; started?: boolean }
-export type PairAttachment = { file_name: string; file_base64: string }
 /** Start, update, or stop a standalone Pair session on one of your own chats (#5108). Never changes Share. */
 export async function crewPairManage(
   target: TeamTarget,
@@ -558,8 +568,8 @@ export async function crewPairRequest(
   return res
 }
 /** Live people currently watching this shared chat (#4863), excluding the caller. */
-export function crewChatPresence(target: TeamTarget, agentId: string): Promise<{ people: ChatPresencePerson[] }> {
-  return teamRequest<{ people: ChatPresencePerson[] }>({ project: target.project, connection: target.connection }, `/chat-presence?agent_id=${encodeURIComponent(agentId)}`)
+export function crewChatPresence(target: TeamTarget, agentId: string): Promise<ChatPresencePayload> {
+  return teamRequest<ChatPresencePayload>({ project: target.project, connection: target.connection }, `/chat-presence?agent_id=${encodeURIComponent(agentId)}`)
 }
 /** Send a message (and optional attachments) directly into a teammate's Chat together session (#4863). */
 export function crewPairSend(target: TeamTarget, agentId: string, message: string, submissionId?: string, attachments?: PairAttachment[], deliveryMode?: 'steer' | 'queue'): Promise<unknown> {

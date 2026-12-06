@@ -31,10 +31,7 @@ const (
 	crewPairMaxRequestBytes    = 8 << 20
 )
 
-type crewPairAttachment struct {
-	FileName   string `json:"file_name"`
-	FileBase64 string `json:"file_base64"`
-}
+type crewPairAttachment = apicontract.PairAttachment
 
 func validateCrewPairAttachments(items []crewPairAttachment) error {
 	if len(items) > crewPairMaxAttachments {
@@ -341,13 +338,7 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	api.handleAgentProfileChatQuery(w, req)
 }
 
-type crewPairQueuedRow struct {
-	ID          string `json:"id"`
-	Message     string `json:"message"`
-	SenderLabel string `json:"sender_label"`
-	CanCancel   bool   `json:"can_cancel"`
-	Started     bool   `json:"started,omitempty"`
-}
+type crewPairQueuedRow = apicontract.PairQueuedMessage
 
 func (api *StreamingAPI) crewPairQueuedMessages(ctx context.Context, ownerID, sessionID, viewerID string) []crewPairQueuedRow {
 	turns, err := api.readConversationTurnQueue(ctx, ownerID)

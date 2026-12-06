@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // The Access page's Dashboards tab, next to Share (owner, 6 Nov mockup; its own tab again 9 Nov): everything the Crew
@@ -43,15 +44,7 @@ type crewDashboardsTabItem struct {
 	updated      time.Time
 }
 
-type crewDashboardsTabFilter struct {
-	Key   string `json:"key"`
-	Label string `json:"label"`
-	Count int    `json:"count"`
-	// Hint says in one line what this kind is and how it works (owner, 9 Nov); Ask, for the owner with none yet,
-	// is the draft "Ask the Crew" puts in Main.
-	Hint string `json:"hint,omitempty"`
-	Ask  string `json:"ask,omitempty"`
-}
+type crewDashboardsTabFilter = apicontract.CrewDashboardsTabFilter
 
 // The three kinds a Crew publishes, always listed (owner, 9 Nov: "show motion dashboards zero"), each with its hint.
 // Live dashboards are not on this page (owner, 29 Nov): they sit under the project in the left menu, which reads
@@ -63,19 +56,8 @@ var crewDashboardsTabKinds = []struct{ key, label, hint, ask string }{
 		"Make a motion dashboard that plays this project's results over time. Show me before you publish it."},
 }
 
-type crewDashboardsTabEmpty struct {
-	Title string `json:"title"`
-	Line  string `json:"line"`
-	// Kinds says in short what can be published, for the owner who has nothing yet.
-	Kinds   []crewDashboardsTabKind `json:"kinds,omitempty"`
-	Ask     string                  `json:"ask,omitempty"`
-	Example string                  `json:"example,omitempty"`
-}
-
-type crewDashboardsTabKind struct {
-	Name string `json:"name"`
-	Line string `json:"line"`
-}
+type crewDashboardsTabEmpty = apicontract.CrewDashboardsTabEmpty
+type crewDashboardsTabKind = apicontract.CrewDashboardsTabKind
 
 type crewDashboardsTab struct {
 	// Workspace is the Crew's folder, which the card opens a row's file in.
