@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { Check, ChevronDown, ChevronLeft, ChevronRight, Gauge, ListChecks, Sparkles, Wrench, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Cog, Gauge, ListChecks, Sparkles, X } from 'lucide-react'
 import { useChatContextView } from '../../products/work/useChatContextView'
 import { changeChatContext, menuLabelClass, menuRowClass } from '../../products/work/ChatContextItems'
 import api, { workFolderApi } from '../../services/api'
@@ -353,7 +353,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
                 data-testid="chat-worker"
                 onClick={() => { setSaving(true); void changeChatContext(sessionId, { worker: !worker.on }).finally(() => setSaving(false)) }}
                 className="flex w-full items-center gap-1.5 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
-                <Wrench className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <Cog className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                 <span className="min-w-0 flex-1 truncate text-xs font-medium" title={`Worker for ${worker.parent}`}>Worker for {worker.parent}</span>
                 <SwitchPill on={worker.on} />
               </button>
