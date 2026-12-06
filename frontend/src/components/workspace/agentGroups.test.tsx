@@ -31,8 +31,8 @@ it('updates saved groups and notifies the project to refresh tabs on moveGroupUn
   const refresh = vi.fn()
   window.addEventListener('crew-agents-refresh', refresh)
   try {
-    const res = await useAgentGroupsStore.getState().moveGroupUnder('crew', 'Workflows', 'cfo')
-    expect(f.moveUnder).toHaveBeenCalledWith('crew', 'Workflows', 'cfo')
+    const res = await useAgentGroupsStore.getState().moveGroupUnder('crew', 'Workflows', 'cfo', true)
+    expect(f.moveUnder).toHaveBeenCalledWith('crew', 'Workflows', 'cfo', true)
     expect(res.moved).toEqual(['a', 'b'])
     expect(useAgentGroupsStore.getState().byProject.crew).toEqual({ skipped: 'Workflows' })
     expect(refresh).toHaveBeenCalledOnce()

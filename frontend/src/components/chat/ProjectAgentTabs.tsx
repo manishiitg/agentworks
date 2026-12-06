@@ -70,7 +70,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   allowSideChats: boolean; opening: boolean; surface: ProductSurface
   onOrder: (keys: string[]) => Promise<void>
   /** Moves a fork out from under its agent ('') or back under one (#3504). */
-  onForkParent?: (key: string, parentKey: string) => Promise<void>
+  onForkParent?: (key: string, parentKey: string, makeWorker?: boolean) => Promise<void>
   /** Turns a chat's Worker switch on or off by its session, as its mode menu does. */
   onSetWorker?: (key: string, sessionId: string, on: boolean) => Promise<void>
   onSetSidebarHidden?: (key: string, hidden: boolean) => Promise<void>
@@ -362,7 +362,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       moveUp: key && before ? () => { void moveSideChat(key, before) } : undefined,
       moveDown: key && after ? () => { void moveSideChat(key, after) } : undefined,
       dropHere: key ? from => { void moveSideChat(from, key) } : undefined,
-      forkParent: key && ownedSideChat && onForkParent ? parentKey => onForkParent(key, parentKey) : undefined,
+      forkParent: key && ownedSideChat && onForkParent ? (parentKey, makeWorker) => onForkParent(key, parentKey, makeWorker) : undefined,
       setWorker: key && ownedSideChat && onSetWorker && listedFor(tab)?.forked_from && listedFor(tab)?.session_id ? on => onSetWorker(key, listedFor(tab)!.session_id, on) : undefined,
       setSidebarHidden: surface === 'work' && key && ownedSideChat && onSetSidebarHidden ? hidden => { void saveSidebarHidden(key, hidden) } : undefined,
     }

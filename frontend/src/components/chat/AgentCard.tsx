@@ -87,7 +87,7 @@ export interface CrewAgentActions {
   dropHere?: (fromKey: string) => void
   setSidebarHidden?: (hidden: boolean) => void
   /** A fork: hang it under that agent's key, or '' to move it out to its own place (#3504). */
-  forkParent?: (parentKey: string) => Promise<void>
+  forkParent?: (parentKey: string, makeWorker?: boolean) => Promise<void>
   /** A chat under another: turn its Worker switch on or off (the same server setting as its mode menu). */
   setWorker?: (on: boolean) => Promise<void>
 }

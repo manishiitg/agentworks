@@ -84,12 +84,14 @@ export interface SidebarWorkFileSet {
 export interface AgentGroupEdit {
   group?: string;
   key?: string;
+  make_worker?: boolean;
   name?: string;
   op: AgentGroupOp;
 }
 export interface AgentGroupEditRequest {
   group?: string;
   key?: string;
+  make_worker?: boolean;
   name?: string;
   op: AgentGroupOp;
   project_id: string;

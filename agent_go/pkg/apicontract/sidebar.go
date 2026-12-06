@@ -220,10 +220,11 @@ type SidebarAgent struct {
 
 // AgentGroupEdit describes one mutation to a person's left-menu agent groups.
 type AgentGroupEdit struct {
-	Op    AgentGroupOp `json:"op"`
-	Key   string       `json:"key,omitempty"`
-	Group string       `json:"group,omitempty"`
-	Name  string       `json:"name,omitempty"`
+	Op         AgentGroupOp `json:"op"`
+	Key        string       `json:"key,omitempty"`
+	Group      string       `json:"group,omitempty"`
+	Name       string       `json:"name,omitempty"`
+	MakeWorker bool         `json:"make_worker,omitempty"`
 }
 
 // AgentGroupEditRequest is the POST body for /api/agent-profiles/{id}/side-chats/groups.

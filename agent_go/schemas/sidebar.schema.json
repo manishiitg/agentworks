@@ -9,6 +9,9 @@
         "key": {
           "type": "string"
         },
+        "make_worker": {
+          "type": "boolean"
+        },
         "name": {
           "type": "string"
         },
@@ -29,6 +32,9 @@
         },
         "key": {
           "type": "string"
+        },
+        "make_worker": {
+          "type": "boolean"
         },
         "name": {
           "type": "string"
