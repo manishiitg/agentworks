@@ -367,13 +367,13 @@ export function TeamMonitor() {
  const soloPairInChat=soloPair?isPairActive(soloPair):false
  const pairPill=pairRows.length>0&&<>
   {soloPair
-   ?<button type="button" data-testid={TID.CHAT_JOIN} onClick={()=>joinPair(soloPair)} aria-label={soloPairInChat?`In ${soloPair.person}'s ${soloPair.agent}`:`Join ${soloPair.person}'s ${soloPair.agent}`} title={soloPairInChat?`You are pairing in ${soloPair.person}'s chat`:`Join ${soloPair.person}'s Pair session`} className={`hidden h-8 max-w-56 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors md:flex ${soloPairInChat?'border-primary/40 bg-primary/10 text-primary':'border-emerald-500/40 bg-emerald-500/10 text-foreground hover:bg-emerald-500/15'}`}>
-    <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"/>
+   ?<button type="button" data-testid={TID.CHAT_JOIN} onClick={()=>joinPair(soloPair)} aria-label={soloPairInChat?`In ${soloPair.person}'s ${soloPair.agent}`:`Join ${soloPair.person}'s ${soloPair.agent}`} title={soloPairInChat?`You are pairing in ${soloPair.person}'s chat`:`Join ${soloPair.person}'s Pair session`} className={`hidden h-8 max-w-56 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors md:flex ${soloPairInChat?'border-primary/40 bg-primary/10 text-primary':'border-border bg-muted/60 text-foreground hover:bg-muted'}`}>
+    <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-success"/>
     <Avatar {...soloPair} name={soloPair.person} connection={soloPair.target?.connection} className="h-4 w-4 shrink-0 rounded-full text-[8px]"/>
     <span className="truncate">{soloPairInChat?`In ${soloPair.agent}`:`Join · ${soloPair.agent}`}</span>
    </button>
-   :<button ref={pairBtnRef} type="button" onClick={()=>{setOpen(false);setOwnOpen(false);setPairOpen(v=>!v)}} aria-expanded={pairOpen} aria-label="Open live Pairing sessions" className="hidden h-8 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-emerald-500/15 md:flex">
-    <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"/>
+   :<button ref={pairBtnRef} type="button" onClick={()=>{setOpen(false);setOwnOpen(false);setPairOpen(v=>!v)}} aria-expanded={pairOpen} aria-label="Open live Pairing sessions" className="hidden h-8 items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted md:flex">
+    <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-success"/>
     <span>{pairRows.length} Pairing · Join ▾</span>
    </button>}
   {pairOpen&&pairRows.length>1&&createPortal(<div ref={pairPanelRef} role="dialog" data-workspace-collapse-ignore="true" aria-label="Live Pairing sessions" style={pairPosition} className="fixed z-50 flex max-h-[75vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-1.5 overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
