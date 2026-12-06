@@ -514,7 +514,11 @@ func (api *StreamingAPI) sendToCrewTriggerRun(ctx context.Context, userID string
 	// caller's context carries its own session and folder guard, and the
 	// target's prompt variables (its product.json) were read under the
 	// caller's folders and denied (issue #213, E3).
-	httpReq, err := http.NewRequestWithContext(internalBotRequestContext(context.Background(), ownerID, reqMap), http.MethodPost, "/api/query", bytes.NewReader(body))
+	reqCtx := internalBotRequestContext(context.Background(), ownerID, reqMap)
+	if req.resolvedResumeTarget != nil {
+		reqCtx = context.WithValue(reqCtx, resolvedResumeTargetContextKey{}, req.resolvedResumeTarget)
+	}
+	httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, "/api/query", bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}

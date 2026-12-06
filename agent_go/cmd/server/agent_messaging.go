@@ -1822,6 +1822,7 @@ func (api *StreamingAPI) deliverNativeAgentMessage(ctx context.Context, c agentC
 		if err != nil {
 			return session, err
 		}
+		attachTrustedResumeTarget(reqMap, query)
 		dest = api.agentMessageDeliveryRole(dest)
 		guest := firstNonEmptyTrimmed(dest.Guest, source.UserID)
 		runMode := crewMessageRunMode(dest, source, guest)

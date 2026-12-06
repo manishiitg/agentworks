@@ -415,6 +415,9 @@ func (api *StreamingAPI) deliverQueuedMessageAsSteer(turn queuedConversationTurn
 		ctx, err = api.queuedConversationTurnContext(turn, reqMap)
 		if err == nil {
 			ctx = context.WithValue(ctx, queuedMessageSteerKey{}, true)
+			if req.resolvedResumeTarget != nil {
+				ctx = context.WithValue(ctx, resolvedResumeTargetContextKey{}, req.resolvedResumeTarget)
+			}
 			var recovered []string
 			ctx = context.WithValue(ctx, queuedMessageRecoveredInputKey{}, &recovered)
 			body, marshalErr := json.Marshal(req)

@@ -194,6 +194,7 @@ func (api *StreamingAPI) deliverPublishedAgentMessage(ctx context.Context, c age
 	if err != nil {
 		return "", err
 	}
+	attachTrustedResumeTarget(req, query)
 	// Admit the normal home binding, then preserve the published agent's normal
 	// Builder/Run settings rather than inventing a Team-specific delegation.
 	if _, err = resolveCrewProjectBinding(ctx, publishedAsker(source), profile, dest.ID, ""); err != nil {

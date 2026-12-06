@@ -353,6 +353,7 @@ func (api *StreamingAPI) restoreNativeGoalAfterWake(sessionID string, receipt *n
 	if err != nil {
 		return
 	}
+	attachTrustedResumeTarget(reqMap, req)
 	turn := queuedConversationTurn{ID: receipt.ID, UserID: owner, SessionID: sessionID, Request: req, Principal: record.Principal}
 	resumeCtx, err := api.queuedConversationTurnContext(turn, reqMap)
 	if err != nil {

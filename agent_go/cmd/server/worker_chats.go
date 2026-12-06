@@ -430,6 +430,7 @@ func (api *StreamingAPI) startNoticeTurn(ctx context.Context, owner string, reco
 	if err != nil {
 		return err
 	}
+	attachTrustedResumeTarget(reqMap, query)
 	reqMap["triggered_by"] = trigger
 	reqMap["is_auto_notification"] = true
 	reqMap["disable_live_input_delivery"] = true
