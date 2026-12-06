@@ -53,12 +53,15 @@ export function DashboardsPage({ navigationActive = true, embedded = false }: { 
     try {
       await api.post('/api/dashboards', { action: 'delete', workspace: row.workspace, dashboard_id: row.dashboard_id })
       setConfirmDelete(null); refresh()
-    } catch { setDeleteError('Could not delete this artifact. Try again.') }
+    } catch { setDeleteError(`Could not delete this ${embedded ? 'dashboard' : 'artifact'}. Try again.`) }
     finally { setDeleting(null) }
   }
 
+  // The Company page's Dashboards tab lists dashboards and motion dashboards only, never Artifacts (owner, 6 Dec 2026).
+  const listed = embedded ? rows?.filter(row => !row.artifact) ?? null : rows
+  const noun = embedded ? 'dashboard' : 'artifact'
   const search = query.trim().toLocaleLowerCase()
-  const visible = rows?.filter(row => [dashboardTitle(row), row.project_title]
+  const visible = listed?.filter(row => [dashboardTitle(row), row.project_title]
     .some(value => value?.toLocaleLowerCase().includes(search))) ?? []
 
   return <main className="flex h-full min-h-0 flex-col bg-background text-foreground">
@@ -73,34 +76,34 @@ export function DashboardsPage({ navigationActive = true, embedded = false }: { 
       <WorkspacePageContent width="wide">
         <div className="mb-7 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h2 className="text-2xl font-semibold tracking-tight">Your artifacts</h2>
+            <h2 className="text-2xl font-semibold tracking-tight">Your {noun}s</h2>
             <p className="mt-1.5 text-sm text-muted-foreground">Published by you. Shared by your team.</p>
           </div>
           <div className="flex w-full items-center gap-2 sm:w-auto">
             <div className="relative min-w-0 flex-1 sm:w-72">
               <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <input type="search" aria-label="Search artifacts" placeholder="Search artifacts…" value={query} onChange={event => setQuery(event.target.value)} className="h-10 w-full appearance-none rounded-lg border border-border bg-card pl-9 pr-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden" />
+              <input type="search" aria-label={`Search ${noun}s`} placeholder={`Search ${noun}s…`} value={query} onChange={event => setQuery(event.target.value)} className="h-10 w-full appearance-none rounded-lg border border-border bg-card pl-9 pr-9 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-search-cancel-button]:hidden" />
               {query && <button type="button" aria-label="Clear search" onClick={() => setQuery('')} className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>}
             </div>
-            <button type="button" onClick={refresh} disabled={rows === null && !failed} aria-label="Refresh artifacts" title="Refresh artifacts" className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"><RefreshCw aria-hidden="true" className="h-4 w-4" /></button>
+            <button type="button" onClick={refresh} disabled={rows === null && !failed} aria-label={`Refresh ${noun}s`} title={`Refresh ${noun}s`} className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"><RefreshCw aria-hidden="true" className="h-4 w-4" /></button>
           </div>
         </div>
-        {failed && <p role="alert" className="rounded-lg border border-border p-4 text-sm">Artifacts could not be loaded. Use Refresh to try again.</p>}
-        {!failed && rows === null && <p role="status" className="py-8 text-sm text-muted-foreground">Loading artifacts…</p>}
+        {failed && <p role="alert" className="rounded-lg border border-border p-4 text-sm">{embedded ? 'Dashboards' : 'Artifacts'} could not be loaded. Use Refresh to try again.</p>}
+        {!failed && rows === null && <p role="status" className="py-8 text-sm text-muted-foreground">Loading {noun}s…</p>}
         {partial && <p role="status" className="mb-5 rounded-lg border border-border p-3 text-sm text-muted-foreground">Some projects could not be loaded. Use Refresh to try again.</p>}
-        {rows && search && <p role="status" className="mb-5 text-sm text-muted-foreground">{visible.length} {visible.length === 1 ? 'artifact' : 'artifacts'} found</p>}
-        {rows && search && visible.length === 0 && <div className="rounded-xl border border-dashed border-border px-5 py-12 text-center">
+        {listed && search && <p role="status" className="mb-5 text-sm text-muted-foreground">{visible.length} {visible.length === 1 ? noun : `${noun}s`} found</p>}
+        {listed && search && visible.length === 0 && <div className="rounded-xl border border-dashed border-border px-5 py-12 text-center">
           <Search aria-hidden="true" className="mx-auto mb-3 h-6 w-6 text-muted-foreground" />
-          <h3 className="text-sm font-medium">No matching artifacts</h3>
+          <h3 className="text-sm font-medium">No matching {noun}s</h3>
           <p className="mt-1 text-sm text-muted-foreground">Try a different name or project.</p>
           <button type="button" onClick={() => setQuery('')} className="mt-4 rounded-md px-3 py-1.5 text-sm font-medium text-primary hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Clear search</button>
         </div>}
-        {rows?.length === 0 && !search && <div className="rounded-xl border border-dashed border-border px-5 py-10 text-center">
+        {listed?.length === 0 && !search && <div className="rounded-xl border border-dashed border-border px-5 py-10 text-center">
           <Globe2 aria-hidden="true" className="mx-auto mb-3 h-6 w-6 text-muted-foreground" />
-          <h3 className="text-sm font-medium">Your artifacts will appear here</h3>
-          <p className="mt-1 text-sm text-muted-foreground">Artifacts you publish or your team shares will appear here automatically.</p>
+          <h3 className="text-sm font-medium">Your {noun}s will appear here</h3>
+          <p className="mt-1 text-sm text-muted-foreground">{embedded ? 'Dashboards and motion dashboards' : 'Artifacts'} you publish or your team shares will appear here automatically.</p>
         </div>}
-        {rows && <div className="space-y-8">{PRODUCT_GROUPS.map(product => {
+        {listed && <div className="space-y-8">{PRODUCT_GROUPS.map(product => {
           const productItems = visible.filter(row => row.product === product.id)
           if (!productItems.length) return null
           const projects = new Map<string, Dashboard[]>()
@@ -139,7 +142,7 @@ export function DashboardsPage({ navigationActive = true, embedded = false }: { 
                       </a>
                       {row.managed && row.can_edit && <div className="mt-1 px-1 text-xs">
                         {confirmDelete === `${row.workspace}/${row.dashboard_id}` ? <div role="group" aria-label={`Delete ${title}`}>
-                          <p className="py-2 text-muted-foreground">Delete this artifact and disable its links? Files and history stay.</p>
+                          <p className="py-2 text-muted-foreground">Delete this {noun} and disable its links? Files and history stay.</p>
                           <button type="button" disabled={deleting !== null} onClick={() => void remove(row)} className="rounded px-2 py-1 text-destructive hover:bg-destructive/10">{deleting ? 'Deleting…' : 'Delete'}</button>
                           <button type="button" disabled={deleting !== null} onClick={() => { setConfirmDelete(null); setDeleteError('') }} className="rounded px-2 py-1 text-muted-foreground hover:bg-muted">Cancel</button>
                           {deleteError && <p role="alert" className="py-1 text-destructive">{deleteError}</p>}

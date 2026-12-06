@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react'
-import { BarChart3, Bot, Building2, DollarSign, ExternalLink, X } from 'lucide-react'
+import { BarChart3, Bot, Building2, DollarSign, ExternalLink, Settings2, X } from 'lucide-react'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
 import { connectedLocations, useConnectedWorkStore } from '../../../stores/useConnectedWorkStore'
@@ -7,6 +7,7 @@ import { gatewayAdminUrl, isLocalDeployment, navigationProductSurfaceIDs } from 
 import { openProductWorkspace } from '../../../utils/productWorkspaceNavigation'
 import { BrainMark } from '../../knowledgebase/BrainMark'
 import { VaultMark } from '../../mcp-gateway/VaultMark'
+import { CompanyKeysPanel } from '../../mcp-gateway/CompanyKeysPanel'
 import { BotChatPage, BotsDirectory, useBots } from '../bots/BotsPage'
 import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
 
@@ -15,8 +16,10 @@ const CostsOverview = lazy(() => import('../../../components/providers/CostsOver
 
 /**
  * Company (owner, 6 Dec 2026): the left menu's one entry for what the whole company shares, in tabs, replacing the
- * Bots row. Bots, Dashboards and Costs show here; Brain and Vault are full screens with their own chat, so their tabs
- * open them. Costs is for admins (and project reviewers), the same people the server already shows it to.
+ * Bots row. Bots, Vault's Company keys, Dashboards and Costs show here; Brain is a full screen with its own chat, so its
+ * tab opens it. Vault's tab is the Company keys everyone can read (the server decides who changes them); Manage Vault
+ * opens the full Vault screen for the people it admits (admins and Vault readers). Costs is for admins (and project
+ * reviewers), the same people the server already shows it to.
  */
 export default function CompanyPage() {
   const chat = useCompanyPageStore(state => state.chat)
@@ -29,6 +32,7 @@ function CompanyTabs() {
   const close = useCompanyPageStore(state => state.setOpen)
   const allowed = useAuthStore(state => state.user?.allowed_products)
   const canSeeCosts = useCanReviewCode()
+  const canManageVault = useAuthStore(state => state.user?.is_admin === true || state.user?.is_vault_reader === true)
   // Bots live on the servers (#4545): a Mac shows them only while it is signed in to one.
   const local = isLocalDeployment()
   const hasBots = useConnectedWorkStore(state => !local || connectedLocations(state).some(connection => connection.id !== 'local' && state.inventory[connection.id]?.status === 'connected'))
@@ -38,6 +42,7 @@ function CompanyTabs() {
   const bots = useBots()
   const tabs: { id: CompanyTab; label: string; icon: ReactNode; count?: number }[] = [
     ...(hasBots ? [{ id: 'bots' as const, label: 'Bots', icon: <Bot aria-hidden="true" className="h-3.5 w-3.5" />, count: bots.bots?.length }] : []),
+    ...(hasVault ? [{ id: 'vault' as const, label: 'Vault', icon: <VaultMark className="h-3.5 w-3.5" /> }] : []),
     { id: 'dashboards', label: 'Dashboards', icon: <BarChart3 aria-hidden="true" className="h-3.5 w-3.5" /> },
     ...(canSeeCosts ? [{ id: 'costs' as const, label: 'Costs', icon: <DollarSign aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
   ]
@@ -45,6 +50,7 @@ function CompanyTabs() {
   useEffect(() => { if (current !== tab) show(current) }, [current, tab, show])
   const tabClass = (on: boolean) => `inline-flex h-9 items-center gap-1.5 border-b-2 px-3 text-xs font-medium ${on ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`
   const openScreen = (surface: 'knowledgebase' | 'mcp-gateway') => { close(false); openProductWorkspace(surface) }
+  const tabButton = (item: (typeof tabs)[number]) => <TabButton key={item.id} item={item} on={current === item.id} className={tabClass(current === item.id)} onClick={() => show(item.id)} />
   return <div className="flex h-full min-h-0 flex-col bg-background">
     <header className="flex h-12 shrink-0 items-center gap-2 px-4">
       <Building2 aria-hidden="true" className="h-4 w-4" />
@@ -53,13 +59,19 @@ function CompanyTabs() {
       <button type="button" aria-label="Close Company" onClick={() => close(false)} className="ml-auto grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-4 w-4" /></button>
     </header>
     <nav aria-label="Company" className="flex shrink-0 items-end gap-1 overflow-x-auto border-b border-border px-3">
-      {tabs.slice(0, hasBots ? 1 : 0).map(item => <TabButton key={item.id} item={item} on={current === item.id} className={tabClass(current === item.id)} onClick={() => show(item.id)} />)}
+      {tabs.filter(item => item.id === 'bots').map(tabButton)}
       {hasBrain && <button type="button" className={tabClass(false)} title="Opens the Brain" onClick={() => openScreen('knowledgebase')}><BrainMark className="h-3.5 w-3.5" />Brain<ExternalLink aria-hidden="true" className="h-3 w-3 opacity-60" /></button>}
-      {hasVault && <button type="button" className={tabClass(false)} title="Opens the Vault" onClick={() => openScreen('mcp-gateway')}><VaultMark className="h-3.5 w-3.5" />Vault<ExternalLink aria-hidden="true" className="h-3 w-3 opacity-60" /></button>}
-      {tabs.slice(hasBots ? 1 : 0).map(item => <TabButton key={item.id} item={item} on={current === item.id} className={tabClass(current === item.id)} onClick={() => show(item.id)} />)}
+      {tabs.filter(item => item.id !== 'bots').map(tabButton)}
     </nav>
     <div className="flex min-h-0 flex-1 flex-col">
       {current === 'bots' && <BotsDirectory {...bots} />}
+      {current === 'vault' && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+          <h2 className="text-base font-semibold">Company keys</h2>
+          {canManageVault && <button type="button" onClick={() => openScreen('mcp-gateway')} className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted"><Settings2 aria-hidden="true" className="h-3.5 w-3.5" />Manage Vault</button>}
+        </div>
+        <CompanyKeysPanel />
+      </div>}
       {current === 'dashboards' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><DashboardsPage embedded /></div></Suspense>}
       {current === 'costs' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7"><CostsOverview /></div></Suspense>}
     </div>
