@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -42,20 +43,34 @@ func vaultOwnerOf(ctx context.Context, person, vaultID string) bool {
 }
 
 // vaultActorCanManage reports whether person may sign in, sync or disconnect connectionID: the platform administrator for
-// any connection, or the owner of the vault the connection belongs to. Rechecked on every call, so a change of role or
-// ownership takes effect at once.
+// platform-level (non-vault) connections, or an owner of the vault a vault-owned connection belongs to (matching
+// mcp-gateway's VaultOwnedBy enforcement). Rechecked on every call, so a change of role or ownership takes effect at once.
 func (api *StreamingAPI) vaultActorCanManage(ctx context.Context, person, connectionID string) bool {
-	if vaultAdminActive(person) {
-		return true
-	}
-	if !activeMCPPerson(person) || workflowAccessForClaims(&UserClaims{UserID: person}) == WorkflowAccessRead {
+	if !activeMCPPerson(person) {
+		log.Printf("[VAULT] event=manage_check person=%s connection=%s allowed=false reason=inactive_person", logUsernameForUserID(person), connectionID)
 		return false
 	}
 	c, err := vaultSavedConnection(ctx, connectionID)
-	if err != nil || c.VaultID == "" {
+	if err != nil {
+		log.Printf("[VAULT] event=manage_check person=%s connection=%s allowed=false reason=connection_lookup_failed", logUsernameForUserID(person), connectionID)
 		return false
 	}
-	return vaultOwnerOf(ctx, person, c.VaultID)
+	if c.VaultID == "" {
+		if vaultAdminActive(person) {
+			return true
+		}
+		log.Printf("[VAULT] event=manage_check person=%s connection=%s vault=platform allowed=false reason=not_vault_admin", logUsernameForUserID(person), connectionID)
+		return false
+	}
+	if workflowAccessForClaims(&UserClaims{UserID: person}) == WorkflowAccessRead {
+		log.Printf("[VAULT] event=manage_check person=%s connection=%s vault=%s allowed=false reason=read_only_account", logUsernameForUserID(person), connectionID, c.VaultID)
+		return false
+	}
+	if vaultOwnerOf(ctx, person, c.VaultID) {
+		return true
+	}
+	log.Printf("[VAULT] event=manage_check person=%s connection=%s vault=%s admin=%t allowed=false reason=not_vault_owner", logUsernameForUserID(person), connectionID, c.VaultID, vaultAdminActive(person))
+	return false
 }
 
 const manageMyVaultsDescription = "Your own Vault items: your sign-ins (MCP apps), secrets and computers, used only by you and the projects you build. Sharing with colleagues goes through Company groups an administrator manages. " +
