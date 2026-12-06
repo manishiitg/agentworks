@@ -119,7 +119,9 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   const [newSectionName, setNewSectionName] = useState('')
   const [pinnedDragOver, setPinnedDragOver] = useState(false)
   const [moreDragOver, setMoreDragOver] = useState(false)
-  const [moreProjectsOpenOverride, setMoreProjectsOpenOverride] = useState<boolean | null>(null)
+  const moreProjectsKey = sidebarExpansionKey(historyScope, 'more-projects')
+  const savedMoreProjectsOpen = useSidebarExpansionStore(store => store.expanded[moreProjectsKey])
+  const toggleSidebarExpansion = useSidebarExpansionStore(store => store.toggle)
   const [openMoreSources, setOpenMoreSources] = useState<Record<string, boolean>>({})
   const [sidebarMode, setSidebarMode] = useState<SidebarViewMode>(() => readSidebarViewMode(historyScope))
   const selectSidebarMode = (next: SidebarViewMode) => {
@@ -293,8 +295,9 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     // The open project always shows with its chats, even while More projects or its server group is folded (#4872 removed Recent).
     const openMoreRow = allMoreRows.find(isOpenProject)
     const foldedMoreRows = allMoreRows.filter(project => project !== openMoreRow)
-    // Start More projects expanded when nothing is pinned/sectioned or there are <= 5 projects (owner, 30 Nov).
-    const moreProjectsOpen = moreProjectsOpenOverride ?? ((pinnedRows.length === 0 && resolvedSections.length === 0) || allMoreRows.length <= 5)
+    // Start More projects expanded only when nothing is pinned/sectioned or total projects <= 5; persist manual toggles across restarts (#6070).
+    const defaultMoreProjectsOpen = (pinnedRows.length === 0 && resolvedSections.length === 0) || rows.length <= 5
+    const moreProjectsOpen = savedMoreProjectsOpen ?? defaultMoreProjectsOpen
     const moreActivity = sectionActivity(allMoreRows)
     const moreSourceGroups = connections
       .map(connection => ({
@@ -430,7 +433,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
             <div className="flex items-center justify-between px-1 pb-0.5 pt-1">
               <button
                 type="button"
-                onClick={() => setMoreProjectsOpenOverride(!moreProjectsOpen)}
+                onClick={() => toggleSidebarExpansion(moreProjectsKey, defaultMoreProjectsOpen)}
                 aria-expanded={moreProjectsOpen}
                 className="flex min-w-0 flex-1 items-center gap-1 rounded px-1 py-0.5 text-left text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
