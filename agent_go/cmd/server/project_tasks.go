@@ -188,7 +188,7 @@ func notifyUrgentProjectTask(base productScheduleJob, project string, view crewP
 	session := "project-task:" + project + ":" + view.ID
 	notifyEnqueue(notifyJob{event: notifyEventNeedsYou, session: session, owner: owner, direct: []notifyDirect{{
 		user: owner,
-		msg:  notifyMessage{Title: title, Body: view.NeedsYou, Route: "/projects/" + url.PathEscape(project), Session: session},
+		msg:  notifyMessage{Title: title, Body: view.NeedsYou, Route: "/projects/" + url.PathEscape(project), Session: session, Urgent: true},
 	}}})
 	log.Printf("[PROJECT_TASKS] event=urgent_sent project=%s task=%s owner=%s", project, view.ID, logUsernameForUserID(owner))
 	return "sent to the person's desktop"

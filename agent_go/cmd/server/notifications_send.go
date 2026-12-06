@@ -261,7 +261,7 @@ func (api *StreamingAPI) notifyDeliver(ctx context.Context, user string, device 
 			})
 		}
 	}()
-	if notifyFocused(device.ID, user, job.session, device.Kind == notifyKindMac) {
+	if !msg.Urgent && notifyFocused(device.ID, user, job.session, device.Kind == notifyKindMac) {
 		result, reason = "skipped", "focused"
 		return
 	}

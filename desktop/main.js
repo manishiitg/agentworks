@@ -1864,16 +1864,18 @@ function startNotifications() {
       const activeWindow = require('./lib/notify').notificationWindowActive(mainWindow, process.platform);
       const event = ['finished', 'failed', 'needs_you', 'team_clash'].includes(msg.event) ? msg.event : 'finished';
       const session = typeof msg.session === 'string' ? msg.session : '';
-      const showOsBanner = !(process.platform === 'darwin' && activeWindow) && Notification.isSupported() && typeof msg.title === 'string';
+      // An urgent Project task shows even while the window is in front (owner, 6 Dec).
+      const urgent = msg.urgent === true;
+      const showOsBanner = !(process.platform === 'darwin' && activeWindow && !urgent) && Notification.isSupported() && typeof msg.title === 'string';
       // Always forward to renderer for our distinct Web Audio chime (renderer suppresses only if that exact chat has keyboard focus, and deduplicates with livefeed).
       if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {
         mainWindow.webContents.send('notify-sound', { event, session, viaOsNotification: showOsBanner });
       }
-      if (process.platform === 'darwin' && activeWindow) {
+      if (process.platform === 'darwin' && activeWindow && !urgent) {
         diagLog('[notify] delivery=skipped reason=app_visible');
         return;
       }
-      diagLog(`[notify] delivery=checking notification_window_active=${activeWindow} session=${session}`);
+      diagLog(`[notify] delivery=checking notification_window_active=${activeWindow} urgent=${urgent} session=${session}`);
       if (!Notification.isSupported()) { diagLog('[notify] delivery=skipped reason=unsupported'); return; }
       if (typeof msg.title !== 'string') return;
       const notice = new Notification({ title: msg.title, body: typeof msg.body === 'string' ? msg.body : '', silent: !(msg.sound && notifyUseSystemSound) });

@@ -55,6 +55,7 @@ export interface NotifyMessage {
   session: string;
   sound: boolean;
   title: string;
+  urgent?: boolean;
 }
 export interface NotifySettings {
   chats: NotifyChats;
