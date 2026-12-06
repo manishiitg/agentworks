@@ -170,6 +170,9 @@ export interface ChatHistoryMessage {
   /** Stable original position supplied only by the bounded formatted-resume projection. */
   resume_order?: number
   resume_source_message_count?: number
+  /** Automation run lifecycle receipt metadata persisted by the server (#5555). */
+  automation_receipt_id?: string
+  automation?: Record<string, unknown>
 }
 
 /** The part of a persisted conversation the restore converter needs; AgentWorks' fuller ChatHistoryConversation satisfies it. */

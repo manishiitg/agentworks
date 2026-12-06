@@ -39,7 +39,10 @@ function unwrapEventPayload(event: PollingEvent): Record<string, unknown> {
 }
 
 function rawAutomationMeta(event: PollingEvent): Record<string, unknown> | null {
-  if (event.type !== 'streaming_chunk') return null
+  // Backend persists receipts as `streaming_chunk` (`source: "transcript"`),
+  // which live SSE, restore, and `normalizeTranscriptChunkEvents` project to
+  // `llm_generation_end` while preserving `metadata.automation` (#5555).
+  if (event.type !== 'streaming_chunk' && event.type !== 'llm_generation_end') return null
   const fields = unwrapEventPayload(event)
   const metadata = fields.metadata && typeof fields.metadata === 'object'
     ? fields.metadata as Record<string, unknown>

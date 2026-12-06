@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import type { PollingEvent } from '../types'
+import { conversationToRestoredEvents } from '../restore'
 import {
   collapseAutomationRunReceipts,
   formatAutomationDuration,
   parseAutomationRunReceipt,
 } from './automationRunReceipt'
+import { buildTranscriptItems } from './terminalEventTranscript'
 
 function makeReceiptEvent(
   id: string,
@@ -124,5 +126,138 @@ describe('automationRunReceipt (#5555)', () => {
       },
     )
     expect(parseAutomationRunReceipt(scriptUpdate)).toBeNull()
+  })
+
+  it('survives buildTranscriptItems transcript-chunk normalization across multiple runs (#5555 regression)', () => {
+    const run1Start = makeReceiptEvent(
+      'automation-receipt:run_a:started',
+      '2026-12-06T09:55:00Z',
+      'pr-opened · started',
+      {
+        run_id: 'run_a',
+        workflow_id: 'wf_pr',
+        trigger_id: 'wh_1',
+        trigger_name: 'pr-opened',
+        trigger_kind: 'webhook',
+        status: 'started',
+        started_at: '2026-12-06T09:55:00Z',
+      },
+    )
+    const run1Done = makeReceiptEvent(
+      'automation-receipt:run_a:completed',
+      '2026-12-06T09:55:23Z',
+      'pr-opened · completed\n\nRun files: `Workflow/pr-review/runs/run-aaa`',
+      {
+        run_id: 'run_a',
+        workflow_id: 'wf_pr',
+        trigger_id: 'wh_1',
+        trigger_name: 'pr-opened',
+        trigger_kind: 'webhook',
+        status: 'completed',
+        run_folder: 'run-aaa',
+        workspace_path: 'Workflow/pr-review',
+        started_at: '2026-12-06T09:55:00Z',
+        completed_at: '2026-12-06T09:55:23Z',
+        duration_ms: 23000,
+      },
+    )
+    const run2Start = makeReceiptEvent(
+      'automation-receipt:run_b:started',
+      '2026-12-06T09:56:00Z',
+      'pr-opened · started',
+      {
+        run_id: 'run_b',
+        workflow_id: 'wf_pr',
+        trigger_id: 'wh_1',
+        trigger_name: 'pr-opened',
+        trigger_kind: 'webhook',
+        status: 'started',
+        started_at: '2026-12-06T09:56:00Z',
+      },
+    )
+
+    const items = buildTranscriptItems([run1Start, run1Done, run2Start])
+    const receipts = items
+      .filter((item): item is Extract<typeof item, { kind: 'event' }> => item.kind === 'event')
+      .map(item => parseAutomationRunReceipt(item.event))
+      .filter(Boolean)
+
+    expect(receipts).toHaveLength(2)
+    expect(receipts[0]).toMatchObject({
+      runId: 'run_a',
+      status: 'completed',
+      runFolder: 'run-aaa',
+      durationMs: 23000,
+    })
+    expect(receipts[1]).toMatchObject({
+      runId: 'run_b',
+      status: 'started',
+    })
+  })
+
+  it('preserves automation receipts through conversation_history restore and ui_events merge (#5555 regression)', () => {
+    const startMeta = {
+      run_id: 'run_hist_1',
+      workflow_id: 'wf_pr',
+      trigger_id: 'wh_1',
+      trigger_name: 'pr-opened',
+      trigger_kind: 'webhook',
+      status: 'started',
+      started_at: '2026-12-06T09:55:00Z',
+    }
+    const doneMeta = {
+      ...startMeta,
+      status: 'completed',
+      run_folder: 'run-hist-folder',
+      workspace_path: 'Workflow/pr-review',
+      completed_at: '2026-12-06T09:55:19Z',
+      duration_ms: 19000,
+    }
+    const restored = conversationToRestoredEvents({
+      session_id: 'sess-1',
+      conversation_history: [
+        { Role: 'human', Parts: [{ Text: 'Watch PRs here' }], resume_order: 0 },
+        {
+          Role: 'ai',
+          Parts: [{ Text: 'pr-opened · started' }],
+          automation_receipt_id: 'run_hist_1:started',
+          automation: startMeta,
+          resume_order: 1,
+        },
+        {
+          Role: 'ai',
+          Parts: [{ Text: 'pr-opened · completed\n\nRun files: `Workflow/pr-review/runs/run-hist-folder`' }],
+          automation_receipt_id: 'run_hist_1:completed',
+          automation: doneMeta,
+          resume_order: 2,
+        },
+      ],
+      ui_events: [
+        makeReceiptEvent('automation-receipt:run_hist_1:started', '2026-12-06T09:55:00Z', 'pr-opened · started', startMeta),
+        makeReceiptEvent(
+          'automation-receipt:run_hist_1:completed',
+          '2026-12-06T09:55:19Z',
+          'pr-opened · completed\n\nRun files: `Workflow/pr-review/runs/run-hist-folder`',
+          doneMeta,
+        ),
+      ],
+    })
+
+    expect(restored.some(event => event.type === 'unified_completion')).toBe(false)
+
+    const items = buildTranscriptItems(restored)
+    const receipts = items
+      .filter((item): item is Extract<typeof item, { kind: 'event' }> => item.kind === 'event')
+      .map(item => parseAutomationRunReceipt(item.event))
+      .filter(Boolean)
+
+    expect(receipts).toHaveLength(1)
+    expect(receipts[0]).toMatchObject({
+      runId: 'run_hist_1',
+      status: 'completed',
+      runFolder: 'run-hist-folder',
+      workspacePath: 'Workflow/pr-review',
+      durationMs: 19000,
+    })
   })
 })

@@ -1175,7 +1175,7 @@ function dropAnswersRepeatedByCompletionCard(events: PollingEvent[]): PollingEve
     }
 
     const metadata = eventFields(event).metadata as Record<string, unknown> | undefined
-    if (metadata?.assistant_block_id) return true
+    if (metadata?.assistant_block_id || parseAutomationRunReceipt(event)) return true
 
     const completionAnswers = (completionAnswersByTurn.get(turn) || [])
       .filter(done => !distinctServerTurns(done.turnID, eventTurnID(event)))
@@ -1206,6 +1206,7 @@ function dropRepeatedAssistantResponses(events: PollingEvent[]): PollingEvent[] 
       return true
     }
     if (event.type !== 'llm_generation_end' && !COMPLETION_ANSWER_TYPES.has(event.type || '')) return true
+    if (parseAutomationRunReceipt(event)) return true
     // Known native blocks can contain identical text. Their server identities,
     // not string equality, own deduplication.
     const metadata = eventFields(event).metadata as Record<string, unknown> | undefined
