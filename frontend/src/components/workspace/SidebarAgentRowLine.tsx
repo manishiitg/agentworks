@@ -9,17 +9,20 @@ import { SidebarWatchMarks } from './SidebarWatchMarks'
 import { sidebarAgentRowClass } from './sidebarAgentLayout'
 import { TID } from '../../testids'
 
-/** Calm pair mark for a teammate's paired chat in the left menu (#6037), replacing the solid blue initial circle. */
+/** Calm pair mark for a teammate's paired chat in the left menu (#6037, calmer #6088): a neutral people icon, with a
+ * small static green dot while the pairing is live. */
 function PairedChatMark({ name, pairJoin, active }: { name: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; active: boolean }) {
-  const tone = pairJoin === 'live'
-    ? (active ? 'text-primary' : 'text-success')
-    : pairJoin === 'joined'
-      ? (active ? 'text-primary' : 'text-muted-foreground/80 group-hover:text-foreground/80')
-      : 'text-muted-foreground/60'
+  const tone = active ? 'text-primary' : pairJoin === 'offline' ? 'text-muted-foreground/50' : 'text-muted-foreground/80 group-hover:text-foreground/80'
   const label = pairJoin === 'offline' ? `${name}’s paired chat (offline)` : pairJoin ? `Paired with ${name}` : `${name}’s chat`
-  return <span role="img" aria-label={label} title={label} className={`inline-flex shrink-0 items-center transition-colors ${tone}`}>
+  return <span role="img" aria-label={label} title={label} className={`relative inline-flex shrink-0 items-center transition-colors ${tone}`}>
     <Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} />
+    {(pairJoin === 'live' || pairJoin === 'joined') && <LiveDot />}
   </span>
+}
+
+/** The one green signal for a live pairing: a small static dot in the icon's corner (#6088). */
+function LiveDot() {
+  return <span aria-hidden="true" className="absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-success ring-1 ring-background" />
 }
 
 /** The theme hooks every agent row carries, on its outer box. */
@@ -72,7 +75,10 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, perso
     <AgentPlaceMark place={place} />
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
-    {pairJoin && <span title={pairJoin === 'hosting' ? 'Pairing live with teammates' : pairJoin === 'joined' ? (active ? 'Pairing: you are in this chat' : 'Paired: you joined this chat — click to open') : pairJoin === 'live' ? (active ? 'Pairing: you are in this chat' : 'Pairing: click to join and message directly') : 'Pairing: owner offline'} className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none ${pairJoin === 'hosting' ? 'border border-success/35 bg-success/10 text-success' : pairJoin === 'joined' ? (active ? 'border border-primary/40 bg-primary/10 text-primary' : 'border border-border bg-muted/70 text-muted-foreground') : pairJoin === 'live' ? (active ? 'border border-primary/40 bg-primary/10 text-primary' : 'border border-success/35 bg-success/10 text-success') : 'bg-muted text-muted-foreground'}`}>{pairJoin === 'hosting' ? 'Pairing' : pairJoin === 'joined' ? (active ? 'In chat' : 'Paired') : pairJoin === 'live' ? (active ? 'In chat' : 'Join') : 'Offline'}</span>}
+    {/* Pairing at rest is a neutral icon with a static green dot, no pill (#6088): only an unjoined invite says "Join". */}
+    {pairJoin === 'hosting' && <span role="img" aria-label="Pairing live with teammates" title="Pairing live with teammates" className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-muted-foreground/80 transition-colors group-hover:text-foreground"><Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /><LiveDot /></span>}
+    {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}
+    {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
     <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
     {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}
     <SidebarWatchMarks watches={watches} />
