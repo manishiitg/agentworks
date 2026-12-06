@@ -258,6 +258,16 @@ it('renders compact Ask, Pair and Fork actions on teammate rows when target is s
  expect(inChatBtn.textContent).toContain('In chat')
  await act(async()=>inChatBtn.click())
  expect(ask).toHaveBeenCalledWith(pairedRow)
+
+ // #5974: when viewing a teammate's filtered agent list, an active Pair row shows In chat instead of Join pair.
+ await act(async()=>root.render(
+  <WorkspaceContextCard>
+   <TeamPanel scope="sidebar-actions-person" target={{project:'team-proj',connection:'srv-1'}} people={[{user_id:'u2',name:'Colleague',active:true,can_remove:false,you:false}]} selectedPerson="u2" agents={[{...pairedRow,person_id:'u2'}]} view="live" onNavigate={navigate} onAsk={ask}/>
+  </WorkspaceContextCard>,
+ ))
+ const personActions=host.querySelector('[aria-label="Actions for Live debug"]')!
+ expect(personActions.querySelector('[aria-label="In chat with Live debug"]')).toBeTruthy()
+ expect(personActions.querySelector('button[aria-label="Join pair in Live debug"]')).toBeNull()
 })
 
 

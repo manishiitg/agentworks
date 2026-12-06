@@ -1,6 +1,6 @@
 import { randomUUID } from '../../utils/randomUUID'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, Copy, Loader2, Lock, Square } from 'lucide-react'
+import { ArrowUp, Copy, Loader2, Lock, Square, WifiOff } from 'lucide-react'
 import { openAppProduct } from '../../utils/appNavigation'
 import { Button } from '../../components/ui/Button'
 import { ChatComposerArea, ChatComposerAttachmentTiles, ChatComposerBand, ChatComposerControls, ChatComposerForm, ChatComposerTextarea, resizeChatComposerTextarea } from '../../components/chat/ChatComposer'
@@ -275,6 +275,9 @@ function TeamPairComposer({
    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, project: target.localProject || target.project } }))
    return true
   }
+  if (failure.code === 'mac_offline' && typeof window !== 'undefined') {
+   window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, project: target.localProject || target.project } }))
+  }
   return false
  }, [target.localProject, target.project])
 
@@ -472,7 +475,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const [pairCatchUp, setPairCatchUp] = useState<QuickAnswerItem | null>(null)
  const catchingUpRef = useRef(false)
  const wasPairScopeRef = useRef<string>('')
- const pairScope = `${tabId}:${identity?.agentId || ''}`
+ const pairScope = tabId
  const canPairWriteNow = Boolean(identity?.canPairWrite)
  const pairRevokedNow = Boolean(pairEnded && pairEnded.scope === pairScope && pairEnded.revoked)
 
@@ -580,6 +583,13 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
   </div>
  }
  const canQuick = Boolean(readable && ask.address && own.length)
+ if (canPairWrite && !pairRevokedNow && online === false && !canQuick) {
+  return <div role="status" className="mx-3 my-3 flex items-center gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs text-foreground">
+   <WifiOff aria-hidden="true" className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+   <span className="min-w-0 flex-1 font-medium">{person ? `${person}'s` : 'The owner’s'} Mac is offline. Messaging here resumes automatically when it’s back online.</span>
+   {identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}
+  </div>
+ }
  // Its chat can be read (Live chat, on the server), online or offline, and you have an agent of your own in this Team (#3577).
  const quick=canQuick?{agents:own,prompt:(question:string)=>`Answer my question from what ${person}'s agent ${name} has already said, without messaging that agent or ${person}: read its chat with read_agent_chat, or with your AgentWorks messages tool action "history" if you have no read_agent_chat (target ${ask.address}; search a few key words with query, then read the matching lines with line), answer in plain words, and say the answer comes from what ${name} said earlier, so the last few minutes may be missing. My question: ${question}`}:undefined
  const offlinePairNote = canPairWrite && !pairRevokedNow && online === false

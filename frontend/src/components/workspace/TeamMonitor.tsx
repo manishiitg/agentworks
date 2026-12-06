@@ -97,8 +97,14 @@ export function TeamMonitor() {
  const [pairOpen,setPairOpen]=useState(false),[ownPairOpen,setOwnPairOpen]=useState(false),[pairToast,setPairToast]=useState<Row|null>(null)
  const [pairReqToast,setPairReqToast]=useState<{key:string;team:MonitorTeam;req:TeamPairRequest}|null>(null)
  const [answeringPairReqKeys,setAnsweringPairReqKeys]=useState<Set<string>>(()=>new Set()),[answeredPairReqKeys,setAnsweredPairReqKeys]=useState<Set<string>>(()=>new Set())
- const [endingPairKeys,setEndingPairKeys]=useState<Set<string>>(()=>new Set()),[endedPairKeys,setEndedPairKeys]=useState<Set<string>>(()=>new Set())
- const [activeTabId,setActiveTabId]=useState(()=>useChatStore.getState?.()?.activeTabId||'')
+ const [endingPairKeys,setEndingPairKeys]=useState<Set<string>>(()=>new Set()),[endedPairKeys,setEndedPairKeys]=useState<Set<string>>(()=>new Set()),[acceptedPairKeys,setAcceptedPairKeys]=useState<Set<string>>(()=>new Set())
+ const readActiveTabSig=(state:{activeTabId?:string|null;chatTabs?:Record<string,{metadata?:{agentProfileTabCanWrite?:boolean;agentProfileTabOwnerID?:string;agentProfileProjectId?:string;agentProfileConversationKey?:string}}>}|undefined)=>{
+  const id=state?.activeTabId||''
+  const m=id?state?.chatTabs?.[id]?.metadata:undefined
+  return `${id}|${m?.agentProfileTabCanWrite??''}|${m?.agentProfileTabOwnerID||''}|${m?.agentProfileProjectId||''}|${m?.agentProfileConversationKey||''}`
+ }
+ const [activeTabState,setActiveTabState]=useState(()=>{const s=useChatStore.getState?.();return {id:s?.activeTabId||'',sig:readActiveTabSig(s)}})
+ const activeTabId=activeTabState.id
  const [mine,setMine]=useState<OwnActivitySummary>({working:0,needsInput:0,stuck:0,totalCount:0})
  const [ownOpen,setOwnOpen]=useState(false),[ownSlot,setOwnSlot]=useState<HTMLDivElement|null>(null)
  const [needsOpen,setNeedsOpen]=useState(false)
@@ -110,7 +116,7 @@ export function TeamMonitor() {
  const seenPairReqKeysRef=useRef<Set<string>|null>(null)
  const [position,setPosition]=useState({left:0,top:0}),[ownPosition,setOwnPosition]=useState({left:0,top:0}),[pairPosition,setPairPosition]=useState({left:0,top:0}),[ownPairPosition,setOwnPairPosition]=useState({left:0,top:0})
  const closeOwn=useCallback(()=>setOwnOpen(false),[])
- useEffect(()=>useChatStore.subscribe?.((state,prev)=>{if(state.activeTabId!==prev.activeTabId)setActiveTabId(state.activeTabId||'')}),[])
+ useEffect(()=>useChatStore.subscribe?.(state=>{const nextSig=readActiveTabSig(state);setActiveTabState(current=>current.sig===nextSig?current:{id:state.activeTabId||'',sig:nextSig})}),[])
  const teams=useMemo(()=>{
   const found=new Map<string,MonitorTeam>()
   for(const source of sources)for(const crew of source.crews){
@@ -137,10 +143,9 @@ export function TeamMonitor() {
   return [...found.values()].sort((a,b)=>Number((b.work?.working||0)>0)-Number((a.work?.working||0)>0)||newestTime(b)-newestTime(a)||a.name.localeCompare(b.name))
  },[sources,revision])
  const rows=teams.flatMap(team=>team.rows),workingRows=rows.filter(workingRow)
- const pairRows=rows.filter(row=>!row.you&&row.can_pair_write&&row.online)
+ const rawPairRows=rows.filter(row=>!row.you&&row.can_pair_write&&row.online)
  const rawOwnPairRows=rows.filter(row=>row.you&&row.can_pair_write&&row.online)
- const ownPairRows=rawOwnPairRows.filter(row=>!endedPairKeys.has(row.key))
- const pairKeySig=pairRows.map(row=>row.key).join('|')
+ const rawPairSig=rawPairRows.map(row=>row.key).join('|')
  const rawOwnPairSig=rawOwnPairRows.map(row=>row.key).join('|')
  useEffect(()=>{
   setEndedPairKeys(current=>{
@@ -160,6 +165,12 @@ export function TeamMonitor() {
     ||(row.tab==='main'&&item.metadata?.agentProfileIsDefaultAgent===true)
     ||(Boolean(row.tab)&&item.metadata?.agentProfileConversationKey?.endsWith(`:chat:${row.tab}`))))
  }
+ const isOwnPairActive=(row:Row)=>{
+  const currentId=activeTabId||useChatStore.getState?.()?.activeTabId||''
+  if(!currentId)return false
+  const tab=findOwnPairTab(row)
+  return Boolean(tab&&tab.tabId===currentId)
+ }
  const isViewingProject=(projectId:string)=>{
   const surface=useProductSurfaceStore.getState?.()
   const app=useAppStore.getState?.() as {adminPage?:unknown;showSchedulesOverview?:boolean}|undefined
@@ -174,11 +185,25 @@ export function TeamMonitor() {
    &&(((active.metadata.agentProfileProjectId===row.projectId||active.metadata.agentProfileProjectId===row.localProjectId)&&active.metadata.agentProfileConversationKey===watchKey)
     ||active.metadata.agentProfileConversationKey?.endsWith(`:team:${watchKey}`))
  }
+ // Owner decision (6 Dec, #5974): once pairing is accepted, hide the top-bar Pairing heading pill for both users
+ // (left menu + right sidebar still carry active Pair rows).
+ useEffect(()=>{
+  setAcceptedPairKeys(current=>{
+   const live=new Set(rawPairRows.map(row=>row.key))
+   const next=new Set([...current].filter(key=>live.has(key)))
+   for(const row of rawPairRows)if(isPairActive(row))next.add(row.key)
+   return next.size===current.size&&[...next].every(key=>current.has(key))?current:next
+  })
+ },[rawPairSig,activeTabState.sig]) // eslint-disable-line react-hooks/exhaustive-deps
+ const pairRows=rawPairRows.filter(row=>!isPairActive(row)&&!acceptedPairKeys.has(row.key))
+ const ownPairRows=rawOwnPairRows.filter(row=>!endedPairKeys.has(row.key)&&!(row.presence_count&&row.presence_count>0)&&!isOwnPairActive(row))
+ const pairKeySig=pairRows.map(row=>row.key).join('|')
  // Join a teammate's Chat together session (#4952, #4968): switch directly when already in the project to avoid
  // triggering a full route reload and restoreWorkspaceChat snap-back; queue cleanly when navigating across projects.
  const joinPair=(row:Row)=>{
   setPairOpen(false);setOwnPairOpen(false);setOpen(false);setOwnOpen(false)
   setPairToast(current=>current?.key===row.key?null:current)
+  setAcceptedPairKeys(current=>current.has(row.key)?current:new Set(current).add(row.key))
   const watchKey=row.watch_key||row.chat_key
   const existingTab=watchKey?findTeammateAgentTab(row.localProjectId||row.projectId,watchKey,row.owner_id):undefined
   const targetProjectId=existingTab?.metadata?.agentProfileProjectId||row.localProjectId||row.projectId
@@ -254,7 +279,7 @@ export function TeamMonitor() {
  useEffect(()=>{if(!hasOwn)setOwnOpen(false)},[hasOwn])
  useEffect(()=>{if(pairRows.length<2)setPairOpen(false)},[pairRows.length])
  useEffect(()=>{if(!ownPairRows.length)setOwnPairOpen(false)},[ownPairRows.length])
- useEffect(()=>{seenPairKeysRef.current=null;seenPairReqKeysRef.current=null;setPairToast(null);setPairReqToast(null);setEndedPairKeys(new Set());setAnsweredPairReqKeys(new Set())},[viewerId])
+ useEffect(()=>{seenPairKeysRef.current=null;seenPairReqKeysRef.current=null;setPairToast(null);setPairReqToast(null);setEndedPairKeys(new Set());setAcceptedPairKeys(new Set());setAnsweredPairReqKeys(new Set())},[viewerId])
  useEffect(()=>{
   if(loading)return
   if(seenPairKeysRef.current===null){seenPairKeysRef.current=new Set(pairRows.map(row=>row.key));return}

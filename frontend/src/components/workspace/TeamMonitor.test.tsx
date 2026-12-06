@@ -154,39 +154,53 @@ it('shows the top-bar Pairing Join pill, multi-session popover, and one-time Joi
   expect(pop).toBeTruthy()
   expect(pop.textContent).toContain('Checkout refactor')
   expect(pop.textContent).toContain('1 here')
+  // Clicking Join now accepts pair-2 (hiding it from the top bar); only pair-1 remains as a direct Join pill (#5974).
   await act(async()=>{[...toast.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Join now')!.click()})
   expect(f.queueTeammate).toHaveBeenLastCalledWith({projectId:'crew',key:'crew:chat:pair-2',owner:'peer'})
   expect(f.openProject).toHaveBeenCalledWith('crew','crew')
   expect(document.querySelector('[aria-label="Pairing invitation"]')).toBeNull()
 
-  // When already viewing that project (#4968), clicking Join switches tabs directly without reloading the project route.
+  // When already viewing that project (#4968), clicking Join on the remaining unaccepted session switches tabs directly and hides the top-bar pill once accepted (#5974).
   f.openProject.mockClear();f.openTeammate.mockClear()
   f.surface.selectedWorkProjectId='crew'
-  await act(async()=>multiPill.click())
-  await act(async()=>{[...document.querySelectorAll<HTMLButtonElement>('[aria-label="Live Pairing sessions"] button')].find(b=>b.textContent?.includes('Checkout refactor'))!.click()})
+  const remainingPill=host.querySelector<HTMLButtonElement>('[aria-label="Join Alex\'s Checkout refactor"]')!
+  expect(remainingPill).toBeTruthy()
+  await act(async()=>remainingPill.click())
   expect(f.openProject).not.toHaveBeenCalled()
   expect(f.openTeammate).toHaveBeenCalledWith('crew','crew:chat:pair-1','peer')
+  expect(host.querySelector('[aria-label="Join Alex\'s Checkout refactor"]')).toBeNull()
  }finally{f.surface.selectedWorkProjectId='';await act(async()=>root.unmount());host.remove()}
 })
 
-it('shows the owner Pairing pill, stops pairing via /pair, and approves incoming pair requests (#4968, #5108)',async()=>{
+it('shows the owner Pairing pill while unjoined, hides once accepted, stops pairing via /pair, and approves incoming pair requests (#4968, #5108, #5974)',async()=>{
  f.pairManage.mockResolvedValueOnce({ok:true})
  f.pairRequest.mockResolvedValueOnce({ok:true})
- const ownPair={id:'team-agent-own',you:true,owner_id:'viewer',tab:'pair-tab',chat_key:'crew:chat:pair-tab',watch_key:'crew:chat:pair-tab',name:'Multiplayer Test',person:'You',activity:'idle',can_pair_write:true,online:true,presence_count:1}
+ const ownPairWaiting={id:'team-agent-own',you:true,owner_id:'viewer',tab:'pair-tab',chat_key:'crew:chat:pair-tab',watch_key:'crew:chat:pair-tab',name:'Multiplayer Test',person:'You',activity:'idle',can_pair_write:true,online:true,presence_count:0}
+ const ownPairJoined={...ownPairWaiting,presence_count:1}
  const pairReq={id:'pair-req-1',agent_id:'team-agent-other',agent_name:'Checkout helper',owner_id:'viewer',requester_id:'priya',requester_name:'Priya',note:'debug cart',status:'pending'}
- f.list.mockResolvedValue({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[{user_id:'viewer',name:'You',you:true,online:true,line:'Online'}],agents:[],idle:[ownPair],needs:[],pair_requests:[pairReq]}]}]}})
+ f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[{user_id:'viewer',name:'You',you:true,online:true,line:'Online'}],agents:[],idle:[ownPairWaiting],needs:[],pair_requests:[pairReq]}]}]}})
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
  try{
   await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
   const pill=host.querySelector<HTMLButtonElement>('[aria-label="Your live Pairing: Multiplayer Test"]')!
   expect(pill).toBeTruthy()
-  expect(pill.textContent).toContain('Pairing · Multiplayer Test · 1 here')
+  expect(pill.textContent).toContain('Pairing · Multiplayer Test')
+  // Once a teammate accepts/joins (presence_count > 0), the owner top-bar heading pill hides (#5974).
+  f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[{user_id:'viewer',name:'You',you:true,online:true,line:'Online'}],agents:[],idle:[ownPairJoined],needs:[],pair_requests:[pairReq]}]}]}})
+  await act(async()=>{window.dispatchEvent(new Event('agentworks:team-updated'));await Promise.resolve()})
+  expect(host.querySelector('[aria-label="Your live Pairing: Multiplayer Test"]')).toBeNull()
+
+  // Back to unjoined state: owner can stop pairing from the pill and approve Priya's pair request.
+  f.list.mockResolvedValue({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[{user_id:'viewer',name:'You',you:true,online:true,line:'Online'}],agents:[],idle:[ownPairWaiting],needs:[],pair_requests:[pairReq]}]}]}})
+  await act(async()=>{window.dispatchEvent(new Event('agentworks:team-updated'));await Promise.resolve()})
+  const waitingPill=host.querySelector<HTMLButtonElement>('[aria-label="Your live Pairing: Multiplayer Test"]')!
+  expect(waitingPill).toBeTruthy()
   // Incoming pair request surfaces on Team needs-you badge.
   expect(host.querySelector('[aria-label="Open Team monitor"]')?.getAttribute('title')).toContain('1 needs you')
   // Own sessions never trigger the teammate Join pill or Join toast.
   expect(host.querySelector('[aria-label*="Join "]')).toBeNull()
   expect(document.querySelector('[aria-label="Pairing invitation"]')).toBeNull()
-  await act(async()=>pill.click())
+  await act(async()=>waitingPill.click())
   const dialog=document.querySelector('[aria-label="Your live Pairing sessions"]')!
   expect(dialog).toBeTruthy()
   expect(dialog.textContent).toContain('Stop pairing')

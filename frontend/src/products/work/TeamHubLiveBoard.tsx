@@ -5,6 +5,7 @@ import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { AgentPlaceMark } from '../../components/chat/AgentIcon'
 import { formatRelativeIso } from '../../utils/relativeTime'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
+import { useChatStore } from '../../stores/useChatStore'
 import { type CrewTeamSection } from './MacSharedAgents'
 import { openTeammateAgent } from './openTeammateAgent'
 import { openTerminalConversation } from './terminalConversationSelection'
@@ -27,9 +28,18 @@ export function TeamHubLiveBoard({
   onSelectTab: (tab: CrewTeamSection) => void
   onRefusalNote: (note: string) => void
 }) {
+  const activeTab = useChatStore(state => state.activeTabId ? state.chatTabs[state.activeTabId] : undefined)
   const liveRows = useMemo(() => {
     return (view.reachable || []).map(row => {
       const match = view.agents.find(a => a.id === row.agent_id)
+      const watchKey = match?.watch_key || match?.key
+      const inChat = Boolean(
+        match?.can_pair_write &&
+        watchKey &&
+        activeTab?.metadata?.agentProfileTabCanWrite === false &&
+        (!match.owner_id || activeTab.metadata.agentProfileTabOwnerID === match.owner_id) &&
+        (activeTab.metadata.agentProfileConversationKey === watchKey || activeTab.metadata.agentProfileConversationKey?.endsWith(`:team:${watchKey}`)),
+      )
       return {
         ...row,
         id: row.agent_id,
@@ -38,12 +48,13 @@ export function TeamHubLiveBoard({
         engine: row.engine || match?.engine,
         chat_share: row.chat_share || match?.chat_share,
         can_pair_write: Boolean(match?.can_pair_write),
+        in_chat: inChat,
         work_context: row.work_context || match?.work_context,
         overlaps: row.overlaps || match?.overlaps,
         match,
       }
     })
-  }, [view.reachable, view.agents])
+  }, [view.reachable, view.agents, activeTab])
 
   const workingRows = useMemo(
     () => liveRows.filter(r => r.activity === 'running' || r.activity === 'waiting'),
@@ -183,9 +194,11 @@ export function TeamHubLiveBoard({
                 <button
                   type="button"
                   onClick={() => openLiveAgent(row)}
-                  className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90"
+                  className={row.in_chat
+                    ? 'rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-primary/15'
+                    : 'rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90'}
                 >
-                  {row.can_pair_write ? 'Join pair' : row.chat_share === 'summaries' || row.chat_share === 'agent' ? 'Ask' : 'Open'}
+                  {row.in_chat ? 'In chat' : row.can_pair_write ? 'Join pair' : row.chat_share === 'summaries' || row.chat_share === 'agent' ? 'Ask' : 'Open'}
                 </button>
               </div>
             </div>

@@ -75,6 +75,9 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 		if err == nil && (offer.Project != binding.PeerProjectID || offer.Sender != connection.User.ID || !offer.Ready) {
 			err = fmt.Errorf("the copy on the server changed; send it again")
 		}
+		if err == nil {
+			invalidateDesktopProxyCacheScoped(claims.UserID, connection.ID, true, base)
+		}
 		result = map[string]bool{"ready": err == nil}
 	case "accept":
 		if r.URL.Query().Get("async") == "1" {
@@ -220,6 +223,8 @@ func (api *StreamingAPI) acceptCrewAgentForkOnMac(r *http.Request, project strin
 	if err = crewTeamRemoteJSON(transferCtx, claims.UserID, connection, http.MethodPost, route+"/complete"+query, nil, nil); err != nil {
 		return nil, err
 	}
+	// Hard-evict cached GET /agent-forks on this Mac so PendingAgentForks drops the completed copy immediately (#5974).
+	invalidateDesktopProxyCacheScoped(claims.UserID, connection.ID, true, base)
 	log.Printf("[AGENT_FORK] project=%s fork=%s copy=%s session=%s event=local_accepted", project, offer.ID, offer.CopyAgentID, destination.SessionID)
 	return map[string]any{"accepted": true, "conversation_key": destination.ConversationKey, "session_id": destination.SessionID}, nil
 }

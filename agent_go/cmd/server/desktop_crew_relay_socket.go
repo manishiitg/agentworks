@@ -425,9 +425,10 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 				log.Printf("[CREW_RELAY] project=%s not reached from this computer: another of your computers serves it", msg.Project)
 			}
 		case "team.changed":
-			// Someone's change to a Team's shared files or record landed on the server: sync now (crew_team_push.go),
+			// Someone's change to a Team's shared files or record landed on the server: hard-evict Team proxy reads
+			// (preserving avatars) so pair_start/pair_stop/agent-forks never serve a stale SWR frame (#5974),
 			// drop cached monitor snapshots (#5962), and wake both the Team tab and top-bar Team monitor at once.
-			markDesktopProxyCacheStale(owner, connectionID, "/api/crew-teams/", "/api/crews/", "/api/crew-dashboards", "/api/header-summary")
+			invalidateDesktopProxyCacheScoped(owner, connectionID, true, "/api/crew-teams/", "/api/crews/", "/api/crew-dashboards", "/api/header-summary")
 			invalidateDesktopAgentNetworkCache(owner, connectionID)
 			invalidateCrewTeamMonitorCache(owner, connectionID)
 			crewTeamWakeFor(msg.Project, true)
@@ -442,8 +443,14 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 				}
 			}
 		case "team.busy":
-			// Team presence or an explicit activity post changed: refresh its existing views via SWR.
-			markDesktopProxyCacheStale(owner, connectionID, "/api/crew-teams/")
+			// Team presence (including Mac online/offline transitions) or an explicit activity post changed:
+			// evict this project's Team proxy reads and monitor cache so paired chats reflect offline/online immediately (#5974).
+			if msg.Project != "" {
+				invalidateDesktopProxyCacheScoped(owner, connectionID, true, "/api/crew-teams/"+msg.Project+"/")
+			} else {
+				markDesktopProxyCacheStale(owner, connectionID, "/api/crew-teams/")
+			}
+			invalidateCrewTeamMonitorCache(owner, connectionID)
 			noteCrewTeamBusy(msg.Project)
 		case "resume":
 			if local != "" && msg.Conversation != "" {
