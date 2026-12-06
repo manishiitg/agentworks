@@ -370,3 +370,59 @@ func TestAgyToolModeValidationAndFingerprint(t *testing.T) {
 		t.Fatal("different tool policies reused the same mount fingerprint")
 	}
 }
+
+func TestAgyFullModeBlocksUnreadablePDFAndEmptyMedia(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 unavailable")
+	}
+	dir := t.TempDir()
+	validPDF := filepath.Join(dir, "ok.pdf")
+	encryptedPDF := filepath.Join(dir, "locked.pdf")
+	emptyPDF := filepath.Join(dir, "empty.pdf")
+	malformedPDF := filepath.Join(dir, "bad.pdf")
+	emptyPNG := filepath.Join(dir, "empty.png")
+	nonEmptyPNG := filepath.Join(dir, "ok.png")
+	missingPDF := filepath.Join(dir, "missing.pdf")
+
+	for path, data := range map[string][]byte{
+		validPDF:     []byte("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n"),
+		encryptedPDF: []byte("%PDF-1.3\n1 0 obj << /Filter /Standard >> endobj\ntrailer << /Encrypt 5 0 R >>\n%%EOF\n"),
+		emptyPDF:     {},
+		malformedPDF: []byte("<html>not a pdf</html>"),
+		emptyPNG:     {},
+		nonEmptyPNG:  []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'},
+	} {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name, path, want, wantReason string
+	}{
+		{"valid pdf", validPDF, "allow", ""},
+		{"encrypted pdf", encryptedPDF, "deny", "password-protected"},
+		{"empty pdf", emptyPDF, "deny", "empty or malformed PDF"},
+		{"malformed pdf", malformedPDF, "deny", "empty or malformed PDF"},
+		{"empty png", emptyPNG, "deny", "empty (0-byte) media"},
+		{"non-empty png", nonEmptyPNG, "allow", ""},
+		{"missing pdf", missingPDF, "allow", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			call := map[string]interface{}{
+				"toolCall": map[string]interface{}{
+					"name": "read_file",
+					"args": map[string]string{"Path": tc.path},
+				},
+			}
+			decision, reason := agyRunHook(t, python, "full", call)
+			if decision != tc.want {
+				t.Fatalf("decision=%q reason=%q, want %q", decision, reason, tc.want)
+			}
+			if tc.wantReason != "" && !strings.Contains(reason, tc.wantReason) {
+				t.Fatalf("reason=%q, want substring %q", reason, tc.wantReason)
+			}
+		})
+	}
+}
