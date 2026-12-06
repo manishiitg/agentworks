@@ -1031,33 +1031,20 @@ function openMainWindow() {
   }
 }
 
+const { createDesktopTray } = require('./lib/tray');
+
 function createTray() {
-  if (process.platform !== 'darwin' || tray) {
-    return;
-  }
-
-  const iconPath = getAppIconPath();
-  if (!fs.existsSync(iconPath)) {
-    console.warn(`[main] Tray icon not found at ${iconPath}`);
-    return;
-  }
-
-  const icon = nativeImage.createFromPath(iconPath);
-  if (icon.isEmpty()) {
-    console.warn(`[main] Failed to load tray icon from ${iconPath}`);
-    return;
-  }
-
-  const trayIcon = icon.resize({ width: 18, height: 18 });
-
-  tray = new Tray(trayIcon);
-  tray.setToolTip('AgentWorks');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open AgentWorks', click: openMainWindow },
-    { type: 'separator' },
-    { label: 'Quit AgentWorks (Stop Servers)', click: () => app.quit() },
-  ]));
-  tray.on('click', openMainWindow);
+  tray = createDesktopTray({
+    platform: process.platform,
+    iconPath: getAppIconPath(),
+    existingTray: tray,
+    Tray,
+    Menu,
+    nativeImage,
+    onOpen: openMainWindow,
+    onQuit: () => app.quit(),
+    log: (line) => console.warn(line),
+  });
 }
 
 // isPortInUse function is no longer needed with dynamic ports
@@ -2184,6 +2171,10 @@ app.on('before-quit', () => {
   console.log('[main] before-quit');
   appQuitting = true;
   stopDockActivityAnimation();
+  if (tray) {
+    try { tray.destroy(); } catch (_) {}
+    tray = null;
+  }
   killChildren();
 });
 
