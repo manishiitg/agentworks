@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
 // Protects #5480 one-call Team search access, privacy, and payload-budget rules:
@@ -586,5 +587,364 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 	}
 	if big.PrivacyNotice != "" {
 		t.Fatalf("expected PrivacyNotice cleared once trailing summaries_only hit was trimmed, got %q", big.PrivacyNotice)
+	}
+}
+
+// Regression test for #6035 (bug 1): server/online-project chats searched via
+// loadServerHistoryForTeamSearch must carry real turn timestamps (from persisted ui_events,
+// falling back to updated_at/created_at) so default Team search/browse time windows return hits,
+// and must populate the cloud handback binding so owner read notes are recorded in returned-answers.json.
+func TestCrewTeamSearchServerChatTimestampsAndReadAudit(t *testing.T) {
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
+	env := newTriggerLinkEnv(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"creator","products":["work"]},
+		{"id":"u-asha","username":"asha","role":"creator","products":["work"]}
+	]}`)
+
+	const (
+		project    = "alpha"
+		uiAgentID  = "team-agent-11111111-1111-4111-8111-111111111111"
+		fbAgentID  = "team-agent-22222222-2222-4222-8222-222222222222"
+	)
+	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner"})
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	prevNow := crewTeamSearchNowFn
+	crewTeamSearchNowFn = func() time.Time { return now }
+	t.Cleanup(func() { crewTeamSearchNowFn = prevNow })
+
+	root := crewProjectRootByID(project)
+	oldAt := now.Add(-36 * time.Hour)
+	recentAt := now.Add(-1 * time.Hour)
+	fallbackUpdatedAt := now.Add(-30 * time.Minute)
+	fallbackCreatedAt := now.Add(-48 * time.Hour)
+
+	recUI := ProductConversationRecord{
+		ProfileID:       crewProfileID,
+		ConversationKey: project + ":side:srv-ui",
+		ConversationID:  "conversation-srv-ui",
+		SessionID:       "sess-srv-ui",
+		WorkspacePath:   root,
+		CreatedAt:       oldAt.Format(time.RFC3339),
+		UpdatedAt:       recentAt.Format(time.RFC3339),
+	}
+	recFallback := ProductConversationRecord{
+		ProfileID:       crewProfileID,
+		ConversationKey: project + ":side:srv-fallback",
+		ConversationID:  "conversation-srv-fallback",
+		SessionID:       "sess-srv-fallback",
+		WorkspacePath:   root,
+		CreatedAt:       fallbackCreatedAt.Format(time.RFC3339),
+		UpdatedAt:       fallbackUpdatedAt.Format(time.RFC3339),
+	}
+	store := defaultProductConversationRegistryStore()
+	if err := store.writeDocument(ctx, productConversationRegistryPath("owner"), productConversationRegistryDocument{
+		Entries: map[string]ProductConversationRecord{
+			productConversationRegistryEntryKey(crewProfileID, recUI.ConversationKey):       recUI,
+			productConversationRegistryEntryKey(crewProfileID, recFallback.ConversationKey): recFallback,
+		},
+		Agents: map[string]ProductAgentIdentity{
+			productConversationRegistryEntryKey(crewProfileID, recUI.ConversationKey):       {Name: "Server UI Agent"},
+			productConversationRegistryEntryKey(crewProfileID, recFallback.ConversationKey): {Name: "Server Fallback Agent"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	uiHistory := []llmtypes.MessageContent{
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "old checkout timeout bug"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "Logged old checkout timeout"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "fix checkout retry bug"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "Shipped checkout retry fix"),
+	}
+	uiRaw, err := json.Marshal(map[string]any{
+		"user_id":              "owner",
+		"session_id":           recUI.SessionID,
+		"created_at":           recUI.CreatedAt,
+		"updated_at":           recUI.UpdatedAt,
+		"conversation_history": uiHistory,
+		"ui_events": []map[string]any{
+			{"type": "user_message", "timestamp": oldAt.Format(time.RFC3339)},
+			{"type": "user_message", "timestamp": recentAt.Format(time.RFC3339)},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uiPath, ok := workProjectChatHistoryConversationPath("owner", root, recUI.SessionID, recentAt)
+	if !ok {
+		t.Fatal("missing persisted path for ui server chat")
+	}
+	if err := writeRawFileToWorkspace(ctx, uiPath, string(uiRaw)); err != nil {
+		t.Fatal(err)
+	}
+
+	fbHistory := []llmtypes.MessageContent{
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "initial checkout schema"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "Created checkout schema"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "verify checkout webhook"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "Verified checkout webhook"),
+	}
+	fbRaw, err := json.Marshal(map[string]any{
+		"user_id":              "owner",
+		"session_id":           recFallback.SessionID,
+		"created_at":           recFallback.CreatedAt,
+		"updated_at":           recFallback.UpdatedAt,
+		"conversation_history": fbHistory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fbPath, ok := workProjectChatHistoryConversationPath("owner", root, recFallback.SessionID, fallbackUpdatedAt)
+	if !ok {
+		t.Fatal("missing persisted path for fallback server chat")
+	}
+	if err := writeRawFileToWorkspace(ctx, fbPath, string(fbRaw)); err != nil {
+		t.Fatal(err)
+	}
+
+	team := crewTeam{
+		On:        true,
+		ProjectID: project,
+		Name:      "Alpha Team",
+		OwnerID:   "owner",
+		People:    []crewTeamPerson{{UserID: "u-asha"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			uiAgentID: {
+				ID: uiAgentID, OwnerID: "owner", Name: "Server UI Agent", ChatKey: recUI.ConversationKey, InTeam: true,
+				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
+			},
+			fbAgentID: {
+				ID: fbAgentID, OwnerID: "owner", Name: "Server Fallback Agent", ChatKey: recFallback.ConversationKey, InTeam: true,
+				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
+			},
+		},
+	}
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+
+	people := []crewTeamAgentsPerson{{
+		UserID: "owner", Name: "owner", MacOn: true,
+		Agents: []crewTeamAgent{
+			{ID: uiAgentID, Name: "Server UI Agent", InTeam: true, Place: "server", Address: crewTeamAgentAddress(project, uiAgentID)},
+			{ID: fbAgentID, Name: "Server Fallback Agent", InTeam: true, Place: "server", Address: crewTeamAgentAddress(project, fbAgentID)},
+		},
+	}}
+	reachRows := []crewTeamReachableAgent{
+		{Kind: "agent", ID: uiAgentID, Name: "Server UI Agent", Person: "owner", ChatShare: crewChatShareLive, ChatReadable: true, Online: true, Address: crewTeamAgentAddress(project, uiAgentID)},
+		{Kind: "agent", ID: fbAgentID, Name: "Server Fallback Agent", Person: "owner", ChatShare: crewChatShareLive, ChatReadable: true, Online: true, Address: crewTeamAgentAddress(project, fbAgentID)},
+	}
+	live := crewTeamLiveView{ProjectID: project, Name: team.Name}
+
+	// Default 24h query search as teammate u-asha: both server chats must match their recent turns,
+	// while the 36h-old turn on srv-ui is excluded by since=24h.
+	reply, err := env.api.crewTeamSearchFor(ctx, team, people, reachRows, live, "u-asha", "", "checkout", false, "24h", "")
+	if err != nil {
+		t.Fatalf("server chat search failed: %v", err)
+	}
+	var sawUI, sawFallback bool
+	for _, hit := range reply.Chats {
+		if strings.Contains(hit.Asked, "old checkout timeout") {
+			t.Fatalf("expected 36h-old turn filtered out by since=24h, got %+v", hit)
+		}
+		switch hit.AgentName {
+		case "Server UI Agent":
+			sawUI = true
+			if hit.At != recentAt.Format(time.RFC3339) {
+				t.Fatalf("expected ui_events turn timestamp %s, got %q", recentAt.Format(time.RFC3339), hit.At)
+			}
+		case "Server Fallback Agent":
+			sawFallback = true
+			if hit.At != fallbackUpdatedAt.Format(time.RFC3339) {
+				t.Fatalf("expected updated_at fallback timestamp %s, got %q", fallbackUpdatedAt.Format(time.RFC3339), hit.At)
+			}
+		}
+	}
+	if !sawUI || !sawFallback {
+		t.Fatalf("expected hits from both server chats under since=24h, got %+v", reply.Chats)
+	}
+
+	// Default 24h browse mode must also return recent server chat turns.
+	browseReply, err := env.api.crewTeamSearchFor(ctx, team, people, reachRows, live, "u-asha", "", "", false, "", "")
+	if err != nil {
+		t.Fatalf("server chat browse failed: %v", err)
+	}
+	if len(browseReply.Chats) < 2 {
+		t.Fatalf("expected recent server chat turns in browse mode, got %+v", browseReply.Chats)
+	}
+
+	// Owner read audit must be recorded in returned-answers.json under the exact cloud handback binding.
+	dir, err := crewOfflineDirectory(project, uiAgentID)
+	if err != nil {
+		t.Fatalf("crewOfflineDirectory failed: %v", err)
+	}
+	binding := crewOfflineBinding{Provider: "agentworks", Session: recUI.SessionID, Attachment: recUI.ConversationID}
+	returns, err := readCrewOfflineReturns(dir, binding)
+	if err != nil {
+		t.Fatalf("readCrewOfflineReturns failed: %v", err)
+	}
+	if len(returns.Pending) == 0 {
+		t.Fatalf("expected owner read audit record for server chat search, got none")
+	}
+	if returns.Pending[0].Asker != "u-asha" || returns.Pending[0].Question != "searched team chats" {
+		t.Fatalf("unexpected read audit record: %+v", returns.Pending[0])
+	}
+}
+
+// Regression test for #6035 (bug 2): offline-copy sync refresh must skip cold unsearched chats,
+// refresh already-warm entries without extending `used` (preserving #3577 idle eviction),
+// and discard a background rebuild if the cache entry was evicted while building.
+func TestCrewTeamSearchWarmRefreshSkipsColdAndPreservesIdleUsed(t *testing.T) {
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
+	env := newTriggerLinkEnv(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+
+	const project = "alpha"
+	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner"})
+	root := crewProjectRootByID(project)
+	record := ProductConversationRecord{
+		ProfileID:       crewProfileID,
+		ConversationKey: project + ":chat:warm-check",
+		ConversationID:  "conversation-warm-check",
+		SessionID:       "sess-warm-check",
+		WorkspacePath:   root,
+	}
+	store := defaultProductConversationRegistryStore()
+	if err := store.writeDocument(ctx, productConversationRegistryPath("owner"), productConversationRegistryDocument{
+		Entries: map[string]ProductConversationRecord{
+			productConversationRegistryEntryKey(crewProfileID, record.ConversationKey): record,
+		},
+		Agents: map[string]ProductAgentIdentity{
+			productConversationRegistryEntryKey(crewProfileID, record.ConversationKey): {Name: "Warm Check"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	team, err := readCrewTeamOrNew(project, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inTeam := true
+	if err := assignCrewTeamAgentIDs(team, []crewTeamAgentsPerson{{
+		UserID: "owner",
+		Agents: []crewTeamAgent{{Tab: crewAgentKeyTab(record.ConversationKey), ChatKey: record.ConversationKey, Name: "Warm Check", Place: "server", initialInTeam: &inTeam}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	team, err = readCrewTeam(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	team.On = true
+	source, found := team.registeredAgent("owner", record.ConversationKey)
+	if !found {
+		t.Fatal("missing registered agent")
+	}
+	source.InTeam = true
+	team.Agents[source.ID] = source
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+
+	key := team.ProjectID + "\x00" + source.ID
+	crewTeamChatLineCache.Delete(key)
+	t.Cleanup(func() { crewTeamChatLineCache.Delete(key) })
+
+	persist := func(history []llmtypes.MessageContent) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{
+			"user_id":              "owner",
+			"session_id":           record.SessionID,
+			"conversation_history": history,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		path, ok := workProjectChatHistoryConversationPath("owner", root, record.SessionID, time.Now())
+		if !ok {
+			t.Fatal("missing source history path")
+		}
+		if err := writeRawFileToWorkspace(ctx, path, string(raw)); err != nil {
+			t.Fatal(err)
+		}
+		if err := env.api.syncCrewOfflineServerTurn(ctx, "owner", record.SessionID, root); err != nil {
+			t.Fatalf("syncCrewOfflineServerTurn failed: %v", err)
+		}
+	}
+
+	// 1. Sync rev 1 while chat is cold: crewTeamSearchRefreshIfWarm must NOT populate the cache.
+	persist([]llmtypes.MessageContent{
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "first question"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "first answer"),
+	})
+	crewTeamSearchRefreshIfWarm(team, source)
+	if _, loaded := crewTeamChatLineCache.Load(key); loaded {
+		t.Fatal("cold unsearched chat must not be warmed by crewTeamSearchRefreshIfWarm")
+	}
+
+	// 2. Warm the chat at rev 1 with an older `used` timestamp, advance disk to rev 2, and refresh.
+	//    The entry must update to rev 2 while keeping `used == oldUsed`, so idle eviction still drops it.
+	dir, err := crewOfflineDirectory(team.ProjectID, source.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, ok := crewOfflineRowBinding(team, source)
+	if !ok {
+		t.Fatal("expected valid offline row binding")
+	}
+	h1, err := readCrewOfflineHistory(dir, binding)
+	if err != nil || h1.Revision != 1 {
+		t.Fatalf("expected rev 1 history, got rev=%d err=%v", h1.Revision, err)
+	}
+	oldUsed := time.Now().Add(-5 * time.Minute)
+	if _, err := buildCrewTeamChatLines(dir, binding, h1, key, oldUsed, false); err != nil {
+		t.Fatal(err)
+	}
+
+	persist([]llmtypes.MessageContent{
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "first question"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "first answer"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "second question"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "second answer"),
+	})
+	crewTeamSearchRefreshIfWarm(team, source)
+
+	deadline := time.Now().Add(3 * time.Second)
+	var updated crewTeamChatLines
+	for time.Now().Before(deadline) {
+		if v, ok := crewTeamChatLineCache.Load(key); ok {
+			c := v.(crewTeamChatLines)
+			if c.revision >= 2 {
+				updated = c
+				break
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if updated.revision < 2 {
+		t.Fatalf("expected warm cache entry to refresh to rev >= 2, got rev=%d", updated.revision)
+	}
+	if !updated.used.Equal(oldUsed) {
+		t.Fatalf("expected background refresh to preserve used=%v, got %v", oldUsed, updated.used)
+	}
+	sweepCrewTeamChatCache(oldUsed.Add(crewTeamChatCacheIdle + time.Second))
+	if _, stillPresent := crewTeamChatLineCache.Load(key); stillPresent {
+		t.Fatal("expected idle cache entry to be evicted after crewTeamChatCacheIdle")
+	}
+
+	// 3. Evicted while rebuilding: buildCrewTeamChatLines(..., preserveUsed=true) must NOT re-insert.
+	h2, err := readCrewOfflineHistory(dir, binding)
+	if err != nil || h2.Revision < 2 {
+		t.Fatalf("expected rev >= 2 history, got rev=%d err=%v", h2.Revision, err)
+	}
+	if _, err := buildCrewTeamChatLines(dir, binding, h2, key, time.Now(), true); err != nil {
+		t.Fatal(err)
+	}
+	if _, rePopulated := crewTeamChatLineCache.Load(key); rePopulated {
+		t.Fatal("buildCrewTeamChatLines(preserveUsed=true) must not re-insert an evicted cache entry")
 	}
 }

@@ -144,10 +144,11 @@ func (api *StreamingAPI) handleCrewOfflineCopy(w http.ResponseWriter, r *http.Re
 	}
 	var warmTeam crewTeam
 	var warmAgent *crewTeamRegisteredAgent
-	// Runs after mu.Unlock() (LIFO defer) so newly synced digestible chats warm off the search path (#5705).
+	// Runs after mu.Unlock() (LIFO defer): refreshes already-warm search cache entries off the search path
+	// under the 2-slot warm cap without refreshing idle eviction timestamps (#5705, #6035).
 	defer func() {
 		if warmAgent != nil {
-			crewTeamSearchWarmChat(warmTeam, *warmAgent)
+			crewTeamSearchRefreshIfWarm(warmTeam, *warmAgent)
 		}
 	}()
 	mu := crewTeamRecordMutex(teamDir)
