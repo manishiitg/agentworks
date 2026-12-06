@@ -177,6 +177,10 @@ func TestStructuredFunctionFileCorrectionUsesSameExecutionAndRejectsInvalidResul
 		return internalSessionTurnResult{FinalResponse: "Still no valid output."}, nil
 	}
 	ctx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "owner"})
+	// Under #4545, another owner's project admits Run-mode callers via a shared Bot (or People),
+	// and saved cross-project reach requires Alpha to link Gamma.
+	shareCrewBotForTest(t, linkGammaPath, "owner")
+	env.mock.files[linkAlphaPath+"/workflow.json"] = `{"schema_version":1,"product":"work","id":"alpha","linked_projects":["Crew/beta","Crew/gamma"]}`
 	caller, err := crewTriggerLinkCaller(linkAlphaPath)(ctx)
 	if err != nil {
 		t.Fatal(err)
