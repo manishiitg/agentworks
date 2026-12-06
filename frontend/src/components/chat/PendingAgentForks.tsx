@@ -1,9 +1,10 @@
 import { actOnAgentFork } from './agentForkApi'
+import { AGENT_COPIES_MINIMIZED_EVENT, useForkDialogMinimize } from './agentForkMinimize'
 import { useCallback, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { teamError, teamRequest, type TeamTabState } from '../../products/work/teamApi'
 import { useChatStore } from '../../stores/useChatStore'
-import { GitFork } from 'lucide-react'
+import { GitFork, Minimize2 } from 'lucide-react'
 import { WorkspaceContextRow } from '../workspace/WorkspaceContextCard'
 
 type ForkOffer = { id: string; sender_id: string; recipient_id: string; ready: boolean; self_fork?: boolean; agent: { name: string } }
@@ -20,6 +21,8 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
   const [jobs, setJobs] = useState<ForkJob[]>([])
   const [open, setOpen] = useState(false)
   const [error, setError] = useState('')
+  const [highlighted, setHighlighted] = useState(false)
+  const { dialogRef, minimizing, minimizeStyle, minimize, reset: resetMinimize } = useForkDialogMinimize(() => setOpen(false))
   const target = state.target
   const local = target?.localProject
   const me = state.view?.people?.find(person => person.you)?.user_id
@@ -46,7 +49,31 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
     window.addEventListener('agentworks:fork-started', started)
     return () => window.removeEventListener('agentworks:fork-started', started)
   }, [readJobs])
+  useEffect(() => {
+    let timer: number | null = null
+    const onMinimized = () => {
+      void readJobs()
+      setHighlighted(true)
+      if (timer !== null) window.clearTimeout(timer)
+      timer = window.setTimeout(() => { setHighlighted(false); timer = null }, 1400)
+    }
+    window.addEventListener(AGENT_COPIES_MINIMIZED_EVENT, onMinimized)
+    return () => {
+      window.removeEventListener(AGENT_COPIES_MINIMIZED_EVENT, onMinimized)
+      if (timer !== null) window.clearTimeout(timer)
+    }
+  }, [readJobs])
   const busy = jobs.some(running)
+  const dismiss = useCallback(() => {
+    if (busy) minimize()
+    else { resetMinimize(); setOpen(false) }
+  }, [busy, minimize, resetMinimize])
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') dismiss() }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open, dismiss])
   useEffect(() => {
     if (!busy) return
     const timer = window.setInterval(() => {
@@ -95,15 +122,20 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
   const detail = active.length ? `Copying · ${percent}%` : `${offers.length} ready`
   return <>
     {place === 'menu'
-      ? <WorkspaceContextRow icon={GitFork} detail={<span className={active.length ? 'text-primary' : ''}>{detail}</span>} onClick={() => setOpen(true)}>Agent copies</WorkspaceContextRow>
+      ? <div data-agent-copies-anchor="menu" className={`rounded-md transition-all duration-300 ${highlighted ? 'bg-primary/15 ring-2 ring-primary/60' : ''}`}>
+        <WorkspaceContextRow icon={GitFork} detail={<span className={active.length ? 'text-primary' : ''}>{detail}</span>} onClick={() => setOpen(true)}>Agent copies</WorkspaceContextRow>
+      </div>
       // Header: the same pill as Team · N working (owner, 20 Nov: the plain link looked out of place).
-      : <button type="button" onClick={() => setOpen(true)} aria-label={`Agent copies: ${detail}`} className="flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 text-xs text-muted-foreground hover:bg-muted">
+      : <button type="button" data-agent-copies-anchor="header" onClick={() => setOpen(true)} aria-label={`Agent copies: ${detail}`} className={`flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs text-muted-foreground transition-all duration-300 hover:bg-muted ${highlighted ? 'border-primary bg-primary/15 ring-2 ring-primary/60' : 'border-border'}`}>
         <GitFork className={`h-3.5 w-3.5 ${active.length ? 'animate-pulse text-primary' : ''}`} />
         {active.length ? <span className="text-primary">Copying · {percent}%</span> : <span>{offers.length === 1 ? '1 copy ready' : `${offers.length} copies ready`}</span>}
       </button>}
-    {open && createPortal(<div className="fixed inset-0 z-[100] flex items-center justify-center bg-background/70 p-4" onClick={() => setOpen(false)}>
-      <section role="dialog" aria-modal="true" aria-labelledby="pending-forks-title" className="w-full max-w-md space-y-4 rounded-xl border border-border bg-background p-5 shadow-xl" onClick={event => event.stopPropagation()}>
-        <h2 id="pending-forks-title" className="font-semibold">Agent copies ready for you</h2>
+    {open && createPortal(<div className={`fixed inset-0 z-[100] flex items-center justify-center bg-background/70 p-4 transition-opacity duration-200 ${minimizing ? 'pointer-events-none opacity-0' : 'opacity-100'}`} onClick={dismiss}>
+      <section ref={dialogRef} style={minimizeStyle} role="dialog" aria-modal="true" aria-labelledby="pending-forks-title" className="w-full max-w-md space-y-4 rounded-xl border border-border bg-background p-5 shadow-xl" onClick={event => event.stopPropagation()}>
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="pending-forks-title" className="font-semibold">Agent copies ready for you</h2>
+          {busy && <button type="button" onClick={minimize} title="Minimize to Agent copies" aria-label="Minimize to Agent copies" className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><Minimize2 className="h-4 w-4" /></button>}
+        </div>
         {offers.map(offer => {
           const job = jobFor(offer)
           return <div key={offer.id} className="space-y-2">
@@ -124,8 +156,8 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
         </div>)}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="flex items-center justify-between gap-2">
-          {busy ? <p className="text-xs text-muted-foreground">You can close this; copying keeps going and you'll get a notice when it's done.</p> : <span />}
-          <button type="button" className="shrink-0 rounded-md px-3 py-2 text-sm hover:bg-muted" onClick={() => setOpen(false)}>Close</button>
+          {busy ? <p className="text-xs text-muted-foreground">Minimize to keep working — copying keeps going in Agent copies and you'll get a notice when it's done.</p> : <span />}
+          <button type="button" className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-2 text-sm hover:bg-muted" onClick={dismiss}>{busy && <Minimize2 className="h-3.5 w-3.5" />}{busy ? 'Minimize' : 'Close'}</button>
         </div>
       </section>
     </div>, document.body)}
