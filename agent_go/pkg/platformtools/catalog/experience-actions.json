@@ -109,7 +109,7 @@
     "family": "workspace",
     "name": "link_project",
     "member": "link_project",
-    "description": "Save a one-way agent-only link to another accessible project."
+    "description": "Save an agents-only link to another accessible project (two-way for projects you own, one-way for shared projects)."
   },
   {
     "family": "workspace",
@@ -592,7 +592,7 @@
     "family": "workspace",
     "name": "link_project",
     "member": "crew_references__link",
-    "description": "Save a one-way agent-only link to another accessible project.",
+    "description": "Save an agents-only link to another accessible project (two-way for projects you own, one-way for shared projects).",
     "source": "crew_references",
     "source_action": "link"
   },

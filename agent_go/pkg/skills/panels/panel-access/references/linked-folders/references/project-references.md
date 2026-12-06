@@ -6,8 +6,9 @@ references, never Slack channels. The tag grants one-turn access to that
 project's permitted files and lets this turn list, message, or call functions
 on its agents (replies in an opened inbox stay open); it does not copy files
 into the current project or make a permanent link. To keep agent reach across
-future turns without tagging `#`, save a one-way, agents-only link with
-`workspace action=link_project` (using an exact `workspace_path` from
+future turns without tagging `#`, save an agents-only link with
+`workspace action=link_project` (two-way automatically when you own or co-own
+both projects; one-way for shared projects; using an exact `workspace_path` from
 `workspace action=references_list`; remove with `unlink_project`). Saved links
 never mount files or databases. A typed name alone is not a filesystem or
 messaging grant.

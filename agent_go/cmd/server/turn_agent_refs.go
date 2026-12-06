@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
@@ -155,6 +156,51 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 	}
 	if len(notes) > 0 {
 		req.Query = appendTurnContextNote(req.Query, strings.Join(notes, "\n"))
+	}
+}
+
+// updateLiveTurnReachRefs syncs the current turn's verified #project / #agent
+// reach onto lastQueryRequests[sessionID] before a live-input delivery into a
+// retained coding CLI so tool_execution_context.go sees the new turn's tags
+// (and clears stale one-turn tags when the follow-up turn has none). Returns a
+// restore callback to revert if live-input delivery is not accepted.
+func (api *StreamingAPI) updateLiveTurnReachRefs(sessionID string, req QueryRequest) func() {
+	if api == nil || strings.TrimSpace(sessionID) == "" || req.IsAutoNotification {
+		return func() {}
+	}
+	api.lastQueryMu.Lock()
+	prior, known := api.lastQueryRequests[sessionID]
+	if !known {
+		api.lastQueryMu.Unlock()
+		return func() {}
+	}
+	prevPaths := slices.Clone(prior.WorkflowContextPaths)
+	prevAuthPaths := slices.Clone(prior.authorizedWorkflowContextReadPaths)
+	prevAgentRefs := slices.Clone(prior.AgentContextRefs)
+	prevAgentTargets := slices.Clone(prior.authorizedTurnAgentTargets)
+
+	prior.WorkflowContextPaths = slices.Clone(req.WorkflowContextPaths)
+	prior.authorizedWorkflowContextReadPaths = slices.Clone(req.authorizedWorkflowContextReadPaths)
+	prior.AgentContextRefs = slices.Clone(req.AgentContextRefs)
+	prior.authorizedTurnAgentTargets = slices.Clone(req.authorizedTurnAgentTargets)
+	api.lastQueryRequests[sessionID] = prior
+	api.lastQueryMu.Unlock()
+
+	if len(prior.authorizedWorkflowContextReadPaths) > 0 || len(prior.authorizedTurnAgentTargets) > 0 || len(prevAuthPaths) > 0 || len(prevAgentTargets) > 0 {
+		log.Printf("[TURN_REACH] event=live_turn_refs_updated session=%s projects=%d agents=%d prev_projects=%d prev_agents=%d",
+			sessionID, len(prior.authorizedWorkflowContextReadPaths), len(prior.authorizedTurnAgentTargets), len(prevAuthPaths), len(prevAgentTargets))
+	}
+
+	return func() {
+		api.lastQueryMu.Lock()
+		if cur, ok := api.lastQueryRequests[sessionID]; ok {
+			cur.WorkflowContextPaths = prevPaths
+			cur.authorizedWorkflowContextReadPaths = prevAuthPaths
+			cur.AgentContextRefs = prevAgentRefs
+			cur.authorizedTurnAgentTargets = prevAgentTargets
+			api.lastQueryRequests[sessionID] = cur
+		}
+		api.lastQueryMu.Unlock()
 	}
 }
 

@@ -256,3 +256,51 @@ func TestAdmitTurnAgentRefsProjectDrillDown(t *testing.T) {
 		t.Fatalf("unauthorized user must not admit drill-down agent, got refs=%+v targets=%v", unauthReq.AgentContextRefs, unauthReq.authorizedTurnAgentTargets)
 	}
 }
+
+func TestUpdateLiveTurnReachRefsForRetainedCLI(t *testing.T) {
+	const sid = "retained-live-turn-refs"
+	api := &StreamingAPI{
+		lastQueryRequests: map[string]QueryRequest{
+			sid: {SelectedFolder: "Crew/sales"},
+		},
+	}
+
+	// Turn 2 live delivery with #project + #agent tags updates lastQueryRequests[sid].
+	turn2 := QueryRequest{
+		SelectedFolder:                     "Crew/sales",
+		WorkflowContextPaths:               []string{"Crew/outreach"},
+		authorizedWorkflowContextReadPaths: []string{"Crew/outreach"},
+		AgentContextRefs:                   []agentContextRef{{Target: "agent:outreach-main", Label: "Main", ProjectID: "outreach"}},
+		authorizedTurnAgentTargets:         []string{"agent:outreach-main", "outreach-main-id"},
+	}
+	restore := api.updateLiveTurnReachRefs(sid, turn2)
+	got := api.lastQueryRequests[sid]
+	if len(got.authorizedWorkflowContextReadPaths) != 1 || got.authorizedWorkflowContextReadPaths[0] != "Crew/outreach" {
+		t.Fatalf("expected live turn project reach updated, got %v", got.authorizedWorkflowContextReadPaths)
+	}
+	if len(got.authorizedTurnAgentTargets) != 2 || got.authorizedTurnAgentTargets[0] != "agent:outreach-main" {
+		t.Fatalf("expected live turn agent reach updated, got %v", got.authorizedTurnAgentTargets)
+	}
+
+	// If live delivery is rejected/not accepted, restore reverts to Turn 1's empty refs.
+	restore()
+	reverted := api.lastQueryRequests[sid]
+	if len(reverted.authorizedWorkflowContextReadPaths) != 0 || len(reverted.authorizedTurnAgentTargets) != 0 {
+		t.Fatalf("expected restore to revert refs, got projects=%v agents=%v", reverted.authorizedWorkflowContextReadPaths, reverted.authorizedTurnAgentTargets)
+	}
+
+	// Re-apply Turn 2 (accepted), then verify an auto-notification does NOT wipe Turn 2's refs.
+	api.updateLiveTurnReachRefs(sid, turn2)
+	api.updateLiveTurnReachRefs(sid, QueryRequest{SelectedFolder: "Crew/sales", IsAutoNotification: true})
+	afterNotify := api.lastQueryRequests[sid]
+	if len(afterNotify.authorizedTurnAgentTargets) != 2 {
+		t.Fatalf("auto-notification must not clobber active turn refs, got %v", afterNotify.authorizedTurnAgentTargets)
+	}
+
+	// Turn 3 live delivery without # tags clears Turn 2's one-turn refs so they never leak.
+	api.updateLiveTurnReachRefs(sid, QueryRequest{SelectedFolder: "Crew/sales"})
+	turn3 := api.lastQueryRequests[sid]
+	if len(turn3.authorizedWorkflowContextReadPaths) != 0 || len(turn3.authorizedTurnAgentTargets) != 0 || len(turn3.WorkflowContextPaths) != 0 || len(turn3.AgentContextRefs) != 0 {
+		t.Fatalf("untagged follow-up turn must clear previous one-turn refs, got %+v", turn3)
+	}
+}
