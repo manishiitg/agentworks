@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -68,7 +70,27 @@ const (
 	desktopAgentNetworkStaleTTL    = 60 * time.Second
 	desktopAgentNetworkStaleErrTTL = 3 * time.Minute
 	desktopAgentNetworkTimeout     = 4 * time.Second
+	desktopAgentNetworkSlowLogMS   = 200
 )
+
+func desktopAgentNetworkFetchReason(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	default:
+		return "request_failed"
+	}
+}
+
+func desktopHasRemoteConnections(owner string) bool {
+	if !IsLocalMode() {
+		return false
+	}
+	connections, err := readDesktopConnections(owner)
+	return err != nil || len(connections) > 0
+}
 
 type desktopAgentNetworkCacheEntry struct {
 	owner      string
@@ -140,10 +162,13 @@ func fetchDesktopAgentNetworkRowsForConnection(ctx context.Context, owner string
 	var directory struct {
 		Agents []map[string]interface{} `json:"agents"`
 	}
+	start := time.Now()
 	read, done := context.WithTimeout(ctx, desktopAgentNetworkTimeout)
 	err := crewTeamRemoteJSON(read, owner, connection, http.MethodGet, "/api/agent-directory?view=message", nil, &directory)
 	done()
+	elapsedMS := time.Since(start).Milliseconds()
 	if err != nil {
+		log.Printf("[AGENT_DIRECTORY] event=remote_fetch conn=%s ms=%d rows=0 reason=%s", connection.ID, elapsedMS, desktopAgentNetworkFetchReason(err))
 		return nil, err
 	}
 	rows := make([]map[string]interface{}, 0, len(directory.Agents))
@@ -163,6 +188,9 @@ func fetchDesktopAgentNetworkRowsForConnection(ctx context.Context, owner string
 		cp["id"], cp["target"], cp["network"] = address, address, connection.Server
 		cp["reach"] = "messages action=send(target=<this exact id>, message=…); read replies using the returned inbox_id"
 		rows = append(rows, cp)
+	}
+	if elapsedMS >= desktopAgentNetworkSlowLogMS {
+		log.Printf("[AGENT_DIRECTORY] event=remote_fetch conn=%s ms=%d rows=%d reason=slow", connection.ID, elapsedMS, len(rows))
 	}
 	return rows, nil
 }

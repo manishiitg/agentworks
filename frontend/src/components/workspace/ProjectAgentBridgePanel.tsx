@@ -37,9 +37,31 @@ export function ProjectAgentBridgePanel({ target, tabId, onAsk, onSend, view }: 
   useEffect(() => { setCompose(null); setMessage('') }, [scope])
   useEffect(() => {
     const identity = captureChatIdentity(), controller = new AbortController()
+    const baseParams = { ...(view !== 'coding' ? { view: 'message' } : {}), ...(target.startsWith('workspace:work:') ? { crew: target.slice('workspace:work:'.length) } : {}) }
     setSnapshot(null); setError('')
-    void api.get<{ agents: Agent[]; network_error?: string }>('/api/agent-directory', { signal: controller.signal, skipSessionContext: true, params: { ...(view !== 'coding' ? { view: 'message' } : {}), ...(target.startsWith('workspace:work:') ? { crew: target.slice('workspace:work:'.length) } : {}) } })
-      .then(({ data }) => { if (!controller.signal.aborted && isChatIdentityCurrent(identity)) { setSnapshot({ scope, agents: data.agents || [] }); if (data.network_error) setError(data.network_error) } })
+    void api.get<{ agents: Agent[]; network_error?: string; has_remote?: boolean }>('/api/agent-directory', { signal: controller.signal, skipSessionContext: true, params: { ...baseParams, scope: 'local' } })
+      .then(({ data }) => {
+        if (controller.signal.aborted || !isChatIdentityCurrent(identity)) return
+        const localAgents = data.agents || []
+        setSnapshot({ scope, agents: localAgents })
+        if (data.network_error) setError(data.network_error)
+        if (data.has_remote === true) {
+          void api.get<{ agents?: Agent[]; network_error?: string }>('/api/agent-directory/remote', { signal: controller.signal, skipSessionContext: true, params: baseParams })
+            .then(({ data: remote }) => {
+              if (controller.signal.aborted || !isChatIdentityCurrent(identity)) return
+              const remoteAgents = remote.agents || []
+              if (remoteAgents.length > 0) {
+                const seen = new Set(localAgents.map(a => a.id))
+                const merged = [...localAgents, ...remoteAgents.filter(a => !seen.has(a.id))]
+                setSnapshot({ scope, agents: merged })
+              }
+              if (remote.network_error) setError(remote.network_error)
+            })
+            .catch(() => {
+              if (!controller.signal.aborted && isChatIdentityCurrent(identity)) setError('Could not load remote network agents.')
+            })
+        }
+      })
       .catch(() => { if (!controller.signal.aborted && isChatIdentityCurrent(identity)) setError('Could not load agents. Try again.') })
     return () => controller.abort()
   }, [target, user, server, scope, streaming, attempt, view])

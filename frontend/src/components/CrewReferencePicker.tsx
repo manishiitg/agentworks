@@ -351,8 +351,32 @@ const REFERENCE_STORAGE_PREFIX = 'agentworks:crew-ref-cache:v1:'
 const globalReferenceCache = new Map<string, GlobalReferenceCache>()
 const inFlightProjectsRefresh = new Map<string, Promise<boolean>>()
 const inFlightAgentsRefresh = new Map<string, Promise<boolean>>()
+const inFlightRemoteAgentsRefresh = new Map<string, Promise<void>>()
 const referenceCacheListeners = new Set<() => void>()
 const activeWarmersByScope = new Map<string, { count: number; stop: () => void }>()
+
+function isRemoteDirectoryRow(row: DirectoryAgentRow): boolean {
+  const key = (row.target || row.id || '').trim()
+  return key.startsWith('network:')
+}
+
+function mergeDirectoryAgentRows(localRows: DirectoryAgentRow[], remoteRows: DirectoryAgentRow[]): DirectoryAgentRow[] {
+  if (remoteRows.length === 0) return localRows
+  const seen = new Set<string>()
+  const out: DirectoryAgentRow[] = []
+  for (const row of localRows) {
+    const key = (row.target || row.id || '').trim()
+    if (key) seen.add(key)
+    out.push(row)
+  }
+  for (const row of remoteRows) {
+    const key = (row.target || row.id || '').trim()
+    if (key && seen.has(key)) continue
+    if (key) seen.add(key)
+    out.push(row)
+  }
+  return out
+}
 
 function notifyReferenceCacheListeners() {
   for (const listener of referenceCacheListeners) {
@@ -368,6 +392,7 @@ onChatIdentityInvalidate(() => {
   globalReferenceCache.clear()
   inFlightProjectsRefresh.clear()
   inFlightAgentsRefresh.clear()
+  inFlightRemoteAgentsRefresh.clear()
   projectAgentsCache.clear()
   notifyReferenceCacheListeners()
 })
@@ -377,6 +402,7 @@ export function clearCrewReferenceCache() {
   globalReferenceCache.clear()
   inFlightProjectsRefresh.clear()
   inFlightAgentsRefresh.clear()
+  inFlightRemoteAgentsRefresh.clear()
   projectAgentsCache.clear()
   if (typeof globalThis.localStorage !== 'undefined') {
     try {
@@ -511,6 +537,34 @@ async function refreshGlobalReferences(
     return p
   }
 
+  const runRemoteAgents = (): void => {
+    if (!force && inFlightRemoteAgentsRefresh.has(globalScopeKey)) return
+    const rp = api
+      .get<{ agents?: DirectoryAgentRow[] }>('/api/agent-directory/remote', {
+        skipSessionContext: true,
+        params: { view: 'message' },
+      })
+      .then(res => {
+        if (!isChatIdentityCurrent(identity)) return
+        const remoteRows = res.data?.agents || []
+        const entry = getOrCreateCacheEntry(globalScopeKey)
+        const currentLocal = entry.rawAgents.filter(row => !isRemoteDirectoryRow(row))
+        entry.rawAgents = mergeDirectoryAgentRows(currentLocal, remoteRows)
+        entry.hasAgents = true
+        entry.agentsUpdatedAt = Date.now()
+        entry.updatedAt = Date.now()
+        persistGlobalCache(storageKey, entry)
+        notifyReferenceCacheListeners()
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (inFlightRemoteAgentsRefresh.get(globalScopeKey) === rp) {
+          inFlightRemoteAgentsRefresh.delete(globalScopeKey)
+        }
+      })
+    inFlightRemoteAgentsRefresh.set(globalScopeKey, rp)
+  }
+
   const runAgents = (): Promise<boolean> => {
     if (!includeAgents) return Promise.resolve(false)
     if (!force) {
@@ -518,20 +572,26 @@ async function refreshGlobalReferences(
       if (existing) return existing
     }
     const p = api
-      .get<{ agents?: DirectoryAgentRow[]; this_crew?: string }>('/api/agent-directory', {
+      .get<{ agents?: DirectoryAgentRow[]; this_crew?: string; has_remote?: boolean }>('/api/agent-directory', {
         skipSessionContext: true,
-        params: { view: 'message' },
+        params: { view: 'message', scope: 'local' },
       })
       .then(res => {
         if (!isChatIdentityCurrent(identity)) return false
         const entry = getOrCreateCacheEntry(globalScopeKey)
-        entry.rawAgents = res.data?.agents || []
+        const localRows = res.data?.agents || []
+        const hasRemote = res.data?.has_remote === true
+        const priorRemote = hasRemote ? entry.rawAgents.filter(isRemoteDirectoryRow) : []
+        entry.rawAgents = mergeDirectoryAgentRows(localRows, priorRemote)
         entry.hasAgents = true
         entry.agentsUpdatedAt = Date.now()
         entry.updatedAt = Date.now()
         entry.lastError = false
         persistGlobalCache(storageKey, entry)
         notifyReferenceCacheListeners()
+        if (hasRemote) {
+          runRemoteAgents()
+        }
         return true
       })
       .catch(() => false)
@@ -873,21 +933,46 @@ export function CrewReferencePicker({
     let cancelled = false
     const identity = captureChatIdentity()
     void api
-      .get<{ agents?: DirectoryAgentRow[]; this_project_ids?: string[] }>('/api/agent-directory', {
+      .get<{ agents?: DirectoryAgentRow[]; this_project_ids?: string[]; has_remote?: boolean }>('/api/agent-directory', {
         skipSessionContext: true,
-        params: { view: 'message', crew: effectiveDrillProjectId },
+        params: { view: 'message', crew: effectiveDrillProjectId, scope: 'local' },
       })
       .then(res => {
         if (cancelled || !isChatIdentityCurrent(identity)) return
+        const localRows = res.data?.agents || []
+        const thisProjectIds = res.data?.this_project_ids
         const agents = buildDrilledProjectAgents(
-          res.data?.agents || [],
+          localRows,
           effectiveDrillProject,
           effectiveDrillProjectId,
-          res.data?.this_project_ids,
+          thisProjectIds,
         )
         const ready: CachedProjectAgents = { status: 'ready', agents }
         projectAgentsCache.set(cacheKey, ready)
         setDrillState(ready)
+        if (res.data?.has_remote === true) {
+          void api
+            .get<{ agents?: DirectoryAgentRow[]; this_project_ids?: string[] }>('/api/agent-directory/remote', {
+              skipSessionContext: true,
+              params: { view: 'message', crew: effectiveDrillProjectId },
+            })
+            .then(remoteRes => {
+              if (cancelled || !isChatIdentityCurrent(identity)) return
+              const remoteRows = remoteRes.data?.agents || []
+              if (remoteRows.length === 0) return
+              const mergedRows = mergeDirectoryAgentRows(localRows, remoteRows)
+              const mergedAgents = buildDrilledProjectAgents(
+                mergedRows,
+                effectiveDrillProject,
+                effectiveDrillProjectId,
+                remoteRes.data?.this_project_ids || thisProjectIds,
+              )
+              const mergedReady: CachedProjectAgents = { status: 'ready', agents: mergedAgents }
+              projectAgentsCache.set(cacheKey, mergedReady)
+              setDrillState(mergedReady)
+            })
+            .catch(() => undefined)
+        }
       })
       .catch((cause: unknown) => {
         if (cancelled || !isChatIdentityCurrent(identity)) return

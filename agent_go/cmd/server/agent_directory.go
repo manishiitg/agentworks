@@ -13,12 +13,11 @@ import (
 	"time"
 )
 
-// The browser and Builder tools use the same caller-authorized directory.
-func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Request) {
+func (api *StreamingAPI) authorizeAgentDirectoryRequest(w http.ResponseWriter, r *http.Request) (*UserClaims, context.Context, string, bool) {
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
 		externalError(w, http.StatusUnauthorized, "unauthenticated", "Sign in to see the agents you can reach.")
-		return
+		return nil, nil, "", false
 	}
 	ctx := r.Context()
 	project := strings.TrimSpace(r.URL.Query().Get("crew"))
@@ -27,7 +26,7 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 		if root == "" {
 			log.Printf("[AGENT_DIRECTORY] event=refused project=%s user=%s reason=not_found", project, sanitizeUserIDForPath(claims.UserID))
 			externalError(w, 404, "crew_unavailable", "This project is unavailable.")
-			return
+			return nil, nil, "", false
 		}
 		allowed := crewProjectOwnedByCaller(claims.UserID, root)
 		if !allowed && !IsLocalMode() {
@@ -40,9 +39,35 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 		if !allowed {
 			log.Printf("[AGENT_DIRECTORY] event=refused project=%s user=%s reason=no_access", project, sanitizeUserIDForPath(claims.UserID))
 			externalError(w, 404, "crew_unavailable", "This project is unavailable.")
-			return
+			return nil, nil, "", false
 		}
 		ctx = withDirectoryThisCrew(ctx, root)
+	}
+	return claims, ctx, project, true
+}
+
+func applyAgentDirectoryViewAndQuery(out map[string]interface{}, view, query string) {
+	filterAgentDirectory(out, query)
+	// "Message other agents" (owner, 3 Nov): your own agents, agents others published, and Crews you own or that are
+	// shared with you (Everyone or you by name) with their shared agents. Not every Goal or Flow you can open.
+	if view == "message" {
+		if list, ok := out["agents"].([]map[string]interface{}); ok {
+			kept := list[:0]
+			for _, row := range list {
+				if kind, _ := row["kind"].(string); kind != "goal" && kind != "relay" {
+					kept = append(kept, row)
+				}
+			}
+			out["agents"] = kept
+		}
+	}
+}
+
+// The browser and Builder tools use the same caller-authorized directory.
+func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Request) {
+	claims, ctx, project, ok := api.authorizeAgentDirectoryRequest(w, r)
+	if !ok {
+		return
 	}
 	if target := r.URL.Query().Get("agent_status"); target != "" {
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
@@ -57,11 +82,15 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 	}
 	view := r.URL.Query().Get("view")
 	query := r.URL.Query().Get("query")
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
 	if view == "message" {
 		ctx = withDirectorySkipRelays(ctx)
 	}
+	if scope == "local" {
+		ctx = withDirectoryLocalOnly(ctx)
+	}
 	rWithCtx := r.WithContext(ctx)
-	sharedKey := strings.Join([]string{"agent_directory", claims.UserID, project, view, query}, "\x00")
+	sharedKey := strings.Join([]string{"agent_directory", claims.UserID, project, view, query, scope}, "\x00")
 	writeSharedRead(w, rWithCtx, sharedKey, func(outW http.ResponseWriter, req *http.Request) {
 		out, err := listAgentDirectory(req.Context(), claims, api)
 		if err != nil {
@@ -69,20 +98,30 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 			return
 		}
 		outW.Header().Set("Cache-Control", "no-store")
-		filterAgentDirectory(out, query)
-		// "Message other agents" (owner, 3 Nov): your own agents, agents others published, and Crews you own or that are
-		// shared with you (Everyone or you by name) with their shared agents. Not every Goal or Flow you can open.
-		if view == "message" {
-			if list, ok := out["agents"].([]map[string]interface{}); ok {
-				kept := list[:0]
-				for _, row := range list {
-					if kind, _ := row["kind"].(string); kind != "goal" && kind != "relay" {
-						kept = append(kept, row)
-					}
-				}
-				out["agents"] = kept
-			}
+		applyAgentDirectoryViewAndQuery(out, view, query)
+		externalJSON(outW, out)
+	})
+}
+
+// handleAgentDirectoryRemote returns only remote network rows so the local
+// GET /api/agent-directory?scope=local response never waits on a remote server.
+func (api *StreamingAPI) handleAgentDirectoryRemote(w http.ResponseWriter, r *http.Request) {
+	claims, ctx, project, ok := api.authorizeAgentDirectoryRequest(w, r)
+	if !ok {
+		return
+	}
+	view := r.URL.Query().Get("view")
+	query := r.URL.Query().Get("query")
+	rWithCtx := r.WithContext(ctx)
+	sharedKey := strings.Join([]string{"agent_directory_remote", claims.UserID, project, view, query}, "\x00")
+	writeSharedRead(w, rWithCtx, sharedKey, func(outW http.ResponseWriter, req *http.Request) {
+		out, err := listAgentDirectoryRemote(req.Context(), claims, api)
+		if err != nil {
+			externalError(outW, http.StatusServiceUnavailable, "directory_unavailable", "Could not load your remote agents. Try again.")
+			return
 		}
+		outW.Header().Set("Cache-Control", "no-store")
+		applyAgentDirectoryViewAndQuery(out, view, query)
 		externalJSON(outW, out)
 	})
 }
@@ -95,6 +134,7 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 // directoryThisCrewKey carries the folder of the Crew whose agent is asking, so the list can say which Crew is "this" one.
 type directoryThisCrewKey struct{}
 type directorySkipRelaysKey struct{}
+type directoryLocalOnlyKey struct{}
 
 func withDirectoryThisCrew(ctx context.Context, crewPath string) context.Context {
 	if strings.TrimSpace(crewPath) == "" {
@@ -110,6 +150,15 @@ func withDirectorySkipRelays(ctx context.Context) context.Context {
 func directorySkipsRelays(ctx context.Context) bool {
 	skip, _ := ctx.Value(directorySkipRelaysKey{}).(bool)
 	return skip
+}
+
+func withDirectoryLocalOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, directoryLocalOnlyKey{}, true)
+}
+
+func directoryLocalOnly(ctx context.Context) bool {
+	localOnly, _ := ctx.Value(directoryLocalOnlyKey{}).(bool)
+	return localOnly
 }
 
 // directoryRelationRank orders the Crew rows: the Crew the agent works in, then the person's own, their Teams', then the rest.
@@ -380,8 +429,16 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			agents = append(agents, row)
 		}
 	}
-	networkRows, networkError := desktopAgentNetworkRows(ctx, claims.UserID)
-	agents = append(agents, networkRows...)
+	localOnly := directoryLocalOnly(ctx)
+	var networkError string
+	hasRemote := false
+	if localOnly {
+		hasRemote = desktopHasRemoteConnections(claims.UserID)
+	} else {
+		var networkRows []map[string]interface{}
+		networkRows, networkError = desktopAgentNetworkRows(ctx, claims.UserID)
+		agents = append(agents, networkRows...)
+	}
 	agents = uniqueAgentDirectoryItems(agents)
 	projectAgentLabels(agents)
 	// Hiding is the caller's preference, not the agent owner's sharing policy.
@@ -469,6 +526,119 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		"signed_in_as": firstNonEmptyTrimmed(claims.Email, claims.Username, claims.UserID),
 		"agents":       agents,
 		"note":         "Every agent you own or that is shared with you. hidden=true means hidden by you and used less often, not disabled or private. parent/children show nested hierarchy, worker=true marks a worker whose questions on parent-started turns go to its parent, workers lists its child workers (admitted ones across Teams), and group is your own left-menu group (siblings with the same parent or same group are working equals who usually collaborate); neither is access. Prefer visible agents unless a hidden agent is named or specifically relevant; schedules and messages remain unchanged. Show name, type, cli, model_id, reasoning_effort, presence and last_seen_at when supplied; internal project names are projected only for their authorized audience; include last_delivered_at when supplied. Builder/Run describes access, not connection or delivery. Projects run when called and have no laptop heartbeat. Each project row says how it relates to you in relation: this_crew (the project you are working in), yours (you own it and tagged it with # in this turn), team (you are in its Team) or shared (shared with you); chats say who shared them (shared_by) and function_agent marks a function's own agent, which only its owner talks to. Last seen is connection activity, not proof that the model read a message. Missing timestamps are unknown, never zero activity. Use the id; a name works only when unique.",
+	}
+	if localOnly {
+		out["has_remote"] = hasRemote
+	}
+	if networkError != "" {
+		out["network_error"] = networkError
+	}
+	if thisCrew != "" {
+		out["this_crew"] = thisCrew
+		out["this_project_ids"] = crewProjectMatchIDs(thisCrew)
+	}
+	return out, nil
+}
+
+func listAgentDirectoryRemote(ctx context.Context, claims *UserClaims, apis ...*StreamingAPI) (map[string]interface{}, error) {
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
+		return map[string]interface{}{"agents": []map[string]interface{}{}}, nil
+	}
+	ctx, finishReads := startDirectoryRegistryReads(ctx)
+	defer finishReads()
+	here, _ := ctx.Value(directoryThisCrewKey{}).(string)
+	thisCrew := ""
+	if here != "" {
+		thisCrew = crewProjectIDOfRoot(canonicalCrewWorkspaceRoot(here))
+	}
+	networkRows, networkError := desktopAgentNetworkRows(ctx, claims.UserID)
+	agents := uniqueAgentDirectoryItems(networkRows)
+	if len(agents) > 0 {
+		projectAgentLabels(agents)
+		var (
+			preferences   productConversationRegistryDocument
+			preferenceErr error
+			dirSource     agentInfoDirectorySource
+			hasDirSource  bool
+		)
+		if len(apis) > 0 && apis[0] != nil {
+			dirSource, preferenceErr = apis[0].agentDirectorySource(ctx, claims.UserID)
+			if preferenceErr == nil {
+				preferences = dirSource.Document
+				hasDirSource = true
+			}
+		} else {
+			registryPath := productConversationRegistryPath(claims.UserID)
+			registryMu := productConversationRegistryMutex(registryPath)
+			registryMu.Lock()
+			preferences, preferenceErr = defaultProductConversationRegistryStore().loadDocument(ctx, registryPath)
+			registryMu.Unlock()
+		}
+		if preferenceErr == nil {
+			annotateDirectoryHiddenAgents(agents, preferences, desktopMachineID())
+		}
+		appCrews := map[string]string{}
+		if len(apis) > 0 && apis[0] != nil {
+			apis[0].annotateAgentRuntimeInfo(ctx, claims.UserID, agents)
+			if IsLocalMode() && hasDirSource {
+				agents = excludeLocalOwnAppChatRows(agents, dirSource.Document.Entries, desktopMachineID())
+				projectAgentLabels(agents)
+				appChats := map[string]string{}
+				for _, record := range dirSource.Document.Entries {
+					if record.ProfileID == crewProfileID && record.ConversationID != "" {
+						appName := desktopAppAgentName(desktopMachineID(), record.ConversationID)
+						appCrews[appName] = record.ResourceID
+						if record.ConversationKey != "" {
+							appChats[appName] = record.ConversationKey
+						}
+					}
+				}
+				for _, row := range agents {
+					if row["yours"] != true {
+						continue
+					}
+					appName := stringField(row["agent_name"])
+					if appName == "" {
+						continue
+					}
+					if stringField(row["crew_id"]) == "" && appCrews[appName] != "" {
+						row["crew_id"] = appCrews[appName]
+					}
+					if stringField(row["chat_id"]) == "" && appChats[appName] != "" {
+						row["chat_id"] = appChats[appName]
+					}
+				}
+			}
+		}
+		reach, _ := crewReachFrom(ctx, here)
+		if reach != nil {
+			named := map[string]namedMessageAgent{}
+			if snapshot, err := readAgentMessageSnapshot(ctx); err == nil {
+				for _, a := range snapshot.Agents {
+					if a.UserID == claims.UserID {
+						named[a.ID] = a
+					}
+				}
+			}
+			terminals, _ := terminalCrewMemberships()
+			kept := agents[:0]
+			for _, row := range agents {
+				if reach.keepsRow(row, named, terminals, appCrews) {
+					kept = append(kept, row)
+				}
+			}
+			agents = kept
+		}
+		if preferenceErr == nil {
+			annotateDirectoryAgentGroups(agents, preferences, desktopMachineID())
+		}
+	}
+	if agents == nil {
+		agents = []map[string]interface{}{}
+	}
+	out := map[string]interface{}{
+		"signed_in_as": firstNonEmptyTrimmed(claims.Email, claims.Username, claims.UserID),
+		"agents":       agents,
 	}
 	if networkError != "" {
 		out["network_error"] = networkError

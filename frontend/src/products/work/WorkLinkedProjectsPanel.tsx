@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Link2, Loader2, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 import api from '../../services/api'
 import { SettingsCard } from '../../components/ui/SettingsCard'
@@ -303,7 +303,10 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     )
   }, [data?.available_projects, query])
 
+  const chooserRequestSeq = useRef(0)
+
   const closeChooser = useCallback(() => {
+    chooserRequestSeq.current += 1
     setChooserTarget(null)
     setChooserSearch('')
     setChooserError(null)
@@ -315,6 +318,8 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
       closeChooser()
       return
     }
+    const reqSeq = chooserRequestSeq.current + 1
+    chooserRequestSeq.current = reqSeq
     setChooserTarget({ item, isAdding })
     setChooserSearch('')
     setChooserError(null)
@@ -327,21 +332,46 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     setChooserAgents([])
     setChooserLoading(true)
     try {
-      const { data: dir } = await api.get<{ agents?: DirectoryAgentRow[] }>('/api/agent-directory', {
+      const { data: dir } = await api.get<{ agents?: DirectoryAgentRow[]; has_remote?: boolean }>('/api/agent-directory', {
         skipSessionContext: true,
-        params: { view: 'message', crew: item.id },
+        params: { view: 'message', crew: item.id, scope: 'local' },
       })
-      const agents = extractSelectableProjectAgents(dir?.agents || [], item.id)
+      if (chooserRequestSeq.current !== reqSeq) return
+      const localRaw = dir?.agents || []
+      const agents = extractSelectableProjectAgents(localRaw, item.id)
       setChooserAgents(agents)
       if (isAdding && agents.length > 0) {
         setChooserSelected(new Set([agents[0].id]))
       } else if (!isAdding && initialMode === 'all') {
         setChooserSelected(new Set(agents.map(a => a.id)))
       }
+      if (dir?.has_remote === true) {
+        void api
+          .get<{ agents?: DirectoryAgentRow[] }>('/api/agent-directory/remote', {
+            skipSessionContext: true,
+            params: { view: 'message', crew: item.id },
+          })
+          .then(({ data: remoteDir }) => {
+            if (chooserRequestSeq.current !== reqSeq) return
+            const remoteRaw = remoteDir?.agents || []
+            if (remoteRaw.length === 0) return
+            const merged = extractSelectableProjectAgents([...localRaw, ...remoteRaw], item.id)
+            setChooserAgents(merged)
+            if (isAdding && agents.length === 0 && merged.length > 0) {
+              setChooserSelected(new Set([merged[0].id]))
+            } else if (!isAdding && initialMode === 'all') {
+              setChooserSelected(new Set(merged.map(a => a.id)))
+            }
+          })
+          .catch(() => undefined)
+      }
     } catch (cause) {
+      if (chooserRequestSeq.current !== reqSeq) return
       setChooserError(errorMessage(cause, `Could not load agents in ${item.name}.`))
     } finally {
-      setChooserLoading(false)
+      if (chooserRequestSeq.current === reqSeq) {
+        setChooserLoading(false)
+      }
     }
   }, [chooserTarget, closeChooser])
 

@@ -340,3 +340,69 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
     { target: 'agent:owner/ops-incident', label: 'Incident Lead', project_id: 'ops' },
   ])
 })
+
+it('renders local agents immediately from scope=local while /api/agent-directory/remote is still pending, then merges remote rows', async () => {
+  const crewTab: ChatTab = {
+    ...tab,
+    tabId: 'crew-split',
+    metadata: {
+      ...tab.metadata,
+      agentProfileId: 'work',
+      agentProfileProjectId: 'proj-alpha',
+      agentProfileWorkspace: 'Crew/proj-alpha',
+      agentProfileConversationKey: 'proj-alpha:chat:self',
+    },
+  }
+  useChatStore.setState({ activeTabId: crewTab.tabId, chatTabs: { [crewTab.tabId]: crewTab }, activeSessionsCache: [], tabEvents: {} })
+  vi.mocked(productProjects.loadProductProjects).mockResolvedValue([])
+
+  let resolveRemote!: (value: unknown) => void
+  const remotePromise = new Promise(resolve => {
+    resolveRemote = resolve
+  })
+  const calls: Array<{ url: string; params?: Record<string, unknown> }> = []
+  vi.spyOn(api, 'get').mockImplementation((url: string, config?: { params?: Record<string, unknown> }) => {
+    calls.push({ url, params: config?.params })
+    if (url === '/api/agent-directory') {
+      return Promise.resolve({
+        data: {
+          this_crew: 'proj-alpha',
+          has_remote: true,
+          agents: [
+            { kind: 'connected_agent', name: 'Local Helper', target: 'agent:owner/local-helper', crew_id: 'proj-alpha', chat_id: 'proj-alpha:chat:local', online: true, yours: true },
+          ],
+        },
+      }) as never
+    }
+    if (url === '/api/agent-directory/remote') {
+      return remotePromise as never
+    }
+    return Promise.resolve({ data: {} }) as never
+  })
+
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <ChatInput tabId={crewTab.tabId} onSubmit={send} onStopStreaming={stop} hideRuntimeStatus />
+  </QueryClientProvider>))
+  input = host.querySelector<HTMLTextAreaElement>('[data-chat-composer]')!
+
+  // Local agent is rendered immediately even though /api/agent-directory/remote has not resolved yet.
+  await edit('#')
+  const labels = () => [...(list()?.querySelectorAll('[role="option"]') ?? [])].map(el => el.getAttribute('aria-label'))
+  expect(labels()).toEqual(['Local Helper'])
+  expect(calls.some(c => c.url === '/api/agent-directory' && c.params?.scope === 'local')).toBe(true)
+  expect(calls.some(c => c.url === '/api/agent-directory/remote')).toBe(true)
+
+  // Resolving the remote request merges the remote row without wiping local rows.
+  await act(async () => {
+    resolveRemote({
+      data: {
+        agents: [
+          { kind: 'connected_agent', name: 'Remote Ops', target: 'network:srv:agent:teammate/ops', owner: 'Sam', online: true },
+        ],
+      },
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+  expect(labels()).toEqual(['Local Helper', 'Remote Ops'])
+})
