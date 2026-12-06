@@ -268,7 +268,7 @@ function prepareDesktopUpdate(resources, executable, version, downloadedAsset, o
     return {
       mode: 'darwin-dmg',
       command: '/bin/bash',
-      args: ['-c', 'sleep 2; exec /bin/bash "$@"', 'agentworks-update', installer, '--update', '--version', releaseTag(version), '--dmg', downloadedAsset, '--app-dir', path.resolve(path.dirname(executable), '../../..')],
+      args: ['-c', 'sleep 2; exec /bin/bash "$@"', 'agentworks-update', installer, '--update', '--version', releaseTag(version), '--dmg', downloadedAsset, '--app-dir', path.posix.resolve(path.posix.dirname(executable), '../../..')],
     };
   }
 
