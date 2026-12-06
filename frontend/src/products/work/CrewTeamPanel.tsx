@@ -5,7 +5,7 @@ import { TeamPanel, type TeamPanelAgent, type TeamPanelView, type TeamPanelShare
 import type { TeamTabState } from './teamApi'
 import { openTeammateAgent } from './openTeammateAgent'
 import { TeammateAsk } from './TeamAgentAsk'
-import { TeammateAgentIdentity } from './TeammateChatIdentity'
+import { TeammateAgentIdentity, rankOwnAskAgents } from './TeammateChatIdentity'
 import { WorkContextChip } from './WorkContextChip'
 import { OverlapChip } from './OverlapChip'
 import { TeamCatchUpModal } from './TeamCatchUp'
@@ -75,12 +75,12 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
  // An online project opens on its own server's website (the Mac lists only Mac projects).
  const openProject=(id:string)=>{const project=id.replace(/^project:/,'');if(target?.connection)openProjectInPlace(target.connection,{surface:'work',id:project});else window.open(`/projects/${encodeURIComponent(project)}`,'_blank','noopener')}
  const openShared=(row:TeamPanelShared)=>{openCrewAccess(projectId,'','team','agents');window.setTimeout(()=>document.getElementById(`team-agent-card-${row.key}`)?.scrollIntoView({block:'center'}),300)}
- const catchUpMembers = team.view.people.filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you }))
+ const catchUpMembers = (team.view.people||[]).filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you }))
  return <>
   <TeamPanel connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} summary={target ? <TeamDigestSummary target={target} projectId={projectId} /> : undefined} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} askLabel={askName} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask} teamAgentAsk={direct ? <>
    {asked&&<><div className="flex flex-wrap items-center gap-1.5"><TeammateAgentIdentity identity={{name:asked.name,person:asked.person||'Team',place:asked.place==='mac'?`${asked.person||'their'}'s Mac`:'the server',online:asked.online,working:asked.activity==='running',hidden:true,avatar:asked,connection:team.target?.connection}}/>{asked.work_context&&<WorkContextChip workContext={asked.work_context} interactive/>}{!!asked.overlaps?.length&&<OverlapChip overlaps={asked.overlaps} interactive target={target} team={team} projectId={projectId} myBranch={asked.work_context?.branch} hasOwnAgent={team.view.agents.some(a=>a.mine&&Boolean(a.address))}/>}</div>
-    <p className="min-h-0 flex-1 px-4 py-8 text-sm text-muted-foreground">This agent's chat isn't shared. You can still ask it below.</p>
-    <TeammateAsk target={target||undefined} address={asked.address} name={asked.name} where={asked.place==='mac'?`${asked.person||'their'}'s Mac`:'the server'} online={asked.online} enabled={!!asked.address} agent={asked} scope={`${scope}:${asked.address||''}`}/></>}
+    <p className="min-h-0 flex-1 px-4 py-8 text-sm text-muted-foreground">This agent's chat isn't shared. Ask it below; your own agent asks it for you.</p>
+    <TeammateAsk target={target||undefined} address={asked.address} name={asked.name} person={asked.person||''} where={asked.place==='mac'?`${asked.person||'their'}'s Mac`:'the server'} online={asked.online} enabled={!!asked.address} agent={asked} own={rankOwnAskAgents(team.view.agents,user)} scope={`${scope}:${asked.address||''}`}/></>}
    {!asked&&<p className="px-4 py-3 text-sm text-muted-foreground">This agent is no longer available.</p>}
   </> : null}/>
   {!onCatchUp && catchUp && target && (

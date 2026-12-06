@@ -80,11 +80,18 @@ it('identifies the observed person and Mac in one line and asks about the chat t
  await act(async()=>root.render(null));await both();expect(panel()).not.toBeNull()
 })
 
-// #3661: the Team panel's direct ask goes to the admitted address as the viewer; while it runs, Send is Stop,
-// and Stop names only your own ask.
-it('sends a Team panel ask to the agent and stops only my own ask',async()=>{
- f.post.mockResolvedValue({data:{inbox_id:'inbox-1',message_id:'m1',delivery:'delivered'}})
- await act(async()=>root.render(<TeammateAsk target={{project:'crew'} as any} address="agent:colleague/review" name="Peer agent" where="the server" online enabled scope="panel"/>))
+// #3661: asking your own agent from the Team panel goes straight to it; while it runs, Send is Stop, and Stop names
+// only your own ask. #6067: a teammate's agent is asked by your own In-team agent, never messaged by you directly.
+it('asks my own agent directly, a teammate agent only through my own agent, and stops only my own ask',async()=>{
+ f.post.mockResolvedValue({data:{inbox_id:'inbox-0',message_id:'m0',delivery:'delivered'}})
+ await act(async()=>root.render(<TeammateAsk target={{project:'crew'} as any} address="agent:colleague/review" name="Peer agent" person="Colleague" where="the server" online enabled scope="relay" own={[{name:'Helper',address:'agent:viewer/helper',runtime:{}}]}/>))
+ await type('Is the release ready?')
+ await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
+ expect(f.post).toHaveBeenCalledWith('/api/external/v1/call',expect.objectContaining({arguments:expect.objectContaining({action:'ask',target:'agent:viewer/helper',message:expect.stringContaining('agent:colleague/review')})}),expect.anything())
+ expect(JSON.stringify(f.post.mock.calls)).not.toContain('"target":"agent:colleague/review"')
+ await act(async()=>root.render(null))
+ f.post.mockReset().mockResolvedValue({data:{inbox_id:'inbox-1',message_id:'m1',delivery:'delivered'}})
+ await act(async()=>root.render(<TeammateAsk target={{project:'crew'} as any} address="agent:colleague/review" name="Peer agent" where="the server" online enabled scope="panel" self/>))
  await type('Is the release ready?')
  await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
  expect(f.post).toHaveBeenCalledWith('/api/external/v1/call',expect.objectContaining({name:'messages',arguments:expect.objectContaining({action:'ask',target:'agent:colleague/review',message:'Is the release ready?'})}),expect.anything())

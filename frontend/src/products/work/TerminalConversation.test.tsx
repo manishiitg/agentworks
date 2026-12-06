@@ -63,11 +63,15 @@ it('opens an owned native agent in the main conversation, with server state and 
   expect(useTerminalConversationSelection.getState().selection).toBeUndefined()
 })
 
-it('keeps hidden teammate journals private and still asks the agent from the same box', async () => {
+// #6067: a teammate's agent is asked through one of my own In-team agents; with none, there is no box.
+it('keeps hidden teammate journals private and asks the agent through my own agent from the same box', async () => {
   vi.mocked(teamRequest).mockReset()
   f.team = { view: { team: { on: true }, agents: [{ id: 'terminal', name: 'Helper', owner_name: 'Colleague', chat_share: 'agent' }], reachable: [{ agent_id: 'terminal', address: 'agent:colleague/helper' }] } }
   await act(async () => root.render(<TerminalConversation selection={{ ...selection, owner: false }} />))
   expect(host.textContent).toContain("Colleague shares this agent, not the chat")
+  expect(host.querySelector('textarea')).toBeNull()
+  f.team.view.agents.push({ id: 'mine', name: 'My agent', mine: true, in_team: true, address: 'agent:owner/mine' })
+  await act(async () => root.render(<TerminalConversation selection={{ ...selection, owner: false }} key="with-own" />))
   expect(vi.mocked(teamRequest)).not.toHaveBeenCalled()
   expect(host.querySelector('textarea')?.disabled).toBe(false)
   expect(host.querySelector('[role="dialog"]')).toBeNull()
