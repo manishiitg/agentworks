@@ -161,7 +161,7 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
     </div>
    </div>})}</div>}
   {above}
-  <ChatComposerBand product className="shadow-none">
+  <ChatComposerBand product className="border-t-0 shadow-none">
    <ChatComposerArea product className="px-3">
     {error&&<p role="alert" className="mb-1 px-1 text-xs text-destructive">{error}</p>}
     {status&&!error&&!offline&&<p role="status" className="mb-1 px-1 text-xs text-muted-foreground">{status}</p>}
@@ -405,7 +405,7 @@ function TeamPairComposer({
     {row.can_cancel && <button type="button" disabled={cancelling === row.id} onClick={() => void cancelQueued(row.id)} className="shrink-0 text-[11px] font-medium text-primary hover:underline disabled:opacity-50">{cancelling === row.id ? 'Cancelling…' : 'Cancel'}</button>}
    </div>)}
   </div>}
-  <ChatComposerBand product className="shadow-none">
+  <ChatComposerBand product className="border-t-0 shadow-none">
    <ChatComposerArea product className="px-3">
     {sessionId && <TodoBar key={sessionId} sessionId={sessionId} busy={working} />}
     {error && <p role="alert" className="mb-1 px-1 text-xs text-destructive">{error}</p>}
