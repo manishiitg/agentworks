@@ -177,7 +177,7 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
   return <section aria-label={`${selection.agent.name} conversation`} className="flex min-h-0 flex-1 flex-col">
     {!hidden && !offline && <TerminalTranscript target={selection.target} agent={selection.agent} />}
     {showAbout && (
-      <div className="mx-auto mt-6 w-full max-w-xl space-y-3 overflow-y-auto px-4">
+      <div className="min-h-0 flex-1 overflow-y-auto"><div className="mx-auto mt-6 w-full max-w-xl space-y-3 px-4 pb-4">
         <div aria-label="About this agent" className="space-y-2.5 rounded-xl border border-border/70 bg-muted/20 p-4 text-xs">
           {teammate && <p className="text-[10.5px] font-medium uppercase tracking-wide text-muted-foreground">About this agent</p>}
           <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
@@ -202,10 +202,10 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
           {teammate && <p className="text-[11px] text-muted-foreground">{privateLine}</p>}
         </div>
         {summaries && <TodayCard target={selection.target} name={name} person={person} />}
-      </div>
+      </div></div>
     )}
     <TeammateAsk target={selection.target} address={address} name={name} person={agent?.owner_name || reachable?.person || ''} self={selection.owner} own={selection.owner ? undefined : rankOwnAskAgents(view?.agents, viewer)} where={place} online={online} enabled={enabled} agent={{cli:reachable?.cli||agent?.cli,engine:reachable?.engine||agent?.engine,model_id:reachable?.model_id||agent?.model_id,reasoning_effort:reachable?.reasoning_effort||agent?.reasoning_effort}} scope={`${selection.identity}:${selection.target.connection}:${selection.target.project}:${selection.agent.id}`}
-      actions={fork} beforeSend={pair}
+      actions={fork} beforeSend={pair} limit={hidden && teammate ? (summaries ? 'Only daily summaries are shared' : 'Its chat is private') : undefined}
       note={hidden ? (teammate ? undefined : privateLine) : offline ? `${place} is offline, so this chat can't be shown right now. It shows here again when it's back.` : undefined} />
   </section>
 }
