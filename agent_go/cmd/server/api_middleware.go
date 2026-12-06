@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspacereads"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 // CORS middleware
@@ -140,6 +142,38 @@ func (w *statusCapturingResponseWriter) Flush() {
 
 func (w *statusCapturingResponseWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
+}
+
+func isLongLivedCrewRootRequest(r *http.Request) bool {
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		return true
+	}
+	if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "text/event-stream") {
+		return true
+	}
+	p := r.URL.Path
+	return p == "/api/live" ||
+		strings.HasSuffix(p, "/stream") ||
+		strings.HasSuffix(p, "/events") ||
+		strings.HasSuffix(p, "/wake-events") ||
+		strings.HasSuffix(p, "-wake-events") ||
+		strings.HasSuffix(p, "/relay") ||
+		strings.HasSuffix(p, "/attach") ||
+		strings.Contains(p, "/live/")
+}
+
+// crewRootRequestMiddleware scopes a read-only crewroot.Resolver to a single
+// non-streaming HTTP request so repeated hot-document and automation-record
+// lookups reuse validated Crew roots while still checking every final file
+// path for symlink containment. Long-lived streams and WebSockets are skipped
+// so a Resolver never outlives a single request.
+func (api *StreamingAPI) crewRootRequestMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLongLivedCrewRootRequest(r) {
+			r = r.WithContext(crewroot.WithReadResolver(r.Context(), fsutil.WorkspaceDocsRoot()))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (api *StreamingAPI) apiRequestLogMiddleware(next http.Handler) http.Handler {

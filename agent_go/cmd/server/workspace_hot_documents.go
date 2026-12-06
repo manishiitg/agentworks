@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	workspaceutils "github.com/manishiitg/coding-agent-loop/workspace/utils"
 )
 
@@ -99,14 +100,19 @@ func hotDocumentPath(file string) bool {
 // assumptions, query/tail views, or file byte reads on a hit. An absent file
 // is remembered only against its existing parent folder. All application
 // admission remains outside this byte cache.
-func localHotDocument(file string) (string, hotDocumentStamp, hotDocumentState) {
+func localHotDocument(ctx context.Context, file string) (string, hotDocumentStamp, hotDocumentState) {
 	if !hotDocumentPath(file) {
 		return "", hotDocumentStamp{}, hotIneligible
 	}
 	if !colocatedWorkspace() {
 		return "", hotDocumentStamp{}, hotIneligible
 	}
-	physical, err := workspaceutils.ResolveUserPath(fsutil.WorkspaceDocsRoot(), file, "")
+	docs := fsutil.WorkspaceDocsRoot()
+	resolver, _, err := crewroot.ReadResolverForContext(ctx, docs)
+	if err != nil {
+		return "", hotDocumentStamp{}, hotIneligible
+	}
+	physical, err := workspaceutils.ResolveUserPathWithResolver(docs, file, "", resolver)
 	if err != nil {
 		return "", hotDocumentStamp{}, hotIneligible
 	}
@@ -240,7 +246,7 @@ type hotDocumentLoadResult struct {
 }
 
 func readFileFromWorkspaceHotDocument(ctx context.Context, file string, load func() (string, bool, error)) (string, bool, error) {
-	physical, before, state := localHotDocument(file)
+	physical, before, state := localHotDocument(ctx, file)
 	if state == hotIneligible {
 		return load()
 	}

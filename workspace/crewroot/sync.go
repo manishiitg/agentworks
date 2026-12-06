@@ -193,6 +193,17 @@ func CheckSyncWrite(docs, physical string) error {
 // SyncWriteGrants also handles physical aliases used by native CLIs. Dropping
 // the broad grant matters: a narrower read grant cannot undo a parent write.
 func SyncWriteGrants(docs string, writes []string) []string {
+	if len(writes) == 0 {
+		return nil
+	}
+	q, err := NewResolver(docs)
+	if err != nil {
+		return append([]string(nil), writes...)
+	}
+	return q.syncWriteGrants(writes)
+}
+
+func (q *Resolver) syncWriteGrants(writes []string) []string {
 	var out []string
 	for _, grant := range writes {
 		physical := strings.TrimSuffix(grant, "/")
@@ -200,11 +211,11 @@ func SyncWriteGrants(docs string, writes []string) []string {
 		var found bool
 		var err error
 		if filepath.IsAbs(physical) {
-			_, roots, found, err = Reverse(docs, physical)
+			_, roots, found, err = q.Reverse(physical)
 		} else {
-			roots, found, err = Lookup(docs, physical)
+			roots, found, err = q.Lookup(physical)
 			if found && err == nil {
-				physical, _, err = Resolve(docs, physical)
+				physical, _, err = q.Resolve(physical)
 			}
 		}
 		if found && err != nil {

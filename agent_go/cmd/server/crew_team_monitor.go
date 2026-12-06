@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -41,6 +42,7 @@ type crewTeamMonitorReply struct {
 
 // Team membership, not the own-project sidebar, is the monitor's inventory.
 func crewTeamMonitorFor(ctx context.Context, viewer, period string) ([]crewTeamLiveView, error) {
+	ctx = crewroot.EnsureReadResolver(ctx, fsutil.WorkspaceDocsRoot())
 	out := []crewTeamLiveView{}
 	root, err := crewroot.StateRoot()
 	if err != nil {

@@ -1,6 +1,7 @@
 package crewroot
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -171,5 +173,168 @@ func TestEnsureAutomationLeavesSettingsFolderUnchanged(t *testing.T) {
 	}
 	if got := after.Mode() & (os.ModePerm | os.ModeSetgid); got != 0o750|os.ModeSetgid {
 		t.Fatalf("settings mode = %v", got)
+	}
+}
+
+// #5868: per-request Resolver hoisting must reuse root checks within a single
+// request, avoid provisioning on read-only lookups, stay race-free across
+// concurrent goroutines, and still reject every symlink escape and root swap.
+func TestResolverHoistRejectsSymlinkSwapsAndConfinesFinalPath(t *testing.T) {
+	base := t.TempDir()
+	docs := filepath.Join(base, "docs")
+	project := filepath.Join(base, "project")
+	state := filepath.Join(base, "state")
+	outside := filepath.Join(base, "outside")
+	for _, dir := range []string{
+		filepath.Join(docs, "Crew", "example"),
+		filepath.Join(project, ".agentworks", "settings"),
+		filepath.Join(state, "ownership"),
+		outside,
+	} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var err error
+	docs, err = filepath.EvalSymlinks(docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project, err = filepath.EvalSymlinks(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outside, err = filepath.EvalSymlinks(outside)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("AGENTWORKS_STATE_ROOT", state)
+	raw, _ := json.Marshal(map[string]any{"projects": map[string]Record{
+		"work/example": {Product: "work", Folder: "example", Owner: "owner", ID: "hoist-id", LocalRoot: project},
+	}})
+	if err := os.WriteFile(filepath.Join(state, "ownership", "projects.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, ".agentworks", "settings", "product.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, ".agentworks", "settings", "workflow.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "notes.txt"), []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("nope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Read-only hoisted resolver must reuse roots/unchanged checks without
+	// provisioning .agentworks/.gitignore or private dirs.
+	before := SnapshotMetrics()
+	reqCtx := WithReadResolver(context.Background(), docs)
+	q1, hoisted1, err := ReadResolverForContext(reqCtx, docs)
+	if err != nil || !hoisted1 {
+		t.Fatalf("first ReadResolverForContext: hoisted=%v err=%v", hoisted1, err)
+	}
+	q2, hoisted2, err := ReadResolverForContext(reqCtx, docs)
+	if err != nil || !hoisted2 || q1 != q2 {
+		t.Fatalf("second ReadResolverForContext did not reuse same Resolver: hoisted=%v same=%v err=%v", hoisted2, q1 == q2, err)
+	}
+	for _, virtual := range []string{"Crew/example/product.json", "Crew/example/workflow.json", "Crew/example/_files/notes.txt"} {
+		if _, bound, rerr := q1.Resolve(virtual); rerr != nil || !bound {
+			t.Fatalf("Resolve(%q): bound=%v err=%v", virtual, bound, rerr)
+		}
+	}
+	if _, statErr := os.Stat(filepath.Join(project, ".agentworks", ".gitignore")); !os.IsNotExist(statErr) {
+		t.Fatalf("read-only Resolver provisioned .gitignore: err=%v", statErr)
+	}
+	after := SnapshotMetrics()
+	if after.RootsReused <= before.RootsReused || after.UnchangedReused <= before.UnchangedReused {
+		t.Fatalf("expected root and unchanged reuse: before=%+v after=%+v", before, after)
+	}
+	if after.ReadOnlyResolves-before.ReadOnlyResolves < 3 {
+		t.Fatalf("expected read-only resolve count >= 3: before=%+v after=%+v", before, after)
+	}
+
+	// 2. WithoutReadResolver and mismatched docs dir must never reuse reqCtx's Resolver.
+	detachedQ, detachedHoisted, err := ReadResolverForContext(WithoutReadResolver(reqCtx), docs)
+	if err != nil || detachedHoisted || detachedQ == q1 {
+		t.Fatalf("WithoutReadResolver reused Resolver: hoisted=%v same=%v err=%v", detachedHoisted, detachedQ == q1, err)
+	}
+	otherQ, otherHoisted, err := ReadResolverForContext(reqCtx, outside)
+	if err != nil || otherHoisted || otherQ == q1 {
+		t.Fatalf("mismatched docs reused Resolver: hoisted=%v same=%v err=%v", otherHoisted, otherQ == q1, err)
+	}
+
+	// 3. Mid-request symlink planted on a file/subdir MUST still be rejected by the
+	// same reused Resolver (per-file containment check on final path).
+	if err := os.Symlink(outside, filepath.Join(project, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, rerr := q1.Resolve("Crew/example/_files/escape/secret.txt"); rerr == nil {
+		t.Fatal("same-request Resolver admitted planted outside symlink")
+	}
+	// Symlink inside _files pointing into .agentworks must also be rejected.
+	if err := os.Symlink(filepath.Join(project, ".agentworks"), filepath.Join(project, "sneaky")); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, rerr := q1.Resolve("Crew/example/_files/sneaky/settings/product.json"); rerr == nil {
+		t.Fatal("same-request Resolver admitted symlink from _files into .agentworks")
+	}
+
+	// 4. Concurrent goroutines sharing one request-scoped Resolver must be race-free.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, virtual := range []string{"Crew/example/product.json", "Crew/example/workflow.json", "Crew/example/_files/notes.txt"} {
+				if p, bound, rerr := q1.Resolve(virtual); rerr != nil || !bound || p == "" {
+					t.Errorf("concurrent Resolve(%q): p=%q bound=%v err=%v", virtual, p, bound, rerr)
+				}
+			}
+			if _, _, _, rerr := q1.Reverse(filepath.Join(project, "notes.txt")); rerr != nil {
+				t.Errorf("concurrent Reverse: %v", rerr)
+			}
+		}()
+	}
+	wg.Wait()
+
+	// 5. Replacing .agentworks/settings with a symlink to outside MUST be rejected
+	// on the next request by BOTH NewReadResolver and full NewResolver (EnsureAutomation
+	// must never bypass checkUnchanged on SettingsDir).
+	if err := os.RemoveAll(filepath.Join(project, ".agentworks", "settings")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(project, ".agentworks", "settings")); err != nil {
+		t.Fatal(err)
+	}
+	nextReqCtx := WithReadResolver(context.Background(), docs)
+	nextQ, _, err := ReadResolverForContext(nextReqCtx, docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, rerr := nextQ.Resolve("Crew/example/product.json"); rerr == nil {
+		t.Fatal("next-request read Resolver admitted swapped settings symlink")
+	}
+	if _, _, rerr := Resolve(docs, "Crew/example/product.json"); rerr == nil {
+		t.Fatal("full Resolve admitted swapped settings symlink")
+	}
+
+	// 6. Replacing .agentworks itself with a symlink MUST be rejected on the next request.
+	if err := os.RemoveAll(filepath.Join(project, ".agentworks")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(project, ".agentworks")); err != nil {
+		t.Fatal(err)
+	}
+	nextReqCtx2 := WithReadResolver(context.Background(), docs)
+	nextQ2, _, err := ReadResolverForContext(nextReqCtx2, docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, rerr := nextQ2.Resolve("Crew/example/product.json"); rerr == nil {
+		t.Fatal("next-request read Resolver admitted swapped .agentworks symlink")
 	}
 }

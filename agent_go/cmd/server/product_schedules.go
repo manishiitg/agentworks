@@ -18,10 +18,12 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/schedulerstate"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 )
 
@@ -365,6 +367,7 @@ func (s *ProjectActionDispatcher) projectJobsForUser(ctx context.Context, userID
 }
 
 func (s *ProjectActionDispatcher) projectJobsForUserFiltered(ctx context.Context, userID string, profile agentprofiles.Profile, states map[string]productScheduleUserState, workspaceFilter, projectIDFilter string) ([]productScheduleJob, error) {
+	ctx = crewroot.EnsureReadResolver(ctx, fsutil.WorkspaceDocsRoot())
 	// The user's own projects root and, for a Crew, the Crew/ shared root (PLAT-442 step 4): a migrated Crew's
 	// schedules must keep firing for its owner.
 	store := defaultProductProjectStore()

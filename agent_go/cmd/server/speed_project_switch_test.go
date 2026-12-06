@@ -54,7 +54,7 @@ func TestCrewScriptManifestStampAndMutationInvalidation(t *testing.T) {
 	if !hasAuto {
 		t.Fatalf("expected colocated automation stamp")
 	}
-	s1 := crewScriptManifestStamp(binding, autoStamp, hasAuto)
+	s1 := crewScriptManifestStamp(t.Context(), binding, autoStamp, hasAuto)
 	if !s1.known || !s1.present || s1.modified == "" {
 		t.Fatalf("expected known script manifest stamp, got %+v", s1)
 	}
@@ -64,7 +64,7 @@ func TestCrewScriptManifestStampAndMutationInvalidation(t *testing.T) {
 		list: func(ctx context.Context) ([]string, map[string]manifestStamp, error) {
 			a, ok := crewPanelAutomationStamp(ctx)
 			return []string{scriptRoot}, map[string]manifestStamp{
-				scriptRoot: crewScriptManifestStamp(binding, a, ok),
+				scriptRoot: crewScriptManifestStamp(ctx, binding, a, ok),
 			}, nil
 		},
 		read: func(_ context.Context, folder string) (*WorkflowManifest, bool, error) {

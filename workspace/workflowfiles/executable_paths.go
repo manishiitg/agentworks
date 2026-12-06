@@ -21,23 +21,27 @@ func OpenWorkflowDirectory(docs, virtual, relative string) (*os.Root, string, er
 		return nil, "", err
 	}
 	anchor, folder, name := docs, virtual, clean
-	crew, found, err := crewroot.Lookup(docs, virtual)
+	resolver, err := crewroot.NewResolver(docs)
+	if err != nil {
+		return nil, "", err
+	}
+	crew, found, err := resolver.Lookup(virtual)
 	if err != nil {
 		return nil, "", err
 	}
 	if !found {
-		layout, bound, e := crewroot.LookupExecutable(docs, virtual)
+		layout, bound, e := resolver.LookupExecutable(virtual)
 		if e != nil {
 			return nil, "", e
 		}
 		crew, found = layout.Crew, bound
 	}
 	if found {
-		scope, _, e := crewroot.ScopeRoot(docs, virtual, clean)
+		scope, _, e := resolver.ScopeRoot(virtual, clean)
 		if e != nil {
 			return nil, "", e
 		}
-		target, _, e := crewroot.Resolve(docs, filepath.ToSlash(filepath.Join(virtual, clean)))
+		target, _, e := resolver.Resolve(filepath.ToSlash(filepath.Join(virtual, clean)))
 		if e != nil {
 			return nil, "", e
 		}

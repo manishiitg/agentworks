@@ -37,15 +37,26 @@ func (q *Resolver) executable(virtual string) (ExecutableLayout, bool, error) {
 		return ExecutableLayout{}, false, nil
 	}
 	root := strings.Join(parts[:2], "/")
-	if cached, ok := q.execCache[root]; ok {
+	q.mu.Lock()
+	cached, ok := q.execCache[root]
+	q.mu.Unlock()
+	if ok {
 		return cached.layout, cached.found, cached.err
 	}
 	layout, found, err := q.loadExecutable(root)
+	q.mu.Lock()
 	if q.execCache == nil {
 		q.execCache = make(map[string]cachedExecutable)
 	}
 	q.execCache[root] = cachedExecutable{layout: layout, found: found, err: err}
+	q.mu.Unlock()
 	return layout, found, err
+}
+
+// LookupExecutable resolves a Workflow/<id> executable layout using this
+// request-scoped Resolver.
+func (q *Resolver) LookupExecutable(virtual string) (ExecutableLayout, bool, error) {
+	return q.executable(virtual)
 }
 
 func (q *Resolver) loadExecutable(root string) (ExecutableLayout, bool, error) {
@@ -141,7 +152,7 @@ func (q *Resolver) resolveExecutable(virtual string) (string, bool, error) {
 	return target, true, err
 }
 
-func executableGrants(docs string, grants []string) []string {
+func executableGrantsWithResolver(q *Resolver, docs string, grants []string) []string {
 	out := append([]string(nil), grants...)
 	for _, grant := range grants {
 		logical := strings.TrimSuffix(grant, "/")
@@ -149,7 +160,17 @@ func executableGrants(docs string, grants []string) []string {
 			rel, _ := filepath.Rel(docs, logical)
 			logical = filepath.ToSlash(rel)
 		}
-		if l, found, err := LookupExecutable(docs, logical); found && err == nil && logical == l.Binding.Root {
+		var (
+			l     ExecutableLayout
+			found bool
+			err   error
+		)
+		if q != nil {
+			l, found, err = q.LookupExecutable(logical)
+		} else {
+			l, found, err = LookupExecutable(docs, logical)
+		}
+		if found && err == nil && logical == l.Binding.Root {
 			out = append(out, l.Definitions, l.Code)
 		}
 	}
