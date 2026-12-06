@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -1610,6 +1611,40 @@ type GetTerminalEventsResult struct {
 
 // GetEvents retrieves events for a session with various options
 // Supports both forward polling (sinceIndex) and backward pagination (limit/offset)
+var eventStoreForwardPollBatch = struct {
+	polls         atomic.Int64
+	scanned       atomic.Int64
+	skippedPrefix atomic.Int64
+	returned      atomic.Int64
+	lastLogNano   atomic.Int64
+}{}
+
+func maybeLogEventStoreForwardPollBatch(scanned, skippedPrefix, returned int) {
+	eventStoreForwardPollBatch.polls.Add(1)
+	eventStoreForwardPollBatch.scanned.Add(int64(scanned))
+	eventStoreForwardPollBatch.skippedPrefix.Add(int64(skippedPrefix))
+	eventStoreForwardPollBatch.returned.Add(int64(returned))
+	now := time.Now().UnixNano()
+	last := eventStoreForwardPollBatch.lastLogNano.Load()
+	if last != 0 && now-last < int64(time.Minute) {
+		return
+	}
+	if !eventStoreForwardPollBatch.lastLogNano.CompareAndSwap(last, now) {
+		return
+	}
+	if last == 0 {
+		return
+	}
+	polls := eventStoreForwardPollBatch.polls.Swap(0)
+	sc := eventStoreForwardPollBatch.scanned.Swap(0)
+	sk := eventStoreForwardPollBatch.skippedPrefix.Swap(0)
+	ret := eventStoreForwardPollBatch.returned.Swap(0)
+	if polls == 0 {
+		return
+	}
+	log.Printf("[EVENT_STORE] event=forward_poll_batch polls=%d scanned_events=%d skipped_prefix_events=%d returned_events=%d", polls, sc, sk, ret)
+}
+
 func (es *EventStore) GetEvents(sessionID string, opts GetEventsOptions) GetEventsResult {
 	es.hydrateSession(sessionID)
 	es.touchSessionActivity(sessionID)
@@ -1660,32 +1695,47 @@ func (es *EventStore) GetEvents(sessionID string, opts GetEventsOptions) GetEven
 			effectiveSinceIndex = -1 // Will return all events
 		}
 
-		// Step 1: Filter the entire array first
-		filteredEvents := make([]Event, 0, len(events))
-		for _, event := range events {
-			if shouldReturnEvent(event, opts.IncludeStreaming) {
-				filteredEvents = append(filteredEvents, event)
-			}
-		}
-
-		// Step 2: Find the position in filtered array that corresponds to "after sinceIndex" in unfiltered array
-		// Use effectiveSinceIndex (relative to in-memory array)
-		filteredCountUpToSinceIndex := 0
-		for i := 0; i <= effectiveSinceIndex && i < len(events); i++ {
-			if shouldReturnEvent(events[i], opts.IncludeStreaming) {
-				filteredCountUpToSinceIndex++
-			}
-		}
-
-		// Step 3: Slice from the next position in filtered array
+		// Fast O(tail) forward poll when effectiveSinceIndex > 0: events[0..effectiveSinceIndex]
+		// were already seen by the caller, so filtering events[effectiveSinceIndex+1:] directly
+		// produces the exact same slice and lastProcessedIndex without allocating or unmarshaling
+		// the full historical prefix.
 		if effectiveSinceIndex >= len(events) {
 			result = []Event{}
 			lastProcessedIndex = baseIndex + len(events) - 1
-		} else if effectiveSinceIndex <= 0 && len(filteredEvents) > 0 {
-			// Special case: Starting from beginning or before (sinceIndex=0 or adjusted to -1)
-			// Return all filtered events (no InitialEventsLimit when continuing a conversation)
-			// The limit only applies to initial page load, not to polling after reactivation
-			if effectiveSinceIndex < 0 {
+			maybeLogEventStoreForwardPollBatch(0, len(events), 0)
+		} else if effectiveSinceIndex > 0 {
+			start := effectiveSinceIndex + 1
+			remaining := len(events) - start
+			capHint := remaining
+			if capHint > MaxPollingLimit {
+				capHint = MaxPollingLimit
+			}
+			result = make([]Event, 0, capHint)
+			lastProcessedIndex = baseIndex + len(events) - 1
+			scanned := 0
+			for i := start; i < len(events); i++ {
+				scanned++
+				if shouldReturnEvent(events[i], opts.IncludeStreaming) {
+					result = append(result, events[i])
+					if len(result) == MaxPollingLimit {
+						lastProcessedIndex = baseIndex + i
+						break
+					}
+				}
+			}
+			maybeLogEventStoreForwardPollBatch(scanned, start, len(result))
+		} else {
+			// Starting from beginning or before (sinceIndex=0 or adjusted to -1)
+			filteredEvents := make([]Event, 0, len(events))
+			for _, event := range events {
+				if shouldReturnEvent(event, opts.IncludeStreaming) {
+					filteredEvents = append(filteredEvents, event)
+				}
+			}
+			if len(filteredEvents) == 0 {
+				result = []Event{}
+				lastProcessedIndex = baseIndex + len(events) - 1
+			} else if effectiveSinceIndex < 0 {
 				// Return all in-memory events (sinceIndex was before our in-memory events)
 				result = filteredEvents
 				lastProcessedIndex = baseIndex + len(events) - 1
@@ -1696,34 +1746,6 @@ func (es *EventStore) GetEvents(sessionID string, opts GetEventsOptions) GetEven
 				result = preserveInitialStructuralEvents(filteredEvents, InitialEventsLimit)
 				lastProcessedIndex = baseIndex + len(events) - 1
 				hasMore = len(result) < len(filteredEvents)
-			}
-		} else {
-			nextFilteredPos := filteredCountUpToSinceIndex
-			if nextFilteredPos >= len(filteredEvents) {
-				result = []Event{}
-				lastProcessedIndex = baseIndex + len(events) - 1
-			} else {
-				// Apply maximum limit to prevent fetching too many events at once
-				remainingEvents := filteredEvents[nextFilteredPos:]
-				if len(remainingEvents) > MaxPollingLimit {
-					result = remainingEvents[:MaxPollingLimit]
-					// Calculate actual last processed index (relative to in-memory array)
-					filteredCount := 0
-					actualLastIndex := -1
-					for i := 0; i < len(events); i++ {
-						if shouldReturnEvent(events[i], opts.IncludeStreaming) {
-							filteredCount++
-							if filteredCount == nextFilteredPos+MaxPollingLimit {
-								actualLastIndex = i
-								break
-							}
-						}
-					}
-					lastProcessedIndex = baseIndex + actualLastIndex
-				} else {
-					result = remainingEvents
-					lastProcessedIndex = baseIndex + len(events) - 1
-				}
 			}
 		}
 	} else if opts.Limit > 0 {

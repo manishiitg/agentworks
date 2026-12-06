@@ -55,7 +55,7 @@ func renameChatHistorySessionHandler(api *StreamingAPI) http.HandlerFunc {
 		}
 		workspacePath := strings.TrimSpace(req.WorkspacePath)
 		if isCrewProjectPath(workspacePath) {
-			if data, e := ReadChatHistoryConversation(userID, mux.Vars(r)["session_id"], workspacePath); e == nil {
+			if data, e := ReadChatHistoryConversationHeader(userID, mux.Vars(r)["session_id"], workspacePath); e == nil {
 				author, _ := chatHistoryConversationIdentity(data)
 				if author != "" && author != userID {
 					externalError(w, 403, "tab_owner", "Only this tab’s owner can rename it.")
@@ -69,7 +69,7 @@ func renameChatHistorySessionHandler(api *StreamingAPI) http.HandlerFunc {
 			return
 		}
 		if workflowScoped {
-			data, readErr := ReadChatHistoryConversation(userID, mux.Vars(r)["session_id"], workspacePath)
+			data, readErr := ReadChatHistoryConversationHeader(userID, mux.Vars(r)["session_id"], workspacePath)
 			if readErr != nil {
 				http.Error(w, "Session not found", http.StatusNotFound)
 				return
@@ -1240,7 +1240,7 @@ func deleteChatHistorySessionHandler(api *StreamingAPI) http.HandlerFunc {
 			return
 		}
 		if isCrewProjectPath(workspacePath) {
-			if data, e := ReadChatHistoryConversation(userID, sessionID, workspacePath); e == nil {
+			if data, e := ReadChatHistoryConversationHeader(userID, sessionID, workspacePath); e == nil {
 				author, _ := chatHistoryConversationIdentity(data)
 				if author != "" && author != userID {
 					externalError(w, 403, "tab_owner", "Only this tab’s owner can delete it.")
@@ -1257,7 +1257,7 @@ func deleteChatHistorySessionHandler(api *StreamingAPI) http.HandlerFunc {
 		if workflowScoped {
 			// A missing transcript is not "not found": its durable rows may
 			// outlive it (a previous delete removed the JSON but not the log).
-			if data, readErr := ReadChatHistoryConversation(userID, sessionID, workspacePath); readErr == nil {
+			if data, readErr := ReadChatHistoryConversationHeader(userID, sessionID, workspacePath); readErr == nil {
 				ownerID, _ := chatHistoryConversationIdentity(data)
 				if strings.TrimSpace(ownerID) != strings.TrimSpace(userID) && !platformAdmin {
 					http.Error(w, "only the chat author or a platform administrator can delete it", http.StatusForbidden)
