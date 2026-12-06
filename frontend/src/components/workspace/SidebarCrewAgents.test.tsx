@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { workConversationAgent, workConversationKey } from '../../utils/workConversationKey'
-const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}), moveGroupUnder: vi.fn(async (..._args: unknown[]) => ({ groups: {}, moved: [], skipped: [] })), team: {} as Record<string, unknown>, teamAgent: undefined as Record<string, unknown> | undefined, watches: { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() } }))
+const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}), moveGroupUnder: vi.fn(async (..._args: unknown[]) => ({ groups: {}, moved: [], skipped: [] })), team: {} as Record<string, unknown>, teamAgent: undefined as Record<string, unknown> | undefined, teamAgentsByKey: {} as Record<string, Record<string, unknown>>, watches: { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() } }))
 vi.mock('../chat/AgentCard', async importOriginal => ({
  ...await importOriginal<typeof import('../chat/AgentCard')>(),
  useCrewAgentsStore: () => ({ projectId: 'crew', agents: [
@@ -16,7 +16,7 @@ vi.mock('../chat/AgentCard', async importOriginal => ({
 vi.mock('../../stores/useChatStore', () => ({ useChatStore: (select: (s: unknown) => unknown) => select({ activeTabId: f.active, chatTabs: {b:{sessionId:'second-session'}}, activeSessionsCache: f.hidden.size ? [{session_id:'second-session',last_activity:new Date(Date.now()-41*60_000).toISOString()}] : [], markTabUnread: f.markUnread }) }))
 vi.mock('../../stores/useLLMStore', () => ({ useLLMStore: (select: (s: unknown) => unknown) => select({ providerManifest: [] }) }))
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: 'sidebar-owner' } }) }))
-vi.mock('../../products/work/teamApi', () => ({ useTeamTab: () => f.team, teamAgentFor: () => f.teamAgent, teamAgentForTab: () => f.teamAgent, agentSetupForTab: () => undefined, crewPairManage: vi.fn().mockResolvedValue({ ok: true }) }))
+vi.mock('../../products/work/teamApi', () => ({ useTeamTab: () => f.team, teamAgentFor: (_agents: unknown, key?: string) => (key ? f.teamAgentsByKey[key] : undefined) ?? f.teamAgent, teamAgentForTab: () => f.teamAgent, agentSetupForTab: () => undefined, crewPairManage: vi.fn().mockResolvedValue({ ok: true }) }))
 vi.mock('./SidebarWatchMarks', async importOriginal => ({ ...await importOriginal<typeof import('./SidebarWatchMarks')>(), useProjectActiveWatches: () => f.watches }))
 vi.mock('../../products/work/OwnTerminalAgents', () => ({ OwnTerminalAgents: () => null }))
 vi.mock('../chat/agentMenuState', () => ({ useAgentMenuState: (_tab: string, activity?: string) => activity || null }))
@@ -186,17 +186,22 @@ it('hides and shows own agents without moving or clearing the active chat or its
 })
 
 
-// #3288: your own groups come first, a fork sits under its parent, and a teammate's agent can sit in a group.
-it('shows groups with their agents, forks under their parent without claiming missing agents were unshared', async () => {
+// #3288, #6037: your own groups come first, forks sit under their parent, only paired teammate chats appear (with a calm Pair icon instead of a blue initial), and manual teammate adding is removed.
+it('shows groups with own agents and paired teammates only, hides non-paired teammates, and omits manual add', async () => {
  const host = document.createElement('div'), root = createRoot(host)
  f.hidden = new Set(); f.active = 'a'; f.canHide = false
+ f.teamAgentsByKey = {
+  'crew:chat:theirs': { id: 'a1', can_pair_write: true },
+  'crew:chat:gone': { id: 'a2', can_pair_write: true },
+ }
  f.extra = [
   { tabId: 'p', key: 'crew:chat:parent', name: 'Parent', sidebarOrder: 4 },
   { tabId: 'c', key: 'crew:chat:fork', forkedFrom: 'crew:chat:parent', worker: true, name: 'Parent (fork)', sidebarOrder: 5 },
   { tabId: 't', key: 'crew:chat:theirs', name: 'Their agent', ownerId: 'teammate', owner: 'Ana' },
+  { tabId: 'np', key: 'crew:chat:unpaired', name: 'Manual mate', ownerId: 'teammate', owner: 'Ana' },
   { tabId: 'u', key: 'crew:chat:other', name: 'Other agent', ownerId: 'user', owner: 'Bo' },
  ]
- f.groups = { 'crew:chat:parent': 'Design', 'crew:chat:theirs': 'Design', 'crew:chat:gone': 'Design' }
+ f.groups = { 'crew:chat:parent': 'Design', 'crew:chat:theirs': 'Design', 'crew:chat:unpaired': 'Design', 'crew:chat:gone': 'Design' }
  const names = (selector: string) => [...host.querySelectorAll(`${selector} [role="listitem"]`)].map(row => row.textContent)
  const click = async (label: string) => await act(async () => {
   const target = [...host.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === label || button.textContent === label)
@@ -206,10 +211,13 @@ it('shows groups with their agents, forks under their parent without claiming mi
  try {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
-  expect(names('[aria-label="Group Design"]')).toEqual(['Parent', 'Parent (fork)', 'ATheir agent'])
+  expect(names('[aria-label="Group Design"]')).toEqual(['Parent', 'Parent (fork)', 'Their agentJoin'])
+  expect(host.textContent).not.toContain('Manual mate')
+  // Paired teammate rows show the calm Pair icon with owner label instead of a blue initial circle (#6037).
+  expect(host.querySelector('[role="img"][aria-label="Paired with Ana"]')).toBeTruthy()
   // A worker fork is marked with the chat its questions go to; its parent is not (owner, 4 Dec).
   expect([...host.querySelectorAll('[aria-label^="Worker for"]')].map(mark => mark.getAttribute('aria-label'))).toEqual(['Worker for Parent'])
-  // Ungrouped teammates' chats live in the Team panel on both Mac Teams and online server projects (owner, 30 Nov).
+  // Ungrouped non-paired teammates' chats live in the Team panel on both Mac Teams and online server projects (owner, 30 Nov).
   expect(names('[aria-label="Agents"] > div:not([aria-label^="Group"])')).toEqual(['Second', 'First', 'Third'])
   expect(host.textContent).not.toContain('Teammates’ chats')
   // #3389: even a prolonged roster gap does not prove sharing was revoked.
@@ -220,30 +228,21 @@ it('shows groups with their agents, forks under their parent without claiming mi
   expect(host.textContent).not.toContain('Remove from group')
   f.extra.push({ tabId: 'late', key: 'crew:chat:gone', name: 'Late agent', ownerId: 'teammate', owner: 'Ana' })
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
-  expect(names('[aria-label="Group Design"]')).toContain('ALate agent')
+  expect(names('[aria-label="Group Design"]')).toContain('Late agentJoin')
   await click('Hide forks of Parent')
-  expect(names('[aria-label="Group Design"]')).toEqual(['Parent', 'ATheir agent', 'ALate agent'])
+  expect(names('[aria-label="Group Design"]')).toEqual(['Parent', 'Their agentJoin', 'Late agentJoin'])
   const forkCount = host.querySelector<HTMLSpanElement>('span[title="1 fork"]')
   expect(forkCount?.textContent).toBe('1')
   await click('More for Parent')
   expect([...host.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(expect.arrayContaining(['New group…', 'Take out of Design']))
   await click('Take out of Design')
   expect(f.edit).toHaveBeenLastCalledWith({ op: 'move', key: 'crew:chat:parent', group: '' })
-  // The teammate picker had no way out but a Close button below a long list: a click outside closes it.
-  // A teammate agent with a private chat is listed but can't be added (owner, 28 Nov).
-  f.extra.push({ tabId: 'ask-only', key: 'crew:chat:ask-only', name: 'Ask-only agent', ownerId: 'teammate', owner: 'Ana', messageOnly: true })
-  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
+  // Manual teammate adding is removed from the group menu (#6037).
   await click('More for group Design')
-  await click('Add a teammate’s agent…')
-  expect(host.querySelector('[role="dialog"]')).toBeTruthy()
-  const askOnly = [...host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent?.startsWith('Ask-only agent'))!
-  expect(askOnly.disabled).toBe(true)
-  const edits = f.edit.mock.calls.length
-  await act(async () => askOnly.click())
-  expect(f.edit.mock.calls.length).toBe(edits)
-  await act(async () => document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })))
+  const groupItems = [...host.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)
+  expect(groupItems).not.toContain('Add a teammate’s agent…')
   expect(host.querySelector('[role="dialog"]')).toBeNull()
- } finally { vi.useRealTimers(); f.extra = []; f.groups = {}; window.localStorage.clear(); await act(async () => root.unmount()) }
+ } finally { vi.useRealTimers(); f.extra = []; f.groups = {}; f.teamAgentsByKey = {}; window.localStorage.clear(); await act(async () => root.unmount()) }
 })
 
 // #5744: switching to another project renders through the same SidebarCrewAgents list (read-only),
@@ -252,6 +251,7 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
  const host = document.createElement('div'), root = createRoot(host)
  const onOpen = vi.fn()
  f.groups = { 'k:parent': 'Design', 'k:theirs': 'Design', 'k:gone': 'Empty', 'k:team:k:chat:mate': 'Mates' }
+ f.teamAgentsByKey = { 'k:theirs': { id: 'k1', can_pair_write: true } }
  f.watches = {
   bySession: new Map(),
   byChatKey: new Map([['k:parent', { marks: [{ source: 'slack' }], hasError: false, tooltip: 'Waiting on Slack' }]]),
@@ -273,7 +273,7 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={loaded} />))
   await act(async () => { vi.advanceTimersByTime(3000) })
   vi.useRealTimers()
-  expect([...host.querySelectorAll('[aria-label="Group Design"] [role="listitem"]')].map(row => row.textContent)).toEqual(['Parent', 'Parent (fork)', 'ATheir agent'])
+  expect([...host.querySelectorAll('[aria-label="Group Design"] [role="listitem"]')].map(row => row.textContent)).toEqual(['Parent', 'Parent (fork)', 'Their agentJoin'])
   expect([...host.querySelectorAll('[aria-label^="Worker for"]')].map(mark => mark.getAttribute('aria-label'))).toEqual(['Worker for Parent'])
   expect(host.querySelector('[data-testid="sidebar-watch-marks"]')).not.toBeNull()
   expect(host.textContent).toContain('Solo')
@@ -310,6 +310,7 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
   vi.useRealTimers()
   f.groups = {}
   f.teamAgent = undefined
+  f.teamAgentsByKey = {}
   f.watches = { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() }
   window.localStorage.clear()
   await act(async () => root.unmount())
@@ -323,17 +324,23 @@ it('keeps the server chat identity when opening a teammate from a different loca
 })
 
 
-// A teammate's grouped agent vanished after switching projects: with no tab open here it was a Closed agent.
-it("keeps a teammate's grouped agent in its group when its tab is not open", async () => {
+// A teammate's grouped paired agent stays in its group when its tab is not open; non-paired ones stay hidden (#6037).
+it("keeps a teammate's grouped paired agent in its group when its tab is not open", async () => {
  const host = document.createElement('div'), root = createRoot(host)
- f.closedExtra = [{ key: 'crew:team:m', owner: 'Maya', name: 'native agents', open: f.open }]
- f.groups = { 'crew:team:m': 'cliagents' }
+ f.teamAgentsByKey = { 'crew:team:m': { id: 'm1', can_pair_write: true } }
+ f.closedExtra = [
+  { key: 'crew:team:m', owner: 'Maya', name: 'native agents', open: f.open },
+  { key: 'crew:team:manual', owner: 'Maya', name: 'manual only', open: f.open },
+ ]
+ f.groups = { 'crew:team:m': 'cliagents', 'crew:team:manual': 'cliagents' }
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
   const group = host.querySelector('[role="list"][aria-label="cliagents"]')!
   expect(group.textContent).toContain('native agents')
+  expect(group.textContent).not.toContain('manual only')
+  expect(group.querySelector('[role="img"][aria-label="Paired with Maya"]')).toBeTruthy()
   expect([...host.querySelectorAll('button')].find(row => row.textContent?.includes('Closed agents'))?.textContent).toBe('Closed agents (1)')
- } finally { f.closedExtra = []; f.groups = {}; await act(async () => root.unmount()) }
+ } finally { f.closedExtra = []; f.groups = {}; f.teamAgentsByKey = {}; await act(async () => root.unmount()) }
 })
 
 // #3504: the person moves a fork out from under its agent from its menu or by dragging it out; a note offers putting it
@@ -494,6 +501,7 @@ it('nests a chat under another chat by dragging or via Move under…, while top-
 // #5784: move all eligible own chats in a sidebar group under another agent via group ⋯ → Move all under… + confirm sheet.
 it('moves eligible chats in a group under another agent via Move all under… with confirm preview', async () => {
  f.moveGroupUnder.mockClear()
+ f.teamAgentsByKey = { 'crew:chat:mate': { id: 'p1', can_pair_write: true } }
  f.groups = {
   crew: 'Workflows',
   'crew:chat:cfo': 'Workflows',
@@ -563,6 +571,7 @@ it('moves eligible chats in a group under another agent via Move all under… wi
  } finally {
   f.groups = {}
   f.extra = []
+  f.teamAgentsByKey = {}
   await act(async () => root.unmount())
   host.remove()
  }
@@ -571,6 +580,10 @@ it('moves eligible chats in a group under another agent via Move all under… wi
 // #5917: drag a sidebar group header directly onto an agent to move its eligible chats under that agent.
 it('drags a sidebar group header onto an agent to open Move group under and refuses non-movable groups', async () => {
  f.moveGroupUnder.mockClear()
+ f.teamAgentsByKey = {
+  'crew:chat:mate': { id: 'm1', can_pair_write: true },
+  'crew:chat:onlymate': { id: 'm2', can_pair_write: true },
+ }
  f.groups = {
   'crew:chat:dev': 'CLIAGENTS',
   'crew:chat:coding': 'CLIAGENTS',
@@ -632,6 +645,7 @@ it('drags a sidebar group header onto an agent to open Move group under and refu
  } finally {
   f.groups = {}
   f.extra = []
+  f.teamAgentsByKey = {}
   await act(async () => root.unmount())
   host.remove()
  }
