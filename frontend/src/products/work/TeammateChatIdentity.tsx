@@ -37,8 +37,8 @@ export function useTeammateChatIdentity(tabId?:string|null) {
   workContext:reach?.work_context||agent?.work_context,
   overlaps:reach?.overlaps||agent?.overlaps,
   teamState:team,
-  // Your own agents in this Team, for Quick answer: one of them answers from what this agent already said.
-  own:(team.view?.agents||[]).filter(row=>row.mine&&!!row.address).map(row=>({name:row.name,address:row.address!,runtime:{cli:row.cli,engine:row.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort}}))}
+  // Your own In-team agents in this Team, for Quick answer & Catch me up (#5989: Only-me agents are refused by Team mail).
+  own:(team.view?.agents||[]).filter(row=>row.mine&&row.in_team&&!!row.address).map(row=>({name:row.name,address:row.address!,runtime:{cli:row.cli,engine:row.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort}}))}
 }
 
 /** One header line for a teammate's agent (owner, 20 Nov): back, the agent, whose computer and its state, work context, presence, Catch me up, Fork.
