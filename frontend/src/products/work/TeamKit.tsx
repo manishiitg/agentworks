@@ -4,7 +4,8 @@ import { shortAgo } from '../../components/chat/AgentIcon'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
 import { openCrewAccess } from './MacSharedAgents'
-import { changeTeamWay, teamFailure, teamKit, teamRequest, type TeamKitItem, type TeamKitView, type TeamTarget } from './teamApi'
+import { changeTeamWay, teamFailure, teamKit, teamRequest, type TeamKitItem, type TeamKitView, type TeamTabView, type TeamTarget } from './teamApi'
+import { TeamHowWeShipCard } from './TeamHowWeShipCard'
 import { TeamSetups, type TeamSetupList } from './TeamSetups'
 import { TeamCommands } from './TeamCommands'
 import { TeamSkills } from './TeamSkills'
@@ -170,7 +171,7 @@ function ByPerson({ view }: { view: TeamKitView }) {
   </div>
 }
 
-export function TeamKit({ target, projectId, list, refreshKey, folder }: { target: TeamTarget; projectId: string; list?: TeamSetupList; refreshKey: number; folder?: string }) {
+export function TeamKit({ target, projectId, list, refreshKey, folder, tabView, onSelectTab }: { target: TeamTarget; projectId: string; list?: TeamSetupList; refreshKey: number; folder?: string; tabView?: TeamTabView; onSelectTab?: (tab: 'today' | 'people' | 'agents' | 'decisions' | 'sync' | 'setups') => void }) {
   const { view, error } = useTeamKit(target, refreshKey)
   const [filter, setFilter] = useState<Filter>('all')
   const [byPerson, setByPerson] = useState(false)
@@ -198,6 +199,19 @@ export function TeamKit({ target, projectId, list, refreshKey, folder }: { targe
       {line && <p role="status" className="text-xs text-muted-foreground">{line}</p>}
       {error && !view && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </section>
+    {view && (
+      <TeamHowWeShipCard
+        view={view}
+        tabView={tabView}
+        target={target}
+        projectId={projectId}
+        folder={folder}
+        refreshKey={refreshKey}
+        onFilter={next => { setFilter(next); setByPerson(false) }}
+        onOpenAgents={() => { if (onSelectTab) onSelectTab('agents'); else openCrewAccess(projectId, '', 'team', 'agents') }}
+        onNotice={setLine}
+      />
+    )}
     {view && <div className="flex flex-wrap items-center gap-2">
       <div className="flex flex-1 flex-wrap gap-1.5">{chips.map(chip => <button key={chip.id} type="button" aria-pressed={filter === chip.id} onClick={() => { setFilter(chip.id); setByPerson(false) }} className={`rounded-full border px-2.5 py-0.5 text-xs ${filter === chip.id && !byPerson ? 'border-primary text-foreground' : 'border-border text-muted-foreground hover:bg-muted'}`}>{chip.label}</button>)}</div>
       <button type="button" aria-pressed={byPerson} onClick={() => setByPerson(!byPerson)} className="rounded-lg border border-border px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-muted">{byPerson ? 'By item' : 'By person'}</button>
