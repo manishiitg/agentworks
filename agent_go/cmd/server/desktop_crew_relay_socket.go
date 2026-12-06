@@ -18,6 +18,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
@@ -424,11 +425,13 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 				log.Printf("[CREW_RELAY] project=%s not reached from this computer: another of your computers serves it", msg.Project)
 			}
 		case "team.changed":
-			// Someone's change to a Team's shared files or record landed on the server: sync now (crew_team_push.go), and
-			// this Mac's open Team tab for it reads again. Only that Team syncs.
+			// Someone's change to a Team's shared files or record landed on the server: sync now (crew_team_push.go),
+			// drop cached monitor snapshots (#5962), and wake both the Team tab and top-bar Team monitor at once.
 			markDesktopProxyCacheStale(owner, connectionID, "/api/crew-teams/", "/api/crews/", "/api/crew-dashboards", "/api/header-summary")
 			invalidateDesktopAgentNetworkCache(owner, connectionID)
+			invalidateCrewTeamMonitorCache(owner, connectionID)
 			crewTeamWakeFor(msg.Project, true)
+			livefeed.Default.Publish(livefeed.Sessions, "")
 			if local := crewLocalCopyOf(msg.Project); local != "" {
 				markCrewAccessCacheStale(local, msg.Project)
 				publishCrewPanelChanged(local)

@@ -196,6 +196,17 @@ func crewTeamMonitorKey(viewer, connection, period string) string {
 	return viewer + "\x00" + connection + "\x00" + period
 }
 
+// invalidateCrewTeamMonitorCache clears cached remote monitor reads for a connection after a
+// server-pushed team.changed event (e.g. Pair start/stop/request, #5962) so the very next
+// GET /api/crew-team-monitor returns fresh data instead of serving a stale cached snapshot.
+func invalidateCrewTeamMonitorCache(viewer, connection string) {
+	for _, period := range []string{"day", "week"} {
+		key := crewTeamMonitorKey(viewer, connection, period)
+		crewTeamMonitorGoodReads.Delete(key)
+		crewTeamMonitorFailures.Delete(key)
+	}
+}
+
 func crewTeamMonitorRecentFailure(viewer, connection, period string) (string, bool) {
 	v, ok := crewTeamMonitorFailures.Load(crewTeamMonitorKey(viewer, connection, period))
 	if !ok || time.Since(v.(crewTeamMonitorFailed).at) > crewTeamMonitorFailureFor {

@@ -63,6 +63,9 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
     }, 1000)
     return () => window.clearInterval(timer)
   }, [busy, readJobs, reload])
+  useEffect(() => {
+    if (open && !offers.length && !jobs.some(running)) setOpen(false)
+  }, [open, offers.length, jobs])
   async function accept(offer: ForkOffer) {
     if (!target) return
     setError('')
