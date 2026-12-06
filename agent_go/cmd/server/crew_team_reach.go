@@ -139,6 +139,8 @@ func crewTeamReachableFrom(ctx context.Context, t crewTeam, viewer string, peopl
 		if p.UserID == viewer || !crewTeamMemberCurrent(t, p.UserID) {
 			continue
 		}
+		personStart := len(out)
+		var meta []teamReachHierarchyMeta
 		for _, a := range p.Agents {
 			registered, ok := t.Agents[a.ID]
 			if a.ID == "" || !ok || registered.OwnerID != p.UserID || !crewTeamReachRow(t, viewer, registered) {
@@ -169,9 +171,77 @@ func crewTeamReachableFrom(ctx context.Context, t crewTeam, viewer string, peopl
 				row.OfflineLine = crewTeamOfflineLine(row)
 			}
 			out = append(out, row)
+			meta = append(meta, teamReachHierarchyMeta{scope: p.UserID, tab: a.Tab, parentTab: a.forkedFrom, worker: a.worker})
+		}
+		if parents, workers := annotateTeamReachableHierarchy(out[personStart:], meta); parents > 0 || workers > 0 {
+			logOnChange("team_reach_hierarchy|"+t.ProjectID+"|"+viewer+"|"+p.UserID, "[TEAM_AGENT_REACH] project=%s viewer=%s owner=%s event=hierarchy rows=%d parents=%d workers=%d", t.ProjectID, viewer, p.UserID, len(meta), parents, workers)
 		}
 	}
 	return out
+}
+
+type teamReachHierarchyMeta struct {
+	scope     string
+	tab       string
+	parentTab string
+	worker    bool
+}
+
+// annotateTeamReachableHierarchy populates parent, children, worker, and workers over already-admitted Team rows
+// (#5823). Parents and children are resolved strictly within the admitted rows of the same owner scope so Only-me or
+// non-chosen agents are never leaked.
+func annotateTeamReachableHierarchy(rows []crewTeamReachableAgent, meta []teamReachHierarchyMeta) (parentsCount, workersCount int) {
+	if len(rows) == 0 || len(rows) != len(meta) {
+		return 0, 0
+	}
+	type scopeTab struct{ scope, tab string }
+	nameByKey := make(map[scopeTab]string, len(rows))
+	for i, m := range meta {
+		if m.tab != "" && rows[i].Name != "" {
+			nameByKey[scopeTab{m.scope, m.tab}] = rows[i].Name
+		}
+	}
+	childrenByParent := map[scopeTab][]string{}
+	workersByParent := map[scopeTab][]string{}
+	for i, m := range meta {
+		if m.worker {
+			rows[i].Worker = true
+			workersCount++
+		}
+		if m.parentTab == "" {
+			continue
+		}
+		parentKey := scopeTab{m.scope, m.parentTab}
+		parentName, admitted := nameByKey[parentKey]
+		if !admitted {
+			continue
+		}
+		rows[i].Parent = parentName
+		parentsCount++
+		if rows[i].Name != "" {
+			if !slices.Contains(childrenByParent[parentKey], rows[i].Name) {
+				childrenByParent[parentKey] = append(childrenByParent[parentKey], rows[i].Name)
+			}
+			if rows[i].Worker && !slices.Contains(workersByParent[parentKey], rows[i].Name) {
+				workersByParent[parentKey] = append(workersByParent[parentKey], rows[i].Name)
+			}
+		}
+	}
+	for i, m := range meta {
+		if m.tab == "" {
+			continue
+		}
+		key := scopeTab{m.scope, m.tab}
+		if kids := childrenByParent[key]; len(kids) > 0 {
+			slices.Sort(kids)
+			rows[i].Children = kids
+		}
+		if workers := workersByParent[key]; len(workers) > 0 {
+			slices.Sort(workers)
+			rows[i].Workers = workers
+		}
+	}
+	return parentsCount, workersCount
 }
 
 // crewTeamOwnSourceRows are the viewer's own source agents in one Team, admitted by crewTeamSourceRowAdmits (Only me
@@ -196,6 +266,8 @@ func crewTeamOwnSourceRows(ctx context.Context, t crewTeam, viewer string) []cre
 	for _, p := range teamAgentsByPersonWithDefault(ctx, t, viewer, crewOwnerDefaultAgentKey(t.ProjectID)) {
 		if p.UserID == viewer {
 			macOn = p.MacOn
+		}
+		if p.UserID == viewer || crewTeamProjectMaker(p.UserID) == viewer {
 			for _, a := range p.Agents {
 				listed[a.ID] = a
 			}
@@ -203,6 +275,7 @@ func crewTeamOwnSourceRows(ctx context.Context, t crewTeam, viewer string) []cre
 	}
 	onMac := crewTeamAgentOnMac(t, viewer)
 	out := []crewTeamReachableAgent{}
+	var meta []teamReachHierarchyMeta
 	for _, id := range ids {
 		registered := t.Agents[id]
 		// Not listed now (Team off for a member, Mac metadata missing): treat the source as away so the copy answers.
@@ -235,7 +308,9 @@ func crewTeamOwnSourceRows(ctx context.Context, t crewTeam, viewer string) []cre
 			row.OfflineLine = crewTeamOfflineLine(row)
 		}
 		out = append(out, row)
+		meta = append(meta, teamReachHierarchyMeta{scope: registered.OwnerID, tab: a.Tab, parentTab: a.forkedFrom, worker: a.worker})
 	}
+	annotateTeamReachableHierarchy(out, meta)
 	return out
 }
 

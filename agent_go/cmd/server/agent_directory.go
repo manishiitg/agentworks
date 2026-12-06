@@ -468,7 +468,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	out := map[string]interface{}{
 		"signed_in_as": firstNonEmptyTrimmed(claims.Email, claims.Username, claims.UserID),
 		"agents":       agents,
-		"note":         "Every agent you own or that is shared with you. hidden=true means hidden by you and used less often, not disabled or private. parent/children show nested hierarchy (a child is a sub-agent reporting to its parent supervisor) and group is your own left-menu group holding the agent (siblings with the same parent or same group are working equals who usually collaborate); neither is access. Prefer visible agents unless a hidden agent is named or specifically relevant; schedules and messages remain unchanged. Show name, type, cli, model_id, reasoning_effort, presence and last_seen_at when supplied; internal project names are projected only for their authorized audience; include last_delivered_at when supplied. Builder/Run describes access, not connection or delivery. Projects run when called and have no laptop heartbeat. Each project row says how it relates to you in relation: this_crew (the project you are working in), yours (you own it and tagged it with # in this turn), team (you are in its Team) or shared (shared with you); chats say who shared them (shared_by) and function_agent marks a function's own agent, which only its owner talks to. Last seen is connection activity, not proof that the model read a message. Missing timestamps are unknown, never zero activity. Use the id; a name works only when unique.",
+		"note":         "Every agent you own or that is shared with you. hidden=true means hidden by you and used less often, not disabled or private. parent/children show nested hierarchy, worker=true marks a worker whose questions on parent-started turns go to its parent, workers lists its child workers (admitted ones across Teams), and group is your own left-menu group (siblings with the same parent or same group are working equals who usually collaborate); neither is access. Prefer visible agents unless a hidden agent is named or specifically relevant; schedules and messages remain unchanged. Show name, type, cli, model_id, reasoning_effort, presence and last_seen_at when supplied; internal project names are projected only for their authorized audience; include last_delivered_at when supplied. Builder/Run describes access, not connection or delivery. Projects run when called and have no laptop heartbeat. Each project row says how it relates to you in relation: this_crew (the project you are working in), yours (you own it and tagged it with # in this turn), team (you are in its Team) or shared (shared with you); chats say who shared them (shared_by) and function_agent marks a function's own agent, which only its owner talks to. Last seen is connection activity, not proof that the model read a message. Missing timestamps are unknown, never zero activity. Use the id; a name works only when unique.",
 	}
 	if networkError != "" {
 		out["network_error"] = networkError
@@ -712,6 +712,7 @@ func annotateDirectoryAgentGroups(rows []map[string]interface{}, preferences pro
 		return parent[strings.LastIndex(parent, codeChatSideMarker)+len(codeChatSideMarker):]
 	}
 	childrenByParent := map[string][]string{}
+	workersByParent := map[string][]string{}
 	visit(func(row map[string]interface{}) {
 		chat := chatKeyFor(row)
 		if chat == "" {
@@ -725,10 +726,19 @@ func annotateDirectoryAgentGroups(rows []map[string]interface{}, preferences pro
 			parentLabel := parentName(parentKey)
 			row["parent"] = parentLabel
 			row["forked_from"] = parentLabel
+			isWorker := identity.workerOn()
+			if isWorker {
+				row["worker"] = true
+			}
 			if row["hidden"] != true {
 				childLabel := firstNonEmptyTrimmed(stringField(row["name"]), stringField(row["label"]), strings.TrimSpace(identity.Name))
-				if childLabel != "" && !slices.Contains(childrenByParent[parentKey], childLabel) {
-					childrenByParent[parentKey] = append(childrenByParent[parentKey], childLabel)
+				if childLabel != "" {
+					if !slices.Contains(childrenByParent[parentKey], childLabel) {
+						childrenByParent[parentKey] = append(childrenByParent[parentKey], childLabel)
+					}
+					if isWorker && !slices.Contains(workersByParent[parentKey], childLabel) {
+						workersByParent[parentKey] = append(workersByParent[parentKey], childLabel)
+					}
 				}
 			}
 		}
@@ -742,6 +752,11 @@ func annotateDirectoryAgentGroups(rows []map[string]interface{}, preferences pro
 			sorted := append([]string(nil), kids...)
 			sort.Strings(sorted)
 			row["children"] = sorted
+		}
+		if workers := workersByParent[chat]; len(workers) > 0 {
+			sorted := append([]string(nil), workers...)
+			sort.Strings(sorted)
+			row["workers"] = sorted
 		}
 	})
 }

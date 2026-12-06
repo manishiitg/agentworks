@@ -775,7 +775,7 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 			}
 			tabs = append(tabs, AgentProfileSideChat{TabOwnerID: owner, TabOwnerName: GetUserFromContext(r.Context()).Username, CanWrite: true,
 				ConversationKey: project + codeChatSideMarker + id, ConversationID: row.ConversationID, SessionID: crewChatSessionID(project, row.ConversationID),
-				ChatLocation: "mac", Name: crewMacTabName(row.Name), Purpose: row.Purpose, Position: row.Position, Pinned: row.Pinned, ForkedFrom: parent,
+				ChatLocation: "mac", Name: crewMacTabName(row.Name), Purpose: row.Purpose, Position: row.Position, Pinned: row.Pinned, ForkedFrom: parent, Worker: row.Worker && parent != "",
 				SidebarMessagePreview: crewTeamMessagePreview{LastMessageAt: row.LastMessageAt}})
 		}
 	}

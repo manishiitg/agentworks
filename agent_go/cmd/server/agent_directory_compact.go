@@ -120,7 +120,7 @@ func compactAgentDirectory(ctx context.Context, user string, directory map[strin
 	// its own person's agents. Name them, and say which account "you" is.
 	you := agentDirectoryYouLabel(user)
 	out["you"] = you
-	out["hint"] = stringField(out["hint"]) + " Rows with yours=true belong to your own person (" + you + "); every other owner is a separate person. parent/children show nested hierarchy (a child is a sub-agent reporting to its parent supervisor) and group is a left-menu group (siblings with the same parent or same group are working equals); layout only, not access. Before asking an agent what it already did or decided, use agent_status (for yours=true or can_read_chat=true) or read_agent_chat / messages action=history (for can_read_chat=true) to read without interrupting it."
+	out["hint"] = stringField(out["hint"]) + " Rows with yours=true belong to your own person (" + you + "); every other owner is a separate person. parent/children show nested hierarchy (a child is a sub-agent under its parent supervisor, both yours and admitted across Teams), worker=true marks a worker whose questions go to its parent on parent-started turns, workers lists its child workers, and group is a left-menu group (siblings with the same parent or same group are working equals); layout only, not access. Before asking an agent what it already did or decided, use agent_status (for yours=true or can_read_chat=true) or read_agent_chat / messages action=history (for can_read_chat=true) to read without interrupting it."
 	kept := []map[string]any{}
 	// consumed counts the rows this page used up, shown or not, so next_offset
 	// never skips or repeats an agent.
@@ -132,7 +132,7 @@ func compactAgentDirectory(ctx context.Context, user string, directory map[strin
 		item := map[string]any{}
 		// No nested chat inventories, tools, transcripts or runtime metadata. A
 		// focused status request supplies details without repeating the inventory.
-		for _, field := range []string{"id", "target", "agent_id", "agent_name", "kind", "name", "label", "owner", "team_name", "team_project_id", "crew_name", "group", "parent", "presence", "delivery_mode", "online", "hidden", "activity", "activity_source", "activity_reason", "last_active_label", "current_task", "yours", "published", "can_read_chat"} {
+		for _, field := range []string{"id", "target", "agent_id", "agent_name", "kind", "name", "label", "owner", "team_name", "team_project_id", "crew_name", "group", "parent", "worker", "presence", "delivery_mode", "online", "hidden", "activity", "activity_source", "activity_reason", "last_active_label", "current_task", "yours", "published", "can_read_chat"} {
 			if value, ok := row[field]; ok {
 				switch v := value.(type) {
 				case string:
@@ -148,6 +148,9 @@ func compactAgentDirectory(ctx context.Context, user string, directory map[strin
 		}
 		if children := agentDirectoryBoundedStrings(row["children"], 10, 80); len(children) > 0 {
 			item["children"] = children
+		}
+		if workers := agentDirectoryBoundedStrings(row["workers"], 10, 80); len(workers) > 0 {
+			item["workers"] = workers
 		}
 		if item["yours"] == true && strings.TrimSpace(stringField(item["owner"])) == "" {
 			item["owner"] = you

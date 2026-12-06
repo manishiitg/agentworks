@@ -1342,6 +1342,12 @@
         "chat_share": {
           "type": "string"
         },
+        "children": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "cli": {
           "type": "string"
         },
@@ -1391,6 +1397,9 @@
           },
           "type": "array"
         },
+        "parent": {
+          "type": "string"
+        },
         "person": {
           "type": "string"
         },
@@ -1429,6 +1438,15 @@
         },
         "work_context": {
           "$ref": "#/$defs/SidebarWorkContext"
+        },
+        "worker": {
+          "type": "boolean"
+        },
+        "workers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
@@ -1517,6 +1535,12 @@
         "chat_share": {
           "type": "string"
         },
+        "children": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "examples": {
           "items": {
             "type": "string"
@@ -1542,6 +1566,9 @@
         "online_project": {
           "type": "string"
         },
+        "parent": {
+          "type": "string"
+        },
         "person": {
           "type": "string"
         },
@@ -1565,6 +1592,15 @@
         },
         "terminal": {
           "type": "boolean"
+        },
+        "worker": {
+          "type": "boolean"
+        },
+        "workers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [

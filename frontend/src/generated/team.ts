@@ -390,6 +390,7 @@ export interface TeamPanelReachableAgent {
   avatar_url?: string;
   chat_readable?: boolean;
   chat_share?: string;
+  children?: string[];
   cli?: string;
   client_build?: string;
   engine?: string;
@@ -404,6 +405,7 @@ export interface TeamPanelReachableAgent {
   online: boolean;
   online_project?: string;
   overlaps?: TeamOverlap[];
+  parent?: string;
   person?: string;
   person_id?: string;
   place?: string;
@@ -417,6 +419,8 @@ export interface TeamPanelReachableAgent {
   typing?: boolean;
   update_needed?: boolean;
   work_context?: SidebarWorkContext;
+  worker?: boolean;
+  workers?: string[];
 }
 export interface TeamPanelRuntime {
   cli?: string;
@@ -442,6 +446,7 @@ export interface TeamReachableAgent {
   avatar_url?: string;
   chat_readable?: boolean;
   chat_share?: string;
+  children?: string[];
   examples?: string[];
   kind: string;
   name: string;
@@ -449,6 +454,7 @@ export interface TeamReachableAgent {
   offline_since?: string;
   online: boolean;
   online_project?: string;
+  parent?: string;
   person?: string;
   person_id?: string;
   place?: string;
@@ -457,6 +463,8 @@ export interface TeamReachableAgent {
   team_name: string;
   team_project_id: string;
   terminal?: boolean;
+  worker?: boolean;
+  workers?: string[];
 }
 export interface TeamServerData {
   kind: string;
