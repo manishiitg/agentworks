@@ -58,8 +58,6 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
  useEffect(()=>{setQuery('')},[scope,view])
 
  const rows=agents.filter(row=>!row.mine)
- const pairChats=rows.filter(row=>row.can_pair_write&&!row.in_chat).sort((a,b)=>Number(b.online)-Number(a.online)||Number(working(b))-Number(working(a))||a.name.localeCompare(b.name))
- const pairLiveCount=pairChats.filter(row=>row.online).length
  const busy=rows.filter(row=>working(row))
  const selectedUser=people.find(person=>person.user_id===selectedPerson&&person.note!=='invited')
  const selectedProject=!selectedUser?onlineProjects.find(mate=>mate.id===selectedPerson):undefined
@@ -104,7 +102,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
   return <div key={row.id} className="group/row">{rowButton}<TeamSidebarRowActions target={target} row={row} onAsk={()=>onAsk(row)}/></div>
  }
  const selected=selectedUser||selectedProject
- // Active Pair chats are already pinned in the Pairing section above; don't repeat them in Working now (#5962).
+ // Active Pair chats live in the left sidebar (#6007, #6025); don't duplicate them in the right-panel Working now list.
  const workingGroups=busy.filter(row=>!row.can_pair_write).reduce<{key:string;person:string;sample:TeamPanelAgent;onlineProject?:TeamOnlineProject;rows:TeamPanelAgent[]}[]>((acc,row)=>{
   const mate=row.online_project?onlineProjects.find(item=>item.project_id===row.online_project):undefined
   const key=row.online_project?(mate?.id||`online:${row.online_project}`):(row.person_id||row.person)
@@ -135,27 +133,6 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
     {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No agents shared with this Team yet.':`${selectedUser!.name} hasn't added an agent to this Team yet.`}</p>}
    </section>:<>
     {summary}
-    {pairChats.length>0&&<section aria-label="Pairing sessions" className="space-y-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-2">
-     <div className="flex items-center gap-1.5 px-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
-      <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${pairLiveCount>0?'bg-emerald-500 motion-safe:animate-pulse':'bg-muted-foreground/50'}`}/>
-      <span>Pairing{pairLiveCount>0?` · ${pairLiveCount} live`:' · Offline'}</span>
-     </div>
-     {pairChats.map(row=><button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing="chat-together" aria-label={row.in_chat?`In ${row.person}'s ${row.name}`:`${row.online?'Join':'Read saved'} ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} className="flex w-full min-w-0 flex-col gap-1 rounded-md border border-border bg-card px-2 py-1.5 text-left transition-colors hover:border-emerald-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <span className="flex w-full min-w-0 items-center gap-1.5">
-       <span className="relative inline-flex shrink-0">
-        <Avatar {...row} name={person(row)} connection={row.connection||avatarConnection} className="h-4 w-4 shrink-0 aspect-square leading-none text-[8px]"/>
-        {row.online&&<span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-card bg-emerald-500"/>}
-       </span>
-       <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">{name(row)}</span>
-       <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none ${row.in_chat?'border border-primary/40 bg-primary/10 text-primary':row.online?'border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300':'border border-border bg-muted text-foreground'}`}>{row.in_chat?'In chat':row.online?'Join':'Read saved'}</span>
-      </span>
-      <span className="flex w-full min-w-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
-       <span className="min-w-0 flex-1 truncate">{person(row)} · {row.online?(working(row)?status(row):'waiting to chat'):'offline'}</span>
-       {!!row.presence_count&&row.online&&<span className="shrink-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">{row.presence_count} here</span>}
-      </span>
-      {(row.work_context||!!row.overlaps?.length)&&<span className="flex w-full min-w-0 flex-wrap items-center gap-1">{row.work_context&&<WorkContextChip workContext={row.work_context} compact/>}{!!row.overlaps?.length&&<OverlapChip overlaps={row.overlaps} compact/>}</span>}
-     </button>)}
-    </section>}
     {workingGroups.length>0?<section aria-label="Working now" className="space-y-2">
      {workingGroups.map(group=><div key={group.key} className="space-y-0.5">
       <div className="group/person flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground" title={group.onlineProject?`${group.onlineProject.name} · ${group.onlineProject.line}`:group.person}>
@@ -168,7 +145,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
      </div>)}
     </section>:null}
    </>}
-   {!selected&&files&&<div className={busy.length>0||pairChats.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}
+   {!selected&&files&&<div className={workingGroups.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}
   </>}
   {view==='agents'&&<><input type="search" name="team-agents-search" aria-label="Search Team agents" placeholder="Search agents or people…" value={query} onChange={e=>setQuery(e.target.value)} className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs"/><div aria-label="All Team agents" className="space-y-0.5">{results.map(row=>agent(row))}{!results.length&&<p className="text-xs text-muted-foreground">No matching agents.</p>}</div></>}
   {view==='shared'&&<div aria-label="Your shared agents">{shared.map(row=><button key={row.key} type="button" onClick={()=>onShared?.(row)} className={button}><Users aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground"/><span className="min-w-0 flex-1"><span className="block truncate text-xs">{row.name}</span><span className="block text-[10px] text-muted-foreground">{row.chosen===undefined?'Whole team':`${row.chosen} chosen`}</span></span><Pencil aria-hidden="true" className="h-3 w-3 text-muted-foreground"/></button>)}</div>}
