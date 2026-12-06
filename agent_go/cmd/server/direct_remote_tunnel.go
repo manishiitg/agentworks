@@ -11,6 +11,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -109,6 +110,10 @@ type directRemoteManager struct {
 	devices map[string]*directRemoteDevice
 	// Pending QR code IDs minted for direct remote so Stop() revokes them.
 	pendingCodeIDs map[string]string // codeID -> userID
+
+	// Cached pooled reverse proxy for source-dev Vite server (guarded by mu).
+	devProxyURL string
+	devProxy    *httputil.ReverseProxy
 
 	// Test hooks (nil in production).
 	downloadBaseURL string

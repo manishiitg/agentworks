@@ -5,13 +5,22 @@ only the current admitted actions from the owner's Mac app. Connecting a laptop,
 syncing a shared folder, reaching the same local chat and publishing an agent are
 different operations; do not claim one completed another.
 
-## Reach it while this Mac is on
+## Reach it while this Mac is on (Remote Control)
 
-When asked to use it from phone/web, use `reach_on`; with several networks, use
-the chosen `network` and ask only if ambiguous. `links` returns its website,
-phone and external-client addresses. A link does not complete browser sign-in.
-`reach_off` is refused while Team is on: explain that dependency and ask whether
-the owner wants the Team off, rather than claiming it was disabled automatically.
+Remote Control lets the owner open this Mac project from their phone or browser while this Mac is awake. Projects not in a Team can switch freely between two modes; Team projects stay locked to their Team server:
+
+- **Just this Mac (direct tunnel, no server needed):** opens a dedicated QR-only HTTPS tunnel straight to this Mac. Nothing is stored on a server.
+  - **Instant link (free):** zero-setup Cloudflare Quick Tunnel (`*.trycloudflare.com`, new link after restart). Auto-downloads pinned `cloudflared` (verified by SHA-256) on first turn-on if not already installed.
+  - **Tailscale (private):** stable `*.ts.net` link over the owner's own Tailscale network (`tailscale serve`).
+  - **Your own domain:** permanent URL via a Cloudflare Named Tunnel (tunnel token stored encrypted on this Mac, never printed or returned by status).
+  - **Security & devices:** direct links are strictly **QR-only** — passwordless local login and Mac-only control/pairing routes are hard-blocked. Signed-in phones appear under **Signed-in devices** in Remote Control on this Mac with instant per-device **Sign out** / **Sign out all**. Workspace policy (`AGENTWORKS_DISABLE_DIRECT_REMOTE`) can disable direct links, in which case use **Via server**.
+- **Via server:** routes through the owner's signed-in AgentWorks server (default when a server is already signed in on this Mac; required for Team, Slack, and ChatGPT/Claude MCP connectors).
+
+From chat, inspect `manage_crew_sync action=status` first (it returns both any server `binding` and `direct_remote` tunnel state). Use `reach_on` to turn Remote Control on:
+- With no server signed in, `reach_on` starts **Just this Mac** automatically (default `instant`; pass `network="tailscale"` or `"domain"` if requested).
+- With a server signed in, `reach_on` uses **Via server** (pass the server's name/host as `network` when several exist, and ask only if ambiguous); pass `network="instant"`, `"tailscale"`, `"domain"`, or `"local"` to explicitly use **Just this Mac**.
+- `links` returns the active website/phone address (direct tunnel or server) and external-client addresses when on a server. A link alone does not sign the phone in — direct links require scanning the one-time QR code in Remote Control on this Mac.
+- `reach_off` turns off Remote Control (stops an active direct tunnel or removes the server online copy). It is refused while Team is on: explain that dependency and ask whether the owner wants the Team off, rather than claiming it was disabled automatically.
 
 Other people and their agents reach this project's agents only through its
 Team (`Only me` or `Team` — teammates can ask it; its chat is **Whole chat**, **Summaries only** [default for new agents; daily digest only], or **Private**).

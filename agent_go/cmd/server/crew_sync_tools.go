@@ -16,8 +16,33 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// "Reach it from your phone and the web" from chat (owner, 3 Nov): on goes online on the one saved sign-in, or on the
-// network the person named when there are several; off removes the online copy. The same Mac actions as the switch.
+type directRemoteStatusSummary struct {
+	Status             string `json:"status"`
+	Method             string `json:"method"`
+	URL                string `json:"url,omitempty"`
+	Host               string `json:"host,omitempty"`
+	HelperInstalled    bool   `json:"helper_installed"`
+	TailscaleAvailable bool   `json:"tailscale_available"`
+	DeviceCount        int    `json:"device_count"`
+	RefusalReason      string `json:"refusal_reason,omitempty"`
+}
+
+func directRemoteMethodFromNetwork(network string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(network)) {
+	case "local", "direct", "mac", "this mac", "just this mac", directRemoteMethodInstant:
+		return directRemoteMethodInstant, true
+	case directRemoteMethodTailscale:
+		return directRemoteMethodTailscale, true
+	case directRemoteMethodDomain, "own domain", "custom domain":
+		return directRemoteMethodDomain, true
+	default:
+		return "", false
+	}
+}
+
+// "Reach it from your phone and the web" from chat (owner, 3 Nov): on goes online on the one saved sign-in, on the
+// network the person named when there are several, or via Just this Mac direct tunnel (instant, tailscale, domain);
+// off removes the online copy or stops the direct tunnel. The same Mac actions as the Remote Control switch.
 func (api *StreamingAPI) pairedCrewReach(w http.ResponseWriter, r *http.Request, project string, on bool, network string) {
 	claims := GetUserFromContext(r.Context())
 	binding, err := crewroot.ReadSync(project)
@@ -25,18 +50,21 @@ func (api *StreamingAPI) pairedCrewReach(w http.ResponseWriter, r *http.Request,
 		externalError(w, 409, "sync_unavailable", err.Error())
 		return
 	}
+	directMethod, wantDirect := directRemoteMethodFromNetwork(network)
 	connection := ""
 	if binding != nil {
 		connection = binding.ConnectionID
 	}
+	if on && binding != nil && wantDirect {
+		externalError(w, 409, "server_relay_active", "Remote Control via server is currently on for this project. Call reach_off first (or turn Team off if Team is on), then reach_on with network="+directMethod+" to switch to Just this Mac.")
+		return
+	}
 	if on && binding == nil {
 		saved, err := readDesktopConnections(claims.UserID)
-		if err != nil || len(saved) == 0 {
-			method := directRemoteMethodInstant
-			if strings.EqualFold(strings.TrimSpace(network), directRemoteMethodTailscale) {
-				method = directRemoteMethodTailscale
-			} else if strings.EqualFold(strings.TrimSpace(network), directRemoteMethodDomain) {
-				method = directRemoteMethodDomain
+		if wantDirect || err != nil || len(saved) == 0 {
+			method := directMethod
+			if method == "" {
+				method = directRemoteMethodInstant
 			}
 			snap, code := directRemote.Start(r.Context(), directRemoteStartRequest{Method: method})
 			if code != http.StatusOK || snap.Status != directRemoteStatusOn {
@@ -68,7 +96,7 @@ func (api *StreamingAPI) pairedCrewReach(w http.ResponseWriter, r *http.Request,
 			}
 		}
 		if connection == "" {
-			externalError(w, 400, "choose_network", "Which network? "+strings.Join(names, ", ")+". Ask the person, then call reach_on with network.")
+			externalError(w, 400, "choose_network", "Which network? "+strings.Join(names, ", ")+" (or instant/tailscale/domain for Just this Mac without a server). Ask the person, then call reach_on with network.")
 			return
 		}
 	}
@@ -126,7 +154,7 @@ func (api *StreamingAPI) registerCrewSyncChatTool(reg definitionToolRegistrar, g
 		return nil
 	}
 	gate.Declare("manage_crew_sync")
-	return reg.RegisterCustomToolWithTimeout("manage_crew_sync", "This project's Share page, from chat (the owner only, on this Mac). Agents are not published or put online; to keep work running while this Mac is off, put the automation online (schedules, Watchers, webhooks) or ask the Team agent. status: on this Mac or online. reach_on: turn on Use from phone and web (the person's words for it) while the Mac is on (with several networks, pass network; if unsure, ask the person which one). reach_off: only in the app on this Mac; removes its empty online copy. While the Team is on it is refused: the Team keeps the project online, so the owner turns the Team off first. links: the website and phone link, the address for ChatGPT or Claude, and where Slack is set up. agents: this project's agents with purpose and whether each is Shared with team. share: put one agent Shared with team (agent by name): everyone in this project's Team sees it and its chat live and their agents can message it. A purpose is optional. It helps them as it helps the owner; when_others_ask adds the owner's own rule for others' asks (the only limit). unshare: back to Only me. Other people's agents reach this project's agents only through its Team. team: the Team switch (on=true or false; the owner only); on also turns on Phone when it is off (with several networks, ask the person which one and use reach_on first). On shares every agent with the team and, when no shared folder is chosen, makes an empty team/ folder and shares it. Off leaves only the owner and takes every agent out of the team (people stay saved). People and the folder are team_sync configure. While this Mac is off, a shared agent's team copy on the server answers people (always; there is no setting). sync_anyway: one file of the shared folder that looks like it holds passwords or keys (path, exact, from the Sync section's skipped files) synced to everyone in the Team anyway (on=true), or taken back (on=false: removed from the shared folder, kept on this Mac); the person asks for it by name. Use the Share page names Phone and Team. Describe execution as On this Mac or On the server.", map[string]any{"type": "object", "properties": map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "reach_on", "reach_off", "links", "agents", "share", "unshare", "team", "sync_anyway"}}, "on": map[string]any{"type": "boolean", "description": "For team and sync_anyway: true on, false off."}, "path": map[string]any{"type": "string", "description": "For sync_anyway: the skipped file's path inside the shared folder."}, "network": map[string]any{"type": "string", "description": "For reach_on with several networks: the network's name, as the person said it."}, "agent": map[string]any{"type": "string", "description": "For share and unshare: the agent's name as listed by agents."}, "when_others_ask": map[string]any{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "For share: the owner's optional rule for what this agent may do when someone else asks it (\"\" clears it). An instruction, not a lock."}}, "required": []string{"action"}}, func(ctx context.Context, args map[string]any) (string, error) {
+	return reg.RegisterCustomToolWithTimeout("manage_crew_sync", "This project's Remote Control and Team settings, from chat (the owner only, on this Mac). Agents are not published or put online; to keep work running while this Mac is off, put the automation online (schedules, Watchers, webhooks) or ask the Team agent. status: on this Mac or online, including direct_remote status (Just this Mac tunnel). reach_on: turn on Remote Control while this Mac is on — uses Via server when a server is signed in (pass network with the server's name/host when several exist), or Just this Mac direct QR-only tunnel when no server is signed in or when network is \"instant\", \"tailscale\", \"domain\", or \"local\". reach_off: turns off Remote Control (stops a direct tunnel or removes the server online copy; refused while Team is on). links: the active website and phone link (direct tunnel or server), plus ChatGPT/Claude MCP and Slack details when on a server. agents: this project's agents with purpose and whether each is Shared with team. share: put one agent Shared with team (agent by name): everyone in this project's Team sees it and its chat live and their agents can message it. A purpose is optional. It helps them as it helps the owner; when_others_ask adds the owner's own rule for others' asks (the only limit). unshare: back to Only me. Other people's agents reach this project's agents only through its Team. team: the Team switch (on=true or false; the owner only); on also turns on server Remote Control when it is off (with several networks, ask the person which one and use reach_on first). On shares every agent with the team and, when no shared folder is chosen, makes an empty team/ folder and shares it. Off leaves only the owner and takes every agent out of the team (people stay saved). People and the folder are team_sync configure. While this Mac is off, a shared agent's team copy on the server answers people (always; there is no setting). sync_anyway: one file of the shared folder that looks like it holds passwords or keys (path, exact, from the Sync section's skipped files) synced to everyone in the Team anyway (on=true), or taken back (on=false: removed from the shared folder, kept on this Mac); the person asks for it by name. Describe execution as On this Mac or On the server.", map[string]any{"type": "object", "properties": map[string]any{"action": map[string]any{"type": "string", "enum": []string{"status", "reach_on", "reach_off", "links", "agents", "share", "unshare", "team", "sync_anyway"}}, "on": map[string]any{"type": "boolean", "description": "For team and sync_anyway: true on, false off."}, "path": map[string]any{"type": "string", "description": "For sync_anyway: the skipped file's path inside the shared folder."}, "network": map[string]any{"type": "string", "description": "For reach_on: a server host/name for Via server, or \"instant\", \"tailscale\", \"domain\", or \"local\" for Just this Mac direct tunnel."}, "agent": map[string]any{"type": "string", "description": "For share and unshare: the agent's name as listed by agents."}, "when_others_ask": map[string]any{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "For share: the owner's optional rule for what this agent may do when someone else asks it (\"\" clears it). An instruction, not a lock."}}, "required": []string{"action"}}, func(ctx context.Context, args map[string]any) (string, error) {
 		caller, err := api.interactiveLaptopOwner(ctx, claims, sessionID, root)
 		if err != nil {
 			return "", err

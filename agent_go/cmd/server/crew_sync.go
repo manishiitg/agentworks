@@ -63,6 +63,8 @@ type crewSyncReply struct {
 	Asking []macAskActivity `json:"asking,omitempty"`
 	// AccessSummary is the Access row's line after where the Crew lives (crew_access_summary.go).
 	AccessSummary string `json:"access_summary,omitempty"`
+	// DirectRemote reports this Mac's Direct Remote Control tunnel state (local mode only; never includes secrets).
+	DirectRemote *directRemoteStatusSummary `json:"direct_remote,omitempty"`
 	// AccessTree is the side panel's tree under the Access row (crew_access_tree.go).
 	AccessTree []crewAccessLine `json:"access_tree,omitempty"`
 	// The Access page's shape (crew_access_page.go): whether this app holds the Mac's controls ("mac"), its tabs,
@@ -349,6 +351,19 @@ func (api *StreamingAPI) crewSync(ctx context.Context, claims *UserClaims, id st
 			return crewSyncReply{}, e
 		}
 		out := crewSyncReply{ProjectID: id, Binding: b, Workspace: roots.Virtual, Place: crewPlace(claims.UserID, id, b)}
+		if IsLocalMode() {
+			dr := directRemote.Status()
+			out.DirectRemote = &directRemoteStatusSummary{
+				Status:             dr.Status,
+				Method:             dr.Method,
+				URL:                dr.URL,
+				Host:               dr.Host,
+				HelperInstalled:    dr.HelperInstalled,
+				TailscaleAvailable: dr.TailscaleAvailable,
+				DeviceCount:        len(dr.Devices),
+				RefusalReason:      dr.RefusalReason,
+			}
+		}
 		return out, nil
 	}
 	log.Printf("[AGENT_OFFLINE_COPY] project=%s actor=%s event=refused reason=unsupported_online_action", id, claims.UserID)

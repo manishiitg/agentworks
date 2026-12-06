@@ -12,13 +12,25 @@ import (
 // the screen also works from chat): the ways in, and who can message each agent. It reuses the screen's own paths:
 // macAgentRows and pushMacSharedAgents, so the server's checks are the same.
 func (api *StreamingAPI) crewAccessChatAction(ctx context.Context, project, action string, args map[string]any) (string, error) {
-	claims, binding, connection, err := api.desktopCrewChatBinding(ctx, project)
-	if err != nil || binding.Mode != "relay" {
-		return "", fmt.Errorf("Turn on Use from phone and web first (manage_crew_sync reach_on)")
-	}
 	out := func(value any) (string, error) {
 		data, _ := json.Marshal(value)
 		return string(data), nil
+	}
+	claims, binding, connection, err := api.desktopCrewChatBinding(ctx, project)
+	if err != nil || binding.Mode != "relay" {
+		if action == "links" && IsLocalMode() {
+			if activeURL, method, ok := directRemote.ActiveURL(); ok {
+				link := strings.TrimRight(activeURL, "/") + "/projects/" + project
+				return out(map[string]any{
+					"mode":    "direct",
+					"method":  method,
+					"website": link,
+					"phone":   link + " (scan the one-time QR code in Remote Control -> QR for phone on this Mac to sign in; direct links are QR-only)",
+					"note":    "Direct tunnel on this Mac (no server). Nothing is kept online; reachable only while this Mac is awake.",
+				})
+			}
+		}
+		return "", fmt.Errorf("Turn on Remote Control first (manage_crew_sync reach_on)")
 	}
 	if action == "links" {
 		link := binding.PeerServer + "/projects/" + binding.PeerProjectID
