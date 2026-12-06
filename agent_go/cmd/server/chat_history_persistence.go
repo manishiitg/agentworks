@@ -1,12 +1,12 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/manishiitg/coding-agent-loop/workspace/chatlog"
+	"log"
 	"os"
 	pathpkg "path"
 	"path/filepath"
@@ -644,32 +644,17 @@ func (api *StreamingAPI) persistChatConversationToPathWithTerminalSession(sessio
 			if rawUI, ok := previous["ui_events"]; ok && len(rawUI) > 0 {
 				_ = json.Unmarshal(rawUI, &existingUIEvents)
 			}
-			nextRaw, ok := builderConversationRawHistory(convData)
-			if !ok {
-				logfWithContext(logCtx, "[CHAT_HISTORY] Refusing invalid snapshot merge for %s: invalid incoming conversation history", convPath)
-				return
-			}
-			merged, err := alignChatHistories(oldRaw, nextRaw)
+			alignStarted := time.Now()
+			incomingCount := len(persistedHistory)
+			merged, mergedTyped, redecoded, err := alignRawAndTypedChatHistories(oldRaw, persistedHistory)
 			if err != nil {
 				logfWithContext(logCtx, "[CHAT_HISTORY] Refusing invalid snapshot merge for %s: %v", convPath, err)
 				return
 			}
-			sameAsIncoming := len(merged) == len(nextRaw)
-			if sameAsIncoming {
-				for i := range merged {
-					if !bytes.Equal(merged[i], nextRaw[i]) {
-						sameAsIncoming = false
-						break
-					}
-				}
-			}
-			if !sameAsIncoming {
-				encoded, err := json.Marshal(merged)
-				if err != nil || json.Unmarshal(encoded, &persistedHistory) != nil {
-					return
-				}
-			}
+			persistedHistory = mergedTyped
 			convData["conversation_history"] = merged
+			logfWithContext(logCtx, "[CHAT_ALIGN] event=persist_fallback session=%s reason=%s old_rows=%d next_rows=%d merged_rows=%d redecoded_rows=%d elapsed_ms=%d",
+				snapshotSessionID, fallback, len(oldRaw), incomingCount, len(merged), redecoded, time.Since(alignStarted).Milliseconds())
 			// Preserve metadata unknown to this writer, including pending submissions.
 			for key, value := range previous {
 				if _, exists := convData[key]; !exists {
@@ -1507,17 +1492,13 @@ func mergeRestoredChatHistoryBody(existing, incoming []llmtypes.MessageContent) 
 	}
 	// The file often holds rows the in-memory history never saw (live input,
 	// structured completion replies, native transcript catch-up), so incoming
-	// is not a prefix extension. Align the two instead of concatenating: the
-	// old fallback appended the whole history onto the file every turn.
-	old, oldErr := chatHistoryToRaw(existing)
-	next, nextErr := chatHistoryToRaw(incoming)
-	if oldErr == nil && nextErr == nil {
-		if aligned, err := alignChatHistories(old, next); err == nil {
-			var merged []llmtypes.MessageContent
-			if encoded, err := json.Marshal(aligned); err == nil && json.Unmarshal(encoded, &merged) == nil {
-				return merged
-			}
-		}
+	// is not a prefix extension. Align by index directly on typed slices so we
+	// never marshal + unmarshal the whole merged history back into memory.
+	started := time.Now()
+	if merged, err := alignTypedChatHistories(existing, incoming); err == nil {
+		log.Printf("[CHAT_ALIGN] event=merge_restored old_rows=%d next_rows=%d merged_rows=%d redecoded_rows=0 elapsed_ms=%d",
+			len(existing), len(incoming), len(merged), time.Since(started).Milliseconds())
+		return merged
 	}
 	// Never concatenate: keep the file and add only what it lacks at the end.
 	return appendMissingChatHistoryTail(existing, incoming)
