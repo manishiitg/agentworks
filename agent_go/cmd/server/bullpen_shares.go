@@ -365,8 +365,20 @@ func resolveSharedMessageAgent(ctx context.Context, subjectID, senderAgentID, re
 	denied := fmt.Errorf("named agent unavailable or access denied")
 	ownerName, agentName, _ := strings.Cut(ref, "/")
 	name, err := normalizeMessageAgentName(agentName)
+	if err != nil {
+		return triggerTarget{}, denied
+	}
+	if IsLocalMode() && ownerName == shareOwnerLabel(subjectID) {
+		if target, e := resolveNamedMessageAgent(ctx, subjectID, name, senderAgentID); e == nil {
+			return target, nil
+		}
+		if target, ok := macSharedAgentByAddress(subjectID, name, subjectID); ok {
+			return target, nil
+		}
+		return triggerTarget{}, denied
+	}
 	dir, dirErr := loadUserDirectory()
-	if err != nil || dirErr != nil || dir == nil {
+	if dirErr != nil || dir == nil {
 		return triggerTarget{}, denied
 	}
 	owner := dir.byUsername(ownerName)

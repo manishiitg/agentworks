@@ -1,7 +1,5 @@
 package server
 
-import "log"
-
 // Fold only already-admitted own rows proven to refer to a record on this
 // device. A matching label, a remote chat key, or another person's app name is
 // never identity evidence. Addresses remain aliases, not new delivery grants.
@@ -40,7 +38,7 @@ func mergeOwnAppChatRows(rows []map[string]any, entries map[string]ProductConver
 			if address != "" {
 				canonical["addresses"] = append(aliases, address)
 			}
-			log.Printf("[AGENTBRIDGE] event=directory_identity chat=%s action=merged", key)
+			logOnChange("agentbridge|dir_identity|"+key, "[AGENTBRIDGE] event=directory_identity chat=%s action=merged", key)
 			continue
 		}
 		seen[key] = len(out)
