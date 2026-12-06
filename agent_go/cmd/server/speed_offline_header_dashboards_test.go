@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -105,6 +106,91 @@ func TestCrewOfflineAppJournalStatGateAndIncrementalAppend(t *testing.T) {
 	}
 	if _, unchanged, err := crewOfflineAppJournalIfUnchanged(roots, record, "stamp-v3"); err != nil || unchanged {
 		t.Fatalf("stat gate must miss after journal removal: unchanged=%v err=%v", unchanged, err)
+	}
+}
+
+func TestCrewOfflineAppJournalFromRawHistoryIncrementalAndTypedRedaction(t *testing.T) {
+	private := t.TempDir()
+	roots := crewroot.Roots{Private: private, Virtual: "Crew/example"}
+	record := ProductConversationRecord{
+		ConversationID:  "conversation-speed-raw",
+		ProfileID:       crewProfileID,
+		SessionID:       "speed-raw-session",
+		WorkspacePath:   roots.Virtual,
+		ConversationKey: "example:chat:raw",
+	}
+	mustRaw := func(msg llmtypes.MessageContent) json.RawMessage {
+		b, err := json.Marshal(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return json.RawMessage(b)
+	}
+	fakeSecret := "sk-" + strings.Repeat("a", 32)
+	raw1 := []json.RawMessage{
+		mustRaw(llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeSystem, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: "SYSTEM"}}}),
+		mustRaw(llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeHuman, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: "first"}}}),
+		mustRaw(llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeAI, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: "second"}}}),
+	}
+
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	path, err := crewOfflineAppJournalFromRawHistory(roots, record, raw1, "stamp-1")
+	if err != nil {
+		t.Fatalf("cold raw history: %v", err)
+	}
+	if !strings.Contains(logBuf.String(), "event=journal_sync mode=full reason=cold total=2 reused=0") {
+		t.Fatalf("expected cold full sync log, got:\n%s", logBuf.String())
+	}
+
+	// Clear redaction cache and append 1 new message containing a secret across TextContent + ToolCall + ToolCallResponse.
+	crewOfflineRedacted.Lock()
+	crewOfflineRedacted.lines = map[[sha256.Size]byte][]byte{}
+	crewOfflineRedacted.order = nil
+	crewOfflineRedacted.bytes = 0
+	crewOfflineRedacted.Unlock()
+
+	raw2 := append(append([]json.RawMessage(nil), raw1...), mustRaw(llmtypes.MessageContent{
+		Role: llmtypes.ChatMessageTypeAI,
+		Parts: []llmtypes.ContentPart{
+			llmtypes.TextContent{Text: "token=" + fakeSecret},
+			llmtypes.ToolCall{ID: "tc1", Type: "function", FunctionCall: &llmtypes.FunctionCall{Name: "run", Arguments: `{"token":"` + fakeSecret + `"}`}},
+			llmtypes.ToolCallResponse{ToolCallID: "tc1", Name: "run", Content: "Bearer " + fakeSecret},
+		},
+	}))
+	logBuf.Reset()
+	if _, err := crewOfflineAppJournalFromRawHistory(roots, record, raw2, "stamp-2"); err != nil {
+		t.Fatalf("incremental raw history: %v", err)
+	}
+	if !strings.Contains(logBuf.String(), "event=journal_sync mode=incremental total=3 reused=2 appended=1") {
+		t.Fatalf("expected incremental raw sync log, got:\n%s", logBuf.String())
+	}
+	crewOfflineRedacted.Lock()
+	cachedCount := len(crewOfflineRedacted.lines)
+	crewOfflineRedacted.Unlock()
+	if cachedCount != 1 {
+		t.Fatalf("expected only 1 newly appended message redacted, got %d", cachedCount)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte(fakeSecret)) {
+		t.Fatalf("typed redaction leaked secret into journal:\n%s", string(data))
+	}
+
+	// Editing an earlier message in the prefix triggers prefix_changed fallback cleanly.
+	rawEdited := append([]json.RawMessage(nil), raw2...)
+	rawEdited[1] = mustRaw(llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeHuman, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: "edited-first"}}})
+	logBuf.Reset()
+	if _, err := crewOfflineAppJournalFromRawHistory(roots, record, rawEdited, "stamp-3"); err != nil {
+		t.Fatalf("edited prefix raw history: %v", err)
+	}
+	if !strings.Contains(logBuf.String(), "event=journal_sync mode=full reason=prefix_changed") {
+		t.Fatalf("expected prefix_changed fallback log, got:\n%s", logBuf.String())
 	}
 }
 

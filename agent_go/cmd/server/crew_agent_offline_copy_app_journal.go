@@ -43,7 +43,7 @@ func crewOfflineAppLinesWithRawDigest(history []llmtypes.MessageContent) ([]byte
 		h.Write(raw)
 		h.Write([]byte{'\n'})
 		count++
-		line, err := crewOfflineRedactedLine(raw)
+		line, err := crewOfflineRedactedMessageLine(raw, message)
 		if err != nil {
 			return nil, 0, "", err
 		}
@@ -69,6 +69,193 @@ const (
 	crewOfflineRedactedMaxItemSize = crewOfflineRedactedBudget / 4
 )
 
+func crewOfflineRedactedMessageLine(raw []byte, msg llmtypes.MessageContent) ([]byte, error) {
+	key := sha256.Sum256(raw)
+	crewOfflineRedacted.Lock()
+	line, ok := crewOfflineRedacted.lines[key]
+	crewOfflineRedacted.Unlock()
+	if ok {
+		return line, nil
+	}
+	redacted, ok := redactCrewOfflineMessage(msg)
+	if !ok {
+		return crewOfflineRedactedLine(raw)
+	}
+	line, err := json.Marshal(redacted)
+	if err != nil {
+		return nil, err
+	}
+	storeCrewOfflineRedactedLine(key, line)
+	return line, nil
+}
+
+func storeCrewOfflineRedactedLine(key [sha256.Size]byte, line []byte) {
+	if len(line) > crewOfflineRedactedMaxItemSize {
+		return
+	}
+	crewOfflineRedacted.Lock()
+	if _, dup := crewOfflineRedacted.lines[key]; !dup {
+		for len(crewOfflineRedacted.order) > 0 && crewOfflineRedacted.bytes+len(line) > crewOfflineRedactedBudget {
+			oldest := crewOfflineRedacted.order[0]
+			crewOfflineRedacted.order = crewOfflineRedacted.order[1:]
+			if evicted, exists := crewOfflineRedacted.lines[oldest]; exists {
+				delete(crewOfflineRedacted.lines, oldest)
+				crewOfflineRedacted.bytes -= len(evicted)
+			}
+		}
+		if crewOfflineRedacted.bytes < 0 {
+			crewOfflineRedacted.bytes = 0
+		}
+		crewOfflineRedacted.lines[key] = line
+		crewOfflineRedacted.order = append(crewOfflineRedacted.order, key)
+		crewOfflineRedacted.bytes += len(line)
+	}
+	crewOfflineRedacted.Unlock()
+}
+
+func redactCrewOfflineImage(img llmtypes.ImageContent) llmtypes.ImageContent {
+	img.SourceType = redaction.Text(img.SourceType)
+	img.MediaType = redaction.Text(img.MediaType)
+	img.Data = redaction.Text(img.Data)
+	return img
+}
+
+func redactCrewOfflineMessage(msg llmtypes.MessageContent) (llmtypes.MessageContent, bool) {
+	out := llmtypes.MessageContent{
+		Role: llmtypes.ChatMessageType(redaction.Text(string(msg.Role))),
+	}
+	if len(msg.Parts) == 0 {
+		out.Parts = msg.Parts
+		return out, true
+	}
+	parts := make([]llmtypes.ContentPart, len(msg.Parts))
+	for i, part := range msg.Parts {
+		switch p := part.(type) {
+		case llmtypes.TextContent:
+			parts[i] = llmtypes.TextContent{Text: redaction.Text(p.Text)}
+		case *llmtypes.TextContent:
+			if p != nil {
+				parts[i] = &llmtypes.TextContent{Text: redaction.Text(p.Text)}
+			}
+		case llmtypes.ThinkingContent:
+			parts[i] = llmtypes.ThinkingContent{Thinking: redaction.Text(p.Thinking)}
+		case *llmtypes.ThinkingContent:
+			if p != nil {
+				parts[i] = &llmtypes.ThinkingContent{Thinking: redaction.Text(p.Thinking)}
+			}
+		case llmtypes.ImageContent:
+			parts[i] = redactCrewOfflineImage(p)
+		case *llmtypes.ImageContent:
+			if p != nil {
+				cp := redactCrewOfflineImage(*p)
+				parts[i] = &cp
+			}
+		case llmtypes.DocumentContent:
+			p.SourceType = redaction.Text(p.SourceType)
+			p.MediaType = redaction.Text(p.MediaType)
+			p.Data = redaction.Text(p.Data)
+			p.Title = redaction.Text(p.Title)
+			p.Context = redaction.Text(p.Context)
+			parts[i] = p
+		case *llmtypes.DocumentContent:
+			if p != nil {
+				cp := *p
+				cp.SourceType = redaction.Text(cp.SourceType)
+				cp.MediaType = redaction.Text(cp.MediaType)
+				cp.Data = redaction.Text(cp.Data)
+				cp.Title = redaction.Text(cp.Title)
+				cp.Context = redaction.Text(cp.Context)
+				parts[i] = &cp
+			}
+		case llmtypes.ToolCall:
+			p.ID = redaction.Text(p.ID)
+			p.Type = redaction.Text(p.Type)
+			p.ThoughtSignature = redaction.Text(p.ThoughtSignature)
+			if p.FunctionCall != nil {
+				fn := *p.FunctionCall
+				fn.Name = redaction.Text(fn.Name)
+				fn.Arguments = redaction.Text(fn.Arguments)
+				p.FunctionCall = &fn
+			}
+			parts[i] = p
+		case *llmtypes.ToolCall:
+			if p != nil {
+				cp := *p
+				cp.ID = redaction.Text(cp.ID)
+				cp.Type = redaction.Text(cp.Type)
+				cp.ThoughtSignature = redaction.Text(cp.ThoughtSignature)
+				if cp.FunctionCall != nil {
+					fn := *cp.FunctionCall
+					fn.Name = redaction.Text(fn.Name)
+					fn.Arguments = redaction.Text(fn.Arguments)
+					cp.FunctionCall = &fn
+				}
+				parts[i] = &cp
+			}
+		case llmtypes.ToolCallResponse:
+			p.ToolCallID = redaction.Text(p.ToolCallID)
+			p.Name = redaction.Text(p.Name)
+			p.Content = redaction.Text(p.Content)
+			if len(p.Images) > 0 {
+				imgs := make([]llmtypes.ImageContent, len(p.Images))
+				for j, img := range p.Images {
+					imgs[j] = redactCrewOfflineImage(img)
+				}
+				p.Images = imgs
+			}
+			parts[i] = p
+		case *llmtypes.ToolCallResponse:
+			if p != nil {
+				cp := *p
+				cp.ToolCallID = redaction.Text(cp.ToolCallID)
+				cp.Name = redaction.Text(cp.Name)
+				cp.Content = redaction.Text(cp.Content)
+				if len(cp.Images) > 0 {
+					imgs := make([]llmtypes.ImageContent, len(cp.Images))
+					for j, img := range cp.Images {
+						imgs[j] = redactCrewOfflineImage(img)
+					}
+					cp.Images = imgs
+				}
+				parts[i] = &cp
+			}
+		case string:
+			parts[i] = redaction.Text(p)
+		case map[string]any, []any:
+			parts[i] = cloneAndRedactCrewOfflineValue(p)
+		case nil:
+			parts[i] = nil
+		default:
+			// Unknown ContentPart concrete type: fall back to generic JSON-tree redaction so
+			// newly introduced llmtypes parts can never bypass redaction.
+			return llmtypes.MessageContent{}, false
+		}
+	}
+	out.Parts = parts
+	return out, true
+}
+
+func cloneAndRedactCrewOfflineValue(v any) any {
+	switch value := v.(type) {
+	case string:
+		return redaction.Text(value)
+	case map[string]any:
+		cp := make(map[string]any, len(value))
+		for k, x := range value {
+			cp[k] = cloneAndRedactCrewOfflineValue(x)
+		}
+		return cp
+	case []any:
+		cp := make([]any, len(value))
+		for i, x := range value {
+			cp[i] = cloneAndRedactCrewOfflineValue(x)
+		}
+		return cp
+	default:
+		return v
+	}
+}
+
 func crewOfflineRedactedLine(raw []byte) ([]byte, error) {
 	key := sha256.Sum256(raw)
 	crewOfflineRedacted.Lock()
@@ -86,26 +273,7 @@ func crewOfflineRedactedLine(raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(line) <= crewOfflineRedactedMaxItemSize {
-		crewOfflineRedacted.Lock()
-		if _, dup := crewOfflineRedacted.lines[key]; !dup {
-			for len(crewOfflineRedacted.order) > 0 && crewOfflineRedacted.bytes+len(line) > crewOfflineRedactedBudget {
-				oldest := crewOfflineRedacted.order[0]
-				crewOfflineRedacted.order = crewOfflineRedacted.order[1:]
-				if evicted, exists := crewOfflineRedacted.lines[oldest]; exists {
-					delete(crewOfflineRedacted.lines, oldest)
-					crewOfflineRedacted.bytes -= len(evicted)
-				}
-			}
-			if crewOfflineRedacted.bytes < 0 {
-				crewOfflineRedacted.bytes = 0
-			}
-			crewOfflineRedacted.lines[key] = line
-			crewOfflineRedacted.order = append(crewOfflineRedacted.order, key)
-			crewOfflineRedacted.bytes += len(line)
-		}
-		crewOfflineRedacted.Unlock()
-	}
+	storeCrewOfflineRedactedLine(key, line)
 	return line, nil
 }
 
@@ -195,16 +363,153 @@ func crewOfflineAppJournal(roots crewroot.Roots, record ProductConversationRecor
 }
 
 func crewOfflineAppJournalWithStamp(roots crewroot.Roots, record ProductConversationRecord, history []llmtypes.MessageContent, sourceStamp string) (string, error) {
+	return crewOfflineAppJournalWithStampAndRawSliceDigest(roots, record, history, sourceStamp, "")
+}
+
+func rawHistoryMessageIsSystem(raw json.RawMessage) bool {
+	var header struct {
+		Role llmtypes.ChatMessageType `json:"Role"`
+	}
+	if err := json.Unmarshal(raw, &header); err != nil {
+		return false
+	}
+	return header.Role == llmtypes.ChatMessageTypeSystem
+}
+
+// crewOfflineAppJournalFromRawHistory hashes covered raw JSON message slices
+// in place and unmarshals/redacts only newly appended tail messages, avoiding
+// full-history decode and re-marshal on every completed turn.
+func crewOfflineAppJournalFromRawHistory(roots crewroot.Roots, record ProductConversationRecord, rawHistory []json.RawMessage, sourceStamp string) (string, error) {
+	started := time.Now()
+	dir, path, err := crewOfflineAppJournalDir(roots, record)
+	if err != nil {
+		return "", err
+	}
+	if st, err := os.Lstat(path); err == nil {
+		if !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("private source journal changed")
+		}
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+
+	nonSysRaw := make([]json.RawMessage, 0, len(rawHistory))
+	for _, item := range rawHistory {
+		if rawHistoryMessageIsSystem(item) {
+			continue
+		}
+		nonSysRaw = append(nonSysRaw, item)
+	}
+
+	statePath := filepath.Join(dir, "source.json")
+	var seen crewOfflineAppSource
+	hasStateFile := false
+	if b, e := os.ReadFile(statePath); e == nil {
+		hasStateFile = true
+		if json.Unmarshal(b, &seen) != nil || seen.Size < 0 {
+			return "", fmt.Errorf("private source journal changed")
+		}
+	} else if !os.IsNotExist(e) {
+		return "", e
+	}
+
+	fallbackReason := "cold"
+	if hasStateFile && seen.SourceRawSliceDigest == "" {
+		fallbackReason = "upgrade_digest"
+	} else if hasStateFile && len(nonSysRaw) < seen.SourceMsgCount {
+		fallbackReason = "shrunk"
+	}
+
+	if hasStateFile && seen.SourceRawSliceDigest != "" && seen.SourceMsgCount >= 0 && len(nonSysRaw) >= seen.SourceMsgCount {
+		h := sha256.New()
+		for i := 0; i < seen.SourceMsgCount; i++ {
+			h.Write(nonSysRaw[i])
+			h.Write([]byte{'\n'})
+		}
+		if hex.EncodeToString(h.Sum(nil)) == seen.SourceRawSliceDigest {
+			if len(nonSysRaw) == seen.SourceMsgCount {
+				if sourceStamp != "" && seen.SourceStamp != sourceStamp {
+					seen.SourceStamp = sourceStamp
+					if state, mErr := json.Marshal(seen); mErr == nil {
+						_ = crewOfflineAppWrite(dir, statePath, state)
+					}
+				}
+				return path, nil
+			}
+			var tailBuf bytes.Buffer
+			newLines := make([]string, 0, len(nonSysRaw)-seen.SourceMsgCount)
+			for i := seen.SourceMsgCount; i < len(nonSysRaw); i++ {
+				var msg llmtypes.MessageContent
+				if uErr := json.Unmarshal(nonSysRaw[i], &msg); uErr != nil {
+					return "", uErr
+				}
+				h.Write(nonSysRaw[i])
+				h.Write([]byte{'\n'})
+				line, rErr := crewOfflineRedactedMessageLine(nonSysRaw[i], msg)
+				if rErr != nil {
+					return "", rErr
+				}
+				start := tailBuf.Len()
+				tailBuf.Write(line)
+				tailBuf.WriteByte('\n')
+				newLines = append(newLines, crewOfflineAppDigest(tailBuf.Bytes()[start:])[:16])
+			}
+			tail := tailBuf.Bytes()
+			if err := crewOfflineAppAppendTail(path, record.ConversationKey, tail); err != nil {
+				return "", err
+			}
+			updated := crewOfflineAppSource{
+				Size:                 seen.Size + len(tail),
+				Lines:                append(seen.Lines, newLines...),
+				SourceStamp:          sourceStamp,
+				SourceMsgCount:       len(nonSysRaw),
+				SourceRawSliceDigest: hex.EncodeToString(h.Sum(nil)),
+			}
+			state, mErr := json.Marshal(updated)
+			if mErr != nil {
+				return "", mErr
+			}
+			if err = crewOfflineAppWrite(dir, statePath, state); err != nil {
+				return "", err
+			}
+			log.Printf("[AGENT_OFFLINE_COPY] key=%s event=journal_sync mode=incremental total=%d reused=%d appended=%d elapsed_ms=%d",
+				record.ConversationKey, len(nonSysRaw), seen.SourceMsgCount, len(nonSysRaw)-seen.SourceMsgCount, time.Since(started).Milliseconds())
+			return path, nil
+		}
+		fallbackReason = "prefix_changed"
+	}
+
+	h := sha256.New()
+	history := make([]llmtypes.MessageContent, 0, len(nonSysRaw))
+	for _, item := range nonSysRaw {
+		var msg llmtypes.MessageContent
+		if uErr := json.Unmarshal(item, &msg); uErr != nil {
+			return "", uErr
+		}
+		h.Write(item)
+		h.Write([]byte{'\n'})
+		history = append(history, msg)
+	}
+	rawSliceDigest := hex.EncodeToString(h.Sum(nil))
+	outPath, err := crewOfflineAppJournalWithStampAndRawSliceDigest(roots, record, history, sourceStamp, rawSliceDigest)
+	if err == nil {
+		log.Printf("[AGENT_OFFLINE_COPY] key=%s event=journal_sync mode=full reason=%s total=%d reused=0 elapsed_ms=%d",
+			record.ConversationKey, fallbackReason, len(nonSysRaw), time.Since(started).Milliseconds())
+	}
+	return outPath, err
+}
+
+func crewOfflineAppJournalWithStampAndRawSliceDigest(roots crewroot.Roots, record ProductConversationRecord, history []llmtypes.MessageContent, sourceStamp, rawSliceDigest string) (string, error) {
 	dir, path, err := crewOfflineAppJournalDir(roots, record)
 	if err != nil {
 		return "", err
 	}
 	var journalBytes int64
 	if st, err := os.Lstat(path); err == nil {
-		journalBytes = st.Size()
 		if !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 {
 			return "", fmt.Errorf("private source journal changed")
 		}
+		journalBytes = st.Size()
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
@@ -271,7 +576,7 @@ func crewOfflineAppJournalWithStamp(roots crewroot.Roots, record ProductConversa
 					}
 					h.Write(rawMsg)
 					h.Write([]byte{'\n'})
-					line, rErr := crewOfflineRedactedLine(rawMsg)
+					line, rErr := crewOfflineRedactedMessageLine(rawMsg, nonSys[i])
 					if rErr != nil {
 						return "", rErr
 					}
@@ -285,11 +590,12 @@ func crewOfflineAppJournalWithStamp(roots crewroot.Roots, record ProductConversa
 					return "", err
 				}
 				updated := crewOfflineAppSource{
-					Size:            seen.Size + len(tail),
-					Lines:           append(seen.Lines, newLines...),
-					SourceStamp:     sourceStamp,
-					SourceMsgCount:  len(nonSys),
-					SourceRawDigest: hex.EncodeToString(h.Sum(nil)),
+					Size:                 seen.Size + len(tail),
+					Lines:                append(seen.Lines, newLines...),
+					SourceStamp:          sourceStamp,
+					SourceMsgCount:       len(nonSys),
+					SourceRawDigest:      hex.EncodeToString(h.Sum(nil)),
+					SourceRawSliceDigest: rawSliceDigest,
 				}
 				state, mErr := json.Marshal(updated)
 				if mErr != nil {
@@ -330,14 +636,15 @@ func crewOfflineAppJournalWithStamp(roots crewroot.Roots, record ProductConversa
 	if len(tail) == 0 {
 		// Persist source stamp and incremental metadata when upgrading legacy source.json
 		// so subsequent unchanged syncs hit the stat gate.
-		if (sourceStamp != "" && seen.SourceStamp != sourceStamp) || seen.SourceRawDigest == "" {
+		if (sourceStamp != "" && seen.SourceStamp != sourceStamp) || seen.SourceRawDigest == "" || (rawSliceDigest != "" && seen.SourceRawSliceDigest != rawSliceDigest) {
 			updated := crewOfflineAppSource{
-				Size:            len(raw),
-				Digest:          crewOfflineAppDigest(raw),
-				Lines:           lines,
-				SourceStamp:     sourceStamp,
-				SourceMsgCount:  msgCount,
-				SourceRawDigest: rawDigest,
+				Size:                 len(raw),
+				Digest:               crewOfflineAppDigest(raw),
+				Lines:                lines,
+				SourceStamp:          sourceStamp,
+				SourceMsgCount:       msgCount,
+				SourceRawDigest:      rawDigest,
+				SourceRawSliceDigest: rawSliceDigest,
 			}
 			if state, mErr := json.Marshal(updated); mErr == nil {
 				_ = crewOfflineAppWrite(dir, statePath, state)
@@ -349,12 +656,13 @@ func crewOfflineAppJournalWithStamp(roots crewroot.Roots, record ProductConversa
 		return "", err
 	}
 	state, err := json.Marshal(crewOfflineAppSource{
-		Size:            len(raw),
-		Digest:          crewOfflineAppDigest(raw),
-		Lines:           lines,
-		SourceStamp:     sourceStamp,
-		SourceMsgCount:  msgCount,
-		SourceRawDigest: rawDigest,
+		Size:                 len(raw),
+		Digest:               crewOfflineAppDigest(raw),
+		Lines:                lines,
+		SourceStamp:          sourceStamp,
+		SourceMsgCount:       msgCount,
+		SourceRawDigest:      rawDigest,
+		SourceRawSliceDigest: rawSliceDigest,
 	})
 	if err != nil {
 		return "", err
@@ -447,12 +755,13 @@ func crewOfflineAppStamp(tail []byte, at time.Time) []byte {
 }
 
 type crewOfflineAppSource struct {
-	Size            int      `json:"size"`
-	Digest          string   `json:"digest"`
-	Lines           []string `json:"lines,omitempty"`
-	SourceStamp     string   `json:"source_stamp,omitempty"`
-	SourceMsgCount  int      `json:"source_msg_count,omitempty"`
-	SourceRawDigest string   `json:"source_raw_digest,omitempty"`
+	Size                 int      `json:"size"`
+	Digest               string   `json:"digest"`
+	Lines                []string `json:"lines,omitempty"`
+	SourceStamp          string   `json:"source_stamp,omitempty"`
+	SourceMsgCount       int      `json:"source_msg_count,omitempty"`
+	SourceRawDigest      string   `json:"source_raw_digest,omitempty"`
+	SourceRawSliceDigest string   `json:"source_raw_slice_digest,omitempty"`
 }
 
 // crewOfflineAppLineHashes returns a short hash per journal line (each line ends in '\n').
