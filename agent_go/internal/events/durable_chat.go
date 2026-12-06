@@ -33,6 +33,7 @@ var durableChatEventTypes = map[string]bool{
 	"blocking_human_feedback":      true,
 	"context_cancelled":            true, //nolint:misspell // Wire contract.
 	"coding_agent_background_task": true,
+	"coding_agent_plan":            true,
 	"coding_agent_question":        true,
 	"coding_agent_native_activity": true,
 	"context_compaction":           true,

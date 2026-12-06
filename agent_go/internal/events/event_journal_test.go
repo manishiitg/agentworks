@@ -185,6 +185,27 @@ func TestLiveInputConfirmationSurvivesChatJournalRestore(t *testing.T) {
 	}
 }
 
+// Regression test for #6051: coding_agent_plan must enter the durable chat journal
+// so paired/watched teammate relay reads (ReadDurableChatPage) and reloads keep the live TodoBar.
+func TestCodingAgentPlanSurvivesChatJournalRestore(t *testing.T) {
+	journal, err := OpenSQLiteEventJournal(filepath.Join(t.TempDir(), "events.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := NewEventStore(10)
+	defer store.Stop()
+	store.SetDurableJournal(journal)
+	classifyInteractiveTestSession(t, store, "chat")
+	event := Event{ID: "plan-1", Type: "coding_agent_plan", Timestamp: time.Now()}
+	if err := store.AddEventChecked("chat", event); err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.ReadDurableChatPage("chat", DurableEventPageOptions{Limit: 10})
+	if err != nil || len(page.Events) != 1 || page.Events[0].ID != event.ID || page.Events[0].Type != "coding_agent_plan" {
+		t.Fatalf("coding_agent_plan was not durable: %+v err=%v", page, err)
+	}
+}
+
 func TestSessionPersistenceClassificationIsImmutableAndPrecedesEvents(t *testing.T) {
 	store := NewEventStore(100)
 	defer store.Stop()

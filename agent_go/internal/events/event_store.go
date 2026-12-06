@@ -95,6 +95,7 @@ var STRUCTURAL_EVENTS = map[string]bool{
 	"blocking_human_feedback":      true,
 	"context_cancelled":            true, //nolint:misspell // Event schema uses the British spelling.
 	"coding_agent_background_task": true,
+	"coding_agent_plan":            true,
 	"coding_agent_question":        true,
 	"context_compaction":           true,
 	"conversation_end":             true,
