@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, GitFork, MoreHorizontal, Sparkles } from 'lucide-react'
+import { ArrowLeft, Sparkles } from 'lucide-react'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { AskToPairButton } from './PairButton'
 import { WorkContextChip } from './WorkContextChip'
@@ -43,8 +42,8 @@ export function useTeammateChatIdentity(tabId?:string|null) {
 
 export type TeammateChatIdentityData = NonNullable<ReturnType<typeof useTeammateChatIdentity>>
 
-/** Pure identity header for a teammate's agent (owner, 6 Dec, #6003/#6012): back, avatar + never-squished name +
- * short status/subline, and conflict overlap chip only. Pair and More actions sit in the composer bar. */
+/** Pure identity header for a teammate's agent (owner, 6 Dec, #6003/#6012/#6014): back, avatar + never-squished name +
+ * short status/subline, and conflict overlap chip only. Catch up · Pair · Fork sit right above the chat input. */
 export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  const identity=useTeammateChatIdentity(tabId)
  const tabs=useChatStore(state=>state.chatTabs)
@@ -69,51 +68,26 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  </div>
 }
 
-/** Composer-mounted teammate actions (#6012): Pair + compact upward "..." menu (Catch me up, Fork to my Mac),
- * matching the owner's own chat where Pair lives in the composer bar. */
+/** Flat Catch up · Pair · Fork action strip matching TeamSidebarRowActions, rendered right above the chat input (#6014). */
 export function TeammateComposerActions({tabId,identity}:{tabId:string;identity:TeammateChatIdentityData}) {
- const [menuOpen,setMenuOpen]=useState(false)
- const [forkOpen,setForkOpen]=useState(false)
- const menuRef=useRef<HTMLDivElement|null>(null)
- useEffect(()=>{setMenuOpen(false);setForkOpen(false)},[tabId])
- useEffect(()=>{
-  if(!menuOpen)return
-  const onDown=(event:MouseEvent)=>{if(menuRef.current&&!menuRef.current.contains(event.target as Node))setMenuOpen(false)}
-  const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setMenuOpen(false)}
-  document.addEventListener('mousedown',onDown)
-  document.addEventListener('keydown',onKey)
-  return()=>{document.removeEventListener('mousedown',onDown);document.removeEventListener('keydown',onKey)}
- },[menuOpen])
- const canPair=!identity.canPairWrite&&identity.inTeam&&!identity.terminal&&Boolean(identity.ask.target)&&Boolean(identity.agentId)
  const canCatchUp=!identity.hidden&&identity.readable&&Boolean(identity.ask.address)
- const canMore=canCatchUp||Boolean(identity.fork)
- if(!canPair&&!canMore)return null
+ const canPair=!identity.canPairWrite&&identity.inTeam&&!identity.terminal&&Boolean(identity.ask.target)&&Boolean(identity.agentId)
+ const canFork=Boolean(identity.fork)
+ if(!canCatchUp&&!canPair&&!canFork)return null
  const catchMeUp=()=>{
-  setMenuOpen(false)
   if(!identity.own.length||!identity.ask.target||!identity.ask.address){
-   useChatStore.getState().addToast('Add one of your own agents to this Team to use Catch me up.','info')
+   useChatStore.getState().addToast('Add one of your own agents to this Team to use Catch up.','info')
    return
   }
   window.dispatchEvent(new CustomEvent(CATCH_ME_UP_EVENT,{detail:{tabId}}))
  }
  return <>
+  {canCatchUp&&<button type="button" onClick={catchMeUp} aria-label={`Catch up on ${identity.name}`} title={identity.own.length?`Have your own agent summarize ${identity.person}'s ${identity.name} without interrupting it`:'Add one of your own agents to this Team to use Catch up'} className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+   <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0"/>
+   <span>Catch up</span>
+  </button>}
   {canPair&&identity.ask.target&&identity.agentId&&<AskToPairButton compact target={identity.ask.target} agentId={identity.agentId} ownerName={identity.person} request={identity.pairRequest}/>}
-  {canMore&&<div ref={menuRef} className="relative shrink-0">
-   <button type="button" aria-label={`More actions for ${identity.name}`} title="More actions" aria-haspopup="menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(v=>!v)} className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-    <MoreHorizontal className="h-3.5 w-3.5"/>
-   </button>
-   {menuOpen&&<div role="menu" aria-label={`Actions for ${identity.name}`} className="absolute bottom-full right-0 z-50 mb-1 w-48 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-lg">
-    {canCatchUp&&<button type="button" role="menuitem" onClick={catchMeUp} className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-muted">
-     <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-primary"/>
-     <span>Catch me up</span>
-    </button>}
-    {identity.fork&&<button type="button" role="menuitem" aria-label={`Fork ${identity.name} to my Mac`} onClick={()=>{setMenuOpen(false);setForkOpen(true)}} className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-muted">
-     <GitFork aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground"/>
-     <span>Fork to my Mac</span>
-    </button>}
-   </div>}
-  </div>}
-  {identity.fork&&<ForkTeammateAgent hideTrigger externalOpen={forkOpen} onExternalOpenChange={setForkOpen} target={identity.fork.target} agent={identity.fork.agent} name={identity.name}/>}
+  {identity.fork&&<ForkTeammateAgent target={identity.fork.target} agent={identity.fork.agent} name={identity.name} label="Fork" size="xs"/>}
  </>
 }
 
