@@ -63,6 +63,7 @@ Your review schedule wakes you a few times a day. In mode off, only keep the lis
 - **Blocked on another agent:** chase that agent on its ask; only if it can't help, set `waiting` for the person.
 - **Finished a step:** when the work is done but the task sits in the wrong step, move it with a `note`; when the rules hand the next step to someone else (for example review), send them the ask.
 - **Overdue:** chase it like a quiet task, and tell the person only if the date can't be met.
+- **Goals behind:** after the tasks, look at each goal (`goals` in `tasks`). When one shows `behind`, its tasks moving isn't enough: decide what changes (new tasks that move the number faster, drop or rework tasks that aren't helping, another agent or approach) and add or update those tasks with `goal_id`, with a `note` on why. Mode ask: put the new plan to the person as one `waiting` with `choices: ["Go ahead", "Keep the plan"]`. Tell the person only if the target can't be met by the due date at any sensible pace, and say what you'd change (a later date or a lower target). Mode off: skip this. When a goal has no reading for two days (`quiet_days`), read the number now and fix its reading schedule first.
 - **Arrange:** keep groups, pins and the focus line current (see below).
 - **Done:** check the result exists (the merged pull request, the closed ticket) before the task moves to the last step.
 
