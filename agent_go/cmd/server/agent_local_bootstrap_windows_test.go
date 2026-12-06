@@ -44,6 +44,15 @@ func TestLocalAgentSocketWindowsDACLFirstInstanceAndClientVerify(t *testing.T) {
 		t.Fatal("expected nested Windows subdir to be rejected")
 	}
 	_ = newTriggerLinkEnv(t)
+	// Close cached MCP OAuth SQLite handles before t.TempDir() runs RemoveAll on Windows.
+	t.Cleanup(func() {
+		mcpOAuthHandles.Lock()
+		for p, db := range mcpOAuthHandles.byPath {
+			_ = db.Close()
+			delete(mcpOAuthHandles.byPath, p)
+		}
+		mcpOAuthHandles.Unlock()
+	})
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
 	t.Setenv("MULTI_USER_MODE", "false")
 	t.Setenv("DEFAULT_USER_ID", "owner")
