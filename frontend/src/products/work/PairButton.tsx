@@ -495,11 +495,13 @@ export function AskToPairButton({
   agentId,
   ownerName,
   request,
+  compact = false,
 }: {
   target: TeamTarget
   agentId: string
   ownerName: string
   request?: TeamPairRequest
+  compact?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [note, setNote] = useState('')
@@ -538,9 +540,13 @@ export function AskToPairButton({
       const trigger = btnRef.current?.getBoundingClientRect()
       const panel = panelRef.current?.getBoundingClientRect()
       if (trigger && panel) {
+        const preferTop = trigger.bottom + 6 + panel.height > window.innerHeight - 12
+        const top = preferTop
+          ? Math.max(12, trigger.top - panel.height - 6)
+          : Math.min(trigger.bottom + 6, Math.max(12, window.innerHeight - panel.height - 12))
         setPosition({
           left: Math.max(12, Math.min(trigger.right - panel.width, window.innerWidth - panel.width - 12)),
-          top: trigger.bottom + 6,
+          top,
         })
       }
     }
@@ -586,14 +592,22 @@ export function AskToPairButton({
         onClick={() => setOpen(v => !v)}
         aria-expanded={open}
         aria-haspopup="dialog"
-        className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-          isPending
-            ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300'
-            : 'border-border bg-background text-foreground hover:bg-muted'
-        }`}
+        aria-label={isPending ? `Pair requested with ${ownerName}` : `Ask ${ownerName} to pair`}
+        title={isPending ? `Waiting for ${ownerName} to approve Pair` : `Ask ${ownerName} to pair in this chat`}
+        className={compact
+          ? `inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              isPending
+                ? 'bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`
+          : `inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              isPending
+                ? 'border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300'
+                : 'border-border bg-background text-foreground hover:bg-muted'
+            }`}
       >
         <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
-        <span>{isPending ? 'Pair requested' : isDeclined ? 'Not now · Ask again' : 'Ask to pair'}</span>
+        <span>{compact ? (isPending ? 'Pair requested' : 'Pair') : isPending ? 'Pair requested' : isDeclined ? 'Not now · Ask again' : 'Ask to pair'}</span>
       </button>
 
       {open && createPortal(
