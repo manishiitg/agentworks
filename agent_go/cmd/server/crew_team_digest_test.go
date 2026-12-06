@@ -600,3 +600,83 @@ func TestCrewTeamDigestBriefingJSONAndDecisions(t *testing.T) {
 		t.Fatalf("unexpected recent decisions: %+v", decisions)
 	}
 }
+
+// #6020: agents shared only with chosen people must never be counted or read into the whole-Team digest.
+func TestTeamDigestExcludesChosenAudienceAgents(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"creator","products":["work"]},
+		{"id":"u-asha","username":"asha","role":"creator","products":["work"]},
+		{"id":"u-ravi","username":"ravi","role":"creator","products":["work"]}
+	]}`)
+	const project = "proj-digest-chosen-audience"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project}); err != nil {
+		t.Fatal(err)
+	}
+	team := crewTeam{
+		ProjectID: project,
+		Name:      "Example Team",
+		OwnerID:   "owner",
+		On:        true,
+		People: []crewTeamPerson{
+			{UserID: "u-asha"},
+			{UserID: "u-ravi"},
+		},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"asha-whole":  {ID: "asha-whole", OwnerID: "u-asha", Tab: "t1", ChatKey: project + ":chat:t1", Name: "Public helper", Place: "mac", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
+			"ravi-chosen": {ID: "ravi-chosen", OwnerID: "u-ravi", Tab: "t2", ChatKey: project + ":chat:t2", Name: "Chosen only", Place: "mac", InTeam: true, Rule: crewTeamAgentRule{Audience: crewTeamAudienceChosen, People: []string{"owner"}, ChatShare: crewChatShareLive}},
+		},
+	}
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	counts := crewTeamDigestCountsOf(team)
+	if counts.WholeChat != 1 || counts.SummariesOnly != 0 || counts.Private != 0 {
+		t.Fatalf("chosen-audience agent must not be counted in whole-Team digest: %+v", counts)
+	}
+
+	origRead := crewTeamDigestSyncedChatFn
+	t.Cleanup(func() { crewTeamDigestSyncedChatFn = origRead })
+	now := time.Now().UTC()
+	recentAt := now.Add(-10 * time.Minute)
+	crewTeamDigestSyncedChatFn = func(tm crewTeam, reg crewTeamRegisteredAgent) (crewTeamChatLines, error) {
+		if reg.ID == "ravi-chosen" {
+			t.Fatalf("whole-Team digest MUST NEVER read chosen-audience agent %s", reg.ID)
+		}
+		return crewTeamChatLines{turns: []crewTeamChatTurn{{at: recentAt, asked: "Ship fix", reply: "Merged"}}}, nil
+	}
+
+	people := []crewTeamAgentsPerson{
+		{UserID: "u-asha", Name: "Asha", MacOn: true, Agents: []crewTeamAgent{{ID: "asha-whole", Name: "Public helper", Tab: "t1", ChatKey: project + ":chat:t1", Place: "mac", InTeam: true, Address: "agent:asha/t1", lastWorkedAt: recentAt}}},
+		{UserID: "u-ravi", Name: "Ravi", MacOn: true, Agents: []crewTeamAgent{{ID: "ravi-chosen", Name: "Chosen only", Tab: "t2", ChatKey: project + ":chat:t2", Place: "mac", InTeam: true, Address: "agent:ravi/t2", lastWorkedAt: recentAt}}},
+	}
+	collected, _, agentsRead, turnsRead, skippedPrivate, _ := collectCrewTeamDigestInputs(context.Background(), team, people, now.Add(-time.Hour), now, "dg-chosen")
+	if agentsRead != 1 || turnsRead != 1 || skippedPrivate != 1 || len(collected) != 1 || collected[0].UserID != "u-asha" {
+		t.Fatalf("expected only whole-team agent read and chosen-audience skipped: agentsRead=%d turnsRead=%d skippedPrivate=%d collected=%+v", agentsRead, turnsRead, skippedPrivate, collected)
+	}
+}
+
+// #6020: scheduled digest runs must be skipped when paused, switched to another mode, owned by another Mac member,
+// or already running, while manual Run now stays allowed.
+func TestTeamDigestScheduledRunGuard(t *testing.T) {
+	const project = "proj-digest-sched-guard"
+	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: false, ScheduleMode: "mac", RunnerUserID: "u-a"}); reason != "digest_disabled" {
+		t.Fatalf("paused digest should skip with digest_disabled, got %q", reason)
+	}
+	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: true, ScheduleMode: "online"}); reason != "schedule_mode_changed" {
+		t.Fatalf("mode mismatch should skip with schedule_mode_changed, got %q", reason)
+	}
+	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: true, ScheduleMode: "mac", RunnerUserID: "u-b"}); reason != "not_schedule_owner" {
+		t.Fatalf("wrong Mac owner should skip with not_schedule_owner, got %q", reason)
+	}
+	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: true, ScheduleMode: "mac", RunnerUserID: "u-a"}); reason != "" {
+		t.Fatalf("matching enabled Mac owner should be allowed, got %q", reason)
+	}
+	crewTeamDigestCancel.Store(project, crewTeamCatchUpCancelEntry{cancel: func() {}})
+	t.Cleanup(func() { crewTeamDigestCancel.Delete(project) })
+	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: true, ScheduleMode: "mac", RunnerUserID: "u-a"}); reason != "already_running" {
+		t.Fatalf("concurrent scheduled run should skip with already_running, got %q", reason)
+	}
+}
