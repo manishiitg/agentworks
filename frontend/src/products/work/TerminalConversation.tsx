@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { TeammateAsk } from './TeamAgentAsk'
+import { rankOwnAskAgents } from './TeammateChatIdentity'
+import { useAuthStore } from '../../stores/useAuthStore'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { WorkContextChip } from './WorkContextChip'
 import { teamRequest, teamFailure, useTeamTab, type TeamTarget } from './teamApi'
@@ -130,6 +132,7 @@ export function TerminalConversationHeader({ selection, close }: { selection: Te
 export function TerminalConversation({ selection }: { selection: TerminalConversationSelection }) {
   const { team: { view, error }, agent, reachable, hidden, privateLine, place, state, purpose, examples, workContext } = useNativeIdentity(selection)
   const name = agent?.name || selection.agent.name
+  const viewer = useAuthStore(state => state.user?.id)
   const address = reachable?.address || agent?.address || (selection.owner ? selection.agent.address : undefined)
   const enabled = selection.owner ? !!address : !!view?.team.on && !!reachable && !error
   // The chat lives on its Mac: when that Mac is offline there is nothing to read, so say so instead of a failed load.
@@ -164,7 +167,7 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
         </div>
       </div>
     )}
-    <TeammateAsk target={selection.target} address={address} name={name} where={place} online={online} enabled={enabled} agent={{cli:reachable?.cli||agent?.cli,engine:reachable?.engine||agent?.engine,model_id:reachable?.model_id||agent?.model_id,reasoning_effort:reachable?.reasoning_effort||agent?.reasoning_effort}} scope={`${selection.identity}:${selection.target.connection}:${selection.target.project}:${selection.agent.id}`}
+    <TeammateAsk target={selection.target} address={address} name={name} person={agent?.owner_name || reachable?.person || ''} self={selection.owner} own={selection.owner ? undefined : rankOwnAskAgents(view?.agents, viewer)} where={place} online={online} enabled={enabled} agent={{cli:reachable?.cli||agent?.cli,engine:reachable?.engine||agent?.engine,model_id:reachable?.model_id||agent?.model_id,reasoning_effort:reachable?.reasoning_effort||agent?.reasoning_effort}} scope={`${selection.identity}:${selection.target.connection}:${selection.target.project}:${selection.agent.id}`}
       note={hidden ? privateLine : offline ? `${place} is offline, so this chat can't be shown right now. It shows here again when it's back.` : undefined} />
   </section>
 }

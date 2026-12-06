@@ -630,13 +630,31 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
 
 export type OwnAskAgent={name:string;address:string;runtime:AskAgentRuntime;ready?:boolean;used?:boolean}
 
-/** Direct ask from the Team panel and terminal views (not a teammate's chat view): the message goes to the agent. */
-export function TeammateAsk({target,address,name,where,online,enabled,scope,agent,answersAbove,note}:{target?:TeamTarget;address?:string;name:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;answersAbove?:boolean;note?:string}) {
+function buildAskForMePrompt(person: string, name: string, address: string, question: string): string {
+ return `Ask ${person ? `${person}'s` : 'the'} agent ${name} this for me with your AgentWorks messages tool (action "ask", target ${address}), wait for its reply (read the returned inbox with action "read"), then give me its answer in plain words and say it came from ${name}. Don't do the work yourself. My question: ${question}`
+}
+
+/** Ask from the Team panel and terminal views (owner, 6 Dec, #6067: messages are for agents). Your own agent (self)
+ * is messaged directly. A teammate's agent is asked by one of your own In-team agents, which brings the answer back
+ * here; with none of yours in the Team, there is nothing to ask with. */
+export function TeammateAsk({target,address,name,person='',where,online,enabled,scope,agent,answersAbove,note,self=false,own=[]}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;answersAbove?:boolean;note?:string;self?:boolean;own?:OwnAskAgent[]}) {
  const offline=online===false
- const placeholder=offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers ${answersAbove?'in its chat above':'here'}.`
- const footerNote=!enabled?`You can't ask ${name} right now.`:offline?`${where.charAt(0).toUpperCase()}${where.slice(1)} is offline. Your message reaches it when it's back.`:undefined
- return <AgentAskThread target={target} address={address} label={`Ask ${name}`} scope={scope} thread="agent" enabled={enabled} sender={name} agent={agent} answersAbove={answersAbove} placeholder={placeholder} note={note}>
-  {footerNote}
+ if(self){
+  const placeholder=offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers ${answersAbove?'in its chat above':'here'}.`
+  const footerNote=!enabled?`You can't ask ${name} right now.`:offline?`${where.charAt(0).toUpperCase()}${where.slice(1)} is offline. Your message reaches it when it's back.`:undefined
+  return <AgentAskThread target={target} address={address} label={`Ask ${name}`} scope={scope} thread="agent" enabled={enabled} sender={name} agent={agent} answersAbove={answersAbove} placeholder={placeholder} note={note}>
+   {footerNote}
+  </AgentAskThread>
+ }
+ const helper=own[0]
+ if(!helper)return <div className={note?'flex min-h-0 flex-1 flex-col':''}>
+  {note&&<p role="note" className="flex flex-1 items-center justify-center px-4 py-3 text-center text-sm text-muted-foreground">{note}</p>}
+  <p role="status" className="mx-3 my-3 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-foreground">To ask {name}, share one of your own agents with this Team. Your agent asks it for you and brings back the answer.</p>
+ </div>
+ const chip=<span className="truncate px-1 text-[11px] text-muted-foreground" title={`Your ${helper.name} asks ${name} and brings back the answer`}>Your {helper.name} asks it for you</span>
+ return <AgentAskThread target={target} address={helper.address} label={`Ask ${name}`} scope={scope} thread={`relay:${helper.address}`} enabled={enabled&&!!address} sender={helper.name} chip={chip}
+  placeholder={offline?`Ask ${name}… (it answers when it's back online)`:`Ask ${name}…`} wrap={question=>buildAskForMePrompt(person,name,address||'',question)} note={note}>
+  {!enabled?`You can't ask ${name} right now.`:undefined}
  </AgentAskThread>
 }
 

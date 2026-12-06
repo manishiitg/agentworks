@@ -8,7 +8,7 @@ import { useChatStore } from '../../stores/useChatStore'
 import { ownerShortName } from '../../components/chat/chatTabName'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { openAppProduct } from '../../utils/appNavigation'
-import { teamAgentFor, useTeamTab, type WorkContext } from './teamApi'
+import { teamAgentFor, useTeamTab, type TeamTabAgent, type WorkContext } from './teamApi'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 
 export const CATCH_ME_UP_EVENT = 'agentworks:catch-me-up'
@@ -38,9 +38,15 @@ export function useTeammateChatIdentity(tabId?:string|null) {
   teamState:team,
   // Your own In-team agents in this Team, ranked with ready + used + idle + most-recently-active first
   // so Summarize never picks a never-used default Mac "Agent" tab (#5989, #6018).
-  own:(()=>{
+  own:rankOwnAskAgents(team.view?.agents,viewer)}
+}
+
+/** Your own In-team agents in a Team, ranked ready + used + idle + most recently active first, so a helper is never a
+ * never-used default Mac "Agent" tab (#5989, #6018). Shared by the teammate chat view and the Team panel ask (#6067). */
+export function rankOwnAskAgents(agents:TeamTabAgent[]|undefined,viewer?:string):{name:string;address:string;runtime:{cli?:string;engine?:string;model_id?:string;reasoning_effort?:string};ready:boolean;used:boolean}[] {
+
    const ownTabs=Object.values(useChatStore.getState?.()?.chatTabs||{}).filter(item=>item.metadata?.agentProfileTabCanWrite!==false&&(!viewer||!item.metadata?.agentProfileTabOwnerID||item.metadata.agentProfileTabOwnerID===viewer))
-   const ranked=(team.view?.agents||[]).filter(row=>row.mine&&row.in_team&&!!row.address&&row.kind!=='terminal').map(row=>{
+   const ranked=(agents||[]).filter(row=>row.mine&&row.in_team&&!!row.address&&row.kind!=='terminal').map(row=>{
     const suffix=row.key?.includes(':chat:')?row.key.slice(row.key.lastIndexOf(':chat:')):'';
     const matchedTab=ownTabs.find(item=>(row.key&&item.metadata?.agentProfileConversationKey===row.key)||(suffix&&item.metadata?.agentProfileConversationKey?.endsWith(suffix)))
     const tabAt=matchedTab?.lastAccessedAt||0
@@ -52,7 +58,6 @@ export function useTeammateChatIdentity(tabId?:string|null) {
    })
    ranked.sort((a,b)=>Number(b.ready)-Number(a.ready)||Number(b.used)-Number(a.used)||Number(b.idle)-Number(a.idle)||b.recentAt-a.recentAt)
    return ranked.map(({name,address,runtime,ready,used})=>({name,address,runtime,ready,used}))
-  })()}
 }
 
 export type TeammateChatIdentityData = NonNullable<ReturnType<typeof useTeammateChatIdentity>>
