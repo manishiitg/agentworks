@@ -106,6 +106,9 @@ func crewOnMacChannelReply(platform string) string {
 func crewPlace(owner, project string, b *crewroot.SyncBinding) string {
 	switch {
 	case b == nil && IsLocalMode():
+		if _, _, ok := directRemote.ActiveURL(); ok {
+			return "mac"
+		}
 		return "offline" // on this Mac, Reach off: not reached from the phone or the web (owner, 3 Nov)
 	case b == nil:
 		return "online"

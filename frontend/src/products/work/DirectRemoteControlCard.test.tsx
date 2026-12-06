@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DirectRemoteControlCard } from './DirectRemoteControlCard'
+import { DIRECT_REMOTE_CHANGED_EVENT } from './useCrewPanel'
 import { directRemoteApi, getLocalApiBaseUrl, type DirectRemoteStatusResponse } from '../../services/api'
 
 vi.mock('../../components/providers/ProvidersOverview', () => ({
@@ -243,19 +244,28 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
         host: 'amber-cedar-4821.trycloudflare.com',
       })
       const turnOnBtn = findButtonByText(host, 'Turn on Remote Control')
-      await act(async () => { turnOnBtn.click() })
+      const changedEvents: Event[] = []
+      const onChanged = (event: Event) => { changedEvents.push(event) }
+      window.addEventListener(DIRECT_REMOTE_CHANGED_EVENT, onChanged)
+      try {
+        await act(async () => { turnOnBtn.click() })
+        expect(changedEvents.length).toBe(1)
 
-      await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
-      expect(getStatusSpy).toHaveBeenCalledTimes(3)
+        await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+        expect(getStatusSpy).toHaveBeenCalledTimes(3)
 
-      // Turn off via the switch -> polling stops immediately.
-      const toggle = host.querySelector('button[role="switch"]') as HTMLButtonElement | null
-      expect(toggle).not.toBeNull()
-      await act(async () => { toggle!.click() })
+        // Turn off via the switch -> polling stops immediately and notifies panel.
+        const toggle = host.querySelector('button[role="switch"]') as HTMLButtonElement | null
+        expect(toggle).not.toBeNull()
+        await act(async () => { toggle!.click() })
+        expect(changedEvents.length).toBe(2)
 
-      const callsAfterStop = getStatusSpy.mock.calls.length
-      await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
-      expect(getStatusSpy).toHaveBeenCalledTimes(callsAfterStop)
+        const callsAfterStop = getStatusSpy.mock.calls.length
+        await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+        expect(getStatusSpy).toHaveBeenCalledTimes(callsAfterStop)
+      } finally {
+        window.removeEventListener(DIRECT_REMOTE_CHANGED_EVENT, onChanged)
+      }
     } finally {
       await act(async () => root.unmount())
       vi.useRealTimers()

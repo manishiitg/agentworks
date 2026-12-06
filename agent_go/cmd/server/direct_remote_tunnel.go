@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -38,6 +39,8 @@ const (
 	directRemoteStatusRefused     = "refused"
 
 	directRemotePolicyRefusal = "Direct links are disabled by your workspace policy. Sign in to your company server instead."
+
+	directRemoteDevicePersistInterval = 5 * time.Minute
 )
 
 var (
@@ -79,15 +82,20 @@ type directRemoteStartRequest struct {
 }
 
 type directRemotePersistedConfig struct {
-	Method         string `json:"method,omitempty"`
-	DomainURL      string `json:"domain_url,omitempty"`
-	DomainTokenEnc string `json:"domain_token_enc,omitempty"`
+	Enabled        bool                 `json:"enabled,omitempty"`
+	Method         string               `json:"method,omitempty"`
+	DomainURL      string               `json:"domain_url,omitempty"`
+	DomainTokenEnc string               `json:"domain_token_enc,omitempty"`
+	Devices        []directRemoteDevice `json:"devices,omitempty"`
 }
 
 type directRemoteManager struct {
 	mu          sync.Mutex
 	baseHandler http.Handler
 	backendPort int
+
+	configLoaded bool
+	autoStart    bool
 
 	status   string
 	method   string
@@ -107,7 +115,8 @@ type directRemoteManager struct {
 	tunnelCancel   context.CancelFunc
 	tailscaleUsed  bool
 
-	devices map[string]*directRemoteDevice
+	devices         map[string]*directRemoteDevice
+	deviceLastSaved map[string]time.Time
 	// Pending QR code IDs minted for direct remote so Stop() revokes them.
 	pendingCodeIDs map[string]string // codeID -> userID
 
@@ -124,10 +133,11 @@ var directRemote = newDirectRemoteManager()
 
 func newDirectRemoteManager() *directRemoteManager {
 	return &directRemoteManager{
-		status:         directRemoteStatusOff,
-		method:         directRemoteMethodInstant,
-		devices:        map[string]*directRemoteDevice{},
-		pendingCodeIDs: map[string]string{},
+		status:          directRemoteStatusOff,
+		method:          directRemoteMethodInstant,
+		devices:         map[string]*directRemoteDevice{},
+		deviceLastSaved: map[string]time.Time{},
+		pendingCodeIDs:  map[string]string{},
 	}
 }
 
@@ -195,10 +205,26 @@ func decryptDirectRemoteSecret(encoded string) (string, error) {
 	return sealbox.Open(key, encoded, nil)
 }
 
+func directRemoteDeviceExpired(d directRemoteDevice, now time.Time) bool {
+	ts := strings.TrimSpace(d.SeenAt)
+	if ts == "" {
+		ts = strings.TrimSpace(d.SignedIn)
+	}
+	if ts == "" {
+		return false
+	}
+	parsed, err := time.Parse(time.RFC3339, ts)
+	if err != nil {
+		return false
+	}
+	return now.Sub(parsed) > sessionLifetime
+}
+
 func (m *directRemoteManager) loadConfigLocked() {
-	if m.domainURL != "" || m.domainToken != "" {
+	if m.configLoaded {
 		return
 	}
+	m.configLoaded = true
 	cfgPath, err := directRemoteConfigPath()
 	if err != nil {
 		return
@@ -211,15 +237,29 @@ func (m *directRemoteManager) loadConfigLocked() {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return
 	}
+	m.autoStart = cfg.Enabled
 	if validDirectRemoteMethod(cfg.Method) && m.status == directRemoteStatusOff {
 		m.method = cfg.Method
 	}
-	if cfg.DomainURL != "" {
+	if cfg.DomainURL != "" && m.domainURL == "" {
 		m.domainURL = cfg.DomainURL
 	}
-	if cfg.DomainTokenEnc != "" {
+	if cfg.DomainTokenEnc != "" && m.domainToken == "" {
 		if pt, err := decryptDirectRemoteSecret(cfg.DomainTokenEnc); err == nil {
 			m.domainToken = pt
+		}
+	}
+	now := time.Now().UTC()
+	for _, d := range cfg.Devices {
+		if strings.TrimSpace(d.ID) == "" || sessionRevoked(d.ID) || directRemoteDeviceExpired(d, now) {
+			continue
+		}
+		if _, exists := m.devices[d.ID]; !exists {
+			copyDev := d
+			m.devices[d.ID] = &copyDev
+			if parsed, err := time.Parse(time.RFC3339, d.SeenAt); err == nil {
+				m.deviceLastSaved[d.ID] = parsed
+			}
 		}
 	}
 }
@@ -236,10 +276,26 @@ func (m *directRemoteManager) saveConfigLocked() error {
 	if err != nil {
 		return err
 	}
+	now := time.Now().UTC()
+	devices := make([]directRemoteDevice, 0, len(m.devices))
+	for _, d := range m.devices {
+		if d == nil || strings.TrimSpace(d.ID) == "" || sessionRevoked(d.ID) || directRemoteDeviceExpired(*d, now) {
+			continue
+		}
+		devices = append(devices, *d)
+	}
+	sort.Slice(devices, func(i, j int) bool {
+		if devices[i].SignedIn != devices[j].SignedIn {
+			return devices[i].SignedIn < devices[j].SignedIn
+		}
+		return devices[i].ID < devices[j].ID
+	})
 	data, err := json.MarshalIndent(directRemotePersistedConfig{
+		Enabled:        m.autoStart,
 		Method:         m.method,
 		DomainURL:      m.domainURL,
 		DomainTokenEnc: enc,
+		Devices:        devices,
 	}, "", "  ")
 	if err != nil {
 		return err
@@ -255,18 +311,24 @@ func (m *directRemoteManager) recordDevice(sessionID, userAgent, method string) 
 	if sessionID == "" {
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	nowTime := time.Now().UTC()
+	now := nowTime.Format(time.RFC3339)
 	name := friendlyDeviceNameFromUA(userAgent)
 	if method == "" {
 		method = directRemoteMethodInstant
 	}
 	m.mu.Lock()
+	m.loadConfigLocked()
 	m.devices[sessionID] = &directRemoteDevice{
 		ID:       sessionID,
 		Name:     name,
 		Method:   method,
 		SignedIn: now,
 		SeenAt:   now,
+	}
+	m.deviceLastSaved[sessionID] = nowTime
+	if err := m.saveConfigLocked(); err != nil {
+		log.Printf("[DIRECT_TUNNEL] event=device_save_warning err=%v", err)
 	}
 	m.mu.Unlock()
 	log.Printf("[DIRECT_TUNNEL] event=device_signed_in session_id=%s device=%q method=%s", sessionID, name, method)
@@ -277,8 +339,15 @@ func (m *directRemoteManager) revokeDevice(sessionID string) bool {
 		return false
 	}
 	m.mu.Lock()
+	m.loadConfigLocked()
 	dev, ok := m.devices[sessionID]
 	delete(m.devices, sessionID)
+	delete(m.deviceLastSaved, sessionID)
+	if ok {
+		if err := m.saveConfigLocked(); err != nil {
+			log.Printf("[DIRECT_TUNNEL] event=device_save_warning err=%v", err)
+		}
+	}
 	m.mu.Unlock()
 	if !ok {
 		return false
@@ -290,11 +359,18 @@ func (m *directRemoteManager) revokeDevice(sessionID string) bool {
 
 func (m *directRemoteManager) revokeAllDevices() int {
 	m.mu.Lock()
+	m.loadConfigLocked()
 	ids := make([]string, 0, len(m.devices))
 	for id := range m.devices {
 		ids = append(ids, id)
 	}
 	m.devices = map[string]*directRemoteDevice{}
+	m.deviceLastSaved = map[string]time.Time{}
+	if len(ids) > 0 {
+		if err := m.saveConfigLocked(); err != nil {
+			log.Printf("[DIRECT_TUNNEL] event=device_save_warning err=%v", err)
+		}
+	}
 	m.mu.Unlock()
 	for _, id := range ids {
 		revokeSession(id)
@@ -433,17 +509,77 @@ func (m *directRemoteManager) stopResourcesLocked() {
 	m.stopping = false
 }
 
-// Stop terminates any running direct tunnel, closes its loopback listener, and
-// revokes pending QR codes. Safe to call during server shutdown.
+// Stop terminates any running direct tunnel, closes its loopback listener,
+// revokes pending QR codes, and clears the persisted auto-start preference so
+// the next Mac app launch stays off until the user turns it back on.
 func (m *directRemoteManager) Stop() directRemoteStatusResponse {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.loadConfigLocked()
 	wasOn := m.status != directRemoteStatusOff
+	wasEnabled := m.autoStart
+	m.autoStart = false
 	m.stopResourcesLocked()
+	if wasEnabled {
+		if err := m.saveConfigLocked(); err != nil {
+			log.Printf("[DIRECT_TUNNEL] event=config_save_warning err=%v", err)
+		}
+	}
 	if wasOn {
 		log.Printf("[DIRECT_TUNNEL] event=stopped method=%s", m.method)
 	}
-	return m.snapshotLocked()
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	if wasOn {
+		notifyDirectRemoteStateChanged()
+	}
+	return snap
+}
+
+// Shutdown terminates the tunnel child process and loopback listener on server
+// exit while preserving the persisted enabled preference and signed-in devices
+// for the next Mac app launch.
+func (m *directRemoteManager) Shutdown() {
+	m.mu.Lock()
+	wasOn := m.status != directRemoteStatusOff
+	preserved := m.autoStart
+	method := m.method
+	m.stopResourcesLocked()
+	m.mu.Unlock()
+	if wasOn {
+		log.Printf("[DIRECT_TUNNEL] event=shutdown method=%s preserved_enabled=%t", method, preserved)
+	}
+}
+
+// AutoStartIfEnabled restores Direct Remote Control on local-mode Mac startup
+// when the user previously left it turned on.
+func (m *directRemoteManager) AutoStartIfEnabled(ctx context.Context) {
+	if !IsLocalMode() {
+		return
+	}
+	m.mu.Lock()
+	m.loadConfigLocked()
+	enabled := m.autoStart
+	method := m.method
+	status := m.status
+	m.mu.Unlock()
+	if !enabled || status != directRemoteStatusOff {
+		return
+	}
+	if directRemoteDisabledByPolicy() {
+		log.Printf("[DIRECT_TUNNEL] event=auto_start_skipped reason=workspace_policy")
+		return
+	}
+	log.Printf("[DIRECT_TUNNEL] event=auto_start method=%s", method)
+	autoInstall := false
+	_, _ = m.Start(ctx, directRemoteStartRequest{
+		Method:      method,
+		AutoInstall: &autoInstall,
+	})
+}
+
+func notifyDirectRemoteStateChanged() {
+	markCrewPanelAccessDirty()
+	publishCrewPanelForPerson("default")
 }
 
 // Start brings up Direct Remote Control in the requested mode (instant, tailscale,
@@ -570,25 +706,35 @@ func (m *directRemoteManager) Start(ctx context.Context, req directRemoteStartRe
 	}
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.runGen != gen {
 		// Stopped or superseded while starting.
-		return m.snapshotLocked(), http.StatusOK
+		snap := m.snapshotLocked()
+		m.mu.Unlock()
+		return snap, http.StatusOK
 	}
 	if startErr != nil {
 		m.stopResourcesLocked()
 		m.status = directRemoteStatusError
 		m.errMsg = startErr.Error()
 		log.Printf("[DIRECT_TUNNEL] event=start_failed method=%s reason=%q", method, startErr.Error())
-		return m.snapshotLocked(), http.StatusOK
+		snap := m.snapshotLocked()
+		m.mu.Unlock()
+		return snap, http.StatusOK
 	}
 
 	m.status = directRemoteStatusOn
+	m.autoStart = true
 	m.url = strings.TrimRight(publicURL, "/")
 	m.errMsg = ""
 	m.started = time.Now()
+	if err := m.saveConfigLocked(); err != nil {
+		log.Printf("[DIRECT_TUNNEL] event=config_save_warning err=%v", err)
+	}
 	log.Printf("[DIRECT_TUNNEL] event=started method=%s host=%s loopback_port=%d", method, hostOfURL(m.url), port)
-	return m.snapshotLocked(), http.StatusOK
+	snap := m.snapshotLocked()
+	m.mu.Unlock()
+	notifyDirectRemoteStateChanged()
+	return snap, http.StatusOK
 }
 
 func hostOfURL(raw string) string {
@@ -793,12 +939,14 @@ func (m *directRemoteManager) launchTailscaleServe(ctx context.Context, gen uint
 
 func (m *directRemoteManager) onTunnelProcessExit(gen uint64, waitErr error) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.runGen != gen || m.stopping || m.status != directRemoteStatusOn {
+		m.mu.Unlock()
 		return
 	}
 	log.Printf("[DIRECT_TUNNEL] event=process_exited_unexpectedly method=%s err=%v", m.method, waitErr)
 	m.stopResourcesLocked()
 	m.status = directRemoteStatusError
 	m.errMsg = "The secure link closed unexpectedly. Turn Remote Control back on to reconnect."
+	m.mu.Unlock()
+	notifyDirectRemoteStateChanged()
 }

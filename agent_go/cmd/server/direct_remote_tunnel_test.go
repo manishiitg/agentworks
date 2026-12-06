@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/sealbox"
@@ -579,5 +580,113 @@ func TestDirectRemoteMethodFromNetwork(t *testing.T) {
 		if ok != tc.ok || got != tc.method {
 			t.Fatalf("directRemoteMethodFromNetwork(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.method, tc.ok)
 		}
+	}
+}
+
+func TestDirectRemotePersistsEnabledAndDevicesAcrossRestart(t *testing.T) {
+	_, mgr, _ := setupDirectRemoteTestRouter(t)
+
+	// Simulate an active tunnel with one active device and one expired device.
+	oldTime := time.Now().UTC().Add(-(sessionLifetime + 24*time.Hour)).Format(time.RFC3339)
+	mgr.mu.Lock()
+	mgr.loadConfigLocked()
+	mgr.status = directRemoteStatusOn
+	mgr.autoStart = true
+	mgr.method = directRemoteMethodTailscale
+	mgr.url = "https://mac.tailnet.ts.net"
+	mgr.devices["sess-expired"] = &directRemoteDevice{
+		ID:       "sess-expired",
+		Name:     "Old iPad · Safari",
+		Method:   directRemoteMethodTailscale,
+		SignedIn: oldTime,
+		SeenAt:   oldTime,
+	}
+	if err := mgr.saveConfigLocked(); err != nil {
+		mgr.mu.Unlock()
+		t.Fatalf("saveConfigLocked: %v", err)
+	}
+	mgr.mu.Unlock()
+
+	mgr.recordDevice("sess-active", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) CriOS/130.0 Safari/604.1", directRemoteMethodTailscale)
+	mgr.recordDevice("sess-revoked", "Mozilla/5.0 (Macintosh) Chrome/130.0", directRemoteMethodTailscale)
+	revokeSession("sess-revoked")
+
+	// Server Shutdown preserves enabled=true and non-revoked active devices.
+	mgr.Shutdown()
+
+	reloaded := newDirectRemoteManager()
+	snap := reloaded.Status()
+	reloaded.mu.Lock()
+	autoStartAfterShutdown := reloaded.autoStart
+	reloaded.mu.Unlock()
+	if !autoStartAfterShutdown {
+		t.Fatalf("expected autoStart=true preserved across Shutdown(), got false")
+	}
+	if snap.Method != directRemoteMethodTailscale {
+		t.Fatalf("expected method=%q after restart, got %q", directRemoteMethodTailscale, snap.Method)
+	}
+	if len(snap.Devices) != 1 || snap.Devices[0].ID != "sess-active" {
+		t.Fatalf("expected only sess-active after restart (revoked & expired pruned), got %+v", snap.Devices)
+	}
+
+	// Explicit Stop clears enabled=false on disk so the next launch stays off.
+	reloaded.Stop()
+	afterStop := newDirectRemoteManager()
+	_ = afterStop.Status()
+	afterStop.mu.Lock()
+	autoStartAfterStop := afterStop.autoStart
+	afterStop.mu.Unlock()
+	if autoStartAfterStop {
+		t.Fatalf("expected autoStart=false after explicit Stop(), got true")
+	}
+}
+
+func TestDirectRemoteCrewPlaceLightsUpWhenActive(t *testing.T) {
+	_, mgr, _ := setupDirectRemoteTestRouter(t)
+
+	if got := crewPlace("default", "proj-1", nil); got != "offline" {
+		t.Fatalf("expected crewPlace=offline when direct remote is off, got %q", got)
+	}
+
+	mgr.mu.Lock()
+	mgr.status = directRemoteStatusOn
+	mgr.url = "https://amber-cedar-4821.trycloudflare.com"
+	mgr.mu.Unlock()
+
+	if got := crewPlace("default", "proj-1", nil); got != "mac" {
+		t.Fatalf("expected crewPlace=mac when direct remote is active, got %q", got)
+	}
+
+	mgr.Stop()
+	if got := crewPlace("default", "proj-1", nil); got != "offline" {
+		t.Fatalf("expected crewPlace=offline after direct remote stops, got %q", got)
+	}
+	if _, dirty := crewPanelAccessDirtyTime(); !dirty {
+		t.Fatalf("expected crewPanelAccessDirtyTime to be marked after direct remote stop")
+	}
+}
+
+func TestDirectRemoteAutoStartSkippedWhenDisabledOrPolicyBlocked(t *testing.T) {
+	_, mgr, _ := setupDirectRemoteTestRouter(t)
+
+	// Disabled by default -> no-op.
+	mgr.AutoStartIfEnabled(context.Background())
+	if got := mgr.Status().Status; got != directRemoteStatusOff {
+		t.Fatalf("expected status=off when autoStart disabled, got %q", got)
+	}
+
+	// Enabled on disk, but blocked by workspace policy -> stays refused/off without starting.
+	mgr.mu.Lock()
+	mgr.loadConfigLocked()
+	mgr.autoStart = true
+	mgr.method = directRemoteMethodInstant
+	_ = mgr.saveConfigLocked()
+	mgr.mu.Unlock()
+
+	t.Setenv("AGENTWORKS_DISABLE_DIRECT_REMOTE", "1")
+	reloaded := newDirectRemoteManager()
+	reloaded.AutoStartIfEnabled(context.Background())
+	if got := reloaded.Status().Status; got != directRemoteStatusRefused {
+		t.Fatalf("expected status=refused under workspace policy, got %q", got)
 	}
 }
