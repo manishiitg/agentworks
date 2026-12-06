@@ -215,20 +215,12 @@ it('renders grouped working rows (people + online projects) and opens an online 
  await click('Back to working agents');expect(select).toHaveBeenCalledWith(undefined)
 })
 
-it('pins Pairing sessions at the top of Team live view even when idle and distinguishes offline copies (#4952, #5108)',async()=>{
- const pairLive:TeamPanelAgent={...agents[1],id:'pair-live',name:'Checkout refactor',person:'Alex',online:true,activity:'',can_pair_write:true,chat_share:'',presence_count:2}
+it('omits the redundant right-panel Pairing card since paired chats live in the left sidebar (#6025)',async()=>{
+ const pairLive:TeamPanelAgent={...agents[1],id:'pair-live',name:'Checkout refactor',person:'Alex',online:true,activity:'running',can_pair_write:true,chat_share:'',presence_count:2}
  const pairOff:TeamPanelAgent={...agents[1],id:'pair-off',name:'Legacy audit',person:'Priya',online:false,activity:'',can_pair_write:true,chat_share:''}
  await render('live',[pairOff,pairLive],'pair-live-test')
- const strip=host.querySelector('[aria-label="Pairing sessions"]')!
- expect(strip).toBeTruthy()
- expect(strip.textContent).toContain('Pairing · 1 live')
- expect(strip.textContent).toContain('Checkout refactor')
- expect(strip.textContent).toContain('2 here')
- const joinBtn=strip.querySelector<HTMLButtonElement>('button[aria-label="Join Alex\'s Checkout refactor"]')!
- expect(joinBtn).toBeTruthy()
- expect(strip.querySelector<HTMLButtonElement>('button[aria-label="Read saved Priya\'s Legacy audit"]')).toBeTruthy()
- await act(async()=>joinBtn.click())
- expect(ask).toHaveBeenCalledWith(pairLive)
+ expect(host.querySelector('[aria-label="Pairing sessions"]')).toBeNull()
+ expect(host.querySelector('[aria-label="Working now"]')).toBeNull()
 })
 
 // #5930: teammate sidebar rows expose quick Ask, Pair and Fork actions based on backend admission flags.
