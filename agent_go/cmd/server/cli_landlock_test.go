@@ -141,3 +141,51 @@ func TestCLISandboxPolicyDropsHostGrantsOnServers(t *testing.T) {
 		}
 	}
 }
+
+// Splitting local desktop import discovery off cliPersonalMac() must never alter
+// Seatbelt (darwin) or Landlock (linux) confinement decisions or widen host grants.
+func TestLocalDesktopImportSplitPreservesConfinement(t *testing.T) {
+	origOS, origRunner, origSeatbelt := cliHostOS, cliLandlockRunner, cliSeatbeltAvailable
+	t.Cleanup(func() { cliHostOS, cliLandlockRunner, cliSeatbeltAvailable = origOS, origRunner, origSeatbelt })
+	cliSeatbeltAvailable = func() bool { return true }
+	withLock := func() (string, bool) { return "/usr/lib/agentworks/landlock-run", true }
+
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "")
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		cliHostOS = goos
+		if !localDesktopImportAllowed() {
+			t.Errorf("%s local single-user: localDesktopImportAllowed() = false, want true", goos)
+		}
+	}
+
+	// Darwin keeps Seatbelt; Linux keeps Landlock and drops absolute host grants.
+	cliHostOS, cliLandlockRunner = "darwin", withLock
+	if got, _, _ := decideCLIConfinement("claude-code", "/w"); got != cliRunSeatbelt {
+		t.Fatalf("darwin local confinement = %s, want seatbelt", got)
+	}
+	cliHostOS, cliLandlockRunner = "linux", withLock
+	if got, _, _ := decideCLIConfinement("claude-code", "/w"); got != cliRunConfined {
+		t.Fatalf("linux local confinement = %s, want confined", got)
+	}
+	if got := cliPolicyPath("/home/someone"); got != "" {
+		t.Fatalf("linux local cliPolicyPath accepted host grant: %q", got)
+	}
+
+	// Multi-user or server mode must refuse localDesktopImportAllowed() on every OS.
+	t.Setenv("MULTI_USER_MODE", "true")
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		cliHostOS = goos
+		if localDesktopImportAllowed() {
+			t.Errorf("%s multi-user: localDesktopImportAllowed() = true, want false", goos)
+		}
+	}
+	t.Setenv("MULTI_USER_MODE", "")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		cliHostOS = goos
+		if localDesktopImportAllowed() {
+			t.Errorf("%s server mode: localDesktopImportAllowed() = true, want false", goos)
+		}
+	}
+}

@@ -120,7 +120,7 @@ func localNativeSessionKey(source localNativeSource, native string) string {
 
 // Admission to USE a shared account does not grant its owner's private chats.
 func (api *StreamingAPI) localNativeSources(ctx context.Context, user, workspace string) ([]localNativeSource, error) {
-	if !cliPersonalMac() || !IsLocalMode() {
+	if !localDesktopImportAllowed() {
 		return nil, nil
 	}
 	scope := providerAccountScope{Principal: user, WorkspacePath: workspace, Product: "work"}
@@ -421,7 +421,7 @@ func (api *StreamingAPI) handleLocalProject(w http.ResponseWriter, r *http.Reque
 		own := false
 		chats := false
 		folder := ""
-		if claims != nil && IsLocalMode() && !IsMultiUserMode() && cliPersonalMac() && (claims.AccessToken == nil || claims.AccessToken.Allows("crews:write") && claims.AccessToken.AllowsCrew(id) && claims.AccessToken.FileGuard == nil) {
+		if claims != nil && localDesktopImportAllowed() && (claims.AccessToken == nil || claims.AccessToken.Allows("crews:write") && claims.AccessToken.AllowsCrew(id) && claims.AccessToken.FileGuard == nil) {
 			if crew, _, _, ok := api.externalCrewResolve(r.Context(), claims, id); ok && crew.OwnerID == claims.UserID {
 				own = true
 				roots, bound, err := localCrewRoots(crew.Binding.WorkspacePath)
@@ -454,14 +454,14 @@ func (api *StreamingAPI) handleLocalProject(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	out := recognizeLocalProject(r.Context(), roots.Files)
-	out.SessionsAvailable = cliPersonalMac()
+	out.SessionsAvailable = localDesktopImportAllowed()
 	if r.URL.Query().Get("sessions") == "true" {
 		sessions, partial, err := api.localCrewNativeSessions(r, crew, roots.Files, roots.Owner)
 		if err != nil {
 			externalError(w, 503, "sessions_unavailable", "Your local conversations could not be checked. Try again.")
 			return
 		}
-		out.SessionsAvailable = cliPersonalMac()
+		out.SessionsAvailable = localDesktopImportAllowed()
 		out.Sessions = sessions
 		out.Partial = out.Partial || partial
 	}
@@ -474,7 +474,8 @@ func (api *StreamingAPI) handleLocalProject(w http.ResponseWriter, r *http.Reque
 // read never creates a Crew, a folder or a native conversation.
 func (api *StreamingAPI) previewNewProjectChats(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
-	if !cliPersonalMac() || !IsLocalMode() || IsMultiUserMode() {
+	if !localDesktopImportAllowed() {
+		log.Printf("[LOCAL_PROJECT] event=preview_chats_refused reason=local_desktop_required")
 		externalError(w, 404, "not_found", "Local conversations are available on your own computer.")
 		return
 	}

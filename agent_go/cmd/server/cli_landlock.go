@@ -29,6 +29,14 @@ func cliPersonalMac() bool {
 	return cliHostOS == "darwin" && !IsMultiUserMode()
 }
 
+// localDesktopImportAllowed gates reading the local person's own CLI configs,
+// native skills, and local chat history on a single-user desktop install
+// (macOS, Linux, or Windows). It never widens Seatbelt/Landlock confinement
+// or host folder access checks, which remain gated by cliPersonalMac().
+func localDesktopImportAllowed() bool {
+	return IsLocalMode() && !IsMultiUserMode() && (cliHostOS == "darwin" || cliHostOS == "linux" || cliHostOS == "windows")
+}
+
 // failClosedToBridgeOnly takes a chat's native tools away when its CLI cannot
 // be confined. The chat keeps working through the bridge tools, where the
 // folder guard checks every action; it never runs unconfined.
