@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 )
@@ -16,20 +15,13 @@ func crewChatUsesPersonalAccountScope(ctx context.Context, userID, sessionID str
 		return false, nil
 	}
 	store := defaultProductConversationRegistryStore()
-	path := productConversationRegistryPath(userID)
-	mutex := productConversationRegistryMutex(path)
-	mutex.Lock()
-	defer mutex.Unlock()
-	doc, err := store.loadDocument(ctx, path)
+	chat, own, found, err := store.lookupEntryWithIdentity(ctx, userID, profile.Definition.ID, req.AgentProfileConversationKey)
 	if err != nil {
 		return false, err
 	}
-	key := productConversationRegistryEntryKey(profile.Definition.ID, strings.TrimSpace(req.AgentProfileConversationKey))
-	chat, found := doc.Entries[key]
 	if !found || chat.SessionID != sessionID || !workspacePathsMatchForUser(userID, chat.WorkspacePath, req.SelectedFolder) {
 		return false, nil
 	}
-	own := doc.Agents[key]
 	// An empty account in a saved tab choice is the company (server) account.
 	if own.Engine == "" {
 		return false, nil

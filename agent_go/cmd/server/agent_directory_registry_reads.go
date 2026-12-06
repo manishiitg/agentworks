@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -21,13 +22,45 @@ type directoryRegistryReads struct {
 	hits, decodes int
 }
 
-// sharedDirectoryRegistryReads holds one decoded registry per path for read-only readers outside a list request.
-// Same contract as a scope: validated against the current bytes on every use, never handed to mutation loaders.
-var sharedDirectoryRegistryReads = directoryRegistryReads{documents: map[string]directoryRegistryRead{}}
+var registryReadBatch = struct {
+	readonlyLookups atomic.Int64
+	resolveFastHits atomic.Int64
+	fullClones      atomic.Int64
+	decodes         atomic.Int64
+	decodeHits      atomic.Int64
+	lastLogNano     atomic.Int64
+}{}
 
-// A scope lives for one list operation; reads outside a scope share one process-wide
-// cache (sharedDirectoryRegistryReads). Both cache decoded data, not read admission:
-// every use still calls store.read and reuses a decode only for identical bytes.
+const registryReadLogInterval = time.Minute
+
+func maybeLogRegistryReadBatch() {
+	now := time.Now().UnixNano()
+	last := registryReadBatch.lastLogNano.Load()
+	if last != 0 && now-last < int64(registryReadLogInterval) {
+		return
+	}
+	if !registryReadBatch.lastLogNano.CompareAndSwap(last, now) {
+		return
+	}
+	if last == 0 {
+		return
+	}
+	ro := registryReadBatch.readonlyLookups.Swap(0)
+	rf := registryReadBatch.resolveFastHits.Swap(0)
+	fc := registryReadBatch.fullClones.Swap(0)
+	dc := registryReadBatch.decodes.Swap(0)
+	dh := registryReadBatch.decodeHits.Swap(0)
+	if ro == 0 && rf == 0 && fc == 0 && dc == 0 && dh == 0 {
+		return
+	}
+	log.Printf("[REGISTRY_READ] event=batch readonly_lookups=%d resolve_fast_hits=%d full_clones=%d decodes=%d decode_hits=%d",
+		ro, rf, fc, dc, dh)
+}
+
+// A scope lives for one list operation; reads outside a scope share the
+// process-wide registryDocuments snapshot. Both cache decoded data, not read
+// admission: every use still calls store.read and reuses a decode only for
+// identical bytes.
 func startDirectoryRegistryReads(ctx context.Context) (context.Context, func()) {
 	if _, ok := ctx.Value(directoryRegistryReadsKey{}).(*directoryRegistryReads); ok {
 		return ctx, func() {}
@@ -50,32 +83,59 @@ func startDirectoryRegistryReads(ctx context.Context) (context.Context, func()) 
 func (store productConversationRegistryStore) directoryReadDocument(ctx context.Context, path string) (productConversationRegistryDocument, error) {
 	scope, ok := ctx.Value(directoryRegistryReadsKey{}).(*directoryRegistryReads)
 	if !ok {
-		// Outside a list request, reuse the last decode while the file bytes are unchanged. Every call still reads
-		// the current file, so a change shows at once; only the JSON decode is skipped. The Mac's busy-chat poll
-		// asked every few seconds for every chat and decoded the whole registry each time (heavy GC, slow laptop).
-		scope = &sharedDirectoryRegistryReads
+		return store.readDocument(ctx, path)
 	}
 	raw, exists, err := store.read(ctx, path)
-	scope.mu.Lock()
-	defer scope.mu.Unlock()
 	if err != nil {
+		scope.mu.Lock()
 		delete(scope.documents, path)
+		scope.mu.Unlock()
 		return productConversationRegistryDocument{}, fmt.Errorf("read product conversation registry: %w", err)
 	}
 	if !exists {
 		raw = ""
 	}
+	scope.mu.Lock()
 	if prior, found := scope.documents[path]; found && prior.raw == raw {
 		scope.hits++
+		scope.mu.Unlock()
+		registryReadBatch.readonlyLookups.Add(1)
+		registryReadBatch.decodeHits.Add(1)
+		maybeLogRegistryReadBatch()
 		return prior.document, nil
 	}
-	document, err := decodeProductConversationRegistry(raw)
+	scope.mu.Unlock()
+
+	document, hit, err := sharedDocumentFromRaw(path, raw)
 	if err != nil {
+		scope.mu.Lock()
 		delete(scope.documents, path)
+		scope.mu.Unlock()
 		return document, err
 	}
-	scope.decodes++
+	scope.mu.Lock()
+	if hit {
+		scope.hits++
+	} else {
+		scope.decodes++
+	}
 	scope.documents[path] = directoryRegistryRead{raw: raw, document: document}
+	scope.mu.Unlock()
+	registryReadBatch.readonlyLookups.Add(1)
+	maybeLogRegistryReadBatch()
+	return document, nil
+}
+
+// readDocument returns the shared immutable decoded registry after validating
+// the current file bytes via store.read (no full-document clone). Callers must
+// not mutate any map or slice in the returned document.
+func (store productConversationRegistryStore) readDocument(ctx context.Context, path string) (productConversationRegistryDocument, error) {
+	document, err := store.sharedDocument(ctx, path)
+	if err != nil {
+		return document, err
+	}
+	registryReadBatch.readonlyLookups.Add(1)
+	maybeLogRegistryReadBatch()
 	return document, nil
 }
 
@@ -104,8 +164,33 @@ var registryDocuments = struct {
 
 const registryDocumentsBudget = 64 << 20
 
-// sharedDocument returns the remembered decoded registry. It is shared: only
-// loadDocument calls it, and hands each caller its own copy.
+func sharedDocumentFromRaw(path, raw string) (productConversationRegistryDocument, bool, error) {
+	registryDocuments.Lock()
+	if prior, found := registryDocuments.entries[path]; found && prior.raw == raw {
+		registryDocuments.Unlock()
+		registryReadBatch.decodeHits.Add(1)
+		return prior.document, true, nil
+	}
+	registryDocuments.Unlock()
+	document, err := decodeProductConversationRegistry(raw)
+	registryDocuments.Lock()
+	defer registryDocuments.Unlock()
+	forgetRegistryDocumentLocked(path)
+	if err != nil {
+		return document, false, err
+	}
+	registryReadBatch.decodes.Add(1)
+	if registryDocuments.bytes+len(raw) > registryDocumentsBudget {
+		registryDocuments.entries, registryDocuments.bytes = map[string]directoryRegistryRead{}, 0
+	}
+	registryDocuments.entries[path] = directoryRegistryRead{raw: raw, document: document}
+	registryDocuments.bytes += len(raw)
+	return document, false, nil
+}
+
+// sharedDocument returns the remembered decoded registry. It is immutable:
+// mutation callers use loadDocument (which clones it), while read-only lookups
+// borrow it and copy only the matched entry.
 func (store productConversationRegistryStore) sharedDocument(ctx context.Context, path string) (productConversationRegistryDocument, error) {
 	raw, exists, err := store.read(ctx, path)
 	if err != nil {
@@ -117,25 +202,8 @@ func (store productConversationRegistryStore) sharedDocument(ctx context.Context
 	if !exists {
 		raw = ""
 	}
-	registryDocuments.Lock()
-	if prior, found := registryDocuments.entries[path]; found && prior.raw == raw {
-		registryDocuments.Unlock()
-		return prior.document, nil
-	}
-	registryDocuments.Unlock()
-	document, err := decodeProductConversationRegistry(raw)
-	registryDocuments.Lock()
-	defer registryDocuments.Unlock()
-	forgetRegistryDocumentLocked(path)
-	if err != nil {
-		return document, err
-	}
-	if registryDocuments.bytes+len(raw) > registryDocumentsBudget {
-		registryDocuments.entries, registryDocuments.bytes = map[string]directoryRegistryRead{}, 0
-	}
-	registryDocuments.entries[path] = directoryRegistryRead{raw: raw, document: document}
-	registryDocuments.bytes += len(raw)
-	return document, nil
+	document, _, err := sharedDocumentFromRaw(path, raw)
+	return document, err
 }
 
 func forgetRegistryDocumentLocked(path string) {

@@ -162,7 +162,11 @@ func (api *StreamingAPI) crewSessionTabPeer(r *http.Request, session string) boo
 	if caller == "" || owner == "" || owner == caller {
 		return false
 	}
-	doc, err := defaultProductConversationRegistryStore().loadDocument(r.Context(), productConversationRegistryPath(owner))
+	path := productConversationRegistryPath(owner)
+	mu := productConversationRegistryMutex(path)
+	mu.RLock()
+	doc, err := defaultProductConversationRegistryStore().directoryReadDocument(r.Context(), path)
+	mu.RUnlock()
 	if err != nil {
 		return false
 	}
@@ -272,7 +276,11 @@ func crewTabOwnerForSession(ctx context.Context, caller, session string) (string
 	if caller == "" || strings.TrimSpace(session) == "" {
 		return "", false
 	}
-	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(caller))
+	path := productConversationRegistryPath(caller)
+	mu := productConversationRegistryMutex(path)
+	mu.RLock()
+	doc, err := defaultProductConversationRegistryStore().directoryReadDocument(ctx, path)
+	mu.RUnlock()
 	if err != nil {
 		return "", false
 	}

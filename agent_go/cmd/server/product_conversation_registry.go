@@ -90,6 +90,24 @@ type productConversationWorkflowRun struct {
 func (store productConversationRegistryStore) workflowStepRun(ctx context.Context, userID, sessionID, crewRoot, workflowID string, selected *string) (string, error) {
 	path := productConversationRegistryPath(userID)
 	mutex := productConversationRegistryMutex(path)
+	if selected == nil {
+		mutex.RLock()
+		document, err := store.directoryReadDocument(ctx, path)
+		mutex.RUnlock()
+		if err != nil {
+			return "", err
+		}
+		for _, record := range document.Entries {
+			if record.ProfileID != crewProfileID || record.SessionID != sessionID || record.WorkspacePath != crewRoot {
+				continue
+			}
+			if record.CurrentWorkflowRun != nil && record.CurrentWorkflowRun.WorkflowID == workflowID {
+				return record.CurrentWorkflowRun.Folder, nil
+			}
+			return "", nil
+		}
+		return "", fmt.Errorf("this chat is unavailable; reopen the project chat before running its steps")
+	}
 	mutex.Lock()
 	defer mutex.Unlock()
 	document, err := store.loadDocument(ctx, path)
@@ -99,12 +117,6 @@ func (store productConversationRegistryStore) workflowStepRun(ctx context.Contex
 	for key, record := range document.Entries {
 		if record.ProfileID != crewProfileID || record.SessionID != sessionID || record.WorkspacePath != crewRoot {
 			continue
-		}
-		if selected == nil {
-			if record.CurrentWorkflowRun != nil && record.CurrentWorkflowRun.WorkflowID == workflowID {
-				return record.CurrentWorkflowRun.Folder, nil
-			}
-			return "", nil
 		}
 		record.CurrentWorkflowRun = &productConversationWorkflowRun{WorkflowID: workflowID, Folder: *selected}
 		document.Entries[key] = record
@@ -459,14 +471,23 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 // takeForkNote returns, once, the line that tells a new fork it is a fork, and clears it.
 func (store productConversationRegistryStore) takeForkNote(ctx context.Context, userID, profileID, conversationKey string) string {
 	path := productConversationRegistryPath(userID)
+	entryKey := productConversationRegistryEntryKey(profileID, strings.TrimSpace(conversationKey))
 	mutex := productConversationRegistryMutex(path)
+	mutex.RLock()
+	readonlyDoc, readErr := store.directoryReadDocument(ctx, path)
+	mutex.RUnlock()
+	if readErr != nil {
+		return ""
+	}
+	if identity, ok := readonlyDoc.Agents[entryKey]; !ok || identity.ForkNote == "" {
+		return ""
+	}
 	mutex.Lock()
 	defer mutex.Unlock()
 	document, err := store.loadDocument(ctx, path)
 	if err != nil {
 		return ""
 	}
-	entryKey := productConversationRegistryEntryKey(profileID, strings.TrimSpace(conversationKey))
 	identity, ok := document.Agents[entryKey]
 	if !ok || identity.ForkNote == "" {
 		return ""
@@ -684,7 +705,70 @@ func (store productConversationRegistryStore) loadDocument(ctx context.Context, 
 	if err != nil {
 		return document, err
 	}
+	registryReadBatch.fullClones.Add(1)
+	maybeLogRegistryReadBatch()
 	return cloneProductConversationRegistry(document), nil
+}
+
+// lookupEntry reads a single registry entry without cloning the whole document.
+// The returned record has its mutable slices cloned so callers may modify it safely.
+func (store productConversationRegistryStore) lookupEntry(ctx context.Context, userID, profileID, conversationKey string) (ProductConversationRecord, bool, error) {
+	path := productConversationRegistryPath(userID)
+	mutex := productConversationRegistryMutex(path)
+	mutex.RLock()
+	document, err := store.directoryReadDocument(ctx, path)
+	mutex.RUnlock()
+	if err != nil {
+		return ProductConversationRecord{}, false, err
+	}
+	entryKey := productConversationRegistryEntryKey(profileID, strings.TrimSpace(conversationKey))
+	record, ok := document.Entries[entryKey]
+	if !ok {
+		return ProductConversationRecord{}, false, nil
+	}
+	return copyDirectoryConversation(record), true, nil
+}
+
+// lookupEntryWithIdentity reads a single registry entry and its agent identity
+// without cloning the whole document.
+func (store productConversationRegistryStore) lookupEntryWithIdentity(ctx context.Context, userID, profileID, conversationKey string) (ProductConversationRecord, ProductAgentIdentity, bool, error) {
+	path := productConversationRegistryPath(userID)
+	mutex := productConversationRegistryMutex(path)
+	mutex.RLock()
+	document, err := store.directoryReadDocument(ctx, path)
+	mutex.RUnlock()
+	if err != nil {
+		return ProductConversationRecord{}, ProductAgentIdentity{}, false, err
+	}
+	entryKey := productConversationRegistryEntryKey(profileID, strings.TrimSpace(conversationKey))
+	record, ok := document.Entries[entryKey]
+	if !ok {
+		return ProductConversationRecord{}, ProductAgentIdentity{}, false, nil
+	}
+	return copyDirectoryConversation(record), copyDirectoryIdentity(document.Agents[entryKey]), true, nil
+}
+
+// lookupSessionRecord scans the shared immutable registry for one session without
+// cloning the whole document. If profileID is non-empty, only records for that profile match.
+func (store productConversationRegistryStore) lookupSessionRecord(ctx context.Context, userID, profileID, sessionID string) (ProductConversationRecord, bool, error) {
+	path := productConversationRegistryPath(userID)
+	mutex := productConversationRegistryMutex(path)
+	mutex.RLock()
+	document, err := store.directoryReadDocument(ctx, path)
+	mutex.RUnlock()
+	if err != nil {
+		return ProductConversationRecord{}, false, err
+	}
+	for _, record := range document.Entries {
+		if record.SessionID != sessionID {
+			continue
+		}
+		if profileID != "" && record.ProfileID != profileID {
+			continue
+		}
+		return copyDirectoryConversation(record), true, nil
+	}
+	return ProductConversationRecord{}, false, nil
 }
 
 func emptyProductConversationRegistry() productConversationRegistryDocument {
@@ -711,7 +795,7 @@ func (store productConversationRegistryStore) history(ctx context.Context, userI
 	mutex := productConversationRegistryMutex(path)
 	mutex.RLock()
 	defer mutex.RUnlock()
-	document, err := store.sharedDocument(ctx, path)
+	document, err := store.directoryReadDocument(ctx, path)
 	if err != nil {
 		return ProductConversationRecord{}, false, nil, err
 	}
@@ -1063,26 +1147,50 @@ func (store productConversationRegistryStore) resolveOrCreate(
 		return ProductConversationRecord{}, err
 	}
 	path := productConversationRegistryPath(userID)
+	entryKey := productConversationRegistryEntryKey(profile.ID, binding.ConversationKey)
 	mutex := productConversationRegistryMutex(path)
+
+	// Fast read-only path: when the entry already exists and none of its stored
+	// fields need updating, borrow the shared decoded snapshot under RLock and
+	// return a copy of that single entry without cloning or re-decoding the registry.
+	mutex.RLock()
+	readonlyDoc, readErr := store.directoryReadDocument(ctx, path)
+	mutex.RUnlock()
+	if readErr != nil {
+		return ProductConversationRecord{}, readErr
+	}
+	if existing, ok := readonlyDoc.Entries[entryKey]; ok {
+		if strings.TrimSpace(existing.ConversationID) == "" || strings.TrimSpace(existing.SessionID) == "" {
+			return ProductConversationRecord{}, fmt.Errorf("product conversation %q has an incomplete durable identity", entryKey)
+		}
+		authoritative := strings.TrimSpace(binding.AuthoritativeSessionID)
+		changed := existing.ProfileVersion != profile.Version ||
+			existing.WorkspacePath != binding.WorkspacePath ||
+			existing.ResourceID != binding.ResourceID ||
+			existing.Title != binding.Title ||
+			existing.Description != binding.Description ||
+			(authoritative != "" && existing.SessionID != authoritative)
+		if !changed {
+			registryReadBatch.resolveFastHits.Add(1)
+			maybeLogRegistryReadBatch()
+			out := copyDirectoryConversation(existing)
+			out.ProjectLLMConfig = binding.ProjectLLMConfig
+			out.ProjectSelectedServers = append([]string(nil), binding.ProjectSelectedServers...)
+			out.ProjectSelectedSkills = append([]string(nil), binding.ProjectSelectedSkills...)
+			out.ProjectWorkflowContextPaths = append([]string(nil), binding.ProjectWorkflowContextPaths...)
+			out.IsDefaultAgent = out.ConversationKey == binding.ProjectDefaultAgentKey
+			return out, nil
+		}
+	}
+
 	mutex.Lock()
 	defer mutex.Unlock()
 
-	document := productConversationRegistryDocument{
-		Version: productConversationRegistryVersion,
-		Entries: map[string]ProductConversationRecord{},
-	}
-	if raw, exists, err := store.read(ctx, path); err != nil {
-		return ProductConversationRecord{}, fmt.Errorf("read product conversation registry: %w", err)
-	} else if exists && strings.TrimSpace(raw) != "" {
-		if err := json.Unmarshal([]byte(raw), &document); err != nil {
-			return ProductConversationRecord{}, fmt.Errorf("decode product conversation registry: %w", err)
-		}
-		if document.Entries == nil {
-			document.Entries = map[string]ProductConversationRecord{}
-		}
+	document, err := store.loadDocument(ctx, path)
+	if err != nil {
+		return ProductConversationRecord{}, err
 	}
 
-	entryKey := productConversationRegistryEntryKey(profile.ID, binding.ConversationKey)
 	now := store.now().UTC().Format(time.RFC3339Nano)
 	if existing, ok := document.Entries[entryKey]; ok {
 		if strings.TrimSpace(existing.ConversationID) == "" || strings.TrimSpace(existing.SessionID) == "" {

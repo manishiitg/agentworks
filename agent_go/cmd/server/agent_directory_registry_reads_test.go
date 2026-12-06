@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 )
 
@@ -102,6 +103,177 @@ func TestDirectoryRegistryReadsKeepCurrentOwnerAndChatScope(t *testing.T) {
 	if err != nil || chats[0].SessionID != "next-request" {
 		t.Fatal("new request reused old registry", err)
 	}
+}
+
+func TestDirectoryRegistryReadOnlySingleEntryLookupsAndResolveFastPath(t *testing.T) {
+	var filesMu sync.RWMutex
+	baseStore, files := memoryProductConversationStore()
+	writes := 0
+	store := baseStore
+	store.read = func(_ context.Context, path string) (string, bool, error) {
+		filesMu.RLock()
+		defer filesMu.RUnlock()
+		value, ok := files[path]
+		return value, ok, nil
+	}
+	store.write = func(_ context.Context, path, value string) error {
+		filesMu.Lock()
+		defer filesMu.Unlock()
+		writes++
+		files[path] = value
+		return nil
+	}
+
+	userID := "readonly-lookup-owner"
+	path := productConversationRegistryPath(userID)
+	rawBytes, err := json.Marshal(productConversationRegistryDocument{
+		Version: productConversationRegistryVersion,
+		Entries: map[string]ProductConversationRecord{
+			"crew/proj:chat:one": {
+				ConversationID:     "conv-1",
+				ConversationKey:    "proj:chat:one",
+				ProfileID:          crewProfileID,
+				ProfileVersion:     1,
+				SessionID:          "sess-1",
+				WorkspacePath:      "Crew/proj",
+				ResourceID:         "proj",
+				Title:              "Proj",
+				SelectedSkills:     []string{"skill-a"},
+				CurrentWorkflowRun: &productConversationWorkflowRun{WorkflowID: "wf-1", Folder: "run-1"},
+			},
+			"crew/proj:chat:two": {
+				ConversationID:  "conv-2",
+				ConversationKey: "proj:chat:two",
+				ProfileID:       crewProfileID,
+				ProfileVersion:  1,
+				SessionID:       "sess-2",
+				WorkspacePath:   "Crew/proj",
+				ResourceID:      "proj",
+				Title:           "Proj Two",
+			},
+		},
+		Agents: map[string]ProductAgentIdentity{
+			"crew/proj:chat:one": {Name: "Alpha", Examples: []string{"ex-1"}, ForkNote: "fork-note-once"},
+			"crew/proj:chat:two": {Name: "Beta"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files[path] = string(rawBytes)
+
+	ctx := t.Context()
+	// Warm the shared decode once.
+	if _, ok, err := store.lookupEntry(ctx, userID, crewProfileID, "proj:chat:one"); err != nil || !ok {
+		t.Fatalf("warm lookupEntry failed: ok=%v err=%v", ok, err)
+	}
+
+	clonesBefore := registryReadBatch.fullClones.Load()
+	decodesBefore := registryReadBatch.decodes.Load()
+	fastBefore := registryReadBatch.resolveFastHits.Load()
+
+	// Single-entry lookups must not clone the whole registry or re-decode unchanged bytes,
+	// and mutating returned slices/pointers must not mutate the shared snapshot.
+	rec, ok, err := store.lookupEntry(ctx, userID, crewProfileID, "proj:chat:one")
+	if err != nil || !ok || rec.SessionID != "sess-1" {
+		t.Fatalf("lookupEntry: %+v ok=%v err=%v", rec, ok, err)
+	}
+	rec.SelectedSkills[0] = "mutated"
+	rec.CurrentWorkflowRun.Folder = "mutated"
+
+	rec2, ident, ok, err := store.lookupEntryWithIdentity(ctx, userID, crewProfileID, "proj:chat:one")
+	if err != nil || !ok || rec2.SelectedSkills[0] != "skill-a" || rec2.CurrentWorkflowRun.Folder != "run-1" || ident.Name != "Alpha" || ident.Examples[0] != "ex-1" {
+		t.Fatalf("lookupEntryWithIdentity leaked mutation: rec=%+v ident=%+v ok=%v err=%v", rec2, ident, ok, err)
+	}
+	ident.Examples[0] = "mutated-ex"
+
+	rec3, ok, err := store.lookupSessionRecord(ctx, userID, crewProfileID, "sess-2")
+	if err != nil || !ok || rec3.ConversationKey != "proj:chat:two" {
+		t.Fatalf("lookupSessionRecord: %+v ok=%v err=%v", rec3, ok, err)
+	}
+
+	// Read-only workflowStepRun must not clone the registry.
+	runFolder, err := store.workflowStepRun(ctx, userID, "sess-1", "Crew/proj", "wf-1", nil)
+	if err != nil || runFolder != "run-1" {
+		t.Fatalf("workflowStepRun(nil): folder=%q err=%v", runFolder, err)
+	}
+
+	// takeForkNote with no fork note must stay read-only (0 clones, 0 writes).
+	if note := store.takeForkNote(ctx, userID, crewProfileID, "proj:chat:two"); note != "" {
+		t.Fatalf("expected empty fork note, got %q", note)
+	}
+
+	// resolveOrCreate for an unchanged entry must take the read-only fast path (0 clones, 0 decodes, 0 writes).
+	profile := singletonConversationProfile()
+	profile.ID = crewProfileID
+	profile.Version = 1
+	binding := productConversationBinding{
+		ConversationKey:       "proj:chat:one",
+		WorkspacePath:         "Crew/proj",
+		ResourceID:            "proj",
+		Title:                 "Proj",
+		ProjectSelectedSkills: []string{"transient-skill"},
+	}
+	resolved, err := store.resolveOrCreate(ctx, userID, profile, binding, "")
+	if err != nil || resolved.SessionID != "sess-1" || len(resolved.ProjectSelectedSkills) != 1 || resolved.ProjectSelectedSkills[0] != "transient-skill" {
+		t.Fatalf("resolveOrCreate fast path: %+v err=%v", resolved, err)
+	}
+
+	if got := registryReadBatch.fullClones.Load() - clonesBefore; got != 0 {
+		t.Fatalf("expected 0 full clones on read-only lookups and unchanged resolveOrCreate, got %d", got)
+	}
+	if got := registryReadBatch.decodes.Load() - decodesBefore; got != 0 {
+		t.Fatalf("expected 0 extra decodes on unchanged registry, got %d", got)
+	}
+	if got := registryReadBatch.resolveFastHits.Load() - fastBefore; got != 1 {
+		t.Fatalf("expected 1 resolveFastHit, got %d", got)
+	}
+	if writes != 0 {
+		t.Fatalf("expected 0 writes on read-only paths, got %d", writes)
+	}
+
+	// takeForkNote with a real note upgrades to write, clears it once, and subsequent calls stay read-only.
+	if note := store.takeForkNote(ctx, userID, crewProfileID, "proj:chat:one"); note != "fork-note-once" {
+		t.Fatalf("expected fork-note-once, got %q", note)
+	}
+	clonesAfterClear := registryReadBatch.fullClones.Load()
+	if note := store.takeForkNote(ctx, userID, crewProfileID, "proj:chat:one"); note != "" {
+		t.Fatalf("expected cleared fork note, got %q", note)
+	}
+	if got := registryReadBatch.fullClones.Load() - clonesAfterClear; got != 0 {
+		t.Fatalf("expected 0 clones after fork note cleared, got %d", got)
+	}
+
+	// resolveOrCreate with a changed title must upgrade to write and be visible immediately.
+	binding.Title = "Proj Updated"
+	updated, err := store.resolveOrCreate(ctx, userID, profile, binding, "")
+	if err != nil || updated.Title != "Proj Updated" {
+		t.Fatalf("resolveOrCreate update: %+v err=%v", updated, err)
+	}
+	reloaded, ok, err := store.lookupEntry(ctx, userID, crewProfileID, "proj:chat:one")
+	if err != nil || !ok || reloaded.Title != "Proj Updated" {
+		t.Fatalf("updated title not immediately visible: %+v ok=%v err=%v", reloaded, ok, err)
+	}
+
+	// Concurrent readers + unchanged resolveOrCreate must stay race-free.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 20; j++ {
+				if _, ok, err := store.lookupEntry(ctx, userID, crewProfileID, "proj:chat:one"); err != nil || !ok {
+					t.Errorf("concurrent lookupEntry failed: ok=%v err=%v", ok, err)
+					return
+				}
+				if _, err := store.resolveOrCreate(ctx, userID, profile, binding, ""); err != nil {
+					t.Errorf("concurrent resolveOrCreate failed: %v", err)
+					return
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func BenchmarkDirectoryRegistryProjectReads(b *testing.B) {

@@ -17,11 +17,10 @@ func crewOfflineServerOwner(ctx context.Context, user string, record ProductConv
 	if !ok || a.Terminal != nil || a.Place == "mac" || a.OwnerID != user || crewOfflineSourceOwner(t, user, a) != nil || !crewTeamAccountActive(user) || ownerOfCrewProjectID(t.ProjectID) != t.OwnerID || !crewTeamAccountActive(t.OwnerID) {
 		return a, fmt.Errorf("server source unavailable")
 	}
-	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(user))
+	current, ok, err := defaultProductConversationRegistryStore().lookupEntry(ctx, user, crewProfileID, record.ConversationKey)
 	if err != nil {
 		return a, err
 	}
-	current, ok := doc.Entries[productConversationRegistryEntryKey(crewProfileID, record.ConversationKey)]
 	if !ok || current.SessionID != record.SessionID || current.ConversationID != record.ConversationID || current.WorkspacePath != record.WorkspacePath || current.ProfileID != record.ProfileID {
 		return a, fmt.Errorf("server source binding changed")
 	}

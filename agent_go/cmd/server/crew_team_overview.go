@@ -429,9 +429,9 @@ func crewTeamChatSessions(ctx context.Context, owner, project string, include fu
 	out := []crewTeamChatSession{}
 	path := productConversationRegistryPath(owner)
 	mu := productConversationRegistryMutex(path)
-	mu.Lock()
-	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, path)
-	mu.Unlock()
+	mu.RLock()
+	doc, err := defaultProductConversationRegistryStore().directoryReadDocument(ctx, path)
+	mu.RUnlock()
 	if err != nil {
 		return out
 	}

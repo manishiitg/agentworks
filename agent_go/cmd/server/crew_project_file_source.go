@@ -21,9 +21,9 @@ type projectCaptureSource struct {
 func projectHistoryAgentNames(ctx context.Context, user string) map[string]string {
 	path := productConversationRegistryPath(user)
 	mu := productConversationRegistryMutex(path)
-	mu.Lock()
-	defer mu.Unlock()
-	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, path)
+	mu.RLock()
+	doc, err := defaultProductConversationRegistryStore().directoryReadDocument(ctx, path)
+	mu.RUnlock()
 	out := map[string]string{}
 	if err != nil {
 		return out
