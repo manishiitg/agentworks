@@ -273,3 +273,20 @@ func TestStartLocalAgentSocketRefusesMultiUserAndNonLoopback(t *testing.T) {
 		t.Fatalf("non-loopback listener must not start local app socket: ln=%v err=%v", ln, err)
 	}
 }
+
+func TestPathStrictlyOutside(t *testing.T) {
+	base := t.TempDir()
+	sibling := t.TempDir()
+	if !pathStrictlyOutside(base, sibling) {
+		t.Fatalf("expected sibling dir %q to be outside %q", sibling, base)
+	}
+	if pathStrictlyOutside(base, base) {
+		t.Fatalf("expected identical dir %q not to be strictly outside itself", base)
+	}
+	if pathStrictlyOutside(base, filepath.Join(base, "sub")) {
+		t.Fatalf("expected nested subdir not to be outside %q", base)
+	}
+	if pathStrictlyOutside("relative/docs", sibling) || pathStrictlyOutside(base, "relative/state") {
+		t.Fatal("expected relative paths to be refused")
+	}
+}
