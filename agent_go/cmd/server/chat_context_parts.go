@@ -1,6 +1,7 @@
 package server
 
 import (
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
@@ -8,15 +9,7 @@ import (
 
 // chatContextPart is one slice of what fills a chat's context. Tokens are an estimate (about four characters
 // each): the model reports its total, not the size of each part.
-type chatContextPart struct {
-	Key    string `json:"key"`
-	Label  string `json:"label"`
-	Tokens int    `json:"tokens"`
-	// Note explains a part people can act on (for example instructions sent more than once).
-	Note string `json:"note,omitempty"`
-	// Openable means the pane can list this part's items with their text (GET /api/chat-context/part).
-	Openable bool `json:"openable,omitempty"`
-}
+type chatContextPart = apicontract.ChatContextPart
 
 // charsPerToken is the rough size of a token used to turn part sizes into the estimate shown.
 const charsPerToken = 4

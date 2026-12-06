@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
@@ -280,10 +281,7 @@ func workerRefusal(w workerTurn) string {
 }
 
 // chatWorkerView is the chat menu's Worker row: on or off, and the parent its questions go to.
-type chatWorkerView struct {
-	On     bool   `json:"on"`
-	Parent string `json:"parent"`
-}
+type chatWorkerView = apicontract.ChatWorkerView
 
 // chatWorkerViewFor is the Worker row of a chat with a parent; nil for a chat with none.
 func chatWorkerViewFor(ctx context.Context, owner string, tab chatContextTab) *chatWorkerView {

@@ -49,7 +49,7 @@ import { apiTimingPathFor, recordApiTiming, sanitizeApiBody } from '../utils/api
 import { retryUncertainChatSubmission } from './uncertainSubmissionRetry'
 import { retryTurnRunningSubmission } from './turnRunningRetry'
 import { configureChatDeliveryTelemetryTransport } from '../utils/chatDeliveryTelemetry'
-import type { FileTreeVisibility, PresetLLMConfig, AgentQueryRequest, AgentQueryResponse, AgentProfileChatRequest, AgentProfileConversationRequest, AgentProfileConversationResponse, AgentProfileSideChat, AgentProfileChatModel, AgentProfileEffectiveChatModel, ChatAccessMode, ChatContextView, ChatContextPartItem, SharedProjectFileEntry, SharedProjectSummary, CodeAdminAuditEntry, GetEventsResponse, PollingEvent, TerminalEventsResponse, MCPServerConfig, ChatHistoryConversation, ChatHistorySession, ChatHistoryCleanupResult, WorkflowConstantsResponse, WorkflowSelectedOptions, GetActiveSessionsResponse, HeaderSummaryResponse, ReconnectSessionResponse, SessionStatusResponse, SessionBackgroundWorkResponse, HumanFeedbackResponse, RunFoldersResponse, RunMetadataModels, VariableGroupsResponse, SlackConfigRequest, SlackConfigResponse, SlackConnection, SlackConnectionRequest, SlackConnectionsResponse, SlackUsableBot, SlackUsableBotsResponse, SlackTargetSettings, SlackPlatformBotSettings, SlackBotChannelsResponse, ProjectSlackSelectionResponse, SlackTestResponse, SlackTestReplyResponse, GmailConfigRequest, GmailConfigResponse, GmailConnection, GmailConnectionRequest, GmailConnectionsResponse, GmailOAuthClient, GmailOAuthClientsResponse, GmailAuthStatus, GmailTestResponse, ExecutionLogsResponse, WorkflowCostsResponse, WorkspaceStateResponse, CapabilitiesResponse, ListWorkflowManifestsResponse, GetWorkflowManifestResponse, CreateWorkflowManifestRequest, UpdateWorkflowManifestRequest, DuplicateWorkflowManifestRequest, RunningWorkflowInfo, CostSummary, CostOverview, NotificationPreference, ListTerminalsResponse, TerminalSnapshot, StartRestoredTerminalRequest, StartRestoredTerminalResponse, WorkflowCapabilities, WhatsAppRoute, WhatsAppStatus, WorkFolderGrant, WorkFolderListResponse, WorkFolderAddRequest } from './api-types'
+import type { FileTreeVisibility, PresetLLMConfig, AgentQueryRequest, AgentQueryResponse, AgentProfileChatRequest, AgentProfileConversationRequest, AgentProfileConversationResponse, AgentProfileSideChat, AgentProfileChatModel, AgentProfileEffectiveChatModel, ChatAccessMode, ChatContextPartResponse, ChatContextResponse, ChatContextView, SharedProjectFileEntry, SharedProjectSummary, CodeAdminAuditEntry, GetEventsResponse, PollingEvent, TerminalEventsResponse, MCPServerConfig, ChatHistoryConversation, ChatHistorySession, ChatHistoryCleanupResult, WorkflowConstantsResponse, WorkflowSelectedOptions, GetActiveSessionsResponse, HeaderSummaryResponse, ReconnectSessionResponse, SessionStatusResponse, SessionBackgroundWorkResponse, HumanFeedbackResponse, RunFoldersResponse, RunMetadataModels, VariableGroupsResponse, SlackConfigRequest, SlackConfigResponse, SlackConnection, SlackConnectionRequest, SlackConnectionsResponse, SlackUsableBot, SlackUsableBotsResponse, SlackTargetSettings, SlackPlatformBotSettings, SlackBotChannelsResponse, ProjectSlackSelectionResponse, SlackTestResponse, SlackTestReplyResponse, GmailConfigRequest, GmailConfigResponse, GmailConnection, GmailConnectionRequest, GmailConnectionsResponse, GmailOAuthClient, GmailOAuthClientsResponse, GmailAuthStatus, GmailTestResponse, ExecutionLogsResponse, WorkflowCostsResponse, WorkspaceStateResponse, CapabilitiesResponse, ListWorkflowManifestsResponse, GetWorkflowManifestResponse, CreateWorkflowManifestRequest, UpdateWorkflowManifestRequest, DuplicateWorkflowManifestRequest, RunningWorkflowInfo, CostSummary, CostOverview, NotificationPreference, ListTerminalsResponse, TerminalSnapshot, StartRestoredTerminalRequest, StartRestoredTerminalResponse, WorkflowCapabilities, WhatsAppRoute, WhatsAppStatus, WorkFolderGrant, WorkFolderListResponse, WorkFolderAddRequest } from './api-types'
 
 // Re-export types for other components to use
 export type {
@@ -1329,8 +1329,8 @@ export const agentApi = {
     // they share the request already on its way instead of sending 5-6 identical ones (PLAT-746-840).
     const pending = chatContextReads.get(sessionId)
     if (pending) return pending
-    const read = api.get('/api/chat-context', { params: { session_id: sessionId } })
-      .then(response => response.data.context as ChatContextView)
+    const read = api.get<ChatContextResponse>('/api/chat-context', { params: { session_id: sessionId } })
+      .then(response => response.data.context)
       .finally(() => chatContextReads.delete(sessionId))
     chatContextReads.set(sessionId, read)
     return read
@@ -1344,14 +1344,14 @@ export const agentApi = {
   },
 
   /** What one part of the caller's own Claude Code chat is made of, each item with its text, biggest first. */
-  getChatContextPart: async (sessionId: string, key: string): Promise<{ items: ChatContextPartItem[]; note?: string }> => {
-    const response = await api.get('/api/chat-context/part', { params: { session_id: sessionId, key }, timeout: RUNTIME_READ_TIMEOUT_MS })
+  getChatContextPart: async (sessionId: string, key: string): Promise<ChatContextPartResponse> => {
+    const response = await api.get<ChatContextPartResponse>('/api/chat-context/part', { params: { session_id: sessionId, key }, timeout: RUNTIME_READ_TIMEOUT_MS })
     return response.data
   },
 
   /** Changes this chat's context switches or runs compact/fresh; answers with the new view and a message to show. */
-  setChatContext: async (body: { session_id: string; idle_compaction?: boolean; compact_early?: boolean; claude_terminal?: boolean; access_mode?: ChatAccessMode; action?: 'compact' | 'switch_after_reply' | 'cancel_switch' | 'switch_and_continue'; switch?: { project_id: string; engine: string; model_id?: string; reasoning_effort?: string; connection_id?: string; label?: string; compact?: boolean } }): Promise<{ context: ChatContextView; message?: string; starter_message?: string }> => {
-    const response = await api.post('/api/chat-context', body)
+  setChatContext: async (body: { session_id: string; idle_compaction?: boolean; compact_early?: boolean; claude_terminal?: boolean; access_mode?: ChatAccessMode; action?: 'compact' | 'switch_after_reply' | 'cancel_switch' | 'switch_and_continue'; switch?: { project_id: string; engine: string; model_id?: string; reasoning_effort?: string; connection_id?: string; label?: string; compact?: boolean } }): Promise<ChatContextResponse> => {
+    const response = await api.post<ChatContextResponse>('/api/chat-context', body)
     return response.data
   },
 

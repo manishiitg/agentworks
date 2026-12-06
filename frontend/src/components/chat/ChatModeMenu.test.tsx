@@ -102,7 +102,7 @@ it('gives the whole Mac from the menu', async () => {
 
 // #5766: global Replies settings live on the Replies tab so This chat stays compact.
 it('turns the summary and next-steps card off from the Replies tab', async () => {
-  view = { ...codexView('project'), replies: { style: 'default', styles: ['default', 'concise', 'explanatory', 'learning', 'proactive'], next_steps: true } }
+  view = { ...codexView('project'), replies: { style: 'default', styles: ['default', 'concise', 'explanatory', 'learning', 'proactive'], next_steps: true, unrelated_task: 'ask', unrelated_tasks: ['ask', 'new_tab', 'here'], goal_plan: false, track_steps: false } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
   expect(document.querySelector('[data-testid="chat-next-steps"]')).toBeNull()
   await openRepliesTab()
@@ -115,7 +115,7 @@ it('turns the summary and next-steps card off from the Replies tab', async () =>
 
 // Owner, 29 Nov: the Replies settings are the person's for all their chats, with Suggest Goal or Plan first.
 it('says Replies are for all your chats and turns Suggest Goal or Plan first off', async () => {
-  view = { ...codexView('project'), replies: { style: 'default', styles: ['default'], next_steps: true, goal_plan: true } }
+  view = { ...codexView('project'), replies: { style: 'default', styles: ['default'], next_steps: true, unrelated_task: 'ask', unrelated_tasks: ['ask', 'new_tab', 'here'], goal_plan: true, track_steps: false } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
   await openRepliesTab()
   expect(document.querySelector('[data-testid="chat-replies-scope"]')?.textContent).toBe('All your chats')
@@ -126,7 +126,7 @@ it('says Replies are for all your chats and turns Suggest Goal or Plan first off
 })
 
 it('greys out Suggest Goal or Plan first while the card is off', async () => {
-  view = { ...codexView('project'), replies: { style: 'default', styles: ['default'], next_steps: false, goal_plan: true } }
+  view = { ...codexView('project'), replies: { style: 'default', styles: ['default'], next_steps: false, unrelated_task: 'ask', unrelated_tasks: ['ask', 'new_tab', 'here'], goal_plan: true, track_steps: false } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
   await openRepliesTab()
   expect(document.querySelector('[data-testid="chat-goal-plan"]')?.hasAttribute('data-disabled')).toBe(true)
@@ -134,7 +134,7 @@ it('greys out Suggest Goal or Plan first while the card is off', async () => {
 
 // Owner, 26 Nov: what the chat does when the person asks for unrelated work.
 it('shows what the chat does with an unrelated task', async () => {
-  view = { ...codexView('project'), replies: { style: 'default', styles: ['default', 'concise', 'explanatory', 'learning', 'proactive'], next_steps: true, unrelated_task: 'new_tab', unrelated_tasks: ['ask', 'new_tab', 'here'] } }
+  view = { ...codexView('project'), replies: { style: 'default', styles: ['default', 'concise', 'explanatory', 'learning', 'proactive'], next_steps: true, unrelated_task: 'new_tab', unrelated_tasks: ['ask', 'new_tab', 'here'], goal_plan: false, track_steps: false } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
   await openRepliesTab()
   expect(document.querySelector('[data-testid="chat-unrelated-task"]')?.textContent).toContain('New tab')
@@ -158,7 +158,7 @@ it('offers Worker only on a chat with a parent, expands details and saves turnin
 })
 
 it('hides the unrelated-task row on a server that does not offer it', async () => {
-  view = { ...codexView('project'), replies: { style: 'default', styles: ['default'], next_steps: true } }
+  view = { ...codexView('project'), replies: { style: 'default', styles: ['default'], next_steps: true } as ChatContextView['replies'] }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
   await openRepliesTab()
   expect(document.querySelector('[data-testid="chat-unrelated-task"]')).toBeNull()
