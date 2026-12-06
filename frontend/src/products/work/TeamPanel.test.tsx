@@ -231,4 +231,31 @@ it('pins Pairing sessions at the top of Team live view even when idle and distin
  expect(ask).toHaveBeenCalledWith(pairLive)
 })
 
+// #5930: teammate sidebar rows expose quick Ask, Pair and Fork actions based on backend admission flags.
+it('renders compact Ask, Pair and Fork actions on teammate rows when target is set (#5930)',async()=>{
+ const sharedRow:TeamPanelAgent={...agents[1],id:'shared-1',name:'Tunnel POC',person:'Colleague',address:'agent:peer/shared-1',in_team:true,can_fork:true}
+ const privateRow:TeamPanelAgent={...agents[1],id:'priv-1',name:'Perf audit',person:'Colleague',address:'agent:peer/priv-1',in_team:true,chat_share:'agent',can_fork:false}
+ const pairedRow:TeamPanelAgent={...agents[1],id:'paired-1',name:'Live debug',person:'Colleague',address:'agent:peer/paired-1',in_team:true,can_pair_write:true,can_fork:true}
+ await act(async()=>root.render(
+  <WorkspaceContextCard>
+   <TeamPanel scope="sidebar-actions" target={{project:'team-proj',connection:'srv-1'}} agents={[sharedRow,privateRow,pairedRow]} view="live" onNavigate={navigate} onAsk={ask}/>
+  </WorkspaceContextCard>,
+ ))
+ const sharedActions=host.querySelector('[aria-label="Actions for Tunnel POC"]')!
+ expect(sharedActions.querySelector('button[aria-label="Ask Tunnel POC"]')).toBeTruthy()
+ expect(sharedActions.querySelector('button[aria-label="Ask Colleague to pair"]')).toBeTruthy()
+ expect(sharedActions.querySelector('button[aria-label="Fork Tunnel POC to my Mac"]')).toBeTruthy()
+
+ const privateActions=host.querySelector('[aria-label="Actions for Perf audit"]')!
+ expect(privateActions.querySelector('button[aria-label="Ask Perf audit"]')).toBeTruthy()
+ expect(privateActions.querySelector('button[aria-label="Ask Colleague to pair"]')).toBeTruthy()
+ expect(privateActions.querySelector('button[aria-label="Fork Perf audit to my Mac"]')).toBeNull()
+
+ const pairedActions=host.querySelector('[aria-label="Actions for Live debug"]')!
+ const joinPairBtn=pairedActions.querySelector<HTMLButtonElement>('button[aria-label="Join pair in Live debug"]')!
+ expect(joinPairBtn).toBeTruthy()
+ await act(async()=>joinPairBtn.click())
+ expect(ask).toHaveBeenCalledWith(pairedRow)
+})
+
 

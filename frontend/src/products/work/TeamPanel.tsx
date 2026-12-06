@@ -1,5 +1,6 @@
 import { agentPurposeTooltip } from '../../utils/agentPurposeTooltip'
-import type { TeamOnlineProject, TeamOverlap, TeamTabPerson, WorkContext } from './teamApi'
+import type { TeamOnlineProject, TeamOverlap, TeamPairRequest, TeamTabPerson, TeamTarget, WorkContext } from './teamApi'
+import { TeamSidebarRowActions } from './TeamSidebarRowActions'
 import type { TeamFeedItem } from '../../generated/team'
 import { WorkContextChip } from './WorkContextChip'
 import { OverlapChip } from './OverlapChip'
@@ -17,6 +18,7 @@ const teamAgentSharing = (row: TeamPanelAgent) => row.can_pair_write ? 'chat-tog
 export type TeamPanelAgent = AvatarFields & {
  purpose?: string; examples?: string[]
  connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
+ address?: string; in_team?: boolean; terminal?: boolean; can_fork?: boolean; pair_request?: TeamPairRequest
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
  task_state?: string; chat_readable?: boolean; offline_line?: string; chat_share?: string; can_pair_write?: boolean; presence_count?: number
@@ -34,8 +36,9 @@ const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
-export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,teamAgentAsk,askLabel,summary,files,onlineProjects=[],onOpenProject,onCatchUp}: {
+export function TeamPanel({scope,connection,target,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,teamAgentAsk,askLabel,summary,files,onlineProjects=[],onOpenProject,onCatchUp}: {
  connection?:string
+ target?:TeamTarget
  people?:TeamTabPerson[]; selectedPerson?:string; onPersonSelect?:(id?:string)=>void
  /** Server projects with this Team in their Users (from the server); their agents are the rows whose online_project is the project. */
  onlineProjects?:TeamOnlineProject[]
@@ -85,7 +88,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
   // The last message and purpose are in the tooltip, not on the row (owner, 1 Dec: not relevant, too much space); the
   // row keeps a line only when the agent waits for someone.
   const waitingLine=row.activity==='waiting'?status(row):''
-  return <button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[runtime(row,true),status(row),row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
+  const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[runtime(row,true),status(row),row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
    <span className="flex w-full min-w-0 items-center gap-1.5">
     <span role="img" aria-label={state} title={state} className={`h-1.5 w-1.5 shrink-0 rounded-full ${state==='waiting'?'bg-amber-500':state==='running'?'bg-emerald-500':'bg-muted-foreground/50'}`}/>
     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
@@ -97,6 +100,8 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
    {waitingLine&&<span className="block w-full min-w-0 truncate pl-3 text-[11px] text-amber-600 dark:text-amber-400">{waitingLine}</span>}
    {(row.work_context||!!row.overlaps?.length)&&<span className="flex w-full min-w-0 flex-wrap items-center gap-1 pl-3 pt-0.5">{row.work_context&&<WorkContextChip workContext={row.work_context} compact/>}{!!row.overlaps?.length&&<OverlapChip overlaps={row.overlaps} compact/>}</span>}
   </button>
+  if(!target||row.mine)return rowButton
+  return <div key={row.id} className="group/row">{rowButton}<TeamSidebarRowActions target={target} row={row} onAsk={()=>onAsk(row)}/></div>
  }
  const selected=selectedUser||selectedProject
  const workingGroups=busy.reduce<{key:string;person:string;sample:TeamPanelAgent;onlineProject?:TeamOnlineProject;rows:TeamPanelAgent[]}[]>((acc,row)=>{

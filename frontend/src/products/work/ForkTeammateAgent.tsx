@@ -37,7 +37,7 @@ export async function forkTeammateAgent(target:TeamTarget,agent:string,onProgres
 
 /** Both entry points use the same server operation. Hidden is never inferred
  * from stale UI metadata: the current source is admitted on the server. */
-export function ForkTeammateAgent({target,agent,name,compact=false,label='Fork to my Mac…'}:{target:TeamTarget;agent:string;name:string;compact?:boolean;label?:string}) {
+export function ForkTeammateAgent({target,agent,name,compact=false,label='Fork to my Mac…',size='default'}:{target:TeamTarget;agent:string;name:string;compact?:boolean;label?:string;size?: 'default' | 'xs'}) {
  const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[saved,setSaved]=useState(''),[progress,setProgress]=useState<ForkProgress|null>(null)
  const local=hasDesktopConnections()
  const scope=`${captureChatIdentity()}:${target.connection}:${target.project}:${target.localProject}:${agent}`
@@ -68,7 +68,7 @@ export function ForkTeammateAgent({target,agent,name,compact=false,label='Fork t
   finally{if(current.current===requestScope){setBusy(false);setProgress(null)}}
  }
  return <>
-  <button type="button" data-testid={TID.TEAM_FORK_TO_MAC} title={`Fork ${name} to my Mac`} aria-label={`Fork ${name} to my Mac`} onClick={()=>{setOpen(true);setError('');setSaved('')}} className="shrink-0 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"><GitFork className={`inline h-3.5 w-3.5 ${busy?'animate-pulse text-primary':''}`}/>{!compact&&(busy&&progress?` Copying… ${progress.percent}%`:` ${label}`)}</button>
+  <button type="button" data-testid={TID.TEAM_FORK_TO_MAC} title={`Fork ${name} to my Mac`} aria-label={`Fork ${name} to my Mac`} onClick={()=>{setOpen(true);setError('');setSaved('')}} className={size==='xs'?'inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring':'shrink-0 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground'}><GitFork className={`${size==='xs'?'h-3 w-3 shrink-0':'inline h-3.5 w-3.5'} ${busy?'animate-pulse text-primary':''}`}/>{!compact&&(size==='xs'?<span>{busy&&progress?`Copying… ${progress.percent}%`:label}</span>:(busy&&progress?` Copying… ${progress.percent}%`:` ${label}`))}</button>
   {open&&createPortal(<div className="fixed inset-0 z-[110] grid place-items-center bg-background/70 p-4" onClick={()=>setOpen(false)}>
    <section role="dialog" aria-modal="true" aria-label={`Fork ${name}`} className="w-full max-w-md space-y-3 rounded-xl border border-border bg-popover p-5 shadow-xl" onClick={event=>event.stopPropagation()}>
     <h2 className="font-semibold">Fork {name} to my Mac</h2>
