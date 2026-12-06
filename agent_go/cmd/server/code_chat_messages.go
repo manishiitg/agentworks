@@ -41,10 +41,11 @@ type codeChat struct {
 	Hidden    bool
 	UpdatedAt string
 	// Group is the person's own left-menu group holding this agent; ForkedFrom names the agent it was forked from
-	// (#3288). Both are layout and history only, never access.
+	// (#3288); Worker is true when Worker mode is on under its parent (#5592, #5823).
 	Group         string
 	ForkedFrom    string
 	forkedFromKey string
+	Worker        bool
 	// Teammate: in the Mac app, an agent a teammate shares with this Crew's Team (addMacTeammates).
 	Teammate  bool
 	OwnerName string
@@ -111,6 +112,7 @@ func (api *StreamingAPI) codeChatsFor(ctx context.Context, userID, sessionID, wo
 			chat.Examples = identity.Examples
 		}
 		chat.forkedFromKey = tab.Identity.ForkedFrom
+		chat.Worker = tab.Identity.workerOn()
 		// The default agent hides like any agent (owner, 25 Nov, #4046: the default agent is not special).
 		chat.Hidden = tab.Identity.Unpinned
 		if own, ok := mine[record.ConversationKey]; ok && tab.OwnerID != userID {
@@ -135,6 +137,12 @@ func (api *StreamingAPI) codeChatsFor(ctx context.Context, userID, sessionID, wo
 				if _, online := crewTeamMemberProjectID(person.UserID); online {
 					continue // an online project's agents live in that project; teammates reach them by address
 				}
+				admittedKeys := map[string]string{}
+				for _, agent := range person.Agents {
+					if agent.InTeam {
+						admittedKeys[agent.Tab] = crewTeamNativeChatKey(manifest.ID, person.UserID, agent)
+					}
+				}
 				for _, agent := range person.Agents {
 					if person.UserID == userID && agent.ChatKey == project.Self.Key {
 						project.Self.TeamAgentID = agent.ID
@@ -142,7 +150,12 @@ func (api *StreamingAPI) codeChatsFor(ctx context.Context, userID, sessionID, wo
 					if !agent.InTeam {
 						continue
 					}
-					project.Chats = append(project.Chats, codeChat{TeamAgentID: agent.ID, ID: agent.ID, Key: crewTeamNativeChatKey(manifest.ID, person.UserID, agent), OwnerID: person.UserID, Name: agent.Name, Purpose: agent.Purpose, Examples: agent.Examples, SessionID: agent.sessionID, IsDefaultAgent: person.UserID == userID && crewTeamDefaultAgent(team, userID, agent.ChatKey)})
+					// Resolve parent only among agents admitted to this caller so Only-me parents never leak.
+					parentKey := ""
+					if agent.forkedFrom != "" {
+						parentKey = admittedKeys[agent.forkedFrom]
+					}
+					project.Chats = append(project.Chats, codeChat{TeamAgentID: agent.ID, ID: agent.ID, Key: admittedKeys[agent.Tab], OwnerID: person.UserID, Name: agent.Name, Purpose: agent.Purpose, Examples: agent.Examples, SessionID: agent.sessionID, IsDefaultAgent: person.UserID == userID && crewTeamDefaultAgent(team, userID, agent.ChatKey), forkedFromKey: parentKey, Worker: agent.worker})
 				}
 			}
 		}
@@ -300,9 +313,15 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 	}
 	describe := func(project codeChatProject) []map[string]interface{} {
 		childrenByParent := map[string][]string{}
+		workersByParent := map[string][]string{}
 		for _, chat := range project.Chats {
-			if chat.forkedFromKey != "" && chat.Name != "" && !slices.Contains(childrenByParent[chat.forkedFromKey], chat.Name) {
-				childrenByParent[chat.forkedFromKey] = append(childrenByParent[chat.forkedFromKey], chat.Name)
+			if chat.forkedFromKey != "" && chat.Name != "" {
+				if !slices.Contains(childrenByParent[chat.forkedFromKey], chat.Name) {
+					childrenByParent[chat.forkedFromKey] = append(childrenByParent[chat.forkedFromKey], chat.Name)
+				}
+				if chat.Worker && !slices.Contains(workersByParent[chat.forkedFromKey], chat.Name) {
+					workersByParent[chat.forkedFromKey] = append(workersByParent[chat.forkedFromKey], chat.Name)
+				}
 			}
 		}
 		out := make([]map[string]interface{}, 0, len(project.Chats))
@@ -330,10 +349,18 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				item["parent"] = chat.ForkedFrom
 				item["forked_from"] = chat.ForkedFrom
 			}
+			if chat.Worker {
+				item["worker"] = true
+			}
 			if kids := childrenByParent[chat.Key]; len(kids) > 0 {
 				sorted := append([]string(nil), kids...)
 				sort.Strings(sorted)
 				item["children"] = sorted
+			}
+			if workers := workersByParent[chat.Key]; len(workers) > 0 {
+				sorted := append([]string(nil), workers...)
+				sort.Strings(sorted)
+				item["workers"] = sorted
 			}
 			if chat.Key == project.Self.Key || chat.SessionID == project.Self.SessionID {
 				item["this_chat"] = true
@@ -347,7 +374,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 		parameters        map[string]interface{}
 		execute           func(context.Context, map[string]interface{}) (string, error)
 	}{
-		{"list_project_chats", "List the agents of this project (its tabs; main = the default agent), with id, name, purpose when it has one, whether each is working now, and which one is this chat. parent/forked_from and children show nested hierarchy (a child is a sub-agent reporting to its parent supervisor), and group is the person's own left-menu group (siblings with the same parent or same group are working equals who usually collaborate); neither changes access. To hand work to an agent, discover its admitted address with messages action=list_agents and send through AgentBridge. All agents means these: tabs the person hid are left out unless include_hidden is true.", map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+		{"list_project_chats", "List the agents of this project (its tabs; main = the default agent), with id, name, purpose when it has one, whether each is working now, and which one is this chat. parent/forked_from and children show nested hierarchy (a child is a sub-agent under its parent supervisor), worker=true marks a worker whose questions go to its parent on parent-started turns, workers lists its child workers, and group is the person's own left-menu group (siblings with the same parent or same group are working equals who usually collaborate); neither changes access. To hand work to an agent, discover its admitted address with messages action=list_agents and send through AgentBridge. All agents means these: tabs the person hid are left out unless include_hidden is true.", map[string]interface{}{"type": "object", "properties": map[string]interface{}{
 			"include_hidden": map[string]interface{}{"type": "boolean", "description": "Also list tabs the person hid. Only when they ask for hidden agents."},
 		}},
 			func(ctx context.Context, args map[string]interface{}) (string, error) {

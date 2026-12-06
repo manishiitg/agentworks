@@ -322,7 +322,7 @@ func crewTeamProjectAgents(ctx context.Context, t crewTeam, project, maker strin
 		if canonInTeam, _, hasCanon := crewServerLinkedTeamRule(project, maker, record.ConversationKey); hasCanon {
 			inTeam = canonInTeam
 		}
-		out = append(out, crewTeamAgent{initialInTeam: &onlyMe, Tab: tab, Name: name, Purpose: identity.Purpose, Examples: identity.Examples, Place: "server", ChatKey: record.ConversationKey, sessionID: record.SessionID, lastWorkedAt: crewServerChatLastWorkedAt(record.SessionID), InTeam: inTeam, Activity: activity, waitingSince: since, StatusLabel: label, PlaceLabel: crewServerAgentPlaceLabel})
+		out = append(out, crewTeamAgent{initialInTeam: &onlyMe, Tab: tab, Name: name, Purpose: identity.Purpose, Examples: identity.Examples, Place: "server", ChatKey: record.ConversationKey, sessionID: record.SessionID, lastWorkedAt: crewServerChatLastWorkedAt(record.SessionID), InTeam: inTeam, Activity: activity, waitingSince: since, StatusLabel: label, PlaceLabel: crewServerAgentPlaceLabel, forkedFrom: crewTeamParentTab(project, defaultKey, identity.ForkedFrom), worker: identity.workerOn()})
 	}
 	return out
 }

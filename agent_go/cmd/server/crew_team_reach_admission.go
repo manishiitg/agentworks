@@ -179,6 +179,18 @@ func crewTeamBridgeDirectoryItems(ctx context.Context, viewer string) []map[stri
 		if row.ChatReadable {
 			item["can_read_chat"] = true
 		}
+		if row.Parent != "" {
+			item["parent"] = row.Parent
+		}
+		if len(row.Children) > 0 {
+			item["children"] = row.Children
+		}
+		if row.Worker {
+			item["worker"] = true
+		}
+		if len(row.Workers) > 0 {
+			item["workers"] = row.Workers
+		}
 		if i >= len(rows)-len(own) {
 			item["yours"], item["type"] = true, "Your online agent"
 		}

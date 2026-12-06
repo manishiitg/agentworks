@@ -40,6 +40,7 @@ type crewMacTeamTab struct {
 	Position       int    // sidebar/tab order on the Mac
 	Pinned         *bool  // nil defaults to true (older snapshots); false = archived on the Mac
 	ForkedFrom     string // parent tab id on the Mac ("main" or side tab id)
+	Worker         bool   // Worker mode on under ForkedFrom on the Mac (#5823)
 	OnlyMe         bool   // a member's agent they keep to themselves: only they see it
 }
 
@@ -314,6 +315,7 @@ func readPersonMacTabsNow(ctx context.Context, person, project, pair string, wit
 				Position:               row.Position,
 				Pinned:                 &pinned,
 				ForkedFrom:             parentTab,
+				Worker:                 row.Worker && parentTab != "",
 			})
 		}
 	}
@@ -529,6 +531,7 @@ func crewMemberOwnMacTabRow(project string, tab crewMacTeamTab) AgentProfileSide
 	if tab.ForkedFrom != "" {
 		parent := crewMacTabRow(project, crewMacTeamTab{Person: tab.Person, Tab: tab.ForkedFrom})
 		row.ForkedFrom = parent.ConversationKey
+		row.Worker = tab.Worker
 	}
 	return row
 }

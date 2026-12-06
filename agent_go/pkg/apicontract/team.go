@@ -653,6 +653,10 @@ type TeamReachableAgent struct {
 	Terminal      bool      `json:"terminal,omitempty"`
 	OfflineSince  time.Time `json:"offline_since,omitempty"`
 	OfflineLine   string    `json:"offline_line,omitempty"`
+	Parent        string    `json:"parent,omitempty"`
+	Children      []string  `json:"children,omitempty"`
+	Worker        bool      `json:"worker,omitempty"`
+	Workers       []string  `json:"workers,omitempty"`
 }
 
 // TeamPanelReachableAgent decorates a TeamReachableAgent with runtime labels, message preview,
