@@ -100,3 +100,134 @@ func TestNativeUsageConservation(t *testing.T) {
 		})
 	}
 }
+
+func TestNativeUsageReaderIncrementalSkipAppendTruncateRotateAndPartialLine(t *testing.T) {
+	dir := t.TempDir()
+	mainPath := filepath.Join(dir, "native.jsonl")
+	subDir := filepath.Join(dir, "native", "subagents")
+	if err := os.MkdirAll(subDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	childPath := filepath.Join(subDir, "agent-sub1.jsonl")
+
+	line1 := `{"type":"user","uuid":"turn1","sessionId":"native"}` + "\n" +
+		`{"type":"assistant","sessionId":"native","timestamp":"2026-12-06T12:00:00Z","message":{"id":"msg1","model":"model-a","usage":{"input_tokens":10,"output_tokens":5}}}` + "\n"
+	childLine := `{"type":"assistant","sessionId":"native","timestamp":"2026-12-06T12:00:05Z","message":{"id":"child1","model":"model-b","usage":{"input_tokens":4,"output_tokens":2}}}` + "\n"
+	if err := os.WriteFile(mainPath, []byte(line1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(childPath, []byte(childLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	reader := NewReader()
+	ctx := context.Background()
+
+	// 1. Cold read parses both files.
+	s1, st1, err := reader.Read(ctx, "claude-code", "native", mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st1.Files != 2 || st1.SkippedUnchanged != 0 || st1.BytesRead != int64(len(line1)+len(childLine)) || len(s1.Records) != 2 {
+		t.Fatalf("cold read mismatch: stats=%+v records=%d", st1, len(s1.Records))
+	}
+
+	// 2. Unchanged poll skips both files with 0 bytes read.
+	s2, st2, err := reader.Read(ctx, "claude-code", "native", mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st2.SkippedUnchanged != 2 || st2.BytesRead != 0 || len(s2.Records) != 2 {
+		t.Fatalf("unchanged poll must skip both files: stats=%+v records=%d", st2, len(s2.Records))
+	}
+
+	// 3. Append to main file only: skips unchanged child file, reads only appended tail bytes, preserves turn carry-over.
+	line2 := `{"type":"assistant","sessionId":"native","timestamp":"2026-12-06T12:01:00Z","message":{"id":"msg2","model":"model-a","usage":{"input_tokens":20,"output_tokens":7}}}` + "\n"
+	f, err := os.OpenFile(mainPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(line2); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	s3, st3, err := reader.Read(ctx, "claude-code", "native", mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st3.SkippedUnchanged != 1 || st3.BytesRead != int64(len(line2)) || len(s3.Records) != 3 {
+		t.Fatalf("append poll must read only tail bytes: stats=%+v want_bytes=%d records=%d", st3, len(line2), len(s3.Records))
+	}
+	var msg2Turn string
+	for _, rec := range s3.Records {
+		if rec.ID == "msg2" {
+			msg2Turn = rec.TurnID
+		}
+	}
+	if msg2Turn != "turn1" {
+		t.Fatalf("turn carry-over lost on incremental append: got %q, want turn1", msg2Turn)
+	}
+
+	// 4. Partial trailing line without newline sets CaughtUp=false without advancing offset past it; completing the line finishes cleanly.
+	partialPrefix := `{"type":"assistant","sessionId":"native","timestamp":"2026-12-06T12:02:00Z","message":{"id":"msg3"`
+	partialSuffix := `,"model":"model-a","usage":{"input_tokens":30,"output_tokens":9}}}` + "\n"
+	f, err = os.OpenFile(mainPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(partialPrefix)
+	_ = f.Close()
+	s4, st4, err := reader.Read(ctx, "claude-code", "native", mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s4.CaughtUp || len(s4.Records) != 3 || st4.BytesRead != int64(len(partialPrefix)) {
+		t.Fatalf("partial line handling failed: caughtUp=%v records=%d stats=%+v", s4.CaughtUp, len(s4.Records), st4)
+	}
+	f, err = os.OpenFile(mainPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(partialSuffix)
+	_ = f.Close()
+	s5, st5, err := reader.Read(ctx, "claude-code", "native", mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s5.CaughtUp || len(s5.Records) != 4 || st5.BytesRead != int64(len(partialPrefix)+len(partialSuffix)) {
+		t.Fatalf("completed partial line failed: caughtUp=%v records=%d stats=%+v", s5.CaughtUp, len(s5.Records), st5)
+	}
+
+	// 5. Truncate resets that file to offset 0 cleanly.
+	truncated := `{"type":"assistant","sessionId":"native","timestamp":"2026-12-06T12:03:00Z","message":{"id":"msg-trunc","model":"model-a","usage":{"input_tokens":5,"output_tokens":1}}}` + "\n"
+	if err := os.WriteFile(mainPath, []byte(truncated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s6, st6, err := reader.Read(ctx, "claude-code", "native", mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st6.Resets != 1 || st6.BytesRead != int64(len(truncated)) || len(s6.Records) != 2 {
+		t.Fatalf("truncate reset failed: stats=%+v records=%d", st6, len(s6.Records))
+	}
+
+	// 6. Atomic replace (new inode, even with same or larger size) resets cleanly.
+	rotated := `{"type":"assistant","sessionId":"native","timestamp":"2026-12-06T12:04:00Z","message":{"id":"msg-rot-1","model":"model-a","usage":{"input_tokens":11,"output_tokens":2}}}` + "\n" +
+		`{"type":"assistant","sessionId":"native","timestamp":"2026-12-06T12:04:01Z","message":{"id":"msg-rot-2","model":"model-a","usage":{"input_tokens":12,"output_tokens":3}}}` + "\n"
+	tmpPath := mainPath + ".rotated"
+	if err := os.WriteFile(tmpPath, []byte(rotated), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmpPath, mainPath); err != nil {
+		t.Fatal(err)
+	}
+	s7, st7, err := reader.Read(ctx, "claude-code", "native", mainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st7.Resets != 1 || st7.BytesRead != int64(len(rotated)) || len(s7.Records) != 3 {
+		t.Fatalf("rotate reset failed: stats=%+v records=%d", st7, len(s7.Records))
+	}
+}
