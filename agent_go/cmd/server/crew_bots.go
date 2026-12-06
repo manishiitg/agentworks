@@ -697,7 +697,7 @@ func crewBotWorkflowCallReadable(claims *UserClaims, call *crewFunctionCall) boo
 	return claims.AccessToken == nil || claims.AccessToken.AllowsCrew(workspaceTokenProjectID(rec.ProjectID))
 }
 
-// handleCrewBots serves the Bots page and the maker's bot card:
+// handleCrewBots serves the Company page's Bots tab and the maker's bot card:
 // GET  /api/bots                          bots shared with me and my own
 // GET  /api/bots/agent?workspace=&agent=  the maker's card for one agent
 // PUT  /api/bots/agent                    save the maker's change

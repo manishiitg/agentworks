@@ -10,9 +10,6 @@ import { ProductSettingsMenu } from './ProductSettingsMenu'
 import NotificationsControl from '../topbar/NotificationsControl'
 import AccountControl from '../topbar/AccountControl'
 import { useAuthStore } from '../../stores/useAuthStore'
-import { BrainMark } from '../../products/knowledgebase/BrainMark'
-import { navigationProductSurfaceIDs } from '../../products/productSurfaceConfig'
-import { openProductWorkspace } from '../../utils/productWorkspaceNavigation'
 import { accountSignInLabel, useAccountSignInNeeded } from '../providers/AccountSignInBadge'
 import {
   openUpdateReleaseNotes,
@@ -27,7 +24,6 @@ import { TID } from '../../testids'
 /** Persistent account administration with existing permission gates. */
 export function WorkspaceAccountMenu() {
   const user = useAuthStore(state => state.user)
-  const allowedProducts = useAuthStore(state => state.user?.allowed_products)
   const multiUser = useAuthStore(state => state.isMultiUserMode)
   const connections = useConnectedWorkStore(connectedLocations)
   const activeWorkspaceId = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
@@ -191,7 +187,6 @@ export function WorkspaceAccountMenu() {
     <AccountControl menuOnly accountLabel={label} hideVersion>
       {updateMenuRow}
       {signInNeeded > 0 && <button type="button" role="menuitem" data-product-navigation-action onClick={openSubscriptionLimits} className="rounded-lg border border-destructive/30 bg-destructive/5 font-medium text-destructive hover:bg-destructive/10"><AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">{signInLabel}</span></button>}
-      {navigationProductSurfaceIDs(allowedProducts).includes('knowledgebase') && <button type="button" role="menuitem" data-product-navigation-action onClick={() => openProductWorkspace('knowledgebase')}><BrainMark className="h-4 w-4" /><span>Brain</span></button>}
       <button type="button" role="menuitem" data-product-navigation-action onClick={() => openWorkspaceSettings('connections')}><Settings className="h-4 w-4" aria-hidden="true" /><span>Settings</span></button>
       <GetApp />
       <NotificationsControl />

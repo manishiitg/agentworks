@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { ArrowLeft, Bot as BotIcon, Lock, X } from 'lucide-react'
+import { ArrowLeft, Lock } from 'lucide-react'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { openProjectAskConversation } from '../../../utils/projectAskConversation'
 import { openProjectInPlace } from '../../../utils/openProjectInPlace'
@@ -7,13 +7,13 @@ import { getRawActiveWorkspaceId } from '../../../utils/desktopConnection'
 import { remoteProjectConnection } from '../../../utils/remoteSessions'
 import { WorkingTipsContext } from '../../../components/chat/workingTipsContext'
 import { BOTS_CHANGED_EVENT, botError, listBots, type Bot } from './botsApi'
-import { useBotsPageStore } from './botsPageStore'
+import { useCompanyPageStore } from '../company/companyPageStore'
 import { BotAvatar } from './BotAvatar'
 
 const ChatArea = lazy(() => import('../../../components/ChatArea'))
 
 /** The bots shared with you, read again whenever bots change. */
-function useBots() {
+export function useBots() {
   const [state, setState] = useState<{ bots: Bot[] | null; error: string }>({ bots: null, error: '' })
   const [retry, setRetry] = useState(0)
   useEffect(() => {
@@ -47,30 +47,15 @@ function byServer(bots: Bot[]): { name: string; bots: Bot[] }[] {
 }
 
 /**
- * Bots (#4545): the bots shared with you. Each one is an agent of a project on the server that its maker shared, with
- * the functions the maker picked. Chat opens your own private chat with it; your agents use every one of them in any
- * project, and your own AI apps over MCP (owner, 29 Nov: nothing to add to a project first). The server lists only the
- * bots shared with you and decides every call.
+ * Bots (#4545), the Company page's Bots tab: the bots shared with you. Each one is an agent of a project on the server
+ * that its maker shared, with the functions the maker picked. Chat opens your own private chat with it; your agents use
+ * every one of them in any project, and your own AI apps over MCP (owner, 29 Nov: nothing to add to a project first).
+ * The server lists only the bots shared with you and decides every call.
  */
-export default function BotsPage() {
-  const chat = useBotsPageStore(state => state.chat)
-  return chat ? <BotChatPage key={chat} botId={chat} /> : <BotsDirectory />
-}
-
-function BotsDirectory() {
-  const close = useBotsPageStore(state => state.setOpen)
-  const { bots, error, retry } = useBots()
+export function BotsDirectory({ bots, error, retry }: ReturnType<typeof useBots>) {
   const groups = bots ? byServer(bots) : []
   const onMac = groups.some(group => group.name)
-  return <div className="flex h-full min-h-0 flex-col bg-background">
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">
-      <BotIcon aria-hidden="true" className="h-4 w-4" />
-      <h1 className="text-sm font-semibold">Bots</h1>
-      {bots && bots.length > 0 && <span className="rounded-full bg-muted px-1.5 text-[11px] text-muted-foreground">{bots.length}</span>}
-      <span className="truncate text-xs text-muted-foreground">Agents shared with you</span>
-      <button type="button" aria-label="Close Bots" onClick={() => close(false)} className="ml-auto grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-4 w-4" /></button>
-    </header>
-    <div className="min-h-0 flex-1 overflow-y-auto p-4">
+  return <div className="min-h-0 flex-1 overflow-y-auto p-4">
       {bots === null && <p role="status" className="text-sm text-muted-foreground">Loading bots…</p>}
       {error && <div className="text-sm"><p role="alert">{error}</p><button type="button" className="mt-2 text-primary underline" onClick={retry}>Try again</button></div>}
       {bots?.length === 0 && !error && <div className="max-w-lg rounded-xl border border-border p-4 text-sm">
@@ -89,14 +74,13 @@ function BotsDirectory() {
           </div>
         </section>)}
       </>}
-    </div>
   </div>
 }
 
 /** One bot in the directory: what it does, its functions, Chat, and how to use it over MCP. */
 function DirectoryCard({ bot }: { bot: Bot }) {
   const [mcp, setMcp] = useState(false)
-  const openChat = useBotsPageStore(state => state.openChat)
+  const openChat = useCompanyPageStore(state => state.openChat)
   const buttons = bot.functions.filter(fn => fn.name !== 'ask')
   return <div className="flex flex-col rounded-xl border border-border p-3.5">
     <div className="flex items-start gap-2.5">
@@ -142,15 +126,15 @@ function McpHelp({ bot }: { bot: Bot }) {
   </div>
 }
 
-/** Your own private chat with a bot, opened from its card on the Bots page; Back returns to the page. */
-function BotChatPage({ botId }: { botId: string }) {
-  const show = useBotsPageStore(state => state.show)
+/** Your own private chat with a bot, opened from its card on the Bots tab; Back returns to the tab. */
+export function BotChatPage({ botId }: { botId: string }) {
+  const show = useCompanyPageStore(state => state.show)
   const { bots, error, retry } = useBots()
   const bot = bots?.find(item => item.id === botId)
   const back = 'Back to Bots'
   return <div className="flex h-full min-h-0 flex-col bg-background">
     <header className="flex min-h-12 shrink-0 items-center gap-2.5 border-b border-border px-3 py-1.5">
-      <button type="button" aria-label={back} title={back} onClick={() => show()} className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>
+      <button type="button" aria-label={back} title={back} onClick={() => show('bots')} className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>
       {bot ? <BotAvatar bot={bot} connection={bot.server?.id} /> : <BotAvatar bot={{ name: 'Bot' }} />}
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-sm font-semibold">{bot?.name ?? 'Bot'}</h1>

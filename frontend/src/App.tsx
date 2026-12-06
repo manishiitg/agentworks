@@ -7,7 +7,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 import { useEffect, useContext, useRef, useState, lazy, Suspense } from "react";
 import { APP_PRODUCT_OPEN_EVENT, useProjectsPage } from './utils/appNavigation'
-import { useBotsPageStore } from './products/work/bots/botsPageStore'
+import { useCompanyPageStore } from './products/work/company/companyPageStore'
 import { useCommandDialogStore } from './stores/useCommandDialogStore'
 import { useProjectDashboardPage } from './products/work/projectDashboardOpen'
 import { DashboardsPageContext } from './contexts/DashboardsPageContext'
@@ -48,7 +48,7 @@ const queryClient = new QueryClient();
 
 const DashboardsPage = lazy(() => import('./components/DashboardsPage').then(module => ({ default: module.DashboardsPage })))
 const ProjectsDirectory = lazy(() => import('./components/workspace/ProjectsDirectory'))
-const BotsPage = lazy(() => import('./products/work/bots/BotsPage'))
+const CompanyPage = lazy(() => import('./products/work/company/CompanyPage'))
 const ProjectDashboardPage = lazy(() => import('./products/work/ProjectDashboardPage'))
 const SchedulesPage = lazy(() => import('./components/SchedulesPage'))
 const AdminPages = lazy(() => import('./components/AdminPages'))
@@ -103,18 +103,18 @@ function AppWorkspace() {
   // New project lives in the project screen; on /projects (no project selected) it replaces the directory (#5228).
   const newProjectOpen = useCommandDialogStore(state => state.newProjectOpen)
   const projectsOpen = useProjectsPage() && !newProjectOpen
-  const botsOpen = useBotsPageStore(state => state.open)
-  // Bots is a page over the workspace (#4545): opening any other place closes it.
+  const companyOpen = useCompanyPageStore(state => state.open)
+  // Company is a page over the workspace: opening any other place closes it.
   useEffect(() => {
-    if (!botsOpen) return
-    const close = () => useBotsPageStore.getState().setOpen(false)
+    if (!companyOpen) return
+    const close = () => useCompanyPageStore.getState().setOpen(false)
     const events = ['popstate', 'product-navigation-changed', APP_PRODUCT_OPEN_EVENT]
     events.forEach(name => window.addEventListener(name, close))
     // Choosing another chat (an agent in the left menu) closes a bot's chat opened over the project.
     const unsubscribe = useChatStore.subscribe((state, previous) => { if (state.activeTabId !== previous.activeTabId) close() })
     return () => { events.forEach(name => window.removeEventListener(name, close)); unsubscribe() }
-  }, [botsOpen])
-  // A project's dashboard opened full width from the left menu: like Bots, any other place or agent closes it.
+  }, [companyOpen])
+  // A project's dashboard opened full width from the left menu: like Company, any other place or agent closes it.
   const dashboardPage = useProjectDashboardPage(state => Boolean(state.page))
   useEffect(() => {
     if (!dashboardPage) return
@@ -122,8 +122,8 @@ function AppWorkspace() {
     const events = ['popstate', 'product-navigation-changed', APP_PRODUCT_OPEN_EVENT]
     events.forEach(name => window.addEventListener(name, close))
     const unsubscribe = useChatStore.subscribe((state, previous) => { if (state.activeTabId !== previous.activeTabId) close() })
-    const unsubscribeBots = useBotsPageStore.subscribe(state => { if (state.open) close() })
-    return () => { events.forEach(name => window.removeEventListener(name, close)); unsubscribe(); unsubscribeBots() }
+    const unsubscribeCompany = useCompanyPageStore.subscribe(state => { if (state.open) close() })
+    return () => { events.forEach(name => window.removeEventListener(name, close)); unsubscribe(); unsubscribeCompany() }
   }, [dashboardPage])
   const returnNote = useWorkspaceReturnStore(state => state.note || state.saveError)
   const productSurface = useProductSurfaceStore(state => state.productSurface)
@@ -625,8 +625,8 @@ function AppWorkspace() {
         {returnNote && <div role="status" className="fixed right-4 top-4 z-50 flex max-w-md items-start gap-3 rounded-lg border border-border bg-popover p-3 text-sm text-popover-foreground shadow-lg"><span>{returnNote}</span><button type="button" aria-label="Dismiss workspace notice" onClick={() => useWorkspaceReturnStore.setState({ note: '', saveError: '' })}>×</button></div>}
         {dashboardPage ? (
           <Suspense fallback={<FileSurfaceFallback />}><ProjectDashboardPage /></Suspense>
-        ) : botsOpen ? (
-          <Suspense fallback={<FileSurfaceFallback />}><BotsPage /></Suspense>
+        ) : companyOpen ? (
+          <Suspense fallback={<FileSurfaceFallback />}><CompanyPage /></Suspense>
         ) : projectsOpen ? (
           <Suspense fallback={<FileSurfaceFallback />}><ProjectsDirectory /></Suspense>
         ) : dashboardsOpen ? (

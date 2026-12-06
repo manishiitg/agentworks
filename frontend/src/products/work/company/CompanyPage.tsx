@@ -1,0 +1,77 @@
+import { lazy, Suspense, useEffect, type ReactNode } from 'react'
+import { BarChart3, Bot, Building2, DollarSign, ExternalLink, X } from 'lucide-react'
+import { useAuthStore } from '../../../stores/useAuthStore'
+import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
+import { connectedLocations, useConnectedWorkStore } from '../../../stores/useConnectedWorkStore'
+import { gatewayAdminUrl, isLocalDeployment, navigationProductSurfaceIDs } from '../../productSurfaceConfig'
+import { openProductWorkspace } from '../../../utils/productWorkspaceNavigation'
+import { BrainMark } from '../../knowledgebase/BrainMark'
+import { VaultMark } from '../../mcp-gateway/VaultMark'
+import { BotChatPage, BotsDirectory, useBots } from '../bots/BotsPage'
+import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
+
+const DashboardsPage = lazy(() => import('../../../components/DashboardsPage').then(module => ({ default: module.DashboardsPage })))
+const CostsOverview = lazy(() => import('../../../components/providers/CostsOverview'))
+
+/**
+ * Company (owner, 6 Dec 2026): the left menu's one entry for what the whole company shares, in tabs, replacing the
+ * Bots row. Bots, Dashboards and Costs show here; Brain and Vault are full screens with their own chat, so their tabs
+ * open them. Costs is for admins (and project reviewers), the same people the server already shows it to.
+ */
+export default function CompanyPage() {
+  const chat = useCompanyPageStore(state => state.chat)
+  return chat ? <BotChatPage key={chat} botId={chat} /> : <CompanyTabs />
+}
+
+function CompanyTabs() {
+  const tab = useCompanyPageStore(state => state.tab)
+  const show = useCompanyPageStore(state => state.show)
+  const close = useCompanyPageStore(state => state.setOpen)
+  const allowed = useAuthStore(state => state.user?.allowed_products)
+  const canSeeCosts = useCanReviewCode()
+  // Bots live on the servers (#4545): a Mac shows them only while it is signed in to one.
+  const local = isLocalDeployment()
+  const hasBots = useConnectedWorkStore(state => !local || connectedLocations(state).some(connection => connection.id !== 'local' && state.inventory[connection.id]?.status === 'connected'))
+  const products = navigationProductSurfaceIDs(allowed)
+  const hasBrain = products.includes('knowledgebase')
+  const hasVault = products.includes('mcp-gateway') && gatewayAdminUrl() !== null
+  const bots = useBots()
+  const tabs: { id: CompanyTab; label: string; icon: ReactNode; count?: number }[] = [
+    ...(hasBots ? [{ id: 'bots' as const, label: 'Bots', icon: <Bot aria-hidden="true" className="h-3.5 w-3.5" />, count: bots.bots?.length }] : []),
+    { id: 'dashboards', label: 'Dashboards', icon: <BarChart3 aria-hidden="true" className="h-3.5 w-3.5" /> },
+    ...(canSeeCosts ? [{ id: 'costs' as const, label: 'Costs', icon: <DollarSign aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
+  ]
+  const current = tabs.some(item => item.id === tab) ? tab : tabs[0].id
+  useEffect(() => { if (current !== tab) show(current) }, [current, tab, show])
+  const tabClass = (on: boolean) => `inline-flex h-9 items-center gap-1.5 border-b-2 px-3 text-xs font-medium ${on ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`
+  const openScreen = (surface: 'knowledgebase' | 'mcp-gateway') => { close(false); openProductWorkspace(surface) }
+  return <div className="flex h-full min-h-0 flex-col bg-background">
+    <header className="flex h-12 shrink-0 items-center gap-2 px-4">
+      <Building2 aria-hidden="true" className="h-4 w-4" />
+      <h1 className="text-sm font-semibold">Company</h1>
+      <span className="truncate text-xs text-muted-foreground">What everyone at the company shares</span>
+      <button type="button" aria-label="Close Company" onClick={() => close(false)} className="ml-auto grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-4 w-4" /></button>
+    </header>
+    <nav aria-label="Company" className="flex shrink-0 items-end gap-1 overflow-x-auto border-b border-border px-3">
+      {tabs.slice(0, hasBots ? 1 : 0).map(item => <TabButton key={item.id} item={item} on={current === item.id} className={tabClass(current === item.id)} onClick={() => show(item.id)} />)}
+      {hasBrain && <button type="button" className={tabClass(false)} title="Opens the Brain" onClick={() => openScreen('knowledgebase')}><BrainMark className="h-3.5 w-3.5" />Brain<ExternalLink aria-hidden="true" className="h-3 w-3 opacity-60" /></button>}
+      {hasVault && <button type="button" className={tabClass(false)} title="Opens the Vault" onClick={() => openScreen('mcp-gateway')}><VaultMark className="h-3.5 w-3.5" />Vault<ExternalLink aria-hidden="true" className="h-3 w-3 opacity-60" /></button>}
+      {tabs.slice(hasBots ? 1 : 0).map(item => <TabButton key={item.id} item={item} on={current === item.id} className={tabClass(current === item.id)} onClick={() => show(item.id)} />)}
+    </nav>
+    <div className="flex min-h-0 flex-1 flex-col">
+      {current === 'bots' && <BotsDirectory {...bots} />}
+      {current === 'dashboards' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><DashboardsPage embedded /></div></Suspense>}
+      {current === 'costs' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7"><CostsOverview /></div></Suspense>}
+    </div>
+  </div>
+}
+
+function TabButton({ item, on, className, onClick }: { item: { label: string; icon: ReactNode; count?: number }; on: boolean; className: string; onClick: () => void }) {
+  return <button type="button" aria-current={on ? 'page' : undefined} className={className} onClick={onClick}>
+    {item.icon}{item.label}{item.count ? <span className="rounded-full bg-muted px-1.5 text-[10px] tabular-nums text-muted-foreground">{item.count}</span> : null}
+  </button>
+}
+
+function Loading() {
+  return <p role="status" className="p-4 text-sm text-muted-foreground">Loading…</p>
+}

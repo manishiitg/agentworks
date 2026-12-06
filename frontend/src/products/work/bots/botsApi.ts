@@ -31,7 +31,7 @@ export type Bot = AvatarFields & {
   server?: BotServer
 }
 
-/** Bots changed (made, changed or stopped): the Bots page reads them again. */
+/** Bots changed (made, changed or stopped): the Company page's Bots tab reads them again. */
 export const BOTS_CHANGED_EVENT = 'agentworks:bots-changed'
 export const botsChanged = () => window.dispatchEvent(new Event(BOTS_CHANGED_EVENT))
 
