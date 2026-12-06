@@ -46,8 +46,8 @@ export function TeamSidebarRowActions({
     draftToOwnAgent(`Ask ${row.person}’s ${row.name}: `)
   }
 
-  const catchUpThroughOwnAgent = () => {
-    draftToOwnAgent(`Catch me up on what ${row.person}’s ${row.name} is working on, what’s done so far, and any blockers (read its chat without interrupting it).`)
+  const summarizeThroughOwnAgent = () => {
+    draftToOwnAgent(`Summarize what ${row.person}’s ${row.name} is working on, what’s done so far, and any blockers (read its chat without disturbing it).`)
   }
 
   return (
@@ -60,7 +60,7 @@ export function TeamSidebarRowActions({
           type="button"
           onClick={askThroughOwnAgent}
           aria-label={`Ask ${row.name}`}
-          title={`Draft a message to your own agent to ask ${row.person}'s ${row.name}`}
+          title={`Draft in your own agent — it knows your context and asks ${row.person}'s ${row.name} better questions`}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <MessageSquare aria-hidden="true" className="h-3 w-3 shrink-0" />
@@ -70,13 +70,13 @@ export function TeamSidebarRowActions({
       {showCatchUp && (
         <button
           type="button"
-          onClick={catchUpThroughOwnAgent}
-          aria-label={`Catch up on ${row.name}`}
-          title={`Have your own agent summarize ${row.person}'s ${row.name} without interrupting it`}
+          onClick={summarizeThroughOwnAgent}
+          aria-label={`Summarize ${row.name}`}
+          title={`Draft in your own agent to summarize ${row.person}'s ${row.name} without disturbing it — faster and lets you follow up`}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0" />
-          <span>Catch up</span>
+          <span>Summarize</span>
         </button>
       )}
       {showPair && (

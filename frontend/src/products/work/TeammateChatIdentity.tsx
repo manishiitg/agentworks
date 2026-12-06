@@ -36,8 +36,23 @@ export function useTeammateChatIdentity(tabId?:string|null) {
   workContext:reach?.work_context||agent?.work_context,
   overlaps:reach?.overlaps||agent?.overlaps,
   teamState:team,
-  // Your own In-team agents in this Team, for Catch me up & offline answers (#5989: Only-me agents are refused by Team mail).
-  own:(team.view?.agents||[]).filter(row=>row.mine&&row.in_team&&!!row.address).map(row=>({name:row.name,address:row.address!,runtime:{cli:row.cli,engine:row.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort}}))}
+  // Your own In-team agents in this Team, ranked with ready + used + idle + most-recently-active first
+  // so Summarize never picks a never-used default Mac "Agent" tab (#5989, #6018).
+  own:(()=>{
+   const ownTabs=Object.values(useChatStore.getState?.()?.chatTabs||{}).filter(item=>item.metadata?.agentProfileTabCanWrite!==false&&(!viewer||!item.metadata?.agentProfileTabOwnerID||item.metadata.agentProfileTabOwnerID===viewer))
+   const ranked=(team.view?.agents||[]).filter(row=>row.mine&&row.in_team&&!!row.address&&row.kind!=='terminal').map(row=>{
+    const suffix=row.key?.includes(':chat:')?row.key.slice(row.key.lastIndexOf(':chat:')):'';
+    const matchedTab=ownTabs.find(item=>(row.key&&item.metadata?.agentProfileConversationKey===row.key)||(suffix&&item.metadata?.agentProfileConversationKey?.endsWith(suffix)))
+    const tabAt=matchedTab?.lastAccessedAt||0
+    const msgAt=row.last_message_at?Date.parse(row.last_message_at)||0:0
+    const used=Boolean(msgAt>0||row.last_message||row.activity==='running'||tabAt>0)
+    const ready=row.online!==false&&!row.needs_setup
+    const idle=row.activity!=='running'
+    return {name:row.name,address:row.address!,runtime:{cli:row.cli,engine:row.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort},ready,used,idle,recentAt:Math.max(msgAt,tabAt)}
+   })
+   ranked.sort((a,b)=>Number(b.ready)-Number(a.ready)||Number(b.used)-Number(a.used)||Number(b.idle)-Number(a.idle)||b.recentAt-a.recentAt)
+   return ranked.map(({name,address,runtime,ready,used})=>({name,address,runtime,ready,used}))
+  })()}
 }
 
 export type TeammateChatIdentityData = NonNullable<ReturnType<typeof useTeammateChatIdentity>>
@@ -68,23 +83,23 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  </div>
 }
 
-/** Flat Catch up · Pair · Fork action strip matching TeamSidebarRowActions, rendered right above the chat input (#6014). */
+/** Flat Summarize · Pair · Fork action strip matching TeamSidebarRowActions, rendered right above the chat input (#6014, #6018). */
 export function TeammateComposerActions({tabId,identity}:{tabId:string;identity:TeammateChatIdentityData}) {
- const canCatchUp=!identity.hidden&&identity.readable&&Boolean(identity.ask.address)
+ const canSummarize=!identity.hidden&&identity.readable&&Boolean(identity.ask.address)
  const canPair=!identity.canPairWrite&&identity.inTeam&&!identity.terminal&&Boolean(identity.ask.target)&&Boolean(identity.agentId)
  const canFork=Boolean(identity.fork)
- if(!canCatchUp&&!canPair&&!canFork)return null
- const catchMeUp=()=>{
+ if(!canSummarize&&!canPair&&!canFork)return null
+ const summarize=()=>{
   if(!identity.own.length||!identity.ask.target||!identity.ask.address){
-   useChatStore.getState().addToast('Add one of your own agents to this Team to use Catch up.','info')
+   useChatStore.getState().addToast('Add one of your own agents to this Team to use Summarize.','info')
    return
   }
   window.dispatchEvent(new CustomEvent(CATCH_ME_UP_EVENT,{detail:{tabId}}))
  }
  return <>
-  {canCatchUp&&<button type="button" onClick={catchMeUp} aria-label={`Catch up on ${identity.name}`} title={identity.own.length?`Have your own agent summarize ${identity.person}'s ${identity.name} without interrupting it`:'Add one of your own agents to this Team to use Catch up'} className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+  {canSummarize&&<button type="button" onClick={summarize} aria-label={`Summarize ${identity.name}`} title={identity.own.length?`Your own agent reads and summarizes ${identity.person}'s ${identity.name} without disturbing it — for deeper follow-ups, ask from your own agent`:'Add one of your own agents to this Team to use Summarize'} className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
    <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0"/>
-   <span>Catch up</span>
+   <span>Summarize</span>
   </button>}
   {canPair&&identity.ask.target&&identity.agentId&&<AskToPairButton compact target={identity.ask.target} agentId={identity.agentId} ownerName={identity.person} request={identity.pairRequest}/>}
   {identity.fork&&<ForkTeammateAgent target={identity.fork.target} agent={identity.fork.agent} name={identity.name} label="Fork" size="xs"/>}
