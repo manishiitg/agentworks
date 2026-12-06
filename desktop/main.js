@@ -2195,19 +2195,46 @@ app.whenReady().then(async () => {
   // Ensure the async login-shell PATH import finished before launching helper CLIs or servers.
   await loginEnvReady;
 
-  // Packaged Mac installs/updates prepare native integrations without blocking the app.
+  // Packaged installs/updates install/overwrite the bundled CLI on all OSes
+  // without blocking app startup; macOS also prepares Claude/Codex hooks.
   // Source development never modifies the person's CLI or provider configuration.
-  if (process.platform === 'darwin' && app.isPackaged) {
+  if (app.isPackaged) {
     try {
-      const { createNativeAutoSetup, installNativeSetupIPC } = require('./lib/nativeAutoSetup');
-      const controller = createNativeAutoSetup({
-        stateFile: path.join(userDataPath, 'native-auto-setup.json'),
-        bin: path.join(process.resourcesPath, 'bin', 'agentworks'), version: app.getVersion(),
-        log: line => diagLog(line),
-      });
-      installNativeSetupIPC({ ipcMain, controller, getWindow: () => mainWindow, getOrigin: currentDesktopAppOrigin });
-      void controller.start().catch(() => diagLog('[NATIVE_CONNECT] event=auto_setup outcome=failed provider=app'));
-    } catch (_) { diagLog('[NATIVE_CONNECT] event=auto_setup outcome=state_failed provider=app'); }
+      const {
+        bundledCLITarget,
+        createNativeAutoSetup,
+        ensureWindowsUserPathDir,
+        installBundledCLI,
+        installNativeSetupIPC,
+      } = require('./lib/nativeAutoSetup');
+      const cliBin = path.join(process.resourcesPath, 'bin', process.platform === 'win32' ? 'agentworks.exe' : 'agentworks');
+      if (process.platform === 'darwin') {
+        const controller = createNativeAutoSetup({
+          stateFile: path.join(userDataPath, 'native-auto-setup.json'),
+          bin: cliBin, version: app.getVersion(),
+          log: line => diagLog(line),
+        });
+        installNativeSetupIPC({ ipcMain, controller, getWindow: () => mainWindow, getOrigin: currentDesktopAppOrigin });
+        void controller.start().catch(() => diagLog('[NATIVE_CONNECT] event=auto_setup outcome=failed provider=app'));
+      } else if (process.platform === 'win32' || process.platform === 'linux') {
+        const homeDir = os.homedir();
+        const { dir: cliDir } = bundledCLITarget(homeDir, { platform: process.platform, env: process.env, bin: cliBin });
+        const outcome = installBundledCLI(cliBin, homeDir, { platform: process.platform, env: process.env, log: line => diagLog(line) });
+        diagLog(`[NATIVE_CONNECT] event=auto_setup outcome=${outcome} provider=cli`);
+        if (outcome === 'installed' || outcome === 'current') {
+          const curPath = process.env.PATH || '';
+          const sep = path.delimiter;
+          const entries = curPath.split(sep).filter(Boolean);
+          const already = entries.some(p => process.platform === 'win32' ? p.toLowerCase() === cliDir.toLowerCase() : p === cliDir);
+          if (!already) process.env.PATH = cliDir + (curPath ? sep + curPath : '');
+          if (process.platform === 'win32') {
+            void ensureWindowsUserPathDir(cliDir, { platform: process.platform, env: process.env, log: line => diagLog(line) });
+          }
+        }
+      }
+    } catch (err) {
+      diagLog(`[NATIVE_CONNECT] event=auto_setup outcome=state_failed provider=app reason=${String(err?.message || err)}`);
+    }
   }
 
   // 2. Spawn servers (Workspace and Vault in parallel, then Agent)

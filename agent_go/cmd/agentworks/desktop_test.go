@@ -34,4 +34,19 @@ func TestDesktopBundleRecognizesLinkedCLIOnlyInsideApp(t *testing.T) {
 	if got := desktopBundle(standalone); got != "" {
 		t.Fatalf("standalone treated as bundle: %q", got)
 	}
+
+	linuxApp := filepath.Join(root, "AgentWorks")
+	linuxCLI := filepath.Join(linuxApp, "resources", "bin", "agentworks")
+	if err := os.MkdirAll(filepath.Dir(linuxCLI), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{linuxCLI, filepath.Join(linuxApp, "resources", "app.asar")} {
+		if err := os.WriteFile(p, []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantLinux, _ := filepath.EvalSymlinks(linuxApp)
+	if got := desktopBundle(linuxCLI); got != wantLinux {
+		t.Fatalf("linux bundle = %q, want %q", got, wantLinux)
+	}
 }
