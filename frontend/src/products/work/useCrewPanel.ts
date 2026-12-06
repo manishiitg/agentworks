@@ -32,6 +32,14 @@ export type {
 }
 export type CrewPanelFeedItem = ProjectFeedItem
 
+export const DIRECT_REMOTE_CHANGED_EVENT = 'agentworks:direct-remote-changed'
+
+export function notifyDirectRemoteChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(DIRECT_REMOTE_CHANGED_EVENT))
+  }
+}
+
 // The last answer for each scope and project: the menu is mounted again every time a person comes back to it, and
 // a far-away server needs a few seconds to answer. Show what was last known at once; the new answer replaces it.
 const MAX_LAST_KNOWN = 24
@@ -95,8 +103,9 @@ export function useCrewPanel(scope: string, project: string, workspace: string, 
     const onGitHubChanged = () => { void read() }
     window.addEventListener(githubConnectionChanged, onGitHubChanged)
     window.addEventListener(VERSION_HISTORY_CHANGED_EVENT, onGitHubChanged)
+    window.addEventListener(DIRECT_REMOTE_CHANGED_EVENT, onGitHubChanged)
     void read()
-    return () => { controller.abort(); clearTimeout(retryTimer); window.removeEventListener(githubConnectionChanged, onGitHubChanged); window.removeEventListener(VERSION_HISTORY_CHANGED_EVENT, onGitHubChanged); refreshRef.current = () => {} }
+    return () => { controller.abort(); clearTimeout(retryTimer); window.removeEventListener(githubConnectionChanged, onGitHubChanged); window.removeEventListener(VERSION_HISTORY_CHANGED_EVENT, onGitHubChanged); window.removeEventListener(DIRECT_REMOTE_CHANGED_EVENT, onGitHubChanged); refreshRef.current = () => {} }
   }, [key, project, enabled])
   const data = state?.key === key ? state.data : lastKnown.get(key)
   // At most one read per 3s: every running chat sends 'sessions' notices, and at 0.5s several running chats kept

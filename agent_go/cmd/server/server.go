@@ -1523,6 +1523,9 @@ func runServer(cmd *cobra.Command, args []string) {
 			log.Fatalf("Server failed to start: %v", err)
 		}
 	}()
+	if IsLocalMode() {
+		go directRemote.AutoStartIfEnabled(context.Background())
+	}
 
 	rev, dirty := serverBuildRevision(nil)
 	log.Printf("[SERVER] event=startup pid=%d port=%d revision=%s dirty=%t", os.Getpid(), actualPort, rev, dirty)
@@ -1560,7 +1563,7 @@ func runServer(cmd *cobra.Command, args []string) {
 	serverShuttingDown.Store(true)
 	cancelStart := time.Now()
 	api.cancelActiveWorkForShutdown()
-	directRemote.Stop()
+	directRemote.Shutdown()
 	stopGmailInbound()
 	fmt.Printf("✅ Active agent work canceled (%s)\n", time.Since(cancelStart).Round(time.Millisecond))
 

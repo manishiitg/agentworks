@@ -340,6 +340,11 @@ func (c *crewPanelCache) refreshInBackgroundNotify(base context.Context, key cre
 					return
 				}
 			}
+			if source.id == "access" {
+				if marked, ok := crewPanelAccessDirtyTime(); ok && marked.After(started) {
+					return
+				}
+			}
 			section.ID, section.Title = source.id, source.title
 			c.mu.Lock()
 			_, hadEntry := c.entries[key]
@@ -432,6 +437,11 @@ func (c *crewPanelCache) collect(ctx context.Context, key crewPanelCacheKey, sou
 						dirtyFallback = &old
 					}
 					c.dropBefore(k, marked.(time.Time))
+				}
+			}
+			if source.id == "access" {
+				if marked, ok := crewPanelAccessDirtyTime(); ok {
+					c.dropBefore(k, marked)
 				}
 			}
 			if previous, found := c.previous(k, source.refreshFor); found {

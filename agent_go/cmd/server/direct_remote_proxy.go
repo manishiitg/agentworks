@@ -387,10 +387,18 @@ func (m *directRemoteManager) touchDeviceFromRequest(r *http.Request) {
 	if err != nil || !parsed || claims.ID == "" {
 		return
 	}
-	now := time.Now().UTC().Format(time.RFC3339)
+	nowTime := time.Now().UTC()
+	now := nowTime.Format(time.RFC3339)
 	m.mu.Lock()
+	m.loadConfigLocked()
 	if dev, ok := m.devices[claims.ID]; ok {
 		dev.SeenAt = now
+		if nowTime.Sub(m.deviceLastSaved[claims.ID]) >= directRemoteDevicePersistInterval {
+			m.deviceLastSaved[claims.ID] = nowTime
+			if err := m.saveConfigLocked(); err != nil {
+				log.Printf("[DIRECT_TUNNEL] event=device_save_warning err=%v", err)
+			}
+		}
 	}
 	m.mu.Unlock()
 }

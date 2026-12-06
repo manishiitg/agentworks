@@ -24,6 +24,7 @@ import {
   type RemoteServerOption,
 } from './DirectRemoteServerSection'
 import { RemoteControlDetails, RemoteControlQrSection } from './DirectRemoteReachDetails'
+import { notifyDirectRemoteChanged } from './useCrewPanel'
 
 export type { RemoteServerBinding, RemoteServerOption }
 
@@ -204,6 +205,7 @@ export function DirectRemoteControlCard({
       if (res.status === 'on') {
         setShowQr(true)
         setDomainToken('')
+        notifyDirectRemoteChanged()
       }
     } catch (cause) {
       setLocalError(extractErrorMessage(cause, "Couldn't start Remote Control. Try again."))
@@ -219,6 +221,7 @@ export function DirectRemoteControlCard({
     try {
       const res = await directRemoteApi.stop()
       setRemote(res)
+      notifyDirectRemoteChanged()
     } catch (cause) {
       setLocalError(extractErrorMessage(cause, "Couldn't stop Remote Control. Try again."))
     } finally {
@@ -245,6 +248,7 @@ export function DirectRemoteControlCard({
       if (remote?.status === 'on' || remote?.status === 'starting') {
         const stopped = await directRemoteApi.stop()
         setRemote(stopped)
+        notifyDirectRemoteChanged()
       }
       await onServerTurnOn?.(viaId)
       setShowQr(true)

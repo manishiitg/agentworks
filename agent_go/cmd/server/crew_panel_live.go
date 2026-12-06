@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
@@ -103,6 +104,22 @@ func markCrewPanelChangesDirty(filePath string) {
 		crewPanelChangesDirty.Store(project, time.Now())
 	}
 }
+// Direct Remote Control toggles reachability across all local projects on this Mac.
+// Track the last toggle time so cached "access" sections invalidate immediately.
+var crewPanelAccessDirtyAt atomic.Int64
+
+func markCrewPanelAccessDirty() {
+	crewPanelAccessDirtyAt.Store(time.Now().UnixNano())
+}
+
+func crewPanelAccessDirtyTime() (time.Time, bool) {
+	ns := crewPanelAccessDirtyAt.Load()
+	if ns == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(0, ns), true
+}
+
 func publishCrewPanelForPerson(person string) {
 	livefeed.Default.PublishToUser(livefeed.CrewPanel, person, "")
 }
