@@ -136,6 +136,7 @@ type queuedConversationPrincipal struct {
 	DeliveredMessage            map[string]interface{} `json:"delivered_message,omitempty"`
 	OwnerOriginatedAgentMessage bool                   `json:"owner_originated_agent_message,omitempty"`
 	CrewAskInput                *crewAskInputScope     `json:"crew_ask_input,omitempty"`
+	SharedAsk                   *crewMacSharedAsk      `json:"shared_ask,omitempty"`
 	CostAttribution             costledger.Attribution `json:"cost_attribution,omitempty"`
 	FeedbackOperationID         string                 `json:"feedback_operation_id,omitempty"`
 	Provider                    string                 `json:"provider,omitempty"`
@@ -204,6 +205,13 @@ func queuedPrincipalFromContext(ctx context.Context) queuedConversationPrincipal
 	}
 	if claims.AccessToken != nil {
 		principal.AccessTokenID = claims.AccessToken.ID
+	}
+	if ask, ok := ctx.Value(crewMacSharedAskKey{}).(*crewMacSharedAsk); ok && ask != nil && strings.TrimSpace(ask.Sender) != "" {
+		principal.SharedAsk = &crewMacSharedAsk{
+			Sender:        strings.TrimSpace(ask.Sender),
+			SenderName:    strings.TrimSpace(ask.SenderName),
+			WhenOthersAsk: strings.TrimSpace(ask.WhenOthersAsk),
+		}
 	}
 	return principal
 }
@@ -1117,6 +1125,13 @@ func (api *StreamingAPI) queuedConversationTurnContext(turn queuedConversationTu
 			return nil, errors.New("queued Ask identity no longer matches")
 		}
 		ctx = context.WithValue(ctx, crewAskInputKey{}, ask)
+	}
+	if ask := turn.Principal.SharedAsk; ask != nil && strings.TrimSpace(ask.Sender) != "" && strings.TrimSpace(ask.Sender) == strings.TrimSpace(turn.Request.SharedAgentSender) {
+		ctx = context.WithValue(ctx, crewMacSharedAskKey{}, &crewMacSharedAsk{
+			Sender:        ask.Sender,
+			SenderName:    ask.SenderName,
+			WhenOthersAsk: ask.WhenOthersAsk,
+		})
 	}
 	ctx = context.WithValue(ctx, UserContextKey, &copy)
 	if turn.Principal.FeedbackOperationID != "" {

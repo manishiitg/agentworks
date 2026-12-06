@@ -632,7 +632,7 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 			tabOwner = agentOwner
 		}
 		othersAsking = whenOthersAskForTurn(ctx, req, userID, agentOwner, strings.TrimSpace(req.AgentProfileConversationKey), sessionID)
-		if othersAsking != "" {
+		if othersAsking != "" && !strings.HasPrefix(req.Query, othersAsking+"\n\n") {
 			req.Query = othersAsking + "\n\n" + req.Query
 		}
 

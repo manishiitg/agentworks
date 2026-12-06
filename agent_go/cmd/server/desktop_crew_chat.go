@@ -592,12 +592,12 @@ type crewMacSharedAskKey struct{}
 // crewMacSharedAsk is another person's message to a shared agent: who sent it and the agent's own chat, which the
 // turn runs in (one agent, one chat, #3469).
 type crewMacSharedAsk struct {
-	Sender string
+	Sender string `json:"sender,omitempty"`
 	// SenderName is how the server named the sender; WhenOthersAsk is the owner's rule for this agent from the
 	// server's Team record. Both reach this turn's "When others ask" note (askerIsNotAgentOwner).
-	SenderName    string
-	WhenOthersAsk string
-	Owner         ProductConversationRecord
+	SenderName    string                    `json:"sender_name,omitempty"`
+	WhenOthersAsk string                    `json:"when_others_ask,omitempty"`
+	Owner         ProductConversationRecord `json:"-"`
 }
 
 // crewMacSharedAgentText frames another person's message as their words, never the owner's.
