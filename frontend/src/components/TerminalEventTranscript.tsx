@@ -36,7 +36,7 @@ import type { ChatRuntimeActivity } from '../utils/chatRuntimeActivity'
 import React, { memo, createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { prependedIndex, transcriptReadingState, useTranscriptScroll, type TranscriptReadingState } from './useTranscriptScroll'
-import { Bookmark, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FilePlus, FileText, Globe, Hourglass, ListChecks, Mic, Pencil, Search, Terminal as TerminalIcon, Wrench, XCircle } from 'lucide-react'
+import { AlertCircle, Bookmark, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FilePlus, FileText, Globe, Hourglass, ListChecks, Mic, Pencil, RotateCcw, Search, Terminal as TerminalIcon, Wrench, XCircle } from 'lucide-react'
 import { describeToolStep, summarizeSteps, type StepDescription, type StepKind } from '../utils/describeToolStep'
 import { isVoiceMessage } from '../voice/voiceMessages'
 import { WorkspaceImage } from './ui/WorkspaceImage'
@@ -868,57 +868,59 @@ const TurnFailureMessage: React.FC<{ sessionId: string; eventId: string; failure
       </div>
     )
   }
+  const hardError = !failure.retryable && failure.code !== 'delivery_uncertain'
   return (
-    <article data-testid={TID.CHAT_ERROR_CARD} data-kind={failure.code} className="my-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5">
-      <div className="flex items-start gap-2">
-        <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
+    <article data-testid={TID.CHAT_ERROR_CARD} data-kind={failure.code} className="my-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2">
+      <div className="flex items-start gap-2.5">
+        <AlertCircle className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${hardError ? 'text-destructive/75' : 'text-warning/80'}`} />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-2 text-[length:calc(12px*var(--chat-scale,1))] leading-snug">
-            <span className="font-semibold text-foreground">{failure.title}</span>
-            <span className="text-muted-foreground">{failure.message}</span>
+          <div className="flex flex-wrap items-baseline gap-x-2 text-[length:calc(12.5px*var(--chat-scale,1))] leading-snug">
+            <span className="font-medium text-foreground">{failure.title}</span>
+            {failure.message && <span className="text-muted-foreground">{failure.message}</span>}
             {timestamp && <span className="ml-auto shrink-0 text-[10px] tabular-nums text-muted-foreground">{timestamp}</span>}
           </div>
           {failure.code === 'quota_exhausted' && <UsageLimitRecoveryNotice sessionId={sessionId} eventId={eventId} />}
           {(failure.actionUrl || (failure.retryable && onRetry) || failure.technicalDetails) && (
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-              {failure.actionUrl && (
-                <a
-                  href={failure.actionUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex rounded border border-border px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
-                >
-                  {failure.actionLabel || 'Open provider'}
-                </a>
-              )}
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
               {failure.retryable && onRetry && (
                 <button
                   type="button"
                   disabled={retrying}
-                  className="rounded border border-border px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-border bg-background/70 px-2 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-50"
                   onClick={async () => {
                     setRetrying(true)
                     try { await onRetry() } finally { setRetrying(false) }
                   }}
                 >
-                  {retrying ? 'Retrying…' : 'Retry message'}
+                  <RotateCcw className="h-3 w-3" />
+                  {retrying ? 'Retrying…' : 'Retry'}
                 </button>
+              )}
+              {failure.actionUrl && (
+                <a
+                  href={failure.actionUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex rounded-md border border-border bg-background/70 px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+                >
+                  {failure.actionLabel || 'Open provider'}
+                </a>
               )}
               {failure.technicalDetails && (
                 <button
                   type="button"
                   onClick={() => setOpen(value => !value)}
                   aria-expanded={open}
-                  className="flex items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+                  className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground"
                 >
                   {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-                  Technical details
+                  Details
                 </button>
               )}
             </div>
           )}
           {failure.technicalDetails && open && (
-            <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/60 p-2 text-[10px] leading-snug text-muted-foreground">{failure.technicalDetails}</pre>
+            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-background/60 p-2 text-[10px] leading-relaxed text-muted-foreground">{failure.technicalDetails}</pre>
           )}
         </div>
       </div>
