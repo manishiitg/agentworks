@@ -402,7 +402,7 @@ function TeamPairComposer({
       <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
       Pairing
      </span>
-     <span className="min-w-0 truncate">Messages go straight into {person ? `${person}'s` : 'this'} live chat · auto-stops after 2 h idle</span>
+     <span className="min-w-0 truncate">Runs on {place} with {person ? `${person}'s` : 'their'} files · auto-stops after 2 h idle</span>
     </div>
     <ChatComposerForm product onSubmit={event => { event.preventDefault(); void send() }}>
      {files.length > 0 && <ChatComposerAttachmentTiles files={files} onRemove={index => setFiles(old => old.filter((_, at) => at !== index))} />}
@@ -443,7 +443,6 @@ function TeamPairComposer({
      </ChatComposerControls>
     </ChatComposerForm>
     <input ref={picker} type="file" multiple className="hidden" onChange={event => { addFiles(Array.from(event.target.files || [])); event.target.value = '' }} />
-    <p className="mt-0.5 truncate px-1.5 text-[11px] text-muted-foreground">Runs on {place} with {person}&apos;s files</p>
    </ChatComposerArea>
   </ChatComposerBand>
  </section>
