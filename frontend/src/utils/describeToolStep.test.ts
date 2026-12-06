@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { describeToolStep, summarizeSteps } from './describeToolStep'
+import { describeToolStep, isBackgroundWaitTool, summarizeSteps } from './describeToolStep'
 
 // #3307: chat steps read as plain sentences from each provider's own tool input.
 it('describes Claude, Codex and unknown tool steps in plain words', () => {
@@ -57,4 +57,13 @@ it('describes Antigravity File steps as read, edit, or create from their Path in
     .toMatchObject({ kind: 'edit', done: 'Edited foo.go', live: 'Editing foo.go', files: ['foo.go'] })
   expect(describeToolStep({ name: 'File pkg/new.go', server: 'agy-cli', args: '{"Path":"/repo/pkg/new.go","Content":"package pkg"}' }))
     .toMatchObject({ kind: 'create', done: 'Created new.go', live: 'Writing new.go', files: ['new.go'] })
+})
+
+it('identifies background wait tools with or without MCP prefixes (#5506)', () => {
+  for (const name of ['wait_for_background_tasks', 'mcp__api-bridge__wait_for_background_tasks', 'TaskOutput', 'BashOutput', 'AgentOutputTool', 'write_stdin']) {
+    expect(isBackgroundWaitTool(name)).toBe(true)
+  }
+  for (const name of ['Bash', 'KillShell', 'TaskStop', 'Read']) {
+    expect(isBackgroundWaitTool(name)).toBe(false)
+  }
 })

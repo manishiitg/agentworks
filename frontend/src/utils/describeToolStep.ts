@@ -23,6 +23,19 @@ export interface StepInput {
 
 const MAX_TARGET = 70
 
+const BACKGROUND_WAIT_TOOLS = new Set([
+  'wait_for_background_tasks',
+  'taskoutput',
+  'bashoutput',
+  'agentoutputtool',
+  'write_stdin',
+])
+
+/** True when a tool only waits on or reads a background task already owned by the pinned task strip (#5506). */
+export function isBackgroundWaitTool(name: string): boolean {
+  return BACKGROUND_WAIT_TOOLS.has(name.toLowerCase().replace(/^mcp__.*__/, ''))
+}
+
 function parseArgs(raw?: string): Record<string, unknown> {
   if (!raw) return {}
   try {
