@@ -722,6 +722,48 @@ func TestCrewAgentForkDirectUploadAllowsPrivateAgentAndRejectsNonSender(t *testi
 	}
 }
 
+// #5991: a non-owner Mac member's agent registry sync rewrites the reserved fork copy's ChatKey
+// to the member-prefixed mac-<user>-fork-<id> key while a large fork is importing; complete must accept it.
+func TestCompleteCrewAgentForkAcceptsMemberMacPrefixedChatKey(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	newExternalCrewCommandFixture(t)
+	now := time.Now().UTC()
+	sourceID := crewTeamAgentIDPrefix + "11111111-1111-4111-8111-111111111111"
+	copyID := crewTeamAgentIDPrefix + "22222222-2222-4222-8222-222222222222"
+	offer := crewAgentFork{
+		ID:          "33333333-3333-4333-8333-333333333333",
+		Project:     "team",
+		Sender:      "owner",
+		Recipient:   "member",
+		CopyAgentID: copyID,
+		Agent:       crewTeamRegisteredAgent{ID: sourceID, OwnerID: "owner", Tab: "main", ChatKey: "team:chat:main", Name: "Helper", Place: "mac", InTeam: true},
+		Created:     now,
+		Expires:     now.Add(time.Hour),
+		Ready:       true,
+	}
+	if err := saveCrewAgentFork(offer); err != nil {
+		t.Fatal(err)
+	}
+	memberTab := "fork-" + offer.ID
+	memberMacKey := crewMacTabRow("team", crewMacTeamTab{Person: "member", Tab: memberTab}).ConversationKey
+	team := crewTeam{
+		ProjectID: "team",
+		OwnerID:   "owner",
+		On:        true,
+		People:    []crewTeamPerson{{UserID: "member", Where: "mac", MacPair: "member-pair"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			sourceID: offer.Agent,
+			copyID:   {ID: copyID, OwnerID: "member", Tab: memberTab, ChatKey: memberMacKey, Name: "Helper (fork)", Place: "mac", InTeam: false},
+		},
+	}
+	if _, err := prepareCrewAgentForkCopy(team, offer, "member", "mac", now); err != nil {
+		t.Fatalf("prepare rejected member-prefixed copy key: %v", err)
+	}
+	if err := completeCrewAgentFork(team, offer, "member", now); err != nil {
+		t.Fatalf("complete rejected member-prefixed copy key: %v", err)
+	}
+}
+
 type unreadableUserDirectory struct{ userDirectoryBackend }
 
 func (unreadableUserDirectory) Version(context.Context) (string, error) {

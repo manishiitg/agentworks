@@ -330,7 +330,7 @@ func prepareCrewAgentForkCopy(team crewTeam, offer crewAgentFork, person, place 
 	copy := crewTeamRegisteredAgent{ID: offer.CopyAgentID, OwnerID: person, Tab: "fork-" + offer.ID,
 		ChatKey: key, Name: offer.Agent.Name + " (fork)", Place: place, InTeam: false}
 	if existing, ok := team.Agents[copy.ID]; ok {
-		if existing.OwnerID != person || existing.ChatKey != key || existing.Tab != copy.Tab || existing.InTeam {
+		if !crewAgentForkCopyMatches(offer, person, existing) {
 			return crewTeamRegisteredAgent{}, fmt.Errorf("this fork's private copy identity changed")
 		}
 		return existing, nil

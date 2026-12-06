@@ -4,6 +4,7 @@ import { ArrowLeft } from 'lucide-react'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { TeammateAsk } from './TeamAgentAsk'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
+import { WorkContextChip } from './WorkContextChip'
 import { teamRequest, teamFailure, useTeamTab, type TeamTarget } from './teamApi'
 import type { TerminalConversationSelection } from './terminalConversationSelection'
 
@@ -98,17 +99,26 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
     : `Native agent${provider ? ` · ${provider}` : ''} running in ${selection.owner ? 'your' : 'a'} terminal on ${place}`
   const hidden = !selection.owner && (selection.kind === 'app' || agent?.chat_share === 'agent' || reachable?.chat_share === 'agent' || !!agent?.chat_private_line)
   const privateLine = agent?.chat_private_line || `${person.split('@')[0]} shares this agent, not the chat. Ask it what it's working on, how to do something, or hand it a task.`
-  return { team, agent, reachable, line, state, hidden, privateLine, place }
+  const purpose = (agent?.purpose || '').trim()
+  const examples = (agent?.examples || []).map(item => item.trim()).filter(Boolean)
+  const workContext = reachable?.work_context || agent?.work_context
+  return { team, agent, reachable, line, state, hidden, privateLine, place, purpose, examples, workContext }
 }
 
 /** The same one header line as a teammate's app agent (owner, 20 Nov): back, the agent, where and its state, Fork as an icon. */
 export function TerminalConversationHeader({ selection, close }: { selection: TerminalConversationSelection; close: () => void }) {
-  const { agent, state, hidden, place, line } = useNativeIdentity(selection)
+  const { agent, state, hidden, place, line, purpose, workContext } = useNativeIdentity(selection)
   const name = agent?.name || selection.agent.name
   return <div data-agent-header className="flex min-w-0 flex-1 items-center gap-2 text-sm">
     <button type="button" aria-label="Back to app chat" onClick={close} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted"><ArrowLeft className="h-4 w-4" /></button>
-    <span className="min-w-0 shrink truncate font-semibold" title={line}>{name}</span>
-    <span className="min-w-0 truncate text-xs text-muted-foreground">{place}{state && <> · <span className={state === 'Working' ? 'text-emerald-600 dark:text-emerald-400' : undefined}>{state}</span></>}{hidden && <> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">Agent only</span></>}</span>
+    <span className="flex min-w-0 flex-col">
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="min-w-0 shrink truncate font-semibold" title={line}>{name}</span>
+        <span className="min-w-0 truncate text-xs text-muted-foreground">{place}{state && <> · <span className={state === 'Working' ? 'text-emerald-600 dark:text-emerald-400' : undefined}>{state}</span></>}{hidden && <> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">Agent only</span></>}</span>
+      </span>
+      {purpose && <span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground" title={purpose}>{purpose}</span>}
+    </span>
+    {workContext && <WorkContextChip workContext={workContext} interactive />}
     {!selection.owner && agent?.can_fork && <ForkTeammateAgent compact target={selection.target} agent={selection.agent.id} name={name} />}
   </div>
 }
@@ -116,15 +126,42 @@ export function TerminalConversationHeader({ selection, close }: { selection: Te
 /** Conversation above, one Ask box below. When the chat can't be shown (a private chat, or its Mac offline) the Ask thread
  * takes the whole space, with the note in it, instead of a 288px box under an empty note. */
 export function TerminalConversation({ selection }: { selection: TerminalConversationSelection }) {
-  const { team: { view, error }, agent, reachable, hidden, privateLine, place } = useNativeIdentity(selection)
+  const { team: { view, error }, agent, reachable, hidden, privateLine, place, state, purpose, examples, workContext } = useNativeIdentity(selection)
   const name = agent?.name || selection.agent.name
   const address = reachable?.address || agent?.address || (selection.owner ? selection.agent.address : undefined)
   const enabled = selection.owner ? !!address : !!view?.team.on && !!reachable && !error
   // The chat lives on its Mac: when that Mac is offline there is nothing to read, so say so instead of a failed load.
   const online = reachable?.online ?? agent?.online
   const offline = !selection.owner && online === false
+  // Keep private chats free of raw message excerpts; show only safe status labels + purpose + work context.
+  const statusDetail = agent?.status_label || ''
   return <section aria-label={`${selection.agent.name} conversation`} className="flex min-h-0 flex-1 flex-col">
     {!hidden && !offline && <TerminalTranscript target={selection.target} agent={selection.agent} />}
+    {hidden && (purpose || examples.length > 0 || workContext || statusDetail) && (
+      <div className="mx-auto mt-6 w-full max-w-xl px-4">
+        <div className="space-y-2.5 rounded-xl border border-border/70 bg-muted/20 p-4 text-xs">
+          <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+            <span className={`inline-flex items-center gap-1.5 font-medium ${state === 'Working' ? 'text-emerald-600 dark:text-emerald-400' : 'text-foreground'}`}>
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${state === 'Working' ? 'bg-emerald-500' : online === false ? 'bg-muted-foreground/50' : 'bg-muted-foreground/80'}`} />
+              {state || (online === false ? 'Offline' : 'Idle')}
+            </span>
+            <span>·</span>
+            <span>{place}</span>
+            {workContext && <WorkContextChip workContext={workContext} interactive />}
+          </div>
+          {purpose && <p className="text-sm leading-relaxed text-foreground">{purpose}</p>}
+          {statusDetail && <p className="text-xs text-muted-foreground">{statusDetail}</p>}
+          {examples.length > 0 && (
+            <div className="space-y-1 pt-0.5">
+              <p className="text-[10.5px] font-medium uppercase tracking-wide text-muted-foreground">Good things to ask</p>
+              <ul className="space-y-0.5 text-muted-foreground">
+                {examples.slice(0, 3).map((example, idx) => <li key={idx}>• {example}</li>)}
+              </ul>
+            </div>
+          )}
+        </div>
+      </div>
+    )}
     <TeammateAsk target={selection.target} address={address} name={name} where={place} online={online} enabled={enabled} agent={{cli:reachable?.cli||agent?.cli,engine:reachable?.engine||agent?.engine,model_id:reachable?.model_id||agent?.model_id,reasoning_effort:reachable?.reasoning_effort||agent?.reasoning_effort}} scope={`${selection.identity}:${selection.target.connection}:${selection.target.project}:${selection.agent.id}`}
       note={hidden ? privateLine : offline ? `${place} is offline, so this chat can't be shown right now. It shows here again when it's back.` : undefined} />
   </section>
