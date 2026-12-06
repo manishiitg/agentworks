@@ -959,6 +959,49 @@ func TestWhenOthersAskNoteIsOneLineSaidOncePerThread(t *testing.T) {
 	}
 }
 
+// Regression (#6026): local Mac shared asks must never emit "unknown" for the local owner or remote asker,
+// and queueing a shared ask must preserve SenderName/WhenOthersAsk so dequeue never prepends a second note.
+func TestWhenOthersAskResolvesNamesWithoutUnknownAndSurvivesQueue(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("WORKSPACE_DOCS_DIR", t.TempDir())
+	t.Setenv("MCP_DATA_DIR", t.TempDir())
+	req := &QueryRequest{SharedAgentSender: "487fff342a60876a9b1a354b67ef2490"}
+
+	// Without SenderName (e.g. restart resume), fall back to plain labels, never "unknown".
+	_, askerName, _, ownerName, ok := askerIsNotAgentOwner(t.Context(), req, "default", "default")
+	if !ok || askerName != "a teammate" || ownerName != "your owner" {
+		t.Fatalf("fallback names = (%q, %q, ok=%t), want (\"a teammate\", \"your owner\", true)", askerName, ownerName, ok)
+	}
+
+	// With SenderName and WhenOthersAsk on context, queuedPrincipalFromContext preserves both across JSON round-trip.
+	ask := &crewMacSharedAsk{Sender: req.SharedAgentSender, SenderName: "teammate@example.com", WhenOthersAsk: "Answer only."}
+	srcCtx := context.WithValue(context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "default"}), crewMacSharedAskKey{}, ask)
+	principal := queuedPrincipalFromContext(srcCtx)
+	if principal.SharedAsk == nil || principal.SharedAsk.SenderName != "teammate@example.com" || principal.SharedAsk.WhenOthersAsk != "Answer only." {
+		t.Fatalf("queued principal dropped shared ask: %+v", principal.SharedAsk)
+	}
+	raw, err := json.Marshal(principal)
+	if err != nil {
+		t.Fatalf("marshal queued principal: %v", err)
+	}
+	var restored queuedConversationPrincipal
+	if err := json.Unmarshal(raw, &restored); err != nil {
+		t.Fatalf("unmarshal queued principal: %v", err)
+	}
+	dequeuedCtx := context.WithValue(t.Context(), crewMacSharedAskKey{}, restored.SharedAsk)
+	const session = "session-6026"
+	forgetWhenOthersAskSent(session)
+	first := whenOthersAskForTurn(srcCtx, req, "default", "default", "agent-6026", session)
+	if strings.Contains(first, "unknown") || !strings.Contains(first, "[teammate@example.com is asking, not your owner.]") || !strings.Contains(first, "Answer only.") {
+		t.Fatalf("first note = %q", first)
+	}
+	// Dequeue with restored sharedAsk produces the same note -> skipped, never a second "[unknown is asking...]".
+	if second := whenOthersAskForTurn(dequeuedCtx, req, "default", "default", "agent-6026", session); second != "" {
+		t.Fatalf("dequeued turn should skip unchanged note, got %q", second)
+	}
+}
+
 // Owner, 16 Nov: the agent's own chat is told, in the agent header's own summary words, when its Team settings
 // change; the line is read once with its next turn.
 func TestAgentTeamSettingsSentenceAndNextTurnNotice(t *testing.T) {

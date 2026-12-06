@@ -343,7 +343,32 @@ func askerIsNotAgentOwner(ctx context.Context, req *QueryRequest, userID, ownerI
 	if askerID == "" || sanitizeUserIDForPath(askerID) == sanitizeUserIDForPath(owner) {
 		return "", "", "", "", false
 	}
-	return askerID, firstNonEmptyTrimmed(askerName, crewPersonShortName(askerID), askerID), owner, firstNonEmptyTrimmed(crewPersonShortName(owner), owner), true
+	return askerID, whenOthersAskResolvedName(askerID, askerName, false), owner, whenOthersAskResolvedName(owner, "", true), true
+}
+
+// whenOthersAskResolvedName never leaks shareOwnerLabel's "unknown" fallback into the prompt note (#6026).
+// On local Mac, the local owner ("default") resolves from saved desktop connections or falls back to "your owner".
+func whenOthersAskResolvedName(userID, explicit string, isOwner bool) string {
+	if name := strings.TrimSpace(explicit); name != "" && !strings.EqualFold(name, "unknown") {
+		return name
+	}
+	if short := strings.TrimSpace(crewPersonShortName(userID)); short != "" && !strings.EqualFold(short, "unknown") {
+		return short
+	}
+	if isOwner {
+		if IsLocalMode() {
+			if connections, err := readDesktopConnections(userID); err == nil {
+				for _, connection := range connections {
+					name := firstNonEmptyTrimmed(connection.User.Username, strings.SplitN(connection.User.Email, "@", 2)[0])
+					if name != "" && !strings.EqualFold(name, "unknown") {
+						return name
+					}
+				}
+			}
+		}
+		return "your owner"
+	}
+	return "a teammate"
 }
 
 // turnSharedAsk is the turn's message to a shared Mac agent from another person, kept on the request or its context.
@@ -425,7 +450,7 @@ func whenOthersAskForTurn(ctx context.Context, req *QueryRequest, userID, ownerI
 	}
 	note := whenOthersAskNote(askerName, ownerName, rule)
 	sent := whenOthersAskSentState(sessionID+"\x00"+agentKey+"\x00"+askerID, note)
-	log.Printf("[WHEN_OTHERS_ASK] agent=%s asker=%s owner=%s custom=%t sent=%s", agentKey, logUsernameForUserID(askerID), logUsernameForUserID(owner), strings.TrimSpace(rule) != "", sent)
+	log.Printf("[WHEN_OTHERS_ASK] agent=%s asker=%s asker_name=%q owner=%s owner_name=%q custom=%t sent=%s", agentKey, logUsernameForUserID(askerID), askerName, logUsernameForUserID(owner), ownerName, strings.TrimSpace(rule) != "", sent)
 	if sent == "skipped" {
 		note = ""
 	}
