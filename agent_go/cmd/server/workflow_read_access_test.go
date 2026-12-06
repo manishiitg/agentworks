@@ -191,9 +191,17 @@ func TestWorkspaceReadAllowedRoots(t *testing.T) {
 		"_users/bob/Chats/Work/projects/p/../../x": false,
 	}
 	for p, want := range cases {
-		if got := workspaceReadAllowed(ctx, bob, p, logicalPathIsDefaultUser, true); got != want {
+		got, reason := workspaceReadDecision(ctx, bob, p, logicalPathIsDefaultUser, true)
+		if got != want {
 			t.Errorf("%q: got %v, want %v", p, got, want)
 		}
+		// Every refusal must be explainable from the server log (blind 403s on workspace-snapshots).
+		if !got && reason == "" {
+			t.Errorf("%q: refused without a reason", p)
+		}
+	}
+	if _, reason := workspaceReadDecision(ctx, bob, "Workflow/shared/../w", logicalPathIsDefaultUser, true); reason != "invalid_path" {
+		t.Errorf("traversal reason = %q, want invalid_path", reason)
 	}
 	if !workspaceReadAllowed(ctx, bob, "Chats/Work/projects/p", logicalPathIsCaller, true) {
 		t.Error("caller-relative logical path is the caller's own tree")

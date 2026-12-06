@@ -295,6 +295,9 @@ func (c *crewPanelCache) refreshInBackground(base context.Context, key crewPanel
 	c.refreshInBackgroundNotify(base, key, source, limit)
 }
 
+// crewPanelSlowLog is the duration from which a polled panel read or background refresh is logged.
+const crewPanelSlowLog = 250 * time.Millisecond
+
 func (c *crewPanelCache) refreshInBackgroundNotify(base context.Context, key crewPanelCacheKey, source crewPanelSource, limit time.Duration) <-chan struct{} {
 	c.mu.Lock()
 	if c.refreshing == nil {
@@ -319,7 +322,10 @@ func (c *crewPanelCache) refreshInBackgroundNotify(base context.Context, key cre
 			delete(c.refreshing, key)
 			c.mu.Unlock()
 			close(done)
-			log.Printf("[CREW_PANEL] project=%s section=%s background_refresh ok=%t ms=%d", key.project, source.id, err == nil, time.Since(started).Milliseconds())
+			// Background refreshes repeat every few seconds: log only a failed or slow one.
+			if took := time.Since(started); err != nil || took >= crewPanelSlowLog {
+				log.Printf("[CREW_PANEL] project=%s section=%s background_refresh ok=%t ms=%d", key.project, source.id, err == nil, took.Milliseconds())
+			}
 		}()
 		ctx, cancel := context.WithTimeout(base, limit)
 		defer cancel()
@@ -385,8 +391,10 @@ func (c *crewPanelCache) collect(ctx context.Context, key crewPanelCacheKey, sou
 	started := time.Now()
 	slowest, slowestFor := "", time.Duration(0)
 	defer func() {
-		// One line per panel read: which section made it slow (no user data).
-		log.Printf("[CREW_PANEL] project=%s total_ms=%d slowest=%s slowest_ms=%d", key.project, time.Since(started).Milliseconds(), slowest, slowestFor.Milliseconds())
+		// The panel is polled: log a read only when slow, with the section that made it slow (no user data).
+		if took := time.Since(started); took >= crewPanelSlowLog {
+			log.Printf("[CREW_PANEL] project=%s total_ms=%d slowest=%s slowest_ms=%d", key.project, took.Milliseconds(), slowest, slowestFor.Milliseconds())
+		}
 	}()
 	type result struct {
 		index   int
