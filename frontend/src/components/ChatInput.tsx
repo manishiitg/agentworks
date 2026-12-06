@@ -157,6 +157,7 @@ import { loadProfileAtFiles } from '../utils/profileAtFiles'
 import { proxyCrewFileClient, sharedCrewFileClient } from '../products/work/sharedCrewFiles'
 import { changeChatContext, chatSendMessageEvent } from '../products/work/ChatContextItems'
 import { ChatModeMenu, composerKeyHint, SendWithLimitMenu } from './chat/ChatModeMenu'
+import { SlackWatchComposerChip } from './chat/SlackWatchPicker'
 import { PlanModeBanner, PlanReadyBar } from './chat/PlanModeControls'
 import { TodoBar } from './chat/TodoBar'
 import { TODO_CONTINUE_MESSAGE } from '../utils/todoBar'
@@ -3304,6 +3305,21 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           )}
           {planOn && !planReady && !pendingNativeChoice && !typedAnswer?.plan && (
             <PlanModeBanner onExit={togglePlanMode} />
+          )}
+          {agentProfileId === 'work' && agentProfileProjectId && tabSessionId && activeTabId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (
+            <SlackWatchComposerChip
+              projectId={agentProfileProjectId}
+              sessionId={tabSessionId}
+              draft={inputText}
+              onStarted={(clearedUrl, label) => {
+                if (inputText.trim() === clearedUrl.trim()) {
+                  latestInputTextRef.current = ''
+                  setLocalInputText('')
+                  setTabConfig(activeTabId, { inputText: '' })
+                }
+                addToast(`Watching ${label} in this chat.`, 'info')
+              }}
+            />
           )}
           {activeTabId && <BtwPanel tabId={activeTabId} onAddToChat={text => routeSubmit(text, 'queue')} />}
           {activeTabId && <LimitsPanel tabId={activeTabId} busy={isTurnInFlight} />}

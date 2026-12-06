@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -91,8 +92,14 @@ type slackWaitReader struct {
 var (
 	slackNames     sync.Map
 	slackSelfUIDs  sync.Map
+	slackTeamInfos sync.Map
 	slackChanNames sync.Map
 )
+
+type slackTeamMeta struct {
+	TeamName string
+	TeamURL  string
+}
 
 const slackWaitMaxPages = 5
 
@@ -107,8 +114,76 @@ func (r slackWaitReader) SelfUID(ctx context.Context) (string, error) {
 	}
 	if r.conn != "" {
 		slackSelfUIDs.Store(r.conn, res.UserID)
+		slackTeamInfos.Store(r.conn, slackTeamMeta{TeamName: strings.TrimSpace(res.Team), TeamURL: strings.TrimRight(strings.TrimSpace(res.URL), "/")})
 	}
 	return res.UserID, nil
+}
+
+// TeamMeta returns the workspace name and base URL (https://<team>.slack.com) from auth.test, cached per connection.
+func (r slackWaitReader) TeamMeta(ctx context.Context) (slackTeamMeta, error) {
+	if v, ok := slackTeamInfos.Load(r.conn); ok && r.conn != "" {
+		return v.(slackTeamMeta), nil
+	}
+	res, err := r.client.AuthTestContext(ctx)
+	if err != nil {
+		return slackTeamMeta{}, err
+	}
+	meta := slackTeamMeta{TeamName: strings.TrimSpace(res.Team), TeamURL: strings.TrimRight(strings.TrimSpace(res.URL), "/")}
+	if r.conn != "" {
+		slackSelfUIDs.Store(r.conn, res.UserID)
+		slackTeamInfos.Store(r.conn, meta)
+	}
+	return meta, nil
+}
+
+// ChannelInfo returns Slack's conversation metadata for one channel/DM/group DM.
+func (r slackWaitReader) ChannelInfo(ctx context.Context, channel string) (*slack.Channel, error) {
+	return r.client.GetConversationInfoContext(ctx, &slack.GetConversationInfoInput{ChannelID: channel})
+}
+
+// RecentConversations lists the signed-in person's DMs, group DMs, and channels in one API call,
+// sorted by most recently updated first.
+func (r slackWaitReader) RecentConversations(ctx context.Context, limit int) ([]slack.Channel, error) {
+	if limit <= 0 || limit > 120 {
+		limit = 80
+	}
+	channels, _, err := r.client.GetConversationsForUserContext(ctx, &slack.GetConversationsForUserParameters{
+		Types:           []string{"im", "mpim", "public_channel", "private_channel"},
+		ExcludeArchived: true,
+		Limit:           limit,
+	})
+	if err != nil {
+		return nil, err
+	}
+	sort.SliceStable(channels, func(i, j int) bool {
+		if channels[i].Priority != channels[j].Priority {
+			return channels[i].Priority > channels[j].Priority
+		}
+		if channels[i].LastRead != channels[j].LastRead {
+			return channels[i].LastRead > channels[j].LastRead
+		}
+		return channels[i].Created > channels[j].Created
+	})
+	return channels, nil
+}
+
+// SingleMessage reads the text of one specific Slack message (for resolving a pasted link's preview).
+func (r slackWaitReader) SingleMessage(ctx context.Context, channel, ts, threadTS string) string {
+	if threadTS != "" && threadTS != ts {
+		msgs, _, _, err := r.client.GetConversationRepliesContext(ctx, &slack.GetConversationRepliesParameters{
+			ChannelID: channel, Timestamp: threadTS, Limit: 2,
+		})
+		if err == nil && len(msgs) > 0 {
+			return slackWaitPreview(map[string]interface{}{"text": msgs[0].Text})
+		}
+	}
+	res, err := r.client.GetConversationHistoryContext(ctx, &slack.GetConversationHistoryParameters{
+		ChannelID: channel, Latest: ts, Oldest: ts, Inclusive: true, Limit: 1,
+	})
+	if err == nil && len(res.Messages) > 0 {
+		return slackWaitPreview(map[string]interface{}{"text": res.Messages[0].Text})
+	}
+	return ""
 }
 
 // Replies reads a thread's messages from oldest (inclusive; "" for the whole thread), parent included.

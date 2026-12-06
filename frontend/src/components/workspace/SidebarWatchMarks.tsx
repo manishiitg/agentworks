@@ -1,6 +1,6 @@
 import { GitPullRequest, Hash } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { conditionTriggersApi } from '../../api/conditionTriggers'
+import { conditionTriggersApi, CONDITION_TRIGGERS_CHANGED_EVENT } from '../../api/conditionTriggers'
 import { activeWatchSourceLabel, indexActiveWatches, type ActiveWatchSource, type SessionActiveWatches } from '../../utils/slackWaits'
 
 const MAX_VISIBLE_ICONS = 3
@@ -57,8 +57,18 @@ export function useProjectActiveWatches(projectId: string) {
     }
     load()
     const timer = window.setInterval(() => { if (document.visibilityState !== 'hidden') load() }, 60_000)
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: string }>).detail
+      if (!detail?.projectId || detail.projectId === projectId) load()
+    }
     window.addEventListener('focus', load)
-    return () => { live = false; window.clearInterval(timer); window.removeEventListener('focus', load) }
+    window.addEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+      window.removeEventListener('focus', load)
+      window.removeEventListener(CONDITION_TRIGGERS_CHANGED_EVENT, onChanged)
+    }
   }, [projectId])
   return index
 }

@@ -1,4 +1,6 @@
 import type { ConditionTrigger, ReplyWaitSource } from '../api/conditionTriggers'
+import type { PollingEvent } from '../services/api-types'
+import { normalizeTranscriptChunkEvents } from './transcriptChunkUpdates'
 
 // Wait for replies (#5550, #5723, #5798): Slack threads and GitHub PRs/issues.
 // Each wait shows under the reply that sent it, and active watches also appear
@@ -74,13 +76,176 @@ export function replyWaitWhere(wait: ConditionTrigger): string {
   return wait.name || 'Watch'
 }
 
-/** "3 days", "1 day", "5 h", "20 min": how long the wait still lasts. */
-export function slackWaitRemaining(expiresAt: number, now = Date.now()): string {
+/** "3 days", "1 day", "5 h", "20 min", or "ongoing" for long-term watches. */
+export function slackWaitRemaining(expiresAt?: number, now = Date.now(), ongoing = false): string {
+  if (ongoing || !expiresAt) return 'ongoing'
   const minutes = Math.max(0, Math.round((expiresAt * 1000 - now) / 60_000))
   if (minutes >= 36 * 60) return `${Math.round(minutes / (24 * 60))} days`
   if (minutes >= 20 * 60) return '1 day'
   if (minutes >= 60) return `${Math.round(minutes / 60)} h`
   return `${Math.max(1, minutes)} min`
+}
+
+/** Short label for the compact header live pill ("Alex Rivera", "#incidents", "Direct message"). */
+export function slackWaitShortLabel(wait: ConditionTrigger): string {
+  const label = wait.reply_wait?.label?.trim()
+  if (label) {
+    if (label.startsWith('#')) return label
+    const plain = label.replace(/^an? /i, '')
+    return plain.charAt(0).toUpperCase() + plain.slice(1)
+  }
+  return wait.reply_wait?.target_id || 'Slack'
+}
+
+export interface ParsedSlackUrl {
+  url: string
+  channelId: string
+  messageTs?: string
+  threadTs?: string
+  isDirect: boolean
+}
+
+const SLACK_CHANNEL_RE = /^[A-Z0-9]{6,20}$/
+const SLACK_TS_RE = /^[0-9]{10}\.[0-9]{6}$/
+const SLACK_ARCHIVE_URL_RE = /https:\/\/(?:[a-z0-9-]+\.)?slack\.com\/archives\/([A-Z0-9]{6,20})(?:\/p([0-9]{16}))?(?:\?[^\s<>)]*)?/gi
+
+/** Parse a Slack message, thread, or channel/DM archive URL (matches backend slackPickerLinkTarget). */
+export function parseSlackArchiveUrl(raw: string): ParsedSlackUrl | null {
+  const trimmed = raw.trim()
+  let u: URL
+  try {
+    u = new URL(trimmed)
+  } catch {
+    return null
+  }
+  if (u.protocol !== 'https:' || !(u.hostname === 'slack.com' || u.hostname.endsWith('.slack.com'))) return null
+  const parts = u.pathname.replace(/^\/+|\/+$/g, '').split('/')
+  if (parts[0] !== 'archives' || !SLACK_CHANNEL_RE.test(parts[1] || '')) return null
+  const channelId = parts[1]
+  const isDirect = channelId.startsWith('D') || channelId.startsWith('G')
+  if (parts.length === 2) {
+    return { url: trimmed, channelId, isDirect }
+  }
+  if (parts.length === 3 && /^p[0-9]{16}$/.test(parts[2])) {
+    const digits = parts[2].slice(1)
+    const messageTs = `${digits.slice(0, 10)}.${digits.slice(10)}`
+    const qThread = u.searchParams.get('thread_ts') || ''
+    const threadTs = SLACK_TS_RE.test(qThread) ? qThread : (isDirect ? undefined : messageTs)
+    return { url: trimmed, channelId, messageTs, threadTs, isDirect }
+  }
+  return null
+}
+
+/** Find the first Slack archive URL in a composer draft (bare or mixed with text). */
+export function extractFirstSlackArchiveUrl(text: string): ParsedSlackUrl | null {
+  if (!text || !text.includes('slack.com/archives/')) return null
+  SLACK_ARCHIVE_URL_RE.lastIndex = 0
+  const match = SLACK_ARCHIVE_URL_RE.exec(text)
+  if (!match) return null
+  return parseSlackArchiveUrl(match[0])
+}
+
+export interface ReplySlackReadOffer {
+  key: string
+  channelId: string
+  threadTs?: string
+  label: string
+}
+
+function slackReadToolBase(name: string): string {
+  const idx = name.lastIndexOf('__')
+  return idx >= 0 ? name.slice(idx + 2) : name
+}
+
+function parseSlackReadFromToolEvent(event: PollingEvent): ReplySlackReadOffer | null {
+  if (event.type !== 'tool_call_start') return null
+  const inner = (event.data?.data ?? event.data) as Record<string, unknown> | undefined
+  if (!inner) return null
+  let toolName = typeof inner.tool_name === 'string' ? inner.tool_name : ''
+  const rawParams = inner.tool_params as Record<string, unknown> | undefined
+  let argsObj: Record<string, unknown> | null = null
+  const rawArgs = rawParams?.arguments
+  if (typeof rawArgs === 'string') {
+    try {
+      const parsed = JSON.parse(rawArgs)
+      if (parsed && typeof parsed === 'object') argsObj = parsed as Record<string, unknown>
+    } catch {
+      argsObj = null
+    }
+  } else if (rawArgs && typeof rawArgs === 'object') {
+    argsObj = rawArgs as Record<string, unknown>
+  }
+  if (toolName === 'call_tool' && argsObj) {
+    if (typeof argsObj.tool_name === 'string') toolName = argsObj.tool_name
+    if (argsObj.arguments && typeof argsObj.arguments === 'object') {
+      argsObj = argsObj.arguments as Record<string, unknown>
+    }
+  }
+  const base = slackReadToolBase(toolName)
+  if (base !== 'slack_read_channel' && base !== 'slack_read_thread') return null
+  if (!argsObj) return null
+  const channelId = typeof argsObj.channel_id === 'string' ? argsObj.channel_id.trim() : ''
+  if (!SLACK_CHANNEL_RE.test(channelId)) return null
+  const rawTs = typeof argsObj.message_ts === 'string'
+    ? argsObj.message_ts.trim()
+    : typeof argsObj.thread_ts === 'string'
+      ? argsObj.thread_ts.trim()
+      : ''
+  const threadTs = base === 'slack_read_thread' && SLACK_TS_RE.test(rawTs) ? rawTs : undefined
+  const label = channelId.startsWith('D')
+    ? 'Slack DM'
+    : channelId.startsWith('G')
+      ? 'Slack group DM'
+      : threadTs
+        ? 'Slack thread'
+        : 'Slack channel'
+  return {
+    key: `${channelId}:${threadTs || ''}`,
+    channelId,
+    threadTs,
+    label,
+  }
+}
+
+/**
+ * Find Slack DMs/threads the agent read during each reply turn so the chat can offer
+ * a 1-click "Watch for new replies" button under that reply (#5963). Skips targets
+ * already watched by this session.
+ */
+export function slackReadTargetsByReply(
+  events: PollingEvent[],
+  replyIds: ReadonlySet<string>,
+  existingWaits: ConditionTrigger[],
+  sessionId: string,
+): Map<string, ReplySlackReadOffer[]> {
+  const result = new Map<string, ReplySlackReadOffer[]>()
+  if (!events.length || !replyIds.size) return result
+  const watchedKeys = new Set<string>()
+  for (const w of existingWaits) {
+    if (w.reply_wait?.source !== 'slack') continue
+    if (sessionId && replyWaitSessionId(w) !== sessionId) continue
+    watchedKeys.add(`${w.reply_wait.target_id}:${w.reply_wait.thread_id || ''}`)
+    if (!w.reply_wait.thread_id) watchedKeys.add(`${w.reply_wait.target_id}:`)
+  }
+  const normalized = normalizeTranscriptChunkEvents(events)
+  let pending = new Map<string, ReplySlackReadOffer>()
+  for (const event of normalized) {
+    if (sessionId && event.session_id && event.session_id !== sessionId) continue
+    if (event.type === 'user_message') {
+      pending = new Map()
+      continue
+    }
+    const read = parseSlackReadFromToolEvent(event)
+    if (read && !watchedKeys.has(read.key) && !watchedKeys.has(`${read.channelId}:`)) {
+      pending.set(read.key, read)
+      continue
+    }
+    if (event.id && replyIds.has(event.id) && pending.size > 0) {
+      result.set(event.id, [...pending.values()].slice(0, 3))
+      pending = new Map()
+    }
+  }
+  return result
 }
 
 type ReplyRow = { id: string; timestamp?: string; session_id?: string }
