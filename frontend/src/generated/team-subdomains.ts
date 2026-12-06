@@ -393,7 +393,7 @@ export interface TeamFolderListing {
 export interface TeamKitHas {
   done?: number;
   person_id: string;
-  state: "have" | "missing" | "unknown";
+  state: "have" | "missing" | "unknown" | "skipped";
   total?: number;
 }
 export interface TeamKitItem {
@@ -404,7 +404,7 @@ export interface TeamKitItem {
   id: string;
   kind: string;
   line?: string;
-  mine?: "auto" | "have" | "missing" | "unknown";
+  mine?: "auto" | "have" | "missing" | "unknown" | "skipped";
   name: string;
   people?: TeamKitHas[];
   section: "instructions" | "knowledge" | "skills" | "tools" | "steps";

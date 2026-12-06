@@ -461,6 +461,14 @@
   },
   {
     "family": "workspace",
+    "name": "team_setup_skip",
+    "member": "crew_team_sync__setup_skip",
+    "description": "Skip or un-skip an undone Team setup step for yourself without marking it done.",
+    "source": "crew_team_sync",
+    "source_action": "setup_skip"
+  },
+  {
+    "family": "workspace",
     "name": "rename",
     "member": "manage_project__rename",
     "description": "Use the current workspace rename operation.",

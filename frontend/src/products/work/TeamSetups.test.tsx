@@ -77,3 +77,25 @@ it('shows each person\'s key, sign-in, MCP and skill status as names and states 
  expect(table.textContent).toContain('Available');expect(table.textContent).toContain('Installed');expect(table.textContent).toContain('Not reported yet')
  expect(table.querySelectorAll('tbody tr')).toHaveLength(2)
 })
+
+// #5918 Skipping an undone setup step sends setup_skip and renders Skipped + Undo without marking it done.
+it('lets a member skip an undone setup step and undo it without marking it done',async()=>{
+ const request=vi.mocked(teamRequest).mockResolvedValue({setup_id:'setup',skipped:true})
+ const refreshed=vi.fn()
+ window.addEventListener('agentworks:team-updated',refreshed)
+ try {
+  await act(async()=>root.render(<TeamSetups target={{project:'crew'}} projectId="crew" list={list} refreshKey={1}/>))
+  await click('Skip')
+  expect(request).toHaveBeenCalledWith({project:'crew'},'/checklists','POST',{action:'setup_skip',setup_id:'setup',skip:true})
+  expect(refreshed).toHaveBeenCalled()
+  const skippedList:TeamSetupList={to_do:0,setups:[{...list.setups[0],skipped:true,people:[{person_id:'other',name:'Colleague',done:2,total:2},{person_id:'self',name:'You',done:1,total:2,skipped:true}]}]}
+  await act(async()=>root.render(<TeamSetups target={{project:'crew'}} projectId="crew" list={skippedList} refreshKey={2}/>))
+  expect(host.textContent).toContain('Skipped')
+  expect(host.querySelector('[data-id="setup"]')?.getAttribute('data-done')).toBe('false')
+  expect(host.querySelector('[aria-label="Who is set up"]')?.textContent).toContain('1 of 2')
+  await click('Undo')
+  expect(request).toHaveBeenLastCalledWith({project:'crew'},'/checklists','POST',{action:'setup_skip',setup_id:'setup',skip:false})
+ } finally {
+  window.removeEventListener('agentworks:team-updated',refreshed)
+ }
+})

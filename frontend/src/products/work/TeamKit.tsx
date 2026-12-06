@@ -31,6 +31,7 @@ const mineLabel: Record<string, [string, string]> = {
   auto: ['Everyone has it', 'text-muted-foreground'],
   have: ['✓ You have it', 'text-emerald-500'],
   missing: ['You need it', 'text-amber-500'],
+  skipped: ['Skipped', 'text-muted-foreground'],
   unknown: ['Not checked yet', 'text-muted-foreground'],
 }
 const kindLabel: Record<string, string> = { mcp: 'MCP tool', app: 'Team app', key: 'Key', sign_in: 'Sign-in', skill: 'Skill' }
@@ -164,10 +165,10 @@ function ByPerson({ view }: { view: TeamKitView }) {
     <tbody>{view.people.map(person => {
       const theirs = items.filter(item => cell(item, person.person_id))
       return <tr key={person.person_id} className="border-t border-border"><td className="py-1.5 pr-2">{person.you ? 'You' : person.name}</td>
-        {items.map(item => { const state = cell(item, person.person_id); return <td key={item.id} className={`px-2 py-1.5 ${state === 'have' ? 'text-emerald-500' : state === 'missing' ? 'text-amber-500' : 'text-muted-foreground'}`}>{state === 'have' ? '✓' : state === 'missing' ? '–' : state ? '?' : ''}</td> })}
+        {items.map(item => { const state = cell(item, person.person_id); return <td key={item.id} className={`px-2 py-1.5 ${state === 'have' ? 'text-emerald-500' : state === 'missing' ? 'text-amber-500' : 'text-muted-foreground'}`}>{state === 'have' ? '✓' : state === 'missing' ? '–' : state === 'skipped' ? 'Skipped' : state ? '?' : ''}</td> })}
         <td className="px-2 py-1.5 text-muted-foreground">{theirs.filter(item => cell(item, person.person_id) === 'have').length} of {theirs.length}</td></tr>
     })}</tbody></table>
-    <p className="mt-1 text-[11px] text-muted-foreground">✓ has it · – missing · ? their agent has not checked yet. Names and states only; never a key's value.</p>
+    <p className="mt-1 text-[11px] text-muted-foreground">✓ has it · – missing · Skipped · ? their agent has not checked yet. Names and states only; never a key's value.</p>
   </div>
 }
 

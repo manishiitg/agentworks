@@ -325,3 +325,123 @@ func TestChecklistMcpAndSkillStatusIsWhatTheirOwnAgentReported(t *testing.T) {
 		}
 	}
 }
+
+// #5918: skipping an undone Team kit setup removes it from the member's to-do and kit missing counts without marking
+// items done, persists across setup edits, and rejects cross-person/read-only/already-done attempts.
+func TestCrewChecklistSkipClearsToDoWithoutCompletingAndSurvivesEdit(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	f, _ := newExternalCrewCommandFixture(t)
+	newOwnerVaultFake(t)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","products":["work"]},{"id":"other","products":["work"]},{"id":"team-team","products":["work"]}]}`)
+	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}, Folder: crewTeamFolder{ID: "shared", Folders: []string{"team"}}, Agents: crewTeamAgentFixtures("team", map[string]map[string]bool{"owner": {"one": true}, "other": {"two": true}})}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	chunkStore, err := crewTeamChunkStore("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := chunkReader(strings.NewReader("Run the local setup.\n"), int64(len("Run the local setup.\n")), false, func(id string, b []byte) error { return putChunk(chunkStore, id, b) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := commitCrewTeamChanges(t.Context(), "team", "owner", "first", crewTransferDigest("first"), []crewTeamChange{{Path: "team/setup.md", After: &file}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	login := func(person string) *UserClaims {
+		return &UserClaims{UserID: person, Username: person, RegisteredClaims: jwt.RegisteredClaims{ID: "login-" + person, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}}
+	}
+	owner, member := login("owner"), login("other")
+	request := func(c *UserClaims, args map[string]any) *httptest.ResponseRecorder {
+		t.Helper()
+		raw, _ := json.Marshal(args)
+		rec := httptest.NewRecorder()
+		f.api.handleCrewTeamChecklists(rec, adminRequest(http.MethodPost, "/api/crew-teams/team/checklists", string(raw), c, map[string]string{"project": "team"}))
+		return rec
+	}
+
+	// Share a setup with one item.
+	rec := request(owner, map[string]any{"action": "setup_share", "setup": crewChecklistInput{Title: "Run locally", Instruction: crewChecklistInstruction{Path: "team/setup.md", Revision: receipt.Revision}, Items: []crewChecklistItem{{Label: "Start server"}}}})
+	if rec.Code != 200 {
+		t.Fatal("share:", rec.Code, rec.Body.String())
+	}
+	var shared map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &shared)
+	setupID, _ := shared["setup_id"].(string)
+
+	// Member skips it: to_do drops to 0, done stays 0, skipped is true, kit state is skipped and missing is 0.
+	if rec = request(member, map[string]any{"action": "setup_skip", "setup_id": setupID, "skip": true}); rec.Code != 200 {
+		t.Fatal("skip:", rec.Code, rec.Body.String())
+	}
+	rec = request(member, map[string]any{"action": "setup_list"})
+	var listResp struct {
+		ToDo   int `json:"to_do"`
+		Setups []struct {
+			ID      string `json:"id"`
+			Done    int    `json:"done"`
+			Skipped bool   `json:"skipped"`
+		} `json:"setups"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
+	if listResp.ToDo != 0 || len(listResp.Setups) != 1 || listResp.Setups[0].Done != 0 || !listResp.Setups[0].Skipped {
+		t.Fatalf("after skip list = %+v", listResp)
+	}
+	kitOut, err := f.api.crewChecklistAction(t.Context(), member, "team", "setup_kit", map[string]any{}, crewChecklistActor{})
+	if err != nil {
+		t.Fatal("setup_kit:", err)
+	}
+	kitView := kitOut.(crewKitView)
+	if kitView.Missing != 0 || kitView.Have != 0 {
+		t.Fatalf("after skip kit counts = have:%d missing:%d", kitView.Have, kitView.Missing)
+	}
+	foundSkipped := false
+	for _, item := range kitView.Items {
+		if item.ID == "step:"+setupID && item.Mine == "skipped" {
+			foundSkipped = true
+		}
+	}
+	if !foundSkipped {
+		t.Fatalf("expected step:%s mine=skipped in kit items: %+v", setupID, kitView.Items)
+	}
+
+	// Owner edits the setup: member's Skip survives the edit while completion never carries over.
+	if rec = request(owner, map[string]any{"action": "setup_edit", "setup_id": setupID, "setup_revision": 1, "setup": crewChecklistInput{Title: "Run locally v2", Instruction: crewChecklistInstruction{Path: "team/setup.md", Revision: receipt.Revision}, Items: []crewChecklistItem{{Label: "Start server"}}}}); rec.Code != 200 {
+		t.Fatal("edit:", rec.Code, rec.Body.String())
+	}
+	rec = request(member, map[string]any{"action": "setup_list"})
+	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
+	if listResp.ToDo != 0 || !listResp.Setups[0].Skipped {
+		t.Fatalf("skip did not survive edit: %+v", listResp)
+	}
+
+	// Member undoes skip: back on to-do list.
+	if rec = request(member, map[string]any{"action": "setup_skip", "setup_id": setupID, "skip": false}); rec.Code != 200 {
+		t.Fatal("undo skip:", rec.Code, rec.Body.String())
+	}
+	rec = request(member, map[string]any{"action": "setup_list"})
+	_ = json.Unmarshal(rec.Body.Bytes(), &listResp)
+	if listResp.ToDo != 1 || listResp.Setups[0].Skipped {
+		t.Fatalf("after undo list = %+v", listResp)
+	}
+
+	// Shared-turn / read-only refusals.
+	if _, err = f.api.crewChecklistChat(t.Context(), member, nil, "team", "team", "session", "owner", "team:chat:one", false, "setup_skip", map[string]any{"setup_id": setupID, "skip": true}); err == nil {
+		t.Fatal("shared sender skipped member setup")
+	}
+	narrow := &UserClaims{UserID: "other", AccessToken: &accesstokens.Token{Scopes: []string{"crews:read"}, AllCrews: true}}
+	if rec = request(narrow, map[string]any{"action": "setup_skip", "setup_id": setupID, "skip": true}); rec.Code != 403 {
+		t.Fatal("read-only token skipped setup:", rec.Code, rec.Body.String())
+	}
+
+	// Already-done setup cannot be skipped.
+	data, _ := readCrewChecklists("team")
+	setup := data.Setups[setupID]
+	if _, err = writeCrewChecklistProgress(member, "team", setupID, crewChecklistActor{person: "other", agent: "own"}, setup.Revision, receipt.Revision, map[string]bool{setup.Items[0].ID: true}, nil); err != nil {
+		t.Fatal("mark done:", err)
+	}
+	if rec = request(member, map[string]any{"action": "setup_skip", "setup_id": setupID, "skip": true}); rec.Code != 403 {
+		t.Fatal("completed setup was skipped:", rec.Code, rec.Body.String())
+	}
+}

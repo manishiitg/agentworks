@@ -53,8 +53,12 @@ and ask before creating one. Do not create it as a side effect of listing.
 1. Read the kit: `team_sync` `setup_kit` in project chat; over MCP (Claude Code,
    Codex) `workspace` action `team_setup_kit` with `crew_id` from
    `team_invites`. Each item's `mine` says what this person has (`missing` or
-   `unknown` still needs work); `setup_list` lists just the setup steps.
-2. For each one not finished, read it with `setup_get` (or `team_setup_get`):
+   `unknown` still needs work; `skipped` means they chose not to do it — leave it
+   alone unless they ask to undo it); `setup_list` lists just the setup steps.
+2. When the person says they do not want to do a setup step ("skip X in Team
+   kit"), call `team_sync` `setup_skip` (`setup_id`, `skip: true`; `skip: false`
+   undoes it). It clears their to-do count without marking any item done.
+3. For each one not finished or skipped, read it with `setup_get` (or `team_setup_get`):
    its instructions, item IDs, `setup_revision` and `instruction_revision`.
 3. "Check" means report: per setup step, done/total, plus any missing skill,
    tool or sign-in, and the next step. "Do" or

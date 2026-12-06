@@ -1275,7 +1275,8 @@
           "enum": [
             "have",
             "missing",
-            "unknown"
+            "unknown",
+            "skipped"
           ],
           "type": "string"
         },
@@ -1318,7 +1319,8 @@
             "auto",
             "have",
             "missing",
-            "unknown"
+            "unknown",
+            "skipped"
           ],
           "type": "string"
         },

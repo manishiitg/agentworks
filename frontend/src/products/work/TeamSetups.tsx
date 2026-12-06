@@ -9,8 +9,8 @@ import { PlainMarkdown } from '../../components/ui/PlainMarkdown'
 import { TID } from '../../testids'
 
 export type SetupNeed = { name:string; provider?:string; kind?:string; state:string; source?:string }
-export type SetupPerson = { person_id:string; name:string; done:number; total:number; needs?:SetupNeed[] }
-export type TeamSetupSummary = { id:string; title:string; shared_by?:string; revision:number; instruction_revision:number; instructions_available:boolean; done:number; total:number; for_you:boolean; assigned_to:string[]; people:SetupPerson[] }
+export type SetupPerson = { person_id:string; name:string; done:number; total:number; skipped?:boolean; needs?:SetupNeed[] }
+export type TeamSetupSummary = { id:string; title:string; shared_by?:string; revision:number; instruction_revision:number; instructions_available:boolean; done:number; total:number; for_you:boolean; skipped?:boolean; assigned_to:string[]; people:SetupPerson[] }
 export type TeamSetupList = { setups:TeamSetupSummary[]; to_do:number }
 type Detail = TeamSetupSummary & { instruction:{path:string;revision:number}; instructions:string; shared_by:string; items:{id:string;label:string}[]; my_items:Record<string,boolean>; key_status:SetupNeed[] }
 type Target = {id:string;name:string;online:boolean}
@@ -18,7 +18,7 @@ const progress = (person:{done:number;total:number}) => `${person.done} of ${per
 const finished = (person:{done:number;total:number}) => person.total>0&&person.done>=person.total
 const Bar = ({done,total}:{done:number;total:number}) => <div role="progressbar" aria-label="Progress" aria-valuemin={0} aria-valuemax={total} aria-valuenow={done} className="my-2 h-1.5 overflow-hidden rounded bg-muted"><div className="h-full rounded bg-emerald-500" style={{width:`${total?Math.min(100,Math.round(done/total*100)):0}%`}}/></div>
 /** Everyone's progress as small chips: initial, name, a tick when finished or "2 of 4". */
-const People = ({rows}:{rows:SetupPerson[]}) => <div className="flex flex-wrap gap-1.5">{rows.map(person=><span key={person.person_id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border py-0.5 pl-0.5 pr-2 text-[11.5px] text-muted-foreground"><span aria-hidden="true" className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full bg-muted text-[10px] text-foreground">{person.name.trim().charAt(0).toUpperCase()}</span><span className="truncate">{person.name}</span>{finished(person)?<span className="text-emerald-500" aria-label="Done">✓</span>:<span>{progress(person)}</span>}</span>)}</div>
+const People = ({rows}:{rows:SetupPerson[]}) => <div className="flex flex-wrap gap-1.5">{rows.map(person=><span key={person.person_id} className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border py-0.5 pl-0.5 pr-2 text-[11.5px] text-muted-foreground"><span aria-hidden="true" className="grid h-[18px] w-[18px] shrink-0 place-items-center rounded-full bg-muted text-[10px] text-foreground">{person.name.trim().charAt(0).toUpperCase()}</span><span className="truncate">{person.name}</span>{finished(person)?<span className="text-emerald-500" aria-label="Done">✓</span>:person.skipped?<span>Skipped</span>:<span>{progress(person)}</span>}</span>)}</div>
 const needLabels:Record<string,string> = {added:'Added',connected:'Connected',installed:'Installed',missing:'Missing',unreported:'Not reported yet',unavailable:'Unknown'}
 /** What a setup step needs, in the words a person uses: a key, a sign-in, an MCP tool or a skill. A key the Team holds is "Available" (nobody sees its value). */
 const needKind = (need:SetupNeed) => need.kind==='mcp'?'MCP tool':need.kind==='skill'?'Skill':need.provider?'Sign-in':need.source==='team'?'Shared key':'Key'
@@ -128,32 +128,52 @@ export function TeamSetups({target,projectId,list,refreshKey,onOpen}:{target:Tea
   } catch(e) {if(alive.current&&isChatIdentityCurrent(identity)) setError(e instanceof Error?e.message:'Could not hand this setup to your agent. Try again.')}
   finally {if(alive.current&&isChatIdentityCurrent(identity)) setBusy(false)}
  }
+ const toggleSkip=async(setupId:string,skip:boolean)=>{
+  if(busy) return
+  const identity=captureChatIdentity()
+  setBusy(true);setError('')
+  try {
+   await teamRequest<{setup_id:string;skipped:boolean}>(target,'/checklists','POST',{action:'setup_skip',setup_id:setupId,skip})
+   window.dispatchEvent(new CustomEvent('agentworks:team-updated'))
+   if(alive.current&&isChatIdentityCurrent(identity)) {
+    setDetail(old=>old&&old.id===setupId?{...old,skipped:skip}:old)
+    setNotice(skip?'Skipped. Removed from your to-do list without marking it done.':'Back on your to-do list.')
+   }
+  } catch(e) {if(alive.current&&isChatIdentityCurrent(identity)) setError(e instanceof Error?e.message:'Could not update this setup step. Try again.')}
+  finally {if(alive.current&&isChatIdentityCurrent(identity)) setBusy(false)}
+ }
  return <div className="space-y-3 text-xs">
   {selected?<>
    <button type="button" className="text-primary" disabled={busy} onClick={()=>{setSelected('');setError('');setNotice('')}}>‹ Team kit</button>
    {!detail&&!error&&<p>Loading…</p>}
    {detail&&<>
-    <div><h3 className="text-base font-semibold">{detail.title}</h3><p className="text-muted-foreground">Shared by {detail.shared_by} · for {detail.assigned_to.length?detail.assigned_to.join(', '):'everyone'}{detail.for_you&&` · you: ${progress(detail)}`}</p>{detail.for_you&&<Bar done={detail.done} total={detail.total}/>}</div>
+    <div><h3 className="text-base font-semibold">{detail.title}</h3><p className="text-muted-foreground">Shared by {detail.shared_by} · for {detail.assigned_to.length?detail.assigned_to.join(', '):'everyone'}{detail.for_you&&` · you: ${finished(detail)?'Done':detail.skipped?'Skipped (not done)':progress(detail)}`}</p>{detail.for_you&&!detail.skipped&&<Bar done={detail.done} total={detail.total}/>}</div>
     <h4 className={heading}>What to do</h4><div className="break-words rounded-xl border border-border bg-muted/30 p-3"><PlainMarkdown content={detail.instructions} components={markdown}/></div>
     <h4 className={heading}>Checklist · your agent ticks these</h4>
     <ul className="divide-y divide-border">{detail.items.map(item=><li key={item.id} className="flex items-start gap-2.5 py-1.5"><span aria-label={detail.my_items[item.id]?'Done':'Not checked'} className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border text-[11px] ${detail.my_items[item.id]?'border-emerald-500 bg-emerald-500 text-background':'border-muted-foreground/60'}`}>{detail.my_items[item.id]?'✓':''}</span><span className="text-[13px]">{item.label}</span></li>)}</ul>
     {!!detail.key_status.length&&<section aria-label="Needed keys"><h4 className={heading}>Needed keys, sign-ins, tools and skills</h4>{detail.key_status.map(need=><p key={`${need.kind}:${need.name}:${need.provider}`} className="flex items-center gap-2 py-0.5 text-[13px]"><span>{need.name}{need.provider?` · ${need.provider}`:''}</span><span className="text-[10.5px] text-muted-foreground">{needKind(need)}</span><NeedPill need={need}/>{need.source==='team'&&<span className="text-muted-foreground">Team (server only)</span>}</p>)}</section>}
-    {!detail.for_you?<div className="rounded-xl border border-border p-3"><p className="text-muted-foreground">This is assigned to other people, so there is nothing for you to do.</p><button type="button" className="mt-2 text-muted-foreground underline" onClick={()=>draft(true)}>Edit from chat</button></div>:<div className="rounded-xl border border-border p-3">
+    {!detail.for_you?<div className="rounded-xl border border-border p-3"><p className="text-muted-foreground">This is assigned to other people, so there is nothing for you to do.</p><button type="button" className="mt-2 text-muted-foreground underline" onClick={()=>draft(true)}>Edit from chat</button></div>:detail.skipped&&!finished(detail)?<div className="rounded-xl border border-border p-3">
+     <p className="text-muted-foreground">You skipped this step, so it no longer counts in your to-do list. None of its checklist items are marked done.</p>
+     <div className="mt-2.5 flex items-center gap-2"><button type="button" className={button} disabled={busy} onClick={()=>void toggleSkip(detail.id,false)}>Undo skip</button><button type="button" className="text-muted-foreground underline disabled:opacity-50" disabled={busy} onClick={()=>draft(true)}>Edit from chat</button></div>
+    </div>:<div className="rounded-xl border border-border p-3">
      <label className="block">Your connected agent<select name="team-setup-agent" aria-label="Your connected agent" className="mt-1 w-full rounded-lg border border-border bg-background p-1.5" value={agent} disabled={busy} onChange={e=>{setAgent(e.target.value);setNotice('')}}><option value="">Choose your agent</option>{targets.filter(row=>row.online).map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
      {!targets.some(row=>row.online)&&<p className="mt-1.5 text-muted-foreground">None of your agents in this project is connected. Open one of your agent chats in this project to apply this.</p>}
-     <div className="mt-2.5 flex items-center gap-2"><button type="button" className={primary} disabled={!agent||busy} onClick={()=>void apply()}>{busy?'Handing to your agent…':'Apply with my agent'}</button><button type="button" className="text-muted-foreground underline disabled:opacity-50" disabled={busy} onClick={()=>draft(true)}>Edit from chat</button></div>
+     <div className="mt-2.5 flex flex-wrap items-center gap-2"><button type="button" className={primary} disabled={!agent||busy} onClick={()=>void apply()}>{busy?'Handing to your agent…':'Apply with my agent'}</button>{!finished(detail)&&<button type="button" className={button} disabled={busy} onClick={()=>void toggleSkip(detail.id,true)}>Skip</button>}<button type="button" className="text-muted-foreground underline disabled:opacity-50" disabled={busy} onClick={()=>draft(true)}>Edit from chat</button></div>
     </div>}
     <SetupPeople rows={detail.people}/>
     {!!detail.key_status.length&&detail.people.some(person=>person.needs?.length)&&<NeedsTable needs={detail.key_status} rows={detail.people}/>}
    </>}
   </>:<>
-   {!list?<p>Loading setup steps…</p>:!list.setups.length?<div className="rounded-xl border border-dashed border-border p-5 text-center"><p className="mb-1 text-sm font-semibold">No setup steps yet</p><p className="text-muted-foreground">Add instructions and a checklist, and each teammate’s agent does it for them.</p></div>:<ul className="space-y-2.5">{list.setups.map(row=><li key={row.id} data-testid={TID.TEAM_KIT_STEP} data-id={row.id} data-done={finished(row) ? 'true' : 'false'} className="rounded-xl border border-border bg-muted/20 p-3">
-    <button type="button" className="block w-full text-left" aria-label={`Open ${row.title}`} onClick={()=>{setSelected(row.id);setDetail(undefined);setError('');setNotice('')}}>
-     <span className="flex items-center gap-2"><span className="text-sm font-semibold">{row.title}</span><span className="ml-auto text-muted-foreground">{!row.for_you?'Not for you':finished(row)?'Done ✓':`you: ${progress(row)}`}</span></span>
-     <span className="block text-muted-foreground">{row.shared_by?`Shared by ${row.shared_by} · `:''}For {row.assigned_to.length?row.assigned_to.join(', '):'everyone'}</span>
-     {row.for_you&&<Bar done={row.done} total={row.total}/>}
-     {!row.instructions_available&&<span className="mb-1.5 block text-amber-500">Instructions unavailable, ask the sharer</span>}
-    </button>
+   {!list?<p>Loading setup steps…</p>:!list.setups.length?<div className="rounded-xl border border-dashed border-border p-5 text-center"><p className="mb-1 text-sm font-semibold">No setup steps yet</p><p className="text-muted-foreground">Add instructions and a checklist, and each teammate’s agent does it for them.</p></div>:<ul className="space-y-2.5">{list.setups.map(row=><li key={row.id} data-testid={TID.TEAM_KIT_STEP} data-id={row.id} data-done={finished(row) ? 'true' : 'false'} className={`rounded-xl border border-border bg-muted/20 p-3 ${row.skipped&&!finished(row)?'opacity-75':''}`}>
+    <div className="flex items-start gap-2">
+     <button type="button" className="min-w-0 flex-1 text-left" aria-label={`Open ${row.title}`} onClick={()=>{setSelected(row.id);setDetail(undefined);setError('');setNotice('')}}>
+      <span className="flex items-center gap-2"><span className="text-sm font-semibold">{row.title}</span><span className="ml-auto text-muted-foreground">{!row.for_you?'Not for you':finished(row)?'Done ✓':row.skipped?'Skipped':`you: ${progress(row)}`}</span></span>
+      <span className="block text-muted-foreground">{row.shared_by?`Shared by ${row.shared_by} · `:''}For {row.assigned_to.length?row.assigned_to.join(', '):'everyone'}</span>
+      {row.for_you&&!row.skipped&&<Bar done={row.done} total={row.total}/>}
+      {!row.instructions_available&&<span className="mb-1.5 block text-amber-500">Instructions unavailable, ask the sharer</span>}
+     </button>
+     {row.for_you&&!finished(row)&&<button type="button" disabled={busy} aria-label={row.skipped?`Undo skip for ${row.title}`:`Skip ${row.title}`} onClick={()=>void toggleSkip(row.id,!row.skipped)} className="shrink-0 rounded-lg border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">{row.skipped?'Undo':'Skip'}</button>}
+    </div>
     <SetupPeople rows={row.people}/>
    </li>)}</ul>}
    <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} onClick={()=>draft()}>+ Add a setup step</button><button type="button" className="text-muted-foreground underline" onClick={()=>draft(false,true)}>Share my theme</button></div>
