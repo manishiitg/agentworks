@@ -512,10 +512,36 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 	if alphaRes.Visibility.PrivateAgents != 1 {
 		t.Fatalf("expected private_agents=1 on alpha, got %+v", alphaRes.Visibility)
 	}
+	sawSummaries := false
 	for _, hit := range alphaRes.Chats {
 		if hit.ChatShare == "summaries_only" && (hit.Turn != 0 || hit.Address != "" || hit.Tools != "") {
 			t.Fatalf("summaries_only hit leaked turn/address/tools: %+v", hit)
 		}
+		// A person's screen (no for=agent) never gets the words of a Summaries-only chat.
+		if hit.ChatShare == "summaries_only" {
+			sawSummaries = true
+			if hit.Asked != "" || hit.Reply != "" || hit.Snippet != "" {
+				t.Fatalf("summaries_only text reached a person's screen: %+v", hit)
+			}
+		}
+	}
+	if !sawSummaries {
+		t.Fatal("expected a summaries_only hit in browse mode")
+	}
+	// The team_sync agent tool (for=agent) still gets the text to summarise.
+	agentRec := doReq("/api/crew-teams/all/search?since=24h&for=agent", managerClaims)
+	var agentBrowse crewTeamSearchAllReply
+	if err := json.Unmarshal(agentRec.Body.Bytes(), &agentBrowse); err != nil || len(agentBrowse.ActiveTeams) == 0 {
+		t.Fatalf("agent browse failed: %d %s", agentRec.Code, agentRec.Body.String())
+	}
+	agentText := false
+	for _, hit := range agentBrowse.ActiveTeams[0].Chats {
+		if hit.ChatShare == "summaries_only" && (hit.Asked != "" || hit.Reply != "") {
+			agentText = true
+		}
+	}
+	if !agentText {
+		t.Fatal("agent search lost the summaries_only text it must summarise")
 	}
 
 	// 4. Query mode (query=migration): matches Beta's DECISIONS.md so Beta becomes active, Gamma still excluded.

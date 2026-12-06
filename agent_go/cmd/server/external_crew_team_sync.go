@@ -164,10 +164,9 @@ func (api *StreamingAPI) externalCrewTeamSyncCall(w http.ResponseWriter, r *http
 		if until := externalArg(args, "until"); until != "" {
 			q.Set("until", until)
 		}
-		suffix := "/search"
-		if len(q) > 0 {
-			suffix += "?" + q.Encode()
-		}
+		// An agent may receive Summaries-only chat text to summarise; a person's screen never does.
+		q.Set("for", "agent")
+		suffix := "/search?" + q.Encode()
 		if IsLocalMode() {
 			if strings.EqualFold(project, crewTeamSearchAllProjectID) {
 				connections, err := readDesktopConnections(claims.UserID)
