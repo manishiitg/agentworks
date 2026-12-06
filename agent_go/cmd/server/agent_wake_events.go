@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -16,6 +17,17 @@ import (
 var agentWakeLastSlowScanLog atomic.Int64
 var agentWakeHeartbeatInterval = 10 * time.Second
 var agentWakeScanCounter atomic.Int64
+
+// agentPresenceStartedLast remembers the last logged attachment/route per agent so periodic SSE
+// stream reconnects don't re-emit presence_started for every open tab every 10 minutes.
+var agentPresenceStartedLast sync.Map
+
+func logAgentPresenceStartedOnce(agentID, state, format string, args ...any) {
+	if prev, ok := agentPresenceStartedLast.Swap(agentID, state); ok && prev == state {
+		return
+	}
+	log.Printf(format, args...)
+}
 
 func agentWakeShouldLogSlowScan(now time.Time) bool {
 	unix := now.UnixNano()
@@ -223,17 +235,21 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 	r = r.WithContext(streamCtx)
 	defer func() {
 		agentLiveEvents.Lock()
-		defer agentLiveEvents.Unlock()
 		for id, stream := range appPresence {
 			if agentLiveEvents.online[id] == stream {
 				delete(agentLiveEvents.online, id)
 			}
 		}
+		closedWake := 0
 		for id, stream := range wakePresence {
 			if agentLiveEvents.wakeable[id] == stream {
 				delete(agentLiveEvents.wakeable, id)
-				log.Printf("[AGENTBRIDGE] event=presence_ended agent=%s reason=wake_stream_closed", id)
+				closedWake++
 			}
+		}
+		agentLiveEvents.Unlock()
+		if closedWake > 0 {
+			log.Printf("[AGENTBRIDGE] event=presence_ended user=%s agents=%d reason=wake_stream_closed", logUsernameForUserID(claims.UserID), closedWake)
 		}
 	}()
 	heartbeat := time.NewTicker(agentWakeHeartbeatInterval)
@@ -356,7 +372,7 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 					appPresence[a.ID] = stream
 					recordNamedAgentActivity(r.Context(), a.ID, a.Attachment.ID, true)
 					// Every reconnect of the app's event stream starts each open tab again; log a start once per attachment.
-					logOnChange("presence_started|"+a.ID, "[AGENTBRIDGE] event=presence_started agent=%s attachment=%s reason=current_open_tab", a.ID, a.Attachment.ID)
+					logAgentPresenceStartedOnce(a.ID, a.Attachment.ID+"|current_open_tab", "[AGENTBRIDGE] event=presence_started agent=%s attachment=%s reason=current_open_tab", a.ID, a.Attachment.ID)
 				}
 			}
 			for id, stream := range appPresence {
@@ -367,6 +383,7 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 					}
 					agentLiveEvents.Unlock()
 					delete(appPresence, id)
+					agentPresenceStartedLast.Delete(id)
 					log.Printf("[AGENTBRIDGE] event=presence_ended agent=%s reason=chat_not_live", id)
 				}
 			}
@@ -406,9 +423,10 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 			}
 			agentLiveEvents.Unlock()
 			for _, a := range freshLogs {
-				logOnChange("presence_started|"+a.ID, "[AGENTBRIDGE] event=presence_started agent=%s attachment=%s route=%s reason=wake_stream", a.ID, a.Attachment.ID, a.Attachment.DeliveryRoute)
+				logAgentPresenceStartedOnce(a.ID, a.Attachment.ID+"|"+a.Attachment.DeliveryRoute+"|wake_stream", "[AGENTBRIDGE] event=presence_started agent=%s attachment=%s route=%s reason=wake_stream", a.ID, a.Attachment.ID, a.Attachment.DeliveryRoute)
 			}
 			for _, id := range ended {
+				agentPresenceStartedLast.Delete(id)
 				log.Printf("[AGENTBRIDGE] event=presence_ended agent=%s reason=not_wakeable", id)
 			}
 		}

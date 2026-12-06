@@ -485,7 +485,7 @@ func (api *StreamingAPI) crewMacOffRead(owner, project, generation, operation st
 		events = events[len(events)-200:]
 	}
 	body, _ := json.Marshal(map[string]any{"events": events, "last_processed_index": crewRelayLastSeq(batches), "has_more": false, "mac_off": true, "history_on_mac": onMac})
-	log.Printf("[CREW_RELAY] mac off read owner=%s project=%s conversation=%s operation=%s events=%d from_copy=%t", owner, project, generation, operation, len(events), !onMac)
+	logOnChange("crew_relay|mac_off_read|"+owner+"|"+project+"|"+generation+"|"+operation, "[CREW_RELAY] mac off read owner=%s project=%s conversation=%s operation=%s events=%d from_copy=%t", owner, project, generation, operation, len(events), !onMac)
 	return crewChatResult{Status: 200, Body: body}
 }
 
