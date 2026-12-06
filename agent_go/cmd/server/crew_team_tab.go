@@ -378,7 +378,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 					row.CanFork = crewAgentSelfForkAdmit(t, viewer, registered) == nil
 					row.CanPairWrite = paired && registered.Kind != "terminal"
 					if row.CanPairWrite {
-						row.Pair = t.pairViewFor(a.ID, pairNow)
+						row.Pair = t.pairViewForViewer(a.ID, viewer, pairNow)
 						row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, a.ID, viewer))
 					} else if a.InTeam && registered.Kind != "terminal" {
 						row.PairRequest = t.pairRequestForTeammate(a.ID, viewer, pairNow)

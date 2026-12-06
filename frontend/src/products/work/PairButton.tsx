@@ -70,6 +70,7 @@ export function OwnerPairButton({
   const [copyError, setCopyError] = useState('')
   const [scope, setScope] = useState<'chosen' | 'whole_team'>(agent.pair?.scope || 'chosen')
   const [selected, setSelected] = useState<string[]>(() => (agent.pair?.people || []).map(p => p.user_id))
+  const [keepOpen, setKeepOpen] = useState<boolean>(Boolean(agent.pair?.keep_open))
   const [position, setPosition] = useState({ left: 0, top: 0 })
   const btnRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
@@ -87,7 +88,8 @@ export function OwnerPairButton({
     setCopySendingId(null)
     setScope(pair?.scope || 'chosen')
     setSelected((pair?.people || []).map(p => p.user_id))
-  }, [open, pair?.scope, pair?.people?.map(p => p.user_id).join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
+    setKeepOpen(Boolean(pair?.keep_open))
+  }, [open, pair?.scope, pair?.keep_open, pair?.people?.map(p => p.user_id).join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!open) return
@@ -149,7 +151,7 @@ export function OwnerPairButton({
     }
   }
 
-  const runManage = async (body: { action: 'start' | 'stop'; scope?: 'chosen' | 'whole_team'; people?: string[] }) => {
+  const runManage = async (body: { action: 'start' | 'stop'; scope?: 'chosen' | 'whole_team'; people?: string[]; keep_open?: boolean }) => {
     if (!target || busy) return
     setBusy(true)
     try {
@@ -177,7 +179,7 @@ export function OwnerPairButton({
 
   const currentIds = (pair?.people || []).map(p => p.user_id).sort().join(',')
   const nextIds = [...selected].sort().join(',')
-  const dirty = !pair || scope !== pair.scope || (scope === 'chosen' && currentIds !== nextIds)
+  const dirty = !pair || scope !== pair.scope || keepOpen !== Boolean(pair.keep_open) || (scope === 'chosen' && currentIds !== nextIds)
   const canSubmit = scope === 'whole_team' || selected.length > 0
 
   const isComposer = variant === 'composer'
@@ -391,10 +393,30 @@ export function OwnerPairButton({
                       </div>
                     </div>
 
-                    <p className="mt-2.5 flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                    <div className="mt-2.5 border-t border-border/60 pt-2">
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={keepOpen}
+                        onClick={() => setKeepOpen(v => !v)}
+                        className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                          keepOpen ? 'border-emerald-500/45 bg-emerald-500/10' : 'border-transparent hover:bg-muted/60'
+                        }`}
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block font-medium text-foreground">Keep open always</span>
+                          <span className="block text-[10px] leading-snug text-muted-foreground">No 2 h idle auto-stop — stays open until stopped</span>
+                        </span>
+                        <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${keepOpen ? 'border-emerald-500 bg-emerald-500 text-background' : 'border-border bg-background'}`}>
+                          {keepOpen && <Check className="h-3 w-3" />}
+                        </span>
+                      </button>
+                    </div>
+
+                    <p className="mt-2 flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
                       <Lock aria-hidden="true" className="h-3 w-3 shrink-0" />
                       <span className="min-w-0 flex-1">
-                        {isPrivate ? 'Share stays private' : 'Share setting unchanged'} · {pair ? formatIdleRemaining(pair.expires_at) : 'Auto-stops after 2 h idle'}
+                        {isPrivate ? 'Share stays private' : 'Share setting unchanged'} · {keepOpen ? 'Stays open until stopped' : pair ? formatIdleRemaining(pair.expires_at) : 'Auto-stops after 2 h idle'}
                       </span>
                     </p>
 
@@ -413,7 +435,7 @@ export function OwnerPairButton({
                             <button
                               type="button"
                               disabled={busy || !canSubmit}
-                              onClick={() => void runManage({ action: 'start', scope, people: scope === 'chosen' ? selected : undefined })}
+                              onClick={() => void runManage({ action: 'start', scope, people: scope === 'chosen' ? selected : undefined, keep_open: keepOpen })}
                               className="rounded-md bg-primary px-2.5 py-1.5 text-[11px] font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                             >
                               {busy ? 'Saving…' : 'Update'}
@@ -424,7 +446,7 @@ export function OwnerPairButton({
                         <button
                           type="button"
                           disabled={busy || !canSubmit}
-                          onClick={() => void runManage({ action: 'start', scope, people: scope === 'chosen' ? selected : undefined })}
+                          onClick={() => void runManage({ action: 'start', scope, people: scope === 'chosen' ? selected : undefined, keep_open: keepOpen })}
                           className="w-full rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
                         >
                           {busy ? 'Starting…' : scope === 'whole_team' ? 'Start pairing with Everyone' : selected.length === 1 ? `Start pairing with ${teammates.find(p => p.user_id === selected[0])?.name || '1 person'}` : selected.length > 1 ? `Start pairing with ${selected.length} people` : 'Start pairing'}

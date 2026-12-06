@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -444,5 +445,92 @@ func TestCrewTeamPairSessionsPrivateExpiryAndRequests(t *testing.T) {
 	}
 	if saved.Agents["team-agent-shared"].Rule.ChatShare != crewChatShareLive {
 		t.Fatalf("approving Pair must not alter Share rule, got %+v", saved.Agents["team-agent-shared"].Rule)
+	}
+}
+
+// Regression test (#6031): KeepOpen disables the 2-hour idle auto-stop and omits expires_at,
+// while JoinedBy persists per-teammate acceptance on the server and resets on stop/restart.
+func TestCrewTeamPairKeepOpenAndJoinedState(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"alex","role":"creator","products":["work"]},
+		{"id":"priya","username":"priya","role":"creator","products":["work"]},
+		{"id":"sam","username":"sam","role":"creator","products":["work"]}
+	]}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "pair-keep", OwnerID: "owner", ProjectID: "pair-keep"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	team := crewTeam{
+		RegistryVersion: 1,
+		ProjectID:       "pair-keep",
+		OwnerID:         "owner",
+		Name:            "Keep Open Pair",
+		On:              true,
+		People:          []crewTeamPerson{{UserID: "priya"}, {UserID: "sam"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"team-agent-1": {
+				ID:      "team-agent-1",
+				OwnerID: "owner",
+				Tab:     "dev",
+				ChatKey: "pair-keep:chat:dev",
+				Name:    "Dev agent",
+				Place:   "server",
+				InTeam:  true,
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
+			},
+		},
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+
+	keepTrue := true
+	saved, _, view, err := setCrewTeamPairSession(t.Context(), "pair-keep", "owner", "team-agent-1", "start", crewTeamAudienceChosen, []string{"priya"}, &keepTrue)
+	if err != nil || view == nil || !view.KeepOpen || view.ExpiresAt != "" {
+		t.Fatalf("expected KeepOpen pair with empty expires_at, got err=%v view=%+v", err, view)
+	}
+	// Session stays active well past the 2-hour idle timeout when KeepOpen is true.
+	future := now.Add(crewTeamPairIdleTimeout + 24*time.Hour)
+	if !saved.pairAllows("team-agent-1", "priya", future) {
+		t.Fatalf("expected KeepOpen pair to remain active past 2h idle timeout")
+	}
+	if v := saved.pairViewForViewer("team-agent-1", "priya", future); v == nil || !v.KeepOpen || v.ExpiresAt != "" || v.Joined {
+		t.Fatalf("expected unjoined KeepOpen view for priya, got %+v", v)
+	}
+
+	// Non-paired teammate cannot mark joined; paired teammate Priya can.
+	if _, _, _, err := joinCrewTeamPairSession(t.Context(), "pair-keep", "sam", "team-agent-1"); !errors.Is(err, errCrewPairNotVisible) {
+		t.Fatalf("expected unpaired sam join refused, got %v", err)
+	}
+	saved, _, joinedView, err := joinCrewTeamPairSession(t.Context(), "pair-keep", "priya", "team-agent-1")
+	if err != nil || joinedView == nil || !joinedView.Joined {
+		t.Fatalf("expected priya join recorded, got err=%v view=%+v", err, joinedView)
+	}
+	// Owner updating scope/keep_open preserves Priya's joined state while Sam stays unjoined.
+	keepFalse := false
+	saved, _, updatedView, err := setCrewTeamPairSession(t.Context(), "pair-keep", "owner", "team-agent-1", "start", crewTeamAudienceWholeTeam, nil, &keepFalse)
+	if err != nil || updatedView == nil || updatedView.KeepOpen || updatedView.ExpiresAt == "" {
+		t.Fatalf("expected switching KeepOpen off to restore expires_at, got err=%v view=%+v", err, updatedView)
+	}
+	if v := saved.pairViewForViewer("team-agent-1", "priya", now); v == nil || !v.Joined {
+		t.Fatalf("expected priya to remain joined after owner update, got %+v", v)
+	}
+	if v := saved.pairViewForViewer("team-agent-1", "sam", now); v == nil || v.Joined {
+		t.Fatalf("expected newly added sam to start unjoined, got %+v", v)
+	}
+
+	// Stopping and starting a new Pair session clears JoinedBy so teammates get a fresh invite.
+	if _, _, _, err := setCrewTeamPairSession(t.Context(), "pair-keep", "owner", "team-agent-1", "stop", "", nil, nil); err != nil {
+		t.Fatalf("stop failed: %v", err)
+	}
+	saved, _, _, err = setCrewTeamPairSession(t.Context(), "pair-keep", "owner", "team-agent-1", "start", crewTeamAudienceWholeTeam, nil, nil)
+	if err != nil {
+		t.Fatalf("restart failed: %v", err)
+	}
+	if v := saved.pairViewForViewer("team-agent-1", "priya", now); v == nil || v.Joined {
+		t.Fatalf("expected fresh Pair session to clear prior joined state, got %+v", v)
 	}
 }

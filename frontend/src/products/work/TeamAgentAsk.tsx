@@ -19,7 +19,7 @@ import { useChatStore } from '../../stores/useChatStore'
 import { captureChatIdentity, getAccountScopedStorageKey, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { createUserMessageEvent, withoutOptimisticUserMessage } from '../../utils/chatSubmitHelpers'
 import { clientMessageEventId } from '../../utils/clientMessageIdentity'
-import { crewPairCancelQueued, crewPairQueue, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget, type WorkContext } from './teamApi'
+import { crewPairCancelQueued, crewPairManage, crewPairQueue, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget, type WorkContext } from './teamApi'
 import { CATCH_ME_UP_EVENT, TeammateComposerActions, useTeammateChatIdentity } from './TeammateChatIdentity'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { formatWorkContextSummary } from './WorkContextChip'
@@ -250,9 +250,9 @@ function createOptimisticPairUserMessage(
  * (instant optimistic send, attachments, image paste/drop, compact Send button) and lets the teammate cancel only
  * their own unstarted queued messages. Owner controls stay locked/hidden. */
 function TeamPairComposer({
- tabId, sessionId, target, agentId, name, person, place, working, runtime, actions, onPairEnded,
+ tabId, sessionId, target, agentId, name, person, place, working, runtime, keepOpen, joined, startedAt, actions, onPairEnded,
 }: {
- tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
+ tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; keepOpen?: boolean; joined?: boolean; startedAt?: string; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
 }) {
  const authUser = useAuthStore(s => s.user)
  const viewerLabel = (authUser?.username || authUser?.email || 'You').split('@')[0].trim() || 'You'
@@ -267,6 +267,16 @@ function TeamPairComposer({
  const picker = useRef<HTMLInputElement>(null)
  const endedRef = useRef(onPairEnded)
  endedRef.current = onPairEnded
+ const joinRecordedRef = useRef('')
+ useEffect(() => {
+  if (joined || !agentId || typeof crewPairManage !== 'function') return
+  const key = `${target.project}:${agentId}:${startedAt || ''}`
+  if (joinRecordedRef.current === key) return
+  joinRecordedRef.current = key
+  void Promise.resolve(crewPairManage(target, { agent_id: agentId, action: 'join' })).catch(() => {
+   if (joinRecordedRef.current === key) joinRecordedRef.current = ''
+  })
+ }, [joined, target.project, target.connection, agentId, startedAt])
  useLayoutEffect(() => { if (inputRef.current) resizeChatComposerTextarea(inputRef.current, true) }, [draft])
 
  const handlePairFailure = useCallback((cause: unknown) => {
@@ -404,7 +414,7 @@ function TeamPairComposer({
       <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
       Pairing
      </span>
-     <span className="min-w-0 truncate">Runs on {place} with {person ? `${person}'s` : 'their'} files · auto-stops after 2 h idle</span>
+     <span className="min-w-0 truncate">Runs on {place} with {person ? `${person}'s` : 'their'} files · {keepOpen ? 'stays open until stopped' : 'auto-stops after 2 h idle'}</span>
      {actions && <span className="ml-auto flex shrink-0 items-center gap-0.5">{actions}</span>}
     </div>
     <ChatComposerForm product onSubmit={event => { event.preventDefault(); void send() }}>
@@ -573,7 +583,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
      extraAction={forkAction}
     />
    )}
-   <TeamPairComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} actions={composerActions}
+   <TeamPairComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} keepOpen={Boolean(identity.pair?.keep_open)} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at} actions={composerActions}
     onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
      const isPrivate = code === 'pair_ended_private' || !identity.inTeam

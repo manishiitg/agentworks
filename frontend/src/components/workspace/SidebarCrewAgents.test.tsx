@@ -16,7 +16,7 @@ vi.mock('../chat/AgentCard', async importOriginal => ({
 vi.mock('../../stores/useChatStore', () => ({ useChatStore: (select: (s: unknown) => unknown) => select({ activeTabId: f.active, chatTabs: {b:{sessionId:'second-session'}}, activeSessionsCache: f.hidden.size ? [{session_id:'second-session',last_activity:new Date(Date.now()-41*60_000).toISOString()}] : [], markTabUnread: f.markUnread }) }))
 vi.mock('../../stores/useLLMStore', () => ({ useLLMStore: (select: (s: unknown) => unknown) => select({ providerManifest: [] }) }))
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: 'sidebar-owner' } }) }))
-vi.mock('../../products/work/teamApi', () => ({ useTeamTab: () => f.team, teamAgentFor: () => f.teamAgent, teamAgentForTab: () => f.teamAgent, agentSetupForTab: () => undefined }))
+vi.mock('../../products/work/teamApi', () => ({ useTeamTab: () => f.team, teamAgentFor: () => f.teamAgent, teamAgentForTab: () => f.teamAgent, agentSetupForTab: () => undefined, crewPairManage: vi.fn().mockResolvedValue({ ok: true }) }))
 vi.mock('./SidebarWatchMarks', async importOriginal => ({ ...await importOriginal<typeof import('./SidebarWatchMarks')>(), useProjectActiveWatches: () => f.watches }))
 vi.mock('../../products/work/OwnTerminalAgents', () => ({ OwnTerminalAgents: () => null }))
 vi.mock('../chat/agentMenuState', () => ({ useAgentMenuState: (_tab: string, activity?: string) => activity || null }))

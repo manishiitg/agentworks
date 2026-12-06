@@ -14,6 +14,7 @@ export type SidebarActionRow = {
   terminal?: boolean
   chat_share?: string
   can_pair_write?: boolean
+  pair_joined?: boolean
   in_chat?: boolean
   can_fork?: boolean
   pair_request?: TeamPairRequest
@@ -90,6 +91,17 @@ export function TeamSidebarRowActions({
               <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
               <span>In chat</span>
             </span>
+          ) : row.pair_joined ? (
+            <button
+              type="button"
+              onClick={onAsk}
+              aria-label={`Open paired chat ${row.name}`}
+              title={`Paired — click to open ${row.name}`}
+              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
+              <span>Paired</span>
+            </button>
           ) : (
             <button
               type="button"

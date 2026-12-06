@@ -1358,6 +1358,12 @@
         "expires_at": {
           "type": "string"
         },
+        "joined": {
+          "type": "boolean"
+        },
+        "keep_open": {
+          "type": "boolean"
+        },
         "last_activity_at": {
           "type": "string"
         },

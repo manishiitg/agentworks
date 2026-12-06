@@ -270,7 +270,7 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	if submissionID == "" {
 		submissionID = "pair-" + uuid.NewString()
 	}
-	touchCrewTeamPairActivity(r.Context(), project, admitted.agent.ID)
+	touchCrewTeamPairActivity(r.Context(), project, admitted.agent.ID, admitted.senderID)
 	log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s owner=%s place=%s attachments=%d event=send", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), logUsernameForUserID(admitted.ownerID), admitted.agent.Place, len(in.Attachments))
 
 	if admitted.agent.Place == "mac" {
