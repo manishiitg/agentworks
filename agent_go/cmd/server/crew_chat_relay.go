@@ -292,6 +292,13 @@ func (api *StreamingAPI) routeCrewMainChat(w http.ResponseWriter, r *http.Reques
 	return true
 }
 
+// handlePairedMacSessionRelayOnly is the fallback handler for /api/sessions/{session_id}/file and
+// /changes routes registered on apiRouter so mux dispatches paired-mac-* requests through
+// crewChatRelayMiddleware instead of returning SPA 404 (#5968).
+func (api *StreamingAPI) handlePairedMacSessionRelayOnly(w http.ResponseWriter, r *http.Request) {
+	externalError(w, http.StatusNotFound, "not_found", "This endpoint is only available for Mac-relayed chats.")
+}
+
 // A virtual session address selects a private pair, not a native session ID.
 // The Mac resolves the canonical local conversation for every operation.
 func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler {
@@ -330,7 +337,7 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 		suffix := strings.TrimPrefix(r.URL.Path, "/api/sessions/"+session+"/")
 		// A restored tab is not a grant. Reject a former/non-member before
 		// the owner-only sync resolver can misdescribe it as a sync failure.
-		if r.Method == http.MethodGet && (suffix == "events" || suffix == "events/stream" || suffix == "status") {
+		if r.Method == http.MethodGet && (suffix == "events" || suffix == "events/stream" || suffix == "status" || suffix == "file") {
 			viewer := GetUserIDFromContext(r.Context())
 			// Every paired read already reaches crewChatPair, which requires
 			// these same website/device claims; tokens never had a read bypass.
