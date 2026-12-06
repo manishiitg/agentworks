@@ -453,6 +453,15 @@ export const NeedsYouTray: React.FC<{
                             <p className="mt-0.5 line-clamp-3 whitespace-pre-line break-words text-[11.5px] text-[hsl(var(--warning))]">{task.needs_you}</p>
                           )}
                           <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                            {task.yours && (
+                              <button
+                                type="button"
+                                onClick={() => draftProjectTaskAnswer(group.project_id, projectTaskMessage('done', task))}
+                                className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:bg-primary/90"
+                              >
+                                Done
+                              </button>
+                            )}
                             {task.proposed && !task.held && (
                               <button
                                 type="button"
@@ -468,7 +477,7 @@ export const NeedsYouTray: React.FC<{
                                 type="button"
                                 onClick={() => draftProjectTaskAnswer(group.project_id, projectTaskAnswer(task, choice))}
                                 className={`rounded-md px-2.5 py-1 text-[11px] font-medium ${
-                                  cIdx === 0 && !task.proposed
+                                  cIdx === 0 && !task.proposed && !task.yours
                                     ? 'bg-primary text-primary-foreground hover:bg-primary/90'
                                     : 'border border-border bg-background hover:bg-muted'
                                 }`}
@@ -476,6 +485,13 @@ export const NeedsYouTray: React.FC<{
                                 {choice}
                               </button>
                             ))}
+                            <button
+                              type="button"
+                              onClick={() => draftProjectTaskAnswer(group.project_id, projectTaskMessage('dismiss', task))}
+                              className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] hover:bg-muted"
+                            >
+                              Dismiss
+                            </button>
                             <button
                               type="button"
                               onClick={() => draftProjectTaskAnswer(group.project_id, projectTaskMessage('reply', task))}

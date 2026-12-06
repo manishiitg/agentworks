@@ -109,6 +109,7 @@ export interface ProjectTask {
   tasks?: ProjectFeedTask[];
   title: string;
   url?: string;
+  yours?: boolean;
 }
 export interface ProjectTaskEvent {
   at: number;

@@ -70,7 +70,7 @@ type projectTask struct {
 	Pinned   bool     `json:"pinned,omitempty"` // first in its group
 	Due      string   `json:"due,omitempty"`    // YYYY-MM-DD
 	Step     string   `json:"step,omitempty"`
-	Assignee string   `json:"assignee,omitempty"` // the agent or person who has it; "" = not handed out yet
+	Assignee string   `json:"assignee,omitempty"` // the agent who has it, or "you" (the project owner); "" = not handed out yet
 	Proposed string   `json:"proposed,omitempty"` // "Ask me first": the agent the lead suggests, until the person approves
 	Waiting  string   `json:"waiting,omitempty"`  // what the lead needs the person to decide
 	Choices  []string `json:"choices,omitempty"`  // short answers for Waiting, shown as buttons
@@ -126,6 +126,55 @@ type projectTaskList struct {
 	Moves    []projectTaskMove   `json:"moves,omitempty"`
 	Goals    []projectGoal       `json:"goals,omitempty"`
 	NextGoal int                 `json:"next_goal,omitempty"`
+}
+
+// projectTaskYou is the assignee for work only the project owner can do (sign,
+// call, record). Agents may write "you", "me" or "owner".
+const projectTaskYou = "you"
+
+func projectTaskAssignee(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "you", "me", "owner":
+		return projectTaskYou
+	}
+	return v
+}
+
+// notifyUrgentProjectTask (owner, 6 Dec): an agent marks a task urgent when the
+// owner must act soon; the owner gets one desktop notification (Mac app, or the
+// browser's when notifications are on), at most once an hour per task. It only
+// sends for a task that needs the owner, and reports what it did.
+func notifyUrgentProjectTask(base productScheduleJob, project string, view crewPanelProjectTask) string {
+	owner := firstNonEmptyTrimmed(base.CrewOwner, base.UserID)
+	switch {
+	case view.Done || strings.TrimSpace(view.NeedsYou) == "":
+		log.Printf("[PROJECT_TASKS] event=urgent_skipped project=%s task=%s reason=nothing_needs_you", project, view.ID)
+		return "not sent: the task doesn't need the person (set waiting or assignee you first)"
+	case owner == "":
+		log.Printf("[PROJECT_TASKS] event=urgent_skipped project=%s task=%s reason=no_owner", project, view.ID)
+		return "not sent: no owner to tell"
+	}
+	key := "project_task_urgent\x00" + project + "\x00" + view.ID
+	if at, seen := notifyAsked.Load(key); seen && time.Since(at.(time.Time)) < time.Hour {
+		log.Printf("[PROJECT_TASKS] event=urgent_skipped project=%s task=%s reason=sent_within_hour", project, view.ID)
+		return "not sent: already sent for this task in the last hour"
+	}
+	notifyAsked.Store(key, time.Now())
+	title := "Urgent: " + view.Title
+	name := base.ProjectTitle
+	if base.WatcherSource != nil {
+		name = firstNonEmptyTrimmed(name, base.WatcherSource.Label)
+	}
+	if name = strings.TrimSpace(name); name != "" {
+		title += " · " + name
+	}
+	session := "project-task:" + project + ":" + view.ID
+	notifyEnqueue(notifyJob{event: notifyEventNeedsYou, session: session, owner: owner, direct: []notifyDirect{{
+		user: owner,
+		msg:  notifyMessage{Title: title, Body: view.NeedsYou, Route: "/projects/" + url.PathEscape(project), Session: session},
+	}}})
+	log.Printf("[PROJECT_TASKS] event=urgent_sent project=%s task=%s owner=%s", project, view.ID, logUsernameForUserID(owner))
+	return "sent to the person's desktop"
 }
 
 func (l projectTaskList) steps() []string {
@@ -386,7 +435,9 @@ func projectTaskView(list projectTaskList, t projectTask, tasks *conditionFeedTa
 	if view.Done {
 		view.Draft = ""
 	}
-	if !view.Done && !t.Held && list.mode() != "off" {
+	// Tasks for you (owner, 6 Dec): work only the owner can do sits in Needs you; the lead never chases it.
+	view.Yours = !view.Done && t.Assignee == projectTaskYou
+	if !view.Done && !t.Held && !view.Yours && list.mode() != "off" {
 		view.Chase, view.ChaseAt = apicontract.ProjectTaskChase(t.Chase), t.ChaseAt
 	}
 	view.Group, view.Pinned, view.Due = list.groupOf(t), t.Pinned, t.Due
@@ -407,6 +458,8 @@ func projectTaskView(list projectTaskList, t projectTask, tasks *conditionFeedTa
 			view.NeedsYou, view.Choices = t.Waiting, t.Choices
 		case t.Proposed != "":
 			view.NeedsYou = "Approve handing it to " + t.Proposed
+		case view.Yours:
+			view.NeedsYou = "Yours to do"
 		case t.Assignee == "" && view.NeedsYou == "" && step == list.steps()[0] && list.mode() != "off":
 			// Only work not handed out yet; a task already past the first step needs nobody.
 			view.NeedsYou = "No agent fits yet"
@@ -671,7 +724,7 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 			return nil, err
 		}
 		list.Next++
-		t := projectTask{ID: "t" + strconv.Itoa(list.Next), Title: title, Step: step, Assignee: feedText(args["assignee"], 60), Proposed: feedText(args["proposed"], 60), Waiting: feedText(args["waiting"], 200), Created: now, Updated: now}
+		t := projectTask{ID: "t" + strconv.Itoa(list.Next), Title: title, Step: step, Assignee: projectTaskAssignee(feedText(args["assignee"], 60)), Proposed: feedText(args["proposed"], 60), Waiting: feedText(args["waiting"], 200), Created: now, Updated: now}
 		if t.Choices, err = projectTaskChoices(args["choices"]); err != nil {
 			return nil, err
 		}
@@ -704,8 +757,13 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 		if err := c.writeProjectTasks(ctx, base, list); err != nil {
 			return nil, err
 		}
-		log.Printf("[PROJECT_TASKS] add task=%s step=%q", t.ID, step)
-		return map[string]interface{}{"steps": list.steps(), "task": projectTaskView(list, t, tasks)}, nil
+		log.Printf("[PROJECT_TASKS] add task=%s step=%q yours=%t", t.ID, step, t.Assignee == projectTaskYou)
+		view := projectTaskView(list, t, tasks)
+		out := map[string]interface{}{"steps": list.steps(), "task": view}
+		if args["urgent"] == true {
+			out["notified"] = notifyUrgentProjectTask(base, project, view)
+		}
+		return out, nil
 	}
 
 	// task_update
@@ -730,7 +788,7 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 	}
 	if v, ok := args["assignee"].(string); ok {
 		// Handing it out settles a proposal and ends any chasing.
-		v = feedText(v, 60)
+		v = projectTaskAssignee(feedText(v, 60))
 		if v != t.Assignee {
 			if t.Assignee != "" && v != "" {
 				t.From = t.Assignee
@@ -866,16 +924,25 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 		}
 		changed = true
 	}
+	if !changed && args["urgent"] == true {
+		view := projectTaskView(list, *t, tasks)
+		return map[string]interface{}{"task": view, "notified": notifyUrgentProjectTask(base, project, view)}, nil
+	}
 	if !changed {
-		return nil, errors.New("task_update needs something to change: step, dismissed, title, assignee, chase, goal_id, draft, proposed, waiting, choices, held, group, pinned, due, task, source, link, activity, checklist_add, checklist_done, checklist_open, checklist_remove or note")
+		return nil, errors.New("task_update needs something to change: urgent, step, dismissed, title, assignee, chase, goal_id, draft, proposed, waiting, choices, held, group, pinned, due, task, source, link, activity, checklist_add, checklist_done, checklist_open, checklist_remove or note")
 	}
 	t.Updated = now
 	saved := *t
 	if err := c.writeProjectTasks(ctx, base, list); err != nil {
 		return nil, err
 	}
-	log.Printf("[PROJECT_TASKS] update task=%s step=%q", saved.ID, list.stepOf(saved))
-	return map[string]interface{}{"steps": list.steps(), "task": projectTaskView(list, saved, tasks)}, nil
+	log.Printf("[PROJECT_TASKS] update task=%s step=%q yours=%t", saved.ID, list.stepOf(saved), saved.Assignee == projectTaskYou)
+	view := projectTaskView(list, saved, tasks)
+	out := map[string]interface{}{"steps": list.steps(), "task": view}
+	if args["urgent"] == true {
+		out["notified"] = notifyUrgentProjectTask(base, project, view)
+	}
+	return out, nil
 }
 
 // projectTaskChecklist applies checklist_add (new items), checklist_done /
