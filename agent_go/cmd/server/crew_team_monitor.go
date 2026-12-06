@@ -199,11 +199,29 @@ func crewTeamMonitorKey(viewer, connection, period string) string {
 // invalidateCrewTeamMonitorCache clears cached remote monitor reads for a connection after a
 // server-pushed team.changed event (e.g. Pair start/stop/request, #5962) so the very next
 // GET /api/crew-team-monitor returns fresh data instead of serving a stale cached snapshot.
+// Preserves crewTeamMonitorFailures cooldown so unreachable servers don't stall polls (#6023).
 func invalidateCrewTeamMonitorCache(viewer, connection string) {
 	for _, period := range []string{"day", "week"} {
 		key := crewTeamMonitorKey(viewer, connection, period)
 		crewTeamMonitorGoodReads.Delete(key)
-		crewTeamMonitorFailures.Delete(key)
+	}
+}
+
+// refreshCrewTeamMonitorBackground kicks off an async refresh on frequent team.busy events
+// without deleting cached good reads (avoiding 5s synchronous waits on polls) or failure cooldown (#6023).
+func refreshCrewTeamMonitorBackground(viewer, connection string) {
+	if _, failed := crewTeamMonitorRecentFailure(viewer, connection, "day"); failed {
+		return
+	}
+	connections, err := readDesktopConnections(viewer)
+	if err != nil {
+		return
+	}
+	for _, c := range connections {
+		if c.ID == connection {
+			crewTeamMonitorRefresh(viewer, c, "day", crewTeamMonitorRefreshWait)
+			return
+		}
 	}
 }
 

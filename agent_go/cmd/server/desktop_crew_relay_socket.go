@@ -450,7 +450,7 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 			} else {
 				markDesktopProxyCacheStale(owner, connectionID, "/api/crew-teams/")
 			}
-			invalidateCrewTeamMonitorCache(owner, connectionID)
+			refreshCrewTeamMonitorBackground(owner, connectionID)
 			noteCrewTeamBusy(msg.Project)
 		case "resume":
 			if local != "" && msg.Conversation != "" {

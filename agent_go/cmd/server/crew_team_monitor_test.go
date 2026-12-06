@@ -152,7 +152,7 @@ func TestCrewTeamMonitorTokensLeaveOutCachedPrompt(t *testing.T) {
 
 // #5962: a server-pushed team.changed event (e.g. Pair start/stop) must drop cached remote monitor
 // snapshots for that connection so the next GET /api/crew-team-monitor returns fresh data at once.
-func TestInvalidateCrewTeamMonitorCacheClearsGoodAndFailedReads(t *testing.T) {
+func TestInvalidateCrewTeamMonitorCacheClearsGoodAndKeepsFailureCooldown(t *testing.T) {
 	viewer, conn := "viewer-5962", "conn-5962"
 	otherConn := "conn-other-5962"
 	now := time.Now()
@@ -164,6 +164,9 @@ func TestInvalidateCrewTeamMonitorCacheClearsGoodAndFailedReads(t *testing.T) {
 	t.Cleanup(func() {
 		invalidateCrewTeamMonitorCache(viewer, conn)
 		invalidateCrewTeamMonitorCache(viewer, otherConn)
+		for _, period := range []string{"day", "week"} {
+			crewTeamMonitorFailures.Delete(crewTeamMonitorKey(viewer, conn, period))
+		}
 	})
 
 	invalidateCrewTeamMonitorCache(viewer, conn)
@@ -172,8 +175,8 @@ func TestInvalidateCrewTeamMonitorCacheClearsGoodAndFailedReads(t *testing.T) {
 		if _, ok := crewTeamMonitorLastGood(viewer, conn, period, true); ok {
 			t.Fatalf("period=%s good read survived invalidation", period)
 		}
-		if _, failed := crewTeamMonitorRecentFailure(viewer, conn, period); failed {
-			t.Fatalf("period=%s failure survived invalidation", period)
+		if _, failed := crewTeamMonitorRecentFailure(viewer, conn, period); !failed {
+			t.Fatalf("period=%s failure cooldown should be preserved (#6023)", period)
 		}
 	}
 	if _, ok := crewTeamMonitorLastGood(viewer, otherConn, "day", true); !ok {

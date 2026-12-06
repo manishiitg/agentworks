@@ -6,6 +6,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -54,7 +55,12 @@ var workerTurns sync.Map
 // sent to its parent the way the agent would send it.
 var workerSenders sync.Map
 
-// workerQuestionCounts counts the questions sent per parent inbox (inbox -> int).
+type workerQuestionCounter struct {
+	count    atomic.Int64
+	lastSeen atomic.Int64
+}
+
+// workerQuestionCounts counts the questions sent per parent inbox (inbox -> *workerQuestionCounter).
 var workerQuestionCounts sync.Map
 
 // workerTurnFor decides at turn start whether this turn is a worker turn: the chat is a worker and the turn was
@@ -145,10 +151,19 @@ func (api *StreamingAPI) forwardWorkerQuestion(ctx context.Context, sessionID, p
 	if err != nil {
 		return "", false
 	}
-	count := 1
-	if value, loaded := workerQuestionCounts.LoadOrStore(w.Inbox, 1); loaded {
-		count = value.(int) + 1
-		workerQuestionCounts.Store(w.Inbox, count)
+	nowUnix := time.Now().Unix()
+	counterVal, loaded := workerQuestionCounts.LoadOrStore(w.Inbox, &workerQuestionCounter{})
+	counter := counterVal.(*workerQuestionCounter)
+	counter.lastSeen.Store(nowUnix)
+	count := int(counter.count.Add(1))
+	if !loaded {
+		cutoff := nowUnix - int64((24 * time.Hour).Seconds())
+		workerQuestionCounts.Range(func(k, v any) bool {
+			if c, ok := v.(*workerQuestionCounter); ok && c.lastSeen.Load() < cutoff {
+				workerQuestionCounts.Delete(k)
+			}
+			return true
+		})
 	}
 	if count > workerQuestionCap {
 		log.Printf("[WORKER] event=cap_reached session=%s inbox=%s count=%d", sessionID, w.Inbox, count)

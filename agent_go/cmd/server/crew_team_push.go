@@ -20,24 +20,34 @@ var crewTeamPushed sync.Map // "files/<project>" or "team/<project>" -> last rev
 
 // pushCrewTeamChanged follows a save of a Team's shared files (only its joined people get it).
 func pushCrewTeamChanged(project string, revision uint64) {
-	pushCrewTeamNote(project, "files", revision, false)
+	pushCrewTeamNote(project, "files", revision, false, false)
 }
 
 // pushCrewTeamRecordChanged follows a save of the Team record (invites, joins, Team on or off), so an invited person's
 // Mac shows the invite and a member's Mac sees the Team change at once.
 func pushCrewTeamRecordChanged(t crewTeam) {
-	pushCrewTeamNote(t.ProjectID, "team", t.Revision, true)
+	pushCrewTeamNote(t.ProjectID, "team", t.Revision, true, false)
 	if !IsLocalMode() {
 		pruneCrewSyncedChats(t.ProjectID) // an agent or person that left takes its synced chat with it
 	}
 }
 
-func pushCrewTeamNote(project, kind string, revision uint64, everyone bool) {
+// pushCrewTeamRecordChangedForce notifies connected Macs even when team.Revision did not advance
+// (e.g., pending agent-fork accept/complete/cancel stored outside team.json, #6023).
+func pushCrewTeamRecordChangedForce(t crewTeam) {
+	pushCrewTeamNote(t.ProjectID, "team", t.Revision, true, true)
+}
+
+func pushCrewTeamNote(project, kind string, revision uint64, everyone, force bool) {
 	key := kind + "/" + project
-	if previous, ok := crewTeamPushed.Load(key); ok && previous.(uint64) >= revision {
-		return
+	if !force {
+		if previous, ok := crewTeamPushed.Load(key); ok && previous.(uint64) >= revision {
+			return
+		}
+		crewTeamPushed.Store(key, revision)
+	} else if previous, ok := crewTeamPushed.Load(key); !ok || previous.(uint64) < revision {
+		crewTeamPushed.Store(key, revision)
 	}
-	crewTeamPushed.Store(key, revision)
 	// The website's open Team tab reads again now (teamApi.ts watchTeamTab).
 	publishCrewPanelChanged(project)
 	crewTeamWakeSoon() // server working copies follow the same change notice as Macs
