@@ -1,4 +1,4 @@
-import { ArrowLeft, MessageCircleQuestion, Sparkles } from 'lucide-react'
+import { ArrowLeft, Sparkles } from 'lucide-react'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { AskToPairButton } from './PairButton'
 import { WorkContextChip } from './WorkContextChip'
@@ -12,7 +12,6 @@ import { teamAgentFor, useTeamTab, type WorkContext } from './teamApi'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 
 export const CATCH_ME_UP_EVENT = 'agentworks:catch-me-up'
-export const ASK_ABOUT_CHAT_EVENT = 'agentworks:ask-about-chat'
 
 /** Display only the observed tab and its server row, never the last own tab. */
 export function useTeammateChatIdentity(tabId?:string|null) {
@@ -59,8 +58,8 @@ export function useTeammateChatIdentity(tabId?:string|null) {
 export type TeammateChatIdentityData = NonNullable<ReturnType<typeof useTeammateChatIdentity>>
 
 /** Identity header for a teammate's agent (owner, 6 Dec, #6003/#6012/#6014/#6059): back, avatar + never-squished name +
- * short status/purpose, conflict overlap chip, and Ask about this chat · Summarize · Fork at the right (none of them
- * message the agent). Pair stays at the composer, which always messages the agent (#6061). */
+ * short status/purpose, conflict overlap chip, and Summarize · Fork at the right. Asking about the chat and Ask to
+ * pair live in the bottom box (#6065). */
 export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  const identity=useTeammateChatIdentity(tabId)
  const tabs=useChatStore(state=>state.chatTabs)
@@ -86,25 +85,19 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  </div>
 }
 
-/** Ask about this chat · Summarize · Fork at the right of the teammate header (#6059, #6061): they read or copy
- * this chat through your own agent, never message it. */
+/** Summarize · Fork at the right of the teammate header (#6059, #6065): they read or copy this chat, never message it. */
 function TeammateHeaderActions({tabId,identity}:{tabId:string;identity:TeammateChatIdentityData}) {
  const canSummarize=!identity.hidden&&identity.readable&&Boolean(identity.ask.address)
  if(!canSummarize&&!identity.fork)return null
- const viaOwnAgent=(event:string,what:string)=>{
+ const summarize=()=>{
   if(!identity.own.length||!identity.ask.target||!identity.ask.address){
-   useChatStore.getState().addToast(`Add one of your own agents to this Team to use ${what}.`,'info')
+   useChatStore.getState().addToast('Share one of your own agents with this Team to use Summarize.','info')
    return
   }
-  window.dispatchEvent(new CustomEvent(event,{detail:{tabId}}))
+  window.dispatchEvent(new CustomEvent(CATCH_ME_UP_EVENT,{detail:{tabId}}))
  }
- const summarize=()=>viaOwnAgent(CATCH_ME_UP_EVENT,'Summarize')
  const btn='inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
  return <span className="ml-auto flex shrink-0 items-center gap-0.5">
-  {canSummarize&&<button type="button" onClick={()=>viaOwnAgent(ASK_ABOUT_CHAT_EVENT,'Ask about this chat')} aria-label="Ask about this chat" title={`Ask a question about ${identity.name}'s work. Answered from what it already said; ${identity.name} isn't interrupted`} className={btn}>
-   <MessageCircleQuestion aria-hidden="true" className="h-3.5 w-3.5 shrink-0"/>
-   <span>Ask about this chat</span>
-  </button>}
   {canSummarize&&<button type="button" onClick={summarize} aria-label={`Summarize ${identity.name}`} title={`Summarize what ${identity.name} is working on. ${identity.name} isn't interrupted`} className={btn}>
    <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0"/>
    <span>Summarize</span>
@@ -113,7 +106,7 @@ function TeammateHeaderActions({tabId,identity}:{tabId:string;identity:TeammateC
  </span>
 }
 
-/** Pair by the chat input (#6014, #6059): the only action left at the composer; Summarize and Fork sit in the header. */
+/** Ask to pair beside Send in a teammate's chat (#6014, #6065); Summarize and Fork sit in the header. */
 export function TeammateComposerActions({identity}:{identity:TeammateChatIdentityData}) {
  const canPair=!identity.canPairWrite&&identity.inTeam&&!identity.terminal&&Boolean(identity.ask.target)&&Boolean(identity.agentId)
  if(!canPair||!identity.ask.target||!identity.agentId)return null

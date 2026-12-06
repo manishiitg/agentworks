@@ -10,7 +10,7 @@ const textbox=()=>host.querySelector('textarea')!
 const type=async(value:string)=>act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(textbox(),value);textbox().dispatchEvent(new Event('input',{bubbles:true}))})
 import { openTeammateAgent } from './openTeammateAgent'
 import { TeammateChatIdentity } from './TeammateChatIdentity'
-import { TeamAgentAsk } from './TeamAgentAsk'
+import { TeamAgentAsk, TeammateAsk } from './TeamAgentAsk'
 import { useChatShareLines } from './ChatEmptyState'
 import { useCrewWorksElsewhere } from './CrewWorksElsewhere'
 const f=vi.hoisted(()=>({tabs:{} as Record<string,any>,events:{} as Record<string,any[]>,open:vi.fn(),navigate:vi.fn(),ask:vi.fn(),post:vi.fn(),pairSend:vi.fn().mockResolvedValue({}),toast:vi.fn(),refresh:vi.fn().mockResolvedValue(undefined),team:{} as any,identity:1}))
@@ -38,15 +38,16 @@ it('does not apply a teammate-private gate or ask box to own schedule history',a
 })
 
 // Owner T17 screenshot: the header kept the last own agent while viewing a peer.
-// Owner, 20 Nov: one header line, no banner or Back row, and an Ask box that sends an AgentBridge ask from you.
-it('identifies the observed person and Mac in one line and asks the agent directly from the bottom box',async()=>{
+// Owner, 6 Dec (#6065): Pair is for people, messages are for agents. Not paired, the bottom box asks about the chat
+// through your own In-team agent and never messages the teammate's agent.
+it('identifies the observed person and Mac in one line and asks about the chat through my own agent, never theirs',async()=>{
  f.tabs.watch={name:'Peer agent',metadata:{agentProfileId:'work',agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileTabOwnerName:'Colleague',agentProfileConversationKey:'peer-native'}}
  f.tabs.own={tabId:'own',name:'My previous agent',lastAccessedAt:20,metadata:{agentProfileId:'work',agentProfileProjectId:'crew',agentProfileTabCanWrite:true,agentProfileTabOwnerID:'viewer'}}
- f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',activity:'running',in_team:true}],reachable:[{agent_id:'peer',online:true,address:'agent:colleague/review'}]}}
- await act(async()=>root.render(<><TeammateChatIdentity tabId="watch"/><TeamAgentAsk tabId="watch"/></>))
+ f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',activity:'running',in_team:true}],reachable:[{agent_id:'peer',online:true,address:'agent:colleague/review',chat_readable:true}]}}
+ const both=()=>act(async()=>root.render(<><TeammateChatIdentity tabId="watch"/><TeamAgentAsk tabId="watch"/></>))
+ await both()
  const header=host.querySelector('[data-agent-header]')!
  expect(header.textContent).toContain('Peer agent');expect(header.textContent).toContain('Colleague');expect(header.textContent).toContain('Working');expect(header.textContent).not.toContain('My previous agent')
- expect(host.querySelector('[role="note"]')).toBeNull()
  // #2971: return to the exact previous own chat, not the peer or Main.
  f.tabs.main={tabId:'main',name:'Main',lastAccessedAt:10,metadata:{agentProfileId:'work',agentProfileProjectId:'crew',agentProfileIsDefaultAgent:true,agentProfileTabOwnerID:'viewer'}}
  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Back to My previous agent"]')!.click())
@@ -60,37 +61,37 @@ it('identifies the observed person and Mac in one line and asks the agent direct
  await act(async()=>root.render(<TeammateChatIdentity tabId="watch"/>))
  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Back"]')!.click())
  expect(f.navigate).toHaveBeenCalledWith({surface:'work',id:'crew'})
- // The ask goes to the admitted address as the viewer; the server decides access.
- f.post.mockResolvedValue({data:{inbox_id:'inbox-1',message_id:'m1',delivery:'delivered'}})
- await render();await type('Is the release ready?')
- await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
- expect(f.post).toHaveBeenCalledWith('/api/external/v1/call',expect.objectContaining({name:'messages',arguments:expect.objectContaining({action:'ask',target:'agent:colleague/review',message:'Is the release ready?'})}),expect.anything())
- expect(host.textContent).toContain('Is the release ready?')
- // #3661: while your ask runs, Send is Stop, and Stop names only your own ask.
- f.post.mockResolvedValue({data:{stopped:true,line:'You stopped your ask.'}})
- await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Stop your ask"]')!.click())
- expect(f.post).toHaveBeenLastCalledWith('/api/external/v1/call',expect.objectContaining({arguments:{action:'stop',inbox_id:'inbox-1',message_id:'m1'}}),expect.anything())
- expect(host.querySelector('[aria-label="Stop your ask"]')).toBeNull()
- // Owner, 6 Dec (#6061, replacing #6059's toggle): the box always messages the agent; the header's Ask about this chat
- // routes the question to your own In-team agent, so the teammate's agent is never messaged.
- f.team.view.agents.push({id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'});f.team.view.reachable[0].chat_readable=true
+ // None of my agents in this Team: no box at all, so nothing can reach the teammate's agent.
+ await act(async()=>root.render(null));await both()
+ expect(host.querySelector('textarea')).toBeNull()
+ // With one of my agents in the Team, the box asks it about the chat.
+ f.team.view.agents.push({id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'})
  f.post.mockReset();f.post.mockResolvedValue({data:{inbox_id:'inbox-2',message_id:'m2',delivery:'delivered'}})
- await act(async()=>root.render(null));await act(async()=>root.render(<><TeammateChatIdentity tabId="watch"/><TeamAgentAsk tabId="watch"/></>))
- expect(host.querySelector('[role="radiogroup"]')).toBeNull()
- await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Ask about this chat"]')!.click())
- const about=host.querySelector<HTMLTextAreaElement>('[role="dialog"][aria-label="Ask about this chat"] textarea')!
- await act(async()=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value')!.set!.call(about,'What did it work on last?');about.dispatchEvent(new Event('input',{bubbles:true}))})
- await act(async()=>host.querySelector('[role="dialog"][aria-label="Ask about this chat"] form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
- expect(host.querySelector('[role="dialog"][aria-label="Ask about this chat"]')).toBeNull()
+ await act(async()=>root.render(null));await both()
+ await type('What did it work on last?')
+ await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
  expect(f.post).toHaveBeenCalledWith('/api/external/v1/call',expect.objectContaining({arguments:expect.objectContaining({action:'ask',target:'agent:viewer/helper',message:expect.stringContaining('What did it work on last?')})}),expect.anything())
  expect(JSON.stringify(f.post.mock.calls)).not.toContain('"target":"agent:colleague/review"')
  // The answer shows in a panel above the box and stays through a Team view reload.
  const panel=()=>host.querySelector('[data-testid="quick-answer-panel"]')
  expect(panel()!.textContent).toContain('What did it work on last?')
- const reach=f.team.view.reachable;f.team.view.reachable=[];await act(async()=>root.render(<><TeammateChatIdentity tabId="watch"/><TeamAgentAsk tabId="watch"/></>));expect(panel()).not.toBeNull();f.team.view.reachable=reach
+ const reach=f.team.view.reachable;f.team.view.reachable=[];await both();expect(panel()).not.toBeNull();f.team.view.reachable=reach
  // It also stays open when the Team view draws this box again from scratch, until dismissed.
- await act(async()=>root.render(null));await render();expect(panel()).not.toBeNull()
- f.team.view.reachable=[];await act(async()=>root.render(null));await render();expect(textbox().disabled).toBe(true)
+ await act(async()=>root.render(null));await both();expect(panel()).not.toBeNull()
+})
+
+// #3661: the Team panel's direct ask goes to the admitted address as the viewer; while it runs, Send is Stop,
+// and Stop names only your own ask.
+it('sends a Team panel ask to the agent and stops only my own ask',async()=>{
+ f.post.mockResolvedValue({data:{inbox_id:'inbox-1',message_id:'m1',delivery:'delivered'}})
+ await act(async()=>root.render(<TeammateAsk target={{project:'crew'} as any} address="agent:colleague/review" name="Peer agent" where="the server" online enabled scope="panel"/>))
+ await type('Is the release ready?')
+ await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
+ expect(f.post).toHaveBeenCalledWith('/api/external/v1/call',expect.objectContaining({name:'messages',arguments:expect.objectContaining({action:'ask',target:'agent:colleague/review',message:'Is the release ready?'})}),expect.anything())
+ f.post.mockResolvedValue({data:{stopped:true,line:'You stopped your ask.'}})
+ await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Stop your ask"]')!.click())
+ expect(f.post).toHaveBeenLastCalledWith('/api/external/v1/call',expect.objectContaining({arguments:{action:'stop',inbox_id:'inbox-1',message_id:'m1'}}),expect.anything())
+ expect(host.querySelector('[aria-label="Stop your ask"]')).toBeNull()
 })
 
 // #2758 & #4947: a teammate's observed transcript or a live Mac-relayed chat must not be replaced by the
@@ -138,7 +139,7 @@ it('offers Fork only when the server allows it and shows a later Hidden refusal 
 // never "not available to you now" or "another computer".
 it('shows a server-project co-owner chat when team.on is false and backend admits the agent',async()=>{
  f.tabs.watch={name:'Co-owner agent',metadata:{agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileConversationKey:'crew:chat:helper'}}
- f.team={target:{project:'crew'},view:{team:{on:false},agents:[{id:'peer',name:'Co-owner agent',owner_name:'Colleague',place:'server',in_team:true,chat_share:'live'},{id:'own',mine:true,name:'My agent',address:'agent:viewer/own'}],reachable:[{agent_id:'peer',address:'agent:colleague/peer',online:true,chat_readable:true,chat_share:'live'}]}}
+ f.team={target:{project:'crew'},view:{team:{on:false},agents:[{id:'peer',name:'Co-owner agent',owner_name:'Colleague',place:'server',in_team:true,chat_share:'live'},{id:'own',mine:true,in_team:true,name:'My agent',address:'agent:viewer/own'}],reachable:[{agent_id:'peer',address:'agent:colleague/peer',online:true,chat_readable:true,chat_share:'live'}]}}
  function Probe(){const lines=useChatShareLines('watch');return <><span data-testid="private">{lines.private||'visible'}</span><TeammateChatIdentity tabId="watch"/><TeamAgentAsk tabId="watch"/></>}
  await act(async()=>root.render(<Probe/>))
  expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
