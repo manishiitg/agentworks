@@ -138,6 +138,7 @@ type WorkflowCapabilities struct {
 	BrowserMode               string                         `json:"browser_mode"`
 	BrowserAlsoModes          []string                       `json:"browser_also_modes,omitempty"`
 	BrowserCDPPort            int                            `json:"browser_cdp_port,omitempty"`
+	BrowserCDPPorts           []browser.CDPEntry             `json:"browser_cdp_ports,omitempty"`
 	UseCodeExecutionMode      bool                           `json:"use_code_execution_mode"`
 	LLMConfig                 *workflowtypes.PresetLLMConfig `json:"llm_config,omitempty"`
 	Notifications             *WorkflowNotificationConfig    `json:"notifications,omitempty"`

@@ -347,6 +347,27 @@ func TestMultiBrowserModeRouting(t *testing.T) {
 		t.Fatalf("AllowsMode mismatch for %v", cfg.AlsoModes())
 	}
 
+	// Multiple named CDP ports (#5912): deduplicate, trim names, cap at MaxCDPPorts, resolve by name.
+	entries := NormalizeCDPEntries(9222, []CDPEntry{
+		{Port: 9222, Name: "  Sales Portal  "},
+		{Port: 9223, Name: "Admin"},
+		{Port: 9222, Name: "Duplicate"},
+		{Port: 9224, Name: "QA"},
+		{Port: 9225, Name: "Staging"},
+		{Port: 9226, Name: "Overflow"},
+	})
+	if len(entries) != MaxCDPPorts || entries[0].Name != "Sales Portal" || entries[3].Port != 9225 {
+		t.Fatalf("NormalizeCDPEntries = %+v, want 4 entries ending at 9225", entries)
+	}
+	multiCDP := NewBrowserRuntimeConfig("extension", []int{9222, 9223}, "cdp")
+	multiCDP.SetCDPNames(entries)
+	if port, ok := multiCDP.CDPPortByName("sales portal"); !ok || port != 9222 {
+		t.Fatalf("CDPPortByName(sales portal) = (%d, %v), want (9222, true)", port, ok)
+	}
+	if port, ok := multiCDP.CDPPortByName("Admin"); !ok || port != 9223 {
+		t.Fatalf("CDPPortByName(Admin) = (%d, %v), want (9223, true)", port, ok)
+	}
+
 	// Single-mode extension executor refuses explicit cdp and headless requests.
 	extOnly := NewExecutor(NewClient("http://127.0.0.1:1"), WithBrowserRuntimeConfig(NewBrowserRuntimeConfig("extension", nil)))
 	if _, err := extOnly.HandleAgentBrowser(context.Background(), map[string]interface{}{

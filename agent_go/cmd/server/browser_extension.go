@@ -92,10 +92,11 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(struct {
 			browserrelay.Status
-			Mode         string   `json:"mode"`
-			AlsoModes    []string `json:"also_modes,omitempty"`
-			AllowedModes []string `json:"allowed_modes"`
-		}{status, settings.Mode, settings.AlsoModes, browser.VisibleModes()})
+			Mode         string             `json:"mode"`
+			AlsoModes    []string           `json:"also_modes,omitempty"`
+			AllowedModes []string           `json:"allowed_modes"`
+			CDPBrowsers  []browser.CDPEntry `json:"cdp_browsers,omitempty"`
+		}{status, settings.Mode, settings.AlsoModes, browser.VisibleModes(), settings.cdpEntries()})
 		return
 	}
 	physical, err := api.projectExtensionAccess(r, workspace, r.URL.Query().Get("profile_id"))
@@ -121,6 +122,7 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 			BrowserID string `json:"browser_id"`
 			Mode      string `json:"mode"`
 			Port      int    `json:"port"`
+			Name      string `json:"name"`
 			KeepAlso  bool   `json:"keep_also"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&req) != nil {
@@ -257,6 +259,111 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 				}
 			}
 			log.Printf("[BROWSER_MODE] event=stop_also_mode workspace=%q target=%s mode=%s also_modes=%v", workspace, target, settings.Mode, settings.AlsoModes)
+		case "add_cdp":
+			if !browser.IsVisibleMode("cdp") {
+				http.Error(w, "CDP is not available on this installation", 400)
+				return
+			}
+			if req.Port < 1 || req.Port > 65535 {
+				http.Error(w, "Invalid Chrome port", 400)
+				return
+			}
+			settings, err := readWorkspaceBrowserSettings(r.Context(), physical)
+			if err != nil {
+				http.Error(w, "Cannot load project browser settings", 502)
+				return
+			}
+			entries := settings.cdpEntries()
+			updated := false
+			for i := range entries {
+				if entries[i].Port == req.Port {
+					entries[i].Name = strings.TrimSpace(req.Name)
+					updated = true
+					break
+				}
+			}
+			if !updated {
+				if len(entries) >= browser.MaxCDPPorts {
+					http.Error(w, fmt.Sprintf("A project can use up to %d CDP Chrome ports", browser.MaxCDPPorts), 400)
+					return
+				}
+				entries = append(entries, browser.CDPEntry{Port: req.Port, Name: strings.TrimSpace(req.Name)})
+			}
+			settings.CDPPorts = browser.NormalizeCDPEntries(settings.Port, entries)
+			if len(settings.CDPPorts) > 0 {
+				settings.Port = settings.CDPPorts[0].Port
+			}
+			if settings.Mode == "" || settings.Mode == "none" {
+				settings.Mode = "cdp"
+			} else if settings.Mode != "cdp" {
+				settings.AlsoModes = browser.FilterVisibleAlsoModes(settings.Mode, append(settings.AlsoModes, "cdp"))
+			}
+			if err := saveWorkspaceBrowserSettings(r.Context(), physical, settings); err != nil {
+				http.Error(w, "Cannot save project browser choice", 502)
+				return
+			}
+			log.Printf("[BROWSER_MODE] event=add_cdp workspace=%q port=%d total_cdp=%d mode=%s also_modes=%v", workspace, req.Port, len(settings.CDPPorts), settings.Mode, settings.AlsoModes)
+		case "update_cdp":
+			if req.Port < 1 || req.Port > 65535 {
+				http.Error(w, "Invalid Chrome port", 400)
+				return
+			}
+			settings, err := readWorkspaceBrowserSettings(r.Context(), physical)
+			if err != nil {
+				http.Error(w, "Cannot load project browser settings", 502)
+				return
+			}
+			entries := settings.cdpEntries()
+			found := false
+			for i := range entries {
+				if entries[i].Port == req.Port {
+					entries[i].Name = strings.TrimSpace(req.Name)
+					found = true
+					break
+				}
+			}
+			if !found {
+				http.Error(w, "CDP port not found in this project", 404)
+				return
+			}
+			settings.CDPPorts = browser.NormalizeCDPEntries(settings.Port, entries)
+			if err := saveWorkspaceBrowserSettings(r.Context(), physical, settings); err != nil {
+				http.Error(w, "Cannot save project browser choice", 502)
+				return
+			}
+			log.Printf("[BROWSER_MODE] event=update_cdp workspace=%q port=%d", workspace, req.Port)
+		case "remove_cdp":
+			if req.Port < 1 || req.Port > 65535 {
+				http.Error(w, "Invalid Chrome port", 400)
+				return
+			}
+			settings, err := readWorkspaceBrowserSettings(r.Context(), physical)
+			if err != nil {
+				http.Error(w, "Cannot load project browser settings", 502)
+				return
+			}
+			entries := settings.cdpEntries()
+			remaining := make([]browser.CDPEntry, 0, len(entries))
+			for _, entry := range entries {
+				if entry.Port != req.Port {
+					remaining = append(remaining, entry)
+				}
+			}
+			if len(remaining) == 0 {
+				settings.Port = defaultCDPPort
+				settings.CDPPorts = browser.NormalizeCDPEntries(defaultCDPPort, nil)
+				if settings.Mode != "cdp" {
+					settings.AlsoModes = removeBrowserMode(settings.AlsoModes, "cdp")
+				}
+			} else {
+				settings.Port = remaining[0].Port
+				settings.CDPPorts = remaining
+			}
+			if err := saveWorkspaceBrowserSettings(r.Context(), physical, settings); err != nil {
+				http.Error(w, "Cannot save project browser choice", 502)
+				return
+			}
+			log.Printf("[BROWSER_MODE] event=remove_cdp workspace=%q port=%d remaining=%d mode=%s also_modes=%v", workspace, req.Port, len(remaining), settings.Mode, settings.AlsoModes)
 		case "disconnect":
 			if err := browserrelay.Default.Disconnect(user, scope); err != nil {
 				http.Error(w, "Cannot save browser selection", 503)
@@ -327,10 +434,11 @@ func (api *StreamingAPI) handleBrowserExtension(w http.ResponseWriter, r *http.R
 	}
 	json.NewEncoder(w).Encode(struct {
 		browserrelay.Status
-		Mode         string   `json:"mode"`
-		AlsoModes    []string `json:"also_modes,omitempty"`
-		AllowedModes []string `json:"allowed_modes"`
-	}{status, settings.Mode, settings.AlsoModes, browser.VisibleModes()})
+		Mode         string             `json:"mode"`
+		AlsoModes    []string           `json:"also_modes,omitempty"`
+		AllowedModes []string           `json:"allowed_modes"`
+		CDPBrowsers  []browser.CDPEntry `json:"cdp_browsers,omitempty"`
+	}{status, settings.Mode, settings.AlsoModes, browser.VisibleModes(), settings.cdpEntries()})
 }
 func (api *StreamingAPI) handleBrowserExtensionConnect(w http.ResponseWriter, r *http.Request) {
 	browserrelay.Default.ServeExtensionAuthorizedWithNames(w, r, func(user, scope, workspace, profile string) error {

@@ -102,7 +102,8 @@ type QueryRequest struct {
 	// CDP port for connecting to an existing Chrome browser (local mode only)
 	CdpPort *int `json:"cdp_port,omitempty"` // When set and > 0, connect to Chrome via CDP on this port instead of launching headless
 	// Browser candidates resolved by the backend, never a request field.
-	resolvedCDPPorts []int
+	resolvedCDPPorts   []int
+	resolvedCDPEntries []browser.CDPEntry
 	// Selected skills to include in chat context
 	SelectedSkills []string `json:"selected_skills,omitempty"` // Array of skill folder names
 	// BotPlatform identifies the chat channel the session is talking through
@@ -284,9 +285,18 @@ func applyMultiAgentCapabilitiesToRequest(req *QueryRequest, caps WorkflowCapabi
 	req.UseCodeExecutionMode = caps.UseCodeExecutionMode
 	req.BrowserMode = strings.ToLower(strings.TrimSpace(caps.BrowserMode))
 	req.BrowserAlsoModes = browser.FilterVisibleAlsoModes(req.BrowserMode, caps.BrowserAlsoModes)
-	if (req.BrowserMode == "cdp" || reqHasAlsoBrowserMode(*req, "cdp")) && caps.BrowserCDPPort > 0 {
-		port := caps.BrowserCDPPort
-		req.CdpPort = &port
+	if req.BrowserMode == "cdp" || reqHasAlsoBrowserMode(*req, "cdp") {
+		entries := browser.NormalizeCDPEntries(caps.BrowserCDPPort, caps.BrowserCDPPorts)
+		req.resolvedCDPEntries = entries
+		if len(entries) > 0 {
+			port := entries[0].Port
+			req.CdpPort = &port
+			ports := make([]int, 0, len(entries))
+			for _, entry := range entries {
+				ports = append(ports, entry.Port)
+			}
+			req.resolvedCDPPorts = ports
+		}
 	}
 	if req.BrowserMode == "" {
 		req.BrowserMode = browser.DefaultMode()

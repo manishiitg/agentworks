@@ -102,7 +102,7 @@ const PAGE_SIZES = [
 ]
 
 export type BrowserEmptyStateActions = {
-  startBrowser: (mode?: 'cdp' | 'headless') => Promise<void>
+  startBrowser: (mode?: 'cdp' | 'headless', port?: number) => Promise<void>
   startingBrowser: boolean
   canStart: boolean
 }
@@ -149,12 +149,12 @@ export default function WorkflowLiveBrowser({
   const [startingBrowser, setStartingBrowser] = useState(false)
   const [address, setAddress] = useState('')
   const [clipboardMenu, setClipboardMenu] = useState<{ x: number; y: number } | null>(null)
-  async function startBrowser(mode?: 'cdp' | 'headless') {
+  async function startBrowser(mode?: 'cdp' | 'headless', port?: number) {
     if (!workspacePath) return
     setStartingBrowser(true)
     setError('')
     try {
-      const { data } = await api.post<{ browser_session: string }>('/api/browser/workspace', { action: 'start', ...(mode ? { mode } : {}) }, {
+      const { data } = await api.post<{ browser_session: string }>('/api/browser/workspace', { action: 'start', ...(mode ? { mode } : {}), ...(port ? { port } : {}) }, {
         params: { workspace_path: workspacePath, profile_id: profileId }, timeout: 90000,
       })
       setSessions(current => current.some(item => item.browser_session === data.browser_session) ? current : [

@@ -187,6 +187,9 @@ func (e *Executor) handleExtensionBrowser(ctx context.Context, args map[string]i
 				if len(cdpStatus.ConfiguredCDPPorts) > 0 {
 					result["configured_cdp_ports"] = cdpStatus.ConfiguredCDPPorts
 				}
+				if len(cdpStatus.CDPBrowsers) > 0 {
+					result["cdp_browsers"] = cdpStatus.CDPBrowsers
+				}
 				if len(cdpStatus.ReachableCDPPorts) > 0 {
 					result["reachable_cdp_ports"] = cdpStatus.ReachableCDPPorts
 				}

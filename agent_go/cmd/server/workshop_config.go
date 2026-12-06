@@ -182,15 +182,25 @@ func (api *StreamingAPI) buildWorkshopConfig(
 					break
 				}
 			}
-			if (configuredBrowserMode == "cdp" || alsoCDP) && caps.BrowserCDPPort > 0 {
-				port := caps.BrowserCDPPort
-				req.CdpPort = &port
+			cdpEntries := browser.NormalizeCDPEntries(caps.BrowserCDPPort, caps.BrowserCDPPorts)
+			if configuredBrowserMode == "cdp" || alsoCDP {
+				req.resolvedCDPEntries = cdpEntries
+				if len(cdpEntries) > 0 {
+					port := cdpEntries[0].Port
+					req.CdpPort = &port
+					ports := make([]int, 0, len(cdpEntries))
+					for _, entry := range cdpEntries {
+						ports = append(ports, entry.Port)
+					}
+					req.resolvedCDPPorts = ports
+				}
 			}
 			workshopConfiguredCDPPorts := configuredCDPPortsForMode(configuredBrowserMode, req.CdpPort, req.resolvedCDPPorts)
 			if len(workshopConfiguredCDPPorts) == 0 && alsoCDP && browser.CDPEnabled() {
 				workshopConfiguredCDPPorts = configuredCDPPorts(req.CdpPort, req.resolvedCDPPorts)
 			}
 			cfg.BrowserRuntime = browser.NewBrowserRuntimeConfig(configuredBrowserMode, workshopConfiguredCDPPorts, alsoBrowserModes...)
+			cfg.BrowserRuntime.SetCDPNames(cdpEntries)
 			if configuredBrowserMode != "" {
 				common.SetSessionBrowserMode(sessionID, configuredBrowserMode)
 			}
