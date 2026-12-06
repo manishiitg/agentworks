@@ -52,12 +52,18 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
     const timer = window.setInterval(() => {
       void readJobs().then(next => {
         let finished = false
+        const completedForks = new Set<string>()
         for (const job of next) {
           if (running(job) || !job.fork_id || announced.has(job.id)) continue
           announced.add(job.id); finished = true
-          if (job.stage === 'done') useChatStore.getState().addToast(`${job.name || 'The agent'} was copied to your Mac. Open it in your project's agent list.`, 'success')
-          else useChatStore.getState().addToast(`${job.name || 'The agent'} wasn't copied: ${job.error || 'try again.'}`, 'error')
+          if (job.stage === 'done') {
+            completedForks.add(job.fork_id)
+            useChatStore.getState().addToast(`${job.name || 'The agent'} was copied to your Mac. Open it in your project's agent list.`, 'success')
+          } else {
+            useChatStore.getState().addToast(`${job.name || 'The agent'} wasn't copied: ${job.error || 'try again.'}`, 'error')
+          }
         }
+        if (completedForks.size) setOffers(current => current.filter(offer => !completedForks.has(offer.id)))
         if (finished) { void reload(); window.dispatchEvent(new Event('agentworks:team-updated')) }
       })
     }, 1000)
@@ -72,7 +78,10 @@ export function PendingAgentForks({ state, place = 'header' }: { state: TeamTabS
     try {
       const job = await actOnAgentFork<ForkJob>(target, 'accept', { fork_id: offer.id, name: offer.agent.name }, true)
       setJobs(current => [...current.filter(item => item.id !== job.id), job])
-    } catch (cause) { setError(teamError(cause)) }
+    } catch (cause) {
+      setError(teamError(cause))
+      void reload()
+    }
   }
   async function decline(offer: ForkOffer) {
     if (!target) return

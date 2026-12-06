@@ -180,3 +180,34 @@ func TestInvalidateCrewTeamMonitorCacheClearsGoodAndFailedReads(t *testing.T) {
 		t.Fatal("unrelated connection cache was cleared")
 	}
 }
+
+// #5974: local Mac fork completion must hard-evict cached GET /agent-forks without dropping avatars or other projects.
+func TestInvalidateDesktopProxyCacheScopedEvictsAgentForksAndKeepsAvatars(t *testing.T) {
+	owner, connID := "owner-5974", "conn-5974"
+	forkPath := "/api/crew-teams/team-a/agent-forks"
+	otherPath := "/api/crew-teams/team-b/agent-forks"
+	avatarPath := "/api/account/avatar"
+	desktopProxyCache.Lock()
+	desktopProxyCache.entries["k-fork"] = desktopProxyCacheEntry{owner: owner, connID: connID, path: forkPath, freshUntil: time.Now().Add(time.Minute)}
+	desktopProxyCache.entries["k-other"] = desktopProxyCacheEntry{owner: owner, connID: connID, path: otherPath, freshUntil: time.Now().Add(time.Minute)}
+	desktopProxyCache.entries["k-avatar"] = desktopProxyCacheEntry{owner: owner, connID: connID, path: avatarPath, isAvatar: true, freshUntil: time.Now().Add(time.Minute)}
+	desktopProxyCache.Unlock()
+	t.Cleanup(func() { invalidateDesktopProxyCache(owner, connID) })
+
+	invalidateDesktopProxyCacheScoped(owner, connID, true, forkPath)
+
+	desktopProxyCache.Lock()
+	_, hasFork := desktopProxyCache.entries["k-fork"]
+	_, hasOther := desktopProxyCache.entries["k-other"]
+	_, hasAvatar := desktopProxyCache.entries["k-avatar"]
+	desktopProxyCache.Unlock()
+	if hasFork {
+		t.Fatal("agent-forks entry survived scoped invalidation")
+	}
+	if !hasOther {
+		t.Fatal("unrelated project agent-forks entry was evicted")
+	}
+	if !hasAvatar {
+		t.Fatal("avatar cache entry was evicted when keepAvatars=true")
+	}
+}

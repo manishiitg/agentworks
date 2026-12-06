@@ -17,6 +17,7 @@ export type SidebarActionRow = {
   in_team?: boolean
   terminal?: boolean
   can_pair_write?: boolean
+  in_chat?: boolean
   can_fork?: boolean
   pair_request?: TeamPairRequest
 }
@@ -254,16 +255,27 @@ export function TeamSidebarRowActions({
       {showAsk && <QuickAskPopoverButton target={target} row={row} onOpenChat={onAsk} />}
       {showPair && (
         row.can_pair_write ? (
-          <button
-            type="button"
-            onClick={onAsk}
-            aria-label={`Join pair in ${row.name}`}
-            title={`Join live Pair session in ${row.name}`}
-            className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-400"
-          >
-            <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
-            <span>Join pair</span>
-          </button>
+          row.in_chat ? (
+            <span
+              aria-label={`In chat with ${row.name}`}
+              title={`You are already pairing in ${row.name}`}
+              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-primary"
+            >
+              <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
+              <span>In chat</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={onAsk}
+              aria-label={`Join pair in ${row.name}`}
+              title={`Join live Pair session in ${row.name}`}
+              className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-400"
+            >
+              <Users aria-hidden="true" className="h-3 w-3 shrink-0" />
+              <span>Join pair</span>
+            </button>
+          )
         ) : (
           <AskToPairButton
             compact
