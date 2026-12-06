@@ -48,6 +48,13 @@ async function freePort(preferred, taken = []) {
 }
 
 const WINDOWS_SID_RE = /^S-1-5-\d+(?:-\d+)+$/;
+const WINDOWS_ABS_ROOT_RE = /^[A-Za-z]:\\/;
+
+function windowsSystemTool(name, env = process.env) {
+  const candidate = String((env && (env.SystemRoot || env.WINDIR)) || '').trim();
+  const root = WINDOWS_ABS_ROOT_RE.test(candidate) ? candidate : 'C:\\Windows';
+  return path.win32.join(root, 'System32', name);
+}
 
 function parseWindowsUserSID(output) {
   const line = String(output || '').trim().split(/\r?\n/).find(Boolean) || '';
@@ -76,16 +83,18 @@ function windowsIcaclsArgs(targetPath, userSid, isDir) {
 
 function protectWindowsPath(targetPath, isDir, run = execFileSync) {
   const op = isDir ? 'dir' : 'file';
+  const whoamiBin = windowsSystemTool('whoami.exe');
+  const icaclsBin = windowsSystemTool('icacls.exe');
   let userSid;
   try {
-    const out = run('whoami', ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
+    const out = run(whoamiBin, ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
     userSid = parseWindowsUserSID(out);
   } catch (err) {
     console.warn(`[VAULT] event=acl_refused op=${op} reason=whoami_failed`);
     throw err;
   }
   try {
-    run('icacls', windowsIcaclsArgs(targetPath, userSid, isDir), { encoding: 'utf8', windowsHide: true });
+    run(icaclsBin, windowsIcaclsArgs(targetPath, userSid, isDir), { encoding: 'utf8', windowsHide: true });
   } catch (err) {
     console.warn(`[VAULT] event=acl_refused op=${op} reason=icacls_failed`);
     throw err;
@@ -209,4 +218,4 @@ function startVault({ bin, env, log, onExit, readyUrl, readyTimeoutMs = 30000, p
   });
 }
 
-module.exports = { localPorts, freePort, vaultState, vaultEnv, startVault, parseWindowsUserSID, windowsIcaclsArgs, protectWindowsPath, AGENT_PORT, WORKSPACE_PORT, VAULT_PORT };
+module.exports = { localPorts, freePort, vaultState, vaultEnv, startVault, parseWindowsUserSID, windowsIcaclsArgs, windowsSystemTool, protectWindowsPath, AGENT_PORT, WORKSPACE_PORT, VAULT_PORT };

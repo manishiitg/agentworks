@@ -7,7 +7,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 
-const { localPorts, freePort, vaultState, vaultEnv, startVault, parseWindowsUserSID, windowsIcaclsArgs } = require('./vault');
+const { localPorts, freePort, vaultState, vaultEnv, startVault, parseWindowsUserSID, windowsIcaclsArgs, windowsSystemTool } = require('./vault');
 const { createBoundedLogWriter } = require('./boundedLog');
 
 function listenOn(port) {
@@ -223,14 +223,17 @@ test('Windows vaultState applies owner-only DACL via icacls before writing token
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'awvault-win-'));
   try {
+    assert.equal(windowsSystemTool('whoami.exe', { SystemRoot: 'C:\\Windows' }), 'C:\\Windows\\System32\\whoami.exe');
+    assert.equal(windowsSystemTool('icacls.exe', { SystemRoot: 'relative\\bad' }), 'C:\\Windows\\System32\\icacls.exe');
+
     const calls = [];
     const tokenSizesAtAcl = [];
     const state = vaultState(dir, {
       platform: 'win32',
       execFileSync: (cmd, args) => {
         calls.push([cmd, args]);
-        if (cmd === 'whoami') return '"HOST\\owner","S-1-5-21-111-222-333-1001"\r\n';
-        if (cmd === 'icacls' && args[0].endsWith('service-token')) {
+        if (cmd.toLowerCase().endsWith('\\system32\\whoami.exe')) return '"HOST\\owner","S-1-5-21-111-222-333-1001"\r\n';
+        if (cmd.toLowerCase().endsWith('\\system32\\icacls.exe') && args[0].endsWith('service-token')) {
           tokenSizesAtAcl.push(fs.statSync(args[0]).size);
         }
         return '';
@@ -238,7 +241,7 @@ test('Windows vaultState applies owner-only DACL via icacls before writing token
     });
     assert.equal(tokenSizesAtAcl[0], 0, 'token file must be empty when owner-only ACL is applied');
     assert.equal(fs.readFileSync(state.tokenFile, 'utf8').length, 64);
-    const icaclsCalls = calls.filter(([cmd]) => cmd === 'icacls');
+    const icaclsCalls = calls.filter(([cmd]) => cmd.toLowerCase().endsWith('\\system32\\icacls.exe'));
     assert.equal(icaclsCalls.length, 2);
     assert.ok(icaclsCalls[0][1].includes('/inheritance:r'));
     assert.ok(icaclsCalls[1][1].includes('*S-1-5-21-111-222-333-1001:F'));
@@ -248,7 +251,7 @@ test('Windows vaultState applies owner-only DACL via icacls before writing token
     assert.throws(() => vaultState(failDir, {
       platform: 'win32',
       execFileSync: (cmd) => {
-        if (cmd === 'whoami') return '"HOST\\owner","S-1-5-21-111-222-333-1001"\r\n';
+        if (cmd.toLowerCase().endsWith('\\system32\\whoami.exe')) return '"HOST\\owner","S-1-5-21-111-222-333-1001"\r\n';
         throw new Error('icacls denied');
       },
     }), /icacls denied/);
