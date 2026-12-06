@@ -60,11 +60,16 @@ func (api *StreamingAPI) currentSessionSecrets(ctx context.Context, source sessi
 	globals := source.Globals
 	path := strings.TrimSpace(source.WorkspacePath)
 	if source.CrewProfile {
-		selected, err := productSelectedGlobalSecrets(ctx, source.ProfileID, source.Folder)
-		if err != nil {
-			return nil
+		if project := serverCrewForPath(source.Folder); project != "" {
+			names := api.crewVaultSecretNames(ctx, project)
+			globals = &names
+		} else {
+			selected, err := productSelectedGlobalSecrets(ctx, source.ProfileID, source.Folder)
+			if err != nil {
+				return nil
+			}
+			globals = selected
 		}
-		globals = selected
 	} else if caps, found, err := LoadManifestForExecution(ctx, path); path != "" && err == nil && found {
 		if caps.SelectedGlobalSecretNames != nil {
 			globals = caps.SelectedGlobalSecretNames
@@ -72,6 +77,12 @@ func (api *StreamingAPI) currentSessionSecrets(ctx context.Context, source sessi
 	}
 
 	merged := api.mergeGlobalSecretsFor(ctx, api.turnSecretsOwner(source.Session, source.User, source.Folder), globals)
+	// Parity with turnSelectedSecretEnv (#4165, #4966): on an active owner-eligible turn in an online project,
+	// `mcpbridge secret NAME` also resolves the acting person's own personal Vault keys (Crew vault wins on clash).
+	// Blocked turns (teammate/User asks, bots, webhooks, workflows, Run turns) clear ownChatTurns on turn start.
+	if source.Session != "" && ownChatTurnPerson(source.Session) == source.User {
+		merged = api.withOwnChatKeys(context.Background(), source.User, source.Folder, true, merged)
+	}
 	// On the Mac, fetched again from the Crew's company server on every read, like the launch.
 	return api.addServerVaultSecrets(ctx, source.User, source.Folder, merged, globals)
 }
