@@ -200,9 +200,11 @@ export function cloudStateIcon(state?: CloudState, theirs = false): LucideIcon {
 }
 const tintedIcons = new Map<string, LucideIcon>()
 
-/** Remote Control ('mac') stays in the compact right side pane alongside chat; Team Hub, Tasks, and Artifacts use full width (#5752). */
+/** Remote Control ('mac') and Project tasks stay in the compact right side pane alongside chat (owner, 6 Dec: only
+ * Team view takes the full screen); Team Hub and Artifacts use full width (#5752). */
 export function accessSectionUsesFullWidth(section: CrewAccessSection, shown?: CrewAccessSection): boolean {
-  if (section === 'tasks' || section === 'artifacts' || section === 'dashboards') return true
+  if (section === 'tasks') return false
+  if (section === 'artifacts' || section === 'dashboards') return true
   return section !== 'mac' && shown !== 'mac'
 }
 
@@ -326,7 +328,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   }, [fullWidth, onFullScreen])
   const needsServer = here && !connections.length && !online
   // Old tab links and saved choices resolve to this standalone page, not Online.
-  // Project tasks open at full width from the side panel, like the Team page (#4314).
+  // Project tasks open in the side pane next to the chat (owner, 6 Dec); only the Team page takes the full screen.
   if (section === 'tasks') return <ProjectTasksPage projectId={projectId} workspacePath={workspacePath} onBack={onBack}/>
   if (section === 'artifacts') return <section aria-label="Artifacts page" className="text-sm">
     {/* A server project's dashboard is shared by link like a Drive file (#4545): people added plus general access. */}
