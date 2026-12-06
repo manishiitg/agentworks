@@ -50,7 +50,7 @@ function ProjectIntegrationContents({ workspacePath, tabId, placeNoun, section =
     </>}
     {section === 'github' && github && <GitHubVaultCard workspacePath={workspacePath} changeConnectionOpen />}
     {section === 'secrets' && <><ProjectSecretsPanel workspacePath={workspacePath} tabId={tabId} onSelectionSaved={secrets.onSecretSelectionSaved} /></>}
-    {section === 'gmail' && <><WorkflowEmailPanel workspacePath={workspacePath} /><CompanySignInSetup provider="Google" tabId={tabId} /></>}
+    {section === 'gmail' && <WorkflowEmailPanel workspacePath={workspacePath} signInSetup={<CompanySignInSetup provider="Google" tabId={tabId} embedded />} />}
     {section === 'slack-account' && <><ProductSlackPanel workspacePath={workspacePath} noun={placeNoun} section="account" allowBots={placeNoun !== 'Flow' && !isLocalDeployment()} tabId={tabId}/></>}
     {section === 'laptop' && laptop}
   </div>

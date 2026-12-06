@@ -21,6 +21,12 @@ export function googleAccessLabel(key: string, level: GoogleAccessLevel): string
   return key === 'gmail' ? 'Read, draft and send' : 'Read and edit'
 }
 
+export function googleAccessShortLabel(key: string, level: GoogleAccessLevel): string {
+  if (level === 'off') return 'Off'
+  if (level === 'read') return 'Read'
+  return key === 'gmail' ? 'Read & send' : 'Edit'
+}
+
 /** The access a connection has, in the Connect form's terms. */
 export function googleAccessLevels(conn: GmailConnection): { gmail: GoogleAccessLevel; levels: Record<string, GoogleAccessLevel> } {
   const gmail: GoogleAccessLevel = conn.allow_agent_write_access ? 'write' : conn.allow_read_access ? 'read' : 'off'
