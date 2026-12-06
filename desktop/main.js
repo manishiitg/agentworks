@@ -2217,7 +2217,7 @@ app.whenReady().then(async () => {
         installNativeSetupIPC({ ipcMain, controller, getWindow: () => mainWindow, getOrigin: currentDesktopAppOrigin });
         void controller.start().catch(() => diagLog('[NATIVE_CONNECT] event=auto_setup outcome=failed provider=app'));
       } else if (process.platform === 'win32' || process.platform === 'linux') {
-        const homeDir = os.homedir();
+        const homeDir = require('os').homedir();
         const { dir: cliDir } = bundledCLITarget(homeDir, { platform: process.platform, env: process.env, bin: cliBin });
         const outcome = installBundledCLI(cliBin, homeDir, { platform: process.platform, env: process.env, log: line => diagLog(line) });
         diagLog(`[NATIVE_CONNECT] event=auto_setup outcome=${outcome} provider=cli`);
