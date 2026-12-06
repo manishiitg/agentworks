@@ -625,6 +625,15 @@ function createMenu() {
       label: 'File',
       submenu: [
         { label: 'Check for Updates…', click: () => checkForUpdates(true) },
+        ...(!isMac ? [{
+          label: 'Get Nightly Builds',
+          type: 'checkbox',
+          checked: loadSettings().nightlyUpdates === true,
+          click: (item) => {
+            saveSettings({ ...loadSettings(), nightlyUpdates: item.checked });
+            if (item.checked) checkForUpdates(true);
+          },
+        }] : []),
         { label: 'Settings...', click: openSettingsWindow },
         { type: 'separator' },
         { role: isMac ? 'close' : 'quit' }
@@ -1376,27 +1385,30 @@ function waitForHealth(agentUrl, workspaceUrl) {
   });
 }
 
-// Update flow for the unsigned macOS build.
+// Update flow for unsigned desktop builds (macOS, Windows, Linux).
 //
-// We don't use electron-updater / Squirrel.Mac — those assume a signed +
-// notarized app. With our ad-hoc build they fail unpredictably.
-//
-// Instead: poll GitHub Releases on startup; if a newer tag exists, prompt
-// the user. On "Update" we spawn install.sh in a *detached* shell (nohup so
-// it survives AgentWorks quitting) and quit ourselves. install.sh kills any
-// leftover AgentWorks processes, downloads the new dmg, replaces
-// the app bundle, strips quarantine, and relaunches.
-function fetchJsonWithRedirects(url, redirectsLeft = 6) {
+// We don't use electron-updater / Squirrel — those assume signed builds.
+// Instead: poll GitHub Releases on startup; pick the newest release that has
+// this OS/arch's asset + .sha256; download in the background, verify SHA-256,
+// then spawn a detached argv-only installer helper and quit so the helper
+// replaces the app and relaunches it.
+function fetchTextWithRedirects(url, redirectsLeft = 6) {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers: { 'User-Agent': 'AgentWorks' } }, (res) => {
+    let parsed;
+    try { parsed = new URL(url); } catch (err) { reject(err); return; }
+    if (parsed.protocol !== 'https:') {
+      reject(new Error(`Refusing non-HTTPS update URL: ${parsed.protocol}`));
+      return;
+    }
+    const req = https.get(parsed.toString(), { headers: { 'User-Agent': 'AgentWorks' } }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
         if (redirectsLeft <= 0) {
           reject(new Error('Too many redirects'));
           return;
         }
-        const redirectUrl = new URL(res.headers.location, url).toString();
-        fetchJsonWithRedirects(redirectUrl, redirectsLeft - 1).then(resolve, reject);
+        const redirectUrl = new URL(res.headers.location, parsed).toString();
+        fetchTextWithRedirects(redirectUrl, redirectsLeft - 1).then(resolve, reject);
         return;
       }
 
@@ -1407,24 +1419,33 @@ function fetchJsonWithRedirects(url, redirectsLeft = 6) {
           reject(new Error(`GitHub returned HTTP ${res.statusCode}`));
           return;
         }
-        try {
-          resolve(JSON.parse(data));
-        } catch (err) {
-          reject(new Error(`Could not parse GitHub response: ${err.message}`));
-        }
+        resolve(data);
       });
     });
     req.on('error', reject);
   });
 }
 
+async function fetchJsonWithRedirects(url, redirectsLeft = 6) {
+  const data = await fetchTextWithRedirects(url, redirectsLeft);
+  try {
+    return JSON.parse(data);
+  } catch (err) {
+    throw new Error(`Could not parse GitHub response: ${err.message}`);
+  }
+}
+
 function checkForUpdates(manual = false) {
-  // The updater installs a Mac disk image; Windows updates arrive as a new
-  // installer until the Windows updater lands (PLAT-874-4).
-  if (process.platform !== 'darwin') {
-    console.log('[update] Skipping check — no updater on ' + process.platform + ' yet');
+  const { isUpdaterSupported, pickDesktopUpdate } = require('./lib/updateInstaller');
+  if (!isUpdaterSupported(process.platform, process.arch)) {
+    console.log(`[UPDATE] event=skipped reason=unsupported_platform platform=${process.platform} arch=${process.arch}`);
     if (manual) {
-      dialog.showMessageBox({ type: 'info', title: 'Updates', message: 'To update AgentWorks on Windows, run the newest installer.', buttons: ['OK'] });
+      dialog.showMessageBox({
+        type: 'info',
+        title: 'Updates',
+        message: `In-app updates are not available for ${process.platform}/${process.arch}. Download the latest build from GitHub Releases.`,
+        buttons: ['OK'],
+      });
     }
     return;
   }
@@ -1442,19 +1463,20 @@ function checkForUpdates(manual = false) {
   }
 
   // Only vX.Y.Z releases, plus nightly-* pre-releases when the person ticked
-  // "Get Nightly Builds". The repository may retain namespaced releases from
-  // other applications; /releases/latest could select one of those.
+  // "Get Nightly Builds". Filter to releases that actually contain this OS's
+  // installer + .sha256 so omitted platforms never 404.
   const nightly = loadSettings().nightlyUpdates === true;
-  fetchJsonWithRedirects('https://api.github.com/repos/manishiitg/coding-agent-loop/releases?per_page=50')
+  const target = { platform: process.platform, arch: process.arch, env: process.env };
+  fetchJsonWithRedirects('https://api.github.com/repos/manishiitg/agentworks/releases?per_page=50')
     .then(async (releases) => {
       const currentVersion = app.getVersion();
-      const picked = require('./lib/updateInstaller').pickDesktopUpdate(releases, currentVersion, nightly);
+      const picked = pickDesktopUpdate(releases, currentVersion, nightly, target);
       const release = picked && picked.release;
       const latestVersion = picked && picked.version;
       if (!picked) {
-        console.log(`[UPDATE] event=up_to_date current=${currentVersion} nightly=${nightly} manual=${manual}`);
+        console.log(`[UPDATE] event=up_to_date platform=${process.platform} arch=${process.arch} current=${currentVersion} nightly=${nightly} manual=${manual}`);
         if (updateState.status === 'available' || updateState.status === 'error') {
-          updateState = { ...updateState, status: 'idle', version: null, releaseUrl: null, notes: '', message: null };
+          updateState = { ...updateState, status: 'idle', version: null, releaseUrl: null, notes: '', sha256: null, message: null };
           sendUpdateProgress(getUpdateStatusPayload());
           if (tray) { try { tray.setToolTip('AgentWorks'); } catch (_) {} }
         }
@@ -1493,7 +1515,7 @@ function checkForUpdates(manual = false) {
         total: 0,
         message: null,
       };
-      console.log(`[UPDATE] event=available current=${currentVersion} version=${latestVersion} nightly=${nightly} manual=${manual}`);
+      console.log(`[UPDATE] event=available platform=${process.platform} arch=${process.arch} current=${currentVersion} version=${latestVersion} asset=${picked.assetName} nightly=${nightly} manual=${manual}`);
       sendUpdateProgress(getUpdateStatusPayload());
       if (tray) { try { tray.setToolTip(`AgentWorks — v${latestVersion} available`); } catch (_) {} }
       // Background checks stay quiet in the sidebar footer; only manual checks pop the native dialog.
@@ -1556,6 +1578,7 @@ let updateState = {
   releaseUrl: null,
   notes: '',
   dmgPath: null,
+  sha256: null,
   percent: 0,
   transferred: 0,
   total: 0,
@@ -1604,15 +1627,22 @@ function sendUpdateProgress(payload) {
   } catch (_) {}
 }
 
-// Download url → destPath, following GitHub's redirect to the asset CDN, and
-// reporting (transferred, total) bytes as the body streams in.
+// Download url → destPath, following GitHub's HTTPS redirects to the asset CDN,
+// and reporting (transferred, total) bytes as the body streams in.
 function downloadFileWithProgress(url, destPath, onProgress, redirectsLeft = 6) {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { headers: { 'User-Agent': 'AgentWorks' } }, (res) => {
+    let parsed;
+    try { parsed = new URL(url); } catch (err) { reject(err); return; }
+    if (parsed.protocol !== 'https:') {
+      reject(new Error(`Refusing non-HTTPS update URL: ${parsed.protocol}`));
+      return;
+    }
+    const req = https.get(parsed.toString(), { headers: { 'User-Agent': 'AgentWorks' } }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
         if (redirectsLeft <= 0) { reject(new Error('Too many redirects')); return; }
-        downloadFileWithProgress(res.headers.location, destPath, onProgress, redirectsLeft - 1).then(resolve, reject);
+        const nextUrl = new URL(res.headers.location, parsed).toString();
+        downloadFileWithProgress(nextUrl, destPath, onProgress, redirectsLeft - 1).then(resolve, reject);
         return;
       }
       if (res.statusCode !== 200) {
@@ -1636,7 +1666,8 @@ function downloadFileWithProgress(url, destPath, onProgress, redirectsLeft = 6) 
   });
 }
 
-// Background download of the update dmg with progress, then prompt to install.
+// Background download of the update installer/package with progress and
+// SHA-256 verification, then prompt to install.
 // targetVersion is the bare version (no leading "v").
 async function downloadAndPrepareUpdate(targetVersion, options = {}) {
   if (updateState.downloading) return;
@@ -1651,46 +1682,58 @@ async function downloadAndPrepareUpdate(targetVersion, options = {}) {
     releaseUrl: sameRelease ? updateState.releaseUrl : null,
     notes: sameRelease ? updateState.notes : '',
     dmgPath: null,
+    sha256: null,
     percent: 0,
     transferred: 0,
     total: 0,
     message: null,
   };
 
-  const { desktopUpdateAsset, releaseTag } = require('./lib/updateInstaller');
-  const dmgName = desktopUpdateAsset(versionNoV, process.arch);
-  const url = `https://github.com/manishiitg/coding-agent-loop/releases/download/${releaseTag(versionNoV)}/${dmgName}`;
+  const { desktopUpdateAsset, releaseTag, verifyFileSha256 } = require('./lib/updateInstaller');
+  const assetName = desktopUpdateAsset(versionNoV, process.arch, process.platform, process.env);
+  const tag = releaseTag(versionNoV);
+  const baseUrl = `https://github.com/manishiitg/agentworks/releases/download/${tag}`;
+  const url = `${baseUrl}/${assetName}`;
+  const checksumUrl = `${baseUrl}/${assetName}.sha256`;
   const dir = updateCacheDir();
   try { fs.mkdirSync(dir, { recursive: true }); } catch (_) {}
   cleanUpdateCache();
-  const destPath = path.join(dir, dmgName);
+  const destPath = path.join(dir, assetName);
 
-  console.log(`[UPDATE] event=download_started version=${versionNoV} show_dialogs=${showDialogs} dest=${destPath}`);
+  console.log(`[UPDATE] event=download_started platform=${process.platform} version=${versionNoV} asset=${assetName} show_dialogs=${showDialogs} dest=${destPath}`);
   sendUpdateProgress(getUpdateStatusPayload());
   if (tray) { try { tray.setToolTip(`AgentWorks — downloading v${versionNoV}…`); } catch (_) {} }
 
   let lastEmit = 0;
+  let verifiedSha256 = null;
   try {
-    await downloadFileWithProgress(url, destPath, (transferred, total) => {
-      const percent = total > 0 ? transferred / total : 0;
-      updateState.percent = percent;
-      updateState.transferred = transferred;
-      updateState.total = total;
-      try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(percent > 0 ? percent : -1); } catch (_) {}
-      const now = Date.now();
-      if (now - lastEmit > 200 || (total > 0 && transferred >= total)) {
-        lastEmit = now;
-        sendUpdateProgress(getUpdateStatusPayload());
-      }
-    });
+    const [sha256Text] = await Promise.all([
+      fetchTextWithRedirects(checksumUrl),
+      downloadFileWithProgress(url, destPath, (transferred, total) => {
+        const percent = total > 0 ? transferred / total : 0;
+        updateState.percent = percent;
+        updateState.transferred = transferred;
+        updateState.total = total;
+        try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(percent > 0 ? percent : -1); } catch (_) {}
+        const now = Date.now();
+        if (now - lastEmit > 200 || (total > 0 && transferred >= total)) {
+          lastEmit = now;
+          sendUpdateProgress(getUpdateStatusPayload());
+        }
+      }),
+    ]);
+    verifiedSha256 = await verifyFileSha256(destPath, sha256Text);
+    console.log(`[UPDATE] event=checksum_ok platform=${process.platform} version=${versionNoV} asset=${assetName}`);
   } catch (err) {
+    try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch (_) {}
     const errMsg = String(err?.message || err);
     updateState.status = 'error';
     updateState.downloading = false;
+    updateState.sha256 = null;
     updateState.message = errMsg;
     try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(-1); } catch (_) {}
     if (tray) { try { tray.setToolTip('AgentWorks'); } catch (_) {} }
-    console.error(`[UPDATE] event=download_error version=${versionNoV} reason=${errMsg}`);
+    console.error(`[UPDATE] event=download_error platform=${process.platform} version=${versionNoV} asset=${assetName} reason=${errMsg}`);
     sendUpdateProgress(getUpdateStatusPayload());
     if (showDialogs) {
       dialog.showErrorBox('Update download failed', `Could not download AgentWorks ${versionNoV}.\n\n${errMsg}`);
@@ -1701,11 +1744,12 @@ async function downloadAndPrepareUpdate(targetVersion, options = {}) {
   updateState.status = 'ready';
   updateState.downloading = false;
   updateState.dmgPath = destPath;
+  updateState.sha256 = verifiedSha256;
   updateState.percent = 1;
   updateState.message = null;
   try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(-1); } catch (_) {}
   if (tray) { try { tray.setToolTip(`AgentWorks — v${versionNoV} ready to install`); } catch (_) {} }
-  console.log(`[UPDATE] event=ready version=${versionNoV}`);
+  console.log(`[UPDATE] event=ready platform=${process.platform} version=${versionNoV} asset=${assetName}`);
   sendUpdateProgress(getUpdateStatusPayload());
 
   if (showDialogs) {
@@ -1713,7 +1757,7 @@ async function downloadAndPrepareUpdate(targetVersion, options = {}) {
   }
 }
 
-// Non-blocking "Restart & Install / Later" prompt once the dmg is downloaded.
+// Non-blocking "Restart & Install / Later" prompt once the update is verified.
 async function promptInstallReady(versionNoV) {
   if (!updateState.dmgPath || !fs.existsSync(updateState.dmgPath)) return;
   const choice = await dialog.showMessageBox({
@@ -1725,22 +1769,69 @@ async function promptInstallReady(versionNoV) {
     defaultId: 0,
     cancelId: 1,
   });
-  if (choice.response === 0) installDownloadedUpdate();
+  if (choice.response === 0) void installDownloadedUpdate();
 }
 
-// Fast install of the already-downloaded dmg: install.sh skips the download via
-// RUNLOOP_DMG_PATH, so the post-quit gap is just mount+copy+relaunch.
-function installDownloadedUpdate() {
+// Install the already-downloaded and SHA-256-verified update package using a
+// detached argv-only helper, then quit so the helper can replace & relaunch.
+async function installDownloadedUpdate() {
   if (!updateState.dmgPath || !fs.existsSync(updateState.dmgPath)) {
     dialog.showErrorBox('Update error', 'The downloaded update was not found. Please check for updates again.');
     return;
   }
-  console.log('[update] spawning detached installer for v' + updateState.version + ' (pre-downloaded)');
+  const { prepareDesktopUpdate, verifyFileSha256 } = require('./lib/updateInstaller');
   try {
-    const { prepareDesktopUpdate } = require('./lib/updateInstaller');
-    const install = prepareDesktopUpdate(process.resourcesPath, process.execPath, updateState.version, updateState.dmgPath);
+    if (updateState.sha256) {
+      await verifyFileSha256(updateState.dmgPath, updateState.sha256);
+    }
+  } catch (err) {
+    console.error(`[UPDATE] event=reverify_failed platform=${process.platform} version=${updateState.version} reason=${err?.message || err}`);
+    dialog.showErrorBox('Update verification failed', `The downloaded update failed integrity verification and was not installed.\n\n${err?.message || err}`);
+    return;
+  }
+
+  let install;
+  try {
+    install = prepareDesktopUpdate(
+      process.resourcesPath,
+      process.execPath,
+      updateState.version,
+      updateState.dmgPath,
+      { platform: process.platform, env: process.env, pid: process.pid },
+    );
+  } catch (err) {
+    dialog.showErrorBox('Update failed to start', String(err?.message || err));
+    return;
+  }
+
+  if (install.mode === 'manual') {
+    console.log(`[UPDATE] event=manual_fallback platform=${process.platform} version=${updateState.version} reason=${install.reason}`);
+    const detail = install.reason === 'no_pkexec'
+      ? `The verified package was saved to:\n${install.assetPath}\n\nInstall it from a terminal with:\nsudo apt install "${install.assetPath}"`
+      : `The current AppImage location is not writable. The verified AppImage was saved to:\n${install.assetPath}`;
+    const choice = await dialog.showMessageBox({
+      type: 'info',
+      title: 'Manual Install Required',
+      message: `AgentWorks ${updateState.version} is downloaded and verified.`,
+      detail,
+      buttons: ['Show in Folder', 'Close'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (choice.response === 0) {
+      try { shell.showItemInFolder(install.assetPath); } catch (_) {}
+    }
+    return;
+  }
+
+  console.log(`[UPDATE] event=install_started platform=${process.platform} mode=${install.mode} version=${updateState.version}`);
+  try {
     const log = fs.openSync(path.join(app.getPath('userData'), 'update-install.log'), 'a', 0o600);
-    const child = spawn(install.command, install.args, { detached: true, stdio: ['ignore', log, log] });
+    const child = spawn(install.command, install.args, {
+      detached: true,
+      windowsHide: Boolean(install.windowsHide),
+      stdio: ['ignore', log, log],
+    });
     fs.closeSync(log);
     child.unref();
   } catch (err) {
@@ -1760,7 +1851,7 @@ function installDownloadedUpdate() {
   } catch (_) {}
   if (tray) { try { tray.setToolTip(`AgentWorks — installing v${updateState.version}…`); } catch (_) {} }
 
-  // Brief delay so the installer forks before our pkill-prone quit.
+  // Brief delay so the detached helper starts before quit.
   setTimeout(() => app.quit(), 1000);
 }
 
@@ -1778,7 +1869,7 @@ ipcMain.on('check-for-updates', () => {
   checkForUpdates(true);
 });
 ipcMain.on('restart-to-install', () => {
-  if (updateState.dmgPath) installDownloadedUpdate();
+  if (updateState.dmgPath) void installDownloadedUpdate();
 });
 
 function killChildren() {

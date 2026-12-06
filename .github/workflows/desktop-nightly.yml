@@ -57,7 +57,7 @@ jobs:
             echo
             echo "To get nightly builds on Mac, tick **Get Nightly Builds** in the AgentWorks menu. Untick it to go back to releases with the next release."
             echo
-            echo "Windows and Linux nightlies are unsigned and have no auto-update yet, so download them manually."
+            echo "Windows and Linux nightlies are unsigned. To get nightly builds in-app, tick **Get Nightly Builds** in the **File** menu (or download them manually)."
           } > "$RUNNER_TEMP/notes.md"
           echo "[NIGHTLY] event=planned version=$version head=$head since=$since"
           echo "build=true" >> "$GITHUB_OUTPUT"
