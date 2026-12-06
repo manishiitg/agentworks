@@ -77,7 +77,7 @@ type projectTask struct {
 	Held     bool     `json:"held,omitempty"`     // the person put it on hold; the lead leaves it alone
 	// Dismissed (owner, 2 Dec; one click, no reason, 5 Dec): closed as not needed. It
 	// sits in the done list marked Dismissed; moving it back to an open step clears it.
-	Dismissed bool `json:"dismissed,omitempty"`
+	Dismissed projectTaskFlag `json:"dismissed,omitempty"`
 	// Chase (owner, 27 Nov): where the lead's chasing stands, "nudged" or "stuck";
 	// handing the task to someone clears it. From is who had it before a move.
 	Goal     string              `json:"goal,omitempty"`  // the goal it works toward (a goal id)
@@ -126,6 +126,23 @@ type projectTaskList struct {
 	Moves    []projectTaskMove   `json:"moves,omitempty"`
 	Goals    []projectGoal       `json:"goals,omitempty"`
 	NextGoal int                 `json:"next_goal,omitempty"`
+}
+
+// projectTaskFlag is a yes/no that also reads the reason text Dismiss saved
+// from 2 to 5 Dec (any text means yes), so those lists still load. One-off:
+// delete it once every server has rewritten its lists.
+type projectTaskFlag bool
+
+func (f *projectTaskFlag) UnmarshalJSON(b []byte) error {
+	var text string
+	if json.Unmarshal(b, &text) == nil {
+		*f = projectTaskFlag(strings.TrimSpace(text) != "")
+		return nil
+	}
+	var v bool
+	err := json.Unmarshal(b, &v)
+	*f = projectTaskFlag(v)
+	return err
 }
 
 // projectTaskYou is the assignee for work only the project owner can do (sign,
@@ -443,7 +460,7 @@ func projectTaskView(list projectTaskList, t projectTask, tasks *conditionFeedTa
 	view.Group, view.Pinned, view.Due = list.groupOf(t), t.Pinned, t.Due
 	view.Overdue = t.Due != "" && !view.Done && t.Due < time.Now().Format("2006-01-02")
 	if view.Done {
-		view.Dismissed = t.Dismissed
+		view.Dismissed = bool(t.Dismissed)
 	} else if quiet := time.Since(time.Unix(t.Updated, 0)); !t.Held && t.Updated > 0 && quiet >= projectTaskOldAfter {
 		view.QuietDays = int(quiet / (24 * time.Hour))
 	}
