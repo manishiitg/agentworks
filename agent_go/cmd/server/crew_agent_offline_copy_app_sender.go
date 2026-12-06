@@ -249,26 +249,48 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 		return fmt.Errorf("source project ownership changed")
 	}
 	var (
+		rawLoaded     bool
+		cachedRaw     []json.RawMessage
 		historyLoaded bool
 		cachedHistory []llmtypes.MessageContent
 	)
-	loadHistory := func() ([]llmtypes.MessageContent, error) {
-		if historyLoaded {
-			return cachedHistory, nil
+	loadRawHistory := func() ([]json.RawMessage, error) {
+		if rawLoaded {
+			return cachedRaw, nil
 		}
 		raw, rErr := ReadChatHistoryConversation(user, session, workspace)
 		if rErr != nil {
 			return nil, rErr
 		}
 		var saved struct {
-			UserID  string                    `json:"user_id"`
-			Session string                    `json:"session_id"`
-			History []llmtypes.MessageContent `json:"conversation_history"`
+			UserID  string            `json:"user_id"`
+			Session string            `json:"session_id"`
+			History []json.RawMessage `json:"conversation_history"`
 		}
 		if json.Unmarshal(raw, &saved) != nil || saved.UserID != user || saved.Session != session {
 			return nil, fmt.Errorf("source history owner changed")
 		}
-		cachedHistory = saved.History
+		cachedRaw = saved.History
+		rawLoaded = true
+		return cachedRaw, nil
+	}
+	loadHistory := func() ([]llmtypes.MessageContent, error) {
+		if historyLoaded {
+			return cachedHistory, nil
+		}
+		rawHist, rErr := loadRawHistory()
+		if rErr != nil {
+			return nil, rErr
+		}
+		decoded := make([]llmtypes.MessageContent, 0, len(rawHist))
+		for _, item := range rawHist {
+			var msg llmtypes.MessageContent
+			if uErr := json.Unmarshal(item, &msg); uErr != nil {
+				return nil, fmt.Errorf("source history owner changed")
+			}
+			decoded = append(decoded, msg)
+		}
+		cachedHistory = decoded
 		historyLoaded = true
 		return cachedHistory, nil
 	}
@@ -284,12 +306,12 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 	}
 	if !unchanged {
 		stage = "saved_history"
-		history, hErr := loadHistory()
+		rawHistory, hErr := loadRawHistory()
 		if hErr != nil {
 			return hErr
 		}
 		stage = "portable_journal"
-		path, err = crewOfflineAppJournalWithStamp(roots, record, history, sourceStamp)
+		path, err = crewOfflineAppJournalFromRawHistory(roots, record, rawHistory, sourceStamp)
 		if err != nil {
 			return err
 		}
