@@ -123,8 +123,8 @@ export function TeamHubSearchBar({
           <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input
             type="text"
-            aria-label="Search Team digests, decisions, knowledge, and chats"
-            placeholder="Search digests, decisions, knowledge, and synced chats…"
+            aria-label="Search Team digests and synced chats"
+            placeholder="Search digests and synced chats…"
             value={searchInput}
             onChange={e => setSearchInput(e.target.value)}
             className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
@@ -239,17 +239,12 @@ export function TeamHubSearchBar({
                   <span className="font-medium text-foreground">{d.date || 'Digest'}:</span> {d.text}
                 </p>
               ))}
-              {(searchResult.knowledge || []).slice(0, 3).map((k, idx) => (
-                <p key={`sk-${idx}`} className="text-muted-foreground">
-                  <span className="font-medium text-foreground">{k.source || 'Knowledge'}:</span> {k.text}
-                </p>
-              ))}
               {(searchResult.chats || []).slice(0, 4).map((c, idx) => (
                 <p key={`sc-${idx}`} className="text-muted-foreground">
                   <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.snippet || c.reply || c.asked || (c.chat_share === 'summaries_only' ? 'Shared as summaries only. Ask your agent for a summary.' : '')}
                 </p>
               ))}
-              {!searchResult.digests?.length && !searchResult.knowledge?.length && !searchResult.chats?.length && (
+              {!searchResult.digests?.length && !searchResult.chats?.length && (
                 <p className="text-muted-foreground">No matching updates found in this window.</p>
               )}
               {!!searchResult.visibility?.warming_agents && (

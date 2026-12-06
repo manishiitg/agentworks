@@ -53,22 +53,6 @@ func TeamSection(content string) (string, bool) {
 	return text, len(strings.TrimSpace(content)) > TeamMaxBytes
 }
 
-// TeamDecisionsFileName and TeamKnowledgeFileName hold Team knowledge (#5220):
-// team decisions (main: decision, who, when, source) and shared facts, how-tos,
-// and gotchas. Both are written by the daily digest and editable by people.
-// Agents receive a single short pointer line and read them on demand instead of
-// injecting file bodies into every turn.
-const (
-	TeamDecisionsFileName = "team/DECISIONS.md"
-	TeamKnowledgeFileName = "team/KNOWLEDGE.md"
-)
-
-// TeamKnowledgePointer returns the single short pointer section telling agents
-// where Team knowledge lives so they read it when relevant (never auto-injected).
-func TeamKnowledgePointer() string {
-	return "## Team knowledge\n\nShared team decisions live in `" + TeamDecisionsFileName + "` and shared facts, how-tos, and gotchas live in `" + TeamKnowledgeFileName + "` (read when relevant; not auto-injected; never store secrets, private `Only me` chats, or personal-only notes there)."
-}
-
 // SourceSection keeps imported instruction provenance accurate without claiming
 // that provider-specific guidance came from PROJECT_INSTRUCTIONS.md.
 func SourceSection(name, content string) string {

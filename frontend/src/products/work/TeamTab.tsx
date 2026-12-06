@@ -16,7 +16,6 @@ import { openCrewAccess, openCrewFilesFolder, pendingCrewTeamSection, type CrewT
 import { CrewWhereRow } from './CrewWorksElsewhere'
 import { TeamWizard } from './TeamWizard'
 import { TeamKit } from './TeamKit'
-import { TeamDecisions } from './TeamDecisions'
 import { TeamHubToday } from './TeamHubToday'
 import { useTeamSetupsList } from './useTeamSetupsList'
 import ProfileSettings from '../../components/workspace/ProfileSettings'
@@ -158,9 +157,8 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   const requested = team.on && section?.project === projectId ? section.tab : team.on ? 'today' : 'people'
   // Today is the default Team Hub landing tab (#5666, approved team-hub-mockup).
   // Kit always has a tab: the Team instructions, skills, tools and keys, and setup steps (#3141).
-  // No Activity tab (owner, 29 Nov, #4730).
-  // Decisions tab shows team/DECISIONS.md (newest first) + Team knowledge team/KNOWLEDGE.md (#5143, #5220).
-  const tabs: CrewTeamSection[] = ['today', 'people', 'agents', 'decisions', 'sync', 'setups']
+  // No Activity tab (owner, 29 Nov, #4730) and no Decisions tab (owner, 6 Dec, #6033).
+  const tabs: CrewTeamSection[] = ['today', 'people', 'agents', 'sync', 'setups']
   const selected = requested
   if (team.on) wentOnline.delete(projectId)
   if (view.new_team && !noTeam) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
@@ -181,7 +179,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
             document.getElementById(`${tabId}-${next}`)?.focus()
           }}
           className={`relative shrink-0 px-2.5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected === tab ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
-          <span className="inline-flex items-center whitespace-nowrap">{({ today: 'Today', people: 'People', agents: 'Agents', decisions: 'Decisions', sync: 'Sync', setups: 'Kit' })[tab]}{tab==='setups'&&setups.data&&<span className="ml-1 text-[10px] font-normal text-muted-foreground">{setups.data.to_do}</span>}</span>
+          <span className="inline-flex items-center whitespace-nowrap">{({ today: 'Today', people: 'People', agents: 'Agents', sync: 'Sync', setups: 'Kit' })[tab]}{tab==='setups'&&setups.data&&<span className="ml-1 text-[10px] font-normal text-muted-foreground">{setups.data.to_do}</span>}</span>
         </button>)}
       </div>
     </div>}
@@ -192,7 +190,6 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
         {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path} tabView={view} onSelectTab={tab => setSection({ project: projectId, tab })}/>)}
         {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && <LeaveTeam target={target} confirm={view.leave_confirm} />}</>}
         {selected === 'agents' && <section aria-label="Agents" className="space-y-3">{agents}</section>}
-        {selected === 'decisions' && <TeamDecisions target={target} projectId={projectId} />}
         {selected === 'sync' && (() => {
           const sharedFolder = team.folder.folders?.find(item => !item.file)?.path
           return <><FolderLine view={view} target={target} projectId={projectId} />{team.on && <CrewWhereRow projectId={projectId} />}{team.folder_access ? <section aria-label="Sync" className={card}><div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">Sync</h3>{sharedFolder && <button type="button" onClick={() => openCrewFilesFolder(projectId, sharedFolder)} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs hover:bg-muted"><Folder className="h-3 w-3 text-amber-500" aria-hidden="true" />Open files</button>}<AskButton projectId={projectId} card="sync" /></div><TeamSyncPanel target={target} name={team.name} projectId={projectId} server={view.sync} /></section> : <p className="text-xs text-muted-foreground">Nothing to sync yet.</p>}</>

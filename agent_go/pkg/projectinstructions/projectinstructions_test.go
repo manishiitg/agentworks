@@ -141,15 +141,3 @@ func TestAgentsLinkFilesAreNotInjectedTwice(t *testing.T) {
 		}
 	}
 }
-
-// #5220: Team knowledge is referenced via a short pointer line to team/DECISIONS.md
-// and team/KNOWLEDGE.md rather than injecting shared memory into every turn.
-func TestTeamKnowledgePointer(t *testing.T) {
-	got := TeamKnowledgePointer()
-	if !strings.Contains(got, TeamDecisionsFileName) || !strings.Contains(got, TeamKnowledgeFileName) {
-		t.Fatalf("pointer must name both decisions and knowledge files: %q", got)
-	}
-	if strings.Contains(got, "team/MEMORY.md") {
-		t.Fatalf("pointer must not reference removed team/MEMORY.md: %q", got)
-	}
-}

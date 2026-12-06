@@ -8,7 +8,7 @@ import { TeamDigestBriefing, hasStructuredBriefing } from './TeamDigestBriefing'
 import { teamFailure, teamRequest, type TeamDigestView, type TeamTabPerson, type TeamTarget } from './teamApi'
 
 const DIGEST_INSTRUCTIONS_PATH = 'team/DIGEST.md'
-const DIGEST_INSTRUCTIONS_STARTER = `# Team Digest Instructions\n\n## Focus\n- Highlight customer-facing blockers, deploys, and PRs waiting on review.\n\n## Decisions and team knowledge\n- Record decisions that change how the team builds, ships, or operates.\n`
+const DIGEST_INSTRUCTIONS_STARTER = `# Team Digest Instructions\n\n## Focus\n- Highlight customer-facing blockers, deploys, and PRs waiting on review.\n`
 
 function formatDateButton(isoDate: string): string {
   const now = new Date()
@@ -218,7 +218,7 @@ export function TeamHubSummaryCard({
         <p className="text-[11px] text-muted-foreground">
           {placement.where_line}
           {cfg?.last_run_status === 'done' && cfg.last_run_turns
-            ? ` · Last run: ${cfg.last_run_turns} turns, ${cfg.last_decisions_added || 0} decisions`
+            ? ` · Last run: ${cfg.last_run_turns} turns`
             : ''}
         </p>
       )}
@@ -305,11 +305,6 @@ export function TeamHubSummaryCard({
             {copiedBriefing ? <Check className="h-2.5 w-2.5 text-emerald-500" /> : <Copy className="h-2.5 w-2.5" />}
             {copiedBriefing ? 'Copied' : 'Copy briefing'}
           </button>
-        )}
-        {cfg && ((cfg.last_decisions_added || 0) > 0 || (cfg.last_facts_added || 0) > 0) && (
-          <span className="ml-auto rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-[10.5px] text-muted-foreground">
-            Auto-saved: +{cfg.last_decisions_added || 0} decisions · +{cfg.last_facts_added || 0} facts
-          </span>
         )}
       </div>
 

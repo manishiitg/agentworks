@@ -66,8 +66,6 @@ func (b crewTeamLocal) memberKeepsOwn(rel string) bool {
 func crewTeamAlwaysMountedPath(rel string) bool {
 	return rel == crewTeamSetupFile ||
 		rel == crewTeamInstructionsFile ||
-		rel == crewTeamDecisionsFile ||
-		rel == crewTeamKnowledgeFile ||
 		rel == crewTeamDigestInstructionsFile ||
 		rel == crewTeamDigestsDir ||
 		strings.HasPrefix(rel, crewTeamDigestsDir+"/")

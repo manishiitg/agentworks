@@ -13,6 +13,6 @@ describe('hasStructuredBriefing', () => {
 
   it('returns false when absent or empty so plain Markdown renders directly', () => {
     expect(hasStructuredBriefing(undefined)).toBe(false)
-    expect(hasStructuredBriefing({ decisions_added: 1 })).toBe(false)
+    expect(hasStructuredBriefing({})).toBe(false)
   })
 })

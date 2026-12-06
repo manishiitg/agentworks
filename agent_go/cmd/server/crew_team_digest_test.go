@@ -35,9 +35,9 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Always-shared paths include team/DECISIONS.md and team/digests/<date>.md, never root MEMORY.md.
-	if !crewTeamSetupPath("team/DECISIONS.md") || !crewTeamSetupPath("team/digests/2026-12-01.md") {
-		t.Fatal("team/DECISIONS.md and team/digests/*.md must be always-shared Team paths")
+	// 1. Always-shared paths include team/digests/<date>.md and team/DIGEST.md, never root MEMORY.md.
+	if !crewTeamSetupPath("team/DIGEST.md") || !crewTeamSetupPath("team/digests/2026-12-01.md") {
+		t.Fatal("team/DIGEST.md and team/digests/*.md must be always-shared Team paths")
 	}
 	if crewTeamSetupPath("MEMORY.md") {
 		t.Fatal("personal root MEMORY.md must never be always-shared")
@@ -169,7 +169,7 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 		case "read":
 			return map[string]any{
 				"next_cursor": 1,
-				"messages":    []map[string]any{{"message": "Digest complete: 3 decisions, 2 facts"}},
+				"messages":    []map[string]any{{"message": "Digest complete"}},
 			}, nil
 		case "stop":
 			return map[string]any{"stopped": true}, nil
@@ -193,8 +193,8 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if cfg.LastRunStatus != "done" || cfg.LastRunAgents != 2 || cfg.LastRunTurns != 2 || cfg.LastDecisionsAdded != 3 || cfg.LastFactsAdded != 2 {
-		t.Fatalf("expected done digest with 2 agents, 2 turns, 3 decisions, 2 facts, got %+v", cfg)
+	if cfg.LastRunStatus != "done" || cfg.LastRunAgents != 2 || cfg.LastRunTurns != 2 {
+		t.Fatalf("expected done digest with 2 agents, 2 turns, got %+v", cfg)
 	}
 	if !strings.Contains(queuedPrompt, "Ship pair polish") || !strings.Contains(queuedPrompt, "Speed up project switch") {
 		t.Fatalf("expected both Whole-chat and Summaries-only new turns in digest prompt")
@@ -217,9 +217,9 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 }
 
 // Protects #5143 Part 3:
-// - Digest-first Catch me up: reads daily digests + team/DECISIONS.md + team/KNOWLEDGE.md first, fetches ONLY post-digest Whole-chat turns,
+// - Digest-first Catch me up: reads daily digests first, fetches ONLY post-digest Whole-chat turns,
 //   never reads Summaries-only or Private raw chats, and records DigestsRead/TurnsSinceDigest.
-// - Ask the team: puts digests + team/DECISIONS.md + team/KNOWLEDGE.md first, lists ONLY Whole-chat
+// - Ask the team: puts digests first, lists ONLY Whole-chat
 //   addresses (excludes Summaries-only, Private, Only-me), queues viewer's writer, and persists answer.
 func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
@@ -299,12 +299,10 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 	origDigests := crewTeamCatchUpDigestsFn
 	origRead := crewTeamCatchUpReadChatFn
 	origMail := crewTeamCatchUpMailFn
-	origAskFile := crewTeamAskFileFn
 	t.Cleanup(func() {
 		crewTeamCatchUpDigestsFn = origDigests
 		crewTeamCatchUpReadChatFn = origRead
 		crewTeamCatchUpMailFn = origMail
-		crewTeamAskFileFn = origAskFile
 	})
 
 	crewTeamCatchUpDigestsFn = func(proj string, since time.Time, maxDays int) []committedTeamDigestItem {
@@ -316,15 +314,6 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 				Content:    "## Highlights\n- Pair popover fix shipped [PR #511](https://example.com/pr/511)\n## Ravi (Summaries only)\n- **Done:** Faster project switching [PR #505](https://example.com/pr/505)",
 			},
 		}
-	}
-	crewTeamAskFileFn = func(proj, rel string) (string, bool) {
-		switch rel {
-		case crewTeamDecisionsFile:
-			return "# Team Decisions\n\n## Pair is separate from Share\n- 1 Dec · owner · PR #509\n", true
-		case crewTeamKnowledgeFile:
-			return "# Team Knowledge\n\n- Always rebase PRs onto main.\n", true
-		}
-		return "", false
 	}
 
 	var seenReadSince string
@@ -393,9 +382,6 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 	if !strings.Contains(lastPrompt, "Pair popover fix shipped") || !strings.Contains(lastPrompt, "Polish digest card") {
 		t.Fatalf("expected both digest content and post-digest turn in Catch me up prompt")
 	}
-	if !strings.Contains(lastPrompt, "Pair is separate from Share") || !strings.Contains(lastPrompt, "Always rebase PRs onto main.") {
-		t.Fatalf("expected team/DECISIONS.md and team/KNOWLEDGE.md in Catch me up prompt")
-	}
 
 	// 2. Ask the team
 	askReady := api.startCrewTeamAskTeamRun(ctx, claims, team, people, "What happened with Pair?", "")
@@ -413,11 +399,8 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 	if askRun == nil || askRun.Status != "done" || !strings.Contains(askRun.Answer, "PR #511") {
 		t.Fatalf("expected completed Ask the team answer, got %+v", askRun)
 	}
-	if askRun.DigestsIncluded != 1 || !askRun.HasDecisions || !askRun.HasKnowledge || askRun.WholeChatAgents != 1 || askRun.SummariesOnlyCount != 1 || askRun.PrivateCount != 1 {
+	if askRun.DigestsIncluded != 1 || askRun.WholeChatAgents != 1 || askRun.SummariesOnlyCount != 1 || askRun.PrivateCount != 1 {
 		t.Fatalf("unexpected Ask the team admission counts: %+v", askRun)
-	}
-	if !strings.Contains(lastPrompt, "Pair is separate from Share") || !strings.Contains(lastPrompt, "Always rebase PRs onto main.") {
-		t.Fatalf("expected decisions and knowledge in Ask the team prompt")
 	}
 	if strings.Contains(lastPrompt, "agent:ravi/sum") || strings.Contains(lastPrompt, "agent:dev/priv") || strings.Contains(lastPrompt, "agent:asha/onlyme") {
 		t.Fatalf("Ask the team prompt MUST NOT expose Summaries-only, Private, or Only-me agent addresses")
@@ -456,7 +439,7 @@ func TestTeamDigestCustomInstructions(t *testing.T) {
 	if emptyView.Instructions.Exists || emptyView.Instructions.Bytes != 0 || emptyView.Instructions.Path != crewTeamDigestInstructionsFile {
 		t.Fatalf("expected absent instructions view, got %+v", emptyView.Instructions)
 	}
-	emptyDigestPrompt := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil, nil, "", "")
+	emptyDigestPrompt := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil, nil)
 	if strings.Contains(emptyDigestPrompt, "This team's own digest instructions") {
 		t.Fatal("absent team/DIGEST.md must not add custom instructions section")
 	}
@@ -471,9 +454,9 @@ func TestTeamDigestCustomInstructions(t *testing.T) {
 			view.Instructions.Exists, view.Instructions.Truncated, view.Instructions.Bytes, len(view.Instructions.Content))
 	}
 
-	digestPrompt := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil, nil, "", "")
+	digestPrompt := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil, nil)
 	catchUpPrompt := buildDeepCatchUpPrompt(team, "Today", "entire team", now.Add(-24*time.Hour), now.Add(-24*time.Hour), now, nil, nil, nil, nil)
-	askPrompt := buildAskTeamPrompt(team, "Any blockers?", nil, "", "", nil)
+	askPrompt := buildAskTeamPrompt(team, "Any blockers?", nil, nil)
 
 	for name, p := range map[string]string{
 		"digest":   digestPrompt,
@@ -560,8 +543,8 @@ func TestCrewTeamDigestScheduleSupportsMacAndOnlineModes(t *testing.T) {
 }
 
 // Protects #5703 backend structured digest briefing decoding & safe-link sanitization
-// (replacing browser-side Markdown regex scraping) plus recent decisions extraction.
-func TestCrewTeamDigestBriefingJSONAndDecisions(t *testing.T) {
+// (replacing browser-side Markdown regex scraping).
+func TestCrewTeamDigestBriefingJSON(t *testing.T) {
 	raw := `{
 		"needs_attention": [
 			{"badge": "Overlap", "text": "version.ts changed on two branches", "links": [{"label": "PR #12", "url": "https://example.com/pr/12"}, {"label": "bad", "url": "javascript:alert(1)"}]}
@@ -574,9 +557,7 @@ func TestCrewTeamDigestBriefingJSONAndDecisions(t *testing.T) {
 				{"status": "shipped", "text": "Merged retry fix"},
 				{"status": "blocked", "text": "Waiting on branch overlap"}
 			]}
-		],
-		"decisions_added": 2,
-		"facts_added": 3
+		]
 	}`
 	b := parseCrewTeamDigestBriefingJSON(raw)
 	if b == nil {
@@ -591,13 +572,8 @@ func TestCrewTeamDigestBriefingJSONAndDecisions(t *testing.T) {
 	if parseCrewTeamDigestBriefingJSON("{not valid json") != nil {
 		t.Fatal("malformed JSON must return nil for plain Markdown fallback")
 	}
-	if parseCrewTeamDigestBriefingJSON(`{"decisions_added": 1}`) != nil {
+	if parseCrewTeamDigestBriefingJSON(`{}`) != nil {
 		t.Fatal("empty briefing with no sections must return nil for plain Markdown fallback")
-	}
-
-	decisions := extractCrewTeamRecentDecisions("# Decisions\n\n## 2026-12-04 — First\n- **Who:** Alex\n- **Source:** PR #1\n\n## 2026-12-03 — Second\n- **Who:** Sam\n", 4)
-	if len(decisions) != 2 || decisions[0].Title != "2026-12-04 — First" || decisions[0].Detail != "Who: Alex" {
-		t.Fatalf("unexpected recent decisions: %+v", decisions)
 	}
 }
 

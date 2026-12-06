@@ -41,7 +41,6 @@ export interface TeamSubdomainsSchema {
   team_kit_item: TeamKitItem;
   team_kit_person: TeamKitPerson;
   team_kit_view: TeamKitView;
-  team_knowledge_file: TeamKnowledgeFile;
   team_search_all_reply: TeamSearchAllReply;
   team_search_all_team: TeamSearchAllTeam;
   team_search_chat_hit: TeamSearchChatHit;
@@ -131,8 +130,6 @@ export interface TeamAskTeamRun {
   digests_included: number;
   duration_ms?: number;
   error?: string;
-  has_decisions?: boolean;
-  has_knowledge?: boolean;
   id: string;
   inbox_id?: string;
   message_id?: string;
@@ -262,8 +259,6 @@ export interface TeamDigestConfig {
   cadence: TeamDigestCadence;
   cron_expression: string;
   enabled: boolean;
-  last_decisions_added?: number;
-  last_facts_added?: number;
   last_run_agents?: number;
   last_run_at?: string;
   last_run_date?: string;
@@ -318,28 +313,20 @@ export interface TeamDigestView {
   available_dates: TeamDigestEntry[];
   config: TeamDigestConfig;
   counts: TeamDigestCounts;
-  decisions_bytes: number;
-  decisions_content?: string;
-  decisions_hash?: string;
-  decisions_path: string;
   digest_briefing?: TeamDigestBriefing;
   digest_content?: string;
   digest_path?: string;
   generated_at: string;
   instructions: TeamDigestInstructionsFile;
-  knowledge: TeamKnowledgeFile;
   last_prompt?: string;
   next?: string;
   own_agents?: TeamCatchUpOwnAgent[];
   placement: TeamDigestPlacement;
   project_id: string;
-  recent_decisions?: TeamDecisionPreview[];
   selected_date?: string;
   team_name: string;
 }
 export interface TeamDigestBriefing {
-  decisions_added?: number;
-  facts_added?: number;
   highlights?: TeamDigestHighlightItem[];
   needs_attention?: TeamDigestAttentionItem[];
   people?: TeamDigestPersonSection[];
@@ -370,19 +357,6 @@ export interface TeamDigestPersonItem {
   status?: "done" | "in_progress" | "blocked" | "note";
   text: string;
 }
-export interface TeamKnowledgeFile {
-  author?: string;
-  bytes: number;
-  content?: string;
-  exists: boolean;
-  hash?: string;
-  modified_at?: string;
-  path: string;
-}
-export interface TeamDecisionPreview {
-  detail?: string;
-  title: string;
-}
 export interface TeamFolderListing {
   bytes: number;
   files: number;
@@ -407,7 +381,7 @@ export interface TeamKitItem {
   mine?: "auto" | "have" | "missing" | "unknown" | "skipped";
   name: string;
   people?: TeamKitHas[];
-  section: "instructions" | "knowledge" | "skills" | "tools" | "steps";
+  section: "instructions" | "skills" | "tools" | "steps";
   setup_ids?: string[];
 }
 export interface TeamKitPerson {
@@ -442,7 +416,6 @@ export interface TeamSearchAllReply {
 export interface TeamSearchAllTeam {
   chats?: TeamSearchChatHit[];
   digests?: TeamSearchDocHit[];
-  knowledge?: TeamSearchDocHit[];
   live?: TeamSearchLiveAgent[];
   note?: string;
   project_id: string;
@@ -497,7 +470,6 @@ export interface TeamSearchReply {
   chats?: TeamSearchChatHit[];
   digests?: TeamSearchDocHit[];
   generated_at: string;
-  knowledge?: TeamSearchDocHit[];
   live?: TeamSearchLiveAgent[];
   matched_people?: string[];
   mode: "browse" | "search";
