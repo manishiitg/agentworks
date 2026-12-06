@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"log"
 	"net/http"
 	"path"
 	"strings"
@@ -48,43 +47,46 @@ func cleanWorkspaceReadPath(raw string, trimLeading bool) (string, bool) {
 // workspaceReadAllowed reports whether claims may read the workspace data
 // at raw (a workflow root, or a file below one).
 func workspaceReadAllowed(ctx context.Context, claims *UserClaims, raw string, logical logicalPathOwner, trimLeading bool) bool {
+	allowed, _ := workspaceReadDecision(ctx, claims, raw, logical, trimLeading)
+	return allowed
+}
+
+// workspaceReadDecision is workspaceReadAllowed with the reason for a refusal,
+// so a denied read can be explained from the server log.
+func workspaceReadDecision(ctx context.Context, claims *UserClaims, raw string, logical logicalPathOwner, trimLeading bool) (bool, string) {
 	clean, ok := cleanWorkspaceReadPath(raw, trimLeading)
 	if !ok {
-		return false
+		return false, "invalid_path"
 	}
 	// Saved internal release archives stay unreadable after product retirement.
 	if clean == "Workflow/.relay_releases" || strings.HasPrefix(clean, "Workflow/.relay_releases/") {
-		return false
+		return false, "release_archive"
 	}
 	if claims == nil {
-		return true
+		return true, ""
 	}
 	segments := strings.Split(clean, "/")
 	botRoute := claims.Provider == "bot_route"
 	admin := !botRoute && userAccessForClaims(claims).Admin
 	if segments[0] == "Workflow" {
-		if len(segments) < 2 {
-			return admin
-		}
-
-		if strings.HasPrefix(segments[1], ".") {
-			return admin
+		if len(segments) < 2 || strings.HasPrefix(segments[1], ".") {
+			return deniedUnless(admin, "workflow_root_admin_only")
 		}
 		level, manifest := workflowAccessForWorkspacePath(ctx, claims, "Workflow/"+segments[1])
 		if level == WorkflowAccessNone {
-			return false
+			return false, "no_workflow_access"
 		}
-		return manifest == nil || userAllowedWorkflowID(claims, manifest.ID)
+		return deniedUnless(manifest == nil || userAllowedWorkflowID(claims, manifest.ID), "workflow_not_in_allow_list")
 	}
 	if botRoute {
-		return false
+		return false, "bot_route_outside_workflow"
 	}
 	if admin {
-		return true
+		return true, ""
 	}
 	caller := sanitizeUserIDForPath(claims.UserID)
 	if caller == "" {
-		return false
+		return false, "no_caller"
 	}
 	if workspaceLogicalPerUserRoots[segments[0]] {
 		owner := sanitizeUserIDForPath(GetDefaultUserID())
@@ -97,29 +99,36 @@ func workspaceReadAllowed(ctx context.Context, claims *UserClaims, raw string, l
 	// A migrated crew's old spelling is the shared Crew/<id> crew: its manifest owner decides, not the folder the
 	// path names (PLAT-442 step 4).
 	if crewRef, found := resolveCrewPath(ctx, claims.UserID, clean); found && crewRef.Shared {
-		return crewAccessFor(claims, crewRef) == crewAccessOwner
+		return deniedUnless(crewAccessFor(claims, crewRef) == crewAccessOwner, "not_project_owner")
 	}
 	if ref := workspaceref.MustParse(clean); ref.HasOwner() || ref.IsUsersRoot() {
 		if !ref.HasOwner() {
-			return false
+			return false, "users_root"
 		}
 		if ref.Owner() == caller {
-			return true
+			return true, ""
 		}
 		switch root, _, ok := ref.Project(); {
 		case !ok:
 		case root == workspaceref.CrewProjectsRoot:
 			crewRef, found := resolveCrewPath(ctx, claims.UserID, clean)
-			return found && crewAccessFor(claims, crewRef) == crewAccessOwner
+			return deniedUnless(found && crewAccessFor(claims, crewRef) == crewAccessOwner, "not_project_owner")
 		}
-		return false
+		return false, "other_user_path"
 	}
 	switch segments[0] {
 	case crewSharedRootName:
 		ref, ok := resolveCrewPath(ctx, claims.UserID, clean)
-		return ok && crewAccessFor(claims, ref) == crewAccessOwner
+		return deniedUnless(ok && crewAccessFor(claims, ref) == crewAccessOwner, "not_project_owner")
 	}
-	return false
+	return false, "unreadable_root"
+}
+
+func deniedUnless(allowed bool, reason string) (bool, string) {
+	if allowed {
+		return true, ""
+	}
+	return false, reason
 }
 
 // requireWorkflowReadAccess guards a workflow data route by the
@@ -141,11 +150,12 @@ func requireWorkspaceReadParam(logical logicalPathOwner, next http.HandlerFunc) 
 			next(w, r)
 			return
 		}
-		if workspacePath := requestWorkflowWorkspacePath(r); workspacePath != "" &&
-			!workspaceReadAllowed(r.Context(), GetUserFromContext(r.Context()), workspacePath, logical, true) {
-			log.Printf("[WORKSPACE READ] actor=%s route=%s result=denied", sanitizeUserIDForPath(GetUserIDFromContext(r.Context())), r.URL.Path)
-			writeWorkflowPermissionDenied(w, "read")
-			return
+		if workspacePath := requestWorkflowWorkspacePath(r); workspacePath != "" {
+			if allowed, reason := workspaceReadDecision(r.Context(), GetUserFromContext(r.Context()), workspacePath, logical, true); !allowed {
+				logWorkspaceReadDenied(r, reason)
+				writeWorkflowPermissionDenied(w, "read")
+				return
+			}
 		}
 		next(w, r)
 	}
@@ -159,14 +169,23 @@ func requireLogFileReadAccess(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		filePath := r.URL.Query().Get("file_path")
-		if filePath != "" && !workspaceReadAllowed(r.Context(), GetUserFromContext(r.Context()), filePath, logicalPathIsDefaultUser, false) {
-			log.Printf("[WORKSPACE READ] actor=%s route=%s result=denied", sanitizeUserIDForPath(GetUserIDFromContext(r.Context())), r.URL.Path)
-			writeWorkflowPermissionDenied(w, "read")
-			return
+		if filePath := r.URL.Query().Get("file_path"); filePath != "" {
+			if allowed, reason := workspaceReadDecision(r.Context(), GetUserFromContext(r.Context()), filePath, logicalPathIsDefaultUser, false); !allowed {
+				logWorkspaceReadDenied(r, reason)
+				writeWorkflowPermissionDenied(w, "read")
+				return
+			}
 		}
 		next(w, r)
 	}
+}
+
+// logWorkspaceReadDenied logs a refused read once per actor, route and reason
+// while it repeats: a polled screen would otherwise log it every few seconds.
+func logWorkspaceReadDenied(r *http.Request, reason string) {
+	actor := sanitizeUserIDForPath(GetUserIDFromContext(r.Context()))
+	logOnChange("workspace_read_denied|"+actor+"|"+r.URL.Path+"|"+reason,
+		"[WORKSPACE READ] actor=%s route=%s result=denied reason=%s", actor, r.URL.Path, reason)
 }
 
 // workspacePathsReadableBy keeps the paths claims may read, in order.
