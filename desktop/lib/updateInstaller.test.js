@@ -170,21 +170,27 @@ test('verifyFileSha256 accepts matching sha256sum output and rejects mismatches 
 test('Windows prepareDesktopUpdate stages PowerShell helper via SystemRoot with literal argv', () => {
   const installer = "C:\\Users\\Alice O'Neil\\AppData\\Local\\Temp\\AgentWorks-Setup-1.2.3-x64.exe";
   const exe = "C:\\Users\\Alice O'Neil\\AppData\\Local\\Programs\\runloop-desktop\\AgentWorks.exe";
+  const logFile = "C:\\Users\\Alice O'Neil\\AppData\\Roaming\\AgentWorks\\update-install.log";
   let staged;
   try {
     const spec = prepareDesktopUpdate('', exe, '1.2.3', installer, {
       platform: 'win32',
       env: { SystemRoot: 'C:\\Windows' },
       pid: 4242,
+      logPath: logFile,
     });
     const scriptPath = spec.args[spec.args.indexOf('-File') + 1];
     staged = path.dirname(scriptPath);
     assert.equal(spec.mode, 'windows-nsis');
     assert.equal(spec.windowsHide, true);
+    assert.equal(spec.usesOwnLog, true);
     assert.equal(spec.command, 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe');
+    assert.ok(spec.args.includes('-NonInteractive'));
+    assert.equal(spec.args[spec.args.indexOf('-InputFormat') + 1], 'None');
     assert.equal(spec.args[spec.args.indexOf('-ParentPid') + 1], '4242');
     assert.equal(spec.args[spec.args.indexOf('-InstallerPath') + 1], installer);
     assert.equal(spec.args[spec.args.indexOf('-RelaunchPath') + 1], exe);
+    assert.equal(spec.args[spec.args.indexOf('-LogPath') + 1], logFile);
     const scriptText = fs.readFileSync(scriptPath, 'utf8');
     assert.ok(!scriptText.includes("O'Neil"), 'paths must not be interpolated into script source');
   } finally {
