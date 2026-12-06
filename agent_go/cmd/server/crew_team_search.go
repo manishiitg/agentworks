@@ -335,6 +335,117 @@ func crewTeamSearchTextMentionsAny(text string, tokens []string) bool {
 	return false
 }
 
+func parseTeamSearchTimestamp(raw string) time.Time {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}
+	}
+	if ts, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+		return ts.UTC()
+	}
+	if ts, err := time.Parse(time.RFC3339, raw); err == nil {
+		return ts.UTC()
+	}
+	return time.Time{}
+}
+
+// teamSearchUIEventTime extracts a UTC timestamp from a persisted UI event, returning zero when absent.
+func teamSearchUIEventTime(ev chatHistoryTerminalUIEvent) time.Time {
+	if !ev.Timestamp.IsZero() {
+		return ev.Timestamp.UTC()
+	}
+	if ev.Data != nil {
+		if !ev.Data.Timestamp.IsZero() {
+			return ev.Data.Timestamp.UTC()
+		}
+		if ev.Data.Data != nil && !ev.Data.Data.Timestamp.IsZero() {
+			return ev.Data.Data.Timestamp.UTC()
+		}
+	}
+	return time.Time{}
+}
+
+// buildServerChatHistoryTimes aligns persisted user_message UI event timestamps onto
+// conversation_history turn starts, falling back to updated_at/created_at so server/online-project
+// turns carry valid timestamps for Team search time windows (#6035).
+func buildServerChatHistoryTimes(history []llmtypes.MessageContent, uiEvents []chatHistoryTerminalUIEvent, createdAt, updatedAt time.Time) []time.Time {
+	if len(history) == 0 {
+		return nil
+	}
+	times := make([]time.Time, len(history))
+	var turnStarts []int
+	for i, m := range history {
+		role := strings.ToLower(string(m.Role))
+		if role == "system" {
+			continue
+		}
+		if _, ok := crewTeamTurnAsk(role, crewTeamMessageText(m)); ok {
+			turnStarts = append(turnStarts, i)
+		}
+	}
+	var userEventTimes []time.Time
+	for _, ev := range uiEvents {
+		evType := strings.TrimSpace(ev.Type)
+		if evType == "" && ev.Data != nil {
+			evType = strings.TrimSpace(ev.Data.Type)
+		}
+		if evType != "user_message" {
+			continue
+		}
+		if ts := teamSearchUIEventTime(ev); !ts.IsZero() {
+			userEventTimes = append(userEventTimes, ts)
+		}
+	}
+	// Align exact user_message event timestamps from the newest turn backwards (ui_events may be tail-trimmed).
+	if len(userEventTimes) > 0 && len(turnStarts) > 0 {
+		n := min(len(userEventTimes), len(turnStarts))
+		for k := 0; k < n; k++ {
+			times[turnStarts[len(turnStarts)-1-k]] = userEventTimes[len(userEventTimes)-1-k]
+		}
+	}
+	fallbackLatest := updatedAt
+	if fallbackLatest.IsZero() {
+		fallbackLatest = createdAt
+	}
+	fallbackEarlier := createdAt
+	if fallbackEarlier.IsZero() {
+		fallbackEarlier = fallbackLatest
+	}
+	if len(turnStarts) > 0 {
+		lastIdx := turnStarts[len(turnStarts)-1]
+		if times[lastIdx].IsZero() && !fallbackLatest.IsZero() {
+			times[lastIdx] = fallbackLatest
+		}
+		for _, idx := range turnStarts[:len(turnStarts)-1] {
+			if times[idx].IsZero() && !fallbackEarlier.IsZero() {
+				times[idx] = fallbackEarlier
+			}
+		}
+	} else if !fallbackLatest.IsZero() {
+		times[0] = fallbackLatest
+	}
+	return times
+}
+
+// readServerChatJSONForTeamSearch reads the persisted server conversation JSON (with timestamps
+// and ui_events intact) from continuity archive, live path, or workspace path.
+func (api *StreamingAPI) readServerChatJSONForTeamSearch(userID, sessionID, workspacePath string) ([]byte, bool) {
+	if remembered, ok := continuityArchives.Load(sessionID); ok {
+		if data, exists, err := readChatHistoryConversationDataFromPath(remembered.(string)); err == nil && exists && len(data) > 0 {
+			return data, true
+		}
+	}
+	if path, ok, err := api.liveConversationPath(userID, sessionID, workspacePath); err == nil && ok && strings.TrimSpace(path) != "" {
+		if data, exists, readErr := readChatHistoryConversationDataFromPath(path); readErr == nil && exists && len(data) > 0 {
+			return data, true
+		}
+	}
+	if raw, err := ReadChatHistoryConversation(userID, sessionID, workspacePath); err == nil && len(raw) > 0 {
+		return raw, true
+	}
+	return nil, false
+}
+
 // loadServerHistoryForTeamSearch reads an online-project agent's server-side chat history
 // when no Mac-synced copy exists in crewOfflineDirectory.
 func (api *StreamingAPI) loadServerHistoryForTeamSearch(ctx context.Context, a crewTeamRegisteredAgent) (crewTeamChatLines, error) {
@@ -357,22 +468,55 @@ func (api *StreamingAPI) loadServerHistoryForTeamSearch(ctx context.Context, a c
 	if !ok || record.SessionID == "" {
 		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
 	}
-	var history []llmtypes.MessageContent
-	history, err = api.chatHistoryForRead(registryOwner, record.SessionID)
-	if err != nil && strings.TrimSpace(record.WorkspacePath) != "" {
-		if saved, found, readErr := readRestoredChatHistoryPersistTargetForSession(registryOwner, record.SessionID, record.WorkspacePath); readErr == nil && found {
-			history, err = saved.History, nil
+	var (
+		history   []llmtypes.MessageContent
+		uiEvents  []chatHistoryTerminalUIEvent
+		createdAt time.Time
+		updatedAt time.Time
+	)
+	if raw, found := api.readServerChatJSONForTeamSearch(registryOwner, record.SessionID, record.WorkspacePath); found {
+		var saved struct {
+			History   []llmtypes.MessageContent    `json:"conversation_history"`
+			CreatedAt string                       `json:"created_at"`
+			UpdatedAt string                       `json:"updated_at"`
+			UIEvents  []chatHistoryTerminalUIEvent `json:"ui_events"`
+		}
+		if json.Unmarshal(raw, &saved) == nil {
+			history = saved.History
+			uiEvents = saved.UIEvents
+			createdAt = parseTeamSearchTimestamp(saved.CreatedAt)
+			updatedAt = parseTeamSearchTimestamp(saved.UpdatedAt)
 		}
 	}
-	if err != nil || len(history) == 0 {
-		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
+	if len(history) == 0 {
+		history, err = api.chatHistoryForRead(registryOwner, record.SessionID)
+		if err != nil && strings.TrimSpace(record.WorkspacePath) != "" {
+			if saved, found, readErr := readRestoredChatHistoryPersistTargetForSession(registryOwner, record.SessionID, record.WorkspacePath); readErr == nil && found {
+				history, err = saved.History, nil
+			}
+		}
+		if err != nil || len(history) == 0 {
+			return crewTeamChatLines{}, errCrewTeamNoSyncedChat
+		}
+	}
+	if createdAt.IsZero() {
+		createdAt = parseTeamSearchTimestamp(record.CreatedAt)
+	}
+	if updatedAt.IsZero() {
+		updatedAt = parseTeamSearchTimestamp(record.UpdatedAt)
 	}
 	lines := chatHistoryLines(history)
 	for i := range lines {
 		lines[i].Text = redaction.Text(lines[i].Text)
 	}
-	turns := crewTeamChatTurns(history, nil)
-	return crewTeamChatLines{lines: lines, turns: turns, used: crewTeamSearchNow()}, nil
+	times := buildServerChatHistoryTimes(history, uiEvents, createdAt, updatedAt)
+	turns := crewTeamChatTurns(history, times)
+	binding := crewOfflineBinding{
+		Provider:   "agentworks",
+		Session:    record.SessionID,
+		Attachment: firstNonEmptyTrimmed(record.ConversationID, record.SessionID),
+	}
+	return crewTeamChatLines{binding: binding, lines: lines, turns: turns, used: crewTeamSearchNow()}, nil
 }
 
 func crewTeamSearchScanMarkdown(source, date, content string, matcher *crewTeamSearchMatcher, personTokens []string, browse bool, maxHits int) []crewTeamSearchDocHit {

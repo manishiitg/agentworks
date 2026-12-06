@@ -118,14 +118,7 @@ func crewTeamCachedChatLines(t crewTeam, a crewTeamRegisteredAgent) (crewTeamCha
 			if c.revision == h.Revision {
 				return c, true, nil
 			}
-			if _, building := crewTeamChatBuilding.LoadOrStore(key, true); !building {
-				go func() {
-					defer crewTeamChatBuilding.Delete(key)
-					if _, err := buildCrewTeamChatLines(dir, b, h, key, time.Now()); err != nil {
-						log.Printf("[TEAM_CHAT_READ] project=%s agent=%s event=refresh_failed error=%q", t.ProjectID, a.ID, err.Error())
-					}
-				}()
-			}
+			scheduleCrewTeamChatRefresh(t.ProjectID, a.ID, dir, b, h, key, true)
 			c.partial = true
 			return c, true, nil
 		}
@@ -163,26 +156,75 @@ func crewTeamSyncedChatLines(t crewTeam, a crewTeamRegisteredAgent) (crewTeamCha
 			}
 			// An active agent syncs every few seconds and numbering a large chat takes tens of seconds, so a read
 			// rebuilt on every sync timed out (#4839). Answer from the last copy, marked as missing the newest
-			// messages, while the newer one is numbered in the background.
-			if _, building := crewTeamChatBuilding.LoadOrStore(key, true); !building {
-				go func() {
-					defer crewTeamChatBuilding.Delete(key)
-					if _, err := buildCrewTeamChatLines(dir, b, h, key, time.Now()); err != nil {
-						log.Printf("[TEAM_CHAT_READ] project=%s agent=%s event=refresh_failed error=%q", t.ProjectID, a.ID, err.Error())
-					}
-				}()
-			}
+			// messages, while the newer one is numbered in the background under the bounded warm pool.
+			scheduleCrewTeamChatRefresh(t.ProjectID, a.ID, dir, b, h, key, true)
 			c.partial = true
 			return c, nil
 		}
 	}
-	return buildCrewTeamChatLines(dir, b, h, key, now)
+	return buildCrewTeamChatLines(dir, b, h, key, now, false)
 }
 
 // crewTeamChatBuilding marks a chat whose newer copy is being numbered in the background, so reads start only one.
 var crewTeamChatBuilding sync.Map
 
-func buildCrewTeamChatLines(dir string, b crewOfflineBinding, h crewOfflineHistory, key string, now time.Time) (crewTeamChatLines, error) {
+// scheduleCrewTeamChatRefresh rebuilds a stale cached chat in the background on the shared 2-slot
+// crewTeamSearchWarmSlots pool (#6035). When preserveUsed is true, the existing cache entry's `used`
+// timestamp is kept untouched (and if evicted while waiting, the rebuilt copy is discarded) so
+// #3577 idle eviction still drops chats that nobody is reading.
+func scheduleCrewTeamChatRefresh(project, agentID, dir string, b crewOfflineBinding, h crewOfflineHistory, key string, preserveUsed bool) {
+	if _, building := crewTeamChatBuilding.LoadOrStore(key, true); building {
+		return
+	}
+	go func() {
+		defer crewTeamChatBuilding.Delete(key)
+		crewTeamSearchWarmSlots <- struct{}{}
+		defer func() { <-crewTeamSearchWarmSlots }()
+		if preserveUsed {
+			cached, ok := crewTeamChatLineCache.Load(key)
+			if !ok {
+				return
+			}
+			if c := cached.(crewTeamChatLines); !sameCrewOfflineSource(c.binding, b) || c.revision == h.Revision || time.Since(c.used) > crewTeamChatCacheIdle {
+				return
+			}
+		}
+		if _, err := buildCrewTeamChatLines(dir, b, h, key, time.Now(), preserveUsed); err != nil {
+			log.Printf("[TEAM_CHAT_READ] project=%s agent=%s event=refresh_failed error=%q", project, agentID, err.Error())
+		}
+	}()
+}
+
+// crewTeamSearchRefreshIfWarm refreshes a synced chat after an offline-copy commit ONLY if it is
+// already warm in crewTeamChatLineCache and not idle-expired, without refreshing `used` (#6035).
+func crewTeamSearchRefreshIfWarm(t crewTeam, a crewTeamRegisteredAgent) {
+	key := t.ProjectID + "\x00" + a.ID
+	cached, ok := crewTeamChatLineCache.Load(key)
+	if !ok {
+		return
+	}
+	c := cached.(crewTeamChatLines)
+	now := time.Now()
+	if now.Sub(c.used) > crewTeamChatCacheIdle {
+		crewTeamChatLineCache.Delete(key)
+		return
+	}
+	b, ok := crewOfflineRowBinding(t, a)
+	if !ok || !sameCrewOfflineSource(c.binding, b) {
+		return
+	}
+	dir, err := crewOfflineDirectory(t.ProjectID, a.ID)
+	if err != nil {
+		return
+	}
+	h, err := readCrewOfflineHistory(dir, b)
+	if err != nil || h.Revision == 0 || h.Offset <= 0 || c.revision == h.Revision {
+		return
+	}
+	scheduleCrewTeamChatRefresh(t.ProjectID, a.ID, dir, b, h, key, true)
+}
+
+func buildCrewTeamChatLines(dir string, b crewOfflineBinding, h crewOfflineHistory, key string, now time.Time, preserveUsed bool) (crewTeamChatLines, error) {
 	stage, err := os.MkdirTemp(dir, "read-")
 	if err != nil {
 		return crewTeamChatLines{}, err
@@ -223,7 +265,16 @@ func buildCrewTeamChatLines(dir string, b crewOfflineBinding, h crewOfflineHisto
 	for i := range lines {
 		lines[i].Text = redaction.Text(lines[i].Text)
 	}
-	c := crewTeamChatLines{binding: b, revision: h.Revision, lines: lines, turns: crewTeamChatTurns(history, times), partial: h.Offset != h.SourceSize, trimmed: out.dropped, used: now}
+	used := now
+	if preserveUsed {
+		existing, ok := crewTeamChatLineCache.Load(key)
+		if !ok {
+			// Evicted while rebuilding; do not re-populate an idle entry (#3577, #6035).
+			return crewTeamChatLines{binding: b, revision: h.Revision, lines: lines, turns: crewTeamChatTurns(history, times), partial: h.Offset != h.SourceSize, trimmed: out.dropped, used: now}, nil
+		}
+		used = existing.(crewTeamChatLines).used
+	}
+	c := crewTeamChatLines{binding: b, revision: h.Revision, lines: lines, turns: crewTeamChatTurns(history, times), partial: h.Offset != h.SourceSize, trimmed: out.dropped, used: used}
 	crewTeamChatLineCache.Store(key, c)
 	return c, nil
 }
@@ -471,7 +522,7 @@ func recordCrewTeamChatRead(t crewTeam, a crewTeamRegisteredAgent, b crewOffline
 
 // recordCrewTeamChatReadLocked is recordCrewTeamChatRead for a caller that already holds the Team record lock (a fork).
 func recordCrewTeamChatReadLocked(t crewTeam, a crewTeamRegisteredAgent, b crewOfflineBinding, reader, what, saw string) {
-	dir, err := crewOfflineDirectory(t.ProjectID, a.ID)
+	dir, err := crewOfflineWritableDirectory(t.ProjectID, a.ID)
 	if err == nil {
 		err = appendCrewOfflineReturn(t.ProjectID, a.ID, dir, b, crewOfflineReturnedAnswer{ID: "read-" + uuid.NewString(), At: time.Now().UTC(), Asker: reader, Name: crewPersonShortName(reader), Question: what, Answer: saw})
 	}
