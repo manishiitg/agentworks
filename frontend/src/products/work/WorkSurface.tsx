@@ -2011,17 +2011,18 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [routeSuppliedView, setPanelOpen])
 
   useLayoutEffect(() => {
-    const initialTarget = initialRouteView.current?.id === selected?.id ? initialRouteView.current.target : undefined
+    const initialRoute = initialRouteView.current
+    const matchingRoute = initialRoute && initialRoute.id === selected?.id ? initialRoute : null
     const nextView = resolveWorkInitialView({
-      routeLink: routeSuppliedView ? { view: routeSuppliedView, target: initialTarget } : null,
+      routeLink: routeSuppliedView ? { view: routeSuppliedView, target: matchingRoute?.target } : null,
       defaultView: product.defaultView,
       isRunMode: isWorkSessionRun(selected),
       reload: Boolean(pageReloadRef.current),
     })
     // The captured link view is spent once applied (and is keyed to its
     // project), so switching projects never reapplies an old ?view.
-    if (initialRouteView.current?.id === selected?.id) {
-      if (initialRouteView.current?.target) setWorkspaceViewTarget('mcp', initialRouteView.current.target)
+    if (matchingRoute) {
+      if (matchingRoute.target) setWorkspaceViewTarget('mcp', matchingRoute.target)
       initialRouteView.current = null
     }
     setWorkspaceView(nextView)
