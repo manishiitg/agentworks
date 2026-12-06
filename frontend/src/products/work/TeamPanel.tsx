@@ -58,7 +58,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
  useEffect(()=>{setQuery('')},[scope,view])
 
  const rows=agents.filter(row=>!row.mine)
- const pairChats=rows.filter(row=>row.can_pair_write).sort((a,b)=>Number(b.online)-Number(a.online)||Number(working(b))-Number(working(a))||a.name.localeCompare(b.name))
+ const pairChats=rows.filter(row=>row.can_pair_write&&!row.in_chat).sort((a,b)=>Number(b.online)-Number(a.online)||Number(working(b))-Number(working(a))||a.name.localeCompare(b.name))
  const pairLiveCount=pairChats.filter(row=>row.online).length
  const busy=rows.filter(row=>working(row))
  const selectedUser=people.find(person=>person.user_id===selectedPerson&&person.note!=='invited')
