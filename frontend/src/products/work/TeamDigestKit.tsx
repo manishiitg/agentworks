@@ -204,7 +204,7 @@ export function TeamDigestScheduleEditor({
         )}
         <div className="flex flex-wrap items-baseline justify-between gap-2 py-1.5">
           <dt className="text-muted-foreground">Writes</dt>
-          <dd className="text-right text-foreground">Team summary · team/DECISIONS.md · team/KNOWLEDGE.md</dd>
+          <dd className="text-right text-foreground">Team summary (team/digests/&lt;date&gt;.md)</dd>
         </div>
         {placement.paid_by && (
           <div className="flex flex-wrap items-baseline justify-between gap-2 py-1.5">

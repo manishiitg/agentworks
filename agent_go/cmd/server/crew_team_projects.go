@@ -419,7 +419,7 @@ func (b crewTeamLocal) removeCrewTeamProjectFiles() (removed, kept int) {
 			_ = os.Remove(dirs[i]) // only empty folders go
 		}
 	}
-	for _, rel := range []string{crewTeamInstructionsFile, crewTeamDecisionsFile, crewTeamKnowledgeFile, crewTeamDigestInstructionsFile} {
+	for _, rel := range []string{crewTeamInstructionsFile, crewTeamDigestInstructionsFile} {
 		path := filepath.Join(b.Root, filepath.FromSlash(rel))
 		if info, err := os.Lstat(path); err == nil {
 			if unchanged(rel, info) && os.Remove(path) == nil {

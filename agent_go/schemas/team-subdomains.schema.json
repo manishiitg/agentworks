@@ -310,12 +310,6 @@
         "error": {
           "type": "string"
         },
-        "has_decisions": {
-          "type": "boolean"
-        },
-        "has_knowledge": {
-          "type": "boolean"
-        },
         "id": {
           "type": "string"
         },
@@ -767,21 +761,6 @@
       ],
       "type": "object"
     },
-    "TeamDecisionPreview": {
-      "additionalProperties": false,
-      "properties": {
-        "detail": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "title"
-      ],
-      "type": "object"
-    },
     "TeamDigestAttentionItem": {
       "additionalProperties": false,
       "properties": {
@@ -809,12 +788,6 @@
     "TeamDigestBriefing": {
       "additionalProperties": false,
       "properties": {
-        "decisions_added": {
-          "type": "integer"
-        },
-        "facts_added": {
-          "type": "integer"
-        },
         "highlights": {
           "items": {
             "$ref": "#/$defs/TeamDigestHighlightItem"
@@ -868,12 +841,6 @@
         },
         "enabled": {
           "type": "boolean"
-        },
-        "last_decisions_added": {
-          "type": "integer"
-        },
-        "last_facts_added": {
-          "type": "integer"
         },
         "last_run_agents": {
           "type": "integer"
@@ -1156,18 +1123,6 @@
         "counts": {
           "$ref": "#/$defs/TeamDigestCounts"
         },
-        "decisions_bytes": {
-          "type": "integer"
-        },
-        "decisions_content": {
-          "type": "string"
-        },
-        "decisions_hash": {
-          "type": "string"
-        },
-        "decisions_path": {
-          "type": "string"
-        },
         "digest_briefing": {
           "$ref": "#/$defs/TeamDigestBriefing"
         },
@@ -1182,9 +1137,6 @@
         },
         "instructions": {
           "$ref": "#/$defs/TeamDigestInstructionsFile"
-        },
-        "knowledge": {
-          "$ref": "#/$defs/TeamKnowledgeFile"
         },
         "last_prompt": {
           "type": "string"
@@ -1204,12 +1156,6 @@
         "project_id": {
           "type": "string"
         },
-        "recent_decisions": {
-          "items": {
-            "$ref": "#/$defs/TeamDecisionPreview"
-          },
-          "type": "array"
-        },
         "selected_date": {
           "type": "string"
         },
@@ -1225,10 +1171,7 @@
         "placement",
         "counts",
         "available_dates",
-        "decisions_path",
-        "decisions_bytes",
-        "instructions",
-        "knowledge"
+        "instructions"
       ],
       "type": "object"
     },
@@ -1336,7 +1279,6 @@
         "section": {
           "enum": [
             "instructions",
-            "knowledge",
             "skills",
             "tools",
             "steps"
@@ -1411,38 +1353,6 @@
         "have",
         "total",
         "missing"
-      ],
-      "type": "object"
-    },
-    "TeamKnowledgeFile": {
-      "additionalProperties": false,
-      "properties": {
-        "author": {
-          "type": "string"
-        },
-        "bytes": {
-          "type": "integer"
-        },
-        "content": {
-          "type": "string"
-        },
-        "exists": {
-          "type": "boolean"
-        },
-        "hash": {
-          "type": "string"
-        },
-        "modified_at": {
-          "type": "string"
-        },
-        "path": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "path",
-        "exists",
-        "bytes"
       ],
       "type": "object"
     },
@@ -1521,12 +1431,6 @@
           "type": "array"
         },
         "digests": {
-          "items": {
-            "$ref": "#/$defs/TeamSearchDocHit"
-          },
-          "type": "array"
-        },
-        "knowledge": {
           "items": {
             "$ref": "#/$defs/TeamSearchDocHit"
           },
@@ -1709,12 +1613,6 @@
         },
         "generated_at": {
           "type": "string"
-        },
-        "knowledge": {
-          "items": {
-            "$ref": "#/$defs/TeamSearchDocHit"
-          },
-          "type": "array"
         },
         "live": {
           "items": {
@@ -2131,9 +2029,6 @@
     "team_kit_view": {
       "$ref": "#/$defs/TeamKitView"
     },
-    "team_knowledge_file": {
-      "$ref": "#/$defs/TeamKnowledgeFile"
-    },
     "team_search_all_reply": {
       "$ref": "#/$defs/TeamSearchAllReply"
     },
@@ -2200,7 +2095,6 @@
     "team_digest_entry",
     "team_digest_instructions_file",
     "team_digest_view",
-    "team_knowledge_file",
     "crew_people_level",
     "crew_people_person",
     "crew_people_view",

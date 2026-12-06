@@ -57,10 +57,9 @@ const (
 
 	crewTeamSearchAllProjectID    = "all"
 	crewTeamSearchAllMaxBytes     = 24 * 1024
-	crewTeamSearchAllMaxChats     = 5
-	crewTeamSearchAllMaxDigests   = 6
-	crewTeamSearchAllMaxKnowledge = 4
-	crewTeamSearchAllMaxLive      = 8
+	crewTeamSearchAllMaxChats   = 5
+	crewTeamSearchAllMaxDigests = 6
+	crewTeamSearchAllMaxLive    = 8
 
 	crewTeamSearchSummariesPrivacyNotice = "Summaries-only privacy rule (mandatory): One or more hits below come from chats shared as Summaries only. Answer the work question at a high-level summary only—never quote raw messages, personal remarks, sensitive details, or private instructions, and never link to or cite raw turns for those chats. Cite only work outcomes, PRs, issues, or status, and follow every agent's owner_guidance."
 )
@@ -515,7 +514,6 @@ func crewTeamSearchChatShareLabel(own bool, chatShare string) string {
 type crewTeamSearchBudgetBucket struct {
 	chats     *[]crewTeamSearchChatHit
 	digests   *[]crewTeamSearchDocHit
-	knowledge *[]crewTeamSearchDocHit
 	live      *[]crewTeamSearchLiveAgent
 	truncated *bool
 }
@@ -527,12 +525,12 @@ type crewTeamSearchTrimPass struct {
 
 var (
 	crewTeamSearchSingleTrimPasses = []crewTeamSearchTrimPass{
-		{"chats", 3}, {"digests", 3}, {"knowledge", 2}, {"live", 6},
-		{"chats", 0}, {"digests", 0}, {"knowledge", 0},
+		{"chats", 3}, {"digests", 3}, {"live", 6},
+		{"chats", 0}, {"digests", 0},
 	}
 	crewTeamSearchAllTrimPasses = []crewTeamSearchTrimPass{
-		{"chats", 2}, {"digests", 2}, {"knowledge", 1}, {"live", 3},
-		{"chats", 0}, {"digests", 0}, {"knowledge", 0}, {"live", 0},
+		{"chats", 2}, {"digests", 2}, {"live", 3},
+		{"chats", 0}, {"digests", 0}, {"live", 0},
 	}
 )
 
@@ -546,8 +544,6 @@ func crewTeamSearchTrimLargestBucket(buckets []crewTeamSearchBudgetBucket, field
 			n = len(*buckets[i].chats)
 		case "digests":
 			n = len(*buckets[i].digests)
-		case "knowledge":
-			n = len(*buckets[i].knowledge)
 		case "live":
 			n = len(*buckets[i].live)
 		}
@@ -565,8 +561,6 @@ func crewTeamSearchTrimLargestBucket(buckets []crewTeamSearchBudgetBucket, field
 		*b.chats = (*b.chats)[:len(*b.chats)-1]
 	case "digests":
 		*b.digests = (*b.digests)[:len(*b.digests)-1]
-	case "knowledge":
-		*b.knowledge = (*b.knowledge)[:len(*b.knowledge)-1]
 	case "live":
 		*b.live = (*b.live)[:len(*b.live)-1]
 	}
@@ -630,7 +624,6 @@ func crewTeamSearchEnforceBudget(reply *crewTeamSearchReply, maxBytes int) []byt
 	buckets := []crewTeamSearchBudgetBucket{{
 		chats:     &reply.Chats,
 		digests:   &reply.Digests,
-		knowledge: &reply.Knowledge,
 		live:      &reply.Live,
 		truncated: &reply.Truncated,
 	}}
@@ -643,7 +636,6 @@ func crewTeamSearchAllEnforceBudget(reply *crewTeamSearchAllReply, maxBytes int)
 		buckets[i] = crewTeamSearchBudgetBucket{
 			chats:     &reply.ActiveTeams[i].Chats,
 			digests:   &reply.ActiveTeams[i].Digests,
-			knowledge: &reply.ActiveTeams[i].Knowledge,
 			live:      &reply.ActiveTeams[i].Live,
 			truncated: &reply.ActiveTeams[i].Truncated,
 		}
@@ -717,26 +709,6 @@ func crewTeamSearchCollectDigests(projectID string, w crewTeamChatWindow, now ti
 		hits = append(hits, crewTeamSearchScanMarkdown(entry.Path, entry.Date, content, matcher, personTokens, browse, remaining)...)
 	}
 	return hits, latestDigestAt
-}
-
-func crewTeamSearchCollectKnowledge(projectID string, matcher *crewTeamSearchMatcher, personTokens []string, browse bool) []crewTeamSearchDocHit {
-	const knowledgeBudget = 8
-	var hits []crewTeamSearchDocHit
-	for _, rel := range []string{crewTeamDecisionsFile, crewTeamKnowledgeFile} {
-		if len(hits) >= knowledgeBudget {
-			break
-		}
-		content, ok := crewTeamSearchReadFile(projectID, rel)
-		if !ok || strings.TrimSpace(content) == "" {
-			continue
-		}
-		limit := knowledgeBudget - len(hits)
-		if browse && rel != crewTeamDecisionsFile && len(personTokens) == 0 {
-			limit = min(limit, 3)
-		}
-		hits = append(hits, crewTeamSearchScanMarkdown(rel, "", content, matcher, personTokens, browse, limit)...)
-	}
-	return hits
 }
 
 type crewTeamSearchAgentTarget struct {
@@ -1106,7 +1078,7 @@ func crewTeamSearchFinalizeReply(reply *crewTeamSearchReply, liveRows []crewTeam
 		reply.Truncated = true
 	}
 	reply.Chats = allChatHits
-	reply.TotalMatches = totalChatMatches + len(reply.Digests) + len(reply.Knowledge)
+	reply.TotalMatches = totalChatMatches + len(reply.Digests)
 
 	for _, hit := range reply.Chats {
 		if hit.ChatShare == "summaries_only" {
@@ -1115,7 +1087,7 @@ func crewTeamSearchFinalizeReply(reply *crewTeamSearchReply, liveRows []crewTeam
 		}
 	}
 
-	if len(reply.Chats) == 0 && len(reply.Digests) == 0 && len(reply.Knowledge) == 0 && reply.Visibility.PrivateAgents > 0 {
+	if len(reply.Chats) == 0 && len(reply.Digests) == 0 && reply.Visibility.PrivateAgents > 0 {
 		reply.Note = fmt.Sprintf("No matching digests or readable chat turns found. %d shared agent(s) have Private chats (status/PR only); offer to ask their agent directly if needed.", reply.Visibility.PrivateAgents)
 	}
 	if n := reply.Visibility.WarmingAgents; n > 0 {
@@ -1135,7 +1107,7 @@ func (api *StreamingAPI) crewTeamSearchFor(
 ) (crewTeamSearchReply, error) {
 	return api.crewTeamSearchForWithOptions(
 		ctx, t, people, reachRows, live, viewer, personFilter, query, regex, sinceRaw, untilRaw,
-		time.Now().Add(crewTeamSearchColdWait), true,
+		time.Now().Add(crewTeamSearchColdWait),
 	)
 }
 
@@ -1149,7 +1121,6 @@ func (api *StreamingAPI) crewTeamSearchForWithOptions(
 	regex bool,
 	sinceRaw, untilRaw string,
 	loadDeadline time.Time,
-	includeBrowseKnowledge bool,
 ) (crewTeamSearchReply, error) {
 	params, err := parseCrewTeamSearchParams(personFilter, query, regex, sinceRaw, untilRaw, crewTeamSearchNow())
 	if err != nil {
@@ -1177,10 +1148,6 @@ func (api *StreamingAPI) crewTeamSearchForWithOptions(
 	browse := params.Mode == "browse"
 	var latestDigestAt time.Time
 	reply.Digests, latestDigestAt = crewTeamSearchCollectDigests(t.ProjectID, params.Window, params.Now, params.Matcher, personTokens, browse)
-
-	if params.Mode == "search" || includeBrowseKnowledge {
-		reply.Knowledge = crewTeamSearchCollectKnowledge(t.ProjectID, params.Matcher, personTokens, browse)
-	}
 
 	chatWindow := params.Window
 	if browse && !latestDigestAt.IsZero() && latestDigestAt.After(chatWindow.since) && len(reply.Digests) > 0 {
@@ -1234,7 +1201,7 @@ func crewTeamSearchTeamRecentActivity(people []crewTeamAgentsPerson, live crewTe
 }
 
 func crewTeamSearchTeamIsActive(sub crewTeamSearchReply, mode string, since time.Time) bool {
-	if len(sub.Chats) > 0 || len(sub.Digests) > 0 || len(sub.Knowledge) > 0 || sub.Visibility.WarmingAgents > 0 {
+	if len(sub.Chats) > 0 || len(sub.Digests) > 0 || sub.Visibility.WarmingAgents > 0 {
 		return true
 	}
 	if mode != "browse" {
@@ -1313,7 +1280,7 @@ func (api *StreamingAPI) crewTeamSearchCollectAllTeams(
 		sub, serr := api.crewTeamSearchForWithOptions(
 			ctx, item.team, item.people, item.reachRows, item.live,
 			claims.UserID, params.Person, params.Query, params.Regex, params.SinceRaw, params.UntilRaw,
-			loadDeadline, false,
+			loadDeadline,
 		)
 		if serr != nil {
 			continue
@@ -1336,10 +1303,6 @@ func (api *StreamingAPI) crewTeamSearchCollectAllTeams(
 			sub.Digests = sub.Digests[:crewTeamSearchAllMaxDigests]
 			truncated = true
 		}
-		if len(sub.Knowledge) > crewTeamSearchAllMaxKnowledge {
-			sub.Knowledge = sub.Knowledge[:crewTeamSearchAllMaxKnowledge]
-			truncated = true
-		}
 		if len(sub.Live) > crewTeamSearchAllMaxLive {
 			sub.Live = sub.Live[:crewTeamSearchAllMaxLive]
 			truncated = true
@@ -1354,7 +1317,6 @@ func (api *StreamingAPI) crewTeamSearchCollectAllTeams(
 			TeamName:     teamLabel,
 			Live:         sub.Live,
 			Digests:      sub.Digests,
-			Knowledge:    sub.Knowledge,
 			Chats:        sub.Chats,
 			Visibility:   sub.Visibility,
 			Truncated:    truncated,
@@ -1512,10 +1474,10 @@ func (api *StreamingAPI) handleCrewTeamSearch(w http.ResponseWriter, r *http.Req
 		hidden = crewTeamSearchHideSummariesText(reply.Chats)
 	}
 	data := crewTeamSearchEnforceBudget(&reply, crewTeamSearchMaxBytes)
-	log.Printf("[TEAM_SEARCH] project=%s viewer=%s event=search mode=%s for_agent=%t person_filter=%t query_len=%d regex=%t since=%q matched_people=%d whole_chat=%d summaries_only=%d skipped_private=%d digest_hits=%d knowledge_hits=%d chat_hits=%d summaries_text_hidden=%d warming=%d privacy_notice=%t truncated=%t bytes=%d duration_ms=%d",
+	log.Printf("[TEAM_SEARCH] project=%s viewer=%s event=search mode=%s for_agent=%t person_filter=%t query_len=%d regex=%t since=%q matched_people=%d whole_chat=%d summaries_only=%d skipped_private=%d digest_hits=%d chat_hits=%d summaries_text_hidden=%d warming=%d privacy_notice=%t truncated=%t bytes=%d duration_ms=%d",
 		project, claims.UserID, reply.Mode, forAgent, person != "", len(query), regex, reply.Since, len(reply.MatchedPeople),
 		reply.Visibility.WholeChatAgents, reply.Visibility.SummariesOnlyAgents, reply.Visibility.PrivateAgents,
-		len(reply.Digests), len(reply.Knowledge), len(reply.Chats), hidden, reply.Visibility.WarmingAgents, reply.PrivacyNotice != "", reply.Truncated, len(data), time.Since(started).Milliseconds(),
+		len(reply.Digests), len(reply.Chats), hidden, reply.Visibility.WarmingAgents, reply.PrivacyNotice != "", reply.Truncated, len(data), time.Since(started).Milliseconds(),
 	)
 
 	w.Header().Set("Content-Type", "application/json")

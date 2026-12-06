@@ -219,8 +219,6 @@ type TeamAskTeamRun struct {
 	MessageID          string   `json:"message_id,omitempty"`
 	DigestsIncluded    int      `json:"digests_included"`
 	DigestDates        []string `json:"digest_dates,omitempty"`
-	HasDecisions       bool     `json:"has_decisions,omitempty"`
-	HasKnowledge       bool     `json:"has_knowledge,omitempty"`
 	WholeChatAgents    int      `json:"whole_chat_agents"`
 	SummariesOnlyCount int      `json:"summaries_only_count"`
 	PrivateCount       int      `json:"private_count"`
@@ -265,8 +263,6 @@ type TeamDigestConfig struct {
 	LastRunStatus      string            `json:"last_run_status,omitempty"`
 	LastRunAgents      int               `json:"last_run_agents,omitempty"`
 	LastRunTurns       int               `json:"last_run_turns,omitempty"`
-	LastDecisionsAdded int               `json:"last_decisions_added,omitempty"`
-	LastFactsAdded     int               `json:"last_facts_added,omitempty"`
 	LastRunDurationMs  int64             `json:"last_run_duration_ms,omitempty"`
 	LastRunError       string            `json:"last_run_error,omitempty"`
 	ActiveRunID        string            `json:"active_run_id,omitempty"`
@@ -314,16 +310,6 @@ type TeamDigestInstructionsFile struct {
 	Content   string `json:"content,omitempty"`
 }
 
-type TeamKnowledgeFile struct {
-	Path       string `json:"path"`
-	Exists     bool   `json:"exists"`
-	Bytes      int    `json:"bytes"`
-	Hash       string `json:"hash,omitempty"`
-	Author     string `json:"author,omitempty"`
-	ModifiedAt string `json:"modified_at,omitempty"`
-	Content    string `json:"content,omitempty"`
-}
-
 type TeamDigestLink struct {
 	Label string `json:"label"`
 	URL   string `json:"url"`
@@ -359,37 +345,24 @@ type TeamDigestBriefing struct {
 	NeedsAttention []TeamDigestAttentionItem `json:"needs_attention,omitempty"`
 	Highlights     []TeamDigestHighlightItem `json:"highlights,omitempty"`
 	People         []TeamDigestPersonSection `json:"people,omitempty"`
-	DecisionsAdded int                       `json:"decisions_added,omitempty"`
-	FactsAdded     int                       `json:"facts_added,omitempty"`
-}
-
-type TeamDecisionPreview struct {
-	Title  string `json:"title"`
-	Detail string `json:"detail,omitempty"`
 }
 
 type TeamDigestView struct {
-	ProjectID        string                     `json:"project_id"`
-	TeamName         string                     `json:"team_name"`
-	GeneratedAt      string                     `json:"generated_at"`
-	Config           TeamDigestConfig           `json:"config"`
-	Placement        TeamDigestPlacement        `json:"placement"`
-	Counts           TeamDigestCounts           `json:"counts"`
-	SelectedDate     string                     `json:"selected_date,omitempty"`
-	DigestPath       string                     `json:"digest_path,omitempty"`
-	DigestContent    string                     `json:"digest_content,omitempty"`
-	DigestBriefing   *TeamDigestBriefing        `json:"digest_briefing,omitempty"`
-	AvailableDates   []TeamDigestEntry          `json:"available_dates"`
-	DecisionsPath    string                     `json:"decisions_path"`
-	DecisionsContent string                     `json:"decisions_content,omitempty"`
-	DecisionsBytes   int                        `json:"decisions_bytes"`
-	DecisionsHash    string                     `json:"decisions_hash,omitempty"`
-	RecentDecisions  []TeamDecisionPreview      `json:"recent_decisions,omitempty"`
-	Instructions     TeamDigestInstructionsFile `json:"instructions"`
-	Knowledge        TeamKnowledgeFile          `json:"knowledge"`
-	OwnAgents        []TeamCatchUpOwnAgent      `json:"own_agents,omitempty"`
-	LastPrompt       string                     `json:"last_prompt,omitempty"`
-	Next             string                     `json:"next,omitempty"`
+	ProjectID      string                     `json:"project_id"`
+	TeamName       string                     `json:"team_name"`
+	GeneratedAt    string                     `json:"generated_at"`
+	Config         TeamDigestConfig           `json:"config"`
+	Placement      TeamDigestPlacement        `json:"placement"`
+	Counts         TeamDigestCounts           `json:"counts"`
+	SelectedDate   string                     `json:"selected_date,omitempty"`
+	DigestPath     string                     `json:"digest_path,omitempty"`
+	DigestContent  string                     `json:"digest_content,omitempty"`
+	DigestBriefing *TeamDigestBriefing        `json:"digest_briefing,omitempty"`
+	AvailableDates []TeamDigestEntry          `json:"available_dates"`
+	Instructions   TeamDigestInstructionsFile `json:"instructions"`
+	OwnAgents      []TeamCatchUpOwnAgent      `json:"own_agents,omitempty"`
+	LastPrompt     string                     `json:"last_prompt,omitempty"`
+	Next           string                     `json:"next,omitempty"`
 }
 
 // --- Crew People ---
@@ -540,7 +513,7 @@ type TeamKitHas struct {
 }
 
 type TeamKitItem struct {
-	Section  string       `json:"section" jsonschema:"enum=instructions,enum=knowledge,enum=skills,enum=tools,enum=steps"`
+	Section  string       `json:"section" jsonschema:"enum=instructions,enum=skills,enum=tools,enum=steps"`
 	Kind     string       `json:"kind"`
 	ID       string       `json:"id"`
 	Name     string       `json:"name"`
@@ -623,7 +596,6 @@ type TeamSearchReply struct {
 	MatchedPeople []string              `json:"matched_people,omitempty"`
 	Live          []TeamSearchLiveAgent `json:"live,omitempty"`
 	Digests       []TeamSearchDocHit    `json:"digests,omitempty"`
-	Knowledge     []TeamSearchDocHit    `json:"knowledge,omitempty"`
 	Chats         []TeamSearchChatHit   `json:"chats,omitempty"`
 	Visibility    TeamSearchVisibility  `json:"visibility"`
 	PrivacyNotice string                `json:"privacy_notice,omitempty"`
@@ -637,7 +609,6 @@ type TeamSearchAllTeam struct {
 	TeamName     string                `json:"team_name"`
 	Live         []TeamSearchLiveAgent `json:"live,omitempty"`
 	Digests      []TeamSearchDocHit    `json:"digests,omitempty"`
-	Knowledge    []TeamSearchDocHit    `json:"knowledge,omitempty"`
 	Chats        []TeamSearchChatHit   `json:"chats,omitempty"`
 	Visibility   TeamSearchVisibility  `json:"visibility"`
 	Truncated    bool                  `json:"truncated,omitempty"`
@@ -684,7 +655,6 @@ type TeamSubdomainsSchema struct {
 	TeamDigestEntry            TeamDigestEntry            `json:"team_digest_entry"`
 	TeamDigestInstructionsFile TeamDigestInstructionsFile `json:"team_digest_instructions_file"`
 	TeamDigestView             TeamDigestView             `json:"team_digest_view"`
-	TeamKnowledgeFile          TeamKnowledgeFile          `json:"team_knowledge_file"`
 	CrewPeopleLevel            CrewPeopleLevel            `json:"crew_people_level"`
 	CrewPeoplePerson           CrewPeoplePerson           `json:"crew_people_person"`
 	CrewPeopleView             CrewPeopleView             `json:"crew_people_view"`

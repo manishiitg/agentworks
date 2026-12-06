@@ -458,7 +458,7 @@ func TestTeamPromptsFitOneAgentMessage(t *testing.T) {
 		}
 		collected = append(collected, dp)
 	}
-	digest := buildCrewTeamDigestPrompt(crewTeam{ProjectID: "proj-digest-size", Name: "Team"}, "2026-12-01", now.Add(-24*time.Hour), now, nil, collected, strings.Repeat("## decision\n", 600), strings.Repeat("- fact\n", 2000))
+	digest := buildCrewTeamDigestPrompt(crewTeam{ProjectID: "proj-digest-size", Name: "Team"}, "2026-12-01", now.Add(-24*time.Hour), now, nil, collected)
 	if n := utf8.RuneCountInString(digest); n > codeChatMessageMaxRune {
 		t.Fatalf("digest prompt is %d runes; the runner message limit is %d", n, codeChatMessageMaxRune)
 	}

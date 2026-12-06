@@ -80,30 +80,6 @@ func resolveRootProjectInstructions(ctx context.Context, user, folder string, pu
 				}
 			}
 		}
-		// Team knowledge pointer (#5220): instead of injecting a shared memory file on every turn, give agents one
-		// short pointer line to team/DECISIONS.md and team/KNOWLEDGE.md so they read them when relevant.
-		inTeam := found
-		if IsLocalMode() {
-			if !inTeam {
-				if _, dFound, err := read(projectinstructions.TeamDecisionsFileName); err == nil && dFound {
-					inTeam = true
-				} else if _, kFound, err := read(projectinstructions.TeamKnowledgeFileName); err == nil && kFound {
-					inTeam = true
-				}
-			}
-		} else if project := crewPanelProjectForPath(folder); project != "" {
-			if t, err := readCrewTeam(project); err == nil && t.On {
-				inTeam = true
-			}
-		}
-		if inTeam {
-			pointer := projectinstructions.TeamKnowledgePointer()
-			result.Section = strings.TrimSpace(result.Section + "\n\n" + pointer)
-			result.Key += ":team-knowledge"
-			if previous, loaded := projectInstructionLogKeys.Swap(resourceRoot+":team-knowledge", "on"); !loaded || previous != "on" {
-				log.Printf("[TEAM_KNOWLEDGE] workspace=%q event=pointer_applied", resourceRoot)
-			}
-		}
 	}
 	var summary strings.Builder
 	for _, file := range result.Files {

@@ -120,9 +120,6 @@ export function TeamDigestBriefing({
 
   const agentsCount = config?.last_run_agents || activeAgentsFallback
   const turnsCount = config?.last_run_turns || 0
-  const decisionsCount = briefing.decisions_added ?? config?.last_decisions_added ?? 0
-  const factsCount = briefing.facts_added ?? config?.last_facts_added ?? 0
-  const capturedTotal = decisionsCount + factsCount
 
   const isPersonOpen = (p: TeamDigestPersonSection, idx: number) => {
     if (p.name in expandedPeople) return expandedPeople[p.name]
@@ -131,8 +128,8 @@ export function TeamDigestBriefing({
 
   return (
     <div className="space-y-4">
-      {/* 4-Tile KPI Pulse Strip */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4" aria-label="Team summary highlights">
+      {/* 3-Tile KPI Pulse Strip */}
+      <div className="grid grid-cols-3 gap-2.5" aria-label="Team summary highlights">
         <div
           className={`rounded-xl border px-3 py-2.5 ${
             needsAttention.length > 0
@@ -186,18 +183,6 @@ export function TeamDigestBriefing({
           </div>
           <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
             {turnsCount > 0 ? `${turnsCount} turns` : `${personSections.length || people.length} teammates`}
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-border bg-muted/25 px-3 py-2.5">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Captured
-          </div>
-          <div className="mt-0.5 text-lg font-bold leading-tight text-foreground">
-            {capturedTotal > 0 ? `+${capturedTotal}` : '0'}
-          </div>
-          <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
-            {decisionsCount} {decisionsCount === 1 ? 'decision' : 'decisions'} · {factsCount} {factsCount === 1 ? 'fact' : 'facts'}
           </div>
         </div>
       </div>

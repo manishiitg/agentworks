@@ -38,8 +38,6 @@ type crewTeamSetup struct {
 func crewTeamSetupPath(rel string) bool {
 	return rel == crewTeamSetupFile ||
 		rel == crewTeamInstructionsFile ||
-		rel == crewTeamDecisionsFile ||
-		rel == crewTeamKnowledgeFile ||
 		rel == crewTeamDigestInstructionsFile ||
 		rel == crewTeamDigestsDir ||
 		strings.HasPrefix(rel, crewTeamDigestsDir+"/") ||
@@ -52,12 +50,10 @@ func crewTeamSetupPath(rel string) bool {
 // file (owner, 18 Nov); history keeps each version and who saved it.
 const crewTeamInstructionsFile = projectinstructions.TeamFileName
 
-// crewTeamDecisionsFile, crewTeamKnowledgeFile, crewTeamDigestInstructionsFile, and crewTeamDigestsDir hold the
-// daily team digest, optional team digest instructions (#5183), and Team knowledge (#5220: decisions + knowledge base),
-// always shared with every Team while root MEMORY.md and memory/ stay strictly personal (crewTeamPrivatePath).
+// crewTeamDigestInstructionsFile and crewTeamDigestsDir hold the daily team digest
+// and optional team digest instructions (#5183), always shared with every Team while
+// root MEMORY.md and memory/ stay strictly personal (crewTeamPrivatePath).
 const (
-	crewTeamDecisionsFile          = projectinstructions.TeamDecisionsFileName
-	crewTeamKnowledgeFile          = projectinstructions.TeamKnowledgeFileName
 	crewTeamDigestInstructionsFile = "team/DIGEST.md"
 	crewTeamDigestsDir             = "team/digests"
 )
@@ -229,12 +225,6 @@ func (b crewTeamLocal) importSelectedSkills(team, local []string) []string {
 // written there directly must not reach any prompt (#3041 review). found=false when the Team has none or is off.
 func committedTeamInstructions(project string) (text string, found bool) {
 	return committedTeamFile(project, crewTeamInstructionsFile)
-}
-
-// committedTeamKnowledge reads team/KNOWLEDGE.md from the Team's own committed store on this server, never an
-// uncommitted working folder (#5220). found=false when the Team has none or is off.
-func committedTeamKnowledge(project string) (text string, found bool) {
-	return committedTeamFile(project, crewTeamKnowledgeFile)
 }
 
 func committedTeamFile(project, rel string) (text string, found bool) {
