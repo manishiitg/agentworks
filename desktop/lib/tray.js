@@ -36,14 +36,21 @@ function createDesktopTray({
   }
   const size = trayIconSize(platform);
   const trayIcon = icon.resize({ width: size, height: size });
-  const tray = new Tray(trayIcon);
-  tray.setToolTip('AgentWorks');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open AgentWorks', click: onOpen },
-    { type: 'separator' },
-    { label: 'Quit AgentWorks (Stop Servers)', click: onQuit },
-  ]));
-  tray.on('click', onOpen);
+  let tray;
+  try {
+    tray = new Tray(trayIcon);
+    tray.setToolTip('AgentWorks');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Open AgentWorks', click: onOpen },
+      { type: 'separator' },
+      { label: 'Quit AgentWorks (Stop Servers)', click: onQuit },
+    ]));
+    tray.on('click', onOpen);
+  } catch (err) {
+    log(`[TRAY] event=create_refused platform=${platform} reason=create_failed error=${String((err && err.message) || err)}`);
+    return null;
+  }
+  log(`[TRAY] event=created platform=${platform} icon_size=${size}`);
   return tray;
 }
 

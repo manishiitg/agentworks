@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -225,4 +227,28 @@ func tarball(t *testing.T, name string) []byte {
 func sha(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// Opt-in live smoke test used in CI on real Windows and Linux runners:
+// downloads official LTS Node.js over HTTPS from nodejs.org, checks SHASUMS256,
+// extracts atomically, puts it first on PATH, and runs `node --version`.
+func TestLiveNodeDownloadSmoke(t *testing.T) {
+	if os.Getenv("AGENTWORKS_SMOKE_LIVE_NODE") != "1" {
+		t.Skip("set AGENTWORKS_SMOKE_LIVE_NODE=1 to run live nodejs.org download smoke test")
+	}
+	t.Setenv("PATH", t.TempDir())
+	rt := New(t.TempDir())
+	if err := rt.Ensure(context.Background()); err != nil {
+		t.Fatalf("Ensure failed on %s/%s: %v", runtime.GOOS, runtime.GOARCH, err)
+	}
+	nodeBin := filepath.Join(rt.binDir(), nodeBinaryName())
+	out, err := exec.Command(nodeBin, "--version").CombinedOutput()
+	if err != nil {
+		t.Fatalf("exec %s --version failed: %v (%s)", nodeBin, err, string(out))
+	}
+	ver := strings.TrimSpace(string(out))
+	if !strings.HasPrefix(ver, "v") {
+		t.Fatalf("unexpected node --version output: %q", ver)
+	}
+	t.Logf("[NODE_SMOKE] os=%s arch=%s bin=%s version=%s", runtime.GOOS, runtime.GOARCH, nodeBin, ver)
 }
