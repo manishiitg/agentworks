@@ -72,10 +72,12 @@ func TestExternalScriptPresetsUseCanonicalWriterAndAuthority(t *testing.T) {
 	if unchanged.InputPresets[0].Name != "weekly" {
 		t.Fatal("invalid preset replaced saved values")
 	}
-	for _, claims := range []*UserClaims{crewReader("owner"), crewWriter("other")} {
+	// The owner's read-only token sees the workflow but cannot save it. Someone the
+	// project isn't shared with doesn't see it at all (#4545), so it isn't found.
+	for claims, status := range map[*UserClaims]int{crewReader("owner"): 403, crewWriter("other"): 404} {
 		claims.AccessToken.AllWorkflows = true
 		claims.AccessToken.Scopes = append(claims.AccessToken.Scopes, "workflows:read")
-		update(claims, map[string]any{"input_presets": []any{}}, 403)
+		update(claims, map[string]any{"input_presets": []any{}}, status)
 	}
 	owner.AccessToken.FileGuard = &wf.FolderGuard{ReadPaths: []string{"."}, WritePaths: []string{"code"}}
 	update(owner, map[string]any{"input_presets": []any{}}, 403)
