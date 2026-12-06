@@ -651,7 +651,7 @@ export function TeammateAsk({target,address,name,person='',where,online,enabled,
   {note&&<p role="note" className="flex flex-1 items-center justify-center px-4 py-3 text-center text-sm text-muted-foreground">{note}</p>}
   <p role="status" className="mx-3 my-3 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-foreground">To ask {name}, share one of your own agents with this Team. Your agent asks it for you and brings back the answer.</p>
  </div>
- const chip=<span className="truncate px-1 text-[11px] text-muted-foreground" title={`Your ${helper.name} asks ${name} and brings back the answer`}>Your {helper.name} asks it for you</span>
+ const chip=<span className="truncate px-1 text-[11px] text-muted-foreground" title={`Your ${helper.name} asks ${name} and brings back the answer`}>Your agent asks it for you</span>
  return <AgentAskThread target={target} address={helper.address} label={`Ask ${name}`} scope={scope} thread={`relay:${helper.address}`} enabled={enabled&&!!address} sender={helper.name} chip={chip}
   placeholder={offline?`Ask ${name}… (it answers when it's back online)`:`Ask ${name}…`} wrap={question=>buildAskForMePrompt(person,name,address||'',question)} note={note}>
   {!enabled?`You can't ask ${name} right now.`:undefined}
