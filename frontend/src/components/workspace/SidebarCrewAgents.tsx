@@ -303,15 +303,30 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     setForkFailed(null)
     setMoveGroupDialog({ group: groupName, target, makeWorker: true })
   }
+  const pairJoinFor = (agent: CrewAgentRow): 'live' | 'offline' | 'hosting' | undefined => {
+    if (!agent.ownerId) {
+      const ownRow = teamState ? teamAgentForTab(teamState, agent.key || '', agent.isDefault, true) : undefined
+      return ownRow?.pair?.active ? 'hosting' : undefined
+    }
+    const row = teamAgentFor(team?.agents, teammateKeys[agent.tabId] || agent.key)
+    if (!row?.can_pair_write) return undefined
+    const reach = team?.reachable?.find(item => item.agent_id === row.id)
+    return reach?.online === false ? 'offline' : 'live'
+  }
+  // Active paired teammate chats live directly in the reorderable sidebar list (not pinned to the bottom) so people can
+  // drag, reorder, or group them just like any other agent (#6007).
+  const ungroupedPairTeammates = teammates.filter(agent => !groupOf(agent) && Boolean(pairJoinFor(agent)))
+  const topDragKey = (agent: CrewAgentRow) => agent.actions?.orderKey || (agent.ownerId ? agent.key : undefined)
   const grouped = new Set(Object.keys(groups))
-  const mixed = names.length > 0
+  const mixed = names.length > 0 || ungroupedPairTeammates.length > 0
   const rootId = (agent: CrewAgentRow) => agent.key ? sidebarAgentId(agent.key) : `tab:${agent.tabId}`
+  const topAgents = [...roots.filter(agent => !groupOf(agent)), ...ungroupedPairTeammates]
   const top = sidebarRowsInOrder<string | CrewAgentRow>([
     ...names.map(name => ({ id: sidebarGroupId(name), value: name })),
-    ...roots.filter(agent => !groupOf(agent)).map(agent => ({ id: rootId(agent), value: agent })),
+    ...topAgents.map(agent => ({ id: rootId(agent), value: agent })),
   ], mixed ? order : [])
   const topIds = top.map(item => item.id)
-  const draggedRoot = roots.find(agent => agent.actions?.orderKey === dragging)
+  const draggedRoot = [...roots, ...teammates].find(agent => topDragKey(agent) === dragging)
   const draggedTop = draggingGroup !== null ? sidebarGroupId(draggingGroup) : draggedRoot ? rootId(draggedRoot) : null
   const reorderTop = (id: string, before: string | null, visible = topIds) => {
     if (!saveOrder(moveSidebarRow(order, visible, id, before))) setFailed('Couldn’t save this sidebar order. Try again.')
@@ -324,16 +339,6 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   }
 
   const status = (agent: CrewAgentRow) => teamRowFor(agent)?.status_label || ''
-  const pairJoinFor = (agent: CrewAgentRow): 'live' | 'offline' | 'hosting' | undefined => {
-    if (!agent.ownerId) {
-      const ownRow = teamState ? teamAgentForTab(teamState, agent.key || '', agent.isDefault, true) : undefined
-      return ownRow?.pair?.active ? 'hosting' : undefined
-    }
-    const row = teamAgentFor(team?.agents, teammateKeys[agent.tabId] || agent.key)
-    if (!row?.can_pair_write) return undefined
-    const reach = team?.reachable?.find(item => item.agent_id === row.id)
-    return reach?.online === false ? 'offline' : 'live'
-  }
   const teamProviderFor = (agent: CrewAgentRow): string | undefined => {
     if (!agent.ownerId) return undefined
     const row = teamAgentFor(team?.agents, teammateKeys[agent.tabId] || agent.key)
@@ -354,7 +359,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   // Dropping a fork onto a row outside its agent's list moves it out too; among its siblings it only reorders.
   const dropTarget = (agent: CrewAgentRow): CrewAgentRow => {
     const id = rootId(agent)
-    const position = mixed && agent.actions?.orderKey ? topIds.indexOf(id) : -1
+    const position = mixed && topDragKey(agent) ? topIds.indexOf(id) : -1
     const moves = position < 0 ? {} : {
       moveUp: position > 0 ? () => moveTop(id, -1) : undefined,
       moveDown: position + 1 < top.length ? () => moveTop(id, 1) : undefined,
@@ -362,7 +367,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     const reorder = agent.actions?.dropHere
     if (!reorder && position < 0) return agent
     return { ...agent, actions: { ...agent.actions, ...moves, dropHere: from => {
-      const source = roots.find(row => row.actions?.orderKey === from && !groupOf(row))
+      const source = topAgents.find(row => topDragKey(row) === from)
       if (source && position >= 0) { reorderTop(rootId(source), id); return }
       if (!reorder) return
       const parent = nestedParent(from)
@@ -526,9 +531,6 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   }
   const draggedGrouped = dragging ? grouped.has(dragging) : false
   const draggedParent = dragging && byKey.get(dragging)?.actions?.forkParent ? nestedParent(dragging) : undefined
-  // Teammates' agents live in the Team panel and in groups across both Mac Teams and online server projects (owner, 30 Nov).
-  // Active Chat together sessions stay visible in the sidebar so teammates spot joinable pair chats immediately (#4952).
-  const ungroupedPairTeammates = teammates.filter(agent => !groupOf(agent) && Boolean(pairJoinFor(agent)))
   return <div role="list" aria-label="Agents" className={popup ? 'space-y-0.5 pb-1' : sidebarAgentListClass}>
     {editable && naming?.kind === 'new' && nameBox('New group name', draft => edit({ op: 'new', key: naming.key, name: draft }))}
     {loaded?.error ? <span className="px-2 text-xs text-muted-foreground">Could not load agents</span> : <>
@@ -542,10 +544,6 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     {editable && failed && !naming && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{failed}</p>}
     {editable && forkFailed && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{forkFailed.message}{' '}
       <button type="button" className="font-medium underline" onClick={forkFailed.retry}>Try again</button></p>}
-    {ungroupedPairTeammates.length > 0 && <div aria-label="Pairing" className="mt-1 space-y-0.5">
-      <p className="px-2 pt-1 text-[10px] font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Pairing</p>
-      {ungroupedPairTeammates.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
-    </div>}
     {/* Closed agents (no tab here) open again from this list. */}
     {closed.length > 0 && <button type="button" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)}
       className={sidebarAgentDisclosureClass}>
@@ -733,7 +731,7 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
       onDrag(null)
     } : undefined}>
       <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
-        place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} grip={reordering && !!agent.actions?.orderKey} onClick={() => onSelect(agent.tabId)} />
+        place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} grip={reordering && !!dragKey} onClick={() => onSelect(agent.tabId)} />
     {activeDrag && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
       className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
       {dropState.mode === 'nest' ? (draggingGroup ? 'Move group here' : 'Make sub-chat') : (dropState.reason || 'Can’t drop')}
