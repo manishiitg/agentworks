@@ -15,7 +15,8 @@ const PRODUCT_GROUPS = [
 ] as const
 
 /** Publication and access are decided by the same discovery service used by MCP. */
-export function DashboardsPage({ navigationActive = true }: { navigationActive?: boolean } = {}) {
+/** `embedded`: the Company page's Dashboards tab, under the Company header instead of its own toolbar. */
+export function DashboardsPage({ navigationActive = true, embedded = false }: { navigationActive?: boolean; embedded?: boolean } = {}) {
   const account = useAuthStore(state => state.user?.id)
   const workspace = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const [query, setQuery] = useState('')
@@ -61,13 +62,13 @@ export function DashboardsPage({ navigationActive = true }: { navigationActive?:
     .some(value => value?.toLocaleLowerCase().includes(search))) ?? []
 
   return <main className="flex h-full min-h-0 flex-col bg-background text-foreground">
-    <WorkspaceTopToolbar navigationKind="page" navigationActive={navigationActive}>
+    {!embedded && <WorkspaceTopToolbar navigationKind="page" navigationActive={navigationActive}>
       <ProductSurfaceSwitcher variant="header" menuTitle="Artifacts" menuContent={close => <div role="group" aria-label="Published artifacts" className="p-1">
         <button type="button" role="menuitem" aria-current="page" onClick={close} className="flex min-h-8 w-full items-center gap-2 rounded-md bg-muted/60 px-2 py-1.5 text-left text-xs"><LayoutDashboard className="h-4 w-4" />All artifacts</button>
         {rows?.map(row => <a key={`${row.workspace}/${row.dashboard_id}`} role="menuitem" onClick={event => { close(); followAppLink(event) }} href={dashboardDirectoryLink(row)} className="flex min-h-8 items-center gap-2 rounded-md px-2 py-1.5 text-xs text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Globe2 className="h-4 w-4 shrink-0" /><span className="truncate">{dashboardTitle(row)}</span></a>)}
         {rows === null && <p role="status" className="px-2 py-2 text-xs text-muted-foreground">{failed ? 'Artifacts could not be loaded.' : 'Loading artifacts…'}</p>}
       </div>} />
-    </WorkspaceTopToolbar>
+    </WorkspaceTopToolbar>}
     <div className="min-h-0 flex-1 overflow-y-auto">
       <WorkspacePageContent width="wide">
         <div className="mb-7 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">

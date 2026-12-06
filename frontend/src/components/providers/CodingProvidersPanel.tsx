@@ -3,10 +3,8 @@ import { codingProviderName } from '../../utils/codingProviderName'
 import { WorkspacePageHeader } from '../workspace/WorkspacePageHeader'
 import ProviderAccounts from './ProviderAccounts'
 import AccountLimits from './AccountLimits'
-import CostsOverview from './CostsOverview'
 import { ServersOverview } from './ProvidersOverview'
 import { takeServersPageRequest } from '../workspace/ConnectedServersMenuItem'
-import { useCanReviewCode } from '../../hooks/useCanReviewCode'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   CheckCircle2,
@@ -14,7 +12,6 @@ import {
   ChevronRight,
   CircleAlert,
   Cpu,
-  DollarSign,
   KeyRound,
   Server,
   Loader2,
@@ -153,7 +150,7 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
   const [providers, setProviders] = useState<ProviderManifestEntry[]>([])
   const [providerOrder, setProviderOrder] = useState<string[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(initialProviderId ?? new URLSearchParams(window.location.search).get('provider'))
-  const [view, setView] = useState<'servers' | 'provider' | 'costs' | 'limits'>(() => takeSubscriptionLimitsRequest() ? 'limits' : takeServersPageRequest() ? 'servers' : 'provider')
+  const [view, setView] = useState<'servers' | 'provider' | 'limits'>(() => takeSubscriptionLimitsRequest() ? 'limits' : takeServersPageRequest() ? 'servers' : 'provider')
   useEffect(() => {
     const show = () => { takeServersPageRequest(); setView('servers') }
     const limits = () => { takeSubscriptionLimitsRequest(); setView('limits') }
@@ -171,7 +168,6 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
   const [guidedConflictAction, setGuidedConflictAction] = useState<ProviderSetupAction | null>(null)
   const isMultiUserMode = useAuthStore(state => state.isMultiUserMode)
   const isAdmin = useAuthStore(state => state.user?.is_admin === true)
-  const canReview = useCanReviewCode()
   // On the Mac app: the servers it is connected to, managed here next to the AI accounts they lend.
   const onThisMac = window.electronAPI?.getDesktopConnection?.() === 'local'
   // On the Mac app: the connected servers, after the programs.
@@ -200,7 +196,6 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
     window.addEventListener('provider-connections-changed', load)
     return () => window.removeEventListener('provider-connections-changed', load)
   }, [onThisMac, isOpen])
-  useEffect(() => { if (!canReview) setView(current => current === 'costs' ? 'provider' : current) }, [canReview])
   const canRunGuidedSetup = !isMultiUserMode || isAdmin
 
   const refresh = useCallback(async () => {
@@ -394,19 +389,6 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
                 <div className="mb-1 mt-4 hidden px-2 text-[10px] font-semibold uppercase tracking-wider text-gray-400 md:block">Servers</div>
                 {macNavItem('servers')}
               </>}
-              {canReview && <>
-                <div className="mb-1 mt-4 hidden px-2 text-[10px] font-semibold uppercase tracking-wider text-gray-400 md:block">Review</div>
-                {([{ id: 'costs', label: 'Costs', icon: DollarSign }] as const).map(item => (
-                  <button type="button" key={item.id} data-tour={`providers-${item.id}`} onClick={() => setView(item.id)} aria-pressed={view === item.id}
-                    className={`mt-1.5 w-full rounded-lg border px-2.5 py-2 text-left transition-colors ${view === item.id ? 'border-violet-300 bg-white shadow-sm dark:border-violet-500/50 dark:bg-gray-800' : 'border-transparent hover:border-gray-200 hover:bg-white dark:hover:border-gray-700 dark:hover:bg-gray-800/70'}`}>
-                    <div className="flex min-h-6 items-center gap-2">
-                      <item.icon aria-hidden="true" className="h-5 w-5 shrink-0 text-gray-500 dark:text-gray-400" />
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-gray-900 dark:text-gray-100">{item.label}</span>
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-gray-400" />
-                    </div>
-                  </button>
-                ))}
-              </>}
               {/* Product defaults screen removed (2026-09-30): the Runs on choice when creating a
                   workflow, Crew or Code replaces it. AGENTWORKS_PRODUCT_DEFAULTS still applies. */}
             </aside>}
@@ -414,7 +396,6 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
             <main className="min-h-0 overflow-y-auto px-4 py-5 sm:px-7 sm:py-6">
               {view === 'limits' && <AccountLimits onOpenProvider={provider => { setSelectedId(provider); setView('provider') }} />}
               {view === 'servers' && <ServersOverview providers={orderedProviders} />}
-              {canReview && view === 'costs' && <CostsOverview />}
               {selectedProvider && <ConfirmationDialog
                 isOpen={confirmSharedSetup}
                 onClose={() => setConfirmSharedSetup(false)}

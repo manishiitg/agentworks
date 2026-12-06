@@ -3,7 +3,7 @@ import { ChevronRight, LayoutDashboard } from 'lucide-react'
 import api from '../../services/api'
 import { crewDashboardsTab, crewTerminalTarget } from '../../products/work/teamApi'
 import { useProjectDashboardPage } from '../../products/work/projectDashboardOpen'
-import { useBotsPageStore } from '../../products/work/bots/botsPageStore'
+import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
 import { sidebarAgentDisclosureClass, sidebarAgentRowClass } from './sidebarAgentLayout'
 
 type Row = { key: string; title: string; workspace: string; path?: string; connection?: string }
@@ -57,7 +57,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
   }, [projectId, connection, open])
   if (!rows.length) return null
   const show = (row: Row) => {
-    useBotsPageStore.getState().setOpen(false)
+    useCompanyPageStore.getState().setOpen(false)
     useProjectDashboardPage.getState().open({ projectId, workspace: row.workspace, path: row.path, title: row.title, connection: row.connection ?? connection })
     window.dispatchEvent(new Event('close-app-sidebar'))
   }
