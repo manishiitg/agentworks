@@ -84,7 +84,7 @@ const ago = (at?: number) => {
  * says exactly what to do; once Chromes are connected each is a row (one main per Crew; others can be used at the same time, by name). The
  * server's allowed modes decide which other ways appear (`otherWays`, `ownCard`); this screen only names them.
  */
-export function ChromeExtensionConnection({ connection, mac, otherWays, ownCard, alsoOwnCards }: { connection: ChromeExtensionController; mac: boolean; otherWays?: ReactNode; ownCard?: ReactNode; alsoOwnCards?: ReactNode }) {
+export function ChromeExtensionConnection({ connection, mac, extraBrowsers }: { connection: ChromeExtensionController; mac: boolean; extraBrowsers?: ReactNode }) {
   const { status, error, connect, disconnect, alsoUse, stopAlso, download, busy } = connection
   const browsers = status.browsers ?? []
   const [pairingStarted, setPairingStarted] = useState(false)
@@ -127,7 +127,7 @@ export function ChromeExtensionConnection({ connection, mac, otherWays, ownCard,
   const hasAnyMain = Boolean(picked || nonExtensionMain)
   // The Crew's other browsers, used at the same time as the main one (agents pick one by its name).
   const also = new Map((status.selected ? status.also_browsers ?? [] : []).map(other => [other.id, other]))
-  const showMultiple = browsers.length > 1 || Boolean(ownCard) || Boolean(alsoOwnCards)
+  const showMultiple = browsers.length > 1 || Boolean(extraBrowsers)
   const anyConnected = browsers.some(browser => browser.enabled && browser.connected)
   const steps = <div className="rounded-lg border border-primary/40 bg-primary/5 p-3" aria-label="Use your own Chrome">
     <div className="flex items-center gap-2"><span className="text-sm font-medium">Use your own Chrome</span><span className="rounded-full border border-primary/40 px-2 text-[11px] text-primary">Recommended</span></div>
@@ -147,7 +147,6 @@ export function ChromeExtensionConnection({ connection, mac, otherWays, ownCard,
   </div>
   return <div className="space-y-3" aria-label="Choose browser">
     {showMultiple && <p className="px-0.5 text-xs text-muted-foreground">Agents use the main browser by default. Also use other browsers (another Chrome/Edge profile, CDP Chrome, or server browser) and agents pick them by name.</p>}
-    {ownCard}
     {browsers.map(browser => {
       const isPicked = picked === browser.id
       const isExtAlsoPrimary = extAlsoPrimary === browser.id
@@ -188,11 +187,10 @@ export function ChromeExtensionConnection({ connection, mac, otherWays, ownCard,
         {tabs.length > 0 && <details open className={`mt-2 text-xs ${showMultiple ? 'ml-6' : ''}`}><summary className="cursor-pointer text-muted-foreground">Open tabs ({status.tabs || tabs.length})</summary><ul className="mt-1 space-y-1" aria-label="Project browser tabs">{tabs.map((title, index) => <li key={index} title={title} className="truncate rounded bg-muted/40 px-2 py-1">{title}</li>)}</ul></details>}
       </div>
     })}
-    {alsoOwnCards}
+    {extraBrowsers}
     {browsers.length === 0 ? steps : adding ? <div className="space-y-2">{steps}<Button size="xs" variant="ghost" onClick={() => setAdding(false)}>Close</Button></div>
       : <button type="button" className="text-left text-xs text-primary hover:underline" onClick={() => setAdding(true)}>＋ Connect another Chrome <span className="text-muted-foreground">(install the extension in that Chrome or profile)</span></button>}
     {!anyConnected && browsers.length > 0 && <p className="text-xs text-muted-foreground">Open Chrome with the extension to connect it.</p>}
-    {otherWays && <details className="text-xs"><summary className="cursor-pointer text-muted-foreground">Other ways to connect</summary><div className="mt-2 space-y-2">{otherWays}</div></details>}
     {pairError && <p role="alert" className="text-xs text-destructive">{pairError}</p>}
     <ExtensionVersionLine status={status} download={download} />
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
