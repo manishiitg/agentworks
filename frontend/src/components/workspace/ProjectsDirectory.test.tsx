@@ -9,6 +9,7 @@ import ProjectsDirectory from './ProjectsDirectory'
 import { openAppPage, openAppProduct, useProjectsPage } from '../../utils/appNavigation'
 import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
 import { connectedWorkHistoryScope, useProjectMenuHistoryStore } from '../../stores/useProjectMenuHistoryStore'
+import { useSidebarExpansionStore } from '../../stores/useSidebarExpansionStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { agentApi } from '../../services/api'
 import { useSidebarProjectAction } from '../../products/work/sidebarProjectActions'
@@ -192,10 +193,60 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     await act(async () => root.unmount())
     host.remove()
     useProjectMenuHistoryStore.setState({ recent: {}, pinned: {}, startHere: {}, sections: {} })
+    useSidebarExpansionStore.setState({ expanded: {} })
     window.history.replaceState({}, '', '/')
     if (previous !== null) localStorage.setItem('auth-storage', previous)
     else localStorage.removeItem('auth-storage')
     useProductSurfaceStore.setState({ selectedWorkProjectId: null })
     vi.restoreAllMocks()
+  }
+})
+
+// #6070: More projects stays collapsed by default once pins/sections exist with > 5 total projects,
+// and persists manual open/close across restarts/remounts.
+it('keeps More projects collapsed when > 5 total projects have pins/sections and remembers toggles across remounts', async () => {
+  const previous = localStorage.getItem('auth-storage')
+  const host = document.createElement('div')
+  let activeRoot: ReturnType<typeof createRoot> | null = createRoot(host)
+  document.body.appendChild(host)
+  const localProjects = Array.from({ length: 6 }, (_, i) => ({
+    id: `p${i + 1}`,
+    kind: 'crew' as const,
+    name: `Project ${i + 1}`,
+    mode: 'builder' as const,
+    owned_by_caller: true,
+    selected: i === 0,
+  }))
+  try {
+    localStorage.setItem('auth-storage', JSON.stringify({ state: { user: f.user } }))
+    const scope = connectedWorkHistoryScope()
+    const key = (id: string) => connectedProjectKey('local', 'crew', id)
+    // 2 pinned + 5 remaining (4 local + 1 remote Gamma) = 7 total projects, <= 5 in More projects.
+    useProjectMenuHistoryStore.setState({ pinned: { [scope]: [key('p1'), key('p2')] }, recent: {}, startHere: {}, sections: {} })
+    useSidebarExpansionStore.setState({ expanded: {} })
+    await act(async () => activeRoot!.render(<DesktopConnections projects={localProjects} />))
+    const moreBtn = () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes('More projects'))!
+    expect(moreBtn().getAttribute('aria-expanded')).toBe('false')
+
+    // Expanding persists across unmount/remount; collapsing persists too.
+    await act(async () => moreBtn().click())
+    expect(moreBtn().getAttribute('aria-expanded')).toBe('true')
+    await act(async () => activeRoot!.unmount())
+    activeRoot = createRoot(host)
+    await act(async () => activeRoot!.render(<DesktopConnections projects={localProjects} />))
+    expect(moreBtn().getAttribute('aria-expanded')).toBe('true')
+    await act(async () => moreBtn().click())
+    expect(moreBtn().getAttribute('aria-expanded')).toBe('false')
+    await act(async () => activeRoot!.unmount())
+    activeRoot = createRoot(host)
+    await act(async () => activeRoot!.render(<DesktopConnections projects={localProjects} />))
+    expect(moreBtn().getAttribute('aria-expanded')).toBe('false')
+  } finally {
+    if (activeRoot) await act(async () => activeRoot!.unmount())
+    host.remove()
+    useProjectMenuHistoryStore.setState({ recent: {}, pinned: {}, startHere: {}, sections: {} })
+    useSidebarExpansionStore.setState({ expanded: {} })
+    if (previous !== null) localStorage.setItem('auth-storage', previous)
+    else localStorage.removeItem('auth-storage')
   }
 })
