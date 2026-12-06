@@ -227,10 +227,17 @@ jobs:
           set -euo pipefail
           SETUP="$(ls desktop/dist/AgentWorks-Setup-*.exe | head -n 1)"
           test -f "$SETUP"
-          WIN_SETUP="$(cygpath -w "$SETUP")"
-          powershell.exe -NoProfile -Command "Start-Process -FilePath '$WIN_SETUP' -ArgumentList '/S' -Wait"
-          EXE="$(find "$(cygpath -u "$LOCALAPPDATA")/Programs" -maxdepth 3 -iname 'AgentWorks.exe' | head -n 1)"
-          test -n "$EXE"
+          WIN_SETUP="$(cygpath -wa "$SETUP")"
+          echo "[SMOKE] running_installer=$WIN_SETUP"
+          powershell.exe -NoProfile -Command "\$p = Start-Process -FilePath '$WIN_SETUP' -ArgumentList '/S' -Wait -PassThru; Write-Host \"[SMOKE] installer_exit=\$(\$p.ExitCode)\"; exit \$p.ExitCode"
+          PROGRAMS_DIR="$(cygpath -u "$LOCALAPPDATA")/Programs"
+          EXE="$(find "$PROGRAMS_DIR" -maxdepth 3 -iname 'AgentWorks.exe' 2>/dev/null | head -n 1 || true)"
+          if [[ -z "$EXE" ]]; then
+            echo "[SMOKE] AgentWorks.exe not found under $PROGRAMS_DIR"
+            ls -la "$PROGRAMS_DIR" 2>/dev/null || true
+            powershell.exe -NoProfile -Command "Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue | Where-Object DisplayName -like '*AgentWorks*' | Select-Object DisplayName,DisplayVersion,InstallLocation | Format-List" || true
+            exit 1
+          fi
           WIN_EXE="$(cygpath -w "$EXE")"
           echo "[SMOKE] installed_exe=$WIN_EXE"
           powershell.exe -NoProfile -Command "Get-Process AgentWorks,agent-server,workspace-server,agentworks-vault -ErrorAction SilentlyContinue | Stop-Process -Force" || true
