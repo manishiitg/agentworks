@@ -10,16 +10,27 @@ import path from 'node:path';
 const require = createRequire(import.meta.url);
 const { normalizeEditorUrl, jetbrainsCommand } = require('../desktop/lib/editorOpen');
 
+function windowsSystemTool(name) {
+  const root = String(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows').trim() || 'C:\\Windows';
+  return path.win32.join(root, 'System32', name);
+}
+
 function parseArgs(argv) {
   const out = { exe: '', extraArgs: [], timeoutMs: 120000 };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--exe') {
       out.exe = argv[++i] || '';
+    } else if (a.startsWith('--exe=')) {
+      out.exe = a.slice('--exe='.length);
     } else if (a === '--extra-arg') {
       out.extraArgs.push(argv[++i] || '');
+    } else if (a.startsWith('--extra-arg=')) {
+      out.extraArgs.push(a.slice('--extra-arg='.length));
     } else if (a === '--timeout-ms') {
       out.timeoutMs = Number(argv[++i] || '120000');
+    } else if (a.startsWith('--timeout-ms=')) {
+      out.timeoutMs = Number(a.slice('--timeout-ms='.length));
     } else {
       throw new Error(`Unknown argument: ${a}`);
     }
@@ -109,8 +120,9 @@ function verifyVaultStateAndACLs(userDataDir) {
   if (process.platform === 'win32') {
     const targets = [vaultDir, ...fs.readdirSync(vaultDir).map((name) => path.join(vaultDir, name))];
     const forbidden = /(BUILTIN\\Users|NT AUTHORITY\\Authenticated Users|\bEveryone\b|S-1-1-0|S-1-5-32-545)/i;
+    const icaclsBin = windowsSystemTool('icacls.exe');
     for (const target of targets) {
-      const acl = execFileSync('icacls', [target], { encoding: 'utf8', windowsHide: true });
+      const acl = execFileSync(icaclsBin, [target], { encoding: 'utf8', windowsHide: true });
       assert.equal(
         forbidden.test(acl),
         false,
@@ -217,7 +229,7 @@ async function stopProcessTree(child) {
   if (!child || child.exitCode !== null) return;
   if (process.platform === 'win32') {
     try {
-      execFileSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true });
+      execFileSync(windowsSystemTool('taskkill.exe'), ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore', windowsHide: true });
     } catch {
       try { child.kill(); } catch {}
     }
