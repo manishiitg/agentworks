@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, Clock, GitFork, Lock, Users, X } from 'lucide-react'
+import { Check, ChevronDown, GitFork, Lock, Users, X } from 'lucide-react'
 import { actOnAgentFork } from '../../components/chat/agentForkApi'
 import { Avatar } from '../../components/ui/Avatar'
 import { useChatStore } from '../../stores/useChatStore'
@@ -66,6 +66,7 @@ export function OwnerPairButton({
   const [open, setOpen] = useState(false)
   const [mode, setMode] = useState<'pair' | 'copy'>('pair')
   const [busy, setBusy] = useState(false)
+  const [copySendingId, setCopySendingId] = useState<string | null>(null)
   const [copyError, setCopyError] = useState('')
   const [scope, setScope] = useState<'chosen' | 'whole_team'>(agent.pair?.scope || 'chosen')
   const [selected, setSelected] = useState<string[]>(() => (agent.pair?.people || []).map(p => p.user_id))
@@ -83,6 +84,7 @@ export function OwnerPairButton({
     if (!open) return
     setMode('pair')
     setCopyError('')
+    setCopySendingId(null)
     setScope(pair?.scope || 'chosen')
     setSelected((pair?.people || []).map(p => p.user_id))
   }, [open, pair?.scope, pair?.people?.map(p => p.user_id).join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -124,42 +126,27 @@ export function OwnerPairButton({
   }, [open, placement, pendingForAgent.length, teammates.length, scope, mode])
 
   const togglePerson = (userId: string) => {
+    if (scope === 'whole_team') {
+      setScope('chosen')
+      setSelected([userId])
+      return
+    }
     setSelected(curr => (curr.includes(userId) ? curr.filter(id => id !== userId) : [...curr, userId]))
   }
 
-  const runSendCopy = async () => {
-    if (!target || busy) return
-    const recipients = scope === 'whole_team'
-      ? teammates
-      : teammates.filter(p => selected.includes(p.user_id))
-    if (!recipients.length) return
-    setBusy(true)
+  const runSendCopyTo = async (person: TeamTabPerson) => {
+    if (!target || busy || copySendingId) return
+    setCopySendingId(person.user_id)
     setCopyError('')
-    const sent: string[] = []
-    const failed: string[] = []
-    let lastError = ''
-    for (const person of recipients) {
-      try {
-        await actOnAgentFork(target, 'send', { agent_id: agent.id, recipient_id: person.user_id })
-        sent.push(person.name)
-      } catch (cause) {
-        failed.push(person.name)
-        lastError = teamError(cause)
-      }
-    }
-    setBusy(false)
-    if (sent.length > 0 && failed.length === 0) {
-      const label = sent.length === 1 ? sent[0] : `${sent.length} teammates`
-      useChatStore.getState?.()?.addToast?.(`Copy sent to ${label} — they can accept it in their project.`, 'success')
+    try {
+      await actOnAgentFork(target, 'send', { agent_id: agent.id, recipient_id: person.user_id })
+      useChatStore.getState?.()?.addToast?.(`Copy sent to ${person.name} — they can accept it in their project.`, 'success')
       setOpen(false)
-      return
+    } catch (cause) {
+      setCopyError(teamError(cause) || `Could not send copy to ${person.name}. Try again.`)
+    } finally {
+      setCopySendingId(null)
     }
-    if (sent.length > 0) {
-      useChatStore.getState?.()?.addToast?.(`Copy sent to ${sent.join(', ')}.`, 'success')
-      setCopyError(`Couldn't send to ${failed.join(', ')}: ${lastError}`)
-      return
-    }
-    setCopyError(lastError || 'Could not send copy. Try again.')
   }
 
   const runManage = async (body: { action: 'start' | 'stop'; scope?: 'chosen' | 'whole_team'; people?: string[] }) => {
@@ -241,33 +228,22 @@ export function OwnerPairButton({
           data-workspace-collapse-ignore="true"
           aria-label="Pair in this chat"
           style={position}
-          className="fixed z-50 max-h-[calc(100vh-24px)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-xl"
+          className="fixed z-50 max-h-[calc(100vh-24px)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl border border-border bg-popover text-xs text-popover-foreground shadow-xl"
         >
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-foreground">
-                {mode === 'copy' ? 'Send a forked copy' : pair ? 'Pairing live' : 'Pair in this chat'}
-              </p>
-              <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
-                {mode === 'copy'
-                  ? 'Give teammates their own private copy of this conversation.'
-                  : 'Work in this chat together live. Stop anytime.'}
-              </p>
-            </div>
-            <button type="button" aria-label="Close Pair menu" onClick={() => setOpen(false)} className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
           {!teamAvailable || !target ? (
-            <div className="mt-3 rounded-lg border border-border bg-muted/40 p-2.5 text-[11px] text-muted-foreground">
-              <p className="font-medium text-foreground">Turn on Team first</p>
-              <p className="mt-0.5 leading-snug">Pair connects teammates in your project Team. Turn on Team to invite someone to this chat.</p>
+            <div className="p-3">
+              <div className="flex items-start justify-between gap-2">
+                <p className="text-xs font-semibold text-foreground">Turn on Team first</p>
+                <button type="button" aria-label="Close Pair menu" onClick={() => setOpen(false)} className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] leading-snug text-muted-foreground">Pair connects teammates in your project Team. Turn on Team to invite someone to this chat.</p>
               {projectId && (
                 <button
                   type="button"
                   onClick={() => { setOpen(false); openCrewAccess(projectId, '', 'team', 'people') }}
-                  className="mt-2 inline-flex rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
+                  className="mt-2.5 inline-flex rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
                 >
                   Open Team settings
                 </button>
@@ -275,208 +251,239 @@ export function OwnerPairButton({
             </div>
           ) : (
             <>
-              <div role="tablist" aria-label="Collaboration mode" className="mt-2.5 grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-0.5">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'pair'}
-                  onClick={() => { setMode('pair'); setCopyError('') }}
-                  className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${mode === 'pair' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-                >
-                  <Users aria-hidden="true" className="h-3 w-3" />
-                  Pair live
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={mode === 'copy'}
-                  onClick={() => { setMode('copy'); setCopyError('') }}
-                  className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${mode === 'copy' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-                >
-                  <GitFork aria-hidden="true" className="h-3 w-3" />
-                  Send copy
-                </button>
-              </div>
-
-              {mode === 'pair' && pendingForAgent.length > 0 && (
-                <div className="mt-2.5 space-y-1.5">
-                  {pendingForAgent.map(req => (
-                    <div key={req.id} className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2">
-                      <p className="text-[11px] font-semibold text-foreground">
-                        {req.requester_name || 'A teammate'} asked to pair
-                      </p>
-                      {req.note && <p className="mt-0.5 text-[11px] text-muted-foreground">“{req.note}”</p>}
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void answerRequest(req, 'approve')}
-                          className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300"
-                        >
-                          Pair with {req.requester_name || 'them'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void answerRequest(req, 'approve_everyone')}
-                          className="rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
-                        >
-                          Everyone
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void answerRequest(req, 'decline')}
-                          className="rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
-                        >
-                          Not now
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div role="radiogroup" aria-label="Who can pair" className="mt-3 grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-0.5">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={scope === 'chosen'}
-                  onClick={() => setScope('chosen')}
-                  className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${scope === 'chosen' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-                >
-                  Chosen teammates
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={scope === 'whole_team'}
-                  onClick={() => setScope('whole_team')}
-                  className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${scope === 'whole_team' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
-                >
-                  Everyone on Team
-                </button>
-              </div>
-
-              {scope === 'chosen' && (
-                <div className="mt-2.5 max-h-40 space-y-1 overflow-y-auto">
-                  {teammates.length === 0 ? (
-                    <p className="rounded-lg border border-dashed border-border px-2.5 py-2 text-[11px] text-muted-foreground">
-                      No other teammates have joined this Team yet.
-                    </p>
-                  ) : (
-                    teammates.map(person => {
-                      const checked = selected.includes(person.user_id)
-                      return (
-                        <button
-                          key={person.user_id}
-                          type="button"
-                          role="checkbox"
-                          aria-checked={checked}
-                          onClick={() => togglePerson(person.user_id)}
-                          className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
-                            checked ? 'border-emerald-500/45 bg-emerald-500/10' : 'border-transparent hover:bg-muted/60'
-                          }`}
-                        >
-                          <span className="relative inline-flex shrink-0">
-                            <Avatar
-                              name={person.name}
-                              avatar_url={person.avatar_url}
-                              avatar_icon={person.avatar_icon}
-                              avatar_color={person.avatar_color}
-                              connection={target.connection}
-                              className="h-5 w-5 text-[9px] font-semibold"
-                            />
-                            {person.active && <span className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-popover bg-emerald-500" />}
-                          </span>
-                          <span className="min-w-0 flex-1 truncate font-medium text-foreground">{person.name}</span>
-                          <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${checked ? 'border-emerald-500 bg-emerald-500 text-background' : 'border-border bg-background'}`}>
-                            {checked && <Check className="h-3 w-3" />}
-                          </span>
-                        </button>
-                      )
-                    })
-                  )}
-                </div>
-              )}
-
-              <div className="mt-2.5 flex items-start gap-1.5 rounded-lg border border-border/70 bg-muted/35 px-2.5 py-2 text-[11px] leading-snug text-muted-foreground">
-                <Lock aria-hidden="true" className="mt-0.5 h-3 w-3 shrink-0" />
-                <span>
-                  {mode === 'copy'
-                    ? 'Works even if this chat is private — your Share setting stays unchanged. Their copy starts Only me without files, memory, skills or logins.'
-                    : isPrivate
-                      ? 'Private chat: only the teammates you pick see and type here while Pair is on. Stopping makes it private again.'
-                      : 'Your Share setting stays unchanged. Stopping Pair returns to teammates can ask and read.'}
-                </span>
-              </div>
-
-              {mode === 'pair' ? (
-                <div className="mt-2 flex items-center gap-1 text-[10.5px] text-muted-foreground">
-                  <Clock aria-hidden="true" className="h-3 w-3 shrink-0" />
-                  <span>{pair ? formatIdleRemaining(pair.expires_at) : 'Auto-stops after 2 h idle'}</span>
-                </div>
-              ) : (
-                <div className="mt-2 flex items-center gap-1 text-[10.5px] text-muted-foreground">
-                  <Clock aria-hidden="true" className="h-3 w-3 shrink-0" />
-                  <span>Unaccepted copies expire after 7 days</span>
-                </div>
-              )}
-
-              {mode === 'copy' && copyError && (
-                <p role="alert" className="mt-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-[11px] text-destructive">
-                  {copyError}
-                </p>
-              )}
-
-              <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5">
-                {mode === 'copy' ? (
+              <div className="flex items-center justify-between gap-2 border-b border-border px-3 pt-1">
+                <div role="tablist" aria-label="Collaboration mode" className="flex items-center gap-3">
                   <button
                     type="button"
-                    disabled={busy || !canSubmit || teammates.length === 0}
-                    onClick={() => void runSendCopy()}
-                    className="w-full rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                    role="tab"
+                    aria-selected={mode === 'pair'}
+                    onClick={() => { setMode('pair'); setCopyError('') }}
+                    className={`inline-flex items-center gap-1.5 border-b-2 py-2 text-xs font-medium transition-colors ${mode === 'pair' ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}
                   >
-                    {busy
-                      ? 'Sending copy…'
-                      : scope === 'whole_team'
-                        ? `Send copy to Everyone (${teammates.length})`
-                        : selected.length === 1
-                          ? `Send copy to ${teammates.find(p => p.user_id === selected[0])?.name || '1 person'}`
-                          : selected.length > 1
-                            ? `Send copy to ${selected.length} people`
-                            : 'Send copy'}
+                    <Users aria-hidden="true" className="h-3.5 w-3.5" />
+                    Pair live
                   </button>
-                ) : pair ? (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={mode === 'copy'}
+                    onClick={() => { setMode('copy'); setCopyError('') }}
+                    className={`inline-flex items-center gap-1.5 border-b-2 py-2 text-xs font-medium transition-colors ${mode === 'copy' ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}
+                  >
+                    <GitFork aria-hidden="true" className="h-3.5 w-3.5" />
+                    Send copy
+                  </button>
+                </div>
+                <button type="button" aria-label="Close Pair menu" onClick={() => setOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="p-3">
+                <p className="text-[11px] leading-snug text-muted-foreground">
+                  {mode === 'copy'
+                    ? 'Send one teammate their own private copy of this chat.'
+                    : pair
+                      ? 'Pairing live — stop anytime.'
+                      : 'Work in this chat together live. Stop anytime.'}
+                </p>
+
+                {mode === 'pair' ? (
                   <>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void runManage({ action: 'stop' })}
-                      className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] font-semibold text-destructive hover:bg-destructive/15 disabled:opacity-50"
-                    >
-                      {busy ? 'Stopping…' : 'Stop pairing'}
-                    </button>
-                    {dirty && (
+                    {pendingForAgent.length > 0 && (
+                      <div className="mt-2.5 space-y-1.5">
+                        {pendingForAgent.map(req => (
+                          <div key={req.id} className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2">
+                            <p className="text-[11px] font-semibold text-foreground">
+                              {req.requester_name || 'A teammate'} asked to pair
+                            </p>
+                            {req.note && <p className="mt-0.5 text-[11px] text-muted-foreground">“{req.note}”</p>}
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void answerRequest(req, 'approve')}
+                                className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300"
+                              >
+                                Pair with {req.requester_name || 'them'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void answerRequest(req, 'approve_everyone')}
+                                className="rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                              >
+                                Everyone
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void answerRequest(req, 'decline')}
+                                className="rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                              >
+                                Not now
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="mt-2.5 space-y-1">
                       <button
                         type="button"
-                        disabled={busy || !canSubmit}
-                        onClick={() => void runManage({ action: 'start', scope, people: scope === 'chosen' ? selected : undefined })}
-                        className="rounded-md bg-primary px-2.5 py-1.5 text-[11px] font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                        role="checkbox"
+                        aria-checked={scope === 'whole_team'}
+                        onClick={() => setScope(curr => (curr === 'whole_team' ? 'chosen' : 'whole_team'))}
+                        className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                          scope === 'whole_team' ? 'border-emerald-500/45 bg-emerald-500/10' : 'border-transparent hover:bg-muted/60'
+                        }`}
                       >
-                        {busy ? 'Saving…' : 'Update'}
+                        <span className="grid h-5 w-5 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+                          <Users aria-hidden="true" className="h-3 w-3" />
+                        </span>
+                        <span className="min-w-0 flex-1 truncate font-medium text-foreground">Everyone on Team</span>
+                        <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${scope === 'whole_team' ? 'border-emerald-500 bg-emerald-500 text-background' : 'border-border bg-background'}`}>
+                          {scope === 'whole_team' && <Check className="h-3 w-3" />}
+                        </span>
                       </button>
-                    )}
+
+                      <div className="border-t border-border/60 pt-1">
+                        <div className="max-h-40 space-y-0.5 overflow-y-auto">
+                          {teammates.length === 0 ? (
+                            <p className="px-2 py-2 text-[11px] text-muted-foreground">
+                              No other teammates have joined this Team yet.
+                            </p>
+                          ) : (
+                            teammates.map(person => {
+                              const checked = scope === 'chosen' && selected.includes(person.user_id)
+                              return (
+                                <button
+                                  key={person.user_id}
+                                  type="button"
+                                  role="checkbox"
+                                  aria-checked={checked}
+                                  onClick={() => togglePerson(person.user_id)}
+                                  className={`flex w-full items-center gap-2 rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                                    checked ? 'border-emerald-500/45 bg-emerald-500/10' : 'border-transparent hover:bg-muted/60'
+                                  }`}
+                                >
+                                  <span className="relative inline-flex shrink-0">
+                                    <Avatar
+                                      name={person.name}
+                                      avatar_url={person.avatar_url}
+                                      avatar_icon={person.avatar_icon}
+                                      avatar_color={person.avatar_color}
+                                      connection={target.connection}
+                                      className="h-5 w-5 text-[9px] font-semibold"
+                                    />
+                                    {person.active && <span className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-popover bg-emerald-500" />}
+                                  </span>
+                                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">{person.name}</span>
+                                  <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded border ${checked ? 'border-emerald-500 bg-emerald-500 text-background' : 'border-border bg-background'}`}>
+                                    {checked && <Check className="h-3 w-3" />}
+                                  </span>
+                                </button>
+                              )
+                            })
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="mt-2.5 flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                      <Lock aria-hidden="true" className="h-3 w-3 shrink-0" />
+                      <span className="min-w-0 flex-1">
+                        {isPrivate ? 'Share stays private' : 'Share setting unchanged'} · {pair ? formatIdleRemaining(pair.expires_at) : 'Auto-stops after 2 h idle'}
+                      </span>
+                    </p>
+
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5">
+                      {pair ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void runManage({ action: 'stop' })}
+                            className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-[11px] font-semibold text-destructive hover:bg-destructive/15 disabled:opacity-50"
+                          >
+                            {busy ? 'Stopping…' : 'Stop pairing'}
+                          </button>
+                          {dirty && (
+                            <button
+                              type="button"
+                              disabled={busy || !canSubmit}
+                              onClick={() => void runManage({ action: 'start', scope, people: scope === 'chosen' ? selected : undefined })}
+                              className="rounded-md bg-primary px-2.5 py-1.5 text-[11px] font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                            >
+                              {busy ? 'Saving…' : 'Update'}
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy || !canSubmit}
+                          onClick={() => void runManage({ action: 'start', scope, people: scope === 'chosen' ? selected : undefined })}
+                          className="w-full rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                        >
+                          {busy ? 'Starting…' : scope === 'whole_team' ? 'Start pairing with Everyone' : selected.length === 1 ? `Start pairing with ${teammates.find(p => p.user_id === selected[0])?.name || '1 person'}` : selected.length > 1 ? `Start pairing with ${selected.length} people` : 'Start pairing'}
+                        </button>
+                      )}
+                    </div>
                   </>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={busy || !canSubmit}
-                    onClick={() => void runManage({ action: 'start', scope, people: scope === 'chosen' ? selected : undefined })}
-                    className="w-full rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                  >
-                    {busy ? 'Starting…' : scope === 'whole_team' ? 'Start pairing with Everyone' : selected.length === 1 ? `Start pairing with ${teammates.find(p => p.user_id === selected[0])?.name || '1 person'}` : selected.length > 1 ? `Start pairing with ${selected.length} people` : 'Start pairing'}
-                  </button>
+                  <>
+                    <div className="mt-2.5 max-h-52 space-y-1 overflow-y-auto">
+                      {teammates.length === 0 ? (
+                        <p className="rounded-lg border border-dashed border-border px-2.5 py-2 text-[11px] text-muted-foreground">
+                          No other teammates have joined this Team yet.
+                        </p>
+                      ) : (
+                        teammates.map(person => {
+                          const sendingThis = copySendingId === person.user_id
+                          return (
+                            <div
+                              key={person.user_id}
+                              className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/50"
+                            >
+                              <span className="relative inline-flex shrink-0">
+                                <Avatar
+                                  name={person.name}
+                                  avatar_url={person.avatar_url}
+                                  avatar_icon={person.avatar_icon}
+                                  avatar_color={person.avatar_color}
+                                  connection={target.connection}
+                                  className="h-5 w-5 text-[9px] font-semibold"
+                                />
+                                {person.active && <span className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-popover bg-emerald-500" />}
+                              </span>
+                              <span className="min-w-0 flex-1 truncate font-medium text-foreground">{person.name}</span>
+                              <button
+                                type="button"
+                                disabled={Boolean(copySendingId)}
+                                onClick={() => void runSendCopyTo(person)}
+                                className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                              >
+                                {sendingThis ? 'Sending…' : 'Send'}
+                              </button>
+                            </div>
+                          )
+                        })
+                      )}
+                    </div>
+
+                    {copyError && (
+                      <p role="alert" className="mt-2 rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-[11px] text-destructive">
+                        {copyError}
+                      </p>
+                    )}
+
+                    <p className="mt-2.5 flex items-center gap-1.5 border-t border-border pt-2 text-[10.5px] text-muted-foreground">
+                      <Lock aria-hidden="true" className="h-3 w-3 shrink-0" />
+                      <span>Works on private chats too · Share stays unchanged · Expires in 7 d</span>
+                    </p>
+                  </>
                 )}
               </div>
             </>
