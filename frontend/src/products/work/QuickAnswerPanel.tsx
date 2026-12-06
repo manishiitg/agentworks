@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Loader2, X } from 'lucide-react'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { copyToClipboard } from '../../utils/textUtils'
+import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
+import { useChatStore } from '../../stores/useChatStore'
 import { type TeamTarget } from './teamApi'
 import { TID } from '../../testids'
 import { getAccountScopedStorageKey } from '../../utils/chatIdentity'
@@ -10,7 +12,7 @@ import { getAccountScopedStorageKey } from '../../utils/chatIdentity'
  * conversation its answer arrives in. The answer itself stays on the server in that conversation; this list only
  * remembers which conversations were Quick answers about this agent, so they survive a reload. */
 export type QuickAnswerItem = { inbox:string; message?:string; question:string; helper:string; at:number }
-type Mail = { messages?:Array<{ message_id:string; message:string; sender?:string }> }
+type Mail = { messages?:Array<{ message_id:string; message:string; sender?:string; reply_status?:string }> }
 type Read = (target:TeamTarget, args:Record<string,unknown>)=>Promise<Mail>
 
 const KEEP = 20
@@ -43,20 +45,25 @@ const closeButton = 'rounded p-0.5 text-muted-foreground hover:bg-muted'
 /** The /btw panel's look above the Ask box: the question, "<helper> is reading <agent>'s chat…", then the answer, which
  * stays until dismissed. Its answer is read from its own conversation, so a Team view reload never hides it. */
 export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarlier,onAskAgent,askLabel,extraAction}:{target?:TeamTarget;read:Read;name:string;item:QuickAnswerItem;earlier:number;onDismiss:()=>void;onEarlier:()=>void;onAskAgent?:(question:string)=>void;askLabel?:string;extraAction?:ReactNode}) {
- const [answer,setAnswer]=useState(''),[error,setError]=useState(''),[copied,setCopied]=useState(false)
- useEffect(()=>{setAnswer('');setError('');setCopied(false)},[item.inbox])
+ const [answer,setAnswer]=useState(''),[statusLine,setStatusLine]=useState(''),[error,setError]=useState(''),[copied,setCopied]=useState(false)
+ const isSummary=item.question==='Summarize'||item.question==='Catch me up'
+ useEffect(()=>{setAnswer('');setStatusLine('');setError('');setCopied(false)},[item.inbox])
  useEffect(()=>{
-  if(!target||answer)return
+  if(!target||answer||error)return
   let active=true,timer:ReturnType<typeof setTimeout>|undefined
   const tick=async()=>{
    if(document.hidden){if(active)timer=setTimeout(()=>void tick(),POLL_MS);return}
    try{
     const data=await read(target,{action:'read',inbox_id:item.inbox,limit:30})
     if(!active)return
-    // The last thing your agent sent back is its answer; your own question is not.
+    // The last thing your agent sent back is its answer; Mac delivery notices carry reply_status (#5272, #6018).
     const replies=(data.messages||[]).filter(row=>row.message_id!==item.message&&row.sender!=='You'&&row.message?.trim())
-    if(replies.length){setAnswer(replies[replies.length-1].message);setError('');return}
-    setError('')
+    const latest=replies[replies.length-1]
+    if(latest){
+     if(latest.reply_status==='blocked'){setError(latest.message);setStatusLine('');return}
+     if(latest.reply_status==='in_progress'){setStatusLine(latest.message);setError('')}
+     else{setAnswer(latest.message);setStatusLine('');setError('');return}
+    }else{setError('')}
    }catch(cause){if(active)setError(cause instanceof Error?cause.message:'Could not read the answer.')}
    if(active)timer=setTimeout(()=>void tick(),POLL_MS)
   }
@@ -64,29 +71,36 @@ export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarl
   document.addEventListener('visibilitychange',onVisible)
   void tick()
   return()=>{active=false;document.removeEventListener('visibilitychange',onVisible);if(timer)clearTimeout(timer)}
- },[target,item.inbox,item.message,answer,read])
+ },[target,item.inbox,item.message,answer,error,read])
  useEffect(()=>{
   const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!event.defaultPrevented)onDismiss()}
   window.addEventListener('keydown',onKey)
   return()=>window.removeEventListener('keydown',onKey)
  },[onDismiss])
- return <div data-testid="quick-answer-panel" data-status={answer?'done':'answering'} className={panel}>
+ const continueInOwnAgent=()=>{
+  const localProject=target?.localProject||target?.project||''
+  const prompt=`Following up on ${name}'s chat: `
+  if(fillLastAgentDraft(localProject,prompt)||fillLastAgentDraft('',prompt))onDismiss()
+  else useChatStore.getState().addToast('Open one of your own agents first.','info')
+ }
+ return <div data-testid="quick-answer-panel" data-status={answer?'done':error?'error':'answering'} className={panel}>
   <div className={head}>
-   <span className="font-semibold">Quick answer</span>
-   <span className="min-w-0 truncate text-muted-foreground">· from what {name} already said · {name} isn&apos;t messaged</span>
+   <span className="font-semibold">{isSummary?'Summary':'Quick answer'}</span>
+   <span className="min-w-0 truncate text-muted-foreground">· via {item.helper} · {name} isn&apos;t disturbed</span>
    {earlier>1&&<button type="button" className="ml-auto shrink-0 underline-offset-2 hover:underline" onClick={onEarlier}>Earlier ({earlier})</button>}
-   <button type="button" aria-label="Dismiss quick answer" title="Dismiss (Esc)" className={`${earlier>1?'':'ml-auto '}${closeButton}`} onClick={onDismiss}><X className="h-3.5 w-3.5"/></button>
+   <button type="button" aria-label={isSummary?'Dismiss summary':'Dismiss quick answer'} title="Dismiss (Esc)" className={`${earlier>1?'':'ml-auto '}${closeButton}`} onClick={onDismiss}><X className="h-3.5 w-3.5"/></button>
   </div>
-  <div className="shrink-0 px-3 text-[12.5px] text-muted-foreground">{item.question}</div>
+  {!isSummary&&<div className="shrink-0 px-3 text-[12.5px] text-muted-foreground">{item.question}</div>}
   <div data-testid={TID.TEAM_ASK_ANSWER} data-status={answer?'done':error?'error':'running'} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-1.5 text-[13.5px]">
    {answer?<MarkdownRenderer content={answer} untrustedContent disablePathLinking copyableCode/>
     :error?<span className="text-red-600 dark:text-red-400">{error}</span>
-    :<span className="inline-flex items-center gap-1.5 text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin"/>{item.helper} is reading {name}&apos;s chat…</span>}
+    :<span className="inline-flex items-center gap-1.5 text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin"/>{statusLine||`${item.helper} is reading ${name}'s chat…`}</span>}
   </div>
-  {answer&&<p className="shrink-0 px-3 pb-1.5 text-[11.5px] text-muted-foreground">From {name}&apos;s chat up to {new Date(item.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}; the last few minutes may be missing.</p>}
+  {answer&&<p className="shrink-0 px-3 pb-1.5 text-[11.5px] text-muted-foreground">From {name}&apos;s chat up to {new Date(item.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})} · Tip: continue in your own agent for deeper follow-up questions.</p>}
   <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-blue-100 px-3 pb-2.5 pt-2 dark:border-blue-900">
    <button type="button" className={small} onClick={onDismiss}>Dismiss</button>
-   {onAskAgent && <button type="button" className={`${small} border-blue-200 text-blue-700 dark:border-blue-900 dark:text-blue-300`} onClick={()=>onAskAgent(item.question)}>{askLabel || `Ask ${name} this`}</button>}
+   {answer&&<button type="button" className={`${small} border-blue-200 text-blue-700 dark:border-blue-900 dark:text-blue-300`} title="Draft a follow-up in your own agent — it knows your context and asks better questions" onClick={continueInOwnAgent}>Continue in my agent</button>}
+   {!isSummary&&onAskAgent&&<button type="button" className={`${small} border-blue-200 text-blue-700 dark:border-blue-900 dark:text-blue-300`} onClick={()=>onAskAgent(item.question)}>{askLabel || `Ask ${name} this`}</button>}
    {answer&&<button type="button" className={small} onClick={async()=>setCopied(await copyToClipboard(answer))}>{copied?'Copied':'Copy'}</button>}
    {extraAction}
    <span className="ml-auto text-[11px] text-muted-foreground">Esc to dismiss</span>

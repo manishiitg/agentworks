@@ -514,7 +514,9 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    if (identity.hidden || !identity.readable || !identity.ask.target || !identity.ask.address || !identity.own.length) return
    let saved = ''
    try { saved = localStorage.getItem(quickAgentStorageKey()) || '' } catch { /* ignore */ }
-   const helper = identity.own.find(row => row.address === saved) || identity.own[0]
+   const savedAgent = identity.own.find(row => row.address === saved)
+   // Never route Summarize to a saved unused/offline default tab when an active own agent exists (#6018).
+   const helper = (savedAgent && savedAgent.ready !== false && savedAgent.used !== false) ? savedAgent : identity.own[0]
    if (!helper) return
    const target = identity.ask.target
    const aboutAddress = identity.ask.address
@@ -528,14 +530,14 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    }).then(data => {
     if (!isChatIdentityCurrent(chatIdentity)) return
     if (!data.inbox_id) throw new Error('No conversation receipt was returned. Try again.')
-    const item: QuickAnswerItem = { inbox: data.inbox_id, message: data.message_id, question: 'Catch me up', helper: helper.name, at: Date.now() }
+    const item: QuickAnswerItem = { inbox: data.inbox_id, message: data.message_id, question: 'Summarize', helper: helper.name, at: Date.now() }
     saveQuickAnswer(aboutAddress, item)
     keepQuickAnswerOpen(aboutAddress, item)
     setPairCatchUp(item)
     setQuickRefresh(n => n + 1)
    }).catch(cause => {
     if (isChatIdentityCurrent(chatIdentity)) {
-     useChatStore.getState().addToast(cause instanceof Error ? cause.message : 'Could not run Catch me up.', 'error')
+     useChatStore.getState().addToast(cause instanceof Error ? cause.message : 'Could not summarize this chat.', 'error')
     }
    }).finally(() => {
     catchingUpRef.current = false
@@ -609,7 +611,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  </>
 }
 
-export type OwnAskAgent={name:string;address:string;runtime:AskAgentRuntime}
+export type OwnAskAgent={name:string;address:string;runtime:AskAgentRuntime;ready?:boolean;used?:boolean}
 const quickAgentStorageKey = () => getAccountScopedStorageKey('agentworks:quick-answer-agent')
 
 export function TeammateAsk({target,address,name,person,where,online,enabled,scope,agent,quick,answersAbove,note,allowDirectAsk=true,quickRefresh=0,extraQuickAction,composerActions}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string;allowDirectAsk?:boolean;quickRefresh?:number;extraQuickAction?:ReactNode;composerActions?:ReactNode}) {
@@ -655,8 +657,8 @@ export function TeammateAsk({target,address,name,person,where,online,enabled,sco
   :quickOnlyUnavailable?`Messaging resumes when ${person || 'the owner'}'s Mac is back. Add an agent in this Team to ask from saved history meanwhile.`
   :offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers ${answersAbove?'in its chat above':'here'}.`
  const footerNote = !allowDirectAsk
-  ? (quickOnlyUnavailable ? `Messaging here resumes when ${person || 'the owner'}'s Mac is back. Add an agent in this Team to ask from saved history meanwhile.` : `Answered by your ${quickAgent?.name || 'agent'} from saved history — ${name} isn't interrupted.`)
-  : (!enabled?`You can't ask ${name} right now.`:offline&&!isQuick?`${where.charAt(0).toUpperCase()}${where.slice(1)} is offline. Your message reaches it when it's back.`:undefined)
+  ? (quickOnlyUnavailable ? `Messaging here resumes when ${person || 'the owner'}'s Mac is back. Add an agent in this Team to ask from saved history meanwhile.` : `Answered by your ${quickAgent?.name || 'agent'} from saved history — ${name} isn't disturbed.`)
+  : (!enabled?`You can't ask ${name} right now.`:offline&&!isQuick?`${where.charAt(0).toUpperCase()}${where.slice(1)} is offline. Your message reaches it when it's back.`:`Tip: Asking or summarizing from your own agent is more efficient — it has your full context and asks better questions.`)
  return <AgentAskThread target={target} address={quickAgent?quickAgent.address:(allowDirectAsk?address:undefined)} label={allowDirectAsk?`Ask ${name}`:`Ask about ${name}`} scope={scope} thread={quickAgent?`quick:${quickAgent.address}`:'agent'} enabled={allowDirectAsk?enabled:enabled&&isQuick} sender={quickAgent?quickAgent.name:name}
   agent={isQuick||!allowDirectAsk?undefined:agent} answersAbove={allowDirectAsk&&!isQuick&&answersAbove} top={top} chip={chip} placeholder={placeholder} wrap={quickAgent&&quick?quick.prompt:undefined} onQuick={canQuick?()=>setOverrideMode('quick'):undefined} note={note}
   onSent={isQuick?sent:undefined} above={above} prefill={prefill}>
