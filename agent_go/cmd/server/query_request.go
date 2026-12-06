@@ -93,6 +93,8 @@ type QueryRequest struct {
 	EnableBrowserAccess *bool `json:"enable_browser_access,omitempty"` // Enable/disable browser automation tool (nil = inherit default, true/false = explicit override)
 	// Explicit browser choice: none|extension|headless|cdp
 	BrowserMode string `json:"browser_mode,omitempty"`
+	// Additional browser modes enabled alongside BrowserMode (e.g. cdp or headless alongside extension)
+	BrowserAlsoModes []string `json:"browser_also_modes,omitempty"`
 	// Caller input survives in-memory continuation copies, never client JSON.
 	callerBrowserInput *queuedBrowserInput `json:"-"`
 	// Captured from an authenticated HTTP request, never accepted in client JSON.
@@ -281,7 +283,8 @@ func applyMultiAgentCapabilitiesToRequest(req *QueryRequest, caps WorkflowCapabi
 	req.SelectedSkills = append([]string(nil), caps.SelectedSkills...)
 	req.UseCodeExecutionMode = caps.UseCodeExecutionMode
 	req.BrowserMode = strings.ToLower(strings.TrimSpace(caps.BrowserMode))
-	if req.BrowserMode == "cdp" && caps.BrowserCDPPort > 0 {
+	req.BrowserAlsoModes = browser.FilterVisibleAlsoModes(req.BrowserMode, caps.BrowserAlsoModes)
+	if (req.BrowserMode == "cdp" || reqHasAlsoBrowserMode(*req, "cdp")) && caps.BrowserCDPPort > 0 {
 		port := caps.BrowserCDPPort
 		req.CdpPort = &port
 	}

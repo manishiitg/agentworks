@@ -346,7 +346,7 @@ func (api *StreamingAPI) externalCrewExecutionCall(w http.ResponseWriter, r *htt
 			return
 		}
 		common.SetSessionBrowserMode(session, settings.Mode)
-		if err = registerCodingBrowserTools(crewCapabilityRegistrarBrowser(executors), session, settings.Mode, []int{settings.Port}, nil); err != nil {
+		if err = registerCodingBrowserTools(crewCapabilityRegistrarBrowser(executors), session, settings.Mode, []int{settings.Port}, nil, settings.AlsoModes...); err != nil {
 			externalFailure(w, err)
 			return
 		}

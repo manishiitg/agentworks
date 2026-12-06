@@ -174,12 +174,23 @@ func (api *StreamingAPI) buildWorkshopConfig(
 			// Store configured browser intent only. Auto mode is resolved live by
 			// agent_browser status/actions, never persisted as cdp or headless.
 			configuredBrowserMode := strings.ToLower(strings.TrimSpace(caps.BrowserMode))
-			if configuredBrowserMode == "cdp" && caps.BrowserCDPPort > 0 {
+			alsoBrowserModes := browser.FilterVisibleAlsoModes(configuredBrowserMode, caps.BrowserAlsoModes)
+			alsoCDP := false
+			for _, m := range alsoBrowserModes {
+				if m == "cdp" {
+					alsoCDP = true
+					break
+				}
+			}
+			if (configuredBrowserMode == "cdp" || alsoCDP) && caps.BrowserCDPPort > 0 {
 				port := caps.BrowserCDPPort
 				req.CdpPort = &port
 			}
 			workshopConfiguredCDPPorts := configuredCDPPortsForMode(configuredBrowserMode, req.CdpPort, req.resolvedCDPPorts)
-			cfg.BrowserRuntime = browser.NewBrowserRuntimeConfig(configuredBrowserMode, workshopConfiguredCDPPorts)
+			if len(workshopConfiguredCDPPorts) == 0 && alsoCDP && browser.CDPEnabled() {
+				workshopConfiguredCDPPorts = configuredCDPPorts(req.CdpPort, req.resolvedCDPPorts)
+			}
+			cfg.BrowserRuntime = browser.NewBrowserRuntimeConfig(configuredBrowserMode, workshopConfiguredCDPPorts, alsoBrowserModes...)
 			if configuredBrowserMode != "" {
 				common.SetSessionBrowserMode(sessionID, configuredBrowserMode)
 			}

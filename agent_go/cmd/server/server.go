@@ -2682,6 +2682,13 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				if caps.BrowserMode != "" && caps.BrowserMode != "none" && req.BrowserMode == "" {
 					req.BrowserMode = caps.BrowserMode
 				}
+				if len(req.BrowserAlsoModes) == 0 && len(caps.BrowserAlsoModes) > 0 {
+					req.BrowserAlsoModes = browser.FilterVisibleAlsoModes(req.BrowserMode, caps.BrowserAlsoModes)
+				}
+				if browser.CDPEnabled() && (req.BrowserMode == "cdp" || reqHasAlsoBrowserMode(req, "cdp")) && req.CdpPort == nil && caps.BrowserCDPPort > 0 {
+					port := caps.BrowserCDPPort
+					req.CdpPort = &port
+				}
 			}
 		}
 
@@ -2710,7 +2717,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 
 			browserCategory := virtualtools.GetWorkspaceBrowserToolCategory()
 			browserTools := virtualtools.CreateWorkspaceBrowserTools()
-			browserRuntime := browser.NewBrowserRuntimeConfig(workflowBrowserMode, wfCdpPorts)
+			browserRuntime := browser.NewBrowserRuntimeConfig(workflowBrowserMode, wfCdpPorts, req.BrowserAlsoModes...)
 			browserExecutors := virtualtools.CreateWorkspaceBrowserToolExecutorsWithRuntime(sessionID, browserRuntime)
 			browserExecutors = api.bindWorkflowBrowserExecutors(r.Context(), sessionID, req, currentUserIsReadOnly, browserExecutors)
 
@@ -4736,7 +4743,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				if getBrowserMode(req) == "auto" {
 					browserPorts = configuredCDPPortsForMode(getBrowserMode(req), req.CdpPort, req.resolvedCDPPorts)
 				}
-				if err := registerCodingBrowserTools(llmAgent, sessionID, getBrowserMode(req), browserPorts, browserGuard); err != nil {
+				if err := registerCodingBrowserTools(llmAgent, sessionID, getBrowserMode(req), browserPorts, browserGuard, req.BrowserAlsoModes...); err != nil {
 					log.Printf("[BROWSER TOOLS ERROR] %v", err)
 				} else {
 					log.Printf("[BROWSER TOOLS] Successfully registered browser tools for %s", workspaceToolModeLabel)

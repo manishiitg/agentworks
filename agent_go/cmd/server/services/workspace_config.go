@@ -179,6 +179,7 @@ type MultiAgentChatCapabilities struct {
 	SelectedSkills            []string                       `json:"selected_skills"`
 	SelectedGlobalSecretNames *[]string                      `json:"selected_global_secret_names"`
 	BrowserMode               string                         `json:"browser_mode"`
+	BrowserAlsoModes          []string                       `json:"browser_also_modes,omitempty"`
 	UseCodeExecutionMode      bool                           `json:"use_code_execution_mode"`
 	LLMConfig                 *workflowtypes.PresetLLMConfig `json:"llm_config,omitempty"`
 	Notifications             *MultiAgentNotificationConfig  `json:"notifications,omitempty"`

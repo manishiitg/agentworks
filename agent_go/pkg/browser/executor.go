@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browserrelay"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/workspace/browserconfig"
 )
@@ -118,38 +119,74 @@ func (e *Executor) configuredBrowserMode() string {
 	return "headless"
 }
 
+func (e *Executor) alsoBrowserModes() []string {
+	if e.RuntimeConfig == nil {
+		return nil
+	}
+	return e.RuntimeConfig.AlsoModes()
+}
+
+func (e *Executor) allowsBrowserMode(target string) bool {
+	target = strings.ToLower(strings.TrimSpace(target))
+	if target == "" || target == "none" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(e.configuredBrowserMode()), target) {
+		return true
+	}
+	if e.RuntimeConfig != nil && e.RuntimeConfig.AllowsMode(target) {
+		return true
+	}
+	return false
+}
+
+const alsoModesUsageNote = "Additional browser modes are enabled for this project. Omit browser to use the main mode; pass browser=\"cdp\" (with --cdp <endpoint> in args), browser=\"headless\" (without --cdp), or browser=\"<name>\" / browser=\"extension\" (for a connected Chrome/Edge extension browser, without --cdp)."
+
 type browserRuntimeStatus struct {
-	ConfiguredMode      string         `json:"configured_mode"`
-	EffectiveMode       string         `json:"effective_mode"`
-	CDPSupported        bool           `json:"cdp_supported"`
-	CDPDisabledReason   string         `json:"cdp_disabled_reason,omitempty"`
-	ConfiguredCDPPorts  []int          `json:"configured_cdp_ports,omitempty"`
-	ReachableCDPPorts   []int          `json:"reachable_cdp_ports,omitempty"`
-	AuthorizedEndpoints []string       `json:"authorized_endpoints,omitempty"`
-	HeadlessAvailable   bool           `json:"headless_available"`
-	CheckErrors         map[int]string `json:"check_errors,omitempty"`
-	Instruction         string         `json:"instruction"`
+	ConfiguredMode      string                     `json:"configured_mode"`
+	EffectiveMode       string                     `json:"effective_mode"`
+	AlsoModes           []string                   `json:"also_modes,omitempty"`
+	AlsoModesNote       string                     `json:"also_modes_note,omitempty"`
+	Browsers            []browserrelay.CrewBrowser `json:"browsers,omitempty"`
+	CDPSupported        bool                       `json:"cdp_supported"`
+	CDPDisabledReason   string                     `json:"cdp_disabled_reason,omitempty"`
+	ConfiguredCDPPorts  []int                      `json:"configured_cdp_ports,omitempty"`
+	ReachableCDPPorts   []int                      `json:"reachable_cdp_ports,omitempty"`
+	AuthorizedEndpoints []string                   `json:"authorized_endpoints,omitempty"`
+	HeadlessAvailable   bool                       `json:"headless_available"`
+	CheckErrors         map[int]string             `json:"check_errors,omitempty"`
+	Instruction         string                     `json:"instruction"`
 }
 
 func (e *Executor) liveBrowserStatus(ctx context.Context) browserRuntimeStatus {
-	mode := strings.ToLower(strings.TrimSpace(e.configuredBrowserMode()))
+	return e.liveBrowserStatusForMode(ctx, e.configuredBrowserMode())
+}
+
+func (e *Executor) liveBrowserStatusForMode(ctx context.Context, mode string) browserRuntimeStatus {
+	mode = strings.ToLower(strings.TrimSpace(mode))
 	ports := e.configuredCDPPorts()
 	cdpEnabled := CDPEnabled()
+	alsoModes := e.alsoBrowserModes()
+	cdpAllowed := mode == "auto" || mode == "cdp" || e.allowsBrowserMode("cdp")
+	headlessAllowed := mode == "auto" || mode == "headless" || e.allowsBrowserMode("headless")
 	status := browserRuntimeStatus{
 		ConfiguredMode:     mode,
+		AlsoModes:          alsoModes,
 		ConfiguredCDPPorts: append([]int(nil), ports...),
-		HeadlessAvailable:  ManagedEnabled() && (mode == "auto" || mode == "headless"),
+		HeadlessAvailable:  ManagedEnabled() && headlessAllowed,
 		CDPSupported:       cdpEnabled,
+	}
+	if len(alsoModes) > 0 {
+		status.AlsoModesNote = alsoModesUsageNote
+	}
+	if e.allowsBrowserMode("extension") {
+		status.Browsers = extensionCrewBrowsers(ctx)
 	}
 	if !cdpEnabled {
 		status.CDPDisabledReason = "CDP is disabled for this server deployment; managed headless Chromium remains available."
 	}
 
-	switch mode {
-	case "auto", "cdp":
-		if !cdpEnabled {
-			break
-		}
+	if cdpAllowed && cdpEnabled && len(ports) > 0 {
 		status.CheckErrors = make(map[int]string)
 		type result struct {
 			index     int
@@ -183,6 +220,9 @@ func (e *Executor) liveBrowserStatus(ctx context.Context) browserRuntimeStatus {
 		}
 		if len(status.CheckErrors) == 0 {
 			status.CheckErrors = nil
+		}
+		if len(status.ReachableCDPPorts) > 0 {
+			status.AuthorizedEndpoints = ConfiguredCDPEndpoints(status.ReachableCDPPorts)
 		}
 	}
 
@@ -364,26 +404,57 @@ func (e *Executor) HandleAgentBrowser(ctx context.Context, args map[string]inter
 		return "", fmt.Errorf("command is required")
 	}
 	command = strings.ToLower(strings.TrimSpace(command))
-	if e.configuredBrowserMode() == "extension" {
-		name, _ := args["browser"].(string)
-		binding, scope, err := extensionBinding(ctx, name)
+	primaryMode := strings.ToLower(strings.TrimSpace(e.configuredBrowserMode()))
+	browserArg, _ := args["browser"].(string)
+	browserArg = strings.TrimSpace(browserArg)
+	browserLower := strings.ToLower(browserArg)
+
+	targetMode := primaryMode
+	switch {
+	case browserLower == "cdp":
+		if !e.allowsBrowserMode("cdp") {
+			log.Printf("[BROWSER] event=route_refused configured_mode=%s target_mode=cdp browser_arg=%q also_modes=%v reason=mode_not_enabled", primaryMode, browserArg, e.alsoBrowserModes())
+			return "", fmt.Errorf("CDP_NOT_ENABLED: CDP is not enabled for this project; enable AgentWorks' own Chrome in this project's Browser panel")
+		}
+		targetMode = "cdp"
+	case browserLower == "headless":
+		if !e.allowsBrowserMode("headless") {
+			log.Printf("[BROWSER] event=route_refused configured_mode=%s target_mode=headless browser_arg=%q also_modes=%v reason=mode_not_enabled", primaryMode, browserArg, e.alsoBrowserModes())
+			return "", fmt.Errorf("HEADLESS_NOT_ENABLED: Server browser (headless) is not enabled for this project; enable it in this project's Browser panel")
+		}
+		targetMode = "headless"
+	case browserArg != "":
+		if !e.allowsBrowserMode("extension") {
+			log.Printf("[BROWSER] event=route_refused configured_mode=%s target_mode=extension browser_arg=%q also_modes=%v reason=mode_not_enabled", primaryMode, browserArg, e.alsoBrowserModes())
+			return "", fmt.Errorf("EXTENSION_NOT_ENABLED: Chrome/Edge extension is not enabled for this project; connect a saved browser in this project's Browser panel")
+		}
+		targetMode = "extension"
+	}
+
+	if targetMode == "extension" {
+		extName := browserArg
+		if browserLower == "extension" {
+			extName = ""
+		}
+		binding, scope, err := extensionBinding(ctx, extName)
 		if err != nil {
 			return "", err
 		}
 		if binding != nil {
+			log.Printf("[BROWSER] event=route configured_mode=%s target_mode=extension browser_arg=%q also_modes=%v command=%s session=%s", primaryMode, browserArg, e.alsoBrowserModes(), command, args["session"])
 			return e.handleExtensionBrowser(ctx, args, binding, scope)
 		}
+		if command != "status" {
+			return "", fmt.Errorf("BROWSER_NOT_SELECTED: choose a saved Chrome or Edge browser in the project Browser panel or through browser connections")
+		}
 	}
-	if e.configuredBrowserMode() == "extension" && command != "status" {
-		return "", fmt.Errorf("BROWSER_NOT_SELECTED: choose a saved Chrome or Edge browser in the project Browser panel or through browser connections")
-	}
-	if !ManagedEnabled() && (e.configuredBrowserMode() == "headless" || e.configuredBrowserMode() == "auto") {
+	if !ManagedEnabled() && (targetMode == "headless" || targetMode == "auto") {
 		return "", fmt.Errorf("MANAGED_BROWSER_UNAVAILABLE: choose the extension or local Chrome connection")
 	}
 	// Status is a backend-owned live capability query. It never launches
 	// agent-browser and intentionally does not require or accept a --cdp value.
 	if command == "status" {
-		statusJSON, err := json.MarshalIndent(e.liveBrowserStatus(ctx), "", "  ")
+		statusJSON, err := json.MarshalIndent(e.liveBrowserStatusForMode(ctx, targetMode), "", "  ")
 		if err != nil {
 			return "", err
 		}
@@ -403,8 +474,11 @@ func (e *Executor) HandleAgentBrowser(ctx context.Context, args map[string]inter
 	// while the executor remains authoritative for the actual endpoint. This keeps
 	// a headless run from switching itself to arbitrary CDP hosts/ports and rejects
 	// prompt/config drift instead of silently connecting somewhere unexpected.
-	configuredMode := strings.ToLower(strings.TrimSpace(e.configuredBrowserMode()))
+	configuredMode := targetMode
 	configuredPorts := e.configuredCDPPorts()
+	if configuredMode == "headless" {
+		configuredPorts = nil
+	}
 	if configuredMode == "none" {
 		return "", fmt.Errorf("BROWSER_DISABLED: browser access is disabled for this run")
 	}
@@ -419,7 +493,7 @@ func (e *Executor) HandleAgentBrowser(ctx context.Context, args map[string]inter
 		}
 	}
 	if configuredMode == "auto" && CDPEnabled() {
-		status := e.liveBrowserStatus(ctx)
+		status := e.liveBrowserStatusForMode(ctx, configuredMode)
 		if status.EffectiveMode == "cdp" {
 			configuredPorts = status.ReachableCDPPorts
 		} else {
@@ -438,7 +512,7 @@ func (e *Executor) HandleAgentBrowser(ctx context.Context, args map[string]inter
 		return "", fmt.Errorf("CAPTURE_UNSUPPORTED: bundled capture requires the managed headless browser; CDP supports the separate record, network HAR, console and errors commands")
 	}
 
-	log.Printf("[BROWSER] mode=%s command=%s session=%s", map[bool]string{true: "cdp", false: "headless"}[isCdpMode], command, args["session"])
+	log.Printf("[BROWSER] event=route configured_mode=%s target_mode=%s browser_arg=%q also_modes=%v command=%s session=%s", primaryMode, map[bool]string{true: "cdp", false: "headless"}[isCdpMode], browserArg, e.alsoBrowserModes(), command, args["session"])
 
 	// Add session flag (required)
 	session, ok := args["session"].(string)

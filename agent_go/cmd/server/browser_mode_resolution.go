@@ -35,6 +35,9 @@ func hostDownloadsBrowserMode(req QueryRequest) string {
 		return "headless"
 	}
 	mode := getBrowserMode(req)
+	if reqHasAlsoBrowserMode(req, "cdp") && len(getCdpPorts(req)) > 0 {
+		return "cdp"
+	}
 	if mode == "auto" && len(configuredCDPPortsForMode(mode, req.CdpPort, req.resolvedCDPPorts)) > 0 {
 		return "cdp"
 	}
