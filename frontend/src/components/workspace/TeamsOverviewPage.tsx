@@ -49,16 +49,30 @@ function TeamCard({ c, period, onCatchUp }: { c: Card; period: 'day' | 'week'; o
   const [open, setOpen] = useState(false)
   const o = c.live.overview, work = c.live.work
   const target = { project: c.live.project_id || c.crewId, connection: c.live.connection || c.source.connectionId }
-  const members: CatchUpMemberOption[] = (c.live.people || []).map(p => ({ user_id: p.user_id, name: p.name, you: p.you }))
+  const seenMembers = new Set<string>()
+  const members: CatchUpMemberOption[] = []
+  for (const p of c.live.people || []) {
+    if (seenMembers.has(p.user_id)) continue
+    seenMembers.add(p.user_id)
+    members.push({ user_id: p.user_id, name: p.name, you: p.you })
+  }
+  const waitingCount = (c.live.needs?.length || 0) + (c.live.agents || []).filter(a => a.activity === 'waiting').length
   // An opened card takes the whole row, so its chats and tokens have room.
   return <div className={`${card} ${open ? 'col-span-full' : ''}`}>
     <div className="flex min-w-0 items-baseline gap-2"><button type="button" onClick={() => openCrewTeam(c.source.connectionId, c.crewId)} className="min-w-0 flex-1 truncate text-left text-sm font-semibold hover:underline">{c.live.name || 'Team'}</button><Status working={work?.working ? work.label : undefined} quiet={work?.last_worked_label} /></div>
-    {o?.done && <p className={sub} title={o.done}>{capital(o.label)}: {o.done}</p>}
+    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
+      <span>{members.length} {members.length === 1 ? 'person' : 'people'}</span>
+      {waitingCount > 0 && <span className="rounded-full bg-amber-500/15 px-2 py-px font-medium text-amber-700 dark:text-amber-300">{waitingCount} waiting on a person</span>}
+    </div>
+    {o?.done && <p className={`mt-1 ${sub}`} title={o.done}>{capital(o.label)}: {o.done}</p>}
     {o?.now.map((n, i) => <p key={i} title={`${n.person} · ${n.agent}`} className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs"><Face name={n.person} working /><span className="shrink-0 font-medium">{n.person}</span><span className="min-w-0 flex-1 truncate text-muted-foreground">{n.agent}{n.title ? ` — “${n.title}”` : ''}</span>{n.work_context && <WorkContextChip workContext={n.work_context} compact />}{!!n.overlaps?.length && <OverlapChip overlaps={n.overlaps} compact />}<span className="shrink-0 text-[11px] text-muted-foreground">now</span></p>)}
     {o && !o.now.length && o.last && <p className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs"><Face name={o.last.person} /><span className="shrink-0 font-medium">{o.last.person}</span><span className="min-w-0 flex-1 truncate text-muted-foreground">{o.last.line}</span><span className="shrink-0 text-[11px] text-muted-foreground">{short(o.last.at)}</span></p>}
-    <div className="mt-2 flex items-center justify-between gap-2">
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
       <button type="button" aria-expanded={open} onClick={() => setOpen(v => !v)} className="text-xs text-emerald-700 dark:text-emerald-400">{o?.now_more ? `+${o.now_more} more working · ` : ''}{open ? 'Hide details' : 'Details ›'}</button>
-      <button type="button" onClick={() => onCatchUp(target, c.live.name || 'Team', members)} className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"><Sparkles aria-hidden="true" className="h-3 w-3 text-primary" /><span>Catch me up</span></button>
+      <div className="flex items-center gap-1.5">
+        <button type="button" onClick={() => onCatchUp(target, c.live.name || 'Team', members)} className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"><Sparkles aria-hidden="true" className="h-3 w-3 text-primary" /><span>Catch me up</span></button>
+        <button type="button" onClick={() => openCrewTeam(c.source.connectionId, c.crewId)} className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted">Open</button>
+      </div>
     </div>
     {open && <TeamOverviewDetails target={target} period={period} />}
   </div>
@@ -91,7 +105,7 @@ function CompanyCard({ p, connection }: { p: AdminPerson; connection: string }) 
   </div>
 }
 
-export default function TeamsOverviewPage() {
+export default function TeamsOverviewPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [period, setPeriod] = useState<'day' | 'week'>('day')
   const [view, setView] = useState<'team' | 'person' | 'company'>('team')
   const [catchUp, setCatchUp] = useState<{ target: TeamTarget; teamName: string; members?: CatchUpMemberOption[]; users?: string[] } | null>(null)
@@ -126,7 +140,7 @@ export default function TeamsOverviewPage() {
     return () => setCatchUp({ target, teamName: match.live.name || 'Team', members, users: [p.user_id] })
   }
   return <section aria-label="Teams overview" className="flex h-full min-h-0 flex-col bg-background">
-    <WorkspacePageHeader page="teams" title="Teams overview" icon={Users} showBack />
+    {!embedded && <WorkspacePageHeader page="teams" title="Teams overview" icon={Users} showBack />}
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto w-full max-w-6xl p-4 sm:p-6">
         <div className="flex flex-wrap items-center gap-2">
