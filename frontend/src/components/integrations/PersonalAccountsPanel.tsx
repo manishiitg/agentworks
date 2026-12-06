@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Plus } from 'lucide-react'
+import { ChevronDown, Plus } from 'lucide-react'
 import api, { getApiBaseUrl } from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
 import type { GmailConnection } from '../../services/api-types'
@@ -7,7 +7,7 @@ import { Button } from '../ui/Button'
 import ConnectionIcon from '../connectors/ConnectionIcon'
 import { GoogleAccountConnect } from '../../products/work/GoogleAccountConnect'
 import { SlackConnectForm, type SlackConnectPayload } from './SlackConnectForm'
-import { changeGoogleAccountAccess, googleAccessSummary, googleAccessLevels, googleGrantedAccess, googleAccessLabel, GOOGLE_ACCESS_SERVICES } from '../../products/work/googleAccountAccess'
+import { changeGoogleAccountAccess, googleAccessSummary, googleAccessLevels, googleAccessShortLabel, googleGrantedAccess, googleAccessLabel, GOOGLE_ACCESS_SERVICES } from '../../products/work/googleAccountAccess'
 
 type Provider = 'google' | 'slack'
 interface Account {
@@ -24,17 +24,53 @@ const errorText = (cause: unknown) => {
 }
 
 /** Personal records stay in their existing stores. Products only select those records. */
-export default function PersonalAccountsPanel({ workspacePath, provider, onChanged, hideHeading = false, heading }: { heading?: string; hideHeading?: boolean; workspacePath?: string; provider?: Provider; onChanged?: () => void }) {
+export default function PersonalAccountsPanel({ workspacePath, provider, onChanged, hideHeading = false, heading, compact = false, hasCompanyAccounts = false }: { heading?: string; hideHeading?: boolean; workspacePath?: string; provider?: Provider; onChanged?: () => void; compact?: boolean; hasCompanyAccounts?: boolean }) {
   const actor = useAuthStore(state => state.user?.id)
   const [managementOpen, setManagementOpen] = useState(false)
-  return <section aria-label={workspacePath ? 'Saved personal accounts' : 'Your connected accounts'} className="space-y-4">
-    {!workspacePath && !hideHeading && <div><h2 className="text-base font-semibold">Your connected accounts</h2><p className="mt-1 text-xs text-muted-foreground">Sign in once. Choose Use here in each product that should use an account. Choose which projects can use each account.</p></div>}
-    {(['google', 'slack'] as Provider[]).filter(item => !provider || item === provider).map(item => <ProviderAccounts key={`${getApiBaseUrl()}:${actor}:${item}:${workspacePath || ''}`} provider={item} workspacePath={workspacePath} onChanged={onChanged} heading={heading} />)}
-    {workspacePath && <div className="space-y-3"><Button variant="outline" size="sm" aria-expanded={managementOpen} onClick={() => setManagementOpen(open => !open)}>Connect or manage {provider === 'google' ? 'Google' : provider === 'slack' ? 'Slack' : 'your'} accounts</Button>{managementOpen && <PersonalAccountsPanel provider={provider} onChanged={onChanged} />}</div>}
+  const [accountCount, setAccountCount] = useState<number | null>(null)
+  const compactGoogle = compact && provider === 'google' && Boolean(workspacePath)
+  const showFirstUseCard = compactGoogle && accountCount === 0 && !hasCompanyAccounts
+  return <section aria-label={workspacePath ? 'Saved personal accounts' : 'Your connected accounts'} className={compact ? 'space-y-3' : 'space-y-4'}>
+    {!workspacePath && !hideHeading && !compact && <div><h2 className="text-base font-semibold">Your connected accounts</h2><p className="mt-1 text-xs text-muted-foreground">Sign in once. Choose Use here in each product that should use an account. Choose which projects can use each account.</p></div>}
+    {(['google', 'slack'] as Provider[]).filter(item => !provider || item === provider).map(item => (
+      <ProviderAccounts
+        key={`${getApiBaseUrl()}:${actor}:${item}:${workspacePath || ''}`}
+        provider={item}
+        workspacePath={workspacePath}
+        onChanged={onChanged}
+        heading={heading}
+        compact={compact}
+        hasCompanyAccounts={hasCompanyAccounts}
+        onAccountsLoaded={item === 'google' ? setAccountCount : undefined}
+        onOpenConnect={compactGoogle ? () => setManagementOpen(true) : undefined}
+        managementOpen={managementOpen}
+      />
+    ))}
+    {workspacePath && !showFirstUseCard && (
+      <div className="space-y-3">
+        {compactGoogle ? (
+          <Button variant="outline" size="sm" className="w-full" aria-expanded={managementOpen} onClick={() => setManagementOpen(open => !open)}>
+            <Plus className="mr-1.5 h-3.5 w-3.5" />
+            {managementOpen ? 'Hide Google account manager' : 'Connect another Google account'}
+          </Button>
+        ) : (
+          <Button variant="outline" size="sm" aria-expanded={managementOpen} onClick={() => setManagementOpen(open => !open)}>
+            Connect or manage {provider === 'google' ? 'Google' : provider === 'slack' ? 'Slack' : 'your'} accounts
+          </Button>
+        )}
+        {managementOpen && <PersonalAccountsPanel provider={provider} hideHeading compact={compact} onChanged={onChanged} />}
+      </div>
+    )}
+    {showFirstUseCard && managementOpen && (
+      <div className="space-y-2">
+        <PersonalAccountsPanel provider={provider} hideHeading compact onChanged={onChanged} />
+        <Button variant="ghost" size="sm" className="w-full" onClick={() => setManagementOpen(false)}>Cancel</Button>
+      </div>
+    )}
   </section>
 }
 
-function ProviderAccounts({ provider, workspacePath, onChanged, heading }: { heading?: string; provider: Provider; workspacePath?: string; onChanged?: () => void }) {
+function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact = false, hasCompanyAccounts = false, onAccountsLoaded, onOpenConnect, managementOpen = false }: { heading?: string; provider: Provider; workspacePath?: string; onChanged?: () => void; compact?: boolean; hasCompanyAccounts?: boolean; onAccountsLoaded?: (count: number) => void; onOpenConnect?: () => void; managementOpen?: boolean }) {
   const [data, setData] = useState<Accounts | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -49,8 +85,9 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading }: { hea
     try {
       const response = await api.get<Accounts>(endpoint, { params: { workspace_path: workspacePath || '' } })
       setData(response.data); setError(null)
+      onAccountsLoaded?.(response.data.accounts.length)
     } catch (cause) { setError(errorText(cause)) }
-  }, [endpoint, workspacePath])
+  }, [endpoint, workspacePath, onAccountsLoaded])
   useEffect(() => { void refresh() }, [refresh])
   useEffect(() => {
     const focus = () => { void refresh(); onChanged?.() }
@@ -75,8 +112,75 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading }: { hea
   }
   const hasMineSlack = provider === 'slack' && !!data?.accounts.some(account => account.mine)
   const hasSelectedMineSlack = provider === 'slack' && !!data?.accounts.some(account => account.mine && account.selected)
-  return <div aria-label={`${label} accounts`} className="space-y-3 rounded-lg border border-border p-4">
-    <div className="flex items-center gap-2"><ConnectionIcon icon={provider} name={label} size="sm" /><h3 className="text-sm font-medium">{heading || label}</h3></div>
+  const compactGoogle = compact && provider === 'google'
+
+  if (compactGoogle && !central) {
+    // In project Google apps view, hide empty wrapper/contradictory copy when a company account is already active.
+    if (data && data.accounts.length === 0 && !error && !message) {
+      if (hasCompanyAccounts) return null
+      if (managementOpen) return null
+      return (
+        <div className="rounded-xl border border-border bg-card p-3.5 space-y-3" aria-label="Google accounts">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted">
+              <ConnectionIcon icon="google" name="Google" size="sm" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-medium text-foreground">No Google account connected</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">Connect Gmail, Drive, Calendar, Docs, Sheets, or Slides for this project.</p>
+            </div>
+          </div>
+          {onOpenConnect && <Button size="sm" className="w-full" onClick={onOpenConnect}>Connect Google account</Button>}
+        </div>
+      )
+    }
+    const orderedAccounts = data?.accounts
+      ? [...data.accounts].sort((a, b) => Number(b.selected) - Number(a.selected))
+      : []
+    const showOtherLabel = hasCompanyAccounts && orderedAccounts.length > 0 && !orderedAccounts.some(account => account.selected)
+    return (
+      <div aria-label="Google accounts" className="space-y-2.5">
+        {error && <div role="alert" className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs text-foreground">{error} <Button variant="ghost" size="xs" onClick={() => void refresh()}>Retry</Button></div>}
+        {message && <p role="status" className="rounded-lg border border-success/35 bg-success/10 px-3 py-2 text-xs text-foreground">{message}</p>}
+        {!data && !error && !hasCompanyAccounts && <p role="status" className="text-xs text-muted-foreground">Loading accounts…</p>}
+        {showOtherLabel && <p className="px-0.5 text-xs font-medium text-muted-foreground">Other available accounts</p>}
+        {orderedAccounts.map(account => {
+          const displayTitle = account.label || account.google?.display_name || 'Your Google'
+          const statusDotClass = account.google?.enabled === false ? 'bg-muted-foreground/50' : account.connected ? 'bg-success' : 'bg-warning'
+          const statusLabel = account.google?.enabled === false ? 'Paused' : account.google?.auth?.checking ? 'Checking sign-in…' : account.connected ? 'Connected' : 'Needs sign-in'
+          const roleLabel = account.google?.personal === false ? 'Company account' : 'Personal'
+          return (
+            <div key={`${account.owner}:${account.id}`} className="min-w-0 rounded-xl border border-border bg-card p-3.5">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted">
+                  <ConnectionIcon icon="google" name="Google" size="sm" />
+                </div>
+                <div className="min-w-0 flex-1 basis-40">
+                  <p className="truncate text-sm font-medium text-foreground" title={displayTitle}>{displayTitle}</p>
+                  <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
+                    <span>{statusLabel}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{roleLabel}</span>
+                    {account.selected && <span className="rounded-full border border-success/35 bg-success/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-success">Used here</span>}
+                  </p>
+                </div>
+                <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                  {account.can_add && !account.selected && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('attach', account)}>Use here</Button>}
+                  {account.can_detach && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('detach', account)}>Remove here</Button>}
+                </div>
+              </div>
+              {account.problem && <p role="alert" className="mt-2 break-words text-xs text-destructive">Not working: {account.problem}</p>}
+              {account.google && <CompactGoogleChips account={account.google} />}
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+
+  return <div aria-label={`${label} accounts`} className={compact ? 'space-y-3 rounded-xl border border-border bg-card p-3.5' : 'space-y-3 rounded-lg border border-border p-4'}>
+    {!compact && <div className="flex items-center gap-2"><ConnectionIcon icon={provider} name={label} size="sm" /><h3 className="text-sm font-medium">{heading || label}</h3></div>}
     {workspacePath && data?.notice && <p className="text-xs text-muted-foreground">{data.notice}</p>}
     {central && provider === 'google' && data?.inbox_available && <p className="text-xs text-muted-foreground">Choose one Gmail account for project inboxes. Your projects receive email by default; ask a project’s Builder to turn receiving off or back on. Only mail addressed to enabled projects is received. Gmail read access is required; disconnecting this account stops delivery to all your projects.</p>}
     {central && provider === 'slack' && <p className="text-xs text-muted-foreground">Connect as many personal Slack workspaces as you need, and choose one per Project under Integrations → Slack. Your personal Slack workspaces are only used on your own turns (your chats, schedules, Watchers, and own-agent messages).</p>}
@@ -85,7 +189,7 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading }: { hea
     {authURL && <a href={authURL} target="_blank" rel="noreferrer" className="inline-flex text-xs text-primary underline">Continue sign-in in Slack</a>}
     {!data && !error && <p role="status" className="text-xs text-muted-foreground">Loading accounts…</p>}
     {!central && provider === 'google' && data?.in_use && <p role="status" className="text-xs">This project uses the Google account <strong>{data.in_use.email}</strong>{data.in_use.company_default ? ' (the company default account)' : ''} for its Google apps.</p>}
-    {data?.accounts.length === 0 && <p className="text-xs text-muted-foreground">{central ? `No ${label} account saved yet.` : `No saved ${label} account available. Use Connect or manage accounts below.`}</p>}
+    {data?.accounts.length === 0 && !compact && <p className="text-xs text-muted-foreground">{central ? `No ${label} account saved yet.` : `No saved ${label} account available. Use Connect or manage accounts below.`}</p>}
     {data?.accounts.map(account => {
       const displayTitle = provider === 'slack'
         ? (account.team_name || account.label || `Your ${label}`)
@@ -96,7 +200,7 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading }: { hea
         : `${account.google?.enabled === false ? 'Paused' : account.google?.auth?.checking ? 'Checking sign-in…' : account.connected ? 'Connected' : 'Needs sign-in'}${account.google?.personal === false ? ' · Company account' : ''}${!central ? (account.selected ? ' · Used here' : ' · Not used here') : ''}`
       return <div key={`${account.owner}:${account.id}`} className="rounded-md border border-border p-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="min-w-0 flex-1"><p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 break-all text-sm font-medium"><span>{displayTitle}</span>{handle && <span className="font-normal text-muted-foreground">{handle}</span>}</p><p className="mt-1 text-xs text-muted-foreground">{statusParts}</p></div>
+          <div className="min-w-0 flex-1"><p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 truncate text-sm font-medium" title={displayTitle}><span>{displayTitle}</span>{handle && <span className="font-normal text-muted-foreground">{handle}</span>}</p><p className="mt-1 text-xs text-muted-foreground">{statusParts}</p></div>
           {!central && account.can_add && !account.selected && (provider !== 'slack' || account.connected) && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('attach', account)}>{hasSelectedMineSlack ? 'Switch here' : 'Use here'}</Button>}
           {!central && account.can_detach && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('detach', account)}>Remove here</Button>}
           {central && account.can_reconnect && <Button size="xs" variant="outline" disabled={busy} onClick={() => provider === 'google' && account.google ? changeGoogleAccountAccess(account.google, '') : void act('reconnect', account)}>{provider === 'google' ? 'Change access' : account.connected ? 'Reconnect' : 'Sign in again'}</Button>}
@@ -113,6 +217,51 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading }: { hea
     {central && provider === 'slack' && data?.can_connect && slackAddOpen && <SlackConnectForm hasAccount={hasMineSlack} signInReady={data.sign_in_ready !== false} redirectURI={data.redirect_uri} busy={busy} onCancel={() => setSlackAddOpen(false)} onSubmit={payload => act('connect', undefined, payload)} />}
     {central && provider === 'slack' && data?.sign_in_ready === false && !slackAddOpen && <p className="text-xs text-muted-foreground">{multiUser ? 'The default Slack sign-in app is not set up on this server yet. You can still connect a workspace with its own Slack app above, or ask an administrator.' : 'The default Slack sign-in app is not set up on this device yet. You can connect a workspace with its own Slack app above, or set up the default app in a Project’s Slack settings.'}</p>}
   </div>
+}
+
+function CompactGoogleChips({ account }: { account: GmailConnection }) {
+  const [open, setOpen] = useState(false)
+  const saved = googleAccessLevels(account)
+  const granted = account.auth?.scopes?.length ? googleGrantedAccess(account.auth.scopes) : null
+  const enabledServices = GOOGLE_ACCESS_SERVICES.filter(service => {
+    const level = service.key === 'gmail' ? saved.gmail : saved.levels[service.key] ?? 'off'
+    return level !== 'off'
+  })
+  return (
+    <>
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-border/65 pt-2.5" aria-label="Saved AgentWorks access">
+        {enabledServices.length > 0 ? enabledServices.map(service => {
+          const level = service.key === 'gmail' ? saved.gmail : saved.levels[service.key] ?? 'off'
+          return (
+            <span key={service.key} title={`${service.label}: ${googleAccessLabel(service.key, level)}`} className="inline-flex items-center gap-1 rounded-md bg-muted/70 px-1.5 py-0.5 text-[11px] text-foreground/90">
+              <ConnectionIcon icon={service.icon} name={service.label} size="xs" />
+              <span>{service.label}</span>
+              <span className="text-[10px] text-muted-foreground">· {googleAccessShortLabel(service.key, level)}</span>
+            </span>
+          )
+        }) : <span className="text-xs text-muted-foreground">Notifications only</span>}
+        <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="ml-auto inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+          Permissions <ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 transition-transform ${open ? 'rotate-180' : ''}`} />
+        </button>
+      </div>
+      {open && (
+        <div className="mt-2.5 border-t border-border/65 pt-2.5 text-xs">
+          <table className="w-full table-fixed text-left">
+            <thead><tr className="text-muted-foreground"><th className="w-[30%] pb-1.5 font-normal">App</th><th className="pb-1.5 pr-2 font-normal">AgentWorks</th><th className="pb-1.5 font-normal">Google</th></tr></thead>
+            <tbody>
+              {GOOGLE_ACCESS_SERVICES.map(service => {
+                const allowed = service.key === 'gmail' ? saved.gmail : saved.levels[service.key] || 'off'
+                const actual = granted ? service.key === 'gmail' ? granted.gmail : granted.levels[service.key] || 'off' : null
+                const actualLabel = actual === null ? 'Not checked' : service.key === 'gmail' && actual === 'off' && !granted?.gmailSend ? 'No access' : googleAccessLabel(service.key, actual)
+                return <tr key={service.key} className="border-t border-border/50"><th className="py-1.5 pr-2 font-normal text-foreground">{service.label}</th><td className="py-1.5 pr-2">{googleAccessLabel(service.key, allowed)}</td><td className="py-1.5 text-muted-foreground">{actualLabel}</td></tr>
+              })}
+            </tbody>
+          </table>
+          <p className="mt-1.5 text-muted-foreground">Use Connect another Google account below to update AgentWorks permissions and approve them with Google.</p>
+        </div>
+      )}
+    </>
+  )
 }
 
 function GooglePermissions({ account }: { account: GmailConnection }) {

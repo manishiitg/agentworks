@@ -160,4 +160,29 @@ describe('Gmail management permissions with either OAuth source', () => {
     expect(host.textContent).toContain('Only an admin can manage shared Gmail accounts and delivery settings.')
     expect(agentApi.deleteGmailOAuthClient).not.toHaveBeenCalled()
   })
+
+  it('renders the simplified flat Google apps layout with compact app chips and quiet Advanced drawer (#5921)', async () => {
+    access.user.is_admin = true
+    vi.mocked(agentApi.listGmailConnections).mockResolvedValueOnce({ can_add: true, connections: [{
+      id: 'gmail_002', display_name: 'Ops mailbox', email: 'maya.patel@example.com', client_name: 'platform',
+      can_manage: true, can_reconnect: true, enabled: true, is_default: true, ready: true,
+      allow_read_access: true, allow_agent_write_access: true,
+      services: [{ service: 'drive', write: true }, { service: 'docs', write: false }],
+      auth: { authenticated: true, has_gmail_scope: true, gws_installed: true },
+    }] })
+    await render()
+    expect(host.textContent).toContain('maya.patel@example.com')
+    expect(host.textContent).toContain('Company default')
+    expect(host.textContent).toContain('Used here')
+    expect(host.textContent).toContain('Gmail')
+    expect(host.textContent).toContain('Read & send')
+    expect(host.textContent).toContain('Drive')
+    expect(host.textContent).toContain('Edit')
+    expect(host.textContent).toContain('Docs')
+    expect(host.textContent).toContain('Read')
+    expect(host.textContent).toContain('Advanced')
+    expect(host.textContent).toContain('Delivery On')
+    // No legacy outer "Gmail" wrapper heading duplicating the Google apps page header.
+    expect([...host.querySelectorAll('h2, h3')].some(el => el.textContent?.trim() === 'Gmail')).toBe(false)
+  })
 })
