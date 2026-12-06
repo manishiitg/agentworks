@@ -759,18 +759,39 @@ func (hcpo *StepBasedWorkflowOrchestrator) finishPythonAgentSessions(status stri
 	}
 }
 
+const pythonAgentExpiryMarkerFile = ".native_expired.json"
+
+type pythonAgentExpiryMarker struct {
+	ExpiredForCompletedAt string `json:"expired_for_completed_at"`
+}
+
+// PythonAgentExpiryStats reports what one ExpireFailedPythonAgentSessions pass
+// did on a run folder so callers can log scanned vs marker-skipped counts.
+type PythonAgentExpiryStats struct {
+	Expired       int
+	SkippedMarked bool
+	Scanned       bool
+	FilesRead     int
+}
+
 // Only protected, run-owned conversation records can identify a native home.
 // Never walk arbitrary provider temp directories or accept a saved disk path.
 func visitPythonAgentConversations(docs, workspace, folder string, visit func(pythonAgentConversation)) error {
+	_, _, err := visitPythonAgentConversationsWithStats(docs, workspace, folder, visit)
+	return err
+}
+
+func visitPythonAgentConversationsWithStats(docs, workspace, folder string, visit func(pythonAgentConversation)) (bool, int, error) {
 	view := workflowfiles.WorkflowFS{Docs: docs, Root: workspace}
 	dir := filepath.ToSlash(filepath.Join("runs", folder, "helpers", "conversations"))
 	entries, err := view.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+			return false, 0, nil
 		}
-		return err
+		return false, 0, err
 	}
+	filesRead := 0
 	for _, entry := range entries {
 		id := strings.TrimSuffix(entry.Name(), ".json")
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") || !strings.HasPrefix(id, "python-agent-") {
@@ -779,6 +800,7 @@ func visitPythonAgentConversations(docs, workspace, folder string, visit func(py
 		if _, err := uuid.Parse(strings.TrimPrefix(id, "python-agent-")); err != nil {
 			continue
 		}
+		filesRead++
 		raw, err := fs.ReadFile(view, dir+"/"+entry.Name())
 		var saved pythonAgentConversation
 		if err != nil || json.Unmarshal(raw, &saved) != nil || saved.StepID != id || saved.WorkspacePath != workspace || saved.RunFolder != folder || saved.OwnerKind != "python_agent" {
@@ -786,31 +808,51 @@ func visitPythonAgentConversations(docs, workspace, folder string, visit func(py
 		}
 		visit(saved)
 	}
-	return nil
+	return true, filesRead, nil
 }
 
 // ExpireFailedPythonAgentSessions runs in the server's existing two-minute
 // cleanup sweep. Disk metadata survives restarts; active runs are never expired.
 // Run outputs and conversation evidence remain available after native expiry.
 func ExpireFailedPythonAgentSessions(docs, workspace, folder string, now time.Time) (int, error) {
+	stats, err := ExpireFailedPythonAgentSessionsWithStats(docs, workspace, folder, now)
+	return stats.Expired, err
+}
+
+// ExpireFailedPythonAgentSessionsWithStats expires native homes for a failed
+// run older than 72h and writes a marker keyed on the run's completed_at inside
+// the protected conversations directory so subsequent sweeps skip re-reading
+// every conversation JSON. If the run is later resumed and fails again, its
+// completed_at changes and the marker self-invalidates.
+func ExpireFailedPythonAgentSessionsWithStats(docs, workspace, folder string, now time.Time) (PythonAgentExpiryStats, error) {
 	if err := ValidateWorkflowRunFolder(folder); err != nil {
-		return 0, err
+		return PythonAgentExpiryStats{}, err
 	}
 	view := workflowfiles.WorkflowFS{Docs: docs, Root: workspace}
 	raw, err := fs.ReadFile(view, filepath.ToSlash(filepath.Join("runs", folder, "run_metadata.json")))
 	if err != nil {
-		return 0, nil
+		return PythonAgentExpiryStats{}, nil
 	}
 	var metadata struct {
 		Status      string    `json:"status"`
 		CompletedAt time.Time `json:"completed_at"`
 	}
 	if json.Unmarshal(raw, &metadata) != nil || metadata.Status != "failed" || metadata.CompletedAt.IsZero() || now.Before(metadata.CompletedAt.Add(72*time.Hour)) {
-		return 0, nil
+		return PythonAgentExpiryStats{}, nil
 	}
-	count := 0
-	var writeErr error
-	err = visitPythonAgentConversations(docs, workspace, folder, func(saved pythonAgentConversation) {
+	completedKey := metadata.CompletedAt.UTC().Format(time.RFC3339Nano)
+	convDir := filepath.ToSlash(filepath.Join("runs", folder, "helpers", "conversations"))
+	if markerRaw, readErr := fs.ReadFile(view, convDir+"/"+pythonAgentExpiryMarkerFile); readErr == nil {
+		var marker pythonAgentExpiryMarker
+		if json.Unmarshal(markerRaw, &marker) == nil && marker.ExpiredForCompletedAt == completedKey {
+			return PythonAgentExpiryStats{SkippedMarked: true}, nil
+		}
+	}
+	var (
+		stats    PythonAgentExpiryStats
+		writeErr error
+	)
+	dirExists, filesRead, err := visitPythonAgentConversationsWithStats(docs, workspace, folder, func(saved pythonAgentConversation) {
 		if saved.NativeExpired {
 			return
 		}
@@ -822,7 +864,7 @@ func ExpireFailedPythonAgentSessions(docs, workspace, folder string, now time.Ti
 			writeErr = marshalErr
 			return
 		}
-		root, relative, openErr := workflowfiles.OpenWorkflowDirectory(docs, workspace, filepath.ToSlash(filepath.Join("runs", folder, "helpers", "conversations")))
+		root, relative, openErr := workflowfiles.OpenWorkflowDirectory(docs, workspace, convDir)
 		if openErr != nil {
 			writeErr = openErr
 			return
@@ -839,10 +881,34 @@ func ExpireFailedPythonAgentSessions(docs, workspace, folder string, now time.Ti
 			return
 		}
 		mcpagent.CloseSession("python-runtime-" + saved.StepID)
-		count++
+		stats.Expired++
 	})
+	stats.Scanned = dirExists
+	stats.FilesRead = filesRead
 	if err != nil {
-		return count, err
+		return stats, err
 	}
-	return count, writeErr
+	if writeErr != nil {
+		return stats, writeErr
+	}
+	if dirExists {
+		markerData, marshalErr := json.Marshal(pythonAgentExpiryMarker{ExpiredForCompletedAt: completedKey})
+		if marshalErr != nil {
+			return stats, marshalErr
+		}
+		root, relative, openErr := workflowfiles.OpenWorkflowDirectory(docs, workspace, convDir)
+		if openErr != nil {
+			return stats, openErr
+		}
+		defer root.Close()
+		directory, openErr := workflowfiles.OpenDirectory(root, relative, false)
+		if openErr != nil {
+			return stats, openErr
+		}
+		defer directory.Close()
+		if err := workflowfiles.WriteServerFile(directory, pythonAgentExpiryMarkerFile, markerData); err != nil {
+			return stats, err
+		}
+	}
+	return stats, nil
 }
