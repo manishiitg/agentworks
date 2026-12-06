@@ -1827,9 +1827,10 @@ async function installDownloadedUpdate() {
 
   console.log(`[UPDATE] event=install_started platform=${process.platform} mode=${install.mode} version=${updateState.version}`);
   try {
+    const detached = install.detached !== false;
     if (install.usesOwnLog) {
       const child = spawn(install.command, install.args, {
-        detached: true,
+        detached,
         windowsHide: Boolean(install.windowsHide),
         stdio: 'ignore',
       });
@@ -1837,7 +1838,7 @@ async function installDownloadedUpdate() {
     } else {
       const log = fs.openSync(updateLogPath, 'a', 0o600);
       const child = spawn(install.command, install.args, {
-        detached: true,
+        detached,
         windowsHide: Boolean(install.windowsHide),
         stdio: ['ignore', log, log],
       });
