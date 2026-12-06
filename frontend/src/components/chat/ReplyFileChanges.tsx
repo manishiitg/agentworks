@@ -217,33 +217,49 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   // A card saved while another chat's turn was still running is undecided
   // (pending); the server settles it once that turn ends, so read it again
   // until it is settled. Otherwise a reply whose files were all undecided
-  // stays hidden (2 Dec).
+  // stays hidden (2 Dec, #5821).
   const [settleRead, setSettleRead] = useState(0)
-  const lookUpPullRequests = !hasSummary || !!summary?.groups.some(onGitHub)
+  const lookUpPullRequests = !hasSummary || !!summary?.groups.some(onGitHub) || !!card?.groups?.some(onGitHub)
+  const isPending = (card?.attribution as { pending?: unknown } | undefined)?.pending === true
+  useEffect(() => {
+    if (!isPending) return
+    const startedAt = Date.now()
+    const delay = settleRead < 20 ? 15_000 : 30_000
+    let timer = 0
+    let woken = false
+    const wake = () => {
+      if (woken || document.visibilityState === 'hidden') return
+      woken = true
+      window.clearTimeout(timer)
+      setSettleRead(n => n + 1)
+    }
+    if (settleRead < 120 && document.visibilityState !== 'hidden') {
+      timer = window.setTimeout(wake, delay)
+    }
+    const onWake = () => {
+      if (document.visibilityState === 'hidden') return
+      if (timer === 0 || Date.now() - startedAt >= 5_000) wake()
+    }
+    window.addEventListener('focus', onWake)
+    document.addEventListener('visibilitychange', onWake)
+    return () => {
+      window.clearTimeout(timer)
+      window.removeEventListener('focus', onWake)
+      document.removeEventListener('visibilitychange', onWake)
+    }
+  }, [isPending, settleRead])
   useEffect(() => {
     // When lookUpPullRequests is true, the pull_requests=true read below fetches the full card + PR status in one call.
     if (!hasSummary || lookUpPullRequests) return
     const controller = new AbortController()
-    let timer = 0
-    const scheduleSettle = () => {
-      timer = window.setTimeout(() => {
-        if (document.visibilityState === 'hidden') {
-          scheduleSettle()
-          return
-        }
-        setSettleRead(n => n + 1)
-      }, 15_000)
-    }
     // This viewer's actions, without the GitHub lookup.
     void api.get<ReplyCard>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'reply_card' }, signal: controller.signal })
       .then(response => {
         if (controller.signal.aborted) return
         setCard(response.data)
-        const pending = (response.data?.attribution as { pending?: unknown } | undefined)?.pending === true
-        if (pending && settleRead < 40) scheduleSettle()
       })
       .catch(() => { /* Only the actions every viewer gets. */ })
-    return () => { controller.abort(); window.clearTimeout(timer) }
+    return () => { controller.abort() }
   }, [reference.workspacePath, reference.snapshotId, reference.sessionId, hasSummary, lookUpPullRequests, settleRead])
   const undoParams = (op: string) => ({ ...paramsFor(reference), session_id: reference.sessionId, op, ...(revertCheckoutId ? { checkout_id: revertCheckoutId } : {}) })
   const undoCall = (method: 'get' | 'post', op: string) => method === 'get' ? api.get<{ undo: UndoPlan }>(endpoint, { params: undoParams(op) }) : api.post<{ undo: UndoPlan }>(endpoint, {}, { params: undoParams(op) })
@@ -276,26 +292,14 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   useEffect(() => {
     if (!lookUpPullRequests) return
     const controller = new AbortController()
-    let timer = 0
-    const scheduleSettle = () => {
-      timer = window.setTimeout(() => {
-        if (document.visibilityState === 'hidden') {
-          scheduleSettle()
-          return
-        }
-        setSettleRead(n => n + 1)
-      }, 15_000)
-    }
     void api.get<ReplyCard>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'reply_card', pull_requests: true }, signal: controller.signal })
       .then(response => {
         if (controller.signal.aborted) return
         setChecked(response.data)
         setCard(response.data)
-        const pending = (response.data?.attribution as { pending?: unknown } | undefined)?.pending === true
-        if (pending && settleRead < 40) scheduleSettle()
       })
       .catch(() => { /* No PR line. */ })
-    return () => { controller.abort(); window.clearTimeout(timer) }
+    return () => { controller.abort() }
   }, [lookUpPullRequests, reference.workspacePath, reference.snapshotId, reference.sessionId, githubRevision, settleRead])
   // Reviews and checks often finish after the person opens the card. Refresh
   // the latest toolbar and the open panel, using the same server-owned lookup and account.

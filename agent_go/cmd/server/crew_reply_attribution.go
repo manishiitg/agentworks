@@ -69,10 +69,45 @@ var errSnapshotMissing = errors.New("saved reply is unavailable")
 var replyEditTools = map[string]bool{
 	"edit": true, "write": true, "multiedit": true, "notebookedit": true,
 	"apply_patch": true, "write_file": true, "edit_file": true, "create_file": true,
-	"str_replace_editor": true, "str_replace_based_edit_tool": true,
+	"write_to_file": true, "replace_file_content": true, "multi_replace_file_content": true,
+	"search_replace": true, "str_replace_editor": true, "str_replace_based_edit_tool": true,
+}
+
+// Argument keys that identify a write/edit payload when an ACP adapter reports
+// a title like "File <path>" for both read and write tool calls (#5821).
+var replyEditArgKeys = map[string]bool{
+	"content": true, "replacement": true, "edits": true, "target": true,
+	"new_string": true, "new_str": true, "old_string": true, "old_str": true,
+	"patch": true, "diff": true, "overwrite": true, "append": true,
+	"replacement_content": true, "replacement_chunks": true, "code_content": true,
 }
 
 var replyPatchFile = regexp.MustCompile(`(?m)^\*\*\* (?:Add|Update|Delete) File: (.+)$|^\*\*\* Move to: (.+)$`)
+
+func hasReplyEditArg(lowerFields map[string]any) bool {
+	for k := range lowerFields {
+		if replyEditArgKeys[k] {
+			return true
+		}
+	}
+	return false
+}
+
+// acpTitledFilePath returns the trailing path from an ACP tool title such as
+// "File app/main.go", "Edit app/main.go", or "Write app/main.go".
+func acpTitledFilePath(tool string) (string, bool) {
+	trimmed := strings.TrimSpace(tool)
+	lower := strings.ToLower(trimmed)
+	for _, prefix := range []string{"file ", "edit ", "write "} {
+		if strings.HasPrefix(lower, prefix) {
+			return strings.TrimSpace(trimmed[len(prefix):]), true
+		}
+	}
+	if lower == "file" {
+		return "", true
+	}
+	return "", false
+}
 
 // turnEditedPaths lists the store-relative files this turn's edit tools wrote.
 func (api *StreamingAPI) turnEditedPaths(sessionID string, start, end int64, storeRoot string) []string {
@@ -113,10 +148,22 @@ func (api *StreamingAPI) turnEditedPaths(sessionID string, start, end int64, sto
 // editedPaths is the files one edit-tool call names exactly (its file path
 // argument, or the files of an apply_patch), relative to the store root.
 func editedPaths(tool, args, storeRoot string) []string {
-	if !replyEditTools[strings.ToLower(tool)] {
-		return nil
+	var fields map[string]any
+	var lowerFields map[string]any
+	if json.Unmarshal([]byte(args), &fields) == nil && len(fields) > 0 {
+		lowerFields = make(map[string]any, len(fields))
+		for k, v := range fields {
+			lowerFields[strings.ToLower(k)] = v
+		}
+	}
+	titlePath, isACPTitled := acpTitledFilePath(tool)
+	if !replyEditTools[strings.ToLower(strings.TrimSpace(tool))] {
+		if !isACPTitled || !hasReplyEditArg(lowerFields) {
+			return nil
+		}
 	}
 	var out []string
+	seen := map[string]bool{}
 	add := func(raw string) {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
@@ -130,24 +177,33 @@ func editedPaths(tool, args, storeRoot string) []string {
 			}
 			rel = r
 		}
-		out = append(out, filepath.ToSlash(filepath.Clean(rel)))
+		clean := filepath.ToSlash(filepath.Clean(rel))
+		if clean == "." || strings.HasPrefix(clean, "..") || seen[clean] {
+			return
+		}
+		seen[clean] = true
+		out = append(out, clean)
 	}
 	text := args
-	var fields map[string]any
-	if json.Unmarshal([]byte(args), &fields) == nil {
-		for _, key := range []string{"file_path", "path", "notebook_path"} {
-			if value, ok := fields[key].(string); ok {
+	sawArgPath := false
+	if len(lowerFields) > 0 {
+		for _, key := range []string{"file_path", "filepath", "path", "target_file", "targetfile", "notebook_path"} {
+			if value, ok := lowerFields[key].(string); ok && strings.TrimSpace(value) != "" {
+				sawArgPath = true
 				add(value)
 			}
 		}
 		for _, key := range []string{"patch", "input"} {
-			if value, ok := fields[key].(string); ok {
+			if value, ok := lowerFields[key].(string); ok {
 				text += "\n" + value
 			}
 		}
 	}
 	for _, m := range replyPatchFile.FindAllStringSubmatch(text, -1) {
 		add(m[1] + m[2])
+	}
+	if !sawArgPath && len(out) == 0 && titlePath != "" {
+		add(titlePath)
 	}
 	return out
 }

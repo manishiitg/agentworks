@@ -161,6 +161,19 @@ func TestReplyEditedPaths(t *testing.T) {
 		{"Write", `{"file_path":"/elsewhere/x.md","content":"x"}`, ""},
 		{"Bash", `{"command":"echo hi > /work/project/app/prices.py"}`, ""},
 		{"apply_patch", `{"input":"*** Begin Patch\n*** Update File: app/a.go\n@@\n*** Add File: app/b.go\n*** End Patch"}`, "app/a.go,app/b.go"},
+		// AGY native edit_file / write_file pass capitalized "Path" (#5821).
+		{"edit_file", `{"Path":"/work/project/app/main.go","Target":"old","Replacement":"new"}`, "app/main.go"},
+		{"write_file", `{"Path":"/work/project/app/new.go","Content":"package app\n"}`, "app/new.go"},
+		// AGY over ACP reports tool title "File <path>" for both reads and edits (#5821).
+		{"File app/main.go", `{"Path":"/work/project/app/main.go","Target":"old","Replacement":"new"}`, "app/main.go"},
+		{"File app/edits.go", `{"Path":"/work/project/app/edits.go","Edits":[{"Target":"a","Replacement":"b"}]}`, "app/edits.go"},
+		{"File app/new.go", `{"Path":"/work/project/app/new.go","Content":"package app\n"}`, "app/new.go"},
+		// ACP read_file uses the same "File <path>" title without write/edit payload keys and must not match.
+		{"File app/readonly.go", `{"Path":"/work/project/app/readonly.go","StartLine":1,"EndLine":80}`, ""},
+		// ACP title path fallback when write args omit Path; never fall back when Path explicitly pointed outside storeRoot.
+		{"File app/fallback.go", `{"Edits":[{"Target":"a","Replacement":"b"}]}`, "app/fallback.go"},
+		{"File app/outside.go", `{"Path":"/elsewhere/outside.go","Content":"x"}`, ""},
+		{"replace_file_content", `{"TargetFile":"/work/project/app/ui.tsx","ReplacementContent":"x"}`, "app/ui.tsx"},
 	}
 	for _, c := range cases {
 		if got := strings.Join(editedPaths(c.tool, c.args, root), ","); got != c.want {
