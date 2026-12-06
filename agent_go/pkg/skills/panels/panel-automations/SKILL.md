@@ -2,7 +2,7 @@
 name: panel-automations
 description: "Schedules, webhooks, Watchers, and Project tasks/goals."
 metadata:
-  version: 2.9.9
+  version: 2.9.10
   panel-tools:
     work: [automations]
     agentworks: [automations]
