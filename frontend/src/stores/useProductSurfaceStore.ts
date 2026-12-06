@@ -10,10 +10,10 @@ export type { ProductSurface } from '../products/productSurfaceConfig'
 interface ProductSurfaceState {
   productSurface: ProductSurface
   selectedWorkProjectId: string | null
-  pendingWorkView: 'schedules' | 'bots' | 'triggers' | 'conditions' | null
+  pendingWorkView: 'schedules' | 'bots' | 'triggers' | 'conditions' | 'mcp' | null
   setProductSurface: (surface: ProductSurface) => void
   setSelectedWorkProjectId: (projectId: string | null) => void
-  setPendingWorkView: (view: 'schedules' | 'bots' | 'triggers' | 'conditions' | null) => void
+  setPendingWorkView: (view: 'schedules' | 'bots' | 'triggers' | 'conditions' | 'mcp' | null) => void
 }
 
 export const useProductSurfaceStore = create<ProductSurfaceState>()(
