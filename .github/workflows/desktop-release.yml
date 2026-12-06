@@ -139,11 +139,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Windows installer (PLAT-874): unsigned per-user NSIS setup, uploaded as a
-  # build artifact only. It is not published to the release until the Windows
-  # app passes its acceptance test, so Mac releases are unaffected.
+  # Windows installer (PLAT-874): unsigned per-user NSIS setup, attached to
+  # nightly pre-releases when passing and uploaded as a build artifact otherwise.
   windows:
-    if: ${{ !startsWith(github.ref, 'refs/tags/nightly-') && inputs.source_run_id == '' && !(github.event_name == 'workflow_dispatch' && inputs.windows_preview_tag == '' && inputs.linux_preview_tag != '') }}
+    if: ${{ inputs.source_run_id == '' && !(github.event_name == 'workflow_dispatch' && inputs.windows_preview_tag == '' && inputs.linux_preview_tag != '') }}
     runs-on: windows-latest
     env:
       GOWORK: 'off'
@@ -181,7 +180,10 @@ jobs:
           OUT="$PWD/desktop/resources/win"
           mkdir -p "$OUT/bin"
           VERSION="$(node -p 'require("./desktop/package.json").version')"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF#refs/tags/v}"; fi
+          case "$GITHUB_REF" in
+            refs/tags/v*) VERSION="${GITHUB_REF#refs/tags/v}" ;;
+            refs/tags/nightly-*) VERSION="${GITHUB_REF#refs/tags/nightly-}" ;;
+          esac
           BUILD="$(git rev-parse --short=12 HEAD)"
           EPOCH="$(node -p 'require("./deploy/cli-release.json").compat_epoch')"
           CLI_LDFLAGS="-s -w -X main.cliVersion=$VERSION -X main.cliBuild=$BUILD -X main.cliCompatEpoch=$EPOCH"
@@ -212,7 +214,10 @@ jobs:
         run: |
           cd desktop
           npm ci
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then npm pkg set version="${GITHUB_REF#refs/tags/v}"; fi
+          case "$GITHUB_REF" in
+            refs/tags/v*) npm pkg set version="${GITHUB_REF#refs/tags/v}" ;;
+            refs/tags/nightly-*) npm pkg set version="${GITHUB_REF#refs/tags/nightly-}" ;;
+          esac
           npx electron-builder --win nsis --x64 --publish never
           cd dist
           for asset in *.exe; do sha256sum "$asset" > "$asset.sha256"; done
@@ -239,10 +244,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Linux desktop packages: AppImage and Debian (.deb), uploaded as build
-  # artifacts only so Mac releases remain unaffected.
+  # Linux desktop packages: AppImage and Debian (.deb), attached to nightly
+  # pre-releases when passing and uploaded as build artifacts otherwise.
   linux:
-    if: ${{ !startsWith(github.ref, 'refs/tags/nightly-') && inputs.source_run_id == '' && !(github.event_name == 'workflow_dispatch' && inputs.linux_preview_tag == '' && inputs.windows_preview_tag != '') }}
+    if: ${{ inputs.source_run_id == '' && !(github.event_name == 'workflow_dispatch' && inputs.linux_preview_tag == '' && inputs.windows_preview_tag != '') }}
     runs-on: ubuntu-latest
     env:
       GOWORK: 'off'
@@ -276,7 +281,10 @@ jobs:
           OUT="$PWD/desktop/resources/linux"
           mkdir -p "$OUT/bin"
           VERSION="$(node -p 'require("./desktop/package.json").version')"
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF#refs/tags/v}"; fi
+          case "$GITHUB_REF" in
+            refs/tags/v*) VERSION="${GITHUB_REF#refs/tags/v}" ;;
+            refs/tags/nightly-*) VERSION="${GITHUB_REF#refs/tags/nightly-}" ;;
+          esac
           BUILD="$(git rev-parse --short=12 HEAD)"
           EPOCH="$(node -p 'require("./deploy/cli-release.json").compat_epoch')"
           CLI_LDFLAGS="-s -w -X main.cliVersion=$VERSION -X main.cliBuild=$BUILD -X main.cliCompatEpoch=$EPOCH"
@@ -308,7 +316,10 @@ jobs:
         run: |
           cd desktop
           npm ci
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then npm pkg set version="${GITHUB_REF#refs/tags/v}"; fi
+          case "$GITHUB_REF" in
+            refs/tags/v*) npm pkg set version="${GITHUB_REF#refs/tags/v}" ;;
+            refs/tags/nightly-*) npm pkg set version="${GITHUB_REF#refs/tags/nightly-}" ;;
+          esac
           npx electron-builder --linux AppImage deb --x64 --publish never
           cd dist
           for asset in *.AppImage *.deb; do sha256sum "$asset" > "$asset.sha256"; done
@@ -347,11 +358,13 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Publish only after BOTH architectures passed. A stable release must never
+  # Publish only after BOTH Mac architectures passed. A stable release must never
   # become visible to the installer with only one architecture uploaded.
+  # On nightly-* tags, Windows and Linux artifacts are attached when their build
+  # and smoke tests pass; a Windows or Linux failure never blocks the Mac nightly.
   publish:
-    if: ${{ startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/nightly-') }}
-    needs: build
+    if: ${{ always() && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/nightly-')) && needs.build.result == 'success' }}
+    needs: [build, windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -361,11 +374,26 @@ jobs:
           pattern: AgentWorks-mac-*
           path: dist
           merge-multiple: true
-      - name: Publish combined Mac release
+      - name: Download Windows nightly artifact
+        if: ${{ startsWith(github.ref, 'refs/tags/nightly-') && needs.windows.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: AgentWorks-windows-x64
+          path: dist-win
+      - name: Download Linux nightly artifact
+        if: ${{ startsWith(github.ref, 'refs/tags/nightly-') && needs.linux.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: AgentWorks-linux-x64
+          path: dist-linux
+      - name: Publish combined desktop release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          WIN_RESULT: ${{ needs.windows.result }}
+          LINUX_RESULT: ${{ needs.linux.result }}
         run: |
+          set -euo pipefail
           TAG="${GITHUB_REF#refs/tags/}"
           case "$TAG" in
             nightly-*) VERSION="${TAG#nightly-}"; KIND=(--prerelease) ;;
@@ -376,6 +404,16 @@ jobs:
           fi
           gh release upload "$TAG" dist/*.dmg dist/*.zip dist/*.sha256 --clobber
           if [[ "$TAG" == nightly-* ]]; then
+            if [[ "$WIN_RESULT" == "success" ]]; then
+              gh release upload "$TAG" dist-win/*.exe dist-win/*.sha256 --clobber
+            else
+              echo "[NIGHTLY] event=os_skipped os=windows reason=$WIN_RESULT"
+            fi
+            if [[ "$LINUX_RESULT" == "success" ]]; then
+              gh release upload "$TAG" dist-linux/*.AppImage dist-linux/*.deb dist-linux/*.sha256 --clobber
+            else
+              echo "[NIGHTLY] event=os_skipped os=linux reason=$LINUX_RESULT"
+            fi
             # A nightly never becomes the Latest release.
             gh release edit "$TAG" --draft=false --prerelease --latest=false
             exit 0
