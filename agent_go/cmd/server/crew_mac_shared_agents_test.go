@@ -299,3 +299,32 @@ func TestMacSharedAgentAddressKeptAndReserved(t *testing.T) {
 		t.Fatalf("turning it back on did not reuse its address: %+v", again)
 	}
 }
+
+// Regression (#6078): in local mode shareOwnerLabel("default") is "unknown", so an agent's own
+// directory address is agent:unknown/<name>. resolveSharedMessageAgent must resolve the local
+// caller's own agent without refusing with owner_unknown, while still refusing other prefixes.
+func TestResolveSharedMessageAgentLocalOwnAddress(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("WORKSPACE_DOCS_DIR", t.TempDir())
+	t.Setenv("MCP_DATA_DIR", t.TempDir())
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	agentMessageMu.Lock()
+	err := saveAgentMessageStore(t.Context(), agentMessageStore{
+		Agents: []namedMessageAgent{{ID: "agent-local-1", UserID: "default", Name: "local-helper"}},
+	})
+	agentMessageMu.Unlock()
+	if err != nil {
+		t.Fatalf("seed agent store: %v", err)
+	}
+	target, err := resolveSharedMessageAgent(t.Context(), "default", "sender", "unknown/local-helper")
+	if err != nil || target.NamedAgentID != "agent-local-1" {
+		t.Fatalf("local own address failed: target=%+v err=%v", target, err)
+	}
+	if _, err := resolveSharedMessageAgent(t.Context(), "default", "sender", "other/local-helper"); err == nil {
+		t.Fatal("expected refusal for non-matching owner prefix")
+	}
+	if _, err := resolveSharedMessageAgent(t.Context(), "default", "sender", "unknown/missing"); err == nil {
+		t.Fatal("expected refusal for missing local agent")
+	}
+}

@@ -257,7 +257,7 @@ func (api *StreamingAPI) desktopAgentBridgeSession(ctx context.Context, connecti
 				return err
 			}
 			next[registration.ID] = desktopAppRecipient{record, registration}
-			log.Printf("[AGENTBRIDGE_APP] event=registered connection=%s agent=%s", connectionID, registration.ID)
+			logOnChange("agentbridge_app|registered|"+connectionID+"|"+registration.ID, "[AGENTBRIDGE_APP] event=registered connection=%s agent=%s", connectionID, registration.ID)
 		}
 		recipients = next
 		return nil

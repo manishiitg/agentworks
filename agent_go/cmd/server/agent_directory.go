@@ -331,7 +331,9 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			if scopedOnly && len(chats) == 0 && hostedListed == 0 {
 				return
 			}
-			logOnChange("agentbridge|directory|"+claims.UserID+"|"+id, "[AGENTBRIDGE] event=directory owner=%s project=%s hosted_listed=%d hosted_hidden=%d", claims.UserID, id, hostedListed, hostedHidden)
+			if hostedHidden > 0 {
+				logOnChange("agentbridge|directory|"+claims.UserID+"|"+id, "[AGENTBRIDGE] event=directory owner=%s project=%s hosted_listed=%d hosted_hidden=%d", claims.UserID, id, hostedListed, hostedHidden)
+			}
 			row["chats"] = chats
 		} else {
 			selected, err := crewShareAgents(ctx, claims.UserID, crewPath, false)
