@@ -41,25 +41,15 @@ export function useTeammateChatIdentity(tabId?:string|null) {
   own:(team.view?.agents||[]).filter(row=>row.mine&&row.in_team&&!!row.address).map(row=>({name:row.name,address:row.address!,runtime:{cli:row.cli,engine:row.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort}}))}
 }
 
-/** Clean teammate header (owner, 6 Dec, #6003 Option A): back, avatar + never-squished agent name + short status/subline,
- * Pair button, and a compact "..." menu for Catch me up & Fork. */
+export type TeammateChatIdentityData = NonNullable<ReturnType<typeof useTeammateChatIdentity>>
+
+/** Pure identity header for a teammate's agent (owner, 6 Dec, #6003/#6012): back, avatar + never-squished name +
+ * short status/subline, and conflict overlap chip only. Pair and More actions sit in the composer bar. */
 export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  const identity=useTeammateChatIdentity(tabId)
  const tabs=useChatStore(state=>state.chatTabs)
  const viewer=useAuthStore(state=>state.user?.id)
  const project=tabs[tabId||'']?.metadata?.agentProfileProjectId
- const [menuOpen,setMenuOpen]=useState(false)
- const [forkOpen,setForkOpen]=useState(false)
- const menuRef=useRef<HTMLDivElement|null>(null)
- useEffect(()=>{setMenuOpen(false);setForkOpen(false)},[tabId])
- useEffect(()=>{
-  if(!menuOpen)return
-  const onDown=(event:MouseEvent)=>{if(menuRef.current&&!menuRef.current.contains(event.target as Node))setMenuOpen(false)}
-  const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setMenuOpen(false)}
-  document.addEventListener('mousedown',onDown)
-  document.addEventListener('keydown',onKey)
-  return()=>{document.removeEventListener('mousedown',onDown);document.removeEventListener('keydown',onKey)}
- },[menuOpen])
  // Existing visit timestamps remember the previous own chat, even when it
  // belongs to another Crew. Never return to a watched or automated history.
  const own=Object.values(tabs).filter(tab=>{
@@ -72,8 +62,32 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  // The last agent you used, else your first agent here (owner, 25 Nov, #4046: the default agent is not special).
  const back=previous||own.find(tab=>tab.metadata?.agentProfileProjectId===project)
  if(!identity)return null
+ return <div className="flex min-w-0 flex-1 items-center gap-1.5">
+  {project&&<button type="button" aria-label={back?`Back to ${back.name}`:'Back'} title={back?`Back to ${back.name}`:'Back'} onClick={()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project})} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
+  <TeammateAgentIdentity identity={identity}/>
+  {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch} hasOwnAgent={identity.own.length>0}/>}
+ </div>
+}
+
+/** Composer-mounted teammate actions (#6012): Pair + compact upward "..." menu (Catch me up, Fork to my Mac),
+ * matching the owner's own chat where Pair lives in the composer bar. */
+export function TeammateComposerActions({tabId,identity}:{tabId:string;identity:TeammateChatIdentityData}) {
+ const [menuOpen,setMenuOpen]=useState(false)
+ const [forkOpen,setForkOpen]=useState(false)
+ const menuRef=useRef<HTMLDivElement|null>(null)
+ useEffect(()=>{setMenuOpen(false);setForkOpen(false)},[tabId])
+ useEffect(()=>{
+  if(!menuOpen)return
+  const onDown=(event:MouseEvent)=>{if(menuRef.current&&!menuRef.current.contains(event.target as Node))setMenuOpen(false)}
+  const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape')setMenuOpen(false)}
+  document.addEventListener('mousedown',onDown)
+  document.addEventListener('keydown',onKey)
+  return()=>{document.removeEventListener('mousedown',onDown);document.removeEventListener('keydown',onKey)}
+ },[menuOpen])
+ const canPair=!identity.canPairWrite&&identity.inTeam&&!identity.terminal&&Boolean(identity.ask.target)&&Boolean(identity.agentId)
  const canCatchUp=!identity.hidden&&identity.readable&&Boolean(identity.ask.address)
  const canMore=canCatchUp||Boolean(identity.fork)
+ if(!canPair&&!canMore)return null
  const catchMeUp=()=>{
   setMenuOpen(false)
   if(!identity.own.length||!identity.ask.target||!identity.ask.address){
@@ -82,16 +96,13 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
   }
   window.dispatchEvent(new CustomEvent(CATCH_ME_UP_EVENT,{detail:{tabId}}))
  }
- return <div className="flex min-w-0 flex-1 items-center gap-1.5">
-  {project&&<button type="button" aria-label={back?`Back to ${back.name}`:'Back'} title={back?`Back to ${back.name}`:'Back'} onClick={()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project})} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
-  <TeammateAgentIdentity identity={identity}/>
-  {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch} hasOwnAgent={identity.own.length>0}/>}
-  {!identity.canPairWrite&&identity.inTeam&&!identity.terminal&&identity.ask.target&&identity.agentId&&<AskToPairButton target={identity.ask.target} agentId={identity.agentId} ownerName={identity.person} request={identity.pairRequest}/>}
+ return <>
+  {canPair&&identity.ask.target&&identity.agentId&&<AskToPairButton compact target={identity.ask.target} agentId={identity.agentId} ownerName={identity.person} request={identity.pairRequest}/>}
   {canMore&&<div ref={menuRef} className="relative shrink-0">
-   <button type="button" aria-label={`More actions for ${identity.name}`} title="More actions" aria-haspopup="menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(v=>!v)} className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-    <MoreHorizontal className="h-4 w-4"/>
+   <button type="button" aria-label={`More actions for ${identity.name}`} title="More actions" aria-haspopup="menu" aria-expanded={menuOpen} onClick={()=>setMenuOpen(v=>!v)} className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    <MoreHorizontal className="h-3.5 w-3.5"/>
    </button>
-   {menuOpen&&<div role="menu" aria-label={`Actions for ${identity.name}`} className="absolute right-0 top-full z-50 mt-1 w-48 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-lg">
+   {menuOpen&&<div role="menu" aria-label={`Actions for ${identity.name}`} className="absolute bottom-full right-0 z-50 mb-1 w-48 rounded-lg border border-border bg-popover p-1 text-xs text-popover-foreground shadow-lg">
     {canCatchUp&&<button type="button" role="menuitem" onClick={catchMeUp} className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left hover:bg-muted">
      <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-primary"/>
      <span>Catch me up</span>
@@ -103,7 +114,7 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
    </div>}
   </div>}
   {identity.fork&&<ForkTeammateAgent hideTrigger externalOpen={forkOpen} onExternalOpenChange={setForkOpen} target={identity.fork.target} agent={identity.fork.agent} name={identity.name}/>}
- </div>
+ </>
 }
 
 export function TeammateAgentIdentity({identity}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext}}) {
