@@ -9,11 +9,16 @@ export type GitFileStatus = "modified" | "added" | "deleted" | "renamed" | "untr
 export type VersionHistoryState = "off" | "blocked" | "simple" | "git";
 
 export interface WorkspaceGitSchema {
+  chat_checkout: ChatCheckout;
+  chat_checkout_file: ChatCheckoutFile;
+  chat_checkouts_outside: ChatCheckoutsOutside;
+  chat_checkouts_result: ChatCheckoutsResult;
   chat_review_attribution: ChatReviewAttribution;
   chat_review_point: ChatReviewPoint;
   chat_review_summary: ChatReviewSummary;
   chat_snapshot_reference: ChatSnapshotReference;
   chat_start_message: ChatStartMessage;
+  checkout_base_state: CheckoutBaseState;
   developer_tools_status: DeveloperToolsStatus;
   git_blame_line: GitBlameLine;
   git_branch: GitBranch;
@@ -26,16 +31,66 @@ export interface WorkspaceGitSchema {
   git_pull_request_ref: GitPullRequestRef;
   git_repo: GitRepo;
   git_stash: GitStash;
+  other_checkout: OtherCheckout;
   pr_post_comment: PRPostComment;
   pr_post_request: PRPostRequest;
   pr_post_result: PRPostResult;
   project_worktree_job: ProjectWorktreeJob;
+  review_thread: ReviewThread;
+  review_thread_reply: ReviewThreadReply;
+  review_thread_request: ReviewThreadRequest;
+  review_threads_response: ReviewThreadsResponse;
   version_history_action_result: VersionHistoryActionResult;
   worktree_action_info: WorktreeActionInfo;
   worktree_job: WorktreeJob;
   worktree_log_result: WorktreeLogResult;
   worktree_repo: WorktreeRepo;
   worktree_scripts: WorktreeScripts;
+}
+export interface ChatCheckout {
+  base_state?: CheckoutBaseState;
+  branch: string;
+  changed: ChatCheckoutFile[];
+  files: string[];
+  files_count: number;
+  github_repo?: string;
+  made?: boolean;
+  name: string;
+  not_committed: number;
+  repository?: string;
+  root: string;
+  sync: string;
+  unpushed: number;
+  worktree?: boolean;
+}
+export interface CheckoutBaseState {
+  ahead: number;
+  base: string;
+  behind: number;
+  conflict?: "would_conflict" | "merge" | "rebase" | "cherry_pick";
+  conflict_files?: string[];
+  fetched_at?: number;
+}
+export interface ChatCheckoutFile {
+  path: string;
+  status: string;
+}
+export interface ChatCheckoutsOutside {
+  count: number;
+  paths: string[];
+}
+export interface ChatCheckoutsResult {
+  checkouts: ChatCheckout[];
+  git_unavailable?: boolean;
+  others: OtherCheckout[];
+  outside: ChatCheckoutsOutside;
+  pending: boolean;
+  replies: number;
+}
+export interface OtherCheckout {
+  chat?: string;
+  root: string;
+  this_chat?: boolean;
 }
 export interface ChatReviewAttribution {
   others: string[];
@@ -193,6 +248,60 @@ export interface ProjectWorktreeJob {
   state: "running" | "done" | "failed" | "stopped";
   url?: string;
   worktree_name: string;
+}
+export interface ReviewThread {
+  body: string;
+  created_at: string;
+  created_by?: string;
+  end_line: number;
+  file: string;
+  id: string;
+  replies?: ReviewThreadReply[];
+  repo_root?: string;
+  scope_label?: string;
+  sent_sequence?: number;
+  sequence?: number;
+  side: "before" | "after";
+  snapshot_params?: {
+    [k: string]: string;
+  };
+  snippet?: string;
+  start_line: number;
+  state: "draft" | "sent" | "addressed" | "replied" | "resolved";
+  updated_at: string;
+  updated_by?: string;
+  view_key?: string;
+}
+export interface ReviewThreadReply {
+  at: string;
+  by?: string;
+  end_sequence?: number;
+  snapshot_id?: string;
+  status?: "addressed" | "asked";
+  text: string;
+  who: "person" | "agent";
+}
+export interface ReviewThreadRequest {
+  action: "create" | "edit" | "delete" | "send" | "resolve" | "reopen" | "reply";
+  body?: string;
+  end_line?: number;
+  file?: string;
+  id?: string;
+  ids?: string[];
+  repo_root?: string;
+  scope_label?: string;
+  side?: "before" | "after";
+  snapshot_params?: {
+    [k: string]: string;
+  };
+  snippet?: string;
+  start_line?: number;
+  text?: string;
+  view_key?: string;
+}
+export interface ReviewThreadsResponse {
+  can_review: boolean;
+  threads: ReviewThread[];
 }
 export interface VersionHistoryActionResult {
   backup_note?: string;

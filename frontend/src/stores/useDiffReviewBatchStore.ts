@@ -9,8 +9,13 @@ import {
   diffReviewBatchKey,
   formatDiffReviewBatchMessage,
   type DiffReviewComment,
-  type DiffReviewSide,
 } from '../utils/diffReviewBatch'
+import type {
+  ReviewThread,
+  ReviewThreadReply,
+  ReviewThreadRequest,
+  ReviewThreadsResponse,
+} from '../generated/workspace-git'
 
 interface BatchEntry {
   comments: DiffReviewComment[]
@@ -21,36 +26,8 @@ const EMPTY_BATCH: BatchEntry = { comments: [], overallNote: '' }
 
 /** A review comment saved on the server for its chat (#5302). Drafts are the
  * pending comments above; the other states are after sending. */
-export type ReviewThreadState = 'draft' | 'sent' | 'addressed' | 'replied' | 'resolved'
-export interface ReviewThreadReply {
-  who: 'person' | 'agent'
-  by?: string
-  text: string
-  at: string
-  /** Agent replies: what the turn decided, and which reply it was. */
-  status?: 'addressed' | 'asked'
-  snapshot_id?: string
-  end_sequence?: number
-}
-export interface ReviewThread {
-  id: string
-  file: string
-  repo_root?: string
-  scope_label?: string
-  view_key?: string
-  side: DiffReviewSide
-  start_line: number
-  end_line: number
-  snippet?: string
-  snapshot_params?: Record<string, string>
-  body: string
-  state: ReviewThreadState
-  replies?: ReviewThreadReply[]
-  created_at: string
-  updated_at: string
-  sequence?: number
-  sent_sequence?: number
-}
+export type { ReviewThread, ReviewThreadReply, ReviewThreadRequest, ReviewThreadsResponse }
+export type ReviewThreadState = ReviewThread['state']
 export type ReviewThreadAction = 'resolve' | 'reopen' | 'reply'
 export interface SessionReviewThreads {
   workspacePath: string
@@ -81,9 +58,9 @@ let nextCommentSeq = 1
 // Batch keys are `${tabId}:${sessionId}`; tab ids never contain a colon.
 const sessionOfKey = (key: string) => key.slice(key.indexOf(':') + 1)
 
-type ThreadsResponse = { threads?: ReviewThread[]; can_review?: boolean }
+type ThreadsResponse = Partial<ReviewThreadsResponse>
 
-async function postThread(sessionId: string, workspacePath: string, body: Record<string, unknown>): Promise<void> {
+async function postThread(sessionId: string, workspacePath: string, body: ReviewThreadRequest): Promise<void> {
   const { data } = await api.post<ThreadsResponse>(reviewEndpoint, body, {
     params: { workspace_path: workspacePath, session_id: sessionId, op: 'review_thread' },
   })

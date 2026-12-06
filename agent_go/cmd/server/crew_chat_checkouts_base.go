@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // The chat's checkouts say whether their branch is behind its base or would
@@ -19,17 +21,7 @@ import (
 // fetch time goes with it so the screen can say how fresh it is.
 
 // chatCheckoutBase is one checkout's state against its base branch.
-type chatCheckoutBase struct {
-	// Base is the branch compared with: the default branch (origin/HEAD, then main, then master).
-	Base   string `json:"base"`
-	Behind int    `json:"behind"`
-	Ahead  int    `json:"ahead"`
-	// Conflict: "would_conflict" (merging the base would clash), or a half-done "merge", "rebase" or "cherry_pick".
-	Conflict      string   `json:"conflict,omitempty"`
-	ConflictFiles []string `json:"conflict_files,omitempty"`
-	// FetchedAt is when the repository last fetched (Unix seconds; 0 when it never did).
-	FetchedAt int64 `json:"fetched_at,omitempty"`
-}
+type chatCheckoutBase = apicontract.CheckoutBaseState
 
 const chatCheckoutBaseMax = 8
 const chatCheckoutConflictFilesMax = 50

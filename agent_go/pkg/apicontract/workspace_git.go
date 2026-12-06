@@ -272,6 +272,115 @@ type ChatReviewAttribution struct {
 	Pending     bool     `json:"pending"`
 }
 
+// --- Chat checkouts (GET /api/workspace-snapshots?op=chat_checkouts) ---
+
+type ChatCheckoutFile struct {
+	Path   string `json:"path"`
+	Status string `json:"status"`
+}
+
+type CheckoutBaseState struct {
+	Base          string   `json:"base"`
+	Behind        int      `json:"behind"`
+	Ahead         int      `json:"ahead"`
+	Conflict      string   `json:"conflict,omitempty" jsonschema:"enum=would_conflict,enum=merge,enum=rebase,enum=cherry_pick"`
+	ConflictFiles []string `json:"conflict_files,omitempty"`
+	FetchedAt     int64    `json:"fetched_at,omitempty"`
+}
+
+type ChatCheckout struct {
+	Root         string             `json:"root"`
+	Name         string             `json:"name"`
+	Repository   string             `json:"repository,omitempty"`
+	Branch       string             `json:"branch"`
+	Worktree     bool               `json:"worktree,omitempty"`
+	NotCommitted int                `json:"not_committed"`
+	Unpushed     int                `json:"unpushed"`
+	Sync         string             `json:"sync"`
+	GitHubRepo   string             `json:"github_repo,omitempty"`
+	Files        []string           `json:"files"`
+	FilesCount   int                `json:"files_count"`
+	Changed      []ChatCheckoutFile `json:"changed"`
+	Made         bool               `json:"made,omitempty"`
+	BaseState    *CheckoutBaseState `json:"base_state,omitempty"`
+}
+
+type ChatCheckoutsOutside struct {
+	Count int      `json:"count"`
+	Paths []string `json:"paths"`
+}
+
+type OtherCheckout struct {
+	Root     string `json:"root"`
+	Chat     string `json:"chat,omitempty"`
+	ThisChat bool   `json:"this_chat,omitempty"`
+}
+
+type ChatCheckoutsResult struct {
+	Checkouts      []ChatCheckout       `json:"checkouts"`
+	Outside        ChatCheckoutsOutside `json:"outside"`
+	Replies        int                  `json:"replies"`
+	Pending        bool                 `json:"pending"`
+	GitUnavailable bool                 `json:"git_unavailable,omitempty"`
+	Others         []OtherCheckout      `json:"others"`
+}
+
+// --- Chat review threads (GET/POST /api/workspace-snapshots?op=review_thread) ---
+
+type ReviewThreadReply struct {
+	Who         string    `json:"who" jsonschema:"enum=person,enum=agent"`
+	By          string    `json:"by,omitempty"`
+	Text        string    `json:"text"`
+	At          time.Time `json:"at"`
+	Status      string    `json:"status,omitempty" jsonschema:"enum=addressed,enum=asked"`
+	SnapshotID  string    `json:"snapshot_id,omitempty"`
+	EndSequence int64     `json:"end_sequence,omitempty"`
+}
+
+type ReviewThread struct {
+	ID             string              `json:"id"`
+	File           string              `json:"file"`
+	RepoRoot       string              `json:"repo_root,omitempty"`
+	ScopeLabel     string              `json:"scope_label,omitempty"`
+	ViewKey        string              `json:"view_key,omitempty"`
+	Side           string              `json:"side" jsonschema:"enum=before,enum=after"`
+	StartLine      int                 `json:"start_line"`
+	EndLine        int                 `json:"end_line"`
+	Snippet        string              `json:"snippet,omitempty"`
+	SnapshotParams map[string]string   `json:"snapshot_params,omitempty"`
+	Body           string              `json:"body"`
+	State          string              `json:"state" jsonschema:"enum=draft,enum=sent,enum=addressed,enum=replied,enum=resolved"`
+	Replies        []ReviewThreadReply `json:"replies,omitempty"`
+	CreatedBy      string              `json:"created_by,omitempty"`
+	CreatedAt      time.Time           `json:"created_at"`
+	UpdatedBy      string              `json:"updated_by,omitempty"`
+	UpdatedAt      time.Time           `json:"updated_at"`
+	Sequence       int64               `json:"sequence,omitempty"`
+	SentSequence   int64               `json:"sent_sequence,omitempty"`
+}
+
+type ReviewThreadRequest struct {
+	Action         string            `json:"action" jsonschema:"enum=create,enum=edit,enum=delete,enum=send,enum=resolve,enum=reopen,enum=reply"`
+	ID             string            `json:"id,omitempty"`
+	IDs            []string          `json:"ids,omitempty"`
+	File           string            `json:"file,omitempty"`
+	RepoRoot       string            `json:"repo_root,omitempty"`
+	ScopeLabel     string            `json:"scope_label,omitempty"`
+	ViewKey        string            `json:"view_key,omitempty"`
+	Side           string            `json:"side,omitempty" jsonschema:"enum=before,enum=after"`
+	StartLine      int               `json:"start_line,omitempty"`
+	EndLine        int               `json:"end_line,omitempty"`
+	Snippet        string            `json:"snippet,omitempty"`
+	SnapshotParams map[string]string `json:"snapshot_params,omitempty"`
+	Body           string            `json:"body,omitempty"`
+	Text           string            `json:"text,omitempty"`
+}
+
+type ReviewThreadsResponse struct {
+	Threads   []ReviewThread `json:"threads"`
+	CanReview bool           `json:"can_review"`
+}
+
 // WorkspaceGitSchema is the root container reflected by cmd/schema-gen into
 // agent_go/schemas/workspace-git.schema.json -> frontend/src/generated/workspace-git.ts.
 type WorkspaceGitSchema struct {
@@ -302,4 +411,14 @@ type WorkspaceGitSchema struct {
 	ChatReviewPoint            ChatReviewPoint            `json:"chat_review_point"`
 	ChatReviewSummary          ChatReviewSummary          `json:"chat_review_summary"`
 	ChatReviewAttribution      ChatReviewAttribution      `json:"chat_review_attribution"`
+	ChatCheckoutFile           ChatCheckoutFile           `json:"chat_checkout_file"`
+	CheckoutBaseState          CheckoutBaseState          `json:"checkout_base_state"`
+	ChatCheckout               ChatCheckout               `json:"chat_checkout"`
+	ChatCheckoutsOutside       ChatCheckoutsOutside       `json:"chat_checkouts_outside"`
+	OtherCheckout              OtherCheckout              `json:"other_checkout"`
+	ChatCheckoutsResult        ChatCheckoutsResult        `json:"chat_checkouts_result"`
+	ReviewThreadReply          ReviewThreadReply          `json:"review_thread_reply"`
+	ReviewThread               ReviewThread               `json:"review_thread"`
+	ReviewThreadRequest        ReviewThreadRequest        `json:"review_thread_request"`
+	ReviewThreadsResponse      ReviewThreadsResponse      `json:"review_threads_response"`
 }

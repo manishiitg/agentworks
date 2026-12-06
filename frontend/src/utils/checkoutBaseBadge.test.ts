@@ -4,7 +4,7 @@ import { checkoutBaseBadge, fetchedAgo } from './checkoutBaseBadge'
 
 const now = 1_800_000_000
 const checkout = (base_state?: ChatCheckout['base_state']): ChatCheckout => ({
-  root: 'billing-api-wt', name: 'billing-api', branch: 'fix-tax', not_committed: 0, unpushed: 0, sync: 'up to date', files: [], files_count: 0, base_state,
+  root: 'billing-api-wt', name: 'billing-api', branch: 'fix-tax', not_committed: 0, unpushed: 0, sync: 'up to date', files: [], files_count: 0, changed: [], base_state,
 })
 
 describe('checkoutBaseBadge', () => {

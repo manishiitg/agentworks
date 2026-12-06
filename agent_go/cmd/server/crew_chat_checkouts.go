@@ -10,6 +10,7 @@ import (
 
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // chatCheckoutFilesMax bounds the chat's file names listed per checkout.
@@ -18,61 +19,15 @@ const chatCheckoutFilesMax = 500
 // chatCheckout is one repository or worktree this chat has edited in, with
 // what Git says about it now (owner, 2 Dec: git-first Changes). The chat owns
 // the checkout; Git decides what is not committed and what is not pushed.
-type chatCheckout struct {
-	Root       string `json:"root"`
-	Name       string `json:"name"`
-	Repository string `json:"repository,omitempty"`
-	Branch     string `json:"branch"`
-	Worktree   bool   `json:"worktree,omitempty"`
-	// NotCommitted is git's own count of files not committed in the checkout,
-	// the same number the Git panel shows for it.
-	NotCommitted int    `json:"not_committed"`
-	Unpushed     int    `json:"unpushed"`
-	Sync         string `json:"sync"`
-	GitHubRepo   string `json:"github_repo,omitempty"`
-	// Files are this chat's files in the checkout, relative to Root.
-	Files      []string `json:"files"`
-	FilesCount int      `json:"files_count"`
-	// Changed is what Git says is not committed in the checkout (relative to
-	// Root, capped), so the reply card can open it in the chat.
-	Changed []chatCheckoutFile `json:"changed"`
-	// Made marks a worktree a reply in this chat made (#5428); with no files
-	// yet it is listed as "made here · no changes yet".
-	Made bool `json:"made,omitempty"`
-	// BaseState says whether the branch is behind its base or would clash with it (#5627).
-	BaseState *chatCheckoutBase `json:"base_state,omitempty"`
-}
-
-type chatCheckoutFile struct {
-	Path   string `json:"path"`
-	Status string `json:"status"`
-}
-
-type chatCheckoutsResult struct {
-	Checkouts []chatCheckout `json:"checkouts"`
-	// Outside lists this chat's files that are in no repository.
-	Outside struct {
-		Count int      `json:"count"`
-		Paths []string `json:"paths"`
-	} `json:"outside"`
-	Replies int  `json:"replies"`
-	Pending bool `json:"pending"`
-	// GitUnavailable: no git on this machine, so every file is listed outside.
-	GitUnavailable bool `json:"git_unavailable,omitempty"`
-	// Others names the chat that made each worktree this chat has not edited
-	// in (#5378), so the Git panel and Changes say whose it is.
-	Others []otherCheckout `json:"others"`
-}
+type chatCheckout = apicontract.ChatCheckout
+type chatCheckoutFile = apicontract.ChatCheckoutFile
+type chatCheckoutsResult = apicontract.ChatCheckoutsResult
 
 // otherCheckout is a worktree this chat has not edited in, with the chat whose
 // reply made it: its agent's name, else the reply's message. Only chats the
 // viewer may read are named; ThisChat marks one this chat made but has not
 // edited in yet.
-type otherCheckout struct {
-	Root     string `json:"root"`
-	Chat     string `json:"chat,omitempty"`
-	ThisChat bool   `json:"this_chat,omitempty"`
-}
+type otherCheckout = apicontract.OtherCheckout
 
 // chatCheckouts maps this chat's files (each reply's decided files, newest
 // reply first) onto the checkouts Git finds, deepest checkout first. A

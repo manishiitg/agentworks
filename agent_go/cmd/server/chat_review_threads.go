@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
@@ -53,62 +54,10 @@ var reviewThreadIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{6,64}$`)
 // transition and appends, so two clicks cannot both pass the same check.
 var reviewThreadWriteMu sync.Mutex
 
-type reviewThreadReply struct {
-	// Who is "person" or "agent". By is the person's user ID.
-	Who  string    `json:"who"`
-	By   string    `json:"by,omitempty"`
-	Text string    `json:"text"`
-	At   time.Time `json:"at"`
-	// Agent replies only: what the turn decided and which reply it was.
-	Status      string `json:"status,omitempty"`
-	SnapshotID  string `json:"snapshot_id,omitempty"`
-	EndSequence int64  `json:"end_sequence,omitempty"`
-}
-
-type reviewThread struct {
-	ID             string              `json:"id"`
-	File           string              `json:"file"`
-	RepoRoot       string              `json:"repo_root,omitempty"`
-	ScopeLabel     string              `json:"scope_label,omitempty"`
-	ViewKey        string              `json:"view_key,omitempty"`
-	Side           string              `json:"side"`
-	StartLine      int                 `json:"start_line"`
-	EndLine        int                 `json:"end_line"`
-	Snippet        string              `json:"snippet,omitempty"`
-	SnapshotParams map[string]string   `json:"snapshot_params,omitempty"`
-	Body           string              `json:"body"`
-	State          string              `json:"state"`
-	Replies        []reviewThreadReply `json:"replies,omitempty"`
-	CreatedBy      string              `json:"created_by,omitempty"`
-	CreatedAt      time.Time           `json:"created_at"`
-	UpdatedBy      string              `json:"updated_by,omitempty"`
-	UpdatedAt      time.Time           `json:"updated_at"`
-	// Computed by the fold from journal sequences; never stored.
-	Sequence     int64 `json:"sequence,omitempty"`
-	SentSequence int64 `json:"sent_sequence,omitempty"`
-}
-
-type reviewThreadRequest struct {
-	Action         string            `json:"action"`
-	ID             string            `json:"id"`
-	IDs            []string          `json:"ids"`
-	File           string            `json:"file"`
-	RepoRoot       string            `json:"repo_root"`
-	ScopeLabel     string            `json:"scope_label"`
-	ViewKey        string            `json:"view_key"`
-	Side           string            `json:"side"`
-	StartLine      int               `json:"start_line"`
-	EndLine        int               `json:"end_line"`
-	Snippet        string            `json:"snippet"`
-	SnapshotParams map[string]string `json:"snapshot_params"`
-	Body           string            `json:"body"`
-	Text           string            `json:"text"`
-}
-
-type reviewThreadsResponse struct {
-	Threads   []reviewThread `json:"threads"`
-	CanReview bool           `json:"can_review"`
-}
+type reviewThreadReply = apicontract.ReviewThreadReply
+type reviewThread = apicontract.ReviewThread
+type reviewThreadRequest = apicontract.ReviewThreadRequest
+type reviewThreadsResponse = apicontract.ReviewThreadsResponse
 
 var errReviewThreadsUnavailable = errors.New("review threads unavailable")
 
