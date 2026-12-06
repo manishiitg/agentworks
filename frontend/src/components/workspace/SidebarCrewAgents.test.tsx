@@ -567,3 +567,72 @@ it('moves eligible chats in a group under another agent via Move all under… wi
   host.remove()
  }
 })
+
+// #5917: drag a sidebar group header directly onto an agent to move its eligible chats under that agent.
+it('drags a sidebar group header onto an agent to open Move group under and refuses non-movable groups', async () => {
+ f.moveGroupUnder.mockClear()
+ f.groups = {
+  'crew:chat:dev': 'CLIAGENTS',
+  'crew:chat:coding': 'CLIAGENTS',
+  'crew:chat:mate': 'CLIAGENTS',
+  'crew:chat:onlymate': 'TeammatesOnly',
+ }
+ f.extra = [
+  { tabId: 'dev', key: 'crew:chat:dev', name: 'Developer features', sidebarOrder: 1, actions: { orderKey: 'crew:chat:dev' } },
+  { tabId: 'coding', key: 'crew:chat:coding', name: 'Chat & coding', sidebarOrder: 2, actions: { orderKey: 'crew:chat:coding' } },
+  { tabId: 'mate', key: 'crew:chat:mate', name: 'Native agents', ownerId: 'peer', owner: 'Ana', sidebarOrder: 3 },
+  { tabId: 'onlymate', key: 'crew:chat:onlymate', name: 'Peer helper', ownerId: 'peer', owner: 'Ana', sidebarOrder: 4 },
+  { tabId: 'uiux', key: 'crew:chat:uiux', name: 'UI/UX', sidebarOrder: 5, actions: { orderKey: 'crew:chat:uiux' } },
+ ]
+ const host = document.createElement('div'), root = createRoot(host)
+ document.body.append(host)
+ const drag = (type: string, target: Element) => {
+  const event = new Event(type, { bubbles: true, cancelable: true }) as Event & { dataTransfer: { setData: () => void; effectAllowed: string; dropEffect: string } }
+  event.dataTransfer = { setData: () => {}, effectAllowed: 'move', dropEffect: 'move' }
+  target.dispatchEvent(event)
+ }
+ try {
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} />))
+  const cliHeader = host.querySelector<HTMLElement>('[data-sidebar-group-header="CLIAGENTS"]')!
+  const uiuxRow = host.querySelector<HTMLElement>('[data-sidebar-agent-row="crew:chat:uiux"]')!
+  const mateRow = host.querySelector<HTMLElement>('[data-sidebar-agent-row="crew:chat:mate"]')!
+  expect(cliHeader).toBeTruthy()
+  expect(uiuxRow).toBeTruthy()
+
+  // Dragging CLIAGENTS onto a teammate's row does not accept the drop.
+  await act(async () => drag('dragstart', cliHeader))
+  await act(async () => drag('dragover', mateRow))
+  expect(mateRow.textContent).not.toContain('Move group here')
+  await act(async () => drag('drop', mateRow))
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+  // Dragging CLIAGENTS onto UI/UX highlights "Move group here" and opens the confirm dialog.
+  await act(async () => drag('dragstart', cliHeader))
+  await act(async () => drag('dragover', uiuxRow))
+  expect(uiuxRow.textContent).toContain('Move group here')
+  await act(async () => drag('drop', uiuxRow))
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Move CLIAGENTS under UI/UX"]')!
+  expect(dialog).toBeTruthy()
+  expect(dialog.textContent).toContain('Developer features')
+  expect(dialog.textContent).toContain('Chat & coding')
+  expect(dialog.textContent).toContain('Native agents')
+  expect(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(true)
+  const confirmBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === 'Move 2 chats')!
+  await act(async () => confirmBtn.click())
+  expect(f.moveGroupUnder).toHaveBeenCalledExactlyOnceWith('crew', 'CLIAGENTS', 'crew:chat:uiux', true)
+
+  // Dragging a group with no movable own chats refuses cleanly without opening a dialog.
+  const onlyMateHeader = host.querySelector<HTMLElement>('[data-sidebar-group-header="TeammatesOnly"]')!
+  await act(async () => drag('dragstart', onlyMateHeader))
+  await act(async () => drag('dragover', uiuxRow))
+  expect(uiuxRow.textContent).toContain('No movable chats')
+  await act(async () => drag('drop', uiuxRow))
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('TeammatesOnly can’t move under UI/UX')
+ } finally {
+  f.groups = {}
+  f.extra = []
+  await act(async () => root.unmount())
+  host.remove()
+ }
+})

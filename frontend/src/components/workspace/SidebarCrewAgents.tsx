@@ -279,6 +279,30 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     agent.worker ? (agent.forkedFrom && (byKey.get(agent.forkedFrom)?.name || byAnyKey.get(agent.forkedFrom)?.name)) || 'its parent chat' : undefined
   const names = groupNames(groups)
   const groupOf = (agent: CrewAgentRow) => agent.key ? groups[agent.key] : undefined
+  const canNestGroupUnder = (groupName: string, target: CrewAgentRow): NestCheck => {
+    if (!target.key || target.ownerId) return { ok: false }
+    const movableMembers = roots.filter(member => groupOf(member) === groupName && !member.isDefault && Boolean(member.key))
+    if (movableMembers.length === 0) return { ok: false, reason: 'No movable chats' }
+    const hasMovable = movableMembers.some(member => member.key !== target.key && !below(member).some(desc => desc.key === target.key))
+    if (!hasMovable) {
+      if (movableMembers.every(member => member.key === target.key)) return { ok: false }
+      return { ok: false, reason: 'Own sub-chat' }
+    }
+    return { ok: true }
+  }
+  // #5917: dragging a sidebar group header onto an eligible agent opens the Move group under confirmation sheet.
+  const requestNestGroupUnder = (groupName: string, target: CrewAgentRow) => {
+    const check = canNestGroupUnder(groupName, target)
+    if (!check.ok) {
+      if (check.reason) {
+        const why = check.reason === 'No movable chats' ? 'it has no movable chats.' : 'its chats can’t go under their own sub-chat.'
+        setForkFailed({ message: `${groupName} can’t move under ${target.name} — ${why}`, retry: () => { setForkFailed(null) } })
+      }
+      return
+    }
+    setForkFailed(null)
+    setMoveGroupDialog({ group: groupName, target, makeWorker: true })
+  }
   const grouped = new Set(Object.keys(groups))
   const mixed = names.length > 0
   const rootId = (agent: CrewAgentRow) => agent.key ? sidebarAgentId(agent.key) : `tab:${agent.tabId}`
@@ -350,11 +374,15 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
       ? shown.filter(candidate => canNestUnder(agent.key!, candidate).ok)
       : undefined
     return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} watches={watchesFor(agent)} active={editable && agent.tabId === activeTabId}
-      dragging={editable ? dragging : null} onDrag={key => { setDragging(key); setDropOn('') }} popup={popup} reordering={editable && reordering}
+      dragging={editable ? dragging : null} onDrag={key => { setDragging(key); setDropOn('') }}
+      draggingGroup={editable ? draggingGroup : null} onDragGroupEnd={() => { setDraggingGroup(null); setDropOn('') }}
+      popup={popup} reordering={editable && reordering}
       person={agent.ownerId ? (agent.owner || 'Teammate') : undefined}
       groupMenu={editable ? (isRoot ? moveMenu(agent) : forkMenu(agent)) : undefined}
       canNest={editable && agent.key ? fromKey => canNestUnder(fromKey, agent) : undefined}
       onNest={editable && agent.key ? fromKey => { const source = byKey.get(fromKey); if (source) requestNestUnder(source, agent) } : undefined}
+      canNestGroup={editable && agent.key ? groupName => canNestGroupUnder(groupName, agent) : undefined}
+      onNestGroup={editable && agent.key ? groupName => { requestNestGroupUnder(groupName, agent) } : undefined}
       nestTargets={nestTargets}
       onNestUnder={editable ? target => { requestNestUnder(agent, target) } : undefined}
       onSelect={agent.onOpen ? () => agent.onOpen?.() : agent.ownerId && agent.key ? () => { openTeammateAgent(projectId, agent.key!, agent.ownerId); closeDrawer() } : onSelect || openAgent} />
@@ -422,7 +450,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     const addable = teammates.filter(agent => groupOf(agent) !== name)
     return <div key={name} role="group" aria-label={`Group ${name}`}>
       {editable && renaming ? nameBox(`New name for ${name}`, draft => edit({ op: 'rename', group: name, name: draft }))
-        : editable ? <div draggable onDragStart={event => {
+        : editable ? <div data-sidebar-group-header={name} draggable onDragStart={event => {
           event.dataTransfer.setData('text/plain', name); event.dataTransfer.effectAllowed = 'move'
           setDragging(null); setDraggingGroup(name); setDropOn(''); setGroupMenu('')
         }} onDragEnd={() => { setDraggingGroup(null); setDropOn('') }}
@@ -616,7 +644,7 @@ function rowDropMode(clientY: number, rect: { top: number; height: number }, can
   return canReorder ? 'before' : null
 }
 
-function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, watches, active, dragging, onDrag, popup, reordering, onSelect, person, groupMenu, canNest, onNest, nestTargets, onNestUnder }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'offline'; watches?: SessionActiveWatches; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
+function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, watches, active, dragging, onDrag, draggingGroup, onDragGroupEnd, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'offline'; watches?: SessionActiveWatches; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
   const state = useSidebarAgentState(projectId, agent)
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
   const tabLastActivity = useChatStore(store => {
@@ -650,19 +678,28 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, wat
   // The default agent has agent.key without orderKey, so other chats can still drop onto it to nest under it (#4152).
   const targetKey = agent.key || dragKey
   const nestCheck = dragging && targetKey && dragging !== targetKey && canNest ? canNest(dragging) : { ok: false }
-  const canDrop = Boolean(editable && dragging && targetKey && dragging !== targetKey && (actions?.dropHere || nestCheck.ok || nestCheck.reason))
+  const groupNestCheck = draggingGroup && targetKey && canNestGroup ? canNestGroup(draggingGroup) : { ok: false }
+  const canDropAgent = Boolean(editable && dragging && targetKey && dragging !== targetKey && (actions?.dropHere || nestCheck.ok || nestCheck.reason))
+  const canDropGroup = Boolean(editable && draggingGroup && targetKey && (groupNestCheck.ok || groupNestCheck.reason))
+  const canDrop = canDropAgent || canDropGroup
   const hasNestMenu = Boolean(editable && nestTargets?.length && onNestUnder)
   const hasActions = editable && (canMarkUnread || Boolean(groupMenu) || hasNestMenu || Boolean(agent.info?.onRemove) || Boolean(actions && (actions.fork || actions.forkToProject || actions.rename || actions.moveUp || actions.moveDown || actions.setSidebarHidden)))
-  const dropClass = !dragging || dragging === targetKey || !dropState.mode ? ''
+  const activeDrag = Boolean((dragging && dragging !== targetKey) || draggingGroup)
+  const dropClass = !activeDrag || !dropState.mode ? ''
     : dropState.mode === 'before' ? 'border-t-2 border-primary bg-primary/10'
     : dropState.mode === 'nest' ? 'ring-1 ring-primary bg-primary/10'
     : 'ring-1 ring-destructive bg-destructive/10'
-  // Top edge reorders above this row; middle/body nests the dragged chat under it (#4152).
+  // Top edge reorders above this row; middle/body nests the dragged chat under it (#4152). Dragging a group nests its chats (#5917).
   return <div ref={box} data-sidebar-agent-row={targetKey} {...agentRowThemeProps(state, active)} className={`group relative rounded-md ${dropClass}`}
     draggable={!!dragKey} onDragStart={dragKey ? event => { event.dataTransfer.setData('application/x-agentworks-chat-key', dragKey); event.dataTransfer.setData('text/plain', dragKey); event.dataTransfer.effectAllowed = 'move'; setMenu(false); onDrag(dragKey) } : undefined} onDragEnd={() => { onDrag(null); setDropState({ mode: null }) }}
     onDragOver={canDrop ? event => {
       event.preventDefault()
       event.dataTransfer.dropEffect = 'move'
+      if (draggingGroup) {
+        const mode: RowDropMode = groupNestCheck.ok ? 'nest' : groupNestCheck.reason ? 'refuse' : null
+        setDropState(current => current.mode === mode && current.reason === groupNestCheck.reason ? current : { mode, reason: groupNestCheck.reason })
+        return
+      }
       const mode = rowDropMode(event.clientY, event.currentTarget.getBoundingClientRect(), Boolean(actions?.dropHere), nestCheck)
       setDropState(current => current.mode === mode && current.reason === nestCheck.reason ? current : { mode, reason: nestCheck.reason })
     } : undefined}
@@ -670,8 +707,14 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, wat
     onDrop={canDrop ? event => {
       event.preventDefault()
       event.stopPropagation()
-      const mode = dropState.mode || rowDropMode(event.clientY, event.currentTarget.getBoundingClientRect(), Boolean(actions?.dropHere), nestCheck)
+      const currentMode = dropState.mode
       setDropState({ mode: null })
+      if (draggingGroup) {
+        if (groupNestCheck.ok || groupNestCheck.reason) onNestGroup?.(draggingGroup)
+        onDragGroupEnd()
+        return
+      }
+      const mode = currentMode || rowDropMode(event.clientY, event.currentTarget.getBoundingClientRect(), Boolean(actions?.dropHere), nestCheck)
       if (dragging && dragging !== targetKey) {
         if (mode === 'nest' || mode === 'refuse') onNest?.(dragging)
         else if (mode === 'before') actions?.dropHere?.(dragging)
@@ -680,9 +723,9 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, wat
     } : undefined}>
       <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
         place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} grip={reordering && !!agent.actions?.orderKey} onClick={() => onSelect(agent.tabId)} />
-    {dragging && dragging !== targetKey && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
+    {activeDrag && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
       className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
-      {dropState.mode === 'nest' ? 'Make sub-chat' : (dropState.reason || 'Can’t drop')}
+      {dropState.mode === 'nest' ? (draggingGroup ? 'Move group here' : 'Make sub-chat') : (dropState.reason || 'Can’t drop')}
     </span>}
     {hasActions && <button type="button" aria-label={`More for ${agent.name}`} aria-expanded={menu} onClick={() => setMenu(value => !value)}
       className={`absolute right-1 ${popup ? 'top-0.5' : 'top-1/2 -translate-y-1/2'} h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-9 max-md:w-9 ${menu ? 'grid' : 'hidden group-hover:grid group-focus-within:grid max-md:grid [@media(hover:none)]:grid'}`}>
