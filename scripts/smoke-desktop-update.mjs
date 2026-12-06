@@ -137,6 +137,23 @@ async function stopProcessTree(child) {
   }
 }
 
+function linuxAncestorPids() {
+  const keep = new Set([process.pid]);
+  let cur = process.ppid;
+  for (let i = 0; i < 32 && cur > 1 && !keep.has(cur); i += 1) {
+    keep.add(cur);
+    try {
+      const stat = fs.readFileSync(`/proc/${cur}/stat`, 'utf8');
+      const rparen = stat.lastIndexOf(')');
+      const fields = stat.slice(rparen + 2).split(' ');
+      cur = Number(fields[1] || '0');
+    } catch {
+      break;
+    }
+  }
+  return keep;
+}
+
 function cleanupRelaunchedProcesses(userDataDir, exePath) {
   if (process.platform === 'win32') {
     const ps = path.win32.join(
@@ -146,17 +163,34 @@ function cleanupRelaunchedProcesses(userDataDir, exePath) {
     try {
       execFileSync(
         ps,
-        ['-NoProfile', '-Command', 'Get-Process AgentWorks,agent-server,workspace-server,agentworks-vault -ErrorAction SilentlyContinue | Stop-Process -Force'],
+        ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', 'Get-Process AgentWorks,agent-server,workspace-server,agentworks-vault -ErrorAction SilentlyContinue | Stop-Process -Force'],
         { stdio: 'ignore', windowsHide: true },
       );
     } catch {}
     return;
   }
-  for (const pattern of [userDataDir, exePath]) {
-    if (!pattern) continue;
+  // Walk /proc directly so cleanup never kills this smoke runner or its xvfb/dbus ancestors.
+  const keep = linuxAncestorPids();
+  const needles = [userDataDir, exePath].filter(Boolean);
+  let entries = [];
+  try { entries = fs.readdirSync('/proc'); } catch { return; }
+  for (const name of entries) {
+    if (!/^\d+$/.test(name)) continue;
+    const pid = Number(name);
+    if (keep.has(pid)) continue;
+    let cmd = '';
     try {
-      execFileSync('pkill', ['-f', pattern], { stdio: 'ignore' });
+      cmd = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ');
+    } catch {
+      continue;
+    }
+    let env = '';
+    try {
+      env = fs.readFileSync(`/proc/${pid}/environ`, 'utf8').replace(/\0/g, ' ');
     } catch {}
+    if (needles.some((n) => cmd.includes(n) || env.includes(n))) {
+      try { process.kill(pid, 'SIGKILL'); } catch {}
+    }
   }
 }
 
@@ -355,18 +389,29 @@ async function main() {
       env: smokeEnv,
       pid: childN.pid,
       relaunchArgs: args.extraArgs,
+      logPath: updateLogPath,
     });
     const wantMode = process.platform === 'win32' ? 'windows-nsis' : 'linux-appimage';
     assert.equal(install.mode, wantMode, `Expected install.mode=${wantMode}, got ${install.mode} (${install.reason || ''})`);
 
-    const logFd = fs.openSync(updateLogPath, 'a', 0o600);
-    const helper = spawn(install.command, install.args, {
-      detached: true,
-      env: smokeEnv,
-      windowsHide: Boolean(install.windowsHide),
-      stdio: ['ignore', logFd, logFd],
-    });
-    fs.closeSync(logFd);
+    let helper;
+    if (install.usesOwnLog) {
+      helper = spawn(install.command, install.args, {
+        detached: true,
+        env: smokeEnv,
+        windowsHide: Boolean(install.windowsHide),
+        stdio: 'ignore',
+      });
+    } else {
+      const logFd = fs.openSync(updateLogPath, 'a', 0o600);
+      helper = spawn(install.command, install.args, {
+        detached: true,
+        env: smokeEnv,
+        windowsHide: Boolean(install.windowsHide),
+        stdio: ['ignore', logFd, logFd],
+      });
+      fs.closeSync(logFd);
+    }
     helper.unref();
 
     // Quit version N cleanly so the detached helper replaces files and relaunches N+1.

@@ -166,21 +166,35 @@ const WINDOWS_UPDATE_SCRIPT = [
   'param(',
   '  [Parameter(Mandatory=$true)][int]$ParentPid,',
   '  [Parameter(Mandatory=$true)][string]$InstallerPath,',
-  '  [Parameter(Mandatory=$false)][string]$RelaunchPath = ""',
+  '  [Parameter(Mandatory=$false)][string]$RelaunchPath = "",',
+  '  [Parameter(Mandatory=$false)][string]$LogPath = ""',
   ')',
   '$ErrorActionPreference = "Stop"',
-  'Write-Output "[UPDATE] event=helper_start platform=win32 parent_pid=$ParentPid installer=$InstallerPath"',
-  '$deadline = (Get-Date).AddSeconds(30)',
-  'while ((Get-Date) -lt $deadline) {',
-  '  if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }',
-  '  Start-Sleep -Milliseconds 500',
+  'function Write-UpdateLog([string]$Line) {',
+  '  if ($LogPath) {',
+  '    try { [IO.File]::AppendAllText($LogPath, $Line + [Environment]::NewLine) } catch {}',
+  '  } else {',
+  '    Write-Output $Line',
+  '    try { [Console]::Out.Flush() } catch {}',
+  '  }',
   '}',
-  '$p = Start-Process -FilePath $InstallerPath -ArgumentList "/S" -Wait -PassThru',
-  'Write-Output "[UPDATE] event=installer_exit platform=win32 code=$($p.ExitCode)"',
-  'if ($p.ExitCode -ne 0) { exit $p.ExitCode }',
-  'if ($RelaunchPath -and (Test-Path -LiteralPath $RelaunchPath)) {',
-  '  Start-Process -FilePath $RelaunchPath',
-  '  Write-Output "[UPDATE] event=relaunched platform=win32 exe=$RelaunchPath"',
+  'try {',
+  '  Write-UpdateLog "[UPDATE] event=helper_start platform=win32 parent_pid=$ParentPid installer=$InstallerPath"',
+  '  $deadline = (Get-Date).AddSeconds(30)',
+  '  while ((Get-Date) -lt $deadline) {',
+  '    if (-not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }',
+  '    Start-Sleep -Milliseconds 500',
+  '  }',
+  '  $p = Start-Process -FilePath $InstallerPath -ArgumentList "/S" -Wait -PassThru',
+  '  Write-UpdateLog "[UPDATE] event=installer_exit platform=win32 code=$($p.ExitCode)"',
+  '  if ($p.ExitCode -ne 0) { exit $p.ExitCode }',
+  '  if ($RelaunchPath -and (Test-Path -LiteralPath $RelaunchPath)) {',
+  '    Start-Process -FilePath $RelaunchPath',
+  '    Write-UpdateLog "[UPDATE] event=relaunched platform=win32 exe=$RelaunchPath"',
+  '  }',
+  '} catch {',
+  '  Write-UpdateLog "[UPDATE] event=helper_error platform=win32 reason=$($_.Exception.Message)"',
+  '  exit 1',
   '}',
   '',
 ].join('\r\n');
@@ -295,19 +309,26 @@ function prepareDesktopUpdate(resources, executable, version, downloadedAsset, o
     const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'agentworks-update-'));
     const script = path.join(stage, 'apply-update.ps1');
     fs.writeFileSync(script, WINDOWS_UPDATE_SCRIPT, { encoding: 'utf8', mode: 0o600 });
+    const logPath = typeof options.logPath === 'string' ? options.logPath : '';
+    const args = [
+      '-NoProfile',
+      '-NonInteractive',
+      '-InputFormat', 'None',
+      '-ExecutionPolicy', 'Bypass',
+      '-File', script,
+      '-ParentPid', String(pid),
+      '-InstallerPath', downloadedAsset,
+      '-RelaunchPath', executable || '',
+    ];
+    if (logPath) {
+      args.push('-LogPath', logPath);
+    }
     return {
       mode: 'windows-nsis',
       command: resolveWindowsPowerShell(env),
-      args: [
-        '-NoProfile',
-        '-ExecutionPolicy', 'Bypass',
-        '-WindowStyle', 'Hidden',
-        '-File', script,
-        '-ParentPid', String(pid),
-        '-InstallerPath', downloadedAsset,
-        '-RelaunchPath', executable || '',
-      ],
+      args,
       windowsHide: true,
+      usesOwnLog: Boolean(logPath),
     };
   }
 

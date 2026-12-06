@@ -1790,6 +1790,7 @@ async function installDownloadedUpdate() {
     return;
   }
 
+  const updateLogPath = path.join(app.getPath('userData'), 'update-install.log');
   let install;
   try {
     install = prepareDesktopUpdate(
@@ -1797,7 +1798,7 @@ async function installDownloadedUpdate() {
       process.execPath,
       updateState.version,
       updateState.dmgPath,
-      { platform: process.platform, env: process.env, pid: process.pid, relaunchArgs: process.argv.slice(1) },
+      { platform: process.platform, env: process.env, pid: process.pid, relaunchArgs: process.argv.slice(1), logPath: updateLogPath },
     );
   } catch (err) {
     dialog.showErrorBox('Update failed to start', String(err?.message || err));
@@ -1826,14 +1827,23 @@ async function installDownloadedUpdate() {
 
   console.log(`[UPDATE] event=install_started platform=${process.platform} mode=${install.mode} version=${updateState.version}`);
   try {
-    const log = fs.openSync(path.join(app.getPath('userData'), 'update-install.log'), 'a', 0o600);
-    const child = spawn(install.command, install.args, {
-      detached: true,
-      windowsHide: Boolean(install.windowsHide),
-      stdio: ['ignore', log, log],
-    });
-    fs.closeSync(log);
-    child.unref();
+    if (install.usesOwnLog) {
+      const child = spawn(install.command, install.args, {
+        detached: true,
+        windowsHide: Boolean(install.windowsHide),
+        stdio: 'ignore',
+      });
+      child.unref();
+    } else {
+      const log = fs.openSync(updateLogPath, 'a', 0o600);
+      const child = spawn(install.command, install.args, {
+        detached: true,
+        windowsHide: Boolean(install.windowsHide),
+        stdio: ['ignore', log, log],
+      });
+      fs.closeSync(log);
+      child.unref();
+    }
   } catch (err) {
     dialog.showErrorBox('Update failed to start', String(err?.message || err));
     return;
