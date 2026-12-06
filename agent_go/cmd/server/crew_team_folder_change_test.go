@@ -175,3 +175,78 @@ func TestCrewTeamFilesPageRetainsContinuation(t *testing.T) {
 		t.Fatalf("first page: %s", page)
 	}
 }
+
+// #5886: a sendOnly (local-wake) round must still run a full reconcile when a previous round
+// saved an error, pulling missed teammate changes and clearing b.Error / Stopped state.
+func TestCrewTeamSendOnlyRecoversAfterSavedError(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	crewTeamTestDocs(t, "recover-test", "recover-test")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["work"]},{"id":"member","username":"member","can_create":true,"products":["work"]}]}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "recover-test", OwnerID: "owner", ProjectID: "recover-test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCrewTeam(crewTeam{ProjectID: "recover-test", Name: "Example", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "member"}}, Folder: crewTeamFolder{ID: "f1", Folders: []string{"team"}}}); err != nil {
+		t.Fatal(err)
+	}
+	api := &StreamingAPI{}
+	newCopy := func(who string) (desktopConnection, string, *crewTeamLocal, context.Context) {
+		dir := t.TempDir()
+		root := filepath.Join(dir, "files")
+		if err := os.MkdirAll(root, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		claims := &UserClaims{UserID: who, Username: who}
+		c := desktopConnection{ID: who, Server: crewTeamServerHost, User: UserInfo{ID: who}}
+		b := &crewTeamLocal{FolderID: "f1", Connection: who, Project: "recover-test", RemoteUser: who, Client: who + "-copy", Root: root}
+		ctx := context.WithValue(t.Context(), crewTeamTransportKey{}, crewTeamInProcess{handler: api.crewTeamServerHandler(), claims: claims})
+		return c, dir, b, ctx
+	}
+	ownerConn, ownerDir, ownerCopy, ownerCtx := newCopy("owner")
+	memberConn, memberDir, memberCopy, memberCtx := newCopy("member")
+	if err := os.MkdirAll(filepath.Join(ownerCopy.Root, "team"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ownerCopy.Root, "team/seed.md"), []byte("seed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// First owner round receives; second uploads team/seed.md; member receives it.
+	if err := syncCrewTeamLocal(ownerCtx, "owner", ownerConn, ownerDir, ownerCopy); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncCrewTeamLocal(ownerCtx, "owner", ownerConn, ownerDir, ownerCopy); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncCrewTeamLocal(memberCtx, "member", memberConn, memberDir, memberCopy); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an offline failure saved on member's copy while owner uploads a new file.
+	memberCopy.Status = "pending"
+	memberCopy.Error = "your company's server can't be reached"
+	if err := saveCrewTeamLocal(memberDir, *memberCopy); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ownerCopy.Root, "team/missed.md"), []byte("arrived while offline"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ownerWatch := crewTeamWatchFor(ownerDir, ownerCopy.Root)
+	ownerWatch.mu.Lock()
+	ownerWatch.full = true
+	ownerWatch.mu.Unlock()
+	if err := syncCrewTeamLocal(ownerCtx, "owner", ownerConn, ownerDir, ownerCopy); err != nil {
+		t.Fatal(err)
+	}
+	// A local-wake sendOnly round on member must still reconcile, clear the saved error, and pull missed.md.
+	sendOnlyCtx := context.WithValue(memberCtx, crewTeamSendOnlyKey{}, true)
+	if err := syncCrewTeamLocal(sendOnlyCtx, "member", memberConn, memberDir, memberCopy); err != nil {
+		t.Fatalf("sendOnly recovery round failed: %v", err)
+	}
+	if memberCopy.Error != "" || memberCopy.Status != "up_to_date" {
+		t.Fatalf("saved sync error not cleared: status=%q error=%q", memberCopy.Status, memberCopy.Error)
+	}
+	got, err := os.ReadFile(filepath.Join(memberCopy.Root, "team/missed.md"))
+	if err != nil || string(got) != "arrived while offline" {
+		t.Fatalf("missed file not downloaded during recovery: got=%q err=%v", got, err)
+	}
+}

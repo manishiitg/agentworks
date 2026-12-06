@@ -320,14 +320,15 @@ func (api *StreamingAPI) startCrewTeamSync() context.CancelFunc {
 			if e == nil {
 				for _, c := range connections {
 					_, live := desktopRelayLive.Load(c.ID)
-					if live && !woken && time.Since(checked[c.ID]) < crewTeamCheckAfter(true) {
+					checkDue := time.Since(checked[c.ID]) >= crewTeamCheckAfter(live)
+					if live && !woken && !checkDue {
 						continue
 					}
 					var out struct {
 						Teams []crewTeam `json:"teams"`
 					}
 					cached, haveList := lists[c.ID]
-					if woken && !all && len(dirtyRemote) == 0 && live && haveList {
+					if woken && !all && len(dirtyRemote) == 0 && live && haveList && !checkDue {
 						out.Teams = cached
 					} else {
 						checked[c.ID] = time.Now()
@@ -361,7 +362,7 @@ func (api *StreamingAPI) startCrewTeamSync() context.CancelFunc {
 						if _, joining := crewTeamJoining.Load(crewTeamJoinKey(c.ID, t.ProjectID)); !t.FolderAccess || joining {
 							continue
 						}
-						if woken && !all && !dirtyLocal[t.ProjectID] && !dirtyRemote[t.ProjectID] {
+						if woken && !all && !dirtyLocal[t.ProjectID] && !dirtyRemote[t.ProjectID] && !checkDue {
 							continue // nothing named this Team
 						}
 						dir, b, err := api.ensureCrewTeamLocal(ctx, owner, c, t)
@@ -371,7 +372,7 @@ func (api *StreamingAPI) startCrewTeamSync() context.CancelFunc {
 						}
 						api.repairCrewTeamMacCopy(ctx, owner, c, t, b.Root)
 						round, done := context.WithTimeout(ctx, 20*time.Minute)
-						if woken && !all && !dirtyRemote[t.ProjectID] && live {
+						if woken && !all && !dirtyRemote[t.ProjectID] && live && !checkDue {
 							round = context.WithValue(round, crewTeamSendOnlyKey{}, true)
 						}
 						err = api.crewTeamMacRound(round, owner, c, dir, &b)
@@ -467,6 +468,11 @@ func syncCrewTeamRound(ctx context.Context, owner string, c desktopConnection, d
 		b.Files = map[string]crewTeamLocalFile{}
 	}
 	sendOnly, _ := ctx.Value(crewTeamSendOnlyKey{}).(bool)
+	// A copy with a saved error or unfinished sync must run a full reconcile so it pulls
+	// anything missed while offline and clears b.Error instead of returning early (#5886).
+	if b.Error != "" || b.Status != "up_to_date" {
+		sendOnly = false
+	}
 	if sendOnly && b.Downloaded && !crewTeamWatchPending(dir) && (!b.separateSkills() || !crewTeamWatchPending(b.SkillRoot)) {
 		return nil // the change was outside what this copy shares, or was already read: nothing to send or ask
 	}
