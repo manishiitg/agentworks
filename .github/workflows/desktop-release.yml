@@ -27,6 +27,11 @@ on:
         required: false
         type: string
         default: ''
+      skip_mac:
+        description: Skip macOS builds on workflow_dispatch (build and smoke-test Windows and Linux artifacts only)
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,7 +46,7 @@ defaults:
 
 jobs:
   build:
-    if: ${{ inputs.source_run_id == '' && !(github.event_name == 'workflow_dispatch' && (inputs.windows_preview_tag != '' || inputs.linux_preview_tag != '')) }}
+    if: ${{ !inputs.skip_mac && inputs.source_run_id == '' && !(github.event_name == 'workflow_dispatch' && (inputs.windows_preview_tag != '' || inputs.linux_preview_tag != '')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -108,7 +113,7 @@ jobs:
           esac
           bash scripts/build-desktop-helpers.sh
       - name: Test combined installer and updater
-        run: node --test packages/app/test/installer.test.mjs desktop/lib/updateInstaller.test.js desktop/lib/voiceRuntime.test.js desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js
+        run: node --test packages/app/test/installer.test.mjs desktop/lib/updateInstaller.test.js desktop/lib/voiceRuntime.test.js desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js
       - name: Package Mac app
         run: |
           MAC_MINIMUM="$(python3 scripts/desktop-minimum-os.py desktop/resources)"
@@ -196,8 +201,12 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$OUT/agentworks-vault.exe" ./cmd/server
           go test ./internal/store/... -run TestWindowsPrivateACL
           "$OUT/bin/agentworks.exe" --version
-      - name: Test desktop Vault helpers on Windows
-        run: node --test desktop/lib/vault.test.js desktop/lib/localProducts.test.js
+      - name: Test desktop helpers and Windows Go parity suites
+        run: |
+          node --test desktop/lib/vault.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js
+          (cd agent_go && go test -v ./internal/noderuntime -run "^(TestInstallWindowsZipChecksChecksumAndActivates|TestFetchRefusesNonHTTPS|TestExtractZipRefusesPathTraversal)$")
+          (cd agent_go && AGENTWORKS_SMOKE_LIVE_NODE=1 go test -v ./internal/noderuntime -run "^TestLiveNodeDownloadSmoke$")
+          (cd agent_go && go test -v ./cmd/server -run "^(TestRuntimeFallbackDirsWindowsAbsoluteOnly|TestRuntimeLookupWindowsFindsCmdInFallbackDir|TestWorkspaceEditorWindowsDrivePathsAndLocalGate|TestLocalDesktopImportSplitPreservesConfinement)$")
       - name: Package Windows installer
         run: |
           cd desktop
@@ -207,6 +216,19 @@ jobs:
           cd dist
           for asset in *.exe; do sha256sum "$asset" > "$asset.sha256"; done
           ls -l
+      - name: Smoke-test Windows installer, launch, Vault, Open in Editor, and tray
+        run: |
+          set -euo pipefail
+          SETUP="$(ls desktop/dist/AgentWorks-Setup-*.exe | head -n 1)"
+          test -f "$SETUP"
+          WIN_SETUP="$(cygpath -w "$SETUP")"
+          powershell.exe -NoProfile -Command "Start-Process -FilePath '$WIN_SETUP' -ArgumentList '/S' -Wait"
+          EXE="$(find "$(cygpath -u "$LOCALAPPDATA")/Programs" -maxdepth 3 -iname 'AgentWorks.exe' | head -n 1)"
+          test -n "$EXE"
+          WIN_EXE="$(cygpath -w "$EXE")"
+          echo "[SMOKE] installed_exe=$WIN_EXE"
+          powershell.exe -NoProfile -Command "Get-Process AgentWorks,agent-server,workspace-server,agentworks-vault -ErrorAction SilentlyContinue | Stop-Process -Force"
+          node scripts/smoke-desktop-install.mjs --exe "$WIN_EXE"
       - uses: actions/upload-artifact@v4
         with:
           name: AgentWorks-windows-x64
@@ -273,8 +295,13 @@ jobs:
           go mod download
           CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$OUT/agentworks-vault" ./cmd/server
           "$OUT/bin/agentworks" --version
-      - name: Test desktop helpers on Linux
-        run: node --test desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js desktop/lib/localProducts.test.js
+      - name: Test desktop helpers and Linux Go parity suites
+        run: |
+          node --test desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js
+          (cd mcp-gateway && go test -v ./internal/store/... -run TestPrivateACL)
+          (cd agent_go && go test -v ./internal/noderuntime -run "^(TestInstallChecksPublishedChecksumAndActivates|TestInstallWindowsZipChecksChecksumAndActivates|TestFetchRefusesNonHTTPS|TestExtractZipRefusesPathTraversal)$")
+          (cd agent_go && AGENTWORKS_SMOKE_LIVE_NODE=1 go test -v ./internal/noderuntime -run "^TestLiveNodeDownloadSmoke$")
+          (cd agent_go && go test -v ./cmd/server -run "^(TestRuntime|TestWorkspaceEditor|TestLocalDesktopImportSplitPreservesConfinement)")
       - name: Package Linux AppImage and deb
         run: |
           cd desktop
@@ -284,6 +311,30 @@ jobs:
           cd dist
           for asset in *.AppImage *.deb; do sha256sum "$asset" > "$asset.sha256"; done
           ls -l
+      - name: Smoke-test Linux deb install, AppImage, launch, Vault, Open in Editor, and tray
+        run: |
+          set -euo pipefail
+          DEB="$(ls desktop/dist/AgentWorks-*-linux-amd64.deb | head -n 1)"
+          APPIMAGE="$(ls desktop/dist/AgentWorks-*-linux-x86_64.AppImage | head -n 1)"
+          test -f "$DEB"
+          test -f "$APPIMAGE"
+          sudo apt-get update
+          sudo apt-get install -y xvfb dbus "./$DEB"
+          test -x /opt/AgentWorks/agentworks
+          dbus-run-session -- xvfb-run -a node scripts/smoke-desktop-install.mjs \
+            --exe /opt/AgentWorks/agentworks \
+            --extra-arg=--no-sandbox \
+            --extra-arg=--disable-gpu \
+            --extra-arg=--disable-dev-shm-usage
+          chmod +x "$APPIMAGE"
+          APPIMAGE_ABS="$(realpath "$APPIMAGE")"
+          TMP_AI="$(mktemp -d)"
+          (cd "$TMP_AI" && "$APPIMAGE_ABS" --appimage-extract >/dev/null)
+          for f in agentworks resources/agent-server resources/workspace-server resources/agentworks-vault resources/bin/video-studio-landlock-runner resources/bin/agentworks resources/bin/mcpbridge resources/icons/icon.png resources/static/index.html; do
+            test -e "$TMP_AI/squashfs-root/$f" || { echo "Missing in AppImage: $f"; exit 1; }
+          done
+          rm -rf "$TMP_AI"
+          echo "[SMOKE] appimage_extract ok asset=$(basename "$APPIMAGE")"
       - uses: actions/upload-artifact@v4
         with:
           name: AgentWorks-linux-x64

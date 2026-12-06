@@ -1043,7 +1043,7 @@ function createTray() {
     nativeImage,
     onOpen: openMainWindow,
     onQuit: () => app.quit(),
-    log: (line) => console.warn(line),
+    log: (line) => diagLog(line),
   });
 }
 

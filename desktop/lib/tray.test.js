@@ -53,9 +53,30 @@ test('createDesktopTray creates tray on darwin, win32, and linux with platform i
     tray.menu[2].click();
     assert.equal(opened, 1);
     assert.equal(quit, 1);
-    assert.equal(logs.length, 0);
+    assert.equal(logs.length, 1);
+    assert.match(logs[0], new RegExp(`\\[TRAY\\] event=created platform=${platform} icon_size=${size}`));
     assert.equal(trayIconSize(platform), size);
   }
+});
+
+test('createDesktopTray logs create_failed and returns null when Tray constructor throws', () => {
+  const logs = [];
+  const deps = fakeDeps();
+  class FailingTray {
+    constructor() { throw new Error('no tray daemon'); }
+  }
+  const tray = createDesktopTray({
+    platform: 'linux',
+    iconPath: '/icon.png',
+    ...deps,
+    Tray: FailingTray,
+    onOpen: () => {},
+    onQuit: () => {},
+    fsExists: () => true,
+    log: (l) => logs.push(l),
+  });
+  assert.equal(tray, null);
+  assert.match(logs[0], /\[TRAY\] event=create_refused platform=linux reason=create_failed/);
 });
 
 test('createDesktopTray refuses missing icon, empty icon, and unsupported platforms with reason=', () => {
