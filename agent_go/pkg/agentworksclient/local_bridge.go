@@ -2565,17 +2565,21 @@ func (b *localBridge) housekeeping(ctx context.Context) {
 	}
 	log.Printf("[BRIDGE-RECOVERY] housekeeping_started interval=%s", interval)
 	var recoveryAfter string // memory-only position in saved offline chats
-	tick := time.NewTicker(interval)
-	defer tick.Stop()
+	// Reset after each pass rather than using a fixed-rate ticker so slow disk
+	// I/O (or a tight test interval) never runs passes back-to-back and starves
+	// incoming IPC requests waiting in lockWithin.
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tick.C:
+		case <-timer.C:
 		}
 		probed := b.probeHosts()
 		var labels []*localSession
 		var reconnect []AgentAttachment
+		changed := false
 		b.mu.Lock()
 		for _, s := range b.sessions {
 			if !s.Offline && b.options.HostAlive != nil && !hostAliveFrom(probed, s.Attachment.Provider, s.HostKey, b.options.HostAlive) {
@@ -2592,6 +2596,7 @@ func (b *localBridge) housekeeping(ctx context.Context) {
 				if localPending(s) {
 					b.queueNativeWake(s)
 				}
+				changed = true
 			}
 			if s.streamOnline && !s.ServerClosed {
 				b.startNative(s)
@@ -2614,12 +2619,15 @@ func (b *localBridge) housekeeping(ctx context.Context) {
 			}()
 		}
 		b.refreshNativeWakeStreams()
-		_ = b.save()
-		b.wake()
+		if changed {
+			_ = b.save()
+			b.wake()
+		}
 		b.mu.Unlock()
 		for _, s := range labels {
 			b.refreshChatLabel(ctx, s)
 		}
+		timer.Reset(interval)
 	}
 }
 
