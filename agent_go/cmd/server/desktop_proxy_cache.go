@@ -461,7 +461,7 @@ func fetchDesktopProxyGET(ctx context.Context, owner string, c desktopConnection
 	if e := saveRenewedDesktopToken(owner, c, resp.Header.Get("X-Renewed-Token")); e != nil {
 		return desktopProxyFetchResult{err: e}
 	}
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified {
 		log.Printf("[CREW_CONNECTION] event=proxy_refused connection=%s path=%q status=%d reason=redirect_refused", c.ID, path, resp.StatusCode)
 		return desktopProxyFetchResult{err: errDesktopProxyRedirectRefused}
 	}

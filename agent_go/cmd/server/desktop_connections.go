@@ -761,15 +761,15 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 				invalidateDesktopProxyCacheOnAuthStatus(owner, c.ID, path, resp.StatusCode)
 			}
-			// Redirect responses are not followed with a saved credential.
-			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			// Redirect responses are not followed with a saved credential; 304 Not Modified is an ETag cache hit, not a redirect (#5998).
+			if resp.StatusCode >= 300 && resp.StatusCode < 400 && resp.StatusCode != http.StatusNotModified {
 				log.Printf("[CREW_CONNECTION] event=proxy_refused connection=%s path=%q status=%d reason=redirect_refused", c.ID, path, resp.StatusCode)
-				return fmt.Errorf("remote redirect refused")
+				return errDesktopProxyRedirectRefused
 			}
 			return nil
 		},
 		ErrorHandler: func(out http.ResponseWriter, req *http.Request, proxyErr error) {
-			if !isStream && proxyErr != nil && req.Context().Err() == nil && !errors.Is(proxyErr, context.Canceled) {
+			if !isStream && proxyErr != nil && req.Context().Err() == nil && !errors.Is(proxyErr, context.Canceled) && !errors.Is(proxyErr, errDesktopProxyRedirectRefused) {
 				markDesktopProxyUnreachable(c.ID)
 				logOnChange("proxy_err|"+c.ID, "[CREW_CONNECTION] event=proxy_failed connection=%s path=%q err=%v", c.ID, path, proxyErr)
 			}

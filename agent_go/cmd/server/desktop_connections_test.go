@@ -607,3 +607,45 @@ func TestDesktopRelayAdmitsOnlyProjectStreams(t *testing.T) {
 		t.Error("a plain request was treated as a stream")
 	}
 }
+
+// #5998: 304 Not Modified on ETag endpoints must pass through cleanly, and a refused 3xx redirect
+// on one route must not put the entire remote connection into unreachable_cooldown.
+func TestDesktopProxyAllows304AndRedirectNeverMarksUnreachable(t *testing.T) {
+	desktopTestEnvironment(t)
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/sessions/s1/helper-events":
+			w.WriteHeader(http.StatusNotModified)
+		case "/api/sessions/s1/redirect":
+			http.Redirect(w, r, "https://example.com/other", http.StatusFound)
+		case "/api/sessions/s1/ok":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer remote.Close()
+	if err := writeDesktopConnections("owner", []desktopConnection{{ID: "saved-304", Server: remote.URL, Token: "remote-session"}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { clearDesktopProxyUnreachable("saved-304") })
+	api := &StreamingAPI{}
+	call := func(rel string) *httptest.ResponseRecorder {
+		req := desktopTestRequest(http.MethodGet, "/api/connections/saved-304/"+rel, "", "owner")
+		req = mux.SetURLVars(req, map[string]string{"connection": "saved-304", "path": rel})
+		rec := httptest.NewRecorder()
+		api.handleDesktopConnectionProxy(rec, req)
+		return rec
+	}
+
+	if got := call("api/sessions/s1/helper-events"); got.Code != http.StatusNotModified {
+		t.Fatalf("304 Not Modified was blocked: status=%d body=%s", got.Code, got.Body.String())
+	}
+	if got := call("api/sessions/s1/redirect"); got.Code != http.StatusBadGateway {
+		t.Fatalf("302 redirect should be refused with 502, got %d", got.Code)
+	}
+	if got := call("api/sessions/s1/ok"); got.Code != http.StatusOK {
+		t.Fatalf("connection entered unreachable_cooldown after refused redirect: status=%d body=%s", got.Code, got.Body.String())
+	}
+}
