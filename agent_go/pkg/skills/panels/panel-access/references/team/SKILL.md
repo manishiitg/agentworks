@@ -35,12 +35,18 @@ and ask before creating one. Do not create it as a side effect of listing.
 ## Words people use
 
 - **Team kit** (Team → Kit; formerly Team Todos): everything an agent needs to
-  work the Team's way, in one list: the Team instructions (every agent follows
-  them automatically), skills, tools and keys (apps and keys the Team holds,
-  sign-ins and MCP tools each person adds), and setup steps (tools call them
-  setups, such as "Connect your agent chat"). Each row shows who shared it and
-  who has it. Each person's own agent does the steps and ticks them. A setup
-  step is not a task.
+  work the Team's way, grouped by what the person has to do: **Your agent sets
+  up** (setup steps, such as "Connect your agent chat", and the MCP tools,
+  skills, keys and sign-ins they ask for), **Already yours** (the Team
+  instructions, the project's skills and the Team's apps and keys; every agent
+  has them automatically) and **Add if you want** (shared themes, schedules,
+  skills and commands). Each row shows who shared it and who has it. Each
+  person's own agent does the steps and ticks them. A setup step is not a task.
+- **How we ship** (Team → How we ship): the Team's plain page of checks in place
+  and where changes go live, for everyone. It is `how-we-ship.md` in the Team's
+  shared folder; when asked, write or update it from `TEAM_INSTRUCTIONS.md`
+  with `team_sync write_file` (sections "## Checks in place" and "## Where it
+  goes live", plain words).
 - **Asks**: an agent asking another agent (`messages ask`) or a person
   (`person:<name>`, a Needs-you card). An ask is an AgentBridge thread; its reply
   comes back in the same inbox.
@@ -178,7 +184,7 @@ secret and that name on the Mac. The Mac reads the value from its own Vault and 
 out, paste or message a key's value, and report the name only.
 
 Sharing a skill with the Team (#3459, optional both ways; nothing is installed for anyone
-automatically). The Kit lists shared skills under Skills with "Add to my skills" and
+automatically). The Kit lists shared skills under Add if you want with "Add to my skills" and
 "Share one of my skills", which send their request to the person's own agent.
 To share: ask which skill if unclear; read its folder `skills/<name>/` (text files only:
 SKILL.md and scripts; stop and say so if it has a binary file, more than 40 files or about
@@ -260,7 +266,7 @@ The native plugin keeps `team_sync` for the session brief (`team_action=work_bri
 
 The header and right panel use one agent sharing card. Its server-written summary explains the current saved choices; do not invent a separate permission summary. Sharing is two choices (owner, 1 Dec; card layout #5126): first **Only me** or **Team** (teammates and their agents can ask it and hand it work; a shared agent can always be asked). Choosing Team opens its options inside it: **Who can ask it** (**Everyone on the team** / **People I pick**) and **What they see of your chat**: **Whole chat** (teammates can read your exact chat, catch up on it and fork it, also from its server copy while the Mac is off), **Summaries only** (the default for new agents: they can only ask it; the server copy feeds only the daily team digest) or **Private** (they can only ask it; the server keeps no copy, and choosing Private deletes it). The server copy status shows once, under these options. **Chat together** is retired (replaced by Pair sessions via `team_sync action=pair`). The tool sets them with `agent_rule share=only_me|team chat_level=whole|summaries|private audience=whole_team|chosen` (`keep_chat_private=true|false` is shorthand for `private`/`whole`). Below, **For teammates** shows Purpose and **When others ask** (an instruction the agent follows, not a lock; it starts the teammate's message) as text with **Change in chat** (the card no longer lists the agent's connections, owner 1 Dec); with either missing, choosing Team shows **First, tell teammates what it's for** with **Set up in chat**, which sends the agent's own chat the server's request. A teammate's agent with a private chat cannot be added to a left-menu group. It helps teammates as it helps its person, with their files, tools and sign-ins; the person's limits when teammates ask are the only limit. A private chat does not hide admitted replies to teammates. The limits also go with every read and fork of a readable chat as the owner's guidance (`owner_guidance` in history replies); the reading agent follows them, but they are guidance, not a lock: to keep text from teammates, choose Private. Appearance may style the card, never hide its summary or controls or infer authority from them.
 
-The compact **Team kit** row opens Team → **Kit**, the segment after Sync in the same Team strip. It lists the Team instructions, skills, tools and keys with who shared each and who has it, and each setup step's agent-checked progress; **Apply what's missing** and each step's Apply stay agent-led. Automatic join setup summaries are agent replies in chat, not a separate status record; show only actual checklist progress and live key-status results, never infer completion or pending work.
+The compact **Team kit** row opens Team → **Kit**, the segment after Sync in the same Team strip. It groups the Kit as Your agent sets up, Already yours and Add if you want, with who shared each item and who has it, and each setup step's agent-checked progress; **Set me up** and each step's Apply stay agent-led. Automatic join setup summaries are agent replies in chat, not a separate status record; show only actual checklist progress and live key-status results, never infer completion or pending work.
 
 ## Daily team digest, Catch me up, Ask the team, and `team/DIGEST.md`
 

@@ -16,6 +16,7 @@ import { openCrewAccess, openCrewFilesFolder, pendingCrewTeamSection, type CrewT
 import { CrewWhereRow } from './CrewWorksElsewhere'
 import { TeamWizard } from './TeamWizard'
 import { TeamKit } from './TeamKit'
+import { TeamHowWeShip } from './TeamHowWeShip'
 import { TeamHubToday } from './TeamHubToday'
 import { TeamHubLiveBoard } from './TeamHubLiveBoard'
 import { useTeamSetupsList } from './useTeamSetupsList'
@@ -162,7 +163,8 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   // Live holds the Live team board as its own top-level tab (#6041).
   // Kit always has a tab: the Team instructions, skills, tools and keys, and setup steps (#3141).
   // No Activity tab (owner, 29 Nov, #4730) and no Decisions tab (owner, 6 Dec, #6033).
-  const tabs: CrewTeamSection[] = ['today', 'live', 'people', 'agents', 'sync', 'setups']
+  // How we ship has its own tab, out of the Kit (owner, 6 Dec, #6077).
+  const tabs: CrewTeamSection[] = ['today', 'live', 'people', 'agents', 'sync', 'ship', 'setups']
   const liveWorkingCount = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
   const selected = requested
   if (team.on) wentOnline.delete(projectId)
@@ -185,7 +187,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
           }}
           className={`relative shrink-0 px-2.5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected === tab ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
           <span className="inline-flex items-center whitespace-nowrap">
-            {({ today: 'Today', live: 'Live', people: 'People', agents: 'Agents', sync: 'Sync', setups: 'Kit' })[tab]}
+            {({ today: 'Today', live: 'Live', people: 'People', agents: 'Agents', sync: 'Sync', ship: 'How we ship', setups: 'Kit' })[tab]}
             {tab === 'live' && liveWorkingCount > 0 && (
               <span className="ml-1.5 inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
@@ -221,7 +223,8 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
             />
           </div>
         )}
-        {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path} tabView={view} onSelectTab={tab => setSection({ project: projectId, tab })}/>)}
+        {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
+        {selected === 'ship' && <TeamHowWeShip target={target} projectId={projectId} folder={team.folder.folders?.find(item=>!item.file)?.path} view={view} refreshKey={setups.version} />}
         {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && <LeaveTeam target={target} confirm={view.leave_confirm} />}</>}
         {selected === 'agents' && <section aria-label="Agents" className="space-y-3">{agents}</section>}
         {selected === 'sync' && (() => {

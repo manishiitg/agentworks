@@ -30,7 +30,7 @@ vi.mock('./CrewWorksElsewhere', () => ({ CrewWhereRow: () => null }))
 vi.mock('../../services/liveFeed', () => ({ liveFeed: { subscribe: () => () => {}, getStatus:()=> 'live', onStatus:()=>()=>{} } }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
-// The Team Hub tabs are Today, Live, People, Agents, Sync and Kit; there is no Activity or Decisions tab (#4730, #5666, #6033, #6041).
+// The Team Hub tabs are Today, Live, People, Agents, Sync, How we ship and Kit; there is no Activity or Decisions tab (#4730, #5666, #6033, #6041, #6077).
 it('opens on Today by default, separates Live, People, Agents and Sync, and opens a requested tab', async () => {
   const host = document.createElement('div')
   document.body.append(host)
@@ -69,7 +69,7 @@ it('deep-links into the Kit with progress and keeps the segment when the server 
  try {
   await act(async()=>{openCrewAccess('setups-project','','team','setups');root.render(<TeamTab projectId="setups-project"/>)})
   const tabs=()=>[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Today','Live','People','Agents','Sync','Kit1'])
+  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Today','Live','People','Agents','Sync','How we ship','Kit1'])
   const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Kit'))!
   expect(setup().getAttribute('aria-selected')).toBe('true')
   expect(host.textContent).toContain('Example setup');expect(host.textContent).toContain('you: 1 of 2');expect(host.textContent).toContain('Colleague✓')
