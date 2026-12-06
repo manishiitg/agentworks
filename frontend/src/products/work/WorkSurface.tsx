@@ -1191,7 +1191,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       openAgentTab(tab.tabId)
     }}
     onOrder={async keys => { applyServerOrder(await agentApi.orderAgentProfileSideChats(profileId, projectId, keys)) }}
-    onForkParent={async (key, parentKey) => { applyServerOrder(await agentApi.setAgentForkParent(profileId, projectId, key, parentKey)) }}
+    onForkParent={async (key, parentKey, makeWorker) => { applyServerOrder(await agentApi.setAgentForkParent(profileId, projectId, key, parentKey, Boolean(makeWorker))) }}
     onSetWorker={async (key, sessionId, on) => {
       // The left menu's Worker item saves the same switch as the chat's mode menu; the row shows what the server saved.
       const view = await changeChatContext(sessionId, { worker: on })

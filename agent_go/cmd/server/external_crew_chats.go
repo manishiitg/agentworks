@@ -63,7 +63,8 @@ func externalCrewChatDefinitions(add func(string, string, bool, bool, map[string
 		"target_project":       externalString("For fork: optional destination project ID to fork this chat into instead of crew_id."),
 		"chat_id":              externalString("main or a side chat id from list. For side_open: the chat the new agent is opened from (it starts on that chat's model)."),
 		"group_op":             map[string]any{"type": "string", "enum": []any{"new", "move", "move_under", "rename", "ungroup"}, "description": "For action group, your own left-menu groups of this project's agents: new puts chat_id in a new group called name; move puts it in group (empty takes it out); move_under moves every eligible own chat in group under chat_id (removing group if empty); rename renames group to name; ungroup removes group."},
-		"group":                externalString("For action group: the existing group (move, rename, ungroup)."),
+		"group":                externalString("For action group: the existing group (move, rename, ungroup, move_under)."),
+		"make_worker":          map[string]any{"type": "boolean", "description": "For action group with group_op=move_under: true makes moved chats workers under chat_id (parent answers questions on parent-started turns and can manage their CLI/model/effort). Omit or false keeps each chat's current worker setting."},
 		"goal":                 map[string]any{"type": "string", "enum": []any{"set", "show", "pause", "resume", "clear"}, "description": "For action goal: set a Codex goal (objective required), show it, pause, resume or clear it, on your own chat. Only your own chats; a chat on another AI program is refused."},
 		"objective":            externalString("For goal=set: what the Codex goal should achieve, at most 4000 characters."),
 		"tool_name":            externalString("Exact native name from tools."),
@@ -228,6 +229,9 @@ func (api *StreamingAPI) externalCrewChatsCall(w http.ResponseWriter, r *http.Re
 			return
 		}
 		edit := map[string]any{"project_id": crewID, "op": groupOp, "group": externalArg(args, "group"), "name": externalArg(args, "name")}
+		if makeWorker, ok := args["make_worker"].(bool); ok {
+			edit["make_worker"] = makeWorker
+		}
 		if id := externalArg(args, "chat_id"); id != "" {
 			chat, found := findCrewChat(chats, id)
 			if !found {

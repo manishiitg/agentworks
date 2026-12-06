@@ -18,9 +18,9 @@ import (
 // from what it knows or asks the person itself. The chat shows "Waiting on parent", never "Needs you", and alerts no
 // one. A turn the person typed, a schedule or another agent's message is not a worker turn and behaves as before.
 
-// workerOn: this chat sends its questions to its parent. Only a chat an agent opened or forked under itself is a
-// worker (saved at spawn); a chat the person made or moved under another stays its own agent until the person turns
-// Worker on (owner, 4 Dec), and then both sides are told (tellWorkerChange).
+// workerOn: this chat sends its questions to its parent. A chat an agent opened or forked under itself starts as a
+// worker (saved at spawn); a chat or group the person moves under another agent becomes a worker when Make worker is
+// checked (default in the sidebar, #5816), or stays independent when unchecked, and both sides are told (tellWorkerChange).
 func (identity ProductAgentIdentity) workerOn() bool {
 	return strings.TrimSpace(identity.ForkedFrom) != "" && identity.Worker != nil && *identity.Worker
 }

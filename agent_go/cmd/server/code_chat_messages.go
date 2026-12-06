@@ -635,8 +635,9 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 			}},
 		{"move_project_chat_out", "Move one of the person's forks out from under the agent it hangs under in their left menu, when they ask, so it becomes an agent of its own; with under, put it back under that agent. Its conversation, model and group stay. Once moved out, the agent it was under can no longer delete it.", map[string]interface{}{
 			"type": "object", "required": []string{"chat"}, "properties": map[string]interface{}{
-				"chat":  map[string]interface{}{"type": "string", "description": "The fork's id or name from sessions action=list."},
-				"under": map[string]interface{}{"type": "string", "description": "Optional: the id or name of the agent to put it back under; omit to move it out."},
+				"chat":        map[string]interface{}{"type": "string", "description": "The fork's id or name from sessions action=list."},
+				"under":       map[string]interface{}{"type": "string", "description": "Optional: the id or name of the agent to put it back under; omit to move it out."},
+				"make_worker": map[string]interface{}{"type": "boolean", "description": "Optional, with under: true makes the chat a worker under that agent (parent answers its questions on parent-started turns and can manage its CLI/model/effort). Omit or false keeps its current worker setting."},
 			}},
 			func(ctx context.Context, args map[string]interface{}) (string, error) {
 				// Where a fork sits is the person's own choice: another person's ask in this chat may not change it.
@@ -663,7 +664,8 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					}
 					parent, parentName = home.Key, home.Name
 				}
-				if status, reason := api.setForkParent(ctx, userID, project.ProfileID, project.ProjectID, project.Workspace, chat.Key, parent); status != 0 {
+				makeWorker, _ := args["make_worker"].(bool)
+				if status, reason := api.setForkParent(ctx, userID, project.ProfileID, project.ProjectID, project.Workspace, chat.Key, parent, makeWorker); status != 0 {
 					return "", fmt.Errorf("%s", reason)
 				}
 				if parent == "" {
@@ -673,10 +675,11 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 			}},
 		{"group_project_chats", "Arrange the person's own left-menu groups of this project's agents when they ask (\"put research and ui in a group called Design\"). op new puts chat in a new group called name; move puts chat in the existing group (empty group takes it out); rename renames group to name; ungroup removes group (its agents stay); move_under moves every eligible own chat in group under chat (target agent) and removes group if empty (Main, teammates' agents, and loops stay in group; moving under an agent lets that parent delete its nested chats and keeps existing workers reporting to it). chat is an id or name from list_project_chats and may be a teammate's agent shared with the Team (except for move_under target, which must be your own agent). A fork follows its parent, so group the parent.", map[string]interface{}{
 			"type": "object", "required": []string{"op"}, "properties": map[string]interface{}{
-				"op":    map[string]interface{}{"type": "string", "enum": []string{"new", "move", "move_under", "rename", "ungroup"}},
-				"chat":  map[string]interface{}{"type": "string", "description": "new, move: the agent's id or name. move_under: the target parent agent's id or name."},
-				"group": map[string]interface{}{"type": "string", "description": "move: the group to put it in (empty takes it out). rename, ungroup, move_under: the group."},
-				"name":  map[string]interface{}{"type": "string", "maxLength": agentGroupNameMaxRunes, "description": "new: the new group's name. rename: the new name."},
+				"op":          map[string]interface{}{"type": "string", "enum": []string{"new", "move", "move_under", "rename", "ungroup"}},
+				"chat":        map[string]interface{}{"type": "string", "description": "new, move: the agent's id or name. move_under: the target parent agent's id or name."},
+				"group":       map[string]interface{}{"type": "string", "description": "move: the group to put it in (empty takes it out). rename, ungroup, move_under: the group."},
+				"name":        map[string]interface{}{"type": "string", "maxLength": agentGroupNameMaxRunes, "description": "new: the new group's name. rename: the new name."},
+				"make_worker": map[string]interface{}{"type": "boolean", "description": "Optional, for move_under: true makes moved chats workers under the target agent (parent answers questions on parent-started turns and can manage their CLI/model/effort). Omit or false keeps each chat's current worker setting."},
 			}},
 			func(ctx context.Context, args map[string]interface{}) (string, error) {
 				op := apicontract.AgentGroupOp(strings.TrimSpace(stringToolArg(args, "op")))
@@ -723,7 +726,8 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					return out
 				}
 				if edit.Op == apicontract.AgentGroupOpMoveUnder {
-					resp, status, reason := api.moveAgentGroupUnder(ctx, userID, project.ProfileID, project.ProjectID, project.Workspace, edit.Group, edit.Key)
+					makeWorker, _ := args["make_worker"].(bool)
+					resp, status, reason := api.moveAgentGroupUnder(ctx, userID, project.ProfileID, project.ProjectID, project.Workspace, edit.Group, edit.Key, makeWorker)
 					if status != 0 {
 						return "", fmt.Errorf("%s", reason)
 					}

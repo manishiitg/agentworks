@@ -181,7 +181,8 @@ func (store productConversationRegistryStore) editAgentGroups(ctx context.Contex
 
 // moveAgentGroupUnder moves every eligible own chat in groupName under targetKey via setForkParent, then removes each
 // moved chat from the group (dissolving the group once empty; skipped chats stay together in the group, #5784).
-func (api *StreamingAPI) moveAgentGroupUnder(ctx context.Context, userID, profileID, projectID, workspacePath, groupName, targetKey string) (apicontract.AgentGroupsResponse, int, string) {
+// When makeWorker is true (#5816), moved chats become workers under targetKey; otherwise their existing worker flag stays.
+func (api *StreamingAPI) moveAgentGroupUnder(ctx context.Context, userID, profileID, projectID, workspacePath, groupName, targetKey string, makeWorker bool) (apicontract.AgentGroupsResponse, int, string) {
 	store := defaultProductConversationRegistryStore()
 	name, err := agentGroupName(groupName)
 	if err != nil {
@@ -225,7 +226,7 @@ func (api *StreamingAPI) moveAgentGroupUnder(ctx context.Context, userID, profil
 		if key == targetKey {
 			continue
 		}
-		status, reason := api.setForkParent(ctx, userID, profileID, projectID, workspacePath, key, targetKey)
+		status, reason := api.setForkParent(ctx, userID, profileID, projectID, workspacePath, key, targetKey, makeWorker)
 		if status != 0 {
 			log.Printf("[AGENT_GROUPS] event=move_under_skipped person=%s project=%s group=%q chat=%s target=%s status=%d reason=%q", userID, projectID, savedGroup, key, targetKey, status, reason)
 			skipped = append(skipped, apicontract.AgentGroupMoveSkipped{Key: key, Reason: reason})
@@ -268,7 +269,7 @@ func (api *StreamingAPI) moveAgentGroupUnder(ctx context.Context, userID, profil
 	}
 	mutex.Unlock()
 
-	log.Printf("[AGENT_GROUPS] event=move_under person=%s project=%s group=%q target=%s moved=%d skipped=%d remaining_members=%d", userID, projectID, savedGroup, targetKey, len(moved), len(skipped), len(members))
+	log.Printf("[AGENT_GROUPS] event=move_under person=%s project=%s group=%q target=%s make_worker=%t moved=%d skipped=%d remaining_members=%d", userID, projectID, savedGroup, targetKey, makeWorker, len(moved), len(skipped), len(members))
 	livefeed.Default.PublishProjectToUser(livefeed.AgentGroups, projectID, userID)
 	return apicontract.AgentGroupsResponse{Groups: members, Moved: moved, Skipped: skipped}, 0, ""
 }
@@ -384,7 +385,7 @@ func (api *StreamingAPI) handleAgentGroups(w http.ResponseWriter, r *http.Reques
 	var err error
 	if r.Method == http.MethodPost {
 		if strings.TrimSpace(string(input.AgentGroupEdit.Op)) == string(apicontract.AgentGroupOpMoveUnder) {
-			resp, status, reason := api.moveAgentGroupUnder(r.Context(), userID, slot.profile.ID, projectID, slot.binding.WorkspacePath, input.AgentGroupEdit.Group, input.AgentGroupEdit.Key)
+			resp, status, reason := api.moveAgentGroupUnder(r.Context(), userID, slot.profile.ID, projectID, slot.binding.WorkspacePath, input.AgentGroupEdit.Group, input.AgentGroupEdit.Key, input.AgentGroupEdit.MakeWorker)
 			if status != 0 {
 				writeAgentProfileError(w, status, reason)
 				return

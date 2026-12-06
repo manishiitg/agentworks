@@ -132,7 +132,8 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   const [picking, setPicking] = useState('')
   const [groupMenu, setGroupMenu] = useState('')
   const [groupPickingTarget, setGroupPickingTarget] = useState('')
-  const [moveGroupDialog, setMoveGroupDialog] = useState<{ group: string; target: CrewAgentRow; busy?: boolean; error?: string } | null>(null)
+  const [moveAgentDialog, setMoveAgentDialog] = useState<{ agent: CrewAgentRow; target: CrewAgentRow; makeWorker: boolean; busy?: boolean; error?: string } | null>(null)
+  const [moveGroupDialog, setMoveGroupDialog] = useState<{ group: string; target: CrewAgentRow; makeWorker: boolean; busy?: boolean; error?: string } | null>(null)
   const [failed, setFailed] = useState('')
   const [forkFailed, setForkFailed] = useState<{ message: string; retry: () => void } | null>(null)
   // The Team tab's one server reading: each agent's availability and every person, by account, with their name.
@@ -245,23 +246,16 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     if (below(from).some(descendant => descendant.key === target.key)) return { ok: false, reason: 'Own sub-chat' }
     return { ok: true }
   }
-  const nestUnder = async (agent: CrewAgentRow, target: CrewAgentRow): Promise<boolean> => {
-    const save = agent.actions?.forkParent
-    if (!save || !agent.key || !target.key) return false
+  // #5816: moving an agent under another opens the explicit confirmation sheet with "Make worker" checked by default.
+  const requestNestUnder = (agent: CrewAgentRow, target: CrewAgentRow) => {
+    if (!agent.actions?.forkParent || !agent.key || !target.key) return
     const check = canNestUnder(agent.key, target)
     if (!check.ok) {
       if (check.reason) setForkFailed({ message: `${agent.name} can’t go under ${target.name} — it’s one of its own sub-chats.`, retry: () => { setForkFailed(null) } })
-      return false
+      return
     }
     setForkFailed(null)
-    try {
-      await save(target.key)
-      unfold(`agent:${target.key}`)
-      return true
-    } catch (cause) {
-      setForkFailed({ message: forkError(cause, `Couldn’t move ${agent.name} under ${target.name}.`), retry: () => { void nestUnder(agent, target) } })
-      return false
-    }
+    setMoveAgentDialog({ agent, target, makeWorker: true })
   }
   // A fork dragged out of its agent's list moves out first, then lands where it was dropped.
   const dropOut = async (key: string, then: () => unknown) => {
@@ -360,9 +354,9 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
       person={agent.ownerId ? (agent.owner || 'Teammate') : undefined}
       groupMenu={editable ? (isRoot ? moveMenu(agent) : forkMenu(agent)) : undefined}
       canNest={editable && agent.key ? fromKey => canNestUnder(fromKey, agent) : undefined}
-      onNest={editable && agent.key ? fromKey => { const source = byKey.get(fromKey); if (source) void nestUnder(source, agent) } : undefined}
+      onNest={editable && agent.key ? fromKey => { const source = byKey.get(fromKey); if (source) requestNestUnder(source, agent) } : undefined}
       nestTargets={nestTargets}
-      onNestUnder={editable ? target => { void nestUnder(agent, target) } : undefined}
+      onNestUnder={editable ? target => { requestNestUnder(agent, target) } : undefined}
       onSelect={agent.onOpen ? () => agent.onOpen?.() : agent.ownerId && agent.key ? () => { openTeammateAgent(projectId, agent.key!, agent.ownerId); closeDrawer() } : onSelect || openAgent} />
   }
   // An agent and the forks under it; the arrow folds its forks (with a count and a dot while folded).
@@ -455,7 +449,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
               {groupPickingTarget === name && moveTargets.length > 0 ? <div role="group" aria-label={`Move ${name} under`}>
                 <p className="px-2 pt-1 text-[11px] text-muted-foreground">Move all under…</p>
                 <div className="max-h-52 overflow-y-auto">
-                  {moveTargets.map(target => <button key={target.tabId} type="button" role="menuitem" className={menuItem} onClick={() => { setGroupMenu(''); setGroupPickingTarget(''); setMoveGroupDialog({ group: name, target }) }}>
+                  {moveTargets.map(target => <button key={target.tabId} type="button" role="menuitem" className={menuItem} onClick={() => { setGroupMenu(''); setGroupPickingTarget(''); setMoveGroupDialog({ group: name, target, makeWorker: true }) }}>
                     <span className="min-w-0 flex-1 truncate">{target.name}</span>
                   </button>)}
                 </div>
@@ -523,8 +517,33 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
       {showHidden && hidden.map(agent => 'tabId' in agent ? row(agent, false) : closedRow(agent))}
     </SidebarHiddenAgents>
     <OwnTerminalAgents projectId={projectId} connection={connectionId} nested />
+    {editable && moveAgentDialog && (() => {
+      const { agent, target, makeWorker, busy, error } = moveAgentDialog
+      const confirmMove = async () => {
+        if (!agent.key || !target.key || !agent.actions?.forkParent || busy) return
+        setMoveAgentDialog(current => current && { ...current, busy: true, error: '' })
+        try {
+          await agent.actions.forkParent(target.key, makeWorker)
+          unfold(`agent:${target.key}`)
+          setMoveAgentDialog(null)
+        } catch (cause) {
+          setMoveAgentDialog(current => current && { ...current, busy: false, error: forkError(cause, `Couldn’t move ${agent.name} under ${target.name}.`) })
+        }
+      }
+      return <MoveAgentUnderDialog
+        agentName={agent.name}
+        alreadyWorker={Boolean(agent.worker)}
+        targetName={target.name}
+        makeWorker={makeWorker}
+        onMakeWorkerChange={checked => setMoveAgentDialog(current => current && { ...current, makeWorker: checked })}
+        busy={Boolean(busy)}
+        error={error}
+        onCancel={() => { if (!busy) setMoveAgentDialog(null) }}
+        onConfirm={() => { void confirmMove() }}
+      />
+    })()}
     {editable && moveGroupDialog && (() => {
-      const { group, target, busy, error } = moveGroupDialog
+      const { group, target, makeWorker, busy, error } = moveGroupDialog
       const membersInGroup = roots.filter(agent => groupOf(agent) === group)
       const theirsInGroup = teammates.filter(agent => groupOf(agent) === group)
       const theirsClosedInGroup = theirClosed.filter(agent => groups[agent.key] === group)
@@ -550,7 +569,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
         if (!target.key || willMove.length === 0 || busy) return
         setMoveGroupDialog(current => current && { ...current, busy: true, error: '' })
         try {
-          const result = await useAgentGroupsStore.getState().moveGroupUnder(projectId, group, target.key)
+          const result = await useAgentGroupsStore.getState().moveGroupUnder(projectId, group, target.key, makeWorker)
           unfold(`agent:${target.key}`)
           setMoveGroupDialog(null)
           if (result.skipped && result.skipped.length > 0) {
@@ -568,6 +587,8 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
         targetName={target.name}
         willMove={willMove}
         willSkip={willSkip}
+        makeWorker={makeWorker}
+        onMakeWorkerChange={checked => setMoveGroupDialog(current => current && { ...current, makeWorker: checked })}
         busy={Boolean(busy)}
         error={error}
         onCancel={() => { if (!busy) setMoveGroupDialog(null) }}
@@ -737,12 +758,75 @@ function TeammateAgentPicker({ group, agents, onPick, onClose }: { group: string
   </div>
 }
 
-/** Confirmation sheet for moving a left-menu group's chats under another agent (#5784). */
-function MoveGroupUnderDialog({ group, targetName, willMove, willSkip, busy, error, onCancel, onConfirm }: {
+/** Confirmation sheet for moving a single agent under another agent (#5816). */
+function MoveAgentUnderDialog({ agentName, alreadyWorker, targetName, makeWorker, onMakeWorkerChange, busy, error, onCancel, onConfirm }: {
+  agentName: string
+  alreadyWorker: boolean
+  targetName: string
+  makeWorker: boolean
+  onMakeWorkerChange: (checked: boolean) => void
+  busy: boolean
+  error?: string
+  onCancel: () => void
+  onConfirm: () => void
+}) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !busy) { event.preventDefault(); onCancel() }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [busy, onCancel])
+  return createPortal(
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-background/70 p-4 backdrop-blur-[1px]" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onCancel() }}>
+      <div role="dialog" aria-modal="true" aria-label={`Move ${agentName} under ${targetName}`} data-theme-surface="dialog"
+        className="w-full max-w-md max-h-[calc(100vh-2rem)] overflow-y-auto rounded-xl border border-border bg-surface-panel p-4 text-xs text-foreground shadow-xl">
+        <div className="flex items-start justify-between gap-2">
+          <h3 className="text-sm font-semibold text-foreground">Move {agentName} under {targetName}?</h3>
+          <button type="button" aria-label="Close" disabled={busy} onClick={onCancel} className="grid h-6 w-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"><X aria-hidden="true" className="h-3.5 w-3.5" /></button>
+        </div>
+
+        <div className="mt-3 space-y-2.5">
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-background/60 p-2.5">
+            <input type="checkbox" checked={makeWorker} disabled={busy} onChange={event => onMakeWorkerChange(event.target.checked)} className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary" />
+            <span className="min-w-0 space-y-0.5">
+              <span className="block font-medium text-foreground">Make worker</span>
+              <span className="block text-[11px] leading-snug text-muted-foreground">
+                {targetName} answers its questions on turns {targetName} starts and can change its CLI, model, and effort.
+              </span>
+            </span>
+          </label>
+
+          {alreadyWorker && <p className="text-[11px] text-warning">{agentName} is already a worker — it will report to {targetName} instead.</p>}
+
+          <div className="space-y-1 rounded-lg border border-border bg-muted/35 p-2.5 text-[11px] text-muted-foreground">
+            <p>{targetName} will be able to delete {agentName} while it is nested under it.</p>
+            {!makeWorker && !alreadyWorker && <p>Unchecked: {agentName} stays independent for sidebar organization only.</p>}
+          </div>
+
+          {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
+        </div>
+
+        <div className="mt-4 flex items-center justify-end gap-2">
+          <button type="button" disabled={busy} onClick={onCancel} className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50">Cancel</button>
+          <button type="button" disabled={busy} onClick={onConfirm} className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">
+            {busy ? 'Moving…' : `Move under ${targetName}`}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+
+/** Confirmation sheet for moving a left-menu group's chats under another agent (#5784, #5816). */
+function MoveGroupUnderDialog({ group, targetName, willMove, willSkip, makeWorker, onMakeWorkerChange, busy, error, onCancel, onConfirm }: {
   group: string
   targetName: string
   willMove: CrewAgentRow[]
   willSkip: { name: string; reason: string }[]
+  makeWorker: boolean
+  onMakeWorkerChange: (checked: boolean) => void
   busy: boolean
   error?: string
   onCancel: () => void
@@ -777,6 +861,16 @@ function MoveGroupUnderDialog({ group, targetName, willMove, willSkip, busy, err
             {hasWorkers && <p className="mt-1 text-[11px] text-warning">Existing workers will report to {targetName} instead.</p>}
           </div>
 
+          <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border bg-background/60 p-2.5">
+            <input type="checkbox" checked={makeWorker} disabled={busy} onChange={event => onMakeWorkerChange(event.target.checked)} className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-primary" />
+            <span className="min-w-0 space-y-0.5">
+              <span className="block font-medium text-foreground">Make worker</span>
+              <span className="block text-[11px] leading-snug text-muted-foreground">
+                {targetName} answers their questions on turns {targetName} starts and can change their CLI, model, and effort.
+              </span>
+            </span>
+          </label>
+
           {willSkip.length > 0 && <div>
             <p className="mb-1 text-[11px] font-medium text-muted-foreground">Will stay in {group} ({willSkip.length})</p>
             <ul className="max-h-28 space-y-1 overflow-y-auto rounded-lg border border-border bg-muted/40 p-2">
@@ -788,7 +882,7 @@ function MoveGroupUnderDialog({ group, targetName, willMove, willSkip, busy, err
           </div>}
 
           <div className="space-y-1 rounded-lg border border-border bg-muted/35 p-2.5 text-[11px] text-muted-foreground">
-            <p>{targetName} will be able to delete chats nested under it. Moving won’t turn chats into workers.</p>
+            <p>{targetName} will be able to delete chats nested under it. {makeWorker ? `Moved chats will become workers under ${targetName}.` : 'Unchecked: existing worker settings won’t change.'}</p>
             <p>{willSkip.length > 0 ? `Skipped chats stay together in ${group}.` : `${group} will be removed once its chats move.`}</p>
           </div>
 

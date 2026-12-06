@@ -13,7 +13,7 @@ export const useAgentGroupsStore = create<{
   byProject: Record<string, Groups>
   load: (projectId: string) => Promise<void>
   edit: (projectId: string, edit: Edit) => Promise<void>
-  moveGroupUnder: (projectId: string, group: string, targetKey: string) => Promise<AgentGroupsResponse>
+  moveGroupUnder: (projectId: string, group: string, targetKey: string, makeWorker?: boolean) => Promise<AgentGroupsResponse>
 }>(set => ({
   byProject: {},
   load: async projectId => {
@@ -31,9 +31,9 @@ export const useAgentGroupsStore = create<{
       throw new Error(message || 'Couldn’t save this group change. Try again.')
     }
   },
-  moveGroupUnder: async (projectId, group, targetKey) => {
+  moveGroupUnder: async (projectId, group, targetKey, makeWorker = false) => {
     try {
-      const result = await agentApi.moveAgentGroupUnder(projectId, group, targetKey)
+      const result = await agentApi.moveAgentGroupUnder(projectId, group, targetKey, makeWorker)
       set(state => ({ byProject: { ...state.byProject, [projectId]: result.groups } }))
       window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId } }))
       return result

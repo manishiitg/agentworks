@@ -15,8 +15,10 @@ import (
 
 // setForkParent saves which agent a fork hangs under: "" moves it out, a key puts it under that agent. The server
 // decides: only the fork's own person, never Main, never under itself or one of its own forks, and only within the
-// same Crew. The status is 0 when it was saved, else an HTTP status with a plain reason.
-func (api *StreamingAPI) setForkParent(ctx context.Context, userID, profileID, projectID, workspacePath, key, parent string) (int, string) {
+// same Crew. When parent != "" and makeWorker is true (#5816), the moved chat becomes a worker under parent and both
+// sides are notified via tellWorkerChange; when makeWorker is false, its existing worker flag is preserved. Moving out
+// (parent == "") always clears worker=false. The status is 0 when it was saved, else an HTTP status with a plain reason.
+func (api *StreamingAPI) setForkParent(ctx context.Context, userID, profileID, projectID, workspacePath, key, parent string, makeWorker bool) (int, string) {
 	key, parent = strings.TrimSpace(key), strings.TrimSpace(parent)
 	if key == "" || crewResourceProjectID(key) != projectID {
 		return http.StatusBadRequest, "Choose one of this project's agents."
@@ -68,22 +70,32 @@ func (api *StreamingAPI) setForkParent(ctx context.Context, userID, profileID, p
 		// Out from under every chat it is no longer anyone's worker, so a later move back never makes it one unasked.
 		off := false
 		change.Worker = &off
+	} else if makeWorker {
+		on := true
+		change.Worker = &on
 	}
 	if _, err := store.setChatContextOptions(ctx, userID, profileID, key, change, userID); err != nil {
 		return http.StatusUnprocessableEntity, err.Error()
 	}
-	log.Printf("[CHAT_FORK] person=%s fork=%s parent=%q step=%s", userID, key, parent, map[bool]string{true: "move_out", false: "put_back"}[parent == ""])
-	// A worker moved to another chat stays a worker, now for that chat (#5592); moved out, it stops being one.
-	// Both parents and the worker are told at once, since this changes who answers its questions. Any other move
-	// reaches the agents concerned through their "Where you sit" line (crew_agent_place.go).
+	wasWorker := tab.Identity.workerOn()
 	oldParent := strings.TrimSpace(tab.Identity.ForkedFrom)
-	if tab.Identity.workerOn() && oldParent != parent {
-		log.Printf("[WORKER] event=parent_changed chat=%s from=%s to=%q worker_after=%t", key, oldParent, parent, parent != "")
+	workerAfter := parent != "" && (wasWorker || makeWorker)
+	log.Printf("[CHAT_FORK] person=%s fork=%s parent=%q make_worker=%t worker_after=%t step=%s", userID, key, parent, makeWorker, workerAfter, map[bool]string{true: "move_out", false: "put_back"}[parent == ""])
+	// A worker moved to another chat stays a worker, now for that chat (#5592); moved out, it stops being one;
+	// a non-worker moved with make_worker=true becomes a worker under the new parent (#5816).
+	// Notify the affected parent(s) and the worker at once, since this changes who answers its questions. Any other move
+	// reaches the agents concerned through their "Where you sit" line (crew_agent_place.go).
+	if (wasWorker && oldParent != parent) || (!wasWorker && workerAfter) {
+		log.Printf("[WORKER] event=parent_changed chat=%s from=%q to=%q worker_before=%t worker_after=%t", key, oldParent, parent, wasWorker, workerAfter)
 		go func(worker chatContextTab) {
 			ctx := context.WithoutCancel(ctx)
-			go api.tellWorkerChange(ctx, userID, worker, false, parent == "")
-			if parent != "" {
+			if wasWorker && oldParent != "" {
+				go api.tellWorkerChange(ctx, userID, worker, false, parent == "")
+			}
+			if workerAfter {
 				worker.Identity.ForkedFrom = parent
+				on := true
+				worker.Identity.Worker = &on
 				api.tellWorkerChange(ctx, userID, worker, true, true)
 			}
 		}(chatContextTab{ProfileID: profileID, Record: tab.Record, Identity: tab.Identity})
@@ -92,8 +104,8 @@ func (api *StreamingAPI) setForkParent(ctx context.Context, userID, profileID, p
 }
 
 // handleAgentForkParent is POST /api/agent-profiles/{id}/side-chats/fork-parent {project_id, conversation_key,
-// forked_from}: an empty forked_from moves the fork out from under its agent, a key puts it back. It answers with the
-// project's tabs, as ordering and pinning do.
+// forked_from, make_worker?}: an empty forked_from moves the fork out from under its agent, a key puts it under that
+// agent (optionally making it a worker, #5816). It answers with the project's tabs, as ordering and pinning do.
 func (api *StreamingAPI) handleAgentForkParent(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
@@ -103,6 +115,7 @@ func (api *StreamingAPI) handleAgentForkParent(w http.ResponseWriter, r *http.Re
 		ProjectID       string `json:"project_id"`
 		ConversationKey string `json:"conversation_key"`
 		ForkedFrom      string `json:"forked_from"`
+		MakeWorker      bool   `json:"make_worker,omitempty"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxAgentProfileRequestBytes)).Decode(&input); err != nil || strings.TrimSpace(input.ConversationKey) == "" {
 		writeAgentProfileError(w, http.StatusBadRequest, "send the project, the agent and where it goes")
@@ -121,7 +134,7 @@ func (api *StreamingAPI) handleAgentForkParent(w http.ResponseWriter, r *http.Re
 		writeAgentProfileError(w, http.StatusBadRequest, "only a project's agents have forks")
 		return
 	}
-	if status, reason := api.setForkParent(r.Context(), userID, slot.profile.ID, projectID, slot.binding.WorkspacePath, input.ConversationKey, input.ForkedFrom); status != 0 {
+	if status, reason := api.setForkParent(r.Context(), userID, slot.profile.ID, projectID, slot.binding.WorkspacePath, input.ConversationKey, input.ForkedFrom, input.MakeWorker); status != 0 {
 		writeAgentProfileError(w, status, reason)
 		return
 	}

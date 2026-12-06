@@ -38,7 +38,7 @@ func TestPersonMovesAForkOutAndBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	move := func(user, key, under string) int {
-		status, _ := env.api.setForkParent(ctx, user, "work", "beta", linkBetaPath, key, under)
+		status, _ := env.api.setForkParent(ctx, user, "work", "beta", linkBetaPath, key, under, false)
 		return status
 	}
 	forkedFrom := func(key string) string {
@@ -152,8 +152,8 @@ func TestMoveAgentGroupUnder(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Happy path: all own chats move under CFO, non-workers stay non-workers, and group dissolves.
-	resp, status, reason := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "workflows", cfo)
+	// Happy path (makeWorker=false): all own chats move under CFO, non-workers stay non-workers, and group dissolves.
+	resp, status, reason := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "workflows", cfo, false)
 	if status != 0 || reason != "" {
 		t.Fatalf("moveAgentGroupUnder failed: status=%d reason=%q", status, reason)
 	}
@@ -167,7 +167,7 @@ func TestMoveAgentGroupUnder(t *testing.T) {
 		}
 	}
 
-	// Partial move: Main (beta) and a missing/teammate key stay in the group while an eligible chat moves.
+	// Partial move (makeWorker=true, #5816): Main (beta) stays in group, target CFO stays silently, moved Tax becomes worker.
 	tax := open("Tax")
 	if _, err := store.editAgentGroups(ctx, owner.UserID, "work", "beta", agentGroupEdit{Op: "new", Key: "beta", Name: "Mixed"}); err != nil {
 		t.Fatal(err)
@@ -178,12 +178,15 @@ func TestMoveAgentGroupUnder(t *testing.T) {
 	if _, err := store.editAgentGroups(ctx, owner.UserID, "work", "beta", agentGroupEdit{Op: "move", Key: cfo, Group: "Mixed"}); err != nil {
 		t.Fatal(err)
 	}
-	partial, status, reason := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "Mixed", cfo)
+	partial, status, reason := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "Mixed", cfo, true)
 	if status != 0 || reason != "" {
 		t.Fatalf("partial move failed: status=%d reason=%q", status, reason)
 	}
 	if len(partial.Moved) != 1 || partial.Moved[0] != tax {
 		t.Fatalf("expected only Tax moved, got %+v", partial.Moved)
+	}
+	if taxIdentity, err := store.agentIdentity(ctx, owner.UserID, "work", tax); err != nil || taxIdentity.ForkedFrom != cfo || !taxIdentity.workerOn() {
+		t.Fatalf("expected Tax moved under CFO as worker, got %+v, err=%v", taxIdentity, err)
 	}
 	if len(partial.Skipped) != 1 || partial.Skipped[0].Key != "beta" {
 		t.Fatalf("expected only Main skipped (target CFO left in place silently), got %+v", partial.Skipped)
@@ -193,11 +196,67 @@ func TestMoveAgentGroupUnder(t *testing.T) {
 	}
 
 	// Refusal: unknown group or invalid target.
-	if _, status, _ := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "Missing", cfo); status == 0 {
+	if _, status, _ := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "Missing", cfo, true); status == 0 {
 		t.Fatal("expected unknown group to be refused")
 	}
-	if _, status, _ := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "Mixed", "alpha"+codeChatSideMarker+"other"); status == 0 {
+	if _, status, _ := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "Mixed", "alpha"+codeChatSideMarker+"other", true); status == 0 {
 		t.Fatal("expected cross-project target to be refused")
+	}
+}
+
+// #5816: setForkParent with makeWorker=true makes a moved non-worker chat a worker under the new parent;
+// makeWorker=false preserves existing worker state; Move out (parent == "") always clears worker=false.
+func TestMoveAgentUnderMakeWorker(t *testing.T) {
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
+	env := newTriggerLinkEnv(t)
+	env.api.agentProfiles = env.svc.registry
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	ctx := context.WithValue(context.Background(), UserContextKey, owner)
+	open := func(name string) string {
+		req := httptest.NewRequest(http.MethodPost, "/api/external/call", nil).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		env.api.externalCrewChatsCall(rec, req, map[string]any{"crew_id": "beta", "action": "side_open", "name": name})
+		out := map[string]any{}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		id, _ := out["chat_id"].(string)
+		if rec.Code != 200 || id == "" {
+			t.Fatalf("open %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		return "beta" + codeChatSideMarker + id
+	}
+	leadA, leadB, helper := open("Lead A"), open("Lead B"), open("Helper")
+	store := defaultProductConversationRegistryStore()
+
+	// 1. Move non-worker under Lead A with makeWorker=false -> stays non-worker.
+	if status, reason := env.api.setForkParent(ctx, owner.UserID, "work", "beta", linkBetaPath, helper, leadA, false); status != 0 {
+		t.Fatalf("move makeWorker=false failed: %d %s", status, reason)
+	}
+	if id, err := store.agentIdentity(ctx, owner.UserID, "work", helper); err != nil || id.ForkedFrom != leadA || id.workerOn() {
+		t.Fatalf("expected helper under Lead A as non-worker, got %+v err=%v", id, err)
+	}
+
+	// 2. Move under Lead B with makeWorker=true -> becomes worker under Lead B.
+	if status, reason := env.api.setForkParent(ctx, owner.UserID, "work", "beta", linkBetaPath, helper, leadB, true); status != 0 {
+		t.Fatalf("move makeWorker=true failed: %d %s", status, reason)
+	}
+	if id, err := store.agentIdentity(ctx, owner.UserID, "work", helper); err != nil || id.ForkedFrom != leadB || !id.workerOn() {
+		t.Fatalf("expected helper under Lead B as worker, got %+v err=%v", id, err)
+	}
+
+	// 3. Move existing worker back under Lead A with makeWorker=false -> preserves worker=true.
+	if status, reason := env.api.setForkParent(ctx, owner.UserID, "work", "beta", linkBetaPath, helper, leadA, false); status != 0 {
+		t.Fatalf("reparent worker makeWorker=false failed: %d %s", status, reason)
+	}
+	if id, err := store.agentIdentity(ctx, owner.UserID, "work", helper); err != nil || id.ForkedFrom != leadA || !id.workerOn() {
+		t.Fatalf("expected helper under Lead A to keep worker=true, got %+v err=%v", id, err)
+	}
+
+	// 4. Move out (parent == "") always clears worker=false even if makeWorker=true is passed.
+	if status, reason := env.api.setForkParent(ctx, owner.UserID, "work", "beta", linkBetaPath, helper, "", true); status != 0 {
+		t.Fatalf("move out failed: %d %s", status, reason)
+	}
+	if id, err := store.agentIdentity(ctx, owner.UserID, "work", helper); err != nil || id.ForkedFrom != "" || id.workerOn() {
+		t.Fatalf("expected move out to clear worker=false, got %+v err=%v", id, err)
 	}
 }
 
