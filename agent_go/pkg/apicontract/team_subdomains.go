@@ -534,7 +534,7 @@ type TeamKitPerson struct {
 
 type TeamKitHas struct {
 	Person string `json:"person_id"`
-	State  string `json:"state" jsonschema:"enum=have,enum=missing,enum=unknown"`
+	State  string `json:"state" jsonschema:"enum=have,enum=missing,enum=unknown,enum=skipped"`
 	Done   int    `json:"done,omitempty"`
 	Total  int    `json:"total,omitempty"`
 }
@@ -550,7 +550,7 @@ type TeamKitItem struct {
 	At       string       `json:"at,omitempty"`
 	Everyone bool         `json:"everyone,omitempty"`
 	People   []TeamKitHas `json:"people,omitempty"`
-	Mine     string       `json:"mine,omitempty" jsonschema:"enum=auto,enum=have,enum=missing,enum=unknown"`
+	Mine     string       `json:"mine,omitempty" jsonschema:"enum=auto,enum=have,enum=missing,enum=unknown,enum=skipped"`
 	SetupIDs []string     `json:"setup_ids,omitempty"`
 }
 

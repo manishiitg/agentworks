@@ -198,10 +198,13 @@ func (api *StreamingAPI) crewTeamKit(ctx context.Context, claims *UserClaims, pr
 			step.Line = fmt.Sprintf("%d steps", len(setup.Items))
 		}
 		for _, person := range forPeople {
-			done := crewChecklistDone(setup, setup.Progress[person], current)
+			progress := setup.Progress[person]
+			done := crewChecklistDone(setup, progress, current)
 			has := crewKitHas{Person: person, State: "missing", Done: done, Total: len(setup.Items)}
 			if done >= len(setup.Items) {
 				has.State = "have"
+			} else if progress.Skipped {
+				has.State = "skipped"
 			}
 			step.People = append(step.People, has)
 			if person == claims.UserID {
@@ -249,6 +252,10 @@ func (api *StreamingAPI) crewTeamKit(ctx context.Context, claims *UserClaims, pr
 				continue
 			}
 			for _, person := range forPeople {
+				progress := setup.Progress[person]
+				if progress.Skipped && crewChecklistDone(setup, progress, current) < len(setup.Items) {
+					continue
+				}
 				states := needs[person]
 				if k >= len(states) {
 					continue
@@ -279,7 +286,7 @@ func (api *StreamingAPI) crewTeamKit(ctx context.Context, claims *UserClaims, pr
 		}
 	}
 	if view.Missing > 0 {
-		view.ApplyAsk = fmt.Sprintf("Set me up with the Team kit of Team %s. Read team_sync action=setup_kit (MCP: workspace action=team_setup_kit, crew_id=%s) to see what I am missing. For each setup step that is not done, read setup_get and do it; install the MCPs and skills it lists in my own app; connect the sign-ins I lack. Record what you checked with setup_checklist. Ask me only for a sign-in or key that only I can give, by name. Tell me what you set up and what still needs me.", project, project)
+		view.ApplyAsk = fmt.Sprintf("Set me up with the Team kit of Team %s. Read team_sync action=setup_kit (MCP: workspace action=team_setup_kit, crew_id=%s) to see what I am missing. For each setup step that is missing (leave any marked skipped alone), read setup_get and do it; install the MCPs and skills it lists in my own app; connect the sign-ins I lack. Record what you checked with setup_checklist. Ask me only for a sign-in or key that only I can give, by name. Tell me what you set up and what still needs me.", project, project)
 	}
 	log.Printf("[TEAM_KIT] project=%q person=%q items=%d people=%d missing=%d", project, claims.UserID, len(view.Items), len(view.People), view.Missing)
 	return view, nil

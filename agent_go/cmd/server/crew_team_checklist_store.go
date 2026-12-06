@@ -54,8 +54,12 @@ type crewChecklistProgress struct {
 	Done                map[string]bool `json:"done"`
 	// Installed is what this person's own agent reported for the MCP and skill names the Todo lists (true: installed).
 	Installed map[string]bool `json:"installed,omitempty"`
-	AgentID   string          `json:"agent_id"`
-	CheckedAt time.Time       `json:"checked_at"`
+	// Skipped marks that this person chose not to do this setup step (#5918): it leaves their to-do count without
+	// marking checklist items done, and persists across setup edits until they undo it or complete the step.
+	Skipped   bool      `json:"skipped,omitempty"`
+	SkippedAt time.Time `json:"skipped_at,omitempty"`
+	AgentID   string    `json:"agent_id"`
+	CheckedAt time.Time `json:"checked_at"`
 }
 type crewChecklist struct {
 	ID          string                   `json:"id"`
@@ -287,7 +291,15 @@ func saveCrewChecklist(claims *UserClaims, project string, input crewChecklist, 
 	input.UpdatedAt = time.Now().UTC()
 	// An edit requires each person's agent to re-check. Never carry completion
 	// into different instructions/items, or accept client-supplied progress.
+	// A person's own Skip choice stays across edits (#5918, owner 6 Dec).
 	input.Progress = map[string]crewChecklistProgress{}
+	if previous != nil {
+		for person, oldProgress := range previous.Progress {
+			if oldProgress.Skipped && crewChecklistFor(input, person) {
+				input.Progress[person] = crewChecklistProgress{Skipped: true, SkippedAt: oldProgress.SkippedAt}
+			}
+		}
+	}
 	data.Setups[input.ID] = input
 	if err = saveCrewChecklists(project, data); err != nil {
 		return crewChecklist{}, err
@@ -416,6 +428,78 @@ func writeCrewChecklistProgress(claims *UserClaims, project, id string, actor cr
 	if err = saveCrewChecklists(project, data); err != nil {
 		return crewChecklistProgress{}, err
 	}
+	return progress, nil
+}
+
+// setCrewChecklistSkipped records or clears a member's own Skip choice on a Team setup (#5918). It never alters
+// checklist completion, never accepts another person's ID, and refuses steps already completed.
+func setCrewChecklistSkipped(claims *UserClaims, project, id string, skip bool) (out crewChecklistProgress, err error) {
+	person := ""
+	if claims != nil {
+		person = claims.UserID
+	}
+	defer func() {
+		if err != nil {
+			checklistOutcome(project, id, person, "skip", err)
+		}
+	}()
+	team, err := crewChecklistTeam(claims, project, true)
+	if err != nil {
+		return crewChecklistProgress{}, err
+	}
+	state, err := readCrewTeamCurrentState(project)
+	if err != nil {
+		return crewChecklistProgress{}, err
+	}
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		return crewChecklistProgress{}, err
+	}
+	mu := crewTeamRecordMutex(dir)
+	mu.Lock()
+	defer mu.Unlock()
+	fresh, err := crewChecklistTeam(claims, project, true)
+	if err != nil {
+		return crewChecklistProgress{}, err
+	}
+	if fresh.Folder.ID != team.Folder.ID {
+		return crewChecklistProgress{}, errCrewChecklistChanged
+	}
+	team = fresh
+	data, err := readCrewChecklists(project)
+	if err != nil {
+		return crewChecklistProgress{}, err
+	}
+	setup, ok := data.Setups[id]
+	if !ok {
+		return crewChecklistProgress{}, fmt.Errorf("That Team setup is unavailable")
+	}
+	if !crewChecklistFor(setup, claims.UserID) {
+		return crewChecklistProgress{}, fmt.Errorf("This setup step is for other people, so there is nothing for you to skip")
+	}
+	current, versionErr := crewChecklistInstructionVersion(claims, team, setup.Instruction.Path, state)
+	if versionErr != nil {
+		current = 0
+	}
+	progress := setup.Progress[claims.UserID]
+	if skip && crewChecklistDone(setup, progress, current) >= len(setup.Items) {
+		return crewChecklistProgress{}, fmt.Errorf("This setup step is already done")
+	}
+	progress.Skipped = skip
+	if skip {
+		progress.SkippedAt = time.Now().UTC()
+	} else {
+		progress.SkippedAt = time.Time{}
+	}
+	if setup.Progress == nil {
+		setup.Progress = map[string]crewChecklistProgress{}
+	}
+	setup.Progress[claims.UserID] = progress
+	data.Setups[id] = setup
+	if err = saveCrewChecklists(project, data); err != nil {
+		return crewChecklistProgress{}, err
+	}
+	log.Printf("[TEAM_SETUP] project=%q setup=%q person=%q operation=skip skipped=%t outcome=done", project, id, claims.UserID, skip)
 	return progress, nil
 }
 

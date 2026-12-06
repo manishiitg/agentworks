@@ -16,7 +16,7 @@ import (
 
 func crewChecklistAction(action string) bool {
 	switch action {
-	case "setup_list", "setup_get", "setup_kit", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "setup_targets", "setup_apply":
+	case "setup_list", "setup_get", "setup_kit", "setup_share", "setup_edit", "setup_remove", "setup_checklist", "setup_targets", "setup_apply", "setup_skip":
 		return true
 	}
 	return false
@@ -50,7 +50,7 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 	if len(externalArg(args, "setup_id")) > 128 {
 		return nil, fmt.Errorf("Choose a setup from setup_list")
 	}
-	write := action == "setup_share" || action == "setup_edit" || action == "setup_remove" || action == "setup_checklist" || action == "setup_apply"
+	write := action == "setup_share" || action == "setup_edit" || action == "setup_remove" || action == "setup_checklist" || action == "setup_apply" || action == "setup_skip"
 	team, err := crewChecklistTeam(claims, project, write)
 	if err != nil {
 		return nil, err
@@ -66,6 +66,25 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 		return map[string]any{"agents": targets}, err
 	case "setup_apply":
 		return api.applyCrewChecklist(ctx, claims, project, args)
+	case "setup_skip":
+		id := externalArg(args, "setup_id")
+		if id == "" {
+			return nil, fmt.Errorf("Choose a setup to skip")
+		}
+		skip := true
+		if raw, ok := args["skip"]; ok && raw != nil {
+			value, ok := raw.(bool)
+			if !ok {
+				return nil, fmt.Errorf("Set skip to true or false")
+			}
+			skip = value
+		}
+		progress, err := setCrewChecklistSkipped(claims, project, id, skip)
+		if err != nil {
+			return nil, err
+		}
+		publishCrewPanelChanged(project)
+		return map[string]any{"setup_id": id, "skipped": progress.Skipped}, nil
 	case "setup_share", "setup_edit":
 		raw, err := json.Marshal(args["setup"])
 		if err != nil {
@@ -162,12 +181,14 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 			if versionErr != nil {
 				current = 0
 			}
-			done := crewChecklistDone(setup, setup.Progress[claims.UserID], current)
+			progress := setup.Progress[claims.UserID]
+			done := crewChecklistDone(setup, progress, current)
 			forYou := crewChecklistFor(setup, claims.UserID)
-			if forYou && done < len(setup.Items) {
+			skipped := forYou && done < len(setup.Items) && progress.Skipped
+			if forYou && done < len(setup.Items) && !skipped {
 				todo++
 			}
-			summary := map[string]any{"id": setup.ID, "title": setup.Title, "shared_by": shareOwnerLabel(setup.SharedBy), "revision": setup.Revision, "instruction_revision": current, "done": done, "total": len(setup.Items), "instructions_available": current != 0, "for_you": forYou}
+			summary := map[string]any{"id": setup.ID, "title": setup.Title, "shared_by": shareOwnerLabel(setup.SharedBy), "revision": setup.Revision, "instruction_revision": current, "done": done, "total": len(setup.Items), "instructions_available": current != 0, "for_you": forYou, "skipped": skipped}
 			people := []map[string]any{}
 			assigned := []string{} // names; empty means everyone
 			for person, name := range members {
@@ -177,7 +198,13 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 				if len(setup.Assignees) > 0 {
 					assigned = append(assigned, name)
 				}
-				people = append(people, map[string]any{"person_id": person, "name": name, "done": crewChecklistDone(setup, setup.Progress[person], current), "total": len(setup.Items)})
+				pProg := setup.Progress[person]
+				pDone := crewChecklistDone(setup, pProg, current)
+				entry := map[string]any{"person_id": person, "name": name, "done": pDone, "total": len(setup.Items)}
+				if pDone < len(setup.Items) && pProg.Skipped {
+					entry["skipped"] = true
+				}
+				people = append(people, entry)
 			}
 			sort.Slice(people, func(i, j int) bool { return people[i]["person_id"].(string) < people[j]["person_id"].(string) })
 			sort.Strings(assigned)

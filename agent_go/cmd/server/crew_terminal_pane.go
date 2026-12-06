@@ -541,7 +541,8 @@ func (api *StreamingAPI) teamPaneKit(ctx context.Context, claims *UserClaims, te
 			reason = versionErr.Error()
 			current = 0
 		}
-		done := crewChecklistDone(setup, setup.Progress[claims.UserID], current)
+		progress := setup.Progress[claims.UserID]
+		done := crewChecklistDone(setup, progress, current)
 		item := teamPaneKit{ID: setup.ID, Title: teamPaneLine(setup.Title, 160), Steps: []string{}, Done: done, State: "none"}
 		if text, e := crewChecklistReadInstructions(project, setup.Instruction.Path, state); versionErr == nil && e == nil {
 			item.Purpose = teamPanePurpose(text)
@@ -554,10 +555,12 @@ func (api *StreamingAPI) teamPaneKit(ctx context.Context, claims *UserClaims, te
 		switch {
 		case done >= len(setup.Items):
 			item.State = "done"
+		case progress.Skipped:
+			item.State = "skipped"
 		case done > 0:
 			item.State = "progress"
 		}
-		if item.State != "done" {
+		if item.State != "done" && item.State != "skipped" {
 			for _, k := range api.crewChecklistNeedStates(ctx, project, setup, []string{claims.UserID}, current)[claims.UserID] {
 				if !crewChecklistInstallable(k.crewChecklistKey) && k.State == "missing" && len(item.Keys) < 12 {
 					item.State = "key"
