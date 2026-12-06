@@ -23,20 +23,22 @@ function nextOption(item: unknown): NextOption | undefined {
   return label ? { text: label } : undefined
 }
 
-// A finished block anywhere at the end of the text, and a block still being written (no closing fence yet).
-const NEXT_BLOCK = /\n?```next[ \t]*\n([\s\S]*?)\n?```[ \t]*$/
-const OPEN_NEXT_BLOCK = /\n?```next[ \t]*(\n[\s\S]*)?$/
+// Closed ```next ... ``` blocks (never crossing a closing fence so multiple blocks in one
+// multi-pass/steered reply stay independent) and an open trailing block while still streaming.
+const CLOSED_NEXT_BLOCK = /\n?```next[ \t]*\r?\n((?:(?!```)[\s\S])*?)\r?\n?```[ \t]*/g
+const TRAILING_NEXT_BLOCK = /\n?```next[ \t]*\r?\n((?:(?!```)[\s\S])*?)\r?\n?```[ \t]*$/
+const OPEN_NEXT_BLOCK = /\n?```next[ \t]*(\r?\n(?:(?!```)[\s\S])*)?$/
 
-/** The reply's text without its next-steps block (also while the block is still streaming in). */
+/** The reply's text without its next-steps block(s) (also while a block is still streaming in). */
 export function stripNextSteps(text: string): string {
   if (!text || !text.includes('```next')) return text
-  const trimmed = text.replace(/\s+$/, '')
-  if (NEXT_BLOCK.test(trimmed)) return trimmed.replace(NEXT_BLOCK, '').replace(/\s+$/, '')
-  return trimmed.replace(OPEN_NEXT_BLOCK, '').replace(/\s+$/, '')
+  const withoutClosed = text.replace(/\s+$/, '').replace(CLOSED_NEXT_BLOCK, '')
+  const withoutOpen = withoutClosed.replace(OPEN_NEXT_BLOCK, '')
+  return withoutOpen.replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '')
 }
 
 export function parseNextSteps(text: string): NextSteps | undefined {
-  const match = NEXT_BLOCK.exec((text || '').replace(/\s+$/, ''))
+  const match = TRAILING_NEXT_BLOCK.exec((text || '').replace(/\s+$/, ''))
   if (!match) return
   try {
     const value = JSON.parse(match[1].trim()) as Record<string, unknown>

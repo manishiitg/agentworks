@@ -57,3 +57,80 @@ func TestChatRulesReminderOnlyWhenRulesMayFade(t *testing.T) {
 		t.Fatalf("the fallback reminds every %d messages, got %q", chatRulesEveryTurns, r)
 	}
 }
+
+func TestChatRulesReminderSurvivesRestartAndMatchesQuestionsWithOptions(t *testing.T) {
+	t0 := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+
+	// Questions followed by option lists or parenthetical notes count; URL query strings do not.
+	if !chatRulesReplyAskedQuestion("Which option do you want?\n1. Option A\n2. Option B") {
+		t.Fatal("question followed by option list must be detected")
+	}
+	if !chatRulesReplyAskedQuestion("Deploy to Excellence now? (needs restart)") {
+		t.Fatal("question followed by parenthetical note must be detected")
+	}
+	if chatRulesReplyAskedQuestion("Merged cleanly. See https://example.com/run?id=123 for details.") {
+		t.Fatal("URL query string must not count as a question")
+	}
+
+	// Resumed chat after restart with 3 prior questioning replies lacking ```next fires not_followed immediately.
+	sIgnored := "chat-rules-restart-ignored"
+	defer func() {
+		chatRulesReminders.Lock()
+		delete(chatRulesReminders.bySession, sIgnored)
+		chatRulesReminders.Unlock()
+	}()
+	priorIgnored := []storeevents.Event{
+		chatRulesReply(t0.Add(1*time.Minute), "Which option?\n- A\n- B"),
+		chatRulesReply(t0.Add(2*time.Minute), "Should I merge? (ready)"),
+		chatRulesReply(t0.Add(3*time.Minute), "Deploy now?"),
+	}
+	if r := chatRulesReminderReason(sIgnored, "after-restart-1", t0.Add(5*time.Minute), true, priorIgnored); r != "not_followed" {
+		t.Fatalf("resumed chat ignoring cards before restart = %q, want not_followed", r)
+	}
+
+	// Resumed chat whose recent reply DID include ```next stays quiet after restart.
+	sHealthy := "chat-rules-restart-healthy"
+	defer func() {
+		chatRulesReminders.Lock()
+		delete(chatRulesReminders.bySession, sHealthy)
+		chatRulesReminders.Unlock()
+	}()
+	priorHealthy := []storeevents.Event{
+		chatRulesReply(t0.Add(1*time.Minute), "Which option?"),
+		chatRulesReply(t0.Add(2*time.Minute), "Ready?\n\n```next\n{\"question\":\"Go?\",\"options\":[\"Yes\"]}\n```"),
+		chatRulesReply(t0.Add(3*time.Minute), "Next?"),
+	}
+	if r := chatRulesReminderReason(sHealthy, "after-restart-2", t0.Add(5*time.Minute), true, priorHealthy); r != "" {
+		t.Fatalf("healthy resumed chat after restart = %q, want empty", r)
+	}
+
+	// Resumed chat after a 7h break across a restart fires long_break immediately.
+	sBreak := "chat-rules-restart-break"
+	defer func() {
+		chatRulesReminders.Lock()
+		delete(chatRulesReminders.bySession, sBreak)
+		chatRulesReminders.Unlock()
+	}()
+	priorOld := []storeevents.Event{chatRulesReply(t0, "Done.\n\n```next\n{\"question\":\"Next?\",\"options\":[\"Yes\"]}\n```")}
+	if r := chatRulesReminderReason(sBreak, "after-restart-3", t0.Add(7*time.Hour), true, priorOld); r != "long_break" {
+		t.Fatalf("resumed chat after 7h break = %q, want long_break", r)
+	}
+
+	// A prior reminder user_message before restart advances lastReminder so the same ignored replies don't double-remind.
+	sReminded := "chat-rules-restart-reminded"
+	defer func() {
+		chatRulesReminders.Lock()
+		delete(chatRulesReminders.bySession, sReminded)
+		chatRulesReminders.Unlock()
+	}()
+	priorReminded := append(append([]storeevents.Event(nil), priorIgnored...),
+		storeevents.Event{
+			Type:      string(agentevents.UserMessage),
+			Timestamp: t0.Add(4 * time.Minute),
+			Data:      &agentevents.AgentEvent{Data: &agentevents.UserMessageEvent{Content: "ok\n\n" + chatRepliesMarker + " Reminder: end a reply..."}},
+		},
+	)
+	if r := chatRulesReminderReason(sReminded, "after-restart-4", t0.Add(5*time.Minute), true, priorReminded); r != "" {
+		t.Fatalf("already-reminded chat after restart = %q, want empty", r)
+	}
+}

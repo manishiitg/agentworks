@@ -35,11 +35,11 @@ var chatReplyStyleNotes = map[string]string{
 // turned Suggest Goal or Plan first off. The block's format is read by the screen (nextSteps.ts); keep them in step.
 const chatNextStepsNote = chatNextStepsBlock + chatNextStepsModes + chatNextStepsEnd
 
-const chatNextStepsBlock = "When a reply waits on a clear choice, end with a block: a line ```next, then one line of JSON {\"summary\":\"1-2 sentences on status\",\"question\":\"short question\",\"options\":[\"most likely answer\",\"other answer\"]} (2-3 short user-phrased answers), then a line ```."
+const chatNextStepsBlock = "When a reply has a clear next step or waits on a choice, end with a block: a line ```next, then one line of JSON {\"summary\":\"1-2 sentences on status\",\"question\":\"short question\",\"options\":[\"most likely answer\",\"other answer\"]} (2-3 short user-phrased answers), then a line ```."
 
 const chatNextStepsModes = " For multi-step work only, an option may be {\"goal\":\"clear done check\",\"label\":\"plain answer\"} (Start as goal) or {\"plan\":\"what to plan\",\"label\":\"...\"} (Plan first)."
 
-const chatNextStepsEnd = " Omit when nothing waits on the person; never mention the block."
+const chatNextStepsEnd = " Omit on quick answers with no clear follow-up; never mention the block."
 
 var chatUnrelatedTaskChoices = []string{"ask", "new_tab", "here"}
 
@@ -193,7 +193,7 @@ func chatRulesTurnNote(identity ProductAgentIdentity, attended, reminderDue bool
 	}
 	parts := []string{}
 	if card {
-		parts = append(parts, "end a reply that waits on the person with the ```next card")
+		parts = append(parts, "end a reply with a clear next step or choice with the ```next card")
 	}
 	if ask {
 		parts = append(parts, "ask before starting work unrelated to this chat")
