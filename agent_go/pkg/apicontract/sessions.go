@@ -219,4 +219,241 @@ type SessionsSchema struct {
 	GetActiveSessions       GetActiveSessionsResponse `json:"get_active_sessions"`
 	WorkflowScheduleSummary WorkflowScheduleSummary   `json:"workflow_schedule_summary"`
 	HeaderSummary           HeaderSummaryResponse     `json:"header_summary"`
+	ChatAccessMode          ChatAccessMode            `json:"chat_access_mode"`
+	ChatReplyStyle          ChatReplyStyle            `json:"chat_reply_style"`
+	ChatUnrelatedTask       ChatUnrelatedTask         `json:"chat_unrelated_task"`
+	ChatUsageLimit          ChatUsageLimit            `json:"chat_usage_limit"`
+	ChatContextSwitch       ChatContextSwitch         `json:"chat_context_switch"`
+	ChatAccessOption        ChatAccessOption          `json:"chat_access_option"`
+	ChatAccessView          ChatAccessView            `json:"chat_access_view"`
+	ChatRepliesView         ChatRepliesView           `json:"chat_replies_view"`
+	ChatMessageLimitTurn    ChatMessageLimitTurn      `json:"chat_message_limit_turn"`
+	ChatMessageLimitView    ChatMessageLimitView      `json:"chat_message_limit_view"`
+	ChatWorkerView          ChatWorkerView            `json:"chat_worker_view"`
+	ChatModelSwitchView     ChatModelSwitchView       `json:"chat_model_switch_view"`
+	ChatContextPart         ChatContextPart           `json:"chat_context_part"`
+	ChatContextPartItem     ChatContextPartItem       `json:"chat_context_part_item"`
+	ChatContextPartResponse ChatContextPartResponse   `json:"chat_context_part_response"`
+	ChatContextTokens       ChatContextTokens         `json:"chat_context_tokens"`
+	ChatContextModelCost    ChatContextModelCost      `json:"chat_context_model_cost"`
+	ChatContextCostPeriod   ChatContextCostPeriod     `json:"chat_context_cost_period"`
+	ChatContextCost         ChatContextCost           `json:"chat_context_cost"`
+	ChatContextView         ChatContextView           `json:"chat_context_view"`
+	ChatContextResponse     ChatContextResponse       `json:"chat_context_response"`
+}
+
+// --- Chat context (GET/POST /api/chat-context, GET /api/chat-context/part) ---
+
+type ChatAccessMode string
+
+const (
+	ChatAccessModeProject    ChatAccessMode = "project"
+	ChatAccessModeAutoReview ChatAccessMode = "auto_review"
+)
+
+func (ChatAccessMode) JSONSchema() *jsonschema.Schema {
+	return &jsonschema.Schema{
+		Title: "ChatAccessMode",
+		Type:  "string",
+		Enum:  []any{string(ChatAccessModeProject), string(ChatAccessModeAutoReview)},
+	}
+}
+
+type ChatReplyStyle string
+
+const (
+	ChatReplyStyleDefault     ChatReplyStyle = "default"
+	ChatReplyStyleConcise     ChatReplyStyle = "concise"
+	ChatReplyStyleExplanatory ChatReplyStyle = "explanatory"
+	ChatReplyStyleLearning    ChatReplyStyle = "learning"
+	ChatReplyStyleProactive   ChatReplyStyle = "proactive"
+)
+
+func (ChatReplyStyle) JSONSchema() *jsonschema.Schema {
+	return &jsonschema.Schema{
+		Title: "ChatReplyStyle",
+		Type:  "string",
+		Enum: []any{
+			string(ChatReplyStyleDefault),
+			string(ChatReplyStyleConcise),
+			string(ChatReplyStyleExplanatory),
+			string(ChatReplyStyleLearning),
+			string(ChatReplyStyleProactive),
+		},
+	}
+}
+
+type ChatUnrelatedTask string
+
+const (
+	ChatUnrelatedTaskAsk    ChatUnrelatedTask = "ask"
+	ChatUnrelatedTaskNewTab ChatUnrelatedTask = "new_tab"
+	ChatUnrelatedTaskHere   ChatUnrelatedTask = "here"
+)
+
+func (ChatUnrelatedTask) JSONSchema() *jsonschema.Schema {
+	return &jsonschema.Schema{
+		Title: "ChatUnrelatedTask",
+		Type:  "string",
+		Enum: []any{
+			string(ChatUnrelatedTaskAsk),
+			string(ChatUnrelatedTaskNewTab),
+			string(ChatUnrelatedTaskHere),
+		},
+	}
+}
+
+type ChatUsageLimit struct {
+	Label       string  `json:"label"`
+	UsedPercent float64 `json:"used_percent"`
+	ResetsAt    string  `json:"resets_at,omitempty"`
+}
+
+type ChatContextSwitch struct {
+	On bool `json:"on"`
+}
+
+type ChatAccessOption struct {
+	Mode      ChatAccessMode `json:"mode"`
+	Available bool           `json:"available"`
+	Why       string         `json:"why,omitempty"`
+}
+
+type ChatAccessView struct {
+	Mode      ChatAccessMode     `json:"mode"`
+	Effective ChatAccessMode     `json:"effective"`
+	Options   []ChatAccessOption `json:"options"`
+	OnServer  bool               `json:"on_server,omitempty"`
+}
+
+type ChatRepliesView struct {
+	Style          ChatReplyStyle      `json:"style"`
+	Styles         []ChatReplyStyle    `json:"styles"`
+	NextSteps      bool                `json:"next_steps"`
+	UnrelatedTask  ChatUnrelatedTask   `json:"unrelated_task"`
+	UnrelatedTasks []ChatUnrelatedTask `json:"unrelated_tasks"`
+	GoalPlan       bool                `json:"goal_plan"`
+	TrackSteps     bool                `json:"track_steps"`
+}
+
+type ChatMessageLimitTurn struct {
+	USD       float64 `json:"usd"`
+	Steps     int     `json:"steps"`
+	Paused    string  `json:"paused,omitempty" jsonschema:"enum=usd,enum=steps"`
+	USDLimit  float64 `json:"usd_limit"`
+	StepLimit int     `json:"step_limit"`
+	Once      bool    `json:"once,omitempty"`
+}
+
+type ChatMessageLimitView struct {
+	USD       float64               `json:"usd"`
+	Steps     int                   `json:"steps"`
+	StepsOnly bool                  `json:"steps_only,omitempty"`
+	Turn      *ChatMessageLimitTurn `json:"turn,omitempty"`
+}
+
+type ChatWorkerView struct {
+	On     bool   `json:"on"`
+	Parent string `json:"parent"`
+}
+
+type ChatModelSwitchView struct {
+	Label   string `json:"label"`
+	Compact bool   `json:"compact,omitempty"`
+	Stage   string `json:"stage" jsonschema:"enum=waiting,enum=compacting,enum=failed"`
+	Error   string `json:"error,omitempty"`
+}
+
+type ChatContextPart struct {
+	Key      string `json:"key"`
+	Label    string `json:"label"`
+	Tokens   int    `json:"tokens"`
+	Note     string `json:"note,omitempty"`
+	Openable bool   `json:"openable,omitempty"`
+}
+
+type ChatContextPartItem struct {
+	Label  string `json:"label"`
+	Text   string `json:"text"`
+	Tokens int    `json:"tokens"`
+	Count  int    `json:"count,omitempty"`
+}
+
+type ChatContextPartResponse struct {
+	Items []ChatContextPartItem `json:"items"`
+	Note  string                `json:"note,omitempty"`
+}
+
+type ChatContextTokens struct {
+	NewInput   int64 `json:"new_input"`
+	CacheRead  int64 `json:"cache_read"`
+	CacheWrite int64 `json:"cache_write"`
+	Output     int64 `json:"output"`
+	Thinking   int64 `json:"thinking"`
+}
+
+type ChatContextModelCost struct {
+	Model         string            `json:"model"`
+	Provider      string            `json:"provider"`
+	Name          string            `json:"name,omitempty"`
+	App           string            `json:"app,omitempty"`
+	USD           float64           `json:"usd"`
+	Calls         int               `json:"calls"`
+	Tokens        ChatContextTokens `json:"tokens"`
+	CacheSavedUSD float64           `json:"cache_saved_usd,omitempty"`
+}
+
+type ChatContextCostPeriod struct {
+	Providers     []string               `json:"providers"`
+	Apps          []string               `json:"apps,omitempty"`
+	From          time.Time              `json:"from"`
+	To            time.Time              `json:"to"`
+	TotalUSD      float64                `json:"total_usd"`
+	HelperUSD     float64                `json:"helper_usd"`
+	Calls         int                    `json:"calls"`
+	Tokens        ChatContextTokens      `json:"tokens"`
+	Models        []ChatContextModelCost `json:"models"`
+	CachePercent  int                    `json:"cache_percent"`
+	CacheSavedUSD float64                `json:"cache_saved_usd,omitempty"`
+	UnpricedCalls int                    `json:"unpriced_calls"`
+}
+
+type ChatContextCost struct {
+	TotalUSD      float64                `json:"total_usd"`
+	Current       ChatContextCostPeriod  `json:"current"`
+	Earlier       *ChatContextCostPeriod `json:"earlier,omitempty"`
+	Basis         string                 `json:"basis" jsonschema:"enum=actual,enum=estimate,enum=mixed"`
+	UnpricedCalls int                    `json:"unpriced_calls"`
+	TodayUSD      float64                `json:"today_usd"`
+}
+
+type ChatContextView struct {
+	SessionID        string                `json:"session_id"`
+	UsedTokens       int                   `json:"used_tokens,omitempty"`
+	WindowTokens     int                   `json:"window_tokens,omitempty"`
+	Limits           []ChatUsageLimit      `json:"limits,omitempty"`
+	LimitsNote       string                `json:"limits_note,omitempty"`
+	IdleCompaction   *ChatContextSwitch    `json:"idle_compaction,omitempty"`
+	ClaudeTerminal   *ChatContextSwitch    `json:"claude_terminal,omitempty"`
+	Access           *ChatAccessView       `json:"access,omitempty"`
+	Replies          *ChatRepliesView      `json:"replies,omitempty"`
+	MessageLimit     *ChatMessageLimitView `json:"message_limit,omitempty"`
+	Worker           *ChatWorkerView       `json:"worker,omitempty"`
+	CanCompact       bool                  `json:"can_compact"`
+	CanNewChat       bool                  `json:"can_new_chat"`
+	Hint             string                `json:"idle_compaction_hint,omitempty"`
+	CompactEarly     *ChatContextSwitch    `json:"compact_early,omitempty"`
+	CompactEarlyHint string                `json:"compact_early_hint,omitempty"`
+	SwitchNote       string                `json:"switch_note,omitempty"`
+	ModelSwitch      *ChatModelSwitchView  `json:"model_switch,omitempty"`
+	Cost             *ChatContextCost      `json:"cost,omitempty"`
+	TotalOnly        bool                  `json:"total_only,omitempty"`
+	Parts            []ChatContextPart     `json:"parts,omitempty"`
+}
+
+type ChatContextResponse struct {
+	Context        ChatContextView `json:"context"`
+	Message        string          `json:"message,omitempty"`
+	StarterMessage string          `json:"starter_message,omitempty"`
+	Error          string          `json:"error,omitempty"`
 }

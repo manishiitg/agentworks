@@ -7,10 +7,34 @@
 
 export type SessionDisplayStatusValue = "busy" | "idle" | "stopped";
 export type RuntimePhase = "canceled" | "completed" | "failed" | "idle" | "running" | "starting" | "waiting";
+export type ChatAccessMode = "project" | "auto_review";
+export type ChatReplyStyle = "default" | "concise" | "explanatory" | "learning" | "proactive";
+export type ChatUnrelatedTask = "ask" | "new_tab" | "here";
 
 export interface SessionsSchema {
   active_session: ActiveSession;
   background_snapshot: RuntimeBackgroundSnapshot;
+  chat_access_mode: ChatAccessMode;
+  chat_access_option: ChatAccessOption;
+  chat_access_view: ChatAccessView;
+  chat_context_cost: ChatContextCost;
+  chat_context_cost_period: ChatContextCostPeriod;
+  chat_context_model_cost: ChatContextModelCost;
+  chat_context_part: ChatContextPart;
+  chat_context_part_item: ChatContextPartItem;
+  chat_context_part_response: ChatContextPartResponse;
+  chat_context_response: ChatContextResponse;
+  chat_context_switch: ChatContextSwitch;
+  chat_context_tokens: ChatContextTokens;
+  chat_context_view: ChatContextView;
+  chat_message_limit_turn: ChatMessageLimitTurn;
+  chat_message_limit_view: ChatMessageLimitView;
+  chat_model_switch_view: ChatModelSwitchView;
+  chat_replies_view: ChatRepliesView;
+  chat_reply_style: ChatReplyStyle;
+  chat_unrelated_task: ChatUnrelatedTask;
+  chat_usage_limit: ChatUsageLimit;
+  chat_worker_view: ChatWorkerView;
   child_snapshot: RuntimeChildSnapshot;
   display_status: SessionDisplayStatusValue;
   foreground_snapshot: RuntimeForegroundSnapshot;
@@ -112,6 +136,143 @@ export interface RuntimeTerminalSnapshot {
   state: string;
   terminal_id: string;
   updated_at: string;
+}
+export interface ChatAccessOption {
+  available: boolean;
+  mode: ChatAccessMode;
+  why?: string;
+}
+export interface ChatAccessView {
+  effective: ChatAccessMode;
+  mode: ChatAccessMode;
+  on_server?: boolean;
+  options: ChatAccessOption[];
+}
+export interface ChatContextCost {
+  basis: "actual" | "estimate" | "mixed";
+  current: ChatContextCostPeriod;
+  earlier?: ChatContextCostPeriod;
+  today_usd: number;
+  total_usd: number;
+  unpriced_calls: number;
+}
+export interface ChatContextCostPeriod {
+  apps?: string[];
+  cache_percent: number;
+  cache_saved_usd?: number;
+  calls: number;
+  from: string;
+  helper_usd: number;
+  models: ChatContextModelCost[];
+  providers: string[];
+  to: string;
+  tokens: ChatContextTokens;
+  total_usd: number;
+  unpriced_calls: number;
+}
+export interface ChatContextModelCost {
+  app?: string;
+  cache_saved_usd?: number;
+  calls: number;
+  model: string;
+  name?: string;
+  provider: string;
+  tokens: ChatContextTokens;
+  usd: number;
+}
+export interface ChatContextTokens {
+  cache_read: number;
+  cache_write: number;
+  new_input: number;
+  output: number;
+  thinking: number;
+}
+export interface ChatContextPart {
+  key: string;
+  label: string;
+  note?: string;
+  openable?: boolean;
+  tokens: number;
+}
+export interface ChatContextPartItem {
+  count?: number;
+  label: string;
+  text: string;
+  tokens: number;
+}
+export interface ChatContextPartResponse {
+  items: ChatContextPartItem[];
+  note?: string;
+}
+export interface ChatContextResponse {
+  context: ChatContextView;
+  error?: string;
+  message?: string;
+  starter_message?: string;
+}
+export interface ChatContextView {
+  access?: ChatAccessView;
+  can_compact: boolean;
+  can_new_chat: boolean;
+  claude_terminal?: ChatContextSwitch;
+  compact_early?: ChatContextSwitch;
+  compact_early_hint?: string;
+  cost?: ChatContextCost;
+  idle_compaction?: ChatContextSwitch;
+  idle_compaction_hint?: string;
+  limits?: ChatUsageLimit[];
+  limits_note?: string;
+  message_limit?: ChatMessageLimitView;
+  model_switch?: ChatModelSwitchView;
+  parts?: ChatContextPart[];
+  replies?: ChatRepliesView;
+  session_id: string;
+  switch_note?: string;
+  total_only?: boolean;
+  used_tokens?: number;
+  window_tokens?: number;
+  worker?: ChatWorkerView;
+}
+export interface ChatContextSwitch {
+  on: boolean;
+}
+export interface ChatUsageLimit {
+  label: string;
+  resets_at?: string;
+  used_percent: number;
+}
+export interface ChatMessageLimitView {
+  steps: number;
+  steps_only?: boolean;
+  turn?: ChatMessageLimitTurn;
+  usd: number;
+}
+export interface ChatMessageLimitTurn {
+  once?: boolean;
+  paused?: "usd" | "steps";
+  step_limit: number;
+  steps: number;
+  usd: number;
+  usd_limit: number;
+}
+export interface ChatModelSwitchView {
+  compact?: boolean;
+  error?: string;
+  label: string;
+  stage: "waiting" | "compacting" | "failed";
+}
+export interface ChatRepliesView {
+  goal_plan: boolean;
+  next_steps: boolean;
+  style: ChatReplyStyle;
+  styles: ChatReplyStyle[];
+  track_steps: boolean;
+  unrelated_task: ChatUnrelatedTask;
+  unrelated_tasks: ChatUnrelatedTask[];
+}
+export interface ChatWorkerView {
+  on: boolean;
+  parent: string;
 }
 export interface GetActiveSessionsResponse {
   active_sessions: ActiveSession[];

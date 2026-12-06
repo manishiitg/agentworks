@@ -143,6 +143,585 @@
       ],
       "type": "object"
     },
+    "ChatAccessMode": {
+      "enum": [
+        "project",
+        "auto_review"
+      ],
+      "title": "ChatAccessMode",
+      "type": "string"
+    },
+    "ChatAccessOption": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "mode": {
+          "$ref": "#/$defs/ChatAccessMode"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode",
+        "available"
+      ],
+      "type": "object"
+    },
+    "ChatAccessView": {
+      "additionalProperties": false,
+      "properties": {
+        "effective": {
+          "$ref": "#/$defs/ChatAccessMode"
+        },
+        "mode": {
+          "$ref": "#/$defs/ChatAccessMode"
+        },
+        "on_server": {
+          "type": "boolean"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/ChatAccessOption"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode",
+        "effective",
+        "options"
+      ],
+      "type": "object"
+    },
+    "ChatContextCost": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "enum": [
+            "actual",
+            "estimate",
+            "mixed"
+          ],
+          "type": "string"
+        },
+        "current": {
+          "$ref": "#/$defs/ChatContextCostPeriod"
+        },
+        "earlier": {
+          "$ref": "#/$defs/ChatContextCostPeriod"
+        },
+        "today_usd": {
+          "type": "number"
+        },
+        "total_usd": {
+          "type": "number"
+        },
+        "unpriced_calls": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total_usd",
+        "current",
+        "basis",
+        "unpriced_calls",
+        "today_usd"
+      ],
+      "type": "object"
+    },
+    "ChatContextCostPeriod": {
+      "additionalProperties": false,
+      "properties": {
+        "apps": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "cache_percent": {
+          "type": "integer"
+        },
+        "cache_saved_usd": {
+          "type": "number"
+        },
+        "calls": {
+          "type": "integer"
+        },
+        "from": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "helper_usd": {
+          "type": "number"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ChatContextModelCost"
+          },
+          "type": "array"
+        },
+        "providers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "to": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "tokens": {
+          "$ref": "#/$defs/ChatContextTokens"
+        },
+        "total_usd": {
+          "type": "number"
+        },
+        "unpriced_calls": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "providers",
+        "from",
+        "to",
+        "total_usd",
+        "helper_usd",
+        "calls",
+        "tokens",
+        "models",
+        "cache_percent",
+        "unpriced_calls"
+      ],
+      "type": "object"
+    },
+    "ChatContextModelCost": {
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "cache_saved_usd": {
+          "type": "number"
+        },
+        "calls": {
+          "type": "integer"
+        },
+        "model": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "tokens": {
+          "$ref": "#/$defs/ChatContextTokens"
+        },
+        "usd": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "model",
+        "provider",
+        "usd",
+        "calls",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "ChatContextPart": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "openable": {
+          "type": "boolean"
+        },
+        "tokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "ChatContextPartItem": {
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "label": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "label",
+        "text",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "ChatContextPartResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ChatContextPartItem"
+          },
+          "type": "array"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
+    "ChatContextResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "context": {
+          "$ref": "#/$defs/ChatContextView"
+        },
+        "error": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "starter_message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "context"
+      ],
+      "type": "object"
+    },
+    "ChatContextSwitch": {
+      "additionalProperties": false,
+      "properties": {
+        "on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "on"
+      ],
+      "type": "object"
+    },
+    "ChatContextTokens": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_read": {
+          "type": "integer"
+        },
+        "cache_write": {
+          "type": "integer"
+        },
+        "new_input": {
+          "type": "integer"
+        },
+        "output": {
+          "type": "integer"
+        },
+        "thinking": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "new_input",
+        "cache_read",
+        "cache_write",
+        "output",
+        "thinking"
+      ],
+      "type": "object"
+    },
+    "ChatContextView": {
+      "additionalProperties": false,
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/ChatAccessView"
+        },
+        "can_compact": {
+          "type": "boolean"
+        },
+        "can_new_chat": {
+          "type": "boolean"
+        },
+        "claude_terminal": {
+          "$ref": "#/$defs/ChatContextSwitch"
+        },
+        "compact_early": {
+          "$ref": "#/$defs/ChatContextSwitch"
+        },
+        "compact_early_hint": {
+          "type": "string"
+        },
+        "cost": {
+          "$ref": "#/$defs/ChatContextCost"
+        },
+        "idle_compaction": {
+          "$ref": "#/$defs/ChatContextSwitch"
+        },
+        "idle_compaction_hint": {
+          "type": "string"
+        },
+        "limits": {
+          "items": {
+            "$ref": "#/$defs/ChatUsageLimit"
+          },
+          "type": "array"
+        },
+        "limits_note": {
+          "type": "string"
+        },
+        "message_limit": {
+          "$ref": "#/$defs/ChatMessageLimitView"
+        },
+        "model_switch": {
+          "$ref": "#/$defs/ChatModelSwitchView"
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/$defs/ChatContextPart"
+          },
+          "type": "array"
+        },
+        "replies": {
+          "$ref": "#/$defs/ChatRepliesView"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "switch_note": {
+          "type": "string"
+        },
+        "total_only": {
+          "type": "boolean"
+        },
+        "used_tokens": {
+          "type": "integer"
+        },
+        "window_tokens": {
+          "type": "integer"
+        },
+        "worker": {
+          "$ref": "#/$defs/ChatWorkerView"
+        }
+      },
+      "required": [
+        "session_id",
+        "can_compact",
+        "can_new_chat"
+      ],
+      "type": "object"
+    },
+    "ChatMessageLimitTurn": {
+      "additionalProperties": false,
+      "properties": {
+        "once": {
+          "type": "boolean"
+        },
+        "paused": {
+          "enum": [
+            "usd",
+            "steps"
+          ],
+          "type": "string"
+        },
+        "step_limit": {
+          "type": "integer"
+        },
+        "steps": {
+          "type": "integer"
+        },
+        "usd": {
+          "type": "number"
+        },
+        "usd_limit": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "usd",
+        "steps",
+        "usd_limit",
+        "step_limit"
+      ],
+      "type": "object"
+    },
+    "ChatMessageLimitView": {
+      "additionalProperties": false,
+      "properties": {
+        "steps": {
+          "type": "integer"
+        },
+        "steps_only": {
+          "type": "boolean"
+        },
+        "turn": {
+          "$ref": "#/$defs/ChatMessageLimitTurn"
+        },
+        "usd": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "usd",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "ChatModelSwitchView": {
+      "additionalProperties": false,
+      "properties": {
+        "compact": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "stage": {
+          "enum": [
+            "waiting",
+            "compacting",
+            "failed"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "stage"
+      ],
+      "type": "object"
+    },
+    "ChatRepliesView": {
+      "additionalProperties": false,
+      "properties": {
+        "goal_plan": {
+          "type": "boolean"
+        },
+        "next_steps": {
+          "type": "boolean"
+        },
+        "style": {
+          "$ref": "#/$defs/ChatReplyStyle"
+        },
+        "styles": {
+          "items": {
+            "$ref": "#/$defs/ChatReplyStyle"
+          },
+          "type": "array"
+        },
+        "track_steps": {
+          "type": "boolean"
+        },
+        "unrelated_task": {
+          "$ref": "#/$defs/ChatUnrelatedTask"
+        },
+        "unrelated_tasks": {
+          "items": {
+            "$ref": "#/$defs/ChatUnrelatedTask"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "style",
+        "styles",
+        "next_steps",
+        "unrelated_task",
+        "unrelated_tasks",
+        "goal_plan",
+        "track_steps"
+      ],
+      "type": "object"
+    },
+    "ChatReplyStyle": {
+      "enum": [
+        "default",
+        "concise",
+        "explanatory",
+        "learning",
+        "proactive"
+      ],
+      "title": "ChatReplyStyle",
+      "type": "string"
+    },
+    "ChatUnrelatedTask": {
+      "enum": [
+        "ask",
+        "new_tab",
+        "here"
+      ],
+      "title": "ChatUnrelatedTask",
+      "type": "string"
+    },
+    "ChatUsageLimit": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "resets_at": {
+          "type": "string"
+        },
+        "used_percent": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "label",
+        "used_percent"
+      ],
+      "type": "object"
+    },
+    "ChatWorkerView": {
+      "additionalProperties": false,
+      "properties": {
+        "on": {
+          "type": "boolean"
+        },
+        "parent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "on",
+        "parent"
+      ],
+      "type": "object"
+    },
     "GetActiveSessionsResponse": {
       "additionalProperties": false,
       "properties": {
@@ -439,6 +1018,69 @@
     "background_snapshot": {
       "$ref": "#/$defs/RuntimeBackgroundSnapshot"
     },
+    "chat_access_mode": {
+      "$ref": "#/$defs/ChatAccessMode"
+    },
+    "chat_access_option": {
+      "$ref": "#/$defs/ChatAccessOption"
+    },
+    "chat_access_view": {
+      "$ref": "#/$defs/ChatAccessView"
+    },
+    "chat_context_cost": {
+      "$ref": "#/$defs/ChatContextCost"
+    },
+    "chat_context_cost_period": {
+      "$ref": "#/$defs/ChatContextCostPeriod"
+    },
+    "chat_context_model_cost": {
+      "$ref": "#/$defs/ChatContextModelCost"
+    },
+    "chat_context_part": {
+      "$ref": "#/$defs/ChatContextPart"
+    },
+    "chat_context_part_item": {
+      "$ref": "#/$defs/ChatContextPartItem"
+    },
+    "chat_context_part_response": {
+      "$ref": "#/$defs/ChatContextPartResponse"
+    },
+    "chat_context_response": {
+      "$ref": "#/$defs/ChatContextResponse"
+    },
+    "chat_context_switch": {
+      "$ref": "#/$defs/ChatContextSwitch"
+    },
+    "chat_context_tokens": {
+      "$ref": "#/$defs/ChatContextTokens"
+    },
+    "chat_context_view": {
+      "$ref": "#/$defs/ChatContextView"
+    },
+    "chat_message_limit_turn": {
+      "$ref": "#/$defs/ChatMessageLimitTurn"
+    },
+    "chat_message_limit_view": {
+      "$ref": "#/$defs/ChatMessageLimitView"
+    },
+    "chat_model_switch_view": {
+      "$ref": "#/$defs/ChatModelSwitchView"
+    },
+    "chat_replies_view": {
+      "$ref": "#/$defs/ChatRepliesView"
+    },
+    "chat_reply_style": {
+      "$ref": "#/$defs/ChatReplyStyle"
+    },
+    "chat_unrelated_task": {
+      "$ref": "#/$defs/ChatUnrelatedTask"
+    },
+    "chat_usage_limit": {
+      "$ref": "#/$defs/ChatUsageLimit"
+    },
+    "chat_worker_view": {
+      "$ref": "#/$defs/ChatWorkerView"
+    },
     "child_snapshot": {
       "$ref": "#/$defs/RuntimeChildSnapshot"
     },
@@ -478,7 +1120,28 @@
     "active_session",
     "get_active_sessions",
     "workflow_schedule_summary",
-    "header_summary"
+    "header_summary",
+    "chat_access_mode",
+    "chat_reply_style",
+    "chat_unrelated_task",
+    "chat_usage_limit",
+    "chat_context_switch",
+    "chat_access_option",
+    "chat_access_view",
+    "chat_replies_view",
+    "chat_message_limit_turn",
+    "chat_message_limit_view",
+    "chat_worker_view",
+    "chat_model_switch_view",
+    "chat_context_part",
+    "chat_context_part_item",
+    "chat_context_part_response",
+    "chat_context_tokens",
+    "chat_context_model_cost",
+    "chat_context_cost_period",
+    "chat_context_cost",
+    "chat_context_view",
+    "chat_context_response"
   ],
   "title": "SessionsSchema",
   "type": "object"

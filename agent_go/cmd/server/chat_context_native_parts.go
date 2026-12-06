@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
@@ -357,12 +358,7 @@ func (api *StreamingAPI) nativeChatSession(ctx context.Context, owner string, ta
 }
 
 // chatContextPartItem is one item behind a part of the Context pane's breakdown, with its text.
-type chatContextPartItem struct {
-	Label  string `json:"label"`
-	Text   string `json:"text"`
-	Tokens int    `json:"tokens"`
-	Count  int    `json:"count,omitempty"`
-}
+type chatContextPartItem = apicontract.ChatContextPartItem
 
 // chatContextPartTexts are the parts whose items a Claude Code chat's transcript holds.
 var chatContextPartTexts = map[string]bool{
@@ -397,9 +393,9 @@ func (api *StreamingAPI) handleChatContextPart(w http.ResponseWriter, r *http.Re
 	for _, item := range texts[key] {
 		items = append(items, chatContextPartItem{Label: item.Label, Text: item.Text, Tokens: max(1, item.Chars/charsPerToken), Count: item.Count})
 	}
-	out := map[string]any{"items": items}
+	out := apicontract.ChatContextPartResponse{Items: items}
 	if len(items) == 0 && key == claudecode.ContextPartSetup {
-		out["note"] = "This Claude Code version doesn't save its own rules and tools in the chat log, so only their size is known."
+		out.Note = "This Claude Code version doesn't save its own rules and tools in the chat log, so only their size is known."
 	}
 	writeAgentProfileJSON(w, http.StatusOK, out)
 }

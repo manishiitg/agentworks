@@ -14,6 +14,7 @@ import (
 	"time"
 
 	agent "github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentwrapper"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
@@ -63,15 +64,8 @@ func idleCompactEnabledFor(owner string) bool {
 	return !loadCompactionPreferences(context.Background(), owner).IdleOff
 }
 
-type chatUsageLimit struct {
-	Label       string  `json:"label"` // "5h", "7d"
-	UsedPercent float64 `json:"used_percent"`
-	ResetsAt    string  `json:"resets_at,omitempty"` // RFC3339; absent when the provider did not say
-}
-
-type chatContextSwitch struct {
-	On bool `json:"on"`
-}
+type chatUsageLimit = apicontract.ChatUsageLimit
+type chatContextSwitch = apicontract.ChatContextSwitch
 
 type chatContextView struct {
 	SessionID string `json:"session_id"`

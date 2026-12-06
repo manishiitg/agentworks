@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 )
 
 // TestActiveSessionWireContractMatches ensures every JSON-exported field on the
@@ -102,6 +103,46 @@ func TestActiveSessionWireContractMatches(t *testing.T) {
 	}
 	if string(serverJSON) != string(wireJSON) {
 		t.Fatalf("wire JSON mismatch:\nserver=%s\n  wire=%s", serverJSON, wireJSON)
+	}
+}
+
+// TestChatContextWireContractsMatch ensures chatContextView, its access/replies
+// views, and costledger.SessionCost* stay 1:1 on JSON tags with
+// pkg/apicontract/sessions.go.
+func TestChatContextWireContractsMatch(t *testing.T) {
+	assertWireStructFieldParity(t, "chatContextView", reflect.TypeOf(chatContextView{}), "apicontract.ChatContextView", reflect.TypeOf(apicontract.ChatContextView{}))
+	assertWireStructFieldParity(t, "chatAccessOption", reflect.TypeOf(chatAccessOption{}), "apicontract.ChatAccessOption", reflect.TypeOf(apicontract.ChatAccessOption{}))
+	assertWireStructFieldParity(t, "chatAccessView", reflect.TypeOf(chatAccessView{}), "apicontract.ChatAccessView", reflect.TypeOf(apicontract.ChatAccessView{}))
+	assertWireStructFieldParity(t, "chatRepliesView", reflect.TypeOf(chatRepliesView{}), "apicontract.ChatRepliesView", reflect.TypeOf(apicontract.ChatRepliesView{}))
+	assertWireStructFieldParity(t, "costledger.SessionTokens", reflect.TypeOf(costledger.SessionTokens{}), "apicontract.ChatContextTokens", reflect.TypeOf(apicontract.ChatContextTokens{}))
+	assertWireStructFieldParity(t, "costledger.SessionModelCost", reflect.TypeOf(costledger.SessionModelCost{}), "apicontract.ChatContextModelCost", reflect.TypeOf(apicontract.ChatContextModelCost{}))
+	assertWireStructFieldParity(t, "costledger.SessionCostPeriod", reflect.TypeOf(costledger.SessionCostPeriod{}), "apicontract.ChatContextCostPeriod", reflect.TypeOf(apicontract.ChatContextCostPeriod{}))
+	assertWireStructFieldParity(t, "costledger.SessionCost", reflect.TypeOf(costledger.SessionCost{}), "apicontract.ChatContextCost", reflect.TypeOf(apicontract.ChatContextCost{}))
+
+	now := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
+	sample := chatContextView{
+		SessionID:  "sess-ctx",
+		CanCompact: true,
+		CanNewChat: true,
+		Access:     &chatAccessView{Mode: "project", Effective: "project", Options: []chatAccessOption{{Mode: "project", Available: true}}},
+		Replies:    &chatRepliesView{Style: "default", Styles: []string{"default"}, NextSteps: true, UnrelatedTask: "ask", UnrelatedTasks: []string{"ask"}, GoalPlan: true, TrackSteps: true},
+		Worker:     &chatWorkerView{On: true, Parent: "Lead"},
+		Cost: &costledger.SessionCost{
+			TotalUSD: 1.25,
+			Basis:    "actual",
+			Current:  costledger.SessionCostPeriod{Providers: []string{"claude-code"}, From: now, To: now, TotalUSD: 1.25, Calls: 2, Models: []costledger.SessionModelCost{{Model: "claude", Provider: "claude-code", USD: 1.25, Calls: 2}}},
+		},
+	}
+	raw, err := json.Marshal(sample)
+	if err != nil {
+		t.Fatalf("marshal chatContextView: %v", err)
+	}
+	var roundTrip apicontract.ChatContextView
+	if err := json.Unmarshal(raw, &roundTrip); err != nil {
+		t.Fatalf("unmarshal into apicontract.ChatContextView: %v", err)
+	}
+	if roundTrip.SessionID != "sess-ctx" || roundTrip.Worker == nil || roundTrip.Worker.Parent != "Lead" || roundTrip.Cost == nil || roundTrip.Cost.TotalUSD != 1.25 {
+		t.Fatalf("unexpected ChatContextView round-trip: %+v", roundTrip)
 	}
 }
 

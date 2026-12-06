@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Switch after this reply (owner, 27 Nov): a model picked while the chat is busy waits for the reply instead of
@@ -32,12 +34,7 @@ type chatModelSwitchRequest struct {
 }
 
 // chatModelSwitchView is the pending switch in the chat's context view, or its last failure.
-type chatModelSwitchView struct {
-	Label   string `json:"label"`
-	Compact bool   `json:"compact,omitempty"`
-	Stage   string `json:"stage"` // waiting, compacting, failed
-	Error   string `json:"error,omitempty"`
-}
+type chatModelSwitchView = apicontract.ChatModelSwitchView
 
 type chatModelSwitchJob struct {
 	request chatModelSwitchRequest

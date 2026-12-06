@@ -10,6 +10,7 @@ import (
 	"time"
 
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
@@ -176,22 +177,8 @@ func (api *StreamingAPI) pauseMessageAtLimit(sessionID string, turn messageLimit
 func messageLimitUSDText(value float64) string { return fmt.Sprintf("$%.2f", value) }
 
 // chatMessageLimitView is the Mode menu's "Limit for each message" and the Context section's meters.
-type chatMessageLimitView struct {
-	USD       float64               `json:"usd"`
-	Steps     int                   `json:"steps"`
-	StepsOnly bool                  `json:"steps_only,omitempty"`
-	Turn      *chatMessageLimitTurn `json:"turn,omitempty"`
-}
-
-type chatMessageLimitTurn struct {
-	USD    float64 `json:"usd"`
-	Steps  int     `json:"steps"`
-	Paused string  `json:"paused,omitempty"`
-	// The limits this message runs under: the chat's own, or ⌥↵'s for this message (Once).
-	USDLimit  float64 `json:"usd_limit"`
-	StepLimit int     `json:"step_limit"`
-	Once      bool    `json:"once,omitempty"`
-}
+type chatMessageLimitView = apicontract.ChatMessageLimitView
+type chatMessageLimitTurn = apicontract.ChatMessageLimitTurn
 
 func chatMessageLimitViewFor(sessionID string, identity ProductAgentIdentity, stepsOnly bool) *chatMessageLimitView {
 	view := &chatMessageLimitView{USD: identity.MessageLimitUSD, Steps: identity.MessageLimitSteps, StepsOnly: stepsOnly}

@@ -20,6 +20,27 @@ import type {
 } from '../generated/chat-submit'
 import type {
   ActiveSession,
+  ChatAccessMode,
+  ChatAccessOption,
+  ChatAccessView,
+  ChatContextCost,
+  ChatContextCostPeriod,
+  ChatContextModelCost,
+  ChatContextPart,
+  ChatContextPartItem,
+  ChatContextPartResponse,
+  ChatContextResponse,
+  ChatContextSwitch,
+  ChatContextTokens,
+  ChatContextView,
+  ChatMessageLimitTurn,
+  ChatMessageLimitView,
+  ChatModelSwitchView,
+  ChatRepliesView,
+  ChatReplyStyle,
+  ChatUnrelatedTask,
+  ChatUsageLimit,
+  ChatWorkerView,
   GetActiveSessionsResponse,
   HeaderSummaryResponse,
   WorkflowScheduleSummary,
@@ -30,7 +51,28 @@ export type {
   AgentProfileChatRequest,
   AgentProfileConversationRequest,
   AgentProfileConversationResponse,
+  ChatAccessMode,
+  ChatAccessOption,
+  ChatAccessView,
+  ChatContextCost,
+  ChatContextCostPeriod,
+  ChatContextModelCost,
+  ChatContextPart,
+  ChatContextPartItem,
+  ChatContextPartResponse,
+  ChatContextResponse,
+  ChatContextSwitch,
+  ChatContextTokens,
+  ChatContextView,
   ChatDeliveryMode,
+  ChatMessageLimitTurn,
+  ChatMessageLimitView,
+  ChatModelSwitchView,
+  ChatRepliesView,
+  ChatReplyStyle,
+  ChatUnrelatedTask,
+  ChatUsageLimit,
+  ChatWorkerView,
   CodingAgentQuestionAnswerInput,
   CodingAgentQuestionAnswerRequest,
   CodingAgentQuestionAnswerResponse,
@@ -213,158 +255,7 @@ export interface AgentProfileChatModel {
   display_label?: string
 }
 
-/** One chat's context and its context options (PLAT-872-71). Absent switches are not offered for this chat. */
-export interface ChatContextView {
-  session_id: string
-  used_tokens?: number
-  window_tokens?: number
-  limits?: { label: string; used_percent: number; resets_at?: string }[]
-  /** Why limits is empty, when the account's provider said (e.g. a Muse account on an API key). */
-  limits_note?: string
-  idle_compaction?: { on: boolean }
-  idle_compaction_hint?: string
-  /** On: a reply that ends with the chat over 400K tokens is followed by a compaction. Off unless turned on. */
-  compact_early?: { on: boolean }
-  /** Set for a long chat: picking another model first offers to compact (the server's words). */
-  switch_note?: string
-  /** A model change waiting for this chat's reply to finish (switch after this reply); failed says why it did not happen. */
-  model_switch?: { label: string; compact?: boolean; stage: 'waiting' | 'compacting' | 'failed'; error?: string }
-  compact_early_hint?: string
-  /** A Claude chat only: on runs Claude Code as the native terminal (the AgentWorks mod drives it), off as the chat view. */
-  claude_terminal?: { on: boolean }
-  /** The chat's access mode menu: what its coding agent can reach and who approves its actions (#3885). */
-  access?: ChatAccessView
-  /** How this chat's agent writes replies and whether it offers the summary and next-steps card (every coding app). */
-  replies?: ChatRepliesView
-  /** Limit for each message (#4897): absent when this chat cannot have one. */
-  message_limit?: ChatMessageLimitView
-  /** A chat under another chat: on sends its questions to that parent chat instead of the person (worker chats). */
-  worker?: { on: boolean; parent: string }
-  /** This chat's own Git branch folders, when its agent started any. */
-  can_compact: boolean
-  /** "New chat": this tab starts a new conversation; the current one moves to its earlier chats. */
-  can_new_chat: boolean
-  /** What this chat and its helper agents have cost so far; absent when nothing is recorded. */
-  cost?: ChatContextCost
-  /** A coding agent's own CLI runs this chat: it reports its total context, not what fills it. */
-  total_only?: boolean
-  parts?: ChatContextPart[]
-}
-
-/** This chat's limit for each message and what the current (or last) message has used. 0 means no limit. */
-export interface ChatMessageLimitView {
-  usd: number
-  steps: number
-  /** Subscription chats cost nothing extra: only the step limit applies. */
-  steps_only?: boolean
-  /** The current or last message: what it spent and how many steps it took; paused says which limit stopped it. */
-  turn?: {
-    usd: number; steps: number; paused?: 'usd' | 'steps'
-    /** The limits this message runs under: the chat's own, or ⌥↵'s for this message only (once). */
-    usd_limit: number; step_limit: number; once?: boolean
-  }
-}
-
-/** The chat's mode: project (Auto, works without asking) or auto_review (the coding app's reviewer approves). Reach is the project's access. */
-export type ChatAccessMode = 'project' | 'auto_review'
-
-export interface ChatAccessView {
-  /** The saved choice; effective is what the next message gets with this coding app on this computer. */
-  mode: ChatAccessMode
-  effective: ChatAccessMode
-  options: { mode: ChatAccessMode; available: boolean; why?: string }[]
-  /** On a server every mode stays inside the chat's folders. */
-  on_server?: boolean
-}
-
-export type ChatReplyStyle = 'default' | 'concise' | 'explanatory' | 'learning' | 'proactive'
-
-/** The person's Replies settings, one choice for all their chats. */
-export interface ChatRepliesView {
-  style: ChatReplyStyle
-  styles: ChatReplyStyle[]
-  next_steps: boolean
-  /** When the person asks here for unrelated work: ask them, open a new tab, or do it here. */
-  unrelated_task?: ChatUnrelatedTask
-  unrelated_tasks?: ChatUnrelatedTask[]
-  /** Suggest Goal or Plan first: the next-steps card may offer Start as goal and Plan first for big work. */
-  goal_plan?: boolean
-  /** Track steps: for longer work the agent keeps a to-do list, pinned above the message box. */
-  track_steps?: boolean
-}
-
-export type ChatUnrelatedTask = 'ask' | 'new_tab' | 'here'
-
-/** One estimated slice of what fills a chat's context (about four characters to a token). */
-export interface ChatContextPart {
-  key: string
-  label: string
-  tokens: number
-  /** Why this part matters, when people can act on it (e.g. instructions sent more than once). */
-  note?: string
-  /** The pane can open this part to list its items with their text (getChatContextPart). */
-  openable?: boolean
-}
-
-/** One item behind a part of the context: a tool, a skill, an instruction file, a kind of reminder. */
-export interface ChatContextPartItem {
-  label: string
-  text: string
-  tokens: number
-  /** How many times it was added, when more than once. */
-  count?: number
-}
-
-/** Tokens by kind; new_input excludes input read from or written to the cache. */
-export interface ChatContextTokens {
-  new_input: number
-  cache_read: number
-  cache_write: number
-  output: number
-  thinking: number
-}
-
-export interface ChatContextModelCost {
-  model: string
-  /** The model's display name, e.g. Claude Opus 5.5. */
-  name?: string
-  provider: string
-  /** The app's display name, e.g. Claude or Codex. */
-  app?: string
-  usd: number
-  calls: number
-  tokens: ChatContextTokens
-  cache_saved_usd?: number
-}
-
-/** A chat's spend while it ran on one app; the server splits at the last move to another app. */
-export interface ChatContextCostPeriod {
-  providers: string[]
-  apps?: string[]
-  from: string
-  to: string
-  total_usd: number
-  helper_usd: number
-  calls: number
-  tokens: ChatContextTokens
-  models: ChatContextModelCost[]
-  cache_percent: number
-  /** What cache reads saved against list prices; absent when no model has a known price. */
-  cache_saved_usd?: number
-  unpriced_calls?: number
-}
-
-export interface ChatContextCost {
-  /** The whole chat, every period. */
-  total_usd: number
-  current: ChatContextCostPeriod
-  earlier?: ChatContextCostPeriod
-  /** actual: the provider's own figure; estimate: subscription equivalent; mixed: both. */
-  basis: 'actual' | 'estimate' | 'mixed'
-  unpriced_calls: number
-  /** Priced spend since local midnight. */
-  today_usd?: number
-}
+/** One chat's context and its context options (PLAT-872-71): generated from agent_go/pkg/apicontract/sessions.go. */
 
 /** Effective caller-owned runtime resolved by the server for one chat. */
 export interface AgentProfileEffectiveChatModel extends AgentProfileChatModel {
