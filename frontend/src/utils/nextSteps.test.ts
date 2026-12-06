@@ -59,3 +59,42 @@ it('hides an earlier reply card when a provisional user message sits before a la
   // A newer durable turn after an older provisional still shows the newer reply's card.
   expect(currentNextStepsEvent([provisionalUser, durableUser('u2', 25), lateCompletion('c2', reply)])?.id).toBe('c2')
 })
+
+it('parses the final ```next block and keeps prose intact when a reply contains two blocks (#6053)', () => {
+  const multi = [
+    'First pass answer.',
+    '',
+    '```next',
+    '{"summary":"Pass 1 summary.","question":"Old question?","options":["Old A","Old B"]}',
+    '```',
+    '',
+    'Follow-up check confirmed.',
+    '',
+    '```next',
+    '{"summary":"Pass 2 summary.","question":"Ready to run?","options":["Yes, run it","Wait"]}',
+    '```',
+  ].join('\n')
+
+  expect(parseNextSteps(multi)).toEqual({
+    summary: 'Pass 2 summary.',
+    question: 'Ready to run?',
+    options: [{ text: 'Yes, run it' }, { text: 'Wait' }],
+  })
+  expect(stripNextSteps(multi)).toBe('First pass answer.\n\nFollow-up check confirmed.')
+
+  // Closed first block plus a still-streaming second block hides both while keeping prose.
+  const streamingSecond = [
+    'First pass answer.',
+    '',
+    '```next',
+    '{"summary":"Pass 1","question":"Old?","options":["A"]}',
+    '```',
+    '',
+    'Follow-up check confirmed.',
+    '',
+    '```next',
+    '{"summary":"Still writ',
+  ].join('\n')
+  expect(stripNextSteps(streamingSecond)).toBe('First pass answer.\n\nFollow-up check confirmed.')
+  expect(parseNextSteps(streamingSecond)).toBeUndefined()
+})
