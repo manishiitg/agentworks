@@ -215,10 +215,12 @@ type ReplyWait struct {
 	TargetID     string `json:"target_id"`
 	ThreadID     string `json:"thread_id,omitempty"`
 	SentID       string `json:"sent_id,omitempty"`
+	SinceTS      string `json:"since_ts,omitempty"`
 	Link         string `json:"link,omitempty"`
 	Label        string `json:"label,omitempty"`
 	Preview      string `json:"preview,omitempty"`
-	ExpiresAt    int64  `json:"expires_at"`
+	ExpiresAt    int64  `json:"expires_at,omitempty"`
+	Ongoing      bool   `json:"ongoing,omitempty"`
 	AutoReply    bool   `json:"auto_reply,omitempty"`
 }
 
@@ -329,8 +331,11 @@ func (c Config) Validate() error {
 			return errors.New("choose a supported reply wait source")
 		}
 		if w.Source == ReplySourceSlack {
-			if !slackChannel.MatchString(w.TargetID) || !slackTS.MatchString(w.ThreadID) || !slackTS.MatchString(w.SentID) {
-				return errors.New("choose a sent Slack message (channel and message time)")
+			if !slackChannel.MatchString(w.TargetID) {
+				return errors.New("choose a Slack DM, channel, or thread to watch")
+			}
+			if (w.ThreadID != "" && !slackTS.MatchString(w.ThreadID)) || (w.SentID != "" && !slackTS.MatchString(w.SentID)) || (w.SinceTS != "" && !slackTS.MatchString(w.SinceTS)) {
+				return errors.New("choose a valid Slack message or thread time")
 			}
 			if strings.TrimSpace(w.ConnectionID) == "" || len(w.ConnectionID) > 200 || strings.ContainsAny(w.ConnectionID, "/\\\x00\r\n ") {
 				return errors.New("save the Slack account that sent the message")
@@ -341,10 +346,10 @@ func (c Config) Validate() error {
 		} else if strings.TrimSpace(w.TargetID) == "" || len(w.TargetID) > 300 || strings.ContainsAny(w.TargetID, "\x00\r\n") {
 			return errors.New("choose the thread or issue to wait on")
 		}
-		if len(w.ConnectionID) > 200 || len(w.ThreadID) > 300 || len(w.SentID) > 300 || strings.ContainsAny(w.ConnectionID+w.ThreadID+w.SentID, "/\\\x00\r\n ") {
+		if len(w.ConnectionID) > 200 || len(w.ThreadID) > 300 || len(w.SentID) > 300 || len(w.SinceTS) > 300 || strings.ContainsAny(w.ConnectionID+w.ThreadID+w.SentID+w.SinceTS, "/\\\x00\r\n ") {
 			return errors.New("invalid reply wait connection or message identifier")
 		}
-		if w.ExpiresAt <= 0 || len(w.Link) > 2048 || len(w.Label) > 200 || len(w.Preview) > 300 {
+		if (!w.Ongoing && w.ExpiresAt <= 0) || (w.Ongoing && w.ExpiresAt != 0) || len(w.Link) > 2048 || len(w.Label) > 200 || len(w.Preview) > 300 {
 			return errors.New("set when to stop waiting for replies")
 		}
 		if c.CheckMode != "" && c.CheckMode != "schedule" || c.EmailSource != "" || len(c.Secrets) != 0 || c.Script != "" || c.Once || c.Target.Kind != "agent" || c.Target.ChatID == "" || c.Target.ChatID == "new" {

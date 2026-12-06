@@ -3,7 +3,7 @@ import { TID } from '../../testids'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud, Eye, FolderInput, GitFork, Loader2, MailOpen, Pencil, SquareTerminal, Trash2, Webhook, Workflow, Wrench, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud, Eye, FolderInput, GitFork, Loader2, MailOpen, MessageSquare, Pencil, SquareTerminal, Trash2, Webhook, Workflow, Wrench, X } from 'lucide-react'
 import { create } from 'zustand'
 import { useChatStore } from '../../stores/useChatStore'
 import { AGENT_KEY, AgentPlaceMark, enabledAgentAutomations } from './AgentIcon'
@@ -18,6 +18,9 @@ import { codingProviderName } from '../../utils/codingProviderName'
 import type { TeamTabSetup } from '../../products/work/teamApi'
 import type { ActiveSessionInfo } from '../../services/api-types'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
+import { useSessionSlackWaits } from './ReplySlackWaits'
+import { SlackWatchPicker } from './SlackWatchPicker'
+import { slackWaitShortLabel } from '../../utils/slackWaits'
 
 // A Crew agent's details (owner, 4 Nov, tab option B): the tab strip shows names only; hovering a name deliberately (1 second, or a
 // long press on touch) opens one card, and the open tab's purpose sits in one line at the top of its chat.
@@ -58,6 +61,8 @@ export interface AgentCardInfo {
   onAddAutomation?: () => void
   /** Your own agent in a project on the server: it can be made a bot (#4545). */
   bot?: { workspace: string; agentKey: string; ask?: (message: string) => void }
+  /** Owner's project agent: allows 1-click Slack DM/thread watching from the agent header menu (#5963). */
+  slackWatch?: { projectId: string; sessionId?: string; chatId?: string }
 }
 
 /** The open tab's agent, for the purpose line above its chat; the tab strip sets it. */
@@ -123,10 +128,14 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
   const [botFirst, setBotFirst] = useState(false)
   const anchor = useRef<HTMLSpanElement>(null)
   const box = useRef<HTMLDivElement>(null)
-  const [at, setAt] = useState<{ top: number; left: number; view: 'details' | 'automations' | 'sharing' } | null>(null)
+  const [at, setAt] = useState<{ top: number; left: number; view: 'details' | 'automations' | 'sharing' | 'slack' } | null>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const activeTabId = useChatStore(state => state.activeTabId)
+  // Only poll Slack watches for the active clickable header card, never sidebar hover cards.
+  const slackWatchSessionId = clickToOpen && info?.slackWatch && !info.owner ? (info.slackWatch.sessionId || '') : ''
+  const { waits: allSlackWaits, refresh: refreshSlackWaits } = useSessionSlackWaits(slackWatchSessionId)
+  const activeSlackWaits = allSlackWaits.filter(w => w.reply_wait?.source === 'slack' && w.enabled && !w.completed_at)
   const dismiss = useCallback(() => {
     window.clearTimeout(timer.current)
     agentHoverCooldownUntil = Date.now() + 3000
@@ -164,7 +173,7 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
   const enabled = enabledAgentAutomations(info.setup)
   const shareInfo = shareShortcut && !info.owner ? describeAgentShare(info.teamShare) ?? (info.onlyMe ? onlyMeShare : null) : null
   const bot = info.setup?.bot
-  const open = (view: 'details' | 'automations' | 'sharing' = 'details', onBot = false) => {
+  const open = (view: 'details' | 'automations' | 'sharing' | 'slack' = 'details', onBot = false) => {
     const rect = anchor.current?.getBoundingClientRect()
     if (!rect) return
     setAutomationsOpen(false)
@@ -214,6 +223,28 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
         }}>
         <AgentShareIcon info={shareInfo} className="h-3.5 w-3.5 shrink-0" />
       </button>}
+      {automationShortcut && activeSlackWaits.length > 0 && info.slackWatch && (() => {
+        const hasError = activeSlackWaits.some(w => w.last_status === 'error')
+        const hasOngoing = activeSlackWaits.some(w => w.reply_wait?.ongoing)
+        const pillLabel = hasError
+          ? 'Paused'
+          : activeSlackWaits.length === 1
+            ? slackWaitShortLabel(activeSlackWaits[0])
+            : `${activeSlackWaits.length} Slack`
+        const pillTone = hasError
+          ? 'bg-destructive/10 text-destructive hover:bg-destructive/15'
+          : hasOngoing
+            ? 'bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300'
+            : 'bg-primary/10 text-primary hover:bg-primary/15'
+        return <button type="button" data-testid="agent-header-slack-pill" aria-label={`Watching Slack: ${pillLabel}`} aria-expanded={at?.view === 'slack'} aria-haspopup="dialog"
+          title={activeSlackWaits.map(w => `${slackWaitShortLabel(w)}${w.reply_wait?.ongoing ? ' · Keep watching' : ''}`).join('\n')}
+          className={`inline-flex h-7 max-w-44 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:px-2 ${pillTone}`}
+          onClick={event => {
+            event.stopPropagation()
+            trigger.current = event.currentTarget
+            if (at?.view === 'slack') dismiss(); else open('slack')
+          }}><MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{pillLabel}</span></button>
+      })()}
       {automationShortcut && enabled.length > 0 && <button type="button" aria-label={`${enabled.length} enabled automation${enabled.length === 1 ? '' : 's'}`} aria-expanded={at?.view === 'automations'} aria-haspopup="dialog"
         title={enabled.map(item => `${item.kind}: ${item.name} · ${item.line}`).join('\n')}
         className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md bg-primary/10 px-1.5 text-xs font-medium text-primary hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:px-2"
@@ -232,12 +263,26 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
         }}><BotAvatar bot={{ ...bot, name: info.name }} className="h-4 w-4 text-[10px]" />{bot.functions ? `Bot · ${bot.functions}` : 'Bot'}</button>}
     </span>
     {at && createPortal(<>{sheet && <div ref={backdrop} aria-hidden="true" className="fixed inset-0 z-[100] bg-black/40" onClick={event => { event.stopPropagation(); dismiss() }} />}
-    <div ref={box} tabIndex={clickToOpen ? -1 : undefined} role="dialog" aria-label={at.view === 'automations' ? `Automations for ${info.name}` : at.view === 'sharing' ? `Sharing for ${info.name}` : info.name} style={sheet ? undefined : { top: at.top, left: at.left }} onClick={event => event.stopPropagation()}
+    <div ref={box} tabIndex={clickToOpen ? -1 : undefined} role="dialog" aria-label={at.view === 'automations' ? `Automations for ${info.name}` : at.view === 'sharing' ? `Sharing for ${info.name}` : at.view === 'slack' ? `Watch Slack for ${info.name}` : info.name} style={sheet ? undefined : { top: at.top, left: at.left }} onClick={event => event.stopPropagation()}
       onPointerEnter={() => window.clearTimeout(timer.current)} onPointerLeave={event => { if (!clickToOpen && event.pointerType === 'mouse') later(200, dismiss) }}
       className={sheet
         ? 'fixed inset-x-0 bottom-0 z-[100] max-h-[80dvh] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] text-sm shadow-lg'
         : 'fixed z-[100] max-h-[80vh] w-[min(28rem,calc(100vw-16px))] overflow-y-auto rounded-2xl border border-border bg-popover p-3 text-xs shadow-lg'}>
-      {at.view === 'automations' ? <>
+      {at.view === 'slack' && info.slackWatch ? <>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <p className="min-w-0 flex-1 truncate text-sm font-semibold">Watch Slack</p>
+          {close('Close Watch Slack')}
+        </div>
+        <SlackWatchPicker
+          projectId={info.slackWatch.projectId}
+          sessionId={info.slackWatch.sessionId}
+          chatId={info.slackWatch.chatId}
+          agentName={info.name}
+          activeWaits={allSlackWaits}
+          onChanged={refreshSlackWaits}
+          onClose={dismiss}
+        />
+      </> : at.view === 'automations' ? <>
         <div className="flex items-center justify-between gap-2">
           <p className="text-sm font-semibold">Automations</p>
           {close('Close automations')}
@@ -277,6 +322,28 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
           {automationsOpen && <AgentAutomationList items={info.setup?.automations ?? []} empty="Nothing starts this agent on its own yet." explain />}
           {addAutomation}
         </div>)}
+      {clickToOpen && info.slackWatch && !info.owner && (
+        <AgentDetailSection
+          title="Watch Slack"
+          value={activeSlackWaits.length === 0 ? 'None' : activeSlackWaits.length === 1 ? slackWaitShortLabel(activeSlackWaits[0]) : `${activeSlackWaits.length} watching`}
+          aside={activeSlackWaits.length > 0 && (
+            <span
+              aria-hidden="true"
+              className={`h-2 w-2 shrink-0 rounded-full ${activeSlackWaits.some(w => w.last_status === 'error') ? 'bg-destructive' : activeSlackWaits.some(w => w.reply_wait?.ongoing) ? 'bg-emerald-500' : 'bg-primary'}`}
+            />
+          )}
+        >
+          <SlackWatchPicker
+            projectId={info.slackWatch.projectId}
+            sessionId={info.slackWatch.sessionId}
+            chatId={info.slackWatch.chatId}
+            agentName={info.name}
+            activeWaits={allSlackWaits}
+            onChanged={refreshSlackWaits}
+            onClose={dismiss}
+          />
+        </AgentDetailSection>
+      )}
       {((!shareShortcut && actions?.forkTo) || actions?.continueOnline || actions?.terminal || onRename || (clickToOpen && (actions?.fork || actions?.forkToProject || actions?.rename || actions?.setSidebarHidden || info.onRemove)) || (shareShortcut && !shareInfo && info.sharing) || (!info.sharing && info.onSharing)) && (() => {
         const menuRow = 'flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground/90 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-70 max-md:min-h-10 max-md:text-sm'
         const hasUpperAction = Boolean((!shareShortcut && actions?.forkTo) || actions?.continueOnline || (clickToOpen && (actions?.fork || actions?.forkToProject)) || actions?.terminal || onRename || (clickToOpen && actions?.rename) || (clickToOpen && actions?.setSidebarHidden) || (shareShortcut && !shareInfo && info.sharing) || (!info.sharing && info.onSharing))

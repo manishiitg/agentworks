@@ -188,6 +188,9 @@ func (c *conditionService) current(ctx context.Context, job productScheduleJob, 
 }
 
 func (c *conditionService) poll(ctx context.Context, job productScheduleJob, source string, scheduledFor time.Time) (string, error) {
+	if replyWaitShouldStepDownSkip(job, source, time.Now()) {
+		return "", productschedule.ErrSkip
+	}
 	if source == "cron" {
 		select {
 		case <-time.After(time.Duration(rand.Int63n(int64(conditionStartJitter)))):

@@ -19,12 +19,14 @@ import (
 // [REPLY_WAIT] logging. Each app plugs in as a small adapter that reads its own JSON API.
 
 const (
-	replyWaitDefaultLimit = 3 * time.Hour
-	replyWaitMaxLimit     = 14 * 24 * time.Hour
-	replyWaitMaxReplies   = 10
-	replyWaitReplyBytes   = 600
-	replyWaitPayloadBytes = 7000
-	replyWaitMaxSeenIDs   = 500
+	replyWaitDefaultLimit         = 3 * time.Hour
+	replyWaitMaxLimit             = 14 * 24 * time.Hour
+	replyWaitOngoingStepDownAfter = 24 * time.Hour
+	replyWaitOngoingStepDownEvery = 5 * time.Minute
+	replyWaitMaxReplies           = 10
+	replyWaitReplyBytes           = 600
+	replyWaitPayloadBytes         = 7000
+	replyWaitMaxSeenIDs           = 500
 )
 
 // replyWaitState is persisted in the Watcher engine between checks.
@@ -60,9 +62,11 @@ type replyWaitSpec struct {
 	Revision        string
 	TargetKey       string // hashed with item IDs to build stable event IDs (e.g. channel_id, thread_id, file_id)
 	SentID          string // sent message/comment ID; cursor starts here when OrderedByCursor is true
+	SinceTS         string // initial cursor when watching without sending first (SentID == "")
 	Label           string
 	Link            string
 	ExpiresAt       int64
+	Ongoing         bool
 	AutoReply       bool
 	OrderedByCursor bool
 	EventKind       string // e.g. "slack_replies", "reply_wait_updates"
@@ -137,8 +141,12 @@ func replyWaitPoll(
 			return res, err
 		}
 	}
-	if spec.OrderedByCursor && (state.Cursor == "" || (spec.SentID != "" && state.Cursor < spec.SentID)) {
-		state.Cursor = spec.SentID
+	initialCursor := spec.SentID
+	if initialCursor == "" {
+		initialCursor = spec.SinceTS
+	}
+	if spec.OrderedByCursor && (state.Cursor == "" || (initialCursor != "" && state.Cursor < initialCursor)) {
+		state.Cursor = initialCursor
 	}
 	if ownerUID != "" {
 		state.OwnerUID = ownerUID
@@ -176,6 +184,10 @@ func replyWaitPoll(
 		ruleField = "reply_rule"
 	}
 
+	waitEnds := "ongoing"
+	if !spec.Ongoing && spec.ExpiresAt > 0 {
+		waitEnds = time.Unix(spec.ExpiresAt, 0).UTC().Format(time.RFC3339)
+	}
 	payloadOf := func(list []map[string]interface{}) map[string]interface{} {
 		p := map[string]interface{}{
 			"kind":           eventKind,
@@ -186,7 +198,8 @@ func replyWaitPoll(
 			"replies_so_far": state.Delivered + len(list),
 			"watch_id":       spec.WatchID,
 			"stop_with":      fmt.Sprintf(`automations action=update scope=watcher id=%s expected_revision=%s trigger={"enabled":false}`, spec.WatchID, spec.Revision),
-			"wait_ends":      time.Unix(spec.ExpiresAt, 0).UTC().Format(time.RFC3339),
+			"wait_ends":      waitEnds,
+			"ongoing":        spec.Ongoing,
 			"auto_reply":     spec.AutoReply,
 			ruleField:        spec.ReplyRule,
 		}
@@ -298,7 +311,7 @@ func replyWaitPoll(
 		}
 	}
 
-	if now.Unix() >= spec.ExpiresAt {
+	if !spec.Ongoing && spec.ExpiresAt > 0 && now.Unix() >= spec.ExpiresAt {
 		res.Expired = true
 		res.Out.Done = true
 		note := spec.ExpiredNote
@@ -358,14 +371,15 @@ func (c *conditionService) prepareReplyWait(ctx context.Context, job productSche
 	w.TargetID = strings.TrimSpace(w.TargetID)
 	w.ThreadID = strings.TrimSpace(w.ThreadID)
 	w.SentID = strings.TrimSpace(w.SentID)
-	if w.Source == conditiontrigger.ReplySourceSlack && w.ThreadID == "" {
+	w.SinceTS = strings.TrimSpace(w.SinceTS)
+	if w.Source == conditiontrigger.ReplySourceSlack && w.ThreadID == "" && w.SentID != "" {
 		w.ThreadID = w.SentID
 	}
 
 	prepareSource := func(existing *conditiontrigger.Config) error {
 		switch w.Source {
 		case conditiontrigger.ReplySourceSlack:
-			return c.prepareSlackReplyWait(cfg)
+			return c.prepareSlackReplyWait(ctx, job, cfg)
 		case conditiontrigger.ReplySourceGitHubIssue:
 			return c.prepareGitHubIssueReplyWait(ctx, job, cfg, existing)
 		default:
@@ -373,17 +387,32 @@ func (c *conditionService) prepareReplyWait(ctx context.Context, job productSche
 		}
 	}
 
+	now := time.Now()
 	if prior != nil {
 		if old := prior.EffectiveReplyWait(); old != nil {
+			if w.ConnectionID == "" {
+				w.ConnectionID = old.ConnectionID
+			}
 			if w.Source != old.Source || w.TargetID != old.TargetID || w.ThreadID != old.ThreadID || w.SentID != old.SentID || w.ConnectionID != old.ConnectionID || cfg.Target.ChatID != prior.Target.ChatID {
 				return fmt.Errorf("start a new wait to watch another %s item or chat", sourceLabel)
 			}
-			w.ChatKey, w.SessionID, w.Link = old.ChatKey, old.SessionID, old.Link
+			w.ChatKey, w.SessionID, w.Link, w.SinceTS = old.ChatKey, old.SessionID, old.Link, old.SinceTS
 			if w.Preview == "" {
 				w.Preview = old.Preview
 			}
-			if w.ExpiresAt == 0 {
-				w.ExpiresAt = old.ExpiresAt
+			if w.Label == "" {
+				w.Label = old.Label
+			}
+			if w.Ongoing {
+				w.ExpiresAt = 0
+			} else if w.ExpiresAt == 0 {
+				if old.ExpiresAt > 0 {
+					w.ExpiresAt = old.ExpiresAt
+				} else {
+					w.ExpiresAt = now.Add(replyWaitDefaultLimit).Unix()
+				}
+			} else if w.ExpiresAt > now.Add(replyWaitMaxLimit).Unix() {
+				return fmt.Errorf("a %s reply wait lasts at most 14 days", sourceLabel)
 			}
 			if err := prepareSource(prior); err != nil {
 				return err
@@ -392,12 +421,18 @@ func (c *conditionService) prepareReplyWait(ctx context.Context, job productSche
 		}
 	}
 
-	now := time.Now()
-	if w.ExpiresAt == 0 {
-		w.ExpiresAt = now.Add(replyWaitDefaultLimit).Unix()
+	if w.Ongoing {
+		w.ExpiresAt = 0
+	} else {
+		if w.ExpiresAt == 0 {
+			w.ExpiresAt = now.Add(replyWaitDefaultLimit).Unix()
+		}
+		if w.ExpiresAt > now.Add(replyWaitMaxLimit).Unix() {
+			return fmt.Errorf("a %s reply wait lasts at most 14 days", sourceLabel)
+		}
 	}
-	if w.ExpiresAt > now.Add(replyWaitMaxLimit).Unix() {
-		return fmt.Errorf("a %s reply wait lasts at most 14 days", sourceLabel)
+	if w.Source == conditiontrigger.ReplySourceSlack && w.SentID == "" && w.SinceTS == "" {
+		w.SinceTS = fmt.Sprintf("%d.%06d", now.Unix(), now.Nanosecond()/1000)
 	}
 	key, session, err := c.bindNativeWatchChat(ctx, job, cfg.Target.ChatID)
 	if err != nil {
@@ -408,6 +443,28 @@ func (c *conditionService) prepareReplyWait(ctx context.Context, job productSche
 		return err
 	}
 	return cfg.Validate()
+}
+
+// replyWaitShouldStepDownSkip slows ongoing reply waits from 1-minute to 5-minute cron checks
+// after 24 hours, avoiding unnecessary API calls while keeping manual checks immediate (#5963).
+func replyWaitShouldStepDownSkip(job productScheduleJob, source string, now time.Time) bool {
+	if source != "cron" || job.Schedule.Condition == nil {
+		return false
+	}
+	w := job.Schedule.Condition.EffectiveReplyWait()
+	if w == nil || !w.Ongoing {
+		return false
+	}
+	createdAt, err := time.Parse(time.RFC3339, strings.TrimSpace(job.Schedule.CreatedAt))
+	if err != nil || now.Sub(createdAt) < replyWaitOngoingStepDownAfter {
+		return false
+	}
+	logOnChange("reply_wait_cadence:"+job.Schedule.ID, "[REPLY_WAIT] source=%s event=cadence_stepdown watch=%s project=%s interval=5m age_hours=%d", w.Source, job.Schedule.ID, job.ProjectID, int(now.Sub(createdAt)/time.Hour))
+	lastRun, err := time.Parse(time.RFC3339, strings.TrimSpace(job.State.LastRunAt))
+	if err != nil {
+		return false
+	}
+	return now.Sub(lastRun) < replyWaitOngoingStepDownEvery-15*time.Second
 }
 
 func (c *conditionService) runReplyWait(ctx context.Context, job productScheduleJob, cfg conditiontrigger.Config, raw json.RawMessage) ([]byte, error) {

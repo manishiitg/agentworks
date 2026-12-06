@@ -214,6 +214,7 @@ var productWebhookConfigMu sync.Mutex
 
 func ProductWebhookRoutes(router *mux.Router, svc *ProjectActionDispatcher) {
 	router.HandleFunc("/condition-triggers", svc.conditionHTTP).Methods("GET", "POST")
+	router.HandleFunc("/condition-triggers/slack-targets", svc.conditionSlackTargetsHTTP).Methods("GET")
 	router.HandleFunc("/condition-triggers/{id}/history", svc.conditionHTTP).Methods("GET")
 	router.HandleFunc("/product-webhooks", svc.listProductWebhooks).Methods("GET")
 	router.HandleFunc("/product-webhooks", svc.saveProductWebhook).Methods("POST")

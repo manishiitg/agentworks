@@ -331,6 +331,14 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
         // Bots live on the server (#4545); the server checks the agent is yours.
         bot: !isLocalDeployment() && canControl(tab) && tab.metadata?.agentProfileWorkspace && tab.metadata?.agentProfileConversationKey
           ? { workspace: tab.metadata.agentProfileWorkspace, agentKey: tab.metadata.agentProfileConversationKey, ask: (message: string) => { sendToTab(tab.tabId, message) } } : undefined,
+        // Owner's project agents can watch Slack DMs/threads directly from the header menu (#5963).
+        slackWatch: surface === 'work' && placeProject && canControl(tab)
+          ? (() => {
+            const key = sideChatKey(tab)
+            const chatId = key && key.includes(':chat:') ? key.slice(key.lastIndexOf(':chat:') + 6) : undefined
+            return { projectId: placeProject, sessionId: tab.sessionId || listedFor(tab)?.session_id || undefined, chatId }
+          })()
+          : undefined,
       },
     }
   }

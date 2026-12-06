@@ -11,12 +11,37 @@ export type ReplyWaitConfig = {
   target_id: string
   thread_id?: string
   sent_id?: string
+  since_ts?: string
   link?: string
   label?: string
   preview?: string
-  expires_at: number
+  expires_at?: number
+  ongoing?: boolean
   auto_reply?: boolean
 }
+
+export interface SlackPickerTarget {
+  kind: 'dm' | 'group_dm' | 'thread' | 'channel'
+  channel_id: string
+  thread_ts?: string
+  label: string
+  channel_name?: string
+  preview?: string
+  link?: string
+}
+
+export interface SlackPickerResponse {
+  connected: boolean
+  reason?: string
+  owner_name?: string
+  error?: string
+  connection_id?: string
+  team_name?: string
+  resolved?: SlackPickerTarget
+  targets: SlackPickerTarget[]
+}
+
+export const CONDITION_TRIGGERS_CHANGED_EVENT = 'agentworks:condition-triggers-changed'
 
 export interface ConditionTrigger {
   github_pr?: { chat_key?: string; session_id?: string; repository: string; number: number; mode: 'checks' | 'deployment' | 'autofix' | 'ready'; worktree?: string; branch?: string; login?: string }
@@ -71,11 +96,14 @@ onChatIdentityInvalidate(() => { triggerListCache.clear() })
 export function invalidateConditionTriggersCache(projectId?: string) {
   if (!projectId) {
     triggerListCache.clear()
-    return
+  } else {
+    const needle = `\x00${projectId}\x00`
+    for (const key of Array.from(triggerListCache.keys())) {
+      if (key.includes(needle)) triggerListCache.delete(key)
+    }
   }
-  const needle = `\x00${projectId}\x00`
-  for (const key of Array.from(triggerListCache.keys())) {
-    if (key.includes(needle)) triggerListCache.delete(key)
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(CONDITION_TRIGGERS_CHANGED_EVENT, { detail: { projectId } }))
   }
 }
 
@@ -108,9 +136,61 @@ export const conditionTriggersApi = {
   /** Wait for replies on a Slack thread or GitHub issue again, bound to this chat (X-Session-ID). */
   waitReplies: (projectId: string, sessionId: string, wait: ReplyWaitConfig) => {
     const base = config()
-    const { source, connection_id, target_id, thread_id, sent_id, link, label, preview } = wait
+    const { source, connection_id, target_id, thread_id, sent_id, link, label, preview, ongoing } = wait
     const name = source === 'slack' ? `Slack replies: ${label || 'a Slack message'}` : `${label || 'Reply wait'}`
-    return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `reply-wait-again:${source}:${target_id}:${sent_id || ''}:${Date.now()}`, trigger: { name, reply_wait: { source, connection_id, target_id, thread_id, sent_id, link, label, ...(preview ? { preview } : {}) }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => { invalidateConditionTriggersCache(projectId); return r.data })
+    return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `reply-wait-again:${source}:${target_id}:${sent_id || thread_id || ''}:${Date.now()}`, trigger: { name, reply_wait: { source, connection_id, target_id, ...(thread_id ? { thread_id } : {}), ...(sent_id ? { sent_id } : {}), link, label, ...(preview ? { preview } : {}), ...(ongoing ? { ongoing: true } : {}) }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => { invalidateConditionTriggersCache(projectId); return r.data })
+  },
+  /** List the project owner's recent Slack DMs/channels or resolve a pasted Slack archive URL (#5963). */
+  listSlackTargets: (projectId: string, query?: string): Promise<SlackPickerResponse> =>
+    axios.get<SlackPickerResponse>('/api/condition-triggers/slack-targets', {
+      ...config(),
+      params: { project_id: projectId, ...(query?.trim() ? { q: query.trim() } : {}) },
+    }).then(r => r.data),
+  /** Assign an agent chat to watch a Slack DM, group DM, channel, or thread (#5963). */
+  watchSlack: (
+    projectId: string,
+    opts: {
+      sessionId?: string
+      chatId?: string
+      target: { channel_id: string; thread_ts?: string; label?: string; link?: string; preview?: string }
+      connectionId?: string
+      durationSeconds?: number
+      ongoing?: boolean
+      autoReply?: boolean
+    },
+  ) => {
+    const base = config()
+    const headers = opts.sessionId ? { ...base.headers, 'X-Session-ID': opts.sessionId } : base.headers
+    const replyWait: Record<string, unknown> = {
+      source: 'slack',
+      target_id: opts.target.channel_id,
+      ...(opts.connectionId ? { connection_id: opts.connectionId } : {}),
+      ...(opts.target.thread_ts ? { thread_ts: undefined, thread_id: opts.target.thread_ts } : {}),
+      ...(opts.target.label ? { label: opts.target.label } : {}),
+      ...(opts.target.link ? { link: opts.target.link } : {}),
+      ...(opts.target.preview ? { preview: opts.target.preview } : {}),
+      ...(opts.ongoing
+        ? { ongoing: true }
+        : opts.durationSeconds && opts.durationSeconds > 0
+          ? { expires_at: Math.floor(Date.now() / 1000) + opts.durationSeconds }
+          : {}),
+      ...(opts.autoReply ? { auto_reply: true } : {}),
+    }
+    delete replyWait.thread_ts
+    const target: Record<string, unknown> = { kind: 'agent' }
+    if (!opts.sessionId && opts.chatId) target.chat_id = opts.chatId
+    const label = opts.target.label || opts.target.channel_id
+    return axios.post(
+      '/api/condition-triggers',
+      {
+        project_id: projectId,
+        profile_id: 'work',
+        action: 'create',
+        request_id: `slack-watch:${opts.target.channel_id}:${opts.target.thread_ts || 'all'}:${Date.now()}`,
+        trigger: { name: `Watch Slack: ${label}`, reply_wait: replyWait, target },
+      },
+      { ...base, headers },
+    ).then(r => { invalidateConditionTriggersCache(projectId); return r.data })
   },
   history: (projectId: string, id: string, profileId = 'work') => axios.get<ConditionHistory>(`/api/condition-triggers/${encodeURIComponent(id)}/history`, { ...config(), params: { project_id: projectId, profile_id: profileId } }).then(r => r.data),
 }

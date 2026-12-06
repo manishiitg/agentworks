@@ -13,8 +13,8 @@ import { EditMessageButton, EditResendEditor, MessageEditContext, type MessageEd
 import { replyFileChangesByMessage, replyPullRequestsByMessage, replyReviewOutcomeByMessage } from '../utils/replyFileChanges'
 import { ReplyReviewOutcome } from './chat/ReplyReviewOutcome'
 import { ReplyLinkedPullRequests } from './chat/ReplyLinkedPullRequests'
-import { ReplySlackWaits, useSessionSlackWaits } from './chat/ReplySlackWaits'
-import { slackWaitsByReply } from '../utils/slackWaits'
+import { ReplySlackReadOffers, ReplySlackWaits, useSessionSlackWaits } from './chat/ReplySlackWaits'
+import { slackReadTargetsByReply, slackWaitsByReply } from '../utils/slackWaits'
 import { TranscriptFind } from './chat/TranscriptFind'
 import { ChatTurnRail } from './chat/ChatTurnRail'
 import {
@@ -1716,6 +1716,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const slackSessionId = useMemo(() => terminal?.session_id || [...(events ?? [])].reverse().find(event => event.session_id)?.session_id || '', [terminal?.session_id, events])
   const { waits: slackWaits, refresh: refreshSlackWaits } = useSessionSlackWaits(slackSessionId)
   const slackWaitRows = useMemo(() => slackWaitsByReply(items.flatMap(item => item.kind === 'event' && isAgentResponseEvent(item.event) && item.event.id ? [{ id: item.event.id, timestamp: item.event.timestamp, session_id: item.event.session_id }] : []), slackWaits, slackSessionId), [items, slackWaits, slackSessionId])
+  const slackReadOfferRows = useMemo(() => slackReadTargetsByReply(events ?? [], replyIds, slackWaits, slackSessionId), [events, replyIds, slackWaits, slackSessionId])
   // Retry belongs to the latest human turn, never an older failed message
   // after the user has continued the conversation.
   const retryItem = useMemo(() => [...items].reverse().find(item =>
@@ -2198,6 +2199,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           const linkedPRs = origins.map(id => linkedPullRequests.get(id)).find(Boolean)
           const reviewOutcome = origins.map(id => reviewOutcomes.get(id)).find(Boolean)
           const slackWaitsHere = item.kind === 'event' && item.event.id ? slackWaitRows.get(item.event.id) : undefined
+          const slackReadOffersHere = item.kind === 'event' ? origins.map(id => slackReadOfferRows.get(id)).find(Boolean) : undefined
           const replySessionId = item.kind === 'event' ? item.event.session_id || terminal?.session_id || '' : ''
           const displayedBody = (
             <SearchMatchContext.Provider value={match}>
@@ -2216,6 +2218,13 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
                   waits={slackWaitsHere}
                   sessionId={slackSessionId}
                   onChange={refreshSlackWaits}
+                />
+              )}
+              {slackReadOffersHere && (
+                <ReplySlackReadOffers
+                  offers={slackReadOffersHere}
+                  sessionId={slackSessionId}
+                  onStarted={refreshSlackWaits}
                 />
               )}
               {reviewOutcome && <ReplyReviewOutcome outcome={reviewOutcome} />}

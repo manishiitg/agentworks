@@ -1,7 +1,7 @@
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronRight, MoreHorizontal, Search, Wrench, X } from 'lucide-react'
+import { ChevronRight, MessageSquare, MoreHorizontal, Search, Wrench, X } from 'lucide-react'
 import { AgentActionsMenu, useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { AgentMark, latestTime } from '../chat/AgentIcon'
 import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
@@ -20,6 +20,7 @@ import { sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarGroupHeaderC
 import { AgentRowLine, PersonInitial, agentRowThemeProps } from './SidebarAgentRowLine'
 import { useProjectActiveWatches } from './SidebarWatchMarks'
 import type { SessionActiveWatches } from '../../utils/slackWaits'
+import { SlackWatchModal } from '../chat/SlackWatchPicker'
 
 // The phone drawer closes once something is opened from it.
 const closeDrawer = () => window.dispatchEvent(new Event('close-app-sidebar'))
@@ -134,6 +135,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   const [groupPickingTarget, setGroupPickingTarget] = useState('')
   const [moveAgentDialog, setMoveAgentDialog] = useState<{ agent: CrewAgentRow; target: CrewAgentRow; makeWorker: boolean; busy?: boolean; error?: string } | null>(null)
   const [moveGroupDialog, setMoveGroupDialog] = useState<{ group: string; target: CrewAgentRow; makeWorker: boolean; busy?: boolean; error?: string } | null>(null)
+  const [slackWatchAgent, setSlackWatchAgent] = useState<{ agent: CrewAgentRow; sessionId?: string; chatId?: string } | null>(null)
   const [failed, setFailed] = useState('')
   const [forkFailed, setForkFailed] = useState<{ message: string; retry: () => void } | null>(null)
   // The Team tab's one server reading: each agent's availability and every person, by account, with their name.
@@ -395,6 +397,11 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
       onNestGroup={editable && agent.key ? groupName => { requestNestGroupUnder(groupName, agent) } : undefined}
       nestTargets={nestTargets}
       onNestUnder={editable ? target => { requestNestUnder(agent, target) } : undefined}
+      onWatchSlack={editable && !agent.ownerId ? () => {
+        const sid = tabSessions[agent.tabId] || agent.sessionId
+        const chatId = agent.key && agent.key.includes(':chat:') ? agent.key.slice(agent.key.lastIndexOf(':chat:') + 6) : undefined
+        setSlackWatchAgent({ agent, sessionId: sid, chatId })
+      } : undefined}
       onSelect={agent.onOpen ? () => agent.onOpen?.() : agent.ownerId && agent.key ? () => { openTeammateAgent(projectId, agent.key!, agent.ownerId); closeDrawer() } : onSelect || openAgent} />
   }
   // An agent and the forks under it; the arrow folds its forks (with a count and a dot while folded).
@@ -555,6 +562,15 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
       {showHidden && hidden.map(agent => 'tabId' in agent ? row(agent, false) : closedRow(agent))}
     </SidebarHiddenAgents>
     <OwnTerminalAgents projectId={projectId} connection={connectionId} nested />
+    {editable && slackWatchAgent && (
+      <SlackWatchModal
+        projectId={projectId}
+        sessionId={slackWatchAgent.sessionId}
+        chatId={slackWatchAgent.chatId}
+        agentName={slackWatchAgent.agent.name}
+        onClose={() => setSlackWatchAgent(null)}
+      />
+    )}
     {editable && moveAgentDialog && (() => {
       const { agent, target, makeWorker, busy, error } = moveAgentDialog
       const confirmMove = async () => {
@@ -654,7 +670,7 @@ function rowDropMode(clientY: number, rect: { top: number; height: number }, can
   return canReorder ? 'before' : null
 }
 
-function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, active, dragging, onDrag, draggingGroup, onDragGroupEnd, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
+function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, active, dragging, onDrag, draggingGroup, onDragGroupEnd, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder, onWatchSlack }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void; onWatchSlack?: () => void }) {
   const state = useSidebarAgentState(projectId, agent)
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
   const tabLastActivity = useChatStore(store => {
@@ -693,7 +709,7 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
   const canDropGroup = Boolean(editable && draggingGroup && targetKey && (groupNestCheck.ok || groupNestCheck.reason))
   const canDrop = canDropAgent || canDropGroup
   const hasNestMenu = Boolean(editable && nestTargets?.length && onNestUnder)
-  const hasActions = editable && (canMarkUnread || Boolean(groupMenu) || hasNestMenu || Boolean(agent.info?.onRemove) || Boolean(actions && (actions.fork || actions.forkToProject || actions.rename || actions.moveUp || actions.moveDown || actions.setSidebarHidden)))
+  const hasActions = editable && (canMarkUnread || Boolean(groupMenu) || hasNestMenu || Boolean(onWatchSlack) || Boolean(agent.info?.onRemove) || Boolean(actions && (actions.fork || actions.forkToProject || actions.rename || actions.moveUp || actions.moveDown || actions.setSidebarHidden)))
   const activeDrag = Boolean((dragging && dragging !== targetKey) || draggingGroup)
   const dropClass = !activeDrag || !dropState.mode ? ''
     : dropState.mode === 'before' ? 'border-t-2 border-primary bg-primary/10'
@@ -758,6 +774,12 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
         {hasNestMenu && <div className="mb-0.5 border-b border-border pb-0.5">
           <button type="button" role="menuitem" className={`${menuItem} justify-between`} onClick={() => setPickingParent(true)}>
             <span>Move under…</span><ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0 text-muted-foreground" />
+          </button>
+        </div>}
+        {onWatchSlack && <div className="mb-0.5 border-b border-border pb-0.5">
+          <button type="button" role="menuitem" data-testid="sidebar-watch-slack" className={menuItem} onClick={() => { setMenu(false); onWatchSlack() }}>
+            <MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span>Watch Slack…</span>
           </button>
         </div>}
         <AgentActionsMenu name={agent.name} actions={actions || {}} sidebarHidden={agent.sidebarHidden} onMarkUnread={canMarkUnread ? () => markUnread(agent.tabId) : undefined} onRemove={agent.info?.onRemove} onDone={() => setMenu(false)} />

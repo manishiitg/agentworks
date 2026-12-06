@@ -6,8 +6,8 @@ import type { ConditionTrigger } from '../../api/conditionTriggers'
 import { slackWaitsByReply, slackWaitStatus, slackWaitWhere } from '../../utils/slackWaits'
 import { ReplySlackWaits } from './ReplySlackWaits'
 
-const api = vi.hoisted(() => ({ manage: vi.fn().mockResolvedValue({}), waitReplies: vi.fn().mockResolvedValue({}), list: vi.fn() }))
-vi.mock('../../api/conditionTriggers', () => ({ conditionTriggersApi: api }))
+const api = vi.hoisted(() => ({ manage: vi.fn().mockResolvedValue({}), waitReplies: vi.fn().mockResolvedValue({}), watchSlack: vi.fn().mockResolvedValue({}), list: vi.fn() }))
+vi.mock('../../api/conditionTriggers', () => ({ conditionTriggersApi: api, CONDITION_TRIGGERS_CHANGED_EVENT: 'agentworks:condition-triggers-changed' }))
 vi.mock('../../stores/useChatStore', () => ({ useChatStore: (select: (s: unknown) => unknown) => select({ chatTabs: { chat: { sessionId: 'chat-1', metadata: { agentProfileId: 'work', agentProfileProjectId: 'project-1' } } } }) }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -168,4 +168,25 @@ it('opens duration picker from the status pill and extends Slack and GitHub issu
   const issueExpires = api.manage.mock.calls[0][3].reply_wait.expires_at as number
   expect(issueExpires).toBeGreaterThanOrEqual(nowSec + 14 * 24 * 3600 - 120)
   expect(issueExpires).toBeLessThanOrEqual(nowSec + 14 * 24 * 3600)
+})
+
+it('supports switching a Slack wait to Keep watching (ongoing) and renders ongoing status (#5963)', async () => {
+  const onChange = vi.fn()
+  let view = await render([wait()], onChange)
+  await act(async () => (view.querySelector('[data-testid="slack-wait-status"]') as HTMLButtonElement).click())
+  const ongoingBtn = view.querySelector('[data-testid="slack-wait-extend-ongoing"]') as HTMLButtonElement
+  expect(ongoingBtn).not.toBeNull()
+  expect(ongoingBtn.textContent).toContain('Keep watching')
+  await act(async () => ongoingBtn.click())
+  expect(api.manage).toHaveBeenCalledWith(
+    'project-1',
+    'update',
+    'cond-1',
+    { reply_wait: expect.objectContaining({ source: 'slack', target_id: 'C0CHAN0001', ongoing: true, expires_at: 0 }) },
+    'rev-1',
+    'work',
+  )
+  host?.remove()
+  view = await render([wait({ reply_wait: { ...wait().reply_wait!, ongoing: true, expires_at: 0 } })])
+  expect(view.querySelector('[data-testid="slack-wait-status"]')?.textContent).toBe('Watching · ongoing')
 })
