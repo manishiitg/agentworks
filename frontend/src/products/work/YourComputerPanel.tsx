@@ -281,7 +281,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     setBusy(true); setError('')
     try {
       await desktopRequest<{ message?: string }>(`/${encodeURIComponent(via)}/crew-sync/${encodeURIComponent(projectId)}`, 'POST', { action })
-      teamChanged()
+      teamChanged(projectId)
       return true
     }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'It did not finish. Your work is kept.'); return false }

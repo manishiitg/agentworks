@@ -163,13 +163,65 @@ export type TeamClash = { path: string; source: string; winning_revision: number
 export type TeamEvent = { path: string; kind: string; revision: number; author: string; time: string }
 export const teamError = (e: unknown) => e instanceof Error ? e.message : 'Could not open the shared folder. Try again.'
 
-// A Team read the server refused (403) is a steady answer, not an outage (#3760): every Team read is answered from
-// here for ten minutes, or until a Team change on this page, instead of asking the server again on each refresh.
-const teamRefusals = new Map<string, { at: number; error: unknown }>()
-const TEAM_REFUSAL_WAIT = 10 * 60_000
-if (typeof window !== 'undefined') window.addEventListener('agentworks:team-updated', () => teamRefusals.clear())
+// Server-decided steady 403 refusal reasons (#5871): stop polling that endpoint for that
+// project instead of re-asking on a timer. Transient 403s (such as team_read_failed) stay
+// retryable and never stop polling.
+export const STEADY_TEAM_REFUSAL_REASONS = new Set([
+  'not_team_project',
+  'not_team_member',
+  'owner_inactive',
+  'owner_mismatch',
+  'account_mismatch',
+])
+
+export type TeamUpdatedDetail = { own?: boolean; project?: string }
+
+export function teamUpdateMatchesProject(event: Event, ...projects: Array<string | undefined>): boolean {
+  const detail = (event as CustomEvent<TeamUpdatedDetail | undefined>).detail
+  if (!detail?.project) return true
+  return projects.some(project => Boolean(project) && project === detail.project)
+}
+
+export function isSteadyTeamRefusal(cause: unknown): boolean {
+  const { status, reason } = teamFailure(cause)
+  return status === 403 && STEADY_TEAM_REFUSAL_REASONS.has(reason)
+}
+
+// Endpoints whose server already returned a steady 403 refusal for this identity + project
+// (#5871). No TTL cache: stays stopped until a matching/unscoped team-updated event, an
+// explicit retry(), or chat identity invalidation.
+const stoppedTeamReads = new Map<string, { project: string; localProject?: string; error: unknown }>()
+const stoppedOnlineProjects = new Map<string, { project: string; peer: string }>()
+
+function clearStoppedForProjects(...projects: Array<string | undefined>) {
+  const wanted = new Set(projects.filter((project): project is string => Boolean(project)))
+  if (!wanted.size) {
+    stoppedTeamReads.clear()
+    stoppedOnlineProjects.clear()
+    return
+  }
+  for (const [key, entry] of stoppedTeamReads) {
+    if (wanted.has(entry.project) || (entry.localProject && wanted.has(entry.localProject))) {
+      stoppedTeamReads.delete(key)
+    }
+  }
+  for (const [key, entry] of stoppedOnlineProjects) {
+    if (wanted.has(entry.project) || wanted.has(entry.peer)) {
+      stoppedOnlineProjects.delete(key)
+    }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('agentworks:team-updated', event => {
+    const project = (event as CustomEvent<TeamUpdatedDetail | undefined>).detail?.project
+    if (project) clearStoppedForProjects(project)
+    else clearStoppedForProjects()
+  })
+}
 onChatIdentityInvalidate(() => {
-  teamRefusals.clear()
+  stoppedTeamReads.clear()
+  stoppedOnlineProjects.clear()
   onlineProjectsSeen.clear()
   teamSideChatsRefusedUntil.clear()
 })
@@ -178,15 +230,16 @@ export async function teamRequest<T>(target: TeamTarget, suffix = '', method = '
   const identity = captureChatIdentity()
   const route = `/api/crew-teams/${encodeURIComponent(target.project)}${suffix}${suffix && target.folderId ? `${suffix.includes('?') ? '&' : '?'}folder_id=${encodeURIComponent(target.folderId)}` : ''}`
   const read = method === 'GET' ? `${identity}\x00${target.connection || ''}\x00${route.split('?')[0]}` : ''
-  const refused = read ? teamRefusals.get(read) : undefined
-  if (refused && Date.now() - refused.at < TEAM_REFUSAL_WAIT) throw refused.error
+  const stopped = read ? stoppedTeamReads.get(read) : undefined
+  if (stopped) throw stopped.error
   try {
     const data = await teamFetch<T>(target, route, method, body, raw, signal)
-    if (read) teamRefusals.delete(read)
+    if (read) stoppedTeamReads.delete(read)
     return data
   } catch (error) {
-    const failed = error as { status?: number; response?: { status?: number } }
-    if (read && isChatIdentityCurrent(identity) && (failed?.status ?? failed?.response?.status) === 403) teamRefusals.set(read, { at: Date.now(), error })
+    if (read && isChatIdentityCurrent(identity) && isSteadyTeamRefusal(error)) {
+      stoppedTeamReads.set(read, { project: target.project, localProject: target.localProject, error })
+    }
     throw error
   }
 }
@@ -200,7 +253,14 @@ async function teamFetch<T>(target: TeamTarget, route: string, method: string, b
     signal, method, headers: { Authorization: `Bearer ${getAuthToken() || ''}`, 'Content-Type': raw ? 'application/octet-stream' : 'application/json' },
     ...(body === undefined ? {} : { body: typeof body === 'string' || body instanceof Blob ? body : JSON.stringify(body) }),
   })
-  if (!response.ok) { const data = await response.json().catch(() => null); throw Object.assign(new Error(data?.error?.message || (typeof data?.error === 'string' ? data.error : '') || 'The shared folder is unavailable. Check your Team access.'), { code: data?.error?.code as string | undefined, status: response.status }) }
+  if (!response.ok) {
+    const data = await response.json().catch(() => null)
+    const errObj = typeof data?.error === 'object' && data?.error ? data.error as { code?: string; reason?: string; message?: string } : undefined
+    throw Object.assign(
+      new Error(errObj?.message || (typeof data?.error === 'string' ? data.error : '') || 'The shared folder is unavailable. Check your Team access.'),
+      { code: errObj?.code, reason: errObj?.reason, status: response.status },
+    )
+  }
   return (response.status === 204 ? '' : raw === 'blob' ? await response.blob() : raw ? await response.text() : await response.json()) as T
 }
 
@@ -261,7 +321,7 @@ export async function readTeamTabState(target: TeamTarget): Promise<TeamTabState
 // One read of the Team tab per Crew for the whole page (the Team tab, the left menu, tabs, watching lines): every
 // screen shares it. Live notices coalesce into a visible refresh at most every 15 s: the server sends one when a teammate's agent starts or
 // stops and when the Team changes, and relays it to Macs (crew_team_push.go). The existing 60 s fallback covers missed notices.
-type TabEntry = { state: TeamTabState; listeners: Set<(state: TeamTabState) => void>; load: () => Promise<void>; stop: () => void }
+type TabEntry = { state: TeamTabState; listeners: Set<(state: TeamTabState) => void>; load: () => Promise<void>; retry: () => void; stop: () => void; stoppedOnRefusal: boolean }
 const tabCache = new Map<string, TabEntry>()
 
 function watchTeamTab(project: string, key: string, workspace: string, listener: (state: TeamTabState) => void) {
@@ -272,7 +332,13 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
     let reading = false
     let again = false
     let last = ''
-    const created: TabEntry = { state: { error: '' }, listeners: new Set(), load: async () => {}, stop: () => {} }
+    let lastTargetProject: string | undefined
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined
+    let timer: number | undefined
+    let unlive: (() => void) | undefined
+    let polling = false
+    let lastRead = 0
+    const created: TabEntry = { state: { error: '' }, listeners: new Set(), load: async () => {}, retry: () => {}, stop: () => {}, stoppedOnRefusal: false }
     const publish = (state: TeamTabState) => {
       const text = JSON.stringify(state)
       if (text === last) return
@@ -280,16 +346,40 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
       created.state = state
       created.listeners.forEach(notify => notify(state))
     }
+    const reload = () => {
+      if (created.stoppedOnRefusal || refreshTimer || document.hidden) return
+      const delay = Math.max(0, lastRead + 15000 - Date.now())
+      refreshTimer = setTimeout(() => { refreshTimer = undefined; void created.load() }, delay)
+    }
+    const stopPolling = () => {
+      if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = undefined }
+      if (!polling) return
+      polling = false
+      document.removeEventListener('visibilitychange', reload)
+      if (timer !== undefined) { window.clearInterval(timer); timer = undefined }
+      unlive?.()
+      unlive = undefined
+    }
+    const startPolling = () => {
+      if (polling) return
+      polling = true
+      timer = window.setInterval(() => { if (!document.hidden) reload() }, 60000)
+      document.addEventListener('visibilitychange', reload)
+      unlive = liveFeed.subscribe(['crew_panel', 'sessions', 'schedules'], null, reload, project)
+    }
     created.load = async () => {
       if (reading || document.hidden) return
       lastRead = Date.now()
       reading = true
       try {
         const target = await teamTarget(project, workspace)
+        lastTargetProject = target?.project
         if (!target) {
           // An unpaired Mac still owns its schedules. Read only setup marks locally;
           // keep Team unbound so this never offers local sharing controls.
           const local = await teamRequest<TeamTabView>({ project }, '/tab')
+          created.stoppedOnRefusal = false
+          startPolling()
           publish({ unbound: true, localSetups: Object.fromEntries((local?.agents || []).filter(agent => agent.mine && agent.setup).map(agent => [agent.tab, agent.setup!])), error: '' })
         }
         else {
@@ -297,43 +387,54 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
             readTeamTabState(target),
             target.localProject ? teamRequest<TeamTabView>({ project: target.localProject }, '/tab').catch(() => undefined) : Promise.resolve(undefined),
           ])
+          created.stoppedOnRefusal = false
+          startPolling()
           const localSetups = local?.agents?.length
             ? Object.fromEntries(local.agents.filter(agent => agent.mine && agent.setup).map(agent => [agent.tab, agent.setup!]))
             : undefined
           publish(localSetups ? { ...remote, localSetups } : remote)
         }
       } catch (e) {
+        if (isSteadyTeamRefusal(e)) {
+          created.stoppedOnRefusal = true
+          stopPolling()
+        }
         publish({ ...created.state, error: teamError(e) })
       }
       reading = false
       // A save landed while this read was out: read once more so the screen shows it.
-      if (again) { again = false; void created.load() }
+      if (again && !created.stoppedOnRefusal) { again = false; void created.load() }
+      else again = false
     }
-    let refreshTimer: ReturnType<typeof setTimeout> | undefined
-    let lastRead = 0
-    const reload = () => {
-      if (refreshTimer || document.hidden) return
-      const delay = Math.max(0, lastRead + 15000 - Date.now())
-      refreshTimer = setTimeout(() => { refreshTimer = undefined; void created.load() }, delay)
+    created.retry = () => {
+      created.stoppedOnRefusal = false
+      clearStoppedForProjects(project, lastTargetProject)
+      startPolling()
+      void created.load()
     }
-    const timer = window.setInterval(() => { if (!document.hidden) reload() }, 60000)
-    document.addEventListener('visibilitychange', reload)
     // The person's own change (saveTeam and the like) shows at once; other notices wait for the shared window.
     const teamUpdated = (event: Event) => {
-      if (!(event as CustomEvent<{ own?: boolean }>).detail?.own) return reload()
-      clearTimeout(refreshTimer); refreshTimer = undefined
+      if (!teamUpdateMatchesProject(event, project, lastTargetProject)) return
+      const wasStopped = created.stoppedOnRefusal
+      if (wasStopped) {
+        created.stoppedOnRefusal = false
+        clearStoppedForProjects(project, lastTargetProject)
+        startPolling()
+      }
+      if (!wasStopped && !(event as CustomEvent<TeamUpdatedDetail | undefined>).detail?.own) return reload()
+      if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = undefined }
       if (reading) again = true
       else void created.load()
     }
+    startPolling()
     window.addEventListener('agentworks:team-updated', teamUpdated)
-    const unlive = liveFeed.subscribe(['crew_panel', 'sessions', 'schedules'], null, reload, project)
-    created.stop = () => { document.removeEventListener('visibilitychange', reload); clearTimeout(refreshTimer); window.clearInterval(timer); window.removeEventListener('agentworks:team-updated', teamUpdated); unlive() }
+    created.stop = () => { stopPolling(); window.removeEventListener('agentworks:team-updated', teamUpdated) }
     tabCache.set(key, created)
     entry = created
     void created.load()
   }
   const watched = entry
-  const retryErrored = watched.listeners.size > 0 && Boolean(watched.state.error)
+  const retryErrored = watched.listeners.size > 0 && Boolean(watched.state.error) && !watched.stoppedOnRefusal
   watched.listeners.add(listener)
   listener(watched.state)
   if (retryErrored) void watched.load()
@@ -356,7 +457,11 @@ export function useTeamTab(project?: string, connection?: string): TeamTabState 
     return watchTeamTab(project, key, source, state => setLoaded({ key, state }))
   }, [project, source, user, key])
   // Try again is the person asking: it forgets remembered refusals so the server answers afresh (#3790).
-  const retry = useCallback(() => { teamRefusals.clear(); void tabCache.get(key)?.load() }, [key])
+  const retry = useCallback(() => {
+    const existing = tabCache.get(key)
+    if (existing) existing.retry()
+    else clearStoppedForProjects(project)
+  }, [key, project])
   return { ...(loaded?.key === key ? loaded.state : { error: '' }), retry }
 }
 
@@ -396,14 +501,14 @@ export function useTeamTabs(projects: ReadonlyArray<{ id: string; connectionId?:
 export function createOnlineAgent(target: TeamTarget, projectId: string, name: string): Promise<{ chat_id?: string; name?: string }> {
   return teamRequest(target, '/online-agent', 'POST', { project_id: projectId, name })
 }
-export const teamChanged = () => window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true } }))
+export const teamChanged = (project?: string) => window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, ...(project ? { project } : {}) } }))
 const changed = teamChanged
 
 export async function saveTeam(target: TeamTarget, team: Team): Promise<Team> {
   const saved = target.connection && target.localProject
     ? await desktopRequest<Team>(`/${encodeURIComponent(target.connection)}/crew-teams/${encodeURIComponent(target.localProject)}`, 'PUT', team)
     : await teamRequest<Team>(target, '', 'PUT', team)
-  changed()
+  changed(target.localProject || target.project)
   return saved
 }
 
@@ -411,11 +516,18 @@ export async function saveTeam(target: TeamTarget, team: Team): Promise<Team> {
  * says what each person may be moved to; the card shows them and sends the person's choice.
  * Wire DTOs are generated from agent_go/pkg/apicontract/team_subdomains.go. */
 
-/** The server's own words for a refusal, and its code (the one the card acts on is dashboard_needed). */
-export function teamFailure(cause: unknown): { code: string; message: string } {
-  const data = (cause as { response?: { data?: { error?: { code?: string; message?: string } | string } } })?.response?.data
+/** The server's own words for a refusal, its code, and optional stable reason (#5871). */
+export function teamFailure(cause: unknown): { code: string; reason: string; status?: number; message: string } {
+  const response = (cause as { response?: { status?: number; data?: { error?: { code?: string; reason?: string; message?: string } | string } } })?.response
+  const data = response?.data
   const error = typeof data?.error === 'object' ? data.error : undefined
-  return { code: error?.code || (cause as { code?: string })?.code || '', message: error?.message || (typeof data?.error === 'string' ? data.error : '') || teamError(cause) }
+  const status = (cause as { status?: number })?.status ?? response?.status
+  return {
+    code: error?.code || (cause as { code?: string })?.code || '',
+    reason: error?.reason || (cause as { reason?: string })?.reason || '',
+    status,
+    message: error?.message || (typeof data?.error === 'string' ? data.error : '') || teamError(cause),
+  }
 }
 
 export function crewPeople(target: TeamTarget): Promise<CrewPeopleView> {
@@ -425,7 +537,7 @@ export function crewPeople(target: TeamTarget): Promise<CrewPeopleView> {
 /** One person's level: first what they gain and lose (confirm_needed), saved only with confirm=true (crew_people.go). */
 export async function changeCrewPerson(target: TeamTarget, change: CrewPeopleChange): Promise<CrewPeopleReply> {
   const reply = await teamRequest<CrewPeopleReply>({ project: target.project, connection: target.connection }, '/people', 'POST', change)
-  if (!reply.confirm_needed) changed()
+  if (!reply.confirm_needed) changed(target.localProject || target.project)
   return reply
 }
 
@@ -437,11 +549,11 @@ export async function switchTeam(target: TeamTarget, on: boolean, ownMac = false
   if (!ownMac || !target.connection || !target.localProject) {
     const team = await teamRequest<Team>(target)
     const saved = await teamRequest<Team>(target, '', 'PUT', { ...team, on })
-    changed()
+    changed(target.localProject || target.project)
     return { team: saved }
   }
   const result = await desktopRequest<TeamSwitchResult>(`/${encodeURIComponent(target.connection)}/crew-teams/${encodeURIComponent(target.localProject)}/switch`, 'POST', { on })
-  changed()
+  changed(target.localProject || target.project)
   return result
 }
 
@@ -545,7 +657,7 @@ export async function crewPairManage(
   body: { agent_id?: string; agent_key?: string; action: 'start' | 'stop' | 'add' | 'remove'; scope?: 'chosen' | 'whole_team'; people?: string[] },
 ): Promise<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }> {
   const res = await teamRequest<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }>({ project: target.project, connection: target.connection }, '/pair', 'POST', body)
-  changed()
+  changed(target.localProject || target.project)
   return res
 }
 /** Ask a teammate to Pair on a shared agent, cancel a pending request, or approve/decline an incoming request (#5108). */
@@ -554,7 +666,7 @@ export async function crewPairRequest(
   body: { agent_id?: string; action: 'request' | 'cancel' | 'approve' | 'approve_everyone' | 'decline'; request_id?: string; requester_id?: string; note?: string },
 ): Promise<{ ok: boolean; pair?: TeamPairState | null; request?: TeamPairRequest | null }> {
   const res = await teamRequest<{ ok: boolean; pair?: TeamPairState | null; request?: TeamPairRequest | null }>({ project: target.project, connection: target.connection }, '/pair-request', 'POST', body)
-  changed()
+  changed(target.localProject || target.project)
   return res
 }
 /** Live people currently watching this shared chat (#4863), excluding the caller. */
@@ -582,7 +694,7 @@ export function crewPairCancelQueued(target: TeamTarget, agentId: string, messag
 /** One action's own switch (POST action, the Crew's owner only). Workflows are never shared (owner, 23 Nov). */
 export async function setCrewAction(target: TeamTarget, action: { name: string; on: boolean }): Promise<void> {
   await teamRequest<unknown>({ project: target.project, connection: target.connection }, '/action', 'POST', action)
-  changed()
+  changed(target.localProject || target.project)
 }
 
 /** Whether this app lists teammates' agents (teamSideChats): only the Mac app's own Crews do. Elsewhere a grouped
@@ -603,12 +715,25 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
   const base = `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(binding.connection)}`
   const headers = { Authorization: `Bearer ${getAuthToken() || ''}` }
   const seenKey = `${identity}:${projectId}`
+  if (stoppedOnlineProjects.has(seenKey)) return []
   let seen = onlineProjectsSeen.get(seenKey)
   if (!seen || Date.now() - seen.at > 60_000) {
     // The server knows the Team by its server copy (binding.peer), not by this Mac project.
     const reply = await fetch(`${base}/api/crew-teams/${encodeURIComponent(binding.peer)}/tab`, { headers })
     if (!isChatIdentityCurrent(identity)) return []
-    const view = reply.ok ? await reply.json() as TeamTabView : undefined
+    if (!reply.ok) {
+      if (reply.status === 403) {
+        const body = await reply.json().catch(() => null)
+        const reason = typeof body?.error === 'object' ? body?.error?.reason : undefined
+        if (typeof reason === 'string' && STEADY_TEAM_REFUSAL_REASONS.has(reason)) {
+          stoppedOnlineProjects.set(seenKey, { project: projectId, peer: binding.peer })
+          onlineProjectsSeen.delete(seenKey)
+          return []
+        }
+      }
+      return []
+    }
+    const view = await reply.json() as TeamTabView
     seen = { at: Date.now(), projects: (view?.online_projects || []).filter(item => !!item.project_id) }
     onlineProjectsSeen.set(seenKey, seen)
   }
@@ -650,6 +775,7 @@ export function forgetOnlineProjects(projectId: string) {
   for (const key of Array.from(onlineProjectsSeen.keys())) {
     if (key === projectId || key.endsWith(suffix)) onlineProjectsSeen.delete(key)
   }
+  clearStoppedForProjects(projectId)
 }
 
 /** The Team members' own agents in the owner's Mac app (owner, 5 Nov): the online copy's side-chat rows the person
@@ -686,7 +812,7 @@ export type TeamJoinProject = { project_id: string; name: string; folder?: strin
 
 export async function answerTeamInvite(invite: TeamInvite, accept: boolean) {
   await teamRequest<unknown>({ project: invite.project_id, connection: invite.connection }, '/invite', 'POST', { accept })
-  changed()
+  changed(invite.project_id)
 }
 
 /** Open Team invites for the signed-in person, from each connected server in the Mac app, else this one. */
@@ -735,14 +861,14 @@ export function teamWizard(target: TeamTarget): Promise<TeamWizardView> {
 export async function finishTeamWizard(target: TeamTarget, choice: TeamWizardChoice): Promise<void> {
   try {
     await teamRequest<unknown>({ project: target.project, connection: target.connection }, '/setup', 'POST', choice)
-    changed()
+    changed(target.localProject || target.project)
   }
   catch (cause) {
     // A partly saved Team reloads the tab (the wizard is gone), so the server's line goes to the tab to keep showing.
     const failure = teamFailure(cause)
     if (failure.code === 'setup_partial') {
       window.dispatchEvent(new CustomEvent('agentworks:team-notice', { detail: failure.message }))
-      changed()
+      changed(target.localProject || target.project)
     }
     throw cause
   }
@@ -757,7 +883,7 @@ export const teamWay = (target: TeamTarget) => teamRequest<TeamWayView>(target, 
 export const teamKit = (target: TeamTarget) => teamRequest<TeamKitView>(target, '/checklists', 'POST', { action: 'setup_kit' })
 export async function changeTeamWay(target: TeamTarget, change: { op: 'add' | 'remove'; kind: TeamWayItem['kind'] | 'app'; id: string }): Promise<TeamWayView> {
   const view = await teamRequest<TeamWayView>(target, '/way', 'POST', change)
-  changed()
+  changed(target.localProject || target.project)
   return view
 }
 
@@ -788,7 +914,7 @@ export async function saveTeamDigestSchedule(
   } else {
     saved = await teamRequest<TeamDigestConfig>(target, '/digest/config', 'PUT', body)
   }
-  changed()
+  changed(localProjectId || target.localProject || target.project)
   return saved
 }
 

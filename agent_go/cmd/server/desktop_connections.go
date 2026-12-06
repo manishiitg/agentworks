@@ -759,7 +759,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			resp.Header.Del("Set-Cookie")
 			resp.Header.Del("X-AgentWorks-Login")
 			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-				invalidateDesktopProxyCache(owner, c.ID)
+				invalidateDesktopProxyCacheOnAuthStatus(owner, c.ID, path, resp.StatusCode)
 			}
 			// Redirect responses are not followed with a saved credential.
 			if resp.StatusCode >= 300 && resp.StatusCode < 400 {

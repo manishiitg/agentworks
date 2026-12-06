@@ -1,24 +1,45 @@
 // @vitest-environment happy-dom
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { expect, it, vi } from 'vitest'
-import { OwnTerminalAgents, type OwnTerminalAgent } from './OwnTerminalAgents'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { clearOwnTerminalAgentsCache, OwnTerminalAgents, type OwnTerminalAgent } from './OwnTerminalAgents'
 
-const { open, rows } = vi.hoisted(() => ({
+const { open, rows, teamRequestMock, useLiveRefetchMock } = vi.hoisted(() => ({
   open: vi.fn(),
+  teamRequestMock: vi.fn(),
+  useLiveRefetchMock: vi.fn(),
   rows: ['Working', 'Waiting for you', 'Idle', 'Offline'].map((activity, i) => ({
     id: String(i), name: `Native ${i}`, activity, in_team: true,
     provider: 'codex-cli', provider_name: 'Codex', address: `agent:native-${i}`,
     online: true, presence: 'online', // Must not override the server activity.
   })) as OwnTerminalAgent[],
 }))
-vi.mock('./teamApi', () => ({ crewTerminalTarget: async () => ({ project: 'crew' }), teamRequest: async () => ({ agents: rows }) }))
-vi.mock('./terminalConversationSelection', () => ({ openTerminalConversation: open, useTerminalConversationSelection:(select:(state:unknown)=>unknown)=>select({selection:{identity:1,workspace:'local',projectId:'crew',agent:{id:'2'}}}) }))
+vi.mock('./teamApi', () => ({
+  crewTerminalTarget: async (project: string) => ({ project }),
+  teamRequest: (...args: unknown[]) => teamRequestMock(...args),
+  isSteadyTeamRefusal: (err: unknown) => {
+    const e = err as { status?: number; reason?: string } | null | undefined
+    return e?.status === 403 && ['not_team_project', 'not_team_member', 'owner_inactive', 'owner_mismatch', 'account_mismatch'].includes(e.reason || '')
+  },
+  teamUpdateMatchesProject: (event: Event, ...projects: Array<string | undefined>) => {
+    const project = (event as CustomEvent<{ project?: string } | undefined>).detail?.project
+    return !project || projects.includes(project)
+  },
+}))
+vi.mock('./terminalConversationSelection', () => ({ openTerminalConversation: open, useTerminalConversationSelection: (select: (state: unknown) => unknown) => select({ selection: { identity: 1, workspace: 'local', projectId: 'crew', agent: { id: '2' } } }) }))
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: 'owner' } }) }))
-vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: vi.fn() }))
+vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: (...args: unknown[]) => useLiveRefetchMock(...args) }))
 vi.mock('../../utils/desktopConnection', () => ({ getRawActiveWorkspaceId: () => 'local' }))
-vi.mock('../../utils/chatIdentity', () => ({ captureChatIdentity: () => ({}), isChatIdentityCurrent: () => true }))
+vi.mock('../../utils/chatIdentity', () => ({ captureChatIdentity: () => 1, isChatIdentityCurrent: () => true, onChatIdentityInvalidate: () => () => {} }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+beforeEach(() => {
+  clearOwnTerminalAgentsCache()
+  open.mockReset()
+  teamRequestMock.mockReset()
+  useLiveRefetchMock.mockReset()
+  teamRequestMock.mockResolvedValue({ agents: rows })
+})
 
 // PLAT-746-1049: terminal rows used to show only online, even during a real turn.
 it('shows server activity with the shared working and waiting marks, retaining the main-chat opener', async () => {
@@ -41,4 +62,58 @@ it('shows server activity with the shared working and waiting marks, retaining t
     await act(async () => buttons[0].click())
     expect(open).toHaveBeenCalledWith('crew', { project: 'crew' }, rows[0], true)
   } finally { await act(async () => root.unmount()) }
+})
+
+// #5871: stop polling /terminal-agents on steady 403 reasons (not_team_project), keep polling on transient team_read_failed.
+it('stops useLiveRefetch on steady 403 not_team_project and re-arms only on matching or unscoped team-updated (#5871)', async () => {
+  teamRequestMock.mockRejectedValueOnce(Object.assign(new Error('No team'), { status: 403, code: 'team_forbidden', reason: 'not_team_project' }))
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(async () => {
+      root.render(<OwnTerminalAgents projectId="remote-no-team" connection="conn-1" />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(teamRequestMock).toHaveBeenCalledTimes(1)
+    const lastOptions = useLiveRefetchMock.mock.calls.at(-1)?.[1] as { enabled?: boolean }
+    expect(lastOptions?.enabled).toBe(false)
+
+    // Unrelated project update must not re-arm polling.
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project: 'other-proj' } }))
+      await Promise.resolve()
+    })
+    expect(teamRequestMock).toHaveBeenCalledTimes(1)
+    expect((useLiveRefetchMock.mock.calls.at(-1)?.[1] as { enabled?: boolean })?.enabled).toBe(false)
+
+    // Matching project update re-arms polling and fetches again.
+    teamRequestMock.mockResolvedValueOnce({ agents: rows })
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project: 'remote-no-team' } }))
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    expect(teamRequestMock).toHaveBeenCalledTimes(2)
+    expect((useLiveRefetchMock.mock.calls.at(-1)?.[1] as { enabled?: boolean })?.enabled).toBe(true)
+
+    // Transient 403 (team_read_failed) leaves polling enabled.
+    await act(async () => { root.unmount() })
+    useLiveRefetchMock.mockReset()
+    teamRequestMock.mockReset()
+    teamRequestMock.mockRejectedValueOnce(Object.assign(new Error('Read failed'), { status: 403, code: 'team_forbidden', reason: 'team_read_failed' }))
+    const root2 = createRoot(host)
+    try {
+      await act(async () => {
+        root2.render(<OwnTerminalAgents projectId="remote-transient" connection="conn-1" />)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect((useLiveRefetchMock.mock.calls.at(-1)?.[1] as { enabled?: boolean })?.enabled).toBe(true)
+    } finally {
+      await act(async () => root2.unmount())
+    }
+  } finally {
+    await act(async () => root.unmount())
+  }
 })

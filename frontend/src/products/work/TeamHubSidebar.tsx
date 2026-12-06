@@ -46,7 +46,7 @@ export function TeamHubSidebar({
       )
       setEditingKnowledge(false)
       setKnowledgeNotice('Saved team/KNOWLEDGE.md for the whole Team.')
-      window.dispatchEvent(new Event('agentworks:team-updated'))
+      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project: target.localProject || target.project } }))
       await onReloadDigest()
     } catch (e) {
       setKnowledgeNotice(teamFailure(e).message || 'Could not save team/KNOWLEDGE.md.')

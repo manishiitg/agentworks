@@ -272,11 +272,11 @@ function TeamPairComposer({
   const failure = teamFailure(cause)
   if (PAIR_ENDED_CODES.has(failure.code)) {
    endedRef.current(failure.message, failure.code)
-   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true } }))
+   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, project: target.localProject || target.project } }))
    return true
   }
   return false
- }, [])
+ }, [target.localProject, target.project])
 
  const queueReqRef = useRef(0)
  const queueInFlightRef = useRef(false)

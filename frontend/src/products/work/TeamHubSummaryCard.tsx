@@ -120,7 +120,7 @@ export function TeamHubSummaryCard({
       )
       setEditingInstructions(false)
       setNotice(instructionsDraft.trim() ? 'Saved team/DIGEST.md for the whole Team.' : 'Cleared team/DIGEST.md.')
-      window.dispatchEvent(new Event('agentworks:team-updated'))
+      window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { project: target.localProject || target.project } }))
       await onReload()
     } catch (e) {
       setActionError(teamFailure(e).message || 'Could not save team/DIGEST.md.')

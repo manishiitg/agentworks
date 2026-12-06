@@ -2,7 +2,7 @@ import { AgentMark } from '../../components/chat/AgentIcon'
 import { AgentInTeamMark } from '../../components/chat/AgentInTeamMark'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Monitor, Terminal } from 'lucide-react'
-import { crewTerminalTarget, teamRequest, type TeamTarget } from './teamApi'
+import { crewTerminalTarget, isSteadyTeamRefusal, teamRequest, teamUpdateMatchesProject, type TeamTarget } from './teamApi'
 import { openTerminalConversation, useTerminalConversationSelection } from './terminalConversationSelection'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
@@ -41,32 +41,49 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
   const key = JSON.stringify([account, connection, projectId])
   const [state, setState] = useState<CachedTerminalAgents | undefined>(() => readCachedTerminalAgents(key))
   const [showOffline, setShowOffline] = useState(false)
+  const [pollStopped, setPollStopped] = useState(false)
+  const targetProjectRef = useRef<string | undefined>(undefined)
   const refresh = useRef(() => {})
   useEffect(() => {
     let active = true, reading = false
     const identity = captureChatIdentity()
+    targetProjectRef.current = undefined
+    setPollStopped(false)
     const read = async () => {
       if (reading || !active || document.hidden) return
       reading = true
       try {
         const target = await crewTerminalTarget(projectId, connection)
+        targetProjectRef.current = target.project
         const data = await teamRequest<{ agents: OwnTerminalAgent[] }>(target, '/terminal-agents')
         if (active && isChatIdentityCurrent(identity)) {
+          setPollStopped(false)
           const next: CachedTerminalAgents = { identity, key, target, agents: data.agents }
           terminalAgentsCache.set(key, next)
           setState(next)
         }
-      } catch {
+      } catch (cause) {
         terminalAgentsCache.delete(key)
-        if (active) { setState(undefined) }
+        if (active) {
+          setState(undefined)
+          if (isChatIdentityCurrent(identity) && isSteadyTeamRefusal(cause)) {
+            setPollStopped(true)
+          }
+        }
       }
       finally { reading = false }
     }
     refresh.current = () => { void read() }
+    const onTeamUpdated = (event: Event) => {
+      if (!teamUpdateMatchesProject(event, projectId, targetProjectRef.current)) return
+      setPollStopped(false)
+      void read()
+    }
+    window.addEventListener('agentworks:team-updated', onTeamUpdated)
     void read()
-    return () => { active = false; refresh.current = () => {} }
+    return () => { active = false; refresh.current = () => {}; window.removeEventListener('agentworks:team-updated', onTeamUpdated) }
   }, [key, projectId, connection])
-  useLiveRefetch(() => refresh.current(), { kinds: ['sessions', 'crew_panel'], project: projectId, scopeKey: key, fallbackMs: 60_000, safetyMs: 0, minIntervalMs: 15_000, refreshOnFocus: true })
+  useLiveRefetch(() => refresh.current(), { kinds: ['sessions', 'crew_panel'], project: projectId, scopeKey: key, fallbackMs: 60_000, safetyMs: 0, minIntervalMs: 15_000, refreshOnFocus: true, enabled: !pollStopped })
   const current = state?.key === key && isChatIdentityCurrent(state.identity) ? state : readCachedTerminalAgents(key)
   if (!current?.agents.length) return null
   const onlineAgents = current.agents.filter(item => !isOfflineTerminalAgent(item))
