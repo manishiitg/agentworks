@@ -574,11 +574,13 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     openTab.id === 'all' ? allGroups : openTab.id === 'teams' ? teamGroups() : [{ id: openTab.id, name: '', projects: tabRows }]
   const unavailable = connections.filter(connection => connection.id !== active && inventory[connection.id]?.status && inventory[connection.id]?.status !== 'connected')
   const loadingPlaces = connections.filter(connection => connection.id !== active && !inventory[connection.id]?.status)
+  // No projects anywhere: the welcome card above says so, so no search box or empty list (owner, 7 Dec).
+  const nothingYet = rows.length === 0 && !normalizedQuery
   return <div aria-label="Project directory" className="space-y-4">
-    <label className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring">
+    {!nothingYet && <label className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-3 focus-within:ring-2 focus-within:ring-ring">
       <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <input type="search" aria-label="Search projects" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search projects…" className="h-9 min-w-0 flex-1 bg-transparent text-sm outline-none" />
-    </label>
+    </label>}
     {tabs.length > 2 && <div role="tablist" aria-label="Show projects" className="-mt-1 flex gap-1 overflow-x-auto border-b border-border">
       {tabs.map(item => <button key={item.id} type="button" role="tab" aria-selected={item.id === openTab.id} onClick={() => setTab(item.id)}
         className={`flex shrink-0 items-center gap-1 whitespace-nowrap rounded-t-md border border-b-0 px-2.5 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${item.id === openTab.id ? 'border-border bg-card font-medium text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
@@ -630,7 +632,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     {unavailable.map(connection => inventory[connection.id]?.status === 'sign_in'
       ? <button key={connection.id} type="button" className="block text-xs text-muted-foreground underline" onClick={() => openConnectedServers(connection.server)}>{connection.name} · Sign in again</button>
       : <button key={connection.id} type="button" className="block text-xs text-muted-foreground underline" onClick={() => void state.refresh(true)}>{connection.name} unavailable · Retry</button>)}
-    {!groups.some(group => group.projects.length > 0) && !children && loadingPlaces.length === 0 &&
+    {!nothingYet && !groups.some(group => group.projects.length > 0) && !children && loadingPlaces.length === 0 &&
       <div className="space-y-2 rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
         <p>{normalizedQuery ? 'No matching projects.' : 'No projects yet.'}</p>
         {normalizedQuery && <button type="button" className="underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setQuery('')}>Clear search</button>}
