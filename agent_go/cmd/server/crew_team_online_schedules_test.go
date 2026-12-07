@@ -93,6 +93,22 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create disabled schedule: %v", err)
 	}
+	// A workflow schedule runs with the owner's own keys, so a teammate may see it but never run it.
+	if err := registerCrewExecutable(crewExecutableBinding{ID: "report", CrewID: "online-ops", CrewRoot: "Crew/online-ops", Root: "Workflow/report", Kind: "script", RuntimeRoot: "scripts/report"}); err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, "Crew/online-ops/.agentworks/code/report/script.json", `{"id":"report","name":"Nightly report"}`)
+	f.write(t, "Crew/online-ops/.agentworks/code/report/main.py", "print('ok')\n")
+	workflowJob, err := f.api.projectActions.CreateProjectSchedule(ownerCtx, "owner", crewProfileID, "online-ops", productschedule.Schedule{
+		Name:           "Nightly report",
+		Enabled:        true,
+		CronExpression: "0 3 * * *",
+		Timezone:       "UTC",
+		WorkflowID:     "report",
+	})
+	if err != nil {
+		t.Fatalf("create workflow schedule: %v", err)
+	}
 	unlinkedJob, err := f.api.projectActions.CreateProjectSchedule(ownerCtx, "owner", crewProfileID, "unlinked-ops", productschedule.Schedule{
 		Name:           "Unlinked secret job",
 		Enabled:        true,
@@ -174,10 +190,10 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 		if view.SchedulerPaused {
 			t.Fatalf("expected scheduler_paused=false")
 		}
-		if len(view.Schedules) != 2 {
-			t.Fatalf("got %d schedules want 2: %+v", len(view.Schedules), view.Schedules)
+		if len(view.Schedules) != 3 {
+			t.Fatalf("got %d schedules want 3: %+v", len(view.Schedules), view.Schedules)
 		}
-		var foundEnabled, foundDisabled *apicontract.TeamOnlineSchedule
+		var foundEnabled, foundDisabled, foundWorkflow *apicontract.TeamOnlineSchedule
 		for i := range view.Schedules {
 			s := &view.Schedules[i]
 			if s.OnlineProjectID == "unlinked-ops" {
@@ -188,6 +204,8 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 				foundEnabled = s
 			case disabledJob.Schedule.ID:
 				foundDisabled = s
+			case workflowJob.Schedule.ID:
+				foundWorkflow = s
 			}
 		}
 		if foundEnabled == nil || !foundEnabled.CanRun || foundEnabled.Cadence != "Every 6h" || foundEnabled.OnlineProject != "Staging Ops" {
@@ -195,6 +213,14 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 		}
 		if foundDisabled == nil || foundDisabled.CanRun || foundDisabled.RefusalReason == "" || foundDisabled.LastStatus != "paused" {
 			t.Fatalf("unexpected disabled schedule: %+v", foundDisabled)
+		}
+
+		if foundWorkflow == nil || foundWorkflow.CanRun || foundWorkflow.RefusalReason != crewWorkflowScheduleOwnerOnly {
+			t.Fatalf("teammate must not be offered the owner's workflow schedule: %+v", foundWorkflow)
+		}
+		recWorkflow := doReq(http.MethodPost, "/api/crew-teams/team/online-schedules/online-ops/"+workflowJob.Schedule.ID+"/run", teammate)
+		if recWorkflow.Code != http.StatusForbidden || !strings.Contains(recWorkflow.Body.String(), "workflow_owner_only") {
+			t.Fatalf("teammate ran the owner's workflow schedule: status=%d body=%s", recWorkflow.Code, recWorkflow.Body.String())
 		}
 
 		// Trigger enabled schedule as teammate.
@@ -268,6 +294,7 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 		"[TEAM_SCHEDULES] project=team online_project=unlinked-ops schedule=" + unlinkedJob.Schedule.ID + " viewer=teammate event=run_refused reason=project_not_in_team",
 		"[TEAM_SCHEDULES] project=team online_project=online-ops schedule=" + enabledJob.Schedule.ID + " viewer=teammate event=run_started reason=ok",
 		"[TEAM_SCHEDULES] project=team online_project=online-ops schedule=" + disabledJob.Schedule.ID + " viewer=teammate event=run_refused reason=schedule_disabled",
+		"[TEAM_SCHEDULES] project=team online_project=online-ops schedule=" + workflowJob.Schedule.ID + " viewer=teammate event=run_refused reason=workflow_owner_only",
 		"[TEAM_SCHEDULES] project=team online_project=online-ops schedule=" + enabledJob.Schedule.ID + " viewer=teammate event=run_refused reason=scheduler_paused",
 	} {
 		if !strings.Contains(logs, want) {
