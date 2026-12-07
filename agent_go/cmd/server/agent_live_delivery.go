@@ -310,6 +310,7 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 	}
 	a := &s.Agents[index]
 	activityChanged := false
+	shownBefore := agentLabel(*a)
 	if claims.AccessToken == nil && (a.Attachment == nil || a.Attachment.DeliveryRoute != appAgentDeliveryRoute) {
 		externalError(w, 403, "attachment_refused", "This login does not own an app attachment.")
 		return
@@ -488,6 +489,10 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 	if activityChanged {
 		// The worker reads the saved state after this handler releases the mailbox lock.
 		go crewTeamTerminalActivityChanged(context.WithoutCancel(r.Context()), *a)
+	}
+	if action := externalArg(args, "action"); a.Attachment != nil && (action == "attach" || action == "label" && agentLabel(*a) != shownBefore) {
+		// A native chat attached under a new name, or renamed: its Team row follows (#6242).
+		go crewTeamTerminalFollowNamed(*a)
 	}
 	if d := startupDiagnostic; d != nil {
 		log.Printf("[AGENT_STARTUP] id=%s account=%s attachment=%s at=%s version=%s build=%s os=%s arch=%s cause=%s executable_sha256=%s", d.ID, a.UserID, a.Attachment.ID, d.At.Format(time.RFC3339Nano), d.Version, d.Build, d.OS, d.Arch, d.Cause, d.ExecutableSHA256)

@@ -171,7 +171,8 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
   const online = reachable?.online ?? agent?.online
   const offline = !selection.owner && online === false
   // Keep private chats free of raw message excerpts; show only safe status labels + purpose + work context.
-  const statusDetail = agent?.status_label || ''
+  // The status line above already says Working / Idle / Offline; repeat only a different detail (a wait) (#6242).
+  const statusDetail = agent?.status_label && !['working', 'idle', 'offline'].includes(agent.status_label.trim().toLowerCase()) ? agent.status_label : ''
   const teammate = !selection.owner
   const showAbout = hidden && (teammate || purpose || examples.length > 0 || workContext || statusDetail)
   const fork = teammate && agent?.can_fork ? <ForkTeammateAgent target={selection.target} agent={selection.agent.id} name={name} label="Fork" size="xs" /> : undefined

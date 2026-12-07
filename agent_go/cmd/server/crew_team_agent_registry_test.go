@@ -106,6 +106,16 @@ func TestCrewTeamAgentIdentitySurvivesDefaultKeyChangeAndSeparatesOwners(t *test
 	if err != nil || rotated.ID != terminal.ID || rotated.Tab != terminal.Tab || !rotated.InTeam || rotated.Rule.WhenOthersAsk != "Keep it short." || rotated.ChatKey != "native-two" || rotated.Terminal.AttachmentID != "lease-two" || rotated.Terminal.MacPair != "mac-two" || rotated.Name != named.Label {
 		t.Fatalf("terminal rejoin lost identity, privacy or route: %+v %v", rotated, err)
 	}
+	// #6242: the same chat attached under a new name (agentworks attach NEW-NAME) keeps its row and sharing choices;
+	// re-joining was refused as "already registered as another Team agent".
+	renamed := named
+	renamed.ID, renamed.Name, renamed.Label = "named-terminal-renamed", "fork-test", "Fork test"
+	if moved, err := upsertCrewTeamTerminal(&current, "member", renamed, "mac-two"); err != nil || moved.ID != terminal.ID || moved.Terminal.NamedAgentID != renamed.ID || moved.Name != renamed.Label || moved.Rule.WhenOthersAsk != "Keep it short." {
+		t.Fatalf("renamed chat did not keep its Team row: %+v %v", moved, err)
+	}
+	if rotated, err = upsertCrewTeamTerminal(&current, "member", named, "mac-two"); err != nil || rotated.ID != terminal.ID {
+		t.Fatalf("renaming back lost the row: %+v %v", rotated, err)
+	}
 	count := len(current.Agents)
 	named.Attachment.SessionID = ""
 	if _, err := upsertCrewTeamTerminal(&current, "member", named, "mac-two"); err == nil || len(current.Agents) != count {

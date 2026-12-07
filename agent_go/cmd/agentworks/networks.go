@@ -30,7 +30,10 @@ func joinNetwork(ctx context.Context, root string, o *options, req agentworkscli
 	status := req
 	status.Action = "status"
 	own, _ := agentworksclient.CallLocalBridge(ctx, root, status)
-	req.Action, req.Also, req.ConfigPath, req.AgentName = "attach", true, path, name
+	req.Action, req.Also, req.ConfigPath, req.AgentName = "attach", true, path, agentAddressName(name)
+	if req.AgentName != name {
+		req.LabelName = name
+	}
 	req.AttachmentID = "" // the person's join is independent of the primary network's lease
 	out, err := bridgeCall(ctx, root, o, req)
 	if err != nil {
@@ -91,13 +94,39 @@ func attachWords(rest []string) (name, on, also string, ok bool) {
 		}
 		rest = rest[:n-2]
 	}
-	if len(rest) > 1 || len(rest) == 1 && strings.HasPrefix(rest[0], "--") || strings.HasPrefix(on, "--") || strings.HasPrefix(also, "--") {
+	for _, word := range rest {
+		if strings.HasPrefix(word, "--") {
+			return "", "", "", false
+		}
+	}
+	if strings.HasPrefix(on, "--") || strings.HasPrefix(also, "--") {
 		return "", "", "", false
 	}
-	if len(rest) == 1 {
-		name = rest[0]
+	// A name people see may have spaces (/agentworks attach Fork test); its address is derived from it.
+	return strings.Join(rest, " "), on, also, true
+}
+
+// agentAddressName turns the name a person typed into the address the server accepts (lower-case letters, digits,
+// dots, underscores and hyphens, up to 64). The typed name stays the label people see, so "Fork test" shows as typed
+// and is addressed as agent:fork-test. A name with nothing usable is passed on as typed for the server to explain.
+func agentAddressName(typed string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(strings.TrimSpace(typed)) {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '.' || r == '_' || r == '-':
+			b.WriteRune(r)
+		case b.Len() > 0 && !strings.HasSuffix(b.String(), "-"):
+			b.WriteByte('-')
+		}
 	}
-	return name, on, also, true
+	out := strings.Trim(b.String(), "-._")
+	if len(out) > 64 {
+		out = strings.TrimRight(out[:64], "-._")
+	}
+	if out == "" {
+		return typed
+	}
+	return out
 }
 
 // personShareCommand runs a typed share or unshare. @LOGIN acts on a network the

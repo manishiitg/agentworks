@@ -314,7 +314,8 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		for j := range out[i].Agents {
 			agent := &out[i].Agents[j]
 			if terminal, ok := terminalStates[agent.ID]; ok {
-				if terminal.err == nil {
+				// Last worked is a turn's time (busy, or the Stop hook's idle); a chat merely starting is not work.
+				if terminal.err == nil && (terminal.named.Attachment.Activity == "busy" || terminal.named.Attachment.Activity == "idle") {
 					agent.lastWorkedAt = terminal.named.Attachment.ActivityAt
 				}
 				wait, waiting := waits[agent.ChatKey]

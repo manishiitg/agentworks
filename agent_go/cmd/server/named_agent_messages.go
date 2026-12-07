@@ -170,8 +170,9 @@ func namedMessageAgentDirectory(ctx context.Context, userID string, s agentMessa
 	items := []map[string]interface{}{}
 	now := time.Now().UTC()
 	activity := ownerAgentReceiptActivity(s, userID)
+	superseded := supersededSessionAgents(s.Agents, userID) // one native chat shows once, under its current name
 	for _, a := range uniqueHostedAgents(s.Agents) {
-		if a.UserID == userID && (a.Hosted != nil || namedAgentDiscoverable(a, now)) && appAgentListed(a) && hostedAgentDirectoryVisible(ctx, a) {
+		if a.UserID == userID && !superseded[a.ID] && (a.Hosted != nil || namedAgentDiscoverable(a, now)) && appAgentListed(a) && hostedAgentDirectoryVisible(ctx, a) {
 			item := map[string]interface{}{"yours": true, "agent_name": a.Name, "target": "agent:" + a.Name, "created_at": a.CreatedAt, "agent_id": a.ID, "purpose": a.Purpose, "examples": a.Examples, "online": namedAgentOnline(a), "presence": namedAgentPresence(a), "delivery_mode": agentDeliveryMode(a), "published": len(s.serverSharesOf(a.ID, time.Now().UTC())) > 0, "provider": func() string {
 				if a.Attachment != nil {
 					return a.Attachment.Provider

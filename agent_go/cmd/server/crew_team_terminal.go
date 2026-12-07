@@ -209,7 +209,7 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 	newJoin := false
 	if action == "leave" {
 		for key, a := range team.Agents {
-			if a.OwnerID == claims.UserID && a.Terminal != nil && a.Terminal.NamedAgentID == named.ID {
+			if a.OwnerID == claims.UserID && a.Terminal != nil && (a.Terminal.NamedAgentID == named.ID || crewTeamTerminalSameChat(a, named)) {
 				id = key
 				delete(team.Agents, key)
 				break
@@ -218,7 +218,7 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 	} else {
 		known := false
 		for _, a := range team.Agents {
-			if a.OwnerID == claims.UserID && a.Terminal != nil && a.Terminal.NamedAgentID == named.ID {
+			if a.OwnerID == claims.UserID && a.Terminal != nil && (a.Terminal.NamedAgentID == named.ID || crewTeamTerminalSameChat(a, named)) {
 				known = true
 				break
 			}
@@ -467,6 +467,16 @@ func upsertCrewTeamTerminal(team *crewTeam, person string, named namedMessageAge
 		}
 	}
 	if record.ID == "" {
+		// The same chat attached under a new name (agentworks attach NEW-NAME) keeps its row and sharing choices
+		// instead of being refused as another agent (#6242).
+		for _, a := range team.Agents {
+			if a.OwnerID == person && crewTeamTerminalSameChat(a, named) {
+				record = a
+				break
+			}
+		}
+	}
+	if record.ID == "" {
 		record = newCrewTeamTerminalAgent(crewTeamAgentIDPrefix+uuid.NewString(), person, named)
 	}
 	for _, a := range team.Agents {
@@ -475,7 +485,12 @@ func upsertCrewTeamTerminal(team *crewTeam, person string, named namedMessageAge
 		}
 	}
 	record.ChatKey = named.Attachment.SessionID
-	record.Name = firstNonEmptyTrimmed(named.Label, named.Name)
+	if name := firstNonEmptyTrimmed(named.Label, named.Name); record.Name != name {
+		if record.Name != "" {
+			log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s event=renamed from=%q to=%q named_agent=%s", team.ProjectID, record.ID, record.ChatKey, record.Name, name, named.ID)
+		}
+		record.Name = name
+	}
 	record.Kind = "terminal"
 	record.Terminal = &crewTeamTerminal{NamedAgentID: named.ID, AttachmentID: named.Attachment.ID, Provider: named.Attachment.Provider, MacPair: pair}
 	if team.Agents == nil {

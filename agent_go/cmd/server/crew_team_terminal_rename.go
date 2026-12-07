@@ -1,0 +1,117 @@
+package server
+
+import (
+	"log"
+	"os"
+	"path/filepath"
+
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+)
+
+// crewTeamTerminalFollowNamed keeps one Team row per native chat (#6242). When the person attaches the same Claude
+// Code or Codex chat under a new name (agentworks attach NEW-NAME), the row bound to the earlier name moves to the new
+// named agent; when the chat's name people see changes, the row shows it. Same person, same provider and native
+// session only: a row never moves between people or chats, and its sharing choices stay as they were.
+func crewTeamTerminalFollowNamed(named namedMessageAgent) {
+	if named.Hosted != nil || named.Attachment == nil || named.Attachment.SessionID == "" || (named.Attachment.Provider != "claude" && named.Attachment.Provider != "codex") {
+		return
+	}
+	root, err := crewroot.StateRoot()
+	if err != nil {
+		return
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "team-folders"))
+	if err != nil {
+		return
+	}
+	session, provider := named.Attachment.SessionID, named.Attachment.Provider
+	name := firstNonEmptyTrimmed(named.Label, named.Name)
+	type hit struct {
+		project, id, from string
+		bound             bool
+	}
+	var hits []hit
+	bound, moved := 0, 0
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		t, err := readCrewTeam(entry.Name())
+		if err != nil {
+			continue
+		}
+		for _, row := range t.Agents {
+			if row.Kind != "terminal" || row.Terminal == nil || row.OwnerID != named.UserID {
+				continue
+			}
+			if row.Terminal.NamedAgentID == named.ID {
+				bound++
+				if row.Name != name {
+					hits = append(hits, hit{project: t.ProjectID, id: row.ID, from: row.Name, bound: true})
+				}
+			} else if row.ChatKey == session && row.Terminal.Provider == provider {
+				moved++
+				hits = append(hits, hit{project: t.ProjectID, id: row.ID, from: row.Name})
+			}
+		}
+	}
+	for _, h := range hits {
+		if !h.bound && (bound > 0 || moved > 1) {
+			// The new name already has its own Team row, or the chat is listed twice: moving would give one named
+			// agent two rows. The person leaves the extra one.
+			log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s event=rename_skipped reason=already_joined named_agent=%s", h.project, h.id, session, named.ID)
+			continue
+		}
+		err := updateCrewTeamRegisteredAgent(h.project, named.UserID, h.id, func(row *crewTeamRegisteredAgent) {
+			if row.Terminal == nil {
+				return
+			}
+			if row.Terminal.NamedAgentID != named.ID {
+				if row.ChatKey != session || row.Terminal.Provider != provider {
+					return
+				}
+				row.Terminal.NamedAgentID, row.Terminal.AttachmentID = named.ID, named.Attachment.ID
+			}
+			row.Name = name
+		})
+		outcome := "updated"
+		if err != nil {
+			outcome = "failed"
+		}
+		log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s event=renamed from=%q to=%q named_agent=%s rebound=%t outcome=%s", h.project, h.id, session, h.from, name, named.ID, !h.bound, outcome)
+	}
+}
+
+// supersededSessionAgents are a person's earlier names for a native chat that now runs under another name (#6242):
+// attaching a chat as NEW-NAME leaves the earlier name's record pointing at the same chat. The directory lists the
+// chat once, under its current name (online first, then the most recently online). Display only; no access changes.
+func supersededSessionAgents(agents []namedMessageAgent, userID string) map[string]bool {
+	current := map[string]namedMessageAgent{}
+	out := map[string]bool{}
+	for _, a := range agents {
+		if a.UserID != userID || a.Hosted != nil || a.Attachment == nil || a.Attachment.SessionID == "" || a.Attachment.DeliveryRoute == appAgentDeliveryRoute {
+			continue
+		}
+		key := a.Attachment.Provider + "\x00" + a.Attachment.SessionID
+		previous, seen := current[key]
+		if !seen {
+			current[key] = a
+			continue
+		}
+		if on, previousOn := namedAgentOnline(a), namedAgentOnline(previous); on && !previousOn || on == previousOn && a.LastOnlineAt.After(previous.LastOnlineAt) {
+			out[previous.ID] = true
+			current[key] = a
+		} else {
+			out[a.ID] = true
+		}
+	}
+	for id := range out {
+		logOnChange("directory_superseded|"+userID+"|"+id, "[AGENT_DIRECTORY] event=superseded_name account=%s agent=%s", userID, id)
+	}
+	return out
+}
+
+// crewTeamTerminalSameChat: a terminal row of the same native chat, whichever name it was joined under.
+func crewTeamTerminalSameChat(row crewTeamRegisteredAgent, named namedMessageAgent) bool {
+	return row.Kind == "terminal" && row.Terminal != nil && named.Attachment != nil && row.ChatKey == named.Attachment.SessionID && row.Terminal.Provider == named.Attachment.Provider
+}

@@ -34,6 +34,7 @@ const personCommandHelp = "AgentWorks: /agentworks share turns on discovery for 
 func prepareAttachment(ctx context.Context, root string, o *options, req *agentworksclient.LocalBridgeRequest, cwd string) error {
 	req.WorkspaceDir = cwd
 	req.LabelName = req.AgentName
+	req.AgentName = agentAddressName(req.AgentName)
 	req.ReuseIdentity = req.AgentName == ""
 	req.Setup = true
 	if err := ensureLocalBridge(ctx, root, o); err != nil {
