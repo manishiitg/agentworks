@@ -26,9 +26,12 @@ it('shows the countdown, the person\'s two choices, and what happened after', as
   const host = document.createElement('div'), root = createRoot(host)
   document.body.append(host)
   try {
-    await act(async () => root.render(<ComposerPendingPrompt prompt={prompt} onAnswer={async () => {}} onForward={async (action) => { actions.push(action) }} />))
+    const render = (key: string) => act(async () => root.render(<ComposerPendingPrompt key={key} prompt={prompt} onAnswer={async () => {}} onForward={async (action) => { actions.push(action) }} />))
+    await render('first')
     expect(host.querySelector('[data-testid="worker-forward-line"]')?.textContent).toContain('Sends to Release planner in 12 min')
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Send to Release planner now')!.click())
+    // The buttons stay off until the server's event updates the card; a fresh card takes the other choice.
+    await render('second')
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Keep for me')!.click())
     expect(actions).toEqual(['now', 'keep'])
   } finally {
