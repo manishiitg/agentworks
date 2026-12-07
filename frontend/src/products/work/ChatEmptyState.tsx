@@ -3,6 +3,11 @@ import { useChatStore } from '../../stores/useChatStore'
 import { teamAgentFor, teamAgentForTab, useTeamTab } from './teamApi'
 import { ProjectWelcome, useProjectWelcome } from './ProjectWelcome'
 import { CHAT_INSERT_QUOTE_EVENT, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
+import { useState } from 'react'
+import { GitFork, MessageSquare, Pencil, Sparkles } from 'lucide-react'
+import { FolderSetupSheet, FolderSetupSummary, importFolderSetup, useFolderSetupScan, type FolderSetupResult } from './FolderSetup'
+import { AGENT_START_OPTION_EVENT, type AgentStartOption } from './agentStartOption'
+import { TID } from '../../testids'
 
 /** Puts a starter's request in this chat's message box, ready to finish and send. */
 export function startInChat(tabId: string, text: string): boolean {
@@ -26,23 +31,48 @@ export function useChatShareLines(tabId?: string | null) {
 
 /** A new chat's light empty state (owner, 3 Nov): the tab's name and one line, plus, for your own agent In team, one
  * line saying the Team sees it (from the Team tab's server reading, the same words in the Mac app and on the website).
- * No buttons, pictures or examples unless the project has a welcome page (WELCOME.md); the first message replaces it. */
-export function ChatEmptyState({ tabId }: { tabId?: string | null }) {
+ * Your own new agent also lists the other ways to start (owner, 7 Dec, #6198: they left the header's New agent arrow):
+ * give it a name, fork an agent, import a chat, bring in the folder's setup. The first message replaces it all. */
+export function ChatEmptyState({ tabId, canImportChat = false }: { tabId?: string | null; canImportChat?: boolean }) {
   const tab = useChatStore(state => (tabId ? state.chatTabs[tabId] : undefined))
   const isDefault = tab?.metadata?.agentProfileIsDefaultAgent === true
   const own = tab?.metadata?.agentProfileTabCanWrite !== false
-  const team = useTeamTab(tab?.metadata?.agentProfileProjectId)
+  const projectId = tab?.metadata?.agentProfileProjectId
+  const team = useTeamTab(projectId)
   const agent = own ? teamAgentForTab(team, tab?.metadata?.agentProfileConversationKey, isDefault, own) : undefined
   const shared = Boolean((team.view?.team.on || team.view?.shared_in) && agent?.in_team)
   // The project's welcome page, when it has one, replaces the line in your own new chats (owner, 25 Nov).
-  const welcome = useProjectWelcome(own ? tab?.metadata?.agentProfileProjectId : undefined)
+  const welcome = useProjectWelcome(own ? projectId : undefined)
+  const starting = own && !isDefault && Boolean(projectId && tabId)
+  const scan = useFolderSetupScan(starting && projectId ? { project_id: projectId } : null)
+  const [sheet, setSheet] = useState(false)
+  const [results, setResults] = useState<FolderSetupResult[]>()
   if (welcome && tabId) return <div className="flex flex-1 flex-col overflow-y-auto">
     <ProjectWelcome page={welcome} onStart={text => startInChat(tabId, text)} />
     {shared && <p className="pb-4 text-center text-xs text-muted-foreground">Shared with team · people in this project's Team can watch this agent</p>}
   </div>
-  return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-sm text-muted-foreground">
+  const ask = (option: AgentStartOption['option']) => {
+    if (projectId && tabId) window.dispatchEvent(new CustomEvent<AgentStartOption>(AGENT_START_OPTION_EVENT, { detail: { projectId, tabId, option } }))
+  }
+  const options = starting ? [
+    { key: 'name', testId: TID.AGENT_START_NAME, icon: Pencil, label: 'Give it a name…', line: 'Otherwise it is named from your first message', run: () => ask('name') },
+    { key: 'fork', icon: GitFork, label: 'Fork an existing agent…', line: 'Start from a copy of one of this project’s agents', run: () => ask('fork') },
+    canImportChat && { key: 'chat', icon: MessageSquare, label: 'Import a chat…', line: 'From Claude Code, Codex or Cursor in this folder', run: () => ask('chat') },
+    scan && scan.items.length > 0 && { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup…', line: scan.summary || 'Rules, agents, commands, MCP servers and more', run: () => setSheet(true) },
+  ].filter(Boolean) as { key: string; testId?: string; icon: typeof Pencil; label: string; line: string; run: () => void }[] : []
+  if (options.length === 0) return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-sm text-muted-foreground">
     {!isDefault && tab?.name && <p className="font-medium text-foreground/70">{tab.name}</p>}
     <p>Send a message to start.</p>
     {shared && <p className="text-xs">Shared with team · people in this project's Team can watch this agent</p>}
+  </div>
+  return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto p-6 text-sm">
+    {sheet && scan && projectId && <FolderSetupSheet folder="this folder" scan={scan} onImport={async ids => { const done = await importFolderSetup(projectId, ids); setResults(done); return done }} onClose={() => setSheet(false)} />}
+    {results && results.length > 0 && <FolderSetupSummary folder="this folder" results={results} onClose={() => setResults(undefined)} />}
+    <h2 className="text-center font-serif text-2xl text-foreground">What should this agent do?</h2>
+    <div className="w-full max-w-sm rounded-xl border border-border bg-background p-1.5 text-left shadow-sm" aria-label="Other ways to start">
+      {options.map(entry => <button key={entry.key} type="button" data-testid={entry.testId} onClick={entry.run} className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <entry.icon className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0">{entry.label}<span className="block text-xs text-muted-foreground">{entry.line}</span></span></button>)}
+    </div>
+    {shared && <p className="text-xs text-muted-foreground">Shared with team · people in this project's Team can watch this agent</p>}
   </div>
 }

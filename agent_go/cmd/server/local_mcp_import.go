@@ -102,6 +102,11 @@ func (api *StreamingAPI) localMCPOwnServer(name string, entry localMCPEntry) boo
 	return false
 }
 
+// localMCPAppBundled reports a server whose program lives inside a macOS app bundle.
+func localMCPAppBundled(entry localMCPEntry) bool {
+	return strings.Contains(filepath.ToSlash(entry.Command), ".app/Contents/")
+}
+
 func localMCPEntryURL(entry localMCPEntry) string {
 	for _, u := range []string{entry.URL, entry.ServerURL, entry.HTTPURL} {
 		if strings.TrimSpace(u) != "" {
@@ -303,6 +308,12 @@ func (api *StreamingAPI) localMCPCandidates(folder string) []localMCPCandidate {
 		for _, name := range names {
 			entry := servers[name]
 			if entry.Disabled || api.localMCPOwnServer(name, entry) {
+				continue
+			}
+			// A helper inside another app's bundle (e.g. a desktop app's own browser or REPL server in its CLI
+			// config) only starts inside that app; it can't run here, so it isn't offered.
+			if localMCPAppBundled(entry) {
+				logOnChange("local_mcp_skip:"+source+":"+name, "[LOCAL_MCP_IMPORT] event=skipped source=%s server=%s reason=app_bundle", source, name)
 				continue
 			}
 			c := localMCPCandidateFrom(source, scope, name, entry, folder, searchPath)

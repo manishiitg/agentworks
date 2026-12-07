@@ -45,9 +45,10 @@ try {
   }
 
   // 1. Create a named agent ("Reviewer")
-  await page.locator(tid('agent-add-menu')).first().click()
+  // New agent opens an empty chat; its "Give it a name…" option opens the name dialog (#6198).
+  await page.locator(tid('agent-new')).first().click()
+  await page.locator(tid('agent-start-name')).click()
   await page.locator(tid('add-agent-dialog', '[data-state="open"]')).waitFor({ state: 'visible' })
-  await page.locator(tid('add-agent-named')).click()
   const nameInput = page.locator(tid('add-agent-name-input'))
   await nameInput.fill(TEST_AGENT_NAME)
   await page.locator(tid('add-agent-create')).click()

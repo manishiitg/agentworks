@@ -2271,7 +2271,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     {teammateIdentity?.online === false && !teammateIdentity.hidden && teammateIdentity.ask.target && teammateIdentity.agentId ? <TeammateChatBackup target={teammateIdentity.ask.target} agentId={teammateIdentity.agentId} /> : worksElsewhere ? <CrewWorksElsewhere projectId={selected.id} /> : <ChatArea
                       tabId={tabId}
                       compact
-                      landingContent={<ChatEmptyState tabId={tabId} />}
+                      landingContent={<ChatEmptyState tabId={tabId} canImportChat={importAvailability?.projectId === selected.id && importAvailability.chats} />}
                       composerPlaceholder={openAgentName && openAgentWorksFor ? `Message ${openAgentName} directly (it works for ${openAgentWorksFor})` : openAgentName ? `Ask ${openAgentName}…` : 'Ask this project to help with your work…'}
                       showProductSteerAction
                       // Code only, and only its owner: New chat replaces this project's conversation in the same
