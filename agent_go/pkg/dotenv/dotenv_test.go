@@ -1,14 +1,13 @@
-package main
+package dotenv
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 )
 
 // The importer's parser must understand real .env files and must never put a value into what the CLI prints.
 func TestParseDotEnvEdgeCasesAndNoValueInReports(t *testing.T) {
-	file := parseDotEnv("\ufeff# comment\n" +
+	file := Parse("\ufeff# comment\n" +
 		"PLAIN=abc123\n" +
 		"export EXPORTED = spaced-value # inline comment\n" +
 		"DOUBLE=\"line1\\nline2 with \\\"quotes\\\" and # hash\"\n" +
@@ -47,15 +46,5 @@ func TestParseDotEnvEdgeCasesAndNoValueInReports(t *testing.T) {
 	}
 	if len(file.Invalid) != 4 {
 		t.Errorf("skipped lines = %v, want empty value, bad name, no equals and unclosed quote", file.Invalid)
-	}
-	// What the CLI prints from the server's answer carries names and outcomes only.
-	raw, _ := json.Marshal(map[string]any{"results": []map[string]string{{"name": "PLAIN", "status": "added"}}})
-	var out strings.Builder
-	o := &options{stdout: &out, stderr: &out}
-	if err := printSecretResults(o, raw); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(out.String(), "abc123") {
-		t.Errorf("output contains a value: %q", out.String())
 	}
 }

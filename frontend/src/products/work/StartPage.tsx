@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Check, ChevronDown, Cloud, Folder, Laptop, Loader2, MessageSquare, Plug, Sparkles } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Cloud, Folder, Laptop, Loader2, MessageSquare, Sparkles } from 'lucide-react'
 import api, { agentApi } from '../../services/api'
 import { ChatComposerSendButton } from '../../components/chat/ChatComposer'
 import { TID } from '../../testids'
 import { desktopLabels } from '../../utils/desktopPlatform'
+import { FolderSetupSheet, FolderSetupSummary, useFolderSetupScan, type FolderSetupResult } from './FolderSetup'
 
 /** Where a new project goes: a new folder (undefined) or an existing folder on this Mac. */
 export type StartFolder = string | undefined
@@ -19,7 +20,7 @@ const folderName = (path: string) => path.replace(/\/+$/, '').split('/').pop() |
 /** A server this Mac app is signed in to: a new project can be made there instead (#4491). */
 export type StartServer = { id: string; name: string; online: boolean }
 
-export function StartPage({ mode, place, projectId, projectFolder, canChooseFolder, servers = [], submitting = false, error, onSend, onImportChat, onImportMcp, onDiscoverSkills }: {
+export function StartPage({ mode, place, projectId, projectFolder, canChooseFolder, servers = [], submitting = false, error, onSend, onImportChat, onBringInSetup, setupResults }: {
   mode: 'new' | 'project'
   /** Where it runs, as the server says: This Mac, or the server's name. */
   place: string
@@ -35,10 +36,15 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   onSend: (text: string, folder: StartFolder, server?: StartServer) => void
   /** Mode new: called with the chosen folder, and offered only once one is chosen (owner, 28 Nov). */
   onImportChat?: (folder?: string) => void
-  onImportMcp?: () => void
-  onDiscoverSkills?: () => void
+  /** Bring in the folder's Claude Code, Codex and Cursor setup (#6160): offered once a folder with setup is chosen. Mode new
+   * creates the project from the folder first; it returns the results to show, or nothing when the project opens. */
+  onBringInSetup?: (ids: string[], folder?: string) => Promise<FolderSetupResult[] | void>
+  /** What a just-finished setup import brought in, shown once on the new project's page. */
+  setupResults?: FolderSetupResult[]
 }) {
   const [text, setText] = useState('')
+  const [sheet, setSheet] = useState(false)
+  const [summaryClosed, setSummaryClosed] = useState(false)
   const [folder, setFolder] = useState<StartFolder>()
   const [menu, setMenu] = useState<'folder' | 'place' | false>(false)
   const [server, setServer] = useState<StartServer>()
@@ -84,6 +90,8 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
       .catch(() => { if (!abort.signal.aborted) setRecent([]) })
     return () => abort.abort()
   }, [menu, recent])
+  const scan = useFolderSetupScan(onBringInSetup && !server ? (mode === 'new' ? (folder ? { folder } : null) : projectId && projectFolder ? { project_id: projectId } : null) : null)
+  const setupFolder = mode === 'new' ? (folder ? folderName(folder) : '') : projectFolder || ''
   const send = () => { if (text.trim() && !submitting) onSend(text.trim(), server ? undefined : folder, server) }
   const pickPlace = (next?: StartServer) => { setServer(next); setMenu(false); input.current?.focus() }
   const choose = (next: StartFolder) => { setFolder(next); setMenu(false); setTyping(false); input.current?.focus() }
@@ -98,12 +106,13 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const machine = desktopLabels()
   const displayPlace = place === 'This Mac' ? machine.ThisComputer : place
   const imports = server ? [] : [
+    scan && scan.items.length > 0 && { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup', line: `Found in ${setupFolder}: ${scan.summary}`, run: () => setSheet(true) },
     onImportChat && (mode === 'project' || folder) && { key: 'chat', icon: MessageSquare, label: 'Import a chat', line: mode === 'new' && folder ? `From ${folderName(folder)}, in Claude Code, Codex or Cursor` : projectFolder ? `From ${projectFolder}, in Claude Code, Codex or Cursor` : `From Claude Code, Codex or Cursor on ${machine.thisComputer}`, run: () => onImportChat(mode === 'new' ? folder : undefined) },
-    onImportMcp && { key: 'mcp', icon: Plug, label: 'Import MCP servers', line: 'From your Claude, Codex, Cursor and agy settings', run: onImportMcp },
-    onDiscoverSkills && { key: 'skills', icon: Sparkles, label: 'Discover & import skills', line: 'From your Claude and Codex folders', run: onDiscoverSkills },
-  ].filter(Boolean) as { key: string; icon: typeof Plug; label: string; line: string; run: () => void }[]
+  ].filter(Boolean) as { key: string; icon: typeof Sparkles; label: string; line: string; run: () => void }[]
   return <div className="flex h-full min-h-0 w-full flex-col text-left" data-testid="work-start-page">
-    <div className="flex min-h-0 flex-1 items-center justify-center overflow-y-auto p-6">
+    {sheet && scan && onBringInSetup && <FolderSetupSheet folder={setupFolder} scan={scan} onImport={ids => onBringInSetup(ids, mode === 'new' ? folder : undefined)} onClose={() => setSheet(false)} />}
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 overflow-y-auto p-6">
+      {setupResults && setupResults.length > 0 && !summaryClosed && <FolderSetupSummary folder={setupFolder || 'the folder'} results={setupResults} onClose={() => setSummaryClosed(true)} />}
       {imports.length > 0 && <div className="w-full max-w-sm rounded-xl border border-border bg-background p-1.5 shadow-sm" aria-label="Bring existing work">
         {imports.map(entry => <button key={entry.key} type="button" onClick={entry.run} className={item}><entry.icon className="h-4 w-4 shrink-0 text-muted-foreground" /><span>{entry.label}…<span className={sub}>{entry.line}</span></span></button>)}
       </div>}

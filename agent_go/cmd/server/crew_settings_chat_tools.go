@@ -104,15 +104,16 @@ func (api *StreamingAPI) registerCrewSettingsChatTools(reg definitionToolRegistr
 	{
 		actions := []string{"terminal"}
 		if _, bound, err := localCrewRoots(ref.Root); bound && err == nil {
-			actions = append(actions, "project_context", "native_list", "native_preview", "native_resume")
+			actions = append(actions, "project_context", "native_list", "native_preview", "native_resume", "setup_scan", "setup_import")
 		}
-		if err := register("manage_crew_chats", "Recognize this existing local folder (project_context), list your own native Claude/Codex conversations (native_list), preview its history (native_preview), or copy a chosen native_id into its own private tab (native_resume). Found files are not a claim that they were loaded. The original account and current permissions apply; opening never starts a model turn. terminal shows the command that opens a copy of your own Claude chat in your terminal.", map[string]any{
+		if err := register("manage_crew_chats", "Recognize this existing local folder (project_context), list your own native Claude/Codex conversations (native_list), preview its history (native_preview), or copy a chosen native_id into its own private tab (native_resume). setup_scan lists the folder's Claude Code, Codex and Cursor setup (rules, agents, commands, MCP servers, .env, memory, scripts); setup_import brings the chosen setup_ids into this project without changing the folder. Found files are not a claim that they were loaded. The original account and current permissions apply; opening never starts a model turn. terminal shows the command that opens a copy of your own Claude chat in your terminal.", map[string]any{
 			"action":    map[string]any{"type": "string", "enum": actions},
 			"native_id": externalString("Opaque id from native_list; required for native_preview or native_resume."),
+			"setup_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For setup_import: ids from setup_scan. Include env only when the person asks for their .env keys."},
 			"chat_id":   externalString("For terminal: your own chat ID from sessions list."),
 		}, []string{"action"}, func(r *http.Request, args map[string]any) (string, error) {
 			switch externalArg(args, "action") {
-			case "project_context", "native_list", "native_preview", "native_resume", "terminal":
+			case "project_context", "native_list", "native_preview", "native_resume", "setup_scan", "setup_import", "terminal":
 			default:
 				return "", errors.New("Choose project_context, native_list, native_preview or native_resume.")
 			}

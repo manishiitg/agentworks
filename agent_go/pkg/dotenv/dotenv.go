@@ -1,24 +1,26 @@
-package main
+// Package dotenv reads .env files for the CLI and the folder setup import.
+package dotenv
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
-// dotenvFile is a parsed .env file. Invalid lists lines that were skipped, by number and reason only: a reason never
+// File is a parsed .env file. Invalid lists lines that were skipped, by number and reason only: a reason never
 // contains any part of a value, so it is safe to print.
-type dotenvFile struct {
+type File struct {
 	Values  map[string]string
 	Order   []string
 	Invalid []string
 }
 
-// parseDotEnv reads KEY=VALUE lines: blank lines and # comments are skipped, an `export ` prefix is allowed, a value may
+// Parse reads KEY=VALUE lines: blank lines and # comments are skipped, an `export ` prefix is allowed, a value may
 // be unquoted (an inline " #" comment is cut), single or backtick quoted (literal) or double quoted (\n \r \t \" \\ are
 // unescaped). Quoted values may span lines. A name that is not letters, digits and underscores (not starting with a
 // digit) is skipped and reported. The last of duplicate names wins.
-func parseDotEnv(text string) dotenvFile {
-	out := dotenvFile{Values: map[string]string{}}
+func Parse(text string) File {
+	out := File{Values: map[string]string{}}
 	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"), "\n")
 	skip := func(n int, reason string) { out.Invalid = append(out.Invalid, fmt.Sprintf("line %d: %s", n, reason)) }
 	for i := 0; i < len(lines); i++ {
@@ -39,7 +41,7 @@ func parseDotEnv(text string) dotenvFile {
 			continue
 		}
 		name := strings.TrimSpace(line[:eq])
-		valid := secretNameForCLI(name)
+		valid := ValidName(name)
 		rest := strings.TrimLeft(line[eq+1:], " \t")
 		var value string
 		switch {
@@ -136,7 +138,7 @@ func unescapeDoubleQuoted(raw string) string {
 	return b.String()
 }
 
-// secretNameForCLI is the server's secret-name rule: letters, digits and underscores, not starting with a digit.
-func secretNameForCLI(name string) bool {
-	return brainSecretNamePattern.MatchString(name)
-}
+var namePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+
+// ValidName says whether name can be a secret name: letters, digits and underscores, not starting with a digit.
+func ValidName(name string) bool { return namePattern.MatchString(name) }

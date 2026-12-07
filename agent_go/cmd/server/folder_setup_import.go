@@ -1,0 +1,525 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/commands"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/dotenv"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
+)
+
+// Bring in a folder's setup (#6160): one scan of a folder on this Mac for what Claude Code, Codex and Cursor already
+// have there, and one import into the project. Nothing in the folder changes: rules go to the project's own
+// PROJECT_INSTRUCTIONS.md, memory to its MEMORY.md, commands and prompts become its skills, subagents its agents,
+// package.json scripts its saved commands, .env keys its Vault secrets (only when chosen), MCP servers through the
+// existing MCP import. CLAUDE.md, AGENTS.md and GEMINI.md are read natively already, so they are only listed.
+
+type folderSetupItem struct {
+	ID      string `json:"id"`
+	Kind    string `json:"kind"` // rules, agent, command, prompt, mcp, env, memory, scripts
+	Name    string `json:"name"`
+	Detail  string `json:"detail,omitempty"`
+	Source  string `json:"source"`
+	Checked bool   `json:"checked"`
+	Note    string `json:"note,omitempty"`
+}
+
+type folderSetupScan struct {
+	Items []folderSetupItem `json:"items"`
+	// Native lists the instruction files every coding app here already reads from the folder.
+	Native  []string `json:"native,omitempty"`
+	Summary string   `json:"summary,omitempty"`
+}
+
+type folderSetupPayload struct {
+	text        string
+	description string
+	values      map[string]string
+	scripts     []string
+	runner      string
+	mcp         localMCPCandidate
+}
+
+type folderSetupResult struct {
+	ID      string `json:"id"`
+	Kind    string `json:"kind"`
+	Name    string `json:"name"`
+	Status  string `json:"status"` // added, needs_key, failed
+	Message string `json:"message,omitempty"`
+}
+
+const folderSetupFileLimit = 64 << 10
+
+func readSetupFile(file string) (string, bool) {
+	info, err := os.Stat(file)
+	if err != nil || info.IsDir() || info.Size() > folderSetupFileLimit {
+		return "", false
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return "", false
+	}
+	return string(data), true
+}
+
+// splitFrontmatter returns simple "key: value" frontmatter fields and the body after it.
+func splitFrontmatter(text string) (map[string]string, string) {
+	fields := map[string]string{}
+	text = strings.TrimPrefix(text, "\ufeff")
+	if !strings.HasPrefix(text, "---\n") && !strings.HasPrefix(text, "---\r\n") {
+		return fields, strings.TrimSpace(text)
+	}
+	rest := text[strings.Index(text, "\n")+1:]
+	end := strings.Index(rest, "\n---")
+	if end < 0 {
+		return fields, strings.TrimSpace(text)
+	}
+	for _, line := range strings.Split(rest[:end], "\n") {
+		if key, value, ok := strings.Cut(line, ":"); ok {
+			fields[strings.TrimSpace(strings.ToLower(key))] = strings.Trim(strings.TrimSpace(value), `"'`)
+		}
+	}
+	body := rest[end+4:]
+	if nl := strings.Index(body, "\n"); nl >= 0 {
+		body = body[nl+1:]
+	} else {
+		body = ""
+	}
+	return fields, strings.TrimSpace(body)
+}
+
+func firstLine(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#")); line != "" {
+			if len(line) > 120 {
+				line = line[:120] + "…"
+			}
+			return line
+		}
+	}
+	return ""
+}
+
+var setupNameUnsafe = regexp.MustCompile(`[^a-z0-9-]+`)
+
+func setupSlug(name string) string {
+	slug := strings.Trim(setupNameUnsafe.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-"), "-")
+	if len(slug) > 60 {
+		slug = strings.Trim(slug[:60], "-")
+	}
+	return slug
+}
+
+func markdownFiles(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	out := []string{}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && (strings.HasSuffix(name, ".md") || strings.HasSuffix(name, ".mdc")) {
+			out = append(out, filepath.Join(dir, name))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func codexConfigHome() string {
+	if dir := strings.TrimSpace(os.Getenv("CODEX_HOME")); dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".codex")
+}
+
+var claudeProjectDirUnsafe = regexp.MustCompile(`[^A-Za-z0-9]`)
+
+// claudeMemoryDir is where Claude Code keeps its memory for a folder: ~/.claude/projects/<folder, non-alphanumerics as ->/memory.
+func claudeMemoryDir(folder string) string {
+	return filepath.Join(claudeConfigHome(), "projects", claudeProjectDirUnsafe.ReplaceAllString(folder, "-"), "memory")
+}
+
+// scanFolderSetup lists what this folder (and this person's Codex prompts and Claude memory for it) can bring in.
+func (api *StreamingAPI) scanFolderSetup(folder string) (folderSetupScan, map[string]folderSetupPayload) {
+	scan := folderSetupScan{Items: []folderSetupItem{}}
+	payloads := map[string]folderSetupPayload{}
+	add := func(item folderSetupItem, payload folderSetupPayload) {
+		scan.Items = append(scan.Items, item)
+		payloads[item.ID] = payload
+	}
+	for _, name := range []string{"CLAUDE.md", "AGENTS.md", "GEMINI.md"} {
+		if _, err := os.Stat(filepath.Join(folder, name)); err == nil {
+			scan.Native = append(scan.Native, name)
+		}
+	}
+	// Cursor rules: no coding app here reads them, so they become the project's instructions.
+	for _, file := range markdownFiles(filepath.Join(folder, ".cursor", "rules")) {
+		if text, ok := readSetupFile(file); ok {
+			fields, body := splitFrontmatter(text)
+			name := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(file), ".mdc"), ".md")
+			add(folderSetupItem{ID: "rules:" + name, Kind: "rules", Name: name, Detail: firstNonEmptyTrimmed(fields["description"], firstLine(body)), Source: "Cursor", Checked: true}, folderSetupPayload{text: body})
+		}
+	}
+	if text, ok := readSetupFile(filepath.Join(folder, ".cursorrules")); ok && strings.TrimSpace(text) != "" {
+		add(folderSetupItem{ID: "rules:.cursorrules", Kind: "rules", Name: ".cursorrules", Detail: firstLine(text), Source: "Cursor", Checked: true}, folderSetupPayload{text: strings.TrimSpace(text)})
+	}
+	for _, file := range markdownFiles(filepath.Join(folder, ".claude", "agents")) {
+		if text, ok := readSetupFile(file); ok {
+			fields, body := splitFrontmatter(text)
+			name := firstNonEmptyTrimmed(fields["name"], strings.TrimSuffix(filepath.Base(file), ".md"))
+			add(folderSetupItem{ID: "agent:" + filepath.Base(file), Kind: "agent", Name: name, Detail: fields["description"], Source: "Claude Code", Checked: true}, folderSetupPayload{text: body, description: fields["description"]})
+		}
+	}
+	for _, file := range markdownFiles(filepath.Join(folder, ".claude", "commands")) {
+		if text, ok := readSetupFile(file); ok {
+			fields, body := splitFrontmatter(text)
+			name := strings.TrimSuffix(filepath.Base(file), ".md")
+			add(folderSetupItem{ID: "command:" + name, Kind: "command", Name: "/" + name, Detail: firstNonEmptyTrimmed(fields["description"], firstLine(body)), Source: "Claude Code", Checked: true}, folderSetupPayload{text: body, description: firstNonEmptyTrimmed(fields["description"], firstLine(body))})
+		}
+	}
+	for _, file := range markdownFiles(filepath.Join(codexConfigHome(), "prompts")) {
+		if text, ok := readSetupFile(file); ok {
+			fields, body := splitFrontmatter(text)
+			name := strings.TrimSuffix(filepath.Base(file), ".md")
+			add(folderSetupItem{ID: "prompt:" + name, Kind: "prompt", Name: name, Detail: firstNonEmptyTrimmed(fields["description"], firstLine(body)), Source: "Codex prompts", Checked: true}, folderSetupPayload{text: body, description: firstNonEmptyTrimmed(fields["description"], firstLine(body))})
+		}
+	}
+	for _, c := range api.localMCPCandidates(folder) {
+		if !c.Importable {
+			continue
+		}
+		note := ""
+		if len(c.Keys) > 0 {
+			note = "Needs " + strings.Join(c.Keys, ", ") + " after import."
+		}
+		add(folderSetupItem{ID: "mcp:" + c.ID, Kind: "mcp", Name: c.Name, Detail: c.Program, Source: strings.Join(c.Sources, ", "), Checked: c.Scope == "project", Note: note}, folderSetupPayload{mcp: c})
+	}
+	if text, ok := readSetupFile(filepath.Join(folder, ".env")); ok {
+		parsed := dotenv.Parse(text)
+		if len(parsed.Order) > 0 {
+			names := parsed.Order
+			detail := strings.Join(names[:min(len(names), 4)], ", ")
+			if len(names) > 4 {
+				detail += ", …"
+			}
+			add(folderSetupItem{ID: "env", Kind: "env", Name: fmt.Sprintf(".env, %d keys", len(names)), Detail: detail, Source: ".env", Checked: false, Note: "Off by default. Values are never shown or copied into chat."}, folderSetupPayload{values: parsed.Values})
+		}
+	}
+	if files := markdownFiles(claudeMemoryDir(folder)); len(files) > 0 {
+		var b strings.Builder
+		for _, file := range files {
+			if text, ok := readSetupFile(file); ok {
+				b.WriteString("### " + strings.TrimSuffix(filepath.Base(file), ".md") + "\n\n" + strings.TrimSpace(text) + "\n\n")
+			}
+		}
+		if b.Len() > 0 {
+			add(folderSetupItem{ID: "memory", Kind: "memory", Name: fmt.Sprintf("Claude Code memory for this folder (%d notes)", len(files)), Source: "Claude Code", Checked: true}, folderSetupPayload{text: strings.TrimSpace(b.String())})
+		}
+	}
+	if text, ok := readSetupFile(filepath.Join(folder, "package.json")); ok {
+		var pkg struct {
+			Scripts map[string]string `json:"scripts"`
+		}
+		if json.Unmarshal([]byte(text), &pkg) == nil {
+			scripts := []string{}
+			for _, name := range []string{"dev", "start", "build", "test", "lint"} {
+				if _, ok := pkg.Scripts[name]; ok {
+					scripts = append(scripts, name)
+				}
+			}
+			runner := "npm run"
+			if _, err := os.Stat(filepath.Join(folder, "pnpm-lock.yaml")); err == nil {
+				runner = "pnpm"
+			} else if _, err := os.Stat(filepath.Join(folder, "yarn.lock")); err == nil {
+				runner = "yarn"
+			}
+			if len(scripts) > 0 {
+				add(folderSetupItem{ID: "scripts", Kind: "scripts", Name: strings.Join(scripts, ", "), Detail: "Saved commands that run them", Source: "package.json", Checked: true}, folderSetupPayload{scripts: scripts, runner: runner})
+			}
+		}
+	}
+	counts := map[string]int{}
+	for _, item := range scan.Items {
+		counts[item.Kind]++
+	}
+	parts := []string{}
+	label := func(kind, one, many string) {
+		if n := counts[kind]; n == 1 {
+			parts = append(parts, "1 "+one)
+		} else if n > 1 {
+			parts = append(parts, fmt.Sprintf("%d %s", n, many))
+		}
+	}
+	if counts["rules"] > 0 {
+		parts = append(parts, "rules")
+	}
+	label("agent", "agent", "agents")
+	counts["command"] += counts["prompt"]
+	label("command", "command", "commands")
+	label("mcp", "MCP server", "MCP servers")
+	if counts["env"] > 0 {
+		parts = append(parts, ".env")
+	}
+	if counts["memory"] > 0 {
+		parts = append(parts, "memory")
+	}
+	if counts["scripts"] > 0 {
+		parts = append(parts, "scripts")
+	}
+	scan.Summary = strings.Join(parts, ", ")
+	return scan, payloads
+}
+
+// handleFolderSetup: GET scans (folder= before the project exists, or project_id); POST imports chosen ids into a project.
+func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	claims := GetUserFromContext(r.Context())
+	if claims == nil || !localDesktopImportAllowed() || !IsLocalMode() || IsMultiUserMode() {
+		log.Printf("[FOLDER_SETUP] event=refused reason=local_desktop_required")
+		externalError(w, 404, "not_found", "Bringing in a folder's setup works in the AgentWorks app on your Mac.")
+		return
+	}
+	if r.Method == http.MethodGet {
+		folder := strings.TrimSpace(r.URL.Query().Get("folder"))
+		if id := r.URL.Query().Get("project_id"); id != "" {
+			_, roots, ok := api.localProjectAccess(w, r, id, false)
+			if !ok {
+				return
+			}
+			folder = roots.Files
+		} else if claims.AccessToken != nil || !filepath.IsAbs(folder) {
+			externalError(w, 400, "bad_request", "Choose a folder on this Mac, or a project you own.")
+			return
+		}
+		if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+			externalError(w, 404, "not_found", "This folder is not on this Mac any more.")
+			return
+		}
+		scan, _ := api.scanFolderSetup(folder)
+		logOnChange("folder_setup_scan|"+folder, "[FOLDER_SETUP] event=scanned folder=%q items=%d native=%d summary=%q", filepath.Base(folder), len(scan.Items), len(scan.Native), scan.Summary)
+		writeAgentProfileJSON(w, 200, scan)
+		return
+	}
+	var in struct {
+		ProjectID string   `json:"project_id"`
+		IDs       []string `json:"ids"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil || in.ProjectID == "" || len(in.IDs) == 0 || len(in.IDs) > 200 {
+		externalError(w, 400, "bad_request", "Send project_id and the ids to bring in.")
+		return
+	}
+	crew, roots, ok := api.localProjectAccess(w, r, in.ProjectID, true)
+	if !ok {
+		return
+	}
+	results := api.importFolderSetup(r, claims, in.ProjectID, crew, roots.Files, in.IDs)
+	writeAgentProfileJSON(w, 200, map[string]any{"results": results})
+}
+
+func (api *StreamingAPI) importFolderSetup(r *http.Request, claims *UserClaims, projectID string, crew crewProjectBinding, folder string, ids []string) []folderSetupResult {
+	ctx := r.Context()
+	workspace := crew.Binding.WorkspacePath
+	scan, payloads := api.scanFolderSetup(folder)
+	byID := map[string]folderSetupItem{}
+	for _, item := range scan.Items {
+		byID[item.ID] = item
+	}
+	results := []folderSetupResult{}
+	result := func(item folderSetupItem, err error) {
+		out := folderSetupResult{ID: item.ID, Kind: item.Kind, Name: item.Name, Status: "added"}
+		if err != nil {
+			out.Status, out.Message = "failed", err.Error()
+		}
+		results = append(results, out)
+	}
+	stamp := time.Now().Format("2006-01-02")
+	var rules strings.Builder
+	rulesItems := []folderSetupItem{}
+	var chats []codeChat
+	for _, id := range ids {
+		item, found := byID[id]
+		if !found {
+			results = append(results, folderSetupResult{ID: id, Status: "failed", Message: "Not in this folder any more. Scan again."})
+			continue
+		}
+		payload := payloads[id]
+		switch item.Kind {
+		case "rules":
+			rules.WriteString("### " + item.Name + "\n\n" + payload.text + "\n\n")
+			rulesItems = append(rulesItems, item)
+		case "agent":
+			result(item, api.importSetupAgent(r, claims, projectID, crew, &chats, item.Name, payload))
+		case "command", "prompt":
+			name := setupSlug(strings.TrimPrefix(item.Name, "/"))
+			if name == "" {
+				result(item, fmt.Errorf("this name cannot be a skill name"))
+				continue
+			}
+			doc := "---\nname: " + name + "\ndescription: " + strings.ReplaceAll(firstNonEmptyTrimmed(payload.description, "Imported from "+item.Source), "\n", " ") + "\n---\n\n" + payload.text + "\n"
+			result(item, skills.InstallSkillFilesIn(getWorkspaceAPIURL(), workspace, name, map[string][]byte{skills.SkillFileName: []byte(doc)}))
+		case "mcp":
+			done := api.importLocalMCP(ctx, claims.UserID, workspace, payload.mcp)
+			out := folderSetupResult{ID: item.ID, Kind: item.Kind, Name: item.Name, Status: done.Status, Message: done.Message}
+			if done.Status == "needs_sign_in" {
+				out.Status = "needs_key"
+			}
+			results = append(results, out)
+		case "env":
+			rows, status, message := api.importProjectSecrets(r, "crew", projectID, payload.values, false, false)
+			var err error
+			if status != 0 && status != http.StatusOK {
+				err = fmt.Errorf("%s", message)
+			}
+			out := folderSetupResult{ID: item.ID, Kind: item.Kind, Name: item.Name, Status: "added"}
+			if err != nil {
+				out.Status, out.Message = "failed", err.Error()
+			} else {
+				out.Message = fmt.Sprintf("%d keys saved by name", len(rows))
+			}
+			results = append(results, out)
+		case "memory":
+			result(item, appendWorkspaceSection(ctx, workspace+"/MEMORY.md", "## "+stamp+" — Brought in from Claude Code memory\n\n"+payload.text))
+		case "scripts":
+			var firstErr error
+			for _, script := range payload.scripts {
+				name := "run-" + setupSlug(script)
+				run := payload.runner + " " + script
+				content := "---\nname: " + name + "\ndescription: Run `" + run + "` in the project folder\n---\n\nRun `" + run + "` in the project folder and report the result.\n"
+				if _, err := commands.CreateCommandAt(getWorkspaceAPIURL(), path.Join(workspace, commands.CustomCommandsSubPath), name, content); err != nil && firstErr == nil && !strings.Contains(err.Error(), "exists") {
+					firstErr = err
+				}
+			}
+			result(item, firstErr)
+		}
+	}
+	if len(rulesItems) > 0 {
+		err := appendWorkspaceSection(ctx, workspace+"/PROJECT_INSTRUCTIONS.md", "## Rules brought in from Cursor ("+stamp+")\n\n"+strings.TrimSpace(rules.String()))
+		for _, item := range rulesItems {
+			result(item, err)
+		}
+	}
+	counts := map[string][2]int{}
+	for _, row := range results {
+		c := counts[row.Kind]
+		if row.Status == "failed" {
+			c[1]++
+		} else {
+			c[0]++
+		}
+		counts[row.Kind] = c
+	}
+	for kind, c := range counts {
+		log.Printf("[FOLDER_SETUP] event=imported project=%s kind=%s added=%d failed=%d", projectID, kind, c[0], c[1])
+	}
+	for _, row := range results {
+		if row.Status == "failed" {
+			log.Printf("[FOLDER_SETUP] event=import_failed project=%s kind=%s item=%q reason=%q", projectID, row.Kind, row.Name, row.Message)
+		}
+	}
+	return results
+}
+
+// importSetupAgent opens one project agent (or reuses one with that name) and saves its purpose and instructions.
+func (api *StreamingAPI) importSetupAgent(r *http.Request, claims *UserClaims, projectID string, crew crewProjectBinding, chats *[]codeChat, rawName string, payload folderSetupPayload) error {
+	ctx := r.Context()
+	name, err := normalizeChatHistoryTitle(rawName)
+	if err != nil || name == "" {
+		return fmt.Errorf("this agent needs a short name")
+	}
+	if *chats == nil {
+		if *chats, err = api.externalCodeRunChats(ctx, claims.UserID, projectID, crew.Binding, crewProfileID); err != nil {
+			return err
+		}
+	}
+	chat := findCodeChat(*chats, name)
+	if chat == nil {
+		for i := range *chats {
+			if strings.EqualFold((*chats)[i].Name, name) {
+				chat = &(*chats)[i]
+			}
+		}
+	}
+	if chat == nil {
+		id, status, message := api.externalCodeRunOpenTab(r, claims, crew.Binding, projectID, *chats, name, crewProfileID)
+		if id == "" {
+			return fmt.Errorf("%s (%d)", message, status)
+		}
+		if *chats, err = api.externalCodeRunChats(ctx, claims.UserID, projectID, crew.Binding, crewProfileID); err != nil {
+			return err
+		}
+		if chat = findCodeChat(*chats, id); chat == nil {
+			return fmt.Errorf("the agent was opened but could not be found")
+		}
+		crewServerRegisterNewAgent(ctx, projectID, claims.UserID, chat.Key, chat.Name)
+	}
+	store := defaultProductConversationRegistryStore()
+	actor := "folder setup import"
+	if purpose := strings.TrimSpace(payload.description); purpose != "" {
+		if _, err := store.setAgentIdentity(ctx, claims.UserID, crewProfileID, chat.Key, nil, &purpose, actor); err != nil {
+			return err
+		}
+	}
+	if text := strings.TrimSpace(payload.text); text != "" {
+		if _, err := store.setAgentInstructions(ctx, claims.UserID, crewProfileID, chat.Key, text, actor); err != nil {
+			return err
+		}
+	}
+	log.Printf("[FOLDER_SETUP] event=agent project=%s tab=%s name=%q", projectID, chat.Key, chat.Name)
+	return nil
+}
+
+// appendWorkspaceSection adds a section at the end of a project file, keeping what is there.
+func appendWorkspaceSection(ctx context.Context, file, section string) error {
+	current, _, err := readFileFromWorkspace(ctx, file)
+	if err != nil {
+		return err
+	}
+	if current = strings.TrimRight(current, "\n"); current != "" {
+		current += "\n\n"
+	}
+	return writeRawFileToWorkspace(ctx, file, current+strings.TrimSpace(section)+"\n")
+}
+
+// folderSetupAction is the chat tool's setup_scan / setup_import, through the same handler and checks as the screen.
+func folderSetupAction(api *StreamingAPI, w http.ResponseWriter, r *http.Request, args map[string]any) {
+	project := externalArg(args, "crew_id")
+	if externalArg(args, "action") == "setup_scan" {
+		request := r.Clone(r.Context())
+		request.Method = http.MethodGet
+		u := *r.URL
+		u.RawQuery = "project_id=" + url.QueryEscape(project)
+		request.URL = &u
+		api.handleFolderSetup(w, request)
+		return
+	}
+	ids := []string{}
+	if list, ok := args["setup_ids"].([]any); ok {
+		for _, id := range list {
+			if text, ok := id.(string); ok {
+				ids = append(ids, text)
+			}
+		}
+	}
+	body, _ := json.Marshal(map[string]any{"project_id": project, "ids": ids})
+	request := r.Clone(r.Context())
+	request.Method = http.MethodPost
+	request.Body = io.NopCloser(bytes.NewReader(body))
+	request.ContentLength = int64(len(body))
+	api.handleFolderSetup(w, request)
+}
