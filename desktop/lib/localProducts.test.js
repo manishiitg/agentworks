@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { localProductEnv } = require('./localProducts');
+const { localProductEnv, stripParentClaudeEnv } = require('./localProducts');
 
 test('desktop runs its own Vault, no Brain, never an inherited Vault', () => {
   const inherited = {
@@ -36,4 +36,55 @@ test('DMG packages agent, workspace and Vault', () => {
   assert.ok(resources.includes('agent-server'));
   assert.ok(resources.includes('workspace-server'));
   assert.ok(resources.includes('agentworks-vault'));
+});
+
+test('stripParentClaudeEnv and localProductEnv drop parent Claude session variables while keeping auth/config', () => {
+  const inherited = {
+    PATH: '/usr/bin',
+    CLAUDECODE: '1',
+    CLAUDE_CODE_CHILD_NOTES_DIR: '/tmp/notes',
+    CLAUDE_CODE_CHILD_SESSION: '1',
+    CLAUDE_CODE_ENTRYPOINT: 'cli',
+    CLAUDE_CODE_EXECPATH: '/nonexistent/claude',
+    CLAUDE_CODE_MESSAGING_SOCKET: '/tmp/sock',
+    CLAUDE_CODE_MESSAGING_TOKEN: 'secret-msg-token',
+    CLAUDE_CODE_SESSION_ATTENDED: '1',
+    CLAUDE_CODE_SESSION_ID: 'sess-1',
+    CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS: '1',
+    CLAUDE_EFFORT: 'high',
+    CLAUDE_PID: '12345',
+    CLAUDE_CODE_OAUTH_TOKEN: 'keep-oauth',
+    CLAUDE_CONFIG_DIR: '/home/user/.claude',
+    CLAUDE_AGENT_SDK_PATH: '/opt/sdk/sdk.mjs',
+  };
+
+  const { env, dropped } = stripParentClaudeEnv(inherited);
+  assert.deepEqual(dropped, [
+    'CLAUDECODE',
+    'CLAUDE_CODE_CHILD_NOTES_DIR',
+    'CLAUDE_CODE_CHILD_SESSION',
+    'CLAUDE_CODE_ENTRYPOINT',
+    'CLAUDE_CODE_EXECPATH',
+    'CLAUDE_CODE_MESSAGING_SOCKET',
+    'CLAUDE_CODE_MESSAGING_TOKEN',
+    'CLAUDE_CODE_SESSION_ATTENDED',
+    'CLAUDE_CODE_SESSION_ID',
+    'CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS',
+    'CLAUDE_EFFORT',
+    'CLAUDE_PID',
+  ]);
+  for (const name of dropped) {
+    assert.equal(Object.prototype.hasOwnProperty.call(env, name), false, `expected ${name} to be dropped`);
+  }
+  assert.equal(env.PATH, '/usr/bin');
+  assert.equal(env.CLAUDE_CODE_OAUTH_TOKEN, 'keep-oauth');
+  assert.equal(env.CLAUDE_CONFIG_DIR, '/home/user/.claude');
+  assert.equal(env.CLAUDE_AGENT_SDK_PATH, '/opt/sdk/sdk.mjs');
+  // Original inherited object must not be mutated.
+  assert.equal(inherited.CLAUDECODE, '1');
+
+  const localEnv = localProductEnv(inherited);
+  assert.equal(Object.prototype.hasOwnProperty.call(localEnv, 'CLAUDECODE'), false);
+  assert.equal(Object.prototype.hasOwnProperty.call(localEnv, 'CLAUDE_CODE_EXECPATH'), false);
+  assert.equal(localEnv.CLAUDE_CONFIG_DIR, '/home/user/.claude');
 });

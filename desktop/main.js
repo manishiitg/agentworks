@@ -27,7 +27,8 @@ const USER_DATA_PATH = CONFIGURED_USER_DATA_PATH
 app.setName('AgentWorks');
 app.setPath('userData', USER_DATA_PATH);
 
-const { localProductEnv } = require('./lib/localProducts');
+const { localProductEnv, stripParentClaudeEnv } = require('./lib/localProducts');
+let parentClaudeEnvDropLogged = false;
 const { migrateAccountAvailability } = require('./lib/accountAvailabilityMigration');
 const { migrateTeamPathIdentities } = require('./lib/teamPathIdentityMigration');
 const { createWalkthroughState } = require('./walkthroughState');
@@ -1304,9 +1305,14 @@ function spawnAgent(userDataPath, ports) {
     // paths. The same docsDir is also passed to workspace-server via --docs-dir
     // in spawnWorkspace().
     const landlockRunner = getLandlockRunnerPath();
+    const { env: cleanedParentEnv, dropped: droppedParentClaudeEnv } = stripParentClaudeEnv(process.env);
+    if (droppedParentClaudeEnv.length > 0 && !parentClaudeEnvDropLogged) {
+      parentClaudeEnvDropLogged = true;
+      console.log(`[CHILD_ENV] event=parent_claude_env_dropped names=${droppedParentClaudeEnv.join(',')}`);
+    }
     const env = {
       // The agent reaches this computer's own Vault, started just before it.
-      ...localProductEnv(process.env, dynamicVaultPort ? { url: `http://127.0.0.1:${dynamicVaultPort}`, tokenFile: vaultTokenFile } : {}),
+      ...localProductEnv(cleanedParentEnv, dynamicVaultPort ? { url: `http://127.0.0.1:${dynamicVaultPort}`, tokenFile: vaultTokenFile } : {}),
       // Keep workflow coding-CLI projections stable across app/server restarts
       // and separate from workspace documents. The Go server also has a safe
       // per-user fallback for direct launches, but Desktop owns a more precise

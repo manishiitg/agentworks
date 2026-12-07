@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +17,9 @@ import (
 
 // unleasedTmuxSweepEnabled is off in tests: they run on machines that have real panes.
 var unleasedTmuxSweepEnabled = true
+
+// tmuxLookPath resolves the tmux executable (overridable in tests).
+var tmuxLookPath = exec.LookPath
 
 type tmuxSessionActivity struct {
 	Name     string
@@ -70,12 +75,18 @@ func (api *StreamingAPI) cleanupUnleasedCodingAgentTmuxSessions(now time.Time) i
 	if registry == nil {
 		return 0
 	}
+	if _, err := tmuxLookPath("tmux"); err != nil {
+		logOnChange("tmux-reaper:unleased-scan", "[TMUX_REAPER] event=unleased_scan_skipped reason=tmux_not_installed")
+		return 0
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), terminalTmuxActionTimeout)
 	defer cancel()
 	out, err := runTerminalTmuxOutputCommand(ctx, "list-sessions", "-F", "#{session_name}\t#{session_created}\t#{session_activity}\t#{session_attached}")
 	if err != nil {
-		if !isMissingTmuxTargetError(err) {
-			log.Printf("[TMUX_REAPER] unleased pane scan failed: %v", err)
+		if errors.Is(err, exec.ErrNotFound) {
+			logOnChange("tmux-reaper:unleased-scan", "[TMUX_REAPER] event=unleased_scan_skipped reason=tmux_not_installed")
+		} else if !isMissingTmuxTargetError(err) {
+			logOnChange("tmux-reaper:unleased-scan", "[TMUX_REAPER] unleased pane scan failed: %v", err)
 		}
 		return 0
 	}
