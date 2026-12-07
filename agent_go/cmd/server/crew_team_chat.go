@@ -647,11 +647,18 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 		}
 		if action == "digest" && digestScheduledRun && IsLocalMode() {
 			var resp struct {
-				ScheduledSkipped bool `json:"scheduled_skipped"`
+				ScheduledSkipped    bool   `json:"scheduled_skipped"`
+				ScheduledSkipReason string `json:"scheduled_skip_reason"`
 			}
 			if json.Unmarshal(data, &resp) == nil && resp.ScheduledSkipped {
-				// Auto-disable this Mac's stale local digest schedule so it stops firing and spending turns (#6020).
-				_, _ = api.syncLocalMacCrewTeamDigestSchedule(ctx, caller.UserID, manifest.ID, project, project, crewTeamDigestConfig{Enabled: false, ScheduleMode: "online"})
+				// Turn this Mac's local digest schedule off only when it is stale (#6020): the digest is paused, moved
+				// to another place, or now runs on another member's Mac. A run that collided with one already running
+				// keeps the schedule (review of ec2c32943a).
+				stale := crewTeamDigestSkipMeansStaleSchedule(resp.ScheduledSkipReason)
+				log.Printf("[TEAM_DIGEST] project=%s local_project=%s event=mac_schedule_auto_disable disabled=%t reason=%s", project, manifest.ID, stale, firstNonEmptyTrimmed(resp.ScheduledSkipReason, "unknown"))
+				if stale {
+					_, _ = api.syncLocalMacCrewTeamDigestSchedule(ctx, caller.UserID, manifest.ID, project, firstNonEmptyTrimmed(manifest.Title, manifest.ID), crewTeamDigestConfig{Enabled: false, ScheduleMode: "online"})
+				}
 			}
 		}
 		if action == "finding" {

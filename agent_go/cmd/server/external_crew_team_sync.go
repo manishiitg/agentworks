@@ -306,7 +306,7 @@ func (api *StreamingAPI) externalCrewTeamSyncCall(w http.ResponseWriter, r *http
 					externalError(w, http.StatusConflict, "digest_schedule", err.Error())
 					return
 				}
-				if _, serr := api.syncLocalMacCrewTeamDigestSchedule(r.Context(), localClaims.UserID, project, binding.PeerProjectID, project, saved); serr != nil {
+				if _, serr := api.syncLocalMacCrewTeamDigestSchedule(r.Context(), localClaims.UserID, project, binding.PeerProjectID, "", saved); serr != nil {
 					externalError(w, http.StatusConflict, "digest_schedule", serr.Error())
 					return
 				}

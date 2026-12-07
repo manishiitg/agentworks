@@ -220,6 +220,11 @@ func refreshCrewTeamMonitorBackground(viewer, connection string) {
 	for _, c := range connections {
 		if c.ID == connection {
 			crewTeamMonitorRefresh(viewer, c, "day", crewTeamMonitorRefreshWait)
+			// The week view (Teams overview) is refreshed too once someone has read it, so it doesn't stay behind
+			// the day view; a week nobody opened is not read (review of 494248ca9a).
+			if _, read := crewTeamMonitorGoodReads.Load(crewTeamMonitorKey(viewer, connection, "week")); read {
+				crewTeamMonitorRefresh(viewer, c, "week", crewTeamMonitorRefreshWait)
+			}
 			return
 		}
 	}

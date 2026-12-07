@@ -121,6 +121,30 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 		t.Fatalf("create unlinked schedule: %v", err)
 	}
 
+	// Review of #6041: a schedule in the owner's Only-me chat is not listed for or runnable by a teammate. The main
+	// chat is shared with the Team on the project's own record; the "secret" chat is not.
+	privateJob, err := f.api.projectActions.CreateProjectSchedule(ownerCtx, "owner", crewProfileID, "online-ops", productschedule.Schedule{
+		Name:           "Private notes sweep",
+		Enabled:        true,
+		CronExpression: "0 4 * * *",
+		Timezone:       "UTC",
+		Messages:       []string{"Sweep my notes."},
+		Isolated:       true,
+		ChatKey:        "online-ops:chat:secret",
+	})
+	if err != nil {
+		t.Fatalf("create private-chat schedule: %v", err)
+	}
+	if err := writeCrewTeam(crewTeam{
+		ProjectID: "online-ops",
+		OwnerID:   "owner",
+		Agents: map[string]crewTeamRegisteredAgent{
+			"team-agent-main":   {ID: "team-agent-main", OwnerID: "owner", Tab: "main", ChatKey: "online-ops:chat:main", Name: "Main", Place: "server", InTeam: true},
+			"team-agent-secret": {ID: "team-agent-secret", OwnerID: "owner", Tab: "secret", ChatKey: "online-ops:chat:secret", Name: "Secret", Place: "server", InTeam: false},
+		},
+	}); err != nil {
+		t.Fatalf("write online project record: %v", err)
+	}
 	if err := writeCrewTeam(crewTeam{
 		ProjectID: "team",
 		OwnerID:   "owner",
@@ -245,6 +269,22 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 		}
 	})
 
+	// (c2) The owner's Only-me chat schedule is hidden from the teammate and refused if run by ID; the owner sees it.
+	t.Run("only-me chat schedule hidden from teammate", func(t *testing.T) {
+		rec := doReq(http.MethodGet, "/api/crew-teams/team/online-schedules", teammate)
+		if strings.Contains(rec.Body.String(), privateJob.Schedule.ID) || strings.Contains(rec.Body.String(), "Private notes sweep") {
+			t.Fatalf("teammate saw a schedule in a chat not shared with them: %s", rec.Body.String())
+		}
+		recRun := doReq(http.MethodPost, "/api/crew-teams/team/online-schedules/online-ops/"+privateJob.Schedule.ID+"/run", teammate)
+		if recRun.Code != http.StatusNotFound || !strings.Contains(recRun.Body.String(), "chat_not_shared") {
+			t.Fatalf("teammate ran a schedule in a chat not shared with them: status=%d body=%s", recRun.Code, recRun.Body.String())
+		}
+		recOwner := doReq(http.MethodGet, "/api/crew-teams/team/online-schedules", &UserClaims{UserID: "owner", Username: "owner"})
+		if !strings.Contains(recOwner.Body.String(), privateJob.Schedule.ID) {
+			t.Fatalf("owner must see their own chat schedule: %s", recOwner.Body.String())
+		}
+	})
+
 	// (d) Disabled schedule and globally paused scheduler are refused cleanly.
 	t.Run("disabled schedule and global pause refused", func(t *testing.T) {
 		recDisabled := doReq(http.MethodPost, "/api/crew-teams/team/online-schedules/online-ops/"+disabledJob.Schedule.ID+"/run", teammate)
@@ -296,6 +336,8 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 		"[TEAM_SCHEDULES] project=team online_project=online-ops schedule=" + disabledJob.Schedule.ID + " viewer=teammate event=run_refused reason=schedule_disabled",
 		"[TEAM_SCHEDULES] project=team online_project=online-ops schedule=" + workflowJob.Schedule.ID + " viewer=teammate event=run_refused reason=workflow_owner_only",
 		"[TEAM_SCHEDULES] project=team online_project=online-ops schedule=" + enabledJob.Schedule.ID + " viewer=teammate event=run_refused reason=scheduler_paused",
+		"[CREW_TEAM] project=team event=online_schedules_filtered online_project=online-ops viewer=teammate hidden=1 reason=chat_not_shared",
+		"[TEAM_SCHEDULES] project=team online_project=online-ops schedule=" + privateJob.Schedule.ID + " viewer=teammate event=run_refused reason=chat_not_shared",
 	} {
 		if !strings.Contains(logs, want) {
 			t.Errorf("expected log line containing %q, got:\n%s", want, logs)
