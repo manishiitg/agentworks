@@ -182,11 +182,13 @@ func TestComputerUseEnvironmentExcludesCredentials(t *testing.T) {
 	}
 }
 
-// PR472: Linux drops absolute folder-guard grants; the exact private capture
-// directory must survive in the final native image reader's confinement policy.
+// PR472 + #6217: personal single-user local Linux keeps explicit absolute host
+// folder grants (like Mac) while staying confined under Landlock and keeping the
+// private capture grant narrow to this chat; multi-user and server Linux hosts
+// still drop ordinary absolute host paths while preserving the exact private
+// capture directory via computerUseCaptureReadPolicy.
 func TestComputerUsePrivateCaptureGrantOnLocalLinux(t *testing.T) {
 	tokenTestSetup(t)
-	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
 	original := cliHostOS
 	cliHostOS = "linux"
 	t.Cleanup(func() { cliHostOS = original })
@@ -194,20 +196,48 @@ func TestComputerUsePrivateCaptureGrantOnLocalLinux(t *testing.T) {
 	other, _ := computerUseChatDirectory("Crew/example", "two")
 	session := "computer-use-linux"
 	common.SetSessionFolderGuard(session, []string{capture}, nil)
-	policy := cliLandlockPolicyForSession(session, "claude-code", t.TempDir(), computerUseCaptureReadPolicy(nil, capture))
-	found := false
-	for _, path := range policy.WorkspaceReadPaths {
-		if path == capture {
-			found = true
+
+	assertCapturePolicyNarrow := func(t *testing.T) {
+		t.Helper()
+		policy := cliLandlockPolicyForSession(session, "claude-code", t.TempDir(), computerUseCaptureReadPolicy(nil, capture))
+		found := false
+		for _, path := range policy.WorkspaceReadPaths {
+			if path == capture {
+				found = true
+			}
+			if path == other || path == filepath.Dir(capture) {
+				t.Fatal("capture grant widened to other chats")
+			}
 		}
-		if path == other || path == filepath.Dir(capture) {
-			t.Fatal("capture grant widened to other chats")
+		if !found {
+			t.Fatal("private screenshot unavailable to confined native image reader")
 		}
 	}
-	if !found {
-		t.Fatal("private screenshot unavailable to confined native image reader")
-	}
-	if cliPolicyPath(other) != "" {
-		t.Fatal("ordinary absolute host paths were opened")
-	}
+
+	t.Run("personal_single_user_local_linux", func(t *testing.T) {
+		t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+		t.Setenv("MULTI_USER_MODE", "false")
+		assertCapturePolicyNarrow(t)
+		if got := cliPolicyPath(other); got != filepath.Clean(other) {
+			t.Fatalf("personal local Linux should keep explicit absolute host grant, got %q want %q", got, filepath.Clean(other))
+		}
+	})
+
+	t.Run("multi_user_local_linux_drops_absolute_host_paths", func(t *testing.T) {
+		t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+		t.Setenv("MULTI_USER_MODE", "true")
+		assertCapturePolicyNarrow(t)
+		if got := cliPolicyPath(other); got != "" {
+			t.Fatalf("ordinary absolute host paths were opened in multi-user Linux: %q", got)
+		}
+	})
+
+	t.Run("server_linux_drops_absolute_host_paths", func(t *testing.T) {
+		t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+		t.Setenv("MULTI_USER_MODE", "false")
+		assertCapturePolicyNarrow(t)
+		if got := cliPolicyPath(other); got != "" {
+			t.Fatalf("ordinary absolute host paths were opened on server Linux: %q", got)
+		}
+	})
 }
