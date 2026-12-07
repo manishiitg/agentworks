@@ -602,7 +602,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  if (activePairEnded?.isPrivate || (!identity.inTeam && !canPairWrite && !readable)) {
   return <div role="status" className="mx-3 my-3 flex items-center gap-3 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-foreground">
    <Lock aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
-   <span className="min-w-0 flex-1 font-medium">{activePairEnded?.message || `${person || 'The owner'} stopped pairing. This chat is private again.`}</span>
+   <span className="min-w-0 flex-1 font-medium">{activePairEnded?.message || `${person || 'The owner'} keeps this chat private.`}</span>
    {identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}
   </div>
  }
