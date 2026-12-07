@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productpolicy"
 )
 
 // workspaceDeveloperToolsStatus reports whether a project workspace looks like
@@ -164,5 +165,15 @@ func findDeveloperProjectMarkers(realBase string) []string {
 }
 
 func serveDeveloperToolsStatus(w http.ResponseWriter, realBase string, boundLocal bool) {
-	writeWorkspaceGitJSON(w, http.StatusOK, detectWorkspaceDeveloperTools(realBase, boundLocal))
+	status := detectWorkspaceDeveloperTools(realBase, boundLocal)
+	// Projects on a Mac start in Developer mode (full Git, Terminal, Preview) even in a new or empty folder: most people
+	// running the Mac app are developers (owner, 7 Dec). Servers keep detecting from the folder. Standard stays one
+	// switch away in the project's mode menu, which saves "off" and is not overridden here.
+	if !status.Detected && productpolicy.Local() {
+		status.Detected = true
+		status.Reason = "Projects on this Mac start in Developer mode"
+	}
+	logOnChange("developer_tools:"+realBase, "[DEVELOPER_TOOLS] event=auto_mode workspace=%q detected=%t git=%t bound_local=%t local=%t markers=%d",
+		filepath.Base(realBase), status.Detected, status.HasGitRepo, boundLocal, productpolicy.Local(), len(status.Markers))
+	writeWorkspaceGitJSON(w, http.StatusOK, status)
 }
