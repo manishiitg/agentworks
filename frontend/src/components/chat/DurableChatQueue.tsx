@@ -7,6 +7,7 @@ import { clientMessageEventId, isProvisionalUserMessage, pendingQueuedProvisiona
 import { useQueuedMessageControlsStore } from '../../stores/useQueuedMessageControlsStore'
 import { chatContextChangedEvent, chatSendMessageEvent } from '../../products/work/ChatContextItems'
 import { workChatModelsQueryKey } from '../../products/work/useWorkChatModels'
+import { composerTextFromSentMessage } from '../../utils/chatMessageContent'
 import type { PendingQueuedMessage, UsageLimitFallbackAccount } from '../../../shared/session/types'
 
 export interface DurableChatQueueHandle { recallLatest: () => boolean }
@@ -84,7 +85,7 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
         const id = clientMessageEventId(message.client_message_id)
         store.setTabEvents(sessionId, store.getTabEvents(sessionId).filter(event => event.id !== id || !isProvisionalUserMessage(event)))
       }
-      if (edit) onEdit?.(message.content, message.attachment_paths, message.requested_skill_id)
+      if (edit) onEdit?.(composerTextFromSentMessage(message.content), message.attachment_paths, message.requested_skill_id)
       await client.invalidateQueries({ queryKey: key })
     } catch {
       if (owns()) {
@@ -184,7 +185,7 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
       canEdit,
       editable: Boolean(onEdit),
       act: (message, kind) => void changeRef.current(message, kind === 'steer', kind === 'retry', kind === 'edit'),
-      restoreDraft: onEdit ? (content, attachments) => { if (owns()) onEdit(content, attachments) } : undefined,
+      restoreDraft: onEdit ? (content, attachments) => { if (owns()) onEdit(composerTextFromSentMessage(content), attachments) } : undefined,
       removeOrphanedQueueMessage: async (messageId: string) => {
         if (!owns()) return
         await agentApi.removeQueuedMessage(sessionId, messageId)

@@ -1,4 +1,5 @@
 import type { PollingEvent } from '../services/api-types'
+import { composerTextFromSentMessage } from './chatMessageContent'
 
 export type RecentSubmittedPrompt = {
   text: string
@@ -151,9 +152,9 @@ export function findRestorableEarlyCancel(
       if (!rawContent) continue
       if (isNonHumanUserMessage(rawContent, payload)) continue
       const meta = asRecord(payload.metadata)
-      const displayContent = typeof meta?.display_content === 'string' && meta.display_content.trim()
+      const displayContent = composerTextFromSentMessage(typeof meta?.display_content === 'string' && meta.display_content.trim()
         ? meta.display_content
-        : rawContent
+        : rawContent)
       return isDurableUserMessage(event)
         ? { text: displayContent, eventId: event.id, sequence: event.sequence }
         : { text: displayContent }

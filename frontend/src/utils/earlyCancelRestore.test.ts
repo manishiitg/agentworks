@@ -223,3 +223,13 @@ describe('takeBackEarlyCancelOnServer', () => {
     expect(onRewound).not.toHaveBeenCalled()
   })
 })
+
+describe('early cancel restore drops server notes', () => {
+  it('puts back the typed prompt without the Turn context line', () => {
+    const events: PollingEvent[] = [
+      ev('user_message', { content: 'Fix the auth bug\n\n⚙️ Turn context: Current local time: Monday, 7 December 2026 10:47 (UTC+05:30)' }, { id: 'srv-user-9', sequence: 9 }),
+      ev('agent_start', {}),
+    ]
+    expect(findRestorableEarlyCancel(events)?.text).toBe('Fix the auth bug')
+  })
+})

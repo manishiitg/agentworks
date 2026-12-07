@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { attachmentDisplayName, getDisplaySafeUserMessageContent, getUserMessageAttachmentPaths } from './chatMessageContent'
+import { attachmentDisplayName, composerTextFromSentMessage, getDisplaySafeUserMessageContent, getUserMessageAttachmentPaths } from './chatMessageContent'
 
 // PLAT-746: native async answers leaked their transport envelope into the chat.
 it('shows selected and typed answers without changing the native reply payload', () => {
@@ -53,4 +53,12 @@ it('hides the chat settings note from the person message', () => {
 it('hides trailing turn context notes from the person message', () => {
   expect(getDisplaySafeUserMessageContent('Remind me in 2 hours\n\n⚙️ Turn context: Current local time: Sunday, 29 November 2026 15:30 (UTC+05:30)')).toBe('Remind me in 2 hours')
   expect(getDisplaySafeUserMessageContent('Check status\n\n⚙️ Chat settings: This message is not from the person.\n\n⚙️ Turn context: Current local time: 15:30')).toBe('Check status')
+})
+
+// Editing a queued or sent message put the server's "⚙️ Turn context" line back in the message box.
+it('puts only what the person typed back in the message box when they edit a sent message', () => {
+  const sent = 'also.. in worker agents.. add a feature\n\nwhat do you think?\n\n⚙️ Chat settings: This message is not from the person in the app.\n\n⚙️ Turn context: Current local time: Monday, 7 December 2026 10:47 (UTC+05:30)'
+  expect(composerTextFromSentMessage(sent)).toBe('also.. in worker agents.. add a feature\n\nwhat do you think?')
+  expect(composerTextFromSentMessage('Remind me at 5pm\n\n⚙️ Turn context: Current local time: 15:30')).toBe('Remind me at 5pm')
+  expect(composerTextFromSentMessage('No notes here')).toBe('No notes here')
 })
