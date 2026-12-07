@@ -11,7 +11,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { hasActiveSessionWork } from '../../utils/activitySessions'
 import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
-import { agentSetupForTab, crewPairManage, teamAgentFor, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
+import { agentSetupForTab, teamAgentFor, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
 import { openTeammateAgent } from '../../products/work/openTeammateAgent'
 import { groupNames, useAgentGroups, useAgentGroupsStore } from './agentGroups'
 import { moveSidebarRow, sidebarAgentId, sidebarGroupId, sidebarRowsInOrder, useSidebarAgentOrder } from './sidebarAgentOrder'
@@ -453,10 +453,6 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
       onNestUnder={editable ? target => { requestNestUnder(agent, target) } : undefined}
       onWatchSlack={editable && !agent.ownerId && agent.actions?.watchSlack ? () => { agent.actions?.watchSlack?.(); closeDrawer() } : undefined}
       onSelect={agent.onOpen ? () => agent.onOpen?.() : agent.ownerId && agent.key ? () => {
-        const pairRow = teamAgentFor(team?.agents, teammateKeys[agent.tabId] || agent.key)
-        if (pairRow?.can_pair_write && !pairRow.pair?.joined && teamState?.target && pairRow.id && typeof crewPairManage === 'function') {
-          void Promise.resolve(crewPairManage(teamState.target, { agent_id: pairRow.id, action: 'join' })).catch(() => {})
-        }
         openTeammateAgent(projectId, agent.key!, agent.ownerId)
         closeDrawer()
       } : onSelect || openAgent} />
