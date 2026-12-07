@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CalendarClock, Folder, Globe, Loader2, Play } from 'lucide-react'
-import { ModeDot, teammateChatMode } from './TeammateChatMode'
+import { MODE_WORD, teammateChatMode } from './TeammateChatMode'
 import { formatRelativeIso } from '../../utils/relativeTime'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { useChatStore } from '../../stores/useChatStore'
@@ -351,16 +351,9 @@ export function TeamHubSidebar({
                   </span>
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span
-                        aria-label={row.working ? 'Active' : 'Ready'}
-                        className={row.working
-                          ? 'h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500 ring-2 ring-emerald-500/25'
-                          : 'h-2 w-2 shrink-0 rounded-full bg-emerald-500'}
-                      />
-                      <span className="truncate text-xs font-semibold text-foreground" title={row.name}>
+                      <span className="truncate text-xs font-semibold text-foreground" title={!row.mine ? `${row.name} · ${MODE_WORD[teammateChatMode({ canPairWrite: row.canPairWrite, chatShare: row.isSummaries ? 'summaries' : row.isPrivate ? 'agent' : undefined })]}` : row.name}>
                         {row.name}
                       </span>
-                      {!row.mine && <ModeDot mode={teammateChatMode({ canPairWrite: row.canPairWrite, chatShare: row.isSummaries ? 'summaries' : row.isPrivate ? 'agent' : undefined })} />}
                     </div>
                     <p className="truncate text-[11px] text-muted-foreground" title={secondaryLine ? `${row.projectName} · ${secondaryLine}` : row.projectName}>
                       {row.projectName}{secondaryLine ? ` · ${secondaryLine}` : ''}
