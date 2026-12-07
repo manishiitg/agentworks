@@ -24,6 +24,12 @@
     "outputPath": "src/generated/chat-submit.ts"
   },
   {
+    "name": "condition-triggers",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/condition-triggers.schema.json",
+    "outputPath": "src/generated/condition-triggers.ts"
+  },
+  {
     "name": "crew-panel",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/crew-panel.schema.json",

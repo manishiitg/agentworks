@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 )
@@ -200,11 +201,15 @@ func TestLegacySlackThreadNormalizesToReplyWait(t *testing.T) {
 		t.Fatalf("legacy SlackThread must validate: %v", err)
 	}
 	view := conditionView(productschedule.Schedule{ID: "cond-legacy", Name: "Slack replies: #general", Enabled: true, Condition: &legacy})
-	if _, hasOld := view["slack_thread"]; hasOld {
-		t.Fatalf("conditionView must not emit slack_thread: %+v", view)
+	rawView, err := json.Marshal(view)
+	if err != nil {
+		t.Fatalf("marshal conditionView: %v", err)
 	}
-	rw, _ := view["reply_wait"].(map[string]interface{})
-	if rw == nil || rw["source"] != conditiontrigger.ReplySourceSlack || rw["connection_id"] != "slack_conn" || rw["target_id"] != "C0CHAN0001" || rw["thread_id"] != "1796284443.679519" || rw["sent_id"] != "1796284443.679519" || rw["preview"] != "Please check this build" || rw["auto_reply"] != true {
+	if strings.Contains(string(rawView), `"slack_thread"`) {
+		t.Fatalf("conditionView must not emit slack_thread: %s", string(rawView))
+	}
+	rw := view.ReplyWait
+	if rw == nil || rw.Source != apicontract.ReplyWaitSourceSlack || rw.ConnectionID != "slack_conn" || rw.TargetID != "C0CHAN0001" || rw.ThreadID != "1796284443.679519" || rw.SentID != "1796284443.679519" || rw.Preview != "Please check this build" || !rw.AutoReply {
 		t.Fatalf("normalized view reply_wait = %+v", rw)
 	}
 }

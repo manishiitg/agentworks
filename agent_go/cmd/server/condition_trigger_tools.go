@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
@@ -95,25 +96,152 @@ func (c *conditionService) source(ctx context.Context, owner, profile, project s
 	return c.productSource(ctx, owner, profile, project)
 }
 
-func conditionView(s productschedule.Schedule) map[string]interface{} {
-	cond := s.Condition
-	if cond != nil && cond.SlackThread != nil && cond.ReplyWait == nil {
-		normalized := *cond
-		normalized.NormalizeReplyWait()
-		cond = &normalized
+func conditionTargetContract(t conditiontrigger.Target) apicontract.ConditionTarget {
+	return apicontract.ConditionTarget{
+		InputPreset: t.InputPreset,
+		Inputs:      t.Inputs,
+		Kind:        apicontract.ConditionTargetKind(t.Kind),
+		Name:        t.Name,
+		Function:    t.Function,
+		TriggerID:   t.TriggerID,
+		ChatID:      t.ChatID,
+		Message:     t.Message,
+		Arguments:   t.Arguments,
+		Routes:      t.Routes,
+		Groups:      t.Groups,
+		App:         t.App,
+		Link:        t.Link,
+		Steps:       t.Steps,
+		Rules:       t.Rules,
 	}
-	b, _ := json.Marshal(cond)
+}
+
+func conditionGitHubPRContract(p *conditiontrigger.GitHubPR) *apicontract.ConditionGitHubPR {
+	if p == nil {
+		return nil
+	}
+	return &apicontract.ConditionGitHubPR{
+		ConnectionID: p.ConnectionID,
+		ChatKey:      p.ChatKey,
+		SessionID:    p.SessionID,
+		Repository:   p.Repository,
+		Number:       p.Number,
+		Mode:         apicontract.ConditionGitHubPRMode(p.Mode),
+		Worktree:     p.Worktree,
+		Branch:       p.Branch,
+		Login:        p.Login,
+		HeadSHA:      p.HeadSHA,
+		ReviewBots:   p.ReviewBots,
+	}
+}
+
+func conditionReplyWaitContract(w *conditiontrigger.ReplyWait) *apicontract.ReplyWaitConfig {
+	if w == nil {
+		return nil
+	}
+	return &apicontract.ReplyWaitConfig{
+		Source:       apicontract.ReplyWaitSource(w.Source),
+		ChatKey:      w.ChatKey,
+		SessionID:    w.SessionID,
+		ConnectionID: w.ConnectionID,
+		TargetID:     w.TargetID,
+		ThreadID:     w.ThreadID,
+		SentID:       w.SentID,
+		SinceTS:      w.SinceTS,
+		Link:         w.Link,
+		Label:        w.Label,
+		Preview:      w.Preview,
+		ExpiresAt:    w.ExpiresAt,
+		Ongoing:      w.Ongoing,
+		AutoReply:    w.AutoReply,
+	}
+}
+
+func conditionHistoryEventsContract(rows []conditiontrigger.Row) []apicontract.ConditionHistoryEvent {
+	out := make([]apicontract.ConditionHistoryEvent, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, apicontract.ConditionHistoryEvent{
+			Event: apicontract.ConditionEvent{
+				ID:      r.Event.ID,
+				Payload: r.Event.Payload,
+			},
+			Revision:     r.Revision,
+			Status:       r.Status,
+			Receipt:      r.Receipt,
+			DispatchedAt: r.DispatchedAt,
+			Error:        r.Error,
+			SeenAt:       r.SeenAt,
+			AttemptAt:    r.AttemptAt,
+			NextAttempt:  r.NextAttempt,
+		})
+	}
+	return out
+}
+
+func conditionHistoryChecksContract(runs []ScheduleRunEntry) []apicontract.ConditionHistoryCheck {
+	out := make([]apicontract.ConditionHistoryCheck, 0, len(runs))
+	for _, run := range runs {
+		out = append(out, apicontract.ConditionHistoryCheck{
+			ID:                       run.ID,
+			ScheduleID:               run.ScheduleID,
+			TriggerSource:            run.TriggerSource,
+			ScheduledFor:             run.ScheduledFor,
+			RunFolder:                run.RunFolder,
+			ExecutionWorkspacePath:   run.ExecutionWorkspacePath,
+			ConcurrencyMode:          run.ConcurrencyMode,
+			ParallelRiskAcknowledged: run.ParallelRiskAcknowledged,
+			SessionID:                run.SessionID,
+			Status:                   run.Status,
+			Error:                    run.Error,
+			FinalResponse:            run.FinalResponse,
+			RanWorkflow:              run.RanWorkflow,
+			DurationMs:               run.DurationMs,
+			GroupNames:               run.GroupNames,
+			StartedAt:                run.StartedAt,
+			CompletedAt:              run.CompletedAt,
+		})
+	}
+	return out
+}
+
+func conditionView(s productschedule.Schedule) apicontract.ConditionTrigger {
+	revision, _ := json.Marshal(s)
+	out := apicontract.ConditionTrigger{
+		ID:             s.ID,
+		Name:           s.Name,
+		Enabled:        s.Enabled,
+		CreatedAt:      s.CreatedAt,
+		CronExpression: s.CronExpression,
+		Timezone:       s.Timezone,
+		ChangedBy:      automationChangedByLine(s.CreatedBy, s.UpdatedBy),
+		Revision:       conditiontrigger.Hash(string(revision)),
+	}
+	if cond := s.Condition; cond != nil {
+		normalized := *cond
+		if normalized.SlackThread != nil && normalized.ReplyWait == nil {
+			normalized.NormalizeReplyWait()
+		}
+		out.GitHubPR = conditionGitHubPRContract(normalized.GitHubPR)
+		out.ReplyWait = conditionReplyWaitContract(normalized.ReplyWait)
+		out.CheckMode = apicontract.ConditionCheckMode(normalized.CheckMode)
+		out.EmailSource = apicontract.ConditionEmailSource(normalized.EmailSource)
+		out.EmailAccountID = normalized.EmailAccountID
+		out.EmailSince = normalized.EmailSince
+		out.EventAuthMode = apicontract.ConditionEventAuthMode(normalized.EventAuthMode)
+		out.EventSecret = normalized.EventSecret
+		out.Once = normalized.Once
+		out.Script = normalized.Script
+		out.SHA256 = normalized.SHA256
+		out.Secrets = normalized.Secrets
+		out.Target = conditionTargetContract(normalized.Target)
+	}
+	return out
+}
+
+func conditionViewMap(s productschedule.Schedule) map[string]interface{} {
+	b, _ := json.Marshal(conditionView(s))
 	out := map[string]interface{}{}
 	_ = json.Unmarshal(b, &out)
-	out["id"], out["name"], out["enabled"], out["cron_expression"], out["timezone"] = s.ID, s.Name, s.Enabled, s.CronExpression, s.Timezone
-	if s.CreatedAt != "" {
-		out["created_at"] = s.CreatedAt
-	}
-	if line := automationChangedByLine(s.CreatedBy, s.UpdatedBy); line != "" {
-		out["changed_by"] = line
-	}
-	revision, _ := json.Marshal(s)
-	out["revision"] = conditiontrigger.Hash(string(revision))
 	return out
 }
 
@@ -161,11 +289,11 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 		if err != nil {
 			return nil, err
 		}
-		out := []interface{}{}
+		out := []apicontract.ConditionTrigger{}
 		for _, j := range jobs {
 			if j.Profile.ID == base.Profile.ID && j.ProjectID == base.ProjectID && j.Schedule.Condition != nil {
 				v := conditionJobView(j)
-				v["enabled"] = j.Effective().Enabled
+				v.Enabled = j.Effective().Enabled
 				if j.Schedule.Condition.Once || j.Schedule.Condition.Native() {
 					l, err := c.engine.Read(ctx, conditionKey(j))
 					if err != nil {
@@ -174,7 +302,8 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 					if j.Schedule.Condition.EffectiveReplyWait() != nil {
 						var waited replyWaitState
 						_ = json.Unmarshal(l.State, &waited)
-						v["reply_wait_replies"] = waited.Delivered // for the chat's row: "Waiting · 2 so far", "Done · 3 replies"
+						delivered := waited.Delivered
+						v.ReplyWaitReplies = &delivered // for the chat's row: "Waiting · 2 so far", "Done · 3 replies"
 					}
 					if !l.OnceCompletedAt.IsZero() || !l.CompletedAt.IsZero() {
 						if !includeCompleted {
@@ -184,38 +313,37 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 						if completed.IsZero() {
 							completed = l.CompletedAt
 						}
-						v["completed_at"] = completed.Format(time.RFC3339)
-						v["enabled"] = false
+						v.CompletedAt = completed.Format(time.RFC3339)
+						v.Enabled = false
 					} else {
 						for _, row := range l.Rows {
 							if row.Event.ID == l.OnceEventID {
-								v["once_status"] = row.Status
-								v["last_error"] = row.Error
+								v.OnceStatus = row.Status
+								v.LastError = row.Error
 								break
 							}
 						}
 					}
 				}
-				v["last_status"], v["last_error"], v["last_run_at"] = j.State.LastStatus, j.State.LastError, j.State.LastRunAt
-				v["made_by"] = automationMadeBy(j.Schedule.CreatedBy, actor)
+				v.LastStatus, v.LastError, v.LastRunAt = j.State.LastStatus, j.State.LastError, j.State.LastRunAt
+				v.MadeBy = automationMadeBy(j.Schedule.CreatedBy, actor)
 				if j.Schedule.Condition.PersonalGmail() && j.UserID != actor {
 					// A personal-Gmail Watcher reads the mailbox of the account it is saved under (the Crew owner), not the reader's.
-					v["gmail_of"] = firstNonEmptyTrimmed(crewPersonShortName(j.UserID), j.UserID)
+					v.GmailOf = firstNonEmptyTrimmed(crewPersonShortName(j.UserID), j.UserID)
 				}
 				out = append(out, v)
 			}
 		}
 		madeBy := make([]string, 0, len(out))
 		for _, item := range out {
-			name, _ := item.(map[string]interface{})["made_by"].(string)
-			madeBy = append(madeBy, name)
+			madeBy = append(madeBy, item.MadeBy)
 		}
 		if onlyYoursMadeBy(madeBy) {
-			for _, item := range out {
-				delete(item.(map[string]interface{}), "made_by")
+			for i := range out {
+				out[i].MadeBy = ""
 			}
 		}
-		result := map[string]interface{}{"triggers": out}
+		result := apicontract.ConditionTriggerListResponse{Triggers: out}
 		if summary {
 			return result, nil
 		}
@@ -234,18 +362,18 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 			if err != nil {
 				return nil, err
 			}
-			names := []map[string]string{}
+			names := []apicontract.ConditionTriggerChat{}
 			for _, chat := range chats {
-				names = append(names, map[string]string{"id": chat.ID, "name": chat.Name})
+				names = append(names, apicontract.ConditionTriggerChat{ID: chat.ID, Name: chat.Name})
 			}
-			result["chats"] = names
+			result.Chats = names
 		}
 		if base.WatcherSource != nil {
 			callers, err := c.callersForProduct(ctx, base, includeCompleted)
 			if err != nil {
 				return nil, err
 			}
-			result["callers"] = callers
+			result.Callers = callers
 		}
 		return result, nil
 	}
@@ -276,18 +404,18 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 					return nil, err
 				}
 			}
-			return map[string]interface{}{"deleted": true}, nil
+			return apicontract.ConditionTriggerDeleteResponse{Deleted: true}, nil
 		}
 		if err := c.s.DeleteProjectSchedule(ctx, owner, job.ID()); err != nil {
 			return nil, err
 		}
-		return map[string]interface{}{"deleted": true}, nil
+		return apicontract.ConditionTriggerDeleteResponse{Deleted: true}, nil
 	case "check":
 		if !job.Effective().Enabled {
 			return nil, errors.New("enable the watcher before checking and dispatching")
 		}
 		_, err := c.poll(ctx, job, "manual", time.Time{})
-		return map[string]interface{}{"checked": err == nil}, err
+		return apicontract.ConditionTriggerCheckResponse{Checked: err == nil}, err
 	case "history":
 		l, err := c.engine.Read(ctx, conditionKey(job))
 		if err != nil {
@@ -304,11 +432,15 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 		if len(l.Rows) > 50 {
 			l.Rows = l.Rows[len(l.Rows)-50:]
 		}
-		return map[string]interface{}{"events": l.Rows, "checks": checks, "pending": pending}, nil
+		return apicontract.ConditionHistory{
+			Events:  conditionHistoryEventsContract(l.Rows),
+			Checks:  conditionHistoryChecksContract(checks),
+			Pending: pending,
+		}, nil
 	case "create", "update":
 		if action == "update" {
 			expected, _ := args["expected_revision"].(string)
-			if expected == "" || expected != conditionView(job.Schedule)["revision"] {
+			if expected == "" || expected != conditionView(job.Schedule).Revision {
 				return nil, errors.New("watcher changed or expected_revision is missing; list before updating")
 			}
 		}
@@ -335,7 +467,7 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 		}
 		doc := map[string]interface{}{}
 		if action == "update" {
-			doc = conditionView(job.Schedule)
+			doc = conditionViewMap(job.Schedule)
 		}
 		for k, v := range trigger {
 			switch k {

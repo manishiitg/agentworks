@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 )
@@ -175,7 +176,7 @@ func (c *conditionService) runGitHubIssueReplyWait(ctx context.Context, job prod
 		}
 	}
 
-	revision, _ := conditionView(job.Schedule)["revision"].(string)
+	revision := conditionView(job.Schedule).Revision
 	res, err := githubIssueWaitPoll(job.Schedule.ID, revision, w, raw, ownerLogin, repo, num, issue, comments, watchCreatedAt, time.Now())
 	if err != nil {
 		return nil, err
@@ -531,13 +532,11 @@ func (api *StreamingAPI) startGitHubIssueWait(session, server, tool, repo string
 		skip("list_failed")
 		return
 	}
-	if result, _ := listed.(map[string]interface{}); result != nil {
-		rows, _ := result["triggers"].([]interface{})
-		for _, row := range rows {
-			view, _ := row.(map[string]interface{})
-			rw, _ := view["reply_wait"].(map[string]interface{})
-			if rw != nil && rw["source"] == conditiontrigger.ReplySourceGitHubIssue && rw["session_id"] == chats.Self.SessionID && rw["target_id"] == targetID && view["enabled"] == true {
-				log.Printf("[REPLY_WAIT] source=github_issue event=not_started session=%s issue=%s sent=%s reason=already_waiting watch=%v", session, targetID, commentID, view["id"])
+	if result, ok := listed.(apicontract.ConditionTriggerListResponse); ok {
+		for _, view := range result.Triggers {
+			rw := view.ReplyWait
+			if rw != nil && rw.Source == apicontract.ReplyWaitSourceGitHubIssue && rw.SessionID == chats.Self.SessionID && rw.TargetID == targetID && view.Enabled {
+				log.Printf("[REPLY_WAIT] source=github_issue event=not_started session=%s issue=%s sent=%s reason=already_waiting watch=%v", session, targetID, commentID, view.ID)
 				return
 			}
 		}
@@ -575,8 +574,8 @@ func (api *StreamingAPI) startGitHubIssueWait(session, server, tool, repo string
 		return
 	}
 	id := ""
-	if view, ok := out.(map[string]interface{}); ok {
-		id, _ = view["id"].(string)
+	if view, ok := out.(apicontract.ConditionTrigger); ok {
+		id = view.ID
 	}
 	log.Printf("[REPLY_WAIT] source=github_issue event=started watch=%s project=%s session=%s issue=%s sent=%s auto=true", id, chats.ProjectID, chats.Self.SessionID, targetID, commentID)
 }

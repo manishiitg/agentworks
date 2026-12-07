@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 )
 
@@ -34,7 +35,7 @@ func TestConditionProductCallerOwnsDetectorAndCallsOwnCrew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := out.(map[string]interface{})["id"].(string)
+	id := out.(apicontract.ConditionTrigger).ID
 	job, err := env.svc.Job(ctx, "owner", projectScheduleJobID("work", "mail-checks", id))
 	if err != nil {
 		t.Fatal(err)
@@ -78,11 +79,11 @@ func TestConditionProductCallerOwnsDetectorAndCallsOwnCrew(t *testing.T) {
 		t.Fatal(err)
 	}
 	pendingList, err := c.manage(ctx, "owner", "work", "mail-checks", map[string]interface{}{"action": "list"})
-	if err != nil || len(pendingList.(map[string]interface{})["triggers"].([]interface{})) != 1 {
+	if err != nil || len(pendingList.(apicontract.ConditionTriggerListResponse).Triggers) != 1 {
 		t.Fatal("undelivered one-time wait disappeared", pendingList, err)
 	}
 	// A list where every Watcher is the reader's own leaves "made by" out: every row would say "You".
-	if _, named := pendingList.(map[string]interface{})["triggers"].([]interface{})[0].(map[string]interface{})["made_by"]; named {
+	if pendingList.(apicontract.ConditionTriggerListResponse).Triggers[0].MadeBy != "" {
 		t.Fatal("the owner's own list names its maker", pendingList)
 	}
 	// PLAT-856-542: the menu reads the same active state without loading
@@ -91,8 +92,8 @@ func TestConditionProductCallerOwnsDetectorAndCallsOwnCrew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	summary := summaryList.(map[string]interface{})
-	if len(summary["triggers"].([]interface{})) != 1 || summary["chats"] != nil || summary["callers"] != nil {
+	summary := summaryList.(apicontract.ConditionTriggerListResponse)
+	if len(summary.Triggers) != 1 || summary.Chats != nil || summary.Callers != nil {
 		t.Fatal("menu summary lost pending watcher or loaded detail lists", summary)
 	}
 	c.drain(ctx, job)
@@ -100,20 +101,20 @@ func TestConditionProductCallerOwnsDetectorAndCallsOwnCrew(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	active := listed.(map[string]interface{})
-	if len(active["triggers"].([]interface{})) != 0 || len(active["callers"].([]map[string]interface{})) != 0 {
+	active := listed.(apicontract.ConditionTriggerListResponse)
+	if len(active.Triggers) != 0 || len(active.Callers) != 0 {
 		t.Fatal("completed wait remains in active Watchers", listed)
 	}
 	summaryList, err = c.manage(ctx, "owner", "work", "mail-checks", map[string]interface{}{"action": "list", "summary": true})
-	if err != nil || len(summaryList.(map[string]interface{})["triggers"].([]interface{})) != 0 {
+	if err != nil || len(summaryList.(apicontract.ConditionTriggerListResponse).Triggers) != 0 {
 		t.Fatal("completed watcher remains in the menu summary", summaryList, err)
 	}
 	archived, err := c.manage(ctx, "owner", "work", "mail-checks", map[string]interface{}{"action": "list", "include_completed": true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	archive := archived.(map[string]interface{})
-	if len(archive["triggers"].([]interface{})) != 1 || len(archive["callers"].([]map[string]interface{})) != 1 {
+	archive := archived.(apicontract.ConditionTriggerListResponse)
+	if len(archive.Triggers) != 1 || len(archive.Callers) != 1 {
 		t.Fatal("completed watcher history lost", archived)
 	}
 	// Project-scoped list (without summary=true) must not read unrelated projects' schedules.
@@ -126,12 +127,12 @@ func TestConditionProductCallerOwnsDetectorAndCallsOwnCrew(t *testing.T) {
 	if err != nil {
 		t.Fatalf("project-scoped list failed when unrelated project has unreadable schedules: %v", err)
 	}
-	scoped := scopedList.(map[string]interface{})
-	if len(scoped["triggers"].([]interface{})) != 1 || len(scoped["callers"].([]map[string]interface{})) != 1 {
+	scoped := scopedList.(apicontract.ConditionTriggerListResponse)
+	if len(scoped.Triggers) != 1 || len(scoped.Callers) != 1 {
 		t.Fatalf("project-scoped list lost triggers/callers: %+v", scoped)
 	}
 	history, err := c.manage(ctx, "owner", "work", "mail-checks", map[string]interface{}{"action": "history", "id": id})
-	if err != nil || len(history.(map[string]interface{})["events"].([]conditiontrigger.Row)) != 1 {
+	if err != nil || len(history.(apicontract.ConditionHistory).Events) != 1 {
 		t.Fatal("completed receipt history lost", history, err)
 	}
 	ledger, err := c.engine.Read(ctx, conditionKey(job))

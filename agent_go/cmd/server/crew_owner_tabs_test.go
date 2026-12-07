@@ -14,6 +14,7 @@ import (
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 )
@@ -91,7 +92,7 @@ func TestCrewChatSchedulesArePrivateAndWatchersShared(t *testing.T) {
 		t.Fatal(err)
 	}
 	view, err := c.manage(ctx, "other", "work", "beta", map[string]interface{}{"action": "list"})
-	if err != nil || len(view.(map[string]interface{})["triggers"].([]interface{})) != 1 {
+	if err != nil || len(view.(apicontract.ConditionTriggerListResponse).Triggers) != 1 {
 		t.Fatalf("shared Watchers: %+v %v", view, err)
 	}
 	joinCrewTeam(t, "owner-tabs")

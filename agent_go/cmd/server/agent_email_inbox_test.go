@@ -8,6 +8,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/gmailinbound"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
@@ -275,7 +276,7 @@ func TestAgentEmailWatcherRealPythonAndDurableCursor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := env.svc.Job(ctx, "owner", projectScheduleJobID("work", "mail-checks", out.(map[string]interface{})["id"].(string)))
+	job, err := env.svc.Job(ctx, "owner", projectScheduleJobID("work", "mail-checks", out.(apicontract.ConditionTrigger).ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,12 +394,12 @@ func TestPersonalGmailWatcherKeepsMailPrivateAndPinsOwnerSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	job, err := env.svc.Job(ctx, "owner", projectScheduleJobID("work", "mail-checks", out.(map[string]interface{})["id"].(string)))
+	job, err := env.svc.Job(ctx, "owner", projectScheduleJobID("work", "mail-checks", out.(apicontract.ConditionTrigger).ID))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := *job.Schedule.Condition
-	if retry, err := c.manage(ctx, "owner", "work", "mail-checks", args); err != nil || retry.(map[string]interface{})["id"] != id {
+	if retry, err := c.manage(ctx, "owner", "work", "mail-checks", args); err != nil || retry.(apicontract.ConditionTrigger).ID != id {
 		t.Fatal("create retry changed pinned start", retry, err)
 	}
 	if !cfg.PersonalGmail() || cfg.EmailAccountID != "personal" || cfg.EmailSince == 0 || !strings.HasPrefix(job.WorkspacePath, "_users/owner/watchers/") {
@@ -535,7 +536,7 @@ print(json.dumps({"events":[{"id":page["messages"][0]["id"],"payload":{"summary"
 		t.Fatal("selected output did not reach creator's Crew conversation")
 	}
 	// Removing the last personal Watcher immediately stops broad polling.
-	if _, err = c.manage(ctx, "owner", "work", "mail-checks", map[string]interface{}{"action": "update", "id": id, "expected_revision": conditionView(job.Schedule)["revision"], "trigger": map[string]interface{}{"enabled": false}}); err != nil {
+	if _, err = c.manage(ctx, "owner", "work", "mail-checks", map[string]interface{}{"action": "update", "id": id, "expected_revision": conditionView(job.Schedule).Revision, "trigger": map[string]interface{}{"enabled": false}}); err != nil {
 		t.Fatal(err)
 	}
 	active, _ := store.Inboxes(ctx)

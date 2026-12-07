@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 )
@@ -203,8 +204,8 @@ func (c *conditionService) summaryJobs(ctx context.Context, source productSchedu
 
 // Everyone with product access can see caller attribution. Detector source,
 // private cursor and credentials remain with the person who owns the caller.
-func (c *conditionService) callersForProduct(ctx context.Context, source productScheduleJob, includeCompleted bool) ([]map[string]interface{}, error) {
-	var out []map[string]interface{}
+func (c *conditionService) callersForProduct(ctx context.Context, source productScheduleJob, includeCompleted bool) ([]apicontract.WatcherCaller, error) {
+	var out []apicontract.WatcherCaller
 	for _, owner := range conditionCallerOwners() {
 		states, err := c.s.loadState(internalBotRequestContext(ctx, owner), owner)
 		if err != nil {
@@ -217,8 +218,22 @@ func (c *conditionService) callersForProduct(ctx context.Context, source product
 			if cfg == nil || cfg.Target.Kind == "agent" || cfg.Target.Kind == "feed" || !workspacePathsMatchForUser(job.UserID, cfg.Target.Name, source.WatcherSource.Path) {
 				continue
 			}
-			entry := map[string]interface{}{"kind": cfg.Target.Kind, "name": cfg.Target.Name, "function": cfg.Target.Function, "trigger_id": cfg.Target.TriggerID, "route_selections": cfg.Target.Routes}
-			item := map[string]interface{}{"owner_id": owner, "id": job.Schedule.ID, "name": job.Schedule.Name, "target": entry, "enabled": job.Effective().Enabled, "last_status": job.State.LastStatus, "last_run_at": job.State.LastRunAt}
+			entry := apicontract.ConditionTarget{
+				Kind:      apicontract.ConditionTargetKind(cfg.Target.Kind),
+				Name:      cfg.Target.Name,
+				Function:  cfg.Target.Function,
+				TriggerID: cfg.Target.TriggerID,
+				Routes:    cfg.Target.Routes,
+			}
+			item := apicontract.WatcherCaller{
+				OwnerID:    owner,
+				ID:         job.Schedule.ID,
+				Name:       job.Schedule.Name,
+				Target:     entry,
+				Enabled:    job.Effective().Enabled,
+				LastStatus: job.State.LastStatus,
+				LastRunAt:  job.State.LastRunAt,
+			}
 			ledger, err := c.engine.Read(ctx, conditionKey(job))
 			if err != nil {
 				return nil, err
@@ -230,18 +245,18 @@ func (c *conditionService) callersForProduct(ctx context.Context, source product
 				}
 			}
 			if !last.IsZero() {
-				item["last_dispatch_at"] = last.Format(time.RFC3339)
+				item.LastDispatchAt = last.Format(time.RFC3339)
 			}
 			if (cfg.Once && !ledger.OnceCompletedAt.IsZero()) || !ledger.CompletedAt.IsZero() {
 				if !includeCompleted {
 					continue
 				}
-				item["enabled"] = false
+				item.Enabled = false
 				completed := ledger.OnceCompletedAt
 				if completed.IsZero() {
 					completed = ledger.CompletedAt
 				}
-				item["completed_at"] = completed.Format(time.RFC3339)
+				item.CompletedAt = completed.Format(time.RFC3339)
 			}
 			out = append(out, item)
 			if len(out) >= 200 {
@@ -250,7 +265,7 @@ func (c *conditionService) callersForProduct(ctx context.Context, source product
 		}
 	}
 	if out == nil {
-		out = []map[string]interface{}{}
+		out = []apicontract.WatcherCaller{}
 	}
 	return out, nil
 }
