@@ -48,6 +48,7 @@ type providerSetupCommand struct {
 	command   string
 	args      []string
 	readPaths []string
+	env       []string
 }
 
 // Provider setup never accepts a command from the browser. Each supported
@@ -105,7 +106,8 @@ func providerSetupCommandFor(provider, action string) (providerSetupCommand, err
 		if !providerInstallAvailable(provider) {
 			return providerSetupCommand{}, errors.New("in-app provider installation is available only on a single-user Mac; install the CLI in PowerShell/terminal on Windows or Linux, and server providers are managed by deployment")
 		}
-		return providerSetupCommand{command: "/bin/bash", args: []string{"-o", "pipefail", "-lc", providerInstallCommand(provider)}}, nil
+		install := providerInstallCommand(provider)
+		return providerSetupCommand{command: "/bin/bash", args: []string{"-o", "pipefail", "-lc", install}, env: npmInstallPrefixEnv(provider, install)}, nil
 	}
 	actions, ok := providerSetupCommands[provider]
 	if !ok {
@@ -407,7 +409,7 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 	if environment == nil {
 		environment = minimalChildEnv()
 	}
-	command.Env = append(environment, "TERM=xterm-256color", "COLORTERM=truecolor")
+	command.Env = append(append(environment, "TERM=xterm-256color", "COLORTERM=truecolor"), spec.env...)
 	cols, rows, validSize := clampLiveAttachGeometry(cols, rows)
 	if !validSize {
 		cols, rows = liveAttachDefaultCols, liveAttachDefaultRows
