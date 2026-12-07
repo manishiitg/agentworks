@@ -150,8 +150,10 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, calle
 	// The agent list polls; log the batch only when it changes (log_on_change.go). Slow ones are in [API] slow. One caller
 	// reads several lists (app menu, Team, directory) in the same second, including same-sized lists, so include the first
 	// row's identity in the key to prevent alternating polls from logging every time.
+	// Single-agent lookups (rows=1) differ only by which agent was read: one key per caller, or every agent opened
+	// logged a line (~14/min on a busy server, all enriched=0).
 	firstID := ""
-	if len(rows) > 0 {
+	if len(rows) > 1 {
 		for _, field := range []string{"id", "agent_name", "chat_id"} {
 			if value, _ := rows[0][field].(string); strings.TrimSpace(value) != "" {
 				firstID = strings.TrimSpace(value)
