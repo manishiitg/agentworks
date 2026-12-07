@@ -1900,6 +1900,14 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r = r.WithContext(api.bindReadyChatAttachments(r.Context(), currentUserID, sessionID, &req))
+	// Only a message the person typed in the app reaches the coding program as human input; Claude's auto mode
+	// reads a human message as the answer to its own question, so agent messages, schedules and bots must not be.
+	personTyped := chatPersonAppTurn(r.Context(), &req, sessionID)
+	if personTyped {
+		r = r.WithContext(llmtypes.WithPersonTypedInput(r.Context(), sessionID))
+	}
+	log.Printf("[CODING_INPUT] event=origin session=%s person_typed=%t triggered_by=%q agent_message=%t", sessionID, personTyped,
+		req.TriggeredBy, strings.TrimSpace(req.AgentMessageInbox) != "")
 	// Provider accounts: every turn re-checks that this principal may use the
 	// account the turn names here, before any retained CLI gets the message.
 	// A denied account fails the turn; it never falls back to another one.
@@ -2992,6 +3000,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		}
 		if llmtypes.NativePlanModeForSession(r.Context(), sessionID) {
 			workflowBaseCtx = llmtypes.WithNativePlanMode(workflowBaseCtx, sessionID)
+		}
+		if llmtypes.PersonTypedInputForSession(r.Context(), sessionID) {
+			workflowBaseCtx = llmtypes.WithPersonTypedInput(workflowBaseCtx, sessionID)
 		}
 		if pause, ok := llmtypes.NativeGoalTurnPauseForSession(r.Context(), sessionID); ok {
 			workflowBaseCtx = llmtypes.WithNativeGoalTurnPause(workflowBaseCtx, pause)

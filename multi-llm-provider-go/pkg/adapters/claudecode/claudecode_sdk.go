@@ -276,6 +276,9 @@ func (p *claudeSDKProcess) control(ctx context.Context, kind, message string) (c
 	var request any = map[string]any{"type": kind, "text": message}
 	closeImages := func() {}
 	if kind == "steer" {
+		person := llmtypes.PersonTypedInputForSession(ctx, p.session.owner)
+		request.(map[string]any)["person"] = person
+		log.Printf("[CLAUDE_SDK] event=steer session=%s person_typed=%t", p.session.owner, person)
 		var err error
 		request, closeImages, err = claudeSDKParamsWithImages(ctx, p.session.owner, request.(map[string]any), nil)
 		if err != nil {
