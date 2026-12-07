@@ -9,20 +9,15 @@ import { SidebarWatchMarks } from './SidebarWatchMarks'
 import { sidebarAgentRowClass, sidebarNestedAgentRowClass } from './sidebarAgentLayout'
 import { TID } from '../../testids'
 
-/** Calm pair mark for a teammate's paired chat in the left menu (#6037, calmer #6088): a neutral people icon, with a
- * small static green dot while the pairing is live. */
+/** Pair mark for a teammate's paired chat in the left menu (#6037): a people icon, in the Pairing green while the
+ * pairing is live. No dot: in the left menu a dot only means status (green = new reply), owner 7 Dec. */
 function PairedChatMark({ name, pairJoin, active }: { name: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; active: boolean }) {
-  const tone = active ? 'text-primary' : pairJoin === 'offline' ? 'text-muted-foreground/50' : 'text-muted-foreground/80 group-hover:text-foreground/80'
+  const live = pairJoin === 'live' || pairJoin === 'joined'
+  const tone = live ? 'text-success' : active ? 'text-primary' : pairJoin === 'offline' ? 'text-muted-foreground/50' : 'text-muted-foreground/80 group-hover:text-foreground/80'
   const label = pairJoin === 'offline' ? `${name}’s paired chat (offline)` : pairJoin ? `Paired with ${name}` : `${name}’s chat`
-  return <span role="img" aria-label={label} title={label} className={`relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center transition-colors ${tone}`}>
+  return <span role="img" aria-label={label} title={label} className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center transition-colors ${tone}`}>
     <Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} />
-    {(pairJoin === 'live' || pairJoin === 'joined') && <LiveDot />}
   </span>
-}
-
-/** The one green signal for a live pairing: a small static dot in the icon's corner (#6088). */
-function LiveDot() {
-  return <span aria-hidden="true" className="absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-success ring-1 ring-background" />
 }
 
 /** The theme hooks every agent row carries, on its outer box. */
@@ -70,7 +65,8 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, perso
     {/* Every row keeps one clean left text spine (#6103): status, pair and worker marks live in the right-hand column. */}
     <span className="block min-w-0 truncate">{name}</span>
     {/* Passive metadata (Team mark, schedule clock, coding CLI icon, idle age) reveals on hover/focus so names stay calm at rest (owner, 29 Nov). */}
-    {inTeam && <AgentInTeamMark on={inTeam.on} share={inTeam.share} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />}
+    {/* One people icon per row (owner, 7 Dec): while a pair mark shows, the Team mark stays out. */}
+    {inTeam && !person && pairJoin !== 'hosting' && <AgentInTeamMark on={inTeam.on} share={inTeam.share} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />}
     <AgentSetupMark setup={setup} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />
     {/* Where it runs (owner, 15 Nov); terminal sessions keep their program mark. */}
     <AgentPlaceMark place={place} />
@@ -79,7 +75,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, perso
     {/* Worker and pairing marks stay visible on the right so chat names align cleanly (#6088, #6103). */}
     {workerFor && <span role="img" aria-label={`Worker for ${workerFor}`} title={`Worker for ${workerFor}: its questions go to ${workerFor}, not to you`} className={`inline-flex shrink-0 transition-colors ${active ? 'text-muted-foreground/80' : 'text-muted-foreground/45 group-hover:text-muted-foreground/80'}`}><Cog aria-hidden="true" className="h-2.5 w-2.5" strokeWidth={1.7} /></span>}
     {person && <PairedChatMark name={person} pairJoin={pairJoin} active={active} />}
-    {pairJoin === 'hosting' && <span role="img" aria-label="Pairing live with teammates" title="Pairing live with teammates" className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-muted-foreground/80 transition-colors group-hover:text-foreground"><Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /><LiveDot /></span>}
+    {pairJoin === 'hosting' && <span role="img" aria-label="Pairing live with teammates" title="Pairing live with teammates" className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-success"><Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
     {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}
     {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
     <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
