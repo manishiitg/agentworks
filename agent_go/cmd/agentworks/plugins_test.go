@@ -300,7 +300,9 @@ func TestAgentTerminalRefusesModelPTY(t *testing.T) {
 // refused with the usage text before anything is attached or moved.
 func TestAgentPersonAttachOnGrammarIsStrict(t *testing.T) {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
-	for _, prompt := range []string{"/agentworks attach a b", "/agentworks attach --on", "/agentworks attach a --on --x", "/agentworks attach --force x", "/agentworks attach a --on b c"} {
+	// A name may have spaces since 67bf7f9811 (/agentworks attach Fork test), so "a b" passes the grammar;
+	// stray flags and extra words after --on still get the usage text.
+	for _, prompt := range []string{"/agentworks attach a --force", "/agentworks attach --on", "/agentworks attach a --on --x", "/agentworks attach --force x", "/agentworks attach a --on b c"} {
 		var stdout, stderr bytes.Buffer
 		input, _ := json.Marshal(map[string]any{"session_id": "unattached", "hook_event_name": "UserPromptSubmit", "prompt": prompt})
 		if code := run(context.Background(), []string{"plugin", "hook", "codex"}, bytes.NewReader(input), &stdout, &stderr, func(string) string { return "" }); code != 0 {
@@ -310,6 +312,15 @@ func TestAgentPersonAttachOnGrammarIsStrict(t *testing.T) {
 		if json.Unmarshal(stdout.Bytes(), &out) != nil || out["decision"] != "block" || !strings.Contains(out["reason"].(string), "attach [NAME] [--on LOGIN]") {
 			t.Fatalf("%q was not refused with the usage text: %s", prompt, stdout.String())
 		}
+	}
+	// A spaced name is valid grammar: it reaches the chat check, not the usage text.
+	var stdout, stderr bytes.Buffer
+	input, _ := json.Marshal(map[string]any{"session_id": "unattached", "hook_event_name": "UserPromptSubmit", "prompt": "/agentworks attach Fork test"})
+	if code := run(context.Background(), []string{"plugin", "hook", "codex"}, bytes.NewReader(input), &stdout, &stderr, func(string) string { return "" }); code != 0 {
+		t.Fatal(stderr.String())
+	}
+	if strings.Contains(stdout.String(), "attach [NAME] [--on LOGIN]") {
+		t.Fatalf("a spaced name was refused as bad grammar: %s", stdout.String())
 	}
 }
 
