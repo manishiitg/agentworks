@@ -62,6 +62,8 @@ func TestRuntimeFallbackDirsWindowsAbsoluteOnly(t *testing.T) {
 	want := []string{
 		filepath.Join(appData, "npm"),
 		filepath.Join(localAppData, "agentworks"),
+		filepath.Join(localAppData, "Programs", "OpenAI", "Codex", "bin"),
+		filepath.Join(localAppData, "agy", "bin"),
 		filepath.Join(localAppData, "Programs", "muse"),
 		filepath.Join(localAppData, "Programs", "cursor-agent"),
 		filepath.Join(localAppData, "Microsoft", "WinGet", "Links"),
@@ -193,7 +195,10 @@ func TestRuntimeMissingMessageNamesCursorCLI(t *testing.T) {
 	if got := runtimeMissingMessage("muse-cli", "Muse", true); !strings.Contains(got, "on this PC") || !strings.Contains(got, "dev.meta.ai/install.ps1") {
 		t.Fatalf("windows muse: %q", got)
 	}
-	if got := runtimeMissingMessage("agy-cli", "Antigravity", true); !strings.Contains(got, "native Windows installer") {
+	if got := runtimeMissingMessage("agy-cli", "Antigravity", true); !strings.Contains(got, "on this PC") || !strings.Contains(got, "antigravity.google/cli/install.ps1") {
 		t.Fatalf("windows agy: %q", got)
+	}
+	if got := runtimeMissingMessage("unknown-cli", "Unknown", true); !strings.Contains(got, "native Windows installer") {
+		t.Fatalf("windows unknown: %q", got)
 	}
 }

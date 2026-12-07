@@ -13,20 +13,32 @@ import (
 )
 
 func TestProviderInstallCommandForOSWindows(t *testing.T) {
+	if got := providerInstallCommandForOS("claude-code", "windows"); got != "irm https://claude.ai/install.ps1 | iex" {
+		t.Fatalf("windows claude install = %q", got)
+	}
+	if got := providerInstallCommandForOS("codex-cli", "windows"); got != "$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex" {
+		t.Fatalf("windows codex install = %q", got)
+	}
+	if got := providerInstallCommandForOS("agy-cli", "windows"); got != "irm https://antigravity.google/cli/install.ps1 | iex" {
+		t.Fatalf("windows agy install = %q", got)
+	}
 	if got := providerInstallCommandForOS("muse-cli", "windows"); got != "irm https://dev.meta.ai/install.ps1 | iex" {
 		t.Fatalf("windows muse install = %q", got)
 	}
 	if got := providerInstallCommandForOS("cursor-cli", "windows"); got != "irm 'https://cursor.com/install?win32=true' | iex" {
 		t.Fatalf("windows cursor install = %q", got)
 	}
-	if got := providerInstallCommandForOS("agy-cli", "windows"); got != "" {
-		t.Fatalf("windows agy install = %q, want empty", got)
+	if got := providerInstallCommandForOS("pi-cli", "windows"); got != "npm install -g @earendil-works/pi-coding-agent@latest" {
+		t.Fatalf("windows pi install = %q", got)
 	}
-	if got := providerInstallCommandForOS("codex-cli", "windows"); !strings.Contains(got, "npm install -g @openai/codex") {
-		t.Fatalf("windows codex install = %q", got)
+	if got := providerInstallCommandForOS("claude-code", "darwin"); got != "curl -fsSL https://claude.ai/install.sh | bash" {
+		t.Fatalf("darwin claude install = %q", got)
 	}
-	if got := providerInstallCommandForOS("claude-code", "windows"); !strings.Contains(got, "npm install -g @anthropic-ai/claude-code") {
-		t.Fatalf("windows claude install = %q", got)
+	if got := providerInstallCommandForOS("codex-cli", "linux"); got != "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh" {
+		t.Fatalf("linux codex install = %q", got)
+	}
+	if got := providerInstallCommandForOS("agy-cli", "darwin"); got != "curl -fsSL https://antigravity.google/cli/install.sh | bash" {
+		t.Fatalf("darwin agy install = %q", got)
 	}
 	if got := providerInstallCommandForOS("muse-cli", "darwin"); !strings.Contains(got, "install.sh | bash") {
 		t.Fatalf("darwin muse install = %q", got)

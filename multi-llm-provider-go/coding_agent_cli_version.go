@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -72,7 +73,7 @@ func CodingAgentCLIVersion(ctx context.Context, provider Provider) (string, erro
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) {
 			return "", fmt.Errorf("%s CLI %q not found on PATH; install it with: %s",
-				provider, contract.RuntimeBinary, contract.InstallCommand)
+				provider, contract.RuntimeBinary, contract.InstallCommandForOS(runtime.GOOS))
 		}
 		return "", fmt.Errorf("%s: %w", provider, err)
 	}
@@ -94,7 +95,7 @@ func CheckCodingAgentCLIVersion(ctx context.Context, provider Provider) error {
 	}
 	if CompareCodingAgentCLIVersions(installed, contract.MinCLIVersion) < 0 {
 		return fmt.Errorf("%s CLI version %s is below the certified floor %s; update with: %s",
-			provider, installed, contract.MinCLIVersion, contract.InstallCommand)
+			provider, installed, contract.MinCLIVersion, contract.InstallCommandForOS(runtime.GOOS))
 	}
 	return nil
 }
