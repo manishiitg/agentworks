@@ -110,11 +110,35 @@ ipcMain.on('set-native-theme', (_event, source) => {
 if (app.isPackaged) {
   process.env.MCP_BRIDGE_BINARY = path.join(process.resourcesPath, 'bin', process.platform === 'win32' ? 'mcpbridge.exe' : 'mcpbridge');
 }
-const loginEnvReady = importLoginShellEnvAsync().then(() => {
-  if (app.isPackaged) {
-    const binDir = path.join(process.resourcesPath, 'bin');
-    process.env.PATH = process.env.PATH ? binDir + path.delimiter + process.env.PATH : binDir;
+function prependPackagedBinDir() {
+  if (!app.isPackaged) return;
+  const binDir = path.join(process.resourcesPath, 'bin');
+  const existing = process.env.PATH || '';
+  const parts = existing.split(path.delimiter).filter(Boolean);
+  if (parts[0] === binDir) return;
+  process.env.PATH = [binDir, ...parts.filter((p) => p !== binDir)].join(path.delimiter);
+}
+
+let loginEnvRetryTimer = null;
+const loginEnvReady = importLoginShellEnvAsync().then((res) => {
+  prependPackagedBinDir();
+  if (!res.fromShell) {
+    // Slow boot or asleep at launch: retry once in the background without blocking startup.
+    loginEnvRetryTimer = setTimeout(() => {
+      loginEnvRetryTimer = null;
+      importLoginShellEnvAsync({ timeoutMs: 20000, slowTimeoutMs: 60000 })
+        .then(() => prependPackagedBinDir())
+        .catch(() => {});
+    }, 30000);
+    if (typeof loginEnvRetryTimer.unref === 'function') loginEnvRetryTimer.unref();
   }
+});
+
+app.whenReady().then(() => {
+  const { powerMonitor } = require('electron');
+  powerMonitor.on('resume', () => {
+    importLoginShellEnvAsync().then(() => prependPackagedBinDir()).catch(() => {});
+  });
 });
 
 const MANAGED_LOG_MAX_BYTES = parsePositiveIntegerEnv('RUNLOOP_MAX_LOG_BYTES', DEFAULT_MANAGED_LOG_MAX_BYTES);
