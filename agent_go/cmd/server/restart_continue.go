@@ -246,6 +246,7 @@ func (api *StreamingAPI) prepareRestartContinues(ctx context.Context, userID str
 	kept = api.prepareUsageLimitContinues(&document, userID, kept)
 	var backgroundWakes []restartBackgroundWake
 	taskChecked, taskQueued, taskSkipped := 0, 0, 0
+	quietSkips := map[string]int{}
 	liveByProfile := map[string]map[string]bool{}
 	for sessionID, record := range document.Chats {
 		if restartChatClosed(ctx, userID, sessionID, record, liveByProfile) {
@@ -332,7 +333,11 @@ func (api *StreamingAPI) prepareRestartContinues(ctx context.Context, userID str
 			}
 		}
 		if reason != "" {
-			log.Printf("[RESTART_CONTINUE] session=%s turn=%s action=skip reason=%s", sessionID, record.QueryID, reason)
+			if restartSkipCountedOnly(reason) {
+				quietSkips[reason]++
+			} else {
+				log.Printf("[RESTART_CONTINUE] session=%s turn=%s action=skip reason=%s", sessionID, record.QueryID, reason)
+			}
 			continue
 		}
 		// Record the old turn's interruption, never a successful completion or Stop.
@@ -372,6 +377,7 @@ func (api *StreamingAPI) prepareRestartContinues(ctx context.Context, userID str
 		}
 		document.Chats[sessionID] = record
 	}
+	log.Print(restartSkipSummaryLine(quietSkips))
 	// One line per startup, even when nothing was found, so a silent scan can be told from a scan that never ran.
 	log.Printf("[AGENT_CONTINUE] reason=restart_resume summary=true checked=%d queued=%d skipped=%d", taskChecked, taskQueued, taskSkipped)
 	kept = queueRestartBackgroundKilledWakes(userID, backgroundWakes, &document, kept, time.Now())
@@ -696,4 +702,16 @@ func restartChatClosed(ctx context.Context, userID, sessionID string, record res
 		liveByProfile[profileID] = live
 	}
 	return live != nil && !live[sessionID]
+}
+
+// restartSkipCountedOnly: a chat that was simply between turns at restart is the normal case for almost every chat,
+// so it is counted into one line per startup instead of one line per chat (2.1 lines/min, PLAT-746-2041). Every
+// other skip reason (stopped, still running, already considered, waiting for a person) keeps its own line.
+func restartSkipCountedOnly(reason string) bool {
+	return reason == "turn_not_open"
+}
+
+// restartSkipSummaryLine is the one per-startup line for counted skips, written even when the count is 0.
+func restartSkipSummaryLine(counts map[string]int) string {
+	return fmt.Sprintf("[RESTART_CONTINUE] event=skipped_summary reason=turn_not_open sessions=%d", counts["turn_not_open"])
 }
