@@ -6,9 +6,11 @@ import test from 'node:test';
 
 import {
   buildAgentServerEnv,
-  expectedMacPrefixForScenario,
+  expectedInstallMethod,
+  expectedMacNpmPrefixForScenario,
   findInstalledCliBinary,
   formatSmokeResult,
+  parseInstallEventLog,
   parseNpmInstallLog,
   parseSmokeCliArgs,
   stripPathEntries,
@@ -17,10 +19,10 @@ import {
 test('parseSmokeCliArgs validates required flags and defaults', () => {
   const parsed = parseSmokeCliArgs([
     '--agent-server', '/opt/AgentWorks/resources/agent-server',
-    '--scenario', 'linux-no-node',
+    '--scenario', 'mac-no-node',
   ]);
   assert.equal(parsed.agentServer, '/opt/AgentWorks/resources/agent-server');
-  assert.equal(parsed.scenario, 'linux-no-node');
+  assert.equal(parsed.scenario, 'mac-no-node');
   assert.deepEqual(parsed.providers, ['codex-cli', 'claude-code', 'pi-cli']);
 
   assert.throws(() => parseSmokeCliArgs(['--scenario', 'linux-no-node']), /Missing required argument/);
@@ -45,7 +47,7 @@ test('stripPathEntries removes excluded folders case-insensitively on Windows an
   );
 });
 
-test('buildAgentServerEnv isolates PATH and strips NPM_CONFIG_PREFIX per scenario', () => {
+test('buildAgentServerEnv isolates PATH and strips vendor/npm dirs per scenario', () => {
   const macPkg = buildAgentServerEnv({
     scenario: 'mac-pkg-node',
     baseEnv: {
@@ -70,27 +72,34 @@ test('buildAgentServerEnv isolates PATH and strips NPM_CONFIG_PREFIX per scenari
   assert.equal(macPkg.PATH.includes('/opt/homebrew/bin'), false);
   assert.equal(macPkg.PATH.includes('/Users/runner/.local/bin'), false);
 
-  const linuxNoNode = buildAgentServerEnv({
-    scenario: 'linux-no-node',
+  const macNoNode = buildAgentServerEnv({
+    scenario: 'mac-no-node',
     baseEnv: {
-      PATH: '/opt/hostedtoolcache/node/22/bin:/usr/bin:/bin',
-      NVM_DIR: '/home/runner/.nvm',
+      PATH: '/opt/homebrew/bin:/Users/runner/.local/bin:/usr/bin:/bin',
+      NVM_DIR: '/Users/runner/.nvm',
     },
     userDataDir: '/tmp/u',
     stateRoot: '/tmp/u/state',
     docsDir: '/tmp/u/docs',
     logFile: '/tmp/u/agent.log',
     port: 41234,
-    homeDir: '/home/runner',
-    platform: 'linux',
+    homeDir: '/Users/runner',
+    platform: 'darwin',
   });
-  assert.equal(linuxNoNode.NVM_DIR, undefined);
-  assert.equal(linuxNoNode.PATH, '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin');
+  assert.equal(macNoNode.NVM_DIR, undefined);
+  assert.equal(macNoNode.PATH, '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin');
 
   const winClean = buildAgentServerEnv({
     scenario: 'windows-clean',
     baseEnv: {
-      Path: 'C:\\Users\\runner\\AppData\\Roaming\\npm;C:\\Users\\runner\\AppData\\Local\\Programs\\muse;C:\\Program Files\\nodejs',
+      Path: [
+        'C:\\Users\\runner\\AppData\\Roaming\\npm',
+        'C:\\Users\\runner\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin',
+        'C:\\Users\\runner\\AppData\\Local\\agy\\bin',
+        'C:\\Users\\runner\\AppData\\Local\\Programs\\muse',
+        'C:\\Users\\runner\\.local\\bin',
+        'C:\\Program Files\\nodejs',
+      ].join(';'),
       APPDATA: 'C:\\Users\\runner\\AppData\\Roaming',
       LOCALAPPDATA: 'C:\\Users\\runner\\AppData\\Local',
       USERPROFILE: 'C:\\Users\\runner',
@@ -109,29 +118,37 @@ test('buildAgentServerEnv isolates PATH and strips NPM_CONFIG_PREFIX per scenari
   assert.equal(winClean.PATH, 'C:\\Program Files\\nodejs');
 });
 
-test('parseNpmInstallLog extracts prefix, global, and reason for matching provider', () => {
+test('parseInstallEventLog and parseNpmInstallLog extract structured provider setup logs', () => {
   const logs = [
-    '2026/12/07 15:00:00 [PROVIDER_SETUP] event=npm_install provider=codex-cli prefix=user global="/usr/local" reason=global_not_writable',
-    '2026/12/07 15:01:00 [PROVIDER_SETUP] event=npm_install provider=claude-code prefix=global global="/opt/homebrew" reason=writable',
+    '2026/12/07 15:00:00 [PROVIDER_SETUP] event=install provider=codex-cli os=darwin method=vendor ok=true reason=ok',
+    '2026/12/07 15:00:10 [PROVIDER_SETUP] event=npm_install provider=pi-cli prefix=user global="/usr/local" reason=global_not_writable',
+    '2026/12/07 15:00:20 [PROVIDER_SETUP] event=install provider=pi-cli os=darwin method=npm ok=true reason=ok',
   ].join('\n');
 
-  const codex = parseNpmInstallLog(logs, 'codex-cli');
-  assert.deepEqual(codex, {
-    prefix: 'user',
-    global: '/usr/local',
-    reason: 'global_not_writable',
-    line: '[PROVIDER_SETUP] event=npm_install provider=codex-cli prefix=user global="/usr/local" reason=global_not_writable',
+  assert.deepEqual(parseInstallEventLog(logs, 'codex-cli'), {
+    os: 'darwin',
+    method: 'vendor',
+    ok: true,
+    reason: 'ok',
+    line: '[PROVIDER_SETUP] event=install provider=codex-cli os=darwin method=vendor ok=true reason=ok',
   });
+  assert.deepEqual(parseInstallEventLog(logs, 'pi-cli'), {
+    os: 'darwin',
+    method: 'npm',
+    ok: true,
+    reason: 'ok',
+    line: '[PROVIDER_SETUP] event=install provider=pi-cli os=darwin method=npm ok=true reason=ok',
+  });
+  assert.equal(parseInstallEventLog(logs, 'claude-code'), null);
 
-  const claude = parseNpmInstallLog(logs, 'claude-code');
-  assert.equal(claude?.prefix, 'global');
-  assert.equal(claude?.global, '/opt/homebrew');
-  assert.equal(claude?.reason, 'writable');
-
-  assert.equal(parseNpmInstallLog(logs, 'pi-cli'), null);
-  assert.deepEqual(expectedMacPrefixForScenario('mac-pkg-node'), { prefix: 'user', reason: 'global_not_writable' });
-  assert.deepEqual(expectedMacPrefixForScenario('mac-homebrew-node'), { prefix: 'global', reason: 'writable' });
-  assert.equal(expectedMacPrefixForScenario('linux-no-node'), null);
+  const piNpm = parseNpmInstallLog(logs, 'pi-cli');
+  assert.equal(piNpm?.prefix, 'user');
+  assert.equal(piNpm?.reason, 'global_not_writable');
+  assert.equal(expectedInstallMethod('codex-cli'), 'vendor');
+  assert.equal(expectedInstallMethod('claude-code'), 'vendor');
+  assert.equal(expectedInstallMethod('pi-cli'), 'npm');
+  assert.deepEqual(expectedMacNpmPrefixForScenario('mac-pkg-node'), { prefix: 'user', reason: 'global_not_writable' });
+  assert.equal(expectedMacNpmPrefixForScenario('mac-no-node'), null);
 });
 
 test('findInstalledCliBinary locates executable on POSIX and .cmd on Windows', () => {
@@ -154,13 +171,13 @@ test('formatSmokeResult emits structured [SMOKE] cli_install line', () => {
   const line = formatSmokeResult({
     provider: 'codex-cli',
     os: 'darwin',
-    scenario: 'mac-pkg-node',
+    scenario: 'mac-no-node',
     ok: true,
     reason: 'ok',
-    extra: { prefix: 'user', version: '0.167.0', cli_version: 'codex-cli 0.167.0' },
+    extra: { method: 'vendor', version: '0.174.0', cli_version: 'codex-cli 0.174.0' },
   });
   assert.equal(
     line,
-    '[SMOKE] cli_install provider=codex-cli os=darwin scenario=mac-pkg-node ok=true reason=ok prefix=user version=0.167.0 cli_version="codex-cli 0.167.0"',
+    '[SMOKE] cli_install provider=codex-cli os=darwin scenario=mac-no-node ok=true reason=ok method=vendor version=0.174.0 cli_version="codex-cli 0.174.0"',
   );
 });
