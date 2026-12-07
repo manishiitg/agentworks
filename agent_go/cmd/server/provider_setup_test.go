@@ -205,7 +205,7 @@ func TestProviderSetupAllowlistIncludesReviewedProviderActions(t *testing.T) {
 		"cursor-cli":  {command: "cursor-agent", args: []string{"login"}},
 		"pi-cli":      {command: "pi"},
 		"muse-cli":    {command: "muse", args: []string{"login"}},
-		"agy-cli":     {command: "agy"},
+		"agy-cli":     {command: "agy", args: []string{"acp", "--login"}},
 	}
 	for provider, expected := range want {
 		actions, ok := providerSetupCommands[provider]
