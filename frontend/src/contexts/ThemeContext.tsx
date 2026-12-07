@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useState } from 'react'
 import { shownMode, shownTheme, useAppearanceStore } from '../stores/useAppearanceStore'
 import { applyAppearanceTokens } from './appThemeTokens'
 import { backgroundActiveInMode } from '../stores/appearanceTheme'
@@ -56,6 +56,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     root.dataset.appearance = profile; root.dataset.theme = profile; root.style.colorScheme = profile
     return applyAppearanceTokens(root, current, profile)
   }, [current, profile])
+  // The Mac app's window (title bar, menus, the light/dark the page sees) follows the look: the computer's for Match system (#6140).
+  const followSystem = !!current.follow_system
+  useEffect(() => { window.electronAPI?.setNativeTheme?.(followSystem ? 'system' : profile) }, [followSystem, profile])
   // Keyed on the CSS text alone: a Light/Dark toggle or a live-feed reload of the
   // same theme does not re-parse it or refetch its fonts (#3085).
   const css = current.css

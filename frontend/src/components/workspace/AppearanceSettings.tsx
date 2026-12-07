@@ -10,7 +10,7 @@ export default function AppearanceSettings() {
   const error = useAppearanceStore(state => state.error)
   const showTurnRail = useChatDisplayStore(state => state.showTurnRail)
   const setShowTurnRail = useChatDisplayStore(state => state.setShowTurnRail)
-  const currentLabel = current.name === 'Default' ? (current.mode === 'light' ? 'Light' : 'Dark') : current.name
+  const currentLabel = current.name === 'Default' ? (current.follow_system ? 'Match system' : current.mode === 'light' ? 'Light' : 'Dark') : current.name
   return <div className="max-w-md space-y-4">
     <p className="text-sm text-muted-foreground">Choose a look, or ask an agent to make it yours. This changes only your appearance.</p>
     <AppearanceThemePicker />

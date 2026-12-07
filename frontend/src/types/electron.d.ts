@@ -17,6 +17,8 @@ interface ElectronBridge {
   onNotificationWindowActiveChanged?: (callback: (focused: boolean) => void) => () => void
   onNotifySound?: (callback: (payload: { event?: string; session?: string; viaOsNotification?: boolean }) => void) => () => void
   setNotifyUseSystemSound?: (useSystem: boolean) => void
+  /** The window's own light or dark: 'system' follows the Mac (Match system). */
+  setNativeTheme?: (source: 'system' | 'light' | 'dark') => void
   openDesktopConnection?: (id: string, route: string) => Promise<void>
   onOpenProjectInPlace?: (callback: (target: { connection: string; route: string }) => void) => () => void
   isWalkthroughDismissed?: (key: string) => boolean

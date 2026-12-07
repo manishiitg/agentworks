@@ -7,7 +7,7 @@ import { AppearanceThemePicker } from './AppearanceThemePicker'
 export default function AppearanceControl({ compact = false }: { compact?: boolean } = {}) {
   const current = useAppearanceStore(state => state.current)
   const error = useAppearanceStore(state => state.error)
-  const currentLabel = current.name === 'Default' ? (current.mode === 'light' ? 'Light' : 'Dark') : current.name
+  const currentLabel = current.name === 'Default' ? (current.follow_system ? 'Match system' : current.mode === 'light' ? 'Light' : 'Dark') : current.name
   return <details className="group/appearance mt-1 border-t border-border px-3 py-2">
     <summary role="menuitem" className="flex min-h-8 cursor-pointer list-none items-center gap-2 rounded-md text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
       {!compact && <Palette aria-hidden="true" className="h-3.5 w-3.5" />}

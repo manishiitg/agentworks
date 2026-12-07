@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('notify-sound', handler);
   },
   setNotifyUseSystemSound: (useSystem) => ipcRenderer.send('set-notify-use-system-sound', useSystem === true),
+  setNativeTheme: (source) => ipcRenderer.send('set-native-theme', source),
   getDesktopApiBaseUrl: () => ipcRenderer.sendSync('get-desktop-api-origin'),
   openDesktopConnection: (id, route) => ipcRenderer.invoke('open-desktop-connection', id, route),
   onOpenProjectInPlace: (callback) => {
