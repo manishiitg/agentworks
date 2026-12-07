@@ -44,29 +44,73 @@ function SidebarHiddenAgents({ count, expanded, onToggle, children }: { count: n
   </>
 }
 
-/** Folded groups and fork trees, per Crew, in this browser (how the menu looks; nothing about the agents). */
-function useFolds(projectId: string): [Set<string>, (key: string) => void, (key: string) => void] {
-  const storageKey = `agentworks.sidebar.folds.${projectId}`
-  const [folds, setFolds] = useState<Set<string>>(() => {
-    try { return new Set(JSON.parse(window.localStorage.getItem(storageKey) || '[]') as string[]) } catch { return new Set() }
+/** Folded groups and fork trees, per Crew, in this browser (how the menu looks; nothing about the agents).
+ * Groups default to open (saved folded keys in `folds`); parent fork trees default to folded unless the user
+ * expanded them or a nested descendant is currently active (#6103). */
+function useFolds(projectId: string) {
+  const groupStorageKey = `agentworks.sidebar.folds.${projectId}`
+  const forkStorageKey = `agentworks.sidebar.forkExpanded.${projectId}`
+  const [groupFolds, setGroupFolds] = useState<Set<string>>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(groupStorageKey) || '[]') as string[]
+      return new Set(saved.filter(key => !key.startsWith('agent:')))
+    } catch { return new Set() }
   })
-  const persist = (next: Set<string>) => {
-    try { window.localStorage.setItem(storageKey, JSON.stringify([...next])) } catch { /* the fold lasts until reload */ }
+  const [forkExpanded, setForkExpanded] = useState<Record<string, boolean>>(() => {
+    const out: Record<string, boolean> = {}
+    try {
+      const legacy = JSON.parse(window.localStorage.getItem(groupStorageKey) || '[]') as string[]
+      for (const key of legacy) {
+        if (key.startsWith('agent:')) out[key] = false
+      }
+    } catch { /* ignore */ }
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(forkStorageKey) || '{}') as Record<string, unknown>
+      for (const [key, value] of Object.entries(saved)) {
+        if (typeof value === 'boolean') out[key] = value
+      }
+    } catch { /* ignore */ }
+    return out
+  })
+  const persistGroups = (next: Set<string>) => {
+    try { window.localStorage.setItem(groupStorageKey, JSON.stringify([...next])) } catch { /* the fold lasts until reload */ }
   }
-  const toggle = (key: string) => setFolds(current => {
+  const persistForks = (next: Record<string, boolean>) => {
+    try { window.localStorage.setItem(forkStorageKey, JSON.stringify(next)) } catch { /* the fold lasts until reload */ }
+  }
+  const isGroupFolded = (key: string) => groupFolds.has(key)
+  const isAgentFolded = (key: string, hasActiveDescendant: boolean) =>
+    forkExpanded[key] !== undefined ? !forkExpanded[key] : !hasActiveDescendant
+  const toggleGroupFold = (key: string) => setGroupFolds(current => {
     const next = new Set(current)
     if (next.has(key)) next.delete(key); else next.add(key)
-    persist(next)
+    persistGroups(next)
     return next
   })
-  const unfold = (key: string) => setFolds(current => {
-    if (!current.has(key)) return current
-    const next = new Set(current)
-    next.delete(key)
-    persist(next)
+  const toggleAgentFold = (key: string, currentlyFolded: boolean) => setForkExpanded(current => {
+    const next = { ...current, [key]: currentlyFolded }
+    persistForks(next)
     return next
   })
-  return [folds, toggle, unfold]
+  const unfold = (key: string) => {
+    if (key.startsWith('agent:')) {
+      setForkExpanded(current => {
+        if (current[key] === true) return current
+        const next = { ...current, [key]: true }
+        persistForks(next)
+        return next
+      })
+      return
+    }
+    setGroupFolds(current => {
+      if (!current.has(key)) return current
+      const next = new Set(current)
+      next.delete(key)
+      persistGroups(next)
+      return next
+    })
+  }
+  return { isGroupFolded, isAgentFolded, toggleGroupFold, toggleAgentFold, unfold }
 }
 
 /** One state resolver for both live tabs and loaded rows from other projects (local or remote). */
@@ -102,6 +146,7 @@ function FoldedMarks({ projectId, agents }: { projectId: string; agents: CrewAge
 // Fold arrows sit at the right end of the row, like the project heading's, so rows keep the usual left edge and
 // nothing hangs outside the menu (owner, 19 Nov).
 const chevronCell = 'grid h-[30px] w-5 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground max-md:min-h-10'
+const nestedChevronCell = 'grid h-[26px] w-5 shrink-0 place-items-center rounded text-muted-foreground/80 hover:bg-muted hover:text-foreground max-md:min-h-9'
 const foldArrow = (open: boolean) => <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
 const menuItem = 'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs max-md:min-h-10 max-md:text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 const nameInput = 'w-full min-w-0 rounded-md border border-primary bg-background px-2 py-1 text-xs max-md:text-base'
@@ -126,7 +171,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   const roster = rawAgents.map(agent => agent.tabId).join(' ')
   const groups = useAgentGroups(groupScope, roster)
   const { order, save: saveOrder } = useSidebarAgentOrder(groupScope)
-  const [folds, toggleFold, unfold] = useFolds(projectId)
+  const { isGroupFolded, isAgentFolded, toggleGroupFold, toggleAgentFold, unfold } = useFolds(projectId)
   // An inline name box: a new group for an agent, or a rename; error is the server's refusal.
   const [naming, setNaming] = useState<{ kind: 'new' | 'rename'; key?: string; group?: string; draft: string; error: string } | null>(null)
   const [groupMenu, setGroupMenu] = useState('')
@@ -390,11 +435,11 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     if (chatId && activeWatches.byChatId.has(chatId)) return activeWatches.byChatId.get(chatId)
     return undefined
   }
-  const row = (agent: CrewAgentRow, isRoot: boolean) => {
+  const row = (agent: CrewAgentRow, isRoot: boolean, nested = false) => {
     const nestTargets = editable && !agent.ownerId && !agent.isDefault && agent.key && agent.actions?.forkParent
       ? shown.filter(candidate => canNestUnder(agent.key!, candidate).ok)
       : undefined
-    return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} active={editable && agent.tabId === activeTabId}
+    return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} active={editable && agent.tabId === activeTabId} nested={nested}
       dragging={editable ? dragging : null} onDrag={key => { setDragging(key); setDropOn('') }}
       draggingGroup={editable ? draggingGroup : null} onDragGroupEnd={() => { setDraggingGroup(null); setDropOn('') }}
       popup={popup} reordering={editable && reordering}
@@ -416,18 +461,19 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
         closeDrawer()
       } : onSelect || openAgent} />
   }
-  // An agent and the forks under it; the arrow folds its forks (with a count and a dot while folded).
+  // An agent and the forks under it; fork trees start folded unless opened or containing the active chat (#6103).
   const tree = (agent: CrewAgentRow, depth = 0): ReactNode => {
     const children = forks.get(agent.key || '') || []
     const foldKey = `agent:${agent.key}`
-    const folded = folds.has(foldKey)
+    const hasActiveDescendant = editable && Boolean(activeTabId) && below(agent).some(child => child.tabId === activeTabId)
+    const folded = isAgentFolded(foldKey, hasActiveDescendant)
     return <div key={agent.tabId} role="group" aria-label={children.length ? `${agent.name} and its forks` : undefined}>
       <div className="flex min-w-0 items-center">
-        <div className="min-w-0 flex-1">{row(agent, depth === 0)}</div>
+        <div className="min-w-0 flex-1">{row(agent, depth === 0, depth > 0)}</div>
         {folded && children.length > 0 && <span title={`${below(agent).length} fork${below(agent).length > 1 ? 's' : ''}`} className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-muted-foreground">{below(agent).length}<FoldedMarks projectId={projectId} agents={below(agent)} /></span>}
-        {children.length > 0 && <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={chevronCell}>{foldArrow(!folded)}</button>}
+        {children.length > 0 && <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleAgentFold(foldKey, folded)} className={depth > 0 ? nestedChevronCell : chevronCell}>{foldArrow(!folded)}</button>}
       </div>
-      {!folded && children.length > 0 && <div className="ml-2 border-l border-border pl-1">{children.map(child => tree(child, depth + 1))}</div>}
+      {!folded && children.length > 0 && <div className="ml-2.5 mb-1 border-l border-border/55 pl-1.5">{children.map(child => tree(child, depth + 1))}</div>}
     </div>
   }
   const dropZone = (id: string, drop: (key: string) => void) => ({
@@ -469,21 +515,21 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   </div>
   const groupBlock = (name: string) => {
     const foldKey = `group:${name}`
-    const folded = folds.has(foldKey)
+    const folded = isGroupFolded(foldKey)
     const members = roots.filter(agent => groupOf(agent) === name)
     const theirs = pairedTeammates.filter(agent => groupOf(agent) === name)
     const theirsClosed = pairedTheirClosed.filter(agent => groups[agent.key] === name)
     const inside = [...members.flatMap(agent => [agent, ...below(agent)]), ...theirs]
     const count = members.length + theirs.length + theirsClosed.length
     const renaming = naming?.kind === 'rename' && naming.group === name
-    return <div key={name} role="group" aria-label={`Group ${name}`}>
+    return <div key={name} role="group" aria-label={`Group ${name}`} className="mb-2 mt-1 first:mt-0 last:mb-0">
       {editable && renaming ? nameBox(`New name for ${name}`, draft => edit({ op: 'rename', group: name, name: draft }))
         : editable ? <div data-sidebar-group-header={name} draggable onDragStart={event => {
           event.dataTransfer.setData('text/plain', name); event.dataTransfer.effectAllowed = 'move'
           setDragging(null); setDraggingGroup(name); setDropOn(''); setGroupMenu('')
         }} onDragEnd={() => { setDraggingGroup(null); setDropOn('') }}
           className={`group relative flex min-w-0 items-center rounded-md ${dropOn === foldKey ? 'bg-primary/10 ring-1 ring-primary' : ''}`} {...dropZone(foldKey, key => { void dropOut(key, () => edit({ op: 'move', key, group: name })) })}>
-          <button type="button" aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={sidebarGroupHeaderClass}>
+          <button type="button" aria-expanded={!folded} onClick={() => toggleGroupFold(foldKey)} className={sidebarGroupHeaderClass}>
             {/* A group is a heading inside its project: small grey capitals, never bold like the project name (#3369). */}
             <span className="min-w-0 truncate">{name}</span>
             <span className="shrink-0 font-normal tracking-normal">{count}</span>
@@ -524,14 +570,14 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
             </div>
           })()}
         </div>
-        : <button type="button" aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={sidebarGroupHeaderClass}>
+        : <button type="button" aria-expanded={!folded} onClick={() => toggleGroupFold(foldKey)} className={sidebarGroupHeaderClass}>
           <span className="min-w-0 truncate">{name}</span>
           <span className="shrink-0 font-normal tracking-normal">{count}</span>
           <span className="flex-1" />
           {folded && <FoldedMarks projectId={projectId} agents={inside} />}
           {foldArrow(!folded)}
         </button>}
-      {!folded && <div role="list" aria-label={name} className="pl-3">
+      {!folded && <div role="list" aria-label={name} className="pl-2.5">
         {members.map(agent => tree(agent))}
         {theirs.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
         {theirsClosed.map(closedRow)}
@@ -663,7 +709,7 @@ function rowDropMode(clientY: number, rect: { top: number; height: number }, can
   return canReorder ? 'before' : null
 }
 
-function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, active, dragging, onDrag, draggingGroup, onDragGroupEnd, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder, onWatchSlack }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void; onWatchSlack?: () => void }) {
+function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, active, nested, dragging, onDrag, draggingGroup, onDragGroupEnd, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder, onWatchSlack }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; active: boolean; nested?: boolean; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void; onWatchSlack?: () => void }) {
   const state = useSidebarAgentState(projectId, agent)
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
   const tabLastActivity = useChatStore(store => {
@@ -741,7 +787,7 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
       onDrag(null)
     } : undefined}>
       <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
-        place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} grip={reordering && !!dragKey} onClick={() => onSelect(agent.tabId)} />
+        place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} nested={nested} grip={reordering && !!dragKey} onClick={() => onSelect(agent.tabId)} />
     {activeDrag && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
       className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
       {dropState.mode === 'nest' ? (draggingGroup ? 'Move group here' : 'Make sub-chat') : (dropState.reason || 'Can’t drop')}

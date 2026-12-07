@@ -335,7 +335,9 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
               <h2 className="text-xs font-medium text-muted-foreground">Pinned</h2>
               {headerControls}
             </div>
-            {pinnedRows.map(project => renderProject(project, true))}
+            <div className="space-y-1">
+              {pinnedRows.map(project => renderProject(project, true))}
+            </div>
           </section>}
 
           {pinnedRows.length === 0 && resolvedSections.length > 0 && headerControls && <div className="flex justify-end px-2 pb-1 pt-2">{headerControls}</div>}
@@ -799,7 +801,7 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     local: here,
     connectionId,
   }
-  return <div ref={selectedRef} className={expanded ? 'my-1.5 first:mt-0 last:mb-0' : undefined}>
+  return <div ref={selectedRef} className={expanded ? 'mt-2.5 border-t border-border/45 pt-2.5 pb-1 first:mt-0 first:border-t-0 first:pt-0 last:pb-0' : undefined}>
     {children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) })}
     {expanded && <SidebarCrewAgents projectId={projectId} hiddenExpansion={hiddenExpansion} loaded={loaded} />}
     {expanded && <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />}
