@@ -61,7 +61,9 @@ type LocalBridgeRequest struct {
 	HostKey          string         `json:"host_key,omitempty"`
 	NativeRemote     string         `json:"native_remote,omitempty"`
 	ConfigPath       string         `json:"config_path,omitempty"`
-	AgentName        string         `json:"agent_name,omitempty"`
+	// NewConfigPath is where the login in ConfigPath was kept (keep_login: logins use).
+	NewConfigPath string `json:"new_config_path,omitempty"`
+	AgentName     string `json:"agent_name,omitempty"`
 	// LabelName is the literal NAME supplied at attach, before identity reuse.
 	LabelName     string   `json:"label_name,omitempty"`
 	Examples      []string `json:"examples,omitempty"`
@@ -139,7 +141,10 @@ type LocalAgentDirectory struct {
 }
 
 type LocalBridgeReply struct {
-	SignedOut     bool   `json:"signed_out,omitempty"`
+	SignedOut bool `json:"signed_out,omitempty"`
+	// LoginKept confirms keep_login; KeptChats is how many connections now use the kept login.
+	LoginKept     bool   `json:"login_kept,omitempty"`
+	KeptChats     int    `json:"kept_chats,omitempty"`
 	HostKey       string `json:"host_key,omitempty"` // local connection metadata, not an authorization grant
 	Stopped       bool   `json:"stopped,omitempty"`
 	MonitorActive bool   `json:"monitor_active,omitempty"`
@@ -391,6 +396,55 @@ func localDifferentNetwork(a, b string) bool {
 	sa, errA := ValidateServer(ca.Server)
 	sb, errB := ValidateServer(cb.Server)
 	return errA == nil && errB == nil && sa != sb
+}
+
+// keepLogin moves the chats made from the login at from onto the same login
+// saved again at to (agentworks logins use keeps the previous default under a
+// name before it replaces the default), so attached chats keep their own
+// account while new chats use the new default. Caller holds b.mu.
+func (b *localBridge) keepLogin(from, to string) LocalBridgeReply {
+	for _, p := range []string{from, to} {
+		if p == "" || !filepath.IsAbs(p) || filepath.Clean(p) != p {
+			return LocalBridgeReply{Error: "keeping a login needs the exact saved login paths"}
+		}
+	}
+	kept := 0
+	rekey := map[string]string{}
+	for key, s := range b.sessions {
+		if s.ParentConfigPath != from {
+			continue
+		}
+		if s.Also {
+			primary := strings.TrimSuffix(key, "|"+from)
+			next := localAlsoKey(primary, to)
+			if primary == key || b.sessions[next] != nil {
+				continue // this chat already joined the kept login: leave it as it is
+			}
+			rekey[key] = next
+			s.Network = localNetworkName(to)
+		}
+		s.ParentConfigPath = to
+		kept++
+	}
+	for oldKey, newKey := range rekey {
+		b.sessions[newKey] = b.sessions[oldKey]
+		delete(b.sessions, oldKey)
+		if b.stopped[oldKey] {
+			b.stopped[newKey] = true
+			delete(b.stopped, oldKey)
+		}
+	}
+	if kept > 0 {
+		if err := b.save(); err != nil {
+			return LocalBridgeReply{Error: err.Error()}
+		}
+		if len(rekey) > 0 {
+			_ = atomicLiveJSON(filepath.Join(b.root, "disconnected.json"), b.stopped)
+		}
+		b.refreshNativeWakeStreams()
+	}
+	log.Printf("[BRIDGE] event=login_kept chats=%d kept_as=%s", kept, localNetworkName(to))
+	return LocalBridgeReply{LoginKept: true, KeptChats: kept}
 }
 
 func localBridgeKey(provider, session string) string { return provider + ":" + session }
@@ -1087,6 +1141,9 @@ func (b *localBridge) handle(serverCtx, callCtx context.Context, in LocalBridgeR
 		}
 		log.Printf("[BRIDGE] sign_out login_connections=%d helper=running", len(keys))
 		return LocalBridgeReply{SignedOut: true}
+	}
+	if in.Action == "keep_login" {
+		return b.keepLogin(in.ConfigPath, in.NewConfigPath)
 	}
 	key := localBridgeKey(in.Provider, in.SessionID)
 	primaryKey := key

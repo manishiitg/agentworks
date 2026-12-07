@@ -8,8 +8,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -100,11 +98,11 @@ func syncDesktopCLILoginOnce(ctx context.Context, owner, prefer string) (string,
 	switch {
 	case !hasLogin:
 	case !sameServer:
-		moved, reason = desktopCLILoginName(serverLoginName(current.Server)), "other_server"
+		moved, reason = agentworksclient.FreeLoginName(agentworksclient.ServerLoginName(current.Server)), "other_server"
 	case current.RefreshToken == "":
-		moved, reason = desktopCLILoginName("previous"), "unverified_login" // a bare token: keep it, it may be someone else's
+		moved, reason = agentworksclient.FreeLoginName("previous"), "unverified_login" // a bare token: keep it, it may be someone else's
 	case issued.PreviousUser != "" && issued.PreviousUser != c.User.ID:
-		moved, reason = desktopCLILoginName(firstNonEmptyTrimmed(issued.PreviousUsername, issued.PreviousUser)), "other_person"
+		moved, reason = agentworksclient.FreeLoginName(firstNonEmptyTrimmed(issued.PreviousUsername, issued.PreviousUser)), "other_person"
 		detail += " previous=" + issued.PreviousUser
 	default:
 		reason = "expired_login" // this server no longer knows the old login: nothing to keep
@@ -191,39 +189,4 @@ func sameCLIServer(a, b string) bool {
 	x, e1 := agentworksclient.ValidateServer(a)
 	y, e2 := agentworksclient.ValidateServer(b)
 	return e1 == nil && e2 == nil && strings.EqualFold(x, y)
-}
-
-func serverLoginName(server string) string {
-	if u, err := url.Parse(server); err == nil && u.Hostname() != "" {
-		host, _, _ := strings.Cut(u.Hostname(), ".")
-		return host
-	}
-	return "previous"
-}
-
-var cliLoginNameInvalid = regexp.MustCompile(`[^a-z0-9._-]+`)
-
-// desktopCLILoginName turns an account or server name into a free login name (logins are lowercase, at most 32).
-func desktopCLILoginName(base string) string {
-	base = strings.Trim(cliLoginNameInvalid.ReplaceAllString(strings.ToLower(strings.TrimSpace(base)), "-"), "-._")
-	if len(base) > 28 {
-		base = strings.Trim(base[:28], "-._")
-	}
-	if base == "" || agentworksclient.ValidateLoginName(base) != nil {
-		base = "previous"
-	}
-	for i := 1; i < 100; i++ {
-		name := base
-		if i > 1 {
-			name = fmt.Sprintf("%s-%d", base, i)
-		}
-		path, err := agentworksclient.LoginPath(name)
-		if err != nil {
-			continue
-		}
-		if saved, err := agentworksclient.LoadConfig(path); err == nil && saved.Server == "" {
-			return name
-		}
-	}
-	return fmt.Sprintf("previous-%d", time.Now().Unix()%100000)
 }

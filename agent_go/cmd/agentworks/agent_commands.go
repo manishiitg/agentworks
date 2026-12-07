@@ -408,7 +408,7 @@ func attachPluginCommand(o *options) *cobra.Command {
 	var provider, session, remote, name, on, also string
 	var all, yes bool
 	var pid int
-	cmd := &cobra.Command{Use: "attach [NAME]", Args: cobra.MaximumNArgs(1), Short: "Install, attach or reconnect a live coding-agent chat", Long: "Attach this chat, or reconnect it on the login it already uses. With --on LOGIN the chat moves to that saved login (see agentworks logins); the move keeps the chat's name unless you give NAME, and if the new login cannot be reached the chat stays where it was. With --all --on LOGIN every attached live chat is moved after you retype the listed count (add --yes to skip the prompt). A coding agent may run all of these for you when you ask it to.", RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "attach [NAME]", Args: cobra.MaximumNArgs(1), Short: "Install, attach or reconnect a live coding-agent chat", Long: "Attach this chat, or reconnect it on the login it already uses. With --on LOGIN the chat moves to that saved login (see agentworks logins); the move keeps the chat's name unless you give NAME, and if the new login cannot be reached the chat stays where it was. With --all --on LOGIN every attached live chat is moved after you retype the listed count (add --yes to skip the prompt). New chats use the default login; to make another saved login the default without signing in again, run agentworks logins use LOGIN. A coding agent may run all of these for you when you ask it to.", RunE: func(cmd *cobra.Command, args []string) error {
 		if len(args) > 0 {
 			name = args[0]
 		}

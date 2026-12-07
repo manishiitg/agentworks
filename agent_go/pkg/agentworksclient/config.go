@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -111,6 +112,45 @@ func ValidateLoginName(name string) error {
 		return errors.New("a login name is 1 to 32 lowercase letters, digits, dots, underscores or hyphens, starting with a letter or digit")
 	}
 	return nil
+}
+
+var loginNameInvalid = regexp.MustCompile(`[^a-z0-9._-]+`)
+
+// FreeLoginName turns an account or server name into a login name that has no
+// saved login yet (lowercase, at most 32), adding -2, -3 ... when it is taken.
+// It is how a previous default login is kept under a recognisable name.
+func FreeLoginName(base string) string {
+	base = strings.Trim(loginNameInvalid.ReplaceAllString(strings.ToLower(strings.TrimSpace(base)), "-"), "-._")
+	if len(base) > 28 {
+		base = strings.Trim(base[:28], "-._")
+	}
+	if base == "" || ValidateLoginName(base) != nil {
+		base = "previous"
+	}
+	for i := 1; i < 100; i++ {
+		name := base
+		if i > 1 {
+			name = fmt.Sprintf("%s-%d", base, i)
+		}
+		path, err := LoginPath(name)
+		if err != nil {
+			continue
+		}
+		if saved, err := LoadConfig(path); err == nil && saved.Server == "" {
+			return name
+		}
+	}
+	return fmt.Sprintf("previous-%d", time.Now().Unix()%100000)
+}
+
+// ServerLoginName is the first label of a server's host name ("app" for
+// https://app.example.com), or "previous" when there is none.
+func ServerLoginName(server string) string {
+	if u, err := url.Parse(server); err == nil && u.Hostname() != "" {
+		host, _, _ := strings.Cut(u.Hostname(), ".")
+		return host
+	}
+	return "previous"
 }
 
 func loginsDir() (string, error) {
