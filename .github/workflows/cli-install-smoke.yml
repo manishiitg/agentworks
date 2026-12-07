@@ -143,12 +143,11 @@ jobs:
               --agent-server "$STAGE/agent-server" \
               --scenario mac-pkg-node
           else
-            # Keep a private copy of the node binary outside PATH (not named "node")
-            # solely to execute this smoke driver, then remove all system/Homebrew Node.
-            ORIG_NODE="$(command -v node)"
-            HARNESS_NODE="$RUNNER_TEMP/aw-harness-node"
-            cp -L "$ORIG_NODE" "$HARNESS_NODE"
-            chmod +x "$HARNESS_NODE"
+            # Keep the real Cellar node path (outside CLEAN_PATH) so its @rpath
+            # dylibs stay resolvable for running the smoke driver while all
+            # system/Homebrew node/npm/npx symlinks are removed.
+            HARNESS_NODE="$(python3 -c 'import os,shutil; print(os.path.realpath(shutil.which("node")))')"
+            test -x "$HARNESS_NODE"
 
             brew unlink node 2>/dev/null || true
             for formula in $(brew list --formula 2>/dev/null | grep -E '^node(@[0-9]+)?$' || true); do

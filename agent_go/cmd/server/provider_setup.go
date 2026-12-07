@@ -306,7 +306,16 @@ func (s *providerSetupSession) finish(err error) {
 				reason = "canceled"
 			}
 		}
-		log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=%t reason=%s", s.provider, providerInstallHostOS, method, ok, reason)
+		if err != nil {
+			tail := strings.TrimSpace(string(s.output))
+			if len(tail) > 500 {
+				tail = tail[len(tail)-500:]
+			}
+			tail = strings.Join(strings.Fields(tail), " ")
+			log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=false reason=%s output_tail=%q", s.provider, providerInstallHostOS, method, reason, tail)
+		} else {
+			log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=%t reason=%s", s.provider, providerInstallHostOS, method, ok, reason)
+		}
 	}
 	s.mu.Unlock()
 	invalidateProviderAuthProbe(provider)
