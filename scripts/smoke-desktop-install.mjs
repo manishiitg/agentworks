@@ -321,9 +321,11 @@ function verifyClaudeSDKBridgeLoad(exePath, userDataDir) {
     assert.equal(failResult?.sdk_failure?.code, 'SMOKE_ERR', `Expected sdk_failure.code=SMOKE_ERR: ${failRun.stdout}`);
     assert.equal(failResult?.sdk_failure?.message, 'stub launch failed', `Expected sdk_failure.message: ${failRun.stdout}`);
 
-    // On Linux, probe packaged video-studio-landlock-runner bare vs ShellWrap, and verify a
-    // confined Claude SDK bridge + Landlock file-fence check succeed (with ShellWrap skipped when
-    // AppArmor blocks unprivileged user namespaces, e.g. Ubuntu 24.04).
+    // On Linux, probe packaged video-studio-landlock-runner bare vs ShellWrap, and verify the
+    // real app's Claude SDK LandlockChild launch path: the bridge runs outside Landlock from a
+    // temp claude-sdk-* folder (claudecode_sdk.go:160), receives AGENTWORKS_CLI_LAUNCH, writes
+    // policy-<uuid>.json there, and spawns the confined CLI via video-studio-landlock-runner
+    // (with ShellWrap skipped when AppArmor blocks user namespaces, e.g. Ubuntu 24.04).
     if (process.platform === 'linux') {
       const runner = path.join(resourcesDir, 'bin', 'video-studio-landlock-runner');
       const runProbe = (policy, cmdArgs = ['/bin/true'], opts = {}) => {
@@ -347,12 +349,8 @@ function verifyClaudeSDKBridgeLoad(exePath, userDataDir) {
       assert.equal(bare.status, 0, `Bare Landlock launcher failed (status=${bare.status}): ${bare.stderr}`);
 
       const useShellWrap = wrapped.status === 0;
-      const nodeReal = fs.realpathSync(process.execPath);
-      const nodeBinDir = path.dirname(nodeReal);
-      const nodePrefixDir = path.resolve(nodeBinDir, '..');
-      const readPaths = Array.from(new Set([probeDir, nodeBinDir, nodePrefixDir]));
       const confinedPolicy = {
-        read_paths: readPaths,
+        read_paths: [probeDir],
         write_paths: [probeDir],
         work_dir: probeDir,
         list_paths: ['/'],
@@ -360,7 +358,7 @@ function verifyClaudeSDKBridgeLoad(exePath, userDataDir) {
       if (useShellWrap) {
         confinedPolicy.shell_wrap = {
           inner: {
-            read_paths: readPaths,
+            read_paths: [probeDir],
             write_paths: [probeDir],
             work_dir: probeDir,
             list_paths: ['/'],
@@ -370,43 +368,88 @@ function verifyClaudeSDKBridgeLoad(exePath, userDataDir) {
         console.log(`[SANDBOX] event=shell_wrap_skipped reason=userns_restricted runner=${runner}`);
       }
 
-      const confinedBridge = runProbe(
-        confinedPolicy,
-        [nodeReal, bridgePath, okSdk, 'unused'],
-        {
-          input: JSON.stringify({ type: 'prompt', text: 'smoke ping' }) + '\n',
-          env: { ...process.env, AGENTWORKS_CLI_LAUNCH: '' },
-        },
-      );
-      assert.equal(
-        confinedBridge.status,
-        0,
-        `Confined claude_sdk_bridge.cjs failed (status=${confinedBridge.status}, shell_wrap=${useShellWrap}): stdout=${confinedBridge.stdout} stderr=${confinedBridge.stderr}`,
-      );
-      const confinedEvents = confinedBridge.stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line));
-      const confinedResult = confinedEvents.find((ev) => ev.type === 'result');
-      assert.equal(confinedResult?.result, 'bridge-ok', `Unexpected confined bridge result: ${confinedBridge.stdout}`);
-
-      // Verify Landlock file fence still blocks reading an ungranted sibling directory.
+      const bridgeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-sdk-'));
       const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-landlock-outside-'));
       try {
+        const extractedBridge = path.join(bridgeDir, 'bridge.cjs');
+        fs.copyFileSync(bridgePath, extractedBridge);
+        fs.chmodSync(extractedBridge, 0o600);
+
         const outsideSecret = path.join(outsideDir, 'secret.txt');
         fs.writeFileSync(outsideSecret, 'OUTSIDE-SECRET', { mode: 0o600 });
-        const fenceRun = runProbe(confinedPolicy, [
-          '/bin/sh',
-          '-c',
-          `echo fenced > ${JSON.stringify(path.join(probeDir, 'fenced.txt'))} && ! cat ${JSON.stringify(outsideSecret)} >/dev/null 2>&1`,
-        ]);
-        assert.equal(
-          fenceRun.status,
-          0,
-          `Landlock file-fence check failed (status=${fenceRun.status}): stdout=${fenceRun.stdout} stderr=${fenceRun.stderr}`,
+
+        const confinedSdk = path.join(probeDir, 'sdk-confined.mjs');
+        fs.writeFileSync(confinedSdk, `export function query({ prompt, options }) {
+  const iter = (async function* () {
+    const first = await prompt.next();
+    yield { type: 'system', subtype: 'init', session_id: 'smoke-confined' };
+    const child = options.spawnClaudeCodeProcess({
+      command: '/bin/sh',
+      args: ['-c', process.env.SMOKE_CHILD_CMD],
+      cwd: options.cwd,
+      env: options.env,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8'); });
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
+    const code = await new Promise((resolve, reject) => {
+      child.on('error', reject);
+      child.on('close', resolve);
+    });
+    if (code !== 0) {
+      throw new Error(\`confined child exit \${code}: \${stderr.trim()}\`);
+    }
+    yield { type: 'result', result: stdout.trim(), user_message_uuids: [first.value.uuid] };
+  })();
+  iter.close = () => {};
+  return iter;
+}
+`, 'utf8');
+
+        const fencedFile = path.join(probeDir, 'fenced.txt');
+        const childCmd = [
+          `echo fenced > ${JSON.stringify(fencedFile)}`,
+          `! cat ${JSON.stringify(outsideSecret)} >/dev/null 2>&1`,
+          `! cat ${JSON.stringify(extractedBridge)} >/dev/null 2>&1`,
+          'printf confined-child-ok',
+        ].join(' && ');
+
+        const confinedBridge = spawnSync(
+          process.execPath,
+          [extractedBridge, confinedSdk, '/bin/sh'],
+          {
+            cwd: probeDir,
+            input: JSON.stringify({ type: 'prompt', text: 'smoke ping' }) + '\n',
+            encoding: 'utf8',
+            env: {
+              ...process.env,
+              AGENTWORKS_CLI_LAUNCH: JSON.stringify({
+                runner,
+                env_args: ['/usr/bin/env'],
+                policy: confinedPolicy,
+              }),
+              SMOKE_CHILD_CMD: childCmd,
+            },
+            timeout: 15000,
+            windowsHide: true,
+          },
         );
+        assert.equal(
+          confinedBridge.status,
+          0,
+          `Confined claude_sdk_bridge.cjs launch failed (status=${confinedBridge.status}, shell_wrap=${useShellWrap}): stdout=${confinedBridge.stdout} stderr=${confinedBridge.stderr}`,
+        );
+        const confinedEvents = confinedBridge.stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+        const confinedResult = confinedEvents.find((ev) => ev.type === 'result');
+        assert.equal(confinedResult?.result, 'confined-child-ok', `Unexpected confined bridge result: ${confinedBridge.stdout}`);
+        assert.equal(fs.readFileSync(fencedFile, 'utf8').trim(), 'fenced', 'Confined child did not write inside granted folder');
       } finally {
+        try { fs.rmSync(bridgeDir, { recursive: true, force: true }); } catch {}
         try { fs.rmSync(outsideDir, { recursive: true, force: true }); } catch {}
       }
       console.log(
-        `[SMOKE] landlock_confined_probe ok shell_wrap=${useShellWrap ? 'on' : 'skipped'} reason=${useShellWrap ? 'ok' : 'userns_restricted'} bridge_result=bridge-ok outside_read_blocked=true`,
+        `[SMOKE] landlock_confined_probe ok shell_wrap=${useShellWrap ? 'on' : 'skipped'} reason=${useShellWrap ? 'ok' : 'userns_restricted'} bridge_result=confined-child-ok outside_read_blocked=true`,
       );
     }
 
