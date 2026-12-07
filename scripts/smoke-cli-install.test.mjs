@@ -61,6 +61,7 @@ test('buildAgentServerEnv isolates PATH and strips NPM_CONFIG_PREFIX per scenari
     platform: 'darwin',
   });
   assert.equal(macPkg.NPM_CONFIG_PREFIX, undefined);
+  assert.match(macPkg.AUTH_SECRET, /^[0-9a-f]{64}$/);
   assert.equal(macPkg.PATH.startsWith('/usr/local/bin:'), true);
   assert.equal(macPkg.PATH.includes('/opt/homebrew/bin'), false);
   assert.equal(macPkg.PATH.includes('/Users/runner/.local/bin'), false);
