@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Check, ChevronDown, Cloud, Folder, Laptop, Loader2, MessageSquare, Sparkles } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Cloud, Folder, Laptop, Loader2, MessageSquare, Plus, Sparkles, Terminal } from 'lucide-react'
 import { FolderChoice, folderName, type FolderChoiceValue } from './FolderChoice'
 import { NewProjectModelChip } from './NewProjectModelChip'
 import type { RunsOnSelection } from './RunsOnPicker'
@@ -8,6 +8,7 @@ import { ChatComposerSendButton } from '../../components/chat/ChatComposer'
 import { TID } from '../../testids'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { FolderSetupSheet, FolderSetupSummary, useFolderSetupScan, useProjectSetupImport, type FolderSetupResult } from './FolderSetup'
+import { ConnectSSHModal } from './ConnectSSHModal'
 
 /** Where a new project goes: a new folder (undefined) or an existing folder on this Mac. */
 export type StartFolder = string | undefined
@@ -18,8 +19,16 @@ export type StartFolder = string | undefined
  * with no dialog; the first message creates the project (named by the server) and its first chat. A project with no
  * chats shows the same page with its own folder and model.
  */
-/** A server this Mac app is signed in to: a new project can be made there instead (#4491). */
-export type StartServer = { id: string; name: string; online: boolean }
+/** A server or SSH machine this Mac app is connected to: a new project can be made there instead (#4491, #6237). */
+export type StartServer = {
+  id: string
+  name: string
+  online: boolean
+  kind?: 'server' | 'ssh' | string
+  sshTarget?: string
+  sshUser?: string
+  sshState?: string
+}
 
 export function StartPage({ mode, place, projectId, projectFolder, canChooseFolder, servers = [], submitting = false, error, onSend, onImportChat, onBringInSetup, setupResults }: {
   mode: 'new' | 'project'
@@ -30,41 +39,47 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   /** Mode project: the project's own folder name, when it was made from a folder. */
   projectFolder?: string
   canChooseFolder: boolean
-  /** Mode new: servers this Mac is signed in to; choosing one makes the project there. */
+  /** Mode new: servers and SSH machines this Mac is connected to; choosing one makes the project there. */
   servers?: StartServer[]
   submitting?: boolean
   error?: string | null
   onSend: (text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection) => void
-  /** Mode new: called with the chosen folder, and offered only once one is chosen (owner, 28 Nov). */
-  onImportChat?: (folder?: string) => void
+  /** Mode new: called with the chosen folder (and optional SSH machine), offered only once a folder is chosen (owner, 28 Nov). */
+  onImportChat?: (folder?: string, server?: StartServer) => void
   /** Bring in the folder's Claude Code, Codex and Cursor setup (#6160): offered once a folder with setup is chosen. Mode new
    * creates the project from the folder first; it returns the results to show, or nothing when the project opens. */
-  onBringInSetup?: (ids: string[], folder?: string) => Promise<FolderSetupResult[] | void>
+  onBringInSetup?: (ids: string[], folder?: string, server?: StartServer) => Promise<FolderSetupResult[] | void>
   /** What a just-finished setup import brought in, shown once on the new project's page. */
   setupResults?: FolderSetupResult[]
 }) {
   const [text, setText] = useState('')
   const [sheet, setSheet] = useState(false)
+  const [connectSSHOpen, setConnectSSHOpen] = useState(false)
   const [summaryClosed, setSummaryClosed] = useState(false)
-  // Required on this Mac (owner, 7 Dec): nothing is picked for the person.
+  // Required on this Mac and SSH machines (owner, 7 Dec): nothing is picked for the person.
   const [choice, setChoice] = useState<FolderChoiceValue>(null)
   const folder: StartFolder = choice && choice !== 'new' ? choice : undefined
   const [menu, setMenu] = useState<'place' | false>(false)
   const [server, setServer] = useState<StartServer>()
-  // New project on this Mac: the model and login the person picked (#6225).
+  // New project on this Mac (or an SSH machine): the model and login the person picked (#6225).
   const [runsOn, setRunsOn] = useState<RunsOnSelection>()
   const [model, setModel] = useState<{ display_label?: string; reasoning_effort?: string }>()
   const under = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { input.current?.focus() }, [])
+  // Keep selected server synced with live online/offline status from store.
+  const liveServer = server ? (servers.find(entry => entry.id === server.id) || server) : undefined
+  const isSSH = liveServer?.kind === 'ssh'
+  const sshServers = servers.filter(entry => entry.kind === 'ssh')
+  const onlineServers = servers.filter(entry => entry.kind !== 'ssh')
   // The server says which CLI and model the first chat starts on.
   useEffect(() => {
     let active = true
     if (mode === 'project' && projectId) void agentApi.getAgentProfileChatModelState('work', projectId).then(data => { if (active) setModel(data.new_chat_model) }).catch(() => {})
     // New project: the model a new project starts on.
-    else if (mode === 'new') { setModel(undefined); void api.get('/api/agent-profiles/work/chat-models', { connection: server?.id }).then(({ data }) => { if (active) setModel(data?.new_chat_model) }).catch(() => {}) }
+    else if (mode === 'new') { setModel(undefined); void api.get('/api/agent-profiles/work/chat-models', { connection: liveServer?.id }).then(({ data }) => { if (active) setModel(data?.new_chat_model) }).catch(() => {}) }
     return () => { active = false }
-  }, [mode, projectId, server?.id])
+  }, [mode, projectId, liveServer?.id])
   useEffect(() => {
     if (!menu) return
     const close = (event: MouseEvent) => { if (!under.current?.contains(event.target as Node)) setMenu(false) }
@@ -73,28 +88,48 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
     document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape) }
   }, [menu])
-  const scan = useFolderSetupScan(onBringInSetup && !server && mode === 'new' && folder ? { folder } : null)
+  const supportsFolderAndImport = mode === 'new' && canChooseFolder && (!liveServer || isSSH)
+  const scan = useFolderSetupScan(onBringInSetup && supportsFolderAndImport && folder ? { folder } : null, isSSH ? liveServer?.id : undefined)
   // A project with no chats: its own folder's setup, or another folder the person picks (#6205).
   const project = useProjectSetupImport(mode === 'project' && onBringInSetup ? projectId : undefined, projectFolder || 'this folder')
   const setupFolder = mode === 'new' ? (folder ? folderName(folder) : '') : projectFolder || ''
-  // Mode new on this Mac: Send waits for a folder choice; a server project needs none.
-  const folderNeeded = mode === 'new' && canChooseFolder && !server && choice === null
-  const send = () => { if (text.trim() && !submitting && !folderNeeded) onSend(text.trim(), server ? undefined : folder, server, server ? undefined : runsOn) }
-  const pickPlace = (next?: StartServer) => { setServer(next); setMenu(false); input.current?.focus() }
+  // Mode new on this Mac or an SSH machine: Send waits for a folder choice; an online server project needs none.
+  const folderNeeded = supportsFolderAndImport && choice === null
+  const send = () => {
+    if (text.trim() && !submitting && !folderNeeded) {
+      onSend(text.trim(), supportsFolderAndImport ? folder : undefined, liveServer, supportsFolderAndImport ? runsOn : undefined)
+    }
+  }
+  const pickPlace = (next?: StartServer) => {
+    if (next?.id !== server?.id) {
+      setChoice(null)
+      setRunsOn(undefined)
+    }
+    setServer(next)
+    setMenu(false)
+    input.current?.focus()
+  }
   const pill = 'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted-foreground'
   const item = 'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
   const sub = 'block text-xs text-muted-foreground'
   const machine = desktopLabels()
   const displayPlace = place === 'This Mac' ? machine.ThisComputer : place
-  const imports = server ? [] : [
+  const imports = (liveServer && !isSSH) ? [] : [
     scan && scan.items.length > 0 && { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup', line: `Found in ${setupFolder}: ${scan.summary}`, run: () => setSheet(true) },
     project.hasOwn ? { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup', line: `Found in ${setupFolder}: ${project.own?.summary}`, run: project.open }
       : project.canPickOther && project.pickOther && mode === 'project' && onBringInSetup && { key: 'setup-other', icon: Sparkles, label: 'Bring in setup from another folder', line: 'Agents, rules, commands and MCP servers from Claude Code, Codex or Cursor', run: () => void project.pickOther?.() },
-    onImportChat && (mode === 'project' || folder) && { key: 'chat', icon: MessageSquare, label: 'Import a chat', line: mode === 'new' && folder ? `From ${folderName(folder)}, in Claude Code, Codex or Cursor` : projectFolder ? `From ${projectFolder}, in Claude Code, Codex or Cursor` : `From Claude Code, Codex or Cursor on ${machine.thisComputer}`, run: () => onImportChat(mode === 'new' ? folder : undefined) },
+    onImportChat && (mode === 'project' || folder) && { key: 'chat', icon: MessageSquare, label: 'Import a chat', line: mode === 'new' && folder ? `From ${folderName(folder)}${isSSH && liveServer ? ` on ${liveServer.name}` : ''}, in Claude Code, Codex or Cursor` : projectFolder ? `From ${projectFolder}, in Claude Code, Codex or Cursor` : `From Claude Code, Codex or Cursor on ${machine.thisComputer}`, run: () => onImportChat(mode === 'new' ? folder : undefined, isSSH ? liveServer : undefined) },
   ].filter(Boolean) as { key: string; icon: typeof Sparkles; label: string; line: string; run: () => void }[]
   return <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto p-6 text-left" data-testid="work-start-page">
     {project.sheet}
-    {sheet && scan && onBringInSetup && <FolderSetupSheet folder={setupFolder} scan={scan} onImport={ids => onBringInSetup(ids, mode === 'new' ? folder : undefined)} onClose={() => setSheet(false)} />}
+    {sheet && scan && onBringInSetup && <FolderSetupSheet folder={setupFolder} scan={scan} onImport={ids => onBringInSetup(ids, mode === 'new' ? folder : undefined, isSSH ? liveServer : undefined)} onClose={() => setSheet(false)} />}
+    {connectSSHOpen && <ConnectSSHModal
+      onConnected={conn => {
+        setConnectSSHOpen(false)
+        pickPlace({ id: conn.id, name: conn.name, online: true, kind: 'ssh', sshTarget: conn.ssh?.target, sshUser: conn.ssh?.remote_user, sshState: 'online' })
+      }}
+      onClose={() => setConnectSSHOpen(false)}
+    />}
     {setupResults && setupResults.length > 0 && !summaryClosed && <FolderSetupSummary folder={setupFolder || 'the folder'} results={setupResults} onClose={() => setSummaryClosed(true)} />}
     {/* Like Claude desktop: the box sits in the middle under one line, with the folder choice right under it (owner, 7 Dec). */}
     <h1 className="text-center text-xl font-medium text-foreground">What should we work on?</h1>
@@ -108,19 +143,27 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
           className="h-8 w-8 shrink-0 rounded-full">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}</ChatComposerSendButton>
       </form>
       <div ref={under} className="relative mt-1.5 flex flex-wrap items-center gap-1">
-        {mode === 'new' && servers.length > 0
-          ? <button type="button" aria-expanded={menu === 'place'} onClick={() => setMenu(menu === 'place' ? false : 'place')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid={TID.NEW_PROJECT_LOCATION}>{server ? <Cloud className="h-3.5 w-3.5" /> : <Laptop className="h-3.5 w-3.5" />}{server ? server.name : displayPlace}<ChevronDown className="h-3 w-3" /></button>
+        {mode === 'new' && (servers.length > 0 || canChooseFolder)
+          ? <button type="button" aria-expanded={menu === 'place'} onClick={() => setMenu(menu === 'place' ? false : 'place')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid={TID.NEW_PROJECT_LOCATION}>{liveServer ? (isSSH ? <Terminal className="h-3.5 w-3.5" /> : <Cloud className="h-3.5 w-3.5" />) : <Laptop className="h-3.5 w-3.5" />}{liveServer ? liveServer.name : displayPlace}<ChevronDown className="h-3 w-3" /></button>
           : <span data-testid={TID.NEW_PROJECT_LOCATION} className={pill} title={place === 'This Mac' ? `Runs on ${machine.thisComputer} while it is on and awake` : `Runs on ${place}`}><Laptop className="h-3.5 w-3.5" />{displayPlace}</span>}
         {mode === 'project' ? projectFolder && <span data-testid={TID.NEW_PROJECT_FOLDER} className={pill} title="This project's folder"><Folder className="h-3.5 w-3.5" />{projectFolder}</span>
-          : canChooseFolder && !server && <FolderChoice value={choice} onChange={next => { setChoice(next); input.current?.focus() }} />}
+          : supportsFolderAndImport && <FolderChoice value={choice} connection={isSSH ? liveServer?.id : undefined} machineName={isSSH ? liveServer?.name : undefined} onChange={next => { setChoice(next); input.current?.focus() }} />}
         {folderNeeded && <span className="text-xs text-muted-foreground">Pick where this project lives to send</span>}
-        {mode === 'new' && !server ? <span className="ml-auto"><NewProjectModelChip fallbackLabel={model?.display_label} onChange={setRunsOn} /></span>
+        {supportsFolderAndImport ? <span className="ml-auto"><NewProjectModelChip fallbackLabel={model?.display_label} connection={isSSH ? liveServer?.id : undefined} machineLabel={isSSH ? liveServer?.name : undefined} onChange={setRunsOn} /></span>
           : model?.display_label && <span className={`${pill} ml-auto`} title="The model a new chat starts on; change it in the chat's message box">{model.display_label}{model.reasoning_effort && <span className="capitalize">{model.reasoning_effort}</span>}</span>}
-        {menu === 'place' && <div role="menu" className="absolute bottom-full left-0 z-30 mb-1.5 w-72 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl">
-          <button type="button" role="menuitem" className={item} onClick={() => pickPlace(undefined)}><Laptop className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1">{displayPlace}<span className={sub}>Runs on {machine.thisComputer} while it is on and awake</span></span>{!server && <Check className="h-4 w-4 shrink-0" />}</button>
-          <div className="mx-2 my-1 border-t border-border" />
-          <p className="px-3 pb-1 pt-1 text-xs text-muted-foreground">Online</p>
-          {servers.map(entry => <button key={entry.id} type="button" role="menuitem" disabled={!entry.online} className={`${item} disabled:opacity-50`} onClick={() => pickPlace(entry)}><Cloud className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1"><span className="block truncate">{entry.name}</span><span className={sub}>{entry.online ? 'Always on; your team can join' : 'Not reachable right now'}</span></span>{server?.id === entry.id && <Check className="h-4 w-4 shrink-0" />}</button>)}
+        {menu === 'place' && <div role="menu" className="absolute bottom-full left-0 z-30 mb-1.5 w-80 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl">
+          <button type="button" role="menuitem" className={item} onClick={() => pickPlace(undefined)}><Laptop className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1">{displayPlace}<span className={sub}>Runs on {machine.thisComputer} while it is on and awake</span></span>{!liveServer && <Check className="h-4 w-4 shrink-0" />}</button>
+          {(canChooseFolder || sshServers.length > 0) && <>
+            <div className="mx-2 my-1 border-t border-border" />
+            <p className="px-3 pb-1 pt-1 text-xs text-muted-foreground">SSH machines</p>
+            {sshServers.map(entry => <button key={entry.id} type="button" role="menuitem" disabled={!entry.online} className={`${item} disabled:opacity-50`} onClick={() => pickPlace(entry)}><Terminal className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1"><span className="block truncate">{entry.name}</span><span className={sub}>{entry.online ? (entry.sshUser && entry.sshTarget ? `${entry.sshUser} · always on over SSH` : 'Always on over SSH') : entry.sshState === 'reconnecting' ? 'Reconnecting SSH tunnel…' : 'SSH machine unreachable right now'}</span></span>{liveServer?.id === entry.id && <Check className="h-4 w-4 shrink-0" />}</button>)}
+            {canChooseFolder && <button type="button" role="menuitem" className={`${item} text-primary`} onClick={() => { setMenu(false); setConnectSSHOpen(true) }}><Plus className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1">Connect SSH machine…<span className={sub}>Use a Linux machine or VPS over SSH</span></span></button>}
+          </>}
+          {onlineServers.length > 0 && <>
+            <div className="mx-2 my-1 border-t border-border" />
+            <p className="px-3 pb-1 pt-1 text-xs text-muted-foreground">Online</p>
+            {onlineServers.map(entry => <button key={entry.id} type="button" role="menuitem" disabled={!entry.online} className={`${item} disabled:opacity-50`} onClick={() => pickPlace(entry)}><Cloud className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1"><span className="block truncate">{entry.name}</span><span className={sub}>{entry.online ? 'Always on; your team can join' : 'Not reachable right now'}</span></span>{liveServer?.id === entry.id && <Check className="h-4 w-4 shrink-0" />}</button>)}
+          </>}
         </div>}
       </div>
       {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}

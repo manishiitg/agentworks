@@ -44,12 +44,13 @@ export async function loadWorkSessions(product: ProjectProductConfig = CREW_PROD
 }
 
 export async function createWorkSession(title: string, description: string, product: ProjectProductConfig = CREW_PRODUCT, runsOn?: WorkLLMSelection, rootPath?: string, firstMessage?: string, connection?: string): Promise<WorkSession> {
-  // On a server (#4491) the server picks the model, as it does for a project made there.
+  // On a server (#4491) the server picks the model unless the person chose one (SSH machines, #6237).
   if (connection) {
+    const llmConfig = runsOn?.provider && runsOn.modelId ? workLLMConfigFromSelection(runsOn) : undefined
     const project = await createProductProject({
-      root: product.projectsRoot, firstMessage, product: product.profileId, title, description: product.hasIdentity ? description : '',
+      root: product.projectsRoot, rootPath, firstMessage, product: product.profileId, title, description: product.hasIdentity ? description : '',
       sessionPrefix: product.sessionPrefix, slugFallback: product.slugFallback, commitLabel: `Create ${product.noun} project`,
-      runtimeManifestName: 'workflow.json', connection,
+      llmConfig, runtimeManifestName: 'workflow.json', connection,
     })
     registerRemoteProject(project.id, connection, project.workspacePath, project.filesPath)
     return project

@@ -178,12 +178,19 @@ export function useConnectedWorkPolling(enabled = true) {
       const notLive = (id: string) => feedFor(id).getStatus() !== 'live'
       const activity = () => { if (!document.hidden) void store().refreshActivity(notLive) }
       const directory = () => { if (!document.hidden) { void store().refresh(); void store().refreshActivity() } }
-      const focus = () => { void store().refresh(); void store().refreshActivity() }
+      const nudgeSSHIfNeeded = () => {
+        const snapshot = store()
+        const hasOfflineSSH = snapshot.connections.some(c => c.kind === 'ssh' && snapshot.inventory[c.id]?.status !== 'connected')
+        if (hasOfflineSSH) void desktopRequest('/ssh/reconnect', 'POST').catch(() => {})
+      }
+      const focus = () => { nudgeSSHIfNeeded(); void store().refresh(); void store().refreshActivity() }
+      const online = () => { nudgeSSHIfNeeded(); void store().refresh(true); void store().refreshActivity() }
       void store().refresh().then(() => store().refreshActivity())
       const stopStreams = watchConnectionStreams()
       const timers = [window.setInterval(activity, ACTIVITY_POLL_MS), window.setInterval(directory, DIRECTORY_POLL_MS)]
       window.addEventListener('focus', focus)
-      stopPolling = () => { stopStreams(); timers.forEach(window.clearInterval); window.removeEventListener('focus', focus) }
+      window.addEventListener('online', online)
+      stopPolling = () => { stopStreams(); timers.forEach(window.clearInterval); window.removeEventListener('focus', focus); window.removeEventListener('online', online) }
     }
     return () => { if (--pollSubscribers === 0) { stopPolling?.(); stopPolling = undefined } }
   }, [enabled])

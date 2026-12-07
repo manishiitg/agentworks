@@ -70,7 +70,7 @@ func (api *StreamingAPI) syncAvatarAll(owner, except, trigger string) {
 	defer cancel()
 	var wg sync.WaitGroup
 	for _, c := range records {
-		if c.ID == except || c.Token == "" {
+		if c.ID == except || c.Token == "" || c.Kind == desktopConnectionKindSSH {
 			continue
 		}
 		wg.Add(1)

@@ -78,11 +78,16 @@ func consumeDesktopBootstrap() desktopBootstrap {
 }
 
 type desktopConnection struct {
-	ID     string   `json:"id"`
-	Name   string   `json:"name"`
-	Server string   `json:"server"`
-	User   UserInfo `json:"user"`
-	Token  string   `json:"token,omitempty"` // Only in the encrypted file, never in a response.
+	ID     string            `json:"id"`
+	Name   string            `json:"name"`
+	Server string            `json:"server"`
+	Kind   string            `json:"kind,omitempty"` // "" / "server" (online) or "ssh" (personal Linux SSH machine)
+	SSH    *desktopSSHConfig `json:"ssh,omitempty"`
+	// Runtime-only tunnel state returned on GET; never persisted in the sealed file.
+	SSHState string   `json:"ssh_state,omitempty"`
+	SSHError string   `json:"ssh_error,omitempty"`
+	User     UserInfo `json:"user"`
+	Token    string   `json:"token,omitempty"` // Only in the encrypted file, never in a response.
 	// DeviceToken connects this Mac to the server as the person's computer (desktop_this_mac.go). Encrypted file only.
 	DeviceToken string `json:"device_token,omitempty"`
 }
@@ -265,7 +270,7 @@ func desktopConnectionFor(owner, id string) (desktopConnection, error) {
 	}
 	for _, c := range records {
 		if c.ID == id {
-			return c, nil
+			return resolveSSHConnection(owner, c), nil
 		}
 	}
 	return desktopConnection{}, fmt.Errorf("connection not found")
@@ -355,6 +360,7 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 			return
 		}
 		stopThisMac(id)
+		sshTunnels.Stop(id)
 		invalidateDesktopProxyCache(owner, id)
 		log.Printf("[CREW_CONNECTION] event=disconnected connection=%s", id)
 		w.WriteHeader(http.StatusNoContent)
@@ -362,6 +368,17 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 	}
 	for i := range records {
 		records[i].Token, records[i].DeviceToken = "", ""
+		if records[i].Kind == desktopConnectionKindSSH && records[i].SSH != nil {
+			sshTunnels.EnsureStarted(owner, records[i])
+			records[i].SSHState, records[i].SSHError = sshTunnels.Status(records[i].ID)
+			if u := sshTunnels.ActiveURL(records[i].ID); u != "" {
+				records[i].Server = u
+			}
+			if strings.TrimSpace(records[i].Name) == "" {
+				records[i].Name = sanitizeSSHDisplayName(records[i].SSH.Target, records[i].SSH.Target)
+			}
+			continue
+		}
 		// Every screen names a server the same way, as the Servers page does (owner, 10 Nov: the menu showed two
 		// servers as "Agentworkshq" from their web address).
 		records[i].Name = friendlyServerName(records[i].Name, records[i].Server)
@@ -909,6 +926,15 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 		fetchCtx, cancel := context.WithTimeout(r.Context(), desktopInventoryTimeout)
 		defer cancel()
 		projects, status := api.fetchDesktopConnectionInventory(fetchCtx, id, user, base, token, selfConnection, clientSwitchID(r))
+		// SSH connections authenticate via the private Unix socket tunnel; if the
+		// remote single-user JWT rotated, re-login once automatically over the tunnel.
+		if status == apicontract.DesktopInventorySignIn && selfConnection.Kind == desktopConnectionKindSSH && base != "" && base != "http://127.0.0.1:1" {
+			if freshToken, _, loginErr := loginOverSSHTunnel(fetchCtx, base); loginErr == nil && freshToken != "" {
+				_ = saveRenewedDesktopToken(user, selfConnection, freshToken)
+				selfConnection.Token = freshToken
+				projects, status = api.fetchDesktopConnectionInventory(fetchCtx, id, user, base, freshToken, selfConnection, clientSwitchID(r))
+			}
+		}
 		api.storeDesktopInventoryCache(cacheKey, id, projects, status)
 		desktopJSON(w, desktopInventoryResponse{Projects: projects, Status: status})
 		return
@@ -1153,7 +1179,7 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 			status = apicontract.DesktopInventoryUnavailable
 		}
 	}
-	if id != "local" && status == apicontract.DesktopInventoryConnected && selfConnection.ID != "" {
+	if id != "local" && status == apicontract.DesktopInventoryConnected && selfConnection.ID != "" && selfConnection.Kind != desktopConnectionKindSSH {
 		api.syncAvatarSoon(user, selfConnection, "reachable")
 	}
 	return projects, status

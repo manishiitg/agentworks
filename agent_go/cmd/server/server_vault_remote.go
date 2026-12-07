@@ -405,6 +405,9 @@ func serverVaultConnection(person, conn8 string) (desktopConnection, error) {
 	}
 	var match []desktopConnection
 	for _, c := range records {
+		if c.Kind == desktopConnectionKindSSH {
+			continue
+		}
 		if serverVaultConnShort(c.ID) == conn8 {
 			match = append(match, c)
 		}

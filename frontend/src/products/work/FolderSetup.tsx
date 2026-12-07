@@ -18,14 +18,14 @@ const GROUPS: { kinds: string[]; title: string; line: string }[] = [
 ]
 
 /** Scans a folder (before the project exists) or a project's own folder. The server decides what is found. */
-export function useFolderSetupScan(params: { folder?: string; project_id?: string; from?: string } | null): FolderSetupScan | null {
+export function useFolderSetupScan(params: { folder?: string; project_id?: string; from?: string } | null, connection?: string): FolderSetupScan | null {
   const [scan, setScan] = useState<FolderSetupScan | null>(null)
   const key = params ? JSON.stringify(params) : ''
   useEffect(() => {
     setScan(null)
     if (!key) return
     const abort = new AbortController()
-    void api.get<FolderSetupScan>('/api/agent-profiles/work/folder-setup', { params: JSON.parse(key), signal: abort.signal })
+    void api.get<FolderSetupScan>('/api/agent-profiles/work/folder-setup', { params: JSON.parse(key), connection, signal: abort.signal })
       .then(({ data }) => { if (!abort.signal.aborted) setScan(data) })
       // A failed read shows the server's reason in the checklist instead of leaving the click with no answer.
       .catch((cause: { response?: { data?: { error?: { message?: string } | string; message?: string } } }) => {
@@ -35,13 +35,13 @@ export function useFolderSetupScan(params: { folder?: string; project_id?: strin
         setScan({ items: [], error: message || 'Could not read this folder. Try again.' })
       })
     return () => abort.abort()
-  }, [key])
+  }, [key, connection])
   return scan
 }
 
 /** Brings the chosen items into the project; from: another folder on this Mac instead of the project's own (#6205). */
-export function importFolderSetup(projectId: string, ids: string[], from?: string): Promise<FolderSetupResult[]> {
-  return api.post<{ results: FolderSetupResult[] }>('/api/agent-profiles/work/folder-setup', { project_id: projectId, ids, from }).then(({ data }) => data.results || [])
+export function importFolderSetup(projectId: string, ids: string[], from?: string, connection?: string): Promise<FolderSetupResult[]> {
+  return api.post<{ results: FolderSetupResult[] }>('/api/agent-profiles/work/folder-setup', { project_id: projectId, ids, from }, { connection }).then(({ data }) => data.results || [])
 }
 
 const baseName = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path

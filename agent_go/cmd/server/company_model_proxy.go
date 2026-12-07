@@ -666,10 +666,16 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 	companySync.at[owner] = time.Now()
 	companySync.Unlock()
 	desktopConnectionsMu.Lock()
-	connections, err := readDesktopConnections(owner)
+	allConnections, err := readDesktopConnections(owner)
 	desktopConnectionsMu.Unlock()
 	if err != nil {
 		return
+	}
+	connections := make([]desktopConnection, 0, len(allConnections))
+	for _, c := range allConnections {
+		if c.Kind != desktopConnectionKindSSH {
+			connections = append(connections, c)
+		}
 	}
 	// want[connection][program]: true offered, false not offered; absent when the server could not be asked.
 	// Every server and program is asked at once, and not tied to the page's request: leaving the page must not cut

@@ -32,7 +32,7 @@ import { PinnedCrewOrderMenu } from './PinnedCrewOrderMenu'
 import { useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
-import { ArrowLeftRight, ChevronRight, Cloud, Laptop, ListPlus, Pin, Search, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronRight, Cloud, Laptop, ListPlus, Pin, Search, Terminal, X } from 'lucide-react'
 import { SidebarSectionBlock, hasDraggedProject, readDraggedProjectKey } from './SidebarSectionBlock'
 import { TID } from '../../testids'
 import { useSidebarExpansionStore, sidebarExpansionKey } from '../../stores/useSidebarExpansionStore'
@@ -221,7 +221,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     const row = (agentsExpanded?: boolean, onToggleAgents?: () => void, activityLabel?: string, activityTitle?: string, expand?: () => void) => <SidebarProjectRow {...rest} agentsExpanded={agentsExpanded} onToggleAgents={onToggleAgents} activityLabel={agentsExpanded === false || activityTitle ? activityLabel : undefined} activityTitle={activityTitle}
       onMoveUp={pinnedShortcut && canPin && pinnedIndex > 0 ? () => move(-1) : undefined} onMoveDown={pinnedShortcut && canPin && pinnedIndex >= 0 && pinnedIndex < pinnedRows.length - 1 ? () => move(1) : undefined}
       selected={isOpenProject(project)}
-      location={desktop && connection.id !== 'local' ? connection.name : undefined} remote={desktop && connection.id !== 'local'} showLocation={desktop} serverLine={desktop && connection.id !== 'local' ? serverLineFor(project, connection) : undefined}
+      location={desktop && connection.id !== 'local' ? connection.name : undefined} remote={desktop && connection.id !== 'local'} remoteKind={connection.kind} showLocation={desktop} serverLine={desktop && connection.id !== 'local' ? serverLineFor(project, connection) : undefined}
       pinned={pinnedKeys.has(key)} onTogglePin={canPin && crew ? () => setPinned(key, !pinnedKeys.has(key)) : undefined}
       sections={canPin && crew ? sectionMenuOptions : undefined}
       currentSectionId={sectionByProjectKey.get(key) ?? null}
@@ -603,7 +603,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
             <button type="button" title={project.name} onClick={() => open(project)} className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <span className={`flex min-w-[35%] flex-1 items-center gap-1.5 text-sm font-medium ${cloud && unreachable(project.connection) ? 'opacity-60' : ''}`}>
                 <span className="truncate">{project.name}</span>
-                {cloud && <span role="img" aria-label={cloud} title={cloud} className="inline-flex shrink-0 text-primary/80"><Cloud className="h-3.5 w-3.5" aria-hidden="true" /></span>}
+                {cloud && <span role="img" aria-label={cloud} title={cloud} className="inline-flex shrink-0 text-primary/80">{project.connection.kind === 'ssh' ? <Terminal className="h-3.5 w-3.5" aria-hidden="true" /> : <Cloud className="h-3.5 w-3.5" aria-hidden="true" />}</span>}
               </span>
               {detail && <span title={[detail, macStatus].filter(Boolean).join(' · ')} className="min-w-0 max-w-[45%] shrink truncate text-xs text-muted-foreground">{detail}</span>}
               {by && <span title={by === 'yours' ? 'Yours' : `From ${by}`} className="flex min-w-0 max-w-[40%] shrink items-center gap-1.5 text-xs text-muted-foreground">

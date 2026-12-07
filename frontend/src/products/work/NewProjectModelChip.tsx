@@ -14,10 +14,11 @@ import { ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from
  * model and its effort. The pick is the new project's "runs on", so its first chat starts on it; without a pick the
  * person's own login is named, not left to the server (which could pick a company login).
  */
-export function NewProjectModelChip({ fallbackLabel, onChange }: { fallbackLabel?: string; onChange: (runsOn: RunsOnSelection | undefined) => void }) {
+export function NewProjectModelChip({ fallbackLabel, connection, machineLabel, onChange }: { fallbackLabel?: string; connection?: string; machineLabel?: string; onChange: (runsOn: RunsOnSelection | undefined) => void }) {
   const [open, setOpen] = useState(false)
   const [pick, setPick] = useState<{ optionId?: string; connectionId?: string; modelId?: string; effort?: string }>({})
-  const sources = useWorkModelSources({ profileId: 'work', accountProduct: 'work', workspacePath: '' })
+  useEffect(() => { setPick({}) }, [connection])
+  const sources = useWorkModelSources({ profileId: 'work', accountProduct: 'work', workspacePath: '', connection })
   const option = sources.options.find(item => item.id === pick.optionId) || sources.options.find(item => item.default) || sources.options[0]
   const accounts = (sources.accounts || []).filter(account => account.provider === option?.provider && accountUsable(account) && accountConfigured(account))
   // This Mac's own login first (global:<provider>, what the server runs when no login is named); a company login synced
@@ -45,10 +46,11 @@ export function NewProjectModelChip({ fallbackLabel, onChange }: { fallbackLabel
   const programLabel = option?.label || option?.provider || ''
   const label = ready ? `${programLabel} · ${modelLabel}${effort ? ` ${levels.find(level => level.id === effort)?.label || effort}` : ''}` : fallbackLabel || 'Model'
   const tag = account ? (account.via_connection ? 'server' : 'mac') : undefined
-  // Logins as the chat's own menu names them: this Mac's login is "This Mac", a company one is its server's name.
+  // Logins as the chat's own menu names them: this Mac's (or SSH machine's) login first, a company one by server name.
   const machine = desktopLabels()
+  const ownMachineLabel = machineLabel || machine.ThisComputer
   const loginLabel = (item: (typeof accounts)[number]) => item.via_connection ? (item.display_name.split(' · ')[0]?.trim() || 'Server')
-    : accountRelation(item) === 'server' ? machine.ThisComputer : accountOptionLabel(item)
+    : accountRelation(item) === 'server' ? ownMachineLabel : accountOptionLabel(item)
   const row = (title: string, value: string) => <Menu.SubTrigger className={menuRowClass}>
     <span className="flex-1">{title}</span>
     <span className="min-w-0 max-w-40 truncate text-muted-foreground">{value}</span>
