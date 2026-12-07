@@ -194,7 +194,7 @@ type projectVaultInventory struct {
 	ProjectVaultMode bool `json:"project_vault_mode,omitempty"`
 	// CanEditProjectVault is server-decided: true only for the server Crew's main owner and active co-owners.
 	CanEditProjectVault bool `json:"can_edit_project_vault,omitempty"`
-	// Role is the caller's server-decided role on this project ("owner", "co_owner", "user", or "").
+	// Role is the caller's server-decided role on this project ("owner", "co_owner", "user", "reader", "none", or "").
 	Role string `json:"role,omitempty"`
 }
 
