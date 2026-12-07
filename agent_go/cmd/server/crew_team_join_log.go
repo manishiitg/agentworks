@@ -83,6 +83,6 @@ func crewTeamLogPrivateSkill(b *crewTeamLocal, rel string) {
 		event = "skill_scope_skipped"
 	}
 	ref := crewTransferDigest(rel)
-	// Checked on every sync round, so each skill is logged when first skipped and then every 10 minutes at most.
-	logOnChange("team_join_skill|"+b.Project+"|"+b.Client+"|"+ref[:12], "[TEAM_JOIN] project=%s client=%s event=%s skill_ref=%s reason=not_team_skill_id", b.Project, b.Client, event, ref[:12])
+	// Checked on every sync round, so each skill is logged when first skipped and then once an hour at most.
+	logOnChangeEvery("team_join_skill|"+b.Project+"|"+b.Client+"|"+ref[:12], logOnChangeSteady, "[TEAM_JOIN] project=%s client=%s event=%s skill_ref=%s reason=not_team_skill_id", b.Project, b.Client, event, ref[:12])
 }
