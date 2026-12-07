@@ -19,6 +19,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/commands"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/dotenv"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 )
 
@@ -52,6 +53,7 @@ type folderSetupPayload struct {
 	scripts     []string
 	runner      string
 	mcp         localMCPCandidate
+	schedule    claudeSchedule
 }
 
 type folderSetupResult struct {
@@ -221,6 +223,10 @@ func (api *StreamingAPI) scanFolderSetup(folder string) (folderSetupScan, map[st
 			add(folderSetupItem{ID: "env", Kind: "env", Name: fmt.Sprintf(".env, %d keys", len(names)), Detail: detail, Source: ".env", Checked: false, Note: "Off by default. Values are never shown or copied into chat."}, folderSetupPayload{values: parsed.Values})
 		}
 	}
+	// Claude desktop's scheduled tasks for this folder become project schedules with the same timetable (#6211).
+	for _, task := range claudeDesktopSchedules(folder) {
+		add(folderSetupItem{ID: "schedule:" + task.ID, Kind: "schedule", Name: task.Name, Detail: claudeScheduleDetail(task.Cron), Source: "Claude", Checked: task.Enabled, Note: "Turn it off in Claude afterwards so it doesn't run twice."}, folderSetupPayload{schedule: task})
+	}
 	if files := markdownFiles(claudeMemoryDir(folder)); len(files) > 0 {
 		var b strings.Builder
 		for _, file := range files {
@@ -276,6 +282,7 @@ func (api *StreamingAPI) scanFolderSetup(folder string) (folderSetupScan, map[st
 	if counts["env"] > 0 {
 		parts = append(parts, ".env")
 	}
+	label("schedule", "schedule", "schedules")
 	if counts["memory"] > 0 {
 		parts = append(parts, "memory")
 	}
@@ -452,6 +459,19 @@ func (api *StreamingAPI) importFolderSetup(r *http.Request, claims *UserClaims, 
 				out.Message = fmt.Sprintf("%d keys saved by name", len(rows))
 			}
 			results = append(results, out)
+		case "schedule":
+			task := payload.schedule
+			// Same timetable in this Mac's local time, its own new conversation each run like Claude's tasks;
+			// a stable ID so bringing it in twice says so instead of making a second copy.
+			_, err := api.projectActions.CreateProjectSchedule(ctx, claims.UserID, crewProfileID, projectID, productschedule.Schedule{
+				ID: "claude-" + setupSlug(task.ID), Name: task.Name, Description: "Brought in from Claude desktop", Enabled: task.Enabled,
+				CronExpression: task.Cron, Messages: []string{task.Prompt}, Isolated: true, New: true,
+			})
+			if err != nil && strings.Contains(strings.ToLower(err.Error()), "duplicate") {
+				err = fmt.Errorf("already brought in")
+			}
+			log.Printf("[FOLDER_SETUP] event=schedule project=%s schedule=%q cron=%q enabled=%t ok=%t", projectID, task.Name, task.Cron, task.Enabled, err == nil)
+			result(item, err)
 		case "memory":
 			result(item, appendWorkspaceSection(ctx, workspace+"/MEMORY.md", "## "+stamp+" — Brought in from Claude Code memory\n\n"+payload.text))
 		case "scripts":
