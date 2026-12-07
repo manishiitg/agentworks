@@ -54,3 +54,23 @@ it('shows the countdown, the person\'s two choices, and what happened after', as
   expect(card.statusMessage).toBe('Answered by Release planner.')
   expect(sent.hiddenEvents.has('p1:forward_answered')).toBe(true)
 })
+
+// #6139: a worker's next card counts down to its parent too; Let it pick now / Keep for me, then "Sent to".
+it('shows a next card\'s countdown and that it was sent', async () => {
+  const { NextCardForwardLine } = await import('./WorkerForwardLine')
+  const host = document.createElement('div'), root = createRoot(host)
+  const actions: string[] = []
+  try {
+    const forwardAt = new Date(Date.now() + 5 * 60000 - 1000).toISOString()
+    await act(async () => root.render(<NextCardForwardLine forwardAt={forwardAt} parent="Release planner" onAction={async action => { actions.push(action) }} />))
+    expect(host.textContent).toContain('5 min')
+    await act(async () => { [...host.querySelectorAll('button')].find(b => b.textContent === 'Keep for me')!.click() })
+    expect(actions).toEqual(['keep'])
+    await act(async () => root.render(<NextCardForwardLine awaitingFrom="Release planner" />))
+    expect(host.textContent).toContain('Sent to Release planner')
+    await act(async () => root.render(<NextCardForwardLine />))
+    expect(host.querySelector('[data-testid="next-card-forward-line"]')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+  }
+})

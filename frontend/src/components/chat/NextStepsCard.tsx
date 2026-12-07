@@ -48,7 +48,7 @@ export function nextOptionMode(option: NextOption, modes: { goal?: boolean; plan
   if (option.plan && modes.plan) return 'plan'
 }
 
-export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, shortcut = true, modes = {} }: { steps: NextSteps; shortcut?: boolean; modes?: { goal?: boolean; plan?: boolean }; onPick: (option: NextOption) => void; onDismiss: () => void; onTurnOff?: () => void; onTurnOn?: () => void }) {
+export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, shortcut = true, modes = {}, footer }: { steps: NextSteps; shortcut?: boolean; modes?: { goal?: boolean; plan?: boolean }; footer?: ReactNode; onPick: (option: NextOption) => void; onDismiss: () => void; onTurnOff?: () => void; onTurnOn?: () => void }) {
   const [off, setOff] = useState(false)
   // Do not call scrollIntoView({ behavior: 'smooth' }) on mount: the card lives
   // inside Virtuoso's footer (where useTranscriptScroll already tracks footer
@@ -113,5 +113,6 @@ export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, s
         title="Stop these cards in this chat. Turn them back on in the mode menu › Replies."
         className="ml-auto self-end rounded px-1 text-[11px] text-muted-foreground/70 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Turn off</button>}
     </div>
+    {footer}
   </section>
 }

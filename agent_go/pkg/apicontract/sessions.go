@@ -132,7 +132,9 @@ type RuntimeSnapshot struct {
 	// AwaitingFrom names the parent chat a worker chat waits on for an answer (not the person).
 	AwaitingFrom string `json:"awaiting_from,omitempty"`
 	// ForwardAt is when a worker chat's question waiting on the person goes to its parent (left-menu countdown).
-	ForwardAt      *time.Time `json:"forward_at,omitempty"`
+	ForwardAt *time.Time `json:"forward_at,omitempty"`
+	// ForwardParent names that parent while a worker's next card counts down (the question card carries its own).
+	ForwardParent  string     `json:"forward_parent,omitempty"`
 	LastProgressAt time.Time  `json:"last_progress_at"`
 	StartedAt      time.Time  `json:"started_at"`
 	CompletedAt    *time.Time `json:"completed_at,omitempty"`

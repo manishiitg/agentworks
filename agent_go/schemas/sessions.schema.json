@@ -890,6 +890,9 @@
           "format": "date-time",
           "type": "string"
         },
+        "forward_parent": {
+          "type": "string"
+        },
         "generation": {
           "type": "integer"
         },
