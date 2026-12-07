@@ -6,7 +6,7 @@ import { codingCliName } from '../chat/CodingCliIcon'
 import type { AgentMenuState } from '../chat/agentMenuState'
 import type { SessionActiveWatches } from '../../utils/slackWaits'
 import { SidebarWatchMarks } from './SidebarWatchMarks'
-import { sidebarAgentRowClass, sidebarNestedAgentRowClass } from './sidebarAgentLayout'
+import { sidebarAgentRowClass, sidebarContainsActiveRowClass, sidebarNestedAgentRowClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 import { TID } from '../../testids'
 import { minutesUntil } from '../chat/WorkerForwardLine'
 
@@ -42,7 +42,7 @@ export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwardAt, person, inTeam, setup, place, status, pairJoin, watches, lastAt, provider, state, asking, active = false, nested = false, grip = false, onClick }: {
+export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwardAt, person, inTeam, setup, place, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, nested = false, grip = false, onClick }: {
   agentId?: string
   projectId?: string
   name: string
@@ -67,6 +67,8 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   state: AgentMenuState
   asking?: boolean
   active?: boolean
+  /** Folded parent row whose hidden nested descendant is the currently active chat (#6184). */
+  containsActive?: boolean
   /** Nested sub-chat under a parent row (#6103): slightly smaller and softer at rest. */
   nested?: boolean
   grip?: boolean
@@ -85,11 +87,19 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
     automations.length ? `${automations.length} ${automations.length === 1 ? 'schedule' : 'schedules'} · ${automations.map(item => `${item.name} ${item.line}`).join(', ')}` : '',
     [program, ago ? (ago === 'now' ? 'active now' : `last active ${ago} ago`) : ''].filter(Boolean).join(' · '),
   ].filter(Boolean).join('\n')
-  return <button type="button" role="listitem" data-testid={TID.SIDEBAR_AGENT} data-id={agentId} data-project-id={projectId} data-status={state || 'idle'} data-selected={active ? 'true' : undefined} data-nested={nested ? 'true' : undefined} title={rowTitle} aria-current={active ? 'page' : undefined} onClick={onClick}
-    className={`group ${nested ? sidebarNestedAgentRowClass : sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${active ? 'bg-foreground/[0.06] font-medium text-foreground' : nested ? 'text-muted-foreground hover:bg-muted hover:text-foreground' : 'text-foreground/90 hover:bg-muted hover:text-foreground'}`}>
+  const rowTone = active
+    ? sidebarSelectedRowClass
+    : containsActive
+      ? `${sidebarContainsActiveRowClass} hover:bg-primary/[0.12]`
+      : nested
+        ? 'text-muted-foreground hover:bg-muted hover:text-foreground'
+        : 'text-foreground/90 hover:bg-muted hover:text-foreground'
+  return <button type="button" role="listitem" data-testid={TID.SIDEBAR_AGENT} data-id={agentId} data-project-id={projectId} data-status={state || 'idle'} data-selected={active ? 'true' : undefined} data-contains-active={!active && containsActive ? 'true' : undefined} data-nested={nested ? 'true' : undefined} title={rowTitle} aria-current={active ? 'page' : undefined} onClick={onClick}
+    className={`group ${nested ? sidebarNestedAgentRowClass : sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${rowTone}`}>
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}
     {/* Every row keeps one clean left text spine (#6103): status, pair and worker marks live in the right-hand column. */}
     <span className="block min-w-0 truncate">{name}</span>
+    {(active || containsActive) && <span aria-hidden="true" data-sidebar-active-bar={active ? 'active' : 'ancestor'} className={`pointer-events-none absolute left-[1px] w-[2.5px] rounded-full ${nested ? 'inset-y-1' : 'inset-y-1.5'} ${active ? 'bg-primary' : 'bg-primary/55'}`} />}
     {/* Where it runs (owner, 15 Nov); terminal sessions keep their program mark. */}
     <AgentPlaceMark place={place} />
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}

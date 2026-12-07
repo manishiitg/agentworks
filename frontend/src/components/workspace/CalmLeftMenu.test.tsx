@@ -114,6 +114,25 @@ describe('Calm left menu (#4797)', () => {
     expect(row.querySelector('.bg-success')).toBeNull()
   })
 
+  it('AgentRowLine renders soft primary tint and left accent bar for active and folded-ancestor rows (#6184)', async () => {
+    await act(async () => root.render(
+      <>
+        <AgentRowLine name="Selected chat" active state={null} onClick={() => {}} />
+        <AgentRowLine name="Folded parent" containsActive state={null} onClick={() => {}} />
+      </>
+    ))
+    const [activeRow, ancestorRow] = [...host.querySelectorAll('button[role="listitem"]')]
+    expect(activeRow.getAttribute('aria-current')).toBe('page')
+    expect(activeRow.className).toContain('bg-primary/[0.12]')
+    expect(activeRow.className).toContain('font-semibold')
+    expect(activeRow.firstElementChild?.textContent).toBe('Selected chat')
+    expect(activeRow.querySelector('[data-sidebar-active-bar="active"]')).toBeTruthy()
+
+    expect(ancestorRow.getAttribute('data-contains-active')).toBe('true')
+    expect(ancestorRow.className).toContain('bg-primary/[0.08]')
+    expect(ancestorRow.querySelector('[data-sidebar-active-bar="ancestor"]')).toBeTruthy()
+  })
+
   it('SidebarProjectDashboards uses quiet disclosure and caps inline rows at 5 with an All N dashboards toggle', async () => {
     const items = Array.from({ length: 8 }, (_, idx) => ({
       kind: 'dashboard',
