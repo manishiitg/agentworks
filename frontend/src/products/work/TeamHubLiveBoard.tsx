@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { Globe } from 'lucide-react'
-import { ModeDot, teammateChatMode } from './TeammateChatMode'
+import { MODE_WORD, teammateChatMode } from './TeammateChatMode'
 import { Avatar } from '../../components/ui/Avatar'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { AgentPlaceMark } from '../../components/chat/AgentIcon'
@@ -133,9 +133,7 @@ export function TeamHubLiveBoard({
               )}
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
-                  <span className="truncate text-xs font-semibold text-foreground">{row.person} · {row.name}</span>
-                  <ModeDot mode={teammateChatMode({ canPairWrite: row.can_pair_write, chatShare: row.chat_share, privateLine: Boolean(row.match?.chat_private_line) })} />
+                  <span className="truncate text-xs font-semibold text-foreground" title={MODE_WORD[teammateChatMode({ canPairWrite: row.can_pair_write, chatShare: row.chat_share, privateLine: Boolean(row.match?.chat_private_line) })]}>{row.person} · {row.name}</span>
                   <CodingCliIcon provider={row.cli || row.engine || 'terminal'} className="inline-flex h-3.5 w-3.5 shrink-0 opacity-80" />
                   <AgentPlaceMark place={row.place === 'server' ? 'server' : 'mac'} />
                 </div>
@@ -191,8 +189,7 @@ export function TeamHubLiveBoard({
                   <Avatar {...row} name={row.person} connection={target.connection} className="h-5 w-5 shrink-0 text-[9px]" />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate font-medium text-foreground">{row.person} · {row.name}</span>
-                      <ModeDot mode={teammateChatMode({ canPairWrite: row.can_pair_write, chatShare: row.chat_share, privateLine: Boolean(row.match?.chat_private_line) })} />
+                      <span className="truncate font-medium text-foreground" title={MODE_WORD[teammateChatMode({ canPairWrite: row.can_pair_write, chatShare: row.chat_share, privateLine: Boolean(row.match?.chat_private_line) })]}>{row.person} · {row.name}</span>
                       {row.last_message_at && (
                         <span className="text-[10.5px] text-muted-foreground">{formatRelativeIso(row.last_message_at)}</span>
                       )}

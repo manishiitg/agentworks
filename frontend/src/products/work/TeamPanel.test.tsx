@@ -31,9 +31,8 @@ it('shows admitted working people only, does not pin idle agents, and replaces l
  expect(group.querySelector('[data-theme-agent-state]')).toBeNull()
  expect(group.querySelector('[role="img"][aria-label="Claude Code"] img')?.getAttribute('src')).toBe('/provider-icons/claude.ico')
  expect(group.querySelector('[role="img"][aria-label="Codex"] img')?.getAttribute('src')).toBe('/provider-icons/codex.png')
- expect(group.querySelector('[role="img"][aria-label="running"]')).toBeTruthy()
- expect(group.querySelector('[role="img"][aria-label="waiting"]')).toBeTruthy()
- // A waiting row keeps its "waiting for <person>" line (owner, 1 Dec); program and running stay icons.
+ // Owner, 7 Dec: no state or mode dots in Team lists; a waiting row keeps its "waiting for <person>" line.
+ expect(group.querySelector('[role="img"][aria-label="running"], [role="img"][aria-label="waiting"], [role="img"][data-mode]')).toBeNull()
  expect(group.textContent).not.toMatch(/Claude|codex|running/)
  for(const row of group.querySelectorAll('button')) {
   expect(row.classList.contains('w-full')).toBe(true)
@@ -110,7 +109,6 @@ it('groups working agents by person and keeps marks without a replacement chips 
  expect(working.querySelector('[title="Alex"] [aria-hidden="true"]')?.textContent).toBe('A')
  expect(working.querySelector('[title="Blair"] [aria-hidden="true"]')?.textContent).toBe('B')
  expect(rows[0].querySelector('[title="Alex"]')).toBeNull()
- expect(rows[0].querySelector('[role="img"][aria-label="running"]')).toBeTruthy();expect(rows[1].querySelector('[role="img"][aria-label="waiting"]')).toBeTruthy()
  expect(working.querySelector('[data-theme-agent-state]')).toBeNull()
  expect(host.querySelector('nav[aria-label="Team details"]')).toBeNull()
  await render('live',[agents[0],agents[3]])
@@ -188,8 +186,9 @@ it('renders grouped working rows (people + online projects) and opens an online 
  expect(workingBtns[0].textContent).toContain('perf-monitor')
  // The purpose stays in the tooltip, not on the row (too much space).
  expect(workingBtns[0].textContent).not.toContain('Monitors build and server speed')
- // A teammate's Private chat shows the mode dot (word on hover), not a pill (owner, 7 Dec: Pairing / Ask / Private).
- expect(workingBtns[0].querySelector('[role="img"][data-mode="private"]')).toBeTruthy()
+ // A teammate's Private chat says so on hover only: no dot, no pill (owner, 7 Dec).
+ expect(workingBtns[0].querySelector('[role="img"][data-mode]')).toBeNull()
+ expect(workingBtns[0].getAttribute('title')).toContain('Private')
  expect(workingBtns[0].textContent).not.toContain('Private')
  expect(workingBtns[1].textContent).not.toContain('Checking release build')
  expect(workingBtns[1].textContent).not.toContain('Tracks releases')
@@ -280,6 +279,5 @@ it('keeps an agent in Working now for 30 minutes after it stops',async()=>{
  const section=host.querySelector('[aria-label="Working now"]')!
  expect(section.textContent).toContain('Recent helper')
  expect(section.textContent).toContain('worked 10m ago')
- expect(section.querySelector('[role="img"][aria-label="idle"]')).toBeTruthy()
  expect(section.textContent).not.toContain('Stale helper')
 })

@@ -63,10 +63,6 @@ export function ModeChip({ mode, className }: { mode: TeammateChatMode; classNam
 }
 
 /** Row mark on lists (Team panel, Live board, Today › Online agents): a dot in the mode's colour, its word on hover. */
-export function ModeDot({ mode, className }: { mode: TeammateChatMode; className?: string }) {
- return <span role="img" data-mode={mode} aria-label={MODE_WORD[mode]} title={`${MODE_WORD[mode]}: ${MODE_LINE[mode]}`} className={cn('inline-block h-2 w-2 shrink-0 rounded-full', TONE[mode].dot, className)} />
-}
-
 /** The coloured strip above a teammate chat's box: bold mode sentence, plain explanation, actions on the right. */
 export function ModeStrip({ mode, title, children, actions }: { mode: TeammateChatMode; title: string; children?: ReactNode; actions?: ReactNode }) {
  // One line (owner, 7 Dec): the sentence is cut to fit; hovering shows all of it.
