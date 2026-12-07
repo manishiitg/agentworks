@@ -65,7 +65,6 @@ function AgentRow({ name, selected, state }: { name: string; selected?: boolean;
   return <div data-theme-row="agent" data-theme-agent-state={state} data-theme-agent-selected={selected ? 'true' : 'false'} className="group relative rounded-md">
     <div role="listitem" aria-current={selected ? 'page' : undefined} className={`${sidebarAgentRowClass} gap-2 ${selected ? sidebarSelectedRowClass : 'text-muted-foreground'}`}>
       <span className="block min-w-0 flex-1 truncate">{name}</span>
-      {selected && <span aria-hidden="true" data-sidebar-active-bar="active" className="pointer-events-none absolute inset-y-1.5 left-[1px] w-[2.5px] rounded-full bg-primary" />}
       <AgentMark state={state === 'quiet' ? null : state} dot />
     </div>
   </div>

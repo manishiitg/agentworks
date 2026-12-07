@@ -114,7 +114,7 @@ describe('Calm left menu (#4797)', () => {
     expect(row.querySelector('.bg-success')).toBeNull()
   })
 
-  it('AgentRowLine renders soft primary tint and left accent bar for active and folded-ancestor rows (#6184)', async () => {
+  it('AgentRowLine renders a crisp monochrome card pill for active and folded-ancestor rows (#6184)', async () => {
     await act(async () => root.render(
       <>
         <AgentRowLine name="Selected chat" active state={null} onClick={() => {}} />
@@ -123,14 +123,15 @@ describe('Calm left menu (#4797)', () => {
     ))
     const [activeRow, ancestorRow] = [...host.querySelectorAll('button[role="listitem"]')]
     expect(activeRow.getAttribute('aria-current')).toBe('page')
-    expect(activeRow.className).toContain('bg-primary/[0.12]')
-    expect(activeRow.className).toContain('font-semibold')
+    expect(activeRow.className).toContain('bg-card')
+    expect(activeRow.className).toContain('ring-border/75')
+    expect(activeRow.className).not.toContain('bg-primary')
     expect(activeRow.firstElementChild?.textContent).toBe('Selected chat')
-    expect(activeRow.querySelector('[data-sidebar-active-bar="active"]')).toBeTruthy()
+    expect(activeRow.querySelector('[data-sidebar-active-bar]')).toBeNull()
 
     expect(ancestorRow.getAttribute('data-contains-active')).toBe('true')
-    expect(ancestorRow.className).toContain('bg-primary/[0.08]')
-    expect(ancestorRow.querySelector('[data-sidebar-active-bar="ancestor"]')).toBeTruthy()
+    expect(ancestorRow.className).toContain('bg-card/70')
+    expect(ancestorRow.className).not.toContain('bg-primary')
   })
 
   it('SidebarProjectDashboards uses quiet disclosure and caps inline rows at 5 with an All N dashboards toggle', async () => {
