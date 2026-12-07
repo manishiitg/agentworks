@@ -141,7 +141,7 @@ func TestSSHBootstrapScriptsCLIContract(t *testing.T) {
 	if strings.Contains(sshNormalConfigureAndStartScript, "nohup") {
 		t.Fatalf("start script should not include fragile nohup fallback")
 	}
-	if strings.Contains(sshNormalInstallDownloadScript, `ACTUAL="$EXPECTED"`) {
+	if strings.Contains(sshNormalInstallScript, `ACTUAL="$EXPECTED"`) {
 		t.Fatalf("download script must fail closed when checksum tool is missing")
 	}
 }
@@ -271,12 +271,12 @@ cp "$SRC" "$OUT"
 			}
 		}
 		home := t.TempDir()
-		cmd := exec.Command("sh", "-s", "--",
+		cmd := exec.Command("sh", "-s", "--", "url",
 			"https://example.com/"+tarName,
 			"https://example.com/SHA256SUMS",
-			tarName,
+			tarName, "1.25.180",
 		)
-		cmd.Stdin = strings.NewReader(sshNormalInstallDownloadScript)
+		cmd.Stdin = strings.NewReader(sshNormalInstallScript)
 		cmd.Env = []string{
 			"HOME=" + home,
 			"MOCK_CURL_DIR=" + fixtureDir,
@@ -313,5 +313,83 @@ cp "$SRC" "$OUT"
 	good := fmt.Sprintf("%s  %s\n", validHash, tarName)
 	if out, err := runDownload(&good); err != nil {
 		t.Fatalf("expected success on valid SHA256SUMS, got err=%v out=%q", err, out)
+	}
+
+	// 5. A local bundle comes on stdin with the script as sh -c's argument (the same way runSSHCommand sends it),
+	// replaces binaries already in place and records its version, so the next connect sees it as current.
+	home := t.TempDir()
+	binDir := filepath.Join(home, ".local", "share", "agentworks", "bin")
+	if err := os.MkdirAll(binDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "agent-server"), []byte("old"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	tarball, err := os.Open(filepath.Join(fixtureDir, tarName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tarball.Close()
+	cmd := exec.Command("sh", "-c", sshRemoteCommand([]string{"sh", "-c", sshNormalInstallScript, "sh", "stdin", "", "", tarName, "local-abc123"}))
+	cmd.Stdin = tarball
+	cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("stdin install failed: %v %s", err, out)
+	}
+	if got, _ := os.ReadFile(filepath.Join(binDir, "agent-server")); string(got) == "old" {
+		t.Fatalf("upgrade must replace the old agent-server")
+	}
+	if got, _ := os.ReadFile(filepath.Join(home, ".local", "share", "agentworks", "VERSION")); strings.TrimSpace(string(got)) != "local-abc123" {
+		t.Fatalf("installed version must be recorded, got %q", got)
+	}
+}
+
+// The Linux bundle is the release matching the Mac app, never "latest": an unversioned build refuses instead of
+// guessing, and a machine on another version is upgraded.
+func TestLinuxRemoteBundlePinsToAppVersion(t *testing.T) {
+	tar := "agentworks-linux-remote-amd64.tar.gz"
+	for _, tc := range []struct{ version, wantTag string }{
+		{"1.25.177", "v1.25.177"},
+		{"1.25.175-nightly.202612070202", "nightly-1.25.175-nightly.202612070202"},
+		{"", ""},
+		{"dev", ""},
+	} {
+		b, err := linuxRemoteReleaseBundle(tc.version, tar)
+		if tc.wantTag == "" {
+			if err == nil {
+				t.Fatalf("version %q: expected refusal, got %+v", tc.version, b)
+			}
+			continue
+		}
+		if err != nil || b.Version != tc.version || b.TarURL != linuxRemoteReleasesURL+"/download/"+tc.wantTag+"/"+tar || b.SumsURL != linuxRemoteReleasesURL+"/download/"+tc.wantTag+"/SHA256SUMS" {
+			t.Fatalf("version %q: got %+v err=%v", tc.version, b, err)
+		}
+	}
+	for _, tc := range []struct {
+		installed        bool
+		installedVersion string
+		want             string
+	}{
+		{false, "", "install"},
+		{true, "", "upgrade"},
+		{true, "1.25.176", "upgrade"},
+		{true, "1.25.177", "keep"},
+	} {
+		if got := sshInstallAction(tc.installed, tc.installedVersion, "1.25.177"); got != tc.want {
+			t.Fatalf("installed=%t version=%q: got %s want %s", tc.installed, tc.installedVersion, got, tc.want)
+		}
+	}
+}
+
+// ssh joins remote arguments with spaces; unquoted, an empty argument vanished and shifted the install script's
+// positional arguments. The remote shell must get every argument back exactly.
+func TestSSHRemoteCommandKeepsEveryArgument(t *testing.T) {
+	args := []string{"", "it's", "a b", "$HOME", "x;y"}
+	out, err := exec.Command("sh", "-c", sshRemoteCommand(append([]string{"sh", "-c", `for a in "$@"; do printf '[%s]' "$a"; done`, "sh"}, args...))).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != "[][it's][a b][$HOME][x;y]" {
+		t.Fatalf("got %q", out)
 	}
 }

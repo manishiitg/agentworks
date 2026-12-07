@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
@@ -54,7 +55,8 @@ type folderSetupPayload struct {
 	scripts     []string
 	runner      string
 	mcp         localMCPCandidate
-	schedule    claudeSchedule
+	schedule    folderSchedule
+	files       map[string][]byte // a whole skill folder
 }
 
 type folderSetupResult struct {
@@ -158,6 +160,61 @@ func claudeMemoryDir(folder string) string {
 	return filepath.Join(claudeConfigHome(), "projects", claudeProjectDirUnsafe.ReplaceAllString(folder, "-"), "memory")
 }
 
+type accountSkill struct {
+	name, description string
+	files             map[string][]byte
+}
+
+const accountSkillMaxFiles = 40
+
+// accountClaudeSkills reads ~/.claude/skills: each folder with a SKILL.md, with up to accountSkillMaxFiles regular
+// files of at most folderSetupFileLimit each (hidden files and symlinks are left out).
+func accountClaudeSkills() []accountSkill {
+	root := filepath.Join(claudeConfigHome(), "skills")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	out := []accountSkill{}
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		dir := filepath.Join(root, entry.Name())
+		doc, ok := readSetupFile(filepath.Join(dir, skills.SkillFileName))
+		if !ok {
+			continue
+		}
+		fields, body := splitFrontmatter(doc)
+		files := map[string][]byte{}
+		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil || len(files) >= accountSkillMaxFiles {
+				return fs.SkipAll
+			}
+			if strings.HasPrefix(d.Name(), ".") && path != dir {
+				if d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			text, ok := readSetupFile(path)
+			if !ok {
+				return nil
+			}
+			rel, err := filepath.Rel(dir, path)
+			if err == nil {
+				files[filepath.ToSlash(rel)] = []byte(text)
+			}
+			return nil
+		})
+		out = append(out, accountSkill{name: firstNonEmptyTrimmed(fields["name"], entry.Name()), description: firstNonEmptyTrimmed(fields["description"], firstLine(body)), files: files})
+	}
+	return out
+}
+
 // scanFolderSetup lists what this folder (and this person's Codex prompts and Claude memory for it) can bring in.
 func (api *StreamingAPI) scanFolderSetup(folder string) (folderSetupScan, map[string]folderSetupPayload) {
 	scan := folderSetupScan{Items: []folderSetupItem{}}
@@ -182,12 +239,34 @@ func (api *StreamingAPI) scanFolderSetup(folder string) (folderSetupScan, map[st
 	if text, ok := readSetupFile(filepath.Join(folder, ".cursorrules")); ok && strings.TrimSpace(text) != "" {
 		add(folderSetupItem{ID: "rules:.cursorrules", Kind: "rules", Name: ".cursorrules", Detail: firstLine(text), Source: "Cursor", Checked: true}, folderSetupPayload{text: strings.TrimSpace(text)})
 	}
-	for _, file := range markdownFiles(filepath.Join(folder, ".claude", "agents")) {
-		if text, ok := readSetupFile(file); ok {
-			fields, body := splitFrontmatter(text)
-			name := firstNonEmptyTrimmed(fields["name"], strings.TrimSuffix(filepath.Base(file), ".md"))
-			add(folderSetupItem{ID: "agent:" + filepath.Base(file), Kind: "agent", Name: name, Detail: fields["description"], Source: "Claude Code", Checked: true}, folderSetupPayload{text: body, description: fields["description"]})
+	// Subagents: the folder's own, then the person's account-level ones in ~/.claude/agents (#6273); a folder agent
+	// wins over an account agent of the same name.
+	agentNames := map[string]bool{}
+	// Account-level items are off by default: they come from the person's whole account, not this folder.
+	for _, scope := range []struct {
+		dir, idPrefix, source, note string
+		checked                     bool
+	}{
+		{filepath.Join(folder, ".claude", "agents"), "agent:", "Claude Code", "", true},
+		{filepath.Join(claudeConfigHome(), "agents"), "agent:account:", "Claude Code, your account", "From your account, not this folder.", false},
+	} {
+		for _, file := range markdownFiles(scope.dir) {
+			if text, ok := readSetupFile(file); ok {
+				fields, body := splitFrontmatter(text)
+				name := firstNonEmptyTrimmed(fields["name"], strings.TrimSuffix(filepath.Base(file), ".md"))
+				if agentNames[strings.ToLower(name)] {
+					continue
+				}
+				agentNames[strings.ToLower(name)] = true
+				add(folderSetupItem{ID: scope.idPrefix + filepath.Base(file), Kind: "agent", Name: name, Detail: fields["description"], Source: scope.source, Checked: scope.checked, Note: scope.note}, folderSetupPayload{text: body, description: fields["description"]})
+			}
 		}
+	}
+	// Account-level Claude Code skills (~/.claude/skills/<name>/SKILL.md and the files next to it) become project
+	// skills, so every agent in the project can use them, not only Claude Code on this machine (#6273).
+	for _, skill := range accountClaudeSkills() {
+		add(folderSetupItem{ID: "skill:" + skill.name, Kind: "skill", Name: skill.name, Detail: skill.description, Source: "Claude Code, your account", Checked: false,
+			Note: "Claude Code on this machine already loads it. Bring it in so every agent in this project can use it."}, folderSetupPayload{files: skill.files})
 	}
 	for _, file := range markdownFiles(filepath.Join(folder, ".claude", "commands")) {
 		if text, ok := readSetupFile(file); ok {
@@ -224,9 +303,10 @@ func (api *StreamingAPI) scanFolderSetup(folder string) (folderSetupScan, map[st
 			add(folderSetupItem{ID: "env", Kind: "env", Name: fmt.Sprintf(".env, %d keys", len(names)), Detail: detail, Source: ".env", Checked: false, Note: "Off by default. Values are never shown or copied into chat."}, folderSetupPayload{values: parsed.Values})
 		}
 	}
-	// Claude desktop's scheduled tasks for this folder become project schedules with the same timetable (#6211).
-	for _, task := range claudeDesktopSchedules(folder) {
-		add(folderSetupItem{ID: "schedule:" + task.ID, Kind: "schedule", Name: task.Name, Detail: claudeScheduleDetail(task.Cron), Source: "Claude", Checked: task.Enabled, Note: "Turn it off in Claude afterwards so it doesn't run twice."}, folderSetupPayload{schedule: task})
+	// Scheduled jobs for this folder become project schedules with the same timetable: Claude desktop's scheduled
+	// tasks (#6211), and on Linux crontab lines and systemd user timers that run a coding agent here (#6273).
+	for _, task := range append(claudeDesktopSchedules(folder), linuxAgentSchedules(folder)...) {
+		add(folderSetupItem{ID: "schedule:" + task.ID, Kind: "schedule", Name: task.Name, Detail: scheduleDetail(task.Cron), Source: task.From, Checked: task.Enabled, Note: task.Note}, folderSetupPayload{schedule: task})
 	}
 	if files := markdownFiles(claudeMemoryDir(folder)); len(files) > 0 {
 		var b strings.Builder
@@ -278,7 +358,8 @@ func (api *StreamingAPI) scanFolderSetup(folder string) (folderSetupScan, map[st
 	}
 	label("agent", "agent", "agents")
 	counts["command"] += counts["prompt"]
-	label("command", "command", "commands")
+	counts["command"] += counts["skill"]
+	label("command", "command or skill", "commands and skills")
 	label("mcp", "MCP server", "MCP servers")
 	if counts["env"] > 0 {
 		parts = append(parts, ".env")
@@ -483,6 +564,13 @@ func (api *StreamingAPI) importFolderSetup(r *http.Request, claims *UserClaims, 
 			}
 			doc := "---\nname: " + name + "\ndescription: " + strings.ReplaceAll(firstNonEmptyTrimmed(payload.description, "Imported from "+item.Source), "\n", " ") + "\n---\n\n" + payload.text + "\n"
 			result(item, skills.InstallSkillFilesIn(getWorkspaceAPIURL(), workspace, name, map[string][]byte{skills.SkillFileName: []byte(doc)}))
+		case "skill":
+			name := setupSlug(item.Name)
+			if name == "" {
+				result(item, fmt.Errorf("this name cannot be a skill name"))
+				continue
+			}
+			result(item, skills.InstallSkillFilesIn(getWorkspaceAPIURL(), workspace, name, payload.files))
 		case "mcp":
 			done := api.importLocalMCP(ctx, claims.UserID, workspace, payload.mcp)
 			out := folderSetupResult{ID: item.ID, Kind: item.Kind, Name: item.Name, Status: done.Status, Message: done.Message}
@@ -505,16 +593,16 @@ func (api *StreamingAPI) importFolderSetup(r *http.Request, claims *UserClaims, 
 			results = append(results, out)
 		case "schedule":
 			task := payload.schedule
-			// Same timetable in this Mac's local time, its own new conversation each run like Claude's tasks;
+			// Same timetable in this machine's local time, its own new conversation each run like Claude's tasks;
 			// a stable ID so bringing it in twice says so instead of making a second copy.
 			_, err := api.projectActions.CreateProjectSchedule(ctx, claims.UserID, crewProfileID, projectID, productschedule.Schedule{
-				ID: "claude-" + setupSlug(task.ID), Name: task.Name, Description: "Brought in from Claude desktop", Enabled: task.Enabled,
+				ID: task.ScheduleID, Name: task.Name, Description: "Brought in from " + task.From, Enabled: task.Enabled,
 				CronExpression: task.Cron, Messages: []string{task.Prompt}, Isolated: true, New: true,
 			})
 			if err != nil && strings.Contains(strings.ToLower(err.Error()), "duplicate") {
 				err = fmt.Errorf("already brought in")
 			}
-			log.Printf("[FOLDER_SETUP] event=schedule project=%s schedule=%q cron=%q enabled=%t ok=%t", projectID, task.Name, task.Cron, task.Enabled, err == nil)
+			log.Printf("[FOLDER_SETUP] event=schedule project=%s schedule=%q from=%q cron=%q enabled=%t ok=%t", projectID, task.Name, task.From, task.Cron, task.Enabled, err == nil)
 			result(item, err)
 		case "memory":
 			result(item, appendWorkspaceSection(ctx, workspace+"/MEMORY.md", "## "+stamp+" — Brought in from Claude Code memory\n\n"+payload.text))

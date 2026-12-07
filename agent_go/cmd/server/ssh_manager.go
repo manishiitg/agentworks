@@ -500,6 +500,13 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 	localSock := sshLocalTunnelSocketPath(entry.id)
 	defer func() { _ = os.Remove(localSock) }()
 
+	// Once per Mac app run (a setup that just installed counts): bring the machine to this app's bundle version.
+	if _, checked := sshVersionChecked.Load(entry.id); !checked {
+		upgradeCtx, upgradeCancel := context.WithTimeout(ctx, 5*time.Minute)
+		upgradeSSHMachineIfOutdated(upgradeCtx, entry.id, entry.cfg)
+		upgradeCancel()
+	}
+
 	for {
 		if ctx.Err() != nil {
 			entry.setState("offline", "", "")
