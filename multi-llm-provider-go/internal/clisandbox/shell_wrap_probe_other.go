@@ -2,6 +2,6 @@
 
 package clisandbox
 
-func shellWrapAvailable(string) bool {
-	return false
+func shellWrapAvailable(string) (bool, string) {
+	return false, "unsupported_os"
 }

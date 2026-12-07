@@ -94,6 +94,11 @@ type CLISecurityPolicy struct {
 	// the launcher's system baseline, and everything else is refused by the
 	// kernel for the CLI and every process it starts.
 	LandlockRunner string `json:"landlock_runner,omitempty"`
+	// AllowSkipShellWrap permits Landlock launches to omit ShellWrap / PrivateTmp /
+	// PrivatePTS when unprivileged user namespaces are blocked by AppArmor (e.g.
+	// Ubuntu 24.04 desktops). Set ONLY for single-user personal Linux desktops;
+	// servers and multi-user hosts keep it false so missing ShellWrap fails closed.
+	AllowSkipShellWrap bool `json:"allow_skip_shell_wrap,omitempty"`
 	// CredentialHome is where the CLI's login lives: the provider account's
 	// home, or the server's HOME for the server account. Only the CLI's own
 	// credential files are linked from it into PrivateHome; the rest of that

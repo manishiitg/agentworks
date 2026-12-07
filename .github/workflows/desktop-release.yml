@@ -368,7 +368,7 @@ jobs:
         run: |
           node --test desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js desktop/lib/updateInstaller.test.js desktop/lib/nativeAutoSetup.test.js scripts/smoke-cli-install.test.mjs
           (cd multi-llm-provider-go && node --test pkg/adapters/claudecode/claude_sdk_bridge.test.cjs)
-          (cd multi-llm-provider-go && AGENTWORKS_LANDLOCK_RUNNER="$PWD/../desktop/resources/linux/bin/video-studio-landlock-runner" go test -v ./internal/clisandbox -run "^(TestConfinedLaunchWrapsShellsWithoutTheLogin|TestConfinedLaunchSkipsShellWrapWhenUsernsRestricted|TestLandlockConfinementRunsWithoutShellWrapUnderRealLauncher|TestAgyRequestsPrivateTerminalsWithoutGrantingHostPTYs)$")
+          (cd multi-llm-provider-go && AGENTWORKS_LANDLOCK_RUNNER="$PWD/../desktop/resources/linux/bin/video-studio-landlock-runner" go test -v ./internal/clisandbox -run "^(TestConfinedLaunchWrapsShellsWithoutTheLogin|TestConfinedLaunchSkipsShellWrapWhenUsernsRestricted|TestConfinedLaunchKeepsShellWrapOnServerAndOnProbeTimeout|TestLandlockConfinementRunsWithoutShellWrapUnderRealLauncher|TestAgyRequestsPrivateTerminalsWithoutGrantingHostPTYs)$")
           (cd workspace && AGENTWORKS_LANDLOCK_RUNNER="$PWD/../desktop/resources/linux/bin/video-studio-landlock-runner" go test -v ./security -run "^TestWrappedShellsCannotReachTheCLIsLogins$")
           (cd agent_go && go test -v ./cmd/agentworks -run "^(TestLocalBootstrapDoesNotOverrideSelectedLogin|TestDesktopBundleRecognizesLinkedCLIOnlyInsideApp)$")
           (cd mcp-gateway && go test -v ./internal/store/... -run TestPrivateACL)

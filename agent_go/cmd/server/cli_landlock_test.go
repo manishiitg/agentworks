@@ -1,9 +1,12 @@
 package server
 
 import (
+	"bytes"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"testing"
 
@@ -15,10 +18,13 @@ import (
 // and if the lock cannot be applied the chat loses native tools; nothing runs
 // unconfined.
 func TestDecideCLIConfinement(t *testing.T) {
-	origOS, origRunner, origSeatbelt := cliHostOS, cliLandlockRunner, cliSeatbeltAvailable
-	t.Cleanup(func() { cliHostOS, cliLandlockRunner, cliSeatbeltAvailable = origOS, origRunner, origSeatbelt })
+	origOS, origRunner, origShellWrap, origSeatbelt := cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable, cliSeatbeltAvailable
+	t.Cleanup(func() {
+		cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable, cliSeatbeltAvailable = origOS, origRunner, origShellWrap, origSeatbelt
+	})
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
 	cliSeatbeltAvailable = func() bool { return true }
+	cliLandlockShellWrapAvailable = func(string) (bool, string) { return true, "ok" }
 	withLock := func() (string, bool) { return "/usr/lib/agentworks/landlock-run", true }
 	noLock := func() (string, bool) { return "", false }
 
@@ -155,9 +161,12 @@ func TestCLISandboxPolicyDropsHostGrantsOnServers(t *testing.T) {
 // (cliPersonalLinux) preserves absolute host folder grants inside Landlock,
 // while multi-user and server Linux hosts keep dropping host grants.
 func TestLocalDesktopImportSplitPreservesConfinement(t *testing.T) {
-	origOS, origRunner, origSeatbelt := cliHostOS, cliLandlockRunner, cliSeatbeltAvailable
-	t.Cleanup(func() { cliHostOS, cliLandlockRunner, cliSeatbeltAvailable = origOS, origRunner, origSeatbelt })
+	origOS, origRunner, origShellWrap, origSeatbelt := cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable, cliSeatbeltAvailable
+	t.Cleanup(func() {
+		cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable, cliSeatbeltAvailable = origOS, origRunner, origShellWrap, origSeatbelt
+	})
 	cliSeatbeltAvailable = func() bool { return true }
+	cliLandlockShellWrapAvailable = func(string) (bool, string) { return true, "ok" }
 	withLock := func() (string, bool) { return "/usr/lib/agentworks/landlock-run", true }
 
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
@@ -263,5 +272,64 @@ func TestCLISandboxPolicyPersonalLinuxPreservesHostAndBlockedPaths(t *testing.T)
 	serverPolicy := cliLandlockPolicyForSession(session, "claude-code", "/w/run", nil)
 	if has(serverPolicy.WorkspaceWritePaths, "/home/owner/repo") {
 		t.Errorf("server linux leaked host folder grant: %v", serverPolicy.WorkspaceWritePaths)
+	}
+}
+
+// S3: Only personal Linux desktops (cliPersonalLinux) may proceed with Landlock
+// when ShellWrap / user namespaces are unavailable. Multi-user and hosted
+// servers must fail closed to bridge-only and log shell_wrap_unavailable.
+func TestDecideCLIConfinementShellWrapDesktopVsServer(t *testing.T) {
+	origOS, origRunner, origShellWrap := cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable
+	t.Cleanup(func() {
+		cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable = origOS, origRunner, origShellWrap
+	})
+	cliHostOS = "linux"
+	const fakeRunner = "/opt/test-s3-shellwrap/video-studio-landlock-runner"
+	cliLandlockRunner = func() (string, bool) { return fakeRunner, true }
+
+	var logs bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	// 1. Personal Linux desktop with userns_restricted -> stays confined and sets AllowSkipShellWrap=true.
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "")
+	cliLandlockShellWrapAvailable = func(string) (bool, string) { return false, "userns_restricted" }
+	policy, decision, why := cliConfinementHost().Policy("sess-desktop", "claude-code", "/w/run", nil)
+	if decision != cliRunConfined || policy == nil || !policy.AllowSkipShellWrap {
+		t.Fatalf("personal Linux desktop: decision=%s why=%q policy=%+v, want confined with AllowSkipShellWrap=true", decision, why, policy)
+	}
+
+	// 2. Multi-user Linux server with userns_restricted -> fails closed to bridge-only + structured log.
+	t.Setenv("MULTI_USER_MODE", "true")
+	decision, runner, why := decideCLIConfinement("claude-code", "/w/run")
+	if decision != cliRunBridgeOnly || runner != "" || !strings.Contains(why, "userns_restricted") {
+		t.Fatalf("multi-user server (userns_restricted): got (%s, %q, %q), want bridge_only", decision, runner, why)
+	}
+	wantRestrictedLog := "[SANDBOX] event=shell_wrap_unavailable reason=userns_restricted action=bridge_only runner=" + fakeRunner
+	if !strings.Contains(logs.String(), wantRestrictedLog) {
+		t.Fatalf("expected %q in logs, got:\n%s", wantRestrictedLog, logs.String())
+	}
+
+	// 3. Hosted single-user Linux server with probe_timeout -> fails closed to bridge-only + structured log.
+	t.Setenv("MULTI_USER_MODE", "")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	cliLandlockShellWrapAvailable = func(string) (bool, string) { return false, "probe_timeout" }
+	decision, runner, why = decideCLIConfinement("claude-code", "/w/run")
+	if decision != cliRunBridgeOnly || runner != "" || !strings.Contains(why, "probe_timeout") {
+		t.Fatalf("hosted server (probe_timeout): got (%s, %q, %q), want bridge_only", decision, runner, why)
+	}
+	wantTimeoutLog := "[SANDBOX] event=shell_wrap_unavailable reason=probe_timeout action=bridge_only runner=" + fakeRunner
+	if !strings.Contains(logs.String(), wantTimeoutLog) {
+		t.Fatalf("expected %q in logs, got:\n%s", wantTimeoutLog, logs.String())
+	}
+
+	// 4. Multi-user server when ShellWrap IS available -> stays confined with AllowSkipShellWrap=false.
+	t.Setenv("MULTI_USER_MODE", "true")
+	cliLandlockShellWrapAvailable = func(string) (bool, string) { return true, "ok" }
+	serverPolicy, serverDecision, serverWhy := cliConfinementHost().Policy("sess-server", "claude-code", "/w/run", nil)
+	if serverDecision != cliRunConfined || serverPolicy == nil || serverPolicy.AllowSkipShellWrap {
+		t.Fatalf("multi-user server (ShellWrap ok): decision=%s why=%q policy=%+v, want confined with AllowSkipShellWrap=false", serverDecision, serverWhy, serverPolicy)
 	}
 }
