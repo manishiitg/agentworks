@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import type { RunsOnSelection } from './RunsOnPicker'
-import { accountConfigured, accountOptionLabel, accountUsable } from '../../components/providers/ProviderAccounts'
+import { accountConfigured, accountOptionLabel, accountRelation, accountUsable } from '../../components/providers/ProviderAccounts'
 import { Chip, ChoiceItems } from './ComposerModelChips'
+import { desktopLabels } from '../../utils/desktopPlatform'
 import { ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
 
 /**
@@ -42,15 +43,20 @@ export function NewProjectModelChip({ fallbackLabel, onChange }: { fallbackLabel
   const programLabel = option?.label || option?.provider || ''
   const label = ready ? `${programLabel} · ${modelLabel}${effort ? ` ${levels.find(level => level.id === effort)?.label || effort}` : ''}` : fallbackLabel || 'Model'
   const tag = account ? (account.via_connection ? 'server' : 'mac') : undefined
+  // Logins as the chat's own menu names them: this Mac's login is "This Mac", a company one is its server's name.
+  const machine = desktopLabels()
+  const loginLabel = (item: (typeof accounts)[number]) => item.via_connection ? (item.display_name.split(' · ')[0]?.trim() || 'Server')
+    : accountRelation(item) === 'server' ? machine.ThisComputer : accountOptionLabel(item)
   return <Chip label={label} ariaLabel="The model this project starts on" disabled={!option} open={open} onOpenChange={setOpen} wide tag={accounts.length > 1 ? tag : undefined}>
-    {programs.length > 1 && <ChoiceItems title="Program" choices={programs.map(item => ({ id: item.id, label: item.label || item.provider || item.id }))} value={option?.id}
-      onPick={id => setPick({ optionId: id })} keepOpenOnPick />}
-    {accounts.length > 1 && <><Menu.Separator className="my-1 h-px bg-border" />
-      <ChoiceItems title="Login" choices={accounts.map(item => ({ id: item.id, label: accountOptionLabel(item) }))} value={connectionId}
-        onPick={id => setPick(previous => ({ optionId: previous.optionId, connectionId: id }))} keepOpenOnPick /></>}
-    {models.length > 0 && <><Menu.Separator className="my-1 h-px bg-border" />
-      <ChoiceItems title="Model" choices={models} value={modelId} onPick={id => setPick(previous => ({ ...previous, modelId: id, effort: undefined }))} keepOpenOnPick /></>}
+    {/* Model first: it is what people come to change; the menu scrolls, so Program and Login sit below (#6231). */}
+    {models.length > 0 && <ChoiceItems title="Model" choices={models} value={modelId} onPick={id => setPick(previous => ({ ...previous, modelId: id, effort: undefined }))} keepOpenOnPick />}
     {levels.length > 1 && <><Menu.Separator className="my-1 h-px bg-border" />
-      <ChoiceItems title="Effort" choices={levels.map(level => ({ id: level.id, label: level.label }))} value={effort} onPick={id => setPick(previous => ({ ...previous, effort: id }))} /></>}
+      <ChoiceItems title="Effort" choices={levels.map(level => ({ id: level.id, label: level.label }))} value={effort} onPick={id => setPick(previous => ({ ...previous, effort: id }))} keepOpenOnPick /></>}
+    {accounts.length > 1 && <><Menu.Separator className="my-1 h-px bg-border" />
+      <ChoiceItems title="Login" choices={accounts.map(item => ({ id: item.id, label: loginLabel(item) }))} value={connectionId}
+        onPick={id => setPick(previous => ({ optionId: previous.optionId, connectionId: id }))} keepOpenOnPick /></>}
+    {programs.length > 1 && <><Menu.Separator className="my-1 h-px bg-border" />
+      <ChoiceItems title="Program" choices={programs.map(item => ({ id: item.id, label: item.label || item.provider || item.id }))} value={option?.id}
+        onPick={id => setPick({ optionId: id })} keepOpenOnPick /></>}
   </Chip>
 }
