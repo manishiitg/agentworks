@@ -91,7 +91,7 @@ if [ -x "${HOME:-}/.local/share/agentworks/bin/agent-server" ] && [ -x "${HOME:-
 else
   printf 'INSTALLED=0\n'
 fi
-if command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
+if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
   printf 'SYSTEMD_USER=1\n'
 else
   printf 'SYSTEMD_USER=0\n'
@@ -173,7 +173,7 @@ if [ -r /root/.ssh/authorized_keys ]; then
       printf '%s\n' "$keyline" >> "$USER_HOME/.ssh/authorized_keys"
     fi
   done < /root/.ssh/authorized_keys
-  chown -R "$AW_USER:$AW_USER" "$USER_HOME/.ssh"
+  chown -R "$AW_USER:" "$USER_HOME/.ssh"
 fi
 
 if command -v loginctl >/dev/null 2>&1; then
@@ -283,7 +283,7 @@ cleanup() {
 }
 trap cleanup INT TERM EXIT
 
-"$BASE/bin/workspace-server" --host 127.0.0.1 --port "$WP_PORT" --docs-dir "$WORKSPACE_DOCS_DIR" >>"$BASE/logs/workspace.log" 2>&1 &
+"$BASE/bin/workspace-server" server --host 127.0.0.1 --port "$WP_PORT" --docs-dir "$WORKSPACE_DOCS_DIR" >>"$BASE/logs/workspace.log" 2>&1 &
 WP_PID=$!
 
 i=0
@@ -299,7 +299,7 @@ while [ "$i" -lt 50 ]; do
   i=$((i + 1))
 done
 
-"$BASE/bin/agent-server" server --host 127.0.0.1 --port "$AG_PORT" --listen-unix "$AGENTWORKS_LISTEN_UNIX" --workspace-api-url "$WORKSPACE_API_URL" >>"$BASE/logs/agent.log" 2>&1 &
+"$BASE/bin/agent-server" server --host 127.0.0.1 --port "$AG_PORT" --listen-unix "$AGENTWORKS_LISTEN_UNIX" >>"$BASE/logs/agent.log" 2>&1 &
 AGENT_PID=$!
 wait "$AGENT_PID"
 EOF
@@ -313,7 +313,7 @@ if [ -S "$BASE/run/agent.sock" ]; then
     SERVICE_MGR="tmux"
   fi
 else
-  if command -v systemctl >/dev/null 2>&1 && systemctl --user status >/dev/null 2>&1; then
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     mkdir -p "$HOME/.config/systemd/user"
     cat > "$HOME/.config/systemd/user/agentworks-remote.service" <<EOF
 [Unit]
