@@ -170,7 +170,7 @@ function runCliVersionCheck(binaryPath, { extraPathDirs = [] } = {}) {
 
   let res;
   if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(binaryPath)) {
-    res = spawnSync(windowsSystemTool('cmd.exe'), ['/d', '/s', '/c', `"${binaryPath}" --version`], {
+    res = spawnSync(windowsSystemTool('cmd.exe'), ['/d', '/c', binaryPath, '--version'], {
       env,
       encoding: 'utf8',
       timeout: 30_000,
