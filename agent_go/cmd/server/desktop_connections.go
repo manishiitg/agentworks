@@ -46,6 +46,8 @@ type desktopBootstrap struct {
 	AppOrigin  string `json:"app_origin"`
 	// NotifySecret admits the Mac app's own notification stream (notifications.go).
 	NotifySecret string `json:"notify_secret,omitempty"`
+	// ManageCLILogin: the packaged Mac app keeps the CLI's default login on its own account (desktop_cli_login.go).
+	ManageCLILogin bool `json:"manage_cli_login,omitempty"`
 }
 
 func consumeDesktopBootstrap() desktopBootstrap {
@@ -513,6 +515,7 @@ func (api *StreamingAPI) beginDesktopSignIn(w http.ResponseWriter, r *http.Reque
 				return
 			}
 			log.Printf("[CREW_CONNECTION] event=sign_in_complete connection=%s server=%s user=%s", id, server.Host, auth.User.ID)
+			go api.syncDesktopCLILogin(context.Background(), "sign_in", id)
 			out.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = io.WriteString(out, "Connected. You can close this tab and return to AgentWorks.")
 		})

@@ -67,6 +67,10 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 		api.terminalTeamFork(w, r, claims, project, named, externalArg(args, "agent_key"))
 		return
 	}
+	if externalArg(args, "action") == "team_sync" && (action == "agent_rule" || action == "agent_visibility") {
+		api.terminalTeamOwnRule(w, r, claims, named, action, args) // only this session's own Team row
+		return
+	}
 	team, err := terminalCrewAdmission(project, claims.UserID)
 	if err != nil && (action == "join" || action == "leave") {
 		// People type the Crew's name by hand (#3357): match it only among the Teams they can already join.
@@ -95,7 +99,7 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 		return
 	}
 	if externalArg(args, "action") == "team_sync" && !slices.Contains(crewWorkActions, action) {
-		crewTeamTerminalRefused(w, 400, project, named, "unsupported_action", "Use join or leave for this project, or a work_ action for the work log.")
+		crewTeamTerminalRefused(w, 400, project, named, "unsupported_action", "Use join or leave for this project, a work_ action for the work log, or agent_rule / agent_visibility for this chat's own sharing.")
 		return
 	}
 	if action != "join" && action != "leave" {
@@ -436,7 +440,7 @@ func (api *StreamingAPI) terminalTeamAction(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if !slices.Contains(crewWorkActions, action) {
-		crewTeamTerminalRefused(w, 400, team.ProjectID, named, "unsupported_action", "Choose join, leave, work_brief or work_answer. Find and message Team agents through AgentBridge. Use AgentWorks for clashes and conversation copies.")
+		crewTeamTerminalRefused(w, 400, team.ProjectID, named, "unsupported_action", "Choose join, leave, work_brief, work_answer, agent_rule or agent_visibility. Find and message Team agents through AgentBridge. Use AgentWorks for clashes and conversation copies.")
 		return
 	}
 	scope := crewWorkScope{Project: team.ProjectID, Team: &team}

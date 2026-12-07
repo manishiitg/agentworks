@@ -444,7 +444,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				}
 				// An owner's agent on a server turn (a teammate's thread on a Mac Crew) changes nothing of the Crew here.
 				if !IsLocalMode() && crewRelayTwin(project.ProjectID) && userID == ownerOfCrewProjectID(project.ProjectID) {
-					return "", fmt.Errorf("%s", crewChangeOnMacLine)
+					return "", fmt.Errorf("%s", crewChangeOnMacLine(project.ProjectID))
 				}
 				// Instructions, limits and sharing: only the agent's own person, in their own turn. A teammate's ask never
 				// rewrites what this agent always follows or how it is shared.

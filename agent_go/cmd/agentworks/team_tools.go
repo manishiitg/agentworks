@@ -38,7 +38,7 @@ func addTerminalTeamTools(s *server.MCPServer, root, provider, host string, reso
 			}
 			payload := map[string]any{"project": project}
 			if action == "team_sync" {
-				for _, key := range []string{"team_action", "need", "button", "helper"} {
+				for _, key := range []string{"team_action", "need", "button", "helper", "in_team", "share", "chat_level", "keep_chat_private", "audience", "chosen_people", "when_others_ask", "purpose"} {
 					if value, ok := args[key]; ok {
 						payload[key] = value
 					}
@@ -76,7 +76,9 @@ func addTerminalTeamTools(s *server.MCPServer, root, provider, host string, reso
 		}
 		agentworksclient.AddPluginAction(s, mcp.NewTool(operation, mcp.WithDescription(description), mcp.WithString("project", mcp.Description("The project's name as the person said it; empty for the project whose folder this chat runs in. Never a filesystem path."))), handler("crew_"+operation))
 	}
-	agentworksclient.AddPluginAction(s, mcp.NewTool("team_sync", mcp.WithDescription("The project's Team for this joined chat. work_brief (start of a session): your unfinished tasks (my_tasks) and requests waiting on your person; work_answer (need, button, optional helper) answers one for your person. Tasks themselves are messages (see the messaging actions)."), mcp.WithString("project", mcp.Required()), mcp.WithString("team_action", mcp.Required(), mcp.Enum("work_brief", "work_answer")), mcp.WithString("need"), mcp.WithString("button"), mcp.WithString("helper")), handler("team_sync"))
+	agentworksclient.AddPluginAction(s, mcp.NewTool("team_sync", mcp.WithDescription("The project's Team for this joined chat. work_brief (start of a session): your unfinished tasks (my_tasks) and requests waiting on your person; work_answer (need, button, optional helper) answers one for your person. Tasks themselves are messages (see the messaging actions). agent_rule changes this chat's own sharing when the person asks: share (only_me or team), chat_level (whole, summaries or private), purpose and when_others_ask (both needed to share with the team), audience (whole_team or chosen) with chosen_people; agent_visibility (in_team) only shares or hides it. Only this chat, never another agent."),
+		mcp.WithString("project", mcp.Required()), mcp.WithString("team_action", mcp.Required(), mcp.Enum("work_brief", "work_answer", "agent_rule", "agent_visibility")), mcp.WithString("need"), mcp.WithString("button"), mcp.WithString("helper"),
+		mcp.WithBoolean("in_team"), mcp.WithString("share", mcp.Enum("only_me", "team")), mcp.WithString("chat_level", mcp.Enum("whole", "summaries", "private")), mcp.WithString("purpose"), mcp.WithString("when_others_ask"), mcp.WithString("audience", mcp.Enum("whole_team", "chosen")), mcp.WithArray("chosen_people", mcp.WithStringItems())), handler("team_sync"))
 }
 
 // folderProjectForSession is the project whose folder this chat runs in, on this chat's own AgentWorks server, or "".

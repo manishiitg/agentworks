@@ -88,6 +88,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/oauth/cli/consent", api.handleCLIOAuthConsent).Methods("GET", "POST")
 	apiRouter.HandleFunc("/oauth/cli/token", api.handleCLIOAuthToken).Methods("POST")
 	apiRouter.HandleFunc("/oauth/cli/revoke", api.handleCLIOAuthRevoke).Methods("POST")
+	apiRouter.HandleFunc("/oauth/cli/desktop", api.handleCLIOAuthDesktop).Methods("GET", "POST")
 	// Per-workflow ownership and sharing (workflow_access.go).
 	apiRouter.HandleFunc("/users/directory", api.handleUserDirectory).Methods("GET", "OPTIONS")
 	api.registerCrewTeamRoutes(apiRouter)

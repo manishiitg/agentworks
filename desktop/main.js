@@ -1383,7 +1383,8 @@ function spawnAgent(userDataPath, ports) {
     let started = null;
     spawnServer({
       name: 'agent', bin, args, preferredPort: ports?.agent || plannedAgentPort || AGENT_PORT, takenPorts, cwd,
-      bootstrap: port => ({ secret: desktopConnectionSecret, host: `127.0.0.1:${port}`, auth_secret: env.AUTH_SECRET, notify_secret: notifySecret }),
+      // The packaged Mac app keeps the CLI's default login on its own account (#6242); source runs never touch it.
+      bootstrap: port => ({ secret: desktopConnectionSecret, host: `127.0.0.1:${port}`, auth_secret: env.AUTH_SECRET, notify_secret: notifySecret, manage_cli_login: app.isPackaged && process.platform === 'darwin' }),
       env: (port) => ({
         ...withoutDesktopBootstrap(env),
         // OAuth tools run without an incoming browser request, so they need a

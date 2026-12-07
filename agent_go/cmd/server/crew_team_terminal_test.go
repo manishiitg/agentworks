@@ -245,6 +245,7 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 			crewMacSockets.Unlock()
 			t.Cleanup(func() { crewMacSockets.Lock(); delete(crewMacSockets.byDevice, sock.device); crewMacSockets.Unlock() })
 			crewProject := "alpha"
+			var extra map[string]any // more team_sync arguments for the next request
 			request := func(auth string, a agentworksclient.AgentAttachment, actions ...string) (int, map[string]any) {
 				t.Helper()
 				action := "join"
@@ -267,6 +268,9 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 				body := map[string]any{"action": operation, "team_action": action, "line": "Fixture work", "why": "Fixture reason", "project": crewProject, "agent_name": a.AgentName, "attachment_id": a.ID, "session": "forged", "path": "/outside", "owner_id": "other"}
 				if len(actions) > 1 {
 					body["query"] = actions[1] // the Team pane's opened agent
+				}
+				for k, v := range extra {
+					body[k] = v
 				}
 				raw, _ := json.Marshal(body)
 				req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/external/v1/agents/attachment", bytes.NewReader(raw))
@@ -303,7 +307,7 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 				t.Fatalf("an invitation was treated as membership: %d calls=%d", status, calls)
 			}
 			copyAvailable = false
-			if status, out := request(token, attached); status != 409 || !strings.Contains(fmt.Sprint(out), "Alpha lives on Example laptop") || !strings.Contains(fmt.Sprint(out), "join as a Team member") {
+			if status, out := request(token, attached); status != 409 || !strings.Contains(fmt.Sprint(out), "You own Alpha and it lives on Example laptop") || !strings.Contains(fmt.Sprint(out), "sign this Mac in as another Team member") {
 				t.Fatalf("wrong-Mac guidance: %d %v", status, out)
 			}
 			copyAvailable = true
@@ -322,9 +326,37 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 			}
 			id, _ := out["agent_id"].(string)
 			row := saved.Agents[id]
-			if row.ID == "" || row.InTeam || row.Rule.ChatShare != crewChatShareLive || row.Terminal == nil || row.Terminal.NamedAgentID != attached.AgentID || row.ChatKey != attached.SessionID {
-				t.Fatal("join did not preserve exact native identity and the Only me / Live defaults")
+			// A new agent is In team with a Summaries-only chat (owner, 1 Dec; crewTeamDefaultInTeam, crewTeamDefaultRule).
+			if row.ID == "" || !row.InTeam || row.Rule.ChatShare != crewChatShareSummaries || row.Terminal == nil || row.Terminal.NamedAgentID != attached.AgentID || row.ChatKey != attached.SessionID {
+				t.Fatal("join did not preserve exact native identity and the In team / Summaries only defaults")
 			}
+			// #6242: the joined chat sets its own sharing from its Team tool, through the app's agent-rule checks (on the
+			// owner's Mac Crew too, from the row's proven Mac pair). It never names another agent, and another person's
+			// session cannot reach this row.
+			extra = map[string]any{"chat_level": "private"}
+			if status, out := request(token, attached, "agent_rule"); status != 200 || out["chat_level"] != "private" {
+				t.Fatalf("own chat could not set its sharing: %d %v", status, out)
+			}
+			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].Rule.ChatShare != crewChatShareAgent {
+				t.Fatal("own agent rule was not saved on the session's row")
+			}
+			extra = map[string]any{"chat_level": "whole", "agent_key": "teammate-agent"}
+			if status, _ := request(token, attached, "agent_rule"); status != 403 || !strings.Contains(logs.String(), "event=agent_rule") || !strings.Contains(logs.String(), "reason=agent_not_this_session") {
+				t.Fatalf("a chat changed another agent's sharing: %d", status)
+			}
+			extra = map[string]any{"chat_level": "whole", "agent_key": id}
+			if status, _ := request(memberToken, invited, "agent_rule"); status != 403 {
+				t.Fatalf("another person's session changed this chat's sharing: %d", status)
+			}
+			extra = map[string]any{"chat_level": "whole"}
+			if status, _ := request(token, attached, "agent_rule"); status != 200 {
+				t.Fatalf("own chat could not restore its sharing: %d", status)
+			}
+			extra = nil
+			if saved, _ = readCrewTeam("alpha"); saved.Agents[id].Rule.ChatShare != crewChatShareLive {
+				t.Fatal("a refused change altered the session's row")
+			}
+			row = saved.Agents[id]
 			// The rest of this fixture is the person sharing the agent (Live, so its chat syncs; hidden further down).
 			if err := updateCrewTeamRegisteredAgent("alpha", row.OwnerID, id, func(a *crewTeamRegisteredAgent) {
 				a.InTeam = true
@@ -817,7 +849,7 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 				t.Fatal("native join turned Team on")
 			}
 
-			if a := beta.Agents[betaID]; a.InTeam || a.Rule.ChatShare != crewChatShareLive || a.Rule.WhenOthersAsk != "" {
+			if a := beta.Agents[betaID]; !a.InTeam || a.Rule.ChatShare != crewChatShareSummaries || a.Rule.WhenOthersAsk != "" {
 				t.Fatal("off-Team join lost the future sharing defaults")
 			}
 			crewProject = "alpha"

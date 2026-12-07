@@ -20,12 +20,17 @@ import (
 // The Mac's own calls say so with the Crew's pair ID, which only the pair knows: this is who is asking, not a lock
 // against the owner's own sign-in.
 
-const (
-	// crewChangeOnMacLine is the one line of the refusal and of the screen.
-	crewChangeOnMacLine = "This project lives on your Mac. Change it in the app on your Mac."
-	// crewMacPairHeader carries the Crew's pair ID on the Mac's own calls to this server.
-	crewMacPairHeader = "X-AgentWorks-Mac-Pair"
-)
+// crewMacPairHeader carries the Crew's pair ID on the Mac's own calls to this server.
+const crewMacPairHeader = "X-AgentWorks-Mac-Pair"
+
+// crewChangeOnMacLine is the one line of the refusal and of the screen. It names the Mac the project lives on when
+// known, so an owner signed in on a second Mac knows which one to use (#6242).
+func crewChangeOnMacLine(project string) string {
+	if b, err := crewroot.ReadSync(project); err == nil && b != nil && strings.TrimSpace(b.MacName) != "" {
+		return "This project lives on your Mac (" + strings.TrimSpace(b.MacName) + "). Change it in the app there."
+	}
+	return "This project lives on your Mac. Change it in the app on your Mac."
+}
 
 // crewChatOnlyLine is the one line above the chat of the owner's Mac Crew opened through the server: which copy
 // this is and what stays on the Mac, plus, while the Mac is off, that replies wait (owner, 12 Nov).
@@ -61,7 +66,7 @@ func refuseCrewOwnerOnline(w http.ResponseWriter, r *http.Request, project, user
 		return false
 	}
 	log.Printf("[CREW_TEAM] project=%s event=change_on_mac path=%s", project, r.URL.Path)
-	externalError(w, http.StatusForbidden, "change_on_mac", crewChangeOnMacLine)
+	externalError(w, http.StatusForbidden, "change_on_mac", crewChangeOnMacLine(project))
 	return true
 }
 
@@ -83,15 +88,16 @@ func refuseCrewOwnerTurnOnMacTwin(ctx context.Context, root, user string) error 
 		return nil
 	}
 	if project := crewProjectIDOfRoot(root); project != "" && user != "" && user == ownerOfCrewProjectID(project) && crewRelayTwin(project) {
-		return fmt.Errorf("%s", crewChangeOnMacLine)
+		return fmt.Errorf("%s", crewChangeOnMacLine(project))
 	}
 	return nil
 }
 
 // changeOnMac makes the Team tab reply read only for the owner reaching it through the server: every row stays, nothing
 // is changeable. The tab strip and MCP read this reply too.
-func (out *crewTeamTabReply) changeOnMac() {
-	out.Team.ChangeOnMac, out.Team.CanManage = crewChangeOnMacLine, false
+func (out *crewTeamTabReply) changeOnMac(project string) {
+	line := crewChangeOnMacLine(project)
+	out.Team.ChangeOnMac, out.Team.CanManage = line, false
 	out.NewTeam = false
 	out.CanSwitch, out.CanAddFolder, out.CanRemoveFolder = false, false, false
 	out.Asks = map[string]string{} // an Ask card's message offers changes
@@ -101,13 +107,13 @@ func (out *crewTeamTabReply) changeOnMac() {
 	for i := range out.Agents {
 		agent := &out.Agents[i]
 		agent.CanChange, agent.CanEditRule, agent.CanSetPurpose = false, false, false
-		agent.Fixed = crewChangeOnMacLine
+		agent.Fixed = line
 	}
 }
 
 // setCrewPeopleViewChangeOnMac is the same for the People list.
-func setCrewPeopleViewChangeOnMac(view *crewPeopleView) {
-	view.ChangeOnMac, view.CanAdd, view.CanShare, view.AddEveryone = crewChangeOnMacLine, false, false, ""
+func setCrewPeopleViewChangeOnMac(view *crewPeopleView, project string) {
+	view.ChangeOnMac, view.CanAdd, view.CanShare, view.AddEveryone = crewChangeOnMacLine(project), false, false, ""
 	for i := range view.People {
 		view.People[i].Moves = nil
 	}

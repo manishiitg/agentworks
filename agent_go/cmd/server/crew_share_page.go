@@ -769,7 +769,7 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent, onMac bool) crewShareAge
 	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	switch {
 	case onMac:
-		ask.Fixed = crewChangeOnMacLine
+		ask.Fixed = crewChangeOnMacLine(t.ProjectID)
 	case !t.On && !serverSharing:
 		ask.Line, ask.CanChange = "Turn on Team to share", false
 	}
