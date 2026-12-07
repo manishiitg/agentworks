@@ -5,6 +5,8 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
+export type CLIUpdateStatus = "supported" | "unsupported" | "unknown";
+export type ModelSelectionMode = "fixed_tier" | "dynamic";
 export type ProviderAccountKind = "installed" | "admin" | "user";
 export type ProviderAccountRelation =
   | "server"
@@ -19,6 +21,8 @@ export type ProviderAvailableTo =
   | {
       users: string[];
     };
+export type ProviderIntegrationKind = "coding_agent" | "api_model" | "audio_provider";
+export type ProviderKind = "local_cli" | "api";
 export type ProviderSetupAction = "authenticate" | "inspect" | "install";
 
 export interface ProviderAccountsSchema {
@@ -29,11 +33,17 @@ export interface ProviderAccountsSchema {
   account_spend: AccountSpend;
   byok_check: ByokCheck;
   byok_model: ByokModel;
+  byok_models_response: ByokModelsResponse;
+  byok_request: ByokRequest;
+  cli_update_status: CLIUpdateStatus;
   dynamic_model_entry: DynamicModelEntry;
   dynamic_models_response: DynamicModelsResponse;
+  get_model_metadata_response: GetModelMetadataResponse;
   integration_kind_info: IntegrationKindInfo;
   mac_app_lending: MacAppLending;
+  model_metadata: ModelMetadata;
   model_proxy_sign_in: ModelProxySignIn;
+  model_selection_mode: ModelSelectionMode;
   promote_server_login_result: PromoteServerLoginResult;
   provider_account_kind: ProviderAccountKind;
   provider_account_relation: ProviderAccountRelation;
@@ -44,10 +54,16 @@ export interface ProviderAccountsSchema {
   provider_available_to: ProviderAvailableTo;
   provider_coding_agent_info: ProviderCodingAgentInfo;
   provider_connection: ProviderConnection;
+  provider_default_tier_models: ProviderDefaultTierModels;
+  provider_integration_kind: ProviderIntegrationKind;
+  provider_kind: ProviderKind;
+  provider_manifest_entry: ProviderManifestEntry;
+  provider_manifest_response: ProviderManifestResponse;
   provider_setup_action: ProviderSetupAction;
   provider_setup_session: ProviderSetupSession;
   provider_share_target: ProviderShareTarget;
   provider_share_targets: ProviderShareTargets;
+  provider_tier_model_ref: ProviderTierModelRef;
   server_account_availability: ServerAccountAvailability;
   server_login_state: ServerLoginState;
   sign_out_account_result: SignOutAccountResult;
@@ -103,6 +119,18 @@ export interface ByokModel {
   recommended?: boolean;
   supports_tools?: boolean;
 }
+export interface ByokModelsResponse {
+  default_model?: string;
+  models: ByokModel[];
+}
+export interface ByokRequest {
+  base_url?: string;
+  connection_id?: string;
+  credential?: string;
+  model?: string;
+  service?: string;
+  workspace_path?: string;
+}
 export interface DynamicModelEntry {
   context_window?: number;
   cost_input?: number;
@@ -130,6 +158,32 @@ export interface DynamicModelsResponse {
   selection_disabled?: boolean;
   source: string;
   supports_custom_model?: boolean;
+}
+export interface GetModelMetadataResponse {
+  models: ModelMetadata[];
+}
+export interface ModelMetadata {
+  cached_input_cost_per_1m: number;
+  cached_input_cost_write_per_1m: number;
+  context_window: number;
+  cost_per_image?: number;
+  input_cost_per_1m: number;
+  long_context_input_multiplier?: number;
+  long_context_output_multiplier?: number;
+  long_context_threshold_tokens?: number;
+  model_id: string;
+  model_name: string;
+  model_selection_mode?: ModelSelectionMode;
+  output_cost_per_1m: number;
+  provider: string;
+  reasoning_cost_per_1m: number;
+  reasoning_effort_levels: string[];
+  supports_json_mode: boolean;
+  supports_reasoning_effort: boolean;
+  supports_thinking_budget: boolean;
+  supports_thinking_level: boolean;
+  supports_tool_calls: boolean;
+  thinking_levels: string[];
 }
 export interface IntegrationKindInfo {
   description: string;
@@ -233,6 +287,55 @@ export interface ProviderConnection {
   underlying_provider?: string;
   updated_at: string;
   via_connection?: string;
+}
+export interface ProviderDefaultTierModels {
+  high: ProviderTierModelRef;
+  low: ProviderTierModelRef;
+  main: ProviderTierModelRef;
+  medium: ProviderTierModelRef;
+}
+export interface ProviderTierModelRef {
+  model_id: string;
+  options?: {
+    [k: string]: unknown;
+  };
+  provider: string;
+}
+export interface ProviderManifestEntry {
+  api_key_env?: string;
+  api_key_url?: string;
+  auth_configured: boolean;
+  auth_description: string;
+  auth_source?: string;
+  capabilities: string[];
+  coding_agent?: ProviderCodingAgentInfo;
+  default_model_id: string;
+  default_tier_models?: ProviderDefaultTierModels;
+  description: string;
+  display_name: string;
+  id: string;
+  install_available: boolean;
+  install_command?: string;
+  installed_version?: string;
+  integration_kind: ProviderIntegrationKind;
+  kind: ProviderKind;
+  min_supported_version?: string;
+  model_selection_mode: ModelSelectionMode;
+  models: ModelMetadata[];
+  requires_api_key: boolean;
+  runtime_available?: boolean;
+  runtime_command?: string;
+  setup_hint?: string;
+  supports_dynamic_models: boolean;
+  update_status?: CLIUpdateStatus;
+  usable: boolean;
+}
+export interface ProviderManifestResponse {
+  integration_kinds: {
+    [k: string]: IntegrationKindInfo;
+  };
+  provider_order: string[];
+  providers: ProviderManifestEntry[];
 }
 export interface ProviderSetupSession {
   action: "authenticate" | "inspect" | "install";

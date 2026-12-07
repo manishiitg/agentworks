@@ -4,7 +4,7 @@ import type { ModelMetadata } from '../../services/llm-config-api'
 import { formatPerMillion } from '../../utils/byok'
 
 interface TierModelSelectorProps {
-  models: ModelMetadata[]
+  models: (ModelMetadata & { is_free?: boolean })[]
   selectedModelId: string
   onSelect: (modelId: string) => void
   className?: string

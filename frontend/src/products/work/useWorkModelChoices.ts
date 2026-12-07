@@ -105,6 +105,31 @@ export function ownDefaultConnectionId(accounts: ProviderConnection[] | null, pr
 }
 
 // The models and reasoning levels offered for one provider option on one account.
+type SelectableModelMetadata = ModelMetadata & { is_free?: boolean }
+
+function toModelMetadata(base: {
+  model_id: string
+  model_name: string
+  provider: string
+  context_window: number
+  input_cost_per_1m: number
+  output_cost_per_1m: number
+}): ModelMetadata {
+  return {
+    ...base,
+    reasoning_cost_per_1m: 0,
+    cached_input_cost_per_1m: 0,
+    cached_input_cost_write_per_1m: 0,
+    supports_tool_calls: false,
+    supports_json_mode: false,
+    supports_thinking_level: false,
+    thinking_levels: [],
+    supports_reasoning_effort: false,
+    reasoning_effort_levels: [],
+    supports_thinking_budget: false,
+  }
+}
+
 export function useWorkModelChoices({ options, accounts, providerManifest }: ReturnType<typeof useWorkModelSources>, { selectedOption, selectedConnectionId, inUseConnectionId, workspacePath, accountProduct, connection, fetchModels = true }: {
   selectedOption: AgentProfileProviderOption | undefined
   /** The account the saved choice names (allowed-model limits follow it). */
@@ -127,10 +152,10 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
     const liveProvider = accountModels.length ? accountListedProvider : undefined
     const models = readyProviders.flatMap(provider => provider.id === 'cursor-cli' || provider.id === liveProvider ? [] : provider.models || [])
     for (const model of liveProvider ? accountModels : []) {
-      models.push({
+      models.push(toModelMetadata({
         provider: liveProvider!, model_id: model.model_id, model_name: model.model_name,
         context_window: model.context_window || 0, input_cost_per_1m: model.cost_input || 0, output_cost_per_1m: model.cost_output || 0,
-      })
+      }))
     }
     return models
   }, [readyProviders, accountModels, accountListedProvider])
@@ -217,29 +242,32 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
 
   const currentGroup = engineGroups.find(group => group.option.id === selectedOption?.id)
   const selectedAllowedModels = keyService ? inUseAccount?.allowed_models : allowedModelsFor(selectedOption?.provider, selectedConnectionId)
-  const keyModelChoices = useMemo<ModelMetadata[] | null>(() => {
+  const keyModelChoices = useMemo<SelectableModelMetadata[] | null>(() => {
     if (!keyService) return null
     const byId = new Map(keyModels.map(model => [model.model_id, model]))
     const picks = inUseAccount?.allowed_models?.length ? inUseAccount.allowed_models : keyModels.filter(model => model.recommended).slice(0, 12).map(model => model.model_id)
     return picks.map(id => {
       const meta = byId.get(id)
       return {
-        model_id: id, model_name: meta?.model_name || id.slice(id.indexOf('/') + 1), provider: 'pi-cli',
-        context_window: meta?.context_window || 0, input_cost_per_1m: meta?.cost_input || 0, output_cost_per_1m: meta?.cost_output || 0, is_free: meta?.is_free,
-      } satisfies ModelMetadata
+        ...toModelMetadata({
+          model_id: id, model_name: meta?.model_name || id.slice(id.indexOf('/') + 1), provider: 'pi-cli',
+          context_window: meta?.context_window || 0, input_cost_per_1m: meta?.cost_input || 0, output_cost_per_1m: meta?.cost_output || 0,
+        }),
+        is_free: meta?.is_free,
+      } satisfies SelectableModelMetadata
     }).sort((a, b) => Number(Boolean(b.is_free)) - Number(Boolean(a.is_free)))
   }, [keyService, keyModels, inUseAccount?.allowed_models])
-  const selectableModels = useMemo(() => {
+  const selectableModels = useMemo<SelectableModelMetadata[]>(() => {
     if (keyModelChoices) return keyModelChoices
     const metadataById = new Map(modelCatalog.map(model => [model.model_id, model]))
-    return filterAllowedModels((currentGroup?.models || []).map(({ id, label }) => metadataById.get(id) || {
+    return filterAllowedModels((currentGroup?.models || []).map(({ id, label }) => metadataById.get(id) || toModelMetadata({
       model_id: id,
       model_name: label,
       provider: selectedOption?.provider || '',
       context_window: 0,
       input_cost_per_1m: 0,
       output_cost_per_1m: 0,
-    } satisfies ModelMetadata), selectedAllowedModels)
+    })), selectedAllowedModels)
   }, [keyModelChoices, currentGroup?.models, modelCatalog, selectedOption?.provider, selectedAllowedModels])
   // The account a switch to another provider names: the person's own, else none (the server's, which the server
   // picks), else one shared with them, which the server only uses when named.
@@ -254,9 +282,9 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
     if (option.id === selectedOption?.id) return selectableModels
     if (ACCOUNT_LISTED_PROVIDERS.has(option.provider || '') || option.provider === 'pi-cli') return []
     const group = engineGroups.find(candidate => candidate.option.id === option.id)
-    return filterAllowedModels((group?.models || []).map(({ id, label }) => ({
+    return filterAllowedModels((group?.models || []).map(({ id, label }) => toModelMetadata({
       model_id: id, model_name: label, provider: option.provider || '', context_window: 0, input_cost_per_1m: 0, output_cost_per_1m: 0,
-    } satisfies ModelMetadata)), allowedModelsFor(option.provider, switchAccountFor(option)))
+    })), allowedModelsFor(option.provider, switchAccountFor(option)))
   }
   const levelsForModel = (modelId: string, option = selectedOption) => modelReasoningLevels(option,
     modelCatalog.find(model => model.provider === option?.provider && model.model_id === modelId))

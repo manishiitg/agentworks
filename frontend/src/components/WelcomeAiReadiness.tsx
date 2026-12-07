@@ -37,7 +37,7 @@ export default function WelcomeAiReadiness({ products, onSetup, crewReadyView }:
       Promise.all(permittedProducts.map(async product => ({ product, connections: await llmConfigService.getProviderConnections({ product }) }))),
     ]).then(([manifest, accounts]) => {
       if (current) setCheck({ scope, status: 'loaded', inventory: {
-        providers: manifest.providers.filter(provider => provider.integration_kind === 'coding_agent' && !provider.deprecated), accounts,
+        providers: manifest.providers.filter(provider => provider.integration_kind === 'coding_agent'), accounts,
       } })
     }).catch(() => { if (current) setCheck({ scope, status: 'error' }) })
     return () => { current = false }

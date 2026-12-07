@@ -1327,12 +1327,14 @@ func validatePiCLI(apiKey, modelID string, options map[string]interface{}) llm.A
 	}
 }
 
+type getModelMetadataResponse struct {
+	Models []*llmtypes.ModelMetadata `json:"models"`
+}
+
 // handleGetModelMetadata returns metadata for all available models across providers
 func (api *StreamingAPI) handleGetModelMetadata(w http.ResponseWriter, r *http.Request) {
-	models := allProviderModelMetadata()
-
-	response := map[string]interface{}{
-		"models": models,
+	response := getModelMetadataResponse{
+		Models: allProviderModelMetadata(),
 	}
 
 	w.Header().Set("Content-Type", "application/json")
