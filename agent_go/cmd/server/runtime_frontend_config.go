@@ -2,10 +2,12 @@ package server
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browser"
@@ -31,10 +33,38 @@ func runtimeFrontendConfigJS(actualPort int, workspaceURL string) string {
 }
 
 // runtimeFrontendConfigJSForDirectTunnel emits same-origin relative API URLs so
-// phones and browsers opening the Mac through a direct Remote Control tunnel
-// never attempt to connect to http://localhost:<port>.
+// phones and browsers opening AgentWorks through a Direct Remote Control tunnel,
+// a private Unix socket, or an SSH port forward never attempt to connect to the
+// remote backend's local http://localhost:<port>.
 func runtimeFrontendConfigJSForDirectTunnel() string {
 	return runtimeFrontendConfigJSWithBase("", "/api/wp")
+}
+
+// shouldUseRelativeFrontendConfig decides whether /runtime-config.js must use
+// same-origin relative URLs ("", "/api/wp") instead of http://localhost:<port>.
+// This covers Direct Remote Control, private Unix socket tunnels (ssh -L to a
+// Unix socket), explicit AGENTWORKS_RELATIVE_FRONTEND_URLS=true, and tunneled
+// TCP requests whose Host port differs from actualPort when workspace proxying
+// (/api/wp) is active.
+func shouldUseRelativeFrontendConfig(r *http.Request, actualPort int) bool {
+	if isDirectTunnelRequest(r) || isUnixSocketRequest(r) {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("AGENTWORKS_RELATIVE_FRONTEND_URLS")), "true") {
+		return true
+	}
+	if r == nil || actualPort <= 0 || strings.TrimSpace(os.Getenv("WORKSPACE_API_TOKEN")) == "" {
+		return false
+	}
+	host := strings.TrimSpace(r.Host)
+	if host == "" {
+		return false
+	}
+	_, port, err := net.SplitHostPort(host)
+	if err != nil || port == "" {
+		return false
+	}
+	return port != strconv.Itoa(actualPort)
 }
 
 func runtimeFrontendConfigJSWithBase(apiBaseURL, workspaceURL string) string {
@@ -141,7 +171,7 @@ func staticFrontendDir() string {
 // approval. Use that same origin for app pages instead of a stale static build.
 // Packaged apps and deployed servers continue serving their bundled frontend.
 func localFrontendRedirect(r *http.Request) string {
-	if isDirectTunnelRequest(r) {
+	if isDirectTunnelRequest(r) || isUnixSocketRequest(r) || strings.EqualFold(strings.TrimSpace(os.Getenv("AGENTWORKS_RELATIVE_FRONTEND_URLS")), "true") {
 		return ""
 	}
 	if !IsLocalMode() || (r.Method != http.MethodGet && r.Method != http.MethodHead) {

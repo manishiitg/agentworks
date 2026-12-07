@@ -1,6 +1,7 @@
 package server
 
 import (
+	"os"
 	"path/filepath"
 	"runtime"
 
@@ -89,6 +90,13 @@ func TestDecideCLIConfinementWithoutSandboxExec(t *testing.T) {
 func TestCLISandboxPolicyPaths(t *testing.T) {
 	docs := t.TempDir()
 	t.Setenv("WORKSPACE_DOCS_PATH", docs)
+	dbFile := filepath.Join(docs, "Workflow", "w", "db", "db.sqlite")
+	if err := os.MkdirAll(filepath.Dir(dbFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dbFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	origOS := cliHostOS
 	t.Cleanup(func() { cliHostOS = origOS })
 	cliHostOS = "darwin"
@@ -142,8 +150,10 @@ func TestCLISandboxPolicyDropsHostGrantsOnServers(t *testing.T) {
 	}
 }
 
-// Splitting local desktop import discovery off cliPersonalMac() must never alter
-// Seatbelt (darwin) or Landlock (linux) confinement decisions or widen host grants.
+// Splitting local desktop import discovery off cliPersonalMac() keeps Seatbelt
+// on darwin and Landlock confinement on linux. Single-user local Linux
+// (cliPersonalLinux) preserves absolute host folder grants inside Landlock,
+// while multi-user and server Linux hosts keep dropping host grants.
 func TestLocalDesktopImportSplitPreservesConfinement(t *testing.T) {
 	origOS, origRunner, origSeatbelt := cliHostOS, cliLandlockRunner, cliSeatbeltAvailable
 	t.Cleanup(func() { cliHostOS, cliLandlockRunner, cliSeatbeltAvailable = origOS, origRunner, origSeatbelt })
@@ -159,7 +169,7 @@ func TestLocalDesktopImportSplitPreservesConfinement(t *testing.T) {
 		}
 	}
 
-	// Darwin keeps Seatbelt; Linux keeps Landlock and drops absolute host grants.
+	// Darwin keeps Seatbelt; personal local Linux keeps Landlock and preserves host grants.
 	cliHostOS, cliLandlockRunner = "darwin", withLock
 	if got, _, _ := decideCLIConfinement("claude-code", "/w"); got != cliRunSeatbelt {
 		t.Fatalf("darwin local confinement = %s, want seatbelt", got)
@@ -168,17 +178,21 @@ func TestLocalDesktopImportSplitPreservesConfinement(t *testing.T) {
 	if got, _, _ := decideCLIConfinement("claude-code", "/w"); got != cliRunConfined {
 		t.Fatalf("linux local confinement = %s, want confined", got)
 	}
-	if got := cliPolicyPath("/home/someone"); got != "" {
-		t.Fatalf("linux local cliPolicyPath accepted host grant: %q", got)
+	if got := cliPolicyPath("/home/someone"); got != "/home/someone" {
+		t.Fatalf("linux local cliPolicyPath = %q, want /home/someone", got)
 	}
 
-	// Multi-user or server mode must refuse localDesktopImportAllowed() on every OS.
+	// Multi-user or server mode must refuse localDesktopImportAllowed() and drop host grants on every OS.
 	t.Setenv("MULTI_USER_MODE", "true")
 	for _, goos := range []string{"darwin", "linux", "windows"} {
 		cliHostOS = goos
 		if localDesktopImportAllowed() {
 			t.Errorf("%s multi-user: localDesktopImportAllowed() = true, want false", goos)
 		}
+	}
+	cliHostOS = "linux"
+	if got := cliPolicyPath("/home/someone"); got != "" {
+		t.Fatalf("linux multi-user cliPolicyPath accepted host grant: %q", got)
 	}
 	t.Setenv("MULTI_USER_MODE", "")
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
@@ -187,5 +201,67 @@ func TestLocalDesktopImportSplitPreservesConfinement(t *testing.T) {
 		if localDesktopImportAllowed() {
 			t.Errorf("%s server mode: localDesktopImportAllowed() = true, want false", goos)
 		}
+	}
+	cliHostOS = "linux"
+	if got := cliPolicyPath("/home/someone"); got != "" {
+		t.Fatalf("linux server cliPolicyPath accepted host grant: %q", got)
+	}
+}
+
+// Single-user local Linux (e.g. a person's own SSH machine) keeps Landlock
+// confinement while allowing absolute host project folders and still blocking
+// protected AgentWorks paths.
+func TestCLISandboxPolicyPersonalLinuxPreservesHostAndBlockedPaths(t *testing.T) {
+	docs := t.TempDir()
+	t.Setenv("WORKSPACE_DOCS_PATH", docs)
+	dbFile := filepath.Join(docs, "Crew", "p", "db", "db.sqlite")
+	if err := os.MkdirAll(filepath.Dir(dbFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dbFile, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	origOS, origRunner := cliHostOS, cliLandlockRunner
+	t.Cleanup(func() { cliHostOS, cliLandlockRunner = origOS, origRunner })
+	cliHostOS = "linux"
+	cliLandlockRunner = func() (string, bool) { return "/usr/lib/agentworks/landlock-run", true }
+
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "")
+
+	const session = "cli-policy-personal-linux-test"
+	common.SetSessionFolderGuard(session, []string{"Crew/p"}, []string{"Crew/p", "/home/owner/repo"})
+	t.Cleanup(func() { common.ClearSessionShellConfig(session) })
+	common.SetSessionFolderGuardBlockedPaths(session, []string{"Crew/p/db/db.sqlite"})
+	common.SetSessionFolderGuardBlockedWritePaths(session, []string{"Crew/p/planning/"})
+
+	decision, runner, _ := decideCLIConfinement("claude-code", "/w/run")
+	if decision != cliRunConfined || runner == "" {
+		t.Fatalf("personal linux confinement = (%s, %q), want confined with runner", decision, runner)
+	}
+	policy := cliLandlockPolicyForSession(session, "claude-code", "/w/run", nil)
+	has := func(list []string, want string) bool {
+		for _, p := range list {
+			if p == want {
+				return true
+			}
+		}
+		return false
+	}
+	if !has(policy.WorkspaceWritePaths, "/home/owner/repo") {
+		t.Errorf("personal linux host folder grant missing: %v", policy.WorkspaceWritePaths)
+	}
+	if !has(policy.BlockedPaths, codingAgentWorkspaceWorkingDir("Crew/p/db/db.sqlite")) {
+		t.Errorf("blocked path missing: %v", policy.BlockedPaths)
+	}
+	if !has(policy.BlockedWritePaths, codingAgentWorkspaceWorkingDir("Crew/p/planning/")) {
+		t.Errorf("blocked write path missing: %v", policy.BlockedWritePaths)
+	}
+
+	// Switching to server mode must immediately drop the host grant.
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	serverPolicy := cliLandlockPolicyForSession(session, "claude-code", "/w/run", nil)
+	if has(serverPolicy.WorkspaceWritePaths, "/home/owner/repo") {
+		t.Errorf("server linux leaked host folder grant: %v", serverPolicy.WorkspaceWritePaths)
 	}
 }

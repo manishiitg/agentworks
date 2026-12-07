@@ -29,10 +29,20 @@ func cliPersonalMac() bool {
 	return cliHostOS == "darwin" && !IsMultiUserMode()
 }
 
+// cliPersonalLinux reports a single-user local installation on Linux (such as a
+// personal Linux desktop or a user's own SSH machine). Coding CLIs still run
+// confined under Landlock (never unconfined), while absolute host folder grants
+// (an existing project root_path and attached folders) are preserved. Server
+// and multi-user Linux deployments keep dropping host grants.
+func cliPersonalLinux() bool {
+	return cliHostOS == "linux" && IsLocalMode() && !IsMultiUserMode()
+}
+
 // localDesktopImportAllowed gates reading the local person's own CLI configs,
 // native skills, and local chat history on a single-user desktop install
-// (macOS, Linux, or Windows). It never widens Seatbelt/Landlock confinement
-// or host folder access checks, which remain gated by cliPersonalMac().
+// (macOS, Linux, or Windows). Seatbelt remains gated by cliPersonalMac();
+// personal Linux keeps Landlock confinement with host folder grants via
+// cliPersonalLinux().
 func localDesktopImportAllowed() bool {
 	return IsLocalMode() && !IsMultiUserMode() && (cliHostOS == "darwin" || cliHostOS == "linux" || cliHostOS == "windows")
 }
@@ -92,7 +102,7 @@ func applyCLILandlock(llmAgent *agent.LLMAgentWrapper, sessionID, personID, prov
 		log.Printf("[CLI_LANDLOCK] session %s: Full CLI on (native shell and file edits, inside the lock)", sessionID)
 	}
 	// person= and home= match the provider's "[CLI_LANDLOCK] launch ... home=" line, so a launch's account label can be tied to its chat and person (PLAT-480-1).
-	log.Printf("[CLI_LANDLOCK] session %s: %s confined (reads %d, writes %d, private home under %s) person=%s home=%s", sessionID, provider, len(policy.WorkspaceReadPaths), len(policy.WorkspaceWritePaths), workingDir, personID, policy.PrivateHome)
+	log.Printf("[CLI_LANDLOCK] session %s: %s confined (reads %d, writes %d, private home under %s) personal_linux=%t person=%s home=%s", sessionID, provider, len(policy.WorkspaceReadPaths), len(policy.WorkspaceWritePaths), workingDir, cliPersonalLinux(), personID, policy.PrivateHome)
 	// The paths themselves (folders, never file contents): the counts alone could not show what a chat can reach.
 	log.Printf("[CLI_LANDLOCK] session %s: reads=%v writes=%v blocked=%v blocked_writes=%v", sessionID, policy.WorkspaceReadPaths, policy.WorkspaceWritePaths, policy.BlockedPaths, policy.BlockedWritePaths)
 }
@@ -159,12 +169,13 @@ func applyCLISeatbelt(llmAgent *agent.LLMAgentWrapper, sessionID, provider strin
 
 // cliPolicyPath turns a folder-guard entry into the absolute path a sandbox
 // policy needs: workspace-relative entries join the docs root. An absolute
-// host grant (Downloads, a project folder) is kept only on a person's own Mac;
-// on a server it is dropped ("" — the caller skips it), so a folder named in a
-// workflow can never widen a CLI's sandbox beyond the workspace there.
+// host grant (Downloads, an existing project folder) is kept only on a person's
+// own Mac or single-user local Linux install; on a server or multi-user host it
+// is dropped ("" — the caller skips it), so a folder named in a workflow can
+// never widen a CLI's sandbox beyond the workspace there.
 func cliPolicyPath(path string) string {
 	if filepath.IsAbs(strings.TrimSpace(path)) {
-		if !cliPersonalMac() {
+		if !cliPersonalMac() && !cliPersonalLinux() {
 			return ""
 		}
 		return filepath.Clean(strings.TrimSpace(path))

@@ -116,6 +116,7 @@ Examples:
 type ServerConfig struct {
 	Port          int      `json:"port"`
 	Host          string   `json:"host"`
+	ListenUnix    string   `json:"listen_unix,omitempty"`
 	CORSOrigins   []string `json:"cors_origins"`
 	Provider      string   `json:"provider"`
 	ModelID       string   `json:"model_id"`
@@ -570,12 +571,18 @@ type StreamingAPI struct {
 	// In-process Team sync handler, built once (crewTeamServerHandler).
 	crewTeamHandlerOnce sync.Once
 	crewTeamHandler     http.Handler
+
+	// When a private 0600 Unix socket listener is active in single-user local
+	// mode, refuse unauthenticated POST /api/auth/login on loopback TCP so
+	// other local accounts on a shared machine cannot mint a session JWT.
+	requireUnixSocketForLocalLogin bool
 }
 
 func init() {
 	// Add server command flags
 	ServerCmd.Flags().IntP("port", "p", 8000, "Server port")
 	ServerCmd.Flags().StringP("host", "H", "127.0.0.1", "Server host")
+	ServerCmd.Flags().String("listen-unix", "", "Path to a private 0600 Unix domain socket for HTTP (or set AGENTWORKS_LISTEN_UNIX)")
 	ServerCmd.Flags().StringSlice("cors-origins", []string{"loopback"}, "CORS allowed origins; use loopback for localhost/127.0.0.1/::1")
 	ServerCmd.Flags().String("provider", "bedrock", "LLM provider (bedrock, openai, anthropic)")
 	ServerCmd.Flags().String("model", "", "Model ID (uses provider default if empty)")
@@ -605,6 +612,7 @@ func runServer(cmd *cobra.Command, args []string) {
 	config := ServerConfig{
 		Port:          viper.GetInt("port"),
 		Host:          viper.GetString("host"),
+		ListenUnix:    resolveListenUnixPath(viper.GetString("listen-unix")),
 		CORSOrigins:   viper.GetStringSlice("cors-origins"),
 		Provider:      viper.GetString("provider"),
 		ModelID:       viper.GetString("model"),
@@ -1492,6 +1500,23 @@ func runServer(cmd *cobra.Command, args []string) {
 		IdleTimeout:  time.Second * 300, // 5 min idle timeout to prevent early closes during long queries
 		Handler:      router,
 	}
+	var unixSrv *http.Server
+	var unixListener net.Listener
+	if config.ListenUnix != "" {
+		ul, cleanupUnix, unixErr := listenPrivateHTTPUnixSocket(config.ListenUnix)
+		if unixErr != nil {
+			log.Fatalf("Failed to listen on Unix socket %s: %v", config.ListenUnix, unixErr)
+		}
+		defer cleanupUnix()
+		unixListener = ul
+		api.requireUnixSocketForLocalLogin = IsLocalMode() && !IsMultiUserMode()
+		unixSrv = &http.Server{
+			WriteTimeout: 0,
+			ReadTimeout:  time.Second * 30,
+			IdleTimeout:  time.Second * 300,
+			Handler:      withUnixSocketRequest(router),
+		}
+	}
 	directRemote.setHandler(router)
 	directRemote.setBackendPort(actualPort)
 
@@ -1523,6 +1548,15 @@ func runServer(cmd *cobra.Command, args []string) {
 			log.Fatalf("Server failed to start: %v", err)
 		}
 	}()
+	if unixSrv != nil && unixListener != nil {
+		go func() {
+			if err := unixSrv.Serve(unixListener); err != nil && err != http.ErrServerClosed {
+				log.Fatalf("Unix socket HTTP server failed: %v", err)
+			}
+		}()
+		log.Printf("[SERVER] event=unix_listener_ready path=%s local_login_unix_only=%t", config.ListenUnix, api.requireUnixSocketForLocalLogin)
+		fmt.Printf("UnixSocket: %s\n", config.ListenUnix)
+	}
 	if IsLocalMode() {
 		go directRemote.AutoStartIfEnabled(context.Background())
 	}
@@ -1592,6 +1626,11 @@ func runServer(cmd *cobra.Command, args []string) {
 	} else {
 		stopHTTPProgress()
 		fmt.Printf("✅ HTTP server stopped (%s)\n", time.Since(httpStart).Round(time.Millisecond))
+	}
+	if unixSrv != nil {
+		if err := unixSrv.Shutdown(ctx); err != nil {
+			log.Printf("[SERVER_UNIX] event=shutdown_timeout err=%q", err.Error())
+		}
 	}
 
 	// Close all MCP session connections to prevent orphaned subprocesses
