@@ -915,6 +915,12 @@
           },
           "type": "array"
         },
+        "apps": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "avatar_color": {
           "type": "string"
         },
@@ -932,6 +938,9 @@
         },
         "online": {
           "type": "boolean"
+        },
+        "open_app": {
+          "type": "string"
         },
         "person": {
           "type": "string"

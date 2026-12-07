@@ -87,12 +87,14 @@ export interface TeamSchema {
 export interface TeamAdminPerson {
   active?: boolean;
   agents?: TeamAdminProject[];
+  apps?: string[];
   avatar_color?: string;
   avatar_icon?: string;
   avatar_url?: string;
   done?: string;
   last?: string;
   online?: boolean;
+  open_app?: string;
   person: string;
   projects?: TeamAdminProject[];
   quiet?: boolean;

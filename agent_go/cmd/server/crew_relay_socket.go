@@ -36,6 +36,7 @@ type crewRelayMessage struct {
 	DeviceID     string          `json:"device_id,omitempty"`
 	MacName      string          `json:"mac_name,omitempty"`
 	AppVersion   string          `json:"app_version,omitempty"` // the Mac app's version, in hello
+	Platform     string          `json:"platform,omitempty"`    // the desktop app's OS ("darwin", "windows", "linux"), in hello
 	Crews        []crewRelayCrew `json:"crews,omitempty"`
 	Project      string          `json:"project,omitempty"`
 	Conversation string          `json:"conversation,omitempty"`
@@ -56,6 +57,7 @@ type crewRelayMessage struct {
 
 type crewMacSocket struct {
 	version             string // the Mac app version it said in hello ("" from older apps)
+	app                 string // "Mac app", "Windows app", "Linux app"; "Desktop app" from apps that don't say
 	owner, device, name string
 	claims              *UserClaims
 	send                func(crewRelayMessage) error
@@ -134,7 +136,7 @@ func (api *StreamingAPI) crewRelayRegister(ctx context.Context, claims *UserClai
 	if hello.Type != "hello" || hello.DeviceID == "" || len(hello.DeviceID) > 128 {
 		return nil, fmt.Errorf("invalid hello")
 	}
-	sock := &crewMacSocket{owner: claims.UserID, device: hello.DeviceID, name: hello.MacName, version: crewMacAppVersion(hello.AppVersion), claims: claims, send: send, close: closeConn, twins: map[string]string{}, pending: map[string]chan crewChatResult{}, dispatched: map[string]chan struct{}{}, lastSeen: time.Now()}
+	sock := &crewMacSocket{owner: claims.UserID, device: hello.DeviceID, name: hello.MacName, version: crewMacAppVersion(hello.AppVersion), app: crewDesktopAppName(hello.Platform), claims: claims, send: send, close: closeConn, twins: map[string]string{}, pending: map[string]chan crewChatResult{}, dispatched: map[string]chan struct{}{}, lastSeen: time.Now()}
 	api.crewRelayOffer(ctx, sock, hello.Crews)
 	key := claims.UserID + "/" + hello.DeviceID
 	crewMacSockets.Lock()
@@ -154,7 +156,8 @@ func (api *StreamingAPI) crewRelayRegister(ctx context.Context, claims *UserClai
 		old.mu.Unlock()
 		old.close()
 	}
-	log.Printf("[CREW_RELAY] connect owner=%s device=%s mac=%q app_version=%q crews=%d", sanitizeUserIDForPath(claims.UserID), hello.DeviceID, sock.name, sock.version, len(sock.twins))
+	crewDesktopAppSeen(claims.UserID, sock.app)
+	log.Printf("[CREW_RELAY] connect owner=%s device=%s mac=%q app_version=%q app=%q crews=%d", sanitizeUserIDForPath(claims.UserID), hello.DeviceID, sock.name, sock.version, sock.app, len(sock.twins))
 	sock.mu.Lock()
 	for project := range sock.twins {
 		publishCrewPanelChanged(project)

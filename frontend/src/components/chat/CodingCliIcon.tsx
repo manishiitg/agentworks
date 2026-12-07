@@ -1,4 +1,4 @@
-import { Terminal } from 'lucide-react'
+import { Globe, Laptop, Monitor, Terminal } from 'lucide-react'
 
 const programs: Record<string, { name: string; icon: string }> = {
   claude: { name: 'Claude Code', icon: 'claude.ico' },
@@ -35,5 +35,16 @@ export function CodingCliIcons({ names }: { names: string[] }) {
   }
   return <span className="inline-flex shrink-0 items-center gap-1">
     {[...byProgram].map(([program, all]) => <CodingCliIcon key={program} provider={program} label={all.join(', ')} />)}
+  </span>
+}
+
+/** Where a person uses AgentWorks, as the server names it: "Mac app", "Windows app", "Linux app", "Desktop app", "Website". */
+export function UsedAppChips({ apps, open }: { apps?: string[]; open?: string }) {
+  if (!apps?.length) return null
+  return <span className="inline-flex shrink-0 items-center gap-1.5">
+    {apps.map(app => {
+      const Icon = app === 'Website' ? Globe : app === 'Mac app' ? Laptop : Monitor
+      return <span key={app} title={app === open ? `${app} · open now` : app} className="inline-flex items-center gap-0.5"><Icon aria-hidden="true" className={`h-3 w-3 ${app === open ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />{app}</span>
+    })}
   </span>
 }

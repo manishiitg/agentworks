@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Sparkles, Users } from 'lucide-react'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
-import { CodingCliIcon } from '../chat/CodingCliIcon'
+import { CodingCliIcon, UsedAppChips } from '../chat/CodingCliIcon'
 import { timeAgo } from '../scheduler/scheduleRuns/helpers'
 import { openCrewTeam, useTeamCrews, type AdminPerson, type MonitorSource } from './TeamMonitor'
 import { useTeamMonitorInHeader } from './teamMonitorPref'
@@ -98,11 +98,11 @@ function UseLines({ title, rows }: { title: string; rows?: AdminPerson['projects
 // Company (everyone, owner 2 Dec): one card per person on the server, with a line per project and AI program they used; people with no work this week are listed too (owner, 1 Dec).
 function CompanyCard({ p, connection }: { p: AdminPerson; connection: string }) {
   return <div className={card}>
-    <div className="flex min-w-0 items-center gap-2"><Face name={p.person} working={p.active} avatar={p} connection={connection} /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.person}</span><Status working={p.active ? 'active now' : undefined} quiet={p.last ? timeAgo(p.last) : p.online ? 'Mac app open' : 'no work this week'} /></div>
+    <div className="flex min-w-0 items-center gap-2"><Face name={p.person} working={p.active} avatar={p} connection={connection} /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.person}</span><Status working={p.active ? 'active now' : undefined} quiet={p.last ? timeAgo(p.last) : p.online ? `${p.open_app || 'Mac app'} open` : 'no work this week'} /></div>
     {p.done && <p className={`ml-6 ${sub}`}>Today: {p.done}</p>}
     <UseLines title="Projects" rows={p.projects} />
     <UseLines title="Agents" rows={p.agents} />
-    {p.online && p.last && <p className={`ml-6 ${sub}`}>Mac app open</p>}
+    {!!p.apps?.length && <p className={`ml-6 mt-1 ${sub}`}><UsedAppChips apps={p.apps} open={p.open_app} /></p>}
   </div>
 }
 

@@ -29,6 +29,8 @@ type crewTeamAdminUsage struct {
 	kinds      map[string]string // product id -> kind ("crew", ...)
 	perProject map[string]*crewTeamAdminUse
 	perAgent   map[string]*crewTeamAdminUse // AI program ("Claude Code", "Muse (Mac app)")
+	website    bool                         // worked on the server (website or online project) this week
+	desktop    bool                         // used AI through a desktop app on the company account this week
 }
 
 // One part of a person's work (all of it, one project or one AI program): chats, tokens and active time today, the
@@ -189,6 +191,11 @@ func crewTeamAdminReadUsage(ctx context.Context) map[string]*crewTeamAdminUsage 
 			users[user] = u
 		}
 		parts := []*crewTeamAdminUse{&u.crewTeamAdminUse}
+		if e.Activity == "mac_app" {
+			u.desktop = true
+		} else {
+			u.website = true
+		}
 		// The name is looked up once per project, not on every entry: it reads the project's files.
 		if e.Activity != "mac_app" && e.ProductID != "" {
 			if u.projects[e.ProductID] == "" {
@@ -248,15 +255,60 @@ func crewTeamAdminProductName(kind, id string) string {
 	return ""
 }
 
-// crewTeamAdminMacsOnline is who has a Mac app connected to this server right now.
-func crewTeamAdminMacsOnline() map[string]bool {
-	out := map[string]bool{}
+// crewTeamAdminMacsOnline is who has a desktop app connected to this server right now, and which one ("Mac app").
+func crewTeamAdminMacsOnline() map[string]string {
+	out := map[string]string{}
 	crewMacSockets.Lock()
 	defer crewMacSockets.Unlock()
 	for _, sock := range crewMacSockets.byDevice {
-		out[sock.owner] = true
+		out[sock.owner] = firstNonEmptyTrimmed(sock.app, "Desktop app")
 	}
 	return out
+}
+
+// crewDesktopAppName names a desktop app by the OS it said in hello; older apps don't say.
+func crewDesktopAppName(platform string) string {
+	switch platform {
+	case "darwin":
+		return "Mac app"
+	case "windows":
+		return "Windows app"
+	case "linux":
+		return "Linux app"
+	}
+	return "Desktop app"
+}
+
+// Which desktop apps each person connected with since the server started (Company tab: what people use, owner 7 Dec).
+var crewDesktopApps = struct {
+	sync.Mutex
+	byUser map[string]map[string]bool
+}{byUser: map[string]map[string]bool{}}
+
+func crewDesktopAppSeen(user, app string) {
+	crewDesktopApps.Lock()
+	defer crewDesktopApps.Unlock()
+	if crewDesktopApps.byUser[user] == nil {
+		crewDesktopApps.byUser[user] = map[string]bool{}
+	}
+	crewDesktopApps.byUser[user][app] = true
+}
+
+// crewTeamCompanyApps is where a person uses AgentWorks: their desktop apps and the website, as the Company row shows it.
+func crewTeamCompanyApps(user string, u *crewTeamAdminUsage) []string {
+	crewDesktopApps.Lock()
+	apps := slices.Sorted(maps.Keys(crewDesktopApps.byUser[user]))
+	crewDesktopApps.Unlock()
+	if len(apps) > 1 {
+		apps = slices.DeleteFunc(apps, func(a string) bool { return a == "Desktop app" })
+	}
+	if u != nil && u.desktop && len(apps) == 0 {
+		apps = append(apps, "Desktop app")
+	}
+	if u != nil && u.website {
+		apps = append(apps, "Website")
+	}
+	return apps
 }
 
 // crewTeamCompanyPeople is everyone on this server: the Team menu's Company tab, apart from the viewer's Teams (owner,
@@ -304,7 +356,7 @@ func crewTeamCompanyPeople(ctx context.Context, claims *UserClaims) []crewTeamAd
 			agents = append(agents, crewTeamAdminLine(name, use))
 		}
 		seen[user] = true
-		p := crewTeamAdminPerson{UserAvatarFields: avatarFieldsFor(user, ""), UserID: user, Person: firstNonEmptyTrimmed(label(user), "Someone"), Active: now.Sub(u.last) < crewTeamAdminActiveFor, Projects: crewTeamAdminSortLines(projects), Agents: crewTeamAdminSortLines(agents), Online: online[user], Done: u.doneLine()}
+		p := crewTeamAdminPerson{UserAvatarFields: avatarFieldsFor(user, ""), UserID: user, Person: firstNonEmptyTrimmed(label(user), "Someone"), Active: now.Sub(u.last) < crewTeamAdminActiveFor, Projects: crewTeamAdminSortLines(projects), Agents: crewTeamAdminSortLines(agents), Online: online[user] != "", OpenApp: online[user], Apps: crewTeamCompanyApps(user, u), Done: u.doneLine()}
 		if !u.last.IsZero() {
 			p.Last = u.last.UTC().Format(time.RFC3339)
 		}
@@ -317,7 +369,7 @@ func crewTeamCompanyPeople(ctx context.Context, claims *UserClaims) []crewTeamAd
 				continue
 			}
 			seen[user] = true
-			out = append(out, crewTeamAdminPerson{UserAvatarFields: avatarFieldsFor(user, ""), UserID: user, Person: firstNonEmptyTrimmed(label(user), "Someone"), Online: online[user], Quiet: !online[user]})
+			out = append(out, crewTeamAdminPerson{UserAvatarFields: avatarFieldsFor(user, ""), UserID: user, Person: firstNonEmptyTrimmed(label(user), "Someone"), Online: online[user] != "", OpenApp: online[user], Apps: crewTeamCompanyApps(user, nil), Quiet: online[user] == ""})
 		}
 	}
 	logOnChange(fmt.Sprintf("team_company|%s|%v|%d|%d", viewer, admin, len(out), hiddenTotal),

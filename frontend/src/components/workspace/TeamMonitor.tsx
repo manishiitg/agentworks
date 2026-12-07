@@ -7,7 +7,7 @@ import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
-import { CodingCliIcon, CodingCliIcons } from '../chat/CodingCliIcon'
+import { CodingCliIcon, CodingCliIcons, UsedAppChips } from '../chat/CodingCliIcon'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Users } from 'lucide-react'
@@ -319,8 +319,8 @@ export function TeamMonitor() {
    {source.company.map(p=>{const key=`company:${source.connectionId}:${p.user_id}`,expanded=openPerson===key,projects=p.projects||[],agents=p.agents||[],more=projects.length+agents.length>0
     const lines=(title:string,rows:typeof projects)=>rows.length>0&&<div className="mt-1"><p className="ml-6 text-[9.5px] font-medium uppercase tracking-wide text-muted-foreground">{title}</p>{rows.map((x,i)=>workLine(`${title}:${i}`,title==='Agents'?<span className="inline-flex items-center gap-1"><CodingCliIcon provider={x.name.replace(/\s*\(Mac app\)$/,'')} label={x.name}/>{x.name}</span>:x.name,x.done?`Today: ${x.done}`:'',x.last))}</div>
     return <div key={p.user_id} className={`min-w-0 rounded-md px-2 py-1.5 hover:bg-muted/50 ${expanded?'bg-muted/40':''}`}>
-    <div className="flex min-w-0 items-center gap-2"><span className="relative inline-flex shrink-0"><Avatar {...p} name={p.person} connection={source.connectionId} className="h-[18px] w-[18px] shrink-0 rounded-full text-[9px]"/>{p.active&&<span aria-label="Working" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-popover bg-emerald-500"/>}</span><button type="button" aria-expanded={expanded} disabled={!more} onClick={()=>toggle(key)} className="min-w-0 flex-1 truncate text-left text-[13px] font-semibold">{p.person}{more&&<span className={`ml-1 inline-block text-[10px] font-normal text-muted-foreground transition-transform ${expanded?'rotate-90':''}`}>›</span>}</button>{status(p.active?'active now':undefined,p.last?timeAgo(p.last):p.online?'Mac app open':'no work this week')}</div>
-    {(p.done||agents.length>0||(p.online&&p.last))&&<p className="ml-6 flex min-w-0 items-center gap-1.5 text-[10px] text-muted-foreground">{p.done&&<span className="truncate">Today: {p.done}</span>}{agents.length>0&&<CodingCliIcons names={agents.map(x=>x.name)}/>}{p.online&&p.last&&<span className="shrink-0">· Mac app open</span>}</p>}
+    <div className="flex min-w-0 items-center gap-2"><span className="relative inline-flex shrink-0"><Avatar {...p} name={p.person} connection={source.connectionId} className="h-[18px] w-[18px] shrink-0 rounded-full text-[9px]"/>{p.active&&<span aria-label="Working" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-popover bg-emerald-500"/>}</span><button type="button" aria-expanded={expanded} disabled={!more} onClick={()=>toggle(key)} className="min-w-0 flex-1 truncate text-left text-[13px] font-semibold">{p.person}{more&&<span className={`ml-1 inline-block text-[10px] font-normal text-muted-foreground transition-transform ${expanded?'rotate-90':''}`}>›</span>}</button>{status(p.active?'active now':undefined,p.last?timeAgo(p.last):p.online?`${p.open_app||'Mac app'} open`:'no work this week')}</div>
+    {(p.done||agents.length>0||(p.apps||[]).length>0)&&<p className="ml-6 flex min-w-0 items-center gap-1.5 text-[10px] text-muted-foreground">{p.done&&<span className="truncate">Today: {p.done}</span>}{agents.length>0&&<CodingCliIcons names={agents.map(x=>x.name)}/>}<UsedAppChips apps={p.apps} open={p.open_app}/></p>}
     {expanded&&<>{lines('Projects',projects)}{lines('Agents',agents)}</>}
    </div>})}
   </div>)
