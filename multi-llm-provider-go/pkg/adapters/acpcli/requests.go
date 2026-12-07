@@ -24,6 +24,7 @@ type permissionRequest struct {
 		RawInput   json.RawMessage `json:"rawInput"`
 	} `json:"toolCall"`
 	Options []permissionOption `json:"options"`
+	Meta    json.RawMessage    `json:"_meta"`
 }
 
 func (p permissionRequest) option(kinds ...string) string {
@@ -165,6 +166,10 @@ func (s *session) askPermission(ctx context.Context, req permissionRequest) map[
 			}
 		}
 	}
+	review, reviewed := parseAutoReview(req.Meta)
+	if note := review.note(); note != "" {
+		b.WriteString("\n\n" + note)
+	}
 	choice, err := nativeinput.ApproveCommandChoice(ctx, b.String(), once != "" && always != "")
 	action, reply := "decline", selected(req.option("reject_once", "reject_always"))
 	switch {
@@ -175,7 +180,11 @@ func (s *session) askPermission(ctx context.Context, req permissionRequest) map[
 	case choice == nativeinput.ApprovalOnce:
 		action, reply = "allow_once", selected(req.option("allow_once", "allow_always"))
 	}
-	log.Printf("[NATIVE_APPROVAL] provider=%s agent=%s kind=permission tool_kind=%s action=%s", s.agent.providerID(), s.agent.ID, req.ToolCall.Kind, action)
+	if reviewed {
+		log.Printf("[NATIVE_APPROVAL] provider=%s agent=%s kind=permission tool_kind=%s action=%s auto_review=%s trigger=%s", s.agent.providerID(), s.agent.ID, req.ToolCall.Kind, action, review.Decision, review.triggerType())
+	} else {
+		log.Printf("[NATIVE_APPROVAL] provider=%s agent=%s kind=permission tool_kind=%s action=%s", s.agent.providerID(), s.agent.ID, req.ToolCall.Kind, action)
+	}
 	return reply
 }
 
