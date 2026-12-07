@@ -10,7 +10,6 @@ import { openAgentTab } from '../../utils/openAgentTab'
 import { agentApi, getAuthToken, getDesktopApiBaseUrl, getLocalApiBaseUrl } from '../../services/api'
 import type { AgentProfileSideChat } from '../../services/api-types'
 import { openAppPage, openAppProduct } from '../../utils/appNavigation'
-import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { openProductWorkspace } from '../../utils/productWorkspaceNavigation'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
@@ -43,18 +42,12 @@ import { useChatStore } from '../../stores/useChatStore'
 import { useShallow } from 'zustand/react/shallow'
 import { isSharedProject, useMenuFilter } from './ProjectFilter'
 import { SidebarThreadsView, readSidebarViewMode, writeSidebarViewMode, type SidebarViewMode } from './SidebarThreadsView'
+import { collectSidebarMenuProjects, isOpenSidebarProject } from './sidebarMenuProjects'
 
 
 /** Wire DesktopProject plus navigation/Mac-relay fields and client-only selected state. */
 type SidebarProject = DesktopProject & CrewLocationFields & { selected?: boolean; shared_agents?: number }
 
-/** Crews you build or work on. Dashboards shared with you are not listed here: they have their own page (owner,
- * 10 Nov). */
-// Projects you build or work in (owner, co-owner, Team member) are listed; a dashboard shared with you is not (owner,
-// 10 Nov). The server's role says which; without one, fall back to owned or Builder (#5012).
-const menuListed = (project: SidebarProject) => project.role
-  ? project.role !== 'none' && project.role !== 'reader'
-  : !(project.owned_by_caller === false && project.mode === 'run')
 function useWorkHistory() {
   const historyScope = connectedWorkHistoryScope()
   const pinned = useProjectMenuHistoryStore(state => state.pinned[historyScope])
@@ -164,23 +157,21 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
         useChatStore.getState().addToast('Could not remove the online copy. Try again.', 'error')
       })
   }
-  // The window's own list also carries a server project opened in place; that network's own list has the same ID, so
-  // it is listed there, not here. This Mac's projects are never dropped (a stale in-place note must not hide them).
-  const elsewhere = new Set(connections.filter(connection => connection.id !== active).flatMap(connection => (inventory[connection.id]?.projects || []).map(project => project.id)))
   // The open project: this window's selected one, or a project on another connection opened in place (#3383).
   const selectedWorkProjectId = useProductSurfaceStore(state => state.selectedWorkProjectId)
-  const isOpenProject = (project: SidebarProject & { connection: { id: string } }) => project.connection.id === active
-    ? Boolean(project.selected) && remoteProjectConnection(selectedWorkProjectId) === undefined
-    : project.kind === 'crew' && project.id === selectedWorkProjectId && remoteProjectConnection(project.id) === project.connection.id
+  const isOpenProject = (project: SidebarProject & { connection: { id: string } }) =>
+    isOpenSidebarProject(project, active, selectedWorkProjectId)
   // Someone else's project you only use is left out, except while it is open, so its chats stay in reach (#5012).
   // In screenshot capture mode (?capture=1), show only the currently open project so other project names never leak.
   const captureMode = isCaptureMode()
-  const projectsForConnection = (connection: DesktopConnection): SidebarProject[] =>
-    connection.id === active ? projects.filter(project => !elsewhere.has(project.id)) : (inventory[connection.id]?.projects || [])
-  const rows = connections.flatMap(connection => projectsForConnection(connection)
-    .map(project => ({ ...project, connection }))
-    .filter(project => project.kind === 'crew' && (captureMode ? isOpenProject(project) : (menuListed(project) || isOpenProject(project)))))
-    .sort((a, b) => a.name.localeCompare(b.name) || a.connection.name.localeCompare(b.connection.name) || a.connection.id.localeCompare(b.connection.id) || a.id.localeCompare(b.id))
+  const rows = collectSidebarMenuProjects({
+    activeConnectionId: active,
+    activeProjects: projects,
+    connections,
+    inventory,
+    selectedWorkProjectId,
+    captureMode,
+  })
   const keyFor = (project: typeof rows[number]) => connectedProjectKey(project.connection.id, project.kind, project.id)
   const sectionList = sections ?? []
   const sectionedKeys = new Set(sectionList.flatMap(sec => sec.items))
