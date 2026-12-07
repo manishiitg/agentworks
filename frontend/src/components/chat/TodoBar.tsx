@@ -30,8 +30,7 @@ export function TodoBar({ sessionId, busy, onContinue }: { sessionId: string; bu
         <span className="h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-muted" aria-hidden="true"><span className={`block h-full ${accent}`} style={{ width: `${(done / total) * 100}%` }} /></span>
         <span className="shrink-0 text-muted-foreground">{done} of {total}</span>
         <span className="min-w-0 flex-1 truncate">
-          {allDone ? <span className="text-muted-foreground">{total} steps</span>
-            : current && <><span className="text-muted-foreground">{unfinished ? 'Next: ' : 'Now: '}</span>{current.text}</>}
+          {!allDone && current && <><span className="text-muted-foreground">{unfinished ? 'Next: ' : 'Now: '}</span>{current.text}</>}
         </span>
         {open ? <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : <ChevronUp aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
       </button>
