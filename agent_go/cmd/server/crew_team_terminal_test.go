@@ -469,6 +469,26 @@ func TestTerminalTeamJoinUsesAttachedIdentityAndPairedCopy(t *testing.T) {
 				}
 				t.Fatal("registered terminal missing from shared projection")
 			}
+			// #6242: a live chat (its host app kept open) whose last turn was over a day ago is listed Offline in its
+			// owner's menu only; its Team row keeps its state, and the next turn (below) lists it again.
+			idleLong := attached
+			idleLong.Activity, idleLong.ActivityAt = "idle", time.Now().UTC().Add(-25*time.Hour)
+			if err = owner.UpdateAgentLabel(t.Context(), idleLong, "Terminal"); err != nil {
+				t.Fatal(err)
+			}
+			var menu struct {
+				Agents []crewOwnTerminalAgent `json:"agents"`
+			}
+			if res := ownList("owner"); res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &menu) != nil || len(menu.Agents) != 1 || menu.Agents[0].Online || menu.Agents[0].Activity != "Offline" || !strings.Contains(logs.String(), "event=menu_offline_stale") {
+				t.Fatalf("a chat idle for a day stayed listed online: %+v", menu.Agents)
+			}
+			for _, person := range teamAgentsByPerson(t.Context(), saved, "owner") {
+				for _, agent := range person.Agents {
+					if agent.ID == id && agent.StatusLabel != "Idle" {
+						t.Fatalf("the menu rule changed the Team row: %q", agent.StatusLabel)
+					}
+				}
+			}
 			reported := attached
 			reported.Activity, reported.ActivityAt = "busy", time.Now().UTC().Add(-11*time.Minute)
 			if err = owner.UpdateAgentLabel(t.Context(), reported, "Terminal"); err != nil {
