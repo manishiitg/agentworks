@@ -646,10 +646,15 @@ func (api *StreamingAPI) handleCrewTeamPairAction(w http.ResponseWriter, r *http
 		return
 	}
 	log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s owner=%s place=%s event=pair_%s", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), logUsernameForUserID(admitted.ownerID), admitted.agent.Place, action)
+	// Every refusal after admission logs its reason too (review of #6145).
+	refuse := func(status int, code, message string) {
+		log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s owner=%s event=pair_%s_refused reason=%s", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), logUsernameForUserID(admitted.ownerID), action, code)
+		externalError(w, status, code, message)
+	}
 	if admitted.agent.Place == "mac" {
 		sock := crewPairMacSocket(admitted.team, project, admitted.ownerID)
 		if sock == nil {
-			externalError(w, http.StatusServiceUnavailable, "mac_offline", admitted.ownerName+"'s Mac is offline. This works again when "+admitted.ownerName+"'s Mac is back online.")
+			refuse(http.StatusServiceUnavailable, "mac_offline", admitted.ownerName+"'s Mac is offline. This works again when "+admitted.ownerName+"'s Mac is back online.")
 			return
 		}
 		tab := admitted.agent.Tab
@@ -660,7 +665,7 @@ func (api *StreamingAPI) handleCrewTeamPairAction(w http.ResponseWriter, r *http
 		defer cancel()
 		res, _, err := sock.command(ctx, project, crewChatCall{ID: uuid.NewString(), Operation: "pair_" + action, Tab: tab, Caller: admitted.senderID, SenderName: admitted.senderName, Answer: in.Answer})
 		if err != nil {
-			externalError(w, http.StatusGatewayTimeout, "mac_timeout", admitted.ownerName+"'s Mac did not respond. Check the chat before trying again.")
+			refuse(http.StatusGatewayTimeout, "mac_timeout", admitted.ownerName+"'s Mac did not respond. Check the chat before trying again.")
 			return
 		}
 		writeCrewChatResult(w, res)
@@ -668,12 +673,12 @@ func (api *StreamingAPI) handleCrewTeamPairAction(w http.ResponseWriter, r *http
 	}
 	doc, err := defaultProductConversationRegistryStore().loadDocument(r.Context(), productConversationRegistryPath(admitted.ownerID))
 	if err != nil {
-		externalError(w, http.StatusConflict, "chat_unavailable", "This chat is unavailable right now.")
+		refuse(http.StatusConflict, "chat_unavailable", "This chat is unavailable right now.")
 		return
 	}
 	rec, ok := doc.Entries[productConversationRegistryEntryKey(crewProfileID, admitted.agent.ChatKey)]
 	if !ok || strings.TrimSpace(rec.SessionID) == "" {
-		externalError(w, http.StatusConflict, "chat_not_started", "Ask "+admitted.ownerName+" to open this chat first.")
+		refuse(http.StatusConflict, "chat_not_started", "Ask "+admitted.ownerName+" to open this chat first.")
 		return
 	}
 	ctx := context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: admitted.ownerID, Username: admitted.ownerID})
