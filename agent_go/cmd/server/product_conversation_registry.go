@@ -202,6 +202,9 @@ type ProductAgentIdentity struct {
 	// parent's answer) or "assume" (carry on and say what was assumed).
 	Worker           *bool  `json:"worker,omitempty"`
 	WorkerOnQuestion string `json:"worker_on_question,omitempty"`
+	// WorkerForwardMinutes is how long a worker's question waits on the person before it goes to the parent
+	// (worker_forward.go, #6139): nil is the default 15, 0 is off, at most 15.
+	WorkerForwardMinutes *int `json:"worker_forward_minutes,omitempty"`
 }
 
 const (
@@ -407,6 +410,7 @@ type chatContextChange struct {
 	MessageLimit   *chatMessageLimitRequest
 	Worker         *bool
 	OnQuestion     *string
+	ForwardMinutes *int
 }
 
 func (store productConversationRegistryStore) setChatContextOptions(ctx context.Context, userID, profileID, conversationKey string, change chatContextChange, actor string) (ProductAgentIdentity, error) {
@@ -456,6 +460,10 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 	}
 	if change.OnQuestion != nil {
 		identity.WorkerOnQuestion = strings.TrimSpace(*change.OnQuestion)
+	}
+	if change.ForwardMinutes != nil {
+		minutes := clampWorkerForwardMinutes(*change.ForwardMinutes)
+		identity.WorkerForwardMinutes = &minutes
 	}
 	identity.UpdatedBy = strings.TrimSpace(actor)
 	identity.UpdatedAt = time.Now().UTC().Format(time.RFC3339)

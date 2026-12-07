@@ -1,0 +1,124 @@
+package server
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	unifiedevents "github.com/manishiitg/mcpagent/events"
+)
+
+// A worker's question waits on the person at most 15 minutes before it goes to its parent (#6139, owner 7 Dec:
+// "max 15min"). Only a worker under a parent counts down; Off keeps it with the person; a command approval never
+// goes; and a turn a forwarded question started never forwards again (one level up only).
+func TestWorkerForwardWaitRules(t *testing.T) {
+	on, off := true, false
+	minutes := func(n int) *int { return &n }
+	worker := func(forward *int) ProductAgentIdentity {
+		return ProductAgentIdentity{ForkedFrom: "chat-parent", Worker: &on, WorkerForwardMinutes: forward}
+	}
+	cases := []struct {
+		name     string
+		identity ProductAgentIdentity
+		kind     string
+		trigger  string
+		minutes  int
+		reason   string
+	}{
+		{"default is 15", worker(nil), "question", "", 15, ""},
+		{"5 minutes", worker(minutes(5)), "plan_approval", "", 5, ""},
+		{"capped at 15", worker(minutes(60)), "question", "", 15, ""},
+		{"off", worker(minutes(0)), "question", "", 0, "setting_off"},
+		{"command approval never goes", worker(nil), "command_approval", "", 0, "command_approval"},
+		{"one level up only", worker(nil), "question", workerForwardTrigger, 0, "one_level"},
+		{"worker switched off", ProductAgentIdentity{ForkedFrom: "chat-parent", Worker: &off}, "question", "", 0, "not_worker"},
+		{"no parent", ProductAgentIdentity{Worker: &on}, "question", "", 0, "no_parent"},
+	}
+	for _, c := range cases {
+		plan := planWorkerForwardFor(c.identity, "Release planner", c.kind, c.trigger, false, false)
+		if plan.Minutes != c.minutes || plan.Reason != c.reason {
+			t.Fatalf("%s: got minutes=%d reason=%q, want %d %q", c.name, plan.Minutes, plan.Reason, c.minutes, c.reason)
+		}
+	}
+	if got := clampWorkerForwardMinutes(16); got != workerForwardMaxMinutes {
+		t.Fatalf("a saved wait above 15 must be 15, got %d", got)
+	}
+}
+
+func forwardTestCard(session, prompt string, at time.Time) *pendingCodingAgentClarification {
+	return &pendingCodingAgentClarification{sessionID: session, provider: "claude-code", promptID: prompt, requestKind: "question",
+		questions: []unifiedevents.CodingAgentQuestionPrompt{{ID: "q1", Question: "Which branch?", Options: []unifiedevents.CodingAgentQuestionOption{{Label: "main"}}}},
+		answers:   make(chan []unifiedevents.CodingAgentQuestionAnswer, 1), askedAt: time.Now(), forwardAt: at, forwardMinutes: 15, forwardParent: "Release planner", forwardParentKey: "chat-parent"}
+}
+
+// When nobody answers, the card goes to the parent and the waiting agent is told to end its turn; the chat then waits
+// on the parent. If the person writes before the parent answers, the person wins. A countdown the person stopped
+// (typing, or Keep for me) never goes.
+func TestWorkerForwardSendsUnlessPersonActs(t *testing.T) {
+	session := "chat-worker-forward"
+	api := &StreamingAPI{eventStore: events.NewEventStore(100), codingAgentClarifications: map[string]*pendingCodingAgentClarification{}}
+	defer workerForwardsOut.Delete(session)
+
+	sent := forwardTestCard(session, "prompt-sent", time.Now())
+	api.codingAgentClarifications[session] = sent
+	api.startWorkerForwardTimer(sent)
+	select {
+	case answers := <-sent.answers:
+		if len(answers) != 1 || !strings.Contains(answers[0].OtherText, "Release planner") {
+			t.Fatalf("the waiting agent should hear its question went to the parent, got %+v", answers)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the unanswered question was not sent to the parent")
+	}
+	if got := api.workerAwaitingParent(session); got != "Release planner" {
+		t.Fatalf("after sending, the chat waits on its parent, got %q", got)
+	}
+	api.workerForwardPersonWrote(session)
+	if _, still := workerForwardsOut.Load(session); still {
+		t.Fatal("the person's own message wins over the parent's pending answer")
+	}
+
+	typed := forwardTestCard(session, "prompt-typed", time.Now().Add(50*time.Millisecond))
+	api.codingAgentClarificationsMu.Lock()
+	api.codingAgentClarifications[session] = typed
+	api.codingAgentClarificationsMu.Unlock()
+	api.startWorkerForwardTimer(typed)
+	api.workerForwardPersonWrote(session)
+	time.Sleep(150 * time.Millisecond)
+	api.codingAgentClarificationsMu.Lock()
+	stillHere, keptByPerson := api.codingAgentClarifications[session] == typed, typed.forwardKept
+	api.codingAgentClarificationsMu.Unlock()
+	if !stillHere || !keptByPerson {
+		t.Fatal("a message the person types stops the countdown and keeps the question with them")
+	}
+
+	kept := forwardTestCard(session, "prompt-kept", time.Now().Add(time.Hour))
+	api.codingAgentClarificationsMu.Lock()
+	api.codingAgentClarifications[session] = kept
+	api.codingAgentClarificationsMu.Unlock()
+	if err := api.workerQuestionForwardAction(session, "prompt-kept", "keep"); err != nil {
+		t.Fatalf("keep: %v", err)
+	}
+	if err := api.workerQuestionForwardAction(session, "prompt-kept", "now"); err == nil {
+		t.Fatal("a kept question can't be sent on afterwards")
+	}
+}
+
+// The parent's reply starts the worker's next turn, which ends the wait and marks the card answered by the parent.
+func TestWorkerForwardAnsweredByParent(t *testing.T) {
+	session := "chat-worker-forward-answered"
+	api := &StreamingAPI{eventStore: events.NewEventStore(100), codingAgentClarifications: map[string]*pendingCodingAgentClarification{}}
+	card := forwardTestCard(session, "prompt-answered", time.Now().Add(time.Hour))
+	api.codingAgentClarifications[session] = card
+	if err := api.workerQuestionForwardAction(session, "prompt-answered", "now"); err != nil {
+		t.Fatalf("send now: %v", err)
+	}
+	if _, waiting := workerForwardsOut.Load(session); !waiting {
+		t.Fatal("Send to parent now should leave the chat waiting on the parent")
+	}
+	api.markWorkerTurn(session, workerTurn{ParentKey: "chat-parent", ParentName: "Release planner", Inbox: "inbox-1"})()
+	if _, waiting := workerForwardsOut.Load(session); waiting {
+		t.Fatal("the parent's answer ends the wait")
+	}
+}

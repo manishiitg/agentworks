@@ -68,6 +68,8 @@ func (api *StreamingAPI) observeNativeAsyncQuestion(sessionID string, record llm
 	worker, forward := workerTurnOf(sessionID)
 	if forward {
 		p.forwardedTo, p.waitsOnParent = worker.ParentName, !worker.Assume
+	} else {
+		api.prepareWorkerForward(p)
 	}
 	if api.codingAgentClarifications == nil {
 		api.codingAgentClarifications = make(map[string]*pendingCodingAgentClarification)
@@ -77,6 +79,7 @@ func (api *StreamingAPI) observeNativeAsyncQuestion(sessionID string, record llm
 	}
 	api.codingAgentClarifications[promptID] = p
 	log.Printf("[HUMAN_INPUT] session=%s prompt=%s native_call=%s status=pending transport=native_async", sessionID, promptID, record.ID)
+	api.startWorkerForwardTimer(p)
 	if forward {
 		kind, text := workerSendQuestion, workerQuestionText(worker, questions)
 		if worker.Assume {
@@ -213,6 +216,7 @@ func (api *StreamingAPI) restoreNativeQuestionsAfterRestart(sessionID string) er
 			if api.codingAgentClarifications[promptID] == nil {
 				p := &pendingCodingAgentClarification{sessionID: sessionID, provider: question.Provider, promptID: promptID, questions: validQuestions, answers: make(chan []unifiedevents.CodingAgentQuestionAnswer, 1), ctx: context.Background(), askedAt: question.Timestamp, expiresAt: expiresAt, recovered: true, requestKind: "question", nativeAsync: nativeAsync,
 					closureMessage: "The app restarted. Your answer will continue this chat as a new message."}
+				restoreWorkerForward(p, question.Metadata)
 				if err := api.emitCodingAgentClarification(p, "recovered", "", nil); err != nil {
 					api.codingAgentClarificationsMu.Unlock()
 					return err
@@ -221,6 +225,7 @@ func (api *StreamingAPI) restoreNativeQuestionsAfterRestart(sessionID string) er
 				if !expiresAt.IsZero() {
 					api.expireRecoveredQuestion(p)
 				}
+				api.startWorkerForwardTimer(p)
 				log.Printf("[HUMAN_INPUT] session=%s prompt=%s status=pending reason=recovered_as_message", sessionID, promptID)
 			}
 			api.codingAgentClarificationsMu.Unlock()

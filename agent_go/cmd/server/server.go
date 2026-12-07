@@ -2469,6 +2469,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		if combinedPerson || (idleCompactPersonTurn(r, sessionID, req) && req.AgentMessageInbox == "" && len(delivered) == 0) {
 			api.cancelNativeGoalRestore(sessionID, "person_message_admitted")
 			api.cancelUsageLimitRecovery(sessionID, "person_message_admitted")
+			api.workerForwardPersonWrote(sessionID)
 			backgroundFollowUps.personWrote(sessionID)
 		}
 		// Lift the MCP registry zombie-prevention flag only for that intentional

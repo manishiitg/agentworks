@@ -48,6 +48,15 @@ type pendingCodingAgentClarification struct {
 	// onSettled, when set, hears the answer as it is recorded (auto is true for an automatic answer), so a server
 	// action such as an approval does not depend on a waiting tool call (worktree_scripts.go).
 	onSettled func(auto bool, answers []unifiedevents.CodingAgentQuestionAnswer)
+	// forwardAt is when a worker's unanswered question goes to its parent (worker_forward.go, #6139); zero when it
+	// stays with the person. forwardKept: the person kept it or wrote instead. forwardState is set only while a
+	// forward_* event is written.
+	forwardAt        time.Time
+	forwardMinutes   int
+	forwardParent    string
+	forwardParentKey string
+	forwardKept      bool
+	forwardState     string
 }
 
 type clarificationSettledKey struct{}
@@ -155,6 +164,7 @@ func (api *StreamingAPI) askCodingAgentQuestionWithoutWaitingThen(sessionID, pro
 	p := &pendingCodingAgentClarification{sessionID: sessionID, provider: provider, promptID: clarificationPromptPrefix + "async-" + uuid.NewString(), questions: questions,
 		answers: make(chan []unifiedevents.CodingAgentQuestionAnswer, 1), ctx: context.Background(), askedAt: now, expiresAt: now.Add(wait),
 		turnID: api.currentConversationTurnExecutionID(sessionID), askedTurn: api.clarificationTurnToken(sessionID), nativeAsync: true, requestKind: "question", onSettled: onSettled}
+	api.prepareWorkerForward(p)
 	api.codingAgentClarificationsMu.Lock()
 	if api.codingAgentClarifications == nil {
 		api.codingAgentClarifications = map[string]*pendingCodingAgentClarification{}
@@ -167,6 +177,7 @@ func (api *StreamingAPI) askCodingAgentQuestionWithoutWaitingThen(sessionID, pro
 	api.codingAgentClarificationsMu.Unlock()
 	log.Printf("[HUMAN_INPUT] session=%s prompt=%s provider=%s status=pending transport=no_wait expires_after=%s", sessionID, p.promptID, provider, formatQuestionWait(wait))
 	api.expireRecoveredQuestion(p)
+	api.startWorkerForwardTimer(p)
 	result, err := json.Marshal(map[string]interface{}{"status": "shown", "prompt_id": p.promptID, "message": cursorQuestionShown})
 	return string(result), err
 }
@@ -260,6 +271,15 @@ func (api *StreamingAPI) emitCodingAgentClarification(p *pendingCodingAgentClari
 	}
 	if p.forwardedTo != "" {
 		data.Metadata["forwarded_to"] = p.forwardedTo
+	}
+	if !p.forwardAt.IsZero() && !p.forwardKept && (kind == "requested" || kind == "recovered") {
+		data.Metadata["forward_at"] = p.forwardAt.UTC().Format(time.RFC3339Nano)
+		data.Metadata["forward_parent"] = p.forwardParent
+		data.Metadata["forward_minutes"] = p.forwardMinutes
+		data.Metadata["forward_parent_key"] = p.forwardParentKey
+	}
+	if p.forwardState != "" {
+		data.Metadata["forward_state"] = p.forwardState
 	}
 	return api.eventStore.AddEventChecked(p.sessionID, events.Event{
 		ID: p.promptID + ":" + kind, Type: "coding_agent_question", Timestamp: now, SessionID: p.sessionID,
@@ -362,6 +382,7 @@ func (api *StreamingAPI) waitForCodingAgentClarification(ctx context.Context, se
 	if kind, _ := args["native_request_kind"].(string); kind == "question" || kind == "command_approval" || kind == "plan_approval" || kind == "form" {
 		p.requestKind = kind
 	}
+	api.prepareWorkerForward(p)
 	api.codingAgentClarificationsMu.Lock()
 	if api.codingAgentClarifications == nil {
 		api.codingAgentClarifications = map[string]*pendingCodingAgentClarification{}
@@ -382,6 +403,7 @@ func (api *StreamingAPI) waitForCodingAgentClarification(ctx context.Context, se
 	if err != nil {
 		return "", err
 	}
+	api.startWorkerForwardTimer(p)
 	var unanswered <-chan time.Time
 	after, _ := ctx.Value(questionUnansweredAfterKey{}).(time.Duration)
 	if after > 0 && ask == nil {

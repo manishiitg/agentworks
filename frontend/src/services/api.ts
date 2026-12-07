@@ -1663,6 +1663,11 @@ export const agentApi = {
     return response.data
   },
 
+  /** A worker's question card: send it to the parent now, or keep it for the person (#6139). */
+  forwardWorkerQuestion: async (sessionId: string, promptId: string, action: 'now' | 'keep'): Promise<void> => {
+    await api.post(`/api/sessions/${sessionId}/coding-agent-question/forward`, { prompt_id: promptId, action }, { headers: { 'X-Session-ID': sessionId } })
+  },
+
   // Human Feedback Management
   // Submit human feedback response
   submitHumanFeedback: async (uniqueId: string, response: string): Promise<HumanFeedbackResponse> => {

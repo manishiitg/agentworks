@@ -742,6 +742,9 @@ type chatContextRequest struct {
 	MessageLimit *chatMessageLimitRequest `json:"message_limit,omitempty"`
 	// Worker sends this chat's questions to its parent chat instead of the person (worker_chats.go).
 	Worker *bool `json:"worker,omitempty"`
+	// WorkerForwardMinutes is how long the worker's questions wait on the person before going to its parent:
+	// 0 (off), 5, 10 or 15 (worker_forward.go).
+	WorkerForwardMinutes *int `json:"worker_forward_minutes,omitempty"`
 	// NextMessageLimit is ⌥↵: a limit for the next message only, which replaces the chat's own for that message.
 	NextMessageLimit *chatMessageLimitRequest `json:"next_message_limit,omitempty"`
 	Action           string                   `json:"action,omitempty"` // "compact", "switch_after_reply", "cancel_switch", "switch_and_continue"
@@ -802,6 +805,18 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 		if wasWorker != identity.workerOn() {
 			go api.tellWorkerChange(context.WithoutCancel(ctx), owner, tab, identity.workerOn(), true)
 		}
+	}
+	if input.WorkerForwardMinutes != nil {
+		if strings.TrimSpace(tab.Identity.ForkedFrom) == "" {
+			log.Printf("[WORKER_FORWARD] event=setting_refused chat=%s reason=no_parent", tab.Record.ConversationKey)
+			return http.StatusUnprocessableEntity, map[string]any{"error": "Only a chat under another agent can send its questions there."}
+		}
+		identity, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, owner, tab.ProfileID, tab.Record.ConversationKey, chatContextChange{ForwardMinutes: input.WorkerForwardMinutes}, owner)
+		if err != nil {
+			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
+		}
+		tab.Identity = identity
+		log.Printf("[WORKER_FORWARD] event=setting chat=%s minutes=%d", tab.Record.ConversationKey, workerForwardMinutes(identity))
 	}
 	if input.MessageLimit != nil {
 		changed, err := setChatMessageLimit(ctx, owner, tab, *input.MessageLimit)
@@ -937,6 +952,24 @@ func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 		}
 		out.MessageLimit = &limit
 	}
+	if value, exists := args["worker_forward_minutes"]; exists && value != nil {
+		var minutes int
+		switch v := value.(type) {
+		case float64:
+			minutes = int(v)
+		case int:
+			minutes = v
+		case string:
+			parsed, err := strconv.Atoi(strings.TrimSpace(v))
+			if err != nil {
+				return out, fmt.Errorf("worker_forward_minutes must be 0, 5, 10 or 15")
+			}
+			minutes = parsed
+		default:
+			return out, fmt.Errorf("worker_forward_minutes must be 0, 5, 10 or 15")
+		}
+		out.WorkerForwardMinutes = &minutes
+	}
 	for name, target := range map[string]**bool{"idle_compaction": &out.IdleCompaction, "compact_early": &out.CompactEarly, "claude_terminal": &out.ClaudeTerminal, "next_steps": &out.NextSteps, "goal_plan": &out.GoalPlan, "track_steps": &out.TrackSteps, "worker": &out.Worker} {
 		value, exists := args[name]
 		if !exists || value == nil {
@@ -962,7 +995,7 @@ func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 }
 
 func (r chatContextRequest) changesSwitch() bool {
-	return r.IdleCompaction != nil || r.CompactEarly != nil || r.ClaudeTerminal != nil || r.AccessMode != nil || r.ReplyStyle != nil || r.NextSteps != nil || r.UnrelatedTask != nil || r.GoalPlan != nil || r.TrackSteps != nil || r.MessageLimit != nil || r.Worker != nil
+	return r.IdleCompaction != nil || r.CompactEarly != nil || r.ClaudeTerminal != nil || r.AccessMode != nil || r.ReplyStyle != nil || r.NextSteps != nil || r.UnrelatedTask != nil || r.GoalPlan != nil || r.TrackSteps != nil || r.MessageLimit != nil || r.Worker != nil || r.WorkerForwardMinutes != nil
 }
 
 // externalChatContext answers an MCP call that changes one of the caller's chats, with the same checks as the screen.

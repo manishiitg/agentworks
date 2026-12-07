@@ -3807,6 +3807,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           key={`${dockedCodingAgentPrompt.provider}:${dockedCodingAgentPrompt.promptId}`}
           prompt={dockedCodingAgentPrompt}
           onAnswer={answerCodingAgentQuestion}
+          onForward={activeSessionId && dockedCodingAgentPrompt.forwardAt ? (action) => agentApi.forwardWorkerQuestion(activeSessionId, dockedCodingAgentPrompt.promptId, action) : undefined}
           stepStat={dockedPromptStepStat}
           onReviewPlan={activeTab?.tabId && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileConversationKey && activeTab.metadata.agentProfileTabCanWrite !== false && !activeTab.metadata.isViewOnly && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun && !observingOwnerTab && !isReadOnlyRunView ? (planText) => openReviewPicker(activeTab.tabId, { target: 'plan', planText }) : undefined}
         />
