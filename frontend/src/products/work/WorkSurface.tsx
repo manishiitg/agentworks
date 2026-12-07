@@ -60,6 +60,7 @@ import { activateTab } from '../../utils/activateTab'
 import { loadWorkProductCommands } from './workData'
 import { CREW_PRODUCT, ProjectProductProvider, type ProjectProductConfig } from './projectProduct'
 import { workProjectActivity } from './workProjectPresentation'
+import { importFolderSetup, type FolderSetupResult } from './FolderSetup'
 import { StartPage, type StartFolder, type StartServer } from './StartPage'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { prepareCrewOnboarding } from './crewOnboarding'
@@ -1382,6 +1383,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [projectConfigRefreshToken, refresh])
   const [creating, setCreating] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
+  const [setupDone, setSetupDone] = useState<{ projectId: string; results: FolderSetupResult[] } | null>(null)
   // New project: Import a chat lists the chosen folder's chats (owner, 28 Nov: only after a folder is chosen).
   const [pickingStartChat, setPickingStartChat] = useState<string | false>(false)
   const startWorkspace = useWorkspaceConnectionStore(state => state.profiles.find(profile => profile.id === state.activeWorkspaceId))
@@ -2085,7 +2087,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     if (persist) writeWorkSplitRatio(selected?.id, ratio)
   }, [selected?.id])
 
-  const createProject = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, onboarding?: CrewOnboarding, rootPath?: string, localChat?: LocalChat, firstMessage?: string, connection?: string) => {
+  const createProject = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, onboarding?: CrewOnboarding, rootPath?: string, localChat?: LocalChat, firstMessage?: string, connection?: string, setupIds?: string[]) => {
     if (creating) return
     const user = useAuthStore.getState().user
     const server = useWorkspaceConnectionStore.getState().activeWorkspaceId
@@ -2108,6 +2110,17 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
           // Creation succeeded. Keep that project rather than presenting a
           // failed Create action that would make the person create it twice.
           useChatStore.getState().addToast('Your project is ready, but the previous chat could not be copied. Use Continue a local chat from the agent menu to try again.', 'warning')
+        }
+      }
+      // Bring in the folder's setup (#6160): the new project gets it, and its page shows what came in.
+      if (setupIds?.length && rootPath) {
+        try {
+          const results = await importFolderSetup(created.id, setupIds)
+          if (!isCurrent()) return
+          setSetupDone({ projectId: created.id, results })
+        } catch {
+          if (!isCurrent()) return
+          useChatStore.getState().addToast('Your project is ready, but its folder setup could not be brought in. Try again from the project’s start page.', 'warning')
         }
       }
       if (onboarding) {
@@ -2228,7 +2241,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 <StartPage mode="new" place={startPlace} canChooseFolder={startCanChooseFolder} submitting={creating} error={createError}
                   servers={startServers}
                   onSend={(text: string, folder: StartFolder, server?: StartServer) => { void createProject('', '', undefined, undefined, undefined, folder, undefined, text, server?.id) }}
-                  onImportChat={startCanChooseFolder ? (folder?: string) => { if (folder) setPickingStartChat(folder) } : undefined} />
+                  onImportChat={startCanChooseFolder ? (folder?: string) => { if (folder) setPickingStartChat(folder) } : undefined}
+                  onBringInSetup={startCanChooseFolder ? async (ids: string[], folder?: string) => { if (folder) await createProject('', '', undefined, undefined, undefined, folder, undefined, undefined, undefined, ids) } : undefined} />
               </div>
             </div>
           ) : !selected ? (
@@ -2267,8 +2281,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     {projectReady && welcome ? <div className="w-full self-start"><ProjectWelcome page={welcome} onStart={text => { pendingStart.current = text; requestFor('start') }} /><div className="mx-auto max-w-2xl px-6 text-left"><button type="button" className="rounded-md bg-primary px-4 py-2 text-primary-foreground" onClick={() => requestFor('start')}>Start a chat</button></div></div> : projectReady ? <StartPage mode="project" place={startPlace} projectId={selected?.id} projectFolder={importAvailability?.projectId === selected?.id ? importAvailability.folder : undefined} canChooseFolder={false}
                       onSend={text => { pendingSend.current = text; requestFor('start') }}
                       onImportChat={importAvailability?.projectId === selected?.id && importAvailability.chats ? () => requestFor('importChat') : undefined}
-                      onImportMcp={importAvailability?.projectId === selected?.id && importAvailability.mcp ? () => requestFor('importMcp') : undefined}
-                      onDiscoverSkills={() => requestFor('skills')} /> : <span><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Opening project…</span>}
+                      onBringInSetup={importAvailability?.projectId === selected?.id && importAvailability.chats ? (ids: string[]) => importFolderSetup(selected.id, ids) : undefined}
+                      setupResults={setupDone?.projectId === selected?.id ? setupDone.results : undefined} /> : <span><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Opening project…</span>}
                   </div>
                 )}
               </>

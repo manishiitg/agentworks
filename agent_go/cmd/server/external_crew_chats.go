@@ -42,10 +42,11 @@ func externalCrewChatDefinitions(add func(string, string, bool, bool, map[string
 		"root_path":            externalString("For native_list/native_preview before creating a project: full existing folder path on your own Mac, instead of crew_id. Requires permission to create a project. Preview only; create the project with this folder, then native_resume to open the chosen conversation."),
 		"recent_only":          map[string]any{"type": "boolean", "description": "For native_resume: explicitly import recent messages into a new provider conversation instead of copying native context. Use only when the person chooses this alternative. Older context stays in the original chat."},
 		"native_id":            externalString("Opaque id from native_list, required for native_preview or native_resume. Owner-only local existing-folder projects. Opens a private chat tab (Claude/Codex: independent copy; Cursor CLI: same original conversation). No model turn starts until you send a message."),
+		"setup_ids":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "For setup_import: ids from setup_scan to bring in (rules, agents, commands, prompts, MCP servers, env, memory, scripts). Include env only when the person asks for their .env keys."},
 		"preview_removal":      map[string]any{"type": "boolean", "description": "For side_close: inspect linked work without deleting. Always preview first."},
 		"removal_confirmation": externalString("Confirmation from the removal preview, after the person confirms the listed effects."),
 		"removal_choices":      map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Every preview dependency ID mapped to remove or a destination key offered by the server."},
-		"action":               map[string]any{"type": "string", "enum": []any{"list", "read", "project_context", "native_list", "native_preview", "native_resume", "terminal", "fork", "group", "new", "side_open", "side_close", "side_rename", "set_model", "compact", "summary", "delete", "stop", "goal", "tools", "tool"}},
+		"action":               map[string]any{"type": "string", "enum": []any{"list", "read", "project_context", "native_list", "native_preview", "native_resume", "setup_scan", "setup_import", "terminal", "fork", "group", "new", "side_open", "side_close", "side_rename", "set_model", "compact", "summary", "delete", "stop", "goal", "tools", "tool"}},
 		"idle_compaction":      map[string]any{"type": "boolean", "description": "For set_model: Auto-compact when idle. " + idleCompactHint() + " On unless turned off. Omit to keep it."},
 		"compact_early":        map[string]any{"type": "boolean", "description": "For set_model: Compact at 400K. " + compactEarlyHint()},
 		"access_mode":          map[string]any{"type": "string", "enum": []string{"auto", "auto_review"}, "description": "For set_model, this chat's mode: auto (the agent works without asking) or auto_review (the coding app's own reviewer approves each action; Claude Code, Cursor and Antigravity on the person's Mac only). What the chat can reach is the project's access (Folders on this Mac), not the mode. A tool can turn Auto-review on but never off: only the person turns it off, from the mode menu in the message box. Applies from the next message."},
@@ -191,6 +192,10 @@ func (api *StreamingAPI) externalCrewChatsCall(w http.ResponseWriter, r *http.Re
 			externalError(w, 403, "insufficient_scope", "This connection does not allow "+action+" on this project.")
 			return
 		}
+	}
+	if action == "setup_scan" || action == "setup_import" {
+		folderSetupAction(api, w, r, args)
+		return
 	}
 	if action == "project_context" || action == "native_list" || action == "native_preview" || action == "native_resume" {
 		localProjectRecognitionAction(api, w, r, args)

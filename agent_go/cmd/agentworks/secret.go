@@ -12,6 +12,7 @@ import (
 	"golang.org/x/term"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/dotenv"
 )
 
 const maxDotenvBytes = 1 << 20
@@ -51,7 +52,7 @@ func secretCommand(o *options) *cobra.Command {
 			"It refuses when stdin is not a terminal or when run under a coding agent: type it yourself.",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := strings.TrimSpace(args[0])
-			if !secretNameForCLI(name) {
+			if !dotenv.ValidName(name) {
 				return errors.New("secret names use letters, digits and underscores, starting with a letter or underscore")
 			}
 			t, err := target()
@@ -102,7 +103,7 @@ func secretCommand(o *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			parsed := parseDotEnv(string(data))
+			parsed := dotenv.Parse(string(data))
 			values := parsed.Values
 			if strings.TrimSpace(only) != "" {
 				wanted := map[string]bool{}
