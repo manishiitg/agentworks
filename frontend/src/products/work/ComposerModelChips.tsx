@@ -239,7 +239,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   // this Mac and a company account from a connected server.
   const machine = desktopLabels()
   const programAccounts = (sources.accounts || []).filter(account => account.provider === selectedOption.provider)
-  const inUseAccount = programAccounts.find(account => account.id === (connectionId || ownDefaultConnectionId(sources.accounts, selectedOption.provider)))
+  const inUseAccount = programAccounts.find(account => account.id === (connectionId || ownDefaultConnectionId(sources.accounts, selectedOption.provider) || `global:${selectedOption.provider}`))
   const sourceTag = inUseAccount && programAccounts.some(account => account.via_connection) && programAccounts.some(account => !account.via_connection)
     ? inUseAccount.via_connection ? (inUseAccount.display_name.split(' · ')[0]?.trim() || 'Server') : machine.shortName
     : undefined

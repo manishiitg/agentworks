@@ -116,10 +116,11 @@ export function useWorkModelSources({ profileId, profileVersion, accountProduct,
   return { options, accounts, providerManifest, refresh }
 }
 
-/** The person's newest usable own account for a provider. */
+/** The person's newest usable own account on this machine/server for a provider (excludes accounts synced from a connected server). */
 export function ownDefaultConnectionId(accounts: ProviderConnection[] | null, provider: string | undefined) {
   return accounts
-    ?.filter(account => account.provider === provider && (account.relation ?? (account.scope === 'global' ? 'server' : 'own')) === 'own'
+    ?.filter(account => account.provider === provider && !account.via_connection
+      && (account.relation ?? (account.scope === 'global' ? 'server' : 'own')) === 'own'
       && account.usable !== false && account.configured !== false)
     .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0]?.id
 }
@@ -298,7 +299,9 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
   const switchAccountFor = (option: AgentProfileProviderOption) => {
     const usable = (accounts || []).filter(account => account.provider === option.provider && account.usable !== false)
     return ownDefaultConnectionId(accounts, option.provider)
-      || (usable.some(account => account.id === `global:${option.provider}`) ? undefined : usable[0]?.id)
+      || (usable.some(account => account.id === `global:${option.provider}` && account.configured !== false)
+        ? undefined
+        : usable.find(account => account.configured !== false)?.id || usable[0]?.id)
   }
   // Another provider's models for the composer's switcher, as allowed on the account it would switch to.
   // Cursor, Antigravity and key accounts list their models per account; switching to them starts on their default model.
