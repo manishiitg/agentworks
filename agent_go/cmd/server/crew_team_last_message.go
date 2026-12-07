@@ -298,7 +298,14 @@ func crewTeamAgentMessagePreviews(ctx context.Context, team crewTeam, posts crew
 		}
 		// Terminal native text/typing is never a shared preview, even with Live.
 		if registered.Kind == "terminal" {
-			return crewTeamTerminalPostPreview(registered, posts)
+			out := crewTeamTerminalPostPreview(registered, posts)
+			// A native turn's end is a time only, never chat text, so Working now keeps the agent its 30 minutes like an
+			// app agent (#6242).
+			if at, err := time.Parse(time.RFC3339Nano, out.LastMessageAt); !agent.lastWorkedAt.IsZero() && (err != nil || agent.lastWorkedAt.After(at)) {
+				out.LastMessageAt = agent.lastWorkedAt.UTC().Format(time.RFC3339Nano)
+				logOnChange("team_terminal_worked|"+team.ProjectID+"|"+agent.ID, "[TEAM_TERMINAL_AGENT] project=%s agent=%s event=last_worked at=%s", team.ProjectID, agent.ID, out.LastMessageAt)
+			}
+			return out
 		}
 		if registered.Rule.ChatShare == crewChatShareAgent {
 			post, found := posts.Doing[agent.ID]

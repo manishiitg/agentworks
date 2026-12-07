@@ -651,7 +651,7 @@ export function TeammateAsk({target,address,name,person='',where,online,enabled,
   <div className="mx-3 my-3"><ModeStrip mode="private" title={privateTitle} actions={<>{actions}{beforeSend}</>}>To ask {name}, share one of your own agents with this Team. Your agent asks it for you and brings back the answer.</ModeStrip></div>
  </div>
  // Private mode (owner, 7 Dec): grey strip, your agent asks it for you; Fork and Ask to pair sit in the strip.
- const strip=<ModeStrip mode="private" title={privateTitle} actions={<>{actions}{beforeSend}</>}>Your {helper.name} asks it for you, and {person||'the owner'}'s rules decide the answer.</ModeStrip>
+ const strip=<ModeStrip mode="private" title={privateTitle} actions={<>{actions}{beforeSend}</>}>Your agent “{helper.name}” asks it for you, and {person||'the owner'}'s rules decide the answer.</ModeStrip>
  return <AgentAskThread target={target} address={helper.address} label={`Ask ${name}`} scope={scope} thread={`relay:${helper.address}`} enabled={enabled&&!!address} sender={helper.name} chip={<></>} top={strip} mode="private" sendLabel="Ask for me"
   placeholder={offline?`What should your agent ask ${name}? (it answers when it's back online)`:`What should your agent ask ${name}?`} wrap={question=>buildAskForMePrompt(person,name,address||'',question)} note={note}>
   {!enabled?`You can't ask ${name} right now.`:undefined}

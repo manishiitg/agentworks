@@ -357,6 +357,10 @@ func pluginCommand(o *options) *cobra.Command {
 			req.Action = "offline"
 		} else if input.Event == "Stop" || input.Event == "UserPromptSubmit" || input.Event == "PostToolUse" {
 			if input.Event == "Stop" && input.StopActive {
+				// The turn that read delivered messages has ended: report Idle (and copy the transcript) without draining
+				// again. Returning early left the Team showing Working for up to ten minutes (#6242).
+				req.Action, req.SyncTranscript = "observe", true
+				_, _ = agentworksclient.CallLocalBridge(ctx, root, req)
 				return nil
 			}
 			req.Action = "drain"

@@ -73,6 +73,12 @@ func TestCrewTeamLastMessageRequiresLiveSharedChat(t *testing.T) {
 			if got.LastMessage != "Reviewing the shared result" || got.Typing {
 				t.Fatal("answers-only did not show Doing without private text/typing")
 			}
+		case "terminal-live":
+			// #6242: a native turn's end keeps it in Working now as a time only, never chat text.
+			agent.lastWorkedAt = time.Now().UTC()
+			if got = reader("other", agent); got.LastMessage != "" || got.Typing || got.LastMessageAt == "" {
+				t.Fatalf("native turn end must give a time without text: %+v", got)
+			}
 		}
 	}
 	for _, agent := range person.Agents {
