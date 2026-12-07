@@ -970,6 +970,11 @@ func TestNamedLoginDoesNotConnectOtherNativeChats(t *testing.T) {
 			t.Error(err)
 		}
 		out := agentworksclient.LocalBridgeReply{}
+		if in.Action == "ping" {
+			// A current helper: since 9e7e4ae2bf a helper that reports no (or an older) executable time is
+			// replaced by the CLI, which is not what this test is about.
+			out.ExecutableTime = time.Now().Add(time.Hour).UnixNano()
+		}
 		if in.Action == "attach" {
 			attaches.Add(1)
 			out.Attached = true
