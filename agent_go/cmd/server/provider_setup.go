@@ -49,6 +49,8 @@ type providerSetupCommand struct {
 	args      []string
 	readPaths []string
 	env       []string
+	noPTY     bool
+	method    string
 }
 
 // Provider setup never accepts a command from the browser. Each supported
@@ -93,21 +95,77 @@ var providerSetupCommands = map[string]map[string]providerSetupCommand{
 	},
 }
 
-// Install the registry's command only on a single-user desktop. A hosted
-// server owns its CLI programs through deployment, independently of accounts.
+// Install the registry's command only on a single-user desktop (Mac, Linux, or
+// Windows). A hosted server owns its CLI programs through deployment,
+// independently of accounts.
 var providerInstallHostOS = runtime.GOOS
 
+func windowsPowerShellExecutable() string {
+	root := strings.TrimSpace(os.Getenv("SystemRoot"))
+	if root == "" {
+		root = strings.TrimSpace(os.Getenv("WINDIR"))
+	}
+	if root == "" {
+		root = `C:\Windows`
+	}
+	return root + `\System32\WindowsPowerShell\v1.0\powershell.exe`
+}
+
 func providerInstallAvailable(provider string) bool {
-	return providerInstallHostOS == "darwin" && !IsMultiUserMode() && providerInstallCommand(provider) != ""
+	if IsMultiUserMode() {
+		return false
+	}
+	switch providerInstallHostOS {
+	case "darwin":
+		// Single-user macOS desktop or local source run.
+	case "linux", "windows":
+		if !localProductInstallation() {
+			return false
+		}
+	default:
+		return false
+	}
+	return providerInstallCommand(provider) != ""
 }
 
 func providerSetupCommandFor(provider, action string) (providerSetupCommand, error) {
 	if action == "install" {
 		if !providerInstallAvailable(provider) {
-			return providerSetupCommand{}, errors.New("in-app provider installation is available only on a single-user Mac; install the CLI in PowerShell/terminal on Windows or Linux, and server providers are managed by deployment")
+			return providerSetupCommand{}, errors.New("in-app provider installation is available only on a single-user desktop; server providers are managed by deployment")
 		}
 		install := providerInstallCommand(provider)
-		return providerSetupCommand{command: "/bin/bash", args: []string{"-o", "pipefail", "-lc", install}, env: npmInstallPrefixEnv(provider, install)}, nil
+		method := providerInstallMethod(install)
+		if method == "npm" {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			nodeErr := ensureProviderInstallNode(ctx)
+			cancel()
+			if nodeErr != nil {
+				return providerSetupCommand{}, fmt.Errorf("prepare Node.js for %s install: %w", provider, nodeErr)
+			}
+		}
+		if providerInstallHostOS == "windows" {
+			return providerSetupCommand{
+				command: windowsPowerShellExecutable(),
+				args:    []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", install},
+				noPTY:   true,
+				method:  method,
+			}, nil
+		}
+		env := npmInstallPrefixEnv(provider, install)
+		script := install
+		if method == "npm" {
+			if nodeBin := managedNodeBinDir(); nodeBin != "" {
+				// /etc/profile on Linux can reset PATH; keep app-managed Node as a fallback when system npm is absent.
+				script = `if ! command -v npm >/dev/null 2>&1 && [ -d "$AGENTWORKS_NODE_BIN" ]; then export PATH="$AGENTWORKS_NODE_BIN:$PATH"; fi; ` + install
+				env = append(env, "AGENTWORKS_NODE_BIN="+nodeBin)
+			}
+		}
+		return providerSetupCommand{
+			command: "/bin/bash",
+			args:    []string{"-o", "pipefail", "-lc", script},
+			env:     env,
+			method:  method,
+		}, nil
 	}
 	actions, ok := providerSetupCommands[provider]
 	if !ok {
@@ -123,22 +181,25 @@ func providerSetupCommandFor(provider, action string) (providerSetupCommand, err
 type providerSetupSnapshot = apicontract.ProviderSetupSession
 
 type providerSetupSession struct {
-	bindingID   string
-	mu          sync.Mutex
-	id          string
-	provider    string
-	action      string
-	ownerID     string
-	status      string
-	exitCode    *int
-	errMessage  string
-	createdAt   time.Time
-	updatedAt   time.Time
-	terminal    *os.File
-	cancel      context.CancelFunc
-	output      []byte
-	subscribers map[chan []byte]struct{}
-	done        chan struct{}
+	bindingID     string
+	mu            sync.Mutex
+	id            string
+	provider      string
+	action        string
+	installMethod string
+	ownerID       string
+	status        string
+	exitCode      *int
+	errMessage    string
+	createdAt     time.Time
+	updatedAt     time.Time
+	terminal      *os.File
+	pipeReader    io.ReadCloser
+	stdinPipe     io.WriteCloser
+	cancel        context.CancelFunc
+	output        []byte
+	subscribers   map[chan []byte]struct{}
+	done          chan struct{}
 }
 
 func (s *providerSetupSession) userInput(data string) error {
@@ -230,6 +291,23 @@ func (s *providerSetupSession) finish(err error) {
 	}
 	provider := s.provider
 	log.Printf("[PROVIDER_SETUP] session=%s provider=%s action=%s finished status=%s exit_code=%d", s.id, s.provider, s.action, s.status, code)
+	if s.action == "install" {
+		method := s.installMethod
+		if method == "" {
+			method = providerInstallMethod(providerInstallCommand(s.provider))
+		}
+		ok := err == nil
+		reason := "ok"
+		if err != nil {
+			reason = fmt.Sprintf("exit_%d", code)
+			if errors.Is(err, context.DeadlineExceeded) {
+				reason = "timeout"
+			} else if errors.Is(err, context.Canceled) {
+				reason = "canceled"
+			}
+		}
+		log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=%t reason=%s", s.provider, providerInstallHostOS, method, ok, reason)
+	}
 	s.mu.Unlock()
 	invalidateProviderAuthProbe(provider)
 }
@@ -257,12 +335,17 @@ func (s *providerSetupSession) subscribe() ([]byte, <-chan []byte, func()) {
 func (s *providerSetupSession) write(data string) error {
 	s.mu.Lock()
 	terminal := s.terminal
+	stdinPipe := s.stdinPipe
 	running := s.status == "running"
 	s.mu.Unlock()
-	if !running || terminal == nil {
+	if !running || (terminal == nil && stdinPipe == nil) {
 		return errors.New("provider setup is not running")
 	}
-	_, err := io.WriteString(terminal, data)
+	if terminal != nil {
+		_, err := io.WriteString(terminal, data)
+		return err
+	}
+	_, err := io.WriteString(stdinPipe, data)
 	return err
 }
 
@@ -292,7 +375,16 @@ func (s *providerSetupSession) stop() {
 	s.updatedAt = time.Now().UTC()
 	cancel := s.cancel
 	terminal := s.terminal
+	pipeReader := s.pipeReader
+	stdinPipe := s.stdinPipe
 	provider := s.provider
+	if s.action == "install" {
+		method := s.installMethod
+		if method == "" {
+			method = providerInstallMethod(providerInstallCommand(s.provider))
+		}
+		log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=false reason=canceled", s.provider, providerInstallHostOS, method)
+	}
 	for subscriber := range s.subscribers {
 		close(subscriber)
 		delete(s.subscribers, subscriber)
@@ -304,6 +396,12 @@ func (s *providerSetupSession) stop() {
 	}
 	if terminal != nil {
 		_ = terminal.Close()
+	}
+	if pipeReader != nil {
+		_ = pipeReader.Close()
+	}
+	if stdinPipe != nil {
+		_ = stdinPipe.Close()
 	}
 }
 
@@ -350,10 +448,16 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 		cancel()
 	}
 	if err != nil {
+		if action == "install" {
+			log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=false reason=command_unavailable", provider, providerInstallHostOS, providerInstallMethod(providerInstallCommand(provider)))
+		}
 		cleanup()
 		return nil, err
 	}
 	if _, err := exec.LookPath(spec.command); err != nil {
+		if action == "install" {
+			log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=false reason=shell_missing", provider, providerInstallHostOS, spec.method)
+		}
 		cleanup()
 		return nil, fmt.Errorf("required command %q is not available on the server", spec.command)
 	}
@@ -423,25 +527,70 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 	}
 	previousCleanup := cleanup
 	cleanup = func() { previousCleanup(); releaseConfinement() }
-	terminal, err := pty.StartWithSize(command, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+	var (
+		terminal   *os.File
+		pipeReader io.ReadCloser
+		stdinPipe  io.WriteCloser
+		outputSrc  io.Reader
+	)
+	usePipe := spec.noPTY
+	if !usePipe {
+		terminal, err = pty.StartWithSize(command, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
+		if errors.Is(err, pty.ErrUnsupported) {
+			err = nil
+			usePipe = true
+		} else if err == nil {
+			outputSrc = terminal
+		}
+	}
+	if usePipe {
+		pr, pw, pipeErr := os.Pipe()
+		if pipeErr != nil {
+			err = pipeErr
+		} else {
+			command.Stdout = pw
+			command.Stderr = pw
+			if sp, spErr := command.StdinPipe(); spErr == nil {
+				stdinPipe = sp
+			}
+			if startErr := command.Start(); startErr != nil {
+				_ = pr.Close()
+				_ = pw.Close()
+				if stdinPipe != nil {
+					_ = stdinPipe.Close()
+				}
+				err = startErr
+			} else {
+				_ = pw.Close()
+				pipeReader = pr
+				outputSrc = pr
+			}
+		}
+	}
 	if err != nil {
+		if action == "install" {
+			log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=false reason=start_failed", provider, providerInstallHostOS, spec.method)
+		}
 		cancel()
 		cleanup()
 		return nil, fmt.Errorf("start %s %s: %w", provider, action, err)
 	}
 	now := time.Now().UTC()
 	session := &providerSetupSession{bindingID: bindingID,
-		id:          id,
-		provider:    provider,
-		action:      action,
-		ownerID:     ownerID,
-		status:      "running",
-		createdAt:   now,
-		updatedAt:   now,
-		terminal:    terminal,
-		cancel:      cancel,
-		subscribers: make(map[chan []byte]struct{}),
-		done:        make(chan struct{}),
+		id:            id,
+		provider:      provider,
+		action:        action,
+		installMethod: spec.method,
+		ownerID:       ownerID,
+		status:        "running",
+		createdAt:     now,
+		updatedAt:     now,
+		terminal:      terminal,
+		pipeReader:    pipeReader,
+		stdinPipe:     stdinPipe,
+		cancel:        cancel,
+		subscribers:   make(map[chan []byte]struct{}),
+		done:          make(chan struct{}),
 	}
 	m.mu.Lock()
 	m.sessions[id] = session
@@ -450,7 +599,7 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 		defer cleanup()
 		buffer := make([]byte, 32*1024)
 		for {
-			n, readErr := terminal.Read(buffer)
+			n, readErr := outputSrc.Read(buffer)
 			if n > 0 {
 				session.appendOutput(buffer[:n])
 			}
@@ -460,7 +609,15 @@ func (m *providerSetupManager) startWithArgs(ownerID, provider, action string, c
 		}
 		waitErr := command.Wait()
 		cancel()
-		_ = terminal.Close()
+		if terminal != nil {
+			_ = terminal.Close()
+		}
+		if pipeReader != nil {
+			_ = pipeReader.Close()
+		}
+		if stdinPipe != nil {
+			_ = stdinPipe.Close()
+		}
 		session.finish(waitErr)
 		close(session.done)
 		time.AfterFunc(providerSetupRetention, func() { m.remove(id, false) })
@@ -579,7 +736,7 @@ func (api *StreamingAPI) handleStartProviderSetup(w http.ResponseWriter, r *http
 	request.Action = strings.TrimSpace(request.Action)
 	request.WorkspacePath = strings.TrimSpace(request.WorkspacePath)
 	if request.Action == "install" && (!providerInstallAvailable(request.Provider) || request.ConnectionID != "" || request.WorkspacePath != "") {
-		http.Error(w, `{"error":"Install providers from a single-user Mac. Server installations are managed by deployment."}`, http.StatusForbidden)
+		http.Error(w, `{"error":"Install providers from a single-user desktop. Server installations are managed by deployment."}`, http.StatusForbidden)
 		return
 	}
 	var environment []string

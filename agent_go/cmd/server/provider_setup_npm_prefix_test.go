@@ -30,18 +30,18 @@ func TestNPMInstallUsesUserPrefixWhenGlobalNotWritable(t *testing.T) {
 	t.Cleanup(func() { npmGlobalPrefix = original })
 
 	npmGlobalPrefix = func(context.Context) (string, error) { return readOnly, nil }
-	env := npmInstallPrefixEnv("codex-cli", "npm install -g @openai/codex@latest")
+	env := npmInstallPrefixEnv("pi-cli", "npm install -g @earendil-works/pi-coding-agent@latest")
 	want := "NPM_CONFIG_PREFIX=" + filepath.Join(home, ".local")
 	if len(env) != 1 || env[0] != want {
 		t.Fatalf("read-only global prefix: env = %v, want [%s]", env, want)
 	}
 
 	npmGlobalPrefix = func(context.Context) (string, error) { return writable, nil }
-	if env := npmInstallPrefixEnv("codex-cli", "npm install -g @openai/codex@latest"); env != nil {
+	if env := npmInstallPrefixEnv("pi-cli", "npm install -g @earendil-works/pi-coding-agent@latest"); env != nil {
 		t.Fatalf("writable global prefix: env = %v, want npm's own prefix", env)
 	}
 
-	if env := npmInstallPrefixEnv("muse-cli", "curl -fsSL https://example.com/install.sh | bash"); env != nil {
-		t.Fatalf("non-npm installer: env = %v, want none", env)
+	if env := npmInstallPrefixEnv("codex-cli", "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh"); env != nil {
+		t.Fatalf("vendor installer: env = %v, want none", env)
 	}
 }

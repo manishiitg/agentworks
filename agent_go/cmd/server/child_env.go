@@ -1,6 +1,9 @@
 package server
 
-import "os"
+import (
+	"os"
+	"runtime"
+)
 
 // minimalChildEnvBase lists the non-secret variables a spawned child may
 // inherit. Each is carried over only when set in the parent.
@@ -8,6 +11,20 @@ var minimalChildEnvBase = []string{
 	"PATH", "HOME", "TMPDIR", "TEMP", "TMP",
 	"LANG", "LC_ALL", "LC_CTYPE",
 	"TERM", "TZ", "USER", "LOGNAME", "SHELL",
+	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+	"http_proxy", "https_proxy", "no_proxy",
+	"SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS",
+}
+
+// minimalChildEnvWindows lists additional non-secret OS and profile variables
+// required by Windows PowerShell, vendor installers, and npm shims.
+var minimalChildEnvWindows = []string{
+	"USERPROFILE", "APPDATA", "LOCALAPPDATA",
+	"SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "ComSpec", "PATHEXT",
+	"PROGRAMFILES", "ProgramFiles", "PROGRAMFILES(X86)", "ProgramFiles(x86)",
+	"COMMONPROGRAMFILES", "HOMEDRIVE", "HOMEPATH", "PSMODULEPATH", "PSModulePath",
+	"USERNAME", "OS", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS",
 }
 
 // minimalChildEnv builds an explicit environment for a spawned child process:
@@ -16,10 +33,19 @@ var minimalChildEnvBase = []string{
 // credentials stay out of children. Prefer it over cmd.Env = os.Environ()
 // and over leaving cmd.Env nil (which also inherits everything).
 func minimalChildEnv(extra ...string) []string {
-	env := make([]string, 0, len(minimalChildEnvBase)+len(extra))
-	for _, key := range minimalChildEnvBase {
+	keys := minimalChildEnvBase
+	if runtime.GOOS == "windows" {
+		keys = append(append([]string{}, minimalChildEnvBase...), minimalChildEnvWindows...)
+	}
+	env := make([]string, 0, len(keys)+len(extra))
+	seen := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		if seen[key] {
+			continue
+		}
 		if value, ok := os.LookupEnv(key); ok {
 			env = append(env, key+"="+value)
+			seen[key] = true
 		}
 	}
 	return append(env, extra...)
