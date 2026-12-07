@@ -1,5 +1,5 @@
 import { setWindowProjectList } from '../../utils/remoteSessions'
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
@@ -53,10 +53,14 @@ export function WorkspaceProjectsProvider({ children }: { children: ReactNode })
     })
     return () => { disposed = true }
   }, [scope, refresh, canBrowse])
-  // Refresh only if the selected project is missing from the loaded directory
-  // (e.g. just created), not on every switch between known projects.
+  // Refresh once if the selected project is missing from the loaded directory
+  // (e.g. just created), not on every switch between known projects. Once only:
+  // a project that no longer exists reloaded the list many times a second.
+  const retriedMissing = useRef('')
   useEffect(() => {
-    if (canBrowse && crewId && directory?.scope === scope && !directory.error && !directory.crews.some(crew => crew.id === crewId)) {
+    if (canBrowse && crewId && directory?.scope === scope && !directory.error && !directory.crews.some(crew => crew.id === crewId)
+      && retriedMissing.current !== `${scope}|${crewId}`) {
+      retriedMissing.current = `${scope}|${crewId}`
       setRefresh(value => value + 1)
     }
   }, [canBrowse, crewId, directory, scope])

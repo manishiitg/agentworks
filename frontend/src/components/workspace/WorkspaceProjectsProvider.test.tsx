@@ -81,3 +81,23 @@ it('does not refetch the project directory when switching between known projects
     host.remove()
   }
 })
+
+it('reloads the directory only once for a selected project that does not exist', async () => {
+  // A remembered project deleted on the server reloaded the list many times a second.
+  const read = vi.spyOn(agentApi, 'listWorkspaceNavigation').mockResolvedValue({ workspaces: [] })
+  useProductSurfaceStore.setState({ selectedWorkProjectId: 'gone' })
+
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => {
+      root.render(<WorkspaceProjectsProvider><Consumer /></WorkspaceProjectsProvider>)
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+    })
+    expect(read).toHaveBeenCalledTimes(2)
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+})
