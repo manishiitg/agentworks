@@ -67,6 +67,9 @@ type crewTeamDigestView struct {
 	LastPrompt       string                         `json:"last_prompt,omitempty"`
 	Next             string                         `json:"next,omitempty"`
 	ScheduledSkipped bool                           `json:"scheduled_skipped,omitempty"`
+	// ScheduledSkipReason is why a scheduled run was skipped (crewTeamScheduledDigestSkipReason), so a Mac turns its
+	// local schedule off only when the schedule itself is stale, never for a run-now collision.
+	ScheduledSkipReason string `json:"scheduled_skip_reason,omitempty"`
 }
 
 type crewTeamDigestCollectedAgent struct {
@@ -789,6 +792,7 @@ func (api *StreamingAPI) handleCrewTeamDigestRun(w http.ResponseWriter, r *http.
 				project, claims.UserID, reason, req.ScheduleMode, cfg.ScheduleMode, cfg.RunnerUserID, cfg.Enabled)
 			view := api.buildCrewTeamDigestView(r.Context(), t, people, claims.UserID, "")
 			view.ScheduledSkipped = true
+			view.ScheduledSkipReason = reason
 			view.Next = msg
 			externalJSON(w, view)
 			return
@@ -807,6 +811,16 @@ func (api *StreamingAPI) handleCrewTeamDigestRun(w http.ResponseWriter, r *http.
 		view.Next = "Nothing new since the last digest; no agent turn was spent."
 	}
 	externalJSON(w, view)
+}
+
+// crewTeamDigestSkipMeansStaleSchedule: a skipped scheduled digest run means the Mac's local schedule is stale only
+// for these reasons; already_running (a Run now collision) and anything unknown keep it.
+func crewTeamDigestSkipMeansStaleSchedule(reason string) bool {
+	switch reason {
+	case "digest_disabled", "schedule_mode_changed", "not_schedule_owner":
+		return true
+	}
+	return false
 }
 
 func crewTeamScheduledDigestSkipReason(project, actor, reqMode string, cfg crewTeamDigestConfig) (reason, message string) {

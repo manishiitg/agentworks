@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 )
 
 // Protects #5143 third chat level (Summaries only) and Daily team digest job:
@@ -654,5 +655,18 @@ func TestTeamDigestScheduledRunGuard(t *testing.T) {
 	t.Cleanup(func() { crewTeamDigestCancel.Delete(project) })
 	if reason, _ := crewTeamScheduledDigestSkipReason(project, "u-a", "mac", crewTeamDigestConfig{Enabled: true, ScheduleMode: "mac", RunnerUserID: "u-a"}); reason != "already_running" {
 		t.Fatalf("concurrent scheduled run should skip with already_running, got %q", reason)
+	}
+	// Review of ec2c32943a: only a stale schedule turns the Mac's local digest schedule off; a Run now collision
+	// (already_running) or an unknown reason keeps it.
+	for reason, stale := range map[string]bool{"digest_disabled": true, "schedule_mode_changed": true, "not_schedule_owner": true, "already_running": false, "": false} {
+		if got := crewTeamDigestSkipMeansStaleSchedule(reason); got != stale {
+			t.Fatalf("skip reason %q: stale=%t want %t", reason, got, stale)
+		}
+	}
+	// A person's own schedule named like the digest is not the Team's digest; the origin marker decides.
+	own := productschedule.Schedule{Name: crewTeamDigestScheduleName, Messages: []string{"Write my own daily notes."}}
+	team := productschedule.Schedule{Name: "Renamed", Messages: []string{crewTeamDigestSchedulePrompt("Example Team", project)}}
+	if crewTeamDigestScheduleOf(own, project) || !crewTeamDigestScheduleOf(team, project) || crewTeamDigestScheduleOf(team, "other-team") {
+		t.Fatal("the digest schedule must be matched by its origin marker, not its name")
 	}
 }

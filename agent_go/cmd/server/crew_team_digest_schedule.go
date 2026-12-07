@@ -71,7 +71,7 @@ func (api *StreamingAPI) syncCrewTeamDigestSchedule(ctx context.Context, t crewT
 		// Reuse any previously paused online digest schedule when switching back from Mac (#6020).
 		if jobs, jerr := api.projectActions.JobsForUserProject(ctx, owner, online); jerr == nil {
 			for _, job := range jobs {
-				if strings.EqualFold(strings.TrimSpace(job.Schedule.Name), crewTeamDigestScheduleName) {
+				if crewTeamDigestScheduleOf(job.Schedule, t.ProjectID) {
 					existingJobID = projectScheduleJobID(job.Profile.ID, job.ProjectID, job.Schedule.ID)
 					break
 				}
@@ -98,6 +98,22 @@ func (api *StreamingAPI) syncCrewTeamDigestSchedule(ctx context.Context, t crewT
 	return jobID, online, nil
 }
 
+// crewTeamDigestScheduleOf says whether s is the Daily digest schedule for the Team teamProject. It matches the
+// origin marker the digest prompt carries (project="<teamProject>" with digest_op="run"), never the name alone, so a
+// person's own schedule that happens to be called "Daily team digest" is never taken over (review of ec2c32943a).
+func crewTeamDigestScheduleOf(s productschedule.Schedule, teamProject string) bool {
+	if strings.TrimSpace(teamProject) == "" {
+		return false
+	}
+	marker := fmt.Sprintf("project=\"%s\"", teamProject)
+	for _, m := range s.Messages {
+		if strings.Contains(m, marker) && strings.Contains(m, "digest_op=\"run\"") {
+			return true
+		}
+	}
+	return false
+}
+
 // syncLocalMacCrewTeamDigestSchedule keeps one normal local schedule ("Daily team digest") in this Mac project in
 // step with the Team's saved digest config. When schedule_mode=mac and enabled=true it creates or updates the local
 // schedule; when paused or switched to online it disables any existing local digest schedule so it never runs twice.
@@ -109,13 +125,17 @@ func (api *StreamingAPI) syncLocalMacCrewTeamDigestSchedule(ctx context.Context,
 	jobs, _ := api.projectActions.JobsForUserProject(ctx, userID, localProject)
 	var existingID string
 	for _, job := range jobs {
-		if strings.EqualFold(strings.TrimSpace(job.Schedule.Name), crewTeamDigestScheduleName) {
+		if crewTeamDigestScheduleOf(job.Schedule, teamProject) {
 			existingID = projectScheduleJobID(job.Profile.ID, job.ProjectID, job.Schedule.ID)
 			break
 		}
 	}
 	if !wantEnabled && existingID == "" {
 		return "", nil
+	}
+	// The prompt names the Team; callers that only know the Team's project ID pass "" (review of 154a7bda4c).
+	if teamName = strings.TrimSpace(teamName); teamName == "" || teamName == teamProject || teamName == localProject {
+		teamName = firstNonEmptyTrimmed(crewProjectDisplayName(ctx, localProject), teamName)
 	}
 	message := crewTeamDigestSchedulePrompt(teamName, teamProject)
 	apply := func(s *productschedule.Schedule) {
@@ -181,7 +201,7 @@ func (api *StreamingAPI) handleCrewTeamMacDigestSchedule(w http.ResponseWriter, 
 		externalError(w, http.StatusConflict, "digest_schedule", err.Error())
 		return
 	}
-	teamName := firstNonEmptyTrimmed(meta.TeamName, localProject)
+	teamName := strings.TrimSpace(meta.TeamName)
 	if _, serr := api.syncLocalMacCrewTeamDigestSchedule(r.Context(), localClaims.UserID, localProject, binding.PeerProjectID, teamName, saved); serr != nil {
 		log.Printf("[TEAM_DIGEST] local_project=%s project=%s event=mac_schedule_refused reason=local_sync_failed error=%q", localProject, binding.PeerProjectID, serr.Error())
 		externalError(w, http.StatusConflict, "digest_schedule", serr.Error())

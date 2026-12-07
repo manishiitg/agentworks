@@ -71,6 +71,7 @@ func (api *StreamingAPI) handleCrewTeamOnlineSchedules(w http.ResponseWriter, r 
 				logOnChange("team_schedules_skip|"+project+"|"+onlineID+"|load_failed", "[TEAM_SCHEDULES] project=%s online_project=%s schedule=- viewer=%s event=project_skipped reason=load_failed", project, onlineID, viewer)
 				continue
 			}
+			hidden := 0
 			for _, job := range jobs {
 				if job.ProjectID != onlineID || job.WatcherSource != nil || job.Schedule.Condition != nil {
 					continue
@@ -78,6 +79,10 @@ func (api *StreamingAPI) handleCrewTeamOnlineSchedules(w http.ResponseWriter, r 
 				// Respect personal RunAs schedules belonging to another teammate.
 				runAs := strings.TrimSpace(job.Schedule.RunAs)
 				if runAs != "" && runAs != onlineOwner && runAs != claims.UserID {
+					continue
+				}
+				if !crewTeamOnlineScheduleChatShared(t, onlineID, onlineOwner, claims.UserID, job.Schedule) {
+					hidden++
 					continue
 				}
 				eff := job.Effective()
@@ -125,6 +130,9 @@ func (api *StreamingAPI) handleCrewTeamOnlineSchedules(w http.ResponseWriter, r 
 					CanRun:          canRun,
 					RefusalReason:   refusalReason,
 				})
+			}
+			if hidden > 0 {
+				logOnChange("team_schedules_filtered|"+project+"|"+onlineID+"|"+viewer, "[CREW_TEAM] project=%s event=online_schedules_filtered online_project=%s viewer=%s hidden=%d reason=chat_not_shared", project, onlineID, viewer, hidden)
 			}
 		}
 	}
@@ -231,6 +239,12 @@ func (api *StreamingAPI) handleCrewTeamOnlineScheduleRun(w http.ResponseWriter, 
 	if matched == nil {
 		log.Printf("[TEAM_SCHEDULES] project=%s online_project=%s schedule=%s viewer=%s event=run_refused reason=schedule_not_found", project, onlineProject, scheduleID, viewer)
 		externalErrorWithReason(w, http.StatusNotFound, "schedule_not_found", "schedule_not_found", "That schedule was not found in the linked online project.")
+		return
+	}
+	// A schedule in a chat not shared with the viewer is not theirs to see or run (review of #6041).
+	if !crewTeamOnlineScheduleChatShared(t, onlineProject, onlineOwner, claims.UserID, matched.Schedule) {
+		log.Printf("[TEAM_SCHEDULES] project=%s online_project=%s schedule=%s viewer=%s event=run_refused reason=chat_not_shared", project, onlineProject, scheduleID, viewer)
+		externalErrorWithReason(w, http.StatusNotFound, "schedule_not_found", "chat_not_shared", "That schedule was not found in the linked online project.")
 		return
 	}
 
@@ -394,4 +408,27 @@ func teamOnlineScheduleCadence(s productschedule.Schedule) string {
 		return "One-time"
 	}
 	return "Manual"
+}
+
+// crewTeamOnlineScheduleChatShared says whether viewer may see and run a schedule of online project onlineID linked
+// to Team t (review of #6041). Workflow schedules are listed for everyone (only the owner may run them, #6094). A chat
+// schedule is the viewer's own, or the online project's builders', or it runs in a chat shared with the viewer: as
+// the project's own record has that chat (#6102), else as the Team's row for it. A chat neither has is not shared.
+func crewTeamOnlineScheduleChatShared(t crewTeam, onlineID, onlineOwner, viewer string, s productschedule.Schedule) bool {
+	if strings.TrimSpace(s.WorkflowID) != "" {
+		return true
+	}
+	maker := firstNonEmptyTrimmed(s.RunAs, onlineOwner)
+	if viewer == "" {
+		return false
+	}
+	if maker == viewer || crewServerProjectBuilder(onlineID, viewer) {
+		return true
+	}
+	key := firstNonEmptyTrimmed(s.ChatKey, macDefaultTab)
+	a, ok := crewTeamProjectRecordAgent(onlineID, maker, key)
+	if !ok {
+		a, ok = t.registeredAgent(crewTeamProjectMakerID(onlineID, maker), key)
+	}
+	return ok && a.InTeam && a.Rule.chosen(viewer)
 }
