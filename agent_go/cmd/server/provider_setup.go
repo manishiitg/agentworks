@@ -144,9 +144,13 @@ func providerSetupCommandFor(provider, action string) (providerSetupCommand, err
 			}
 		}
 		if providerInstallHostOS == "windows" {
+			// Put %SystemRoot%\System32 ahead of Git Bash / MSYS2 /usr/bin on PATH so
+			// vendor installers (such as Codex's install.ps1) invoke Windows' native
+			// bsdtar (System32\tar.exe) instead of GNU tar, which rejects C:\ paths.
+			script := `$sr = if ($env:SystemRoot) { $env:SystemRoot } elseif ($env:WINDIR) { $env:WINDIR } else { 'C:\Windows' }; $sys32 = Join-Path $sr 'System32'; if (Test-Path -LiteralPath $sys32) { $env:Path = "$sys32;$env:Path" }; ` + install
 			return providerSetupCommand{
 				command: windowsPowerShellExecutable(),
-				args:    []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", install},
+				args:    []string{"-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script},
 				noPTY:   true,
 				method:  method,
 			}, nil
