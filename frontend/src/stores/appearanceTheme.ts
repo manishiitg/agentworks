@@ -31,6 +31,8 @@ export interface AppearanceImage {asset_id:string;fit:'cover'|'contain'|'tile';p
 export interface AppearanceTheme {
   name: string
   mode: AppearanceProfile
+  /** Match system: show light or dark as the computer is set; mode is the fallback (#6140). */
+  follow_system?: boolean
   interface_font: string
   code_font: string
   interface_size: number
@@ -56,6 +58,10 @@ export interface AppearanceDocument { current: AppearanceTheme; saved: Appearanc
 /** The HTTP read; `preview` is an agent's temporary look, shown only on the theme preview page. */
 export type AppearanceRead = AppearanceDocument & { preview?: AppearanceTheme | null }
 export const defaultAppearance = (): AppearanceTheme => ({ name: 'Default', mode: 'dark', interface_font: 'system', code_font: 'system-mono', interface_size: 14, code_size: 12, colors: {}, css: '', materials: {} })
+/** The computer's light or dark setting (the Mac app's window follows it while Match system is on). */
+export const systemMode = (): AppearanceProfile => typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+/** The mode a theme shows now: the computer's for Match system, otherwise its own. */
+export const resolvedMode = (theme: AppearanceTheme): AppearanceProfile => theme.follow_system ? systemMode() : theme.mode
 export const interfaceFontFamily = (id: string) => INTERFACE_FONTS.find(font => font.id === id)?.family ?? INTERFACE_FONTS[0].family
 export const codeFontFamily = (id: string) => CODE_FONTS.find(font => font.id === id)?.family ?? APPLE_MONO_FONT
 

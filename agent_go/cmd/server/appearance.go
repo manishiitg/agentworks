@@ -25,8 +25,10 @@ import (
 
 // One personal document, shared by Settings and tools; no project/target selector.
 type appearanceTheme struct {
-	Name             string                       `json:"name"`
-	Mode             string                       `json:"mode"`
+	Name string `json:"name"`
+	Mode string `json:"mode"`
+	// FollowSystem shows light or dark to match the computer's setting (Match system); Mode is the fallback (#6140).
+	FollowSystem     bool                         `json:"follow_system,omitempty"`
 	InterfaceFont    string                       `json:"interface_font"`
 	CodeFont         string                       `json:"code_font"`
 	InterfaceSize    int                          `json:"interface_size"`
@@ -222,6 +224,7 @@ func appearanceGuide() map[string]any {
 		"chat":              map[string]any{"styles": []string{"bubble", "plain", "card"}, "fields": "user_style and assistant_style independently; spacing_px 0–32; reading_width_px 480–1600 responsive maximum, chat:null restores normal full width", "colors": "colors.light/dark.user_background, user_foreground, assistant_background, assistant_foreground", "coverage": "Core live and saved transcript message bodies. Receipts, actions, tool controls and authored documents retain their behavior."},
 		"layout":            map[string]any{"density": []string{"compact", "normal", "roomy"}, "sidebar_width_px": "220–360; desktop default, still manually resizable", "right_panel_open": "true/false default for the work workspace, still manually toggleable; saved workspace return and explicit panel links take precedence", "text_size": "Use existing interface_size 12–20, not another size field", "clear": "layout:null restores app defaults"},
 		"background_video":  map[string]any{"url": "Direct HTTPS MP4/WebM, or omit URL and use an own imported asset_id", "dim": "0.35–0.95", "playback_rate": "0.25–1; muted looping playback, hidden pause, reduced-motion still frame", "clear": "background_video:null", "mac_import": "mac_wallpapers → import_mac_wallpaper(wallpaper_id); own local OS account only, returns personal asset_id without applying"},
+		"follow_system":     "true shows light or dark as the person's computer is set (Match system), live; mode stays the fallback. Light or Dark sets false.",
 		"fonts":             appearanceInterfaceFonts,
 		"code_fonts":        appearanceCodeFonts,
 		"colour_roles":      appearanceRoles,
@@ -661,7 +664,7 @@ func (api *StreamingAPI) appearanceResponse(w http.ResponseWriter, r *http.Reque
 		if forTool {
 			source = "tool"
 		}
-		log.Printf("[APPEARANCE_CSS] event=saved operation=%s theme=%q saved_before=%d saved_after=%d recovered=%d actor=%s session=%s via=%s", request.Operation, themeName, savedBefore, len(doc.Saved), recovered, logUsernameForUserID(user), firstNonEmptyTrimmed(r.Header.Get("X-Session-ID"), "-"), source)
+		log.Printf("[APPEARANCE_CSS] event=saved operation=%s theme=%q mode=%s follow_system=%t saved_before=%d saved_after=%d recovered=%d actor=%s session=%s via=%s", request.Operation, themeName, doc.Current.Mode, doc.Current.FollowSystem, savedBefore, len(doc.Saved), recovered, logUsernameForUserID(user), firstNonEmptyTrimmed(r.Header.Get("X-Session-ID"), "-"), source)
 		livefeed.Default.PublishToUser(livefeed.Appearance, user, "")
 	}
 	preview := state.activePreview(time.Now())
@@ -708,7 +711,7 @@ func (api *StreamingAPI) appearanceResponse(w http.ResponseWriter, r *http.Reque
 			if len(changed) == 0 {
 				summary = "No appearance settings changed. The actual appearance has not been visually checked."
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"summary": summary, "current": map[string]string{"name": doc.Current.Name, "mode": doc.Current.Mode}, "changed_fields": changed})
+			_ = json.NewEncoder(w).Encode(map[string]any{"summary": summary, "current": map[string]any{"name": doc.Current.Name, "mode": doc.Current.Mode, "follow_system": doc.Current.FollowSystem}, "changed_fields": changed})
 		}
 		return
 	}

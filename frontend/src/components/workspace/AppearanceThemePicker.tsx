@@ -1,5 +1,5 @@
-import { Check, ChevronDown, Moon, Sun, Trash2 } from 'lucide-react'
-import { defaultAppearance, INTERFACE_FONTS, type AppearanceTheme } from '../../stores/appearanceTheme'
+import { Check, ChevronDown, Monitor, Moon, Sun, Trash2 } from 'lucide-react'
+import { defaultAppearance, INTERFACE_FONTS, systemMode, type AppearanceTheme } from '../../stores/appearanceTheme'
 import { useAppearanceStore } from '../../stores/useAppearanceStore'
 
 function themeSwatch(theme: AppearanceTheme): { bg: string; accent: string } {
@@ -20,22 +20,27 @@ export function AppearanceThemePicker({ menu = false }: { menu?: boolean }) {
   const semantics = (selected: boolean) => menu ? { role: 'menuitemradio' as const, 'aria-checked': selected } : { 'aria-pressed': selected }
 
   return <div role="group" aria-label="Themes" className="space-y-2.5">
-    <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
-      {(['light', 'dark'] as const).map(mode => {
-        const selected = current.name === 'Default' && current.mode === mode
-        const Icon = mode === 'light' ? Sun : Moon
+    <div className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
+      {(['light', 'dark', 'system'] as const).map(choice => {
+        // Match system shows the computer's light or dark (#6140); Light and Dark stay fixed.
+        const follow = choice === 'system'
+        const mode = follow ? systemMode() : choice
+        const selected = current.name === 'Default' && (follow ? !!current.follow_system : !current.follow_system && current.mode === choice)
+        const Icon = choice === 'light' ? Sun : choice === 'dark' ? Moon : Monitor
+        const label = choice === 'light' ? 'Light' : choice === 'dark' ? 'Dark' : menu ? 'System' : 'Match system'
         return <button
-          key={mode}
+          key={choice}
           type="button"
           {...semantics(selected)}
           disabled={saving}
+          title={follow ? 'Light or dark, as your computer is set' : undefined}
           onClick={() => void change('apply', current.name === 'Default'
-            ? { ...defaultAppearance(), mode, interface_font: current.interface_font, interface_size: current.interface_size, code_font: current.code_font, code_size: current.code_size }
-            : { ...defaultAppearance(), mode })}
+            ? { ...defaultAppearance(), mode, follow_system: follow, interface_font: current.interface_font, interface_size: current.interface_size, code_font: current.code_font, code_size: current.code_size }
+            : { ...defaultAppearance(), mode, follow_system: follow })}
           className={`flex h-7 max-md:h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? 'bg-card font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
         >
           <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-          <span>{mode === 'light' ? 'Light' : 'Dark'}</span>
+          <span className="truncate">{label}</span>
         </button>
       })}
     </div>

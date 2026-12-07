@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import api from '../services/api'
-import { defaultAppearance, readTheme, type AppearanceDocument, type AppearanceRead, type AppearanceProfile, type AppearanceTheme } from './appearanceTheme'
+import { defaultAppearance, readTheme, resolvedMode, systemMode, type AppearanceDocument, type AppearanceRead, type AppearanceProfile, type AppearanceTheme } from './appearanceTheme'
 export { APPLE_MONO_FONT, codeFontFamily } from './appearanceTheme'
 export type { AppearanceProfile } from './appearanceTheme'
 
@@ -38,7 +38,7 @@ export const shownMode = (state: Pick<State, 'display' | 'profile'>) => state.di
 export const useAppearanceStore = create<State>((set, get) => ({
   current: defaultAppearance(), saved: [], profile: 'dark', preview: null, display: null, background: null, scope: '', loaded: false, loadedAt: 0, saving: false, error: '',
   resetScope: scope => { requestVersion++; inFlightLoad = null; set({ scope, current: defaultAppearance(), saved: [], preview: null, display: null, profile: 'dark', loaded: false, loadedAt: 0, saving: false, error: '', guide: undefined }) },
-  setPreview: preview => set({ preview, profile: (preview ?? get().current).mode, error: '' }),
+  setPreview: preview => set({ preview, profile: resolvedMode(preview ?? get().current), error: '' }),
   setDisplay: display => set({ display }),
   setBackground: background => {
     const now = get().background
@@ -47,7 +47,7 @@ export const useAppearanceStore = create<State>((set, get) => ({
   setProfile: profile => {
     const preview = get().preview
     if (preview) { get().setPreview({ ...preview, mode: profile }); return }
-    void get().change('apply', { ...get().current, mode: profile })
+    void get().change('apply', { ...get().current, mode: profile, follow_system: false })
   },
   load: async (scope, options) => {
     if (get().preview || get().saving) return
@@ -59,7 +59,7 @@ export const useAppearanceStore = create<State>((set, get) => ({
         const { data } = await api.get<AppearanceDocument>('/api/appearance', { skipSessionContext: true })
         if (get().scope !== scope || requestVersion !== version || get().preview || get().saving) return
         const { current, saved, guide } = readDocument(data)
-        set({ current, saved, guide, profile: current.mode, loaded: true, loadedAt: Date.now(), error: '' })
+        set({ current, saved, guide, profile: resolvedMode(current), loaded: true, loadedAt: Date.now(), error: '' })
       } catch { if (get().scope === scope && requestVersion === version) set({ error: 'Could not load your appearance. The server may need an update; try again.', loaded: false }) }
       finally { if (inFlightLoad?.version === version) inFlightLoad = null }
     })()
@@ -72,19 +72,29 @@ export const useAppearanceStore = create<State>((set, get) => ({
     const version = ++requestVersion
     if (theme) {
       const preview = { ...(replace ? defaultAppearance() : get().current), ...theme }
-      set({ preview, profile: preview.mode })
+      set({ preview, profile: resolvedMode(preview) })
     }
     set({ saving: true, error: '' })
     try {
       const { data } = await api.put<AppearanceDocument>('/api/appearance', { operation, ...(theme ? { theme, replace } : {}), ...(name ? { name } : {}) }, { skipSessionContext: true })
       if (get().scope !== scope || requestVersion !== version) return false
       const { current, saved, guide } = readDocument(data)
-      set({ current, saved, guide, profile: current.mode, preview: null, loaded: true, loadedAt: Date.now(), saving: false })
+      set({ current, saved, guide, profile: resolvedMode(current), preview: null, loaded: true, loadedAt: Date.now(), saving: false })
       return true
     } catch {
       // The look goes back to the saved one, so later changes (a teammate's agent's, or a retry) are not blocked by a stale preview.
-      if (get().scope === scope && requestVersion === version) set({ saving: false, preview: null, profile: get().current.mode, error: 'Appearance was not saved, so your previous look is back. Try again.' })
+      if (get().scope === scope && requestVersion === version) set({ saving: false, preview: null, profile: resolvedMode(get().current), error: 'Appearance was not saved, so your previous look is back. Try again.' })
       return false
     }
   },
 }))
+
+// Match system: when the computer switches light or dark, the shown look follows at once, without a reload (#6140).
+if (typeof window !== 'undefined' && window.matchMedia) {
+  window.matchMedia('(prefers-color-scheme: light)').addEventListener?.('change', () => {
+    const state = useAppearanceStore.getState()
+    if (!(state.preview ?? state.current).follow_system) return
+    const profile = systemMode()
+    if (state.profile !== profile) useAppearanceStore.setState({ profile })
+  })
+}

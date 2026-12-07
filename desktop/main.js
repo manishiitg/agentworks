@@ -93,8 +93,14 @@ function parseNonNegativeIntegerEnv(name, fallback) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
-// Enforce dark mode for system UI (title bar, context menus)
+// The window's own light or dark (title bar, context menus) starts dark, the default look, then follows the person's
+// look: 'system' for Match system, which also makes the page see the Mac's setting (#6140).
 nativeTheme.themeSource = 'dark';
+ipcMain.on('set-native-theme', (_event, source) => {
+  if (!['system', 'light', 'dark'].includes(source) || nativeTheme.themeSource === source) return;
+  nativeTheme.themeSource = source;
+  console.log(`[APPEARANCE] event=native_theme source=${source} shown=${nativeTheme.shouldUseDarkColors ? 'dark' : 'light'}`);
+});
 
 // GUI-launched Mac apps inherit a minimal PATH (no Homebrew, no nvm, no ~/.local/bin),
 // so spawned tools like `claude`, `npx`, etc. are not found. Resolve PATH from the user's
