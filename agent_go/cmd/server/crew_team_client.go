@@ -564,7 +564,7 @@ func syncCrewTeamRound(ctx context.Context, owner string, c desktopConnection, d
 				b.Project, b.Client, plan.mode(), plan.watched, scan.stated, scan.names, scan.reused, scan.readFiles, scan.readBytes, scan.unstable, len(scan.changes), chunks, time.Since(started).Milliseconds(), crewTeamFallbackCopies.Load())
 		} else if !plan.idle() {
 			// A round that found nothing to send is written only when it changes (PLAT-746-2041: ~14 lines/min).
-			logOnChange("team_local_round|"+b.Project+"|"+b.Client, "[CREW_TEAM_LOCAL] project=%s client=%s event=round scan=%s watched=%d changes=0", b.Project, b.Client, plan.mode(), plan.watched)
+			logOnChangeEvery("team_local_round|"+b.Project+"|"+b.Client, logOnChangeSteady, "[CREW_TEAM_LOCAL] project=%s client=%s event=round scan=%s watched=%d changes=0", b.Project, b.Client, plan.mode(), plan.watched)
 		}
 		if e != nil {
 			return crewTeamStep("scan", e)
@@ -653,7 +653,8 @@ func syncCrewTeamRound(ctx context.Context, owner string, c desktopConnection, d
 	b.Error = ""
 	b.LastSynced = time.Now().UTC().Format(time.RFC3339Nano)
 	// Every sync round reconciles; an unchanged result is logged on change only (log_on_change.go).
-	logOnChange("crew_team_local|reconciled|"+b.Project+"|"+b.Client, "[CREW_TEAM_LOCAL] project=%s client=%s event=reconciled status=%s files=%d revision=%d", b.Project, b.Client, b.Status, len(b.Files), b.Revision)
+	// The revision moves whenever a teammate saves; an up-to-date reconcile is logged on status or file-count change only.
+	logOnChangeEvery("crew_team_local|reconciled|"+b.Project+"|"+b.Client, logOnChangeSteady, "[CREW_TEAM_LOCAL] project=%s client=%s event=reconciled status=%s files=%d", b.Project, b.Client, b.Status, len(b.Files))
 	return saveCrewTeamLocal(dir, *b)
 }
 

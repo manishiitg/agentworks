@@ -489,7 +489,12 @@ func crewTeamPresenceNote(project, person string, mine bool, a crewTeamAgent) {
 	}
 	// The maker keeps seeing their own old wait (crewTeamLiveActivity), so their view is tracked apart.
 	key := project + "\x00" + firstNonEmptyTrimmed(a.ID, a.ChatKey) + "\x00" + strconv.FormatBool(mine)
-	state := firstNonEmptyTrimmed(a.Activity, "idle") + "/" + source
+	// Idle is one state whatever its source: a Mac flapping between off and on kept re-logging idle/mac_off and
+	// idle/mac_relay for every agent (log check 7 Dec). Working and waiting still log their source.
+	state := firstNonEmptyTrimmed(a.Activity, "idle")
+	if state != "idle" {
+		state += "/" + source
+	}
 	if last, ok := crewTeamPresenceLast.Swap(key, state); ok && last == state {
 		return
 	}
