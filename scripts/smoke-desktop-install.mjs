@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   httpRequest,
@@ -17,6 +18,7 @@ import {
 } from './lib/desktop-smoke.mjs';
 
 const require = createRequire(import.meta.url);
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const { normalizeEditorUrl, jetbrainsCommand } = require('../desktop/lib/editorOpen');
 const { CLI_MODULE_MARKER, bundledCLITarget } = require('../desktop/lib/nativeAutoSetup');
 
@@ -220,6 +222,130 @@ function verifyTray(userDataDir, combinedOutput) {
   console.log(`[SMOKE] tray ok log="${expected}"`);
 }
 
+function verifyClaudeSDKBridgeLoad(exePath, userDataDir) {
+  const resourcesDir = path.join(path.dirname(exePath), 'resources');
+  const agentBin = path.join(resourcesDir, process.platform === 'win32' ? 'agent-server.exe' : 'agent-server');
+  const agentBytes = fs.readFileSync(agentBin);
+  for (const marker of ['AGENTWORKS_CLI_LAUNCH', '@anthropic-ai/claude-agent-sdk', 'sdk_failure']) {
+    assert.ok(
+      agentBytes.includes(Buffer.from(marker, 'utf8')),
+      `Packaged ${agentBin} is missing embedded Claude SDK marker "${marker}"`,
+    );
+  }
+
+  // Confirm agent-server extracted coding-sdks.cjs into the writable userData state dir
+  // (never next to the installed binary or read-only AppImage mount) and that it validates
+  // a local ESM sdk.mjs entry cleanly without network or login.
+  const sdkInstaller = path.join(userDataDir, 'state', 'coding-sdks', 'coding-sdks.cjs');
+  assert.ok(fs.existsSync(sdkInstaller), `coding-sdks.cjs was not extracted to writable state dir: ${sdkInstaller}`);
+
+  const bridgePath = path.join(REPO_ROOT, 'multi-llm-provider-go', 'pkg', 'adapters', 'claudecode', 'claude_sdk_bridge.cjs');
+  assert.ok(fs.existsSync(bridgePath), `Claude SDK bridge script missing: ${bridgePath}`);
+
+  const probeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-claude-bridge-smoke-'));
+  try {
+    const okSdk = path.join(probeDir, 'sdk-ok.mjs');
+    fs.writeFileSync(okSdk, `export function query({ prompt }) {
+  const iter = (async function* () {
+    const first = await prompt.next();
+    yield { type: 'system', subtype: 'init', session_id: 'smoke-session' };
+    yield { type: 'result', result: 'bridge-ok', user_message_uuids: [first.value.uuid] };
+  })();
+  iter.close = () => {};
+  return iter;
+}
+`, 'utf8');
+
+    const checkSdk = spawnSync(
+      process.execPath,
+      [sdkInstaller, '--prefix', path.join(probeDir, 'prefix'), '--provider', 'claude-code', '--check-only'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, CLAUDE_AGENT_SDK_PATH: okSdk },
+        timeout: 30000,
+        windowsHide: true,
+      },
+    );
+    assert.equal(
+      checkSdk.status,
+      0,
+      `Extracted coding-sdks.cjs check failed (status=${checkSdk.status}): stdout=${checkSdk.stdout} stderr=${checkSdk.stderr}`,
+    );
+    const sdkReport = JSON.parse(checkSdk.stdout);
+    assert.ok(Array.isArray(sdkReport.ready) && sdkReport.ready.includes('Claude'), `Unexpected coding-sdks report: ${checkSdk.stdout}`);
+
+    // Boot claude_sdk_bridge.cjs with the stub ESM SDK and verify a turn completes cleanly.
+    const okRun = spawnSync(
+      process.execPath,
+      [bridgePath, okSdk, 'unused'],
+      {
+        input: JSON.stringify({ type: 'prompt', text: 'smoke ping' }) + '\n',
+        encoding: 'utf8',
+        env: { ...process.env, AGENTWORKS_CLI_LAUNCH: '' },
+        timeout: 15000,
+        windowsHide: true,
+      },
+    );
+    assert.equal(
+      okRun.status,
+      0,
+      `claude_sdk_bridge.cjs failed to load/run stub SDK (status=${okRun.status}): stdout=${okRun.stdout} stderr=${okRun.stderr}`,
+    );
+    const okEvents = okRun.stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const okResult = okEvents.find((ev) => ev.type === 'result');
+    assert.equal(okResult?.result, 'bridge-ok', `Unexpected bridge result event: ${okRun.stdout}`);
+
+    // Verify thrown SDK errors emit structured sdk_failure telemetry (not blind "Error").
+    const failSdk = path.join(probeDir, 'sdk-fail.mjs');
+    fs.writeFileSync(failSdk, `export function query() {
+  const err = new Error('stub launch failed');
+  err.code = 'SMOKE_ERR';
+  throw err;
+}
+`, 'utf8');
+    const failRun = spawnSync(
+      process.execPath,
+      [bridgePath, failSdk, 'unused'],
+      {
+        input: JSON.stringify({ type: 'prompt', text: 'smoke ping' }) + '\n',
+        encoding: 'utf8',
+        env: { ...process.env, AGENTWORKS_CLI_LAUNCH: '' },
+        timeout: 15000,
+        windowsHide: true,
+      },
+    );
+    assert.equal(failRun.status, 1, `Expected failing bridge to exit 1, got ${failRun.status}`);
+    const failEvents = failRun.stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const failResult = failEvents.find((ev) => ev.type === 'result');
+    assert.equal(failResult?.is_error, true, `Expected error result event: ${failRun.stdout}`);
+    assert.equal(failResult?.sdk_failure?.code, 'SMOKE_ERR', `Expected sdk_failure.code=SMOKE_ERR: ${failRun.stdout}`);
+    assert.equal(failResult?.sdk_failure?.message, 'stub launch failed', `Expected sdk_failure.message: ${failRun.stdout}`);
+
+    // On Linux, also log whether packaged video-studio-landlock-runner works both bare and with
+    // ShellWrap (which requires unprivileged user namespaces) so host capability is visible in CI logs.
+    if (process.platform === 'linux') {
+      const runner = path.join(resourcesDir, 'bin', 'video-studio-landlock-runner');
+      const runProbe = (policy) => {
+        const cfg = path.join(probeDir, `landlock-${Math.random().toString(16).slice(2)}.json`);
+        fs.writeFileSync(cfg, JSON.stringify(policy), { mode: 0o600 });
+        return spawnSync(runner, ['--config', cfg, '--', '/bin/true'], { encoding: 'utf8', timeout: 10000 });
+      };
+      const bare = runProbe({ work_dir: probeDir });
+      const wrapped = runProbe({
+        work_dir: probeDir,
+        shell_wrap: { inner: { work_dir: probeDir } },
+      });
+      console.log(
+        `[SMOKE] landlock_runner_probe bare_exit=${bare.status} shell_wrap_exit=${wrapped.status} shell_wrap_stderr=${JSON.stringify((wrapped.stderr || '').trim().slice(0, 200))}`,
+      );
+    }
+
+    console.log(`[SMOKE] claude_sdk_bridge ok platform=${process.platform} node=${process.version}`);
+  } finally {
+    try { fs.rmSync(probeDir, { recursive: true, force: true }); } catch {}
+  }
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   verifyInstalledResources(args.exe);
@@ -301,6 +427,7 @@ async function main() {
     verifyVaultStateAndACLs(userDataDir);
     await verifyOpenInEditor(agentPort, repoDir);
     verifyInstalledCLIAndLocalTransport(args.exe, cliTarget, stubContent);
+    verifyClaudeSDKBridgeLoad(args.exe, userDataDir);
     verifyTray(userDataDir, combinedOutput);
     console.log(`[SMOKE] ALL CHECKS PASSED platform=${process.platform}`);
   } catch (err) {
