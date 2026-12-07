@@ -37,6 +37,7 @@ export function TeamHubSidebar({
   onSelectTab: (tab: CrewTeamSection) => void
   onRefusalNote: (note: string) => void
 }) {
+  const customFolder = sharedFolder && sharedFolder !== 'team' ? sharedFolder : ''
   const [expandAgents, setExpandAgents] = useState(false)
   const [expandSchedules, setExpandSchedules] = useState(false)
   const [schedulesData, setSchedulesData] = useState<TeamOnlineSchedulesView | null>(null)
@@ -585,10 +586,11 @@ export function TeamHubSidebar({
             Open in Files
           </button>
         </div>
-        <p className="text-[11px] text-muted-foreground">
-          <code>{sharedFolder || 'team/'}</code>
-          {syncLine ? ` · ${syncLine}` : ''}
-        </p>
+        {/* The default team/ folder is not named (owner, 7 Dec); a folder the Team chose still is. */}
+        {(customFolder || syncLine) && <p className="text-[11px] text-muted-foreground">
+          {customFolder && <code>{customFolder}/</code>}
+          {customFolder && syncLine ? ' · ' : ''}{syncLine}
+        </p>}
       </section>
     </div>
   )
