@@ -18,6 +18,9 @@ it('describes Claude, Codex and unknown tool steps in plain words', () => {
     [{ name: 'mcp__api-bridge__wait_for_background_tasks' }, 'Waited for a background command'],
     [{ name: 'BashOutput', args: '{"bash_id":"b1"}' }, 'Waited for a background command'],
     [{ name: 'KillShell', args: '{"shell_id":"b1"}' }, 'Stopped a background command'],
+    // Codex's exec tool is a script calling its real tools; the step is the first real one.
+    [{ name: 'exec', args: 'text(await tools.write_stdin({session_id:1,chars:""}));\ntext(await tools.exec_command({max_output_tokens:900,cmd:"git status --short",workdir:"/repo"}));' }, 'Ran git status --short'],
+    [{ name: 'exec', args: 'text(await tools.apply_patch("*** Begin Patch\\n*** Update File: src/a.ts\\n*** End Patch"));' }, 'Edited a.ts'],
   ]
   for (const [input, line] of cases) expect(describeToolStep(input).done).toBe(line)
 })

@@ -8,38 +8,84 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { AskToPairButton } from './PairButton'
 import { WorkContextChip } from './WorkContextChip'
+import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
+import { LoadingIndicator } from '../../components/ui/LoadingIndicator'
+import { describeToolStep } from '../../utils/describeToolStep'
+import { formatToolCallArguments, formatToolCallResult } from '../../utils/toolCallFormatting'
 import { teamRequest, teamFailure, useTeamTab, type TeamTarget, type TeamDigestView } from './teamApi'
 import type { TerminalConversationSelection } from './terminalConversationSelection'
 
 type Message = { native_message_id?: string; Role: string; Parts: { Text: string }[]; tool_id?: string; tool_name?: string; tool_phase?: 'call' | 'result' }
 const LOAD_TIMEOUT_MS = 25_000
 
-/** The native display projection is already admitted/redacted by the server.
- * Markdown is untrusted, and tool records are closed disclosures, never actions. */
-function NativeMessages({ messages, name }: { messages: Message[]; name: string }) {
-  const rows: { message: Message; result?: Message }[] = []
-  const tools = new Map<string, typeof rows[number]>()
-  for (const message of messages) {
-    if (message.Role === 'tool' && message.tool_id) {
-      const previous = tools.get(message.tool_id)
-      if (message.tool_phase === 'result' && previous) { previous.result = message; continue }
-      const row = { message }; rows.push(row); tools.set(message.tool_id, row)
-    } else rows.push({ message })
+const textOf = (message?: Message) => message ? message.Parts.map(part => part.Text).join('\n\n') : ''
+const isPerson = (message: Message) => message.Role === 'human' || message.Role === 'user'
+
+/** Codex returns some tool output as a list of text blocks; show their text. */
+function resultText(raw: string) {
+  if (raw.trimStart().startsWith('[')) {
+    try {
+      const blocks = JSON.parse(raw)
+      if (Array.isArray(blocks) && blocks.length && blocks.every(block => block && typeof block.text === 'string')) return blocks.map(block => block.text).join('\n')
+    } catch { /* plain text */ }
   }
-  const text = (message: Message) => message.Parts.map(part => part.Text).join('\n\n')
-  return <div className="mx-auto max-w-3xl space-y-6">{rows.map(({ message, result }, index) => message.Role === 'tool'
-    ? <details key={message.native_message_id || index} className="rounded-xl border border-border bg-muted/30 px-4 py-3 text-xs">
-        <summary className="cursor-pointer font-medium">{message.tool_name || 'Tool'} · {result || message.tool_phase === 'result' ? 'Result' : 'Call'}</summary>
-        <pre className="mt-3 overflow-x-auto whitespace-pre-wrap break-words text-muted-foreground">{text(message)}{result ? `\n\n${text(result)}` : ''}</pre>
-      </details>
-    : <article key={message.native_message_id || index} aria-label={message.Role === 'human' || message.Role === 'user' ? 'Your message' : `${name} message`} className={message.Role === 'human' || message.Role === 'user' ? 'ml-auto max-w-[90%] rounded-2xl bg-muted px-4 py-3' : 'px-1'}>
-        <p className="mb-2 text-xs font-medium text-muted-foreground">{message.Role === 'human' || message.Role === 'user' ? 'Person' : name}</p>
-        <MarkdownRenderer content={text(message)} untrustedContent disablePathLinking copyableCode />
+  return raw
+}
+
+type NativeToolRow = { key: string; call?: Message; result?: Message }
+
+/** One tool step as one line, like an AgentWorks chat (owner, 7 Dec mockup): "Ran git status", "Read a.ts".
+ * Clicking it shows the call and its output as plain text; never an action. */
+function NativeToolLine({ row, running }: { row: NativeToolRow; running: boolean }) {
+  const [open, setOpen] = useState(false)
+  const call = textOf(row.call), result = resultText(textOf(row.result))
+  const name = row.call?.tool_name || row.result?.tool_name || ''
+  const step = describeToolStep({ name, args: call, result })
+  const failed = !!row.result && formatToolCallResult(textOf(row.result)).isError
+  const detail = [call && formatToolCallArguments(call).text, result].filter(Boolean).join('\n\n')
+  return <div data-native-tool-step>
+    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} title={name || undefined}
+      className="flex w-full min-w-0 items-center gap-1.5 py-0.5 text-left text-xs text-muted-foreground hover:text-foreground">
+      {running && <LoadingIndicator role="img" aria-label="Running" className="h-3 w-3 shrink-0 text-info" />}
+      <span className="min-w-0 truncate">{running ? `${step.live}…` : step.done}</span>
+      {failed && <span className="shrink-0 text-red-600 dark:text-red-400">· failed</span>}
+    </button>
+    {open && detail && <pre className="mb-1.5 mt-1 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/40 p-2 text-[11px] text-muted-foreground">{detail}</pre>}
+  </div>
+}
+
+/** The native display projection is already admitted/redacted by the server.
+ * Markdown is untrusted, and tool records are closed disclosures, never actions.
+ * Looks like an AgentWorks chat (owner, 7 Dec mockup): consecutive tool steps are one group of short lines,
+ * the person's messages are right-aligned bubbles and replies carry no name label (the header names the agent). */
+function NativeMessages({ messages, name, working = false }: { messages: Message[]; name: string; working?: boolean }) {
+  type Item = { kind: 'tools'; key: string; rows: NativeToolRow[] } | { kind: 'message'; key: string; message: Message }
+  const items: Item[] = []
+  const tools = new Map<string, NativeToolRow>()
+  messages.forEach((message, index) => {
+    const key = message.native_message_id || String(index)
+    if (message.Role !== 'tool') { items.push({ kind: 'message', key, message }); return }
+    const previous = message.tool_id ? tools.get(message.tool_id) : undefined
+    if (message.tool_phase === 'result' && previous && !previous.result) { previous.result = message; return }
+    const row: NativeToolRow = message.tool_phase === 'result' ? { key, result: message } : { key, call: message }
+    if (message.tool_id) tools.set(message.tool_id, row)
+    const last = items[items.length - 1]
+    if (last?.kind === 'tools') last.rows.push(row)
+    else items.push({ kind: 'tools', key, rows: [row] })
+  })
+  // The spinner only when the server says the turn is running and the last step has no result yet.
+  const lastItem = items[items.length - 1]
+  const lastRow = lastItem?.kind === 'tools' ? lastItem.rows[lastItem.rows.length - 1] : undefined
+  const runningKey = working && lastRow?.call && !lastRow.result ? lastRow.key : undefined
+  return <div className="mx-auto max-w-3xl space-y-4">{items.map(item => item.kind === 'tools'
+    ? <div key={item.key} className="ml-1 border-l-2 border-border pl-3">{item.rows.map(row => <NativeToolLine key={row.key} row={row} running={row.key === runningKey} />)}</div>
+    : <article key={item.key} aria-label={isPerson(item.message) ? 'Your message' : `${name} message`} className={isPerson(item.message) ? 'ml-auto w-fit max-w-[75%] rounded-2xl bg-muted px-4 py-2.5' : 'px-1'}>
+        <MarkdownRenderer content={textOf(item.message)} untrustedContent disablePathLinking copyableCode />
       </article>)}</div>
 }
 
 /** A failed or timed-out read drops private text; all callbacks are identity fenced. */
-export function TerminalTranscript({ target, agent }: { target: TeamTarget; agent: { id: string; name: string } }) {
+export function TerminalTranscript({ target, agent, working = false }: { target: TeamTarget; agent: { id: string; name: string }; working?: boolean }) {
   const scope = JSON.stringify([captureChatIdentity(), target.project, target.connection, agent.id])
   const [state, setState] = useState<{ scope: string; messages: Message[]; error?: string }>()
   const retry = useRef(() => {})
@@ -82,7 +128,7 @@ export function TerminalTranscript({ target, agent }: { target: TeamTarget; agen
   }, [scope]) // eslint-disable-line react-hooks/exhaustive-deps
   const current = state?.scope === scope ? state : undefined
   return <div data-terminal-transcript className="min-h-0 flex-1 overflow-y-auto px-4 py-6 text-sm">
-    {current?.error ? <div><p role="alert" className="text-muted-foreground">{current.error}</p><button type="button" onClick={() => retry.current()} className="mt-2 text-primary hover:underline">Try again</button></div> : !current ? <p role="status">Loading conversation…</p> : current.messages.length === 0 ? <p className="text-muted-foreground">No messages yet.</p> : <NativeMessages messages={current.messages} name={agent.name} />}
+    {current?.error ? <div><p role="alert" className="text-muted-foreground">{current.error}</p><button type="button" onClick={() => retry.current()} className="mt-2 text-primary hover:underline">Try again</button></div> : !current ? <p role="status">Loading conversation…</p> : current.messages.length === 0 ? <p className="text-muted-foreground">No messages yet.</p> : <NativeMessages messages={current.messages} name={agent.name} working={working} />}
   </div>
 }
 
@@ -109,20 +155,25 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
   const purpose = (agent?.purpose || '').trim()
   const examples = (agent?.examples || []).map(item => item.trim()).filter(Boolean)
   const workContext = reachable?.work_context || agent?.work_context
-  return { team, agent, reachable, line, state, hidden, summaries, privateLine, place, purpose, examples, workContext, person }
+  // The app it runs in (Claude Code or Codex), for the header's icon and subtitle.
+  const program = /codex/i.test(engine + cli) ? 'codex' : /claude/i.test(engine + cli) ? 'claude' : ''
+  return { team, agent, reachable, line, state, hidden, summaries, privateLine, place, purpose, examples, workContext, person, provider, program }
 }
 
 /** The same one header line as a teammate's app agent (owner, 20 Nov; #6071): back, the agent, where and its state.
  * Identity only: Fork and Ask to pair sit at the box. */
 export function TerminalConversationHeader({ selection, close }: { selection: TerminalConversationSelection; close: () => void }) {
-  const { agent, state, hidden, summaries, place, line, purpose, workContext } = useNativeIdentity(selection)
+  const { agent, state, hidden, summaries, place, line, purpose, workContext, provider, program } = useNativeIdentity(selection)
   const name = agent?.name || selection.agent.name
+  // A native chat names its app (owner, 7 Dec mockup): its icon before the name, "Codex · this Mac · Working".
+  const native = selection.kind === 'terminal'
   return <div data-agent-header className="flex min-w-0 flex-1 items-center gap-2 text-sm">
     <button type="button" aria-label="Back to app chat" onClick={close} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted"><ArrowLeft className="h-4 w-4" /></button>
     <span className="flex min-w-0 flex-col">
       <span className="flex min-w-0 items-center gap-2">
+        {native && program && <CodingCliIcon provider={program} label={provider || undefined} />}
         <span className="min-w-0 shrink truncate font-semibold" title={line}>{name}</span>
-        <span className="min-w-0 truncate text-xs text-muted-foreground">{place}{state && <> · <span className={state === 'Working' ? 'text-emerald-600 dark:text-emerald-400' : undefined}>{state}</span></>}{hidden && <> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">{summaries ? 'Summaries only' : 'Agent only'}</span></>}</span>
+        <span className="min-w-0 truncate text-xs text-muted-foreground">{native && provider ? `${provider} · ` : ''}{place}{state && <> · <span className={state === 'Working' ? 'text-emerald-600 dark:text-emerald-400' : undefined}>{state}</span></>}{hidden && <> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">{summaries ? 'Summaries only' : 'Agent only'}</span></>}</span>
       </span>
       {purpose && <span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground" title={purpose}>{purpose}</span>}
     </span>
@@ -179,7 +230,7 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
   const pair = teammate && selection.kind === 'app' && agent?.in_team && !agent?.can_pair_write
     ? <AskToPairButton compact target={selection.target} agentId={selection.agent.id} ownerName={person} request={agent?.pair_request} /> : undefined
   return <section aria-label={`${selection.agent.name} conversation`} className="flex min-h-0 flex-1 flex-col">
-    {!hidden && !offline && <TerminalTranscript target={selection.target} agent={selection.agent} />}
+    {!hidden && !offline && <TerminalTranscript target={selection.target} agent={selection.agent} working={state === 'Working'} />}
     {showAbout && (
       <div className="min-h-0 flex-1 overflow-y-auto"><div className="mx-auto mt-6 w-full max-w-xl space-y-3 px-4 pb-4">
         <div aria-label="About this agent" className="space-y-2.5 rounded-xl border border-border/70 bg-muted/20 p-4 text-xs">

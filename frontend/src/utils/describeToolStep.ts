@@ -91,7 +91,36 @@ function many(count: number, one: string, more: string): string {
   return count === 1 ? one : `${count} ${more}`
 }
 
-export function describeToolStep({ name, server, args: rawArgs, result }: StepInput): StepDescription {
+function jsString(literal: string): string {
+  if (literal.startsWith('`')) return literal.slice(1, -1)
+  try { return JSON.parse(literal.startsWith("'") ? `"${literal.slice(1, -1).replace(/\\'/g, "'").replace(/"/g, '\\"')}"` : literal) } catch { return '' }
+}
+
+/** Codex's exec tool runs a short script that calls its real tools, e.g.
+ * `text(await tools.exec_command({cmd:"git status"}))`; the step is the first real tool it calls. */
+function codexScriptStep(script: string): StepInput | null {
+  const calls = [...script.matchAll(/tools\.(\w+)\(/g)].map(match => ({ name: match[1], rest: script.slice((match.index ?? 0) + match[0].length) }))
+  const call = calls.find(item => !isBackgroundWaitTool(item.name)) || calls[0]
+  if (!call) return null
+  const literal = `("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|\`[^\`]*\`)`
+  if (call.name === 'exec_command') {
+    const cmd = new RegExp(`^\\s*\\{[\\s\\S]*?["']?cmd["']?\\s*:\\s*${literal}`).exec(call.rest)
+    const command = cmd ? jsString(cmd[1]) : ''
+    return { name: 'exec_command', args: command ? JSON.stringify({ cmd: command }) : undefined }
+  }
+  if (call.name === 'apply_patch') {
+    const patch = new RegExp(`^\\s*${literal}`).exec(call.rest)
+    return { name: 'apply_patch', args: patch ? jsString(patch[1]) : undefined }
+  }
+  return { name: call.name }
+}
+
+export function describeToolStep(input: StepInput): StepDescription {
+  const script = /^(?:exec|js)$/i.test(input.name) && input.args && !input.args.trimStart().startsWith('{') ? codexScriptStep(input.args) : null
+  return describeOneStep(script ? { ...script, result: input.result } : input)
+}
+
+function describeOneStep({ name, server, args: rawArgs, result }: StepInput): StepDescription {
   const args = parseArgs(rawArgs)
   // An MCP tool can arrive as mcp__<server>__<tool>; the tool part is what it does.
   // Antigravity names shell steps by command text (CommandLine) and file steps "File <path>" (Path/Target/Content).

@@ -51,9 +51,12 @@ it('shows server activity with the shared working and waiting marks, retaining t
     expect(buttons).toHaveLength(4)
     expect(buttons[2].getAttribute('aria-current')).toBe('page')
     expect(buttons[0].getAttribute('aria-current')).toBeNull()
+    // Calm row (owner, 7 Dec): state and sharing are in the hover text; the row shows the working or needs-you
+    // mark, otherwise the people icon when shared.
     for (const [i, row] of buttons.entries()) {
-      expect(row.textContent).toContain(rows[i].activity)
-      expect(row.querySelector('[aria-label="In team"]')).toBeTruthy()
+      expect(row.getAttribute('title')).toContain(rows[i].activity)
+      expect(row.textContent).toBe(rows[i].name)
+      expect(!!row.querySelector('[aria-label="In team"]')).toBe(i >= 2)
     }
     expect(buttons[0].querySelector('[data-theme-agent-state="running"]')).toBeTruthy()
     expect(buttons[1].querySelector('[data-theme-agent-state="waiting"]')).toBeTruthy()

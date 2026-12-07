@@ -1,7 +1,8 @@
 import { AgentMark } from '../../components/chat/AgentIcon'
 import { AgentInTeamMark } from '../../components/chat/AgentInTeamMark'
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, Monitor, Terminal } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
+import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { crewTerminalTarget, isSteadyTeamRefusal, teamRequest, teamUpdateMatchesProject, type TeamTarget } from './teamApi'
 import { openTerminalConversation, useTerminalConversationSelection } from './terminalConversationSelection'
 import { useAuthStore } from '../../stores/useAuthStore'
@@ -89,11 +90,22 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
   const onlineAgents = current.agents.filter(item => !isOfflineTerminalAgent(item))
   const offlineAgents = current.agents.filter(isOfflineTerminalAgent)
   const offlineOpen = showOffline || offlineAgents.some(item => item.id === selected)
-  const renderAgent = (item: OwnTerminalAgent) => <button key={item.id} type="button" role="listitem" data-theme-row="agent" data-theme-agent-state={item.activity === 'Working' ? 'running' : item.activity === 'Waiting for you' ? 'waiting' : 'quiet'} data-theme-agent-selected={selected === item.id ? 'true' : 'false'} aria-current={selected===item.id?'page':undefined} title={`${item.name} · ${item.provider_name}${item.app === 'desktop' ? ' (desktop app)' : ''} · ${item.activity || 'Status unavailable'}${item.presence === 'Terminal closed' ? ' · Terminal closed' : ''}`} onClick={() => openTerminalConversation(projectId, current.target, item, true)} className={`group ${sidebarAgentRowClass} gap-1.5 ${selected===item.id?sidebarSelectedRowClass:'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
-    {item.app === 'desktop' ? <Monitor aria-label="Claude desktop app" className="h-3.5 w-3.5 shrink-0" /> : <Terminal aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}<span className="min-w-0 flex-1 truncate">{item.name}</span><AgentInTeamMark on={item.in_team} /><AgentMark state={item.activity==='Working'?'running':item.activity==='Waiting for you'?'waiting':null} dot/>
-    <img src={`/provider-icons/${item.provider === 'codex-cli' ? 'codex.png' : 'claude.ico'}`} alt={item.provider_name} title={item.provider_name} className="h-3.5 w-3.5 shrink-0 object-contain" />
-    <span className="shrink-0 text-[11px]">{item.activity || 'Status unavailable'}</span>
-  </button>
+  // A calm row like the app agents' (owner, 7 Dec mockup): the app's icon, the name, then only the running or
+  // needs-you mark, or the people icon when shared. App, place, state and sharing are in the row's hover text.
+  const renderAgent = (item: OwnTerminalAgent) => {
+    const mark = item.activity === 'Working' ? 'running' : item.activity === 'Waiting for you' ? 'waiting' : null
+    const title = [
+      `${item.name} · ${item.provider_name}${item.app === 'desktop' ? ' desktop app' : ''} chat on this Mac`,
+      item.activity || 'Status unavailable',
+      item.presence === 'Terminal closed' ? 'Terminal closed' : '',
+      item.in_team ? 'shared with the Team' : '',
+    ].filter(Boolean).join(' · ')
+    return <button key={item.id} type="button" role="listitem" data-theme-row="agent" data-theme-agent-state={mark || 'quiet'} data-theme-agent-selected={selected === item.id ? 'true' : 'false'} aria-current={selected===item.id?'page':undefined} title={title} onClick={() => openTerminalConversation(projectId, current.target, item, true)} className={`group ${sidebarAgentRowClass} gap-2 ${selected===item.id?sidebarSelectedRowClass:'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+      <CodingCliIcon provider={item.provider} label={item.app === 'desktop' ? `${item.provider_name} desktop app` : item.provider_name} />
+      <span className="min-w-0 flex-1 truncate">{item.name}</span>
+      {mark ? <AgentMark state={mark} dot /> : <AgentInTeamMark on={item.in_team} />}
+    </button>
+  }
   return <div className={nested ? '' : sidebarAgentListClass} role="group" aria-label="Your terminal agents">
     {onlineAgents.map(renderAgent)}
     {offlineAgents.length > 0 && <>
