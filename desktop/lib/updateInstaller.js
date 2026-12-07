@@ -49,10 +49,12 @@ function releaseTag(version) {
 }
 
 function parseVersion(version) {
-  const m = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d+))?$/.exec(String(version || ''));
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-(preview|nightly)\.(\d+))?$/.exec(String(version || ''));
   if (!m) return null;
-  // A release outranks every nightly of the same X.Y.Z.
-  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? Infinity : Number(m[4])];
+  // Stable releases outrank nightlies, which outrank previews of the same X.Y.Z.
+  const channelRank = m[4] === undefined ? 2 : m[4] === 'nightly' ? 1 : 0;
+  const channelNum = m[5] === undefined ? 0 : Number(m[5]);
+  return [Number(m[1]), Number(m[2]), Number(m[3]), channelRank, channelNum];
 }
 
 // Returns true when version a is newer than b.

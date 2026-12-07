@@ -84,6 +84,11 @@ test('nightly builds are offered only when chosen, and releases win over nightli
   // Unticking on a nightly waits for the next release; never a downgrade.
   assert.equal(pickDesktopUpdate(releases, '1.25.170-nightly.202611271200', false), null);
   assert.equal(pickDesktopUpdate([...releases, { tag_name: 'v1.25.170' }], '1.25.170-nightly.202611281200', false).version, '1.25.170');
+  // Preview builds (X.Y.Z-preview.N) never downgrade to older stable releases,
+  // and upgrade cleanly to a nightly or stable release of the same X.Y.Z.
+  assert.equal(pickDesktopUpdate(releases, '1.25.170-preview.4', false), null);
+  assert.equal(pickDesktopUpdate(releases, '1.25.170-preview.4', true).version, '1.25.170-nightly.202611281200');
+  assert.equal(pickDesktopUpdate([...releases, { tag_name: 'v1.25.170' }], '1.25.170-preview.4', false).version, '1.25.170');
 });
 
 test('pickDesktopUpdate skips releases missing the platform asset or its .sha256', () => {

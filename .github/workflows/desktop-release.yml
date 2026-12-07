@@ -176,14 +176,24 @@ jobs:
       - name: Build Windows servers and CLI
         env:
           AGENTWORKS_DEFAULT_SERVER: ${{ vars.AGENTWORKS_DEFAULT_SERVER }}
+          PREVIEW_TAG: ${{ inputs.windows_preview_tag }}
         run: |
           OUT="$PWD/desktop/resources/win"
           mkdir -p "$OUT/bin"
-          VERSION="$(node -p 'require("./desktop/package.json").version')"
+          BASE_VERSION="$(node -p 'require("./desktop/package.json").version')"
+          VERSION="$BASE_VERSION"
           case "$GITHUB_REF" in
             refs/tags/v*) VERSION="${GITHUB_REF#refs/tags/v}" ;;
             refs/tags/nightly-*) VERSION="${GITHUB_REF#refs/tags/nightly-}" ;;
+            *)
+              if [[ "$PREVIEW_TAG" =~ -preview-([0-9]+)$ ]]; then
+                VERSION="${BASE_VERSION}-preview.${BASH_REMATCH[1]}"
+              elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+                VERSION="${BASE_VERSION}-preview.${GITHUB_RUN_NUMBER}"
+              fi
+              ;;
           esac
+          echo "DESKTOP_BUILD_VERSION=$VERSION" >> "$GITHUB_ENV"
           BUILD="$(git rev-parse --short=12 HEAD)"
           EPOCH="$(node -p 'require("./deploy/cli-release.json").compat_epoch')"
           CLI_LDFLAGS="-s -w -X main.cliVersion=$VERSION -X main.cliBuild=$BUILD -X main.cliCompatEpoch=$EPOCH"
@@ -215,10 +225,7 @@ jobs:
         run: |
           cd desktop
           npm ci
-          case "$GITHUB_REF" in
-            refs/tags/v*) npm pkg set version="${GITHUB_REF#refs/tags/v}" ;;
-            refs/tags/nightly-*) npm pkg set version="${GITHUB_REF#refs/tags/nightly-}" ;;
-          esac
+          npm pkg set version="$DESKTOP_BUILD_VERSION"
           npx electron-builder --win nsis --x64 --publish never
           cd dist
           for asset in *.exe; do sha256sum "$asset" > "$asset.sha256"; done
@@ -251,7 +258,7 @@ jobs:
           test -n "$EXE"
           WIN_EXE="$(cygpath -wa "$EXE")"
           FROM_VER="$(node -p 'require("./desktop/package.json").version')"
-          TO_VER="$(node -e 'const v = process.argv[1]; const m = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d+))?$/.exec(v); if (!m) process.exit(1); console.log(m[4] !== undefined ? `${m[1]}.${m[2]}.${m[3]}-nightly.${Number(m[4]) + 1}` : `${m[1]}.${m[2]}.${Number(m[3]) + 1}`);' "$FROM_VER")"
+          TO_VER="$(node -e 'const v = process.argv[1]; const m = /^(\d+)\.(\d+)\.(\d+)(?:-(preview|nightly)\.(\d+))?$/.exec(v); if (!m) process.exit(1); if (m[4] === "preview") console.log(`${m[1]}.${m[2]}.${m[3]}`); else if (m[4] === "nightly") console.log(`${m[1]}.${m[2]}.${m[3]}-nightly.${Number(m[5]) + 1}`); else console.log(`${m[1]}.${m[2]}.${Number(m[3]) + 1}`);' "$FROM_VER")"
           cleanup_next() {
             (cd desktop && npm pkg set version="$FROM_VER" >/dev/null 2>&1) || true
             rm -rf desktop/dist-update-smoke
@@ -314,14 +321,24 @@ jobs:
       - name: Build Linux servers, Vault, Landlock runner, and CLI
         env:
           AGENTWORKS_DEFAULT_SERVER: ${{ vars.AGENTWORKS_DEFAULT_SERVER }}
+          PREVIEW_TAG: ${{ inputs.linux_preview_tag }}
         run: |
           OUT="$PWD/desktop/resources/linux"
           mkdir -p "$OUT/bin"
-          VERSION="$(node -p 'require("./desktop/package.json").version')"
+          BASE_VERSION="$(node -p 'require("./desktop/package.json").version')"
+          VERSION="$BASE_VERSION"
           case "$GITHUB_REF" in
             refs/tags/v*) VERSION="${GITHUB_REF#refs/tags/v}" ;;
             refs/tags/nightly-*) VERSION="${GITHUB_REF#refs/tags/nightly-}" ;;
+            *)
+              if [[ "$PREVIEW_TAG" =~ -preview-([0-9]+)$ ]]; then
+                VERSION="${BASE_VERSION}-preview.${BASH_REMATCH[1]}"
+              elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+                VERSION="${BASE_VERSION}-preview.${GITHUB_RUN_NUMBER}"
+              fi
+              ;;
           esac
+          echo "DESKTOP_BUILD_VERSION=$VERSION" >> "$GITHUB_ENV"
           BUILD="$(git rev-parse --short=12 HEAD)"
           EPOCH="$(node -p 'require("./deploy/cli-release.json").compat_epoch')"
           CLI_LDFLAGS="-s -w -X main.cliVersion=$VERSION -X main.cliBuild=$BUILD -X main.cliCompatEpoch=$EPOCH"
@@ -354,10 +371,7 @@ jobs:
         run: |
           cd desktop
           npm ci
-          case "$GITHUB_REF" in
-            refs/tags/v*) npm pkg set version="${GITHUB_REF#refs/tags/v}" ;;
-            refs/tags/nightly-*) npm pkg set version="${GITHUB_REF#refs/tags/nightly-}" ;;
-          esac
+          npm pkg set version="$DESKTOP_BUILD_VERSION"
           npx electron-builder --linux AppImage deb --x64 --publish never
           cd dist
           for asset in *.AppImage *.deb; do sha256sum "$asset" > "$asset.sha256"; done
@@ -392,7 +406,7 @@ jobs:
           APPIMAGE="$(ls desktop/dist/AgentWorks-*-linux-x86_64.AppImage | head -n 1)"
           test -f "$APPIMAGE"
           FROM_VER="$(node -p 'require("./desktop/package.json").version')"
-          TO_VER="$(node -e 'const v = process.argv[1]; const m = /^(\d+)\.(\d+)\.(\d+)(?:-nightly\.(\d+))?$/.exec(v); if (!m) process.exit(1); console.log(m[4] !== undefined ? `${m[1]}.${m[2]}.${m[3]}-nightly.${Number(m[4]) + 1}` : `${m[1]}.${m[2]}.${Number(m[3]) + 1}`);' "$FROM_VER")"
+          TO_VER="$(node -e 'const v = process.argv[1]; const m = /^(\d+)\.(\d+)\.(\d+)(?:-(preview|nightly)\.(\d+))?$/.exec(v); if (!m) process.exit(1); if (m[4] === "preview") console.log(`${m[1]}.${m[2]}.${m[3]}`); else if (m[4] === "nightly") console.log(`${m[1]}.${m[2]}.${m[3]}-nightly.${Number(m[5]) + 1}`); else console.log(`${m[1]}.${m[2]}.${Number(m[3]) + 1}`);' "$FROM_VER")"
           TMP_AI_DIR="$(mktemp -d)"
           cleanup_next() {
             (cd desktop && npm pkg set version="$FROM_VER" >/dev/null 2>&1) || true
