@@ -373,9 +373,7 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 		if records[i].Kind == desktopConnectionKindSSH && records[i].SSH != nil {
 			sshTunnels.EnsureStarted(owner, records[i])
 			records[i].SSHState, records[i].SSHError = sshTunnels.Status(records[i].ID)
-			if u := sshTunnels.ActiveURL(records[i].ID); u != "" {
-				records[i].Server = u
-			}
+			records[i].Server = sshTunnelOrigin(records[i].ID)
 			if strings.TrimSpace(records[i].Name) == "" {
 				records[i].Name = sanitizeSSHDisplayName(records[i].SSH.Target, records[i].SSH.Target)
 			}
@@ -398,7 +396,12 @@ func desktopServerURL(value string) (*url.URL, error) {
 	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
 }
 func desktopHTTPClient() *http.Client {
-	return &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	_, stream := desktopProxyTransports()
+	return &http.Client{
+		Timeout:       20 * time.Second,
+		Transport:     stream,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 func (api *StreamingAPI) beginDesktopSignIn(w http.ResponseWriter, r *http.Request, owner string) {
 	var input struct {
@@ -570,16 +573,17 @@ func desktopProxyTransports() (normal, stream *http.Transport) {
 		base = &http.Transport{}
 	}
 	dialer := &net.Dialer{Timeout: desktopProxyDialTimeout, KeepAlive: 30 * time.Second}
+	sshDial := sshAwareDialContext(dialer.DialContext)
 
 	t := base.Clone()
-	t.DialContext = dialer.DialContext
+	t.DialContext = sshDial
 	t.TLSHandshakeTimeout = desktopProxyDialTimeout
 	t.ResponseHeaderTimeout = desktopProxyResponseHeaderTimeout
 	t.MaxIdleConnsPerHost = 32
 	desktopProxyTransport = t
 
 	s := base.Clone()
-	s.DialContext = dialer.DialContext
+	s.DialContext = sshDial
 	s.TLSHandshakeTimeout = desktopProxyDialTimeout
 	s.ResponseHeaderTimeout = 0
 	s.MaxIdleConnsPerHost = 32
@@ -772,13 +776,20 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			clearDesktopProxyUnreachable(c.ID)
-			if e := saveRenewedDesktopToken(owner, c, resp.Header.Get("X-Renewed-Token")); e != nil {
-				return e
+			if renewed := resp.Header.Get("X-Renewed-Token"); renewed != "" {
+				if c.Kind == desktopConnectionKindSSH {
+					sshTunnels.SetToken(c.ID, renewed)
+				} else if e := saveRenewedDesktopToken(owner, c, renewed); e != nil {
+					return e
+				}
 			}
 			resp.Header.Del("X-Renewed-Token")
 			resp.Header.Del("Set-Cookie")
 			resp.Header.Del("X-AgentWorks-Login")
 			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+				if resp.StatusCode == http.StatusUnauthorized && c.Kind == desktopConnectionKindSSH {
+					sshTunnels.ClearToken(c.ID)
+				}
 				invalidateDesktopProxyCacheOnAuthStatus(owner, c.ID, path, resp.StatusCode)
 			}
 			// Redirect responses are not followed with a saved credential; 304 Not Modified is an ETag cache hit, not a redirect (#5998).
@@ -861,8 +872,10 @@ func cloneDesktopProjects(projects []desktopProject) []desktopProject {
 }
 
 func desktopInventoryHTTPClient() *http.Client {
+	normal, _ := desktopProxyTransports()
 	return &http.Client{
 		Timeout:       desktopInventoryTimeout,
+		Transport:     normal,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
@@ -929,11 +942,10 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 		fetchCtx, cancel := context.WithTimeout(r.Context(), desktopInventoryTimeout)
 		defer cancel()
 		projects, status := api.fetchDesktopConnectionInventory(fetchCtx, id, user, base, token, selfConnection, clientSwitchID(r))
-		// SSH connections authenticate via the private Unix socket tunnel; if the
-		// remote single-user JWT rotated, re-login once automatically over the tunnel.
-		if status == apicontract.DesktopInventorySignIn && selfConnection.Kind == desktopConnectionKindSSH && base != "" && base != "http://127.0.0.1:1" {
-			if freshToken, _, loginErr := loginOverSSHTunnel(fetchCtx, base); loginErr == nil && freshToken != "" {
-				_ = saveRenewedDesktopToken(user, selfConnection, freshToken)
+		// SSH connections authenticate via the private 0600 Unix socket tunnel; if
+		// the remote single-user JWT rotated, re-mint it in memory once automatically.
+		if status == apicontract.DesktopInventorySignIn && selfConnection.Kind == desktopConnectionKindSSH {
+			if freshToken, _, loginErr := sshTunnels.RefreshToken(fetchCtx, selfConnection.ID); loginErr == nil && freshToken != "" {
 				selfConnection.Token = freshToken
 				projects, status = api.fetchDesktopConnectionInventory(fetchCtx, id, user, base, freshToken, selfConnection, clientSwitchID(r))
 			}

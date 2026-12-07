@@ -1,6 +1,16 @@
 package server
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -29,8 +39,8 @@ SYSTEMD_USER=1
 	if res.Status != "ready" || res.IsRoot || res.GoArch != "amd64" || res.User != "devuser" {
 		t.Fatalf("normal probe = %+v", res)
 	}
-	if res.RecommendedMode != "normal_user" || len(res.DetectedCLIs) != 2 {
-		t.Fatalf("normal probe mode/clis = %q / %v", res.RecommendedMode, res.DetectedCLIs)
+	if res.RecommendedMode != "normal_user" || len(res.DetectedCLIs) != 2 || res.ServiceMgr != "systemd" {
+		t.Fatalf("normal probe mode/clis/service = %q / %v / %q", res.RecommendedMode, res.DetectedCLIs, res.ServiceMgr)
 	}
 
 	rootOut := `
@@ -122,7 +132,186 @@ func TestSSHBootstrapScriptsCLIContract(t *testing.T) {
 	if !strings.Contains(sshNormalConfigureAndStartScript, "MULTI_USER_MODE=false") {
 		t.Fatalf("env file must set MULTI_USER_MODE=false")
 	}
+	if !strings.Contains(sshNormalConfigureAndStartScript, "WORKSPACE_API_TOKEN=$WORKSPACE_API_TOKEN") {
+		t.Fatalf("S1: env file must generate and persist WORKSPACE_API_TOKEN")
+	}
 	if !strings.Contains(sshNormalConfigureAndStartScript, "systemctl --user show-environment") {
 		t.Fatalf("start script should detect user systemd bus via show-environment")
+	}
+	if strings.Contains(sshNormalConfigureAndStartScript, "nohup") {
+		t.Fatalf("start script should not include fragile nohup fallback")
+	}
+	if strings.Contains(sshNormalInstallDownloadScript, `ACTUAL="$EXPECTED"`) {
+		t.Fatalf("download script must fail closed when checksum tool is missing")
+	}
+}
+
+// S4: sshBootstrapRequest must not accept a caller-controlled BundleURL.
+func TestSSHBootstrapRequestHasNoBundleURL(t *testing.T) {
+	rt := reflect.TypeOf(sshBootstrapRequest{})
+	for i := 0; i < rt.NumField(); i++ {
+		f := rt.Field(i)
+		if strings.EqualFold(f.Name, "BundleURL") || strings.Contains(f.Tag.Get("json"), "bundle_url") {
+			t.Fatalf("sshBootstrapRequest must not expose BundleURL / bundle_url (found %s %q)", f.Name, f.Tag.Get("json"))
+		}
+	}
+}
+
+// S1: run the remote env-generation block twice and confirm AUTH_SECRET and
+// WORKSPACE_API_TOKEN are generated (0600, 64 hex chars, distinct) and preserved.
+func TestSSHBootstrapGeneratesAndPreservesWorkspaceAPIToken(t *testing.T) {
+	idx := strings.Index(sshNormalConfigureAndStartScript, `cat > "$BASE/bin/start.sh"`)
+	if idx <= 0 {
+		t.Fatalf("could not locate start.sh boundary in sshNormalConfigureAndStartScript")
+	}
+	envOnlyScript := sshNormalConfigureAndStartScript[:idx]
+	home := t.TempDir()
+
+	runEnv := func() map[string]string {
+		cmd := exec.Command("sh", "-s")
+		cmd.Stdin = strings.NewReader(envOnlyScript)
+		cmd.Env = []string{"HOME=" + home, "PATH=" + os.Getenv("PATH")}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("env script failed: %v\n%s", err, string(out))
+		}
+		envPath := filepath.Join(home, ".local", "share", "agentworks", "env")
+		info, err := os.Stat(envPath)
+		if err != nil {
+			t.Fatalf("stat env: %v", err)
+		}
+		if perm := info.Mode().Perm(); perm != 0600 {
+			t.Fatalf("env perm = %o, want 0600", perm)
+		}
+		raw, err := os.ReadFile(envPath)
+		if err != nil {
+			t.Fatalf("read env: %v", err)
+		}
+		vals := map[string]string{}
+		for _, line := range strings.Split(string(raw), "\n") {
+			if k, v, ok := strings.Cut(line, "="); ok {
+				vals[k] = v
+			}
+		}
+		return vals
+	}
+
+	first := runEnv()
+	if len(first["AUTH_SECRET"]) < 32 {
+		t.Fatalf("AUTH_SECRET too short: %q", first["AUTH_SECRET"])
+	}
+	if len(first["WORKSPACE_API_TOKEN"]) < 32 {
+		t.Fatalf("S1: WORKSPACE_API_TOKEN missing or too short: %q", first["WORKSPACE_API_TOKEN"])
+	}
+	if first["AUTH_SECRET"] == first["WORKSPACE_API_TOKEN"] {
+		t.Fatalf("AUTH_SECRET and WORKSPACE_API_TOKEN must be distinct random secrets")
+	}
+
+	second := runEnv()
+	if second["AUTH_SECRET"] != first["AUTH_SECRET"] || second["WORKSPACE_API_TOKEN"] != first["WORKSPACE_API_TOKEN"] {
+		t.Fatalf("re-running configure script must preserve existing AUTH_SECRET and WORKSPACE_API_TOKEN")
+	}
+}
+
+// Mandatory SHA-256 verification: download script must fail closed on missing
+// SHA256SUMS, missing entry, or checksum mismatch, and succeed only on a match.
+func TestSSHInstallDownloadRequiresValidSHA256(t *testing.T) {
+	// Create a minimal valid tar.gz containing dummy agent-server & workspace-server.
+	var tarBuf bytes.Buffer
+	gw := gzip.NewWriter(&tarBuf)
+	tw := tar.NewWriter(gw)
+	for _, name := range []string{"agent-server", "workspace-server"} {
+		body := []byte("#!/bin/sh\necho ok\n")
+		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0755, Size: int64(len(body))}); err != nil {
+			t.Fatalf("tar header: %v", err)
+		}
+		if _, err := tw.Write(body); err != nil {
+			t.Fatalf("tar write: %v", err)
+		}
+	}
+	_ = tw.Close()
+	_ = gw.Close()
+	tarBytes := tarBuf.Bytes()
+	sumBytes := sha256.Sum256(tarBytes)
+	validHash := hex.EncodeToString(sumBytes[:])
+
+	tarName := "agentworks-linux-remote-amd64.tar.gz"
+	fixtureDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(fixtureDir, tarName), tarBytes, 0644); err != nil {
+		t.Fatalf("write tar: %v", err)
+	}
+
+	// Mock curl copies files from MOCK_CURL_DIR/<basename> so the test stays offline.
+	mockBin := t.TempDir()
+	mockCurl := `#!/bin/sh
+set -eu
+URL=""
+OUT=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) OUT="$2"; shift 2 ;;
+    -*) shift ;;
+    *) URL="$1"; shift ;;
+  esac
+done
+BASE="${URL##*/}"
+SRC="$MOCK_CURL_DIR/$BASE"
+[ -f "$SRC" ] || exit 22
+cp "$SRC" "$OUT"
+`
+	if err := os.WriteFile(filepath.Join(mockBin, "curl"), []byte(mockCurl), 0755); err != nil {
+		t.Fatalf("write mock curl: %v", err)
+	}
+
+	runDownload := func(sumsContent *string) (string, error) {
+		sumsFile := filepath.Join(fixtureDir, "SHA256SUMS")
+		_ = os.Remove(sumsFile)
+		if sumsContent != nil {
+			if err := os.WriteFile(sumsFile, []byte(*sumsContent), 0644); err != nil {
+				t.Fatalf("write SHA256SUMS: %v", err)
+			}
+		}
+		home := t.TempDir()
+		cmd := exec.Command("sh", "-s", "--",
+			"https://example.com/"+tarName,
+			"https://example.com/SHA256SUMS",
+			tarName,
+		)
+		cmd.Stdin = strings.NewReader(sshNormalInstallDownloadScript)
+		cmd.Env = []string{
+			"HOME=" + home,
+			"MOCK_CURL_DIR=" + fixtureDir,
+			"PATH=" + mockBin + ":" + os.Getenv("PATH"),
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			// Verify nothing was extracted on failure.
+			if _, statErr := os.Stat(filepath.Join(home, ".local", "share", "agentworks", "bin", "agent-server")); statErr == nil {
+				t.Fatalf("agent-server must not be extracted when verification fails")
+			}
+		}
+		return string(out), err
+	}
+
+	// 1. Missing SHA256SUMS must fail closed.
+	if out, err := runDownload(nil); err == nil {
+		t.Fatalf("expected failure when SHA256SUMS is missing, got success: %s", out)
+	}
+
+	// 2. SHA256SUMS without matching filename must fail closed.
+	other := fmt.Sprintf("%s  other-file.tar.gz\n", validHash)
+	if out, err := runDownload(&other); err == nil {
+		t.Fatalf("expected failure when SHA256SUMS lacks %s, got success: %s", tarName, out)
+	}
+
+	// 3. Checksum mismatch must fail closed.
+	bad := fmt.Sprintf("%s  %s\n", strings.Repeat("0", 64), tarName)
+	if out, err := runDownload(&bad); err == nil || !strings.Contains(out, "checksum mismatch") {
+		t.Fatalf("expected checksum mismatch error, got err=%v out=%q", err, out)
+	}
+
+	// 4. Valid SHA256SUMS must succeed.
+	good := fmt.Sprintf("%s  %s\n", validHash, tarName)
+	if out, err := runDownload(&good); err != nil {
+		t.Fatalf("expected success on valid SHA256SUMS, got err=%v out=%q", err, out)
 	}
 }

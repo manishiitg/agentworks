@@ -11,7 +11,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -49,14 +48,7 @@ type sshProbeResult struct {
 	Home            string            `json:"home,omitempty"`
 	Hostname        string            `json:"hostname,omitempty"`
 	IsRoot          bool              `json:"is_root"`
-	HasGit          bool              `json:"has_git"`
-	HasTmux         bool              `json:"has_tmux"`
-	HasCurl         bool              `json:"has_curl"`
-	HasClaude       bool              `json:"has_claude"`
-	HasCodex        bool              `json:"has_codex"`
-	HasCursor       bool              `json:"has_cursor"`
-	HasSystemdUser  bool              `json:"has_systemd_user"`
-	HasLoginctl     bool              `json:"has_loginctl"`
+	ServiceMgr      string            `json:"service_mgr,omitempty"` // "systemd" | "tmux" | ""
 	SocketExists    bool              `json:"socket_exists"`
 	Installed       bool              `json:"installed"`
 	ExistingUsers   []sshExistingUser `json:"existing_users,omitempty"`
@@ -198,26 +190,28 @@ chmod 700 "$BASE/run" "$BASE/state"
 TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/aw-install-XXXXXX")"
 trap 'rm -rf "$TMPDIR"' EXIT
 
-if command -v curl >/dev/null 2>&1; then
-  curl -fsSL "$TAR_URL" -o "$TMPDIR/$TAR_NAME"
-  if curl -fsSL "$SUMS_URL" -o "$TMPDIR/SHA256SUMS" 2>/dev/null; then
-    EXPECTED="$(awk -v f="$TAR_NAME" '$2 == f || $2 == ("*" f) {print $1; exit}' "$TMPDIR/SHA256SUMS")"
-    if [ -n "$EXPECTED" ]; then
-      if command -v sha256sum >/dev/null 2>&1; then
-        ACTUAL="$(sha256sum "$TMPDIR/$TAR_NAME" | awk '{print $1}')"
-      elif command -v shasum >/dev/null 2>&1; then
-        ACTUAL="$(shasum -a 256 "$TMPDIR/$TAR_NAME" | awk '{print $1}')"
-      else
-        ACTUAL="$EXPECTED"
-      fi
-      if [ "$ACTUAL" != "$EXPECTED" ]; then
-        echo "checksum mismatch for $TAR_NAME" >&2
-        exit 1
-      fi
-    fi
-  fi
-else
+if ! command -v curl >/dev/null 2>&1; then
   echo "curl is required to download AgentWorks on this machine" >&2
+  exit 1
+fi
+
+curl -fsSL "$TAR_URL" -o "$TMPDIR/$TAR_NAME"
+curl -fsSL "$SUMS_URL" -o "$TMPDIR/SHA256SUMS"
+EXPECTED="$(awk -v f="$TAR_NAME" '$2 == f || $2 == ("*" f) {print $1; exit}' "$TMPDIR/SHA256SUMS")"
+if [ -z "$EXPECTED" ]; then
+  echo "SHA256SUMS does not contain a checksum entry for $TAR_NAME" >&2
+  exit 1
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+  ACTUAL="$(sha256sum "$TMPDIR/$TAR_NAME" | awk '{print $1}')"
+elif command -v shasum >/dev/null 2>&1; then
+  ACTUAL="$(shasum -a 256 "$TMPDIR/$TAR_NAME" | awk '{print $1}')"
+else
+  echo "sha256sum or shasum is required to verify $TAR_NAME" >&2
+  exit 1
+fi
+if [ "$ACTUAL" != "$EXPECTED" ]; then
+  echo "checksum mismatch for $TAR_NAME" >&2
   exit 1
 fi
 
@@ -229,26 +223,32 @@ if [ ! -x "$BASE/bin/agent-server" ] || [ ! -x "$BASE/bin/workspace-server" ]; t
 fi
 `
 
-// sshNormalConfigureAndStartScript writes env (preserving AUTH_SECRET), writes
-// start.sh, starts via systemd --user (with tmux/nohup fallback), and waits
-// for the private 0600 Unix socket to appear.
+// sshNormalConfigureAndStartScript writes env (preserving AUTH_SECRET and
+// WORKSPACE_API_TOKEN), writes start.sh, starts via systemd --user (with tmux
+// fallback), and waits for the private 0600 Unix socket to appear.
 const sshNormalConfigureAndStartScript = `set -eu
 BASE="$HOME/.local/share/agentworks"
 mkdir -p "$BASE/bin" "$BASE/run" "$BASE/logs" "$BASE/state" "$BASE/workspace-docs"
 chmod 700 "$BASE/run" "$BASE/state"
 
 ENV_FILE="$BASE/env"
-AUTH_SECRET=""
-if [ -r "$ENV_FILE" ]; then
-  AUTH_SECRET="$(awk -F= '$1 == "AUTH_SECRET" {sub(/^[^=]*=/, ""); print; exit}' "$ENV_FILE" 2>/dev/null || true)"
-fi
-if [ -z "$AUTH_SECRET" ]; then
-  if command -v openssl >/dev/null 2>&1; then
-    AUTH_SECRET="$(openssl rand -hex 32)"
-  else
-    AUTH_SECRET="$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
+read_env_val() {
+  if [ -r "$ENV_FILE" ]; then
+    awk -F= -v k="$1" '$1 == k {sub(/^[^=]*=/, ""); print; exit}' "$ENV_FILE" 2>/dev/null || true
   fi
-fi
+}
+gen_secret() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 32
+  else
+    od -An -tx1 -N32 /dev/urandom | tr -d ' \n'
+  fi
+}
+
+AUTH_SECRET="$(read_env_val AUTH_SECRET)"
+[ -n "$AUTH_SECRET" ] || AUTH_SECRET="$(gen_secret)"
+WORKSPACE_API_TOKEN="$(read_env_val WORKSPACE_API_TOKEN)"
+[ -n "$WORKSPACE_API_TOKEN" ] || WORKSPACE_API_TOKEN="$(gen_secret)"
 
 umask 077
 cat > "$ENV_FILE" <<EOF
@@ -260,6 +260,7 @@ AGENTWORKS_LISTEN_UNIX=$BASE/run/agent.sock
 AGENTWORKS_STATE_DIR=$BASE/state
 WORKSPACE_DOCS_DIR=$BASE/workspace-docs
 AUTH_SECRET=$AUTH_SECRET
+WORKSPACE_API_TOKEN=$WORKSPACE_API_TOKEN
 EOF
 chmod 600 "$ENV_FILE"
 
@@ -305,7 +306,7 @@ wait "$AGENT_PID"
 EOF
 chmod 755 "$BASE/bin/start.sh"
 
-SERVICE_MGR="nohup"
+SERVICE_MGR=""
 if [ -S "$BASE/run/agent.sock" ]; then
   if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active agentworks-remote.service >/dev/null 2>&1; then
     SERVICE_MGR="systemd"
@@ -337,8 +338,8 @@ EOF
     tmux new-session -d -s agentworks-remote "$BASE/bin/start.sh"
     SERVICE_MGR="tmux"
   else
-    nohup "$BASE/bin/start.sh" >>"$BASE/logs/service.log" 2>&1 </dev/null &
-    SERVICE_MGR="nohup"
+    echo "systemd --user or tmux is required to keep AgentWorks running in the background" >&2
+    exit 1
   fi
 fi
 
@@ -369,6 +370,7 @@ func normalizeLinuxGoArch(arch string) string {
 
 func parseSSHProbeOutput(raw string) sshProbeResult {
 	res := sshProbeResult{UID: -1, DefaultNewUser: "agentworks"}
+	var hasGit, hasTmux, hasCurl, hasClaude, hasCodex, hasCursor, hasSystemdUser bool
 	for _, line := range strings.Split(raw, "\n") {
 		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
 		if !ok {
@@ -392,21 +394,19 @@ func parseSSHProbeOutput(raw string) sshProbeResult {
 		case "HOST":
 			res.Hostname = v
 		case "BIN_git":
-			res.HasGit = v == "1"
+			hasGit = v == "1"
 		case "BIN_tmux":
-			res.HasTmux = v == "1"
+			hasTmux = v == "1"
 		case "BIN_curl":
-			res.HasCurl = v == "1"
+			hasCurl = v == "1"
 		case "BIN_claude":
-			res.HasClaude = v == "1"
+			hasClaude = v == "1"
 		case "BIN_codex":
-			res.HasCodex = v == "1"
+			hasCodex = v == "1"
 		case "BIN_cursor-agent":
-			res.HasCursor = v == "1"
-		case "BIN_loginctl":
-			res.HasLoginctl = v == "1"
+			hasCursor = v == "1"
 		case "SYSTEMD_USER":
-			res.HasSystemdUser = v == "1"
+			hasSystemdUser = v == "1"
 		case "SOCK":
 			res.SocketExists = v == "1"
 		case "INSTALLED":
@@ -418,22 +418,27 @@ func parseSSHProbeOutput(raw string) sshProbeResult {
 			}
 		}
 	}
-	if res.HasClaude {
+	if hasSystemdUser {
+		res.ServiceMgr = "systemd"
+	} else if hasTmux {
+		res.ServiceMgr = "tmux"
+	}
+	if hasClaude {
 		res.DetectedCLIs = append(res.DetectedCLIs, "Claude Code")
 	}
-	if res.HasCodex {
+	if hasCodex {
 		res.DetectedCLIs = append(res.DetectedCLIs, "Codex")
 	}
-	if res.HasCursor {
+	if hasCursor {
 		res.DetectedCLIs = append(res.DetectedCLIs, "Cursor")
 	}
-	if !res.HasGit {
+	if !hasGit {
 		res.MissingDeps = append(res.MissingDeps, "git")
 	}
-	if !res.HasTmux {
+	if !hasTmux {
 		res.MissingDeps = append(res.MissingDeps, "tmux")
 	}
-	if !res.HasCurl {
+	if !hasCurl {
 		res.MissingDeps = append(res.MissingDeps, "curl")
 	}
 	switch {
@@ -498,15 +503,19 @@ func runSSHCommand(ctx context.Context, target string, port int, overrideUser st
 		"-o", "ConnectTimeout=10",
 		"-o", "StrictHostKeyChecking=yes",
 	}
-	ctrl := sshControlSocketPath(target, port)
+	effectiveOverride := ""
+	if overrideUser != "" && !sshTargetHasUser(target) {
+		effectiveOverride = overrideUser
+	}
+	ctrl := sshControlSocketPath(target, port, effectiveOverride)
 	if _, statErr := os.Stat(ctrl); statErr == nil {
 		args = append(args, "-o", "ControlPath="+ctrl, "-o", "ControlMaster=auto")
 	}
 	if port > 0 {
 		args = append(args, "-p", strconv.Itoa(port))
 	}
-	if overrideUser != "" && !sshTargetHasUser(target) {
-		args = append(args, "-l", overrideUser)
+	if effectiveOverride != "" {
+		args = append(args, "-l", effectiveOverride)
 	}
 	args = append(args, "--", strings.TrimSpace(target))
 	args = append(args, remoteArgs...)
@@ -558,17 +567,13 @@ func (api *StreamingAPI) probeSSHHost(ctx context.Context, target string, port i
 	}
 	res := parseSSHProbeOutput(stdout)
 	res.SuggestedName = sanitizeSSHDisplayName(res.Hostname, target)
-	log.Printf("[SSH_BOOTSTRAP] event=probe_complete target=%s status=%s os=%s arch=%s uid=%d installed=%t sock=%t systemd=%t",
-		target, res.Status, res.OS, res.GoArch, res.UID, res.Installed, res.SocketExists, res.HasSystemdUser)
+	log.Printf("[SSH_BOOTSTRAP] event=probe_complete target=%s status=%s os=%s arch=%s uid=%d installed=%t sock=%t service=%s",
+		target, res.Status, res.OS, res.GoArch, res.UID, res.Installed, res.SocketExists, res.ServiceMgr)
 	return res
 }
 
 func (api *StreamingAPI) handleSSHProbe(w http.ResponseWriter, r *http.Request) {
 	if !desktopConnectionGate(w, r) {
-		return
-	}
-	if !IsLocalMode() || IsMultiUserMode() {
-		http.Error(w, `{"error":"SSH machines can only be connected from the desktop app."}`, http.StatusForbidden)
 		return
 	}
 	var req struct {
@@ -645,10 +650,6 @@ func (api *StreamingAPI) handleSSHAuthSessionStart(w http.ResponseWriter, r *htt
 	if !desktopConnectionGate(w, r) {
 		return
 	}
-	if !IsLocalMode() || IsMultiUserMode() {
-		http.Error(w, `{"error":"SSH machines can only be connected from the desktop app."}`, http.StatusForbidden)
-		return
-	}
 	var req struct {
 		Target string `json:"target"`
 		Port   int    `json:"port,omitempty"`
@@ -672,7 +673,7 @@ func (api *StreamingAPI) handleSSHAuthSessionStart(w http.ResponseWriter, r *htt
 		return
 	}
 
-	ctrl := sshControlSocketPath(target, req.Port)
+	ctrl := sshControlSocketPath(target, req.Port, "")
 	_ = os.Remove(ctrl)
 	args := []string{
 		"-o", "ControlMaster=yes",
@@ -844,7 +845,6 @@ type sshBootstrapRequest struct {
 	RootMode    string `json:"root_mode,omitempty"`    // "create_user" | "use_existing"
 	LinuxUser   string `json:"linux_user,omitempty"`   // default "agentworks" when root
 	InstallDeps *bool  `json:"install_deps,omitempty"` // default true when root
-	BundleURL   string `json:"bundle_url,omitempty"`
 }
 
 type sshBootstrapStep struct {
@@ -953,24 +953,8 @@ func (j *sshBootstrapJob) snapshot() map[string]any {
 	return out
 }
 
-func validateOptionalBundleURL(raw string) (string, error) {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return "", nil
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.Scheme != "https" || u.Host == "" {
-		return "", errors.New("bundle_url must be a valid https:// URL")
-	}
-	return strings.TrimRight(u.String(), "/"), nil
-}
-
 func (api *StreamingAPI) handleSSHBootstrapStart(w http.ResponseWriter, r *http.Request) {
 	if !desktopConnectionGate(w, r) {
-		return
-	}
-	if !IsLocalMode() || IsMultiUserMode() {
-		http.Error(w, `{"error":"SSH machines can only be connected from the desktop app."}`, http.StatusForbidden)
 		return
 	}
 	var req sshBootstrapRequest
@@ -997,12 +981,6 @@ func (api *StreamingAPI) handleSSHBootstrapStart(w http.ResponseWriter, r *http.
 		http.Error(w, `{"error":"Invalid root setup mode."}`, http.StatusBadRequest)
 		return
 	}
-	bundleBase, err := validateOptionalBundleURL(req.BundleURL)
-	if err != nil {
-		http.Error(w, fmt.Sprintf(`{"error":%q}`, err.Error()), http.StatusBadRequest)
-		return
-	}
-	req.BundleURL = bundleBase
 
 	owner := GetUserFromContext(r.Context()).UserID
 	job := &sshBootstrapJob{
@@ -1161,13 +1139,9 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 			}
 			job.setStep("install", "done", "Installed from local Linux bundle")
 		} else {
-			baseURL := req.BundleURL
-			if baseURL == "" {
-				baseURL = defaultLinuxRemoteReleaseBase
-			}
 			tarName := fmt.Sprintf("agentworks-linux-remote-%s.tar.gz", probe.GoArch)
-			tarURL := baseURL + "/" + tarName
-			sumsURL := baseURL + "/SHA256SUMS"
+			tarURL := defaultLinuxRemoteReleaseBase + "/" + tarName
+			sumsURL := defaultLinuxRemoteReleaseBase + "/SHA256SUMS"
 			_, stderr, runErr := runSSHCommand(ctx, finalTarget, req.Port, overrideUser,
 				strings.NewReader(sshNormalInstallDownloadScript), "sh", "-s", "--", tarURL, sumsURL, tarName)
 			if runErr != nil {
@@ -1232,7 +1206,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	sshTunnels.Stop(connID)
 	sshTunnels.EnsureStarted(job.Owner, conn)
 	waitCtx, waitCancel := context.WithTimeout(ctx, 15*time.Second)
-	tunnelURL, waitErr := sshTunnels.WaitReady(waitCtx, connID)
+	localSock, waitErr := sshTunnels.WaitReady(waitCtx, connID)
 	waitCancel()
 	if waitErr != nil {
 		sshTunnels.Stop(connID)
@@ -1241,16 +1215,18 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		return
 	}
 
-	token, userInfo, loginErr := loginOverSSHTunnel(ctx, tunnelURL)
+	token, userInfo, loginErr := loginOverSSHUnixSocket(ctx, localSock)
 	if loginErr != nil {
 		sshTunnels.Stop(connID)
 		log.Printf("[SSH_BOOTSTRAP] event=tunnel_login_failed job=%s connection=%s target=%s err=%v", job.ID, connID, finalTarget, loginErr)
 		job.fail("tunnel", loginErr.Error())
 		return
 	}
+	// Keep the session JWT in memory only (re-minted over the 0600 Mac Unix socket).
+	sshTunnels.SetToken(connID, token)
 
-	conn.Server = tunnelURL
-	conn.Token = token
+	conn.Server = sshTunnelOrigin(connID)
+	conn.Token = ""
 	conn.User = userInfo
 
 	desktopConnectionsMu.Lock()
