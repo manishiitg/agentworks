@@ -1,0 +1,248 @@
+name: CLI Install Smoke
+
+# Clean-machine CLI install & discovery smoke on PRs and pushes to main that
+# touch provider install, CLI discovery, app-managed Node, or desktop install
+# code. Desktop release builds (preview, nightly-*, v*) run the same smoke
+# against the packaged app inside desktop-release.yml.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'agent_go/cmd/server/provider_setup*.go'
+      - 'agent_go/cmd/server/runtime_lookup*.go'
+      - 'agent_go/cmd/server/llm_provider_manifest.go'
+      - 'agent_go/cmd/server/multiagent_llm_tools.go'
+      - 'agent_go/internal/cliupdate/**'
+      - 'agent_go/internal/noderuntime/**'
+      - 'multi-llm-provider-go/coding_agent_contract.go'
+      - 'multi-llm-provider-go/pkg/adapters/acpcli/registry.go'
+      - 'desktop/lib/nativeAutoSetup*.js'
+      - 'desktop/lib/updateInstaller*.js'
+      - 'desktop/lib/localProducts*.js'
+      - 'desktop/lib/loginEnv*.js'
+      - 'desktop/lib/servers.js'
+      - 'scripts/smoke-cli-install.mjs'
+      - 'scripts/smoke-cli-install.test.mjs'
+      - 'scripts/lib/cli-install-smoke.mjs'
+      - 'scripts/lib/desktop-smoke.mjs'
+      - '.github/workflows/cli-install-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'agent_go/cmd/server/provider_setup*.go'
+      - 'agent_go/cmd/server/runtime_lookup*.go'
+      - 'agent_go/cmd/server/llm_provider_manifest.go'
+      - 'agent_go/cmd/server/multiagent_llm_tools.go'
+      - 'agent_go/internal/cliupdate/**'
+      - 'agent_go/internal/noderuntime/**'
+      - 'multi-llm-provider-go/coding_agent_contract.go'
+      - 'multi-llm-provider-go/pkg/adapters/acpcli/registry.go'
+      - 'desktop/lib/nativeAutoSetup*.js'
+      - 'desktop/lib/updateInstaller*.js'
+      - 'desktop/lib/localProducts*.js'
+      - 'desktop/lib/loginEnv*.js'
+      - 'desktop/lib/servers.js'
+      - 'scripts/smoke-cli-install.mjs'
+      - 'scripts/smoke-cli-install.test.mjs'
+      - 'scripts/lib/cli-install-smoke.mjs'
+      - 'scripts/lib/desktop-smoke.mjs'
+      - '.github/workflows/cli-install-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cli-install-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  mac:
+    name: CLI install smoke (${{ matrix.label }})
+    runs-on: macos-15
+    timeout-minutes: 25
+    env:
+      GOWORK: 'off'
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: mac-pkg-node
+            label: macOS .pkg Node
+          - scenario: mac-homebrew-node
+            label: macOS Homebrew Node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Build servers and run clean-machine CLI install smoke
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set -euo pipefail
+          STAGE="$(mktemp -d -t agentworks-cli-smoke)"
+          cleanup() { rm -rf "$STAGE"; }
+          trap cleanup EXIT
+
+          (cd agent_go && CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -tags novoice -o "$STAGE/agent-server" .)
+          (cd workspace && go build -trimpath -ldflags "-s -w" -o "$STAGE/workspace-server" .)
+          test -x "$STAGE/agent-server"
+          test -x "$STAGE/workspace-server"
+
+          for dir in "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do
+            for bin in codex claude pi; do
+              if [[ -e "$dir/$bin" || -L "$dir/$bin" ]]; then
+                sudo rm -f "$dir/$bin"
+              fi
+            done
+          done
+
+          if [[ "$SCENARIO" == "mac-pkg-node" ]]; then
+            brew unlink node 2>/dev/null || true
+            for formula in $(brew list --formula 2>/dev/null | grep -E '^node(@[0-9]+)?$' || true); do
+              brew unlink "$formula" 2>/dev/null || true
+            done
+            sudo rm -rf \
+              /opt/homebrew/bin/node /opt/homebrew/bin/npm /opt/homebrew/bin/npx /opt/homebrew/bin/corepack \
+              /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+              /usr/local/lib/node_modules \
+              /Users/runner/hostedtoolcache/node
+
+            NODE_VER="$(curl -fsSL https://nodejs.org/dist/index.json | python3 -c 'import json,sys; rows=json.load(sys.stdin); print(next(r["version"] for r in rows if r.get("lts")))')"
+            PKG_NAME="node-${NODE_VER}.pkg"
+            curl -fsSL -o "$STAGE/$PKG_NAME" "https://nodejs.org/dist/${NODE_VER}/${PKG_NAME}"
+            curl -fsSL -o "$STAGE/SHASUMS256.txt" "https://nodejs.org/dist/${NODE_VER}/SHASUMS256.txt"
+            WANT_SHA="$(awk -v f="$PKG_NAME" '$2 == f { print $1; exit }' "$STAGE/SHASUMS256.txt")"
+            test -n "$WANT_SHA"
+            GOT_SHA="$(shasum -a 256 "$STAGE/$PKG_NAME" | awk '{print $1}')"
+            [[ "$GOT_SHA" == "$WANT_SHA" ]] || { echo "Node pkg SHA-256 mismatch: got=$GOT_SHA want=$WANT_SHA"; exit 1; }
+            sudo installer -pkg "$STAGE/$PKG_NAME" -target /
+
+            ls -ld /usr/local/lib/node_modules
+            if [[ -w /usr/local/lib/node_modules ]]; then
+              echo "Expected /usr/local/lib/node_modules to be root-owned and non-writable by $(whoami)"
+              exit 1
+            fi
+            LOGIN_NPM="$(PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash -lc 'command -v npm')"
+            LOGIN_PREFIX="$(PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash -lc 'npm prefix -g')"
+            echo "[SMOKE] env_check scenario=$SCENARIO npm=$LOGIN_NPM prefix=$LOGIN_PREFIX"
+            [[ "$LOGIN_NPM" == "/usr/local/bin/npm" ]] || { echo "Expected /usr/local/bin/npm, got $LOGIN_NPM"; exit 1; }
+            [[ "$LOGIN_PREFIX" == "/usr/local" ]] || { echo "Expected global prefix /usr/local, got $LOGIN_PREFIX"; exit 1; }
+
+            /usr/local/bin/node scripts/smoke-cli-install.mjs \
+              --agent-server "$STAGE/agent-server" \
+              --scenario mac-pkg-node
+          else
+            if [[ ! -x /opt/homebrew/bin/npm ]]; then
+              brew install node
+            fi
+            LOGIN_NPM="$(PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash -lc 'command -v npm')"
+            LOGIN_PREFIX="$(PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash -lc 'npm prefix -g')"
+            echo "[SMOKE] env_check scenario=$SCENARIO npm=$LOGIN_NPM prefix=$LOGIN_PREFIX"
+            test -w "$LOGIN_PREFIX/lib/node_modules" || test -w "$LOGIN_PREFIX"
+
+            /opt/homebrew/bin/node scripts/smoke-cli-install.mjs \
+              --agent-server "$STAGE/agent-server" \
+              --scenario mac-homebrew-node
+          fi
+
+  linux:
+    name: CLI install smoke (Ubuntu no-node)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Build servers, remove system Node, and verify app-managed Node CLI installs
+        run: |
+          set -euo pipefail
+          STAGE="$(mktemp -d -t agentworks-cli-smoke.XXXXXX)"
+          cleanup() { rm -rf "$STAGE"; }
+          trap cleanup EXIT
+
+          (cd agent_go && CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -tags novoice -o "$STAGE/agent-server" .)
+          (cd workspace && go build -trimpath -ldflags "-s -w" -o "$STAGE/workspace-server" .)
+          test -x "$STAGE/agent-server"
+          test -x "$STAGE/workspace-server"
+
+          ORIG_NODE="$(command -v node)"
+          HARNESS_NODE="$RUNNER_TEMP/aw-harness-node"
+          cp -L "$ORIG_NODE" "$HARNESS_NODE"
+          chmod +x "$HARNESS_NODE"
+
+          sudo rm -rf \
+            /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+            /usr/bin/node /usr/bin/npm /usr/bin/npx /usr/bin/corepack \
+            /opt/hostedtoolcache/node \
+            /usr/local/lib/node_modules \
+            /usr/local/share/nvm \
+            "$HOME/.nvm"
+          for dir in "$HOME/.local/bin" /usr/local/bin /usr/bin; do
+            for bin in codex claude pi; do
+              if [[ -e "$dir/$bin" || -L "$dir/$bin" ]]; then
+                sudo rm -f "$dir/$bin"
+              fi
+            done
+          done
+
+          CLEAN_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+          if PATH="$CLEAN_PATH" command -v node || PATH="$CLEAN_PATH" command -v npm || PATH="$CLEAN_PATH" command -v npx; then
+            echo "System node/npm/npx still present on PATH=$CLEAN_PATH"
+            exit 1
+          fi
+          echo "[SMOKE] env_check scenario=linux-no-node system_node=removed"
+
+          PATH="$CLEAN_PATH" "$HARNESS_NODE" scripts/smoke-cli-install.mjs \
+            --agent-server "$STAGE/agent-server" \
+            --scenario linux-no-node
+
+  windows:
+    name: CLI install smoke (Windows clean)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      GOWORK: 'off'
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Build servers and verify clean-machine Windows CLI installs and discovery
+        run: |
+          set -euo pipefail
+          STAGE="$(mktemp -d)"
+          cleanup() { rm -rf "$STAGE"; }
+          trap cleanup EXIT
+
+          (cd agent_go && CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -tags novoice -o "$STAGE/agent-server.exe" .)
+          (cd workspace && go build -trimpath -ldflags "-s -w" -o "$STAGE/workspace-server.exe" .)
+          test -f "$STAGE/agent-server.exe"
+          test -f "$STAGE/workspace-server.exe"
+          WIN_AGENT_SERVER="$(cygpath -wa "$STAGE/agent-server.exe")"
+
+          unset NPM_CONFIG_PREFIX npm_config_prefix || true
+          WIN_NPM_DIR="${APPDATA}\\npm"
+          npm config set prefix "$WIN_NPM_DIR"
+          mkdir -p "$(cygpath -u "$APPDATA")/npm"
+          echo "[SMOKE] env_check scenario=windows-clean npm_prefix=$(npm prefix -g)"
+
+          for dir in "$(cygpath -u "$APPDATA")/npm" "/c/npm/prefix" "$(cygpath -u "$LOCALAPPDATA")/Programs/muse" "$(cygpath -u "$USERPROFILE")/.local/bin"; do
+            for bin in codex claude pi muse; do
+              rm -f "$dir/$bin" "$dir/$bin.cmd" "$dir/$bin.ps1" "$dir/$bin.exe" "$dir/$bin.bat" 2>/dev/null || true
+            done
+          done
+
+          node scripts/smoke-cli-install.mjs \
+            --agent-server "$WIN_AGENT_SERVER" \
+            --scenario windows-clean
