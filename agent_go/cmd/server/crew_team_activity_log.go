@@ -69,7 +69,7 @@ func crewTeamActivityPage(ctx context.Context, t crewTeam, caller, before string
 		}
 	}
 	out.Feed, out.NextCursor = crewTeamFeedPage(rows, before)
-	logOnChange("activity|"+t.ProjectID+"|"+caller, "[CREW_TEAM_ACTIVITY] project=%s caller=%s event=listed messages=%d decisions=%d unseen=%d", t.ProjectID, caller, messages, decisions, out.Unseen)
+	logOnChangeEvery("activity|"+t.ProjectID+"|"+caller, logOnChangeSteady, "[CREW_TEAM_ACTIVITY] project=%s caller=%s event=listed messages=%d decisions=%d unseen=%d", t.ProjectID, caller, messages, decisions, out.Unseen)
 	return out
 }
 
