@@ -80,6 +80,45 @@ describe('Calm left menu (#4797)', () => {
     expect(doneMark.className).not.toContain('hidden')
   })
 
+  it('AgentRowLine keeps one clean left text spine and quiets nested sub-chats (#6103)', async () => {
+    await act(async () => root.render(
+      <>
+        <AgentRowLine
+          name="Team helper"
+          person="Ana"
+          pairJoin="joined"
+          state={null}
+          onClick={() => {}}
+        />
+        <AgentRowLine
+          name="Worker child"
+          workerFor="Parent"
+          nested
+          state={null}
+          onClick={() => {}}
+        />
+      </>
+    ))
+    const [pairedRow, nestedRow] = [...host.querySelectorAll('button[role="listitem"]')]
+    expect(pairedRow.firstElementChild?.textContent).toBe('Team helper')
+    const pairChildren = [...pairedRow.children]
+    const pairSpacerIndex = pairChildren.findIndex(el => el.className.includes('flex-1'))
+    const pairMarkIndex = pairChildren.findIndex(el => el.getAttribute('aria-label') === 'Paired with Ana')
+    expect(pairSpacerIndex).toBeGreaterThan(-1)
+    expect(pairMarkIndex).toBeGreaterThan(pairSpacerIndex)
+
+    expect(nestedRow.getAttribute('data-nested')).toBe('true')
+    expect(nestedRow.className).toContain('h-[26px]')
+    expect(nestedRow.className).toContain('text-[12.5px]')
+    expect(nestedRow.className).toContain('text-muted-foreground')
+    expect(nestedRow.firstElementChild?.textContent).toBe('Worker child')
+    const nestedChildren = [...nestedRow.children]
+    const nestedSpacerIndex = nestedChildren.findIndex(el => el.className.includes('flex-1'))
+    const workerMarkIndex = nestedChildren.findIndex(el => el.getAttribute('aria-label') === 'Worker for Parent')
+    expect(nestedSpacerIndex).toBeGreaterThan(-1)
+    expect(workerMarkIndex).toBeGreaterThan(nestedSpacerIndex)
+  })
+
   it('SidebarProjectDashboards uses quiet disclosure and caps inline rows at 5 with an All N dashboards toggle', async () => {
     const items = Array.from({ length: 8 }, (_, idx) => ({
       kind: 'dashboard',
