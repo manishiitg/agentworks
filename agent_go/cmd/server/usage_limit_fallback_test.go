@@ -9,6 +9,7 @@ import (
 	"time"
 
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/chathistory"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
@@ -162,6 +163,33 @@ func TestUsageLimitFallbackFilteringAndSwitchAndContinue(t *testing.T) {
 		t.Fatalf("expected ready other-provider account in fallbacks, got %+v", fallbacks)
 	}
 
+	// #6125: a model-at-capacity card offers another model on the SAME account
+	// first (when the app has one), then same-app accounts, then another app;
+	// at most three, and never the model that is at capacity.
+	canSwitch, capacity := f.api.chatFallbackAccounts(ctx, "owner", chat.SessionID, capacityFallbackReason)
+	if !canSwitch || len(capacity) == 0 || len(capacity) > capacityFallbackMax {
+		t.Fatalf("capacity choices: canSwitch=%t %+v", canSwitch, capacity)
+	}
+	rest := capacity
+	if other := pickOtherModelID(claudeOpt, nil, claudeOpt.ModelID); other != "" {
+		first := capacity[0]
+		if first.ConnectionID != current.ID || first.ModelID != other || first.ModelID == claudeOpt.ModelID || !first.SameProvider {
+			t.Fatalf("expected another model on the same account first, got %+v", capacity)
+		}
+		rest = capacity[1:]
+	}
+	if len(rest) == 0 || rest[0].ConnectionID != readySame.ID {
+		t.Fatalf("expected same-app account after the same-account model, got %+v", capacity)
+	}
+	for i, fb := range rest {
+		if !fb.SameProvider && i+1 < len(rest) && rest[i+1].SameProvider {
+			t.Fatalf("another app listed before a same-app choice: %+v", capacity)
+		}
+	}
+	if _, plain := f.api.chatFallbackAccounts(ctx, "owner", chat.SessionID, ""); len(plain) != len(fallbacks) || plain[0].ConnectionID != readySame.ID {
+		t.Fatalf("usage-limit choices changed without a capacity reason: %+v", plain)
+	}
+
 	// Tool calls cannot trigger switch_and_continue.
 	if status, _ := f.api.applyChatContext(ctx, "owner", chatContextRequest{
 		SessionID: chat.SessionID,
@@ -244,5 +272,20 @@ func TestUsageLimitFallbackFilteringAndSwitchAndContinue(t *testing.T) {
 	}
 	if !seenPaused || !seenColor {
 		t.Fatalf("expected paused=%t and accent_color=%t in /limits payload: %+v", seenPaused, seenColor, limitsResp.Accounts)
+	}
+}
+
+// #6125: the other model on a capacity card is never the one at capacity, "auto",
+// or a model the account is not allowed to use.
+func TestPickOtherModelIDSkipsModelAtCapacity(t *testing.T) {
+	opt := agentprofiles.ProviderOption{ID: "codex", Provider: "codex-cli", ModelID: "gpt-5.5", Models: []string{"gpt-5.5", "auto", "gpt-5.4", "gpt-5.3"}}
+	if got := pickOtherModelID(opt, nil, "gpt-5.5"); got != "gpt-5.4" {
+		t.Fatalf("got %q, want gpt-5.4", got)
+	}
+	if got := pickOtherModelID(opt, []string{"gpt-5.5", "gpt-5.3"}, "gpt-5.5"); got != "gpt-5.3" {
+		t.Fatalf("allowed list: got %q, want gpt-5.3", got)
+	}
+	if got := pickOtherModelID(agentprofiles.ProviderOption{ID: "codex", Provider: "codex-cli", ModelID: "gpt-5.5"}, nil, "gpt-5.5"); got != "" {
+		t.Fatalf("single-model app offered %q", got)
 	}
 }

@@ -248,7 +248,7 @@ func recordNamedAgentActivity(ctx context.Context, agentID, attachmentID string,
 		agentLiveEvents.Lock()
 		agentLiveEvents.lastRecorded[agentID] = now
 		agentLiveEvents.Unlock()
-		logOnChangeEvery("agent_presence|"+agentID, logOnChangeSteady, "[AGENT_PRESENCE] status=recorded agent=%s", agentID)
+		logOnChange("agent_presence|"+agentID, "[AGENT_PRESENCE] status=recorded agent=%s", agentID)
 		return
 	}
 }

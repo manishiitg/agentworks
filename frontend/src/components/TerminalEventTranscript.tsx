@@ -89,6 +89,7 @@ import { QueuedInboxStatus, QueuedMessageControls, QueuedMessageNotice } from '.
 import { StrandedProvisionalActions, StrandedProvisionalNotice, useStrandedProvisionalRecovery } from './chat/StrandedProvisionalControls'
 import { deliveryTickState } from './events/system/deliveryTickState'
 import { UsageLimitRecoveryNotice } from './chat/UsageLimitRecoveryNotice'
+import { CapacityHandoffNotice } from './chat/CapacityHandoffNotice'
 import { QueuedProviderLabel } from './chat/ProviderChangeNotice'
 import { askAIDisplayText, hasAskAIMessage } from '../utils/askAIMessage'
 import { isChatDeliveryTelemetryEvent, paintedTelemetryTransport, recordChatDeliveryTelemetry } from '../utils/chatDeliveryTelemetry'
@@ -943,6 +944,7 @@ const TurnFailureMessage: React.FC<{ sessionId: string; eventId: string; failure
             {timestamp && <span className="ml-auto shrink-0 text-[10px] tabular-nums text-muted-foreground">{timestamp}</span>}
           </div>
           {failure.code === 'quota_exhausted' && <UsageLimitRecoveryNotice sessionId={sessionId} eventId={eventId} />}
+          {failure.code === 'model_capacity' && <CapacityHandoffNotice sessionId={sessionId} eventId={eventId} />}
           {(failure.actionUrl || (failure.retryable && onRetry) || failure.technicalDetails) && (
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
               {failure.retryable && onRetry && (
@@ -956,7 +958,7 @@ const TurnFailureMessage: React.FC<{ sessionId: string; eventId: string; failure
                   }}
                 >
                   <RotateCcw className="h-3 w-3" />
-                  {retrying ? 'Retrying…' : 'Retry'}
+                  {retrying ? 'Retrying…' : failure.code === 'model_capacity' ? 'Try again' : 'Retry'}
                 </button>
               )}
               {failure.actionUrl && (

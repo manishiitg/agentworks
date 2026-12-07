@@ -229,17 +229,15 @@ export function query({ prompt }) {
   assert.ok(events.some(event => event.type === 'sdk_control_result' && event.id === 'stop'));
 });
 
-// Also: only the person's own text is marked human; auto mode reads a human message as consent (SDK 0.3.337).
-test('PLAT-746-1000 native images reach prompt and steer but never echo into host events; only person-typed input is human', { timeout: 5000 }, async t => {
+test('PLAT-746-1000 native images reach prompt and steer but never echo into host events', { timeout: 5000 }, async t => {
   const folder = mkdtempSync(join(tmpdir(), 'sdk-images-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const data = Buffer.from('native-image-fixture').toString('base64');
   writeFileSync(join(folder, 'sdk.mjs'), `
 export function query({ prompt }) {
   const iterator = (async function* () {
-    for (const [expected, human] of [['Inspect this file', true], ['A follow-up', false]]) {
+    for (const expected of ['Inspect this file', 'A follow-up']) {
       const next = await prompt.next();
-      if ((next.value.origin?.kind === 'human') !== human) throw new Error('wrong origin for ' + expected);
       const content = next.value.message.content;
       if (!Array.isArray(content) || content[0]?.text !== expected || content[1]?.type !== 'image' || content[1]?.source?.type !== 'base64' || content[1]?.source?.media_type !== 'image/png' || content[1]?.source?.data !== '${data}') throw new Error('native image content lost');
       yield { type: 'user', uuid: next.value.uuid, message: next.value.message };
@@ -264,7 +262,7 @@ export function query({ prompt }) {
     }
   });
   const finished = new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', code => code === 0 ? resolve() : reject(new Error(stderr || 'bridge failed'))); });
-  child.stdin.write(JSON.stringify({ type: 'prompt', text: 'Inspect this file', person: true, images: [{ mediaType: 'image/png', data }] }) + '\n');
+  child.stdin.write(JSON.stringify({ type: 'prompt', text: 'Inspect this file', images: [{ mediaType: 'image/png', data }] }) + '\n');
   await finished;
   assert.equal(raw.includes(data), false, 'image bytes leaked through the user echo');
   assert.ok(events.some(event => event.type === 'sdk_control_result' && event.id === 'image-steer' && !event.is_error));

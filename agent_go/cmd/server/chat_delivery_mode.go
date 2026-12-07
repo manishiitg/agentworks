@@ -235,7 +235,7 @@ func (api *StreamingAPI) handleQueuedConversationMessages(w http.ResponseWriter,
 	api.projectQueuedMessageDelivery(sessionID, turns, messages)
 	w.Header().Set("Content-Type", "application/json")
 	includeFallbacks := r.URL.Query().Get("fallbacks") == "1"
-	recovery := api.usageLimitQueueStatusWithFallbacks(r.Context(), userID, sessionID, turns, includeFallbacks)
+	recovery := api.usageLimitQueueStatusWithFallbacks(r.Context(), userID, sessionID, turns, includeFallbacks, strings.TrimSpace(r.URL.Query().Get("reason")))
 	_ = json.NewEncoder(w).Encode(apicontract.ChatQueueState{
 		Messages:           messages,
 		UsageLimitRecovery: &recovery,

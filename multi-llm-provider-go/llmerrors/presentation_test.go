@@ -76,3 +76,39 @@ func TestNativeProviderFailuresHaveSpecificActionsAndMaskedModels(t *testing.T) 
 		}
 	}
 }
+
+// #6125: each coding app's "model at capacity" refusal shows model_capacity so the
+// chat card can offer another model or account; limits, throttling and other
+// failures keep their own codes, and the retry policy (Kind) is unchanged.
+func TestProviderDisplayModelCapacityPerApp(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, code string
+		kind            Kind
+	}{
+		{"codex at capacity", "codex-cli model at capacity: Selected model is at capacity. Please try a different model. (try again shortly or pick a different model)", "model_capacity", KindUnknown},
+		{"codex server_overloaded wrapped", "selected LLM failed: codex-cli/gpt-5.5 [unknown]: codex-cli turn failed: server_overloaded", "model_capacity", KindRateLimit},
+		{"codex high demand", "codex-cli turn failed: We're currently experiencing high demand, which may cause temporary errors.", "model_capacity", KindUnknown},
+		{"claude overloaded_error", "claude run reported an error result: API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}", "model_capacity", KindRateLimit},
+		{"claude status 529", "API returned unexpected status code: 529", "model_capacity", KindServerError},
+		{"gemini overloaded", "agy-cli turn failed: 503 UNAVAILABLE: The model is overloaded. Please try again later.", "model_capacity", KindRateLimit},
+		{"cursor overloaded", "Cursor SDK turn failed: [unavailable] The model is currently overloaded", "model_capacity", KindRateLimit},
+		{"rate limit stays rate_limited", "rate limit exceeded, retry after 30s", "rate_limited", KindRateLimit},
+		{"429 overloaded stays rate_limited", "API returned unexpected status code: 429 overloaded", "rate_limited", KindRateLimit},
+		{"usage limit stays quota", "you've hit your usage limit. Try again later.", "quota_exhausted", KindQuotaExhausted},
+		{"capacity word in pane is ignored", "codex-cli turn failed: Codex input remained unconfirmed after 8s; latest pane tail: the server is at capacity", "internal_error", KindUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := errors.New(tc.raw)
+			if got := KindOf(Classify("", "", err)); got != tc.kind {
+				t.Fatalf("kind = %s, want %s (retry policy must not change)", got, tc.kind)
+			}
+			d := ProviderDisplay(err)
+			if d.Code != tc.code {
+				t.Fatalf("code = %s, want %s (%+v)", d.Code, tc.code, d)
+			}
+			if tc.code == "model_capacity" && (!d.Retryable || !strings.Contains(d.NextStep, "another model")) {
+				t.Fatalf("capacity display = %+v", d)
+			}
+		})
+	}
+}

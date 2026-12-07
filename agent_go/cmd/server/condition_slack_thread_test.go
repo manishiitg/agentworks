@@ -274,41 +274,21 @@ func TestSlackWaitConfigValidation(t *testing.T) {
 }
 
 type slackWaitFakeSource struct {
-	calls       []string
-	threadCalls []string
-	fail        error
-	repliesFail error
-	msgs        map[string][]slackMsg
+	calls []string
+	fail  error
+	msgs  map[string][]slackMsg
 }
 
 func (f *slackWaitFakeSource) Replies(_ context.Context, channel, thread, oldest string) ([]slackMsg, error) {
 	f.calls = append(f.calls, "replies:"+channel+":"+oldest)
-	f.threadCalls = append(f.threadCalls, "replies:"+channel+":"+thread+":"+oldest)
 	if f.fail != nil {
 		return nil, f.fail
-	}
-	if f.repliesFail != nil {
-		return nil, f.repliesFail
-	}
-	if perThread, ok := f.msgs["replies:"+channel+":"+thread]; ok {
-		return perThread, nil
 	}
 	return f.msgs["replies:"+channel], nil
 }
 
 func (f *slackWaitFakeSource) History(_ context.Context, channel, oldest string) ([]slackMsg, error) {
 	f.calls = append(f.calls, "history:"+channel+":"+oldest)
-	if f.fail != nil {
-		return nil, f.fail
-	}
-	return f.msgs["history:"+channel], nil
-}
-
-func (f *slackWaitFakeSource) RecentHistory(_ context.Context, channel, since string) ([]slackMsg, error) {
-	f.calls = append(f.calls, "recent:"+channel+":"+since)
-	if f.fail != nil {
-		return nil, f.fail
-	}
 	return f.msgs["history:"+channel], nil
 }
 

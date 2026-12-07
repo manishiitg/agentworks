@@ -20,6 +20,16 @@ import (
 type usageLimitFallbackAccount = apicontract.UsageLimitFallbackAccount
 
 func (api *StreamingAPI) usageLimitFallbackAccounts(ctx context.Context, userID, sessionID string) (bool, []usageLimitFallbackAccount) {
+	return api.chatFallbackAccounts(ctx, userID, sessionID, "")
+}
+
+// capacityFallbackReason marks a model-at-capacity failure card (#6125): the
+// account is fine, the model is not, so another model on the same account is
+// offered first, then same-app accounts, then another app; at most three.
+const capacityFallbackReason = "model_capacity"
+const capacityFallbackMax = 3
+
+func (api *StreamingAPI) chatFallbackAccounts(ctx context.Context, userID, sessionID, reason string) (bool, []usageLimitFallbackAccount) {
 	if api == nil || strings.TrimSpace(userID) == "" || strings.TrimSpace(sessionID) == "" || api.agentProfiles == nil {
 		return false, nil
 	}
@@ -81,6 +91,7 @@ func (api *StreamingAPI) usageLimitFallbackAccounts(ctx context.Context, userID,
 		nearLimit bool
 	}
 	var candidates []candidate
+	var sameAccountModel *usageLimitFallbackAccount
 	for _, view := range views {
 		option, offered := optionsByProvider[strings.ToLower(strings.TrimSpace(view.Provider))]
 		if !offered || !view.Usable || view.Paused {
@@ -92,6 +103,19 @@ func (api *StreamingAPI) usageLimitFallbackAccounts(ctx context.Context, userID,
 		connID := canonicalProviderConnectionID(view.Provider, view.ID)
 		sameProvider := currentProvider != "" && sameChatProvider(view.Provider, currentProvider)
 		if sameProvider && connID == currentConn {
+			if reason == capacityFallbackReason && sameAccountModel == nil {
+				if other := pickOtherModelID(option, view.AllowedModels, next.ModelID); other != "" {
+					sameAccountModel = &usageLimitFallbackAccount{
+						Engine:       option.ID,
+						Provider:     view.Provider,
+						ConnectionID: connID,
+						ModelID:      other,
+						DisplayName:  chatModelDisplayLabel(profile.Runtime, option.ID, other) + " · same account",
+						AccentColor:  view.AccentColor,
+						SameProvider: true,
+					}
+				}
+			}
 			continue
 		}
 		if signIn, needed := accountSignIns.get(view.Provider, connID); needed && signIn.Needed {
@@ -165,11 +189,61 @@ func (api *StreamingAPI) usageLimitFallbackAccounts(ctx context.Context, userID,
 		}
 		return strings.ToLower(a.account.DisplayName) < strings.ToLower(b.account.DisplayName)
 	})
-	out := make([]usageLimitFallbackAccount, 0, len(candidates))
+	out := make([]usageLimitFallbackAccount, 0, len(candidates)+1)
+	if sameAccountModel != nil {
+		out = append(out, *sameAccountModel)
+	}
 	for _, c := range candidates {
 		out = append(out, c.account)
 	}
+	if reason == capacityFallbackReason && len(out) > capacityFallbackMax {
+		out = out[:capacityFallbackMax]
+	}
 	return true, out
+}
+
+// pickOtherModelID is a model this account may use other than the one at
+// capacity: the option's default first, then the account's allowed models,
+// then the option's list. "" when there is none.
+func pickOtherModelID(option agentprofiles.ProviderOption, allowed []string, currentModelID string) string {
+	current := strings.TrimSpace(currentModelID)
+	if current == "" {
+		current = strings.TrimSpace(option.ModelID)
+	}
+	ok := func(id string) bool {
+		id = strings.TrimSpace(id)
+		if id == "" || strings.EqualFold(id, current) || strings.EqualFold(id, "auto") || !providerOptionOffersModel(option, currentCodingAgentModel(option.Provider, id)) {
+			return false
+		}
+		if len(allowed) == 0 {
+			return true
+		}
+		return slices.ContainsFunc(allowed, func(a string) bool { return strings.EqualFold(strings.TrimSpace(a), id) })
+	}
+	for _, id := range append(append([]string{option.ModelID}, allowed...), option.Models...) {
+		if ok(id) {
+			return strings.TrimSpace(id)
+		}
+	}
+	return ""
+}
+
+// logCapacityHandoff records what a model-at-capacity card offered (#6125):
+// event=shown with the choices, or event=refused with why none were offered.
+func logCapacityHandoff(sessionID, userID string, canSwitch bool, choices []usageLimitFallbackAccount) {
+	if !canSwitch {
+		log.Printf("[CAPACITY_HANDOFF] event=refused session=%s user=%s reason=cannot_switch", sessionID, userID)
+		return
+	}
+	if len(choices) == 0 {
+		log.Printf("[CAPACITY_HANDOFF] event=refused session=%s user=%s reason=no_ready_choice", sessionID, userID)
+		return
+	}
+	labels := make([]string, 0, len(choices))
+	for _, c := range choices {
+		labels = append(labels, c.Provider+"/"+c.ConnectionID+"/"+c.ModelID)
+	}
+	log.Printf("[CAPACITY_HANDOFF] event=shown session=%s user=%s choices=%d first_provider=%s first_account=%s first_model=%s options=%s", sessionID, userID, len(choices), choices[0].Provider, choices[0].ConnectionID, choices[0].ModelID, strings.Join(labels, ","))
 }
 
 func pickFallbackModelID(option agentprofiles.ProviderOption, allowed []string, sameProvider bool, currentModelID string) string {
@@ -249,7 +323,11 @@ func (api *StreamingAPI) switchChatAccountAndContinue(ctx context.Context, owner
 		"reasoning_effort": strings.TrimSpace(req.ReasoningEffort),
 		"connection_id":    req.ConnectionID,
 	})
+	capacity := req.Reason == capacityFallbackReason
 	if status >= http.StatusBadRequest {
+		if capacity {
+			log.Printf("[CAPACITY_HANDOFF] event=refused session=%s user=%s provider=%s account=%s model=%s reason=switch_failed status=%d", sessionID, owner, req.Engine, req.ConnectionID, req.ModelID, status)
+		}
 		var refusal struct {
 			Error any `json:"error"`
 		}
@@ -298,5 +376,8 @@ func (api *StreamingAPI) switchChatAccountAndContinue(ctx context.Context, owner
 
 	label := firstNonEmptyTrimmed(req.Label, req.Engine)
 	log.Printf("[USAGE_LIMIT_RECOVERY] session=%s owner=%s engine=%s connection=%s action=switched_and_continued", sessionID, owner, req.Engine, req.ConnectionID)
+	if capacity {
+		log.Printf("[CAPACITY_HANDOFF] event=chosen session=%s user=%s provider=%s account=%s model=%s reason=model_capacity", sessionID, owner, req.Engine, req.ConnectionID, req.ModelID)
+	}
 	return http.StatusOK, fmt.Sprintf("Switched to %s.", label), usageLimitContinueMessage
 }
