@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -105,5 +106,23 @@ func TestTargetForHandoffUser(t *testing.T) {
 	target2, override2 := targetForHandoffUser("my-vps-alias", "agentworks")
 	if target2 != "my-vps-alias" || override2 != "agentworks" {
 		t.Fatalf("got target=%q override=%q", target2, override2)
+	}
+}
+
+func TestSSHBootstrapScriptsCLIContract(t *testing.T) {
+	if !strings.Contains(sshNormalConfigureAndStartScript, `"$BASE/bin/workspace-server" server --host 127.0.0.1 --port "$WP_PORT" --docs-dir "$WORKSPACE_DOCS_DIR"`) {
+		t.Fatalf("start.sh must invoke workspace-server with the Cobra 'server' subcommand")
+	}
+	if strings.Contains(sshNormalConfigureAndStartScript, "--workspace-api-url") {
+		t.Fatalf("start.sh must not pass unknown --workspace-api-url flag to agent-server (use WORKSPACE_API_URL env)")
+	}
+	if !strings.Contains(sshNormalConfigureAndStartScript, `export WORKSPACE_API_URL="http://127.0.0.1:$WP_PORT"`) {
+		t.Fatalf("start.sh must export WORKSPACE_API_URL for agent-server")
+	}
+	if !strings.Contains(sshNormalConfigureAndStartScript, "MULTI_USER_MODE=false") {
+		t.Fatalf("env file must set MULTI_USER_MODE=false")
+	}
+	if !strings.Contains(sshNormalConfigureAndStartScript, "systemctl --user show-environment") {
+		t.Fatalf("start script should detect user systemd bus via show-environment")
 	}
 }
