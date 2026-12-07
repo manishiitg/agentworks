@@ -17,7 +17,7 @@ const GROUPS: { kinds: string[]; title: string; line: string }[] = [
 ]
 
 /** Scans a folder (before the project exists) or a project's own folder. The server decides what is found. */
-export function useFolderSetupScan(params: { folder?: string; project_id?: string } | null): FolderSetupScan | null {
+export function useFolderSetupScan(params: { folder?: string; project_id?: string; from?: string } | null): FolderSetupScan | null {
   const [scan, setScan] = useState<FolderSetupScan | null>(null)
   const key = params ? JSON.stringify(params) : ''
   useEffect(() => {
@@ -32,8 +32,30 @@ export function useFolderSetupScan(params: { folder?: string; project_id?: strin
   return scan
 }
 
-export function importFolderSetup(projectId: string, ids: string[]): Promise<FolderSetupResult[]> {
-  return api.post<{ results: FolderSetupResult[] }>('/api/agent-profiles/work/folder-setup', { project_id: projectId, ids }).then(({ data }) => data.results || [])
+/** Brings the chosen items into the project; from: another folder on this Mac instead of the project's own (#6205). */
+export function importFolderSetup(projectId: string, ids: string[], from?: string): Promise<FolderSetupResult[]> {
+  return api.post<{ results: FolderSetupResult[] }>('/api/agent-profiles/work/folder-setup', { project_id: projectId, ids, from }).then(({ data }) => data.results || [])
+}
+
+const baseName = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
+
+/**
+ * An existing project's "Bring in this folder's setup": its own folder by default, or another folder on this Mac the
+ * person picks (owner, 7 Dec, #6205), e.g. agents and rules kept in a separate repo. Returns whether the project's
+ * own folder has anything, an opener, and the sheet to render.
+ */
+export function useProjectSetupImport(projectId?: string, folderLabel = 'this folder') {
+  const own = useFolderSetupScan(projectId ? { project_id: projectId } : null)
+  const [open, setOpen] = useState(false)
+  const [from, setFrom] = useState<string>()
+  const other = useFolderSetupScan(projectId && from ? { project_id: projectId, from } : null)
+  const pick = window.electronAPI?.pickWorkflowFolder
+  const pickOther = pick ? async () => { const folder = await pick().catch(() => null); if (folder) { setFrom(folder); setOpen(true) } } : undefined
+  const scan = from ? other : own
+  const sheet = open && projectId && scan ? <FolderSetupSheet key={from || ''} folder={from ? baseName(from) : folderLabel} scan={scan}
+    onOtherFolder={pickOther ? () => void pickOther() : undefined}
+    onImport={ids => importFolderSetup(projectId, ids, from)} onClose={() => { setOpen(false); setFrom(undefined) }} /> : null
+  return { own, hasOwn: Boolean(own && own.items.length > 0), canPickOther: Boolean(pickOther), open: () => { setFrom(undefined); setOpen(true) }, pickOther, sheet }
 }
 
 /** The summary after an import: what came in and what still needs something from the person. */
@@ -60,7 +82,7 @@ export function FolderSetupSummary({ folder, results, onClose }: { folder: strin
 }
 
 /** The checklist: everything found, ticked as the server suggests (secrets off), one button to bring it in. */
-export function FolderSetupSheet({ folder, scan, onImport, onClose }: { folder: string; scan: FolderSetupScan; onImport: (ids: string[]) => Promise<FolderSetupResult[] | void>; onClose: () => void }) {
+export function FolderSetupSheet({ folder, scan, onImport, onClose, onOtherFolder }: { folder: string; scan: FolderSetupScan; onImport: (ids: string[]) => Promise<FolderSetupResult[] | void>; onClose: () => void; onOtherFolder?: () => void }) {
   const [chosen, setChosen] = useState(() => new Set(scan.items.filter(item => item.checked).map(item => item.id)))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -75,10 +97,11 @@ export function FolderSetupSheet({ folder, scan, onImport, onClose }: { folder: 
     {results ? <FolderSetupSummary folder={folder} results={results} onClose={onClose} /> : <div className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl">
       <div className="border-b border-border px-4 pb-3 pt-4">
         <b>Bring in {folder}’s setup</b>
-        <p className="mt-1 text-xs text-muted-foreground">We looked in this folder for Claude Code, Codex and Cursor setup. Untick anything you don’t want. Nothing in the folder changes.</p>
+        <p className="mt-1 text-xs text-muted-foreground">We looked in this folder for Claude Code, Codex and Cursor setup. Untick anything you don’t want. Nothing in the folder changes.{onOtherFolder && <> <button type="button" onClick={onOtherFolder} className="text-primary hover:underline">Use another folder…</button></>}</p>
         {scan.native && scan.native.length > 0 && <p className="mt-1 text-xs text-muted-foreground">{scan.native.join(' and ')} {scan.native.length === 1 ? 'is' : 'are'} already read by this project’s coding apps.</p>}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
+        {groups.length === 0 && <p className="px-4 py-6 text-center text-sm text-muted-foreground">Nothing to bring in from {folder}.{onOtherFolder ? ' Try another folder.' : ''}</p>}
         {groups.map(group => <section key={group.title} className="border-b border-border/60 px-4 py-2.5">
           <h3 className="mb-1 flex justify-between gap-2 text-xs font-semibold">{group.title}<span className="font-normal text-muted-foreground">{group.line}</span></h3>
           {group.items.map(item => <div key={item.id}>

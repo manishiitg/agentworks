@@ -297,12 +297,19 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 	}
 	if r.Method == http.MethodGet {
 		folder := strings.TrimSpace(r.URL.Query().Get("folder"))
+		from := strings.TrimSpace(r.URL.Query().Get("from"))
 		if id := r.URL.Query().Get("project_id"); id != "" {
 			_, roots, ok := api.localProjectAccess(w, r, id, false)
 			if !ok {
 				return
 			}
 			folder = roots.Files
+			if from != "" {
+				if !folderSetupOtherAllowed(w, claims, id, from) {
+					return
+				}
+				folder = from
+			}
 		} else if claims.AccessToken != nil || !filepath.IsAbs(folder) {
 			externalError(w, 400, "bad_request", "Choose a folder on this Mac, or a project you own.")
 			return
@@ -312,6 +319,9 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		scan, _ := api.scanFolderSetup(folder)
+		if from != "" {
+			scan = withoutFolderScripts(scan)
+		}
 		logOnChange("folder_setup_scan|"+folder, "[FOLDER_SETUP] event=scanned folder=%q items=%d native=%d summary=%q", filepath.Base(folder), len(scan.Items), len(scan.Native), scan.Summary)
 		writeAgentProfileJSON(w, 200, scan)
 		return
@@ -319,6 +329,8 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 	var in struct {
 		ProjectID string   `json:"project_id"`
 		IDs       []string `json:"ids"`
+		// From: another folder on this Mac to bring setup in from, instead of the project's own (#6205).
+		From string `json:"from"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil || in.ProjectID == "" || len(in.IDs) == 0 || len(in.IDs) > 200 {
 		externalError(w, 400, "bad_request", "Send project_id and the ids to bring in.")
@@ -328,14 +340,61 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	results := api.importFolderSetup(r, claims, in.ProjectID, crew, roots.Files, in.IDs)
+	folder, other := roots.Files, false
+	if from := strings.TrimSpace(in.From); from != "" && filepath.Clean(from) != filepath.Clean(roots.Files) {
+		if !folderSetupOtherAllowed(w, claims, in.ProjectID, from) {
+			return
+		}
+		folder, other = from, true
+		log.Printf("[FOLDER_SETUP] event=import_from_other project=%s folder=%q ids=%d", in.ProjectID, filepath.Base(from), len(in.IDs))
+	}
+	results := api.importFolderSetup(r, claims, in.ProjectID, crew, folder, other, in.IDs)
 	writeAgentProfileJSON(w, 200, map[string]any{"results": results})
 }
 
-func (api *StreamingAPI) importFolderSetup(r *http.Request, claims *UserClaims, projectID string, crew crewProjectBinding, folder string, ids []string) []folderSetupResult {
+// folderSetupOtherAllowed: setup from a folder other than the project's is the person's own pick in the Mac app
+// (#6205). An agent's token can't name one: it could pull another folder's keys into a project whose sandbox
+// can't reach that folder.
+func folderSetupOtherAllowed(w http.ResponseWriter, claims *UserClaims, projectID, from string) bool {
+	reason := ""
+	if claims.AccessToken != nil {
+		reason = "agent_token"
+	} else if !filepath.IsAbs(from) {
+		reason = "not_absolute"
+	} else if info, err := os.Stat(from); err != nil || !info.IsDir() {
+		reason = "not_a_folder"
+	}
+	if reason == "" {
+		return true
+	}
+	log.Printf("[FOLDER_SETUP] event=refused project=%s reason=%s", projectID, reason)
+	if reason == "agent_token" {
+		externalError(w, 403, "forbidden", "Bringing in setup from another folder is done in the AgentWorks app: Bring in this folder's setup, then Use another folder.")
+	} else {
+		externalError(w, 404, "not_found", "This folder is not on this Mac any more.")
+	}
+	return false
+}
+
+// withoutFolderScripts drops package.json scripts: they run in their own folder, not in this project.
+func withoutFolderScripts(scan folderSetupScan) folderSetupScan {
+	items := make([]folderSetupItem, 0, len(scan.Items))
+	for _, item := range scan.Items {
+		if item.Kind != "scripts" {
+			items = append(items, item)
+		}
+	}
+	scan.Items = items
+	return scan
+}
+
+func (api *StreamingAPI) importFolderSetup(r *http.Request, claims *UserClaims, projectID string, crew crewProjectBinding, folder string, other bool, ids []string) []folderSetupResult {
 	ctx := r.Context()
 	workspace := crew.Binding.WorkspacePath
 	scan, payloads := api.scanFolderSetup(folder)
+	if other {
+		scan = withoutFolderScripts(scan)
+	}
 	byID := map[string]folderSetupItem{}
 	for _, item := range scan.Items {
 		byID[item.ID] = item

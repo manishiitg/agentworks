@@ -5,7 +5,7 @@ import api, { agentApi } from '../../services/api'
 import { ChatComposerSendButton } from '../../components/chat/ChatComposer'
 import { TID } from '../../testids'
 import { desktopLabels } from '../../utils/desktopPlatform'
-import { FolderSetupSheet, FolderSetupSummary, useFolderSetupScan, type FolderSetupResult } from './FolderSetup'
+import { FolderSetupSheet, FolderSetupSummary, useFolderSetupScan, useProjectSetupImport, type FolderSetupResult } from './FolderSetup'
 
 /** Where a new project goes: a new folder (undefined) or an existing folder on this Mac. */
 export type StartFolder = string | undefined
@@ -69,7 +69,9 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
     document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape) }
   }, [menu])
-  const scan = useFolderSetupScan(onBringInSetup && !server ? (mode === 'new' ? (folder ? { folder } : null) : projectId && projectFolder ? { project_id: projectId } : null) : null)
+  const scan = useFolderSetupScan(onBringInSetup && !server && mode === 'new' && folder ? { folder } : null)
+  // A project with no chats: its own folder's setup, or another folder the person picks (#6205).
+  const project = useProjectSetupImport(mode === 'project' && onBringInSetup ? projectId : undefined, projectFolder || 'this folder')
   const setupFolder = mode === 'new' ? (folder ? folderName(folder) : '') : projectFolder || ''
   // Mode new on this Mac: Send waits for a folder choice; a server project needs none.
   const folderNeeded = mode === 'new' && canChooseFolder && !server && choice === null
@@ -82,9 +84,12 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const displayPlace = place === 'This Mac' ? machine.ThisComputer : place
   const imports = server ? [] : [
     scan && scan.items.length > 0 && { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup', line: `Found in ${setupFolder}: ${scan.summary}`, run: () => setSheet(true) },
+    project.hasOwn ? { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup', line: `Found in ${setupFolder}: ${project.own?.summary}`, run: project.open }
+      : project.canPickOther && project.pickOther && mode === 'project' && onBringInSetup && { key: 'setup-other', icon: Sparkles, label: 'Bring in setup from another folder', line: 'Agents, rules, commands and MCP servers from Claude Code, Codex or Cursor', run: () => void project.pickOther?.() },
     onImportChat && (mode === 'project' || folder) && { key: 'chat', icon: MessageSquare, label: 'Import a chat', line: mode === 'new' && folder ? `From ${folderName(folder)}, in Claude Code, Codex or Cursor` : projectFolder ? `From ${projectFolder}, in Claude Code, Codex or Cursor` : `From Claude Code, Codex or Cursor on ${machine.thisComputer}`, run: () => onImportChat(mode === 'new' ? folder : undefined) },
   ].filter(Boolean) as { key: string; icon: typeof Sparkles; label: string; line: string; run: () => void }[]
   return <div className="flex h-full min-h-0 w-full flex-col items-center justify-center gap-4 overflow-y-auto p-6 text-left" data-testid="work-start-page">
+    {project.sheet}
     {sheet && scan && onBringInSetup && <FolderSetupSheet folder={setupFolder} scan={scan} onImport={ids => onBringInSetup(ids, mode === 'new' ? folder : undefined)} onClose={() => setSheet(false)} />}
     {setupResults && setupResults.length > 0 && !summaryClosed && <FolderSetupSummary folder={setupFolder || 'the folder'} results={setupResults} onClose={() => setSummaryClosed(true)} />}
     {/* Like Claude desktop: the box sits in the middle under one line, with the folder choice right under it (owner, 7 Dec). */}
