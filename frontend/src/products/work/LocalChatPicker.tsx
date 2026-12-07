@@ -14,13 +14,13 @@ export const localChatProgram = (provider: string) => localChatPrograms[provider
 type Preview = { messages: { role: string; text: string }[]; total_messages: number; history_note?: string; native_copy_unavailable?: string }
 export type ImportedLocalChat = { conversation_key: string; conversation_id: string; session_id: string; name: string; provider: string; connection_id: string; engine: string; model_id: string; next?: string; recent_only?: boolean }
 
-type LocalChatPickerProps = { onClose: () => void } & (
+type LocalChatPickerProps = { onClose: () => void; connection?: string; machineLabel?: string } & (
   { projectId: string; onImported: (chat: ImportedLocalChat) => Promise<void>; folder?: never; allFolders?: never; onSelected?: never; onStartFresh?: never } |
   { folder: string; onSelected: (chat: LocalChat) => void; onStartFresh?: () => void; projectId?: never; allFolders?: never; onImported?: never } |
   // The start page (#4439): recent chats from every folder; the chosen chat's folder becomes the project.
   { allFolders: true; onSelected: (chat: LocalChat) => void; folder?: never; onStartFresh?: never; projectId?: never; onImported?: never }
 )
-export function LocalChatPicker({ projectId, folder, allFolders, onClose, onImported, onSelected, onStartFresh }: LocalChatPickerProps) {
+export function LocalChatPicker({ projectId, folder, allFolders, connection, machineLabel, onClose, onImported, onSelected, onStartFresh }: LocalChatPickerProps) {
   const [chats, setChats] = useState<LocalChat[]>([])
   const [selected, setSelected] = useState('')
   const [preview, setPreview] = useState<Preview | null>(null)
@@ -50,28 +50,28 @@ export function LocalChatPicker({ projectId, folder, allFolders, onClose, onImpo
   useEffect(() => {
     const abort = new AbortController()
     setLoading(true); setError(''); setPreview(null)
-    void api.get('/api/agent-profiles/work/local-project', { params: { ...params, sessions: true }, signal: abort.signal }).then(({ data }) => {
+    void api.get('/api/agent-profiles/work/local-project', { params: { ...params, sessions: true }, connection, signal: abort.signal }).then(({ data }) => {
       if (abort.signal.aborted) return
       const found: LocalChat[] = data.sessions || []
       setChats(found); setSelected(id => found.some(chat => chat.id === id) ? id : found[0]?.id || ''); setPartial(!!data.partial)
     }).catch(cause => { if (!abort.signal.aborted) setError(message(cause)) }).finally(() => { if (!abort.signal.aborted) setLoading(false) })
     return () => abort.abort()
-  }, [projectId, folder, refresh])
+  }, [projectId, folder, connection, refresh])
   useEffect(() => {
     if (!selected || loading) return
     const abort = new AbortController()
     setPreviewLoading(true); setPreview(null); setError('')
-    void api.get('/api/agent-profiles/work/local-project', { params: { ...params, native_id: selected }, signal: abort.signal }).then(({ data }) => {
+    void api.get('/api/agent-profiles/work/local-project', { params: { ...params, native_id: selected }, connection, signal: abort.signal }).then(({ data }) => {
       if (!abort.signal.aborted) setPreview(data)
     }).catch(cause => { if (!abort.signal.aborted) setError(message(cause)) }).finally(() => { if (!abort.signal.aborted) setPreviewLoading(false) })
     return () => abort.abort()
-  }, [projectId, folder, selected, loading, refresh])
+  }, [projectId, folder, connection, selected, loading, refresh])
   const continueChat = async () => {
     if (!selected || importing) return
     if (onSelected && current) { onSelected({ ...current, recent_only: !!preview?.native_copy_unavailable }); onClose(); return }
     setImporting(true); setError('')
     try {
-      const { data } = await api.post<ImportedLocalChat>('/api/agent-profiles/work/local-project', { ...params, id: selected, recent_only: !!preview?.native_copy_unavailable })
+      const { data } = await api.post<ImportedLocalChat>('/api/agent-profiles/work/local-project', { ...params, id: selected, recent_only: !!preview?.native_copy_unavailable }, { connection })
       await onImported!(data)
       // The chat is in. Offer the MCP servers its app had, which AgentWorks chats do not load on their own.
       if (mcpOffer.length) setMcpStep(true)
@@ -90,7 +90,7 @@ export function LocalChatPicker({ projectId, folder, allFolders, onClose, onImpo
         }
       }} className="flex max-h-[90dvh] w-full max-w-5xl flex-col rounded-xl border border-border bg-background p-4 shadow-xl sm:p-6">
       <header className="mb-5 flex items-start justify-between gap-3">
-        <div><h2 id="local-chat-title" className="text-xl font-semibold">Continue a local chat</h2><p className="mt-1 text-sm text-muted-foreground">{allFolders ? 'Recent Claude and Codex conversations on this Mac. The project uses the chat\'s folder.' : 'Conversations from this project folder'}</p></div>
+        <div><h2 id="local-chat-title" className="text-xl font-semibold">Continue a local chat</h2><p className="mt-1 text-sm text-muted-foreground">{allFolders ? `Recent Claude and Codex conversations on ${machineLabel || 'this Mac'}. The project uses the chat's folder.` : machineLabel ? `Conversations from this folder on ${machineLabel}` : 'Conversations from this project folder'}</p></div>
         <div className="flex gap-2"><button type="button" disabled={loading || importing} onClick={() => setRefresh(n => n + 1)} className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm disabled:opacity-50"><RefreshCw className="h-4 w-4" />Refresh</button><button type="button" aria-label="Close local chats" disabled={importing} onClick={onClose} className="rounded-md p-2 hover:bg-muted"><X className="h-4 w-4" /></button></div>
       </header>
       {error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}

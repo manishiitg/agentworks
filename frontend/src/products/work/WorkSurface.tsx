@@ -1392,16 +1392,24 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const [createOpen, setCreateOpen] = useState(false)
   const [setupDone, setSetupDone] = useState<{ projectId: string; results: FolderSetupResult[] } | null>(null)
   // New project: Import a chat lists the chosen folder's chats (owner, 28 Nov: only after a folder is chosen).
-  const [pickingStartChat, setPickingStartChat] = useState<string | false>(false)
+  const [pickingStartChat, setPickingStartChat] = useState<{ folder: string; connection?: string; machineLabel?: string } | false>(false)
   const startWorkspace = useWorkspaceConnectionStore(state => state.profiles.find(profile => profile.id === state.activeWorkspaceId))
   // An existing folder can be chosen only in the app on this computer; elsewhere the server makes the folder.
   const startCanChooseFolder = isLocalDeployment() && getActiveWorkspaceProfile().type === 'local'
   const startPlace = startCanChooseFolder ? 'This Mac' : startWorkspace?.type === 'remote' ? startWorkspace.name : 'Server'
-  // In the Mac app, New project can also make the project on a server this Mac is signed in to (#4491).
+  // In the Mac app, New project can also make the project on a server or SSH machine this Mac is connected to (#4491, #6237).
   const connections = useConnectedWorkStore(useShallow(state => state.connections))
   const inventory = useConnectedWorkStore(state => state.inventory)
   const startServers = useMemo<StartServer[]>(() => startCanChooseFolder
-    ? connections.filter(connection => connection.id !== 'local').map(connection => ({ id: connection.id, name: connection.name, online: inventory[connection.id]?.status === 'connected' }))
+    ? connections.filter(connection => connection.id !== 'local').map(connection => ({
+      id: connection.id,
+      name: connection.name,
+      online: inventory[connection.id]?.status === 'connected' || (connection.kind === 'ssh' && connection.ssh_state === 'online'),
+      kind: connection.kind,
+      sshTarget: connection.ssh?.target,
+      sshUser: connection.ssh?.remote_user,
+      sshState: connection.ssh_state,
+    }))
     : [], [startCanChooseFolder, connections, inventory])
   useEffect(() => { if (createOpen && startCanChooseFolder) void useConnectedWorkStore.getState().refresh() }, [createOpen, startCanChooseFolder])
   // Choosing another project leaves the start page.
@@ -2109,7 +2117,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       let imported: ImportedLocalChat | undefined
       if (localChat && rootPath) {
         try {
-          const { data } = await api.post<ImportedLocalChat>('/api/agent-profiles/work/local-project', { project_id: created.id, id: localChat.id, recent_only: !!localChat.recent_only })
+          const { data } = await api.post<ImportedLocalChat>('/api/agent-profiles/work/local-project', { project_id: created.id, id: localChat.id, recent_only: !!localChat.recent_only }, { connection })
           if (!isCurrent()) return
           imported = data
         } catch {
@@ -2122,7 +2130,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       // Bring in the folder's setup (#6160): the new project gets it, and its page shows what came in.
       if (setupIds?.length && rootPath) {
         try {
-          const results = await importFolderSetup(created.id, setupIds)
+          const results = await importFolderSetup(created.id, setupIds, undefined, connection)
           if (!isCurrent()) return
           setSetupDone({ projectId: created.id, results })
         } catch {
@@ -2212,7 +2220,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
         reduced
         activityMonitorInWorkspace={Boolean(selected) && !showProviders && !showSchedulesOverview && !adminPage}
       />
-      {pickingStartChat && <LocalChatPicker folder={pickingStartChat} onClose={() => setPickingStartChat(false)} onSelected={chat => { void createProject('', '', undefined, undefined, undefined, pickingStartChat, chat) }} />}
+      {pickingStartChat && <LocalChatPicker folder={pickingStartChat.folder} connection={pickingStartChat.connection} machineLabel={pickingStartChat.machineLabel} onClose={() => setPickingStartChat(false)} onSelected={chat => { void createProject('', '', undefined, undefined, undefined, pickingStartChat.folder, chat, undefined, pickingStartChat.connection) }} />}
       <ConfirmationDialog
         isOpen={deleteCandidate !== null}
         onClose={() => { if (!deletingProjectId) setDeleteCandidate(null) }}
@@ -2248,8 +2256,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 <StartPage mode="new" place={startPlace} canChooseFolder={startCanChooseFolder} submitting={creating} error={createError}
                   servers={startServers}
                   onSend={(text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection) => { void createProject('', '', undefined, runsOn, undefined, folder, undefined, text, server?.id) }}
-                  onImportChat={startCanChooseFolder ? (folder?: string) => { if (folder) setPickingStartChat(folder) } : undefined}
-                  onBringInSetup={startCanChooseFolder ? async (ids: string[], folder?: string) => { if (folder) await createProject('', '', undefined, undefined, undefined, folder, undefined, undefined, undefined, ids) } : undefined} />
+                  onImportChat={startCanChooseFolder ? (folder?: string, server?: StartServer) => { if (folder) setPickingStartChat({ folder, connection: server?.id, machineLabel: server?.name }) } : undefined}
+                  onBringInSetup={startCanChooseFolder ? async (ids: string[], folder?: string, server?: StartServer) => { if (folder) await createProject('', '', undefined, undefined, undefined, folder, undefined, undefined, server?.id, ids) } : undefined} />
               </div>
             </div>
           ) : !selected ? (

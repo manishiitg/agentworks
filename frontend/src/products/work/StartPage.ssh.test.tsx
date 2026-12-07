@@ -1,0 +1,147 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { StartPage, type StartServer } from './StartPage'
+import { TID } from '../../testids'
+
+const mocks = vi.hoisted(() => ({
+  apiGet: vi.fn(),
+  apiPost: vi.fn(),
+  getLocation: vi.fn(),
+}))
+
+vi.mock('../../services/api', () => ({
+  default: { get: mocks.apiGet, post: mocks.apiPost },
+  agentApi: {
+    getAgentProfileChatModelState: vi.fn().mockResolvedValue({}),
+    getProjectCreationLocation: mocks.getLocation,
+  },
+}))
+
+vi.mock('./NewProjectModelChip', () => ({
+  NewProjectModelChip: ({ connection, machineLabel }: { connection?: string; machineLabel?: string }) => (
+    <div data-testid="mock-model-chip" data-connection={connection || 'local'} data-machine={machineLabel || 'local'} />
+  ),
+}))
+
+vi.mock('./ConnectSSHModal', () => ({
+  ConnectSSHModal: ({ onConnected, onClose }: { onConnected: (c: unknown) => void; onClose: () => void }) => (
+    <div data-testid="connect-ssh-modal">
+      <button type="button" data-testid="finish-ssh" onClick={() => onConnected({ id: 'aabbccdd11223344aabbccdd11223344', name: 'gpu-box', kind: 'ssh', ssh: { target: 'dev@gpu.example.com', remote_user: 'dev' } })}>
+        Finish SSH
+      </button>
+      <button type="button" onClick={onClose}>Close SSH</button>
+    </div>
+  ),
+}))
+
+vi.mock('./RemoteFolderPickerModal', () => ({
+  RemoteFolderPickerModal: ({ onSelect, onClose }: { onSelect: (path: string) => void; onClose: () => void }) => (
+    <div data-testid="remote-folder-modal">
+      <button type="button" data-testid="pick-remote-repo" onClick={() => onSelect('/home/dev/api-service')}>Pick Remote Repo</button>
+      <button type="button" onClick={onClose}>Cancel</button>
+    </div>
+  ),
+}))
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+function findButtonByText(root: HTMLElement, text: string): HTMLButtonElement {
+  const found = [...root.querySelectorAll('button')].find(btn => btn.textContent?.includes(text))
+  if (!found) throw new Error(`Button containing ${text} not found`)
+  return found
+}
+
+function setTextareaValue(el: HTMLTextAreaElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set
+  setter?.call(el, value)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
+describe('StartPage SSH machine flow', () => {
+  beforeEach(() => {
+    mocks.apiGet.mockImplementation((url: string) => {
+      if (url === '/api/agent-profiles/work/local-project') return Promise.resolve({ data: { sessions: [] } })
+      if (url === '/api/agent-profiles/work/folder-setup') return Promise.resolve({ data: { items: [] } })
+      return Promise.resolve({ data: {} })
+    })
+    mocks.getLocation.mockResolvedValue({ folder: '/home/dev/.local/share/agentworks/workspace-docs/Crew/new', can_choose_folder: true })
+  })
+
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('offers Connect SSH machine even when no servers are connected yet', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(<StartPage mode="new" place="This Mac" canChooseFolder servers={[]} onSend={vi.fn()} />)
+      })
+
+      const locBtn = host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement
+      await act(async () => { locBtn.click() })
+      expect(host.textContent).toContain('SSH machines')
+
+      await act(async () => { findButtonByText(host, 'Connect SSH machine…').click() })
+      const finishBtn = document.body.querySelector('[data-testid="finish-ssh"]') as HTMLButtonElement
+      expect(finishBtn).not.toBeNull()
+
+      await act(async () => { finishBtn.click() })
+      expect(host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`)?.textContent).toContain('gpu-box')
+      expect(host.querySelector('[data-testid="mock-model-chip"]')?.getAttribute('data-connection')).toBe('aabbccdd11223344aabbccdd11223344')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('requires a remote folder on an SSH machine and sends folder + server', async () => {
+    const onSend = vi.fn()
+    const servers: StartServer[] = [
+      { id: '11112222333344441111222233334444', name: 'devbox', online: true, kind: 'ssh', sshTarget: 'dev@devbox', sshUser: 'dev', sshState: 'online' },
+      { id: '55556666777788885555666677778888', name: 'Company Cloud', online: true, kind: 'server' },
+    ]
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(<StartPage mode="new" place="This Mac" canChooseFolder servers={servers} onSend={onSend} />)
+      })
+
+      await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_LOCATION}"]`) as HTMLButtonElement).click() })
+      await act(async () => { findButtonByText(host, 'devbox').click() })
+
+      const input = host.querySelector(`[data-testid="${TID.NEW_PROJECT_INPUT}"]`) as HTMLTextAreaElement
+      await act(async () => { setTextareaValue(input, 'Fix the worker queue') })
+
+      const sendBtn = host.querySelector(`[data-testid="${TID.NEW_PROJECT_SEND}"]`) as HTMLButtonElement
+      expect(sendBtn.disabled).toBe(true)
+
+      await act(async () => { (host.querySelector(`[data-testid="${TID.NEW_PROJECT_FOLDER}"]`) as HTMLButtonElement).click() })
+      await act(async () => { findButtonByText(host, 'Choose a folder…').click() })
+      const pickBtn = document.body.querySelector('[data-testid="pick-remote-repo"]') as HTMLButtonElement
+      expect(pickBtn).not.toBeNull()
+
+      await act(async () => { pickBtn.click() })
+      expect(sendBtn.disabled).toBe(false)
+
+      await act(async () => { sendBtn.click() })
+      expect(onSend).toHaveBeenCalledWith(
+        'Fix the worker queue',
+        '/home/dev/api-service',
+        expect.objectContaining({ id: '11112222333344441111222233334444', kind: 'ssh' }),
+        undefined,
+      )
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+})

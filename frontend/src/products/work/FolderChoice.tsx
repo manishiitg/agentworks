@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Folder, FolderPlus, Loader2 } from 'lucide-react'
 import api, { agentApi } from '../../services/api'
 import { TID } from '../../testids'
+import { RemoteFolderPickerModal } from './RemoteFolderPickerModal'
 
 /** Where a project lives on this Mac: not chosen yet (null), a new folder AgentWorks makes ('new'), or an existing folder's absolute path. */
 export type FolderChoiceValue = 'new' | string | null
@@ -13,26 +14,36 @@ export const folderName = (path: string) => path.replace(/\/+$/, '').split('/').
  * wherever a project is made (New project, accepting a Team invite): "Choose a folder…" for work already on this Mac, or
  * "New folder" with where AgentWorks will make it. This Mac's recent chat folders are one-click picks.
  */
-export function FolderChoice({ value, onChange, newFolderLine = 'named from your first message', disabled = false }: {
+export function FolderChoice({ value, onChange, newFolderLine = 'named from your first message', disabled = false, connection, machineName }: {
   value: FolderChoiceValue
   /** Called with 'new' or an absolute folder path. */
   onChange: (value: 'new' | string) => void
   /** How the new folder is named, after its place: "In AgentWorks › Crew, <line>". */
   newFolderLine?: string
   disabled?: boolean
+  /** When set (an SSH machine), browse folders and load recent chats on that machine. */
+  connection?: string
+  machineName?: string
 }) {
   const [open, setOpen] = useState(false)
+  const [remoteBrowseOpen, setRemoteBrowseOpen] = useState(false)
   const [parent, setParent] = useState('')
   const [recent, setRecent] = useState<string[] | null>(null)
   const [typing, setTyping] = useState(false)
   const [typed, setTyped] = useState('')
   const box = useRef<HTMLDivElement>(null)
+  // Reset cached recent folders when switching between This Mac and an SSH machine.
+  useEffect(() => {
+    setRecent(null)
+    setParent('')
+    setTyping(false)
+  }, [connection])
   // The folder AgentWorks makes new projects in, as the server says.
   useEffect(() => {
     let active = true
-    void agentApi.getProjectCreationLocation('work', '').then(data => { if (active && data.folder) setParent(data.folder.replace(/\/[^/]*$/, '')) }).catch(() => {})
+    void agentApi.getProjectCreationLocation('work', '', connection).then(data => { if (active && data.folder) setParent(data.folder.replace(/\/[^/]*$/, '')) }).catch(() => {})
     return () => { active = false }
-  }, [])
+  }, [connection])
   // Name the place by the folder that holds AgentWorks' projects, not its internal Crew/ subfolder (owner, 28 Nov).
   const place = parent.split('/').filter(Boolean).slice(-3, -1).join(' › ')
   useEffect(() => {
@@ -43,17 +54,22 @@ export function FolderChoice({ value, onChange, newFolderLine = 'named from your
     document.addEventListener('keydown', escape)
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape) }
   }, [open])
-  // Recent folders are the folders of this Mac's recent Claude and Codex chats.
+  // Recent folders are the folders of this computer's (or SSH machine's) recent Claude and Codex chats.
   useEffect(() => {
     if (!open || recent !== null) return
     const abort = new AbortController()
-    void api.get('/api/agent-profiles/work/local-project', { params: { all_folders: true, sessions: true }, signal: abort.signal })
+    void api.get('/api/agent-profiles/work/local-project', { params: { all_folders: true, sessions: true }, connection, signal: abort.signal })
       .then(({ data }) => { if (!abort.signal.aborted) setRecent([...new Set<string>((data.sessions || []).map((chat: { folder?: string }) => chat.folder).filter(Boolean))].slice(0, 6)) })
       .catch(() => { if (!abort.signal.aborted) setRecent([]) })
     return () => abort.abort()
-  }, [open, recent])
-  const choose = (next: 'new' | string) => { onChange(next); setOpen(false); setTyping(false) }
+  }, [open, recent, connection])
+  const choose = (next: 'new' | string) => { onChange(next); setOpen(false); setTyping(false); setRemoteBrowseOpen(false) }
   const browse = async () => {
+    if (connection) {
+      setOpen(false)
+      setRemoteBrowseOpen(true)
+      return
+    }
     const pick = window.electronAPI?.pickWorkflowFolder
     if (!pick) { setTyping(true); return }
     try { const picked = await pick(); if (picked) choose(picked) } catch { setTyping(true) }
@@ -81,5 +97,14 @@ export function FolderChoice({ value, onChange, newFolderLine = 'named from your
         : recent.length === 0 ? <p className="px-3 py-2 text-xs text-muted-foreground">None yet</p>
         : recent.map(path => <button key={path} type="button" role="menuitem" className={item} onClick={() => choose(path)} title={path}><span className="min-w-0 flex-1"><span className="block truncate">{folderName(path)}</span><span className={`${sub} truncate`}>{path}</span></span></button>)}
     </div>}
+    {remoteBrowseOpen && connection && (
+      <RemoteFolderPickerModal
+        connectionId={connection}
+        machineName={machineName || 'SSH machine'}
+        initialPath={value && value !== 'new' ? value : '~'}
+        onSelect={picked => choose(picked)}
+        onClose={() => setRemoteBrowseOpen(false)}
+      />
+    )}
   </div>
 }
