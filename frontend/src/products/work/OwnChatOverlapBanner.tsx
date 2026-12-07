@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { AlertTriangle, ArrowLeftRight, Check, X } from 'lucide-react'
 import { teamAgentForTab, useTeamTab, type TeamOverlap } from './teamApi'
 import { OverlapCoordinateForm } from './OverlapCoordinateForm'
+import { useAuthStore } from '../../stores/useAuthStore'
+import { rankOwnAskAgents } from './TeammateChatIdentity'
 
 function overlapSignature(overlaps: TeamOverlap[]): string {
   return overlaps
@@ -38,6 +40,7 @@ export function OwnChatOverlapBanner({
   const [dismissedSig, setDismissedSig] = useState('')
   const [coordOpen, setCoordOpen] = useState(false)
   const [sentSig, setSentSig] = useState('')
+  const viewer = useAuthStore(state => state.user?.id)
 
   if (overlaps.length === 0 || dismissedSig === sig) return null
 
@@ -48,8 +51,8 @@ export function OwnChatOverlapBanner({
   const shownFiles = files.slice(0, 2).map(fileBasename)
   const extraFiles = files.length - shownFiles.length
   const target = team.target
-  const hasOwnAgent = Boolean(team.view?.agents.some(a => a.mine && Boolean(a.address)))
-  const canCoordinate = Boolean(target && primary.peer_address && hasOwnAgent)
+  const own = rankOwnAskAgents(team.view?.agents, viewer)[0]
+  const canCoordinate = Boolean(target && primary.peer_address && own)
   const sent = sentSig === sig
 
   return (
@@ -116,7 +119,7 @@ export function OwnChatOverlapBanner({
           overlap={primary}
           target={target}
           myBranch={agent?.work_context?.branch}
-          hasOwnAgent={hasOwnAgent}
+          own={own}
           onCancel={() => setCoordOpen(false)}
           onSent={() => { setSentSig(sig); setCoordOpen(false) }}
         />

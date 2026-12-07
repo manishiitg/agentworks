@@ -21,7 +21,7 @@ vi.mock('../../utils/agentPurposeDraft',()=>({fillAskFromMyAgentDraft:vi.fn(),fi
 vi.mock('../../components/chat/chatTabName',()=>({ownerShortName:(v:string)=>v}))
 vi.mock('../../services/api',()=>({default:{post:vi.fn()},getAuthToken:()=>'',getApiBaseUrl:()=>'',getDesktopApiBaseUrl:()=>'',onAuthTokenChange:()=>()=>{}}))
 vi.mock('./teamApi',()=>({useTeamTab:()=>({}),teamAgentFor:vi.fn()}))
-vi.mock('./TeamPanel',()=>({TeamPanel:({agents,onAsk,view,teamAgentAsk,selectedPerson}:any)=><>{agents.map((row:any)=><button key={row.id} onClick={()=>onAsk(row)}>{row.name}</button>)}{view==='ask'&&teamAgentAsk}</>}))
+vi.mock('./TeamPanel',()=>({TeamPanel:({agents,onAsk,selectedPerson}:any)=><>{agents.map((row:any)=><button key={row.id} onClick={()=>onAsk(row)}>{row.name}</button>)}</>}))
 // #3426: a teammate agent with a hidden chat opens in the main chat like any agent (its notice and Ask there), never
 // its refused transcript and never a side view.
 it('opens a hidden-chat teammate agent in the main chat',async()=>{
@@ -32,7 +32,6 @@ it('opens a hidden-chat teammate agent in the main chat',async()=>{
   await act(async()=>root.render(<CrewTeamPanel scope="native-scope" projectId="crew" team={team} panelView="live" onPanelView={f.view}/>))
   await act(async()=>host.querySelector('button')!.click())
   expect(openTerminalConversation).toHaveBeenCalledWith('crew',team.target,{id:'native',name:'Computer use',address:'agent:example/native'},false,'app')
-  expect(f.view).not.toHaveBeenCalledWith('ask','native')
   expect(openTeammateAgent).not.toHaveBeenCalled()
  } finally {await act(async()=>root.unmount())}
 })

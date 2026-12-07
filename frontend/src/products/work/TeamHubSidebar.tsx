@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarClock, Folder, Globe, Loader2, MessageSquareLock, Play } from 'lucide-react'
+import { CalendarClock, Folder, Globe, Loader2, Play } from 'lucide-react'
+import { ModeDot, teammateChatMode } from './TeammateChatMode'
 import { formatRelativeIso } from '../../utils/relativeTime'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { useChatStore } from '../../stores/useChatStore'
@@ -205,6 +206,11 @@ export function TeamHubSidebar({
       onRefusalNote(`"${row.name}" does not have a direct ask address yet. Open its online project instead.`)
       return
     }
+    // A teammate's agent opens its chat view in every mode (owner, 7 Dec): the view says Pairing, Ask or Private.
+    if (!row.mine && row.match) {
+      openTeammateAgent(projectId, row.match.watch_key || row.match.key, row.match.owner_id)
+      return
+    }
     openTerminalConversation(projectId, target, { id: row.id, name: row.name, address: row.address }, row.mine, 'app')
   }
 
@@ -218,14 +224,6 @@ export function TeamHubSidebar({
       if (row.address) {
         openTerminalConversation(projectId, target, { id: row.id, name: row.name, address: row.address }, true, 'app')
       }
-      return
-    }
-    if (!row.canPairWrite && (row.isSummaries || row.isPrivate)) {
-      onRefusalNote(
-        row.isSummaries
-          ? `${row.projectName} shares "${row.name}" as Summaries only. Full chat reading is off — use Ask to talk with ${row.name} directly or read its updates in Today’s Team summary.`
-          : `${row.projectName} keeps "${row.name}"’s chat private (no server copy). You can still click Ask to request work directly.`,
-      )
       return
     }
     if (row.match) {
@@ -362,17 +360,7 @@ export function TeamHubSidebar({
                       <span className="truncate text-xs font-semibold text-foreground" title={row.name}>
                         {row.name}
                       </span>
-                      {!row.canPairWrite && row.isSummaries && (
-                        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          Summaries
-                        </span>
-                      )}
-                      {!row.canPairWrite && row.isPrivate && (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          <MessageSquareLock className="h-2.5 w-2.5" aria-hidden="true" />
-                          Private chat
-                        </span>
-                      )}
+                      {!row.mine && <ModeDot mode={teammateChatMode({ canPairWrite: row.canPairWrite, chatShare: row.isSummaries ? 'summaries' : row.isPrivate ? 'agent' : undefined })} />}
                     </div>
                     <p className="truncate text-[11px] text-muted-foreground" title={secondaryLine ? `${row.projectName} · ${secondaryLine}` : row.projectName}>
                       {row.projectName}{secondaryLine ? ` · ${secondaryLine}` : ''}

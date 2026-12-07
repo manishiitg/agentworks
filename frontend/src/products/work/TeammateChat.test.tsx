@@ -158,14 +158,14 @@ it('shows a server-project co-owner chat when team.on is false and backend admit
  expect(textbox().disabled).toBe(false)
 })
 
-// #4976 & #5108: Pairing (online) hides Quick answer / Use my agent, shows a clear Pairing strip,
+// #4976 & #5108: Pairing (online) hides Quick answer / Use my agent, shows the Pairing mode strip,
 // announces when the owner stops pairing on a shared chat, and locks cleanly on a private chat.
 it('hides Quick answer and Use my agent while Pairing is live and announces when the owner stops it',async()=>{
  f.tabs.watch={name:'Peer agent',metadata:{agentProfileId:'work',agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileTabOwnerName:'Colleague',agentProfileConversationKey:'peer-native'}}
  f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',activity:'idle',in_team:true,can_pair_write:true,chat_share:''},{id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'}],reachable:[{agent_id:'peer',online:true,chat_readable:true,address:'agent:colleague/review'}]}}
  await render()
  expect(host.querySelector('[role="radiogroup"]')).toBeNull()
- expect(host.textContent).toContain('Pairing')
+ expect(host.querySelector('[data-testid="teammate-mode-strip"][data-mode="pairing"]')).toBeTruthy()
  expect(host.textContent).toContain('auto-stops after 2 h idle')
  expect(host.textContent).not.toContain('Quick answer')
  expect(host.textContent).not.toContain('Use my agent')
@@ -173,16 +173,19 @@ it('hides Quick answer and Use my agent while Pairing is live and announces when
  f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:false,chat_share:''},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0]}]}}
  await render()
  expect(host.querySelector('[role="status"]')?.textContent).toContain('Colleague stopped pairing — teammates can still ask and read this chat.')
+ // Owner, 7 Dec (Pairing / Ask / Private): a readable chat you aren't pairing in is Ask mode.
+ expect(host.querySelector('[data-testid="teammate-mode-strip"][data-mode="ask"]')).toBeTruthy()
  // Owner starts Pairing back on: notice clears and live composer returns.
  f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:true,chat_share:''},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0]}]}}
  await render()
  expect(host.querySelector('[role="status"]')).toBeNull()
- expect(host.textContent).toContain('Pairing')
+ expect(host.querySelector('[data-testid="teammate-mode-strip"][data-mode="pairing"]')).toBeTruthy()
  // Owner stops Pairing on a private (not in_team) chat: teammate sees locked private card instead of Ask box.
  f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],in_team:false,can_pair_write:false,chat_share:''},f.team.view.agents[1]],reachable:[]}}
  await render()
  expect(host.querySelector('[role="status"]')?.textContent).toContain('This chat is private again')
  expect(host.textContent).toContain('Back to my chat')
+ expect(host.querySelector('[data-testid="teammate-mode-strip"][data-mode="private"]')).toBeTruthy()
 })
 
 // #5070: Chat together clears the box and paints an optimistic team_pair bubble immediately on send

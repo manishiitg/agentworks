@@ -94,7 +94,6 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   }
   // The Ask view names its agent here, so the panel that shows it (the card, not the menu row) knows which one (#3084).
   const openTeamPane = (view: TeamPanelView, agent?: string) => setTeamPane({ scope, view, agent })
-  const askAgent = teamPane?.scope === scope ? teamPane.agent : undefined
 
   const section = (id: string) => data?.sections.find(item => item.id === id)
   const access = section('access')?.access
@@ -215,7 +214,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     />
   }
 
-  if (teamView !== 'live' && teamActive) return <WorkspaceContextCard><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} panelView={teamView} onPanelView={openTeamPane} askAgent={askAgent}/></WorkspaceContextCard>
+  if (teamView !== 'live' && teamActive) return <WorkspaceContextCard><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} panelView={teamView} onPanelView={openTeamPane}/></WorkspaceContextCard>
 
   const githubRow = section('github')?.rows[0]
   const changesStorageKey = JSON.stringify(['agentworks.changes-panel', server || 'local', user?.id || 'pending', workspacePath])
@@ -377,7 +376,6 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       selectedPerson={selectedPerson}
       showTeam={showTeam}
       needsCount={needs?.key === collapseKey ? needs.count : 0}
-      askAgent={askAgent}
       noTeamYet={noTeamYet}
       teamHidden={teamHidden}
       setupsToDo={setups.data?.to_do}

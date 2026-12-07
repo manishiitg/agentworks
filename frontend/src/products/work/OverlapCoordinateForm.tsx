@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Check, Copy, Loader2 } from 'lucide-react'
 import type { TeamOverlap, TeamTarget } from './teamApi'
-import { teamAgentMail, TeamAgentMailError } from './TeamAgentAsk'
+import { buildAskForMePrompt, teamAgentMail, TeamAgentMailError } from './TeamAgentAsk'
 import { randomUUID } from '../../utils/randomUUID'
 import { copyToClipboard } from '../../utils/textUtils'
 import { useChatStore } from '../../stores/useChatStore'
@@ -26,7 +26,7 @@ export function OverlapCoordinateForm({
   overlap,
   target,
   myBranch,
-  hasOwnAgent,
+  own,
   compact = false,
   onCancel,
   onSent,
@@ -35,13 +35,14 @@ export function OverlapCoordinateForm({
   overlap: TeamOverlap
   target?: TeamTarget | null
   myBranch?: string
-  hasOwnAgent?: boolean
+  /** Your own In-team agent: it sends the note to the teammate's agent for you (messages are for agents, #6067). */
+  own?: { name: string; address: string }
   compact?: boolean
   onCancel: () => void
   onSent?: (delivery?: string) => void
   onDone?: () => void
 }) {
-  const canSend = Boolean(target && overlap.peer_address && (hasOwnAgent ?? true))
+  const canSend = Boolean(target && overlap.peer_address && own?.address)
   const [text, setText] = useState(() => buildCoordinateMessage(overlap, myBranch))
   const [busy, setBusy] = useState(false)
   const [sent, setSent] = useState<{ delivery?: string } | null>(null)
@@ -49,7 +50,7 @@ export function OverlapCoordinateForm({
   const [error, setError] = useState<string | undefined>()
 
   const send = async (wait = false) => {
-    if (!target || !overlap.peer_address || busy) return
+    if (!target || !overlap.peer_address || !own?.address || busy) return
     const msg = text.trim()
     if (!msg) return
     setBusy(true)
@@ -58,14 +59,14 @@ export function OverlapCoordinateForm({
     try {
       const res = await teamAgentMail(target, {
         action: 'ask',
-        target: overlap.peer_address,
-        message: msg,
+        target: own.address,
+        message: buildAskForMePrompt(overlap.peer_owner, overlap.peer_name, overlap.peer_address, msg),
         submission_id: randomUUID(),
         ...(wait ? { offline: 'wait' } : {}),
       })
       setBusy(false)
       setSent({ delivery: res.delivery })
-      useChatStore.getState().addToast(`Coordinate ask sent to ${overlap.peer_owner}'s ${overlap.peer_name}.`, 'success')
+      useChatStore.getState().addToast(`Your ${own.name} is asking ${overlap.peer_owner}'s ${overlap.peer_name}.`, 'success')
       onSent?.(res.delivery)
     } catch (cause) {
       setBusy(false)
@@ -125,7 +126,7 @@ export function OverlapCoordinateForm({
     <div className={compact ? 'mt-2 space-y-1.5 border-t border-amber-500/25 pt-2' : 'space-y-2'}>
       {!compact && (
         <div className="text-[11px] text-muted-foreground">
-          Ask <strong className="text-foreground">{overlap.peer_owner} · {overlap.peer_name}</strong> over AgentBridge (respects their <em>when others ask</em> rules):
+          Your {own?.name || 'agent'} asks <strong className="text-foreground">{overlap.peer_owner} · {overlap.peer_name}</strong> for you (respects their <em>when others ask</em> rules):
         </div>
       )}
       <textarea
