@@ -306,7 +306,17 @@ func landlockArgs(policy *llmtypes.CLISecurityPolicy, args []string, workingDir 
 	cwd := canonical(workingDir)
 	read, write = canonicalUnique(read), canonicalUnique(write)
 	blockedRead, blockedWrite := canonicalUnique(policy.BlockedPaths), canonicalUnique(policy.BlockedWritePaths)
-	useShellWrap := shellWrapEnabled && shellWrapAvailable(runner)
+	// Only personal Linux desktops (AllowSkipShellWrap) may omit ShellWrap /
+	// PrivateTmp / PrivatePTS when AppArmor blocks user namespaces. Servers and
+	// probe timeouts always keep ShellWrap attached so unwrapped shells can never
+	// launch on a server (and Host.Decide fails servers closed to bridge-only).
+	useShellWrap := shellWrapEnabled
+	if useShellWrap && policy.AllowSkipShellWrap {
+		ok, reason := shellWrapAvailable(runner)
+		if !ok && reason != "probe_timeout" {
+			useShellWrap = false
+		}
+	}
 	var hidden, readOnly []string
 	if useShellWrap {
 		hidden, readOnly, blockedRead, blockedWrite = mountedBlocks(read, write, blockedRead, blockedWrite)

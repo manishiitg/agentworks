@@ -2,6 +2,8 @@ package server
 
 import (
 	"errors"
+	"fmt"
+	"log"
 	"os/exec"
 	"strings"
 
@@ -44,14 +46,24 @@ func confineProviderSetup(cmd *exec.Cmd, provider string, environment []string, 
 		}
 		return noop, nil
 	}
+	if !cliPersonalLinux() {
+		if shellWrapOK, reason := cliLandlockShellWrapAvailable(runner); !shellWrapOK {
+			if strings.TrimSpace(reason) == "" {
+				reason = "userns_restricted"
+			}
+			log.Printf("[SANDBOX] event=shell_wrap_unavailable reason=%s action=bridge_only runner=%s", reason, runner)
+			return noop, fmt.Errorf("terminals for personal accounts are unavailable: this host cannot enforce ShellWrap (%s)", reason)
+		}
+	}
 	if home == "" {
 		return noop, errors.New("personal account terminal has no private home")
 	}
 	policy := &llmtypes.CLISecurityPolicy{
-		Provider:       provider,
-		Mode:           llmtypes.CLISecurityModeIsolated,
-		LandlockRunner: runner,
-		PrivateHome:    home,
+		Provider:           provider,
+		Mode:               llmtypes.CLISecurityModeIsolated,
+		LandlockRunner:     runner,
+		AllowSkipShellWrap: cliPersonalLinux(),
+		PrivateHome:        home,
 		// Setup operates on this account itself. An omitted source falls back
 		// to the server home and links the personal login to the shared login.
 		CredentialHome: home,

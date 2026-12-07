@@ -3,6 +3,7 @@
 package security
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -103,6 +105,91 @@ func runPrivateTmpProbe(runner string) error {
 	cmd.Env = BuildSafeEnvironment()
 	cmd.SysProcAttr = privateTmpSysProcAttr()
 	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+type cliShellWrapProbeResult struct {
+	ok     bool
+	reason string
+}
+
+var (
+	cliShellWrapProbeMu    sync.Mutex
+	cliShellWrapProbeCache = map[string]cliShellWrapProbeResult{}
+)
+
+// CLILandlockShellWrapAvailable reports whether runner can enter its own
+// user+mount namespaces for CLI ShellWrap / PrivateTmp / PrivatePTS. Confirmed
+// results ("ok" or "userns_restricted") are cached per runner path; a probe
+// timeout ("probe_timeout") is not cached so a transient spike fails closed
+// without wedging the host permanently.
+func CLILandlockShellWrapAvailable(runner string) (bool, string) {
+	if strings.EqualFold(strings.TrimSpace(os.Getenv(privateTmpDisabledEnv)), "true") {
+		return false, "disabled_by_env"
+	}
+	key := canonicalPath(runner)
+	if key == "" {
+		key = strings.TrimSpace(runner)
+	}
+	cliShellWrapProbeMu.Lock()
+	if cached, ok := cliShellWrapProbeCache[key]; ok {
+		cliShellWrapProbeMu.Unlock()
+		return cached.ok, cached.reason
+	}
+	cliShellWrapProbeMu.Unlock()
+
+	err := runCLIShellWrapProbe(key)
+	if err != nil && errors.Is(err, context.DeadlineExceeded) {
+		return false, "probe_timeout"
+	}
+	result := cliShellWrapProbeResult{ok: err == nil, reason: "ok"}
+	if err != nil {
+		result.reason = "userns_restricted"
+	}
+	cliShellWrapProbeMu.Lock()
+	if cached, ok := cliShellWrapProbeCache[key]; ok {
+		cliShellWrapProbeMu.Unlock()
+		return cached.ok, cached.reason
+	}
+	cliShellWrapProbeCache[key] = result
+	cliShellWrapProbeMu.Unlock()
+	return result.ok, result.reason
+}
+
+func runCLIShellWrapProbe(runner string) error {
+	config, err := os.CreateTemp("", "agentworks-cli-shellwrap-probe-*.json")
+	if err != nil {
+		return err
+	}
+	configPath := config.Name()
+	defer os.Remove(configPath)
+	if err := config.Chmod(0o600); err != nil {
+		_ = config.Close()
+		return err
+	}
+	probe := LandlockPolicy{
+		WorkDir: "/",
+		ShellWrap: &ShellWrap{
+			Inner: LandlockPolicy{WorkDir: "/"},
+		},
+	}
+	if err := json.NewEncoder(config).Encode(probe); err != nil {
+		_ = config.Close()
+		return err
+	}
+	if err := config.Close(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, runner, "--config", configPath, "--", "/bin/true")
+	cmd.Env = BuildSafeEnvironment()
+	if out, err := cmd.CombinedOutput(); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("CLI ShellWrap probe timed out: %w", context.DeadlineExceeded)
+		}
 		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil

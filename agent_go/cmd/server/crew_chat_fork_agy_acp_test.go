@@ -137,10 +137,13 @@ func TestForkAgyACPNativeUsesSessionForkWhenSharedStoreMatches(t *testing.T) {
 
 func TestForkAgyACPNativeSkipsWhenTruncatedOrDifferentAccountAndFallsBackOnError(t *testing.T) {
 	f, parent, ctx := newSingleUserAgyForkFixture(t, "team:chat:agy-fallback-src", "11111111-aaaa-4bbb-8ccc-222222222222", "")
-	origOS, origRunner, origSeatbelt := cliHostOS, cliLandlockRunner, cliSeatbeltAvailable
+	origOS, origRunner, origShellWrap, origSeatbelt := cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable, cliSeatbeltAvailable
 	cliHostOS = "darwin"
 	cliSeatbeltAvailable = func() bool { return true }
-	t.Cleanup(func() { cliHostOS, cliLandlockRunner, cliSeatbeltAvailable = origOS, origRunner, origSeatbelt })
+	cliLandlockShellWrapAvailable = func(string) (bool, string) { return true, "ok" }
+	t.Cleanup(func() {
+		cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable, cliSeatbeltAvailable = origOS, origRunner, origShellWrap, origSeatbelt
+	})
 
 	prevCan, prevFork := agyACPSessionCanFork, agyACPForkSession
 	t.Cleanup(func() { agyACPSessionCanFork, agyACPForkSession = prevCan, prevFork })

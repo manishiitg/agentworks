@@ -186,6 +186,10 @@ func cliPolicyPath(path string) string {
 // cliLandlockRunner finds the host's Landlock launcher (a variable for tests).
 var cliLandlockRunner = security.CLILandlockRunner
 
+// cliLandlockShellWrapAvailable reports whether the host's Landlock launcher
+// can run ShellWrap in its own user+mount namespaces (a variable for tests).
+var cliLandlockShellWrapAvailable = security.CLILandlockShellWrapAvailable
+
 // The final folder guard supplies project access. A read-only turn's writable
 // runtime must never promote the linked real project through an initial grant
 // or an attached folder alias. Landlock grants are additive, so dropping that
@@ -230,7 +234,7 @@ func cliArtifactRoot(workingDir string, runtimeDir ...string) string {
 }
 
 func cliConfinementHost() clisecurity.Host {
-	return clisecurity.Host{PersonalMac: cliPersonalMac(), PersonalWindows: cliPersonalWindows(), SeatbeltAvailable: cliSeatbeltAvailable(), LandlockRunner: cliLandlockRunner, ResolvePath: cliPolicyPath, LookupRoots: crewStorageRoots, ProtectedRoots: cliSeatbeltProtectedRoots(), RuntimeReadPaths: cliSeatbeltRuntimeReadPaths(), DownloadsFolder: macDownloadsFolder(), DocsRoot: fsutil.WorkspaceDocsRoot()}
+	return clisecurity.Host{PersonalMac: cliPersonalMac(), PersonalWindows: cliPersonalWindows(), PersonalLinux: cliPersonalLinux(), SeatbeltAvailable: cliSeatbeltAvailable(), LandlockRunner: cliLandlockRunner, LandlockShellWrapAvailable: cliLandlockShellWrapAvailable, ResolvePath: cliPolicyPath, LookupRoots: crewStorageRoots, ProtectedRoots: cliSeatbeltProtectedRoots(), RuntimeReadPaths: cliSeatbeltRuntimeReadPaths(), DownloadsFolder: macDownloadsFolder(), DocsRoot: fsutil.WorkspaceDocsRoot()}
 }
 
 func cliHomeName(provider string) string { return clisecurity.HomeName(provider) }

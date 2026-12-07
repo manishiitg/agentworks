@@ -2,9 +2,12 @@ package clisecurity
 
 import (
 	"context"
+	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
@@ -28,16 +31,26 @@ const (
 // Host supplies machine paths; policy decisions and guard translation are shared
 // by Crew chats and workflow execution agents.
 type Host struct {
-	PersonalMac, PersonalWindows bool
-	SeatbeltAvailable            bool
-	LandlockRunner               func() (string, bool)
-	ResolvePath                  func(string) string
-	LookupRoots                  func(string) (crewroot.Roots, bool, error)
-	ProtectedRoots               []string
+	PersonalMac, PersonalWindows, PersonalLinux bool
+	SeatbeltAvailable                           bool
+	LandlockRunner                              func() (string, bool)
+	LandlockShellWrapAvailable                  func(runner string) (bool, string)
+	ResolvePath                                 func(string) string
+	LookupRoots                                 func(string) (crewroot.Roots, bool, error)
+	ProtectedRoots                              []string
 	// RuntimeReadPaths are program folders inside ProtectedRoots that every
 	// Seatbelt launch may read, such as the app's private Node.js.
 	RuntimeReadPaths          []string
 	DownloadsFolder, DocsRoot string
+}
+
+var shellWrapUnavailableLogged sync.Map
+
+func logShellWrapUnavailableOnce(runner, reason string) {
+	if _, seen := shellWrapUnavailableLogged.LoadOrStore(runner+"\x00"+reason, true); seen {
+		return
+	}
+	log.Printf("[SANDBOX] event=shell_wrap_unavailable reason=%s action=bridge_only runner=%s", reason, runner)
 }
 
 func (h Host) Decide(workingDir string) (Decision, string, string) {
@@ -57,6 +70,18 @@ func (h Host) Decide(workingDir string) (Decision, string, string) {
 	if !ok {
 		return BridgeOnly, "", "this host cannot confine coding CLIs (no working Landlock launcher)"
 	}
+	// Only personal Linux desktops may skip ShellWrap when AppArmor restricts
+	// user namespaces. Multi-user and hosted servers must fail closed to
+	// bridge-only so unwrapped shells cannot reach shared tmux / systemd-run.
+	if !h.PersonalLinux && h.LandlockShellWrapAvailable != nil {
+		if shellWrapOK, reason := h.LandlockShellWrapAvailable(runner); !shellWrapOK {
+			if strings.TrimSpace(reason) == "" {
+				reason = "userns_restricted"
+			}
+			logShellWrapUnavailableOnce(runner, reason)
+			return BridgeOnly, "", fmt.Sprintf("this server cannot enforce ShellWrap (%s); native tools are off (bridge tools only)", reason)
+		}
+	}
 	return Confined, runner, ""
 }
 
@@ -74,6 +99,7 @@ func (h Host) Policy(sessionID, provider, workingDir string, base *llmtypes.CLIS
 	policy.PrivateHome = PrivateHome(provider, workingDir, runtimeDir...)
 	policy.Seatbelt = decision == Seatbelt
 	policy.LandlockRunner = runner
+	policy.AllowSkipShellWrap = h.PersonalLinux
 	if decision == Seatbelt {
 		policy.ProtectedRoots = append([]string(nil), h.ProtectedRoots...)
 		policy.HostReadPaths = appendUnique(policy.HostReadPaths, h.RuntimeReadPaths...)

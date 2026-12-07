@@ -22,3 +22,6 @@ func CurrentSandboxCapability() SandboxCapability {
 
 // CLILandlockRunner: Landlock is Linux only.
 func CLILandlockRunner() (string, bool) { return "", false }
+
+// CLILandlockShellWrapAvailable: Landlock is Linux only.
+func CLILandlockShellWrapAvailable(string) (bool, string) { return false, "unsupported_os" }

@@ -25,8 +25,11 @@ func TestWorkflowChildPolicyUsesDedicatedGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 	api := &StreamingAPI{cliSecurityStore: store}
-	oldOS, oldRunner, oldSeatbelt := cliHostOS, cliLandlockRunner, cliSeatbeltAvailable
-	t.Cleanup(func() { cliHostOS, cliLandlockRunner, cliSeatbeltAvailable = oldOS, oldRunner, oldSeatbelt })
+	oldOS, oldRunner, oldShellWrap, oldSeatbelt := cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable, cliSeatbeltAvailable
+	cliLandlockShellWrapAvailable = func(string) (bool, string) { return true, "ok" }
+	t.Cleanup(func() {
+		cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable, cliSeatbeltAvailable = oldOS, oldRunner, oldShellWrap, oldSeatbelt
+	})
 	ctx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "owner"})
 	for _, workflow := range []string{"Workflow/example", "Crew/example"} {
 		t.Run(workflow, func(t *testing.T) {
