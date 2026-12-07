@@ -163,6 +163,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const sideChatKey = (tab: ChatTab) => listedFor(tab)?.conversation_key
   const sideChatName = (tab: ChatTab) => workSideChatDisplayName(listedFor(tab)?.name || tab.name)
   const canControl = (tab: ChatTab) => tab.metadata?.agentProfileTabCanWrite !== false
+  // Fork lists agents that have a conversation to copy: not the empty chat it was opened from, nor other empty ones.
+  const forkable = tabs.filter(tab => isAgentTab(tab) && canControl(tab) && tab.metadata?.agentProfileConversationKey && tab.tabId !== replaceTab && Boolean(listedFor(tab)?.last_message_at))
   // Another person's tab names that person, so two owners' default agents never look alike.
   const tabLabel = (tab: ChatTab) => {
     const owner = tab.metadata?.agentProfileTabOwnerName
@@ -837,7 +839,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
             </form> : <>
               <p className="mb-2 px-2 text-xs text-muted-foreground">Choose an agent to copy its conversation into a separate chat. The original stays unchanged.</p>
               <div className="max-h-72 overflow-y-auto">
-                {tabs.filter(tab => isAgentTab(tab) && canControl(tab) && tab.metadata?.agentProfileConversationKey).map(tab => <button key={tab.tabId} type="button" disabled={forking} onClick={async () => {
+                {forkable.length === 0 && <p className="px-3 py-4 text-center text-sm text-muted-foreground">No agents with a conversation to copy yet.</p>}
+                {forkable.map(tab => <button key={tab.tabId} type="button" disabled={forking} onClick={async () => {
                   setForking(true)
                   try { await forkChatTab(tab.tabId); replaceEmptyChat(); setAddMode(null); phoneNavigation?.onChange('chat') }
                   finally { setForking(false) }
