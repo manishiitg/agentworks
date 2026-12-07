@@ -73,7 +73,7 @@ func main() {
 	}
 	config, err := os.Open(*configPath)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "SANDBOX_UNAVAILABLE: read Landlock policy")
+		fmt.Fprintf(os.Stderr, "SANDBOX_UNAVAILABLE: read Landlock policy: %v\n", err)
 		os.Exit(125)
 	}
 	var policy security.LandlockPolicy
@@ -88,7 +88,7 @@ func main() {
 	}
 	_ = os.Remove(*configPath)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "SANDBOX_UNAVAILABLE: decode Landlock policy")
+		fmt.Fprintf(os.Stderr, "SANDBOX_UNAVAILABLE: decode Landlock policy: %v\n", err)
 		os.Exit(125)
 	}
 	if err := security.RunLandlockLauncher(policy, flag.Args()); err != nil {

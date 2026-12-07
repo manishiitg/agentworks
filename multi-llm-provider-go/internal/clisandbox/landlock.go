@@ -306,8 +306,9 @@ func landlockArgs(policy *llmtypes.CLISecurityPolicy, args []string, workingDir 
 	cwd := canonical(workingDir)
 	read, write = canonicalUnique(read), canonicalUnique(write)
 	blockedRead, blockedWrite := canonicalUnique(policy.BlockedPaths), canonicalUnique(policy.BlockedWritePaths)
+	useShellWrap := shellWrapEnabled && shellWrapAvailable(runner)
 	var hidden, readOnly []string
-	if shellWrapEnabled {
+	if useShellWrap {
 		hidden, readOnly, blockedRead, blockedWrite = mountedBlocks(read, write, blockedRead, blockedWrite)
 	}
 	read, write = splitAroundBlocked(read, write, outside(blockedRead, cwd), outside(blockedWrite, cwd))
@@ -316,7 +317,7 @@ func landlockArgs(policy *llmtypes.CLISecurityPolicy, args []string, workingDir 
 		WritePaths:       existing(canonicalUnique(write)),
 		WorkDir:          canonical(workingDir),
 		ListPaths:        []string{"/"},
-		PrivatePTS:       strings.TrimSpace(policy.Provider) == "agy-cli",
+		PrivatePTS:       useShellWrap && strings.TrimSpace(policy.Provider) == "agy-cli",
 		HiddenPaths:      hidden,
 		ReadOnlyOverlays: readOnly,
 	}
@@ -330,7 +331,9 @@ func landlockArgs(policy *llmtypes.CLISecurityPolicy, args []string, workingDir 
 	// namespace (a private /tmp, the account's service manager hidden). Muse too since PLAT-872-91: unwrapped, its
 	// shells reached the app account's unconfined tmux server in /tmp (its environment held the company logins, and a
 	// new window ran outside the sandbox) and escaped through systemd-run --user.
-	if shellWrapEnabled {
+	// On hosts where AppArmor blocks unprivileged user namespaces (e.g. Ubuntu 24.04 desktop), useShellWrap is false:
+	// keep the Landlock file fence and skip ShellWrap / PrivateTmp / PrivatePTS.
+	if useShellWrap {
 		config.ShellWrap = &landlockShellWrap{
 			Inner: landlockPolicy{ReadPaths: withoutPaths(config.ReadPaths, credentials), WritePaths: withoutPaths(config.WritePaths, credentials),
 				WorkDir: config.WorkDir, ListPaths: config.ListPaths},
