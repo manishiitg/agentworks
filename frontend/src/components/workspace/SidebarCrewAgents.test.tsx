@@ -4,6 +4,9 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { workConversationAgent, workConversationKey } from '../../utils/workConversationKey'
+import { useTerminalConversationSelection } from '../../products/work/terminalConversationSelection'
+import { captureChatIdentity } from '../../utils/chatIdentity'
+import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', chatTabsExtra: {} as Record<string, unknown>, canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}), moveGroupUnder: vi.fn(async (..._args: unknown[]) => ({ groups: {}, moved: [], skipped: [] })), team: {} as Record<string, unknown>, teamAgent: undefined as Record<string, unknown> | undefined, teamAgentsByKey: {} as Record<string, Record<string, unknown>>, watches: { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() } }))
 vi.mock('../chat/AgentCard', async importOriginal => ({
  ...await importOriginal<typeof import('../chat/AgentCard')>(),
@@ -91,6 +94,21 @@ it('lists own agents directly in their normal order without group controls', asy
   await act(async () => [...host.querySelectorAll('button')].find(row => row.textContent==='Closed fixture')!.click())
   expect(f.open).toHaveBeenCalledOnce()
  } finally { await act(async () => root.unmount()) }
+})
+
+// #6242: with an app chat active, opening a native chat left both rows looking selected. Only the shown chat's row may.
+it('selects no app agent row while a native chat is shown, and an app row click closes the native chat', async () => {
+ const host = document.createElement('div'), root = createRoot(host)
+ f.select.mockClear()
+ useTerminalConversationSelection.setState({ selection: { projectId: 'crew', target: { project: 'crew', connection: 'local' }, agent: { id: 'native', name: 'Native' }, owner: true, kind: 'terminal', identity: captureChatIdentity(), workspace: getRawActiveWorkspaceId() } })
+ try {
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
+  expect(host.querySelector('[aria-current="page"]')).toBeNull()
+  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[role="listitem"]')].find(row => row.textContent === 'First')!.click())
+  expect(useTerminalConversationSelection.getState().selection).toBeUndefined()
+  expect(f.select).toHaveBeenCalledWith('a')
+  expect(host.querySelector('[aria-current="page"]')?.textContent).toBe('First')
+ } finally { useTerminalConversationSelection.setState({ selection: undefined }); await act(async () => root.unmount()) }
 })
 
 it('shows sharing marks only on shared agents and leaves private agents clean', async () => {

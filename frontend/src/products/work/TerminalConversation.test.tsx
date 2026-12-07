@@ -51,7 +51,7 @@ it('opens an owned native agent in the main conversation, with server state and 
   const chosen = useTerminalConversationSelection.getState().selection!
   expect(chosen).toMatchObject({ projectId: 'example', target: selection.target, agent: selection.agent, owner: true })
   expect(f.navigate).toHaveBeenCalledWith({ surface: 'work', id: 'example' })
-  await act(async () => root.render(<><TerminalConversationHeader selection={chosen} close={closeTerminalConversation} /><TerminalConversation selection={chosen} /></>))
+  await act(async () => root.render(<><TerminalConversationHeader selection={chosen} close={closeTerminalConversation} projectName="Example project" /><TerminalConversation selection={chosen} /></>))
   expect(host.textContent).toContain('Native reply')
   expect(host.textContent).toContain('this Mac')
   expect(host.textContent).toContain('Working')
@@ -59,8 +59,9 @@ it('opens an owned native agent in the main conversation, with server state and 
   expect(host.querySelector('[data-terminal-transcript]')!.compareDocumentPosition(host.querySelector('textarea')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(host.querySelector('[role="dialog"]')).toBeNull()
   expect(vi.mocked(teamRequest).mock.calls.every(call => !call[1]?.endsWith('/ask'))).toBe(true)
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Back to app chat"]')!.click())
-  expect(useTerminalConversationSelection.getState().selection).toBeUndefined()
+  // #6242: it opens in place like an app agent, under the project name, not as a page with its own back arrow.
+  expect(host.querySelector('[data-project-title]')?.textContent).toBe('Example project')
+  expect(host.querySelector('[aria-label="Back to app chat"]')).toBeNull()
 })
 
 // #6067: a teammate's agent is asked through one of my own In-team agents; with none, there is no box.

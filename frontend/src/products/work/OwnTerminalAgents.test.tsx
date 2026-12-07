@@ -26,7 +26,7 @@ vi.mock('./teamApi', () => ({
     return !project || projects.includes(project)
   },
 }))
-vi.mock('./terminalConversationSelection', () => ({ openTerminalConversation: open, useTerminalConversationSelection: (select: (state: unknown) => unknown) => select({ selection: { identity: 1, workspace: 'local', projectId: 'crew', agent: { id: '2' } } }) }))
+vi.mock('./terminalConversationSelection', () => ({ openTerminalConversation: open, useShownTerminalConversation: (projectId: string) => projectId === 'crew' ? { agent: { id: '2' } } : undefined }))
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: 'owner' } }) }))
 vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: (...args: unknown[]) => useLiveRefetchMock(...args) }))
 vi.mock('../../utils/desktopConnection', () => ({ getRawActiveWorkspaceId: () => 'local' }))

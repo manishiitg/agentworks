@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight } from 'lucide-react'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { crewTerminalTarget, isSteadyTeamRefusal, teamRequest, teamUpdateMatchesProject, type TeamTarget } from './teamApi'
-import { openTerminalConversation, useTerminalConversationSelection } from './terminalConversationSelection'
+import { openTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
@@ -36,8 +36,7 @@ const isOfflineTerminalAgent = (item: OwnTerminalAgent) => !item.online && (!ite
  * the writable app-chat store. Identity changes or a failed read drop private data,
  * while same-identity remounts (switching projects) reuse the last list to avoid sidebar jumps. */
 export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspaceId(), nested = false }: { projectId: string; connection?: string; nested?: boolean }) {
-  const selection=useTerminalConversationSelection(state=>state.selection)
-  const selected=selection&&isChatIdentityCurrent(selection.identity)&&selection.workspace===connection&&selection.projectId===projectId?selection.agent.id:undefined
+  const selected=useShownTerminalConversation(projectId, connection)?.agent.id
   const account = useAuthStore(state => state.user?.id)
   const key = JSON.stringify([account, connection, projectId])
   const [state, setState] = useState<CachedTerminalAgents | undefined>(() => readCachedTerminalAgents(key))
