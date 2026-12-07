@@ -91,6 +91,7 @@ export interface RuntimeSnapshot {
   child_executions?: RuntimeChildSnapshot[];
   completed_at?: string;
   foreground_turn: RuntimeForegroundSnapshot;
+  forward_at?: string;
   generation: number;
   last_progress_at: string;
   observed_at: string;

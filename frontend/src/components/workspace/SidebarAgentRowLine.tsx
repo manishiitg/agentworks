@@ -1,5 +1,5 @@
 import { Cog, GripVertical, Users } from 'lucide-react'
-import type { ComponentProps } from 'react'
+import { useEffect, useState, type ComponentProps } from 'react'
 import { describeAgentShare, type AgentTeamShare } from '../chat/AgentInTeamMark'
 import { AgentMark, AgentPlaceMark, type AgentSetupMark, enabledAgentAutomations, shortAgo } from '../chat/AgentIcon'
 import { codingCliName } from '../chat/CodingCliIcon'
@@ -8,6 +8,7 @@ import type { SessionActiveWatches } from '../../utils/slackWaits'
 import { SidebarWatchMarks } from './SidebarWatchMarks'
 import { sidebarAgentRowClass, sidebarNestedAgentRowClass } from './sidebarAgentLayout'
 import { TID } from '../../testids'
+import { minutesUntil } from '../chat/WorkerForwardLine'
 
 /** Pair mark for a teammate's paired chat in the left menu (#6037): a people icon, in the Pairing green while the
  * pairing is live. No dot: in the left menu a dot only means status (green = new reply), owner 7 Dec. */
@@ -20,19 +21,36 @@ function PairedChatMark({ name, pairJoin, active }: { name: string; pairJoin?: '
   </span>
 }
 
+/** A worker's question counts down to its parent (#6139): the row says when it goes, so the person sees it from the menu. */
+function ForwardCountdown({ at, parent }: { at: string; parent?: string }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const left = minutesUntil(at, now)
+  const to = parent || 'parent'
+  const label = left > 0 ? `Goes to ${to} in ${left} min if you don't answer` : `Sending to ${to}`
+  return <span data-testid="sidebar-forward-countdown" title={label} aria-label={label} className="shrink-0 rounded-full border border-warning/40 bg-warning/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80">
+    {left > 0 ? `→ ${left}m` : '→ now'}
+  </span>
+}
+
 /** The theme hooks every agent row carries, on its outer box. */
 export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
   ({ 'data-theme-row': 'agent', 'data-theme-agent-state': state || 'quiet', 'data-theme-agent-selected': active ? 'true' : 'false' })
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, name, title, workerFor, person, inTeam, setup, place, status, pairJoin, watches, lastAt, provider, state, asking, active = false, nested = false, grip = false, onClick }: {
+export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwardAt, person, inTeam, setup, place, status, pairJoin, watches, lastAt, provider, state, asking, active = false, nested = false, grip = false, onClick }: {
   agentId?: string
   projectId?: string
   name: string
   title?: string
   /** A worker chat: the chat its questions go to. Always shown, since it says what the chat is (owner, 4 Dec). */
   workerFor?: string
+  /** When this worker's question waiting on the person goes to its parent (server: runtime_state.forward_at). */
+  forwardAt?: string
   person?: string
   inTeam?: { on?: boolean; share?: AgentTeamShare }
   setup?: ComponentProps<typeof AgentSetupMark>['setup']
@@ -82,6 +100,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, perso
     {pairJoin === 'hosting' && <span role="img" aria-label="Pairing live with teammates" title="Pairing live with teammates" className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-success/60 transition-colors group-hover:text-success/80"><Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
     {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}
     {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
+    {forwardAt && state === 'waiting' && <ForwardCountdown at={forwardAt} parent={workerFor} />}
     <SidebarWatchMarks watches={watches} />
     <AgentMark state={state} asking={asking} dot />
   </button>

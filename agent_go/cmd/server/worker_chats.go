@@ -348,6 +348,24 @@ func (api *StreamingAPI) workerAwaitingParent(sessionID string) string {
 	return ""
 }
 
+// workerForwardDue is when a worker chat's question waiting on the person goes to its parent (worker_forward.go,
+// #6139), for the left menu's countdown; nil when no question is counting down.
+func (api *StreamingAPI) workerForwardDue(sessionID string) *time.Time {
+	api.codingAgentClarificationsMu.Lock()
+	defer api.codingAgentClarificationsMu.Unlock()
+	var due *time.Time
+	for _, p := range api.codingAgentClarifications {
+		if p == nil || p.sessionID != sessionID || p.forwardAt.IsZero() || p.forwardKept || p.forwardedTo != "" {
+			continue
+		}
+		if due == nil || p.forwardAt.Before(*due) {
+			at := p.forwardAt.UTC()
+			due = &at
+		}
+	}
+	return due
+}
+
 // workerAddedMessage tells a parent that the person made one of its chats its worker by hand (owner, 5 Dec): the
 // parent did not open it, so it would not otherwise know that the chat's questions now come to it.
 const workerAddedMessage = "[Worker added] %s is now your worker. Its questions come to you, not to your person: answer them in their thread, and ask your person only when the decision is theirs. To give it work, send messages action=ask with target=%s. Read \"Managing a worker\" in the crew-agents skill for how."

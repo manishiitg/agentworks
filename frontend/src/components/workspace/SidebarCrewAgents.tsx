@@ -713,6 +713,12 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
     return sessionId ? store.activeSessionsCache.find(session => session.session_id === sessionId)?.last_activity : undefined
   })
   const lastActivity = tabLastActivity || agent.session?.last_activity
+  // A worker's question counting down to its parent (#6139), from the same session status.
+  const tabForwardAt = useChatStore(store => {
+    const sessionId = store.chatTabs[agent.tabId]?.sessionId || agent.sessionId
+    return sessionId ? store.activeSessionsCache.find(session => session.session_id === sessionId)?.runtime_state?.forward_at : undefined
+  })
+  const forwardAt = tabForwardAt || agent.session?.runtime_state?.forward_at
   const shownStatus = state ? '' : status
   // After a restart no session is live yet: the saved last message keeps the time (#3406).
   const lastAt = !state && !agent.asking && !shownStatus ? latestTime(lastActivity, agent.lastMessageAt) : undefined
@@ -782,7 +788,7 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
       }
       onDrag(null)
     } : undefined}>
-      <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
+      <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} forwardAt={forwardAt} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
         place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} nested={nested} grip={reordering && !!dragKey} onClick={() => onSelect(agent.tabId)} />
     {activeDrag && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
       className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
