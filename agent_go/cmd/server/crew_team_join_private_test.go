@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -291,6 +292,10 @@ func TestTeamInviteIntoExistingProjectKeepsAgentsOnlyMe(t *testing.T) {
 		f.api.handleDesktopCrewTeamJoin(w, r)
 		return w
 	}
+	// Owner, 7 Dec: choosing where the Team lives is required; no place keeps the invite open.
+	if w := request(`{}`); w.Code != 400 || !strings.Contains(w.Body.String(), "folder_required") || accepts != 0 {
+		t.Fatalf("join without a place accepted: %d %s", w.Code, w.Body.String())
+	}
 	if w := request(`{"local_project":"invited"}`); w.Code < 400 || accepts != 0 {
 		t.Fatalf("someone else's project accepted: %d %s", w.Code, w.Body.String())
 	}
@@ -316,15 +321,24 @@ func TestTeamInviteIntoExistingProjectKeepsAgentsOnlyMe(t *testing.T) {
 	if err = os.Remove(filepath.Join(stateRoot, "crew-sync", "team.json")); err != nil {
 		t.Fatal(err)
 	}
-	// #5518: GET /join must list the owner's local Mac projects by record.ProjectID (not the registry map key).
-	{
+	// Choose a folder… (owner, 7 Dec): the server previews a chosen folder. The project's own folder links that
+	// project (#5518: found by record.ProjectID); any other folder gets the Team's project there.
+	preview := func(folder string) string {
+		t.Helper()
 		lw := httptest.NewRecorder()
-		lr := desktopTestRequest(http.MethodGet, "/api/desktop-connections/saved/crew-teams/invited/join?name=Invited", "", "owner")
+		lr := desktopTestRequest(http.MethodGet, "/api/desktop-connections/saved/crew-teams/invited/join?name=Invited&folder="+url.QueryEscape(folder), "", "owner")
 		lr = mux.SetURLVars(lr, map[string]string{"connection": "saved", "project": "invited"})
 		f.api.handleDesktopCrewTeamJoin(lw, lr)
-		if lw.Code != http.StatusOK || !strings.Contains(lw.Body.String(), `"project_id":"team"`) || !strings.Contains(lw.Body.String(), `"can_join":true`) {
-			t.Fatalf("GET join targets missed owner project: %d %s", lw.Code, lw.Body.String())
+		if lw.Code != http.StatusOK {
+			t.Fatalf("folder preview refused: %d %s", lw.Code, lw.Body.String())
 		}
+		return lw.Body.String()
+	}
+	if body := preview(roots.Files); !strings.Contains(body, `"kind":"link"`) || !strings.Contains(body, `"project_id":"team"`) {
+		t.Fatalf("project folder did not link its project: %s", body)
+	}
+	if body := preview(t.TempDir()); !strings.Contains(body, `"kind":"new"`) || accepts != 0 {
+		t.Fatalf("plain folder did not make the Team's project: %s", body)
 	}
 	reg := &singleToolCaptureRegistrar{}
 	if err = f.api.registerCrewTeamChatTool(reg, newProductToolGate(nil), claims, false, "own-main", externalCommandCrewRoot, "", ""); err != nil {
