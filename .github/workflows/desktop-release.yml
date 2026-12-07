@@ -10,6 +10,10 @@ on:
       # "Get Nightly Builds" ticked are offered. The tag deliberately does not
       # start with v<digit>, so older apps and the installer never see them.
       - 'nightly-*'
+  schedule:
+    # Off the hour: GitHub skips or delays many top-of-hour schedules.
+    # Exercises the clean-machine CLI install smoke nightly even when main has not changed.
+    - cron: '17 22 * * *'
   workflow_dispatch:
     inputs:
       windows_preview_tag:
@@ -37,7 +41,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: desktop-dmg-${{ github.ref }}
+  group: desktop-dmg-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 defaults:
@@ -50,13 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: macos-15
-            arch: arm64
-            goarch: arm64
-          - runner: macos-15-intel
-            arch: x64
-            goarch: amd64
+        include: ${{ fromJSON(github.event_name == 'schedule' && '[{"runner":"macos-15","arch":"arm64","goarch":"arm64"}]' || '[{"runner":"macos-15","arch":"arm64","goarch":"arm64"},{"runner":"macos-15-intel","arch":"x64","goarch":"amd64"}]') }}
     runs-on: ${{ matrix.runner }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
@@ -113,7 +111,7 @@ jobs:
           esac
           bash scripts/build-desktop-helpers.sh
       - name: Test combined installer and updater
-        run: node --test packages/app/test/installer.test.mjs desktop/lib/updateInstaller.test.js desktop/lib/voiceRuntime.test.js desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js
+        run: node --test packages/app/test/installer.test.mjs desktop/lib/updateInstaller.test.js desktop/lib/voiceRuntime.test.js desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js scripts/smoke-cli-install.test.mjs
       - name: Package Mac app
         run: |
           MAC_MINIMUM="$(python3 scripts/desktop-minimum-os.py desktop/resources)"
@@ -215,7 +213,7 @@ jobs:
           "$OUT/bin/agentworks.exe" --version
       - name: Test desktop helpers and Windows Go parity suites
         run: |
-          node --test desktop/lib/vault.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js desktop/lib/updateInstaller.test.js desktop/lib/nativeAutoSetup.test.js
+          node --test desktop/lib/vault.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js desktop/lib/updateInstaller.test.js desktop/lib/nativeAutoSetup.test.js scripts/smoke-cli-install.test.mjs
           (cd agent_go && go test -v ./cmd/agentworks -run "^(TestLocalBootstrapWindowsPipeDoesNotOverrideSelectedLogin|TestDesktopBundleRecognizesLinkedCLIOnlyInsideApp)$")
           (cd agent_go && go test -v ./internal/noderuntime -run "^(TestInstallWindowsZipChecksChecksumAndActivates|TestFetchRefusesNonHTTPS|TestExtractZipRefusesPathTraversal)$")
           (cd agent_go && AGENTWORKS_SMOKE_LIVE_NODE=1 go test -v ./internal/noderuntime -run "^TestLiveNodeDownloadSmoke$")
@@ -360,7 +358,7 @@ jobs:
           "$OUT/bin/agentworks" --version
       - name: Test desktop helpers and Linux Go parity suites
         run: |
-          node --test desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js desktop/lib/updateInstaller.test.js desktop/lib/nativeAutoSetup.test.js
+          node --test desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js desktop/lib/updateInstaller.test.js desktop/lib/nativeAutoSetup.test.js scripts/smoke-cli-install.test.mjs
           (cd multi-llm-provider-go && node --test pkg/adapters/claudecode/claude_sdk_bridge.test.cjs)
           (cd agent_go && go test -v ./cmd/agentworks -run "^(TestLocalBootstrapDoesNotOverrideSelectedLogin|TestDesktopBundleRecognizesLinkedCLIOnlyInsideApp)$")
           (cd mcp-gateway && go test -v ./internal/store/... -run TestPrivateACL)
@@ -599,3 +597,199 @@ jobs:
               "Mac \`Latest\` is unchanged.")"
             publish_one "$LINUX_TAG" "Linux preview (${LINUX_TAG#linux-preview-})" preview-linux "$LINUX_NOTES"
           fi
+
+  # Clean-machine CLI install smoke (Mac, Linux, Windows). Runs parallel to
+  # publish/publish-preview so a failure marks this job red without blocking
+  # release publishing while the check stabilizes.
+  cli-install-smoke-mac:
+    name: CLI install smoke (${{ matrix.label }})
+    needs: [build]
+    if: ${{ needs.build.result == 'success' }}
+    runs-on: macos-15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scenario: mac-pkg-node
+            label: macOS .pkg Node
+          - scenario: mac-homebrew-node
+            label: macOS Homebrew Node
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: AgentWorks-mac-arm64
+          path: dist-mac
+      - name: Install packaged Mac app and verify clean-machine CLI installs
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+        run: |
+          set -euo pipefail
+          STAGE="$(mktemp -d -t agentworks-cli-smoke)"
+          cleanup() { rm -rf "$STAGE"; }
+          trap cleanup EXIT
+
+          DMG="$(ls dist-mac/AgentWorks-*-arm64.dmg | head -n 1)"
+          test -f "$DMG"
+          bash install.sh --dmg "$DMG" --sha256-file "$DMG.sha256" --app-dir "$STAGE/Applications" --bin-dir "$STAGE/bin" --no-open
+          AGENT_SERVER="$STAGE/Applications/AgentWorks.app/Contents/Resources/agent-server"
+          test -x "$AGENT_SERVER"
+
+          # Ensure a clean machine with no preinstalled target CLIs.
+          for dir in "$HOME/.local/bin" /opt/homebrew/bin /usr/local/bin; do
+            for bin in codex claude pi; do
+              if [[ -e "$dir/$bin" || -L "$dir/$bin" ]]; then
+                sudo rm -f "$dir/$bin"
+              fi
+            done
+          done
+
+          if [[ "$SCENARIO" == "mac-pkg-node" ]]; then
+            # Remove Homebrew / hostedtoolcache Node so only the official .pkg Node exists.
+            brew unlink node 2>/dev/null || true
+            for formula in $(brew list --formula 2>/dev/null | grep -E '^node(@[0-9]+)?$' || true); do
+              brew unlink "$formula" 2>/dev/null || true
+            done
+            sudo rm -rf \
+              /opt/homebrew/bin/node /opt/homebrew/bin/npm /opt/homebrew/bin/npx /opt/homebrew/bin/corepack \
+              /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+              /usr/local/lib/node_modules \
+              /Users/runner/hostedtoolcache/node
+
+            NODE_VER="$(curl -fsSL https://nodejs.org/dist/index.json | python3 -c 'import json,sys; rows=json.load(sys.stdin); print(next(r["version"] for r in rows if r.get("lts")))')"
+            PKG_NAME="node-${NODE_VER}.pkg"
+            curl -fsSL -o "$STAGE/$PKG_NAME" "https://nodejs.org/dist/${NODE_VER}/${PKG_NAME}"
+            curl -fsSL -o "$STAGE/SHASUMS256.txt" "https://nodejs.org/dist/${NODE_VER}/SHASUMS256.txt"
+            WANT_SHA="$(awk -v f="$PKG_NAME" '$2 == f { print $1; exit }' "$STAGE/SHASUMS256.txt")"
+            test -n "$WANT_SHA"
+            GOT_SHA="$(shasum -a 256 "$STAGE/$PKG_NAME" | awk '{print $1}')"
+            [[ "$GOT_SHA" == "$WANT_SHA" ]] || { echo "Node pkg SHA-256 mismatch: got=$GOT_SHA want=$WANT_SHA"; exit 1; }
+            sudo installer -pkg "$STAGE/$PKG_NAME" -target /
+
+            ls -ld /usr/local/lib/node_modules
+            if [[ -w /usr/local/lib/node_modules ]]; then
+              echo "Expected /usr/local/lib/node_modules to be root-owned and non-writable by $(whoami)"
+              exit 1
+            fi
+            LOGIN_NPM="$(PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash -lc 'command -v npm')"
+            LOGIN_PREFIX="$(PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash -lc 'npm prefix -g')"
+            echo "[SMOKE] env_check scenario=$SCENARIO npm=$LOGIN_NPM prefix=$LOGIN_PREFIX"
+            [[ "$LOGIN_NPM" == "/usr/local/bin/npm" ]] || { echo "Expected /usr/local/bin/npm, got $LOGIN_NPM"; exit 1; }
+            [[ "$LOGIN_PREFIX" == "/usr/local" ]] || { echo "Expected global prefix /usr/local, got $LOGIN_PREFIX"; exit 1; }
+
+            /usr/local/bin/node scripts/smoke-cli-install.mjs \
+              --agent-server "$AGENT_SERVER" \
+              --scenario mac-pkg-node
+          else
+            if [[ ! -x /opt/homebrew/bin/npm ]]; then
+              brew install node
+            fi
+            LOGIN_NPM="$(PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash -lc 'command -v npm')"
+            LOGIN_PREFIX="$(PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash -lc 'npm prefix -g')"
+            echo "[SMOKE] env_check scenario=$SCENARIO npm=$LOGIN_NPM prefix=$LOGIN_PREFIX"
+            test -w "$LOGIN_PREFIX/lib/node_modules" || test -w "$LOGIN_PREFIX"
+
+            /opt/homebrew/bin/node scripts/smoke-cli-install.mjs \
+              --agent-server "$AGENT_SERVER" \
+              --scenario mac-homebrew-node
+          fi
+
+  cli-install-smoke-linux:
+    name: CLI install smoke (Ubuntu no-node)
+    needs: [linux]
+    if: ${{ needs.linux.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: AgentWorks-linux-x64
+          path: dist-linux
+      - name: Install Linux deb, remove system Node, and verify app-managed Node CLI installs
+        run: |
+          set -euo pipefail
+          DEB="$(ls dist-linux/AgentWorks-*-linux-amd64.deb | head -n 1)"
+          test -f "$DEB"
+          sudo apt-get update
+          sudo apt-get install -y "./$DEB"
+          test -x /opt/AgentWorks/resources/agent-server
+
+          # Keep a private copy of the node binary outside PATH (and not named "node")
+          # only to execute this smoke driver, then remove all system Node/npm/npx binaries.
+          ORIG_NODE="$(command -v node)"
+          HARNESS_NODE="$RUNNER_TEMP/aw-harness-node"
+          cp -L "$ORIG_NODE" "$HARNESS_NODE"
+          chmod +x "$HARNESS_NODE"
+
+          sudo rm -rf \
+            /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+            /usr/bin/node /usr/bin/npm /usr/bin/npx /usr/bin/corepack \
+            /opt/hostedtoolcache/node \
+            /usr/local/lib/node_modules \
+            /usr/local/share/nvm \
+            "$HOME/.nvm"
+          for dir in "$HOME/.local/bin" /usr/local/bin /usr/bin; do
+            for bin in codex claude pi; do
+              if [[ -e "$dir/$bin" || -L "$dir/$bin" ]]; then
+                sudo rm -f "$dir/$bin"
+              fi
+            done
+          done
+
+          CLEAN_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+          if PATH="$CLEAN_PATH" command -v node || PATH="$CLEAN_PATH" command -v npm || PATH="$CLEAN_PATH" command -v npx; then
+            echo "System node/npm/npx still present on PATH=$CLEAN_PATH"
+            exit 1
+          fi
+          echo "[SMOKE] env_check scenario=linux-no-node system_node=removed"
+
+          PATH="$CLEAN_PATH" "$HARNESS_NODE" scripts/smoke-cli-install.mjs \
+            --agent-server /opt/AgentWorks/resources/agent-server \
+            --scenario linux-no-node
+
+  cli-install-smoke-windows:
+    name: CLI install smoke (Windows clean)
+    needs: [windows]
+    if: ${{ needs.windows.result == 'success' }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: AgentWorks-windows-x64
+          path: dist-win
+      - name: Install Windows setup and verify clean-machine CLI installs and discovery
+        run: |
+          set -euo pipefail
+          SETUP="$(ls dist-win/AgentWorks-Setup-*.exe | head -n 1)"
+          test -f "$SETUP"
+          WIN_SETUP="$(cygpath -wa "$SETUP")"
+          powershell.exe -NoProfile -Command "\$p = Start-Process -FilePath '$WIN_SETUP' -ArgumentList '/S' -Wait -PassThru; Write-Host \"[SMOKE] installer_exit=\$(\$p.ExitCode)\"; exit \$p.ExitCode"
+          PROGRAMS_DIR="$(cygpath -u "$LOCALAPPDATA")/Programs"
+          EXE="$(find "$PROGRAMS_DIR" -maxdepth 3 -iname 'AgentWorks.exe' 2>/dev/null | head -n 1 || true)"
+          test -n "$EXE"
+          AGENT_SERVER="$(dirname "$EXE")/resources/agent-server.exe"
+          test -f "$AGENT_SERVER"
+          WIN_AGENT_SERVER="$(cygpath -wa "$AGENT_SERVER")"
+
+          # Match a standard Windows PC where npm global shims land in %APPDATA%\npm
+          # (GitHub runners often override prefix to C:\npm\prefix).
+          unset NPM_CONFIG_PREFIX npm_config_prefix || true
+          WIN_NPM_DIR="${APPDATA}\\npm"
+          npm config set prefix "$WIN_NPM_DIR"
+          mkdir -p "$(cygpath -u "$APPDATA")/npm"
+          echo "[SMOKE] env_check scenario=windows-clean npm_prefix=$(npm prefix -g)"
+
+          # Remove any preinstalled target CLIs across Windows search folders.
+          for dir in "$(cygpath -u "$APPDATA")/npm" "/c/npm/prefix" "$(cygpath -u "$LOCALAPPDATA")/Programs/muse" "$(cygpath -u "$USERPROFILE")/.local/bin"; do
+            for bin in codex claude pi muse; do
+              rm -f "$dir/$bin" "$dir/$bin.cmd" "$dir/$bin.ps1" "$dir/$bin.exe" "$dir/$bin.bat" 2>/dev/null || true
+            done
+          done
+
+          node scripts/smoke-cli-install.mjs \
+            --agent-server "$WIN_AGENT_SERVER" \
+            --scenario windows-clean
