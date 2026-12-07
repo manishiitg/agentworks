@@ -15,8 +15,11 @@ import (
 // /bin/sh or /bin/bash themselves) must neither read the login file nor see the login variable, and still work.
 func TestWrappedShellsCannotReachTheCLIsLogins(t *testing.T) {
 	runner, err := landlockRunnerPath()
-	if err != nil || !landlockNamespacesAvailable() {
-		t.Skip("needs the Landlock launcher with its namespaces (AGENTWORKS_LANDLOCK_RUNNER)")
+	if err != nil {
+		t.Skip("needs the Landlock launcher (AGENTWORKS_LANDLOCK_RUNNER)")
+	}
+	if !landlockNamespacesAvailable() {
+		t.Skip("user namespaces are restricted on this host; ShellWrap requires unprivileged user namespaces")
 	}
 	// Not under /tmp: inside the private namespace every layer gets the command's own /tmp.
 	home, err := os.UserHomeDir()

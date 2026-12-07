@@ -12,6 +12,7 @@ import (
 )
 
 func TestAgyRequestsPrivateTerminalsWithoutGrantingHostPTYs(t *testing.T) {
+	setShellWrapProbeForTest(t, func(string) error { return nil })
 	for _, provider := range []string{"agy-cli", "pi-cli", "muse-cli"} {
 		t.Run(provider, func(t *testing.T) {
 			root := t.TempDir()

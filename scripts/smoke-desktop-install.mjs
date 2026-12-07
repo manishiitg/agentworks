@@ -321,22 +321,92 @@ function verifyClaudeSDKBridgeLoad(exePath, userDataDir) {
     assert.equal(failResult?.sdk_failure?.code, 'SMOKE_ERR', `Expected sdk_failure.code=SMOKE_ERR: ${failRun.stdout}`);
     assert.equal(failResult?.sdk_failure?.message, 'stub launch failed', `Expected sdk_failure.message: ${failRun.stdout}`);
 
-    // On Linux, also log whether packaged video-studio-landlock-runner works both bare and with
-    // ShellWrap (which requires unprivileged user namespaces) so host capability is visible in CI logs.
+    // On Linux, probe packaged video-studio-landlock-runner bare vs ShellWrap, and verify a
+    // confined Claude SDK bridge + Landlock file-fence check succeed (with ShellWrap skipped when
+    // AppArmor blocks unprivileged user namespaces, e.g. Ubuntu 24.04).
     if (process.platform === 'linux') {
       const runner = path.join(resourcesDir, 'bin', 'video-studio-landlock-runner');
-      const runProbe = (policy) => {
+      const runProbe = (policy, cmdArgs = ['/bin/true'], opts = {}) => {
         const cfg = path.join(probeDir, `landlock-${Math.random().toString(16).slice(2)}.json`);
         fs.writeFileSync(cfg, JSON.stringify(policy), { mode: 0o600 });
-        return spawnSync(runner, ['--config', cfg, '--', '/bin/true'], { encoding: 'utf8', timeout: 10000 });
+        return spawnSync(runner, ['--config', cfg, '--', ...cmdArgs], {
+          encoding: 'utf8',
+          timeout: 15000,
+          ...opts,
+        });
       };
       const bare = runProbe({ work_dir: probeDir });
       const wrapped = runProbe({
         work_dir: probeDir,
         shell_wrap: { inner: { work_dir: probeDir } },
       });
+      const wrappedStderr = (wrapped.stderr || '').trim().slice(0, 200);
       console.log(
-        `[SMOKE] landlock_runner_probe bare_exit=${bare.status} shell_wrap_exit=${wrapped.status} shell_wrap_stderr=${JSON.stringify((wrapped.stderr || '').trim().slice(0, 200))}`,
+        `[SMOKE] landlock_runner_probe bare_exit=${bare.status} shell_wrap_exit=${wrapped.status} shell_wrap_stderr=${JSON.stringify(wrappedStderr)}`,
+      );
+      assert.equal(bare.status, 0, `Bare Landlock launcher failed (status=${bare.status}): ${bare.stderr}`);
+
+      const useShellWrap = wrapped.status === 0;
+      const nodeReal = fs.realpathSync(process.execPath);
+      const nodeBinDir = path.dirname(nodeReal);
+      const nodePrefixDir = path.resolve(nodeBinDir, '..');
+      const readPaths = Array.from(new Set([probeDir, nodeBinDir, nodePrefixDir]));
+      const confinedPolicy = {
+        read_paths: readPaths,
+        write_paths: [probeDir],
+        work_dir: probeDir,
+        list_paths: ['/'],
+      };
+      if (useShellWrap) {
+        confinedPolicy.shell_wrap = {
+          inner: {
+            read_paths: readPaths,
+            write_paths: [probeDir],
+            work_dir: probeDir,
+            list_paths: ['/'],
+          },
+        };
+      } else {
+        console.log(`[SANDBOX] event=shell_wrap_skipped reason=userns_restricted runner=${runner}`);
+      }
+
+      const confinedBridge = runProbe(
+        confinedPolicy,
+        [nodeReal, bridgePath, okSdk, 'unused'],
+        {
+          input: JSON.stringify({ type: 'prompt', text: 'smoke ping' }) + '\n',
+          env: { ...process.env, AGENTWORKS_CLI_LAUNCH: '' },
+        },
+      );
+      assert.equal(
+        confinedBridge.status,
+        0,
+        `Confined claude_sdk_bridge.cjs failed (status=${confinedBridge.status}, shell_wrap=${useShellWrap}): stdout=${confinedBridge.stdout} stderr=${confinedBridge.stderr}`,
+      );
+      const confinedEvents = confinedBridge.stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+      const confinedResult = confinedEvents.find((ev) => ev.type === 'result');
+      assert.equal(confinedResult?.result, 'bridge-ok', `Unexpected confined bridge result: ${confinedBridge.stdout}`);
+
+      // Verify Landlock file fence still blocks reading an ungranted sibling directory.
+      const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-landlock-outside-'));
+      try {
+        const outsideSecret = path.join(outsideDir, 'secret.txt');
+        fs.writeFileSync(outsideSecret, 'OUTSIDE-SECRET', { mode: 0o600 });
+        const fenceRun = runProbe(confinedPolicy, [
+          '/bin/sh',
+          '-c',
+          `echo fenced > ${JSON.stringify(path.join(probeDir, 'fenced.txt'))} && ! cat ${JSON.stringify(outsideSecret)} >/dev/null 2>&1`,
+        ]);
+        assert.equal(
+          fenceRun.status,
+          0,
+          `Landlock file-fence check failed (status=${fenceRun.status}): stdout=${fenceRun.stdout} stderr=${fenceRun.stderr}`,
+        );
+      } finally {
+        try { fs.rmSync(outsideDir, { recursive: true, force: true }); } catch {}
+      }
+      console.log(
+        `[SMOKE] landlock_confined_probe ok shell_wrap=${useShellWrap ? 'on' : 'skipped'} reason=${useShellWrap ? 'ok' : 'userns_restricted'} bridge_result=bridge-ok outside_read_blocked=true`,
       );
     }
 
