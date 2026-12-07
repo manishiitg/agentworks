@@ -68,3 +68,10 @@ export function getDisplaySafeUserMessageContent(content: string): string {
   }
   return text
 }
+
+/** The text to put back in the message box when a person edits or takes back a message they sent: what they typed,
+ * without the server's notes to the agent (Turn context, Chat settings, files in context). Attachments are restored
+ * separately from their own field. */
+export function composerTextFromSentMessage(content: string): string {
+  return getDisplaySafeUserMessageContent(content)
+}
