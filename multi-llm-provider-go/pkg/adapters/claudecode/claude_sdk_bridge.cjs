@@ -35,6 +35,13 @@ function takeSDKContent(input) {
   return content;
 }
 let nativeErrorReported = false;
+// The tail of Claude Code's own stderr, for the host log when a run fails before any result (a start that
+// exits at once otherwise leaves only "Error" to go on).
+let nativeStderrTail = '';
+const keepStderr = child => child?.stderr?.on('data', chunk => { nativeStderrTail = (nativeStderrTail + chunk).slice(-4000); });
+// One line for the host log: never prompt text (the launch command carries the system prompt) or token-like values.
+const failureLine = (text, limit) => String(text || '').replace(/(sk-ant-[\w-]+|[A-Za-z0-9_\-+/=]{40,})/g, '[redacted]')
+  .split('\n').map(line => line.trim()).filter(Boolean).join(' | ').slice(-limit);
 const deny = () => ({ behavior: 'deny', message: 'The request was cancelled. Use the chat or account setup to continue.' });
 
 // Native Agent launches can be asynchronous without a run_in_background input.
@@ -387,6 +394,7 @@ async function main() {
           { cwd, env, signal, stdio: ['pipe', 'pipe', 'pipe'] });
       } catch (error) { rmSync(policy, { force: true }); throw error; }
     } else nativeProcess = spawn(command, args, { cwd, env, signal, stdio: ['pipe', 'pipe', 'pipe'] });
+    keepStderr(nativeProcess);
     return nativeProcess;
   };
   for (let i = 0; i < argv.length; i++) {
@@ -740,7 +748,9 @@ module.exports = { createSlowHookTracker, createHelperTracker, applySDKTurnSetti
 if (require.main === module) main().then(() => process.stdout.write("", () => process.exit(0)), error => {
   // SDK errors can contain command-line/environment details: report only a
   // stable category here. Native semantic errors still arrive as result events.
-  if (!nativeErrorReported) emit({ type: 'result', is_error: true, result: `Claude Agent SDK failed (${error?.name || 'Error'}). Check SDK installation and the selected Claude login.` });
+  if (!nativeErrorReported) emit({ type: 'result', is_error: true, result: `Claude Agent SDK failed (${error?.name || 'Error'}). Check SDK installation and the selected Claude login.`,
+    sdk_failure: { name: error?.name || 'Error', code: String(error?.code ?? ''), message: failureLine(String(error?.message || '').split('\n')[0], 300),
+      stderr_tail: failureLine(nativeStderrTail, 1500) } });
   process.exitCode = 1;
   process.stdin.destroy();
 });

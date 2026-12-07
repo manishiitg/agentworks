@@ -1309,6 +1309,11 @@ var claudeParentSessionEnvNames = []string{
 	"CLAUDE_CODE_MESSAGING_SOCKET",
 	"CLAUDE_CODE_MESSAGING_TOKEN",
 	"CLAUDE_CODE_SESSION_ATTENDED",
+	// Also per-session (a server started from a terminal inside Claude Code has them): the launched Claude
+	// must not take the parent's entry point, executable or process ID as its own.
+	"CLAUDE_CODE_ENTRYPOINT",
+	"CLAUDE_CODE_EXECPATH",
+	"CLAUDE_PID",
 }
 
 // withoutClaudeParentSessionEnv drops those variables from a process

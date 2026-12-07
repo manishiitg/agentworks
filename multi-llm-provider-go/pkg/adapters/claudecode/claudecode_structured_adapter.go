@@ -83,6 +83,14 @@ type claudeStreamEvent struct {
 	TerminalReason string `json:"terminal_reason,omitempty"`
 	// SDKCompactWindow is where Claude compacts by itself, from getContextUsage (bridge, once per model).
 	SDKCompactWindow int `json:"sdk_compact_window,omitempty"`
+	// SDKFailure is why the bridge failed before Claude gave a result: the error and the tail of Claude Code's
+	// stderr, already cut to one line and with token-like values removed. Host log only.
+	SDKFailure *struct {
+		Name       string `json:"name"`
+		Code       string `json:"code"`
+		Message    string `json:"message"`
+		StderrTail string `json:"stderr_tail"`
+	} `json:"sdk_failure,omitempty"`
 	// StartupFailureReason says why Claude Code refused to start (CLAUDE_CODE_STARTUP_FAILURE_RESULTS).
 	StartupFailureReason string          `json:"startup_failure_reason,omitempty"`
 	RequestID            string          `json:"request_id,omitempty"`
@@ -1039,6 +1047,9 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 				}
 				if liveUsage.observeCompactWindow(ev.SDKCompactWindow) && c.logger != nil {
 					c.logger.Infof("[CLAUDE_CONTEXT] session=%s model=%s compact_window=%d window=%d source=getContextUsage", sessionID, liveUsage.model, ev.SDKCompactWindow, liveUsage.window)
+				}
+				if f := ev.SDKFailure; f != nil {
+					c.logger.Infof("[CLAUDE_SDK] event=sdk_failed session=%s name=%s code=%s message=%q stderr=%q", sessionID, f.Name, f.Code, f.Message, f.StderrTail)
 				}
 				if ev.StartupFailureReason != "" {
 					c.logger.Infof("[CLAUDE_SDK] event=startup_failed session=%s reason=%s", sessionID, ev.StartupFailureReason)
