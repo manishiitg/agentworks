@@ -101,7 +101,7 @@ it('does not accept native text from a request finished after the account change
 
 // Actual native readers emit human/ai, not user/assistant. Tool execution detail
 // must remain a closed disclosure and must not masquerade as a person's message.
-it('formats actual native roles as Markdown and groups tool results in closed cards', async () => {
+it('formats actual native roles as Markdown and shows tool steps as closed lines', async () => {
   vi.mocked(teamRequest).mockReset().mockResolvedValue({ messages: [
     { Role: 'human', Parts: [{ Text: 'Please **check** this' }] },
     { Role: 'ai', Parts: [{ Text: '## Checking\n\nA [reference](https://example.com)' }] },
@@ -111,9 +111,12 @@ it('formats actual native roles as Markdown and groups tool results in closed ca
   await act(async () => root.render(<TerminalTranscript target={selection.target} agent={selection.agent} />))
   expect(host.querySelector('[aria-label="Your message"] strong')?.textContent).toBe('check')
   expect(host.querySelector('[aria-label="Helper message"] h2')?.textContent).toBe('Checking')
-  expect(host.querySelectorAll('details')).toHaveLength(1)
-  expect(host.querySelector('details')?.open).toBe(false)
-  expect(host.querySelector('summary')?.textContent).toContain('Bash')
+  expect(host.querySelectorAll('[data-native-tool-step]')).toHaveLength(1)
+  const step = host.querySelector<HTMLButtonElement>('[data-native-tool-step] button')!
+  expect(step.getAttribute('aria-expanded')).toBe('false')
+  expect(step.textContent).toContain('printf checked')
+  expect(host.querySelector('pre')).toBeNull()
+  await act(async () => step.click())
   expect(host.querySelector('pre')?.textContent).toContain('checked')
 })
 

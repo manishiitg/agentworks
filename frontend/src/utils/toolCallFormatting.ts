@@ -138,9 +138,14 @@ const HARNESS_TOOL_ERROR = /tool execution (?:failed|canceled|timed out): layer=
 
 // Coding-agent native shell tools do not use the AgentWorks JSON shell
 // envelope. Claude Code, for example, reports a failed Bash call as plain text
-// beginning with "Exit code 1". Treat that provider status line as authoritative
+// beginning with "Exit code 1", and Codex's exec_command as a line "Process
+// exited with code 1". Treat that provider status line as authoritative
 // so a completed tool event is not rendered with a green success mark.
-const NATIVE_SHELL_NONZERO_EXIT = /^exit code\s+[1-9]\d*\b/im
+const NATIVE_SHELL_NONZERO_EXIT = /^(?:exit code|process exited with code)\s+[1-9]\d*\b/im
+
+// Other provider failure status lines, matched only at the very start of the
+// result: Claude Code's "<tool_use_error>" and Codex's exec "Script failed".
+const NATIVE_TOOL_FAILED = /^\s*(?:<tool_use_error>|Script failed\b)/
 
 /**
  * A folder-guard denial on stderr, which the exit code does not report.
@@ -167,7 +172,7 @@ const NATIVE_TOOL_BLOCKED = /^\s*tool blocked by hook:/i
 
 function textCarriesHarnessError(value: unknown): boolean {
   return typeof value === 'string' && (
-    HARNESS_TOOL_ERROR.test(value) || NATIVE_SHELL_NONZERO_EXIT.test(value) || NATIVE_TOOL_BLOCKED.test(value)
+    HARNESS_TOOL_ERROR.test(value) || NATIVE_SHELL_NONZERO_EXIT.test(value) || NATIVE_TOOL_BLOCKED.test(value) || NATIVE_TOOL_FAILED.test(value)
   )
 }
 
