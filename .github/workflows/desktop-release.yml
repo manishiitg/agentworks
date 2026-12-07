@@ -452,13 +452,83 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Static Linux single-user bundles (amd64 + arm64) downloaded by the Mac app's
+  # Remote SSH bootstrap (agent_go/cmd/server/ssh_bootstrap.go). Pure Go
+  # (CGO_ENABLED=0 -tags novoice) so they run on any Linux distro with zero
+  # glibc / voice shared-library dependencies.
+  linux-remote:
+    if: ${{ inputs.source_run_id == '' && !(github.event_name == 'workflow_dispatch' && (inputs.windows_preview_tag != '' || inputs.linux_preview_tag != '')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - name: Download Go dependencies
+        run: |
+          (cd agent_go && go mod download)
+          (cd workspace && go mod download)
+      - name: Build static Linux remote SSH bundles (amd64 & arm64)
+        run: |
+          set -euo pipefail
+          STAGE="$PWD/dist/linux-remote-release"
+          mkdir -p "$STAGE"
+          for arch in amd64 arm64; do
+            OUT="$PWD/dist/linux-remote-$arch"
+            GOARCH="$arch" bash scripts/build-linux-remote-bundle.sh --tar "$OUT"
+            cp "$OUT/agentworks-linux-remote-$arch.tar.gz" "$STAGE/"
+            cp "$OUT/agentworks-linux-remote-$arch.tar.gz.sha256" "$STAGE/"
+          done
+          (
+            cd "$STAGE"
+            sha256sum agentworks-linux-remote-amd64.tar.gz agentworks-linux-remote-arm64.tar.gz > SHA256SUMS
+            sha256sum -c SHA256SUMS
+            sha256sum -c agentworks-linux-remote-amd64.tar.gz.sha256
+            sha256sum -c agentworks-linux-remote-arm64.tar.gz.sha256
+            ls -lh
+          )
+      - name: Smoke-test Linux remote archive layout, SHA256SUMS parser, and amd64 binaries
+        run: |
+          set -euo pipefail
+          STAGE="$PWD/dist/linux-remote-release"
+          for arch in amd64 arm64; do
+            TAR_NAME="agentworks-linux-remote-$arch.tar.gz"
+            EXPECTED="$(awk -v f="$TAR_NAME" '$2 == f || $2 == ("*" f) {print $1; exit}' "$STAGE/SHA256SUMS")"
+            ACTUAL="$(sha256sum "$STAGE/$TAR_NAME" | awk '{print $1}')"
+            test -n "$EXPECTED"
+            [[ "$ACTUAL" == "$EXPECTED" ]] || { echo "SHA256SUMS parser mismatch for $TAR_NAME"; exit 1; }
+          done
+          TMP_EXTRACT="$(mktemp -d)"
+          trap 'rm -rf "$TMP_EXTRACT"' EXIT
+          tar -xzf "$STAGE/agentworks-linux-remote-amd64.tar.gz" -C "$TMP_EXTRACT"
+          for bin in agent-server workspace-server mcpbridge video-studio-landlock-runner; do
+            test -x "$TMP_EXTRACT/$bin" || { echo "Missing executable $bin after flat extraction"; exit 1; }
+          done
+          "$TMP_EXTRACT/agent-server" server --help | grep -q -- '--listen-unix'
+          "$TMP_EXTRACT/workspace-server" --help >/dev/null
+          echo "[LINUX_REMOTE] event=smoke_ok arches=amd64,arm64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgentWorks-linux-remote
+          path: |
+            dist/linux-remote-release/agentworks-linux-remote-*.tar.gz
+            dist/linux-remote-release/agentworks-linux-remote-*.tar.gz.sha256
+            dist/linux-remote-release/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
   # Publish only after BOTH Mac architectures passed. A stable release must never
   # become visible to the installer with only one architecture uploaded.
   # On nightly-* tags, Windows and Linux artifacts are attached when their build
   # and smoke tests pass; a Windows or Linux failure never blocks the Mac nightly.
+  # Static Linux remote SSH bundles (amd64 & arm64 + SHA256SUMS) are attached to
+  # both v* and nightly-* releases when linux-remote passes.
   publish:
     if: ${{ always() && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/nightly-')) && needs.build.result == 'success' }}
-    needs: [build, windows, linux]
+    needs: [build, windows, linux, linux-remote]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -480,12 +550,19 @@ jobs:
         with:
           name: AgentWorks-linux-x64
           path: dist-linux
+      - name: Download Linux remote SSH bundle artifact
+        if: ${{ needs.linux-remote.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: AgentWorks-linux-remote
+          path: dist-linux-remote
       - name: Publish combined desktop release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           WIN_RESULT: ${{ needs.windows.result }}
           LINUX_RESULT: ${{ needs.linux.result }}
+          LINUX_REMOTE_RESULT: ${{ needs.linux-remote.result }}
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF#refs/tags/}"
@@ -497,6 +574,14 @@ jobs:
             gh release create "$TAG" --draft "${KIND[@]}" --title "AgentWorks $VERSION" --notes "Release notes are added by scripts/desktop-release.sh."
           fi
           gh release upload "$TAG" dist/*.dmg dist/*.zip dist/*.sha256 --clobber
+          if [[ "$LINUX_REMOTE_RESULT" == "success" ]]; then
+            gh release upload "$TAG" \
+              dist-linux-remote/agentworks-linux-remote-*.tar.gz \
+              dist-linux-remote/agentworks-linux-remote-*.tar.gz.sha256 \
+              dist-linux-remote/SHA256SUMS --clobber
+          else
+            echo "[RELEASE] event=linux_remote_skipped tag=$TAG reason=$LINUX_REMOTE_RESULT"
+          fi
           if [[ "$TAG" == nightly-* ]]; then
             if [[ "$WIN_RESULT" == "success" ]]; then
               gh release upload "$TAG" dist-win/*.exe dist-win/*.sha256 --clobber
