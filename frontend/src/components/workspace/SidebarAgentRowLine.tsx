@@ -1,8 +1,8 @@
 import { Cog, GripVertical, Users } from 'lucide-react'
 import type { ComponentProps } from 'react'
-import { AgentInTeamMark, type AgentTeamShare } from '../chat/AgentInTeamMark'
-import { AgentMark, AgentPlaceMark, AgentSetupMark, shortAgo } from '../chat/AgentIcon'
-import { CodingCliIcon } from '../chat/CodingCliIcon'
+import { describeAgentShare, type AgentTeamShare } from '../chat/AgentInTeamMark'
+import { AgentMark, AgentPlaceMark, type AgentSetupMark, enabledAgentAutomations, shortAgo } from '../chat/AgentIcon'
+import { codingCliName } from '../chat/CodingCliIcon'
 import type { AgentMenuState } from '../chat/agentMenuState'
 import type { SessionActiveWatches } from '../../utils/slackWaits'
 import { SidebarWatchMarks } from './SidebarWatchMarks'
@@ -23,9 +23,6 @@ function PairedChatMark({ name, pairJoin, active }: { name: string; pairJoin?: '
 /** The theme hooks every agent row carries, on its outer box. */
 export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
   ({ 'data-theme-row': 'agent', 'data-theme-agent-state': state || 'quiet', 'data-theme-agent-selected': active ? 'true' : 'false' })
-
-/** Up to this age the last-active time always shows; older only on hover (owner, 20 Nov). */
-export const RECENT_AGO_MS = 3 * 60 * 60_000
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
@@ -58,16 +55,23 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, perso
   onClick: () => void
 }) {
   const ago = shortAgo(lastAt)
-  const rowTitle = title || (person ? (pairJoin ? `${name} · Paired with ${person}` : `${name} · ${person}`) : undefined)
+  // A calm row (owner, 7 Dec, mockup "agent-row-icons-mockup"): the Team mark, schedule clock, coding program and
+  // last-active time live in this one tooltip instead of icons on the row.
+  const share = inTeam ? describeAgentShare(inTeam.share ?? (inTeam.on ? { inTeam: true } : undefined)) : null
+  const pairLine = person ? (pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : pairJoin === 'hosting' ? 'Pairing live with teammates' : ''
+  const automations = enabledAgentAutomations(setup)
+  const program = codingCliName(provider)
+  const rowTitle = [
+    title ? `${name} · ${title}` : name,
+    [share?.tooltip, pairLine].filter(Boolean).join(' · '),
+    automations.length ? `${automations.length} ${automations.length === 1 ? 'schedule' : 'schedules'} · ${automations.map(item => `${item.name} ${item.line}`).join(', ')}` : '',
+    [program, ago ? (ago === 'now' ? 'active now' : `last active ${ago} ago`) : ''].filter(Boolean).join(' · '),
+  ].filter(Boolean).join('\n')
   return <button type="button" role="listitem" data-testid={TID.SIDEBAR_AGENT} data-id={agentId} data-project-id={projectId} data-status={state || 'idle'} data-selected={active ? 'true' : undefined} data-nested={nested ? 'true' : undefined} title={rowTitle} aria-current={active ? 'page' : undefined} onClick={onClick}
     className={`group ${nested ? sidebarNestedAgentRowClass : sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${active ? 'bg-foreground/[0.06] font-medium text-foreground' : nested ? 'text-muted-foreground hover:bg-muted hover:text-foreground' : 'text-foreground/90 hover:bg-muted hover:text-foreground'}`}>
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}
     {/* Every row keeps one clean left text spine (#6103): status, pair and worker marks live in the right-hand column. */}
     <span className="block min-w-0 truncate">{name}</span>
-    {/* Passive metadata (Team mark, schedule clock, coding CLI icon, idle age) reveals on hover/focus so names stay calm at rest (owner, 29 Nov). */}
-    {/* One people icon per row (owner, 7 Dec): while a pair mark shows, the Team mark stays out. */}
-    {inTeam && !person && pairJoin !== 'hosting' && <AgentInTeamMark on={inTeam.on} share={inTeam.share} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />}
-    <AgentSetupMark setup={setup} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />
     {/* Where it runs (owner, 15 Nov); terminal sessions keep their program mark. */}
     <AgentPlaceMark place={place} />
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
@@ -78,8 +82,6 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, perso
     {pairJoin === 'hosting' && <span role="img" aria-label="Pairing live with teammates" title="Pairing live with teammates" className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-success/60 transition-colors group-hover:text-success/80"><Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
     {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}
     {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
-    <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
-    {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}
     <SidebarWatchMarks watches={watches} />
     <AgentMark state={state} asking={asking} dot />
   </button>

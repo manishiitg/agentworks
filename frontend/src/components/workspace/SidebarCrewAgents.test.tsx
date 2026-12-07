@@ -105,15 +105,14 @@ it('shows sharing marks only on shared agents and leaves private agents clean', 
  }))
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" />))
-  // Only-me agents stay clean in the left menu (owner, 26 Nov); every shared agent, private chat included, keeps its
-  // sharing icon hidden until hover/focus so names stay readable (owner, 29 Nov, #4889).
-  expect(host.querySelector('[aria-current="page"] [aria-label="Only you"]')).toBeNull()
-  expect(host.querySelector('[aria-label*="Private chat"]')?.className).toContain('group-hover:inline-flex')
-  const chosenMark = host.querySelector('[aria-label="Shared with Ana, Sam · Chat readable"]')
-  expect(chosenMark).not.toBeNull()
-  expect(chosenMark?.className).toContain('group-hover:inline-flex')
-  expect(chosenMark?.className).toContain('hidden')
-  expect(host.querySelector('[aria-label="Team: everyone on the Team can ask it, hand it work and read its chat"]')).not.toBeNull()
+  // Only-me agents stay clean in the left menu (owner, 26 Nov); a shared agent's sharing is in its row tooltip, not an
+  // icon on the row (owner, 7 Dec calmer row).
+  const tips = [...host.querySelectorAll('button[role="listitem"]')].map(row => row.getAttribute('title') || '')
+  expect(tips.some(tip => tip.includes('Only you'))).toBe(false)
+  expect(tips.some(tip => tip.includes('Private chat'))).toBe(true)
+  expect(tips.some(tip => tip.includes('Shared with Ana, Sam · Chat readable'))).toBe(true)
+  expect(tips.some(tip => tip.includes('Team: everyone on the Team can ask it, hand it work and read its chat'))).toBe(true)
+  expect(host.querySelector('button[role="listitem"] [aria-label*="Shared with"]')).toBeNull()
   expect(host.textContent).not.toMatch(/In team unless marked with a lock|All in team/)
  } finally { f.extra = []; await act(async () => root.unmount()) }
 })
@@ -165,15 +164,17 @@ it('hides and shows own agents without moving or clearing the active chat or its
   expect([...host.querySelectorAll('[role="listitem"]')].map(row => row.textContent)).toEqual(['First'])
   expect(hiddenRows()).toEqual([])
   await click('Archived · 3')
-  expect(hiddenRows()).toEqual(['Second41m','Closed fixture','Third'])
-  expect(host.querySelector('[aria-current="page"]')?.textContent).toBe('Second41m')
+  expect(hiddenRows()).toEqual(['Second','Closed fixture','Third'])
+  expect(host.querySelector('[aria-current="page"]')?.textContent).toBe('Second')
+  // Its time stays, now in the row's tooltip (calmer row, owner 7 Dec).
+  expect(host.querySelector('[aria-current="page"]')?.getAttribute('title')).toContain('last active 41m ago')
   await click('Third')
   expect(select).toHaveBeenCalledWith('h')
-  expect(hiddenRows()).toEqual(['Second41m','Closed fixture','Third'])
+  expect(hiddenRows()).toEqual(['Second','Closed fixture','Third'])
   await click('More for Second')
   await click('Unarchive')
   expect(f.setSidebarHidden.mock.calls).toEqual([[true],[false]])
-  expect([...host.querySelectorAll('[role="listitem"]')].map(row => row.textContent)).toContain('Second41m')
+  expect([...host.querySelectorAll('[role="listitem"]')].map(row => row.textContent)).toContain('Second')
   expect(hiddenRows()).toEqual(['Closed fixture','Third'])
   expect(host.querySelector('[aria-current="page"]')?.textContent).toBe('Third')
  } finally {
@@ -286,8 +287,7 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
   expect([...host.querySelectorAll('[aria-label^="Worker for"]')].map(mark => mark.getAttribute('aria-label'))).toEqual(['Worker for Parent'])
   expect(host.querySelector('[data-testid="sidebar-watch-marks"]')).not.toBeNull()
   expect(host.textContent).toContain('Solo')
-  expect(host.textContent).toContain('5m')
-  expect(host.querySelector('[aria-label="Claude Code"]')).not.toBeNull()
+  expect([...host.querySelectorAll('button[role="listitem"]')].some(row => /Claude Code · last active 5m ago/.test(row.getAttribute('title') || ''))).toBe(true)
   // Read-only when not the open project: no row/group action menus or drag handles, clicking opens the chat.
   expect(host.querySelector('[aria-label^="More for"]')).toBeNull()
   expect(host.querySelector('[draggable="true"]')).toBeNull()
