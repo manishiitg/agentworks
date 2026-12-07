@@ -49,12 +49,15 @@ func slackToolBase(tool string) (prefix, base string) {
 }
 
 type slackMsg struct {
-	Name  string `json:"name"`
-	UID   string `json:"uid,omitempty"`
-	Time  string `json:"time,omitempty"`
-	TS    string `json:"ts"`
-	Text  string `json:"text"`
-	IsBot bool   `json:"bot,omitempty"`
+	Name        string `json:"name"`
+	UID         string `json:"uid,omitempty"`
+	Time        string `json:"time,omitempty"`
+	TS          string `json:"ts"`
+	ThreadTS    string `json:"thread_ts,omitempty"`
+	LatestReply string `json:"latest_reply,omitempty"`
+	ParentText  string `json:"-"`
+	Text        string `json:"text"`
+	IsBot       bool   `json:"bot,omitempty"`
 }
 
 // Bot: Slack marks app posts (bot_id, bot_message, an is_bot user); a message without a person counts too.
@@ -146,7 +149,7 @@ func slackWaitReplyRule(w *conditiontrigger.ReplyWait) string {
 	where := "send to channel_id with thread_ts so it stays in the thread"
 	if strings.HasPrefix(w.TargetID, "D") || strings.HasPrefix(w.TargetID, "G") || slackUserChannel(w.TargetID) {
 		if w.ThreadID == "" || w.ThreadID == w.SentID {
-			where = "send to channel_id in the same direct message"
+			where = "send to channel_id in the same direct message (include thread_ts when replying inside a thread)"
 		}
 	} else if w.ThreadID == "" {
 		where = "send to channel_id (include thread_ts when replying to a specific message)"
@@ -169,14 +172,15 @@ func noteSlackChatSent(ts string, now time.Time) {
 }
 
 // slackReplyLink is Slack's link to one reply, built from the sent message's link.
-func slackReplyLink(w *conditiontrigger.ReplyWait, ts string) string {
+func slackReplyLink(w *conditiontrigger.ReplyWait, ts, threadTS string) string {
 	u, err := url.Parse(w.Link)
 	if err != nil || u.Host == "" || !strings.HasSuffix(u.Host, "slack.com") {
 		return ""
 	}
 	link := "https://" + u.Host + "/archives/" + w.TargetID + "/p" + strings.Replace(ts, ".", "", 1)
-	if w.ThreadID != "" && w.ThreadID != ts {
-		link += "?thread_ts=" + w.ThreadID + "&cid=" + w.TargetID
+	effectiveThread := firstNonEmptyTrimmed(threadTS, w.ThreadID)
+	if effectiveThread != "" && effectiveThread != ts {
+		link += "?thread_ts=" + effectiveThread + "&cid=" + w.TargetID
 	}
 	return link
 }
@@ -186,6 +190,15 @@ func slackReplyLink(w *conditiontrigger.ReplyWait, ts string) string {
 func slackWaitPoll(watchID, revision string, w *conditiontrigger.ReplyWait, raw json.RawMessage, ownerUID string, msgs []slackMsg, now time.Time) (slackWaitResult, error) {
 	items := make([]replyItem, 0, len(msgs))
 	for _, m := range msgs {
+		var extra map[string]interface{}
+		if w.ThreadID == "" && m.ThreadTS != "" && m.ThreadTS != m.TS {
+			extra = map[string]interface{}{
+				"thread_ts": m.ThreadTS,
+			}
+			if m.ParentText != "" {
+				extra["untrusted_thread_parent"] = githubWatchText(m.ParentText, 160)
+			}
+		}
 		items = append(items, replyItem{
 			ID:         m.TS,
 			OrderKey:   m.TS,
@@ -193,8 +206,9 @@ func slackWaitPoll(watchID, revision string, w *conditiontrigger.ReplyWait, raw 
 			AuthorID:   m.UID,
 			Time:       m.Time,
 			Text:       m.Text,
-			Link:       slackReplyLink(w, m.TS),
+			Link:       slackReplyLink(w, m.TS, m.ThreadTS),
 			IsBot:      m.Bot(),
+			Extra:      extra,
 		})
 	}
 	extra := map[string]interface{}{
@@ -372,11 +386,13 @@ func slackUserChannel(channel string) bool {
 type slackWaitSource interface {
 	Replies(ctx context.Context, channel, thread, oldest string) ([]slackMsg, error)
 	History(ctx context.Context, channel, oldest string) ([]slackMsg, error)
+	RecentHistory(ctx context.Context, channel, since string) ([]slackMsg, error)
 	DirectChannel(ctx context.Context, user string) (string, error)
 }
 
 // slackWaitReadReplies reads the watched thread or conversation. When ThreadID is empty (a direct watch
-// on a DM, group DM, or channel without sending first), it reads conversations.history since the cursor/SinceTS.
+// on a DM, group DM, or channel without sending first), it reads recent top-level history and fetches
+// conversations.replies only for threads whose latest_reply is newer than the cursor (#6124).
 // It returns the channel read: the DM channel when the target is a user id.
 func slackWaitReadReplies(ctx context.Context, w *conditiontrigger.ReplyWait, state slackWaitState, src slackWaitSource) ([]slackMsg, string, error) {
 	channel := w.TargetID
@@ -389,12 +405,71 @@ func slackWaitReadReplies(ctx context.Context, w *conditiontrigger.ReplyWait, st
 	}
 	if w.ThreadID == "" {
 		since := firstNonEmptyTrimmed(state.Cursor, w.SinceTS, w.SentID)
-		msgs, err := src.History(ctx, channel, since)
+		recent, err := src.RecentHistory(ctx, channel, since)
 		if err != nil {
 			return nil, channel, err
 		}
-		sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].TS < msgs[j].TS })
-		return msgs, channel, nil
+		var out []slackMsg
+		seenTS := map[string]int{}
+		var activeThreads []slackMsg
+		for _, m := range recent {
+			if m.LatestReply != "" && (since == "" || m.LatestReply > since) {
+				activeThreads = append(activeThreads, m)
+			}
+			if since != "" && m.TS <= since {
+				continue
+			}
+			seenTS[m.TS] = len(out)
+			out = append(out, m)
+		}
+		if len(activeThreads) > 0 {
+			// Process oldest active threads first so cursor advancement never skips earlier thread replies when capped.
+			sort.SliceStable(activeThreads, func(i, j int) bool {
+				return activeThreads[i].LatestReply < activeThreads[j].LatestReply
+			})
+			if len(activeThreads) > slackWaitMaxActiveThreads {
+				log.Printf("[SLACK_WAIT] event=channel_threads_capped channel=%s active=%d cap=%d", channel, len(activeThreads), slackWaitMaxActiveThreads)
+				activeThreads = activeThreads[:slackWaitMaxActiveThreads]
+			}
+			threadRepliesAdded := 0
+			for _, parent := range activeThreads {
+				threadMsgs, err := src.Replies(ctx, channel, parent.TS, since)
+				if err != nil {
+					return nil, channel, err
+				}
+				parentPredatesCursor := since != "" && parent.TS <= since
+				for _, rm := range threadMsgs {
+					if rm.TS == "" || rm.TS == parent.TS {
+						continue
+					}
+					if since != "" && rm.TS <= since {
+						continue
+					}
+					if rm.ThreadTS == "" {
+						rm.ThreadTS = parent.TS
+					}
+					if parentPredatesCursor && rm.ParentText == "" {
+						rm.ParentText = parent.Text
+					}
+					if idx, dup := seenTS[rm.TS]; dup {
+						// Prefer thread metadata if the reply was also broadcast to the channel.
+						if out[idx].ThreadTS == "" {
+							out[idx].ThreadTS = rm.ThreadTS
+						}
+						if out[idx].ParentText == "" {
+							out[idx].ParentText = rm.ParentText
+						}
+						continue
+					}
+					seenTS[rm.TS] = len(out)
+					out = append(out, rm)
+					threadRepliesAdded++
+				}
+			}
+			log.Printf("[SLACK_WAIT] event=channel_threads_read channel=%s threads=%d replies=%d", channel, len(activeThreads), threadRepliesAdded)
+		}
+		sort.SliceStable(out, func(i, j int) bool { return out[i].TS < out[j].TS })
+		return out, channel, nil
 	}
 	// The first check reads the whole thread, so who the message was for (mentions, the thread's author) is known.
 	oldest := ""
@@ -544,12 +619,7 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 	}
 	if result, ok := listed.(apicontract.ConditionTriggerListResponse); ok {
 		for _, view := range result.Triggers {
-			rw := view.ReplyWait
-			if rw == nil || rw.Source != apicontract.ReplyWaitSourceSlack {
-				continue
-			}
-			sameDM := threadTS == sentTS && (strings.HasPrefix(channel, "D") || strings.HasPrefix(channel, "G")) && rw.ThreadID == rw.SentID
-			if rw.SessionID == chats.Self.SessionID && rw.TargetID == channel && (rw.ThreadID == threadTS || sameDM) && view.Enabled {
+			if slackWaitCoversSend(view.ReplyWait, view.Enabled, chats.Self.SessionID, channel, threadTS, sentTS) {
 				log.Printf("[SLACK_WAIT] event=not_started session=%s channel=%s thread=%s sent=%s reason=already_waiting watch=%v", session, channel, threadTS, sentTS, view.ID)
 				return
 			}
@@ -582,6 +652,22 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		id = view.ID
 	}
 	log.Printf("[SLACK_WAIT] event=started watch=%s project=%s session=%s channel=%s thread=%s sent=%s auto=true", id, chats.ProjectID, chats.Self.SessionID, channel, threadTS, sentTS)
+}
+
+// slackWaitCoversSend reports whether an already-enabled Slack watch in the same chat covers
+// a newly sent message in channel/threadTS — including a whole-channel or whole-DM watch
+// (ThreadID == ""), which already monitors both top-level messages and active threads (#6154).
+func slackWaitCoversSend(rw *apicontract.ReplyWaitConfig, enabled bool, sessionID, channel, threadTS, sentTS string) bool {
+	if !enabled || rw == nil || rw.Source != apicontract.ReplyWaitSourceSlack {
+		return false
+	}
+	if rw.SessionID != sessionID || rw.TargetID != channel {
+		return false
+	}
+	if rw.ThreadID == "" || rw.ThreadID == threadTS {
+		return true
+	}
+	return threadTS == sentTS && (strings.HasPrefix(channel, "D") || strings.HasPrefix(channel, "G")) && rw.ThreadID == rw.SentID
 }
 
 var (
