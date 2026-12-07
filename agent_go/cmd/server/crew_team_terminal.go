@@ -77,12 +77,21 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 			team, err = terminalCrewAdmission(project, claims.UserID)
 		case 0:
 		default:
-			crewTeamTerminalRefused(w, 409, project, named, "crew_name_ambiguous", "More than one of your projects has that name. Use the project's ID from its Team page.")
+			// Name each by its owner so the agent asks the person which one and joins it itself; never ask them for an ID (#6242).
+			choices := make([]string, 0, len(ids))
+			for _, id := range ids {
+				owner := "an owner no longer listed"
+				if t, e := terminalCrewAdmission(id, claims.UserID); e == nil {
+					owner = crewOwnerDisplayName(t.OwnerID)
+				}
+				choices = append(choices, fmt.Sprintf("%s's (project %s)", owner, id))
+			}
+			crewTeamTerminalRefused(w, 409, project, named, "crew_name_ambiguous", "More than one project you can join has that name: "+strings.Join(choices, ", ")+". Ask the person whose project they mean, then join that one by its project value; don't ask them for an ID.")
 			return
 		}
 	}
 	if err != nil {
-		crewTeamTerminalRefused(w, 403, project, named, "membership_unavailable", "Choose a project you own or whose active Team you have joined, by its name or ID.")
+		crewTeamTerminalRefused(w, 403, project, named, "membership_unavailable", "Choose a project you own or whose active Team you have joined, by its name.")
 		return
 	}
 	if externalArg(args, "action") == "team_sync" && !slices.Contains(crewWorkActions, action) {

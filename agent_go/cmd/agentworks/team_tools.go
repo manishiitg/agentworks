@@ -3,6 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log"
+	"os"
+	"strings"
+
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
@@ -21,7 +25,18 @@ func addTerminalTeamTools(s *server.MCPServer, root, provider, host string, reso
 				return mcp.NewToolResultError(err.Error()), nil
 			}
 			args := req.GetArguments()
-			payload := map[string]any{"project": args["project"]}
+			project, _ := args["project"].(string)
+			project = strings.TrimSpace(project)
+			if project == "" && (action == "crew_join" || action == "crew_leave") {
+				// No name given: the project whose folder this chat runs in, the same match a new chat started there
+				// joins by itself (#2820). The person is never asked for an ID (#6242).
+				if project = folderProjectForSession(ctx, root, provider, session, host); project == "" {
+					log.Printf("[TEAM_TERMINAL_AGENT] outcome=folder_join_unmatched provider=%s action=%s", provider, action)
+					return mcp.NewToolResultError("This chat's folder isn't one of your projects on this Mac. Ask the person which project to join, by its name."), nil
+				}
+				log.Printf("[TEAM_TERMINAL_AGENT] outcome=folder_join provider=%s action=%s project=%s", provider, action, project)
+			}
+			payload := map[string]any{"project": project}
 			if action == "team_sync" {
 				for _, key := range []string{"team_action", "need", "button", "helper"} {
 					if value, ok := args[key]; ok {
@@ -40,7 +55,6 @@ func addTerminalTeamTools(s *server.MCPServer, root, provider, host string, reso
 				}
 				if action == "crew_join" {
 					// Say which saved login has this Crew instead of leaving the agent to guess.
-					project, _ := args["project"].(string)
 					if hint := crewLoginHint(ctx, project, out.OwnServer); hint != "" {
 						text += " " + hint
 					}
@@ -56,11 +70,25 @@ func addTerminalTeamTools(s *server.MCPServer, root, provider, host string, reso
 		}
 	}
 	for _, operation := range []string{"join", "leave"} {
-		description := "Join this chat to a project the person owns or is a member of, only when the person asks. The reply gives the local folder (or copy=null when the files are on the server; never guess a path) and the project instructions to read."
+		description := "Join this chat to a project's Team, only when the person asks. Leave project empty to join the project whose folder this chat runs in; otherwise pass the project's name as the person said it. Never ask the person for an ID. The reply gives the local folder (or copy=null when the files are on the server; never guess a path) and the project instructions to read."
 		if operation == "leave" {
-			description = "Leave this project from this exact attached session, only when the person asks. Removes its project listing, not files or the AgentBridge attachment."
+			description = "Leave this project from this exact attached session, only when the person asks (project empty: the project whose folder this chat runs in). Removes its project listing, not files or the AgentBridge attachment."
 		}
-		agentworksclient.AddPluginAction(s, mcp.NewTool(operation, mcp.WithDescription(description), mcp.WithString("project", mcp.Required(), mcp.Description("Project ID from AgentWorks, never a filesystem path."))), handler("crew_"+operation))
+		agentworksclient.AddPluginAction(s, mcp.NewTool(operation, mcp.WithDescription(description), mcp.WithString("project", mcp.Description("The project's name as the person said it; empty for the project whose folder this chat runs in. Never a filesystem path."))), handler("crew_"+operation))
 	}
 	agentworksclient.AddPluginAction(s, mcp.NewTool("team_sync", mcp.WithDescription("The project's Team for this joined chat. work_brief (start of a session): your unfinished tasks (my_tasks) and requests waiting on your person; work_answer (need, button, optional helper) answers one for your person. Tasks themselves are messages (see the messaging actions)."), mcp.WithString("project", mcp.Required()), mcp.WithString("team_action", mcp.Required(), mcp.Enum("work_brief", "work_answer")), mcp.WithString("need"), mcp.WithString("button"), mcp.WithString("helper")), handler("team_sync"))
+}
+
+// folderProjectForSession is the project whose folder this chat runs in, on this chat's own AgentWorks server, or "".
+// The folder is this plugin server's working folder, as for attaching (chat_tools.go); the server still checks the join.
+func folderProjectForSession(ctx context.Context, root, provider, session, host string) string {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return ""
+	}
+	out, err := agentworksclient.CallLocalBridge(ctx, root, agentworksclient.LocalBridgeRequest{Action: "connection", Provider: provider, SessionID: session, HostKey: host})
+	if err != nil || !out.Attached || out.OwnServer == "" {
+		return ""
+	}
+	return teamProjectForFolder(out.OwnServer, cwd)
 }

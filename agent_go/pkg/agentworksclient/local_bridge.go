@@ -1047,7 +1047,11 @@ func (b *localBridge) handle(serverCtx, callCtx context.Context, in LocalBridgeR
 		}
 		// Discovery only asks whether this exact chat already has a connection.
 		// It neither changes the saved process nor authorizes delivery/actions.
-		return LocalBridgeReply{Attached: !s.Offline, Offline: s.Offline, Stopped: s.ServerClosed, Attachment: s.Attachment, HostKey: s.HostKey}
+		reply := LocalBridgeReply{Attached: !s.Offline, Offline: s.Offline, Stopped: s.ServerClosed, Attachment: s.Attachment, HostKey: s.HostKey}
+		if !s.Also && s.client != nil {
+			reply.OwnServer = s.client.baseURL // origin only, never a credential: a join by folder matches its Crew on this server
+		}
+		return reply
 	}
 	if in.Action == "list" || in.Action == "attachments" {
 		out := LocalBridgeReply{}
