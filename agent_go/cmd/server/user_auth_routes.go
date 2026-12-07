@@ -254,6 +254,11 @@ func (api *StreamingAPI) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	// In single-user mode, return a token for the default user (no login required)
 	if !IsMultiUserMode() {
+		if api.requireUnixSocketForLocalLogin && !isUnixSocketRequest(r) {
+			log.Printf("[AUTH] event=single_user_login_refused reason=unix_socket_required remote=%s", clientIPOf(r))
+			http.Error(w, `{"error": "Sign in through the private Unix socket tunnel."}`, http.StatusForbidden)
+			return
+		}
 		token, err := GenerateJWT(GetDefaultUserID(), singleUserUsername, "")
 		if err != nil {
 			log.Printf("[AUTH] Failed to generate single-user token: %v", err)

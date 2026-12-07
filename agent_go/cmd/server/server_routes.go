@@ -756,7 +756,7 @@ func (api *StreamingAPI) registerPublicRoutes(router *mux.Router, actualPort int
 		}
 		w.Header().Set("Content-Type", "application/javascript")
 		w.Header().Set("Cache-Control", "no-store")
-		if isDirectTunnelRequest(r) {
+		if shouldUseRelativeFrontendConfig(r, actualPort) {
 			fmt.Fprint(w, runtimeFrontendConfigJSForDirectTunnel())
 			return
 		}
