@@ -133,10 +133,16 @@ func tmuxSessionOwnedByRegistry(ctx context.Context, tmuxSession string, registr
 // metadata whose owner PID is no longer alive. Untagged legacy sessions and
 // sessions owned by another live backend are deliberately preserved.
 func sweepOrphanedOwnedTmuxSessions(ctx context.Context) int {
+	if _, err := tmuxLookPath("tmux"); err != nil {
+		log.Printf("[TERMINAL_LEASE] event=startup_scan_skipped reason=tmux_not_installed")
+		return 0
+	}
 	out, err := runTerminalTmuxOutputCommand(ctx, "list-sessions", "-F",
 		"#{session_name}\t#{@runloop_instance_id}\t#{@runloop_owner_pid}\t#{@runloop_owner_started_at}\t#{@runloop_heartbeat}")
 	if err != nil {
-		if !isMissingTmuxTargetError(err) {
+		if errors.Is(err, exec.ErrNotFound) {
+			log.Printf("[TERMINAL_LEASE] event=startup_scan_skipped reason=tmux_not_installed")
+		} else if !isMissingTmuxTargetError(err) {
 			log.Printf("[TERMINAL_LEASE] startup ownership scan failed: %v", err)
 		}
 		return 0
