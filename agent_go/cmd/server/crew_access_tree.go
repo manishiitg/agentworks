@@ -297,7 +297,13 @@ func (api *StreamingAPI) crewAccessTreeFor(ctx context.Context, claims *UserClai
 				if rec, ok := crewOwnerRecordAt(root); ok {
 					f.Users = len(rec.Users)
 				}
-				f.Dashboard = crewAccessDashboardDetail(ctx, claims, project, root)
+				// The Dashboard row is how the project's dashboards are shared; a project with no published dashboard has
+				// nothing to share, so a new project shows no "Dashboard · Restricted" row (#6107).
+				published := hasPublishedDashboard(ctx, root)
+				if published {
+					f.Dashboard = crewAccessDashboardDetail(ctx, claims, project, root)
+				}
+				logOnChange("access_dashboard_row|"+project+"|"+owner, "[CREW_ACCESS] project=%s event=dashboard_row user=%s shown=%t", project, owner, published)
 			}
 			return crewAccessTree(f)
 		}
