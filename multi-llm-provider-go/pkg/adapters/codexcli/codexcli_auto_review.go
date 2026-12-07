@@ -76,9 +76,12 @@ func codexAutoReviewPermissions(policy *llmtypes.CLISecurityPolicy, cwd string) 
 
 // codexAutoReviewThreadParams puts Auto-review on a thread's start or resume.
 // Codex ignores a permissions profile when a sandbox mode is set, so the
-// thread's sandbox is left out.
+// thread's sandbox is left out. Other turns name the person as the reviewer:
+// Codex 0.176+ otherwise defaults on-request workspace-write sessions to its
+// own reviewer (openai/codex#65236), which the person did not pick.
 func codexAutoReviewThreadParams(params, threadConfig map[string]any, opts *llmtypes.CallOptions, cwd string) {
 	if !codexAutoReview(opts) {
+		params["approvalsReviewer"] = "user"
 		return
 	}
 	delete(params, "sandbox")

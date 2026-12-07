@@ -32,7 +32,8 @@ func TestCodexAutoReviewThreadKeepsOurSandboxLinesUnderCodexReviewer(t *testing.
 
 	plain := map[string]any{"sandbox": "danger-full-access"}
 	codexAutoReviewThreadParams(plain, map[string]any{}, &llmtypes.CallOptions{CLISecurity: policy}, "/work/repo")
-	if plain["sandbox"] != "danger-full-access" || plain["approvalsReviewer"] != nil {
+	// Codex 0.176 defaults to its own reviewer when none is named (openai/codex#65236).
+	if plain["sandbox"] != "danger-full-access" || plain["approvalsReviewer"] != "user" {
 		t.Fatalf("an Auto turn changed: %+v", plain)
 	}
 }
