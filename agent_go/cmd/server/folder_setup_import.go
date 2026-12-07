@@ -19,6 +19,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/commands"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/dotenv"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 )
@@ -306,11 +307,11 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 		folder := strings.TrimSpace(r.URL.Query().Get("folder"))
 		from := strings.TrimSpace(r.URL.Query().Get("from"))
 		if id := r.URL.Query().Get("project_id"); id != "" {
-			_, roots, ok := api.localProjectAccess(w, r, id, false)
+			_, files, ok := api.folderSetupProjectAccess(w, r, id, false)
 			if !ok {
 				return
 			}
-			folder = roots.Files
+			folder = files
 			if from != "" {
 				if !folderSetupOtherAllowed(w, claims, id, from) {
 					return
@@ -343,12 +344,12 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 		externalError(w, 400, "bad_request", "Send project_id and the ids to bring in.")
 		return
 	}
-	crew, roots, ok := api.localProjectAccess(w, r, in.ProjectID, true)
+	crew, files, ok := api.folderSetupProjectAccess(w, r, in.ProjectID, true)
 	if !ok {
 		return
 	}
-	folder, other := roots.Files, false
-	if from := strings.TrimSpace(in.From); from != "" && filepath.Clean(from) != filepath.Clean(roots.Files) {
+	folder, other := files, false
+	if from := strings.TrimSpace(in.From); from != "" && filepath.Clean(from) != filepath.Clean(files) {
 		if !folderSetupOtherAllowed(w, claims, in.ProjectID, from) {
 			return
 		}
@@ -357,6 +358,47 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 	}
 	results := api.importFolderSetup(r, claims, in.ProjectID, crew, folder, other, in.IDs)
 	writeAgentProfileJSON(w, 200, map[string]any{"results": results})
+}
+
+// folderSetupProjectAccess: the same owner and token checks as local project recognition, for any project on this
+// Mac. A project made in a new AgentWorks folder has no existing local folder, but its own folder still holds its
+// files, and setup from another folder must work for it too (#6216).
+func (api *StreamingAPI) folderSetupProjectAccess(w http.ResponseWriter, r *http.Request, id string, write bool) (crewProjectBinding, string, bool) {
+	claims := GetUserFromContext(r.Context())
+	if token := claims.AccessToken; token != nil {
+		scope := "crews:read"
+		if write {
+			scope = "crews:write"
+		}
+		if !token.Allows(scope) || !token.AllowsCrew(id) || token.FileGuard != nil {
+			log.Printf("[FOLDER_SETUP] event=refused project=%s reason=token_scope", id)
+			externalError(w, 403, "insufficient_scope", "Use a connection with full access to this own project.")
+			return crewProjectBinding{}, "", false
+		}
+	}
+	crew, _, _, ok := api.externalCrewResolve(r.Context(), claims, id)
+	if !ok || crew.OwnerID != claims.UserID {
+		log.Printf("[FOLDER_SETUP] event=refused project=%s reason=not_own_project", id)
+		externalError(w, 404, "not_found", "Choose a project you own on this computer.")
+		return crewProjectBinding{}, "", false
+	}
+	if write {
+		if status, msg := externalCrewAuthorGate(claims); status != 0 {
+			log.Printf("[FOLDER_SETUP] event=refused project=%s reason=author_gate", id)
+			externalError(w, status, "forbidden", msg)
+			return crewProjectBinding{}, "", false
+		}
+	}
+	if roots, bound, err := localCrewRoots(crew.Binding.WorkspacePath); err == nil && bound {
+		return crew, roots.Files, true
+	}
+	files := filepath.Join(fsutil.WorkspaceDocsRoot(), filepath.FromSlash(crewFilesPath(crew.Binding.WorkspacePath)))
+	if info, err := os.Stat(files); err != nil || !info.IsDir() {
+		log.Printf("[FOLDER_SETUP] event=refused project=%s reason=no_project_folder", id)
+		externalError(w, 404, "not_found", "This project's folder is not on this Mac.")
+		return crewProjectBinding{}, "", false
+	}
+	return crew, files, true
 }
 
 // folderSetupOtherAllowed: setup from a folder other than the project's is the person's own pick in the Mac app

@@ -4,7 +4,7 @@ import api from '../../services/api'
 
 /** One thing a folder's Claude Code, Codex or Cursor setup can bring in (server: folder_setup_import.go, #6160). */
 export type FolderSetupItem = { id: string; kind: string; name: string; detail?: string; source: string; checked: boolean; note?: string }
-export type FolderSetupScan = { items: FolderSetupItem[]; native?: string[]; summary?: string }
+export type FolderSetupScan = { items: FolderSetupItem[]; native?: string[]; summary?: string; /** Why it could not be read, in the server's words. */ error?: string }
 export type FolderSetupResult = { id: string; kind: string; name: string; status: 'added' | 'needs_key' | 'failed'; message?: string }
 
 const GROUPS: { kinds: string[]; title: string; line: string }[] = [
@@ -27,7 +27,13 @@ export function useFolderSetupScan(params: { folder?: string; project_id?: strin
     const abort = new AbortController()
     void api.get<FolderSetupScan>('/api/agent-profiles/work/folder-setup', { params: JSON.parse(key), signal: abort.signal })
       .then(({ data }) => { if (!abort.signal.aborted) setScan(data) })
-      .catch(() => {})
+      // A failed read shows the server's reason in the checklist instead of leaving the click with no answer.
+      .catch((cause: { response?: { data?: { error?: { message?: string } | string; message?: string } } }) => {
+        if (abort.signal.aborted) return
+        const data = cause?.response?.data
+        const message = (typeof data?.error === 'object' ? data.error.message : undefined) || data?.message || (typeof data?.error === 'string' ? data.error : undefined)
+        setScan({ items: [], error: message || 'Could not read this folder. Try again.' })
+      })
     return () => abort.abort()
   }, [key])
   return scan
@@ -102,7 +108,7 @@ export function FolderSetupSheet({ folder, scan, onImport, onClose, onOtherFolde
         {scan.native && scan.native.length > 0 && <p className="mt-1 text-xs text-muted-foreground">{scan.native.join(' and ')} {scan.native.length === 1 ? 'is' : 'are'} already read by this project’s coding apps.</p>}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {groups.length === 0 && <p className="px-4 py-6 text-center text-sm text-muted-foreground">Nothing to bring in from {folder}.{onOtherFolder ? ' Try another folder.' : ''}</p>}
+        {groups.length === 0 && <p role={scan.error ? 'alert' : undefined} className="px-4 py-6 text-center text-sm text-muted-foreground">{scan.error || `Nothing to bring in from ${folder}.`}{onOtherFolder ? ' Try another folder.' : ''}</p>}
         {groups.map(group => <section key={group.title} className="border-b border-border/60 px-4 py-2.5">
           <h3 className="mb-1 flex justify-between gap-2 text-xs font-semibold">{group.title}<span className="font-normal text-muted-foreground">{group.line}</span></h3>
           {group.items.map(item => <div key={item.id}>
