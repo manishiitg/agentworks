@@ -13,6 +13,7 @@ const GROUPS: { kinds: string[]; title: string; line: string }[] = [
   { kinds: ['command', 'prompt'], title: 'Commands', line: 'become skills' },
   { kinds: ['mcp'], title: 'MCP servers', line: 'connected to this project' },
   { kinds: ['env'], title: 'Secrets', line: 'saved in this project’s Vault, by name' },
+  { kinds: ['schedule'], title: 'Schedules', line: 'Claude desktop’s scheduled tasks; same time, run here' },
   { kinds: ['memory', 'scripts'], title: 'Memory and commands to run', line: 'memory goes to MEMORY.md; scripts become saved commands' },
 ]
 
