@@ -39,10 +39,10 @@ var (
 type crewTeamPairSession struct {
 	AgentID        string    `json:"agent_id"`
 	OwnerID        string    `json:"owner_id"`
-	Scope          string    `json:"scope"`                 // "chosen" or "whole_team"
-	People         []string  `json:"people,omitempty"`      // Team member user IDs when Scope == "chosen"
-	KeepOpen       bool      `json:"keep_open,omitempty"`   // No 2h idle auto-stop; stays open until stopped
-	JoinedBy       []string  `json:"joined_by,omitempty"`   // Teammate user IDs who accepted/joined this Pair session
+	Scope          string    `json:"scope"`               // "chosen" or "whole_team"
+	People         []string  `json:"people,omitempty"`    // Team member user IDs when Scope == "chosen"
+	KeepOpen       bool      `json:"keep_open,omitempty"` // No 2h idle auto-stop; stays open until stopped
+	JoinedBy       []string  `json:"joined_by,omitempty"` // Teammate user IDs who accepted/joined this Pair session
 	StartedAt      time.Time `json:"started_at"`
 	LastActivityAt time.Time `json:"last_activity_at"`
 }
@@ -132,9 +132,39 @@ func (t crewTeam) activePairForAgent(agentID string, now time.Time) (crewTeamPai
 func (t crewTeam) pairAllows(agentID, viewer string, now time.Time) bool {
 	p, ok := t.activePairForAgent(agentID, now)
 	if !ok {
+		if pt, pid, linked := t.linkedProjectPair(agentID, now); linked {
+			return pt.pairAllows(pid, viewer, now)
+		}
 		return false
 	}
 	return p.allows(t, viewer, now)
+}
+
+// linkedProjectPair: an online project's chat in a Team that includes the project keeps its Pair on the project's own
+// record, where its owner started it. It returns that record and the chat's ID there, so every Team that includes the
+// project shows the same Pair (Pairing, Join, sending) to the people picked for it (owner, 7 Dec).
+func (t crewTeam) linkedProjectPair(agentID string, now time.Time) (crewTeam, string, bool) {
+	reg, ok := t.Agents[agentID]
+	if !ok || reg.ChatKey == "" {
+		return crewTeam{}, "", false
+	}
+	project, isProject := crewTeamMemberProjectID(reg.OwnerID)
+	maker := crewTeamProjectMaker(reg.OwnerID)
+	if !isProject || maker == "" || project == t.ProjectID || !t.hasProject(project) {
+		return crewTeam{}, "", false
+	}
+	pt, ok := readCrewServerTeamCached(project)
+	if !ok || len(pt.Pairs) == 0 {
+		return crewTeam{}, "", false
+	}
+	preg, ok := pt.registeredAgent(maker, reg.ChatKey)
+	if !ok || preg.ID == "" {
+		return crewTeam{}, "", false
+	}
+	if _, active := pt.activePairForAgent(preg.ID, now); !active {
+		return crewTeam{}, "", false
+	}
+	return pt, preg.ID, true
 }
 
 func (t crewTeam) pairAllowsByOwnerTab(person, tab, viewer string, now time.Time) bool {
@@ -190,6 +220,9 @@ func (t crewTeam) pairViewFor(agentID string, now time.Time) *crewTeamTabPair {
 func (t crewTeam) pairViewForViewer(agentID, viewer string, now time.Time) *crewTeamTabPair {
 	p, ok := t.activePairForAgent(agentID, now)
 	if !ok {
+		if pt, pid, linked := t.linkedProjectPair(agentID, now); linked {
+			return pt.pairViewForViewer(pid, viewer, now)
+		}
 		return nil
 	}
 	scope := p.Scope
@@ -406,6 +439,14 @@ func touchCrewTeamPairActivity(ctx context.Context, project, agentID, actorUserI
 	if recentlyTouched && actorUserID == "" {
 		return
 	}
+	if t, err := readCrewTeam(project); err == nil {
+		if _, own := t.activePairForAgent(agentID, now); !own {
+			if pt, pid, linked := t.linkedProjectPair(agentID, now); linked {
+				touchCrewTeamPairActivity(ctx, pt.ProjectID, pid, actorUserID)
+				return
+			}
+		}
+	}
 	_, err := updateCrewTeam(project, func(t *crewTeam) (bool, error) {
 		p, ok := t.activePairForAgent(agentID, now)
 		if !ok {
@@ -459,6 +500,26 @@ func joinCrewTeamPairSession(ctx context.Context, project, viewer, agentKey stri
 		return crewTeam{}, "", nil, errCrewPairNotVisible
 	}
 	now := time.Now().UTC()
+	if t, err := readCrewTeam(project); err == nil {
+		id := agentKey
+		for key, a := range t.Agents {
+			if key == agentKey || a.ID == agentKey || a.ChatKey == agentKey {
+				id = key
+				break
+			}
+		}
+		if _, own := t.activePairForAgent(id, now); !own {
+			if pt, pid, linked := t.linkedProjectPair(id, now); linked {
+				log.Printf("[CREW_PAIR] project=%s event=pair_join_linked agent=%s pair_project=%s pair_agent=%s user=%s", project, id, pt.ProjectID, pid, logUsernameForUserID(viewer))
+				_, _, view, err := joinCrewTeamPairSession(ctx, pt.ProjectID, viewer, pid)
+				if err != nil {
+					return crewTeam{}, "", nil, err
+				}
+				// The caller's Team record is unchanged; its rows read the project's Pair (linkedProjectPair).
+				return t, id, view, nil
+			}
+		}
+	}
 	var resolvedID string
 	var view *crewTeamTabPair
 	saved, err := updateCrewTeam(project, func(t *crewTeam) (bool, error) {

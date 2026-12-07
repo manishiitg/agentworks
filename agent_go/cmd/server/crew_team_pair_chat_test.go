@@ -667,3 +667,53 @@ func TestCrewTeamPairQueuedBarOwnerLabelAndReceiptSanitization(t *testing.T) {
 		t.Fatalf("expected unresolved owner fallback to Owner, got %q", fallback)
 	}
 }
+
+// Owner, 7 Dec: a Pair started on an online project's chat is saved on the project's record; a Team that includes the
+// project shows it to the picked person (row, Join) and never to anyone else.
+func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"alex","role":"creator","products":["work"]},
+		{"id":"priya","username":"priya","role":"creator","products":["work"]},
+		{"id":"sam","username":"sam","role":"creator","products":["work"]}
+	]}`)
+	now := time.Now().UTC()
+	project := crewTeam{
+		RegistryVersion: 1, ProjectID: "pair-proj", OwnerID: "owner", Name: "Online project", On: true,
+		People: []crewTeamPerson{{UserID: "priya"}, {UserID: "sam"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"team-agent-lip": {ID: "team-agent-lip", OwnerID: "owner", Tab: "lip", ChatKey: "pair-proj:chat:lip", Name: "Lip sync", Place: "server", InTeam: true},
+		},
+		Pairs: map[string]crewTeamPairSession{
+			"team-agent-lip": {AgentID: "team-agent-lip", OwnerID: "owner", Scope: crewTeamAudienceChosen, People: []string{"priya"}, KeepOpen: true, StartedAt: now, LastActivityAt: now},
+		},
+	}
+	if err := writeCrewTeamAgentFixture(project); err != nil {
+		t.Fatal(err)
+	}
+	linked := crewTeam{
+		RegistryVersion: 1, ProjectID: "mac-team", OwnerID: "priya", Name: "Linked Team", On: true,
+		People:   []crewTeamPerson{{UserID: "sam"}},
+		Projects: []crewTeamProject{{ProjectID: "pair-proj"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"team-agent-linked": {ID: "team-agent-linked", OwnerID: crewTeamProjectMakerID("pair-proj", "owner"), Tab: "lip", ChatKey: "pair-proj:chat:lip", Name: "Lip sync", Place: "server", InTeam: true},
+		},
+	}
+	if !linked.pairAllows("team-agent-linked", "priya", now) || linked.pairViewForViewer("team-agent-linked", "priya", now) == nil {
+		t.Fatal("the linked Team must show the project's Pair to the picked person")
+	}
+	if linked.pairAllows("team-agent-linked", "sam", now) {
+		t.Fatal("the project's Pair reached someone it was not started with")
+	}
+	if err := writeCrewTeamAgentFixture(linked); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, view, err := joinCrewTeamPairSession(t.Context(), "mac-team", "priya", "team-agent-linked"); err != nil || view == nil || !view.Joined {
+		t.Fatalf("joining from the linked Team must record the join on the project's Pair, got view=%+v err=%v", view, err)
+	}
+	if _, _, _, err := joinCrewTeamPairSession(t.Context(), "mac-team", "sam", "team-agent-linked"); err == nil {
+		t.Fatal("someone outside the Pair joined it from the linked Team")
+	}
+}
