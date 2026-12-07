@@ -34,8 +34,10 @@ type LocalBridgeRequest struct {
 	// Automatic connects a verified native chat without overriding an explicit disconnect.
 	Automatic      bool   `json:"automatic,omitempty"`
 	ShutdownReason string `json:"shutdown_reason,omitempty"`
-	WorkspaceDir   string `json:"workspace_dir,omitempty"`
-	Activity       string `json:"activity,omitempty"`
+	// ReplacedBy names the newer CLI version that asked this helper to exit so it can start its own.
+	ReplacedBy   string `json:"replaced_by,omitempty"`
+	WorkspaceDir string `json:"workspace_dir,omitempty"`
+	Activity     string `json:"activity,omitempty"`
 	// ClientApp is what the chat's own hook saw: "desktop" (Claude desktop app) or "terminal" (#3371).
 	ClientApp string `json:"client_app,omitempty"`
 	OwnAttach bool   `json:"own_attach,omitempty"`
@@ -158,7 +160,9 @@ type LocalBridgeReply struct {
 	LastError         string                `json:"last_error,omitempty"`
 	Offline           bool                  `json:"offline,omitempty"`
 	Version           string                `json:"version,omitempty"`
-	Pending           int                   `json:"pending"`
+	// ExecutableTime is when the file the helper started from was written (ping only; unix nanoseconds).
+	ExecutableTime int64 `json:"executable_time,omitempty"`
+	Pending        int   `json:"pending"`
 	// Held counts stored messages the server has left out of this chat's checks so far (they are retried).
 	Held        int                 `json:"held,omitempty"`
 	HeldNotice  bool                `json:"held_notice,omitempty"`
@@ -273,11 +277,63 @@ type LocalBridgeOptions struct {
 	// half an hour of jitter). Tests can shorten the two scheduling intervals.
 	AutoUpdate                       func(context.Context)
 	AutoUpdateFirst, AutoUpdateEvery time.Duration
-	// Version identifies the running helper's source release. Explicit start/update
-	// handles helper replacement; ordinary hooks/MCP reuse a responsive helper.
+	// Version identifies the running helper's build (cliVersionLabel). Explicit start/update
+	// replace the helper; ordinary hooks/MCP replace it only from a newer executable file.
 	Version string
 	// ClientBuild is this helper's build id, reported on attach and metadata refresh.
 	ClientBuild string
+	// ExecutableTime is when the helper's executable file was written (unix nanoseconds). A CLI whose
+	// file is newer replaces the helper (LocalBridgeIsStale).
+	ExecutableTime int64
+}
+
+// LocalBridgeIsStale reports whether a running helper (its ping reply) started from an older executable
+// file than the calling CLI's, so the caller should replace it. Only a newer file replaces: a hook or MCP
+// process that still runs an older build never moves the helper back. A helper too old to report its
+// file time counts as older. The same released version is never restarted.
+func LocalBridgeIsStale(running LocalBridgeReply, version string, executableTime int64) bool {
+	if executableTime <= 0 || running.ExecutableTime >= executableTime {
+		return false
+	}
+	return running.Version != version || strings.HasPrefix(version, "dev")
+}
+
+// ReplaceLocalBridge asks the running helper to exit so the caller can start the current build. Saved
+// chats stay in the helper's state and reconnect when the new helper starts.
+func ReplaceLocalBridge(ctx context.Context, root, version string) error {
+	reply, err := CallLocalBridge(ctx, root, LocalBridgeRequest{Action: "shutdown", ShutdownReason: "update", ReplacedBy: version})
+	if err == nil && reply.Error != "" {
+		return errors.New(reply.Error)
+	}
+	// The reply may race the shutdown; it is complete once nothing answers.
+	wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	for {
+		if _, e := CallLocalBridge(wait, root, LocalBridgeRequest{Action: "ping"}); e != nil {
+			return nil
+		}
+		select {
+		case <-wait.Done():
+			return errors.New("the AgentWorks connection helper did not stop for the newer CLI")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// localRootTakenOver says why this helper no longer owns its folder ("" while it does): the lock file or
+// the socket at the folder's path is not the one it opened. That happens when the folder was deleted and
+// recreated (another helper then starts beside this one and nothing can reach this one any more).
+func localRootTakenOver(root string, lock, socket os.FileInfo) string {
+	if now, err := os.Stat(filepath.Join(root, "bridge.lock")); err != nil || !os.SameFile(lock, now) {
+		return "lock_replaced"
+	}
+	if socket == nil { // Windows listens on a named pipe, not a file
+		return ""
+	}
+	if now, err := os.Lstat(filepath.Join(root, "bridge.sock")); err != nil || !os.SameFile(socket, now) {
+		return "socket_replaced"
+	}
+	return ""
 }
 
 func DefaultLocalBridgeRoot() (string, error) {
@@ -293,7 +349,9 @@ func PrepareLocalBridgeRoot(root string) error { return privateLiveDir(root) }
 
 // localReleaseOld tells a login a chat has left to drop its lease and child
 // connection. Auth failures and an already-gone lease count as released.
-func localReleaseOld(ctx context.Context, v *localSession) error {
+// With forget the chat's agent on that login is removed too, so it does not
+// stay listed there as an offline duplicate of the moved chat.
+func localReleaseOld(ctx context.Context, v *localSession, forget bool) error {
 	benign := func(err error) bool {
 		var apiErr *APIError
 		return errors.As(err, &apiErr) && (apiErr.Status == 401 || apiErr.Status == 403 || apiErr.Status == 404 || apiErr.Status == 409)
@@ -302,6 +360,13 @@ func localReleaseOld(ctx context.Context, v *localSession) error {
 		if _, err := v.client.request(ctx, http.MethodPost, "/api/external/v1/agents/attachment", map[string]any{"action": "detach", "agent_name": v.Attachment.AgentName, "attachment_id": v.Attachment.ID}, true); err != nil && !benign(err) {
 			return err
 		}
+	}
+	if forget {
+		// expected_agent_id: never remove a same-named agent that is not this chat's.
+		if _, err := v.client.Call(ctx, "messages", map[string]any{"action": "unregister", "agent_name": v.Attachment.AgentName, "expected_agent_id": v.Attachment.AgentID}); err != nil && !benign(err) {
+			return err
+		}
+		log.Printf("[BRIDGE] event=moved_old_agent_removed network=%s agent=%s agent_id=%s attachment=%s", v.Network, v.Attachment.AgentName, v.Attachment.AgentID, v.Attachment.ID)
 	}
 	if cfg, e := LoadConfig(v.ConfigPath); e == nil {
 		if err := v.client.RevokeOAuth(ctx, cfg.RefreshToken); err != nil && !benign(err) {
@@ -499,6 +564,10 @@ func ServeLocalBridge(ctx context.Context, root string, options ...LocalBridgeOp
 		return err
 	}
 	defer unlock()
+	lockInfo, err := os.Stat(filepath.Join(root, "bridge.lock"))
+	if err != nil {
+		return err
+	}
 	if logFile, e := openRotatingLog(filepath.Join(root, "bridge.log")); e == nil { // the helper has no terminal
 		log.SetOutput(logFile)
 		defer logFile.Close()
@@ -508,11 +577,12 @@ func ServeLocalBridge(ctx context.Context, root string, options ...LocalBridgeOp
 		return err
 	}
 	defer l.Close()
+	socketInfo, _ := os.Lstat(filepath.Join(root, "bridge.sock")) // nil on Windows (named pipe)
 	b := &localBridge{ctx: ctx, root: root, sessions: map[string]*localSession{}, changed: make(chan struct{}), usageWake: make(chan struct{}, 1)}
 	if len(options) > 0 {
 		b.options = options[0]
 	}
-	log.Printf("[BRIDGE] started pid=%d build=%s", os.Getpid(), b.options.ClientBuild)
+	log.Printf("[BRIDGE] started pid=%d version=%q build=%s", os.Getpid(), b.options.Version, b.options.ClientBuild)
 	if err = readLiveJSON(filepath.Join(root, "sessions.json"), &b.sessions); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -563,7 +633,11 @@ func ServeLocalBridge(ctx context.Context, root string, options ...LocalBridgeOp
 					out.Error = "AgentWorks stays connected during ordinary commands. Use agentworks stop to stop messaging."
 					log.Printf("[BRIDGE] ignored shutdown without explicit command pid=%d build=%s", os.Getpid(), b.options.ClientBuild)
 				} else {
-					log.Printf("[BRIDGE] shutdown requested reason=%s pid=%d build=%s", in.ShutdownReason, os.Getpid(), b.options.ClientBuild)
+					if in.ReplacedBy != "" {
+						log.Printf("[LOCAL_BRIDGE] event=replaced old_version=%q new_version=%q reason=newer_cli pid=%d", b.options.Version, in.ReplacedBy, os.Getpid())
+					} else {
+						log.Printf("[BRIDGE] shutdown requested reason=%s pid=%d build=%s", in.ShutdownReason, os.Getpid(), b.options.ClientBuild)
+					}
 					shutdownOnce.Do(func() { close(shutdown) })
 				}
 			} else {
@@ -609,6 +683,32 @@ func ServeLocalBridge(ctx context.Context, root string, options ...LocalBridgeOp
 		case <-shutdown:
 		}
 		_ = srv.Close()
+	}()
+	go func() {
+		// A helper whose folder was taken over is unreachable: exit instead of running beside the new one.
+		every := b.options.HousekeepingEvery
+		if every <= 0 {
+			every = 30 * time.Second
+		}
+		tick := time.NewTicker(every)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-shutdown:
+				return
+			case <-tick.C:
+			}
+			if reason := localRootTakenOver(root, lockInfo, socketInfo); reason != "" {
+				log.Printf("[LOCAL_BRIDGE] event=duplicate_exit reason=%s version=%q pid=%d", reason, b.options.Version, os.Getpid())
+				if unix, ok := l.(*net.UnixListener); ok {
+					unix.SetUnlinkOnClose(false) // the socket path now belongs to the other helper
+				}
+				shutdownOnce.Do(func() { close(shutdown) })
+				return
+			}
+		}
 	}()
 	go func() {
 		// Complete bounded startup discovery before recurring recovery: both
@@ -936,7 +1036,7 @@ func (b *localBridge) handle(serverCtx, callCtx context.Context, in LocalBridgeR
 		return LocalBridgeReply{Error: "invalid native session"}
 	}
 	if in.Action == "ping" {
-		return LocalBridgeReply{Version: b.options.Version}
+		return LocalBridgeReply{Version: b.options.Version, ExecutableTime: b.options.ExecutableTime}
 	}
 	var probed map[hostProbeKey]bool
 	if in.Action == "list" {
@@ -1438,7 +1538,8 @@ func (b *localBridge) handle(serverCtx, callCtx context.Context, in LocalBridgeR
 			b.unlocked(func() {
 				for _, v := range toRelease {
 					cleanup, release := context.WithTimeout(callCtx, 5*time.Second)
-					if err := localReleaseOld(cleanup, v); err != nil {
+					// The same agent on both logins (one account) is the moved chat itself: keep it.
+					if err := localReleaseOld(cleanup, v, v.Attachment.AgentID != "" && v.Attachment.AgentID != a.AgentID); err != nil {
 						keepFile[v] = true
 						warning = "The chat moved, but its old login could not be told (" + err.Error() + "). The old agent name may show as stale there; its private connection file was kept so the release can be retried."
 					}

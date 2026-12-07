@@ -89,7 +89,7 @@ func buildDebugReport(ctx context.Context, o *options) string {
 
 	fmt.Fprintf(&b, "AgentWorks CLI debug report\n")
 	line("time:      %s (%s)", time.Now().Format(time.RFC3339), time.Now().UTC().Format("15:04 UTC"))
-	line("cli:       %s", cliVersion)
+	line("cli:       %s", cliVersionLabel())
 	line("system:    %s/%s, %s", runtime.GOOS, runtime.GOARCH, runtime.Version())
 
 	// Two logins exist: the one the agents' messaging and tools use (config.json, or the one named with --config),
@@ -312,8 +312,8 @@ func debugBridge(ctx context.Context, b *strings.Builder) {
 		line("helper:    not running (%v)", err)
 	} else {
 		state := "same build as this CLI"
-		if reply.Version != "" && reply.Version != cliVersion {
-			state = "ANOTHER build than this CLI (" + shortVersion(cliVersion) + "): run `agentworks update`"
+		if reply.Version != "" && reply.Version != cliVersionLabel() {
+			state = "ANOTHER build than this CLI (" + shortVersion(cliVersionLabel()) + "): run `agentworks update`"
 		}
 		line("helper:    running, build %s (%s)", shortVersion(reply.Version), state)
 		if local, e := agentworksclient.CallLocalBridge(ctx, root, agentworksclient.LocalBridgeRequest{Action: "list"}); e == nil {

@@ -1264,7 +1264,7 @@ func restoreLocalBridgeAt(ctx context.Context, root string, o *options, executab
 	}
 	var err error
 	if running, pingErr := agentworksclient.CallLocalBridge(ctx, root, agentworksclient.LocalBridgeRequest{Action: "ping"}); pingErr == nil {
-		if executable != "" || running.Version == cliVersion {
+		if executable != "" || running.Version == cliVersionLabel() {
 			return nil
 		}
 		// Explicit start/update adopts the installed binary even when only the

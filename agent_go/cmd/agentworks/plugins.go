@@ -1085,7 +1085,7 @@ func bridgeCommand(o *options) *cobra.Command {
 			}
 			root = configured
 		}
-		return agentworksclient.ServeLocalBridge(cmd.Context(), root, agentworksclient.LocalBridgeOptions{NativeWake: nativeChatWake(root, o), NativeOffer: codexNativeOffer, NativeUserOffer: nativeReturnedUserOffer, NativeRoute: refreshNativeRoute, Version: cliVersion, ClientBuild: cliBuild, Ping: notifyPing, HostAlive: cursorAwareHostAlive, UsageRead: readAttachedUsage(root), ChatLabel: attachedChatLabel, ChatContext: attachedChatContext, AutoUpdate: autoUpdateHelperCallback, Ready: func(ctx context.Context) { go prepareNotifier(); connectLiveChats(ctx, o) }, Reconnect: savedChatReconnector(root, o, discoverLiveAgents)})
+		return agentworksclient.ServeLocalBridge(cmd.Context(), root, agentworksclient.LocalBridgeOptions{NativeWake: nativeChatWake(root, o), NativeOffer: codexNativeOffer, NativeUserOffer: nativeReturnedUserOffer, NativeRoute: refreshNativeRoute, Version: cliVersionLabel(), ExecutableTime: cliExecutableTime(), ClientBuild: cliBuild, Ping: notifyPing, HostAlive: cursorAwareHostAlive, UsageRead: readAttachedUsage(root), ChatLabel: attachedChatLabel, ChatContext: attachedChatContext, AutoUpdate: autoUpdateHelperCallback, Ready: func(ctx context.Context) { go prepareNotifier(); connectLiveChats(ctx, o) }, Reconnect: savedChatReconnector(root, o, discoverLiveAgents)})
 	}}
 	serve.Flags().StringVar(&piRootOverride, "pi-root", "", "Pi SDK configured root")
 	_ = serve.Flags().MarkHidden("pi-root")
@@ -1268,10 +1268,16 @@ func ensureLocalBridgeWithExecutable(ctx context.Context, root string, o *option
 			agentworksclient.RecordStartupFailure(root, path, cliVersion, cliBuild, cause)
 		}
 	}
-	if _, err := agentworksclient.CallLocalBridge(ctx, root, agentworksclient.LocalBridgeRequest{Action: "ping"}); err == nil {
-		// Hooks and MCP processes may retain an older executable. Only an
-		// explicit update restarts a responsive shared helper.
-		return nil
+	if running, err := agentworksclient.CallLocalBridge(ctx, root, agentworksclient.LocalBridgeRequest{Action: "ping"}); err == nil {
+		// A helper started from an older executable file than this CLI's is replaced, so a rebuilt or
+		// updated CLI takes over at the next hook or command. Hooks and MCP processes that still run an
+		// older build read their (replaced) file's newer time, or an older one, and never move it back.
+		if !sameExecutable || !agentworksclient.LocalBridgeIsStale(running, cliVersionLabel(), cliExecutableTime()) {
+			return nil
+		}
+		if err = agentworksclient.ReplaceLocalBridge(ctx, root, cliVersionLabel()); err != nil {
+			return err
+		}
 	}
 	var err error
 	if executable == "" {

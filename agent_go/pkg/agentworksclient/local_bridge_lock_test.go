@@ -471,6 +471,90 @@ func TestNewHelperWaitsForTheStoppingHelpersLock(t *testing.T) {
 	}
 }
 
+// A rebuilt CLI kept talking to a helper started from an older build, so a joined chat behaved like the old
+// CLI, and several helpers piled up on one computer. A helper from an older file is replaced by a newer CLI
+// (never by an older one), and a helper whose folder was recreated leaves without breaking the new one.
+func TestStaleHelpersLeaveForTheCurrentOne(t *testing.T) {
+	waitPing := func(ctx context.Context, root string) LocalBridgeReply {
+		t.Helper()
+		for i := 0; i < 100; i++ {
+			if reply, err := CallLocalBridge(ctx, root, LocalBridgeRequest{Action: "ping"}); err == nil {
+				return reply
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatal("helper did not answer")
+		return LocalBridgeReply{}
+	}
+	exited := func(done chan error, what string) {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal(what)
+		}
+	}
+	t.Run("older build is replaced", func(t *testing.T) {
+		dir, err := os.MkdirTemp("", "aw")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(dir)
+		root := filepath.Join(dir, "bridge")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- ServeLocalBridge(ctx, root, LocalBridgeOptions{Version: "old", ExecutableTime: 100}) }()
+		running := waitPing(ctx, root)
+		if running.Version != "old" || running.ExecutableTime != 100 {
+			t.Fatalf("ping does not name the helper's build: %+v", running)
+		}
+		if LocalBridgeIsStale(running, "older", 50) || LocalBridgeIsStale(running, "old", 100) {
+			t.Fatal("an older or the same CLI would move the helper")
+		}
+		if !LocalBridgeIsStale(running, "new", 200) || !LocalBridgeIsStale(LocalBridgeReply{Version: "pre-fix"}, "new", 200) {
+			t.Fatal("a newer CLI would keep the old helper")
+		}
+		if err = ReplaceLocalBridge(ctx, root, "new"); err != nil {
+			t.Fatal(err)
+		}
+		exited(done, "the old helper kept running")
+		logged, _ := os.ReadFile(filepath.Join(root, "bridge.log"))
+		if !strings.Contains(string(logged), `event=replaced old_version="old" new_version="new"`) {
+			t.Fatalf("replacement not logged: %s", logged)
+		}
+	})
+	t.Run("recreated folder", func(t *testing.T) {
+		dir, err := os.MkdirTemp("", "aw")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer os.RemoveAll(dir)
+		root := filepath.Join(dir, "bridge")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		orphan := make(chan error, 1)
+		go func() {
+			orphan <- ServeLocalBridge(ctx, root, LocalBridgeOptions{Version: "orphan", HousekeepingEvery: 50 * time.Millisecond})
+		}()
+		waitPing(ctx, root)
+		if err = os.RemoveAll(root); err != nil { // e.g. a cache cleanup: nothing can reach this helper now
+			t.Fatal(err)
+		}
+		current := make(chan error, 1)
+		go func() { current <- ServeLocalBridge(ctx, root, LocalBridgeOptions{Version: "current"}) }()
+		if reply := waitPing(ctx, root); reply.Version != "current" {
+			t.Fatalf("the new helper did not start: %+v", reply)
+		}
+		exited(orphan, "the unreachable helper kept running beside the new one")
+		if reply := waitPing(ctx, root); reply.Version != "current" {
+			t.Fatalf("the leaving helper broke the new one: %+v", reply)
+		}
+		cancel()
+		<-current
+	})
+}
+
 // A chat whose native-route lookup failed is looked at again only after a wait (lookups scan processes and
 // ran on every hook), but a chat starting can bring its route, so that looks at once: otherwise a chat
 // started just after a failed lookup seems attached but receives nothing for the whole wait.
@@ -954,14 +1038,29 @@ func TestNativeHandoffDoesNotRepeatDuringSlowReceipt(t *testing.T) {
 
 // The saved parent path can stay the same while the person signs into a different
 // account. A deliberate move must derive a new child, not reuse the old account.
+// Moving on to another login (attach --on LOGIN) removes the chat's agent from the
+// login it left, so it is not listed there as an offline duplicate.
 func TestAccountMoveDoesNotReuseThePreviousAccountChild(t *testing.T) {
 	var children atomic.Int32
+	var removed []string
+	var removedMu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Action string `json:"action"`
+			Action    string         `json:"action"`
+			Arguments map[string]any `json:"arguments"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		auth := r.Header.Get("Authorization")
 		switch {
+		case body.Arguments["action"] == "unregister":
+			removedMu.Lock()
+			removed = append(removed, fmt.Sprintf("%s %v %v", auth, body.Arguments["agent_name"], body.Arguments["expected_agent_id"]))
+			removedMu.Unlock()
+			_, _ = w.Write([]byte(`{}`))
+		case body.Action == "connection" && auth == "Bearer other-parent":
+			_, _ = w.Write([]byte(`{"access_token":"other-child","refresh_token":"other-refresh","expires_in":3600}`))
+		case body.Action == "attach" && auth == "Bearer other-child":
+			_, _ = w.Write([]byte(`{"attachment_id":"other-lease","agent_id":"other-agent","agent_name":"coding-chat","provider":"claude","native_session_id":"session"}`))
 		case strings.HasSuffix(r.URL.Path, "/agents/events"):
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
@@ -1012,6 +1111,24 @@ func TestAccountMoveDoesNotReuseThePreviousAccountChild(t *testing.T) {
 	}
 	if b.sessions[key].ConfigPath == child {
 		t.Fatal("move retained the old account child")
+	}
+	removedMu.Lock()
+	if len(removed) != 0 {
+		t.Errorf("a move under the same saved login removed an agent: %v", removed)
+	}
+	removedMu.Unlock()
+	other := filepath.Join(root, "other.json")
+	if err = SaveConfig(other, Config{Server: srv.URL, Token: "other-parent"}); err != nil {
+		t.Fatal(err)
+	}
+	reply = b.handle(ctx, ctx, LocalBridgeRequest{Action: "attach", Provider: "claude", SessionID: "session", HostKey: "host", AgentName: "coding-chat", ConfigPath: other, SwitchConnection: true})
+	if !reply.Attached || reply.Error != "" || reply.Attachment.AgentID != "other-agent" {
+		t.Fatalf("move to another login failed: %+v", reply)
+	}
+	removedMu.Lock()
+	defer removedMu.Unlock()
+	if len(removed) != 1 || removed[0] != "Bearer target-child coding-chat target-agent" {
+		t.Fatalf("the agent on the login the chat left was not removed exactly once: %v", removed)
 	}
 }
 

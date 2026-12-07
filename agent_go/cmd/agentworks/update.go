@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -25,6 +26,52 @@ import (
 // via -X main.cliVersion=<sha>; anything else reports "dev" and always
 // accepts an update.
 var cliVersion = "dev"
+
+// cliVersionLabel is the version people and the local helper see. A source build (no stamped version) names the commit it
+// was built from and whether the tree had local changes, e.g. "dev (db2ce6f622, modified)", so a running helper can be told
+// apart from the CLI that talks to it. Comparisons with "dev" keep using cliVersion.
+func cliVersionLabel() string {
+	if cliVersion != "" && cliVersion != "dev" {
+		return cliVersion
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "dev"
+	}
+	revision, modified := "", false
+	for _, setting := range info.Settings {
+		switch setting.Key {
+		case "vcs.revision":
+			revision = setting.Value
+		case "vcs.modified":
+			modified = setting.Value == "true"
+		}
+	}
+	if revision == "" {
+		return "dev"
+	}
+	if len(revision) > 10 {
+		revision = revision[:10]
+	}
+	if modified {
+		return "dev (" + revision + ", modified)"
+	}
+	return "dev (" + revision + ")"
+}
+
+// cliExecutableTime is when this executable's file was last written (unix nanoseconds; 0 when unknown). The local helper
+// reports the time of the file it started from, and a CLI whose file is newer replaces it (see ensureLocalBridge).
+func cliExecutableTime() int64 {
+	path, err := os.Executable()
+	if err != nil {
+		return 0
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.ModTime().UnixNano()
+}
 
 // cliBuild identifies the source the CLI is built from (its own packages and every package of this repository it imports; stamped
 // by the release scripts via -X main.cliBuild=<id>). Unlike cliVersion it changes only when the CLI's source does, so a deploy that
@@ -68,7 +115,7 @@ func versionCommand(o *options) *cobra.Command {
 		Short: "Print the CLI version",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			out := map[string]any{"version": cliVersion, "os": runtime.GOOS, "arch": runtime.GOARCH}
+			out := map[string]any{"version": cliVersionLabel(), "os": runtime.GOOS, "arch": runtime.GOARCH}
 			// What the background update check left for the person (an update that needs them, or one that only
 			// notifies, as on Windows) shows here too, not only in a chat: not everyone has a chat open.
 			if root, err := agentworksclient.DefaultLocalBridgeRoot(); err == nil {

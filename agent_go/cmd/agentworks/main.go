@@ -126,7 +126,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 }
 
 func newCommand(o *options) *cobra.Command {
-	root := &cobra.Command{Use: "agentworks", Version: cliVersion, Short: "Control a hosted AgentWorks server or expose its tools over MCP", SilenceUsage: true, SilenceErrors: true}
+	root := &cobra.Command{Use: "agentworks", Version: cliVersionLabel(), Short: "Control a hosted AgentWorks server or expose its tools over MCP", SilenceUsage: true, SilenceErrors: true}
 	root.PersistentPreRun = func(cmd *cobra.Command, _ []string) { o.checkGuidanceAtStart(cmd) }
 	root.SetIn(o.stdin)
 	root.SetOut(o.stdout)
