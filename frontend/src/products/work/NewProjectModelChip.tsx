@@ -17,8 +17,10 @@ export function NewProjectModelChip({ fallbackLabel, onChange }: { fallbackLabel
   const sources = useWorkModelSources({ profileId: 'work', accountProduct: 'work', workspacePath: '' })
   const option = sources.options.find(item => item.id === pick.optionId) || sources.options.find(item => item.default) || sources.options[0]
   const accounts = (sources.accounts || []).filter(account => account.provider === option?.provider && accountUsable(account) && accountConfigured(account))
-  // Your own login on this Mac first; a company login only when picked or when it is the only one.
-  const connectionId = pick.connectionId || ownDefaultConnectionId(sources.accounts, option?.provider) || accounts[0]?.id
+  // This Mac's own login first (global:<provider>, what the server runs when no login is named); a company login synced
+  // from a connected server only when picked or when it is the only one (#6229).
+  const macLogin = accounts.find(account => account.id === `global:${option?.provider}` && !account.via_connection)?.id
+  const connectionId = pick.connectionId || macLogin || ownDefaultConnectionId(sources.accounts, option?.provider) || accounts[0]?.id
   const choices = useWorkModelChoices(sources, { selectedOption: option, selectedConnectionId: connectionId, inUseConnectionId: connectionId, workspacePath: '', accountProduct: 'work', fetchModels: open })
   const fallback = choices.defaultForOption(option, connectionId)
   const modelId = pick.modelId || fallback.modelId
