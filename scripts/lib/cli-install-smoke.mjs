@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -125,6 +126,7 @@ export function buildAgentServerEnv({
   port,
   homeDir,
   platform = process.platform,
+  authSecret = crypto.randomBytes(32).toString('hex'),
 }) {
   const env = { ...baseEnv };
   // Never let a CI runner's global NPM_CONFIG_PREFIX mask the host's real npm prefix.
@@ -180,6 +182,7 @@ export function buildAgentServerEnv({
   Object.assign(env, {
     AGENTWORKS_DEPLOYMENT_MODE: 'local',
     MULTI_USER_MODE: 'false',
+    AUTH_SECRET: authSecret,
     RUNLOOP_USER_DATA_DIR: userDataDir,
     AGENTWORKS_STATE_ROOT: stateRoot,
     WORKSPACE_DOCS_PATH: docsDir,
@@ -238,7 +241,7 @@ export function findInstalledCliBinary({ command, dirs, platform = process.platf
       try {
         const st = fs.statSync(full);
         if (!st.isFile()) continue;
-        if (platform !== 'win32' && (st.mode & 0o111) === 0) continue;
+        if (platform !== 'win32' && process.platform !== 'win32' && (st.mode & 0o111) === 0) continue;
         return full;
       } catch {
         // continue
