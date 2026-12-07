@@ -528,7 +528,13 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                 <span className="text-sm">
                   {codingProviderName(provider)}
                   <span className="block text-xs text-muted-foreground">
-                    {provider.runtime_available === false ? 'Install and connect' : listedProviderIds.has(provider.id) ? 'Add another account' : 'Connect an account'}
+                    {provider.runtime_available === false
+                      ? (provider.install_available
+                          ? 'Install and connect'
+                          : provider.install_command
+                            ? 'Not installed · view install command'
+                            : `Not available on ${machine.thisComputer}`)
+                      : listedProviderIds.has(provider.id) ? 'Add another account' : 'Connect an account'}
                   </span>
                 </span>
               </button>

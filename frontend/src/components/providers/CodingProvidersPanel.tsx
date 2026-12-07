@@ -31,6 +31,7 @@ import GuidedProviderTerminal from './GuidedProviderTerminal'
 import ConfirmationDialog from '../ui/ConfirmationDialog'
 import { useAuthStore } from '../../stores/useAuthStore'
 import type { ProviderSetupAction, ProviderSetupSession } from '../../services/llm-config-api'
+import { desktopLabels, desktopPlatform } from '../../utils/desktopPlatform'
 
 interface CodingProvidersPanelProps {
   embedded?: boolean
@@ -468,19 +469,32 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
 
                   {/* Signing in and usage live on the account rows above (and their terminal);
                       the page only adds what the accounts cannot show. */}
-                  {selectedProvider.runtime_available !== true && (
-                    <div className="mb-5 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200">
-                      {selectedProvider.install_available ? <>
-                        <p>Install {selectedProvider.display_name} on this computer, then connect your account below.</p>
-                        <button type="button" disabled={guidedStarting !== null || guidedSession?.status === 'running'} onClick={() => void startGuidedSetup('install')} className="mt-2 rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
-                          {guidedStarting === 'install' ? 'Starting installation…' : `Install ${codingProviderName(selectedProvider)}`}
-                        </button>
-                      </> : <p>This CLI is not installed on this server. A platform administrator must repair or update the deployment.</p>}
-                      {canRunGuidedSetup && selectedProvider.install_command && (
-                        <pre className="mt-2 overflow-x-auto rounded-md bg-gray-950 px-3 py-2 text-xs text-gray-100"><code>{selectedProvider.install_command}</code></pre>
-                      )}
-                    </div>
-                  )}
+                  {selectedProvider.runtime_available !== true && (() => {
+                    const onLocalDesktop = window.electronAPI?.getDesktopConnection?.() === 'local'
+                    const labels = desktopLabels()
+                    const shellName = desktopPlatform() === 'win32' ? 'PowerShell' : 'your terminal'
+                    return (
+                      <div className="mb-5 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                        {selectedProvider.install_available ? <>
+                          <p>Install {selectedProvider.display_name} on {labels.thisComputer}, then connect your account below.</p>
+                          <button type="button" disabled={guidedStarting !== null || guidedSession?.status === 'running'} onClick={() => void startGuidedSetup('install')} className="mt-2 rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
+                            {guidedStarting === 'install' ? 'Starting installation…' : `Install ${codingProviderName(selectedProvider)}`}
+                          </button>
+                        </> : onLocalDesktop ? (
+                          selectedProvider.install_command ? (
+                            <p>Install {selectedProvider.display_name} on {labels.thisComputer} by running this command in {shellName}, then click Refresh:</p>
+                          ) : (
+                            <p>{selectedProvider.display_name} does not have a native {desktopPlatform() === 'win32' ? 'Windows' : 'local'} installer yet. Use an online/server project to run {codingProviderName(selectedProvider)}, or choose another installed CLI.</p>
+                          )
+                        ) : (
+                          <p>This CLI is not installed on this server. A platform administrator must repair or update the deployment.</p>
+                        )}
+                        {(canRunGuidedSetup || onLocalDesktop) && selectedProvider.install_command && (
+                          <pre className="mt-2 overflow-x-auto rounded-md border border-border bg-muted px-3 py-2 text-xs text-foreground"><code>{selectedProvider.install_command}</code></pre>
+                        )}
+                      </div>
+                    )
+                  })()}
                   {selectedProvider.id === 'pi-cli' && selectedProvider.runtime_available === true && canRunGuidedSetup && (
                     // One way to give Pi a model: a key the platform stores (PLAT-717). A key typed into Pi's own
                     // /login lives only in that terminal; chats start Pi with their own folder and never see it.
