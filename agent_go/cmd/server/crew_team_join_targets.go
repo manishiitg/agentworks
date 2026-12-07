@@ -4,17 +4,17 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 // Accepting a Team invite into a project already on this Mac (owner, 1 Dec, #5277): people often work in a project
-// before a Team exists, then get invited. Join still makes the Team's own project; "Use my project" links one of the
-// person's projects instead. The Team's shared folders sync into its folder (everything else stays private), and its
+// before a Team exists, then get invited. Since 7 Dec the invite asks where the Team lives: "Choose a folder…" on one
+// of the person's projects links that project instead of making the Team's own. The Team's shared folders sync into its folder (everything else stays private), and its
 // existing agents start Only me, because their chats were never meant for the Team.
 
 // crewTeamJoinAgent is one of the linked project's existing agents, saved Only me on the Team.
@@ -84,45 +84,96 @@ func (api *StreamingAPI) crewTeamJoinTarget(ctx context.Context, claims *UserCla
 	return out, nil
 }
 
-// crewTeamJoinTargets lists the person's projects on this Mac for "Use my project", ones already in a Team or online
-// included with the reason they can't be used.
-func (api *StreamingAPI) crewTeamJoinTargets(ctx context.Context, claims *UserClaims, team string) ([]crewTeamJoinTarget, error) {
+// crewTeamJoinProjectAt finds the person's own project whose folder is exactly the chosen folder (owner, 7 Dec:
+// "Choose a folder…" links a project that is already there, otherwise the Team's project is made there).
+func (api *StreamingAPI) crewTeamJoinProjectAt(ctx context.Context, claims *UserClaims, folder string) string {
+	if !IsLocalMode() || !filepath.IsAbs(folder) {
+		return ""
+	}
+	want := crewTeamSameFolderKey(folder)
 	records, err := defaultProjectOwners().All()
 	if err != nil {
-		return nil, err
+		log.Printf("[TEAM_JOIN] event=folder_project_lookup_failed reason=%q", err)
+		return ""
 	}
-	out := []crewTeamJoinTarget{}
 	for _, record := range records {
 		if record.Product != crewProfileID || record.OwnerID != claims.UserID || strings.TrimSpace(record.ProjectID) == "" {
 			continue
 		}
-		target, err := api.crewTeamJoinTarget(ctx, claims, record.ProjectID)
-		if err != nil {
-			log.Printf("[TEAM_JOIN] local_project=%s event=target_skipped reason=%q", record.ProjectID, err)
-			continue
+		roots, err := api.crewSyncRoots(ctx, claims, record.ProjectID)
+		if err == nil && roots.Files != "" && crewTeamSameFolderKey(roots.Files) == want {
+			return record.ProjectID
 		}
-		if target.CanJoin {
-			target.Use = "Use " + target.Name
-			target.Confirm = fmt.Sprintf("Use %s for the Team %s? The Team's shared folders sync into %s; your other files stay on this Mac.", target.Name, firstNonEmptyTrimmed(team, "this Team"), target.Folder)
-			if target.AgentCount > 0 {
-				target.Confirm += fmt.Sprintf(" Your %d agents stay Only me until you share them.", target.AgentCount)
-			}
-			if strings.TrimSpace(target.chatInstructions) != "" {
-				target.Confirm += " The Team's chat instructions replace this project's; yours are kept in a backup file."
-			}
-		}
-		out = append(out, target)
 	}
-	slices.SortFunc(out, func(a, b crewTeamJoinTarget) int {
-		if a.CanJoin != b.CanJoin {
-			if a.CanJoin {
-				return -1
-			}
-			return 1
+	return ""
+}
+
+func crewTeamSameFolderKey(folder string) string {
+	folder = filepath.Clean(folder)
+	if real, err := filepath.EvalSymlinks(folder); err == nil {
+		folder = real
+	}
+	return folder
+}
+
+// previewCrewTeamJoinFolder answers what joining into a chosen folder will do, before the invite is accepted: link the
+// project already there, or make the Team's project there. A folder that can't take the Team is refused in plain
+// words and the invite stays open.
+func (api *StreamingAPI) previewCrewTeamJoinFolder(w http.ResponseWriter, r *http.Request, claims *UserClaims, connectionID, project, folder string) {
+	team := firstNonEmptyTrimmed(r.URL.Query().Get("name"), "this Team")
+	refuse := func(code, reason, message string) {
+		log.Printf("[TEAM_JOIN] project=%s event=folder_preview_refused reason=%s", project, reason)
+		externalError(w, 400, code, message)
+	}
+	if !filepath.IsAbs(folder) {
+		refuse("invalid_folder", "not_absolute", "Choose a folder on this Mac.")
+		return
+	}
+	c, err := desktopConnectionFor(claims.UserID, connectionID)
+	if err != nil {
+		externalError(w, 409, "team_connection_required", err.Error())
+		return
+	}
+	shared := crewTeamJoinShared(r, claims.UserID, c, project)
+	if local := api.crewTeamJoinProjectAt(r.Context(), claims, folder); local != "" {
+		target, err := api.crewTeamJoinTarget(r.Context(), claims, local)
+		if err == nil && !target.CanJoin {
+			err = fmt.Errorf("%s: %s", target.Name, target.Reason)
 		}
-		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
-	})
-	return out, nil
+		if err == nil {
+			if copy := crewTeamMemberCopy(project); copy != "" && copy != local {
+				err = fmt.Errorf("This Team already has a project on this Mac. Open that project instead")
+			}
+		}
+		if err == nil && shared != nil {
+			if _, err = crewTeamJoinFolderOK(target.Folder, shared); err != nil {
+				err = fmt.Errorf("%s: %s", target.Name, err)
+			}
+		}
+		if err != nil {
+			refuse("invalid_project", "project_cannot_join", strings.TrimSuffix(err.Error(), ".")+".")
+			return
+		}
+		confirm := fmt.Sprintf("%s joins the Team %s. The Team's shared folders sync into it; your other files stay on this Mac.", target.Name, team)
+		if target.AgentCount > 0 {
+			confirm += fmt.Sprintf(" Your %d agents stay Only me until you share them.", target.AgentCount)
+		}
+		if strings.TrimSpace(target.chatInstructions) != "" {
+			confirm += " The Team's chat instructions replace this project's; yours are kept in a backup file."
+		}
+		log.Printf("[TEAM_JOIN] project=%s local_project=%s event=folder_preview kind=link agents=%d", project, local, target.AgentCount)
+		externalJSON(w, map[string]any{"kind": "link", "folder": target.Folder, "project_id": local, "name": target.Name, "confirm": confirm, "use": "Join with this project"})
+		return
+	}
+	// Only check a folder that exists: the preview must not make one.
+	if info, err := os.Stat(folder); err == nil && info.IsDir() {
+		if _, err := crewTeamJoinFolderOK(folder, shared); err != nil {
+			refuse("invalid_folder", "folder_cannot_join", strings.ToUpper(err.Error()[:1])+err.Error()[1:]+".")
+			return
+		}
+	}
+	log.Printf("[TEAM_JOIN] project=%s event=folder_preview kind=new", project)
+	externalJSON(w, map[string]any{"kind": "new", "folder": filepath.Clean(folder), "confirm": fmt.Sprintf("The Team's project %s is made in this folder. Files already there stay as they are.", team), "use": "Join here"})
 }
 
 // backupCrewTeamJoinInstructions keeps the linked project's own chat instructions as a file in its folder: the Team's

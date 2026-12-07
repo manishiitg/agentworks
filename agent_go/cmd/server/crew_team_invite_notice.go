@@ -13,10 +13,21 @@ type crewTeamInviteNotice struct {
 	Review             string `json:"review"`
 	Open               string `json:"open"`
 	ConnectionRequired string `json:"connection_required"`
-	UseProject         string `json:"use_project"`
-	UseProjectTitle    string `json:"use_project_title"`
-	NoProjects         string `json:"no_projects"`
-	Cancel             string `json:"cancel"`
+	// Where the Team lives on this Mac is required (owner, 7 Dec): New folder or Choose a folder…, the same two
+	// choices and words as New project.
+	Where         string `json:"where"`
+	NewFolder     string `json:"new_folder"`
+	ChooseFolder  string `json:"choose_folder"`
+	ChooseHint    string `json:"choose_hint"`
+	ChooseAnother string `json:"choose_another"`
+	// After joining, the Joined line asks where the project goes in the menu, only for people who use pins or
+	// sections (owner, 7 Dec).
+	PlaceQuestion string `json:"place_question"`
+	PinQuestion   string `json:"pin_question"`
+	Pin           string `json:"pin"`
+	AddToSection  string `json:"add_to_section"`
+	NewSection    string `json:"new_section"`
+	Leave         string `json:"leave"`
 }
 
 func crewTeamInvitePresentation(t crewTeam) crewTeamInviteNotice {
@@ -36,8 +47,11 @@ func crewTeamInvitePresentation(t crewTeam) crewTeamInviteNotice {
 		Multiple: "{count} Team invites · {names}", Joined: crewTeamJoinedNotice(t.Name, ""),
 		Join: "Join", Decline: "Decline", JoinAll: "Join all", Review: "Review", Open: "Open",
 		ConnectionRequired: "Connect this Team's server in AgentWorks, then try Join again.",
-		UseProject:         "Use my project", UseProjectTitle: fmt.Sprintf("Link %s to a project on this Mac", t.Name),
-		NoProjects: "No projects of yours on this Mac yet. Use Join instead.", Cancel: "Cancel",
+		Where:              fmt.Sprintf("Where should %s live on this Mac?", t.Name),
+		NewFolder:          "New folder", ChooseFolder: "Choose a folder…", ChooseHint: "a project you already have, or any folder",
+		ChooseAnother: "Choose another folder",
+		PlaceQuestion: "Where should it go in your menu?", PinQuestion: "Pin it with your other projects?",
+		Pin: "Pin", AddToSection: "Add to section", NewSection: "New section…", Leave: "Leave",
 	}
 }
 func crewTeamJoinedNotice(name, folder string) string {
