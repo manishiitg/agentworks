@@ -49,7 +49,7 @@ func TestProviderInstallUsesRegistryOnLocalDesktopOnly(t *testing.T) {
 	if err != nil || !winSpec.noPTY || winSpec.method != "vendor" || !strings.HasSuffix(strings.ToLower(winSpec.command), "powershell.exe") {
 		t.Fatalf("local windows vendor installer = %+v, %v", winSpec, err)
 	}
-	if len(winSpec.args) < 5 || !strings.Contains(winSpec.args[4], "chatgpt.com/codex/install.ps1") {
+	if len(winSpec.args) < 5 || !strings.Contains(winSpec.args[4], "Join-Path $sr 'System32'") || !strings.Contains(winSpec.args[4], "chatgpt.com/codex/install.ps1") {
 		t.Fatalf("windows codex args = %v", winSpec.args)
 	}
 	winPiSpec, err := providerSetupCommandFor("pi-cli", "install")
