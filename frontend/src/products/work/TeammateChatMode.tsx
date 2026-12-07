@@ -4,7 +4,7 @@ import { cn } from '../../lib/utils'
 
 /** The three ways to use a teammate's chat (owner, 7 Dec, mockup "Teammate chat: Pairing, Ask, Private"). Every surface
  * names the same mode in the same colour: the teammate chat view (header chip, strip above the box, the Send button's
- * word), the Team panel row, the Live board, Today › Online agents and the terminal view.
+ * tooltip), the Team panel row, the Live board, Today › Online agents and the terminal view.
  * - Pairing: you work in the chat; what you send goes to the agent and it acts on it.
  * - Ask: you read it and ask questions; answers come from what it already said, so the agent isn't interrupted.
  * - Private: you see its card only; your own agent asks it for you. */
@@ -25,31 +25,27 @@ export const MODE_LINE: Record<TeammateChatMode, string> = {
  private: 'You see its card only. Your agent can ask it for you.',
 }
 
-const TONE: Record<TeammateChatMode, { chip: string; dot: string; strip: string; box: string; send: string }> = {
+const TONE: Record<TeammateChatMode, { chip: string; dot: string; strip: string; box: string }> = {
  pairing: {
   chip: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
   dot: 'bg-emerald-500',
   strip: 'border-emerald-500/35 bg-emerald-500/10',
   box: '[&>[data-chat-composer-card]]:ring-1 [&>[data-chat-composer-card]]:ring-emerald-500/60',
-  send: 'bg-success text-success-foreground hover:bg-success/90',
  },
  ask: {
   chip: 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-400',
   dot: 'bg-sky-500',
   strip: 'border-sky-500/35 bg-sky-500/10',
   box: '[&>[data-chat-composer-card]]:ring-1 [&>[data-chat-composer-card]]:ring-sky-500/40',
-  send: 'bg-primary text-primary-foreground hover:bg-primary/90',
  },
  private: {
   chip: 'border-border bg-muted/70 text-muted-foreground',
   dot: 'bg-muted-foreground/60',
   strip: 'border-border bg-muted/40',
   box: '',
-  send: 'bg-foreground/80 text-background hover:bg-foreground/70',
  },
 }
 
-export const modeSendClass = (mode: TeammateChatMode) => TONE[mode].send
 export const modeBoxClass = (mode: TeammateChatMode) => TONE[mode].box
 
 function ModeIcon({ mode, className }: { mode: TeammateChatMode; className?: string }) {

@@ -23,7 +23,7 @@ import { SUMMARIZE_EVENT, TeammateBoxActions, TeammateComposerActions, useTeamma
 import { formatWorkContextSummary } from './WorkContextChip'
 import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
 import { TID } from '../../testids'
-import { ModeStrip, modeBoxClass, modeSendClass, type TeammateChatMode } from './TeammateChatMode'
+import { ModeStrip, modeBoxClass, type TeammateChatMode } from './TeammateChatMode'
 
 type Reply = { message_id:string; message:string; sender?:string; files?:string[] }
 /** What the teammate's agent runs, as its Team row says; shown, never changeable (it is their agent). */
@@ -176,9 +176,7 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
       {beforeSend}
       {running
        ?<Button type="submit" variant="ghost" size="icon" data-testid={TID.COMPOSER_STOP} aria-label="Stop your ask" title="Stop your ask" disabled={stopping} className="h-7 w-7 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del">{stopping?<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true"/>:<Square className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true"/>}</Button>
-       :mode&&sendLabel
-        ?<Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend?'true':undefined} aria-label={busy?'Sending':sendLabel} title={`${sendLabel} (Enter)`} disabled={!canSend} className={cn('h-6 max-w-40 truncate px-2.5 text-[11px] font-semibold disabled:opacity-50',modeSendClass(mode))}>{busy?<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true"/>:sendLabel}</Button>
-        :<Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend?'true':undefined} aria-label={busy?'Sending':'Send'} title="Send (Enter)" disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">{busy?<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true"/>:<ArrowUp className="h-3.5 w-3.5" aria-hidden="true"/>}</Button>}
+       :<Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend?'true':undefined} aria-label={busy?'Sending':sendLabel||'Send'} title={`${sendLabel||'Send'} (Enter)`} disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">{busy?<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true"/>:<ArrowUp className="h-3.5 w-3.5" aria-hidden="true"/>}</Button>}
       </span>
      </ChatComposerControls>
     </ChatComposerForm>
@@ -435,8 +433,8 @@ function TeamPairComposer({
        {runtimeLabel && <span title={`Only ${person} can change engine, model or settings`} className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground"><CodingCliIcon provider={runtime?.cli || runtime?.engine} className="inline-flex h-3 w-3 shrink-0 items-center" /><span className="truncate">{runtimeLabel}</span></span>}
       </span>
       <span className="flex shrink-0 items-center gap-1">
-       <Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend ? 'true' : undefined} aria-label={uploadingFiles > 0 ? 'Sending' : `Send to ${name}`} title={working ? `Send to ${name} (Enter to steer, ⌘↵ to queue)` : `Send to ${name} (Enter)`} disabled={!canSend} className={cn('h-6 max-w-40 truncate px-2.5 text-[11px] font-semibold disabled:opacity-50', modeSendClass('pairing'))}>
-        {uploadingFiles > 0 && !canSend ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : `Send to ${name}`}
+       <Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend ? 'true' : undefined} aria-label={uploadingFiles > 0 ? 'Sending' : `Send to ${name}`} title={working ? `Send to ${name} (Enter to steer, ⌘↵ to queue)` : `Send to ${name} (Enter)`} disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">
+        {uploadingFiles > 0 && !canSend ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />}
        </Button>
       </span>
      </ChatComposerControls>
