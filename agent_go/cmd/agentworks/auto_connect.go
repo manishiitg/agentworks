@@ -134,7 +134,7 @@ func autoConnectChat(ctx context.Context, root string, o *options, req agentwork
 // synced copy or a Crew this Mac owns) joins that Crew's Team, as if the person had asked it to. The person already
 // accepted that membership; the server applies the usual join (In team, no rule of its own) and every refusal.
 func autoJoinTeamFolder(ctx context.Context, root string, req agentworksclient.LocalBridgeRequest, server, cwd string) {
-	project := teamProjectForFolder(server, cwd)
+	project, _ := teamProjectForFolder(server, cwd)
 	if project == "" {
 		return
 	}
@@ -150,19 +150,20 @@ func autoJoinTeamFolder(ctx context.Context, root string, req agentworksclient.L
 	log.Printf("[TEAM_TERMINAL_AGENT] outcome=auto_join provider=%s project=%s", req.Provider, project)
 }
 
-// teamProjectForFolder is the server project a folder belongs to: the deepest Crew folder on this Mac containing cwd,
-// mapped to its Team's project on this attachment's server, or the Crew itself when that server is this Mac's own app.
-func teamProjectForFolder(server, cwd string) string {
+// teamProjectForFolder is the server project a folder belongs to and that project's folder on this Mac: the deepest
+// Crew folder containing cwd, mapped to its Team's project on this attachment's server, or the Crew itself when that
+// server is this Mac's own app.
+func teamProjectForFolder(server, cwd string) (string, string) {
 	if cwd == "" || server == "" {
-		return ""
+		return "", ""
 	}
 	dir, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	folders, err := localCrewFolders()
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	server = strings.TrimRight(server, "/")
 	uri, _ := url.Parse(server)
@@ -191,7 +192,7 @@ func teamProjectForFolder(server, cwd string) string {
 			best, project = rootDir, candidate
 		}
 	}
-	return project
+	return project, best
 }
 
 func uriHost(uri *url.URL) string {

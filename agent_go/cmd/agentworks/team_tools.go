@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
@@ -30,7 +31,7 @@ func addTerminalTeamTools(s *server.MCPServer, root, provider, host string, reso
 			if project == "" && (action == "crew_join" || action == "crew_leave") {
 				// No name given: the project whose folder this chat runs in, the same match a new chat started there
 				// joins by itself (#2820). The person is never asked for an ID (#6242).
-				if project = folderProjectForSession(ctx, root, provider, session, host); project == "" {
+				if project, _ = folderProjectForSession(ctx, root, provider, session, host); project == "" {
 					log.Printf("[TEAM_TERMINAL_AGENT] outcome=folder_join_unmatched provider=%s action=%s", provider, action)
 					return mcp.NewToolResultError("This chat's folder isn't one of your projects on this Mac. Ask the person which project to join, by its name."), nil
 				}
@@ -81,16 +82,29 @@ func addTerminalTeamTools(s *server.MCPServer, root, provider, host string, reso
 		mcp.WithBoolean("in_team"), mcp.WithString("share", mcp.Enum("only_me", "team")), mcp.WithString("chat_level", mcp.Enum("whole", "summaries", "private")), mcp.WithString("purpose"), mcp.WithString("when_others_ask"), mcp.WithString("audience", mcp.Enum("whole_team", "chosen")), mcp.WithArray("chosen_people", mcp.WithStringItems())), handler("team_sync"))
 }
 
-// folderProjectForSession is the project whose folder this chat runs in, on this chat's own AgentWorks server, or "".
-// The folder is this plugin server's working folder, as for attaching (chat_tools.go); the server still checks the join.
-func folderProjectForSession(ctx context.Context, root, provider, session, host string) string {
+func init() {
+	// The Codex Team card offers to join the project whose folder the chat runs in (#6242).
+	agentworksclient.TeamFolderProject = func(ctx context.Context, root, provider, session, host string) string {
+		_, name := folderProjectForSession(ctx, root, provider, session, host)
+		return name
+	}
+}
+
+// folderProjectForSession is the project whose folder this chat runs in, on this chat's own AgentWorks server, and
+// that folder's name ("" when none). The folder is this plugin server's working folder, as for attaching
+// (chat_tools.go); the server still checks the join.
+func folderProjectForSession(ctx context.Context, root, provider, session, host string) (string, string) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return ""
+		return "", ""
 	}
 	out, err := agentworksclient.CallLocalBridge(ctx, root, agentworksclient.LocalBridgeRequest{Action: "connection", Provider: provider, SessionID: session, HostKey: host})
 	if err != nil || !out.Attached || out.OwnServer == "" {
-		return ""
+		return "", ""
 	}
-	return teamProjectForFolder(out.OwnServer, cwd)
+	project, folder := teamProjectForFolder(out.OwnServer, cwd)
+	if project == "" {
+		return "", ""
+	}
+	return project, filepath.Base(folder)
 }
