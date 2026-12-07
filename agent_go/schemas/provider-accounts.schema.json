@@ -203,6 +203,57 @@
       ],
       "type": "object"
     },
+    "ByokModelsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "default_model": {
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ByokModel"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "models"
+      ],
+      "type": "object"
+    },
+    "ByokRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "type": "string"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "credential": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "service": {
+          "type": "string"
+        },
+        "workspace_path": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "CLIUpdateStatus": {
+      "enum": [
+        "supported",
+        "unsupported",
+        "unknown"
+      ],
+      "title": "CLIUpdateStatus",
+      "type": "string"
+    },
     "DynamicModelEntry": {
       "additionalProperties": false,
       "properties": {
@@ -303,6 +354,21 @@
       ],
       "type": "object"
     },
+    "GetModelMetadataResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ModelMetadata"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "models"
+      ],
+      "type": "object"
+    },
     "IntegrationKindInfo": {
       "additionalProperties": false,
       "properties": {
@@ -337,6 +403,99 @@
       ],
       "type": "object"
     },
+    "ModelMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "cached_input_cost_per_1m": {
+          "type": "number"
+        },
+        "cached_input_cost_write_per_1m": {
+          "type": "number"
+        },
+        "context_window": {
+          "type": "integer"
+        },
+        "cost_per_image": {
+          "type": "number"
+        },
+        "input_cost_per_1m": {
+          "type": "number"
+        },
+        "long_context_input_multiplier": {
+          "type": "number"
+        },
+        "long_context_output_multiplier": {
+          "type": "number"
+        },
+        "long_context_threshold_tokens": {
+          "type": "integer"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "model_name": {
+          "type": "string"
+        },
+        "model_selection_mode": {
+          "$ref": "#/$defs/ModelSelectionMode"
+        },
+        "output_cost_per_1m": {
+          "type": "number"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "reasoning_cost_per_1m": {
+          "type": "number"
+        },
+        "reasoning_effort_levels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "supports_json_mode": {
+          "type": "boolean"
+        },
+        "supports_reasoning_effort": {
+          "type": "boolean"
+        },
+        "supports_thinking_budget": {
+          "type": "boolean"
+        },
+        "supports_thinking_level": {
+          "type": "boolean"
+        },
+        "supports_tool_calls": {
+          "type": "boolean"
+        },
+        "thinking_levels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "model_id",
+        "model_name",
+        "context_window",
+        "input_cost_per_1m",
+        "output_cost_per_1m",
+        "reasoning_cost_per_1m",
+        "cached_input_cost_per_1m",
+        "cached_input_cost_write_per_1m",
+        "provider",
+        "supports_tool_calls",
+        "supports_json_mode",
+        "supports_thinking_level",
+        "thinking_levels",
+        "supports_reasoning_effort",
+        "reasoning_effort_levels",
+        "supports_thinking_budget"
+      ],
+      "type": "object"
+    },
     "ModelProxySignIn": {
       "additionalProperties": false,
       "properties": {
@@ -359,6 +518,14 @@
         "started"
       ],
       "type": "object"
+    },
+    "ModelSelectionMode": {
+      "enum": [
+        "fixed_tier",
+        "dynamic"
+      ],
+      "title": "ModelSelectionMode",
+      "type": "string"
     },
     "PromoteServerLoginResult": {
       "additionalProperties": false,
@@ -733,6 +900,186 @@
       ],
       "type": "object"
     },
+    "ProviderDefaultTierModels": {
+      "additionalProperties": false,
+      "properties": {
+        "high": {
+          "$ref": "#/$defs/ProviderTierModelRef"
+        },
+        "low": {
+          "$ref": "#/$defs/ProviderTierModelRef"
+        },
+        "main": {
+          "$ref": "#/$defs/ProviderTierModelRef"
+        },
+        "medium": {
+          "$ref": "#/$defs/ProviderTierModelRef"
+        }
+      },
+      "required": [
+        "main",
+        "high",
+        "medium",
+        "low"
+      ],
+      "type": "object"
+    },
+    "ProviderIntegrationKind": {
+      "enum": [
+        "coding_agent",
+        "api_model",
+        "audio_provider"
+      ],
+      "title": "ProviderIntegrationKind",
+      "type": "string"
+    },
+    "ProviderKind": {
+      "enum": [
+        "local_cli",
+        "api"
+      ],
+      "title": "ProviderKind",
+      "type": "string"
+    },
+    "ProviderManifestEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "api_key_env": {
+          "type": "string"
+        },
+        "api_key_url": {
+          "type": "string"
+        },
+        "auth_configured": {
+          "type": "boolean"
+        },
+        "auth_description": {
+          "type": "string"
+        },
+        "auth_source": {
+          "type": "string"
+        },
+        "capabilities": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "coding_agent": {
+          "$ref": "#/$defs/ProviderCodingAgentInfo"
+        },
+        "default_model_id": {
+          "type": "string"
+        },
+        "default_tier_models": {
+          "$ref": "#/$defs/ProviderDefaultTierModels"
+        },
+        "description": {
+          "type": "string"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "install_available": {
+          "type": "boolean"
+        },
+        "install_command": {
+          "type": "string"
+        },
+        "installed_version": {
+          "type": "string"
+        },
+        "integration_kind": {
+          "$ref": "#/$defs/ProviderIntegrationKind"
+        },
+        "kind": {
+          "$ref": "#/$defs/ProviderKind"
+        },
+        "min_supported_version": {
+          "type": "string"
+        },
+        "model_selection_mode": {
+          "$ref": "#/$defs/ModelSelectionMode"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/ModelMetadata"
+          },
+          "type": "array"
+        },
+        "requires_api_key": {
+          "type": "boolean"
+        },
+        "runtime_available": {
+          "type": "boolean"
+        },
+        "runtime_command": {
+          "type": "string"
+        },
+        "setup_hint": {
+          "type": "string"
+        },
+        "supports_dynamic_models": {
+          "type": "boolean"
+        },
+        "update_status": {
+          "$ref": "#/$defs/CLIUpdateStatus"
+        },
+        "usable": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "display_name",
+        "description",
+        "kind",
+        "integration_kind",
+        "model_selection_mode",
+        "auth_description",
+        "install_available",
+        "auth_configured",
+        "usable",
+        "requires_api_key",
+        "supports_dynamic_models",
+        "default_model_id",
+        "models",
+        "capabilities"
+      ],
+      "type": "object"
+    },
+    "ProviderManifestResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "integration_kinds": {
+          "additionalProperties": {
+            "$ref": "#/$defs/IntegrationKindInfo"
+          },
+          "type": "object"
+        },
+        "provider_order": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "providers": {
+          "items": {
+            "$ref": "#/$defs/ProviderManifestEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "providers",
+        "integration_kinds",
+        "provider_order"
+      ],
+      "type": "object"
+    },
     "ProviderSetupAction": {
       "enum": [
         "authenticate",
@@ -847,6 +1194,25 @@
       ],
       "type": "object"
     },
+    "ProviderTierModelRef": {
+      "additionalProperties": false,
+      "properties": {
+        "model_id": {
+          "type": "string"
+        },
+        "options": {
+          "type": "object"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model_id"
+      ],
+      "type": "object"
+    },
     "ServerAccountAvailability": {
       "additionalProperties": false,
       "properties": {
@@ -949,11 +1315,23 @@
     "byok_model": {
       "$ref": "#/$defs/ByokModel"
     },
+    "byok_models_response": {
+      "$ref": "#/$defs/ByokModelsResponse"
+    },
+    "byok_request": {
+      "$ref": "#/$defs/ByokRequest"
+    },
+    "cli_update_status": {
+      "$ref": "#/$defs/CLIUpdateStatus"
+    },
     "dynamic_model_entry": {
       "$ref": "#/$defs/DynamicModelEntry"
     },
     "dynamic_models_response": {
       "$ref": "#/$defs/DynamicModelsResponse"
+    },
+    "get_model_metadata_response": {
+      "$ref": "#/$defs/GetModelMetadataResponse"
     },
     "integration_kind_info": {
       "$ref": "#/$defs/IntegrationKindInfo"
@@ -961,8 +1339,14 @@
     "mac_app_lending": {
       "$ref": "#/$defs/MacAppLending"
     },
+    "model_metadata": {
+      "$ref": "#/$defs/ModelMetadata"
+    },
     "model_proxy_sign_in": {
       "$ref": "#/$defs/ModelProxySignIn"
+    },
+    "model_selection_mode": {
+      "$ref": "#/$defs/ModelSelectionMode"
     },
     "promote_server_login_result": {
       "$ref": "#/$defs/PromoteServerLoginResult"
@@ -994,6 +1378,21 @@
     "provider_connection": {
       "$ref": "#/$defs/ProviderConnection"
     },
+    "provider_default_tier_models": {
+      "$ref": "#/$defs/ProviderDefaultTierModels"
+    },
+    "provider_integration_kind": {
+      "$ref": "#/$defs/ProviderIntegrationKind"
+    },
+    "provider_kind": {
+      "$ref": "#/$defs/ProviderKind"
+    },
+    "provider_manifest_entry": {
+      "$ref": "#/$defs/ProviderManifestEntry"
+    },
+    "provider_manifest_response": {
+      "$ref": "#/$defs/ProviderManifestResponse"
+    },
     "provider_setup_action": {
       "$ref": "#/$defs/ProviderSetupAction"
     },
@@ -1005,6 +1404,9 @@
     },
     "provider_share_targets": {
       "$ref": "#/$defs/ProviderShareTargets"
+    },
+    "provider_tier_model_ref": {
+      "$ref": "#/$defs/ProviderTierModelRef"
     },
     "server_account_availability": {
       "$ref": "#/$defs/ServerAccountAvailability"
@@ -1024,6 +1426,10 @@
     "provider_account_kind",
     "provider_account_relation",
     "provider_setup_action",
+    "provider_kind",
+    "provider_integration_kind",
+    "model_selection_mode",
+    "cli_update_status",
     "provider_available_to",
     "provider_account_sharing",
     "server_account_availability",
@@ -1040,6 +1446,14 @@
     "promote_server_login_result",
     "byok_check",
     "byok_model",
+    "byok_request",
+    "byok_models_response",
+    "model_metadata",
+    "get_model_metadata_response",
+    "provider_tier_model_ref",
+    "provider_default_tier_models",
+    "provider_manifest_entry",
+    "provider_manifest_response",
     "dynamic_model_entry",
     "dynamic_models_response",
     "integration_kind_info",

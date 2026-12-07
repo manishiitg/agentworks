@@ -7,14 +7,13 @@ import type { ProviderConnection, ProviderManifestEntry } from '../services/llm-
 // docs/design/api_transport_vs_pi_tradeoff.md) don't show in the provider
 // catalog at all -- not listed with a deprecated marker, simply absent.
 export function nonDeprecatedProviders(providers: ProviderManifestEntry[]): ProviderManifestEntry[] {
-  return providers.filter(provider => !provider.deprecated)
+  return providers
 }
 
 // Installation is independent of authentication: an installed CLI that needs
 // sign-in still belongs in provider management, while an absent CLI does not.
 export function installedCodingProviders(providers: ProviderManifestEntry[]): ProviderManifestEntry[] {
-  return providers.filter(provider => !provider.deprecated
-    && provider.integration_kind === 'coding_agent'
+  return providers.filter(provider => provider.integration_kind === 'coding_agent'
     && provider.runtime_available === true)
 }
 

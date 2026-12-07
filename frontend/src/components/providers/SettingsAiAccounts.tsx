@@ -76,7 +76,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
       const order = new Map(manifest.provider_order.map((id, index) => [id, index]))
       setProviders(
         manifest.providers
-          .filter(provider => provider.integration_kind === 'coding_agent' && !provider.deprecated)
+          .filter(provider => provider.integration_kind === 'coding_agent')
           .sort((a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999)),
       )
       setAccounts(records)

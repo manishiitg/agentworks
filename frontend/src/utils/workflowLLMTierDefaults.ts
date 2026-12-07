@@ -54,7 +54,7 @@ function sameModelDefaults(option: LLMOption): WorkflowTierDefaults {
 }
 
 function findManifestDefaults(provider: string, providerManifest: ProviderManifestEntry[] = []) {
-  return providerManifest.find(entry => entry.id === provider && !entry.deprecated)?.default_tier_models
+  return providerManifest.find(entry => entry.id === provider)?.default_tier_models
 }
 
 function resolveManifestDefaults(defaults?: ProviderDefaultTierModels) {
@@ -101,7 +101,6 @@ export function getWorkflowProviderOptions(
   const options: LLMOption[] = []
 
   providerManifest.forEach(entry => {
-    if (entry.deprecated) return
     if (entry.integration_kind !== 'coding_agent') return
     const defaults = resolveManifestDefaults(entry.default_tier_models)
     if (!defaults) return
@@ -170,7 +169,7 @@ export function getWorkflowLLMOptions(
   const catalogModelIds = new Map<string, Set<string>>()
 
   providerManifest.forEach(entry => {
-    if (entry.deprecated || entry.integration_kind === 'audio_provider') return
+    if (entry.integration_kind === 'audio_provider') return
     catalogModelIds.set(entry.id, new Set(entry.models.map(model => model.model_id)))
     if (PUBLISHED_ONLY_PROVIDERS.has(entry.id)) return
     providerModelOptions(entry).forEach(option => {
@@ -208,7 +207,7 @@ export function getWorkflowLLMOptions(
       .filter(option => option.section === 'published_model')
       .map(option => ({ provider: option.provider, model: option.model, label: option.label })),
     manifestCodingAgentProviders: providerManifest
-      .filter(entry => entry.integration_kind === 'coding_agent' && !entry.deprecated)
+      .filter(entry => entry.integration_kind === 'coding_agent')
       .map(entry => ({
         id: entry.id,
         displayName: entry.display_name,

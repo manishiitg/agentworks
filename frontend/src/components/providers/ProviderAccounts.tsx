@@ -362,7 +362,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
   )
   const keyModelsEditor = (record: ProviderConnection) => keyModelsDraft?.id === record.id && (
     <div className="mt-3 w-full space-y-2 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
-      <Suspense fallback={null}><ByokModelBrowser request={{ connection_id: record.id, workspace_path: workspacePath }} service={record.underlying_provider} value={keyModelsDraft.picks} onChange={picks => setKeyModelsDraft({ id: record.id, picks })} manualIds={record.underlying_provider === 'openai-compatible'} /></Suspense>
+      <Suspense fallback={null}><ByokModelBrowser request={{ connection_id: record.id, workspace_path: workspacePath ?? undefined }} service={record.underlying_provider} value={keyModelsDraft.picks} onChange={picks => setKeyModelsDraft({ id: record.id, picks })} manualIds={record.underlying_provider === 'openai-compatible'} /></Suspense>
       <div className="flex gap-2">
         <button type="button" disabled={busy || keyModelsDraft.picks.length === 0} className="rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-50" onClick={() => void saveModels(record, keyModelsDraft.picks).then(() => setKeyModelsDraft(null))}>{busy ? 'Saving…' : 'Save models'}</button>
         <button type="button" disabled={busy} className={secondaryButtonClass} onClick={() => setKeyModelsDraft(null)}>Cancel</button>

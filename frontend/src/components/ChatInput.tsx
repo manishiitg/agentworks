@@ -1381,7 +1381,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const provider = primaryLLM?.provider || effectiveProviderForSteer || ''
     if (!provider) return false
     const entry = providerManifest.find(p => p.id === provider)
-    return (entry?.integration_kind === 'coding_agent' && !entry.deprecated) || FALLBACK_CODING_AGENT_PROVIDERS.has(provider)
+    return entry?.integration_kind === 'coding_agent' || FALLBACK_CODING_AGENT_PROVIDERS.has(provider)
   }, [primaryLLM?.provider, effectiveProviderForSteer, providerManifest])
 
   // The terminal snapshot carries the coding CLI's status details (never plan

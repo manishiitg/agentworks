@@ -18,11 +18,17 @@ import type {
   AccountSpend,
   ByokCheck,
   ByokModel,
+  ByokModelsResponse,
+  ByokRequest,
+  CLIUpdateStatus,
   DynamicModelEntry,
   DynamicModelsResponse,
+  GetModelMetadataResponse,
   IntegrationKindInfo,
   MacAppLending,
+  ModelMetadata,
   ModelProxySignIn,
+  ModelSelectionMode,
   PromoteServerLoginResult,
   ProviderAccountKind,
   ProviderAccountRelation,
@@ -33,10 +39,16 @@ import type {
   ProviderAvailableTo,
   ProviderCodingAgentInfo,
   ProviderConnection as ProviderConnectionRecord,
+  ProviderDefaultTierModels,
+  ProviderIntegrationKind,
+  ProviderKind,
+  ProviderManifestEntry,
+  ProviderManifestResponse,
   ProviderSetupAction,
   ProviderSetupSession,
   ProviderShareTarget,
   ProviderShareTargets,
+  ProviderTierModelRef,
   ServerAccountAvailability,
   ServerLoginState,
   SignOutAccountResult,
@@ -51,11 +63,17 @@ export type {
   AccountSpend,
   ByokCheck,
   ByokModel,
+  ByokModelsResponse,
+  ByokRequest,
+  CLIUpdateStatus,
   DynamicModelEntry,
   DynamicModelsResponse,
+  GetModelMetadataResponse,
   IntegrationKindInfo,
   MacAppLending,
+  ModelMetadata,
   ModelProxySignIn,
+  ModelSelectionMode,
   PromoteServerLoginResult,
   ProviderAccountKind,
   ProviderAccountRelation,
@@ -66,10 +84,16 @@ export type {
   ProviderAvailableTo,
   ProviderCodingAgentInfo,
   ProviderConnectionRecord,
+  ProviderDefaultTierModels,
+  ProviderIntegrationKind,
+  ProviderKind,
+  ProviderManifestEntry,
+  ProviderManifestResponse,
   ProviderSetupAction,
   ProviderSetupSession,
   ProviderShareTarget,
   ProviderShareTargets,
+  ProviderTierModelRef,
   ServerAccountAvailability,
   ServerLoginState,
   SignOutAccountResult,
@@ -90,95 +114,6 @@ export function providerApiErrorText(error: unknown, fallback: string): string {
   if (typeof data === 'string' && data.trim() && !data.trim().startsWith('<')) return data.trim()
   if (data && typeof data === 'object' && typeof (data as { error?: unknown }).error === 'string') return (data as { error: string }).error
   return fallback
-}
-
-export interface ModelMetadata {
-  model_id: string
-  model_name: string
-  context_window: number
-  input_cost_per_1m: number
-  output_cost_per_1m: number
-  reasoning_cost_per_1m?: number
-  cached_input_cost_per_1m?: number
-  cached_input_cost_write_per_1m?: number
-  provider: string
-  /** The catalog prices the model at zero (OpenRouter free models, NVIDIA's free tier). */
-  is_free?: boolean
-  supports_reasoning_effort?: boolean
-  reasoning_effort_levels?: string[]
-  supports_thinking_level?: boolean
-  thinking_levels?: string[]
-  supports_thinking_budget?: boolean
-  model_selection_mode?: 'fixed_tier' | 'dynamic'
-}
-
-// --- Provider Manifest types (API-driven provider discovery) ---
-
-export interface ProviderManifestEntry {
-  id: string
-  display_name: string
-  description: string
-  kind: 'local_cli' | 'api'
-  integration_kind: 'coding_agent' | 'api_model' | 'audio_provider'
-  model_selection_mode: 'fixed_tier' | 'dynamic'
-  auth_description: string
-  runtime_command?: string
-  runtime_available?: boolean
-  install_command?: string
-  install_available?: boolean
-  installed_version?: string
-  min_supported_version?: string
-  update_status?: 'supported' | 'unsupported' | 'unknown'
-  auth_configured: boolean
-  auth_source?: string
-  usable: boolean
-  setup_hint?: string
-  deprecated?: boolean
-  deprecation_reason?: string
-  replacement_provider?: string
-  requires_api_key: boolean
-  supports_dynamic_models: boolean
-  default_model_id: string
-  default_tier_models?: ProviderDefaultTierModels
-  models: ModelMetadata[]
-  capabilities: string[]
-  coding_agent?: ProviderCodingAgentInfo
-  api_key_env?: string
-  api_key_url?: string
-}
-
-export interface ProviderTierModelRef {
-  provider: string
-  model_id: string
-  options?: Record<string, unknown>
-}
-
-/** A provider's defaults: `main` is the model a chat starts with; high, medium
- * and low are the workflow tiers (background work uses high). */
-export interface ProviderDefaultTierModels {
-  main: ProviderTierModelRef
-  high: ProviderTierModelRef
-  medium: ProviderTierModelRef
-  low: ProviderTierModelRef
-}
-
-export interface ProviderManifestResponse {
-  providers: ProviderManifestEntry[]
-  integration_kinds: Record<string, IntegrationKindInfo>
-  provider_order: string[]
-}
-
-/** A bring-your-own-key request: an account, or a service + key being set up. */
-export interface ByokRequest {
-  connection_id?: string
-  service?: string
-  credential?: string
-  base_url?: string
-  workspace_path?: string | null
-}
-
-export interface GetModelMetadataResponse {
-  models: ModelMetadata[]
 }
 
 // Create axios instance for LLM configuration API (use Vite env so deploy URL works)
@@ -361,7 +296,7 @@ export const llmConfigService = {
   // Test key and Try it call the service itself; the server waits up to 50 s (byok.go), and free models (NVIDIA NIM)
   // often take over 30 s, which the shared 30 s limit reported as a failed check (PLAT-720).
   byokTestKey: async (request: ByokRequest): Promise<ByokCheck> => (await llmConfigApi.post('/api/byok/test-key', request, { timeout: 60000 })).data,
-  byokModels: async (request: ByokRequest, connection?: string): Promise<{ models: ByokModel[]; default_model?: string }> => (await llmConfigApi.post('/api/byok/models', request, connection ? { baseURL: connectionApiBase(connection) } : undefined)).data,
+  byokModels: async (request: ByokRequest, connection?: string): Promise<ByokModelsResponse> => (await llmConfigApi.post('/api/byok/models', request, connection ? { baseURL: connectionApiBase(connection) } : undefined)).data,
   byokTryModel: async (request: ByokRequest & { model: string }): Promise<ByokCheck> => (await llmConfigApi.post('/api/byok/try-model', request, { timeout: 60000 })).data,
 
   getProviderAccountStatus: async (connectionId: string, verify = false, workspacePath?: string | null): Promise<ProviderAccountStatus> => {

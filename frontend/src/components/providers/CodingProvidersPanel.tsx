@@ -54,10 +54,9 @@ const PROVIDER_SIDEBAR_ICONS: Record<string, string> = {
   'agy-cli': '/provider-icons/antigravity.svg',
 }
 
-type ProviderStatus = 'ready' | 'auth' | 'missing' | 'deprecated'
+type ProviderStatus = 'ready' | 'auth' | 'missing'
 
 const providerStatus = (provider: ProviderManifestEntry): ProviderStatus => {
-  if (provider.deprecated) return 'deprecated'
   if (provider.usable) return 'ready'
   if (provider.runtime_available === false) return 'missing'
   return 'auth'
@@ -75,10 +74,6 @@ const STATUS_STYLES: Record<ProviderStatus, { label: string; className: string }
   missing: {
     label: 'Not installed',
     className: 'bg-gray-100 text-gray-600 ring-gray-200 dark:bg-gray-800 dark:text-gray-300 dark:ring-gray-700',
-  },
-  deprecated: {
-    label: 'Deprecated',
-    className: 'bg-red-50 text-red-700 ring-red-200 dark:bg-red-500/10 dark:text-red-300 dark:ring-red-500/30',
   },
 }
 
@@ -125,9 +120,7 @@ function ProviderListStatus({ provider, viaServer = false }: { provider: Provide
     ? 'text-emerald-500 dark:text-emerald-400'
     : status === 'auth'
       ? 'text-amber-500 dark:text-amber-400'
-      : status === 'deprecated'
-        ? 'text-red-500 dark:text-red-400'
-        : 'text-gray-400 dark:text-gray-500'
+      : 'text-muted-foreground'
   return (
     <span
       className={`inline-flex shrink-0 items-center ${color}`}
@@ -205,7 +198,7 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
       const manifest = await llmConfigService.getProviderManifest()
       const order = new Map(manifest.provider_order.map((id, index) => [id, index]))
       const codingAgents = manifest.providers
-        .filter(provider => provider.integration_kind === 'coding_agent' && !provider.deprecated
+        .filter(provider => provider.integration_kind === 'coding_agent'
           && (!allowedProviderIds || allowedProviderIds.includes(provider.id)))
         .sort((a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999))
       setProviders(codingAgents)
@@ -438,12 +431,6 @@ export default function CodingProvidersPanel({ isOpen, onClose, embedded = false
                   <div data-tour="provider-accounts">
                     <ProviderAccounts key={selectedProvider.id} provider={selectedProvider.id} providerLabel={codingProviderName(selectedProvider)} product={product} addRequest={accountSetup ? 1 + keyRequest : selectedProvider.id === 'pi-cli' ? keyRequest : 0} />
                   </div>
-
-                  {selectedProvider.deprecated && selectedProvider.deprecation_reason && (
-                    <div className="mb-5 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
-                      {selectedProvider.deprecation_reason}
-                    </div>
-                  )}
 
                   {guidedSession && guidedSession.provider === selectedProvider.id && (
                     <GuidedProviderTerminal

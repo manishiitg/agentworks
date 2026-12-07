@@ -110,6 +110,102 @@ func (ProviderSetupAction) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Title: "ProviderSetupAction", Type: "string", Enum: values}
 }
 
+// ProviderKind classifies whether a provider runs as a local CLI or an API service.
+type ProviderKind string
+
+const (
+	ProviderKindLocalCLI ProviderKind = "local_cli"
+	ProviderKindAPI      ProviderKind = "api"
+)
+
+func AllProviderKinds() []ProviderKind {
+	return []ProviderKind{
+		ProviderKindLocalCLI,
+		ProviderKindAPI,
+	}
+}
+
+func (ProviderKind) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllProviderKinds()))
+	for _, v := range AllProviderKinds() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{Title: "ProviderKind", Type: "string", Enum: values}
+}
+
+// ProviderIntegrationKind classifies a provider's role in the catalog.
+type ProviderIntegrationKind string
+
+const (
+	ProviderIntegrationKindCodingAgent   ProviderIntegrationKind = "coding_agent"
+	ProviderIntegrationKindAPIModel      ProviderIntegrationKind = "api_model"
+	ProviderIntegrationKindAudioProvider ProviderIntegrationKind = "audio_provider"
+)
+
+func AllProviderIntegrationKinds() []ProviderIntegrationKind {
+	return []ProviderIntegrationKind{
+		ProviderIntegrationKindCodingAgent,
+		ProviderIntegrationKindAPIModel,
+		ProviderIntegrationKindAudioProvider,
+	}
+}
+
+func (ProviderIntegrationKind) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllProviderIntegrationKinds()))
+	for _, v := range AllProviderIntegrationKinds() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{Title: "ProviderIntegrationKind", Type: "string", Enum: values}
+}
+
+// ModelSelectionMode describes whether a provider offers fixed tiers or dynamic model lists.
+type ModelSelectionMode string
+
+const (
+	ModelSelectionModeFixedTier ModelSelectionMode = "fixed_tier"
+	ModelSelectionModeDynamic   ModelSelectionMode = "dynamic"
+)
+
+func AllModelSelectionModes() []ModelSelectionMode {
+	return []ModelSelectionMode{
+		ModelSelectionModeFixedTier,
+		ModelSelectionModeDynamic,
+	}
+}
+
+func (ModelSelectionMode) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllModelSelectionModes()))
+	for _, v := range AllModelSelectionModes() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{Title: "ModelSelectionMode", Type: "string", Enum: values}
+}
+
+// CLIUpdateStatus compares an installed coding-agent CLI version against its certified floor.
+type CLIUpdateStatus string
+
+const (
+	CLIUpdateStatusSupported   CLIUpdateStatus = "supported"
+	CLIUpdateStatusUnsupported CLIUpdateStatus = "unsupported"
+	CLIUpdateStatusUnknown     CLIUpdateStatus = "unknown"
+)
+
+func AllCLIUpdateStatuses() []CLIUpdateStatus {
+	return []CLIUpdateStatus{
+		CLIUpdateStatusSupported,
+		CLIUpdateStatusUnsupported,
+		CLIUpdateStatusUnknown,
+	}
+}
+
+func (CLIUpdateStatus) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllCLIUpdateStatuses()))
+	for _, v := range AllCLIUpdateStatuses() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{Title: "CLIUpdateStatus", Type: "string", Enum: values}
+}
+
 // ProviderAvailableTo represents server account availability on the wire:
 // "all", "admins", or {"users": [...]}.
 type ProviderAvailableTo struct{}
@@ -275,6 +371,105 @@ type ByokModel struct {
 	Recommended   bool    `json:"recommended,omitempty"`
 }
 
+// ByokRequest is the request payload for /api/byok/{test-key,models,try-model}.
+type ByokRequest struct {
+	ConnectionID  string `json:"connection_id,omitempty"`
+	Service       string `json:"service,omitempty"`
+	Credential    string `json:"credential,omitempty"`
+	BaseURL       string `json:"base_url,omitempty"`
+	Model         string `json:"model,omitempty"`
+	WorkspacePath string `json:"workspace_path,omitempty"`
+}
+
+// ByokModelsResponse is the response payload for POST /api/byok/models.
+type ByokModelsResponse struct {
+	Models       []ByokModel `json:"models"`
+	DefaultModel string      `json:"default_model,omitempty"`
+}
+
+// ModelMetadata mirrors llmtypes.ModelMetadata on the HTTP wire.
+type ModelMetadata struct {
+	ModelID                         string             `json:"model_id"`
+	ModelName                       string             `json:"model_name"`
+	ContextWindow                   int                `json:"context_window"`
+	InputCostPer1MTokens            float64            `json:"input_cost_per_1m"`
+	OutputCostPer1MTokens           float64            `json:"output_cost_per_1m"`
+	ReasoningCostPer1MTokens        float64            `json:"reasoning_cost_per_1m"`
+	CachedInputCostPer1MTokens      float64            `json:"cached_input_cost_per_1m"`
+	CachedInputCostWritePer1MTokens float64            `json:"cached_input_cost_write_per_1m"`
+	LongContextThresholdTokens      int                `json:"long_context_threshold_tokens,omitempty"`
+	LongContextInputMultiplier      float64            `json:"long_context_input_multiplier,omitempty"`
+	LongContextOutputMultiplier     float64            `json:"long_context_output_multiplier,omitempty"`
+	CostPerImage                    float64            `json:"cost_per_image,omitempty"`
+	Provider                        string             `json:"provider"`
+	SupportsToolCalls               bool               `json:"supports_tool_calls"`
+	SupportsJSONMode                bool               `json:"supports_json_mode"`
+	SupportsThinkingLevel           bool               `json:"supports_thinking_level"`
+	ThinkingLevels                  []string           `json:"thinking_levels"`
+	SupportsReasoningEffort         bool               `json:"supports_reasoning_effort"`
+	ReasoningEffortLevels           []string           `json:"reasoning_effort_levels"`
+	SupportsThinkingBudget          bool               `json:"supports_thinking_budget"`
+	ModelSelectionMode              ModelSelectionMode `json:"model_selection_mode,omitempty"`
+}
+
+// GetModelMetadataResponse is the response for GET /api/llm-config/models/metadata.
+type GetModelMetadataResponse struct {
+	Models []*ModelMetadata `json:"models"`
+}
+
+// ProviderTierModelRef mirrors llm.CodingAgentTierModelRef on the HTTP wire.
+type ProviderTierModelRef struct {
+	Provider string         `json:"provider"`
+	ModelID  string         `json:"model_id"`
+	Options  map[string]any `json:"options,omitempty"`
+}
+
+// ProviderDefaultTierModels mirrors llm.CodingAgentDefaultTierModels on the HTTP wire.
+type ProviderDefaultTierModels struct {
+	Main   ProviderTierModelRef `json:"main"`
+	High   ProviderTierModelRef `json:"high"`
+	Medium ProviderTierModelRef `json:"medium"`
+	Low    ProviderTierModelRef `json:"low"`
+}
+
+// ProviderManifestEntry describes one discovered provider in GET /api/llm-config/providers.
+type ProviderManifestEntry struct {
+	ID                    string                     `json:"id"`
+	DisplayName           string                     `json:"display_name"`
+	Description           string                     `json:"description"`
+	Kind                  ProviderKind               `json:"kind"`
+	IntegrationKind       ProviderIntegrationKind    `json:"integration_kind"`
+	ModelSelectionMode    ModelSelectionMode         `json:"model_selection_mode"`
+	AuthDescription       string                     `json:"auth_description"`
+	RuntimeCommand        string                     `json:"runtime_command,omitempty"`
+	RuntimeAvailable      *bool                      `json:"runtime_available,omitempty"`
+	InstallCommand        string                     `json:"install_command,omitempty"`
+	InstallAvailable      bool                       `json:"install_available"`
+	InstalledVersion      string                     `json:"installed_version,omitempty"`
+	MinSupportedVersion   string                     `json:"min_supported_version,omitempty"`
+	UpdateStatus          CLIUpdateStatus            `json:"update_status,omitempty"`
+	AuthConfigured        bool                       `json:"auth_configured"`
+	AuthSource            string                     `json:"auth_source,omitempty"`
+	Usable                bool                       `json:"usable"`
+	SetupHint             string                     `json:"setup_hint,omitempty"`
+	RequiresAPIKey        bool                       `json:"requires_api_key"`
+	SupportsDynamicModels bool                       `json:"supports_dynamic_models"`
+	DefaultModelID        string                     `json:"default_model_id"`
+	DefaultTierModels     *ProviderDefaultTierModels `json:"default_tier_models,omitempty"`
+	Models                []*ModelMetadata           `json:"models"`
+	Capabilities          []string                   `json:"capabilities"`
+	CodingAgent           *ProviderCodingAgentInfo   `json:"coding_agent,omitempty"`
+	APIKeyEnv             string                     `json:"api_key_env,omitempty"`
+	APIKeyURL             string                     `json:"api_key_url,omitempty"`
+}
+
+// ProviderManifestResponse is the response for GET /api/llm-config/providers.
+type ProviderManifestResponse struct {
+	Providers        []ProviderManifestEntry        `json:"providers"`
+	IntegrationKinds map[string]IntegrationKindInfo `json:"integration_kinds"`
+	ProviderOrder    []string                       `json:"provider_order"`
+}
+
 type DynamicModelEntry struct {
 	ModelID       string  `json:"model_id"`
 	ModelName     string  `json:"model_name"`
@@ -382,6 +577,10 @@ type ProviderAccountsSchema struct {
 	ProviderAccountKind        ProviderAccountKind        `json:"provider_account_kind"`
 	ProviderAccountRelation    ProviderAccountRelation    `json:"provider_account_relation"`
 	ProviderSetupAction        ProviderSetupAction        `json:"provider_setup_action"`
+	ProviderKind               ProviderKind               `json:"provider_kind"`
+	ProviderIntegrationKind    ProviderIntegrationKind    `json:"provider_integration_kind"`
+	ModelSelectionMode         ModelSelectionMode         `json:"model_selection_mode"`
+	CLIUpdateStatus            CLIUpdateStatus            `json:"cli_update_status"`
 	ProviderAvailableTo        ProviderAvailableTo        `json:"provider_available_to"`
 	ProviderAccountSharing     ProviderAccountSharing     `json:"provider_account_sharing"`
 	ServerAccountAvailability  ServerAccountAvailability  `json:"server_account_availability"`
@@ -398,6 +597,14 @@ type ProviderAccountsSchema struct {
 	PromoteServerLoginResult   PromoteServerLoginResult   `json:"promote_server_login_result"`
 	ByokCheck                  ByokCheck                  `json:"byok_check"`
 	ByokModel                  ByokModel                  `json:"byok_model"`
+	ByokRequest                ByokRequest                `json:"byok_request"`
+	ByokModelsResponse         ByokModelsResponse         `json:"byok_models_response"`
+	ModelMetadata              ModelMetadata              `json:"model_metadata"`
+	GetModelMetadataResponse   GetModelMetadataResponse   `json:"get_model_metadata_response"`
+	ProviderTierModelRef       ProviderTierModelRef       `json:"provider_tier_model_ref"`
+	ProviderDefaultTierModels  ProviderDefaultTierModels  `json:"provider_default_tier_models"`
+	ProviderManifestEntry      ProviderManifestEntry      `json:"provider_manifest_entry"`
+	ProviderManifestResponse   ProviderManifestResponse   `json:"provider_manifest_response"`
 	DynamicModelEntry          DynamicModelEntry          `json:"dynamic_model_entry"`
 	DynamicModelsResponse      DynamicModelsResponse      `json:"dynamic_models_response"`
 	IntegrationKindInfo        IntegrationKindInfo        `json:"integration_kind_info"`

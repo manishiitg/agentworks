@@ -509,16 +509,7 @@ func tryByokModel(ctx context.Context, service byokService, key, modelID string)
 
 // byokRequestBody names either an account (its stored key and URL) or a
 // service, key and base URL being set up.
-type byokRequestBody struct {
-	ConnectionID string `json:"connection_id"`
-	Service      string `json:"service"`
-	Credential   string `json:"credential"`
-	BaseURL      string `json:"base_url"`
-	Model        string `json:"model"`
-	// WorkspacePath is where a shared account is being used, for its
-	// sharing rules.
-	WorkspacePath string `json:"workspace_path"`
-}
+type byokRequestBody = apicontract.ByokRequest
 
 // resolveByokRequest returns the service and key to use. A key is only ever
 // the caller's own: a stored one is used for its owner; someone the account
@@ -602,14 +593,14 @@ func (api *StreamingAPI) handleByok(w http.ResponseWriter, r *http.Request) {
 				for _, id := range record.AllowedModels {
 					models = append(models, byokModel{ModelID: id, ModelName: strings.TrimPrefix(id, service.ID+"/")})
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"models": models, "default_model": firstAllowed(record.AllowedModels)})
+				_ = json.NewEncoder(w).Encode(apicontract.ByokModelsResponse{Models: models, DefaultModel: firstAllowed(record.AllowedModels)})
 				return
 			}
 			w.WriteHeader(http.StatusBadGateway)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"models": models, "default_model": defaultByokModel(service, models)})
+		_ = json.NewEncoder(w).Encode(apicontract.ByokModelsResponse{Models: models, DefaultModel: defaultByokModel(service, models)})
 	default:
 		http.Error(w, "unknown action", http.StatusNotFound)
 	}

@@ -325,7 +325,7 @@ export const useLLMStore = create<LLMState>()(
           const knownProvider =
             !FRONTEND_DEPRECATED_PROVIDER_IDS.has(llm.provider) && (
               supportedProviders.includes(llm.provider) ||
-              providerManifest.some(provider => provider.id === llm.provider && !provider.deprecated)
+              providerManifest.some(provider => provider.id === llm.provider)
             )
           if (!knownProvider) {
             throw new Error(`Provider ${llm.provider} is not available as a published chat LLM`)
