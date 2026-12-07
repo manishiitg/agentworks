@@ -160,15 +160,18 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
   return { team, agent, reachable, line, state, hidden, summaries, privateLine, place, purpose, examples, workContext, person, provider, program }
 }
 
-/** The same one header line as a teammate's app agent (owner, 20 Nov; #6071): back, the agent, where and its state.
- * Identity only: Fork and Ask to pair sit at the box. */
-export function TerminalConversationHeader({ selection, close }: { selection: TerminalConversationSelection; close: () => void }) {
+/** The same one header line as the app agents' (owner, 20 Nov; #6071): the agent, where and its state. Your own native
+ * chat opens in place like your app agents, so it starts with the project name as theirs does, with no back arrow
+ * (#6242); a teammate's agent keeps the back arrow its app chats have. Identity only: Fork and Ask to pair sit at the box. */
+export function TerminalConversationHeader({ selection, close, projectName }: { selection: TerminalConversationSelection; close: () => void; projectName?: string }) {
   const { agent, state, hidden, summaries, place, line, purpose, workContext, provider, program } = useNativeIdentity(selection)
   const name = agent?.name || selection.agent.name
   // A native chat names its app (owner, 7 Dec mockup): its icon before the name, "Codex · this Mac · Working".
   const native = selection.kind === 'terminal'
   return <div data-agent-header className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-    <button type="button" aria-label="Back to app chat" onClick={close} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted"><ArrowLeft className="h-4 w-4" /></button>
+    {selection.owner
+      ? projectName && <><span data-project-title title={projectName} className="min-w-0 max-w-28 shrink-0 truncate px-1 font-semibold text-muted-foreground md:max-w-40">{projectName}</span><span aria-hidden="true" className="shrink-0 text-muted-foreground/60">›</span></>
+      : <button type="button" aria-label="Back to app chat" onClick={close} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted"><ArrowLeft className="h-4 w-4" /></button>}
     <span className="flex min-w-0 flex-col">
       <span className="flex min-w-0 items-center gap-2">
         {native && program && <CodingCliIcon provider={program} label={provider || undefined} />}

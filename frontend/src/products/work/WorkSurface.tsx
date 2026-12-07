@@ -3,9 +3,8 @@ import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { takeQueuedTeammateAgent } from './openTeammateAgent'
 import { hasQueuedWorkSession, takeQueuedWorkSession } from './queuedWorkSession'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
-import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { TerminalConversation, TerminalConversationHeader } from './TerminalConversation'
-import { closeTerminalConversation, useTerminalConversationSelection } from './terminalConversationSelection'
+import { closeTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
 import { AgentRemovalDialog } from '../../components/chat/AgentRemovalDialog'
 import { openCrewMacFoldersEvent } from '../../components/chat/ChatModeMenu'
 import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
@@ -1588,8 +1587,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const adminPage = useAppStore(state => state.adminPage)
   const activeSessionId = useChatStore(state => tabId ? state.chatTabs[tabId]?.sessionId : undefined)
   const teammateIdentity = useTeammateChatIdentity(tabId)
-  const terminalSelection = useTerminalConversationSelection(state => state.selection)
-  const terminalConversation = terminalSelection && selected && terminalSelection.projectId === selected.id && terminalSelection.identity === captureChatIdentity() && terminalSelection.workspace === getRawActiveWorkspaceId() ? terminalSelection : undefined
+  const terminalConversation = useShownTerminalConversation(selected?.id)
   useEffect(() => { if (terminalConversation) openChatPane() }, [terminalConversation, openChatPane])
   const openAgentName = useCrewAgentsStore(state => (tabId ? state.agents.find(agent => agent.tabId === tabId)?.name : undefined))
   // A worker: what you type goes to it directly (it then asks you, not its parent), so the box says whom it works for (owner, 4 Dec).
@@ -2267,7 +2265,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
           ) : (() => {
             const mobileCompanionActive = isMobile && !isShared && !terminalConversation && Boolean(selected) && (panelHidden || mobilePane === 'chat')
             const projectDisplayName = selected.title.trim() || product.noun
-            const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} header={terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : undefined} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
+            const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} header={terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} /> : undefined} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
             const rawChatContent = (
               <>
                 {terminalConversation ? <TerminalConversation key={`${terminalConversation.identity}:${terminalConversation.target.connection}:${terminalConversation.target.project}:${terminalConversation.agent.id}`} selection={terminalConversation} /> : tabId ? (

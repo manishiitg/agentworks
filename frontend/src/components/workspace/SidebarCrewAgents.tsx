@@ -13,6 +13,7 @@ import { hasActiveSessionWork } from '../../utils/activitySessions'
 import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
 import { agentSetupForTab, teamAgentFor, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
 import { openTeammateAgent } from '../../products/work/openTeammateAgent'
+import { closeTerminalConversation, useShownTerminalConversation } from '../../products/work/terminalConversationSelection'
 import { groupNames, useAgentGroups, useAgentGroupsStore } from './agentGroups'
 import { moveSidebarRow, sidebarAgentId, sidebarGroupId, sidebarRowsInOrder, useSidebarAgentOrder } from './sidebarAgentOrder'
 
@@ -173,9 +174,11 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       sessionId: tab?.sessionId,
     }
   }))
+  // A native or hidden chat shown in the chat area is the selected row; no app agent row is then (#6242).
+  const nativeShown = Boolean(useShownTerminalConversation(isSelectedProject ? projectId : undefined, connectionId))
   // Match active chat reliably across live tabs, duplicate tabs, and loaded-mode transitions (#6184).
   const isAgentActive = (agent: CrewAgentRow): boolean => {
-    if (!isSelectedProject || !activeTab.tabId) return false
+    if (!isSelectedProject || !activeTab.tabId || nativeShown) return false
     if (editable && agent.tabId === activeTab.tabId) return true
     if (activeTab.projectId && activeTab.projectId !== projectId) return false
     if (agent.key && activeTab.key && agent.key === activeTab.key) return true
@@ -818,7 +821,7 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
     <div className="flex min-w-0 items-center">
       <div className="relative min-w-0 flex-1">
         <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} forwardAt={forwardAt} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
-          place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} containsActive={containsActive} embedded nested={nested} grip={reordering && !!dragKey} onClick={() => onSelect(agent.tabId)} />
+          place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} containsActive={containsActive} embedded nested={nested} grip={reordering && !!dragKey} onClick={() => { closeTerminalConversation(); onSelect(agent.tabId) }} />
         {activeDrag && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
           className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
           {dropState.mode === 'nest' ? (draggingGroup ? 'Move group here' : 'Make sub-chat') : (dropState.reason || 'Can’t drop')}
