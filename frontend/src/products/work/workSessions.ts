@@ -44,7 +44,7 @@ export async function loadWorkSessions(product: ProjectProductConfig = CREW_PROD
 }
 
 export async function createWorkSession(title: string, description: string, product: ProjectProductConfig = CREW_PRODUCT, runsOn?: WorkLLMSelection, rootPath?: string, firstMessage?: string, connection?: string): Promise<WorkSession> {
-  // On a server (#4491) the server picks the model unless the person chose one (SSH machines, #6237).
+  // On a server (#4491) the server picks the model unless the person chose one (SSH machines, #6258).
   if (connection) {
     const llmConfig = runsOn?.provider && runsOn.modelId ? workLLMConfigFromSelection(runsOn) : undefined
     const project = await createProductProject({

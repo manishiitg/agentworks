@@ -24,6 +24,8 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 		ProjectID  string `json:"project_id"`
 		ID         string `json:"id"`
 		RecentOnly bool   `json:"recent_only"`
+		// From: another folder on this Mac whose chat to bring in, instead of the project's own (#6258).
+		From string `json:"from"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(r.Body, maxAgentProfileRequestBytes))
 	decoder.DisallowUnknownFields()
@@ -35,7 +37,11 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 	if !ok {
 		return
 	}
-	sessions, _, err := api.localCrewNativeSessions(r, crew, roots.Files, roots.Owner)
+	folder, ok := chatImportFolder(w, r, input.ProjectID, roots.Files, input.From)
+	if !ok {
+		return
+	}
+	sessions, _, err := api.chatImportSessions(r, crew, roots, folder)
 	if err != nil {
 		externalError(w, 503, "sessions_unavailable", "Your local conversations could not be checked. Try again.")
 		return
@@ -158,7 +164,7 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 		} else if selected.Provider == "cursor-cli" {
 			runtime, err = api.continueLocalCursorRuntime(r, roots, conversation, *selected, model)
 		} else {
-			runtime, err = api.copyLocalNativeRuntime(r, roots, conversation, *selected, model)
+			runtime, err = api.copyLocalNativeRuntime(r, roots, folder, conversation, *selected, model)
 		}
 		if err != nil {
 			externalError(w, 422, "resume_unavailable", err.Error())
@@ -185,7 +191,7 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 		if runtime != nil {
 			native = runtime.ExternalSessionID
 		}
-		log.Printf("[LOCAL_PROJECT] project=%s action=continue provider=%s source_native=%s native=%s session=%s account=%s recent_only=%t messages=%d", roots.ID, selected.Provider, selected.NativeID, native, conversation.SessionID, selected.Source.ConnectionID, input.RecentOnly, len(history))
+		log.Printf("[LOCAL_PROJECT] project=%s action=continue provider=%s source_native=%s native=%s session=%s account=%s recent_only=%t messages=%d other_folder=%t", roots.ID, selected.Provider, selected.NativeID, native, conversation.SessionID, selected.Source.ConnectionID, input.RecentOnly, len(history), filepath.Clean(folder) != filepath.Clean(roots.Files))
 	}
 	next := localHistoryNotice(input.RecentOnly)
 	if selected.Provider == "cursor-cli" && !input.RecentOnly {
@@ -196,8 +202,12 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 
 // Preview uses the same owner/account/folder admission as importing. The caller
 // supplies an opaque list key, never a native path or another user's identity.
-func (api *StreamingAPI) previewLocalProjectSession(w http.ResponseWriter, r *http.Request, crew crewProjectBinding, root, owner string) {
-	sessions, _, err := api.localCrewNativeSessions(r, crew, root, owner)
+func (api *StreamingAPI) previewLocalProjectSession(w http.ResponseWriter, r *http.Request, crew crewProjectBinding, roots crewroot.Roots) {
+	folder, ok := chatImportFolder(w, r, crew.Binding.ResourceID, roots.Files, r.URL.Query().Get("from"))
+	if !ok {
+		return
+	}
+	sessions, _, err := api.chatImportSessions(r, crew, roots, folder)
 	if err != nil {
 		externalError(w, 503, "sessions_unavailable", "Your local conversations could not be checked. Try again.")
 		return
@@ -270,7 +280,7 @@ func localProjectRecognitionAction(api *StreamingAPI, w http.ResponseWriter, r *
 	api.handleLocalProject(w, request)
 }
 
-func (api *StreamingAPI) copyLocalNativeRuntime(r *http.Request, roots crewroot.Roots, conversation ProductConversationRecord, selected localProjectNativeSession, model string) (*ChatHistoryAgentRuntime, error) {
+func (api *StreamingAPI) copyLocalNativeRuntime(r *http.Request, roots crewroot.Roots, sourceFolder string, conversation ProductConversationRecord, selected localProjectNativeSession, model string) (*ChatHistoryAgentRuntime, error) {
 	staging, err := os.MkdirTemp(roots.Private, "local-chat-fork-")
 	if err != nil {
 		return nil, err
@@ -280,7 +290,7 @@ func (api *StreamingAPI) copyLocalNativeRuntime(r *http.Request, roots crewroot.
 	if selected.Provider == "codex-cli" {
 		transport = "app-server"
 	}
-	bundle, err := sessiontransfer.ExportJSONL(selected.Provider, transport, filepath.Dir(selected.Source.Root), roots.Files, selected.NativeID, filepath.Join(staging, "source"))
+	bundle, err := sessiontransfer.ExportJSONL(selected.Provider, transport, filepath.Dir(selected.Source.Root), sourceFolder, selected.NativeID, filepath.Join(staging, "source"))
 	if err != nil {
 		return nil, err
 	}
@@ -331,4 +341,33 @@ func localHistoryNotice(recentOnly bool) string {
 		return "Recent messages imported into a new chat. Older context remains in the original chat."
 	}
 	return "Showing recent messages. Your agent keeps the original conversation context in its separate copy."
+}
+
+// chatImportFolder is the folder whose chats are listed and brought in: the project's own, or another folder on this
+// Mac the person picked in the app (#6258).
+func chatImportFolder(w http.ResponseWriter, r *http.Request, projectID, own, from string) (string, bool) {
+	from = strings.TrimSpace(from)
+	if from == "" || filepath.Clean(from) == filepath.Clean(own) {
+		return own, true
+	}
+	if !otherFolderAllowed(w, GetUserFromContext(r.Context()), "LOCAL_PROJECT", projectID, from, "Bringing in a chat from another folder is done in the AgentWorks app: Continue a chat from this Mac, then Use another folder.") {
+		return "", false
+	}
+	return from, true
+}
+
+// chatImportSessions lists the folder's chats. From another folder, Cursor chats are left out: Cursor keeps a chat in
+// its own folder and can only continue it there, while Claude and Codex chats are copied into this project.
+func (api *StreamingAPI) chatImportSessions(r *http.Request, crew crewProjectBinding, roots crewroot.Roots, folder string) ([]localProjectNativeSession, bool, error) {
+	sessions, partial, err := api.localCrewNativeSessions(r, crew, folder, roots.Owner)
+	if err != nil || filepath.Clean(folder) == filepath.Clean(roots.Files) {
+		return sessions, partial, err
+	}
+	kept := sessions[:0]
+	for _, session := range sessions {
+		if session.Provider != "cursor-cli" {
+			kept = append(kept, session)
+		}
+	}
+	return kept, partial, nil
 }

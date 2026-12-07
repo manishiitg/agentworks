@@ -19,7 +19,7 @@ export type StartFolder = string | undefined
  * with no dialog; the first message creates the project (named by the server) and its first chat. A project with no
  * chats shows the same page with its own folder and model.
  */
-/** A server or SSH machine this Mac app is connected to: a new project can be made there instead (#4491, #6237). */
+/** A server or SSH machine this Mac app is connected to: a new project can be made there instead (#4491, #6258). */
 export type StartServer = {
   id: string
   name: string
