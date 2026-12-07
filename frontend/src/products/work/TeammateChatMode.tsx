@@ -69,9 +69,11 @@ export function ModeDot({ mode, className }: { mode: TeammateChatMode; className
 
 /** The coloured strip above a teammate chat's box: bold mode sentence, plain explanation, actions on the right. */
 export function ModeStrip({ mode, title, children, actions }: { mode: TeammateChatMode; title: string; children?: ReactNode; actions?: ReactNode }) {
- return <div data-testid="teammate-mode-strip" data-mode={mode} className={cn('mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] text-foreground', TONE[mode].strip)}>
+ // One line (owner, 7 Dec): the sentence is cut to fit; hovering shows all of it.
+ const detail = Array.isArray(children) ? children.filter(part => typeof part === 'string' || typeof part === 'number').join('') : typeof children === 'string' ? children : ''
+ return <div data-testid="teammate-mode-strip" data-mode={mode} className={cn('mb-1.5 flex items-center gap-2 rounded-lg border px-2.5 py-1 text-[11.5px] text-foreground', TONE[mode].strip)}>
   <ModeIcon mode={mode} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-  <span className="min-w-0 flex-1"><strong className="font-semibold">{title}</strong>{children && <span className="text-muted-foreground"> {children}</span>}</span>
+  <span className="min-w-0 flex-1 truncate" title={detail ? `${title} ${detail}` : title}><strong className="font-semibold">{title}</strong>{children && <span className="text-muted-foreground"> {children}</span>}</span>
   {actions && <span className="flex shrink-0 items-center gap-0.5">{actions}</span>}
  </div>
 }

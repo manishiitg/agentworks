@@ -268,6 +268,7 @@ function TeamPairComposer({
  }, [joined, target.project, target.connection, agentId, startedAt])
  useLayoutEffect(() => { if (inputRef.current) resizeChatComposerTextarea(inputRef.current, true) }, [draft])
 
+ const offlineNotifiedRef = useRef(false)
  const handlePairFailure = useCallback((cause: unknown) => {
   const failure = teamFailure(cause)
   if (PAIR_ENDED_CODES.has(failure.code)) {
@@ -275,9 +276,12 @@ function TeamPairComposer({
    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, project: target.localProject || target.project } }))
    return true
   }
-  if (failure.code === 'mac_offline' && typeof window !== 'undefined') {
+  // Refresh the Team once when the owner's Mac goes offline, not on every queue poll (review, 7 Dec).
+  const offline = failure.code === 'mac_offline'
+  if (offline && !offlineNotifiedRef.current && typeof window !== 'undefined') {
    window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, project: target.localProject || target.project } }))
   }
+  offlineNotifiedRef.current = offline
   return false
  }, [target.localProject, target.project])
 
@@ -289,7 +293,7 @@ function TeamPairComposer({
   const reqId = ++queueReqRef.current
   const identity = captureChatIdentity()
   void crewPairQueue(target, agentId)
-   .then(res => { if (queueReqRef.current === reqId && isChatIdentityCurrent(identity)) setQueued(res.messages || []) })
+   .then(res => { if (queueReqRef.current === reqId && isChatIdentityCurrent(identity)) { offlineNotifiedRef.current = false; setQueued(res.messages || []) } })
    .catch(cause => { if (queueReqRef.current === reqId && isChatIdentityCurrent(identity)) handlePairFailure(cause) })
    .finally(() => { queueInFlightRef.current = false })
  }, [target.project, target.connection, agentId, handlePairFailure])

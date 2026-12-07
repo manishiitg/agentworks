@@ -170,7 +170,8 @@ it('shows the top-bar Pairing Join pill, multi-session popover, and one-time Joi
   expect(f.openProject).not.toHaveBeenCalled()
   expect(f.openTeammate).toHaveBeenCalledWith('crew','crew:chat:pair-1','peer')
   expect(host.querySelector('[aria-label="Join Alex\'s Checkout refactor"]')).toBeNull()
-  expect(f.pairManage).toHaveBeenCalledWith({project:'crew',connection:undefined},{agent_id:'pair-1',action:'join'})
+  // The teammate chat view records the join when it opens; the top bar never writes it (review, 7 Dec).
+  expect(f.pairManage).not.toHaveBeenCalled()
 
   // Transient offline flicker + reconnect must NOT re-show the "started pairing" toast for already-accepted sessions (#6031).
   f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[],idle:[],needs:[]}]}]}})
