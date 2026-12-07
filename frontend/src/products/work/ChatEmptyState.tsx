@@ -66,7 +66,7 @@ export function ChatEmptyState({ tabId, canImportChat = false }: { tabId?: strin
   </div>
   return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto p-6 text-sm">
     {setup.sheet}
-    <h2 className="text-center font-serif text-2xl text-foreground">What should this agent do?</h2>
+    <h2 className="text-center text-xl font-medium text-foreground">What should this agent do?</h2>
     <div className="w-full max-w-sm rounded-xl border border-border bg-background p-1.5 text-left shadow-sm" aria-label="Other ways to start">
       {options.map(entry => <button key={entry.key} type="button" data-testid={entry.testId} onClick={entry.run} className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <entry.icon className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0">{entry.label}<span className="block text-xs text-muted-foreground">{entry.line}</span></span></button>)}
