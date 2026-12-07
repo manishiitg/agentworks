@@ -90,7 +90,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   const rowTone = active
     ? sidebarSelectedRowClass
     : containsActive
-      ? `${sidebarContainsActiveRowClass} hover:bg-primary/[0.12]`
+      ? `${sidebarContainsActiveRowClass} hover:bg-card`
       : nested
         ? 'text-muted-foreground hover:bg-muted hover:text-foreground'
         : 'text-foreground/90 hover:bg-muted hover:text-foreground'
@@ -99,7 +99,6 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}
     {/* Every row keeps one clean left text spine (#6103): status, pair and worker marks live in the right-hand column. */}
     <span className="block min-w-0 truncate">{name}</span>
-    {(active || containsActive) && <span aria-hidden="true" data-sidebar-active-bar={active ? 'active' : 'ancestor'} className={`pointer-events-none absolute left-[1px] w-[2.5px] rounded-full ${nested ? 'inset-y-1' : 'inset-y-1.5'} ${active ? 'bg-primary' : 'bg-primary/55'}`} />}
     {/* Where it runs (owner, 15 Nov); terminal sessions keep their program mark. */}
     <AgentPlaceMark place={place} />
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}

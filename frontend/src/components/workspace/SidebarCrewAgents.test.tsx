@@ -688,7 +688,7 @@ it('folds inactive fork trees by default while auto-expanding the parent of the 
   expect(host.textContent).not.toContain('Active child')
   const foldedParent = host.querySelector('[data-id="crew:chat:p1"]')!
   expect(foldedParent.getAttribute('data-contains-active')).toBe('true')
-  expect(foldedParent.querySelector('[data-sidebar-active-bar="ancestor"]')).toBeTruthy()
+  expect(foldedParent.className).toContain('bg-card/70')
  } finally {
   f.active = 'a'
   f.extra = []
@@ -722,8 +722,9 @@ it('keeps active selection visible in loaded mode for the selected project and m
 
   // When selected=true (open project in loaded mode), matching by key/session highlights the active row.
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" selected loaded={loaded} />))
-  expect(host.querySelector('[aria-current="page"]')?.textContent).toBe('Two')
-  expect(host.querySelector('[aria-current="page"] [data-sidebar-active-bar="active"]')).toBeTruthy()
+  const activeLoadedRow = host.querySelector('[aria-current="page"]')!
+  expect(activeLoadedRow.textContent).toBe('Two')
+  expect(activeLoadedRow.className).toContain('bg-card')
 
   // When the active chat lives inside a collapsed Archived section, the Archived toggle shows an active cue.
   f.hidden = new Set(['b'])
@@ -731,7 +732,7 @@ it('keeps active selection visible in loaded mode for the selected project and m
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" selected />))
   const archivedBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('Archived ·'))!
   expect(archivedBtn.getAttribute('data-contains-active')).toBe('true')
-  expect(archivedBtn.querySelector('[data-sidebar-active-bar="ancestor"]')).toBeTruthy()
+  expect(archivedBtn.className).toContain('bg-card/70')
  } finally {
   f.active = 'a'
   f.chatTabsExtra = {}

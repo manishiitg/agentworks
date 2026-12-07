@@ -38,9 +38,8 @@ function SidebarHiddenAgents({ count, expanded, hasActive = false, onToggle, chi
   if (!count) return null
   const highlightCollapsed = !expanded && hasActive
   return <>
-    <button type="button" aria-expanded={expanded} data-contains-active={highlightCollapsed ? 'true' : undefined} onClick={onToggle} className={`${sidebarAgentDisclosureClass} ${highlightCollapsed ? `${sidebarContainsActiveRowClass} hover:bg-primary/[0.12]` : ''}`}>
+    <button type="button" aria-expanded={expanded} data-contains-active={highlightCollapsed ? 'true' : undefined} onClick={onToggle} className={`${sidebarAgentDisclosureClass} ${highlightCollapsed ? `${sidebarContainsActiveRowClass} hover:bg-card` : ''}`}>
       <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${expanded ? 'rotate-90' : ''}`} />Archived · {count}
-      {highlightCollapsed && <span aria-hidden="true" data-sidebar-active-bar="ancestor" className="pointer-events-none absolute inset-y-1 left-[1px] w-[2.5px] rounded-full bg-primary/55" />}
     </button>
     {expanded && <div role="group" aria-label="Archived agents">{children}</div>}
   </>
