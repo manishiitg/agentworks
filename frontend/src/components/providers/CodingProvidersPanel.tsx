@@ -104,13 +104,14 @@ function StatusBadge({ provider }: { provider: ProviderManifestEntry }) {
  *  (alone when this Mac is not signed in, beside the ✓ when it is). */
 function ProviderListStatus({ provider, viaServer = false }: { provider: ProviderManifestEntry; viaServer?: boolean }) {
   const status = providerStatus(provider)
-  // A program not installed on this Mac cannot run here even with a server's account: keep its warning.
+  const machine = desktopLabels()
+  // A program not installed on this computer cannot run here even with a server's account: keep its warning.
   if (viaServer && provider.runtime_available !== false) {
     const local = status === 'ready'
     return (
       <span className="inline-flex shrink-0 items-center gap-0.5 text-emerald-500 dark:text-emerald-400"
-        title={local ? 'Works on this Mac, and a server\'s company account is available' : 'Works through a server\'s company account'}
-        aria-label={local ? `${provider.display_name} works on this Mac and through a server` : `${provider.display_name} works through a server`}>
+        title={local ? `Works on ${machine.thisComputer}, and a server's company account is available` : "Works through a server's company account"}
+        aria-label={local ? `${provider.display_name} works on ${machine.thisComputer} and through a server` : `${provider.display_name} works through a server`}>
         {local && <CheckCircle2 className="h-4 w-4" />}
         <Server className={local ? 'h-3 w-3' : 'h-4 w-4'} />
       </span>

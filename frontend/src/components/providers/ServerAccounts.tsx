@@ -9,14 +9,23 @@ import { SharingFields, sharingSummary } from './SharingEditor'
 import { providerApiErrorText, type ProviderAccountSharing, type ProviderConnection, type ProviderSetupSession, type ProviderShareTargets } from '../../services/llm-config-api'
 import { serverAccounts } from '../../services/serverAccounts'
 import type { DesktopConnection } from '../../services/desktopConnections'
+import { desktopLabels } from '../../utils/desktopPlatform'
 
 const BROWSER_SIGN_IN = new Set(['claude-code', 'codex-cli', 'cursor-cli', 'muse-cli', 'agy-cli'])
 // What to paste for each program, and where to get it.
-const KEY_HELP: Record<string, { label: string; hint: string }> = {
-  'claude-code': { label: 'Claude token', hint: 'On your Mac run "claude setup-token" and paste what it prints. Uses your Claude plan.' },
-  'cursor-cli': { label: 'Cursor API key', hint: 'cursor.com → Settings → API keys. Billed to that Cursor account.' },
-  'codex-cli': { label: 'OpenAI API key', hint: 'platform.openai.com → API keys. Billed per use.' },
-  'agy-cli': { label: 'Gemini API key', hint: 'aistudio.google.com → Get API key.' },
+function keyHelpFor(provider: string, yourComputer: string): { label: string; hint: string } {
+  switch (provider) {
+    case 'claude-code':
+      return { label: 'Claude token', hint: `On ${yourComputer} run "claude setup-token" and paste what it prints. Uses your Claude plan.` }
+    case 'cursor-cli':
+      return { label: 'Cursor API key', hint: 'cursor.com → Settings → API keys. Billed to that Cursor account.' }
+    case 'codex-cli':
+      return { label: 'OpenAI API key', hint: 'platform.openai.com → API keys. Billed per use.' }
+    case 'agy-cli':
+      return { label: 'Gemini API key', hint: 'aistudio.google.com → Get API key.' }
+    default:
+      return { label: 'API key', hint: '' }
+  }
 }
 const inputClass = 'mt-1.5 block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary'
 const linkClass = 'font-medium text-primary hover:underline disabled:opacity-50'
@@ -99,7 +108,8 @@ export function AddOnServerForm({ server, provider, providerLabel, macCopy, onSa
   onSaved: () => void
   onCancel: () => void
 }) {
-  const keyHelp = KEY_HELP[provider] ?? { label: 'API key', hint: '' }
+  const machine = desktopLabels()
+  const keyHelp = keyHelpFor(provider, machine.yourComputer)
   const program = useServerProgram(server.id, provider, 0)
   const [how, setHow] = useState<'key' | 'browser' | 'mac'>('key')
   const [name, setName] = useState('')
@@ -137,7 +147,7 @@ export function AddOnServerForm({ server, provider, providerLabel, macCopy, onSa
   return (
     <form className="space-y-4" onSubmit={event => { event.preventDefault(); void save() }}>
       {signedInAs && <p className="text-xs text-muted-foreground">You're signed in to {server.name} as {signedInAs}.</p>}
-      {program === 'unavailable' && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">Can't reach {server.name} right now. Your other connections still work. Try again in a moment, or add it to this Mac for now.</p>}
+      {program === 'unavailable' && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">Can't reach {server.name} right now. Your other connections still work. Try again in a moment, or add it to {machine.thisComputer} for now.</p>}
       {ready && !program.ownAllowed && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">{server.name} doesn't allow your own {providerLabel} accounts right now; an admin there turned them off. Use {server.name}'s company account, or ask an admin there to allow your own accounts.</p>}
       <div className="space-y-1.5"><p className="text-xs font-medium text-foreground">How</p><Segmented label="How" value={how} options={hows} onChange={value => { setHow(value); setError(null) }} disabled={busy} /></div>
       {how !== 'mac' && <label className="block text-xs font-medium text-foreground">Account name<input maxLength={120} placeholder={`e.g. My ${providerLabel}`} value={name} onChange={event => setName(event.target.value)} className={inputClass} /></label>}

@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import SettingsAiAccounts from './SettingsAiAccounts'
 
-const f = vi.hoisted(() => ({ manifest: vi.fn(), accounts: vi.fn(), status: vi.fn(), update: vi.fn() }))
+const f = vi.hoisted(() => ({ manifest: vi.fn(), accounts: vi.fn(), status: vi.fn(), update: vi.fn(), startSetup: vi.fn(), connections: [] as { id: string; name: string }[] }))
 vi.mock('../../services/llm-config-api', async importOriginal => ({
   ...await importOriginal<typeof import('../../services/llm-config-api')>(),
   llmConfigService: {
@@ -12,13 +12,17 @@ vi.mock('../../services/llm-config-api', async importOriginal => ({
     getProviderConnections: f.accounts,
     getProviderAccountStatus: f.status,
     updateProviderConnection: f.update,
+    startProviderSetup: f.startSetup,
     getProviderModels: async () => ({ models: [] }),
   },
 }))
 vi.mock('../../stores/useConnectedWorkStore', () => ({
   hasDesktopConnections: () => false,
   locationApiBase: () => '',
-  useConnectedWorkStore: (select: (s: unknown) => unknown) => select({ connections: [] }),
+  useConnectedWorkStore: Object.assign(
+    (select: (s: unknown) => unknown) => select({ connections: f.connections }),
+    { getState: () => ({ refresh: vi.fn().mockResolvedValue(undefined) }) },
+  ),
 }))
 vi.mock('./CodingProvidersPanel', () => ({
   default: ({ initialProviderId, accountSetup }: { initialProviderId: string; accountSetup?: boolean }) => (
@@ -30,11 +34,14 @@ const host = document.createElement('div'); document.body.append(host)
 const root = createRoot(host)
 afterEach(() => {
   act(() => root.render(null))
+  delete (window as { electronAPI?: unknown }).electronAPI
+  f.connections = []
   vi.restoreAllMocks()
   f.accounts.mockReset()
   f.manifest.mockReset()
   f.status.mockReset()
   f.update.mockReset()
+  f.startSetup.mockReset()
 })
 
 // PLAT-746 & #4846: share one inventory, hide untouched server placeholders,
@@ -86,4 +93,63 @@ it('shares one inventory, hides unconfigured placeholders, opens Manage drawer a
   expect(cursor).toBeTruthy()
   await act(async () => cursor.click())
   expect(host.querySelector('[data-provider="cursor-cli"][data-setup="true"]')).toBeTruthy()
+})
+
+// #6169: On Windows local desktop, company-lent accounts whose local CLI is missing must
+// not report "All accounts ready" or "Ready", must expose install guidance/actions, and
+// local server-scoped accounts must use "This PC" rather than hardcoded "This Mac".
+it('flags missing local CLIs on Windows desktop and replaces This Mac with This PC', async () => {
+  ;(window as { electronAPI?: unknown }).electronAPI = {
+    platform: 'win32',
+    getDesktopConnection: () => 'local',
+  }
+  f.connections = [{ id: 'srv-1', name: 'Company Server' }]
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ accounts: [] }), { status: 200 }))
+  f.manifest.mockResolvedValue({
+    provider_order: ['claude-code', 'codex-cli', 'muse-cli', 'pi-cli'],
+    providers: [
+      { id: 'claude-code', display_name: 'Claude Code', integration_kind: 'coding_agent', runtime_available: true, install_available: true },
+      { id: 'codex-cli', display_name: 'Codex', integration_kind: 'coding_agent', runtime_available: false, install_available: true, install_command: 'npm install -g @openai/codex' },
+      { id: 'muse-cli', display_name: 'Muse', integration_kind: 'coding_agent', runtime_available: false, install_available: false, install_command: 'irm https://example.com/install.ps1 | iex' },
+      { id: 'pi-cli', display_name: 'Pi', integration_kind: 'coding_agent', runtime_available: true, install_available: true },
+    ],
+  })
+  f.accounts.mockResolvedValue([
+    { id: 'via:srv-1:claude-code', provider: 'claude-code', display_name: 'Company Server · Claude Code (company)', scope: 'global', relation: 'server', configured: true, via_connection: 'srv-1', can_manage: false },
+    { id: 'via:srv-1:codex-cli', provider: 'codex-cli', display_name: 'Company Server · Codex (company)', scope: 'global', relation: 'server', configured: true, via_connection: 'srv-1', can_manage: false },
+    { id: 'via:srv-1:muse-cli', provider: 'muse-cli', display_name: 'Company Server · Muse (company)', scope: 'global', relation: 'server', configured: true, via_connection: 'srv-1', can_manage: false },
+    { id: 'global:pi-cli', provider: 'pi-cli', scope: 'global', relation: 'server', configured: true, can_manage: true },
+  ])
+  f.status.mockResolvedValue({ state: 'signed_in' })
+
+  await act(async () => root.render(<SettingsAiAccounts />))
+
+  // Banner must flag the two missing local CLIs instead of claiming All accounts ready
+  expect(host.textContent).not.toContain('All accounts ready')
+  expect(host.textContent).toContain('Needs attention (2)')
+  expect(host.textContent).toContain('Install now')
+  expect(host.textContent).toContain('View install steps')
+
+  // Local Pi account must say "This PC", never "This Mac"
+  expect(host.textContent).toContain('Pi (This PC)')
+  expect(host.textContent).not.toContain('This Mac')
+  expect(host.textContent).not.toContain('this Mac')
+
+  // Row statuses reflect backend runtime_available honestly
+  const claudeRow = host.querySelector('[data-id="via:srv-1:claude-code"]')!
+  const museRow = host.querySelector('[data-id="via:srv-1:muse-cli"]')!
+  expect(claudeRow.getAttribute('data-status')).toBe('ready')
+  expect(museRow.getAttribute('data-status')).toBe('cli-missing')
+  expect(museRow.textContent).toContain('Online only')
+  expect(museRow.textContent).toContain('Install CLI for this PC')
+
+  // Clicking View install steps opens Muse setup; opening Muse drawer shows the PowerShell command
+  const museViewBtn = [...museRow.querySelectorAll('button')].find(button => button.textContent === 'View')!
+  await act(async () => museViewBtn.click())
+  const drawer = document.querySelector('aside[role="dialog"]')!
+  expect(drawer).toBeTruthy()
+  expect(drawer.textContent).toContain('Muse is not installed on this PC')
+  expect(drawer.textContent).toContain('PowerShell')
+  expect(drawer.textContent).toContain('irm https://example.com/install.ps1 | iex')
+  expect(drawer.textContent).not.toContain('this Mac')
 })
