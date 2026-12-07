@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, Check, ChevronDown, Cloud, Folder, Laptop, Loader2, MessageSquare, Sparkles } from 'lucide-react'
 import { FolderChoice, folderName, type FolderChoiceValue } from './FolderChoice'
+import { NewProjectModelChip } from './NewProjectModelChip'
+import type { RunsOnSelection } from './RunsOnPicker'
 import api, { agentApi } from '../../services/api'
 import { ChatComposerSendButton } from '../../components/chat/ChatComposer'
 import { TID } from '../../testids'
@@ -32,7 +34,7 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   servers?: StartServer[]
   submitting?: boolean
   error?: string | null
-  onSend: (text: string, folder: StartFolder, server?: StartServer) => void
+  onSend: (text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection) => void
   /** Mode new: called with the chosen folder, and offered only once one is chosen (owner, 28 Nov). */
   onImportChat?: (folder?: string) => void
   /** Bring in the folder's Claude Code, Codex and Cursor setup (#6160): offered once a folder with setup is chosen. Mode new
@@ -49,6 +51,8 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const folder: StartFolder = choice && choice !== 'new' ? choice : undefined
   const [menu, setMenu] = useState<'place' | false>(false)
   const [server, setServer] = useState<StartServer>()
+  // New project on this Mac: the model and login the person picked (#6225).
+  const [runsOn, setRunsOn] = useState<RunsOnSelection>()
   const [model, setModel] = useState<{ display_label?: string; reasoning_effort?: string }>()
   const under = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -75,7 +79,7 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const setupFolder = mode === 'new' ? (folder ? folderName(folder) : '') : projectFolder || ''
   // Mode new on this Mac: Send waits for a folder choice; a server project needs none.
   const folderNeeded = mode === 'new' && canChooseFolder && !server && choice === null
-  const send = () => { if (text.trim() && !submitting && !folderNeeded) onSend(text.trim(), server ? undefined : folder, server) }
+  const send = () => { if (text.trim() && !submitting && !folderNeeded) onSend(text.trim(), server ? undefined : folder, server, server ? undefined : runsOn) }
   const pickPlace = (next?: StartServer) => { setServer(next); setMenu(false); input.current?.focus() }
   const pill = 'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted-foreground'
   const item = 'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -110,7 +114,8 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
         {mode === 'project' ? projectFolder && <span data-testid={TID.NEW_PROJECT_FOLDER} className={pill} title="This project's folder"><Folder className="h-3.5 w-3.5" />{projectFolder}</span>
           : canChooseFolder && !server && <FolderChoice value={choice} onChange={next => { setChoice(next); input.current?.focus() }} />}
         {folderNeeded && <span className="text-xs text-muted-foreground">Pick where this project lives to send</span>}
-        {model?.display_label && <span className={`${pill} ml-auto`} title="The model a new chat starts on; change it in the chat's message box">{model.display_label}{model.reasoning_effort && <span className="capitalize">{model.reasoning_effort}</span>}</span>}
+        {mode === 'new' && !server ? <span className="ml-auto"><NewProjectModelChip fallbackLabel={model?.display_label} onChange={setRunsOn} /></span>
+          : model?.display_label && <span className={`${pill} ml-auto`} title="The model a new chat starts on; change it in the chat's message box">{model.display_label}{model.reasoning_effort && <span className="capitalize">{model.reasoning_effort}</span>}</span>}
         {menu === 'place' && <div role="menu" className="absolute bottom-full left-0 z-30 mb-1.5 w-72 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl">
           <button type="button" role="menuitem" className={item} onClick={() => pickPlace(undefined)}><Laptop className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1">{displayPlace}<span className={sub}>Runs on {machine.thisComputer} while it is on and awake</span></span>{!server && <Check className="h-4 w-4 shrink-0" />}</button>
           <div className="mx-2 my-1 border-t border-border" />

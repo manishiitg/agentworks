@@ -2247,7 +2247,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               <div className="min-h-0 flex-1">
                 <StartPage mode="new" place={startPlace} canChooseFolder={startCanChooseFolder} submitting={creating} error={createError}
                   servers={startServers}
-                  onSend={(text: string, folder: StartFolder, server?: StartServer) => { void createProject('', '', undefined, undefined, undefined, folder, undefined, text, server?.id) }}
+                  onSend={(text: string, folder: StartFolder, server?: StartServer, runsOn?: RunsOnSelection) => { void createProject('', '', undefined, runsOn, undefined, folder, undefined, text, server?.id) }}
                   onImportChat={startCanChooseFolder ? (folder?: string) => { if (folder) setPickingStartChat(folder) } : undefined}
                   onBringInSetup={startCanChooseFolder ? async (ids: string[], folder?: string) => { if (folder) await createProject('', '', undefined, undefined, undefined, folder, undefined, undefined, undefined, ids) } : undefined} />
               </div>
