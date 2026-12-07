@@ -562,7 +562,7 @@ func statusCommand(o *options) *cobra.Command {
 func printDebug(ctx context.Context, o *options, cfg agentworksclient.Config, cfgPath, folder, device, alias, statePath string) {
 	w := o.stderr
 	fmt.Fprintln(w, "--- agentworks start --debug ---")
-	fmt.Fprintf(w, "cli:        %s (%s/%s)\n", cliVersion, runtime.GOOS, runtime.GOARCH)
+	fmt.Fprintf(w, "cli:        %s (%s/%s)\n", cliVersionLabel(), runtime.GOOS, runtime.GOARCH)
 	fmt.Fprintf(w, "server:     %s\n", cfg.Server)
 	fmt.Fprintf(w, "config:     %s\n", cfgPath)
 	signed := "not signed in"
@@ -727,7 +727,7 @@ func watchCommand(o *options) *cobra.Command {
 // Which Crew uses which folder on this computer, remembered so only the first start asks.
 
 func shortVersion(v string) string {
-	if len(v) > 7 {
+	if len(v) > 7 && !strings.HasPrefix(v, "dev") { // a source build's label is already short and names its commit
 		return v[:7]
 	}
 	return v

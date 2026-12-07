@@ -23,7 +23,8 @@ func TestHookKeepsResponsiveHelperAcrossBuilds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- agentworksclient.ServeLocalBridge(ctx, root, agentworksclient.LocalBridgeOptions{Version: "retained-build"})
+		// Started from a file newer than this CLI's: hooks and MCP processes of an older build keep it.
+		done <- agentworksclient.ServeLocalBridge(ctx, root, agentworksclient.LocalBridgeOptions{Version: "retained-build", ExecutableTime: time.Now().Add(time.Hour).UnixNano()})
 	}()
 	defer func() { cancel(); <-done }()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -34,8 +35,9 @@ func TestHookKeepsResponsiveHelperAcrossBuilds(t *testing.T) {
 			t.Fatal("helper did not start")
 		}
 	}
-	// A retained MCP executable must not stop every chat while checking a
-	// version mismatch. Explicit update/stop commands still work below.
+	// A retained (older) MCP executable must not stop every chat over a version
+	// mismatch; only a newer CLI file replaces the helper. Explicit update/stop
+	// commands still work below.
 	refused, err := agentworksclient.CallLocalBridge(ctx, root, agentworksclient.LocalBridgeRequest{Action: "shutdown"})
 	if err == nil || refused.Error == "" {
 		t.Fatalf("unrequested helper replacement: %+v %v", refused, err)
