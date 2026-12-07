@@ -65,6 +65,9 @@ agentworks logins              # names and servers, never credentials
 A named login is a separate private file: it never replaces the default login
 or another named login (a name that already signs in to a different server is
 refused). `agentworks logout --name work` signs one out.
+`agentworks logins use work` makes a saved named login the default for new
+chats without signing in again; the previous default is kept under a name and
+chats that are already connected keep their own login.
 
 Each chat is attached to one login at a time. A bare `/agentworks attach`
 always reconnects the chat on the login it already uses, even if the default

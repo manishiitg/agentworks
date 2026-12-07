@@ -337,7 +337,7 @@ func loginCommand(o *options) *cobra.Command {
 	var loginName string
 	var noBrowser bool
 	var scopes []string
-	cmd := &cobra.Command{Use: "login", Args: cobra.NoArgs, Short: "Sign in through your browser", Long: "Open AgentWorks in your browser, approve this CLI, and save a private renewable connection. Use --no-browser on a remote terminal and open the printed URL yourself. With --name the connection is saved under that name and never replaces the default login or another named login. Saving a named login does not connect any chats; add your chosen chat with agentworks attach --also NAME.", RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "login", Args: cobra.NoArgs, Short: "Sign in through your browser", Long: "Open AgentWorks in your browser, approve this CLI, and save a private renewable connection. Use --no-browser on a remote terminal and open the printed URL yourself. With --name the connection is saved under that name and never replaces the default login or another named login. Saving a named login does not connect any chats; add your chosen chat with agentworks attach --also NAME. To make a saved named login the default later, run agentworks logins use NAME (no browser needed).", RunE: func(cmd *cobra.Command, _ []string) error {
 		if loginName != "" {
 			if o.configPath != "" || o.getenv("AGENTWORKS_CONFIG") != "" {
 				return errors.New("--name cannot be combined with --config or AGENTWORKS_CONFIG")
@@ -503,7 +503,10 @@ func logoutCommand(o *options) *cobra.Command {
 			}
 		}
 		if cfg.Server != "" {
-			if cfg.RefreshToken != "" {
+			// agentworks logins use keeps the same login under two names; revoking it would sign the other one out too.
+			if also := otherNameOfLogin(path, cfg); also != "" {
+				fmt.Fprintf(o.stderr, "This login is also saved as %s, which stays signed in.\n", also)
+			} else if cfg.RefreshToken != "" {
 				client, err := agentworksclient.New(cfg.Server, "")
 				if err == nil {
 					if revokeErr := client.RevokeOAuth(cmd.Context(), cfg.RefreshToken); revokeErr != nil {
@@ -530,6 +533,21 @@ func logoutCommand(o *options) *cobra.Command {
 	}}
 	cmd.Flags().StringVar(&name, "name", "", "Sign out of this named login instead of the default login")
 	return cmd
+}
+
+// otherNameOfLogin is another saved login name holding the same connection as the one at path, or "".
+func otherNameOfLogin(path string, cfg agentworksclient.Config) string {
+	abs, _ := filepath.Abs(path)
+	logins, _ := agentworksclient.ListLogins()
+	for _, l := range logins {
+		if other, _ := filepath.Abs(l.Path); l.Path == "" || other == abs {
+			continue
+		}
+		if saved, err := agentworksclient.LoadConfig(l.Path); err == nil && sameSavedLogin(saved, cfg) {
+			return l.Name
+		}
+	}
+	return ""
 }
 
 func addOperationFlags(cmd *cobra.Command, tool string) {
@@ -907,7 +925,7 @@ func (o *options) output(value any) error {
 }
 
 func loginsCommand(o *options) *cobra.Command {
-	return &cobra.Command{Use: "logins", Args: cobra.NoArgs, Short: "List saved logins by name", Long: "Lists the default login and each named login with the server it signs in to. It never shows credentials or file paths.", RunE: func(cmd *cobra.Command, _ []string) error {
+	cmd := &cobra.Command{Use: "logins", Args: cobra.NoArgs, Short: "List saved logins by name", Long: "Lists the default login and each named login with the server it signs in to. New chats on this computer use the default login; agentworks logins use NAME makes a saved named login the default without signing in again. It never shows credentials or file paths.", RunE: func(cmd *cobra.Command, _ []string) error {
 		logins, loadErr := agentworksclient.ListLogins()
 		if o.jsonOutput {
 			if err := o.output(map[string]any{"logins": logins}); err != nil {
@@ -927,6 +945,8 @@ func loginsCommand(o *options) *cobra.Command {
 		}
 		return loadErr
 	}}
+	cmd.AddCommand(loginsUseCommand(o))
+	return cmd
 }
 
 // Crew and workflow command arguments adapt to the same public families as MCP.

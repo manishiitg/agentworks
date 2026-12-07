@@ -44,7 +44,7 @@ agentworks logins
 
 The first command opens browser approval; the person signs in, checks the displayed code and approves the connection. For a remote terminal, add `--no-browser` and open its printed link on the person's computer. Do not ask them to paste credentials or tokens into chat.
 
-A normal login saves the default connection. To keep another server/account alongside it, add `--name work` to the login command. `agentworks logins` shows saved names and server addresses without credentials. Signing in does not move existing chat attachments.
+A normal login saves the default connection. To keep another server/account alongside it, add `--name work` to the login command. `agentworks logins` shows saved names and server addresses without credentials. Signing in does not move existing chat attachments. New chats use the default login; `agentworks logins use work` makes a saved named login the default without a browser, keeps the previous default under a name, and leaves already connected chats on their own login (move one with `agentworks attach --on work`).
 
 <!-- product:bullpen -->## Connect the coding chat to AgentBridge
 

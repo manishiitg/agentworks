@@ -18,7 +18,7 @@ const GuideVersion = "1.3.1"
 const SkillVersion = "1.3.1"
 const SkillName = "agentworks-mcp"
 const SkillDescription = "Build, try and share a business process with your team through AgentWorks MCP; choose products and use current guidance."
-const CLISetupVersion = "1.0.2"
+const CLISetupVersion = "1.0.3"
 const CLISetupTopic = "cli-setup"
 const CLISetupDescription = "Install or update the AgentWorks CLI, sign in and connect a supported coding chat."
 
