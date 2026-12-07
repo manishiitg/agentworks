@@ -7,7 +7,6 @@ export const DEFAULT_PROVIDERS = ['codex-cli', 'claude-code', 'pi-cli'];
 export const VALID_SCENARIOS = new Set([
   'mac-pkg-node',
   'mac-no-node',
-  'mac-homebrew-node',
   'linux-no-node',
   'windows-clean',
 ]);
@@ -155,37 +154,31 @@ export function buildAgentServerEnv({
     deleteEnvCaseInsensitive(env, 'NVM_DIR');
     deleteEnvCaseInsensitive(env, 'NVM_BIN');
     setEnvCaseInsensitive(env, 'PATH', '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin');
-  } else if (scenario === 'mac-homebrew-node') {
-    const stripped = stripPathEntries(
-      currentPath,
-      [path.posix.join(homeDir, '.local', 'bin')],
-      'darwin',
-    );
-    const baseParts = stripped ? stripped.split(':') : [];
-    const ordered = ['/opt/homebrew/bin', ...baseParts.filter((p) => p !== '/opt/homebrew/bin')];
-    setEnvCaseInsensitive(env, 'PATH', ordered.join(':'));
   } else if (scenario === 'linux-no-node') {
     deleteEnvCaseInsensitive(env, 'NVM_DIR');
     deleteEnvCaseInsensitive(env, 'NVM_BIN');
     setEnvCaseInsensitive(env, 'PATH', '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin');
   } else if (scenario === 'windows-clean') {
-    const appData = getEnvCaseInsensitive(env, 'APPDATA') || '';
-    const localAppData = getEnvCaseInsensitive(env, 'LOCALAPPDATA') || '';
-    const userProfile = getEnvCaseInsensitive(env, 'USERPROFILE') || homeDir || '';
-    const excluded = ['C:\\npm\\prefix'];
-    if (appData) excluded.push(path.win32.join(appData, 'npm'));
-    if (localAppData) {
-      excluded.push(
-        path.win32.join(localAppData, 'Programs', 'OpenAI', 'Codex', 'bin'),
-        path.win32.join(localAppData, 'agy', 'bin'),
-        path.win32.join(localAppData, 'Programs', 'muse'),
-        path.win32.join(localAppData, 'Programs', 'cursor-agent'),
-      );
-    }
-    if (userProfile) {
-      excluded.push(path.win32.join(userProfile, '.local', 'bin'));
-    }
-    setEnvCaseInsensitive(env, 'PATH', stripPathEntries(currentPath, excluded, 'win32'));
+    // Strip per-user install roots (all Go runtime_search_dirs live under
+    // APPDATA, LOCALAPPDATA, or USERPROFILE) plus GitHub runner's C:\npm\prefix
+    // so discovery is proven from Go's single runtimeFallbackDirsForOS list.
+    const prefixes = [
+      'C:\\npm\\prefix',
+      getEnvCaseInsensitive(env, 'APPDATA') || '',
+      getEnvCaseInsensitive(env, 'LOCALAPPDATA') || '',
+      getEnvCaseInsensitive(env, 'USERPROFILE') || homeDir || '',
+    ]
+      .map((dir) => normalizeDir(dir, 'win32'))
+      .filter(Boolean);
+    const filtered = String(currentPath || '')
+      .split(';')
+      .filter((entry) => {
+        const norm = normalizeDir(entry, 'win32');
+        if (!norm) return false;
+        return !prefixes.some((prefix) => norm === prefix || norm.startsWith(`${prefix}\\`));
+      })
+      .join(';');
+    setEnvCaseInsensitive(env, 'PATH', filtered);
   }
 
   Object.assign(env, {
@@ -219,9 +212,6 @@ export function expectedInstallMethod(provider) {
 export function expectedMacNpmPrefixForScenario(scenario) {
   if (scenario === 'mac-pkg-node') {
     return { prefix: 'user', reason: 'global_not_writable' };
-  }
-  if (scenario === 'mac-homebrew-node') {
-    return { prefix: 'global', reason: 'writable' };
   }
   return null;
 }

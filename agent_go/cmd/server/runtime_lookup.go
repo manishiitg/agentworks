@@ -62,10 +62,16 @@ func runtimeFallbackDirsForOS(goos string) []string {
 				filepath.Join(localAppData, "Programs", "muse"),
 				filepath.Join(localAppData, "Programs", "cursor-agent"),
 				filepath.Join(localAppData, "Microsoft", "WinGet", "Links"),
+				filepath.Join(localAppData, "Volta", "bin"),
+				filepath.Join(localAppData, "pnpm"),
 			)
 		}
 		if userProfile := fixedEnvDir("USERPROFILE"); userProfile != "" {
-			dirs = append(dirs, filepath.Join(userProfile, ".local", "bin"))
+			dirs = append(dirs,
+				filepath.Join(userProfile, ".local", "bin"),
+				filepath.Join(userProfile, ".bun", "bin"),
+				filepath.Join(userProfile, "scoop", "shims"),
+			)
 		}
 		return dirs
 	}

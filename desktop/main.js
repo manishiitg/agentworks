@@ -8,6 +8,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const {
   importLoginShellEnvAsync,
+  mergePathDirs,
   createBoundedLogWriter: createSharedBoundedLogWriter,
   waitForHealth: waitForServersHealth,
   makeOpenExternalUrl,
@@ -119,25 +120,54 @@ function prependPackagedBinDir() {
   process.env.PATH = [binDir, ...parts.filter((p) => p !== binDir)].join(path.delimiter);
 }
 
-let loginEnvRetryTimer = null;
-const loginEnvReady = importLoginShellEnvAsync().then((res) => {
+let serverRuntimeSearchDirs = [];
+
+function syncRuntimeSearchDirsFromServer(port) {
+  if (!port) return Promise.resolve();
+  return new Promise((resolve) => {
+    const req = http.get(
+      { host: '127.0.0.1', port, path: '/api/llm-config/providers', timeout: 5000 },
+      (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          try {
+            if (res.statusCode === 200) {
+              const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+              if (Array.isArray(payload?.runtime_search_dirs) && payload.runtime_search_dirs.length > 0) {
+                serverRuntimeSearchDirs = payload.runtime_search_dirs;
+                mergePathDirs(serverRuntimeSearchDirs);
+                prependPackagedBinDir();
+              }
+            }
+          } catch (_) {}
+          resolve();
+        });
+      },
+    );
+    req.on('error', () => resolve());
+    req.on('timeout', () => {
+      req.destroy();
+      resolve();
+    });
+  });
+}
+
+const loginEnvReady = importLoginShellEnvAsync().then(() => {
   prependPackagedBinDir();
-  if (!res.fromShell) {
-    // Slow boot or asleep at launch: retry once in the background without blocking startup.
-    loginEnvRetryTimer = setTimeout(() => {
-      loginEnvRetryTimer = null;
-      importLoginShellEnvAsync({ timeoutMs: 20000, slowTimeoutMs: 60000 })
-        .then(() => prependPackagedBinDir())
-        .catch(() => {});
-    }, 30000);
-    if (typeof loginEnvRetryTimer.unref === 'function') loginEnvRetryTimer.unref();
-  }
 });
 
 app.whenReady().then(() => {
   const { powerMonitor } = require('electron');
   powerMonitor.on('resume', () => {
-    importLoginShellEnvAsync().then(() => prependPackagedBinDir()).catch(() => {});
+    importLoginShellEnvAsync({ extraPathDirs: serverRuntimeSearchDirs })
+      .then(() => {
+        prependPackagedBinDir();
+        if (desktopAgentReady && dynamicAgentPort) {
+          return syncRuntimeSearchDirsFromServer(dynamicAgentPort);
+        }
+      })
+      .catch(() => {});
   });
 });
 
@@ -2303,6 +2333,7 @@ app.whenReady().then(async () => {
     const workspaceHealthUrl = `http://127.0.0.1:${dynamicWorkspacePort}/health`;
     await waitForHealth(agentHealthUrl, workspaceHealthUrl);
     desktopAgentReady = true;
+    syncRuntimeSearchDirsFromServer(dynamicAgentPort).catch(() => {});
     await clearFrontendCacheIfVersionChanged();
   } catch (err) {
     showErrorAndExit(err.message || String(err));

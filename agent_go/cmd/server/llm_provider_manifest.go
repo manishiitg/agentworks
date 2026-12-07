@@ -58,9 +58,10 @@ type providerCodingAgentInfo = apicontract.ProviderCodingAgentInfo
 type integrationKindInfo = apicontract.IntegrationKindInfo
 
 type providerManifestResponse struct {
-	Providers        []providerManifestEntry        `json:"providers"`
-	IntegrationKinds map[string]integrationKindInfo `json:"integration_kinds"`
-	ProviderOrder    []string                       `json:"provider_order"`
+	Providers         []providerManifestEntry        `json:"providers"`
+	IntegrationKinds  map[string]integrationKindInfo `json:"integration_kinds"`
+	ProviderOrder     []string                       `json:"provider_order"`
+	RuntimeSearchDirs []string                       `json:"runtime_search_dirs,omitempty"`
 }
 
 type dynamicModelEntry = apicontract.DynamicModelEntry
@@ -415,7 +416,8 @@ func (api *StreamingAPI) handleGetProviderManifest(w http.ResponseWriter, r *htt
 		IntegrationKinds: map[string]integrationKindInfo{
 			"coding_agent": {Label: "Coding Agents", Description: "Local agent CLI runtimes"},
 		},
-		ProviderOrder: providerOrder,
+		ProviderOrder:     providerOrder,
+		RuntimeSearchDirs: runtimeFallbackDirs(),
 	}
 
 	w.Header().Set("Content-Type", "application/json")

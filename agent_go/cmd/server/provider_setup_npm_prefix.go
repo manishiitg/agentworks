@@ -38,17 +38,26 @@ func managedNodeBinDir() string {
 	return ""
 }
 
+// managedNodeFallbackScript prefixes a POSIX bash -lc command so app-managed
+// Node/npm stays reachable if /etc/profile resets PATH on hosts without system npm.
+func managedNodeFallbackScript(command string) (string, []string) {
+	nodeBin := managedNodeBinDir()
+	if nodeBin == "" {
+		return command, nil
+	}
+	script := `if ! command -v npm >/dev/null 2>&1 && [ -d "$AGENTWORKS_NODE_BIN" ]; then export PATH="$AGENTWORKS_NODE_BIN:$PATH"; fi; ` + command
+	return script, []string{"AGENTWORKS_NODE_BIN=" + nodeBin}
+}
+
 // npmGlobalPrefix asks the person's login shell where `npm install -g` puts packages.
 // When the host has no system npm (for example Ubuntu with app-managed Node), it falls
 // back to AgentWorks' private Node bin folder because /etc/profile on Linux can reset PATH.
 // A variable so tests can stand in for npm.
 var npmGlobalPrefix = func(ctx context.Context) (string, error) {
-	script := "npm prefix -g"
+	script, extraEnv := managedNodeFallbackScript("npm prefix -g")
 	cmd := exec.CommandContext(ctx, "/bin/bash", "-lc", script)
-	if nodeBin := managedNodeBinDir(); nodeBin != "" {
-		script = `if ! command -v npm >/dev/null 2>&1 && [ -d "$AGENTWORKS_NODE_BIN" ]; then export PATH="$AGENTWORKS_NODE_BIN:$PATH"; fi; npm prefix -g`
-		cmd = exec.CommandContext(ctx, "/bin/bash", "-lc", script)
-		cmd.Env = append(os.Environ(), "AGENTWORKS_NODE_BIN="+nodeBin)
+	if len(extraEnv) > 0 {
+		cmd.Env = append(os.Environ(), extraEnv...)
 	}
 	out, err := cmd.Output()
 	return strings.TrimSpace(string(out)), err

@@ -67,7 +67,11 @@ func TestRuntimeFallbackDirsWindowsAbsoluteOnly(t *testing.T) {
 		filepath.Join(localAppData, "Programs", "muse"),
 		filepath.Join(localAppData, "Programs", "cursor-agent"),
 		filepath.Join(localAppData, "Microsoft", "WinGet", "Links"),
+		filepath.Join(localAppData, "Volta", "bin"),
+		filepath.Join(localAppData, "pnpm"),
 		filepath.Join(userProfile, ".local", "bin"),
+		filepath.Join(userProfile, ".bun", "bin"),
+		filepath.Join(userProfile, "scoop", "shims"),
 	}
 	if len(dirs) != len(want) {
 		t.Fatalf("dirs = %v, want %v", dirs, want)
