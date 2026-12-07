@@ -117,6 +117,7 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 	waits := crewTeamMessageWaitStarts(r.Context(), current.ProjectID, waitPeople)
 	counts := map[string]int{}
 	rows := out[:0]
+	now := time.Now()
 	for _, item := range out {
 		a, ok := current.Agents[item.ID]
 		if !ok || a.OwnerID != claims.UserID {
@@ -125,6 +126,15 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 		if named, err := currentCrewTeamTerminal(r.Context(), current, a); err == nil {
 			_, waiting := waits[a.ChatKey]
 			label, _ := crewTeamTerminalState(named, nil, waiting && a.InTeam, "", true)
+			// Menu only (#6242): a chat whose host app stays open is still listed Offline after a day without a turn.
+			last, stale := crewOwnTerminalMenuStale(named, label, now)
+			if stale {
+				item.Online, item.Presence, label = false, "Offline", "Offline"
+				logOnChange("menu_stale|"+current.ProjectID+"|"+a.ID, "[TEAM_TERMINAL_AGENT] project=%s agent=%s event=menu_offline_stale last_turn=%s", current.ProjectID, a.ID, last.UTC().Format(time.RFC3339))
+			} else {
+				// A turn brings it back; logged once on that change (the turn time itself is not a change).
+				logOnChange("menu_stale|"+current.ProjectID+"|"+a.ID, "[TEAM_TERMINAL_AGENT] project=%s agent=%s event=menu_listed", current.ProjectID, a.ID)
+			}
 			item.Activity = label
 			counts[label]++
 			rows = append(rows, item)
@@ -134,6 +144,27 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 	logOnChange("menu|"+current.ProjectID+"|"+claims.UserID, "[TEAM_TERMINAL_AGENT] project=%s actor=%s outcome=menu_state rows=%d working=%d waiting=%d idle=%d offline=%d", current.ProjectID, claims.UserID, len(rows), counts["Working"], counts["Waiting for you"], counts["Idle"], counts["Offline"])
 	w.Header().Set("Cache-Control", "no-store")
 	externalJSON(w, map[string]any{"agents": rows})
+}
+
+const crewOwnTerminalMenuStaleAfter = 24 * time.Hour
+
+// crewOwnTerminalMenuStale applies the owner's left-menu rule (#6242): a Claude Code or Codex chat with no turn in the
+// last 24 hours is listed Offline, because its host program (a desktop app left open) keeps the attachment alive. The
+// last turn is the attachment's last reported activity (busy or the Stop hook's idle, else any reported state), else
+// when its name was created; with neither the chat stays as it is. Working and a waiting message stay listed. Team
+// rows, sharing and the attachment are not changed.
+func crewOwnTerminalMenuStale(named namedMessageAgent, label string, now time.Time) (time.Time, bool) {
+	var last time.Time
+	if named.Attachment != nil {
+		last = named.Attachment.ActivityAt
+	}
+	if last.IsZero() {
+		last = named.CreatedAt
+	}
+	if last.IsZero() || label == "Working" || label == crewTeamWaitingLabel("", true) {
+		return last, false
+	}
+	return last, now.Sub(last) > crewOwnTerminalMenuStaleAfter
 }
 
 // A thin website adapter to the normal AgentBridge mailbox. No terminal input,
