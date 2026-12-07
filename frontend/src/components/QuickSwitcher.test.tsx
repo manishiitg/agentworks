@@ -3,8 +3,11 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { QuickSwitcher } from './QuickSwitcher'
+import { WorkspaceProjectsProvider } from './workspace/WorkspaceProjectsProvider'
 import { usePanelSwitcherStore } from '../stores/usePanelSwitcherStore'
 import { useProductSurfaceStore } from '../stores/useProductSurfaceStore'
+import { localConnection, useConnectedWorkStore } from '../stores/useConnectedWorkStore'
+import { captureChatIdentity } from '../utils/chatIdentity'
 
 const fixture = vi.hoisted(() => ({
   post: vi.fn(async () => ({
@@ -14,6 +17,10 @@ const fixture = vi.hoisted(() => ({
     },
   })),
   findFiles: vi.fn(),
+  listWorkspaceNavigation: vi.fn(async () => ({ workspaces: [] as Array<Record<string, unknown>> })),
+  loadWorkSessionsIncludingShared: vi.fn(async () => [
+    { id: 'planning', title: 'Release planning' }, { id: 'archive', title: 'Release archive' },
+  ]),
   chats: {
     activeTabId: null,
     chatTabs: {
@@ -27,17 +34,20 @@ const fixture = vi.hoisted(() => ({
   presets: { activePresetIds: {}, workflowPresets: [], recentPresetOrder: [], recentPresetAccessedAt: {}, workflowPresetsLoaded: true },
   auth: { user: { id: 'owner' }, isMultiUserMode: false },
 }))
+vi.mock('../hooks/useLiveRefetch', () => ({ useLiveRefetch: () => {} }))
 vi.mock('../services/api', async importOriginal => {
   const actual = await importOriginal<typeof import('../services/api')>()
-  return { ...actual, default: { ...actual.default, post: fixture.post } }
+  return {
+    ...actual,
+    default: { ...actual.default, post: fixture.post },
+    agentApi: { ...actual.agentApi, listWorkspaceNavigation: fixture.listWorkspaceNavigation },
+  }
 })
 vi.mock('../services/workspaceGit', () => ({ workspaceGitApi: { find: fixture.findFiles } }))
 vi.mock('../utils/projectFileLinks', () => ({ projectFilesFolder: () => 'project-files', requestOpenProjectFile: vi.fn() }))
 vi.mock('../services/dashboardDirectory', () => ({ loadDashboardDirectory: async () => ({ dashboards: [] }) }))
 vi.mock('../api/scheduler', () => ({ schedulerApi: { listJobs: async () => ({ jobs: [], total: 0 }) } }))
-vi.mock('../products/work/workSessions', () => ({ loadWorkSessionsIncludingShared: async () => [
-  { id: 'planning', title: 'Release planning' }, { id: 'archive', title: 'Release archive' },
-] }))
+vi.mock('../products/work/workSessions', () => ({ loadWorkSessionsIncludingShared: fixture.loadWorkSessionsIncludingShared }))
 vi.mock('../stores', () => ({ useChatStore: Object.assign((select: (state: typeof fixture.chats) => unknown) => select(fixture.chats), { getState: () => fixture.chats }) }))
 vi.mock('../stores/useGlobalPresetStore', () => ({ useGlobalPresetStore: Object.assign((select: (state: typeof fixture.presets) => unknown) => select(fixture.presets), { getState: () => fixture.presets }) }))
 vi.mock('../stores/useAuthStore', async importOriginal => ({
@@ -46,7 +56,7 @@ vi.mock('../stores/useAuthStore', async importOriginal => ({
 }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
-it('groups agents by project in Quick, keeps All broader, and searches messages only in Chats', async () => {
+it('includes projects in Quick, groups agents under their projects, and searches messages only in Chats', async () => {
   const host = document.createElement('div'), root = createRoot(host)
   const input = () => host.querySelector<HTMLInputElement>('[role="combobox"]')!
   const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent === name)!
@@ -71,7 +81,7 @@ it('groups agents by project in Quick, keeps All broader, and searches messages 
     expect(host.querySelector('[data-navigation-id="panel:release"]')).not.toBeNull()
     expect(project()?.querySelector('[aria-hidden="true"].bg-secondary')).not.toBeNull()
     expect(host.querySelector('[data-navigation-id="crew:planner"]')?.getAttribute('data-navigation-parent')).toBe('crew:planning')
-    expect(unrelatedProject()).toBeNull()
+    expect(unrelatedProject()).not.toBeNull()
 
     await act(async () => usePanelSwitcherStore.getState().register(surface, { ...panel, panels: [{ id: 'release-notes', label: 'Release notes panel' }] }))
     expect(host.querySelector('[data-navigation-id="panel:release"]')).toBeNull()
@@ -105,5 +115,57 @@ it('groups agents by project in Quick, keeps All broader, and searches messages 
     await act(async () => root.unmount())
     usePanelSwitcherStore.getState().unregister(surface, panel.open)
     vi.useRealTimers()
+  }
+})
+
+it('matches the left menu project list in Quick across local, User-role shared, and connected server projects', async () => {
+  fixture.loadWorkSessionsIncludingShared.mockClear()
+  fixture.listWorkspaceNavigation.mockResolvedValueOnce({
+    workspaces: [
+      { id: 'owned-proj', name: 'Ops Hub', profile_id: 'work', mode: 'builder', role: 'owner', owned_by_caller: true, workspace_id: 'work:owned-proj', workspace_path: 'Crew/owned-proj' },
+      { id: 'user-shared', name: 'Ops Shared User', profile_id: 'work', mode: 'run', role: 'user', owned_by_caller: false, owner_name: 'Teammate', shared_line: 'Shared by Teammate', workspace_id: 'work:user-shared', workspace_path: 'Crew/user-shared' },
+      { id: 'reader-dash', name: 'Ops Shared Dashboard', profile_id: 'work', mode: 'run', role: 'reader', owned_by_caller: false, owner_name: 'Teammate', workspace_id: 'work:reader-dash', workspace_path: 'Crew/reader-dash' },
+      { id: 'remote-in-place', name: 'Ops Remote Copy', profile_id: 'work', mode: 'builder', role: 'owner', owned_by_caller: true, workspace_id: 'work:remote-in-place', workspace_path: 'Crew/remote-in-place' },
+    ],
+  })
+  const prevConnected = useConnectedWorkStore.getState()
+  useConnectedWorkStore.setState({
+    identity: captureChatIdentity(),
+    connections: [localConnection, { id: 'srv-1', name: 'Team Server', server: 'https://server.example.com' }],
+    inventory: {
+      'srv-1': {
+        status: 'connected',
+        projects: [
+          { id: 'remote-in-place', name: 'Ops Remote Copy', kind: 'crew', mode: 'builder', role: 'co_owner', owned_by_caller: false },
+          { id: 'remote-reader', name: 'Ops Remote Dashboard', kind: 'crew', mode: 'run', role: 'reader', owned_by_caller: false },
+        ],
+      },
+    },
+  })
+  const host = document.createElement('div'), root = createRoot(host)
+  try {
+    await act(async () => {
+      root.render(
+        <WorkspaceProjectsProvider>
+          <QuickSwitcher isOpen onClose={() => {}} initialQuery="ops" />
+        </WorkspaceProjectsProvider>,
+      )
+      await Promise.resolve()
+    })
+    await act(async () => { await Promise.resolve() })
+    expect(fixture.loadWorkSessionsIncludingShared).not.toHaveBeenCalled()
+    expect(host.querySelector('[data-navigation-id="crew-project:owned-proj"]')).not.toBeNull()
+    expect(host.querySelector('[data-navigation-id="crew-project:user-shared"]')).not.toBeNull()
+    expect(host.querySelector('[data-navigation-id="crew-project:reader-dash"]')).toBeNull()
+    expect(host.querySelector('[data-navigation-id="crew-network:srv-1:remote-in-place"]')).not.toBeNull()
+    expect(host.querySelector('[data-navigation-id="crew-project:remote-in-place"]')).toBeNull()
+    expect(host.querySelector('[data-navigation-id="crew-network:srv-1:remote-reader"]')).toBeNull()
+  } finally {
+    await act(async () => root.unmount())
+    useConnectedWorkStore.setState({
+      identity: prevConnected.identity,
+      connections: prevConnected.connections,
+      inventory: prevConnected.inventory,
+    })
   }
 })

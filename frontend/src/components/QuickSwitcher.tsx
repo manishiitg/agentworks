@@ -34,8 +34,14 @@ import type { WorkSession } from '../products/work/workSessions'
 import { useProductSurfaceStore } from '../stores/useProductSurfaceStore'
 import { usePanelSwitcherStore } from '../stores/usePanelSwitcherStore'
 import { useAuthStore } from '../stores/useAuthStore'
-import { useConnectedWorkStore } from '../stores/useConnectedWorkStore'
+import { connectedLocations, hasDesktopConnections, useConnectedWorkStore } from '../stores/useConnectedWorkStore'
+import type { DesktopConnection } from '../services/desktopConnections'
+import { isChatIdentityCurrent } from '../utils/chatIdentity'
+import { isCaptureMode } from '../utils/captureMode'
 import { getRawActiveWorkspaceId } from '../utils/desktopConnection'
+import { useWorkspaceProjects } from './workspace/WorkspaceProjectsProvider'
+import { collectSidebarMenuProjects, isOpenSidebarProject, type MenuProject } from './workspace/sidebarMenuProjects'
+import { openSidebarProject } from './workspace/SidebarServerGroup'
 import { visibleProductSurfaceIDs } from '../products/productSurfaceConfig'
 import { EntityIdentityIcon } from './ui/EntityIdentityIcon'
 import { AGENTWORKS_SUBTITLE, AgentWorksIcon, isOwnAgentWorks } from './ui/AgentWorksIdentity'
@@ -337,12 +343,13 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
   const recentPresetOrder = useGlobalPresetStore(state => (isOpen ? state.recentPresetOrder : EMPTY_RECENT_PRESET_ORDER))
   const recentPresetAccessedAt = useGlobalPresetStore(state => (isOpen ? state.recentPresetAccessedAt : EMPTY_RECENT_PRESET_ACCESSED_AT))
 
-  // Every Crew the user can use (owned and shared), so the switcher lists them
-  // all, not only Crews with an open tab or running work. Loaded per opening.
+  // Every Crew in the left menu: reused directly from WorkspaceProjectsProvider when inside AppShell,
+  // with a lazy fallback only for standalone mounts outside AppShell.
+  const workspaceProjects = useWorkspaceProjects()
+  const selectedWorkProjectId = useProductSurfaceStore(state => (isOpen ? state.selectedWorkProjectId : null))
   const [crewInventory, setCrewInventory] = useState<{ scope: string; rows: WorkSession[] }>({ scope: '', rows: [] })
   // The left menu's connected networks (owner, 11 Nov: Cmd+K showed only this Mac's Crews).
-  const connections = useConnectedWorkStore(state => state.connections)
-  const inventory = useConnectedWorkStore(state => state.inventory)
+  const connectedWork = useConnectedWorkStore()
   const user = useAuthStore(state => state.user)
   const isMultiUserMode = useAuthStore(state => state.isMultiUserMode)
   const resourceScope = `${workspace}:${user?.id || ''}`
@@ -464,18 +471,20 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
   useEffect(() => {
     if (!isOpen) return
     let cancelled = false
-    // Loaded lazily: a static import of the Crew product module from the
-    // app shell forms an import cycle.
-    const sessions = import('../products/work/workSessions')
-    void sessions
-      .then(module => module.loadWorkSessionsIncludingShared())
-      .then(crews => { if (!cancelled) setCrewInventory({ scope: resourceScope, rows: crews.filter(crew => !crew.shared || crew.shared.canBuild) }) })
-      .catch(() => { if (!cancelled) setCrewInventory({ scope: resourceScope, rows: [] }) })
+    if (!workspaceProjects.provided) {
+      // Loaded lazily: a static import of the Crew product module from the
+      // app shell forms an import cycle.
+      const sessions = import('../products/work/workSessions')
+      void sessions
+        .then(module => module.loadWorkSessionsIncludingShared())
+        .then(crews => { if (!cancelled) setCrewInventory({ scope: resourceScope, rows: crews }) })
+        .catch(() => { if (!cancelled) setCrewInventory({ scope: resourceScope, rows: [] }) })
+    }
     // All accessible workflows, even if the workflow view was never opened.
     const presets = useGlobalPresetStore.getState()
     if (!presets.workflowPresetsLoaded) void presets.refreshPresets()
     return () => { cancelled = true }
-  }, [isOpen, resourceScope])
+  }, [isOpen, resourceScope, workspaceProjects.provided])
 
   // Reset state on open.
   useEffect(() => {
@@ -576,43 +585,81 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
         }
       })
 
-    const directoryCrewItems: CrewChatItem[] = crewDirectory
-      .map(crew => {
-        const name = crew.title
-        const owner = crew.shared ? `shared by ${crew.shared.ownerUsername || crew.shared.ownerId}` : 'yours'
-        const agentWorks = isOwnAgentWorks(crew)
+    const desktop = hasDesktopConnections()
+    const here = getRawActiveWorkspaceId()
+    const currentConnected = isChatIdentityCurrent(connectedWork.identity)
+    const remoteInventory = currentConnected ? connectedWork.inventory : {}
+    const rawLocations = desktop
+      ? connectedLocations(connectedWork)
+      : currentConnected
+        ? connectedWork.connections
+        : []
+    const effectiveConnections: DesktopConnection[] = rawLocations.some(connection => connection.id === here)
+      ? rawLocations
+      : [{ id: here, name: '', server: '' }, ...rawLocations]
+
+    const activeSidebarProjects: MenuProject[] = workspaceProjects.provided
+      ? workspaceProjects.projects.map(project => ({
+          ...project,
+          selected: productSurface === 'work' && selectedWorkProjectId === project.id,
+        }))
+      : crewDirectory.map(crew => ({
+          id: crew.id,
+          name: crew.title,
+          kind: 'crew' as const,
+          role: crew.role,
+          mode: (crew.shared && !crew.shared.canBuild ? 'run' : 'builder') as 'builder' | 'run',
+          owned_by_caller: !crew.shared,
+          owner_name: crew.shared?.ownerUsername || crew.shared?.ownerId,
+          shared_line: crew.shared ? `Shared by ${crew.shared.ownerUsername || crew.shared.ownerId}` : undefined,
+          selected: productSurface === 'work' && selectedWorkProjectId === crew.id,
+        }))
+
+    const sidebarCrewItems: CrewChatItem[] = collectSidebarMenuProjects({
+      activeConnectionId: here,
+      activeProjects: activeSidebarProjects,
+      connections: effectiveConnections,
+      inventory: remoteInventory,
+      selectedWorkProjectId,
+      captureMode: isCaptureMode(),
+    }).map(project => {
+      const isLocal = project.connection.id === here
+      const open = isOpenSidebarProject(project, here, selectedWorkProjectId)
+      if (isLocal) {
+        const agentWorks = isOwnAgentWorks({ role: project.role, shared: project.owned_by_caller === false })
+        const owner = project.shared_line
+          ? project.shared_line
+          : project.owned_by_caller === false && project.owner_name
+            ? `shared by ${project.owner_name}`
+            : 'yours'
         return {
           type: 'crew' as const,
-          id: `crew-project:${crew.id}`,
-          label: name,
-          subtitle: agentWorks ? AGENTWORKS_SUBTITLE : `Project · ${owner}`,
-          searchText: agentWorks ? `${crew.title} project` : undefined,
-          agentWorks,
-          isActive: productSurface === 'work' && useProductSurfaceStore.getState().selectedWorkProjectId === crew.id,
-          lastAccessedAt: 0,
-          projectId: crew.id,
-          hasLocalActivity: false,
-        }
-      })
-
-    const here = getRawActiveWorkspaceId()
-    const networkCrewItems: CrewChatItem[] = connections
-      .filter(connection => connection.id !== here)
-      .flatMap(connection => (inventory[connection.id]?.projects || [])
-        .filter(project => project.kind === 'crew')
-        .map(project => ({
-          type: 'crew' as const,
-          id: `crew-network:${connection.id}:${project.id}`,
+          id: `crew-project:${project.id}`,
           label: project.name,
-          subtitle: `Project · ${connection.id === 'local' ? 'on your Mac' : `on ${connection.name}`}${project.shared_line ? ` · ${project.shared_line}` : project.owned_by_caller === false && project.owner_name ? ` · shared by ${project.owner_name}` : ''}`,
-          searchText: `${project.name} ${connection.name}`,
-          isActive: false,
+          subtitle: agentWorks ? AGENTWORKS_SUBTITLE : `Project · ${owner}`,
+          searchText: `${agentWorks ? `${project.name} project` : project.name} ${project.shared_line || ''} ${project.owner_name || ''}`.trim(),
+          agentWorks,
+          isActive: productSurface === 'work' && open,
           lastAccessedAt: 0,
           projectId: project.id,
-          connectionId: connection.id,
           hasLocalActivity: false,
           icon: project.icon,
-        })))
+        }
+      }
+      return {
+        type: 'crew' as const,
+        id: `crew-network:${project.connection.id}:${project.id}`,
+        label: project.name,
+        subtitle: `Project · ${project.connection.id === 'local' ? 'on your Mac' : `on ${project.connection.name}`}${project.shared_line ? ` · ${project.shared_line}` : project.owned_by_caller === false && project.owner_name ? ` · shared by ${project.owner_name}` : ''}`,
+        searchText: `${project.name} ${project.connection.name} ${project.shared_line || ''} ${project.owner_name || ''}`.trim(),
+        isActive: productSurface === 'work' && open,
+        lastAccessedAt: 0,
+        projectId: project.id,
+        connectionId: project.connection.id,
+        hasLocalActivity: false,
+        icon: project.icon,
+      }
+    })
 
     const workflowItems: WorkflowItem[] = workflowPresets
       .filter(preset => preset.selectedFolder?.filepath)
@@ -678,7 +725,7 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
       return a.label.localeCompare(b.label)
     })
 
-    const projectItems = [...activeItems, ...crewItems, ...chatItems, ...workflowItems, ...directoryCrewItems, ...networkCrewItems].sort((a, b) => {
+    const projectItems = [...activeItems, ...crewItems, ...chatItems, ...workflowItems, ...sidebarCrewItems].sort((a, b) => {
       const activityOrder = compareItemActivity(a, b)
       if (activityOrder) return activityOrder
       if (a.type !== b.type) return itemTypeRank(a) - itemTypeRank(b)
@@ -693,7 +740,7 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
       }
       return visibleProducts.has('agentworks')
     }), ...(resources.scope === resourceScope ? resources.items : []), ...navigationItems.filter(item => item.scope), ...navigationItems.filter(item => !item.scope), ...panelItems, ...(currentChatFindRoot() ? [chatFindItem] : [])]
-  }, [isOpen, isWorkflowMode, isChatMode, productSurface, activePresetId, chatTabs, activeSessions, activeTabId, workflowPresets, recentPresetOrder, recentPresetAccessedAt, crewDirectory, connections, inventory, navigationItems, panelItems, user?.allowed_products, resources, resourceScope])
+  }, [isOpen, isWorkflowMode, isChatMode, productSurface, activePresetId, selectedWorkProjectId, chatTabs, activeSessions, activeTabId, workflowPresets, recentPresetOrder, recentPresetAccessedAt, workspaceProjects.provided, workspaceProjects.projects, crewDirectory, connectedWork, navigationItems, panelItems, user?.allowed_products, resources, resourceScope])
 
   // Filter and sort
   const matchingItems = useMemo<QuickSwitcherItem[]>(() => {
@@ -720,7 +767,7 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
 
     const quick = category === 'quick' && !scope
     const categorized = scoped.filter(item => {
-      if (category === 'quick') return !quick || isChatDestination(item) || item.type === 'panel' ||
+      if (category === 'quick') return !quick || isChatDestination(item) || (item.type === 'crew' && !item.tabId) || item.type === 'panel' ||
         (item.type === 'active' && item.mode === 'multi-agent' && itemHasRunningWork(item))
       if (category === 'all') return true
       if (category === 'chat') return isChatDestination(item)
@@ -753,7 +800,7 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
   const filteredItems = useMemo<QuickSwitcherRow[]>(() => {
     const explicitScope = query.trim().match(/^@(active|workflows?|chats?|tabs|crew|products?|menus?|panels?|create)\s*/i)?.[1]?.toLowerCase()
     const scope = explicitScope || scopeFilter
-    // Group matching agents under their projects without adding unrelated projects to Quick.
+    // Group matching agents under their projects; Quick includes all sidebar-listed projects.
     const navigation = category === 'chat' || scope === 'active' ? matchingItems : projectChatTree(matchingItems, allItems)
     const messages = messageEnabled && messageSearch.key === messageKey ? messageSearch.items : []
     const grouped = new Map<string, ResourceItem[]>()
@@ -859,6 +906,14 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
     }
 
     if (item.type === 'crew' && item.connectionId && item.projectId) {
+      const store = useConnectedWorkStore.getState()
+      const connection = store.connections.find(candidate => candidate.id === item.connectionId)
+      const status = store.inventory[item.connectionId]?.status
+      if (item.connectionId !== 'local' && item.connectionId !== getRawActiveWorkspaceId() && status && status !== 'connected') {
+        useChatStore.getState().addToast(`Can't reach ${connection?.name || 'the server'} right now, so ${item.label} can't open here. Try again in a minute, or open it on its website.`, 'error')
+        onClose()
+        return
+      }
       openProjectInPlace(item.connectionId, { surface: 'work', id: item.projectId })
       onClose()
       return
@@ -867,7 +922,7 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
     if (item.type === 'crew' && !item.tabId && item.projectId) {
       const surfaces = useProductSurfaceStore.getState()
       surfaces.setSelectedWorkProjectId(item.projectId)
-      openProductWorkspace('work')
+      openSidebarProject('crew', item.projectId)
       onClose()
       return
     }
@@ -929,8 +984,8 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
     {messageSearch.loading ? <span role="status">Searching messages…</span> : messageSearch.error ? <button type="button" className="underline" onClick={() => setMessageAttempt(value => value + 1)}>Message search could not finish. Retry</button> : messageSearch.cursor ? <button type="button" className="underline" onClick={() => setMessageAttempt(value => value + 1)}>{messageSearch.items.length ? 'Search older messages' : 'No matches in messages searched so far · Search older messages'}</button> : <span>{messageSearch.items.length ? 'Message search complete' : 'No matching messages'}</span>}
   </div>
 
-  const placeholder = category === 'quick' && !scopeFilter ? 'Find agents and panels…' : category === 'chat' ? 'Search chat names and messages…' : category === 'file' ? 'Search files in this project…' : 'Search…'
-  const emptyText = query ? 'No matching items' : scopeFilter ? 'No items in this list' : category === 'quick' ? 'No agents or panels to switch to.' : 'No work to switch to. Search for a product or menu.'
+  const placeholder = category === 'quick' && !scopeFilter ? 'Find projects, agents and panels…' : category === 'chat' ? 'Search chat names and messages…' : category === 'file' ? 'Search files in this project…' : 'Search…'
+  const emptyText = query ? 'No matching items' : scopeFilter ? 'No items in this list' : category === 'quick' ? 'No projects, agents or panels to switch to.' : 'No work to switch to. Search for a product or menu.'
   return (
     <div
       className="fixed inset-0 z-50 flex items-start justify-center pt-[20vh]"
