@@ -122,3 +122,54 @@ func TestWorkerForwardAnsweredByParent(t *testing.T) {
 		t.Fatal("the parent's answer ends the wait")
 	}
 }
+
+// A worker's reply that ends with a next card counts down like a question card (#6139, owner 7 Dec): the card is read
+// from the reply's trailing block only, Send now hands it to the parent, Keep and a new turn stop it.
+func TestWorkerForwardNextCard(t *testing.T) {
+	reply := "Done.\n\n```next\n{\"summary\":\"PR merged\",\"question\":\"What next?\",\"options\":[\"Deploy\",{\"goal\":\"tests pass\",\"label\":\"Fix tests\"}]}\n```"
+	card := parseWorkerNextCard(reply)
+	if card == nil || card.Question != "What next?" || strings.Join(card.Options, "|") != "Deploy|Fix tests" {
+		t.Fatalf("next card not read from the reply: %+v", card)
+	}
+	if parseWorkerNextCard("```next\n{\"question\":\"What next?\",\"options\":[]}\n```") != nil || parseWorkerNextCard(reply+"\nmore text") != nil {
+		t.Fatal("a card needs a question and answers, and must end the reply")
+	}
+
+	session := "chat-worker-next-card"
+	api := &StreamingAPI{eventStore: events.NewEventStore(100)}
+	defer workerForwardsOut.Delete(session)
+	start := func() *workerNextCard {
+		c := &workerNextCard{At: time.Now().Add(time.Hour), Minutes: 15, Parent: "Release planner", ParentKey: "parent", Question: "What next?", Options: []string{"Deploy"}}
+		workerNextCardsMu.Lock()
+		workerNextCards[session] = c
+		workerNextCardsMu.Unlock()
+		return c
+	}
+	start()
+	if at, parent := workerNextCardDue(session); at == nil || parent != "Release planner" {
+		t.Fatal("a counting-down next card shows its time and parent")
+	}
+	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "now"); err != nil {
+		t.Fatalf("send now: %v", err)
+	}
+	if got := api.workerAwaitingParent(session); got != "Release planner" {
+		t.Fatalf("after sending, the chat waits on its parent, got %q", got)
+	}
+	if at, _ := workerNextCardDue(session); at != nil {
+		t.Fatal("a sent card no longer counts down")
+	}
+	workerForwardsOut.Delete(session)
+
+	start()
+	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "keep"); err != nil {
+		t.Fatalf("keep: %v", err)
+	}
+	if err := api.workerQuestionForwardAction(session, workerNextCardPromptID, "now"); err == nil {
+		t.Fatal("a kept card can't be sent on afterwards")
+	}
+	start()
+	api.dropWorkerNextCard(session, "new_turn")
+	if at, _ := workerNextCardDue(session); at != nil {
+		t.Fatal("a new turn in the worker stops the countdown")
+	}
+}

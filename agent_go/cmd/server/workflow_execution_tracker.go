@@ -364,8 +364,14 @@ func (api *StreamingAPI) completeTrackedExecution(executionID, status, errorMess
 		exec.Kind = inferTrackedExecutionKind(exec.Source, exec.PhaseID, exec.Name, exec.Metadata)
 	}
 	settledRun := liveFeedSettledRunPath(exec)
+	chatTurnDone := exec.Source == trackedExecutionSourceConversationTurn && status == trackedExecutionStatusCompleted
+	trigger := exec.TriggeredBy
 	api.pruneTrackedExecutionsLocked(now)
 	api.trackedWorkflowExecutionsMux.Unlock()
+	if chatTurnDone {
+		// A worker chat's reply that ends with a next card counts down to its parent (worker_forward_next.go).
+		time.AfterFunc(workerNextCardSettle, func() { api.workerNextCardAfterTurn(sessionID, trigger) })
+	}
 	api.observeRuntimeSnapshot(sessionID)
 	api.publishSessionChanged(sessionID)
 	publishWorkflowSettled(settledRun)

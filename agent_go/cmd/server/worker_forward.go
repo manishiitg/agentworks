@@ -276,14 +276,21 @@ func workerForwardText(workerName, address string, minutes int, via string, ques
 
 // tellParentForwardedQuestion starts one turn in the parent with the forwarded question.
 func (api *StreamingAPI) tellParentForwardedQuestion(ctx context.Context, owner string, p *pendingCodingAgentClarification, via string) {
-	worker, found := chatContextTabForSession(ctx, owner, p.sessionID)
+	api.tellParentFromWorker(ctx, owner, p.sessionID, p.promptID, p.forwardParentKey, func(name, address string) string {
+		return workerForwardText(name, address, p.forwardMinutes, via, p.questions)
+	})
+}
+
+// tellParentFromWorker starts one turn in the worker's parent with text, which names the worker and its address.
+func (api *StreamingAPI) tellParentFromWorker(ctx context.Context, owner, sessionID, promptID, parentKey string, text func(name, address string) string) {
+	worker, found := chatContextTabForSession(ctx, owner, sessionID)
 	if !found {
-		log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s reason=worker_not_found", p.sessionID, p.promptID)
+		log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s reason=worker_not_found", sessionID, promptID)
 		return
 	}
-	parent, found, err := crewTabForKey(ctx, owner, worker.ProfileID, p.forwardParentKey, worker.Record.WorkspacePath)
+	parent, found, err := crewTabForKey(ctx, owner, worker.ProfileID, parentKey, worker.Record.WorkspacePath)
 	if err != nil || !found {
-		log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=parent_not_found", p.sessionID, p.promptID, p.forwardParentKey)
+		log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=parent_not_found", sessionID, promptID, parentKey)
 		return
 	}
 	project := crewResourceProjectID(worker.Record.ConversationKey)
@@ -292,7 +299,7 @@ func (api *StreamingAPI) tellParentForwardedQuestion(ctx context.Context, owner 
 		address = "its address from messages action=list_agents"
 	}
 	name := firstNonEmptyTrimmed(worker.Identity.Name, "A chat under you")
-	api.tellChatOnce(ctx, owner, parent.Record, workerForwardText(name, address, p.forwardMinutes, via, p.questions), workerForwardTrigger, "worker_forward_told", worker.Record.ConversationKey, p.forwardParentKey)
+	api.tellChatOnce(ctx, owner, parent.Record, text(name, address), workerForwardTrigger, "worker_forward_told", worker.Record.ConversationKey, parentKey)
 }
 
 // keepWorkerQuestion stops a card's countdown: it stays with the person. reason is keep_for_me or person_message.
@@ -319,6 +326,7 @@ func (api *StreamingAPI) workerForwardPersonWrote(sessionID string) {
 		}
 	}
 	api.codingAgentClarificationsMu.Unlock()
+	api.dropWorkerNextCard(sessionID, "person_message")
 	value, ok := workerForwardsOut.LoadAndDelete(sessionID)
 	if !ok {
 		return
@@ -347,8 +355,10 @@ func (api *StreamingAPI) workerForwardAnswered(sessionID, parentName string) {
 		return
 	}
 	out := value.(workerForwardOut)
-	p := &pendingCodingAgentClarification{sessionID: sessionID, provider: out.Provider, promptID: out.PromptID}
-	_ = api.emitWorkerForwardState(p, "answered", "Answered by "+firstNonEmptyTrimmed(parentName, out.Parent)+".")
+	if out.PromptID != workerNextCardPromptID {
+		p := &pendingCodingAgentClarification{sessionID: sessionID, provider: out.Provider, promptID: out.PromptID}
+		_ = api.emitWorkerForwardState(p, "answered", "Answered by "+firstNonEmptyTrimmed(parentName, out.Parent)+".")
+	}
 	log.Printf("[WORKER_FORWARD] event=answered session=%s prompt=%s parent=%s", sessionID, out.PromptID, out.ParentKey)
 }
 
@@ -367,6 +377,9 @@ func (api *StreamingAPI) emitWorkerForwardState(p *pendingCodingAgentClarificati
 
 // workerQuestionForwardAction runs the card's buttons: now sends it to the parent, keep stops the countdown.
 func (api *StreamingAPI) workerQuestionForwardAction(sessionID, promptID, action string) error {
+	if promptID == workerNextCardPromptID {
+		return api.workerNextCardAction(sessionID, action)
+	}
 	api.codingAgentClarificationsMu.Lock()
 	p := api.codingAgentClarificationLocked(sessionID, promptID)
 	if p == nil || p.forwardAt.IsZero() || p.forwardKept {

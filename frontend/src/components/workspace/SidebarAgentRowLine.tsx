@@ -117,7 +117,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
     {pairJoin === 'hosting' && <span role="img" aria-label="Pairing live with teammates" title="Pairing live with teammates" className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-success/60 transition-colors group-hover:text-success/80"><Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
     {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}
     {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
-    {forwardAt && state === 'waiting' && <ForwardCountdown at={forwardAt} parent={workerFor} />}
+    {forwardAt && state !== 'running' && <ForwardCountdown at={forwardAt} parent={workerFor} />}
     <SidebarWatchMarks watches={watches} />
     <AgentMark state={state} asking={asking} dot />
   </button>
