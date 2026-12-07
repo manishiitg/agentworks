@@ -688,7 +688,11 @@ it('folds inactive fork trees by default while auto-expanding the parent of the 
   expect(host.textContent).not.toContain('Active child')
   const foldedParent = host.querySelector('[data-id="crew:chat:p1"]')!
   expect(foldedParent.getAttribute('data-contains-active')).toBe('true')
-  expect(foldedParent.className).toContain('bg-card/70')
+  const foldedParentRow = foldedParent.closest('[data-sidebar-agent-row]')!
+  expect(foldedParentRow.className).toContain('bg-card/70')
+  // Fork count and caret sit inside the same full-width row pill (#6184).
+  expect(foldedParentRow.querySelector('button[aria-label="Show forks of Active parent"]')).toBeTruthy()
+  expect(foldedParentRow.querySelector('span[title="1 fork"]')?.textContent).toBe('1')
  } finally {
   f.active = 'a'
   f.extra = []
@@ -724,7 +728,7 @@ it('keeps active selection visible in loaded mode for the selected project and m
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" selected loaded={loaded} />))
   const activeLoadedRow = host.querySelector('[aria-current="page"]')!
   expect(activeLoadedRow.textContent).toBe('Two')
-  expect(activeLoadedRow.className).toContain('bg-card')
+  expect(activeLoadedRow.closest('[data-sidebar-agent-row]')?.className).toContain('bg-card')
 
   // When the active chat lives inside a collapsed Archived section, the Archived toggle shows an active cue.
   f.hidden = new Set(['b'])
