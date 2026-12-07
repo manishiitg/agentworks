@@ -360,8 +360,8 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                     {probe.detected_clis?.length ? probe.detected_clis.map(cli => (
                       <span key={cli} className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">{cli} ready</span>
                     )) : <span>No coding CLI detected yet (you can install or sign in after connecting)</span>}
-                    {probe.has_systemd_user ? <span className="rounded-full border border-border bg-background px-2 py-0.5">systemd --user</span>
-                      : probe.has_tmux ? <span className="rounded-full border border-border bg-background px-2 py-0.5">tmux background</span> : null}
+                    {probe.service_mgr === 'systemd' ? <span className="rounded-full border border-border bg-background px-2 py-0.5">systemd --user</span>
+                      : probe.service_mgr === 'tmux' ? <span className="rounded-full border border-border bg-background px-2 py-0.5">tmux background</span> : null}
                     {probe.socket_exists && probe.installed && <span className="rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-primary">AgentWorks already running</span>}
                   </div>
                 </div>

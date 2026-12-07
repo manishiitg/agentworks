@@ -53,14 +53,7 @@ export type SSHProbeResult = {
   home?: string
   hostname?: string
   is_root: boolean
-  has_git: boolean
-  has_tmux: boolean
-  has_curl: boolean
-  has_claude: boolean
-  has_codex: boolean
-  has_cursor: boolean
-  has_systemd_user: boolean
-  has_loginctl: boolean
+  service_mgr?: 'systemd' | 'tmux' | ''
   socket_exists: boolean
   installed: boolean
   existing_users?: SSHExistingUser[]
@@ -136,9 +129,6 @@ export const startSSHBootstrap = (payload: {
 
 export const getSSHBootstrapJob = (jobId: string) =>
   desktopRequest<SSHBootstrapJob>(`/ssh/bootstrap/${encodeURIComponent(jobId)}`)
-
-export const reconnectSSHTunnels = () =>
-  desktopRequest<{ reconnecting: number }>('/ssh/reconnect', 'POST')
 
 export const startSSHAuthSession = (payload: { target: string; port?: number }) =>
   desktopRequest<SSHAuthSession>('/ssh/auth-sessions', 'POST', payload)

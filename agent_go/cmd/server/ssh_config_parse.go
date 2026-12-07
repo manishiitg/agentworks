@@ -3,7 +3,6 @@ package server
 import (
 	"bufio"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"os/exec"
@@ -246,11 +245,6 @@ func parseSSHConfigHosts(configPath string) []sshConfigHost {
 
 func (api *StreamingAPI) handleSSHHosts(w http.ResponseWriter, r *http.Request) {
 	if !desktopConnectionGate(w, r) {
-		return
-	}
-	if !IsLocalMode() || IsMultiUserMode() {
-		log.Printf("[SSH_BOOTSTRAP] event=hosts_refused reason=local_desktop_required")
-		http.Error(w, `{"error":"SSH machines can only be connected from the desktop app."}`, http.StatusForbidden)
 		return
 	}
 	sshPath := sshBinaryPath()

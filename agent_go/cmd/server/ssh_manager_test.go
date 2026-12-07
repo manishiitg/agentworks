@@ -3,12 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
-	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestBuildSSHTunnelArgsAndID(t *testing.T) {
@@ -17,12 +20,13 @@ func TestBuildSSHTunnelArgsAndID(t *testing.T) {
 		t.Fatalf("sshConnectionID = %q, must be 32 lowercase hex chars", id)
 	}
 
+	localSock := "/tmp/aw-ssh-tunnels/t-1234.sock"
 	args := buildSSHTunnelArgs(desktopSSHConfig{
 		Target:     "devbox",
 		Port:       2299,
 		RemoteUser: "agentworks",
 		RemoteHome: "/home/agentworks",
-	}, 45123, "/tmp/ctrl.sock")
+	}, localSock, "/tmp/ctrl.sock")
 
 	mustContainPairs := [][2]string{
 		{"-o", "ExitOnForwardFailure=yes"},
@@ -31,7 +35,7 @@ func TestBuildSSHTunnelArgsAndID(t *testing.T) {
 		{"-o", "ControlPath=/tmp/ctrl.sock"},
 		{"-p", "2299"},
 		{"-l", "agentworks"},
-		{"-L", "127.0.0.1:45123:/home/agentworks/.local/share/agentworks/run/agent.sock"},
+		{"-L", localSock + ":/home/agentworks/.local/share/agentworks/run/agent.sock"},
 		{"--", "devbox"},
 	}
 	for _, pair := range mustContainPairs {
@@ -46,15 +50,48 @@ func TestBuildSSHTunnelArgsAndID(t *testing.T) {
 			t.Errorf("args %v missing pair %v", args, pair)
 		}
 	}
+	// S2: never forward to a loopback TCP port on the Mac.
+	for _, a := range args {
+		if strings.Contains(a, "127.0.0.1:") {
+			t.Fatalf("buildSSHTunnelArgs must forward to a local Unix socket, not loopback TCP: %v", args)
+		}
+	}
 
 	// When target already has user@host, do not pass duplicate -l flag.
 	argsWithUser := buildSSHTunnelArgs(desktopSSHConfig{
 		Target:     "ubuntu@example.com",
 		RemoteUser: "ubuntu",
 		RemoteSock: "/home/ubuntu/.local/share/agentworks/run/agent.sock",
-	}, 45124, "")
+	}, localSock, "")
 	if slices.Contains(argsWithUser, "-l") {
 		t.Errorf("argsWithUser %v should not contain -l when target already specifies user@", argsWithUser)
+	}
+}
+
+func TestSSHControlSocketPathIncludesUser(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_DIR", t.TempDir())
+
+	// Root -> non-root handoff on an SSH config alias must not share a ControlMaster.
+	rootAlias := sshControlSocketPath("my-vps", 22, "")
+	handoffAlias := sshControlSocketPath("my-vps", 22, "agentworks")
+	if rootAlias == handoffAlias {
+		t.Fatalf("ControlMaster path collided across users on alias: %q == %q", rootAlias, handoffAlias)
+	}
+
+	// Explicit user@host targets must also stay distinct.
+	rootExplicit := sshControlSocketPath("root@example.com", 22, "")
+	userExplicit := sshControlSocketPath("agentworks@example.com", 22, "")
+	if rootExplicit == userExplicit {
+		t.Fatalf("ControlMaster path collided across explicit users: %q == %q", rootExplicit, userExplicit)
+	}
+
+	// ControlMaster directory must be 0700.
+	info, err := os.Stat(filepath.Dir(rootAlias))
+	if err != nil {
+		t.Fatalf("stat control dir: %v", err)
+	}
+	if perm := info.Mode().Perm(); perm != 0700 {
+		t.Fatalf("control dir perm = %o, want 0700", perm)
 	}
 }
 
@@ -77,10 +114,29 @@ func TestSummarizeSSHStderr(t *testing.T) {
 	}
 }
 
-func TestLoginOverSSHTunnel(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.URL.Path != "/api/auth/login" {
-			http.Error(w, "unexpected", http.StatusNotFound)
+func TestLoginAndDialOverSSHUnixSocket(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "aw-ssh-test-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatalf("Chmod dir: %v", err)
+	}
+	sockPath := filepath.Join(dir, "t.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("Listen unix: %v", err)
+	}
+	defer ln.Close()
+	if err := os.Chmod(sockPath, 0600); err != nil {
+		t.Fatalf("Chmod sock: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "method", http.StatusMethodNotAllowed)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -88,14 +144,79 @@ func TestLoginOverSSHTunnel(t *testing.T) {
 			"token": "ssh-session-jwt-123",
 			"user":  map[string]string{"id": "default", "username": "devuser"},
 		})
-	}))
+	})
+	mux.HandleFunc("/api/ping", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ssh-session-jwt-123" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte("pong"))
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 
-	token, user, err := loginOverSSHTunnel(context.Background(), srv.URL)
+	// 1. Direct login over the 0600 Mac Unix socket.
+	token, user, err := loginOverSSHUnixSocket(context.Background(), sockPath)
 	if err != nil {
-		t.Fatalf("loginOverSSHTunnel: %v", err)
+		t.Fatalf("loginOverSSHUnixSocket: %v", err)
 	}
 	if token != "ssh-session-jwt-123" || user.Username != "devuser" {
 		t.Fatalf("got token=%q user=%+v", token, user)
+	}
+
+	// 2. Virtual-host DialContext routes ssh-<id>.agentworks.invalid to the Unix socket
+	//    and resolveSSHConnection supplies the in-memory token without persisting it on disk.
+	connID := "aabbccdd11223344aabbccdd11223344"
+	entry := &sshTunnelEntry{
+		id:           connID,
+		localSock:    sockPath,
+		sessionToken: token,
+		state:        "online",
+		readyCh:      make(chan struct{}),
+	}
+	sshTunnels.mu.Lock()
+	sshTunnels.entries[connID] = entry
+	sshTunnels.mu.Unlock()
+	t.Cleanup(func() {
+		sshTunnels.mu.Lock()
+		delete(sshTunnels.entries, connID)
+		sshTunnels.mu.Unlock()
+	})
+
+	resolved := resolveSSHConnection("default", desktopConnection{
+		ID:   connID,
+		Kind: desktopConnectionKindSSH,
+		SSH:  &desktopSSHConfig{Target: "dev@example.com"},
+		// Persisted Token intentionally empty (S2).
+	})
+	if resolved.Server != sshTunnelOrigin(connID) {
+		t.Fatalf("resolved.Server = %q, want %q", resolved.Server, sshTunnelOrigin(connID))
+	}
+	if resolved.Token != "ssh-session-jwt-123" {
+		t.Fatalf("resolved.Token = %q, want in-memory jwt", resolved.Token)
+	}
+
+	client := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			DialContext: sshAwareDialContext(nil),
+		},
+	}
+	req, _ := http.NewRequest(http.MethodGet, resolved.Server+"/api/ping", nil)
+	req.Header.Set("Authorization", "Bearer "+resolved.Token)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("GET over sshAwareDialContext: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("ping status = %d, want 200", resp.StatusCode)
+	}
+
+	// 3. Offline SSH tunnel must fail closed without touching DNS.
+	offlineReq, _ := http.NewRequest(http.MethodGet, sshTunnelOrigin("00000000000000000000000000000000")+"/api/ping", nil)
+	if _, err := client.Do(offlineReq); err == nil || !strings.Contains(err.Error(), "SSH tunnel is offline") {
+		t.Fatalf("offline SSH dial err = %v, want 'SSH tunnel is offline'", err)
 	}
 }

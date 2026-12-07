@@ -25,6 +25,8 @@ import (
 const (
 	desktopConnectionKindSSH = "ssh"
 	defaultRemoteSSHSockRel  = ".local/share/agentworks/run/agent.sock"
+	sshTunnelHostPrefix      = "ssh-"
+	sshTunnelHostSuffix      = ".agentworks.invalid"
 )
 
 type desktopSSHConfig struct {
@@ -42,17 +44,77 @@ func sshConnectionID(owner, target string, port int) string {
 	return hex.EncodeToString(digest[:16])
 }
 
-func sshControlSocketPath(target string, port int) string {
+// sshTunnelOrigin returns the internal virtual HTTP origin used for an SSH
+// desktopConnection. Requests to this host are intercepted by
+// sshAwareDialContext and dialed exclusively over the Mac's private 0600 Unix
+// tunnel socket — never DNS and never loopback TCP.
+func sshTunnelOrigin(connID string) string {
+	return "http://" + sshTunnelHostPrefix + strings.TrimSpace(connID) + sshTunnelHostSuffix
+}
+
+func sshTunnelConnIDFromAddr(addr string) (string, bool) {
+	host := addr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.TrimSpace(host))
+	if !strings.HasPrefix(host, sshTunnelHostPrefix) || !strings.HasSuffix(host, sshTunnelHostSuffix) {
+		return "", false
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(host, sshTunnelHostPrefix), sshTunnelHostSuffix)
+	if id == "" || strings.ContainsAny(id, "./:") {
+		return "", false
+	}
+	return id, true
+}
+
+// sshAwareDialContext wraps a standard TCP DialContext so requests targeting an
+// SSH connection's internal origin dial that connection's private 0600 Unix
+// socket on the Mac instead of TCP or DNS.
+func sshAwareDialContext(base func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if base == nil {
+		base = (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if connID, ok := sshTunnelConnIDFromAddr(addr); ok {
+			sockPath := sshTunnels.ActiveSocket(connID)
+			if sockPath == "" {
+				return nil, errors.New("SSH tunnel is offline")
+			}
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", sockPath)
+		}
+		return base(ctx, network, addr)
+	}
+}
+
+func sshPrivateSocketDir(sub string) string {
 	base := os.TempDir()
 	if root, err := workflowCLIStateRoot(); err == nil && len(root) < 60 {
-		base = filepath.Join(root, "ssh-ctrl")
+		base = filepath.Join(root, sub)
 	} else {
-		base = filepath.Join(base, fmt.Sprintf("aw-ssh-%d", os.Getuid()))
+		base = filepath.Join(base, fmt.Sprintf("aw-%s-%d", sub, os.Getuid()))
 	}
 	_ = os.MkdirAll(base, 0700)
-	digest := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", strings.TrimSpace(target), port)))
+	_ = os.Chmod(base, 0700)
+	return base
+}
+
+// sshControlSocketPath keys the shared SSH ControlMaster on the effective user,
+// target, and port so a root -> normal-user handoff on an SSH config alias
+// never reuses root's ControlMaster connection.
+func sshControlSocketPath(target string, port int, overrideUser string) string {
+	base := sshPrivateSocketDir("ssh-ctrl")
+	digest := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%d", strings.TrimSpace(overrideUser), strings.TrimSpace(target), port)))
 	// Keep path short for macOS 104-byte sun_path limit.
 	return filepath.Join(base, "c-"+hex.EncodeToString(digest[:8])+".sock")
+}
+
+// sshLocalTunnelSocketPath returns a short owner-only Unix socket path on the
+// Mac inside a 0700 directory for OpenSSH -L <local.sock>:<remote.sock>.
+func sshLocalTunnelSocketPath(connID string) string {
+	base := sshPrivateSocketDir("ssh-tunnels")
+	digest := sha256.Sum256([]byte(strings.TrimSpace(connID)))
+	return filepath.Join(base, "t-"+hex.EncodeToString(digest[:8])+".sock")
 }
 
 func resolveRemoteSocketPath(cfg desktopSSHConfig) string {
@@ -69,8 +131,17 @@ func sshTargetHasUser(target string) bool {
 	return strings.Contains(strings.TrimSpace(target), "@")
 }
 
+func sshEffectiveOverrideUser(cfg desktopSSHConfig) string {
+	if cfg.RemoteUser != "" && !sshTargetHasUser(cfg.Target) {
+		return cfg.RemoteUser
+	}
+	return ""
+}
+
 // buildSSHTunnelArgs constructs the exact argv for macOS /usr/bin/ssh without a shell.
-func buildSSHTunnelArgs(cfg desktopSSHConfig, localPort int, controlPath string) []string {
+// Forwards to a private local Unix socket (never loopback TCP) so other local
+// accounts on the Mac cannot reach or authenticate against the remote backend.
+func buildSSHTunnelArgs(cfg desktopSSHConfig, localSock string, controlPath string) []string {
 	args := []string{
 		"-N",
 		"-o", "ExitOnForwardFailure=yes",
@@ -89,67 +160,86 @@ func buildSSHTunnelArgs(cfg desktopSSHConfig, localPort int, controlPath string)
 	// When root bootstrap handed off to a new non-root user on an SSH config
 	// alias (no user@ in target), force -l <remoteUser> so ~/.ssh/config's
 	// User root is never reused.
-	if cfg.RemoteUser != "" && !sshTargetHasUser(cfg.Target) {
-		args = append(args, "-l", cfg.RemoteUser)
+	if overrideUser := sshEffectiveOverrideUser(cfg); overrideUser != "" {
+		args = append(args, "-l", overrideUser)
 	}
 	args = append(args,
-		"-L", fmt.Sprintf("127.0.0.1:%d:%s", localPort, resolveRemoteSocketPath(cfg)),
+		"-L", fmt.Sprintf("%s:%s", localSock, resolveRemoteSocketPath(cfg)),
 		"--", strings.TrimSpace(cfg.Target),
 	)
 	return args
 }
 
-func reserveLoopbackPort() (int, error) {
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
+func httpClientForUnixSocket(sockPath string, timeout time.Duration) *http.Client {
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "unix", sockPath)
+		},
+		DisableKeepAlives: true,
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-	return port, nil
+	return &http.Client{
+		Transport:     transport,
+		Timeout:       timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 type sshTunnelEntry struct {
-	id         string
-	owner      string
-	cfg        desktopSSHConfig
-	cancel     context.CancelFunc
-	nudgeCh    chan struct{}
-	mu         sync.Mutex
-	localPort  int
-	state      string // "connecting", "online", "reconnecting", "offline"
-	lastErr    string
-	readyCh    chan struct{}
-	readyClose sync.Once
-	cmd        *exec.Cmd
+	id           string
+	owner        string
+	cfg          desktopSSHConfig
+	cancel       context.CancelFunc
+	nudgeCh      chan struct{}
+	mu           sync.Mutex
+	tokenMu      sync.Mutex
+	localSock    string
+	sessionToken string // In-memory only; never persisted on disk.
+	state        string // "connecting", "online", "reconnecting", "offline"
+	lastErr      string
+	readyCh      chan struct{}
+	readyClose   sync.Once
+	cmd          *exec.Cmd
 }
 
-func (e *sshTunnelEntry) markReady(port int) {
+func (e *sshTunnelEntry) markReady(localSock, token string) {
 	e.mu.Lock()
-	e.localPort = port
+	e.localSock = localSock
+	if token != "" {
+		e.sessionToken = token
+	}
 	e.state = "online"
 	e.lastErr = ""
 	e.readyClose.Do(func() { close(e.readyCh) })
 	e.mu.Unlock()
 }
 
-func (e *sshTunnelEntry) setState(state, errMsg string, port int) {
+func (e *sshTunnelEntry) setState(state, errMsg string, localSock string) {
 	e.mu.Lock()
 	e.state = state
 	e.lastErr = errMsg
-	if port >= 0 {
-		e.localPort = port
-	}
+	e.localSock = localSock
 	e.mu.Unlock()
 }
 
-func (e *sshTunnelEntry) activeURL() string {
+func (e *sshTunnelEntry) activeSocket() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.localPort <= 0 || e.state == "offline" {
+	if e.localSock == "" || e.state == "offline" {
 		return ""
 	}
-	return fmt.Sprintf("http://127.0.0.1:%d", e.localPort)
+	return e.localSock
+}
+
+func (e *sshTunnelEntry) getToken() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.sessionToken
+}
+
+func (e *sshTunnelEntry) setToken(token string) {
+	e.mu.Lock()
+	e.sessionToken = token
+	e.mu.Unlock()
 }
 
 func (e *sshTunnelEntry) status() (string, string) {
@@ -207,14 +297,58 @@ func (m *sshTunnelManager) EnsureStarted(owner string, conn desktopConnection) *
 	return entry
 }
 
-func (m *sshTunnelManager) ActiveURL(connID string) string {
+func (m *sshTunnelManager) ActiveSocket(connID string) string {
 	m.mu.Lock()
 	entry := m.entries[connID]
 	m.mu.Unlock()
 	if entry == nil {
 		return ""
 	}
-	return entry.activeURL()
+	return entry.activeSocket()
+}
+
+func (m *sshTunnelManager) SessionToken(connID string) string {
+	m.mu.Lock()
+	entry := m.entries[connID]
+	m.mu.Unlock()
+	if entry == nil {
+		return ""
+	}
+	return entry.getToken()
+}
+
+func (m *sshTunnelManager) SetToken(connID, token string) {
+	m.mu.Lock()
+	entry := m.entries[connID]
+	m.mu.Unlock()
+	if entry != nil {
+		entry.setToken(token)
+	}
+}
+
+func (m *sshTunnelManager) ClearToken(connID string) {
+	m.SetToken(connID, "")
+}
+
+func (m *sshTunnelManager) RefreshToken(ctx context.Context, connID string) (string, UserInfo, error) {
+	m.mu.Lock()
+	entry := m.entries[connID]
+	m.mu.Unlock()
+	if entry == nil {
+		return "", UserInfo{}, errors.New("SSH tunnel is not running")
+	}
+	entry.tokenMu.Lock()
+	defer entry.tokenMu.Unlock()
+	sock := entry.activeSocket()
+	if sock == "" {
+		return "", UserInfo{}, errors.New("SSH tunnel is offline")
+	}
+	token, user, err := loginOverSSHUnixSocket(ctx, sock)
+	if err != nil {
+		return "", UserInfo{}, err
+	}
+	entry.setToken(token)
+	return token, user, nil
 }
 
 func (m *sshTunnelManager) Status(connID string) (string, string) {
@@ -236,8 +370,8 @@ func (m *sshTunnelManager) WaitReady(ctx context.Context, connID string) (string
 	}
 	select {
 	case <-entry.readyCh:
-		if u := entry.activeURL(); u != "" {
-			return u, nil
+		if sock := entry.activeSocket(); sock != "" {
+			return sock, nil
 		}
 		_, lastErr := entry.status()
 		if lastErr == "" {
@@ -264,10 +398,16 @@ func (m *sshTunnelManager) Stop(connID string) {
 	entry.cancel()
 	entry.mu.Lock()
 	cmd := entry.cmd
+	sock := entry.localSock
 	entry.state = "offline"
-	entry.localPort = 0
+	entry.localSock = ""
+	entry.sessionToken = ""
 	entry.mu.Unlock()
 	terminateSSHProcess(cmd)
+	if sock != "" {
+		_ = os.Remove(sock)
+	}
+	_ = os.Remove(sshLocalTunnelSocketPath(connID))
 	log.Printf("[SSH_TUNNEL] event=stopped connection=%s target=%s", entry.id, entry.cfg.Target)
 }
 
@@ -331,8 +471,7 @@ func terminateSSHProcess(cmd *exec.Cmd) {
 	}
 }
 
-func waitForLoopbackTCP(ctx context.Context, port int, procDone <-chan error) error {
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
+func waitForUnixSocket(ctx context.Context, sockPath string, procDone <-chan error) error {
 	ticker := time.NewTicker(120 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -345,7 +484,7 @@ func waitForLoopbackTCP(ctx context.Context, port int, procDone <-chan error) er
 			}
 			return err
 		case <-ticker.C:
-			conn, err := net.DialTimeout("tcp4", addr, 300*time.Millisecond)
+			conn, err := net.DialTimeout("unix", sockPath, 300*time.Millisecond)
 			if err == nil {
 				_ = conn.Close()
 				return nil
@@ -358,96 +497,108 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 	defer recoverDetachedGoroutine("ssh_tunnel_supervise", entry.id)
 	backoff := 2 * time.Second
 	const maxBackoff = 60 * time.Second
+	localSock := sshLocalTunnelSocketPath(entry.id)
+	defer func() { _ = os.Remove(localSock) }()
 
 	for {
 		if ctx.Err() != nil {
-			entry.setState("offline", "", 0)
+			entry.setState("offline", "", "")
 			return
 		}
 		sshBin := m.sshBin()
 		if sshBin == "" {
-			entry.setState("offline", "OpenSSH (/usr/bin/ssh) is not installed on this computer.", 0)
+			entry.setState("offline", "OpenSSH (/usr/bin/ssh) is not installed on this computer.", "")
 			log.Printf("[SSH_TUNNEL] event=start_failed connection=%s target=%s reason=ssh_missing", entry.id, entry.cfg.Target)
 			return
 		}
 
-		port, err := reserveLoopbackPort()
-		if err != nil {
-			entry.setState("reconnecting", "Could not allocate a local port for SSH forwarding.", 0)
-			log.Printf("[SSH_TUNNEL] event=port_failed connection=%s target=%s err=%v", entry.id, entry.cfg.Target, err)
+		// Ensure parent dir is strictly 0700 and clear any stale socket before ssh -L creates it.
+		_ = os.MkdirAll(filepath.Dir(localSock), 0700)
+		_ = os.Chmod(filepath.Dir(localSock), 0700)
+		_ = os.Remove(localSock)
+
+		ctrl := sshControlSocketPath(entry.cfg.Target, entry.cfg.Port, sshEffectiveOverrideUser(entry.cfg))
+		if _, statErr := os.Stat(ctrl); statErr != nil {
+			ctrl = ""
+		}
+		args := buildSSHTunnelArgs(entry.cfg, localSock, ctrl)
+		cmd := exec.CommandContext(ctx, sshBin, args...)
+		var stderrBuf bytes.Buffer
+		cmd.Stderr = &limitedBuffer{buf: &stderrBuf, max: 4096}
+
+		if startErr := cmd.Start(); startErr != nil {
+			entry.setState("reconnecting", fmt.Sprintf("Could not start SSH tunnel: %v", startErr), "")
+			log.Printf("[SSH_TUNNEL] event=exec_failed connection=%s target=%s err=%v", entry.id, entry.cfg.Target, startErr)
 		} else {
-			ctrl := sshControlSocketPath(entry.cfg.Target, entry.cfg.Port)
-			if _, statErr := os.Stat(ctrl); statErr != nil {
-				ctrl = ""
+			entry.mu.Lock()
+			entry.cmd = cmd
+			entry.localSock = localSock
+			if entry.state != "online" {
+				entry.state = "connecting"
 			}
-			args := buildSSHTunnelArgs(entry.cfg, port, ctrl)
-			cmd := exec.CommandContext(ctx, sshBin, args...)
-			var stderrBuf bytes.Buffer
-			cmd.Stderr = &limitedBuffer{buf: &stderrBuf, max: 4096}
+			entry.mu.Unlock()
 
-			if startErr := cmd.Start(); startErr != nil {
-				entry.setState("reconnecting", fmt.Sprintf("Could not start SSH tunnel: %v", startErr), 0)
-				log.Printf("[SSH_TUNNEL] event=exec_failed connection=%s target=%s err=%v", entry.id, entry.cfg.Target, startErr)
-			} else {
-				entry.mu.Lock()
-				entry.cmd = cmd
-				entry.localPort = port
-				if entry.state != "online" {
-					entry.state = "connecting"
+			procDone := make(chan error, 1)
+			go func() { procDone <- cmd.Wait() }()
+
+			waitCtx, waitCancel := context.WithTimeout(ctx, 12*time.Second)
+			readyErr := waitForUnixSocket(waitCtx, localSock, procDone)
+			waitCancel()
+
+			if readyErr == nil {
+				// Enforce owner-only 0600 permissions on the Mac tunnel socket inside the 0700 dir.
+				if chmodErr := os.Chmod(localSock, 0600); chmodErr != nil {
+					log.Printf("[SSH_TUNNEL] event=socket_chmod_failed connection=%s err=%v", entry.id, chmodErr)
 				}
-				entry.mu.Unlock()
+				// Mint an in-memory session JWT over the private Unix socket so no remote token is persisted on disk.
+				loginCtx, loginCancel := context.WithTimeout(ctx, 10*time.Second)
+				token, _, loginErr := loginOverSSHUnixSocket(loginCtx, localSock)
+				loginCancel()
+				if loginErr != nil {
+					log.Printf("[SSH_TUNNEL] event=tunnel_login_warn connection=%s target=%s err=%v", entry.id, entry.cfg.Target, loginErr)
+				}
 
-				procDone := make(chan error, 1)
-				go func() { procDone <- cmd.Wait() }()
+				backoff = 2 * time.Second
+				entry.markReady(localSock, token)
+				clearDesktopProxyUnreachable(entry.id)
+				log.Printf("[SSH_TUNNEL] event=tunnel_ready connection=%s target=%s transport=unix_0600", entry.id, entry.cfg.Target)
 
-				waitCtx, waitCancel := context.WithTimeout(ctx, 12*time.Second)
-				readyErr := waitForLoopbackTCP(waitCtx, port, procDone)
-				waitCancel()
-
-				if readyErr == nil {
-					backoff = 2 * time.Second
-					entry.markReady(port)
-					clearDesktopProxyUnreachable(entry.id)
-					log.Printf("[SSH_TUNNEL] event=tunnel_ready connection=%s target=%s local_port=%d", entry.id, entry.cfg.Target, port)
-
-					// Wait for process exit, context cancellation, or a manual reconnect nudge after sleep.
-					select {
-					case <-ctx.Done():
-						terminateSSHProcess(cmd)
-						return
-					case exitErr := <-procDone:
-						msg := summarizeSSHStderr(stderrBuf.String(), exitErr)
-						entry.setState("reconnecting", msg, 0)
-						log.Printf("[SSH_TUNNEL] event=tunnel_exited connection=%s target=%s backoff=%s reason=%q", entry.id, entry.cfg.Target, backoff, msg)
-					case <-entry.nudgeCh:
-						// Probe if the existing tunnel is still responsive; if not, cycle it.
-						probeConn, dialErr := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), 1*time.Second)
-						if dialErr == nil {
-							_ = probeConn.Close()
-							// Also verify HTTP health quickly so dead TCP half-open tunnels recycle right away.
-							hc := &http.Client{Timeout: 2 * time.Second}
-							resp, herr := hc.Get(fmt.Sprintf("http://127.0.0.1:%d/health", port))
-							if herr == nil {
-								_ = resp.Body.Close()
-								continue
-							}
-						}
-						terminateSSHProcess(cmd)
-						<-procDone
-						entry.setState("reconnecting", "Reconnecting after wake", 0)
-						log.Printf("[SSH_TUNNEL] event=tunnel_recycled connection=%s target=%s reason=wake_probe_failed", entry.id, entry.cfg.Target)
+				// Wait for process exit, context cancellation, or a manual reconnect nudge after sleep.
+				select {
+				case <-ctx.Done():
+					terminateSSHProcess(cmd)
+					_ = os.Remove(localSock)
+					return
+				case exitErr := <-procDone:
+					_ = os.Remove(localSock)
+					msg := summarizeSSHStderr(stderrBuf.String(), exitErr)
+					entry.setState("reconnecting", msg, "")
+					log.Printf("[SSH_TUNNEL] event=tunnel_exited connection=%s target=%s backoff=%s reason=%q", entry.id, entry.cfg.Target, backoff, msg)
+				case <-entry.nudgeCh:
+					// Probe if the existing Unix-socket tunnel is still responsive; if not, cycle it.
+					hc := httpClientForUnixSocket(localSock, 2*time.Second)
+					resp, herr := hc.Get("http://unix/health")
+					if herr == nil {
+						_ = resp.Body.Close()
 						continue
 					}
-				} else {
 					terminateSSHProcess(cmd)
-					select {
-					case <-procDone:
-					case <-time.After(1 * time.Second):
-					}
-					msg := summarizeSSHStderr(stderrBuf.String(), readyErr)
-					entry.setState("reconnecting", msg, 0)
-					log.Printf("[SSH_TUNNEL] event=tunnel_connect_failed connection=%s target=%s backoff=%s reason=%q", entry.id, entry.cfg.Target, backoff, msg)
+					<-procDone
+					_ = os.Remove(localSock)
+					entry.setState("reconnecting", "Reconnecting after wake", "")
+					log.Printf("[SSH_TUNNEL] event=tunnel_recycled connection=%s target=%s reason=wake_probe_failed", entry.id, entry.cfg.Target)
+					continue
 				}
+			} else {
+				terminateSSHProcess(cmd)
+				select {
+				case <-procDone:
+				case <-time.After(1 * time.Second):
+				}
+				_ = os.Remove(localSock)
+				msg := summarizeSSHStderr(stderrBuf.String(), readyErr)
+				entry.setState("reconnecting", msg, "")
+				log.Printf("[SSH_TUNNEL] event=tunnel_connect_failed connection=%s target=%s backoff=%s reason=%q", entry.id, entry.cfg.Target, backoff, msg)
 			}
 		}
 
@@ -518,15 +669,15 @@ func summarizeSSHStderr(stderr string, err error) string {
 	return "Could not reach this SSH machine."
 }
 
-// loginOverSSHTunnel exchanges the authenticated private Unix-socket tunnel
-// for the remote single-user backend's session JWT (never logs the token).
-func loginOverSSHTunnel(ctx context.Context, tunnelURL string) (string, UserInfo, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(tunnelURL, "/")+"/api/auth/login", bytes.NewReader([]byte(`{}`)))
+// loginOverSSHUnixSocket exchanges the authenticated private 0600 Unix-socket
+// tunnel for the remote single-user backend's session JWT (never logs the token).
+func loginOverSSHUnixSocket(ctx context.Context, sockPath string) (string, UserInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://unix/api/auth/login", bytes.NewReader([]byte(`{}`)))
 	if err != nil {
 		return "", UserInfo{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := httpClientForUnixSocket(sockPath, 10*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", UserInfo{}, err
@@ -555,19 +706,24 @@ func loginOverSSHTunnel(ctx context.Context, tunnelURL string) (string, UserInfo
 	return payload.Token, payload.User, nil
 }
 
-// resolveSSHConnection fills in the live loopback tunnel origin for an SSH
-// desktopConnection without persisting an ephemeral port.
+// resolveSSHConnection fills in the internal Unix-socket-backed origin and
+// in-memory session JWT for an SSH desktopConnection (no loopback TCP port and
+// no persisted remote token).
 func resolveSSHConnection(owner string, c desktopConnection) desktopConnection {
 	if c.Kind != desktopConnectionKindSSH || c.SSH == nil {
 		return c
 	}
 	sshTunnels.EnsureStarted(owner, c)
-	if u := sshTunnels.ActiveURL(c.ID); u != "" {
-		c.Server = u
-	} else {
-		// Unreachable loopback port so reverse proxy fails fast with clean 502.
-		c.Server = "http://127.0.0.1:1"
+	c.Server = sshTunnelOrigin(c.ID)
+	token := sshTunnels.SessionToken(c.ID)
+	if token == "" && sshTunnels.ActiveSocket(c.ID) != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if fresh, _, err := sshTunnels.RefreshToken(ctx, c.ID); err == nil {
+			token = fresh
+		}
+		cancel()
 	}
+	c.Token = token
 	return c
 }
 
