@@ -31,7 +31,7 @@ func TestClaudeDesktopSchedulesForFolder(t *testing.T) {
 	if len(got) != 1 || got[0].Name != "Daily check" || got[0].Cron != "0 22 * * *" || !got[0].Enabled || got[0].Prompt != "Check the project and report." {
 		t.Fatalf("schedules = %+v", got)
 	}
-	if detail := claudeScheduleDetail(got[0].Cron); detail != "Every day at 22:00" {
+	if detail := scheduleDetail(got[0].Cron); detail != "Every day at 22:00" {
 		t.Fatalf("detail = %q", detail)
 	}
 }

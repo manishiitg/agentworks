@@ -158,7 +158,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // The result of "Also use on <server>", shown under the account it was for.
-  const [notice, setNotice] = useState<{ id: string; text: string; signInUrl?: string } | null>(null)
+  const [notice, setNotice] = useState<{ id: string; text: string } | null>(null)
   // Connected servers, when this page shows the Mac app's own accounts: each own account can also be added there.
   const onThisMac = window.electronAPI?.getDesktopConnection?.() === 'local'
   const machine = desktopLabels()
@@ -428,7 +428,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
     const who = signedInAs(server) ? ` for ${signedInAs(server)}` : ''
     setBusy(true); setError(null); setNotice(null)
     try {
-      const result = await desktopRequest<{ status: 'copied' | 'sign_in' | 'exists'; account_id?: string; server_url: string }>(`/${encodeURIComponent(server.id)}/provider-accounts`, 'POST', { account_id: record.id })
+      const result = await desktopRequest<{ status: 'copied' | 'sign_in' | 'exists'; account_id?: string }>(`/${encodeURIComponent(server.id)}/provider-accounts`, 'POST', { account_id: record.id })
       if ((result.status === 'sign_in' || signInAgain) && result.account_id) {
         setServerSignIn({ recordId: record.id, serverId: server.id, accountId: result.account_id })
       } else if (result.status === 'sign_in' || signInAgain) {
@@ -759,7 +759,6 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
   const noticeFor = (record: ProviderConnection) => notice?.id === record.id && (
     <p role="status" className="mt-3 flex w-full flex-wrap items-center gap-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
       <span>{notice.text}</span>
-      {notice.signInUrl && <button type="button" className="font-medium underline" onClick={() => window.electronAPI?.openExternal?.(notice.signInUrl!)}>Open sign-in</button>}
     </p>
   )
   // A connected server's company login, used from this Mac: added and removed by the backend as the server allows.

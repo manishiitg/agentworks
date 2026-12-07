@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,10 +27,10 @@ import (
 )
 
 const (
-	defaultLinuxRemoteReleaseBase = "https://github.com/manishiitg/agentworks/releases/latest/download"
-	sshAuthOutputLimit            = 64 * 1024
-	sshAuthMaxDuration            = 5 * time.Minute
-	sshBootstrapJobRetention      = 30 * time.Minute
+	linuxRemoteReleasesURL   = "https://github.com/manishiitg/agentworks/releases"
+	sshAuthOutputLimit       = 64 * 1024
+	sshAuthMaxDuration       = 5 * time.Minute
+	sshBootstrapJobRetention = 30 * time.Minute
 )
 
 type sshExistingUser struct {
@@ -37,26 +39,28 @@ type sshExistingUser struct {
 }
 
 type sshProbeResult struct {
-	Status          string            `json:"status"` // "ready", "unsupported", "auth_required", "host_key_changed", "unreachable"
-	AuthReason      string            `json:"auth_reason,omitempty"` // "host_key", "password_or_2fa"
-	Error           string            `json:"error,omitempty"`
-	OS              string            `json:"os,omitempty"`
-	Arch            string            `json:"arch,omitempty"`
-	GoArch          string            `json:"go_arch,omitempty"`
-	UID             int               `json:"uid"`
-	User            string            `json:"user,omitempty"`
-	Home            string            `json:"home,omitempty"`
-	Hostname        string            `json:"hostname,omitempty"`
-	IsRoot          bool              `json:"is_root"`
-	ServiceMgr      string            `json:"service_mgr,omitempty"` // "systemd" | "tmux" | ""
-	SocketExists    bool              `json:"socket_exists"`
-	Installed       bool              `json:"installed"`
-	ExistingUsers   []sshExistingUser `json:"existing_users,omitempty"`
-	DefaultNewUser  string            `json:"default_new_user,omitempty"`
-	SuggestedName   string            `json:"suggested_name,omitempty"`
-	DetectedCLIs    []string          `json:"detected_clis,omitempty"`
-	MissingDeps     []string          `json:"missing_deps,omitempty"`
-	RecommendedMode string            `json:"recommended_mode,omitempty"` // "connect_existing", "normal_user", "root_bootstrap"
+	Status       string `json:"status"`                // "ready", "unsupported", "auth_required", "host_key_changed", "unreachable"
+	AuthReason   string `json:"auth_reason,omitempty"` // "host_key", "password_or_2fa"
+	Error        string `json:"error,omitempty"`
+	OS           string `json:"os,omitempty"`
+	Arch         string `json:"arch,omitempty"`
+	GoArch       string `json:"go_arch,omitempty"`
+	UID          int    `json:"uid"`
+	User         string `json:"user,omitempty"`
+	Home         string `json:"home,omitempty"`
+	Hostname     string `json:"hostname,omitempty"`
+	IsRoot       bool   `json:"is_root"`
+	ServiceMgr   string `json:"service_mgr,omitempty"` // "systemd" | "tmux" | ""
+	SocketExists bool   `json:"socket_exists"`
+	Installed    bool   `json:"installed"`
+	// InstalledVersion is the bundle version recorded in ~/.local/share/agentworks/VERSION at install time.
+	InstalledVersion string            `json:"installed_version,omitempty"`
+	ExistingUsers    []sshExistingUser `json:"existing_users,omitempty"`
+	DefaultNewUser   string            `json:"default_new_user,omitempty"`
+	SuggestedName    string            `json:"suggested_name,omitempty"`
+	DetectedCLIs     []string          `json:"detected_clis,omitempty"`
+	MissingDeps      []string          `json:"missing_deps,omitempty"`
+	RecommendedMode  string            `json:"recommended_mode,omitempty"` // "connect_existing", "normal_user", "root_bootstrap"
 }
 
 const sshProbeScript = `set -u
@@ -83,6 +87,7 @@ if [ -x "${HOME:-}/.local/share/agentworks/bin/agent-server" ] && [ -x "${HOME:-
 else
   printf 'INSTALLED=0\n'
 fi
+printf 'VERSION=%s\n' "$(head -n 1 "${HOME:-}/.local/share/agentworks/VERSION" 2>/dev/null || true)"
 if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
   printf 'SYSTEMD_USER=1\n'
 else
@@ -95,9 +100,10 @@ fi
 
 // sshRootBootstrapScript performs one-time root VPS setup and NEVER starts
 // AgentWorks or coding CLIs as root. Inputs arrive as positional args:
-//   $1 = validated Linux username (never "root")
-//   $2 = mode ("create_user" or "use_existing")
-//   $3 = install_deps ("1" or "0")
+//
+//	$1 = validated Linux username (never "root")
+//	$2 = mode ("create_user" or "use_existing")
+//	$3 = install_deps ("1" or "0")
 const sshRootBootstrapScript = `set -eu
 AW_USER="$1"
 AW_MODE="$2"
@@ -116,17 +122,27 @@ if [ "$AW_INSTALL_DEPS" = "1" ]; then
     fi
   done
   if [ -n "$MISSING" ]; then
+    # A failed package step stops the setup here with what to fix, instead of failing later or silently.
     if command -v apt-get >/dev/null 2>&1; then
       export DEBIAN_FRONTEND=noninteractive
-      apt-get update -qq >/dev/null 2>&1 || true
-      apt-get install -y -qq git tmux curl ca-certificates tar gzip >/dev/null
+      apt-get update -qq >/dev/null || { echo "apt-get update failed on this machine. Fix its package sources, then try again." >&2; exit 1; }
+      apt-get install -y -qq git tmux curl ca-certificates tar gzip >/dev/null || { echo "Could not install:$MISSING (apt-get install failed)." >&2; exit 1; }
     elif command -v dnf >/dev/null 2>&1; then
-      dnf install -y -q git tmux curl ca-certificates tar gzip >/dev/null
+      dnf install -y -q git tmux curl ca-certificates tar gzip >/dev/null || { echo "Could not install:$MISSING (dnf install failed)." >&2; exit 1; }
     elif command -v yum >/dev/null 2>&1; then
-      yum install -y -q git tmux curl ca-certificates tar gzip >/dev/null
+      yum install -y -q git tmux curl ca-certificates tar gzip >/dev/null || { echo "Could not install:$MISSING (yum install failed)." >&2; exit 1; }
     elif command -v apk >/dev/null 2>&1; then
-      apk add --no-cache git tmux curl ca-certificates tar gzip bash >/dev/null
+      apk add --no-cache git tmux curl ca-certificates tar gzip bash >/dev/null || { echo "Could not install:$MISSING (apk add failed)." >&2; exit 1; }
+    else
+      echo "No supported package manager found. Install$MISSING on this machine, then try again." >&2
+      exit 1
     fi
+    for cmd in $MISSING; do
+      if ! command -v "$cmd" >/dev/null 2>&1; then
+        echo "$cmd is still missing after installing packages. Install it on this machine, then try again." >&2
+        exit 1
+      fi
+    done
   fi
 fi
 
@@ -168,65 +184,89 @@ if [ -r /root/.ssh/authorized_keys ]; then
   chown -R "$AW_USER:" "$USER_HOME/.ssh"
 fi
 
+# Linger keeps the user's systemd service running with nobody logged in and after a reboot. Where systemd-logind
+# exists, root can always turn it on, so a failure is a real problem and stops the setup.
 if command -v loginctl >/dev/null 2>&1; then
-  loginctl enable-linger "$AW_USER" >/dev/null 2>&1 || true
+  if ! loginctl enable-linger "$AW_USER" >/dev/null 2>&1 || [ ! -e "/var/lib/systemd/linger/$AW_USER" ]; then
+    echo "Could not turn on linger for $AW_USER (loginctl enable-linger), so AgentWorks would stop when you log out. Check systemd-logind on this machine, then try again." >&2
+    exit 1
+  fi
 fi
 
 printf 'HANDOFF_USER=%s\nHANDOFF_HOME=%s\n' "$AW_USER" "$USER_HOME"
 `
 
-// sshNormalInstallDownloadScript downloads and SHA-256 verifies the static
-// Linux bundle into ~/.local/share/agentworks/bin.
-//   $1 = tarball URL
-//   $2 = SHA256SUMS URL
-//   $3 = tarball filename
-const sshNormalInstallDownloadScript = `set -eu
-TAR_URL="$1"
-SUMS_URL="$2"
-TAR_NAME="$3"
+// sshNormalInstallScript installs the static Linux bundle into ~/.local/share/agentworks/bin and records its version.
+// The archive comes either from a pinned release URL (checked against that release's SHA256SUMS) or on stdin from a
+// local bundle on the Mac. Files are unpacked next to bin/ and renamed into place, so an upgrade works while the old
+// binaries are still running.
+//
+//	$1 = "url" or "stdin"
+//	$2 = tarball URL ("" for stdin)
+//	$3 = SHA256SUMS URL ("" for stdin)
+//	$4 = tarball filename
+//	$5 = bundle version to record
+const sshNormalInstallScript = `set -eu
+MODE="$1"
+TAR_URL="$2"
+SUMS_URL="$3"
+TAR_NAME="$4"
+WANT_VERSION="$5"
 BASE="$HOME/.local/share/agentworks"
 mkdir -p "$BASE/bin" "$BASE/run" "$BASE/logs" "$BASE/state" "$BASE/workspace-docs"
 chmod 700 "$BASE/run" "$BASE/state"
-TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/aw-install-XXXXXX")"
-trap 'rm -rf "$TMPDIR"' EXIT
+WORK="$(mktemp -d "$BASE/.install-XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
 
-if ! command -v curl >/dev/null 2>&1; then
-  echo "curl is required to download AgentWorks on this machine" >&2
-  exit 1
-fi
-
-curl -fsSL "$TAR_URL" -o "$TMPDIR/$TAR_NAME"
-curl -fsSL "$SUMS_URL" -o "$TMPDIR/SHA256SUMS"
-EXPECTED="$(awk -v f="$TAR_NAME" '$2 == f || $2 == ("*" f) {print $1; exit}' "$TMPDIR/SHA256SUMS")"
-if [ -z "$EXPECTED" ]; then
-  echo "SHA256SUMS does not contain a checksum entry for $TAR_NAME" >&2
-  exit 1
-fi
-if command -v sha256sum >/dev/null 2>&1; then
-  ACTUAL="$(sha256sum "$TMPDIR/$TAR_NAME" | awk '{print $1}')"
-elif command -v shasum >/dev/null 2>&1; then
-  ACTUAL="$(shasum -a 256 "$TMPDIR/$TAR_NAME" | awk '{print $1}')"
+if [ "$MODE" = "stdin" ]; then
+  cat > "$WORK/$TAR_NAME"
 else
-  echo "sha256sum or shasum is required to verify $TAR_NAME" >&2
-  exit 1
-fi
-if [ "$ACTUAL" != "$EXPECTED" ]; then
-  echo "checksum mismatch for $TAR_NAME" >&2
-  exit 1
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "curl is required to download AgentWorks on this machine" >&2
+    exit 1
+  fi
+  curl -fsSL "$TAR_URL" -o "$WORK/$TAR_NAME" || { echo "Could not download $TAR_NAME for AgentWorks $WANT_VERSION. This release may not include the Linux bundle yet; update the Mac app and try again." >&2; exit 1; }
+  curl -fsSL "$SUMS_URL" -o "$WORK/SHA256SUMS" || { echo "Could not download SHA256SUMS for AgentWorks $WANT_VERSION." >&2; exit 1; }
+  EXPECTED="$(awk -v f="$TAR_NAME" '$2 == f || $2 == ("*" f) {print $1; exit}' "$WORK/SHA256SUMS")"
+  if [ -z "$EXPECTED" ]; then
+    echo "SHA256SUMS does not contain a checksum entry for $TAR_NAME" >&2
+    exit 1
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    ACTUAL="$(sha256sum "$WORK/$TAR_NAME" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    ACTUAL="$(shasum -a 256 "$WORK/$TAR_NAME" | awk '{print $1}')"
+  else
+    echo "sha256sum or shasum is required to verify $TAR_NAME" >&2
+    exit 1
+  fi
+  if [ "$ACTUAL" != "$EXPECTED" ]; then
+    echo "checksum mismatch for $TAR_NAME" >&2
+    exit 1
+  fi
 fi
 
-tar -xzf "$TMPDIR/$TAR_NAME" -C "$BASE/bin"
-chmod 755 "$BASE/bin/agent-server" "$BASE/bin/workspace-server" "$BASE/bin/mcpbridge" "$BASE/bin/video-studio-landlock-runner" 2>/dev/null || true
-if [ ! -x "$BASE/bin/agent-server" ] || [ ! -x "$BASE/bin/workspace-server" ]; then
-  echo "downloaded bundle is missing agent-server or workspace-server" >&2
+mkdir -p "$WORK/unpacked"
+tar -xzf "$WORK/$TAR_NAME" -C "$WORK/unpacked"
+if [ ! -f "$WORK/unpacked/agent-server" ] || [ ! -f "$WORK/unpacked/workspace-server" ]; then
+  echo "the AgentWorks bundle is missing agent-server or workspace-server" >&2
   exit 1
 fi
+for f in "$WORK/unpacked"/*; do
+  [ -f "$f" ] || continue
+  chmod 755 "$f"
+  mv -f "$f" "$BASE/bin/$(basename "$f")"
+done
+printf '%s\n' "$WANT_VERSION" > "$BASE/VERSION"
 `
 
 // sshNormalConfigureAndStartScript writes env (preserving AUTH_SECRET and
-// WORKSPACE_API_TOKEN), writes start.sh, starts via systemd --user (with tmux
-// fallback), and waits for the private 0600 Unix socket to appear.
+// WORKSPACE_API_TOKEN), writes start.sh, runs it under systemd --user when linger
+// is on (tmux otherwise), and waits for the private 0600 Unix socket to appear.
+//
+//	$1 = "1" to restart the service (a new bundle was just installed), else "0"
 const sshNormalConfigureAndStartScript = `set -eu
+RESTART="${1:-0}"
 BASE="$HOME/.local/share/agentworks"
 mkdir -p "$BASE/bin" "$BASE/run" "$BASE/logs" "$BASE/state" "$BASE/workspace-docs"
 chmod 700 "$BASE/run" "$BASE/state"
@@ -306,17 +346,62 @@ wait "$AGENT_PID"
 EOF
 chmod 755 "$BASE/bin/start.sh"
 
-SERVICE_MGR=""
-if [ -S "$BASE/run/agent.sock" ]; then
-  if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active agentworks-remote.service >/dev/null 2>&1; then
-    SERVICE_MGR="systemd"
+SOCK="$BASE/run/agent.sock"
+UNIT="agentworks-remote.service"
+ME="$(id -un)"
+HAS_SYSTEMD=0
+if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  HAS_SYSTEMD=1
+fi
+# systemd --user only keeps running with nobody logged in, and comes back after a reboot, when linger is on.
+# A normal user may turn it on for themselves where the machine allows it.
+LINGER=0
+if [ "$HAS_SYSTEMD" = "1" ] && command -v loginctl >/dev/null 2>&1; then
+  [ -e "/var/lib/systemd/linger/$ME" ] || loginctl enable-linger "$ME" >/dev/null 2>&1 || true
+  [ -e "/var/lib/systemd/linger/$ME" ] && LINGER=1
+fi
+
+RUNNING_MGR=""
+if [ -S "$SOCK" ]; then
+  if [ "$HAS_SYSTEMD" = "1" ] && systemctl --user is-active "$UNIT" >/dev/null 2>&1; then
+    RUNNING_MGR="systemd"
   elif command -v tmux >/dev/null 2>&1 && tmux has-session -t agentworks-remote 2>/dev/null; then
-    SERVICE_MGR="tmux"
+    RUNNING_MGR="tmux"
   fi
+fi
+
+if [ "$HAS_SYSTEMD" = "1" ] && [ "$LINGER" = "1" ]; then
+  WANT_MGR="systemd"
+elif command -v tmux >/dev/null 2>&1; then
+  WANT_MGR="tmux"
+elif [ "$HAS_SYSTEMD" = "1" ]; then
+  echo "AgentWorks would stop when you log out: linger is off for $ME and tmux is not installed. Install tmux, or ask an admin to run: loginctl enable-linger $ME" >&2
+  exit 1
 else
-  if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+  echo "systemd --user or tmux is required to keep AgentWorks running in the background" >&2
+  exit 1
+fi
+
+if [ "$RESTART" = "1" ] || [ "$RUNNING_MGR" != "$WANT_MGR" ]; then
+  # Stop whatever runs now (a new version, or a different service manager), then start fresh.
+  if [ "$HAS_SYSTEMD" = "1" ]; then
+    systemctl --user stop "$UNIT" >/dev/null 2>&1 || true
+    if [ "$WANT_MGR" != "systemd" ]; then
+      systemctl --user disable "$UNIT" >/dev/null 2>&1 || true
+    fi
+  fi
+  if command -v tmux >/dev/null 2>&1; then
+    tmux kill-session -t agentworks-remote 2>/dev/null || true
+  fi
+  i=0
+  while [ -S "$SOCK" ] && [ "$i" -lt 50 ]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  rm -f "$SOCK"
+  if [ "$WANT_MGR" = "systemd" ]; then
     mkdir -p "$HOME/.config/systemd/user"
-    cat > "$HOME/.config/systemd/user/agentworks-remote.service" <<EOF
+    cat > "$HOME/.config/systemd/user/$UNIT" <<EOF
 [Unit]
 Description=AgentWorks Remote Personal Backend
 After=network-online.target
@@ -331,22 +416,20 @@ RestartSec=3
 WantedBy=default.target
 EOF
     systemctl --user daemon-reload
-    systemctl --user enable --now agentworks-remote.service
-    SERVICE_MGR="systemd"
-  elif command -v tmux >/dev/null 2>&1; then
-    tmux kill-session -t agentworks-remote 2>/dev/null || true
-    tmux new-session -d -s agentworks-remote "$BASE/bin/start.sh"
-    SERVICE_MGR="tmux"
+    systemctl --user enable "$UNIT" >/dev/null
+    systemctl --user start "$UNIT"
   else
-    echo "systemd --user or tmux is required to keep AgentWorks running in the background" >&2
-    exit 1
+    tmux new-session -d -s agentworks-remote "$BASE/bin/start.sh"
   fi
 fi
+SERVICE_MGR="$WANT_MGR"
+SURVIVES_REBOOT=0
+[ "$SERVICE_MGR" = "systemd" ] && SURVIVES_REBOOT=1
 
 i=0
 while [ "$i" -lt 150 ]; do
-  if [ -S "$BASE/run/agent.sock" ]; then
-    printf 'SERVICE_MGR=%s\nREMOTE_SOCK=%s\n' "$SERVICE_MGR" "$BASE/run/agent.sock"
+  if [ -S "$SOCK" ]; then
+    printf 'SERVICE_MGR=%s\nREMOTE_SOCK=%s\nSURVIVES_REBOOT=%s\n' "$SERVICE_MGR" "$SOCK" "$SURVIVES_REBOOT"
     exit 0
   fi
   sleep 0.1
@@ -411,6 +494,8 @@ func parseSSHProbeOutput(raw string) sshProbeResult {
 			res.SocketExists = v == "1"
 		case "INSTALLED":
 			res.Installed = v == "1"
+		case "VERSION":
+			res.InstalledVersion = v
 		case "EXISTING_USER":
 			u, h, hasColon := strings.Cut(v, ":")
 			if hasColon && validateLinuxUsername(u) == nil {
@@ -517,8 +602,7 @@ func runSSHCommand(ctx context.Context, target string, port int, overrideUser st
 	if effectiveOverride != "" {
 		args = append(args, "-l", effectiveOverride)
 	}
-	args = append(args, "--", strings.TrimSpace(target))
-	args = append(args, remoteArgs...)
+	args = append(args, "--", strings.TrimSpace(target), sshRemoteCommand(remoteArgs))
 
 	cmd := exec.CommandContext(ctx, sshBin, args...)
 	cmd.Stdin = stdin
@@ -527,6 +611,16 @@ func runSSHCommand(ctx context.Context, target string, port int, overrideUser st
 	cmd.Stderr = &limitedBuffer{buf: &stderr, max: 64 * 1024}
 	err := cmd.Run()
 	return stdout.String(), stderr.String(), err
+}
+
+// sshRemoteCommand quotes each argument for the remote shell. ssh joins its remote arguments with spaces and the
+// remote shell splits them again, so an unquoted empty argument vanishes and a script passed to sh -c is cut apart.
+func sshRemoteCommand(args []string) string {
+	quoted := make([]string, len(args))
+	for i, arg := range args {
+		quoted[i] = "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
+	}
+	return strings.Join(quoted, " ")
 }
 
 // targetForHandoffUser returns the non-root SSH target and optional -l user
@@ -558,7 +652,7 @@ func sanitizeSSHDisplayName(name, fallback string) string {
 	return strings.TrimSpace(fallback)
 }
 
-func (api *StreamingAPI) probeSSHHost(ctx context.Context, target string, port int, overrideUser string) sshProbeResult {
+func probeSSHHost(ctx context.Context, target string, port int, overrideUser string) sshProbeResult {
 	stdout, stderr, err := runSSHCommand(ctx, target, port, overrideUser, strings.NewReader(sshProbeScript), "sh", "-s")
 	if err != nil {
 		res := classifySSHProbeError(stderr, err)
@@ -567,8 +661,8 @@ func (api *StreamingAPI) probeSSHHost(ctx context.Context, target string, port i
 	}
 	res := parseSSHProbeOutput(stdout)
 	res.SuggestedName = sanitizeSSHDisplayName(res.Hostname, target)
-	log.Printf("[SSH_BOOTSTRAP] event=probe_complete target=%s status=%s os=%s arch=%s uid=%d installed=%t sock=%t service=%s",
-		target, res.Status, res.OS, res.GoArch, res.UID, res.Installed, res.SocketExists, res.ServiceMgr)
+	log.Printf("[SSH_BOOTSTRAP] event=probe_complete target=%s status=%s os=%s arch=%s uid=%d installed=%t installed_version=%q sock=%t service=%s",
+		target, res.Status, res.OS, res.GoArch, res.UID, res.Installed, res.InstalledVersion, res.SocketExists, res.ServiceMgr)
 	return res
 }
 
@@ -601,7 +695,7 @@ func (api *StreamingAPI) handleSSHProbe(w http.ResponseWriter, r *http.Request) 
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	res := api.probeSSHHost(ctx, strings.TrimSpace(req.Target), req.Port, strings.TrimSpace(req.LinuxUser))
+	res := probeSSHHost(ctx, strings.TrimSpace(req.Target), req.Port, strings.TrimSpace(req.LinuxUser))
 	desktopJSON(w, res)
 }
 
@@ -1031,6 +1125,162 @@ func (api *StreamingAPI) handleSSHBootstrapStatus(w http.ResponseWriter, r *http
 	desktopJSON(w, job.snapshot())
 }
 
+// linuxRemoteBundle is the one Linux bundle this Mac installs on an SSH machine: the release that matches the Mac
+// app, or a local bundle a developer points AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR at.
+type linuxRemoteBundle struct {
+	Version  string // recorded on the machine; a different recorded version means reinstall
+	TarName  string
+	TarURL   string
+	SumsURL  string
+	LocalTar string
+}
+
+func (b linuxRemoteBundle) source() string {
+	if b.LocalTar != "" {
+		return "local"
+	}
+	return "release"
+}
+
+// Release versions the Mac app carries: 1.25.177 (tag v1.25.177) and 1.25.175-nightly.202612070202 (tag nightly-…).
+var linuxRemoteAppVersionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+)?$`)
+
+func linuxRemoteBundleFor(goArch string) (linuxRemoteBundle, error) {
+	tarName := fmt.Sprintf("agentworks-linux-remote-%s.tar.gz", goArch)
+	if local := localRemoteBundleArchive(goArch); local != "" {
+		f, err := os.Open(local)
+		if err != nil {
+			return linuxRemoteBundle{}, fmt.Errorf("could not read the local Linux bundle: %w", err)
+		}
+		defer f.Close()
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
+			return linuxRemoteBundle{}, fmt.Errorf("could not read the local Linux bundle: %w", err)
+		}
+		return linuxRemoteBundle{Version: "local-" + hex.EncodeToString(h.Sum(nil))[:12], TarName: tarName, LocalTar: local}, nil
+	}
+	return linuxRemoteReleaseBundle(strings.TrimSpace(os.Getenv("AGENTWORKS_APP_VERSION")), tarName)
+}
+
+func linuxRemoteReleaseBundle(appVersion, tarName string) (linuxRemoteBundle, error) {
+	if !linuxRemoteAppVersionRE.MatchString(appVersion) {
+		return linuxRemoteBundle{}, fmt.Errorf("This AgentWorks build has no release version, so it can't pick the matching Linux bundle. Use the AgentWorks Mac app, or set AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR to a folder with %s.", tarName)
+	}
+	tag := "v" + appVersion
+	if strings.Contains(appVersion, "-nightly.") {
+		tag = "nightly-" + appVersion
+	}
+	base := linuxRemoteReleasesURL + "/download/" + tag
+	return linuxRemoteBundle{Version: appVersion, TarName: tarName, TarURL: base + "/" + tarName, SumsURL: base + "/SHA256SUMS"}, nil
+}
+
+// sshInstallAction says what to do with the bundle on the machine: "install" (none there yet), "upgrade" (another
+// version, or one recorded before versions were), or "keep".
+func sshInstallAction(installed bool, installedVersion, want string) string {
+	switch {
+	case !installed:
+		return "install"
+	case strings.TrimSpace(installedVersion) != want:
+		return "upgrade"
+	default:
+		return "keep"
+	}
+}
+
+// installLinuxRemoteBundle installs b on the machine and records its version there.
+func installLinuxRemoteBundle(ctx context.Context, target string, port int, overrideUser string, b linuxRemoteBundle) error {
+	var stderr string
+	var err error
+	if b.LocalTar != "" {
+		f, openErr := os.Open(b.LocalTar)
+		if openErr != nil {
+			return fmt.Errorf("could not read the local Linux bundle: %w", openErr)
+		}
+		defer f.Close()
+		// The archive comes on stdin, so the script goes as sh -c's argument.
+		_, stderr, err = runSSHCommand(ctx, target, port, overrideUser, f, "sh", "-c", sshNormalInstallScript, "sh", "stdin", "", "", b.TarName, b.Version)
+	} else {
+		_, stderr, err = runSSHCommand(ctx, target, port, overrideUser, strings.NewReader(sshNormalInstallScript), "sh", "-s", "--", "url", b.TarURL, b.SumsURL, b.TarName, b.Version)
+	}
+	if err != nil {
+		return errors.New(summarizeSSHStderr(stderr, err))
+	}
+	return nil
+}
+
+type linuxRemoteService struct {
+	Manager        string // "systemd" or "tmux"
+	Sock           string
+	SurvivesReboot bool
+}
+
+// startLinuxRemoteService writes the machine's env and start script and makes sure the service runs; restart starts
+// it again on a newly installed bundle.
+func startLinuxRemoteService(ctx context.Context, target string, port int, overrideUser string, restart bool) (linuxRemoteService, error) {
+	flag := "0"
+	if restart {
+		flag = "1"
+	}
+	stdout, stderr, err := runSSHCommand(ctx, target, port, overrideUser, strings.NewReader(sshNormalConfigureAndStartScript), "sh", "-s", "--", flag)
+	if err != nil {
+		return linuxRemoteService{}, errors.New(summarizeSSHStderr(stderr, err))
+	}
+	svc := linuxRemoteService{Manager: "tmux"}
+	for _, line := range strings.Split(stdout, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok || v == "" {
+			continue
+		}
+		switch k {
+		case "SERVICE_MGR":
+			svc.Manager = v
+		case "REMOTE_SOCK":
+			svc.Sock = v
+		case "SURVIVES_REBOOT":
+			svc.SurvivesReboot = v == "1"
+		}
+	}
+	return svc, nil
+}
+
+// sshVersionChecked holds, per connection, the bundle version already checked or installed by this Mac app run, so
+// the tunnel does not check again right after a setup.
+var sshVersionChecked sync.Map
+
+// upgradeSSHMachineIfOutdated brings a saved SSH machine to this Mac app's bundle before its tunnel opens, so
+// updating the Mac app updates the machine too. A machine that can't be checked or updated keeps running its
+// current version; the reason is logged.
+func upgradeSSHMachineIfOutdated(ctx context.Context, connID string, cfg desktopSSHConfig) {
+	user := sshEffectiveOverrideUser(cfg)
+	probe := probeSSHHost(ctx, cfg.Target, cfg.Port, user)
+	if probe.Status != "ready" || probe.IsRoot || !probe.Installed {
+		log.Printf("[SSH_UPGRADE] event=skipped connection=%s reason=probe_%s installed=%t root=%t", connID, firstNonEmptyTrimmed(probe.Status, "failed"), probe.Installed, probe.IsRoot)
+		return
+	}
+	bundle, err := linuxRemoteBundleFor(probe.GoArch)
+	if err != nil {
+		log.Printf("[SSH_UPGRADE] event=skipped connection=%s installed_version=%q reason=no_matching_bundle", connID, probe.InstalledVersion)
+		return
+	}
+	action := sshInstallAction(true, probe.InstalledVersion, bundle.Version)
+	log.Printf("[SSH_UPGRADE] event=version_check connection=%s installed_version=%q want_version=%q source=%s action=%s", connID, probe.InstalledVersion, bundle.Version, bundle.source(), action)
+	if action == "keep" {
+		sshVersionChecked.Store(connID, bundle.Version)
+		return
+	}
+	if err := installLinuxRemoteBundle(ctx, cfg.Target, cfg.Port, user, bundle); err != nil {
+		log.Printf("[SSH_UPGRADE] event=failed connection=%s step=install want_version=%q reason=%q", connID, bundle.Version, err.Error())
+		return
+	}
+	svc, err := startLinuxRemoteService(ctx, cfg.Target, cfg.Port, user, true)
+	if err != nil {
+		log.Printf("[SSH_UPGRADE] event=failed connection=%s step=service want_version=%q reason=%q", connID, bundle.Version, err.Error())
+		return
+	}
+	sshVersionChecked.Store(connID, bundle.Version)
+	log.Printf("[SSH_UPGRADE] event=upgraded connection=%s from=%q to=%q service=%s survives_reboot=%t", connID, probe.InstalledVersion, bundle.Version, svc.Manager, svc.SurvivesReboot)
+}
+
 func localRemoteBundleArchive(goArch string) string {
 	dir := strings.TrimSpace(os.Getenv("AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR"))
 	if dir == "" {
@@ -1049,7 +1299,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	defer cancel()
 
 	// 1. Probe target.
-	probe := api.probeSSHHost(ctx, req.Target, req.Port, "")
+	probe := probeSSHHost(ctx, req.Target, req.Port, "")
 	if probe.Status != "ready" {
 		msg := probe.Error
 		if msg == "" {
@@ -1095,7 +1345,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		}
 
 		finalTarget, overrideUser = targetForHandoffUser(req.Target, targetUser)
-		handoffProbe := api.probeSSHHost(ctx, finalTarget, req.Port, overrideUser)
+		handoffProbe := probeSSHHost(ctx, finalTarget, req.Port, overrideUser)
 		if handoffProbe.Status != "ready" || handoffProbe.IsRoot {
 			msg := handoffProbe.Error
 			if handoffProbe.IsRoot {
@@ -1119,66 +1369,52 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		return
 	}
 
-	// 3. Path A: install static Linux bundle into ~/.local/share/agentworks/bin.
-	if probe.Installed {
-		job.setStep("install", "skipped", "Already installed in ~/.local/share/agentworks")
-	} else {
-		job.setStep("install", "running", fmt.Sprintf("Installing Linux %s binaries", probe.GoArch))
-		if localTar := localRemoteBundleArchive(probe.GoArch); localTar != "" {
-			f, err := os.Open(localTar)
-			if err != nil {
-				job.fail("install", fmt.Sprintf("Could not read local bundle: %v", err))
-				return
-			}
-			_, stderr, runErr := runSSHCommand(ctx, finalTarget, req.Port, overrideUser, f,
-				"sh", "-c", `set -eu; mkdir -p "$HOME/.local/share/agentworks/bin"; tar -xzf - -C "$HOME/.local/share/agentworks/bin"; chmod 755 "$HOME/.local/share/agentworks/bin/agent-server" "$HOME/.local/share/agentworks/bin/workspace-server" "$HOME/.local/share/agentworks/bin/mcpbridge" "$HOME/.local/share/agentworks/bin/video-studio-landlock-runner" 2>/dev/null || true`)
-			_ = f.Close()
-			if runErr != nil {
-				job.fail("install", summarizeSSHStderr(stderr, runErr))
-				return
-			}
-			job.setStep("install", "done", "Installed from local Linux bundle")
-		} else {
-			tarName := fmt.Sprintf("agentworks-linux-remote-%s.tar.gz", probe.GoArch)
-			tarURL := defaultLinuxRemoteReleaseBase + "/" + tarName
-			sumsURL := defaultLinuxRemoteReleaseBase + "/SHA256SUMS"
-			_, stderr, runErr := runSSHCommand(ctx, finalTarget, req.Port, overrideUser,
-				strings.NewReader(sshNormalInstallDownloadScript), "sh", "-s", "--", tarURL, sumsURL, tarName)
-			if runErr != nil {
-				msg := summarizeSSHStderr(stderr, runErr)
-				log.Printf("[SSH_BOOTSTRAP] event=download_failed job=%s target=%s url=%s reason=%q", job.ID, finalTarget, tarURL, msg)
-				job.fail("install", msg)
-				return
-			}
-			job.setStep("install", "done", "Downloaded & verified SHA-256")
-		}
-	}
-
-	// 4. Configure env + start always-on service (systemd --user or tmux).
-	job.setStep("service", "running", "Starting background service")
-	stdout, stderr, err := runSSHCommand(ctx, finalTarget, req.Port, overrideUser,
-		strings.NewReader(sshNormalConfigureAndStartScript), "sh", "-s")
-	if err != nil {
-		msg := summarizeSSHStderr(stderr, err)
-		log.Printf("[SSH_BOOTSTRAP] event=service_start_failed job=%s target=%s reason=%q", job.ID, finalTarget, msg)
-		job.fail("service", msg)
+	// 3. Path A: install the Linux bundle that matches this Mac app, or upgrade an older one.
+	bundle, bundleErr := linuxRemoteBundleFor(probe.GoArch)
+	if bundleErr != nil {
+		log.Printf("[SSH_BOOTSTRAP] event=install_refused job=%s target=%s reason=no_matching_bundle", job.ID, finalTarget)
+		job.fail("install", bundleErr.Error())
 		return
 	}
-	serviceMgr := "tmux"
-	remoteSock := strings.TrimRight(probe.Home, "/") + "/" + defaultRemoteSSHSockRel
-	for _, line := range strings.Split(stdout, "\n") {
-		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok {
-			continue
+	action := sshInstallAction(probe.Installed, probe.InstalledVersion, bundle.Version)
+	log.Printf("[SSH_BOOTSTRAP] event=install_decision job=%s target=%s installed=%t installed_version=%q want_version=%q source=%s action=%s",
+		job.ID, finalTarget, probe.Installed, probe.InstalledVersion, bundle.Version, bundle.source(), action)
+	if action == "keep" {
+		job.setStep("install", "skipped", "Up to date (AgentWorks "+bundle.Version+")")
+	} else {
+		job.setStep("install", "running", fmt.Sprintf("Installing AgentWorks %s for Linux %s", bundle.Version, probe.GoArch))
+		if err := installLinuxRemoteBundle(ctx, finalTarget, req.Port, overrideUser, bundle); err != nil {
+			log.Printf("[SSH_BOOTSTRAP] event=install_failed job=%s target=%s want_version=%q reason=%q", job.ID, finalTarget, bundle.Version, err.Error())
+			job.fail("install", err.Error())
+			return
 		}
-		if k == "SERVICE_MGR" && v != "" {
-			serviceMgr = v
-		}
-		if k == "REMOTE_SOCK" && v != "" {
-			remoteSock = v
+		if action == "upgrade" {
+			job.setStep("install", "done", fmt.Sprintf("Updated from %s to %s", firstNonEmptyTrimmed(probe.InstalledVersion, "an older version"), bundle.Version))
+		} else {
+			job.setStep("install", "done", "Installed AgentWorks "+bundle.Version)
 		}
 	}
-	job.setStep("service", "done", fmt.Sprintf("Running via %s (keeps running when this Mac sleeps)", serviceMgr))
+	sshVersionChecked.Store(sshConnectionID(job.Owner, finalTarget, req.Port), bundle.Version)
+
+	// 4. Configure env + start always-on service (systemd --user with linger, else tmux).
+	job.setStep("service", "running", "Starting background service")
+	svc, err := startLinuxRemoteService(ctx, finalTarget, req.Port, overrideUser, action != "keep")
+	if err != nil {
+		log.Printf("[SSH_BOOTSTRAP] event=service_start_failed job=%s target=%s reason=%q", job.ID, finalTarget, err.Error())
+		job.fail("service", err.Error())
+		return
+	}
+	serviceMgr := svc.Manager
+	remoteSock := svc.Sock
+	if remoteSock == "" {
+		remoteSock = strings.TrimRight(probe.Home, "/") + "/" + defaultRemoteSSHSockRel
+	}
+	log.Printf("[SSH_BOOTSTRAP] event=service_ready job=%s target=%s service=%s survives_reboot=%t restarted=%t", job.ID, finalTarget, serviceMgr, svc.SurvivesReboot, action != "keep")
+	if svc.SurvivesReboot {
+		job.setStep("service", "done", "Running via systemd (keeps running when this Mac sleeps and after the machine restarts)")
+	} else {
+		job.setStep("service", "done", "Running in tmux (keeps running when this Mac sleeps, but not after the machine restarts; reconnect here to start it again)")
+	}
 
 	// 5. Open supervised SSH tunnel, authenticate via private Unix socket, save desktopConnection.
 	job.setStep("tunnel", "running", "Opening SSH tunnel & signing in")

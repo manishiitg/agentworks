@@ -300,10 +300,22 @@ func (api *StreamingAPI) copyProviderAccountToServer(w http.ResponseWriter, r *h
 		req.Header.Set("Content-Type", "application/json")
 		return desktopServerDo(desktopHTTPClient(), owner, c, req)
 	}
-	// The server's AI accounts page, where a browser-login account is signed in; with the account named, the page
-	// starts its sign-in at once.
-	signIn := func(id string) string {
-		return c.Server + "/settings/ai-accounts?" + url.Values{"provider": {account.Provider}, "sign_in": {id}}.Encode()
+	// reply names where a browser-login account is signed in. An online server's AI accounts page starts the sign-in
+	// at once. An SSH machine has no website the browser can open (its address only exists inside this Mac's
+	// tunnel), so its sign-in runs in the Mac app's own window, through this Mac's connection.
+	reply := func(status, id string) {
+		out := map[string]string{"status": status, "account_id": id}
+		where := "website"
+		if c.Kind == desktopConnectionKindSSH {
+			where = "mac_app"
+			if status == "sign_in" {
+				out["next"] = "Sign in from AI accounts in the AgentWorks Mac app: the sign-in window opens there and runs on " + c.Name + " through this Mac's connection."
+			}
+		} else {
+			out["server_url"] = c.Server + "/settings/ai-accounts?" + url.Values{"provider": {account.Provider}, "sign_in": {id}}.Encode()
+		}
+		log.Printf("[DESKTOP_ACCOUNT] event=add_on_server_reply connection=%s kind=%s account=%s status=%s sign_in_where=%s", c.ID, firstNonEmptyTrimmed(c.Kind, "server"), id, status, where)
+		desktopJSON(w, out)
 	}
 	// An account already added under the same name is not added again.
 	own, status, err := remoteOwnAccounts(r, c)
@@ -325,7 +337,7 @@ func (api *StreamingAPI) copyProviderAccountToServer(w http.ResponseWriter, r *h
 	if view != nil {
 		// Added before but not signed in there yet: the person still has to sign in, so say that, not "exists".
 		if view.Configured != nil && !*view.Configured {
-			desktopJSON(w, map[string]string{"status": "sign_in", "account_id": view.ID, "server_url": signIn(view.ID)})
+			reply("sign_in", view.ID)
 			return
 		}
 		// "exists" says only that it was added before and the server counts it as set up.
@@ -333,7 +345,7 @@ func (api *StreamingAPI) copyProviderAccountToServer(w http.ResponseWriter, r *h
 			desktopJSONError(w, 409, "You already have an account named \""+account.Name+"\" on this server that signs in another way. Rename one of them, then try again.")
 			return
 		}
-		desktopJSON(w, map[string]string{"status": "exists", "account_id": view.ID, "server_url": signIn(view.ID)})
+		reply("exists", view.ID)
 		return
 	}
 	request := map[string]any{"provider": account.Provider, "display_name": account.Name, "auth_method": account.AuthMethod,
@@ -371,7 +383,7 @@ func (api *StreamingAPI) copyProviderAccountToServer(w http.ResponseWriter, r *h
 		result = "sign_in"
 	}
 	log.Printf("[DESKTOP_ACCOUNT] %s added %s account %s to connection %s as %s (%s)", owner, account.Provider, input.AccountID, c.ID, created.ID, result)
-	desktopJSON(w, map[string]string{"status": result, "account_id": created.ID, "server_url": signIn(created.ID)})
+	reply(result, created.ID)
 }
 
 func desktopJSONError(w http.ResponseWriter, status int, message string) {

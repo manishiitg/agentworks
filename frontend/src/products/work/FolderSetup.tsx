@@ -10,10 +10,10 @@ export type FolderSetupResult = { id: string; kind: string; name: string; status
 const GROUPS: { kinds: string[]; title: string; line: string }[] = [
   { kinds: ['rules'], title: 'Instructions', line: 'become this project’s instructions' },
   { kinds: ['agent'], title: 'Agents', line: 'become project agents in the left menu' },
-  { kinds: ['command', 'prompt'], title: 'Commands', line: 'become skills' },
+  { kinds: ['skill', 'command', 'prompt'], title: 'Skills and commands', line: 'become project skills' },
   { kinds: ['mcp'], title: 'MCP servers', line: 'connected to this project' },
   { kinds: ['env'], title: 'Secrets', line: 'saved in this project’s Vault, by name' },
-  { kinds: ['schedule'], title: 'Schedules', line: 'Claude desktop’s scheduled tasks; same time, run here' },
+  { kinds: ['schedule'], title: 'Schedules', line: 'scheduled jobs from Claude desktop, crontab or systemd timers; same time, run here' },
   { kinds: ['memory', 'scripts'], title: 'Memory and commands to run', line: 'memory goes to MEMORY.md; scripts become saved commands' },
 ]
 
@@ -73,9 +73,10 @@ export function FolderSetupSummary({ folder, results, onClose }: { folder: strin
   const lines = [
     count(['rules']).length ? `Instructions from ${count(['rules']).length} Cursor rule${count(['rules']).length === 1 ? '' : 's'}` : '',
     count(['agent']).length ? `${count(['agent']).length} agent${count(['agent']).length === 1 ? '' : 's'}: ${count(['agent']).map(row => row.name).join(', ')} (in the left menu)` : '',
-    count(['command', 'prompt']).length ? `${count(['command', 'prompt']).length} skill${count(['command', 'prompt']).length === 1 ? '' : 's'} from your commands and prompts` : '',
+    count(['skill', 'command', 'prompt']).length ? `${count(['skill', 'command', 'prompt']).length} skill${count(['skill', 'command', 'prompt']).length === 1 ? '' : 's'} from your skills, commands and prompts` : '',
     count(['mcp']).length ? `${count(['mcp']).length} MCP server${count(['mcp']).length === 1 ? '' : 's'}` : '',
     count(['env']).map(row => row.message || 'Secrets saved by name').join(''),
+    count(['schedule']).length ? `${count(['schedule']).length} schedule${count(['schedule']).length === 1 ? '' : 's'} (turn the old job off so it doesn’t run twice)` : '',
     count(['memory']).length ? 'Memory added to MEMORY.md' : '',
     count(['scripts']).length ? 'Saved commands for your scripts' : '',
   ].filter(Boolean)
