@@ -60,7 +60,7 @@ func (api *StreamingAPI) handleCrewTeamOnlineSchedules(w http.ResponseWriter, r 
 
 			onlineOwner := ownerOfCrewProjectID(onlineID)
 			if onlineOwner == "" {
-				log.Printf("[TEAM_SCHEDULES] project=%s online_project=%s schedule=- viewer=%s event=project_skipped reason=owner_unknown", project, onlineID, viewer)
+				logOnChange("team_schedules_skip|"+project+"|"+onlineID+"|owner_unknown", "[TEAM_SCHEDULES] project=%s online_project=%s schedule=- viewer=%s event=project_skipped reason=owner_unknown", project, onlineID, viewer)
 				continue
 			}
 			projectName := firstNonEmptyTrimmed(crewTeamProjectName(onlineID), proj.Name, onlineID)
@@ -68,7 +68,7 @@ func (api *StreamingAPI) handleCrewTeamOnlineSchedules(w http.ResponseWriter, r 
 			ownerCtx := context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: onlineOwner, Username: onlineOwner})
 			jobs, jerr := api.projectActions.JobsForUserProject(ownerCtx, onlineOwner, onlineID)
 			if jerr != nil {
-				log.Printf("[TEAM_SCHEDULES] project=%s online_project=%s schedule=- viewer=%s event=project_skipped reason=load_failed", project, onlineID, viewer)
+				logOnChange("team_schedules_skip|"+project+"|"+onlineID+"|load_failed", "[TEAM_SCHEDULES] project=%s online_project=%s schedule=- viewer=%s event=project_skipped reason=load_failed", project, onlineID, viewer)
 				continue
 			}
 			for _, job := range jobs {
@@ -103,6 +103,10 @@ func (api *StreamingAPI) handleCrewTeamOnlineSchedules(w http.ResponseWriter, r 
 				case !eff.Enabled:
 					canRun = false
 					refusalReason = fmt.Sprintf("This schedule is paused in %s. Ask a project owner to enable it, or ask an online agent directly.", projectName)
+				case crewScheduleWorkflowAllowed(claims.UserID, onlineOwner, job.Schedule) != nil:
+					// A workflow schedule runs with the owner's own keys (owner rule, 19 Nov).
+					canRun = false
+					refusalReason = crewWorkflowScheduleOwnerOnly
 				}
 
 				schedules = append(schedules, apicontract.TeamOnlineSchedule{
@@ -149,7 +153,8 @@ func (api *StreamingAPI) handleCrewTeamOnlineSchedules(w http.ResponseWriter, r 
 }
 
 // handleCrewTeamOnlineScheduleRun is POST /api/crew-teams/{project}/online-schedules/{onlineProject}/{scheduleId}/run (#6041).
-// Any Team member may trigger an enabled schedule belonging to an online project linked to the Team.
+// Any Team member may trigger an enabled chat schedule belonging to an online project linked to the Team;
+// workflow schedules run with the owner's own keys, so only the owner may run them.
 func (api *StreamingAPI) handleCrewTeamOnlineScheduleRun(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
 	vars := mux.Vars(r)
@@ -234,6 +239,12 @@ func (api *StreamingAPI) handleCrewTeamOnlineScheduleRun(w http.ResponseWriter, 
 	if !eff.Enabled {
 		log.Printf("[TEAM_SCHEDULES] project=%s online_project=%s schedule=%s viewer=%s event=run_refused reason=schedule_disabled", project, onlineProject, matched.Schedule.ID, viewer)
 		externalErrorWithReason(w, http.StatusConflict, "schedule_disabled", "schedule_disabled", fmt.Sprintf("This schedule is paused in %s. Ask a project owner to enable it, or ask an online agent directly.", projectName))
+		return
+	}
+
+	if crewScheduleWorkflowAllowed(claims.UserID, onlineOwner, matched.Schedule) != nil {
+		log.Printf("[TEAM_SCHEDULES] project=%s online_project=%s schedule=%s viewer=%s event=run_refused reason=workflow_owner_only", project, onlineProject, matched.Schedule.ID, viewer)
+		externalErrorWithReason(w, http.StatusForbidden, "workflow_owner_only", "workflow_owner_only", crewWorkflowScheduleOwnerOnly)
 		return
 	}
 
