@@ -43,6 +43,17 @@
   .foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
   .small { font-size: 12px; }
   .center { padding: 20px 8px; text-align: center; }
+  .status { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 4px; }
+  .kv { display: flex; gap: 8px; align-items: baseline; margin: 3px 0; }
+  .kv .k { color: var(--dim); width: 58px; flex: none; font-size: 12px; }
+  .pill { display: inline-block; border: 1px solid var(--line); border-radius: 999px; padding: 0 8px; font-size: 12px; }
+  .menu { border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; padding: 4px; }
+  .menu button { display: block; width: 100%; text-align: left; border: 0; background: none; font: inherit; color: inherit; padding: 4px 6px; border-radius: 5px; cursor: pointer; }
+  .menu button:hover { background: var(--hover); }
+  .menu .sel { font-weight: 600; }
+  .menu .sub { color: var(--dim); font-size: 12px; padding: 2px 6px; }
+  .status .link { color: #4f46e5; }
+  @media (prefers-color-scheme: dark) { .status .link { color: #a5b4fc; } }
 </style>
 </head>
 <body>
@@ -57,6 +68,8 @@
   const root = document.getElementById('root');
   let pane = null, open = null, kitOpen = null, showDone = false, busy = false, note = '';
   let updated = 0, full = false, canFull = true;
+  let menu = false, shareBusy = false, shareNote = '', joinHidden = false, joinSent = false;
+  const LEVEL = { whole: 'Whole chat', summaries: 'Summaries only', private: 'Private' };
   const answered = {}, sent = {};
   let nextId = 1; const waiting = new Map();
 
@@ -106,7 +119,7 @@
     const d = data(result);
     if (!d) return;
     if (d.agent) open = { id: d.agent.id, name: d.agent.name, data: d };
-    else if (d.forked === undefined && d.answered === undefined && d.asked === undefined) { pane = d; updated = Date.now(); }
+    else if (d.forked === undefined && d.answered === undefined && d.asked === undefined && d.saved === undefined) { pane = d; updated = Date.now(); }
     render();
   }
 
@@ -120,16 +133,18 @@
   function notice(d) {
     if (!d || d.failed) return ['Couldn’t reach AgentWorks' + (d && d.server ? ' at ' + d.server : '') + '.', 'Open the AgentWorks app on this Mac. This view tries again by itself.'];
     if (!d.attached) return ['This chat isn’t connected to AgentWorks.', 'Type /agentworks attach to connect it. Then your Team shows here.'];
-    if (!d.crew_name) return d.server
-      ? ['This chat isn’t in a Team on ' + d.server + '.', 'If your Team is on another AgentWorks, ask your agent to connect this chat there. Otherwise ask it to join your Crew’s Team.']
-      : ['This chat isn’t in a Crew’s Team yet.', 'Ask your agent to join your Crew’s Team.'];
-    if (!d.team_on) return ['The Team for ' + d.crew_name + ' is off.', 'The Crew’s owner turns it on in AgentWorks.'];
-    if (!d.in_team) return ['This agent isn’t shared with the Team.', 'Share it from the Team page in AgentWorks.'];
+    if (!d.crew_name && d.folder_project && !joinHidden) return null; // the Join block
+    if (!d.crew_name) return d.folder_project
+      ? ['This chat isn’t in a Team.', 'Say “join this project’s Team” when you want to.']
+      : d.server
+      ? ['This chat isn’t in a Team on ' + d.server + '.', 'This folder isn’t one of your projects. Say “join the name Team” to join one, or connect this chat to the AgentWorks your Team is on.']
+      : ['This chat isn’t in a project’s Team yet.', 'Say “join the name Team” to join one.'];
+    if (!d.team_on) return ['The Team for ' + d.crew_name + ' is off.', 'The project’s owner turns it on in AgentWorks.'];
     return null;
   }
 
   function head() {
-    const title = pane && pane.crew_name && !notice(pane) ? 'Team · ' + pane.crew_name : 'AgentWorks Team';
+    const title = 'AgentWorks Team';
     let h = `<div class="vh"><b>${esc(title)}</b><span class="upd" id="upd">${updated ? (busy ? 'Updating…' : 'Updated ' + ago()) : ''}</span>`;
     h += `<button class="ic" data-refresh="1" title="Refresh now" ${busy ? 'disabled' : ''}>↻</button>`;
     if (canFull) h += `<button class="ic" data-full="1" title="${full ? 'Back to the chat' : 'Full screen'}">${full ? '⤡' : '⤢'}</button>`;
@@ -174,9 +189,7 @@
   }
 
   function peopleHTML(agents) {
-    const working = agents.filter(a => a.online && a.activity === 'running');
-    let h = `<h2 class="${working.length ? 'ok' : ''}">Working now (${working.length})</h2>`;
-    h += working.length ? working.map(a => agentRow(a, a.mine ? 'yours' : whose(a))).join('') : '<p class="dim">No agent is working right now.</p>';
+    let h = '';
     const groups = [];
     for (const a of agents) {
       const w = whose(a); let g = groups.find(x => x.who === w);
@@ -188,16 +201,59 @@
     for (const g of groups) {
       const on = g.agents.filter(a => a.online).length;
       h += `<div class="who">${esc(g.who)}${g.rank === 2 ? '' : `<span class="dim">${on} of ${g.agents.length} online</span>`}</div>`;
-      h += g.agents.filter(a => !(a.online && a.activity === 'running')).sort((x, y) => Number(y.online) - Number(x.online)).map(a => agentRow(a, status(a))).join('');
+      h += g.agents.slice().sort((x, y) => Number(y.online) - Number(x.online)).map(a => agentRow(a, status(a))).join('');
     }
     return h;
+  }
+
+  // The Team status (#6242): which Team, how this chat is shared (Change sets it through the server), who is working
+  // now and what waits for the person; or, outside a Team, Join for the project whose folder this chat runs in.
+  function joinHTML() {
+    const p = esc(pane.folder_project);
+    if (joinSent) return `<div class="status"><div>Asked your agent to join ${p}’s Team.</div><div class="dim small">It shows here once it has joined.</div></div>`;
+    return `<div class="status"><div>This folder is the project <b>${p}</b>.</div><div class="dim small" style="margin-top:4px">Join its Team so teammates see what this chat is doing and can ask it.</div><div class="btns" style="margin-top:8px"><button class="btn main" data-join="1">Join ${p}’s Team</button><button class="btn" data-nojoin="1">Not now</button></div></div>`;
+  }
+
+  function statusHTML() {
+    const shared = !!pane.in_team, level = pane.chat_level || 'whole';
+    const people = (pane.people || []).length + 1;
+    let h = `<div class="status"><div class="kv"><span class="k">Team</span><span><b>${esc(pane.crew_name)}</b> <span class="dim">· ${people} ${people === 1 ? 'person' : 'people'}</span></span></div>`;
+    h += `<div class="kv"><span class="k">Shared</span><span><span class="pill">${shared ? 'Team' : 'Only me'}</span> <span class="dim">${shared ? esc(LEVEL[level] || '') : 'Teammates can’t ask this chat'}</span> <button class="link" data-menu="1" ${shareBusy ? 'disabled' : ''}>${shareBusy ? 'Saving…' : 'Change'}</button></span></div>`;
+    if (menu) {
+      h += `<div class="menu"><div class="sub">Who can ask this chat</div><button class="${shared ? '' : 'sel'}" data-inteam="0">Only me</button><button class="${shared ? 'sel' : ''}" data-inteam="1">Team</button>`;
+      if (shared) h += `<div class="sub">What teammates see</div>` + Object.keys(LEVEL).map(k => `<button class="${k === level ? 'sel' : ''}" data-level="${k}">${LEVEL[k]}</button>`).join('');
+      h += '</div>';
+    }
+    if (shareNote) h += `<div class="warn small">${esc(shareNote)}</div><div class="btns" style="margin:4px 0"><button class="btn" data-sharehelp="1">Ask my agent</button></div>`;
+    if (shared) {
+      const agents = pane.agents || [], working = agents.filter(a => a.online && a.activity === 'running');
+      const idle = agents.filter(a => a.online && a.activity !== 'running').length;
+      h += `<h2 class="${working.length ? 'ok' : ''}">Working now (${working.length})</h2>`;
+      h += working.length ? working.map(a => agentRow(a, a.mine ? 'yours' : whose(a))).join('') : '<p class="dim">No agent is working right now.</p>';
+      if (idle) h += `<div class="dim small">${idle} more ${idle === 1 ? 'agent' : 'agents'} online, idle</div>`;
+      const needs = (pane.needs || []).filter(x => !answered[x.id]).length, asks = (pane.asks || []).length;
+      h += `<div class="kv" style="margin-top:6px"><span class="k">For you</span><span class="${needs ? 'warn' : 'dim'}">${needs} Needs-you ${needs === 1 ? 'card' : 'cards'} · ${asks} ${asks === 1 ? 'task' : 'tasks'}</span></div>`;
+    }
+    return h + '</div>';
   }
 
   function renderList() {
     const n = notice(pane);
     if (n) return `<div class="center"><h2>${esc(n[0])}</h2><p class="dim">${esc(n[1])}</p></div>`;
+    if (!pane.crew_name) return joinHTML();
+    if (!pane.in_team) return statusHTML();
     const left = needsHTML(pane.needs || []) + tasksHTML(pane.asks || []) + kitHTML(pane.kit || []);
-    return `<div class="cols"><div class="col">${left}</div><div class="col">${peopleHTML(pane.agents || [])}</div></div>`;
+    return statusHTML() + `<div class="cols"><div class="col">${left}</div><div class="col">${peopleHTML(pane.agents || [])}</div></div>`;
+  }
+
+  async function setShare(args) {
+    menu = false; shareBusy = true; shareNote = ''; render();
+    try {
+      const r = data(await callTool(args, 'agentworks_team_share')) || {};
+      shareBusy = false;
+      if (!r.saved) { shareNote = r.note || 'It wasn’t saved. Try again.'; render(); return; }
+    } catch (err) { shareBusy = false; shareNote = 'Couldn’t reach AgentWorks. Try again.'; render(); return; }
+    await refresh();
   }
 
   function renderKit(k) {
@@ -273,7 +329,13 @@
     const d = t.dataset;
     try {
       if (d.refresh) return refresh();
+      if (d.inteam !== undefined) return setShare({ in_team: d.inteam === '1' });
+      if (d.level) return setShare({ chat_level: d.level });
       if (d.full) { const r = await askMode(full ? 'inline' : 'fullscreen'); full = (r && r.mode) ? r.mode === 'fullscreen' : !full; }
+      else if (d.menu) { menu = !menu; shareNote = ''; }
+      else if (d.sharehelp) { await say('Help me share this chat with the Team. AgentWorks said: “' + shareNote + '”'); shareNote = ''; }
+      else if (d.join) { await say('Join this project’s Team.'); joinSent = true; }
+      else if (d.nojoin) joinHidden = true;
       else if (d.done) showDone = !showDone;
       else if (d.kit) { kitOpen = d.kit; note = ''; }
       else if (d.back) { open = null; kitOpen = null; }
@@ -323,7 +385,7 @@
     if (window.openai.displayMode) full = window.openai.displayMode === 'fullscreen';
     if (window.openai.toolOutput) take(window.openai.toolOutput); else render();
   });
-  rpc('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'AgentWorks Team', version: '2.0.0' }, appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] } })
+  rpc('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'AgentWorks Team', version: '3.0.0' }, appCapabilities: { availableDisplayModes: ['inline', 'fullscreen'] } })
     .then((r) => { if (r && r.hostContext) hostContext(r.hostContext); notify('ui/notifications/initialized', {}); })
     .catch(() => {});
   render();

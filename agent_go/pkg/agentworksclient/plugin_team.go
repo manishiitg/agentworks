@@ -22,7 +22,8 @@ import (
 const (
 	TeamToolName       = "agentworks_team"
 	TeamAnswerToolName = "agentworks_team_answer"
-	teamViewURI        = "ui://agentworks/team-v2.html"
+	TeamShareToolName  = "agentworks_team_share"
+	teamViewURI        = "ui://agentworks/team-v3.html"
 	teamViewMIME       = "text/html;profile=mcp-app"
 	teamPaneTimeout    = 4 * time.Second
 	teamOpenTimeout    = 18 * time.Second // opening a chat reads it from its owner's Mac
@@ -32,12 +33,16 @@ const (
 //go:embed team_view.html
 var teamViewHTML string
 
+// TeamFolderProject, set by the CLI, names the project whose folder this chat runs in on its own server ("" when
+// none), so the Team card can offer to join it. Joining itself is the agent's join action, checked by the server.
+var TeamFolderProject func(ctx context.Context, root, provider, session, hostKey string) string
+
 // addTeamPane registers the Team tool and its view on a Codex plugin MCP child. session resolves the exact Codex
 // thread of the calling chat; nothing here chooses or attaches another chat.
 func addTeamPane(s *server.MCPServer, root, hostKey string, session func(mcp.CallToolRequest) (string, error)) {
 	meta := mcp.NewMetaFromMap(map[string]any{"ui": map[string]any{"resourceUri": teamViewURI}, "openai/outputTemplate": teamViewURI})
 	tool := mcp.NewTool(TeamToolName,
-		mcp.WithDescription("Show this chat's AgentWorks Team: what needs the person, the asks sent to this agent, the Team kit, which agents are working now and every Team agent by person. agent (an id from the list) opens that agent's recent chat when it is shared with the person. Only when the person asks: fork (an id) copies a teammate's agent to their Mac; ask (an agent's address) with message sends that agent a Team ask from the person. Needs-you requests are the person's to answer, in this view or in AgentWorks; this tool never answers them or changes sharing."),
+		mcp.WithDescription("Show this chat's AgentWorks Team: which Team it is in and how it is shared, what needs the person, the asks sent to this agent, the Team kit, which agents are working now and every Team agent by person. agent (an id from the list) opens that agent's recent chat when it is shared with the person. Only when the person asks: fork (an id) copies a teammate's agent to their Mac; ask (an agent's address) with message sends that agent a Team ask from the person. Needs-you requests are the person's to answer, in this view or in AgentWorks; this tool never answers them or changes sharing."),
 		mcp.WithString("agent", mcp.Description("Open one agent by its id from the Team list.")),
 		mcp.WithString("fork", mcp.Description("Copy this teammate's agent (its id) to the person's own Mac, when the person asks.")),
 		mcp.WithString("ask", mcp.Description("Send a Team ask to this agent (its address from the Team list), when the person wrote one.")),
@@ -94,6 +99,25 @@ func addTeamPane(s *server.MCPServer, root, hostKey string, session func(mcp.Cal
 		out := teamAnswer(ctx, root, hostKey, thread, need, button)
 		return mcp.NewToolResultStructured(out, teamStr(out["note"])), nil
 	})
+	// Changing who can ask this chat, or what teammates see of it, is the person's own choice from the card's Change
+	// menu: an app-only tool like answering. The server changes only this exact session's Team row (#6242).
+	share := mcp.NewTool(TeamShareToolName,
+		mcp.WithDescription("The person's choice in the AgentWorks Team view's Change menu. Called by the view only."),
+		mcp.WithBoolean("in_team", mcp.Description("true: teammates can ask this chat; false: only the person.")),
+		mcp.WithString("chat_level", mcp.Enum("whole", "summaries", "private"), mcp.Description("What teammates see of this chat.")),
+		mcp.WithTitleAnnotation("Change this chat's Team sharing"),
+		mcp.WithDestructiveHintAnnotation(false),
+		mcp.WithOpenWorldHintAnnotation(false),
+	)
+	share.Meta = mcp.NewMetaFromMap(map[string]any{"ui": map[string]any{"resourceUri": teamViewURI, "visibility": []string{"app"}}})
+	s.AddTool(share, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		thread, err := session(req)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
+		out := teamShare(ctx, root, hostKey, thread, req.GetArguments())
+		return mcp.NewToolResultStructured(out, teamStr(out["note"])), nil
+	})
 	resource := mcp.NewResource(teamViewURI, "AgentWorks Team", mcp.WithMIMEType(teamViewMIME), mcp.WithResourceDescription("The AgentWorks Team for this chat."))
 	s.AddResource(resource, func(context.Context, mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
 		return []mcp.ResourceContents{mcp.TextResourceContents{URI: teamViewURI, MIMEType: teamViewMIME, Text: teamViewHTML, Meta: map[string]any{"ui": map[string]any{"prefersBorder": true}}}}, nil
@@ -125,7 +149,38 @@ func readTeamPane(ctx context.Context, root, hostKey, thread, agent string) map[
 		return map[string]any{"attached": true, "failed": true, "server": server}
 	}
 	pane["attached"], pane["server"] = true, server
+	if teamStr(pane["crew_name"]) == "" && TeamFolderProject != nil {
+		if name := TeamFolderProject(ctx, root, "codex", thread, hostKey); name != "" {
+			pane["folder_project"] = name
+		}
+	}
 	return pane
+}
+
+// teamShare is the person's pick in the card's Change menu: In team / Only me (agent_visibility) or what teammates
+// see (agent_rule chat_level), for this exact session's own Team row. The server may refuse, for example when the
+// chat has no purpose yet; the card shows its reason.
+func teamShare(ctx context.Context, root, hostKey, thread string, args map[string]any) map[string]any {
+	request := map[string]any{"team_action": "agent_rule"}
+	if level, _ := args["chat_level"].(string); level != "" {
+		request["chat_level"] = level
+	} else if in, ok := args["in_team"].(bool); ok {
+		request["team_action"], request["in_team"] = "agent_visibility", in
+	} else {
+		return map[string]any{"saved": false, "note": "Choose who can ask this chat or what teammates see."}
+	}
+	ctx, cancel := context.WithTimeout(ctx, teamPaneTimeout*3)
+	defer cancel()
+	out, err := CallLocalBridge(ctx, root, LocalBridgeRequest{Action: "team_sync", Provider: "codex", SessionID: thread, HostKey: hostKey, Arguments: request})
+	switch {
+	case err != nil || out.Error == "unknown local bridge action":
+		return map[string]any{"saved": false, "note": "Couldn't reach AgentWorks. Open the AgentWorks app on this Mac and try again."}
+	case !out.Attached:
+		return map[string]any{"saved": false, "note": "Connect this chat to AgentWorks first: type /agentworks attach."}
+	case out.Error != "":
+		return map[string]any{"saved": false, "note": out.Error}
+	}
+	return map[string]any{"saved": true, "note": "Saved."}
 }
 
 // teamAnswer is the person's click on a Needs-you card: the server's work_answer, which checks the request is
@@ -208,6 +263,9 @@ func TeamPaneText(p map[string]any) string {
 		return "This chat isn't connected to AgentWorks. Type /agentworks attach to connect it."
 	}
 	if s, _ := p["crew_name"].(string); s == "" {
+		if folder := teamStr(p["folder_project"]); folder != "" {
+			return "This chat isn't in a Team yet. Its folder is the project " + folder + ": if the person wants, join its Team (join with no project name)."
+		}
 		if server := teamStr(p["server"]); server != "" {
 			return "This chat isn't in a Team on " + server + ". If your Team is on another AgentWorks, connect this chat there; otherwise ask your agent to join your project's Team."
 		}
@@ -217,13 +275,13 @@ func TeamPaneText(p map[string]any) string {
 		return "The Team for " + teamStr(p["crew_name"]) + " is off. The project's owner turns it on in AgentWorks."
 	}
 	if p["in_team"] != true {
-		return "This agent isn't shared with the Team. Share it from the Team page in AgentWorks."
+		return "Team · " + teamStr(p["crew_name"]) + "\nShared: Only me. Teammates can't ask this chat; the person can change it in the Team view."
 	}
 	if a, ok := p["agent"].(map[string]any); ok {
 		return teamAgentText(a)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Team · %s\n", teamStr(p["crew_name"]))
+	fmt.Fprintf(&b, "Team · %s\nShared: Team · %s\n", teamStr(p["crew_name"]), teamChatLevel[teamStr(p["chat_level"])])
 	needs := teamList(p["needs"])
 	fmt.Fprintf(&b, "\nNeeds you (%d)\n", len(needs))
 	for _, n := range needs {
@@ -295,6 +353,8 @@ func TeamPaneText(p map[string]any) string {
 	b.WriteString("\nTo open one agent's chat, ask me to open it by name.")
 	return b.String()
 }
+
+var teamChatLevel = map[string]string{"whole": "Whole chat", "summaries": "Summaries only", "private": "Private", "": "Whole chat"}
 
 var (
 	teamKitMark  = map[string]string{"none": "○", "progress": "◐", "done": "✓", "key": "!"}

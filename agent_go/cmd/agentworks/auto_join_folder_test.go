@@ -38,7 +38,7 @@ func TestAutoJoinMapsFolderToItsOwnServerTeamOnly(t *testing.T) {
 		{"https://agents.example.com", t.TempDir(), ""},
 	}
 	for _, c := range cases {
-		if got := teamProjectForFolder(c.server, c.cwd); got != c.want {
+		if got, _ := teamProjectForFolder(c.server, c.cwd); got != c.want {
 			t.Errorf("server=%s cwd=%s: got %q, want %q", c.server, c.cwd, got, c.want)
 		}
 	}
