@@ -353,6 +353,13 @@ function useWorkSessions(product: ProjectProductConfig) {
     // A folder that already has a project returns that project (one folder, one project): list it once.
     updateSessions((current) => [session, ...current.filter(item => !(item.product === session.product && item.id === session.id))])
     setSelectedId(session.id)
+    // From the Projects page (/projects) the address must name the new project before New project closes, or the
+    // Projects page comes back over it and its first message is lost (#6152). Same screen, no route reload, as when
+    // New project is opened from inside a project.
+    if (window.location.pathname === '/projects') {
+      window.history.pushState({}, '', productRoutePath({ surface: product.profileId, id: session.id }))
+      window.dispatchEvent(new Event('product-navigation-changed'))
+    }
     return session
   }, [product, allowedProducts, setSelectedId, updateSessions])
 
