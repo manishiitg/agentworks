@@ -305,6 +305,12 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
    expect(host.querySelector('[aria-label="Working"][data-theme-agent-state="running"]')).not.toBeNull()
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, activity: 'waiting' }] }} />))
    expect(host.querySelector('[aria-label="Needs you"]')).not.toBeNull()
+   expect(host.querySelector('[data-testid="sidebar-forward-countdown"]')).toBeNull()
+   // #6139: a worker's question counting down to its parent shows the minutes left on its row.
+   const forwardAt = new Date(Date.now() + 12 * 60_000 - 1000).toISOString()
+   const session = { session_id: 'unopened', runtime_state: { forward_at: forwardAt } } as unknown as NonNullable<SidebarLoadedAgents['agents'][number]['session']>
+   await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, activity: 'waiting', session }] }} />))
+   expect(host.querySelector('[data-testid="sidebar-forward-countdown"]')?.textContent).toBe('→ 12m')
    f.teamAgent = { status_label: 'Mac off' }
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local }] }} />))
    expect(host.querySelector('[aria-label="Working"]')).toBeNull()

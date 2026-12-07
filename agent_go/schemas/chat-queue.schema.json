@@ -285,6 +285,10 @@
         "foreground_turn": {
           "$ref": "#/$defs/RuntimeForegroundSnapshot"
         },
+        "forward_at": {
+          "format": "date-time",
+          "type": "string"
+        },
         "generation": {
           "type": "integer"
         },

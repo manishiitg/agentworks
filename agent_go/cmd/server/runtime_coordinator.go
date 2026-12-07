@@ -458,6 +458,8 @@ func (api *StreamingAPI) collectRuntimeSnapshot(sessionID string) RuntimeSnapsho
 	}
 	if !snapshot.WaitingForUser {
 		snapshot.AwaitingFrom = api.workerAwaitingParent(sessionID)
+	} else {
+		snapshot.ForwardAt = api.workerForwardDue(sessionID)
 	}
 
 	snapshot.ForegroundTurn.Busy = api.isSessionBusy(sessionID)
