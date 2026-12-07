@@ -1,73 +1,56 @@
 import axios from 'axios'
 import { getApiBaseUrl, getAuthToken } from '../services/api'
 import { captureChatIdentity, onChatIdentityInvalidate } from '../utils/chatIdentity'
+import type {
+  ConditionCheckMode,
+  ConditionEmailSource,
+  ConditionEvent,
+  ConditionEventAuthMode,
+  ConditionGitHubPR,
+  ConditionGitHubPRMode,
+  ConditionHistory,
+  ConditionHistoryCheck,
+  ConditionHistoryEvent,
+  ConditionTarget,
+  ConditionTargetKind,
+  ConditionTrigger,
+  ConditionTriggerChat,
+  ConditionTriggerCheckResponse,
+  ConditionTriggerDeleteResponse,
+  ConditionTriggerListResponse,
+  ReplyWaitConfig,
+  ReplyWaitSource,
+  WatcherCaller,
+} from '../generated/condition-triggers'
 
-export type ReplyWaitSource = 'slack' | 'github_issue'
-export type ReplyWaitConfig = {
-  source: ReplyWaitSource
-  chat_key?: string
-  session_id?: string
-  connection_id?: string
-  target_id: string
-  thread_id?: string
-  sent_id?: string
-  since_ts?: string
-  link?: string
-  label?: string
-  preview?: string
-  expires_at?: number
-  ongoing?: boolean
-  auto_reply?: boolean
+export type {
+  ConditionCheckMode,
+  ConditionEmailSource,
+  ConditionEvent,
+  ConditionEventAuthMode,
+  ConditionGitHubPR,
+  ConditionGitHubPRMode,
+  ConditionHistory,
+  ConditionHistoryCheck,
+  ConditionHistoryEvent,
+  ConditionTarget,
+  ConditionTargetKind,
+  ConditionTrigger,
+  ConditionTriggerChat,
+  ConditionTriggerCheckResponse,
+  ConditionTriggerDeleteResponse,
+  ConditionTriggerListResponse,
+  ReplyWaitConfig,
+  ReplyWaitSource,
+  WatcherCaller,
 }
 
 export const CONDITION_TRIGGERS_CHANGED_EVENT = 'agentworks:condition-triggers-changed'
 
-export interface ConditionTrigger {
-  github_pr?: { chat_key?: string; session_id?: string; repository: string; number: number; mode: 'checks' | 'deployment' | 'autofix' | 'ready'; worktree?: string; branch?: string; login?: string }
-  /** Unified reply wait (#5723, #5798, #5809): Slack threads and GitHub issues. */
-  reply_wait?: ReplyWaitConfig
-  id: string
-  name: string
-  enabled: boolean
-  created_at?: string
-  check_mode?: 'schedule' | 'event' | 'both' | 'inbox'
-  email_source?: 'crew_inbox' | 'personal_gmail'
-  event_auth_mode?: 'bearer' | 'github'
-  event_secret_name?: string
-  event_path?: string
-  once?: boolean
-  completed_at?: string
-  once_status?: string
-  cron_expression: string
-  timezone: string
-  script: string
-  sha256: string
-  revision: string
-  secrets?: string[]
-  target: { kind: 'agent' | 'function' | 'route' | 'trigger' | 'feed'; app?: string; link?: string; name?: string; function?: string; chat_id?: string; message?: string; trigger_id?: string; route_selections?: Record<string, string>; group_names?: string[] }
-  last_status?: string
-  last_error?: string
-  last_run_at?: string
-  /** The server's "Made by <name>, <date> · changed by <name>, <date>". */
-  changed_by?: string
-  /** Who made it, for the reader ("You" or a name); left out when every Watcher in the list is the reader's. */
-  made_by?: string
-  /** Reply waits: how many replies/comments reached the chat so far. */
-  reply_wait_replies?: number
-  /** A personal-Gmail Watcher on someone else's mailbox: whose it is (absent when it is the reader's own). */
-  gmail_of?: string
-}
-export type WatcherCaller = { owner_id: string; id: string; name: string; target: ConditionTrigger['target']; enabled: boolean; last_status?: string; last_run_at?: string; last_dispatch_at?: string }
-export interface ConditionHistory {
-  pending: number
-  events: { event: { id: string; payload: Record<string, unknown> }; status: string; receipt?: string; error?: string; seen_at: string }[]
-  checks: { id: string; status: string; started_at: string; final_response?: string; error?: string }[]
-}
 function config() {
   const token = getAuthToken()
   return { baseURL: getApiBaseUrl(), headers: token ? { Authorization: `Bearer ${token}` } : {} }
 }
-type ConditionTriggerListResponse = { triggers: ConditionTrigger[]; callers?: WatcherCaller[]; chats?: { id: string; name: string }[] }
 const TRIGGER_LIST_TTL_MS = 15_000
 const triggerListCache = new Map<string, { promise: Promise<ConditionTriggerListResponse>; expiresAt: number }>()
 onChatIdentityInvalidate(() => { triggerListCache.clear() })

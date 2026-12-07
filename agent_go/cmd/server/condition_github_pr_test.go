@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 )
 
@@ -188,7 +189,7 @@ func TestPRWatcherManagementPinsOwnerAccountAndChat(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := result.(map[string]interface{})["id"].(string)
+	id := result.(apicontract.ConditionTrigger).ID
 	job, err := env.svc.Job(ctx, "owner", projectScheduleJobID("work", "mail-checks", id))
 	if err != nil {
 		t.Fatal(err)
@@ -201,11 +202,11 @@ func TestPRWatcherManagementPinsOwnerAccountAndChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	listed, err := c.manage(ctx, "owner", "work", "mail-checks", map[string]interface{}{"action": "list"})
-	if err != nil || len(listed.(map[string]interface{})["triggers"].([]interface{})) != 0 {
+	if err != nil || len(listed.(apicontract.ConditionTriggerListResponse).Triggers) != 0 {
 		t.Fatal("finished PR watch is still listed", listed, err)
 	}
 	archived, err := c.manage(ctx, "owner", "work", "mail-checks", map[string]interface{}{"action": "list", "include_completed": true})
-	if err != nil || len(archived.(map[string]interface{})["triggers"].([]interface{})) != 1 {
+	if err != nil || len(archived.(apicontract.ConditionTriggerListResponse).Triggers) != 1 {
 		t.Fatal("finished PR watch cannot be inspected", archived, err)
 	}
 	if _, err := c.manage(ctx, "other", "work", "mail-checks", args); err == nil {
@@ -214,7 +215,7 @@ func TestPRWatcherManagementPinsOwnerAccountAndChat(t *testing.T) {
 	if err := writeGitHubRecord("owner", githubAccountRecord{ID: "0123456789abcdef0123456789abcdef", Login: "different-account", SecretName: "fixture-token"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.manage(ctx, "owner", "work", "mail-checks", map[string]interface{}{"action": "update", "id": id, "expected_revision": result.(map[string]interface{})["revision"], "trigger": map[string]interface{}{"enabled": false}}); err != nil {
+	if _, err := c.manage(ctx, "owner", "work", "mail-checks", map[string]interface{}{"action": "update", "id": id, "expected_revision": result.(apicontract.ConditionTrigger).Revision, "trigger": map[string]interface{}{"enabled": false}}); err != nil {
 		t.Fatal("disconnected watcher cannot be stopped", err)
 	}
 	if _, err := githubWatcherToken("owner", cfg.GitHubPR); err == nil {

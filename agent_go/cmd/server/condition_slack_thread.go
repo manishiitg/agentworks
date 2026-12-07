@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 )
@@ -342,7 +343,7 @@ func (c *conditionService) runSlackReplyWait(ctx context.Context, job productSch
 		}
 		return fail("read_failed:"+slackWaitAPIError(err), err)
 	}
-	revision, _ := conditionView(job.Schedule)["revision"].(string)
+	revision := conditionView(job.Schedule).Revision
 	res, err := slackWaitPoll(job.Schedule.ID, revision, w, raw, owner, msgs, time.Now())
 	if err != nil {
 		return nil, err
@@ -541,17 +542,15 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		skip("list_failed")
 		return
 	}
-	if result, _ := listed.(map[string]interface{}); result != nil {
-		rows, _ := result["triggers"].([]interface{})
-		for _, row := range rows {
-			view, _ := row.(map[string]interface{})
-			rw, _ := view["reply_wait"].(map[string]interface{})
-			if rw == nil || rw["source"] != conditiontrigger.ReplySourceSlack {
+	if result, ok := listed.(apicontract.ConditionTriggerListResponse); ok {
+		for _, view := range result.Triggers {
+			rw := view.ReplyWait
+			if rw == nil || rw.Source != apicontract.ReplyWaitSourceSlack {
 				continue
 			}
-			sameDM := threadTS == sentTS && (strings.HasPrefix(channel, "D") || strings.HasPrefix(channel, "G")) && rw["thread_id"] == rw["sent_id"]
-			if rw["session_id"] == chats.Self.SessionID && rw["target_id"] == channel && (rw["thread_id"] == threadTS || sameDM) && view["enabled"] == true {
-				log.Printf("[SLACK_WAIT] event=not_started session=%s channel=%s thread=%s sent=%s reason=already_waiting watch=%v", session, channel, threadTS, sentTS, view["id"])
+			sameDM := threadTS == sentTS && (strings.HasPrefix(channel, "D") || strings.HasPrefix(channel, "G")) && rw.ThreadID == rw.SentID
+			if rw.SessionID == chats.Self.SessionID && rw.TargetID == channel && (rw.ThreadID == threadTS || sameDM) && view.Enabled {
+				log.Printf("[SLACK_WAIT] event=not_started session=%s channel=%s thread=%s sent=%s reason=already_waiting watch=%v", session, channel, threadTS, sentTS, view.ID)
 				return
 			}
 		}
@@ -579,8 +578,8 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		return
 	}
 	id := ""
-	if view, ok := out.(map[string]interface{}); ok {
-		id, _ = view["id"].(string)
+	if view, ok := out.(apicontract.ConditionTrigger); ok {
+		id = view.ID
 	}
 	log.Printf("[SLACK_WAIT] event=started watch=%s project=%s session=%s channel=%s thread=%s sent=%s auto=true", id, chats.ProjectID, chats.Self.SessionID, channel, threadTS, sentTS)
 }

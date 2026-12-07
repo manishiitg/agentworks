@@ -397,6 +397,7 @@ func apiSchemaTargets() []apiSchemaTarget {
 	return []apiSchemaTarget{
 		{name: "chat-queue.schema.json", schema: apicontract.ChatQueueSchema{}},
 		{name: "chat-submit.schema.json", schema: apicontract.ChatSubmitSchema{}},
+		{name: "condition-triggers.schema.json", schema: apicontract.ConditionTriggersSchema{}},
 		{name: "crew-panel.schema.json", schema: apicontract.CrewPanelSchema{}},
 		{name: "livefeed.schema.json", schema: apicontract.LiveFeedSchema{}},
 		{name: "needs-you.schema.json", schema: apicontract.NeedsYouSchema{}},

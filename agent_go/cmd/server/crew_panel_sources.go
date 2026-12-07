@@ -442,21 +442,15 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 				return crewPanelSection{}, crewPanelReadError{status: http.StatusBadRequest, reason: err.Error()}
 			}
 			section := crewPanelSection{}
-			result, _ := rawOut.(map[string]interface{})
-			triggers, _ := result["triggers"].([]interface{})
-			for _, raw := range triggers {
-				item, _ := raw.(map[string]interface{})
-				id, _ := item["id"].(string)
-				name, _ := item["name"].(string)
-				enabled, _ := item["enabled"].(bool)
-				completed, _ := item["completed_at"].(string)
+			result, _ := rawOut.(apicontract.ConditionTriggerListResponse)
+			for _, item := range result.Triggers {
 				label := "Paused"
-				if completed != "" {
+				if item.CompletedAt != "" {
 					label = "Completed"
-				} else if enabled {
+				} else if item.Enabled {
 					label = "On"
 				}
-				section.Rows = append(section.Rows, crewPanelRow{ID: "watcher:" + id, Label: name, Detail: label, Destination: "schedules:conditions"})
+				section.Rows = append(section.Rows, crewPanelRow{ID: "watcher:" + item.ID, Label: item.Name, Detail: label, Destination: "schedules:conditions"})
 			}
 			return section, nil
 		}},

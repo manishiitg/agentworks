@@ -1,0 +1,680 @@
+{
+  "$defs": {
+    "ConditionCheckMode": {
+      "enum": [
+        "schedule",
+        "event",
+        "both",
+        "inbox"
+      ],
+      "title": "ConditionCheckMode",
+      "type": "string"
+    },
+    "ConditionEmailSource": {
+      "enum": [
+        "crew_inbox",
+        "personal_gmail"
+      ],
+      "title": "ConditionEmailSource",
+      "type": "string"
+    },
+    "ConditionEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "payload": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "payload"
+      ],
+      "type": "object"
+    },
+    "ConditionEventAuthMode": {
+      "enum": [
+        "bearer",
+        "github"
+      ],
+      "title": "ConditionEventAuthMode",
+      "type": "string"
+    },
+    "ConditionGitHubPR": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "chat_key": {
+          "type": "string"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "head_sha": {
+          "type": "string"
+        },
+        "login": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/$defs/ConditionGitHubPRMode"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "review_bots": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "number",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "ConditionGitHubPRMode": {
+      "enum": [
+        "checks",
+        "deployment",
+        "autofix",
+        "ready"
+      ],
+      "title": "ConditionGitHubPRMode",
+      "type": "string"
+    },
+    "ConditionHistory": {
+      "additionalProperties": false,
+      "properties": {
+        "checks": {
+          "items": {
+            "$ref": "#/$defs/ConditionHistoryCheck"
+          },
+          "type": "array"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/$defs/ConditionHistoryEvent"
+          },
+          "type": "array"
+        },
+        "pending": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pending",
+        "events",
+        "checks"
+      ],
+      "type": "object"
+    },
+    "ConditionHistoryCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "concurrency_mode": {
+          "type": "string"
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        },
+        "execution_workspace_path": {
+          "type": "string"
+        },
+        "final_response": {
+          "type": "string"
+        },
+        "group_names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "parallel_risk_acknowledged": {
+          "type": "boolean"
+        },
+        "ran_workflow": {
+          "type": "boolean"
+        },
+        "run_folder": {
+          "type": "string"
+        },
+        "schedule_id": {
+          "type": "string"
+        },
+        "scheduled_for": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "trigger_source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "schedule_id",
+        "status",
+        "group_names",
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "ConditionHistoryEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "dispatched_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "event": {
+          "$ref": "#/$defs/ConditionEvent"
+        },
+        "next_attempt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "receipt": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "seen_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "event",
+        "revision",
+        "status",
+        "seen_at"
+      ],
+      "type": "object"
+    },
+    "ConditionTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "object"
+        },
+        "chat_id": {
+          "type": "string"
+        },
+        "function": {
+          "type": "string"
+        },
+        "group_names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "input_preset": {
+          "type": "string"
+        },
+        "inputs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "kind": {
+          "$ref": "#/$defs/ConditionTargetKind"
+        },
+        "link": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "route_selections": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "rules": {
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "trigger_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    },
+    "ConditionTargetKind": {
+      "enum": [
+        "agent",
+        "function",
+        "route",
+        "trigger",
+        "feed"
+      ],
+      "title": "ConditionTargetKind",
+      "type": "string"
+    },
+    "ConditionTrigger": {
+      "additionalProperties": false,
+      "properties": {
+        "changed_by": {
+          "type": "string"
+        },
+        "check_mode": {
+          "$ref": "#/$defs/ConditionCheckMode"
+        },
+        "completed_at": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "cron_expression": {
+          "type": "string"
+        },
+        "email_account_id": {
+          "type": "string"
+        },
+        "email_since": {
+          "type": "integer"
+        },
+        "email_source": {
+          "$ref": "#/$defs/ConditionEmailSource"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "event_auth_mode": {
+          "$ref": "#/$defs/ConditionEventAuthMode"
+        },
+        "event_path": {
+          "type": "string"
+        },
+        "event_secret_name": {
+          "type": "string"
+        },
+        "github_pr": {
+          "$ref": "#/$defs/ConditionGitHubPR"
+        },
+        "gmail_of": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_error": {
+          "type": "string"
+        },
+        "last_run_at": {
+          "type": "string"
+        },
+        "last_status": {
+          "type": "string"
+        },
+        "made_by": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "once": {
+          "type": "boolean"
+        },
+        "once_status": {
+          "type": "string"
+        },
+        "reply_wait": {
+          "$ref": "#/$defs/ReplyWaitConfig"
+        },
+        "reply_wait_replies": {
+          "type": "integer"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "script": {
+          "type": "string"
+        },
+        "secrets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "sha256": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/ConditionTarget"
+        },
+        "timezone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "enabled",
+        "cron_expression",
+        "timezone",
+        "script",
+        "sha256",
+        "revision",
+        "target"
+      ],
+      "type": "object"
+    },
+    "ConditionTriggerChat": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ConditionTriggerCheckResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "checked": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "checked"
+      ],
+      "type": "object"
+    },
+    "ConditionTriggerDeleteResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "deleted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "deleted"
+      ],
+      "type": "object"
+    },
+    "ConditionTriggerListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "callers": {
+          "items": {
+            "$ref": "#/$defs/WatcherCaller"
+          },
+          "type": "array"
+        },
+        "chats": {
+          "items": {
+            "$ref": "#/$defs/ConditionTriggerChat"
+          },
+          "type": "array"
+        },
+        "triggers": {
+          "items": {
+            "$ref": "#/$defs/ConditionTrigger"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "triggers"
+      ],
+      "type": "object"
+    },
+    "ReplyWaitConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_reply": {
+          "type": "boolean"
+        },
+        "chat_key": {
+          "type": "string"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "expires_at": {
+          "type": "integer"
+        },
+        "label": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "ongoing": {
+          "type": "boolean"
+        },
+        "preview": {
+          "type": "string"
+        },
+        "sent_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "since_ts": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ReplyWaitSource"
+        },
+        "target_id": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "target_id"
+      ],
+      "type": "object"
+    },
+    "ReplyWaitSource": {
+      "enum": [
+        "slack",
+        "github_issue"
+      ],
+      "title": "ReplyWaitSource",
+      "type": "string"
+    },
+    "WatcherCaller": {
+      "additionalProperties": false,
+      "properties": {
+        "completed_at": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_dispatch_at": {
+          "type": "string"
+        },
+        "last_run_at": {
+          "type": "string"
+        },
+        "last_status": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner_id": {
+          "type": "string"
+        },
+        "target": {
+          "$ref": "#/$defs/ConditionTarget"
+        }
+      },
+      "required": [
+        "owner_id",
+        "id",
+        "name",
+        "target",
+        "enabled"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "caller": {
+      "$ref": "#/$defs/WatcherCaller"
+    },
+    "chat": {
+      "$ref": "#/$defs/ConditionTriggerChat"
+    },
+    "check_mode": {
+      "$ref": "#/$defs/ConditionCheckMode"
+    },
+    "check_response": {
+      "$ref": "#/$defs/ConditionTriggerCheckResponse"
+    },
+    "delete_response": {
+      "$ref": "#/$defs/ConditionTriggerDeleteResponse"
+    },
+    "email_source": {
+      "$ref": "#/$defs/ConditionEmailSource"
+    },
+    "event": {
+      "$ref": "#/$defs/ConditionEvent"
+    },
+    "event_auth_mode": {
+      "$ref": "#/$defs/ConditionEventAuthMode"
+    },
+    "github_pr": {
+      "$ref": "#/$defs/ConditionGitHubPR"
+    },
+    "github_pr_mode": {
+      "$ref": "#/$defs/ConditionGitHubPRMode"
+    },
+    "history": {
+      "$ref": "#/$defs/ConditionHistory"
+    },
+    "history_check": {
+      "$ref": "#/$defs/ConditionHistoryCheck"
+    },
+    "history_event": {
+      "$ref": "#/$defs/ConditionHistoryEvent"
+    },
+    "list_response": {
+      "$ref": "#/$defs/ConditionTriggerListResponse"
+    },
+    "reply_wait": {
+      "$ref": "#/$defs/ReplyWaitConfig"
+    },
+    "reply_wait_source": {
+      "$ref": "#/$defs/ReplyWaitSource"
+    },
+    "target": {
+      "$ref": "#/$defs/ConditionTarget"
+    },
+    "target_kind": {
+      "$ref": "#/$defs/ConditionTargetKind"
+    },
+    "trigger": {
+      "$ref": "#/$defs/ConditionTrigger"
+    }
+  },
+  "required": [
+    "reply_wait_source",
+    "github_pr_mode",
+    "check_mode",
+    "email_source",
+    "event_auth_mode",
+    "target_kind",
+    "github_pr",
+    "reply_wait",
+    "target",
+    "trigger",
+    "caller",
+    "chat",
+    "list_response",
+    "event",
+    "history_event",
+    "history_check",
+    "history",
+    "delete_response",
+    "check_response"
+  ],
+  "title": "ConditionTriggersSchema",
+  "type": "object"
+}

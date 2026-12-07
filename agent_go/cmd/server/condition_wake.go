@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 )
@@ -50,10 +51,10 @@ func (c *conditionService) saveWake(ctx context.Context, id string, wake conditi
 	}
 	return c.s.writeFile(ctx, conditionWakePath(id), string(raw))
 }
-func conditionJobView(job productScheduleJob) map[string]interface{} {
+func conditionJobView(job productScheduleJob) apicontract.ConditionTrigger {
 	out := conditionView(job.Schedule)
 	if job.Schedule.Condition.WakesOnEvents() {
-		out["event_path"] = "/api/hooks/" + conditionWakeID(job)
+		out.EventPath = "/api/hooks/" + conditionWakeID(job)
 	}
 	return out
 }
