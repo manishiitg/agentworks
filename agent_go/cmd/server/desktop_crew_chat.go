@@ -249,13 +249,19 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=tab_create tab=%s conversation=%s request=%s", project, call.Tab, conversation.ConversationID, call.ID)
 		}
 	}
-	pairOp := call.Operation == "pair_send" || call.Operation == "pair_queue" || call.Operation == "pair_cancel_queued"
+	pairOp := call.Operation == "pair_send" || call.Operation == "pair_queue" || call.Operation == "pair_cancel_queued" || call.Operation == "pair_answer" || call.Operation == "pair_stop"
 	if call.Operation != "resolve" && !(pairOp && call.ConversationID == "") && call.ConversationID != conversation.ConversationID {
 		return fail(409, "The main chat changed on your Mac. Reopen this project to continue it.")
 	}
 	if pairOp {
 		if strings.TrimSpace(call.Caller) == "" {
 			return fail(403, "Verified sender required.")
+		}
+		// Anyone pairing may answer the chat's question cards and stop its turn (owner, 7 Dec): the server admitted
+		// the caller as pairing; here they run as this chat's own answer and Stop.
+		if call.Operation == "pair_answer" || call.Operation == "pair_stop" {
+			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=%s sender=%s session=%s", project, call.Operation, call.Caller, conversation.SessionID)
+			call.Operation = map[string]string{"pair_answer": "answer", "pair_stop": "cancel"}[call.Operation]
 		}
 		switch call.Operation {
 		case "pair_queue":

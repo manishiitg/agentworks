@@ -18,7 +18,7 @@ import { useChatStore } from '../../stores/useChatStore'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { createUserMessageEvent, withoutOptimisticUserMessage } from '../../utils/chatSubmitHelpers'
 import { clientMessageEventId } from '../../utils/clientMessageIdentity'
-import { crewPairCancelQueued, crewPairManage, crewPairQueue, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget, type WorkContext } from './teamApi'
+import { crewPairAction, crewPairCancelQueued, crewPairManage, crewPairQueue, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget, type WorkContext } from './teamApi'
 import { SUMMARIZE_EVENT, TeammateBoxActions, TeammateComposerActions, useTeammateChatIdentity } from './TeammateChatIdentity'
 import { formatWorkContextSummary } from './WorkContextChip'
 import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
@@ -252,6 +252,14 @@ function TeamPairComposer({
  const [error, setError] = useState('')
  const [queued, setQueued] = useState<PairQueuedMessage[]>([])
  const [cancelling, setCancelling] = useState('')
+ const [stopping, setStopping] = useState(false)
+ // Anyone pairing may stop the running turn (owner, 7 Dec); the server runs it as the chat's own Stop.
+ const stopTurn = async () => {
+  setStopping(true); setError('')
+  try { await crewPairAction(target, agentId, 'stop') }
+  catch (cause) { setError(teamFailure(cause).message || 'Could not stop this turn.') }
+  finally { setStopping(false) }
+ }
  const inputRef = useRef<HTMLTextAreaElement>(null)
  const picker = useRef<HTMLInputElement>(null)
  const endedRef = useRef(onPairEnded)
@@ -437,6 +445,7 @@ function TeamPairComposer({
        {runtimeLabel && <span title={`Only ${person} can change engine, model or settings`} className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground"><CodingCliIcon provider={runtime?.cli || runtime?.engine} className="inline-flex h-3 w-3 shrink-0 items-center" /><span className="truncate">{runtimeLabel}</span></span>}
       </span>
       <span className="flex shrink-0 items-center gap-1">
+       {working && <Button type="button" variant="ghost" size="icon" data-testid={TID.COMPOSER_STOP} aria-label={`Stop ${name}`} title={`Stop ${name}'s current turn`} disabled={stopping} onClick={() => void stopTurn()} className="h-6 w-6 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del">{stopping ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <Square className="h-3 w-3" fill="currentColor" aria-hidden="true" />}</Button>}
        <Button type="submit" variant="ghost" size="xs" data-testid={TID.TEAM_ASK_SEND} data-disabled={!canSend ? 'true' : undefined} aria-label={uploadingFiles > 0 ? 'Sending' : `Send to ${name}`} title={working ? `Send to ${name} (Enter to steer, ⌘↵ to queue)` : `Send to ${name} (Enter)`} disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">
         {uploadingFiles > 0 && !canSend ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />}
        </Button>

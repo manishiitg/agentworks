@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
@@ -122,6 +123,21 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 	// Terminal agent refused.
 	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-term"); status != 403 || code != "pair_unsupported" {
 		t.Fatalf("expected terminal agent refused, got %d %s", status, code)
+	}
+	// Pair actions (owner, 7 Dec): stopping the turn or answering a card uses the same admission as Pair send, so a
+	// reader of a shared chat without a Pair is refused, and a pairing teammate reaches the chat (not started yet here).
+	pairAction := func(uid, body string) *httptest.ResponseRecorder {
+		r := reqAs(uid, uid, false)
+		r = mux.SetURLVars(httptest.NewRequest(http.MethodPost, "/api/crew-teams/pair-proj/pair-action", strings.NewReader(body)).WithContext(r.Context()), map[string]string{"project": "pair-proj"})
+		rec := httptest.NewRecorder()
+		(&StreamingAPI{}).handleCrewTeamPairAction(rec, r)
+		return rec
+	}
+	if rec := pairAction("priya", `{"agent_id":"team-agent-full","action":"stop"}`); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "pair_ended_shared") {
+		t.Fatalf("expected reader without Pair refused stop, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := pairAction("priya", `{"agent_id":"team-agent-pair","action":"stop"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("expected pairing teammate admitted to stop, got %d %s", rec.Code, rec.Body.String())
 	}
 	// Owner-only slash commands refused.
 	if !crewPairChatOwnerOnlySlash("/compact") || !crewPairChatOwnerOnlySlash("/model sonnet") || crewPairChatOwnerOnlySlash("check /api/orders") {
