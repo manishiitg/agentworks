@@ -16,7 +16,7 @@ import { openTeammateAgent } from '../../products/work/openTeammateAgent'
 import { groupNames, useAgentGroups, useAgentGroupsStore } from './agentGroups'
 import { moveSidebarRow, sidebarAgentId, sidebarGroupId, sidebarRowsInOrder, useSidebarAgentOrder } from './sidebarAgentOrder'
 
-import { sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarContainsActiveRowClass, sidebarGroupHeaderClass } from './sidebarAgentLayout'
+import { sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarContainsActiveRowClass, sidebarGroupHeaderClass, sidebarSelectedRowClass } from './sidebarAgentLayout'
 import { AgentRowLine, agentRowThemeProps } from './SidebarAgentRowLine'
 import { useProjectActiveWatches } from './SidebarWatchMarks'
 import type { SessionActiveWatches } from '../../utils/slackWaits'
@@ -457,11 +457,11 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     if (chatId && activeWatches.byChatId.has(chatId)) return activeWatches.byChatId.get(chatId)
     return undefined
   }
-  const row = (agent: CrewAgentRow, isRoot: boolean, nested = false, containsActive = false) => {
+  const row = (agent: CrewAgentRow, isRoot: boolean, nested = false, containsActive = false, trailing?: ReactNode) => {
     const nestTargets = editable && !agent.ownerId && !agent.isDefault && agent.key && agent.actions?.forkParent
       ? shown.filter(candidate => canNestUnder(agent.key!, candidate).ok)
       : undefined
-    return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} active={isAgentActive(agent)} containsActive={containsActive} nested={nested}
+    return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} teamProvider={teamProviderFor(agent)} watches={watchesFor(agent)} active={isAgentActive(agent)} containsActive={containsActive} nested={nested} trailing={trailing}
       dragging={editable ? dragging : null} onDrag={key => { setDragging(key); setDropOn('') }}
       draggingGroup={editable ? draggingGroup : null} onDragGroupEnd={() => { setDraggingGroup(null); setDropOn('') }}
       popup={popup} reordering={editable && reordering}
@@ -485,12 +485,12 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     const foldKey = `agent:${agent.key}`
     const hasActiveDescendant = isSelectedProject && Boolean(activeTab.tabId) && below(agent).some(isAgentActive)
     const folded = isAgentFolded(foldKey, hasActiveDescendant)
+    const forkControl = children.length > 0 ? <span className="flex shrink-0 items-center gap-0.5 pr-0.5">
+      {folded && <span title={`${below(agent).length} fork${below(agent).length > 1 ? 's' : ''}`} className="flex shrink-0 items-center gap-1 pl-1 text-[11px] tabular-nums text-muted-foreground">{below(agent).length}<FoldedMarks projectId={projectId} agents={below(agent)} /></span>}
+      <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleAgentFold(foldKey, folded)} className={depth > 0 ? nestedChevronCell : chevronCell}>{foldArrow(!folded)}</button>
+    </span> : undefined
     return <div key={agent.tabId} role="group" aria-label={children.length ? `${agent.name} and its forks` : undefined}>
-      <div className="flex min-w-0 items-center">
-        <div className="min-w-0 flex-1">{row(agent, depth === 0, depth > 0, folded && hasActiveDescendant)}</div>
-        {folded && children.length > 0 && <span title={`${below(agent).length} fork${below(agent).length > 1 ? 's' : ''}`} className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-muted-foreground">{below(agent).length}<FoldedMarks projectId={projectId} agents={below(agent)} /></span>}
-        {children.length > 0 && <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleAgentFold(foldKey, folded)} className={depth > 0 ? nestedChevronCell : chevronCell}>{foldArrow(!folded)}</button>}
-      </div>
+      {row(agent, depth === 0, depth > 0, folded && hasActiveDescendant, forkControl)}
       {!folded && children.length > 0 && <div className="ml-2.5 mb-1 border-l border-border/55 pl-1.5">{children.map(child => tree(child, depth + 1))}</div>}
     </div>
   }
@@ -727,7 +727,7 @@ function rowDropMode(clientY: number, rect: { top: number; height: number }, can
   return canReorder ? 'before' : null
 }
 
-function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, active, containsActive, nested, dragging, onDrag, draggingGroup, onDragGroupEnd, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder, onWatchSlack }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; active: boolean; containsActive?: boolean; nested?: boolean; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void; onWatchSlack?: () => void }) {
+function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, teamProvider, watches, active, containsActive, nested, trailing, dragging, onDrag, draggingGroup, onDragGroupEnd, popup, reordering, onSelect, person, groupMenu, canNest, onNest, canNestGroup, onNestGroup, nestTargets, onNestUnder, onWatchSlack }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; teamProvider?: string; watches?: SessionActiveWatches; active: boolean; containsActive?: boolean; nested?: boolean; trailing?: ReactNode; dragging: string | null; onDrag: (key: string | null) => void; draggingGroup: string | null; onDragGroupEnd: () => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; canNestGroup?: (groupName: string) => NestCheck; onNestGroup?: (groupName: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void; onWatchSlack?: () => void }) {
   const state = useSidebarAgentState(projectId, agent)
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
   const tabLastActivity = useChatStore(store => {
@@ -778,8 +778,13 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
     : dropState.mode === 'before' ? 'border-t-2 border-primary bg-primary/10'
     : dropState.mode === 'nest' ? 'ring-1 ring-primary bg-primary/10'
     : 'ring-1 ring-destructive bg-destructive/10'
+  const rowSurface = active
+    ? sidebarSelectedRowClass
+    : containsActive
+      ? `${sidebarContainsActiveRowClass} hover:bg-card`
+      : 'hover:bg-muted'
   // Top edge reorders above this row; middle/body nests the dragged chat under it (#4152). Dragging a group nests its chats (#5917).
-  return <div ref={box} data-sidebar-agent-row={targetKey} {...agentRowThemeProps(state, active)} className={`group relative rounded-md ${dropClass}`}
+  return <div ref={box} data-sidebar-agent-row={targetKey} {...agentRowThemeProps(state, active)} className={`group relative rounded-md ${rowSurface} ${dropClass}`}
     draggable={!!dragKey} onDragStart={dragKey ? event => { event.dataTransfer.setData('application/x-agentworks-chat-key', dragKey); event.dataTransfer.setData('text/plain', dragKey); event.dataTransfer.effectAllowed = 'move'; setMenu(false); onDrag(dragKey) } : undefined} onDragEnd={() => { onDrag(null); setDropState({ mode: null }) }}
     onDragOver={canDrop ? event => {
       event.preventDefault()
@@ -810,16 +815,21 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
       }
       onDrag(null)
     } : undefined}>
-      <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} forwardAt={forwardAt} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
-        place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} containsActive={containsActive} nested={nested} grip={reordering && !!dragKey} onClick={() => onSelect(agent.tabId)} />
-    {activeDrag && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
-      className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
-      {dropState.mode === 'nest' ? (draggingGroup ? 'Move group here' : 'Make sub-chat') : (dropState.reason || 'Can’t drop')}
-    </span>}
-    {hasActions && <button type="button" aria-label={`More for ${agent.name}`} aria-expanded={menu} onClick={() => setMenu(value => !value)}
-      className={`absolute right-1 ${popup ? 'top-0.5' : 'top-1/2 -translate-y-1/2'} h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-9 max-md:w-9 ${menu ? 'grid' : 'hidden group-hover:grid group-focus-within:grid max-md:grid [@media(hover:none)]:grid'}`}>
-      <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
-    </button>}
+    <div className="flex min-w-0 items-center">
+      <div className="relative min-w-0 flex-1">
+        <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} forwardAt={forwardAt} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
+          place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} containsActive={containsActive} embedded nested={nested} grip={reordering && !!dragKey} onClick={() => onSelect(agent.tabId)} />
+        {activeDrag && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
+          className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
+          {dropState.mode === 'nest' ? (draggingGroup ? 'Move group here' : 'Make sub-chat') : (dropState.reason || 'Can’t drop')}
+        </span>}
+        {hasActions && <button type="button" aria-label={`More for ${agent.name}`} aria-expanded={menu} onClick={() => setMenu(value => !value)}
+          className={`absolute right-1 ${popup ? 'top-0.5' : 'top-1/2 -translate-y-1/2'} h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-9 max-md:w-9 ${menu ? 'grid' : 'hidden group-hover:grid group-focus-within:grid max-md:grid [@media(hover:none)]:grid'}`}>
+          <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>}
+      </div>
+      {trailing}
+    </div>
     {/* Inside the popup, actions scroll with the list rather than clipping at its edge. */}
     {menu && hasActions && <div className={`${popup ? 'relative mx-1 my-1' : 'absolute right-0 top-full z-50 mt-1 w-48'} rounded-xl border border-border bg-popover p-1 shadow-lg`}>
       {pickingParent && hasNestMenu ? <div role="group" aria-label={`Make ${agent.name} a sub-chat under`}>

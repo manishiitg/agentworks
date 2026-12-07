@@ -42,7 +42,7 @@ export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwardAt, person, inTeam, setup, place, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, nested = false, grip = false, onClick }: {
+export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwardAt, person, inTeam, setup, place, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick }: {
   agentId?: string
   projectId?: string
   name: string
@@ -69,6 +69,8 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   active?: boolean
   /** Folded parent row whose hidden nested descendant is the currently active chat (#6184). */
   containsActive?: boolean
+  /** True when the outer AgentRow owns the full-width card/hover surface (e.g. wrapping trailing fork controls). */
+  embedded?: boolean
   /** Nested sub-chat under a parent row (#6103): slightly smaller and softer at rest. */
   nested?: boolean
   grip?: boolean
@@ -87,13 +89,19 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
     automations.length ? `${automations.length} ${automations.length === 1 ? 'schedule' : 'schedules'} · ${automations.map(item => `${item.name} ${item.line}`).join(', ')}` : '',
     [program, ago ? (ago === 'now' ? 'active now' : `last active ${ago} ago`) : ''].filter(Boolean).join(' · '),
   ].filter(Boolean).join('\n')
-  const rowTone = active
-    ? sidebarSelectedRowClass
-    : containsActive
-      ? `${sidebarContainsActiveRowClass} hover:bg-card`
+  const rowTone = embedded
+    ? active || containsActive
+      ? 'font-medium text-foreground'
       : nested
-        ? 'text-muted-foreground hover:bg-muted hover:text-foreground'
-        : 'text-foreground/90 hover:bg-muted hover:text-foreground'
+        ? 'text-muted-foreground group-hover:text-foreground'
+        : 'text-foreground/90 group-hover:text-foreground'
+    : active
+      ? sidebarSelectedRowClass
+      : containsActive
+        ? `${sidebarContainsActiveRowClass} hover:bg-card`
+        : nested
+          ? 'text-muted-foreground hover:bg-muted hover:text-foreground'
+          : 'text-foreground/90 hover:bg-muted hover:text-foreground'
   return <button type="button" role="listitem" data-testid={TID.SIDEBAR_AGENT} data-id={agentId} data-project-id={projectId} data-status={state || 'idle'} data-selected={active ? 'true' : undefined} data-contains-active={!active && containsActive ? 'true' : undefined} data-nested={nested ? 'true' : undefined} title={rowTitle} aria-current={active ? 'page' : undefined} onClick={onClick}
     className={`group ${nested ? sidebarNestedAgentRowClass : sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${rowTone}`}>
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}
