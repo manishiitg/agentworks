@@ -802,7 +802,7 @@ func crewTeamComputeOverlaps(ctx context.Context, team crewTeam, people []crewTe
 	inputs := make([]overlapAgentInput, 0, 16)
 
 	for _, person := range people {
-		own := person.UserID == viewer
+		own := person.UserID == viewer || crewTeamProjectOwnedBy(team, person.UserID, viewer) // own online agents too (#6102)
 		onMac := crewTeamAgentOnMac(team, person.UserID)
 		for _, agent := range person.Agents {
 			if !own {

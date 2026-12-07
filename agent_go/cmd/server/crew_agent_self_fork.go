@@ -31,6 +31,14 @@ func crewAgentSelfForkAdmit(t crewTeam, viewer string, a crewTeamRegisteredAgent
 }
 
 func crewAgentSelfForkAdmitReason(t crewTeam, viewer string, a crewTeamRegisteredAgent) (string, error) {
+	// An online project's agent (owner project:<id>/<maker>) is never a Team member itself: say why it can't be forked
+	// rather than "not shared" (#6102). It must still be shared with the viewer to say more than that.
+	if _, isProject := crewTeamMemberProjectID(a.OwnerID); isProject && a.ID != "" && t.On && t.member(viewer) {
+		if !crewTeamReachRow(t, viewer, a) {
+			return "not_shared", crewAgentCopyRefusal("This agent is not shared with you now.")
+		}
+		return "server_agent", crewAgentCopyRefusal("This agent runs in an online project, so it can't be forked. Ask it or open its project instead.")
+	}
 	if a.ID == "" || a.OwnerID == viewer || !t.On || !t.member(viewer) || !t.member(a.OwnerID) || !crewTeamSourceRowAdmits(t, viewer, a) {
 		return "not_shared", crewAgentCopyRefusal("This agent is not shared with you now.")
 	}

@@ -47,7 +47,34 @@ var crewChatPresence = &crewChatPresenceHub{
 }
 
 func crewChatPresenceKey(project, agentID string) string {
-	return strings.TrimSpace(project) + "\x00" + strings.TrimSpace(agentID)
+	project, agentID = crewChatPresenceRoomFor(strings.TrimSpace(project), strings.TrimSpace(agentID))
+	return project + "\x00" + agentID
+}
+
+// crewChatPresenceRoomFor is the one room for a chat (#6102). An online project's chat seen through a Team that includes
+// the project is the project's own room: its row on the project's record, or its chat key when the record has none
+// (crewServerPairAgent names such a chat by its key too). The project's builders and the Team's members then see each
+// other in the same "here" list.
+func crewChatPresenceRoomFor(project, agentID string) (string, string) {
+	if IsLocalMode() || project == "" || agentID == "" {
+		return project, agentID
+	}
+	t, ok := crewTeamProjectRecordRaw(project)
+	if !ok {
+		return project, agentID
+	}
+	a, ok := t.Agents[agentID]
+	online, isProject := crewTeamMemberProjectID(a.OwnerID)
+	maker := crewTeamProjectMaker(a.OwnerID)
+	if !ok || !isProject || maker == "" || online == project || a.ChatKey == "" || !t.hasProject(online) {
+		return project, agentID
+	}
+	room := a.ChatKey
+	if canon, saved := crewTeamProjectRecordAgent(online, maker, a.ChatKey); saved && canon.ID != "" {
+		room = canon.ID
+	}
+	logOnChange("chat_presence_room|"+project+"|"+agentID, "[CREW_TEAM] project=%s event=presence_room agent=%s room_project=%s room=%s reason=%q", project, agentID, online, room, "online project chat uses the project's room")
+	return online, room
 }
 
 func (h *crewChatPresenceHub) join(project, agentID string, person crewChatPresencePerson) (<-chan []crewChatPresencePerson, func()) {

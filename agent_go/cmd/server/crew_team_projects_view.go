@@ -119,7 +119,7 @@ func crewProjectInTeams(project, viewer string) []crewProjectInTeam {
 			row.Agents = crewProjectTeamAgents(t, project, viewer)
 			if crewTeamProjectMakerAllowed(t, project, viewer) {
 				row.ProjectID, row.NewAgents = project, crewTeamAudienceWholeTeam
-				if t.AgentDefaults[crewTeamProjectMakerID(project, viewer)] == crewShareOnlyMe {
+				if crewTeamNewAgentDefault(t, crewTeamProjectMakerID(project, viewer)) == crewShareOnlyMe {
 					row.NewAgents = crewShareOnlyMe
 				}
 			}

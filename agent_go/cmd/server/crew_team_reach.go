@@ -101,8 +101,7 @@ func crewTeamSourceRowAdmits(t crewTeam, viewer string, row crewTeamRegisteredAg
 // member. Discovery and every send use it. A terminal row's
 // transport check is applied separately: a changed binding refuses, while a valid disconnected stream is offline.
 func crewTeamReachRow(t crewTeam, viewer string, row crewTeamRegisteredAgent) bool {
-	project, isProject := crewTeamMemberProjectID(row.OwnerID)
-	if isProject {
+	if _, isProject := crewTeamMemberProjectID(row.OwnerID); isProject {
 		maker := crewTeamProjectMaker(row.OwnerID)
 		if maker == "" || maker == viewer {
 			return false // an online project's agent is its maker's; the bare project identity owns none
@@ -110,11 +109,8 @@ func crewTeamReachRow(t crewTeam, viewer string, row crewTeamRegisteredAgent) bo
 		if !crewTeamReachOpen(t, viewer) || !crewTeamMemberCurrent(t, row.OwnerID) {
 			return false
 		}
-		// Single source of truth (#4940): when the server project has a canonical rule for (maker, ChatKey),
-		// linked-Team admission requires BOTH active Team membership (above) AND canonical rule admission.
-		if canonInTeam, canonRule, hasCanon := crewServerLinkedTeamRule(project, maker, row.ChatKey); hasCanon {
-			return canonInTeam && canonRule.chosen(viewer)
-		}
+		// The project's own record decides (#4940, #6102): active Team membership (above) AND its rule.
+		row = t.withProjectRecord(row)
 		return row.InTeam && row.Rule.chosen(viewer)
 	}
 	return crewTeamReachOpen(t, viewer) && row.InTeam && row.Rule.chosen(viewer) && row.OwnerID != "" && row.OwnerID != viewer && crewTeamMemberCurrent(t, row.OwnerID)
@@ -146,6 +142,8 @@ func crewTeamReachableFrom(ctx context.Context, t crewTeam, viewer string, peopl
 			if a.ID == "" || !ok || registered.OwnerID != p.UserID || !crewTeamReachRow(t, viewer, registered) {
 				continue
 			}
+			registered = t.withProjectRecord(registered) // chat level, audience and readable as the project's record has them
+
 			online, address := !crewTeamAgentOnMac(t, p.UserID) || p.MacOn || a.PlaceServer, crewTeamAgentBridgeAddress(registered.OwnerID, a.ID)
 			since := time.Time{}
 			if !online {

@@ -107,16 +107,6 @@ func crewServerCoOwnerAdmits(project, maker, chatKey, viewer string) (bool, crew
 	return true, rule
 }
 
-// crewServerLinkedTeamRule returns the canonical sharing for a linked Mac Team reading a server project's agent.
-// Unconfigured agents remain Only me for linked Teams until their maker explicitly shares them (in_team=true).
-func crewServerLinkedTeamRule(project, maker, chatKey string) (inTeam bool, rule crewTeamAgentRule, hasCanonical bool) {
-	inTeam, rule, registered := crewServerProjectRule(project, maker, chatKey)
-	if !registered {
-		return false, crewTeamAgentRule{}, false
-	}
-	return inTeam, rule, true
-}
-
 // crewServerProjectSharedInLabel names who agent sharing in this server project reaches (co-owners and/or linked Teams).
 // Empty for a solo server project with no co-owners and no linked Teams.
 func crewServerProjectSharedInLabel(project string) string {
@@ -456,25 +446,4 @@ func crewServerPairAgent(ctx context.Context, project, caller, agentID string) (
 		}
 	}
 	return crewTeam{}, crewTeamRegisteredAgent{}, "", false
-}
-
-// crewServerSyncLinkedTeamRule mirrors a canonical rule change on server project's team.json into any linked Team's
-// existing registered row (keeping its agent_id stable) and notifies panels to refresh.
-func crewServerSyncLinkedTeamRule(project, maker, chatKey string, inTeam bool, rule crewTeamAgentRule) {
-	if IsLocalMode() || project == "" || maker == "" || chatKey == "" || !crewLivesOnServer(project) {
-		return
-	}
-	memberID := crewTeamProjectMakerID(project, maker)
-	for _, jt := range crewTeamsJoinedBy(project) {
-		a, ok := jt.registeredAgent(memberID, chatKey)
-		if !ok || a.ID == "" {
-			continue
-		}
-		_ = updateCrewTeamRegisteredAgent(jt.ProjectID, memberID, a.ID, func(reg *crewTeamRegisteredAgent) {
-			reg.InTeam = inTeam
-			reg.Rule = rule
-		})
-		publishCrewPanelChanged(jt.ProjectID)
-	}
-	publishCrewPanelChanged(project)
 }
