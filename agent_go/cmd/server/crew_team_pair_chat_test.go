@@ -412,6 +412,11 @@ func TestCrewTeamPairSessionsPrivateExpiryAndRequests(t *testing.T) {
 			t.Fatalf("Sam must never see private paired chat, got %+v", r)
 		}
 	}
+	// The Team tab lists the paired private chat for Priya too (its chat view reads the pair from that row; without it
+	// the view showed "stopped pairing" right after joining, #6095), never for Sam.
+	if !crewTeamTabListsPaired(team, "priya", "team-agent-priv", now) || crewTeamTabListsPaired(team, "sam", "team-agent-priv", now) {
+		t.Fatal("the Team tab must list the paired private chat for Priya only")
+	}
 	// 2-hour idle expiry immediately revokes access.
 	if _, err := updateCrewTeam("pair-priv", func(cur *crewTeam) (bool, error) {
 		p := cur.Pairs["team-agent-priv"]

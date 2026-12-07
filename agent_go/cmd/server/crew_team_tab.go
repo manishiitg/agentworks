@@ -307,17 +307,23 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	}
 	uses, usesNote := crewTeamUses(ctx, t)
 	lap("uses")
-	// Teammates' rows are exactly the reach rows (the panel and header read the same answer).
+	// Teammates' rows are the reach rows (the panel and header read the same answer), plus a chat its owner is pairing
+	// with this viewer: Pair works on a chat that is not in the Team too, and without its row the paired viewer's
+	// chat view had no pair and showed "stopped pairing" right after joining.
 	reachIDs := map[string]bool{}
 	for _, r := range out.Reachable {
 		reachIDs[r.ID] = true
 	}
+	rowsNow := time.Now().UTC()
 	for _, p := range byPerson {
 		mine := p.UserID == viewer || crewTeamProjectOwnedBy(t, p.UserID, viewer)
 		onMac := crewTeamAgentOnMac(t, p.UserID)
 		for _, a := range p.Agents {
 			if !mine && !reachIDs[a.ID] {
-				continue
+				if !crewTeamTabListsPaired(t, viewer, a.ID, rowsNow) {
+					continue
+				}
+				logOnChange("team_tab_paired_row|"+t.ProjectID+"|"+viewer+"|"+a.ID, "[CREW_TEAM] project=%s event=paired_row_shown viewer=%s owner=%s agent=%s in_team=%t", t.ProjectID, viewer, p.UserID, a.ID, a.InTeam)
 			}
 			detail := []string{}
 			if !mine {
@@ -679,4 +685,10 @@ func crewTeamJoinedSharing(ctx context.Context, t crewTeam, viewer string, rows 
 		return crewTeamDisplayName(jt)
 	}
 	return ""
+}
+
+// crewTeamTabListsPaired: a teammate's chat that isn't a reach row (not in the Team for this viewer) is still listed
+// while its owner is pairing it with this viewer, so the paired viewer's chat view has its pair (#6095).
+func crewTeamTabListsPaired(t crewTeam, viewer, agentID string, now time.Time) bool {
+	return t.pairAllows(agentID, viewer, now)
 }
