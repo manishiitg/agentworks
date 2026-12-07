@@ -269,3 +269,17 @@ it('renders compact Ask, Pair and Fork actions on teammate rows when target is s
 })
 
 
+
+// Owner, 7 Dec: an agent stays in Working now for 30 minutes after it stops, dimmed with when it last worked.
+it('keeps an agent in Working now for 30 minutes after it stops',async()=>{
+ const ago=(min:number)=>new Date(Date.now()-min*60_000).toISOString()
+ await render('live',[
+  {id:'recent',name:'Recent helper',person:'Colleague',person_id:'colleague',mine:false,online:true,place:'mac',last_message_at:ago(10)},
+  {id:'stale',name:'Stale helper',person:'Colleague',person_id:'colleague',mine:false,online:true,place:'mac',last_message_at:ago(40)},
+ ])
+ const section=host.querySelector('[aria-label="Working now"]')!
+ expect(section.textContent).toContain('Recent helper')
+ expect(section.textContent).toContain('worked 10m ago')
+ expect(section.querySelector('[role="img"][aria-label="idle"]')).toBeTruthy()
+ expect(section.textContent).not.toContain('Stale helper')
+})

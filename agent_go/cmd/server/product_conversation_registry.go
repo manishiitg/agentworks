@@ -603,16 +603,16 @@ func (store productConversationRegistryStore) agentIdentities(ctx context.Contex
 	return out, nil
 }
 
-// Website history renames also update the caller's current side-tab name.
-// Earlier sessions and another person's registry are never renamed here.
-func (store productConversationRegistryStore) renameCurrentSideChat(ctx context.Context, userID, sessionID, name string) error {
+// Website history renames also update the caller's current side-tab name and return its project, so the Team can
+// learn the new name. Earlier sessions and another person's registry are never renamed here.
+func (store productConversationRegistryStore) renameCurrentSideChat(ctx context.Context, userID, sessionID, name string) (string, error) {
 	path := productConversationRegistryPath(userID)
 	mutex := productConversationRegistryMutex(path)
 	mutex.Lock()
 	defer mutex.Unlock()
 	document, err := store.loadDocument(ctx, path)
 	if err != nil {
-		return err
+		return "", err
 	}
 	for key, record := range document.Entries {
 		// Any agent of the project, Main included: an older Main's key is the bare project id (#4046).
@@ -628,9 +628,10 @@ func (store productConversationRegistryStore) renameCurrentSideChat(ctx context.
 		identity.GeneratedName = false
 		identity.AutoName = ""
 		document.Agents[key] = identity
-		return store.writeDocument(ctx, path, document)
+		project, _, _ := strings.Cut(strings.TrimSpace(record.ConversationKey), codeChatSideMarker)
+		return project, store.writeDocument(ctx, path, document)
 	}
-	return nil
+	return "", nil
 }
 
 // productConversationPreviousLimit bounds how many earlier conversations one

@@ -92,9 +92,17 @@ func renameChatHistorySessionHandler(api *StreamingAPI) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if err := defaultProductConversationRegistryStore().renameCurrentSideChat(r.Context(), userID, mux.Vars(r)["session_id"], title); err != nil {
+		project, err := defaultProductConversationRegistryStore().renameCurrentSideChat(r.Context(), userID, mux.Vars(r)["session_id"], title)
+		if err != nil {
 			http.Error(w, "The chat title changed but its tab name could not be saved. Try renaming it again.", http.StatusInternalServerError)
 			return
+		}
+		// A renamed agent shared with a Team or paired keeps its ID, but the Team showed the old name until something
+		// else refreshed it (owner, 7 Dec): push the new name and tell open Team panels.
+		if project != "" {
+			log.Printf("[CREW_TEAM] project=%s session=%s event=agent_renamed", project, mux.Vars(r)["session_id"])
+			go api.refreshMacSharedPurposes(context.WithoutCancel(r.Context()), project)
+			publishCrewPanelChanged(project)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"success": true, "title": title})

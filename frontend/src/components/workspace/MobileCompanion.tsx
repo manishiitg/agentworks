@@ -464,10 +464,10 @@ export function MobileCompanion({
         for (const agent of live.agents) {
           if (!agent.you) continue
           if (agent.activity === 'running' || agent.activity === 'waiting') {
-            byName.set(agent.name.trim().toLowerCase(), {
-              activity: agent.activity,
-              line: agent.waiting || agent.doing || agent.last_message,
-            })
+            const hint = { activity: agent.activity, line: agent.waiting || agent.doing || agent.last_message } as const
+            // By chat key first: a renamed agent's Team name can lag its tab name (owner, 7 Dec).
+            if (agent.chat_key) byName.set(`key:${agent.chat_key}`, hint)
+            byName.set(agent.name.trim().toLowerCase(), hint)
           }
         }
       }
@@ -685,7 +685,7 @@ export function MobileCompanion({
     }
 
     // Add this project's own non-archived agents in the exact order shown in the laptop left menu.
-    const projectOwnTabs: Array<{ tab: ChatTab; name: string; order: number; activity?: 'running' | 'waiting' | null }> = []
+    const projectOwnTabs: Array<{ tab: ChatTab; name: string; order: number; activity?: 'running' | 'waiting' | null; key?: string }> = []
     if (crewAgentsState.projectId === projectId && crewAgentsState.agents.length > 0) {
       for (const [idx, agent] of crewAgentsState.agents.entries()) {
         if (agent.ownerId || agent.sidebarHidden) continue
@@ -696,6 +696,7 @@ export function MobileCompanion({
           name: agent.name || tab.name?.trim() || 'Agent',
           order: agent.sidebarOrder ?? idx,
           activity: agent.activity,
+          key: agent.key,
         })
       }
     } else {
@@ -716,7 +717,7 @@ export function MobileCompanion({
       const t = entry.tab
       const sessionId = t.sessionId!
       if (bySession.has(sessionId)) continue
-      const liveHint = ownTeamLiveActivity.get(entry.name.trim().toLowerCase())
+      const liveHint = (entry.key ? ownTeamLiveActivity.get(`key:${entry.key}`) : undefined) ?? ownTeamLiveActivity.get(entry.name.trim().toLowerCase())
       const needs = needSessions.has(sessionId) || entry.activity === 'waiting' || liveHint?.activity === 'waiting'
       const running = Boolean(t.isStreaming) || entry.activity === 'running' || liveHint?.activity === 'running'
       bySession.set(sessionId, {

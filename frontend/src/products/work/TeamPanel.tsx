@@ -32,6 +32,12 @@ export type TeamPanelView = 'live' | 'agents' | 'shared'
 const titles: Record<TeamPanelView,string> = {live:'Team', agents:'All agents', shared:'Shared by you'}
 const name = (row:TeamPanelAgent) => row.name
 const working = (row:TeamPanelAgent) => row.activity==='running'||row.activity==='waiting'
+/** Working now keeps an agent for 30 minutes after it stops, dimmed with when it last worked (owner, 7 Dec). */
+export const RECENT_WORK_MS = 30*60*1000
+const recentlyWorked = (row:TeamPanelAgent, now=Date.now()) => {
+ const at=row.last_message_at?Date.parse(row.last_message_at):NaN
+ return !working(row)&&Number.isFinite(at)&&now-at>=0&&now-at<RECENT_WORK_MS
+}
 const person = (row:TeamPanelAgent) => row.person
 const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you' : row.task_state==='blocked' ? 'blocked' : row.task_state==='stalled' ? 'stalled' : row.typing ? 'typing…' : row.activity==='waiting' ? `waiting for ${row.mine?'you':row.person}` : row.activity==='running' ? 'running' : row.mine||row.online ? 'idle' : 'offline'
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
@@ -59,6 +65,8 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
 
  const rows=agents.filter(row=>!row.mine)
  const busy=rows.filter(row=>working(row))
+ // Recently worked agents follow the working ones in Working now; the header count stays the working ones.
+ const recent=rows.filter(row=>recentlyWorked(row)).sort((a,b)=>Date.parse(b.last_message_at!)-Date.parse(a.last_message_at!))
  const selectedUser=people.find(person=>person.user_id===selectedPerson&&person.note!=='invited')
  const selectedProject=!selectedUser?onlineProjects.find(mate=>mate.id===selectedPerson):undefined
  const personal=selectedUser
@@ -86,6 +94,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
   // The last message and purpose are in the tooltip, not on the row (owner, 1 Dec: not relevant, too much space); the
   // row keeps a line only when the agent waits for someone.
   const waitingLine=row.activity==='waiting'?status(row):''
+  const workedLine=recentlyWorked(row)?`worked ${formatRelativeIso(row.last_message_at,{style:'long'})}`:''
   const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[runtime(row,true),status(row),row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
    <span className="flex w-full min-w-0 items-center gap-1.5">
     <span role="img" aria-label={state} title={state} className={`h-1.5 w-1.5 shrink-0 rounded-full ${state==='waiting'?'bg-amber-500':state==='running'?'bg-emerald-500':'bg-muted-foreground/50'}`}/>
@@ -95,6 +104,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
     <AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
    </span>
    {waitingLine&&<span className="block w-full min-w-0 truncate pl-3 text-[11px] text-amber-600 dark:text-amber-400">{waitingLine}</span>}
+   {workedLine&&<span className="block w-full min-w-0 truncate pl-3 text-[11px] text-muted-foreground">{workedLine}</span>}
    {(row.work_context||!!row.overlaps?.length)&&<span className="flex w-full min-w-0 flex-wrap items-center gap-1 pl-3 pt-0.5">{row.work_context&&<WorkContextChip workContext={row.work_context} compact/>}{!!row.overlaps?.length&&<OverlapChip overlaps={row.overlaps} compact/>}</span>}
   </button>
   if(!target||row.mine)return rowButton
@@ -102,7 +112,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
  }
  const selected=selectedUser||selectedProject
  // Active Pair chats live in the left sidebar (#6007, #6025); don't duplicate them in the right-panel Working now list.
- const workingGroups=busy.filter(row=>!row.can_pair_write).reduce<{key:string;person:string;sample:TeamPanelAgent;onlineProject?:TeamOnlineProject;rows:TeamPanelAgent[]}[]>((acc,row)=>{
+ const workingGroups=[...busy,...recent].filter(row=>!row.can_pair_write).reduce<{key:string;person:string;sample:TeamPanelAgent;onlineProject?:TeamOnlineProject;rows:TeamPanelAgent[]}[]>((acc,row)=>{
   const mate=row.online_project?onlineProjects.find(item=>item.project_id===row.online_project):undefined
   const key=row.online_project?(mate?.id||`online:${row.online_project}`):(row.person_id||row.person)
   let group=acc.find(item=>item.key===key)
