@@ -13,7 +13,7 @@ import { TID } from '../../testids'
  * pairing is live. No dot: in the left menu a dot only means status (green = new reply), owner 7 Dec. */
 function PairedChatMark({ name, pairJoin, active }: { name: string; pairJoin?: 'live' | 'joined' | 'offline' | 'hosting'; active: boolean }) {
   const live = pairJoin === 'live' || pairJoin === 'joined'
-  const tone = live ? 'text-success' : active ? 'text-primary' : pairJoin === 'offline' ? 'text-muted-foreground/50' : 'text-muted-foreground/80 group-hover:text-foreground/80'
+  const tone = live ? 'text-success/60 group-hover:text-success/80' : active ? 'text-primary' : pairJoin === 'offline' ? 'text-muted-foreground/50' : 'text-muted-foreground/80 group-hover:text-foreground/80'
   const label = pairJoin === 'offline' ? `${name}’s paired chat (offline)` : pairJoin ? `Paired with ${name}` : `${name}’s chat`
   return <span role="img" aria-label={label} title={label} className={`inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center transition-colors ${tone}`}>
     <Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} />
@@ -75,7 +75,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, perso
     {/* Worker and pairing marks stay visible on the right so chat names align cleanly (#6088, #6103). */}
     {workerFor && <span role="img" aria-label={`Worker for ${workerFor}`} title={`Worker for ${workerFor}: its questions go to ${workerFor}, not to you`} className={`inline-flex shrink-0 transition-colors ${active ? 'text-muted-foreground/80' : 'text-muted-foreground/45 group-hover:text-muted-foreground/80'}`}><Cog aria-hidden="true" className="h-2.5 w-2.5" strokeWidth={1.7} /></span>}
     {person && <PairedChatMark name={person} pairJoin={pairJoin} active={active} />}
-    {pairJoin === 'hosting' && <span role="img" aria-label="Pairing live with teammates" title="Pairing live with teammates" className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-success"><Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
+    {pairJoin === 'hosting' && <span role="img" aria-label="Pairing live with teammates" title="Pairing live with teammates" className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-success/60 transition-colors group-hover:text-success/80"><Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
     {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}
     {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
     <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />

@@ -122,7 +122,7 @@ describe('Calm left menu (#4797)', () => {
   it('a live pairing row shows one people icon and no dot; the dot is left for status (owner, 7 Dec)', () => {
     act(() => root.render(<AgentRowLine name="Team helper" inTeam={{ on: true }} pairJoin="hosting" state={null} onClick={() => {}} />))
     const row = host.querySelector('button[role="listitem"]')!
-    expect(row.querySelector('[aria-label="Pairing live with teammates"]')?.className).toContain('text-success')
+    expect(row.querySelector('[aria-label="Pairing live with teammates"]')?.className).toContain('text-success/60')
     expect(row.querySelectorAll('svg[class*="lucide-user"]')).toHaveLength(1)
     expect(row.querySelector('.bg-success')).toBeNull()
   })
