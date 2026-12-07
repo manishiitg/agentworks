@@ -1,51 +1,22 @@
 import { agentApi } from '../services/api'
+import type {
+  ProjectVaultGroup,
+  ProjectVaultInventory,
+  ProjectVaultItem,
+  ProjectVaultRole,
+  VaultItemKind,
+  VaultItemLocation,
+  VaultItemStatus,
+} from '../generated/project-vault'
 
-export type VaultItemKind = 'mcp' | 'shared_secret' | 'google' | 'slack' | 'computer'
-export type VaultItemLocation = 'mac' | 'server'
-export type ProjectVaultRole = 'owner' | 'co_owner' | 'user' | 'reader' | ''
-
-export interface ProjectVaultItem {
-  id: string; name: string; kind: VaultItemKind; provider?: string; owner?: string
-  /** Whose it is, in plain words: "you", a Company group's name or "the project's owner". */
-  source?: string
-  /** Where the item lives: "mac" ("On this Mac") or "server" ("On the server"). */
-  location?: VaultItemLocation
-  account_email?: string
-  app?: string
-  /** An app each person signs in to themselves (never copied to a Team). */
-  sign_in?: boolean
-  status: 'connected' | 'needs_attention' | 'stored' | 'online' | 'offline'
-  selected: boolean; can_select: boolean; can_reveal?: boolean
-  /** Server-decided: true for Project vault items when the caller is an owner or co-owner. */
-  can_remove?: boolean
-  /** Server-decided: true for personal server keys an owner/co-owner can copy into the Project vault. */
-  can_copy_to_project?: boolean
-  /** True when the online project's own Project vault has a key or app that takes priority. */
-  overridden_by_project?: boolean
-  /** Names of the person's own projects that use this item (Yours only). */
-  used_in?: string[]
-}
-export interface ProjectVaultGroup {
-  id: string; name: string; sharing: string; project: boolean
-  /** Server-decided initial collapsed state (true for Your personal vault on online projects). */
-  collapsed?: boolean
-  items: ProjectVaultItem[]
-}
-export interface ProjectVaultInventory {
-  vaults: ProjectVaultGroup[]; notices: string[]
-  selected_servers: string[]; selected_global_secret_names: string[]
-  /** "Use all my apps automatically": on = every permitted Vault app, off = only the chosen ones. */
-  use_all_vault_apps: boolean
-  /** Where this project runs: "server" or "mac". */
-  project_place?: VaultItemLocation
-  /** Online server Crew ID when project_vault_mode is true. */
-  crew_id?: string
-  /** True for an online server Crew using its shared Project vault instead of personal selections. */
-  project_vault_mode?: boolean
-  /** Server-decided: true only for the server Crew's main owner and active co-owners. */
-  can_edit_project_vault?: boolean
-  /** Server-decided caller role on this project. */
-  role?: ProjectVaultRole
+export type {
+  ProjectVaultGroup,
+  ProjectVaultInventory,
+  ProjectVaultItem,
+  ProjectVaultRole,
+  VaultItemKind,
+  VaultItemLocation,
+  VaultItemStatus,
 }
 
 export function vaultLocationLabel(location?: VaultItemLocation): string | null {

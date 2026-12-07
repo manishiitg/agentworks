@@ -1,0 +1,242 @@
+{
+  "$defs": {
+    "ProjectVaultGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "collapsed": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ProjectVaultItem"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "project": {
+          "type": "boolean"
+        },
+        "sharing": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "sharing",
+        "project",
+        "items"
+      ],
+      "type": "object"
+    },
+    "ProjectVaultInventory": {
+      "additionalProperties": false,
+      "properties": {
+        "can_edit_project_vault": {
+          "type": "boolean"
+        },
+        "crew_id": {
+          "type": "string"
+        },
+        "notices": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "project_place": {
+          "$ref": "#/$defs/VaultItemLocation"
+        },
+        "project_vault_mode": {
+          "type": "boolean"
+        },
+        "role": {
+          "$ref": "#/$defs/ProjectVaultRole"
+        },
+        "selected_global_secret_names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "selected_servers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "use_all_vault_apps": {
+          "type": "boolean"
+        },
+        "vaults": {
+          "items": {
+            "$ref": "#/$defs/ProjectVaultGroup"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "vaults",
+        "notices",
+        "selected_servers",
+        "use_all_vault_apps",
+        "selected_global_secret_names"
+      ],
+      "type": "object"
+    },
+    "ProjectVaultItem": {
+      "additionalProperties": false,
+      "properties": {
+        "account_email": {
+          "type": "string"
+        },
+        "app": {
+          "type": "string"
+        },
+        "can_copy_to_project": {
+          "type": "boolean"
+        },
+        "can_remove": {
+          "type": "boolean"
+        },
+        "can_reveal": {
+          "type": "boolean"
+        },
+        "can_select": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/VaultItemKind"
+        },
+        "location": {
+          "$ref": "#/$defs/VaultItemLocation"
+        },
+        "name": {
+          "type": "string"
+        },
+        "overridden_by_project": {
+          "type": "boolean"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "selected": {
+          "type": "boolean"
+        },
+        "sign_in": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/VaultItemStatus"
+        },
+        "used_in": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind",
+        "status",
+        "selected",
+        "can_select"
+      ],
+      "type": "object"
+    },
+    "ProjectVaultRole": {
+      "enum": [
+        "owner",
+        "co_owner",
+        "user",
+        "reader",
+        "none",
+        ""
+      ],
+      "title": "ProjectVaultRole",
+      "type": "string"
+    },
+    "VaultItemKind": {
+      "enum": [
+        "mcp",
+        "shared_secret",
+        "google",
+        "slack",
+        "computer"
+      ],
+      "title": "VaultItemKind",
+      "type": "string"
+    },
+    "VaultItemLocation": {
+      "enum": [
+        "mac",
+        "server"
+      ],
+      "title": "VaultItemLocation",
+      "type": "string"
+    },
+    "VaultItemStatus": {
+      "enum": [
+        "connected",
+        "needs_attention",
+        "stored",
+        "online",
+        "offline"
+      ],
+      "title": "VaultItemStatus",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "group": {
+      "$ref": "#/$defs/ProjectVaultGroup"
+    },
+    "inventory": {
+      "$ref": "#/$defs/ProjectVaultInventory"
+    },
+    "item": {
+      "$ref": "#/$defs/ProjectVaultItem"
+    },
+    "item_kind": {
+      "$ref": "#/$defs/VaultItemKind"
+    },
+    "item_location": {
+      "$ref": "#/$defs/VaultItemLocation"
+    },
+    "item_status": {
+      "$ref": "#/$defs/VaultItemStatus"
+    },
+    "role": {
+      "$ref": "#/$defs/ProjectVaultRole"
+    }
+  },
+  "required": [
+    "item_kind",
+    "item_location",
+    "item_status",
+    "role",
+    "item",
+    "group",
+    "inventory"
+  ],
+  "title": "ProjectVaultSchema",
+  "type": "object"
+}

@@ -402,6 +402,7 @@ func apiSchemaTargets() []apiSchemaTarget {
 		{name: "livefeed.schema.json", schema: apicontract.LiveFeedSchema{}},
 		{name: "needs-you.schema.json", schema: apicontract.NeedsYouSchema{}},
 		{name: "notifications.schema.json", schema: apicontract.NotificationsSchema{}},
+		{name: "project-vault.schema.json", schema: apicontract.ProjectVaultSchema{}},
 		{name: "provider-accounts.schema.json", schema: apicontract.ProviderAccountsSchema{}},
 		{name: "sessions.schema.json", schema: apicontract.SessionsSchema{}},
 		{name: "sidebar.schema.json", schema: apicontract.SidebarSchema{}},

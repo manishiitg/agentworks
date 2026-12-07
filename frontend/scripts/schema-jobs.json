@@ -54,6 +54,12 @@
     "outputPath": "src/generated/notifications.ts"
   },
   {
+    "name": "project-vault",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/project-vault.schema.json",
+    "outputPath": "src/generated/project-vault.ts"
+  },
+  {
     "name": "provider-accounts",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/provider-accounts.schema.json",
