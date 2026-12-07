@@ -47,6 +47,9 @@ env_vars = ["LOCAL_MCP_TEST_TOKEN"]
 [mcp_servers.off]
 command = "fake-mcp"
 enabled = false
+
+[mcp_servers.app_helper]
+command = "/Applications/Example.app/Contents/Resources/bin/helper"
 `)
 	write(filepath.Join(home, ".cursor", "mcp.json"), `{"mcpServers":{"agentworks-messages":{"command":"agentworks"},"notes":{"command":"fake-mcp","args":["--secret-arg-value"]}}}`)
 	write(filepath.Join(home, ".gemini", "config", "mcp_config.json"), `{"mcpServers":{"missing":{"command":"not-installed-anywhere","env":{"API_KEY":"${NOT_SET_ANYWHERE}","REGION":"eu","URL":"https://${REGION}.example.com"}}}}`)
@@ -57,7 +60,7 @@ enabled = false
 		byName[c.Name] = c
 	}
 	if len(got) != 3 {
-		t.Fatalf("candidates = %+v, want posthog, notes, missing", got)
+		t.Fatalf("candidates = %+v, want posthog, notes, missing (no app-bundled helper)", got)
 	}
 	posthog := byName["posthog"]
 	// Placeholders come from the file only, never from the app's own environment: a config file can't send

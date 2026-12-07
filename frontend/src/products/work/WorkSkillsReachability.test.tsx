@@ -12,10 +12,11 @@ import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
 import { crewProjectMenuItems } from './crewProjectMenu'
 import { requestSidebarProjectAction, useSidebarProjectAction } from './sidebarProjectActions'
 import { openAppProduct } from '../../utils/appNavigation'
+import { AGENT_START_OPTION_EVENT } from './agentStartOption'
 import type { ProductPanel } from '../productPanels'
 import type { WorkWorkspaceView } from './WorkWorkspacePane'
 
-const f=vi.hoisted(()=>({ discover:vi.fn(), importDiscovered:vi.fn(), opened:vi.fn(), importChat:vi.fn(), target:vi.fn(), user:{id:'owner',allowed_products:['work']}, server:'local', needsCount:0, agentSetup:undefined as import('./teamApi').TeamTabSetup | undefined, sidebar:null as object|null, team:{view:undefined} as any, state:{activeTabId:null,chatTabs:{},addToast:vi.fn()} }))
+const f=vi.hoisted(()=>({ discover:vi.fn(), importDiscovered:vi.fn(), opened:vi.fn(), closed:vi.fn(), importChat:vi.fn(), target:vi.fn(), user:{id:'owner',allowed_products:['work']}, server:'local', needsCount:0, agentSetup:undefined as import('./teamApi').TeamTabSetup | undefined, sidebar:null as object|null, team:{view:undefined} as any, state:{activeTabId:null,chatTabs:{},addToast:vi.fn()} }))
 vi.mock('../../api/skills',()=>({skillsApi:{discover:f.discover,importDiscovered:f.importDiscovered}}))
 vi.mock('../../stores/useAuthStore',()=>({useAuthStore:Object.assign((select:(state:unknown)=>unknown)=>select({user:f.user}),{getState:()=>({user:f.user})})}))
 vi.mock('../../stores/useWorkspaceConnectionStore',async importOriginal=>({...await importOriginal<typeof import('../../stores/useWorkspaceConnectionStore')>(),useWorkspaceConnectionStore:Object.assign((select:(state:unknown)=>unknown)=>select({activeWorkspaceId:f.server}),{getState:()=>({activeWorkspaceId:f.server})})}))
@@ -50,7 +51,7 @@ function CrewActions() {
 const openCrewActions=async()=>await act(async()=>document.querySelector<HTMLButtonElement>('button[aria-label="Actions for Example"]')!.click())
 function Harness({entry,canDiscover=true}:{entry:'header'|'integrations';canDiscover?:boolean}) {
  const [discover,setDiscover]=useState(false);const [view,setView]=useState('')
- return <>{entry==='header'?<><ProjectAgentTabs tabs={[]} listed={[]} canonicalTabId="" projectName="Example" projectId="example" allowSideChats={canDiscover} opening={false} surface="work" onOrder={async()=>{}} onRename={async()=>{}} onOpen={f.opened} onCloseTab={()=>{}} onSelectTab={()=>{}} onImportLocalChat={canDiscover?f.importChat:undefined} onDiscoverSkills={canDiscover?()=>setDiscover(true):undefined}/><CrewActions/></>:view==='memory'?<WorkSkillsPanel workspacePath="Crew/example" projectId="example" tabId="" onSelectedSkillsChange={async()=>{}}/>:<WorkContextPanel workspacePath="Crew/example" projectId="example" panels={canDiscover?panels:[]} enabledPanels={new Set(canDiscover?['skills']:[])} onOpen={next=>setView(next)}/>}{discover&&<DiscoverSkillsDialog workspacePath="Crew/example" close={()=>setDiscover(false)}/>}</>
+ return <>{entry==='header'?<><ProjectAgentTabs tabs={[]} listed={[]} canonicalTabId="" projectName="Example" projectId="example" allowSideChats={canDiscover} opening={false} surface="work" onOrder={async()=>{}} onRename={async()=>{}} onOpen={f.opened} onCloseTab={f.closed} onSelectTab={()=>{}} onImportLocalChat={canDiscover?f.importChat:undefined} onDiscoverSkills={canDiscover?()=>setDiscover(true):undefined}/><CrewActions/></>:view==='memory'?<WorkSkillsPanel workspacePath="Crew/example" projectId="example" tabId="" onSelectedSkillsChange={async()=>{}}/>:<WorkContextPanel workspacePath="Crew/example" projectId="example" panels={canDiscover?panels:[]} enabledPanels={new Set(canDiscover?['skills']:[])} onOpen={next=>setView(next)}/>}{discover&&<DiscoverSkillsDialog workspacePath="Crew/example" close={()=>setDiscover(false)}/>}</>
 }
 
 // PLAT-746-1008: exercise the real entry components, not just an already-open
@@ -170,8 +171,8 @@ it('keeps the active agent name clickable in both sidebar states even after anot
  await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="New agent"]')!.click())
  expect(f.opened).toHaveBeenCalledWith('')
  expect(document.querySelector('[role="dialog"]')).toBeNull()
- await act(async()=>host.querySelector<HTMLButtonElement>('[data-testid="agent-add-menu"]')!.click())
- expect(document.querySelector('[role="dialog"][aria-label="Add agent"]')).not.toBeNull()
+ // #6198: no arrow beside it; the other ways to start are on the new agent's empty chat.
+ expect(host.querySelector('[aria-label="More ways to add an agent"]')).toBeNull()
 })
 
 it('opens only enabled automations from the current agent’s header clock',async()=>{
@@ -205,7 +206,7 @@ it('opens only enabled automations from the current agent’s header clock',asyn
  expect(clock.getAttribute('aria-expanded')).toBe('false')
 })
 
-// #2812: New/Add/Fork share one body-portal shell; none may expand to the window.
+// #2812: New/Fork share one body-portal shell; none may expand to the window. #6198: an empty chat's start options open them.
 it('bounds and centers the agent creation shell across its modes without changing create or cancel',async()=>{
  await act(async()=>root.render(<Harness entry="header"/>))
  const bounded=(name:string)=>{
@@ -223,20 +224,17 @@ it('bounds and centers the agent creation shell across its modes without changin
  }
  expect(host.querySelector('[data-testid="work-chat-tab-strip"]')).toBeNull()
  expect(host.querySelector('[data-testid="work-more-tabs"]')).toBeNull()
- await act(async()=>host.querySelector<HTMLButtonElement>('[data-testid="agent-add-menu"]')!.click())
- bounded('Add agent')
- await click('Fork existing agent…')
+ const start=(option:string)=>act(async()=>window.dispatchEvent(new CustomEvent(AGENT_START_OPTION_EVENT,{detail:{projectId:'example',tabId:'empty',option}})))
+ await start('fork')
  bounded('Fork existing agent')
  await act(async()=>document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="Close"]')!.click())
- await act(async()=>window.dispatchEvent(new CustomEvent('crew-new-agent',{detail:{projectId:'example'}})))
- bounded('Add agent')
- await click('New agent with a name…')
+ await start('name')
  bounded('New agent')
  await click('Cancel')
  expect(document.querySelector('[role="dialog"]')).toBeNull()
  expect(f.opened).not.toHaveBeenCalled()
- await act(async()=>window.dispatchEvent(new CustomEvent('crew-new-agent',{detail:{projectId:'example'}})))
- await click('New agent with a name…')
+ expect(f.closed).not.toHaveBeenCalled()
+ await start('name')
  const input=bounded('New agent').querySelector<HTMLInputElement>('[aria-label="Agent name"]')!
  await act(async()=>{
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Research')
@@ -245,6 +243,8 @@ it('bounds and centers the agent creation shell across its modes without changin
  await click('Create agent')
  expect(f.opened).toHaveBeenCalledOnce()
  expect(f.opened).toHaveBeenCalledWith('Research')
+ // The named agent replaces the empty chat it was started from.
+ expect(f.closed).toHaveBeenCalledWith('empty')
  expect(document.querySelector('[role="dialog"]')).toBeNull()
 })
 
