@@ -604,9 +604,12 @@ jobs:
   cli-install-smoke-mac:
     name: CLI install smoke (${{ matrix.label }})
     needs: [build]
-    if: ${{ needs.build.result == 'success' }}
+    if: ${{ always() && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.source_run_id != '' && inputs.windows_preview_tag == '' && inputs.linux_preview_tag == '' && !inputs.skip_mac)) }}
     runs-on: macos-15
     timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -621,6 +624,8 @@ jobs:
         with:
           name: AgentWorks-mac-arm64
           path: dist-mac
+          run-id: ${{ inputs.source_run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install packaged Mac app and verify clean-machine CLI installs
         env:
           SCENARIO: ${{ matrix.scenario }}
@@ -698,15 +703,20 @@ jobs:
   cli-install-smoke-linux:
     name: CLI install smoke (Ubuntu no-node)
     needs: [linux]
-    if: ${{ needs.linux.result == 'success' }}
+    if: ${{ always() && (needs.linux.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.source_run_id != '' && inputs.windows_preview_tag == '' && inputs.linux_preview_tag == '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: AgentWorks-linux-x64
           path: dist-linux
+          run-id: ${{ inputs.source_run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install Linux deb, remove system Node, and verify app-managed Node CLI installs
         run: |
           set -euo pipefail
@@ -752,15 +762,20 @@ jobs:
   cli-install-smoke-windows:
     name: CLI install smoke (Windows clean)
     needs: [windows]
-    if: ${{ needs.windows.result == 'success' }}
+    if: ${{ always() && (needs.windows.result == 'success' || (github.event_name == 'workflow_dispatch' && inputs.source_run_id != '' && inputs.windows_preview_tag == '' && inputs.linux_preview_tag == '')) }}
     runs-on: windows-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: AgentWorks-windows-x64
           path: dist-win
+          run-id: ${{ inputs.source_run_id || github.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install Windows setup and verify clean-machine CLI installs and discovery
         run: |
           set -euo pipefail

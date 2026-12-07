@@ -57,11 +57,15 @@ test('buildAgentServerEnv isolates PATH and strips NPM_CONFIG_PREFIX per scenari
     docsDir: '/tmp/u/docs',
     logFile: '/tmp/u/agent.log',
     port: 41234,
+    workspaceUrl: 'http://127.0.0.1:41235',
+    workspaceApiToken: 'tok-test',
     homeDir: '/Users/runner',
     platform: 'darwin',
   });
   assert.equal(macPkg.NPM_CONFIG_PREFIX, undefined);
   assert.match(macPkg.AUTH_SECRET, /^[0-9a-f]{64}$/);
+  assert.equal(macPkg.WORKSPACE_API_URL, 'http://127.0.0.1:41235');
+  assert.equal(macPkg.WORKSPACE_API_TOKEN, 'tok-test');
   assert.equal(macPkg.PATH.startsWith('/usr/local/bin:'), true);
   assert.equal(macPkg.PATH.includes('/opt/homebrew/bin'), false);
   assert.equal(macPkg.PATH.includes('/Users/runner/.local/bin'), false);
