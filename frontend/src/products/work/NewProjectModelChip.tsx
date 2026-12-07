@@ -1,0 +1,54 @@
+import { useEffect, useState } from 'react'
+import * as Menu from '@radix-ui/react-dropdown-menu'
+import type { RunsOnSelection } from './RunsOnPicker'
+import { accountConfigured, accountOptionLabel, accountUsable } from '../../components/providers/ProviderAccounts'
+import { Chip, ChoiceItems } from './ComposerModelChips'
+import { ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
+
+/**
+ * New project's model menu (owner, 7 Dec, #6225): the same choices as a chat's model chip, before the project exists:
+ * the program, the login it runs on (your own on this Mac first, or a company one from a connected server), the
+ * model and its effort. The pick is the new project's "runs on", so its first chat starts on it; without a pick the
+ * person's own login is named, not left to the server (which could pick a company login).
+ */
+export function NewProjectModelChip({ fallbackLabel, onChange }: { fallbackLabel?: string; onChange: (runsOn: RunsOnSelection | undefined) => void }) {
+  const [open, setOpen] = useState(false)
+  const [pick, setPick] = useState<{ optionId?: string; connectionId?: string; modelId?: string; effort?: string }>({})
+  const sources = useWorkModelSources({ profileId: 'work', accountProduct: 'work', workspacePath: '' })
+  const option = sources.options.find(item => item.id === pick.optionId) || sources.options.find(item => item.default) || sources.options[0]
+  const accounts = (sources.accounts || []).filter(account => account.provider === option?.provider && accountUsable(account) && accountConfigured(account))
+  // Your own login on this Mac first; a company login only when picked or when it is the only one.
+  const connectionId = pick.connectionId || ownDefaultConnectionId(sources.accounts, option?.provider) || accounts[0]?.id
+  const choices = useWorkModelChoices(sources, { selectedOption: option, selectedConnectionId: connectionId, inUseConnectionId: connectionId, workspacePath: '', accountProduct: 'work', fetchModels: open })
+  const fallback = choices.defaultForOption(option, connectionId)
+  const modelId = pick.modelId || fallback.modelId
+  const levels = choices.levelsForModel(modelId)
+  const effort = choices.effortForModel(modelId, pick.effort)
+  const ready = Boolean(option?.provider && modelId)
+
+  useEffect(() => {
+    if (!ready || !option?.provider) { onChange(undefined); return }
+    onChange({ provider: option.provider, modelId, reasoningEffort: effort, connectionId })
+  // onChange is the parent's setter; the config only changes with these values.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, option?.provider, modelId, effort, connectionId])
+
+  const programs = sources.options.filter(item => item.id === option?.id || choices.workProviderIds.includes(item.provider || item.id))
+  const models = choices.selectableModels.map(model => ({ id: model.model_id, label: model.model_name || model.model_id }))
+  const modelLabel = models.find(model => model.id === modelId)?.label || modelId
+  const account = accounts.find(item => item.id === connectionId)
+  const programLabel = option?.label || option?.provider || ''
+  const label = ready ? `${programLabel} · ${modelLabel}${effort ? ` ${levels.find(level => level.id === effort)?.label || effort}` : ''}` : fallbackLabel || 'Model'
+  const tag = account ? (account.via_connection ? 'server' : 'mac') : undefined
+  return <Chip label={label} ariaLabel="The model this project starts on" disabled={!option} open={open} onOpenChange={setOpen} wide tag={accounts.length > 1 ? tag : undefined}>
+    {programs.length > 1 && <ChoiceItems title="Program" choices={programs.map(item => ({ id: item.id, label: item.label || item.provider || item.id }))} value={option?.id}
+      onPick={id => setPick({ optionId: id })} keepOpenOnPick />}
+    {accounts.length > 1 && <><Menu.Separator className="my-1 h-px bg-border" />
+      <ChoiceItems title="Login" choices={accounts.map(item => ({ id: item.id, label: accountOptionLabel(item) }))} value={connectionId}
+        onPick={id => setPick(previous => ({ optionId: previous.optionId, connectionId: id }))} keepOpenOnPick /></>}
+    {models.length > 0 && <><Menu.Separator className="my-1 h-px bg-border" />
+      <ChoiceItems title="Model" choices={models} value={modelId} onPick={id => setPick(previous => ({ ...previous, modelId: id, effort: undefined }))} keepOpenOnPick /></>}
+    {levels.length > 1 && <><Menu.Separator className="my-1 h-px bg-border" />
+      <ChoiceItems title="Effort" choices={levels.map(level => ({ id: level.id, label: level.label }))} value={effort} onPick={id => setPick(previous => ({ ...previous, effort: id }))} /></>}
+  </Chip>
+}
