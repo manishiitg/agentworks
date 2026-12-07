@@ -3,9 +3,8 @@ import { useChatStore } from '../../stores/useChatStore'
 import { teamAgentFor, teamAgentForTab, useTeamTab } from './teamApi'
 import { ProjectWelcome, useProjectWelcome } from './ProjectWelcome'
 import { CHAT_INSERT_QUOTE_EVENT, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
-import { useState } from 'react'
 import { GitFork, MessageSquare, Pencil, Sparkles } from 'lucide-react'
-import { FolderSetupSheet, FolderSetupSummary, importFolderSetup, useFolderSetupScan, type FolderSetupResult } from './FolderSetup'
+import { useProjectSetupImport } from './FolderSetup'
 import { AGENT_START_OPTION_EVENT, type AgentStartOption } from './agentStartOption'
 import { TID } from '../../testids'
 
@@ -44,9 +43,8 @@ export function ChatEmptyState({ tabId, canImportChat = false }: { tabId?: strin
   // The project's welcome page, when it has one, replaces the line in your own new chats (owner, 25 Nov).
   const welcome = useProjectWelcome(own ? projectId : undefined)
   const starting = own && !isDefault && Boolean(projectId && tabId)
-  const scan = useFolderSetupScan(starting && projectId ? { project_id: projectId } : null)
-  const [sheet, setSheet] = useState(false)
-  const [results, setResults] = useState<FolderSetupResult[]>()
+  // The project's own folder, or another folder the person picks (#6205).
+  const setup = useProjectSetupImport(starting ? projectId : undefined)
   if (welcome && tabId) return <div className="flex flex-1 flex-col overflow-y-auto">
     <ProjectWelcome page={welcome} onStart={text => startInChat(tabId, text)} />
     {shared && <p className="pb-4 text-center text-xs text-muted-foreground">Shared with team · people in this project's Team can watch this agent</p>}
@@ -58,7 +56,8 @@ export function ChatEmptyState({ tabId, canImportChat = false }: { tabId?: strin
     { key: 'name', testId: TID.AGENT_START_NAME, icon: Pencil, label: 'Give it a name…', line: 'Otherwise it is named from your first message', run: () => ask('name') },
     { key: 'fork', icon: GitFork, label: 'Fork an existing agent…', line: 'Start from a copy of one of this project’s agents', run: () => ask('fork') },
     canImportChat && { key: 'chat', icon: MessageSquare, label: 'Import a chat…', line: 'From Claude Code, Codex or Cursor in this folder', run: () => ask('chat') },
-    scan && scan.items.length > 0 && { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup…', line: scan.summary || 'Rules, agents, commands, MCP servers and more', run: () => setSheet(true) },
+    setup.hasOwn ? { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup…', line: setup.own?.summary || 'Rules, agents, commands, MCP servers and more', run: setup.open }
+      : setup.canPickOther && setup.pickOther && { key: 'setup', icon: Sparkles, label: 'Bring in setup from another folder…', line: 'Agents, rules, commands and MCP servers from Claude Code, Codex or Cursor', run: () => void setup.pickOther?.() },
   ].filter(Boolean) as { key: string; testId?: string; icon: typeof Pencil; label: string; line: string; run: () => void }[] : []
   if (options.length === 0) return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-sm text-muted-foreground">
     {!isDefault && tab?.name && <p className="font-medium text-foreground/70">{tab.name}</p>}
@@ -66,8 +65,7 @@ export function ChatEmptyState({ tabId, canImportChat = false }: { tabId?: strin
     {shared && <p className="text-xs">Shared with team · people in this project's Team can watch this agent</p>}
   </div>
   return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto p-6 text-sm">
-    {sheet && scan && projectId && <FolderSetupSheet folder="this folder" scan={scan} onImport={async ids => { const done = await importFolderSetup(projectId, ids); setResults(done); return done }} onClose={() => setSheet(false)} />}
-    {results && results.length > 0 && <FolderSetupSummary folder="this folder" results={results} onClose={() => setResults(undefined)} />}
+    {setup.sheet}
     <h2 className="text-center font-serif text-2xl text-foreground">What should this agent do?</h2>
     <div className="w-full max-w-sm rounded-xl border border-border bg-background p-1.5 text-left shadow-sm" aria-label="Other ways to start">
       {options.map(entry => <button key={entry.key} type="button" data-testid={entry.testId} onClick={entry.run} className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
