@@ -158,6 +158,15 @@ it('shows a server-project co-owner chat when team.on is false and backend admit
  expect(textbox().disabled).toBe(false)
 })
 
+// Owner, 7 Dec: an Only-me chat its owner is pairing with you (not in the Team) shows its chat, not a blank view.
+it('shows the chat of an Only-me agent its owner is pairing with you',async()=>{
+ f.tabs.watch={name:'Paired agent',metadata:{agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileConversationKey:'crew:chat:paired'}}
+ f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Paired agent',owner_name:'Colleague',place:'mac',in_team:false,can_pair_write:true,chat_share:'agent',chat_private_line:'Colleague keeps this chat private.'}],reachable:[]}}
+ function Probe(){const lines=useChatShareLines('watch');return <span data-testid="private">{lines.private||'visible'}</span>}
+ await act(async()=>root.render(<Probe/>))
+ expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
+})
+
 // #4976 & #5108: Pairing (online) hides Quick answer / Use my agent, shows the Pairing mode strip,
 // announces when the owner stops pairing on a shared chat, and locks cleanly on a private chat.
 it('hides Quick answer and Use my agent while Pairing is live and announces when the owner stops it',async()=>{

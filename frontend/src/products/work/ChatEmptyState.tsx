@@ -19,6 +19,8 @@ export function useChatShareLines(tabId?: string | null) {
   const watching = tab?.metadata?.agentProfileTabCanWrite === false && (!viewer || tab.metadata.agentProfileTabOwnerID !== viewer)
   const team = useTeamTab(watching ? tab?.metadata?.agentProfileProjectId : undefined)
   const agent = watching ? teamAgentFor(team.view?.agents, tab?.metadata?.agentProfileConversationKey) : undefined
+  // A chat its owner is pairing with you shows in full even when it isn't shared with the Team (#6095, owner 7 Dec).
+  if (watching && agent?.can_pair_write) return { private: '' }
   return { private: !watching ? '' : team.error ? 'Could not check access to this chat. Refresh the Team and try again.' : !team.view ? 'Checking access to this chat…' : !agent?.in_team ? 'This agent’s chat is not available to you now.' : agent.chat_private_line || '' }
 }
 
