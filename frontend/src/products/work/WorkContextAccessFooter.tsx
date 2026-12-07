@@ -46,7 +46,6 @@ export function WorkContextAccessFooter({
   selectedPerson,
   showTeam,
   needsCount,
-  askAgent,
   noTeamYet,
   teamHidden,
   setupsToDo,
@@ -64,7 +63,6 @@ export function WorkContextAccessFooter({
   selectedPerson?: string
   showTeam: boolean
   needsCount: number
-  askAgent?: string
   noTeamYet: boolean
   teamHidden: boolean
   setupsToDo?: number
@@ -121,7 +119,7 @@ export function WorkContextAccessFooter({
     </div>)
     : <Row key={item.id} icon={item.icon} testId={item.id === 'mcp:team' ? TID.CONTEXT_TEAM : undefined} detail={item.id === 'mcp:team' && access?.co_owners ? accessTree.find(line => line.kind === 'team')?.detail : undefined} onClick={() => onOpen(item)}>{item.id === 'mcp:team' ? crewTeamTitle(accessTree, item) : item.label}</Row>
 
-  const teamTree = (teamLines.length > 0 || teamActive || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pt-1 pb-0.5' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} onCatchUp={teamState.target ? users => setCatchUp({ users }) : undefined} askAgent={askAgent} setupsToDo={!access?.co_owners ? setupsToDo : undefined} />{!teamActive && renderTreeLines(teamLines)}</div>
+  const teamTree = (teamLines.length > 0 || teamActive || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pt-1 pb-0.5' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} onCatchUp={teamState.target ? users => setCatchUp({ users }) : undefined} setupsToDo={!access?.co_owners ? setupsToDo : undefined} />{!teamActive && renderTreeLines(teamLines)}</div>
 
   return <div className="space-y-0.5">
     {visibleItems.map(item => <div key={item.id}>

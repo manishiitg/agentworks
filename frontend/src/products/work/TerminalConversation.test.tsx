@@ -80,12 +80,13 @@ it('keeps hidden teammate journals private and asks the agent through my own age
 // #6071: a Summaries-only agent shows only its lines from today's daily Team summary, never its chat.
 it('shows a Summaries-only agent its Today lines from the daily summary and never reads its chat', async () => {
   vi.mocked(teamRequest).mockReset()
-  vi.mocked(teamRequest).mockResolvedValue({ digest_briefing: { people: [{ name: 'Colleague', items: [{ agent: 'Helper', status: 'done', text: 'Shipped the login fix' }, { agent: 'Other', text: 'Not this agent' }] }] } } as any)
+  vi.mocked(teamRequest).mockResolvedValue({ digest_briefing: { people: [{ name: 'Colleague', items: [{ agent: 'Helper', status: 'done', text: 'Shipped the login fix' }, { agent: 'Other', text: 'Not this agent' }] }, { name: 'Someone else', items: [{ agent: 'Helper', text: 'Another person’s agent with the same name' }] }] } } as any)
   f.team = { view: { team: { on: true }, agents: [{ id: 'terminal', name: 'Helper', owner_name: 'Colleague', chat_share: 'summaries' }], reachable: [{ agent_id: 'terminal', address: 'agent:colleague/helper' }] } }
   await act(async () => root.render(<TerminalConversation selection={{ ...selection, owner: false, kind: 'app' }} />))
   await act(async () => {})
   expect(host.querySelector('[aria-label="Today"]')?.textContent).toContain('Shipped the login fix')
   expect(host.textContent).not.toContain('Not this agent')
+  expect(host.textContent).not.toContain('same name')
   expect(vi.mocked(teamRequest).mock.calls.map(call => call[1])).toEqual(['/digest'])
 })
 

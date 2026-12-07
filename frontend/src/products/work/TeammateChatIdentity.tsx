@@ -10,8 +10,9 @@ import { openAgentTab } from '../../utils/openAgentTab'
 import { openAppProduct } from '../../utils/appNavigation'
 import { teamAgentFor, useTeamTab, type TeamTabAgent, type WorkContext } from './teamApi'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
+import { ModeChip, ModeIntro, teammateChatMode, type TeammateChatMode } from './TeammateChatMode'
 
-export const CATCH_ME_UP_EVENT = 'agentworks:catch-me-up'
+export const SUMMARIZE_EVENT = 'agentworks:summarize-chat'
 
 /** Display only the observed tab and its server row, never the last own tab. */
 export function useTeammateChatIdentity(tabId?:string|null) {
@@ -25,6 +26,7 @@ export function useTeammateChatIdentity(tabId?:string|null) {
  const person=ownerShortName(agent?.owner_name||tab?.metadata?.agentProfileTabOwnerName||'another person')
  return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url,avatar_icon:agent?.avatar_icon,avatar_color:agent?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&agent.id&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',projectName:team.view?.team?.name||team.view?.shared_in||undefined,purpose:agent?.purpose,person,place:agent?.place==='mac'?`${person}'s Mac`:agent?.place==='server'?'the server':'another computer',online:reach?.online??agent?.online,working:agent?.activity==='running',hidden:!agent?.can_pair_write&&(agent?.chat_share==='agent'||!!agent?.chat_private_line),
   inTeam:Boolean(agent?.in_team),
+  chatShare:agent?.chat_share,
   terminal:agent?.kind==='terminal',
   canPairWrite:Boolean(agent?.can_pair_write),
   pair:agent?.pair,
@@ -83,8 +85,8 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  if(!identity)return null
  return <div className="flex min-w-0 flex-1 items-center gap-1.5">
   {project&&<button type="button" aria-label={back?`Back to ${back.name}`:'Back'} title={back?`Back to ${back.name}`:'Back'} onClick={()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project})} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
-  <TeammateAgentIdentity identity={identity}/>
-  {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch} hasOwnAgent={identity.own.length>0}/>}
+  <TeammateAgentIdentity identity={identity} mode={teammateChatMode({canPairWrite:identity.canPairWrite&&identity.online!==false,chatShare:identity.chatShare,privateLine:identity.hidden})}/>
+  {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch}/>}
  </div>
 }
 
@@ -98,7 +100,7 @@ export function TeammateBoxActions({tabId,identity}:{tabId:string;identity:Teamm
    useChatStore.getState().addToast('Share one of your own agents with this Team to use Summarize.','info')
    return
   }
-  window.dispatchEvent(new CustomEvent(CATCH_ME_UP_EVENT,{detail:{tabId}}))
+  window.dispatchEvent(new CustomEvent(SUMMARIZE_EVENT,{detail:{tabId}}))
  }
  const btn='inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
  return <span className="flex shrink-0 items-center gap-0.5">
@@ -117,8 +119,8 @@ export function TeammateComposerActions({identity}:{identity:TeammateChatIdentit
  return <AskToPairButton compact target={identity.ask.target} agentId={identity.agentId} ownerName={identity.person} request={identity.pairRequest}/>
 }
 
-export function TeammateAgentIdentity({identity}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext}}) {
- const {name,purpose,person,place,online,working,hidden,avatar,connection,workContext}=identity
+export function TeammateAgentIdentity({identity,mode}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext};mode:TeammateChatMode}) {
+ const {name,purpose,person,place,online,working,avatar,connection,workContext}=identity
  const state=working?'Working':online===true?'Online':online===false?'Offline':''
  const whereLabel=place==='the server'?'the server':person
  return <div data-agent-header aria-label="Teammate agent" className="flex min-w-0 flex-1 items-center gap-2 px-1 py-1 text-sm">
@@ -126,7 +128,8 @@ export function TeammateAgentIdentity({identity}:{identity:{name:string;projectN
   <span className="flex min-w-0 flex-1 flex-col">
    <span className="flex min-w-0 items-center gap-1.5">
     <span className="shrink-0 font-semibold text-foreground">{name}</span>
-    <span className="min-w-0 truncate text-xs text-muted-foreground" title={place}>{whereLabel}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}{hidden&&<> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">Private chat</span></>}</span>
+    <span className="min-w-0 truncate text-xs text-muted-foreground" title={place}>{whereLabel}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}</span>
+    <ModeChip mode={mode}/><ModeIntro/>
    </span>
    {(purpose||workContext)&&<span className="flex min-w-0 items-center gap-1.5">
     {workContext&&<WorkContextChip workContext={workContext} interactive/>}

@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
-import { Globe, MessageSquareLock } from 'lucide-react'
+import { Globe } from 'lucide-react'
+import { ModeDot, teammateChatMode } from './TeammateChatMode'
 import { Avatar } from '../../components/ui/Avatar'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { AgentPlaceMark } from '../../components/chat/AgentIcon'
@@ -71,35 +72,24 @@ export function TeamHubLiveBoard({
     [liveRows],
   )
 
-  const hasOwnAgent = view.agents.some(a => a.mine && Boolean(a.address))
 
-  const openLiveAgent = (row: (typeof liveRows)[number], preferAsk = false) => {
+  // One behaviour for every mode (owner, 7 Dec): a teammate's agent opens its chat view, whose header, strip and
+  // button say whether you're pairing, asking or it's private. A terminal session opens the terminal view.
+  const openLiveAgent = (row: (typeof liveRows)[number]) => {
     onRefusalNote('')
-    const isSummaries = row.chat_share === 'summaries'
-    const isPrivate = row.chat_share === 'agent' || Boolean(row.match?.chat_private_line)
-    if (!preferAsk && !row.can_pair_write && (isSummaries || isPrivate)) {
-      onRefusalNote(
-        isSummaries
-          ? `${row.person} shares "${row.name}" as Summaries only. Full chat reading is off — ask ${row.name} directly or read its high-level updates in Today’s Team summary.`
-          : `${row.person} keeps "${row.name}"’s chat private (no server copy). You can still ask ${row.name} directly or request a live Pair session.`,
-      )
-      if (row.address) {
-        openTerminalConversation(projectId, target, { id: row.id, name: row.name, address: row.address }, false, 'app')
-      }
-      return
-    }
     if (row.match?.kind === 'terminal' && row.id) {
       openTerminalConversation(projectId, target, { id: row.id, name: row.name }, false)
       return
     }
-    if (preferAsk && row.address) {
-      openTerminalConversation(projectId, target, { id: row.id, name: row.name, address: row.address }, false, 'app')
-      return
-    }
     if (row.match) {
       openTeammateAgent(projectId, row.match.watch_key || row.match.key, row.match.owner_id)
+      return
+    }
+    if (row.address) {
+      openTerminalConversation(projectId, target, { id: row.id, name: row.name, address: row.address }, false, 'app')
     }
   }
+
 
   return (
     <section aria-label="Live team board" className="space-y-2.5 rounded-xl border border-border bg-card p-4">
@@ -145,19 +135,7 @@ export function TeamHubLiveBoard({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
                   <span className="truncate text-xs font-semibold text-foreground">{row.person} · {row.name}</span>
-                  {row.can_pair_write && (
-                    <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">
-                      Pairing
-                    </span>
-                  )}
-                  {!row.can_pair_write && row.chat_share === 'summaries' && (
-                    <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Summaries only</span>
-                  )}
-                  {!row.can_pair_write && row.chat_share === 'agent' && (
-                    <span className="inline-flex items-center gap-0.5 rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      <MessageSquareLock className="h-2.5 w-2.5" aria-hidden="true" /> Private chat
-                    </span>
-                  )}
+                  <ModeDot mode={teammateChatMode({ canPairWrite: row.can_pair_write, chatShare: row.chat_share, privateLine: Boolean(row.match?.chat_private_line) })} />
                   <CodingCliIcon provider={row.cli || row.engine || 'terminal'} className="inline-flex h-3.5 w-3.5 shrink-0 opacity-80" />
                   <AgentPlaceMark place={row.place === 'server' ? 'server' : 'mac'} />
                 </div>
@@ -172,7 +150,6 @@ export function TeamHubLiveBoard({
                         team={teamState}
                         projectId={projectId}
                         myBranch={row.work_context?.branch}
-                        hasOwnAgent={hasOwnAgent}
                       />
                     )}
                   </div>
@@ -200,7 +177,7 @@ export function TeamHubLiveBoard({
                     ? 'rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary hover:bg-primary/15'
                     : 'rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90'}
                 >
-                  {row.in_chat ? 'In chat' : row.can_pair_write ? 'Join pair' : row.chat_share === 'summaries' || row.chat_share === 'agent' ? 'Ask' : 'Open'}
+                  {row.in_chat ? 'In chat' : row.can_pair_write ? 'Join pair' : 'Open'}
                 </button>
               </div>
             </div>
@@ -215,12 +192,7 @@ export function TeamHubLiveBoard({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="truncate font-medium text-foreground">{row.person} · {row.name}</span>
-                      {row.chat_share === 'summaries' && (
-                        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Summaries only</span>
-                      )}
-                      {row.chat_share === 'agent' && (
-                        <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Private chat</span>
-                      )}
+                      <ModeDot mode={teammateChatMode({ canPairWrite: row.can_pair_write, chatShare: row.chat_share, privateLine: Boolean(row.match?.chat_private_line) })} />
                       {row.last_message_at && (
                         <span className="text-[10.5px] text-muted-foreground">{formatRelativeIso(row.last_message_at)}</span>
                       )}
@@ -232,7 +204,7 @@ export function TeamHubLiveBoard({
                     onClick={() => openLiveAgent(row)}
                     className="shrink-0 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
-                    {row.chat_share === 'summaries' || row.chat_share === 'agent' ? 'Ask' : 'Read'}
+                    Open
                   </button>
                 </div>
               ))}

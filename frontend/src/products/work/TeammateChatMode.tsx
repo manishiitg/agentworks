@@ -1,0 +1,102 @@
+import { useState, type ReactNode } from 'react'
+import { Info, Lock, MessageCircleQuestion, Users } from 'lucide-react'
+import { cn } from '../../lib/utils'
+
+/** The three ways to use a teammate's chat (owner, 7 Dec, mockup "Teammate chat: Pairing, Ask, Private"). Every surface
+ * names the same mode in the same colour: the teammate chat view (header chip, strip above the box, the Send button's
+ * word), the Team panel row, the Live board, Today › Online agents and the terminal view.
+ * - Pairing: you work in the chat; what you send goes to the agent and it acts on it.
+ * - Ask: you read it and ask questions; answers come from what it already said, so the agent isn't interrupted.
+ * - Private: you see its card only; your own agent asks it for you. */
+export type TeammateChatMode = 'pairing' | 'ask' | 'private'
+
+/** Mode from the server's row: can_pair_write wins; an Agent-only, Summaries-only or private chat is Private. */
+export function teammateChatMode(row: { canPairWrite?: boolean; chatShare?: string; privateLine?: boolean }): TeammateChatMode {
+ if (row.canPairWrite) return 'pairing'
+ if (row.chatShare === 'agent' || row.chatShare === 'summaries' || row.privateLine) return 'private'
+ return 'ask'
+}
+
+export const MODE_WORD: Record<TeammateChatMode, string> = { pairing: 'Pairing', ask: 'Ask', private: 'Private' }
+
+export const MODE_LINE: Record<TeammateChatMode, string> = {
+ pairing: 'You work in the chat together. What you send goes to the agent.',
+ ask: "You can read it and ask questions. The agent isn't interrupted.",
+ private: 'You see its card only. Your agent can ask it for you.',
+}
+
+const TONE: Record<TeammateChatMode, { chip: string; dot: string; strip: string; box: string; send: string }> = {
+ pairing: {
+  chip: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400',
+  dot: 'bg-emerald-500',
+  strip: 'border-emerald-500/35 bg-emerald-500/10',
+  box: '[&>[data-chat-composer-card]]:ring-1 [&>[data-chat-composer-card]]:ring-emerald-500/60',
+  send: 'bg-success text-success-foreground hover:bg-success/90',
+ },
+ ask: {
+  chip: 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-400',
+  dot: 'bg-sky-500',
+  strip: 'border-sky-500/35 bg-sky-500/10',
+  box: '[&>[data-chat-composer-card]]:ring-1 [&>[data-chat-composer-card]]:ring-sky-500/40',
+  send: 'bg-primary text-primary-foreground hover:bg-primary/90',
+ },
+ private: {
+  chip: 'border-border bg-muted/70 text-muted-foreground',
+  dot: 'bg-muted-foreground/60',
+  strip: 'border-border bg-muted/40',
+  box: '',
+  send: 'bg-foreground/80 text-background hover:bg-foreground/70',
+ },
+}
+
+export const modeSendClass = (mode: TeammateChatMode) => TONE[mode].send
+export const modeBoxClass = (mode: TeammateChatMode) => TONE[mode].box
+
+function ModeIcon({ mode, className }: { mode: TeammateChatMode; className?: string }) {
+ if (mode === 'pairing') return <Users aria-hidden="true" className={className} />
+ if (mode === 'private') return <Lock aria-hidden="true" className={className} />
+ return <MessageCircleQuestion aria-hidden="true" className={className} />
+}
+
+/** Header chip: the mode's word in its colour. */
+export function ModeChip({ mode, className }: { mode: TeammateChatMode; className?: string }) {
+ return <span data-mode={mode} title={MODE_LINE[mode]} className={cn('inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold leading-none', TONE[mode].chip, className)}>
+  {mode === 'pairing' ? <span aria-hidden="true" className={cn('h-1.5 w-1.5 rounded-full', TONE[mode].dot)} /> : <ModeIcon mode={mode} className="h-2.5 w-2.5" />}
+  {MODE_WORD[mode]}
+ </span>
+}
+
+/** Row mark on lists (Team panel, Live board, Today › Online agents): a dot in the mode's colour, its word on hover. */
+export function ModeDot({ mode, className }: { mode: TeammateChatMode; className?: string }) {
+ return <span role="img" data-mode={mode} aria-label={MODE_WORD[mode]} title={`${MODE_WORD[mode]}: ${MODE_LINE[mode]}`} className={cn('inline-block h-2 w-2 shrink-0 rounded-full', TONE[mode].dot, className)} />
+}
+
+/** The coloured strip above a teammate chat's box: bold mode sentence, plain explanation, actions on the right. */
+export function ModeStrip({ mode, title, children, actions }: { mode: TeammateChatMode; title: string; children?: ReactNode; actions?: ReactNode }) {
+ return <div data-testid="teammate-mode-strip" data-mode={mode} className={cn('mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-2.5 py-1.5 text-[11.5px] text-foreground', TONE[mode].strip)}>
+  <ModeIcon mode={mode} className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+  <span className="min-w-0 flex-1"><strong className="font-semibold">{title}</strong>{children && <span className="text-muted-foreground"> {children}</span>}</span>
+  {actions && <span className="flex shrink-0 items-center gap-0.5">{actions}</span>}
+ </div>
+}
+
+const INTRO_KEY = 'agentworks.teammateChatModes.seen'
+
+/** First visit to a teammate's chat explains the three modes once; afterwards the ⓘ next to the chip opens it again. */
+export function ModeIntro() {
+ const [seen, setSeen] = useState(() => { try { return localStorage.getItem(INTRO_KEY) === '1' } catch { return true } })
+ const [open, setOpen] = useState(false)
+ const close = () => { setOpen(false); if (!seen) { setSeen(true); try { localStorage.setItem(INTRO_KEY, '1') } catch { /* private mode */ } } }
+ const shown = open || !seen
+ return <span className="relative shrink-0">
+  <button type="button" aria-label="How a teammate's chat works" title="How a teammate's chat works" onClick={() => shown ? close() : setOpen(true)} className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"><Info className="h-3 w-3" aria-hidden="true" /></button>
+  {shown && <div role="dialog" aria-label="How a teammate's chat works" className="absolute left-0 top-6 z-30 w-80 rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-lg">
+   <p className="mb-2 font-semibold">How a teammate's chat works</p>
+   {(['pairing', 'ask', 'private'] as TeammateChatMode[]).map(mode => <div key={mode} className="mb-1.5 flex items-start gap-2">
+    <ModeChip mode={mode} className="mt-0.5 w-[70px] justify-center" />
+    <span className="min-w-0 text-muted-foreground">{MODE_LINE[mode]}</span>
+   </div>)}
+   <div className="mt-2 text-right"><button type="button" onClick={close} className="rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted">Got it</button></div>
+  </div>}
+ </span>
+}

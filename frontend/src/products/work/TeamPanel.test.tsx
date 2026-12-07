@@ -33,7 +33,8 @@ it('shows admitted working people only, does not pin idle agents, and replaces l
  expect(group.querySelector('[role="img"][aria-label="Codex"] img')?.getAttribute('src')).toBe('/provider-icons/codex.png')
  expect(group.querySelector('[role="img"][aria-label="running"]')).toBeTruthy()
  expect(group.querySelector('[role="img"][aria-label="waiting"]')).toBeTruthy()
- expect(group.textContent).not.toMatch(/Claude|codex|running|waiting/)
+ // A waiting row keeps its "waiting for <person>" line (owner, 1 Dec); program and running stay icons.
+ expect(group.textContent).not.toMatch(/Claude|codex|running/)
  for(const row of group.querySelectorAll('button')) {
   expect(row.classList.contains('w-full')).toBe(true)
   expect(row.classList.contains('pl-6')).toBe(false)
@@ -45,14 +46,16 @@ it('shows admitted working people only, does not pin idle agents, and replaces l
  expect(panel.querySelector('[aria-label="Open Colleague\'s Review"]')?.getAttribute('title')).toContain('AgentWorks helper-build')
  const hover=panel.querySelector('[aria-label="Open Colleague\'s Review"]')?.getAttribute('title')
  expect(hover).toContain('Review shared changes');expect(hover).toContain('Check a patch');expect(hover).toContain('Explain a failure')
- expect(panel.textContent).toContain('Shared doing line')
+ // The last message sits in the row's tooltip, not on the row (owner, 1 Dec).
+ expect(host.querySelector('[aria-label="Open Colleague\'s Measurements"]')?.getAttribute('title')).toContain('Shared doing line')
  expect(panel.textContent).not.toContain('Idle person')
  expect(panel.textContent).not.toContain('Away person')
  expect(panel.textContent).not.toContain('My private work')
  await click('Review');expect(ask).toHaveBeenCalledWith(agents[1])
  await render('live',agents.map(row=>row.id==='peer'?{...row,typing:false,last_message:'Layout ready'}:row))
- expect(panel.textContent).not.toContain('Checking the layout')
- expect(panel.textContent).toContain('Layout ready')
+ const updated=host.querySelector('[aria-label="Open Colleague\'s Review"]')?.getAttribute('title')
+ expect(updated).not.toContain('Checking the layout')
+ expect(updated).toContain('Layout ready')
  // Both short server CLI labels and engine IDs use the existing logo assets.
  for(const [cli,icon] of [['cursor-cli','cursor.svg'],['Muse','muse.ico'],['agy','antigravity.svg']]) {
   await render('live',[{...agents[1],cli}])
@@ -138,7 +141,8 @@ it('shows a selected person in place, working first and idle dimmed, and clears 
  expect(list.textContent).toContain('Idle')
  expect(list.querySelectorAll('button')).toHaveLength(3) // Back and two compact rows; an agent row opens its chat or ask.
  expect(buttons[0].querySelector('[role="img"][aria-label="Claude Code"]')).not.toBeNull()
- expect(buttons[1].querySelector('[role="img"][aria-label="terminal"]')).not.toBeNull()
+ // An agent with no known coding program shows no program icon (CodingCliIcon renders nothing).
+ expect(buttons[1].querySelector('[role="img"][aria-label="terminal"]')).toBeNull()
  expect(list.textContent).not.toContain('To talk to')
  await act(async()=>root.render(<TeamPanel scope="one" people={[selected]} selectedPerson="person-1" onPersonSelect={select} agents={[]} onAsk={ask} onNavigate={navigate}/>))
  expect(host.textContent).toContain("Colleague hasn't added an agent to this Team yet.")
@@ -184,8 +188,9 @@ it('renders grouped working rows (people + online projects) and opens an online 
  expect(workingBtns[0].textContent).toContain('perf-monitor')
  // The purpose stays in the tooltip, not on the row (too much space).
  expect(workingBtns[0].textContent).not.toContain('Monitors build and server speed')
- expect(workingBtns[0].querySelector('[role="img"][aria-label="Private chat"]')).toBeTruthy()
- expect(workingBtns[0].textContent).not.toContain('Private chat')
+ // A teammate's Private chat shows the mode dot (word on hover), not a pill (owner, 7 Dec: Pairing / Ask / Private).
+ expect(workingBtns[0].querySelector('[role="img"][data-mode="private"]')).toBeTruthy()
+ expect(workingBtns[0].textContent).not.toContain('Private')
  expect(workingBtns[1].textContent).not.toContain('Checking release build')
  expect(workingBtns[1].textContent).not.toContain('Tracks releases')
  expect(workingBtns[2].textContent).toContain('sync-worker')

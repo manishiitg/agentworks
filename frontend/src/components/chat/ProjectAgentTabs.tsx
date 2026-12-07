@@ -740,7 +740,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
           const showOverlap = Boolean(teamState.target && ownTeamRow.overlaps?.length)
           if (!showPresence && !showOverlap) return null
           return <>
-            {showOverlap && teamState.target && <OverlapChip overlaps={ownTeamRow.overlaps} interactive target={teamState.target} team={teamState} projectId={openTab.metadata?.agentProfileProjectId} myBranch={ownTeamRow.work_context?.branch} hasOwnAgent={(teamState.view?.agents || []).some(a => a.mine && Boolean(a.address))} />}
+            {showOverlap && teamState.target && <OverlapChip overlaps={ownTeamRow.overlaps} interactive target={teamState.target} team={teamState} projectId={openTab.metadata?.agentProfileProjectId} myBranch={ownTeamRow.work_context?.branch} />}
             {showPresence && teamState.target && <ChatPresencePills target={teamState.target} agentId={ownTeamRow.id} sessionId={openTab.sessionId ?? undefined} isOwner chatTogether={Boolean(ownTeamRow.can_pair_write)} />}
           </>
         })()}

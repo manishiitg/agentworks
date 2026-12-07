@@ -5,6 +5,8 @@ import { OverlapCoordinateForm } from './OverlapCoordinateForm'
 import { teamAgentChatTab } from './AgentSharingRow'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { useChatStore } from '../../stores/useChatStore'
+import { useAuthStore } from '../../stores/useAuthStore'
+import { rankOwnAskAgents } from './TeammateChatIdentity'
 
 function overlapSummary(overlaps: TeamOverlap[]): { kind: 'branch' | 'file'; label: string; title: string } {
   const hasBranch = overlaps.some(o => o.kind === 'branch')
@@ -44,7 +46,6 @@ export function OverlapChip({
   team,
   projectId,
   myBranch,
-  hasOwnAgent,
 }: {
   overlaps?: TeamOverlap[] | null
   compact?: boolean
@@ -53,11 +54,12 @@ export function OverlapChip({
   team?: TeamTabState
   projectId?: string
   myBranch?: string
-  hasOwnAgent?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [coordOv, setCoordOv] = useState<TeamOverlap | null>(null)
+  const viewer = useAuthStore(state => state.user?.id)
+  const own = rankOwnAskAgents(team?.view?.agents, viewer)[0]
   const wrapRef = useRef<HTMLSpanElement>(null)
 
   useEffect(() => {
@@ -169,7 +171,7 @@ export function OverlapChip({
               overlap={coordOv}
               target={target}
               myBranch={myBranch}
-              hasOwnAgent={hasOwnAgent}
+              own={own}
               onCancel={() => setCoordOv(null)}
               onDone={() => { setCoordOv(null); setOpen(false) }}
             />

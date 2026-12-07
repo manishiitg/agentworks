@@ -139,9 +139,12 @@ function TodayCard({ target, name, person }: { target: TeamTarget; name: string;
   useEffect(() => {
     const abort = new AbortController()
     teamRequest<TeamDigestView>(target, '/digest', 'GET', undefined, false, abort.signal).then(view => {
+      // Only the owner's own section: two people's agents can share a name ("Agent"), so lines from another person's
+      // section are never shown here (review of #6071).
       const wanted = name.trim().toLowerCase()
-      const owner = person.split('@')[0].trim().toLowerCase()
-      const sections = [...(view.digest_briefing?.people || [])].sort((a, b) => Number(b.name.trim().toLowerCase().startsWith(owner)) - Number(a.name.trim().toLowerCase().startsWith(owner)))
+      const full = person.trim().toLowerCase(), owner = full.split('@')[0]
+      const ownerSection = (label: string) => { const n = label.trim().toLowerCase(); return !!owner && (n === full || n === owner || n.startsWith(owner) || owner.startsWith(n.split(/\s+/)[0] || '\u0000')) }
+      const sections = (view.digest_briefing?.people || []).filter(section => ownerSection(section.name))
       const items = sections.flatMap(section => section.items.filter(item => (item.agent || '').trim().toLowerCase() === wanted))
       setState({ items, date: view.selected_date || view.available_dates?.[0]?.date })
     }).catch(error => { if (!abort.signal.aborted) setState({ items: [], error: teamFailure(error).message || 'Could not load the daily summary.' }) })
@@ -205,7 +208,7 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
       </div></div>
     )}
     <TeammateAsk target={selection.target} address={address} name={name} person={agent?.owner_name || reachable?.person || ''} self={selection.owner} own={selection.owner ? undefined : rankOwnAskAgents(view?.agents, viewer)} where={place} online={online} enabled={enabled} agent={{cli:reachable?.cli||agent?.cli,engine:reachable?.engine||agent?.engine,model_id:reachable?.model_id||agent?.model_id,reasoning_effort:reachable?.reasoning_effort||agent?.reasoning_effort}} scope={`${selection.identity}:${selection.target.connection}:${selection.target.project}:${selection.agent.id}`}
-      actions={fork} beforeSend={pair} limit={hidden && teammate ? (summaries ? 'Only daily summaries are shared' : 'Its chat is private') : undefined}
+      actions={fork} beforeSend={pair} share={hidden && teammate ? (summaries ? 'summaries' : 'private') : undefined}
       note={hidden ? (teammate ? undefined : privateLine) : offline ? `${place} is offline, so this chat can't be shown right now. It shows here again when it's back.` : undefined} />
   </section>
 }
