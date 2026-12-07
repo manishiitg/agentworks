@@ -1396,7 +1396,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   // An existing folder can be chosen only in the app on this computer; elsewhere the server makes the folder.
   const startCanChooseFolder = isLocalDeployment() && getActiveWorkspaceProfile().type === 'local'
   const startPlace = startCanChooseFolder ? 'This Mac' : startWorkspace?.type === 'remote' ? startWorkspace.name : 'Server'
-  // In the Mac app, New project can also make the project on a server or SSH machine this Mac is connected to (#4491, #6237).
+  // In the Mac app, New project can also make the project on a server or SSH machine this Mac is connected to (#4491, #6258).
   const connections = useConnectedWorkStore(useShallow(state => state.connections))
   const inventory = useConnectedWorkStore(state => state.inventory)
   const startServers = useMemo<StartServer[]>(() => startCanChooseFolder

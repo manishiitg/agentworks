@@ -9,7 +9,7 @@ import (
 
 // #6205: only the person in the Mac app may bring setup in from another folder. An agent's token is refused: it could
 // pull another folder's .env keys into a project whose sandbox can't reach that folder.
-func TestFolderSetupOtherFolderOnlyForThePerson(t *testing.T) {
+func TestOtherFolderOnlyForThePerson(t *testing.T) {
 	other := t.TempDir()
 	cases := []struct {
 		name   string
@@ -23,7 +23,7 @@ func TestFolderSetupOtherFolderOnlyForThePerson(t *testing.T) {
 	}
 	for _, c := range cases {
 		w := httptest.NewRecorder()
-		ok := folderSetupOtherAllowed(w, c.claims, "example", c.from)
+		ok := otherFolderAllowed(w, c.claims, "FOLDER_SETUP", "example", c.from, folderSetupOtherRefusal)
 		got := w.Code
 		if ok {
 			got = 200

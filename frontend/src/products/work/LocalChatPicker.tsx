@@ -32,11 +32,15 @@ export function LocalChatPicker({ projectId, folder, allFolders, connection, mac
   const [partial, setPartial] = useState(false)
   const [program, setProgram] = useState('')
   const [mcpStep, setMcpStep] = useState(false)
+  // Another folder on this Mac whose chats to bring into the project (#6258); the person picks it in the app.
+  const [from, setFrom] = useState<string>()
+  const pickFolder = projectId && !connection ? window.electronAPI?.pickWorkflowFolder : undefined
+  const pickOther = pickFolder ? async () => { const picked = await pickFolder().catch(() => null); if (picked) { setFrom(picked); setSelected(''); setProgram('') } } : undefined
   const mcp = useLocalMcpServers({ projectId }, !!projectId)
   const mcpOffer = (mcp.servers || []).filter(server => server.importable && !server.in_vault)
   const dialog = useRef<HTMLDivElement>(null)
   const current = chats.find(chat => chat.id === selected)
-  const params = projectId ? { project_id: projectId } : allFolders ? { all_folders: true } : { root_path: folder }
+  const params = projectId ? { project_id: projectId, ...(from ? { from } : {}) } : allFolders ? { all_folders: true } : { root_path: folder }
   const message = (cause: unknown) => {
     const response = (cause as { response?: { data?: { error?: string | { message?: string } } } })?.response?.data?.error
     return typeof response === 'string' ? response : response?.message || 'Could not read your local chats. Try refreshing.'
@@ -56,7 +60,7 @@ export function LocalChatPicker({ projectId, folder, allFolders, connection, mac
       setChats(found); setSelected(id => found.some(chat => chat.id === id) ? id : found[0]?.id || ''); setPartial(!!data.partial)
     }).catch(cause => { if (!abort.signal.aborted) setError(message(cause)) }).finally(() => { if (!abort.signal.aborted) setLoading(false) })
     return () => abort.abort()
-  }, [projectId, folder, connection, refresh])
+  }, [projectId, folder, from, connection, refresh])
   useEffect(() => {
     if (!selected || loading) return
     const abort = new AbortController()
@@ -65,7 +69,7 @@ export function LocalChatPicker({ projectId, folder, allFolders, connection, mac
       if (!abort.signal.aborted) setPreview(data)
     }).catch(cause => { if (!abort.signal.aborted) setError(message(cause)) }).finally(() => { if (!abort.signal.aborted) setPreviewLoading(false) })
     return () => abort.abort()
-  }, [projectId, folder, connection, selected, loading, refresh])
+  }, [projectId, folder, from, connection, selected, loading, refresh])
   const continueChat = async () => {
     if (!selected || importing) return
     if (onSelected && current) { onSelected({ ...current, recent_only: !!preview?.native_copy_unavailable }); onClose(); return }
@@ -90,7 +94,8 @@ export function LocalChatPicker({ projectId, folder, allFolders, connection, mac
         }
       }} className="flex max-h-[90dvh] w-full max-w-5xl flex-col rounded-xl border border-border bg-background p-4 shadow-xl sm:p-6">
       <header className="mb-5 flex items-start justify-between gap-3">
-        <div><h2 id="local-chat-title" className="text-xl font-semibold">Continue a local chat</h2><p className="mt-1 text-sm text-muted-foreground">{allFolders ? `Recent Claude and Codex conversations on ${machineLabel || 'this Mac'}. The project uses the chat's folder.` : machineLabel ? `Conversations from this folder on ${machineLabel}` : 'Conversations from this project folder'}</p></div>
+        <div><h2 id="local-chat-title" className="text-xl font-semibold">Continue a local chat</h2><p className="mt-1 text-sm text-muted-foreground">{allFolders ? `Recent Claude and Codex conversations on ${machineLabel || 'this Mac'}. The project uses the chat's folder.` : from ? `Claude and Codex conversations from ${from.replace(/\/+$/, '').split('/').pop()}. The chat comes into this project and carries on here.` : machineLabel ? `Conversations from this folder on ${machineLabel}` : 'Conversations from this project folder'}
+          {pickOther && <> <button type="button" disabled={importing} onClick={() => void pickOther()} className="text-primary hover:underline disabled:opacity-50">{from ? 'Use another folder…' : 'Chats from another folder…'}</button>{from && <> · <button type="button" disabled={importing} onClick={() => { setFrom(undefined); setSelected('') }} className="text-primary hover:underline disabled:opacity-50">This project's folder</button></>}</>}</p></div>
         <div className="flex gap-2"><button type="button" disabled={loading || importing} onClick={() => setRefresh(n => n + 1)} className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm disabled:opacity-50"><RefreshCw className="h-4 w-4" />Refresh</button><button type="button" aria-label="Close local chats" disabled={importing} onClick={onClose} className="rounded-md p-2 hover:bg-muted"><X className="h-4 w-4" /></button></div>
       </header>
       {error && <p role="alert" className="mb-3 text-sm text-destructive">{error}</p>}
@@ -102,7 +107,7 @@ export function LocalChatPicker({ projectId, folder, allFolders, connection, mac
       </div> : <><div className="grid min-h-0 flex-1 overflow-auto rounded-lg border border-border sm:grid-cols-[minmax(220px,1fr)_2fr]">
         <div aria-label="Local conversations" className="max-h-48 overflow-y-auto border-b border-border p-2 sm:max-h-[55dvh] sm:border-b-0 sm:border-r">
           {(() => { const programs = [...new Set(chats.map(chat => chat.provider))]; return programs.length > 1 && <div role="group" aria-label="Filter by program" className="mb-2 flex flex-wrap gap-1">{['', ...programs].map(p => <button key={p || 'all'} type="button" aria-pressed={program === p} onClick={() => setProgram(p)} className={`rounded-md border px-2 py-0.5 text-xs ${program === p ? 'border-primary bg-primary/10 text-foreground' : 'border-border text-muted-foreground hover:text-foreground'}`}>{p ? localChatProgram(p).name : 'All'}</button>)}</div> })()}
-          {loading ? <p role="status" className="p-3 text-sm text-muted-foreground">Finding local chats…</p> : chats.length === 0 ? <p className="p-3 text-sm text-muted-foreground">{allFolders ? 'No Claude or Codex CLI chats found on this Mac.' : 'No Claude, Codex or Cursor CLI chats found for this folder.'}</p> : chats.filter(chat => !program || chat.provider === program).map(chat => <button key={chat.id} type="button" aria-pressed={selected === chat.id} disabled={importing} onClick={() => setSelected(chat.id)} className={`mb-1 flex w-full gap-3 rounded-lg p-3 text-left ${selected === chat.id ? 'bg-muted' : 'hover:bg-muted/50'}`}>
+          {loading ? <p role="status" className="p-3 text-sm text-muted-foreground">Finding local chats…</p> : chats.length === 0 ? <p className="p-3 text-sm text-muted-foreground">{allFolders ? 'No Claude or Codex CLI chats found on this Mac.' : from ? 'No Claude or Codex CLI chats found for that folder.' : 'No Claude, Codex or Cursor CLI chats found for this folder.'}</p> : chats.filter(chat => !program || chat.provider === program).map(chat => <button key={chat.id} type="button" aria-pressed={selected === chat.id} disabled={importing} onClick={() => setSelected(chat.id)} className={`mb-1 flex w-full gap-3 rounded-lg p-3 text-left ${selected === chat.id ? 'bg-muted' : 'hover:bg-muted/50'}`}>
             <img alt="" src={`/provider-icons/${localChatProgram(chat.provider).icon}`} className="mt-0.5 h-5 w-5 shrink-0 object-contain" /><span className="min-w-0"><span className="block truncate text-sm font-medium">{chat.title}</span><span className="mt-1 block text-xs text-muted-foreground">{localChatProgram(chat.provider).name}{chat.folder ? ` · ${chat.folder.replace(/\/+$/, '').split('/').pop()}` : ''} · {new Date(chat.updated_at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span></span>
           </button>)}
           {partial && <p className="p-3 text-xs text-muted-foreground">Some chats could not be checked. Refresh to try again.</p>}

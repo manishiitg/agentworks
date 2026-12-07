@@ -313,7 +313,7 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 			}
 			folder = files
 			if from != "" {
-				if !folderSetupOtherAllowed(w, claims, id, from) {
+				if !otherFolderAllowed(w, claims, "FOLDER_SETUP", id, from, folderSetupOtherRefusal) {
 					return
 				}
 				folder = from
@@ -350,7 +350,7 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 	}
 	folder, other := files, false
 	if from := strings.TrimSpace(in.From); from != "" && filepath.Clean(from) != filepath.Clean(files) {
-		if !folderSetupOtherAllowed(w, claims, in.ProjectID, from) {
+		if !otherFolderAllowed(w, claims, "FOLDER_SETUP", in.ProjectID, from, folderSetupOtherRefusal) {
 			return
 		}
 		folder, other = from, true
@@ -401,12 +401,12 @@ func (api *StreamingAPI) folderSetupProjectAccess(w http.ResponseWriter, r *http
 	return crew, files, true
 }
 
-// folderSetupOtherAllowed: setup from a folder other than the project's is the person's own pick in the Mac app
-// (#6205). An agent's token can't name one: it could pull another folder's keys into a project whose sandbox
-// can't reach that folder.
-func folderSetupOtherAllowed(w http.ResponseWriter, claims *UserClaims, projectID, from string) bool {
+// otherFolderAllowed: bringing setup or chats in from a folder other than the project's is the person's own pick in
+// the Mac app (#6205, #6258). An agent's token can't name one: it could pull another folder's keys or private chats
+// into a project whose sandbox doesn't reach that folder. area names the log tag; refusal says where to do it instead.
+func otherFolderAllowed(w http.ResponseWriter, claims *UserClaims, area, projectID, from, refusal string) bool {
 	reason := ""
-	if claims.AccessToken != nil {
+	if claims == nil || claims.AccessToken != nil {
 		reason = "agent_token"
 	} else if !filepath.IsAbs(from) {
 		reason = "not_absolute"
@@ -416,14 +416,16 @@ func folderSetupOtherAllowed(w http.ResponseWriter, claims *UserClaims, projectI
 	if reason == "" {
 		return true
 	}
-	log.Printf("[FOLDER_SETUP] event=refused project=%s reason=%s", projectID, reason)
+	log.Printf("[%s] event=refused project=%s reason=%s", area, projectID, reason)
 	if reason == "agent_token" {
-		externalError(w, 403, "forbidden", "Bringing in setup from another folder is done in the AgentWorks app: Bring in this folder's setup, then Use another folder.")
+		externalError(w, 403, "forbidden", refusal)
 	} else {
 		externalError(w, 404, "not_found", "This folder is not on this Mac any more.")
 	}
 	return false
 }
+
+const folderSetupOtherRefusal = "Bringing in setup from another folder is done in the AgentWorks app: Bring in this folder's setup, then Use another folder."
 
 // withoutFolderScripts drops package.json scripts: they run in their own folder, not in this project.
 func withoutFolderScripts(scan folderSetupScan) folderSetupScan {

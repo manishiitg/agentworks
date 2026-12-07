@@ -450,13 +450,17 @@ func (api *StreamingAPI) handleLocalProject(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if r.URL.Query().Get("native_id") != "" {
-		api.previewLocalProjectSession(w, r, crew, roots.Files, roots.Owner)
+		api.previewLocalProjectSession(w, r, crew, roots)
 		return
 	}
 	out := recognizeLocalProject(r.Context(), roots.Files)
 	out.SessionsAvailable = localDesktopImportAllowed()
 	if r.URL.Query().Get("sessions") == "true" {
-		sessions, partial, err := api.localCrewNativeSessions(r, crew, roots.Files, roots.Owner)
+		folder, ok := chatImportFolder(w, r, id, roots.Files, r.URL.Query().Get("from"))
+		if !ok {
+			return
+		}
+		sessions, partial, err := api.chatImportSessions(r, crew, roots, folder)
 		if err != nil {
 			externalError(w, 503, "sessions_unavailable", "Your local conversations could not be checked. Try again.")
 			return
