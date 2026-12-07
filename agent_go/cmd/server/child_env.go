@@ -3,6 +3,7 @@ package server
 import (
 	"os"
 	"runtime"
+	"strings"
 )
 
 // minimalChildEnvBase lists the non-secret variables a spawned child may
@@ -40,12 +41,16 @@ func minimalChildEnv(extra ...string) []string {
 	env := make([]string, 0, len(keys)+len(extra))
 	seen := make(map[string]bool, len(keys))
 	for _, key := range keys {
-		if seen[key] {
+		seenKey := key
+		if runtime.GOOS == "windows" {
+			seenKey = strings.ToUpper(key)
+		}
+		if seen[seenKey] {
 			continue
 		}
 		if value, ok := os.LookupEnv(key); ok {
 			env = append(env, key+"="+value)
-			seen[key] = true
+			seen[seenKey] = true
 		}
 	}
 	return append(env, extra...)
