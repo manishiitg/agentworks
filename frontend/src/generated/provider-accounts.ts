@@ -336,6 +336,7 @@ export interface ProviderManifestResponse {
   };
   provider_order: string[];
   providers: ProviderManifestEntry[];
+  runtime_search_dirs?: string[];
 }
 export interface ProviderSetupSession {
   action: "authenticate" | "inspect" | "install";
