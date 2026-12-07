@@ -53,15 +53,19 @@ func TestRuntimeLookupIgnoresNonExecutable(t *testing.T) {
 func TestRuntimeFallbackDirsWindowsAbsoluteOnly(t *testing.T) {
 	appData := filepath.Join(t.TempDir(), "AppData", "Roaming")
 	localAppData := filepath.Join(t.TempDir(), "AppData", "Local")
+	userProfile := filepath.Join(t.TempDir(), "Profile")
 	t.Setenv("APPDATA", appData)
 	t.Setenv("LOCALAPPDATA", localAppData)
+	t.Setenv("USERPROFILE", userProfile)
 
 	dirs := runtimeFallbackDirsForOS("windows")
 	want := []string{
 		filepath.Join(appData, "npm"),
 		filepath.Join(localAppData, "agentworks"),
+		filepath.Join(localAppData, "Programs", "muse"),
 		filepath.Join(localAppData, "Programs", "cursor-agent"),
 		filepath.Join(localAppData, "Microsoft", "WinGet", "Links"),
+		filepath.Join(userProfile, ".local", "bin"),
 	}
 	if len(dirs) != len(want) {
 		t.Fatalf("dirs = %v, want %v", dirs, want)
@@ -75,8 +79,9 @@ func TestRuntimeFallbackDirsWindowsAbsoluteOnly(t *testing.T) {
 	// Relative env values and traversal paths must be refused.
 	t.Setenv("APPDATA", "relative/npm")
 	t.Setenv("LOCALAPPDATA", "../escape")
+	t.Setenv("USERPROFILE", "relative/home")
 	if bad := runtimeFallbackDirsForOS("windows"); len(bad) != 0 {
-		t.Fatalf("relative APPDATA/LOCALAPPDATA produced fallback dirs: %v", bad)
+		t.Fatalf("relative APPDATA/LOCALAPPDATA/USERPROFILE produced fallback dirs: %v", bad)
 	}
 }
 
@@ -94,9 +99,19 @@ func TestRuntimeLookupWindowsFindsCmdInFallbackDir(t *testing.T) {
 	if err := os.WriteFile(claudeCmd, []byte("@echo off\r\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	localAppData := filepath.Join(t.TempDir(), "Local")
+	museDir := filepath.Join(localAppData, "Programs", "muse")
+	if err := os.MkdirAll(museDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	museCmd := filepath.Join(museDir, "muse.cmd")
+	if err := os.WriteFile(museCmd, []byte("@echo off\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("APPDATA", appData)
-	t.Setenv("LOCALAPPDATA", "")
+	t.Setenv("LOCALAPPDATA", localAppData)
+	t.Setenv("USERPROFILE", "")
 
 	got, err := lookupRuntimeBinary("claude")
 	if err != nil || got != claudeCmd {
@@ -104,6 +119,13 @@ func TestRuntimeLookupWindowsFindsCmdInFallbackDir(t *testing.T) {
 	}
 	if !pathListHas(os.Getenv("PATH"), npmDir) {
 		t.Fatalf("PATH %q does not include %q", os.Getenv("PATH"), npmDir)
+	}
+	gotMuse, err := lookupRuntimeBinary("muse")
+	if err != nil || gotMuse != museCmd {
+		t.Fatalf("lookupRuntimeBinary(muse) = %q, %v; want %q", gotMuse, err, museCmd)
+	}
+	if !pathListHas(os.Getenv("PATH"), museDir) {
+		t.Fatalf("PATH %q does not include %q", os.Getenv("PATH"), museDir)
 	}
 }
 
@@ -143,6 +165,10 @@ func TestRuntimeLookupPreservesExecErrDot(t *testing.T) {
 
 // The Cursor editor app is not the CLI: when only the app is there, say which part is missing.
 func TestRuntimeMissingMessageNamesCursorCLI(t *testing.T) {
+	origOS := runtimeLookupHostOS
+	runtimeLookupHostOS = "darwin"
+	t.Cleanup(func() { runtimeLookupHostOS = origOS })
+
 	apps := t.TempDir()
 	app := filepath.Join(apps, "Cursor.app")
 	old := cursorAppPaths
@@ -161,5 +187,13 @@ func TestRuntimeMissingMessageNamesCursorCLI(t *testing.T) {
 	}
 	if got := runtimeMissingMessage("codex-cli", "Codex", false); got != "Codex is not installed. Install it in Settings → AI accounts." {
 		t.Fatalf("codex: %q", got)
+	}
+
+	runtimeLookupHostOS = "windows"
+	if got := runtimeMissingMessage("muse-cli", "Muse", true); !strings.Contains(got, "on this PC") || !strings.Contains(got, "dev.meta.ai/install.ps1") {
+		t.Fatalf("windows muse: %q", got)
+	}
+	if got := runtimeMissingMessage("agy-cli", "Antigravity", true); !strings.Contains(got, "native Windows installer") {
+		t.Fatalf("windows agy: %q", got)
 	}
 }

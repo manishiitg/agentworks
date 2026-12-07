@@ -160,14 +160,31 @@ func providerCodingAgentManifestInfo(provider, modelID string) *providerCodingAg
 	}
 }
 
-// providerInstallCommand returns the SDK contract's allowlisted install
-// command for coding providers, or "" for API providers.
-func providerInstallCommand(provider string) string {
-	contract, ok := llm.GetCodingAgentProviderContract(llm.Provider(provider), "")
+// providerInstallCommandForOS returns the allowlisted install command for a
+// coding provider on the given OS, or "" when no native installer exists.
+func providerInstallCommandForOS(provider, goos string) string {
+	normalized := normalizeManagedProvider(provider)
+	contract, ok := llm.GetCodingAgentProviderContract(llm.Provider(normalized), "")
 	if !ok {
 		return ""
 	}
+	if goos == "windows" {
+		switch normalized {
+		case "muse-cli":
+			return "irm https://dev.meta.ai/install.ps1 | iex"
+		case "cursor-cli":
+			return "irm 'https://cursor.com/install?win32=true' | iex"
+		case "agy-cli":
+			return ""
+		}
+	}
 	return contract.InstallCommand
+}
+
+// providerInstallCommand returns the allowlisted install command for coding
+// providers on the current host OS, or "" for API providers / unsupported OSes.
+func providerInstallCommand(provider string) string {
+	return providerInstallCommandForOS(provider, providerInstallHostOS)
 }
 
 // codingCLIVersion describes one probed CLI for the manifest.

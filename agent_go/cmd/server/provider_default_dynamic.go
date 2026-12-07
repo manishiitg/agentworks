@@ -21,6 +21,9 @@ var providerReadyForEveryone = func(ctx context.Context, provider, product strin
 	if !providerEnabled(provider) {
 		return false
 	}
+	if rt := providerRuntimeAvailable(provider); rt != nil && !*rt {
+		return false
+	}
 	if configured, _ := providerAuthConfigured(provider, MergedProviderAPIKeys(ctx)); !configured {
 		return false
 	}
@@ -32,8 +35,9 @@ var providerReadyForEveryone = func(ctx context.Context, provider, product strin
 }
 
 // dynamicDefaultProviderOption picks the option to start with: the profile's
-// own default when it is ready, else the first ready option. ok is false when
-// none is ready (the profile is left as it is).
+// own default when it is ready, else the first ready option. On a local
+// single-user desktop, if no option is both installed and signed in, fall back
+// to the first installed CLI so new local chats don't land on a missing binary.
 func dynamicDefaultProviderOption(ctx context.Context, product string, options []agentprofiles.ProviderOption) (agentprofiles.ProviderOption, bool) {
 	for _, option := range options {
 		if option.Default && providerReadyForEveryone(ctx, option.Provider, product) {
@@ -43,6 +47,16 @@ func dynamicDefaultProviderOption(ctx context.Context, product string, options [
 	for _, option := range options {
 		if providerReadyForEveryone(ctx, option.Provider, product) {
 			return option, true
+		}
+	}
+	if IsLocalMode() && !IsMultiUserMode() {
+		for _, option := range options {
+			if !providerEnabled(option.Provider) {
+				continue
+			}
+			if rt := providerRuntimeAvailable(option.Provider); rt == nil || *rt {
+				return option, true
+			}
 		}
 	}
 	return agentprofiles.ProviderOption{}, false

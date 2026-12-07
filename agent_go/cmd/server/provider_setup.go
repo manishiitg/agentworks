@@ -103,7 +103,7 @@ func providerInstallAvailable(provider string) bool {
 func providerSetupCommandFor(provider, action string) (providerSetupCommand, error) {
 	if action == "install" {
 		if !providerInstallAvailable(provider) {
-			return providerSetupCommand{}, errors.New("provider installation is available only on a single-user Mac; server providers are managed by deployment")
+			return providerSetupCommand{}, errors.New("in-app provider installation is available only on a single-user Mac; install the CLI in PowerShell/terminal on Windows or Linux, and server providers are managed by deployment")
 		}
 		return providerSetupCommand{command: "/bin/bash", args: []string{"-o", "pipefail", "-lc", providerInstallCommand(provider)}}, nil
 	}

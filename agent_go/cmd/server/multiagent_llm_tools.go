@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -252,31 +253,40 @@ type llmCapabilityProvider struct {
 	Extra             map[string]interface{} `json:"extra,omitempty"`
 }
 
-func runtimeAvailableForProvider(provider string) (string, error) {
+func detectProviderRuntime(provider string) (string, string, error) {
 	command := providerRuntime(provider)
 	if command == "" {
-		return "", nil
+		return "", "no_binary_required", nil
 	}
 	if command == "pi" {
 		if explicit := strings.TrimSpace(os.Getenv("PI_BIN")); explicit != "" {
 			if info, err := os.Stat(explicit); err == nil && !info.IsDir() {
-				return explicit, nil
+				return explicit, "pi_bin", nil
 			}
-			return explicit, fmt.Errorf("PI_BIN is set to %q but no executable file was found", explicit)
+			return explicit, "pi_bin_missing", fmt.Errorf("PI_BIN is set to %q but no executable file was found", explicit)
 		}
-		if path, err := exec.LookPath("pi"); err == nil {
-			return path, nil
+		if path, err := lookupRuntimeBinary("pi"); err == nil {
+			return path, "found", nil
 		}
-		if path, err := exec.LookPath("npx"); err == nil {
-			return path, nil
+		if path, err := lookupRuntimeBinary("npx"); err == nil {
+			return path, "npx_fallback", nil
 		}
-		return "pi", fmt.Errorf("Pi CLI not found. Install @earendil-works/pi-coding-agent so pi is available on PATH, or install Node.js/npm so npx can run it.")
+		return "pi", "not_found", fmt.Errorf("Pi CLI not found. Install @earendil-works/pi-coding-agent so pi is available on PATH, or install Node.js/npm so npx can run it.")
 	}
 	path, err := lookupRuntimeBinary(command)
 	if err != nil {
-		return command, fmt.Errorf("%s not found. Install the CLI so %s is available on the backend PATH.", command, command)
+		reason := "not_found"
+		if errors.Is(err, exec.ErrDot) {
+			reason = "err_dot"
+		}
+		return command, reason, fmt.Errorf("%s not found. Install the CLI so %s is available on the backend PATH.", command, command)
 	}
-	return path, nil
+	return path, "found", nil
+}
+
+func runtimeAvailableForProvider(provider string) (string, error) {
+	path, _, err := detectProviderRuntime(provider)
+	return path, err
 }
 
 func providerRuntimeAvailable(provider string) *bool {
@@ -284,8 +294,14 @@ func providerRuntimeAvailable(provider string) *bool {
 	if command == "" {
 		return nil
 	}
-	_, err := runtimeAvailableForProvider(provider)
+	normalized := normalizeManagedProvider(provider)
+	_, reason, err := detectProviderRuntime(normalized)
 	ok := err == nil
+	logOnChange(
+		"provider_runtime|"+normalized+"|"+runtimeLookupHostOS,
+		"[PROVIDER_RUNTIME] provider=%s os=%s command=%s found=%t reason=%s",
+		normalized, runtimeLookupHostOS, command, ok, reason,
+	)
 	return &ok
 }
 

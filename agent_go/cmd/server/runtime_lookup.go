@@ -57,9 +57,13 @@ func runtimeFallbackDirsForOS(goos string) []string {
 		if localAppData := fixedEnvDir("LOCALAPPDATA"); localAppData != "" {
 			dirs = append(dirs,
 				filepath.Join(localAppData, "agentworks"),
+				filepath.Join(localAppData, "Programs", "muse"),
 				filepath.Join(localAppData, "Programs", "cursor-agent"),
 				filepath.Join(localAppData, "Microsoft", "WinGet", "Links"),
 			)
+		}
+		if userProfile := fixedEnvDir("USERPROFILE"); userProfile != "" {
+			dirs = append(dirs, filepath.Join(userProfile, ".local", "bin"))
 		}
 		return dirs
 	}
@@ -179,13 +183,27 @@ func cursorAppInstalled() bool {
 
 // runtimeMissingMessage is what a person sees when a provider's program is missing. For Cursor it says which part
 // is missing when the editor app is installed but its command-line tool is not.
-func runtimeMissingMessage(provider, displayName string, onMac bool) string {
+func runtimeMissingMessage(provider, displayName string, onLocalDesktop bool) string {
+	name := strings.TrimSpace(displayName)
 	where := ""
-	if onMac {
-		where = " on this Mac"
+	if onLocalDesktop {
+		switch runtimeLookupHostOS {
+		case "windows":
+			where = " on this PC"
+		case "darwin":
+			where = " on this Mac"
+		default:
+			where = " on this computer"
+		}
 	}
 	if normalizeManagedProvider(provider) == "cursor-cli" && cursorAppInstalled() {
 		return "The Cursor app is installed, but AgentWorks needs the Cursor CLI (cursor-agent), which the app doesn't include. Install it in Settings → AI accounts."
 	}
-	return strings.TrimSpace(displayName) + " is not installed" + where + ". Install it in Settings → AI accounts."
+	if onLocalDesktop && runtimeLookupHostOS == "windows" {
+		if cmd := providerInstallCommandForOS(provider, "windows"); cmd != "" {
+			return name + " is not installed on this PC. Install it in PowerShell (" + cmd + ") or view setup in Settings → AI accounts."
+		}
+		return name + " does not have a native Windows installer. Use an online/server project or switch to an installed CLI."
+	}
+	return name + " is not installed" + where + ". Install it in Settings → AI accounts."
 }
