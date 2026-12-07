@@ -9,11 +9,12 @@ import path from 'node:path';
 
 import {
   buildAgentServerEnv,
-  deleteEnvCaseInsensitive,
-  expectedMacPrefixForScenario,
+  expectedInstallMethod,
+  expectedMacNpmPrefixForScenario,
   findInstalledCliBinary,
   formatSmokeResult,
   getEnvCaseInsensitive,
+  parseInstallEventLog,
   parseNpmInstallLog,
   parseSmokeCliArgs,
   setEnvCaseInsensitive,
@@ -86,7 +87,7 @@ async function runInAppInstall(agentPort, token, provider, timeoutMs) {
       cols: 120,
       rows: 36,
     }),
-    timeoutMs: 30_000,
+    timeoutMs: 180_000,
   });
   assert.equal(
     startRes.status,
@@ -113,52 +114,6 @@ async function runInAppInstall(agentPort, token, provider, timeoutMs) {
     await sleep(1000);
   }
   throw new Error(`Timed out after ${timeoutMs}ms waiting for ${provider} install session ${sessionId} (status=${lastSession?.status})`);
-}
-
-function runShellInstallCommand(command, { scenario, managedNodeBinDir, timeoutMs }) {
-  const env = { ...process.env };
-  deleteEnvCaseInsensitive(env, 'NPM_CONFIG_PREFIX');
-
-  if (scenario === 'linux-no-node') {
-    deleteEnvCaseInsensitive(env, 'NVM_DIR');
-    deleteEnvCaseInsensitive(env, 'NVM_BIN');
-    setEnvCaseInsensitive(
-      env,
-      'PATH',
-      `${managedNodeBinDir}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
-    );
-    const res = spawnSync('/bin/bash', ['-o', 'pipefail', '-c', command], {
-      env,
-      encoding: 'utf8',
-      timeout: timeoutMs,
-      maxBuffer: 16 * 1024 * 1024,
-    });
-    return {
-      status: res.status ?? -1,
-      stdout: res.stdout || '',
-      stderr: res.stderr || '',
-      error: res.error,
-    };
-  }
-
-  if (scenario === 'windows-clean') {
-    const ps = windowsSystemTool('WindowsPowerShell\\v1.0\\powershell.exe');
-    const res = spawnSync(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
-      env,
-      encoding: 'utf8',
-      timeout: timeoutMs,
-      maxBuffer: 16 * 1024 * 1024,
-      windowsHide: true,
-    });
-    return {
-      status: res.status ?? -1,
-      stdout: res.stdout || '',
-      stderr: res.stderr || '',
-      error: res.error,
-    };
-  }
-
-  throw new Error(`Unexpected shell install scenario: ${scenario}`);
 }
 
 function runCliVersionCheck(binaryPath, { extraPathDirs = [] } = {}) {
@@ -195,24 +150,39 @@ function runCliVersionCheck(binaryPath, { extraPathDirs = [] } = {}) {
   };
 }
 
-async function waitForManagedNode(stateRoot, timeoutMs) {
-  const binDir = path.join(stateRoot, 'node', 'current', 'bin');
-  const nodeBin = path.join(binDir, 'node');
-  const npmBin = path.join(binDir, 'npm');
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const nodeStat = fs.statSync(nodeBin);
-      const npmStat = fs.statSync(npmBin);
-      if (nodeStat.isFile() && (nodeStat.mode & 0o111) !== 0 && npmStat.isFile() && (npmStat.mode & 0o111) !== 0) {
-        return { binDir, nodeBin, npmBin };
-      }
-    } catch {
-      // still downloading
+function expectedBinaryDirsFor({ provider, method, scenario, stateRoot, npmGlobalPrefix }) {
+  const userLocalBin = path.join(os.homedir(), '.local', 'bin');
+  const managedNodeBin = path.join(stateRoot, 'node', 'current', 'bin');
+
+  if (process.platform === 'win32') {
+    const appData = getEnvCaseInsensitive(process.env, 'APPDATA') || '';
+    const localAppData = getEnvCaseInsensitive(process.env, 'LOCALAPPDATA') || '';
+    const userProfile = getEnvCaseInsensitive(process.env, 'USERPROFILE') || os.homedir();
+    if (provider === 'codex-cli') {
+      return [path.win32.join(localAppData, 'Programs', 'OpenAI', 'Codex', 'bin')];
     }
-    await sleep(1000);
+    if (provider === 'claude-code') {
+      return [path.win32.join(userProfile, '.local', 'bin')];
+    }
+    if (provider === 'agy-cli') {
+      return [path.win32.join(localAppData, 'agy', 'bin')];
+    }
+    if (provider === 'pi-cli') {
+      return [path.win32.join(appData, 'npm'), path.win32.join(stateRoot, 'node', 'current')];
+    }
+    return [path.win32.join(userProfile, '.local', 'bin')];
   }
-  throw new Error(`App-managed Node.js did not appear at ${binDir} within ${timeoutMs}ms`);
+
+  if (method === 'vendor') {
+    return [userLocalBin];
+  }
+  if (scenario === 'mac-pkg-node') {
+    return [userLocalBin];
+  }
+  if (scenario === 'mac-homebrew-node' && npmGlobalPrefix) {
+    return [path.join(npmGlobalPrefix, 'bin')];
+  }
+  return [managedNodeBin, userLocalBin];
 }
 
 function readCombinedLogs(combinedLogFile, agentLogFile) {
@@ -290,7 +260,7 @@ async function main() {
   let child = null;
   let stdioBuf = '';
   const failures = [];
-  let createdMuseFixtureDir = '';
+  const createdFixtureDirs = [];
 
   try {
     const wsDeadline = Date.now() + args.startupTimeoutMs;
@@ -349,20 +319,10 @@ async function main() {
     assert.ok(healthy, `agent-server did not become healthy on http://127.0.0.1:${port}/api/health`);
     console.log(`[SMOKE] agent_server_ready scenario=${args.scenario} os=${osLabel} port=${port} workspace_port=${workspacePort}`);
 
-    let managedNode = null;
-    if (args.scenario === 'linux-no-node') {
-      managedNode = await waitForManagedNode(stateRoot, args.managedNodeTimeoutMs);
-      const nodeVer = runCliVersionCheck(managedNode.nodeBin, { extraPathDirs: [managedNode.binDir] });
-      assert.ok(nodeVer.ok, `App-managed node --version failed: ${nodeVer.output}`);
-      console.log(
-        `[SMOKE] managed_node ok os=linux node=${managedNode.nodeBin} version=${JSON.stringify(nodeVer.firstLine)}`,
-      );
-    }
-
     const token = await loginLocal(port);
     const initial = await fetchManifest(port, token);
 
-    // Pre-install cleanliness and OS-contract assertions.
+    // Pre-install cleanliness & single install-table assertions.
     for (const provider of ['codex-cli', 'claude-code']) {
       if (!args.providers.includes(provider)) continue;
       const entry = initial.byId.get(provider);
@@ -372,21 +332,38 @@ async function main() {
         false,
         `Expected ${provider} to be uninstalled initially on clean runner, got runtime_available=${entry.runtime_available}`,
       );
+      assert.equal(
+        entry.install_available,
+        true,
+        `Expected install_available=true on local desktop (${osLabel}) for ${provider}`,
+      );
     }
 
     if (args.scenario === 'windows-clean') {
-      const muse = initial.byId.get('muse-cli');
-      const cursor = initial.byId.get('cursor-cli');
-      const agy = initial.byId.get('agy-cli');
-      assert.equal(muse?.install_command, 'irm https://dev.meta.ai/install.ps1 | iex', `Unexpected Windows muse-cli install_command: ${muse?.install_command}`);
-      assert.equal(muse?.runtime_available, false, `Expected muse-cli uninstalled initially, got ${muse?.runtime_available}`);
-      assert.equal(cursor?.install_command, "irm 'https://cursor.com/install?win32=true' | iex", `Unexpected Windows cursor-cli install_command: ${cursor?.install_command}`);
-      assert.equal(agy?.install_command || '', '', `Expected empty Windows agy-cli install_command, got ${agy?.install_command}`);
-      console.log('[SMOKE] windows_install_commands ok muse=ps1 cursor=ps1 agy=empty');
+      assert.equal(initial.byId.get('claude-code')?.install_command, 'irm https://claude.ai/install.ps1 | iex');
+      assert.equal(
+        initial.byId.get('codex-cli')?.install_command,
+        "$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex",
+      );
+      assert.equal(initial.byId.get('agy-cli')?.install_command, 'irm https://antigravity.google/cli/install.ps1 | iex');
+      assert.equal(initial.byId.get('muse-cli')?.install_command, 'irm https://dev.meta.ai/install.ps1 | iex');
+      assert.equal(initial.byId.get('cursor-cli')?.install_command, "irm 'https://cursor.com/install?win32=true' | iex");
+      assert.equal(initial.byId.get('pi-cli')?.install_command, 'npm install -g @earendil-works/pi-coding-agent@latest');
+      assert.equal(initial.byId.get('muse-cli')?.runtime_available, false);
+      assert.equal(initial.byId.get('agy-cli')?.runtime_available, false);
+      console.log('[SMOKE] windows_install_commands ok claude=ps1 codex=ps1 agy=ps1 muse=ps1 cursor=ps1 pi=npm');
+    } else {
+      assert.equal(initial.byId.get('claude-code')?.install_command, 'curl -fsSL https://claude.ai/install.sh | bash');
+      assert.equal(
+        initial.byId.get('codex-cli')?.install_command,
+        'curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh',
+      );
+      assert.equal(initial.byId.get('agy-cli')?.install_command, 'curl -fsSL https://antigravity.google/cli/install.sh | bash');
+      assert.equal(initial.byId.get('pi-cli')?.install_command, 'npm install -g @earendil-works/pi-coding-agent@latest');
     }
 
-    const expectedMacPrefix = expectedMacPrefixForScenario(args.scenario);
-    let sawWindowsNpmFallback = false;
+    const expectedMacNpmPrefix = expectedMacNpmPrefixForScenario(args.scenario);
+    let sawOutsidePathDiscovery = false;
 
     for (const provider of args.providers) {
       try {
@@ -395,75 +372,51 @@ async function main() {
         const runtimeCommand = beforeEntry.runtime_command;
         assert.ok(runtimeCommand, `Provider ${provider} missing runtime_command`);
         assert.ok(beforeEntry.install_command, `Provider ${provider} missing install_command`);
+        assert.equal(
+          beforeEntry.install_available,
+          true,
+          `Expected install_available=true on local desktop (${osLabel}) for ${provider}`,
+        );
 
+        const method = expectedInstallMethod(provider);
         const logOffset = stdioBuf.length;
-        let expectedBinDirs = [];
-        let forbiddenBinDirs = [];
-        let npmLogMeta = null;
 
-        if (expectedMacPrefix) {
-          assert.equal(
-            beforeEntry.install_available,
-            true,
-            `Expected install_available=true on macOS for ${provider}`,
+        const session = await runInAppInstall(port, token, provider, args.installTimeoutMs);
+        if (!session || session.status !== 'completed' || session.exit_code !== 0) {
+          throw new Error(
+            `in-app install failed: status=${session?.status} exit_code=${session?.exit_code} error=${session?.error || ''}`,
           );
-          const session = await runInAppInstall(port, token, provider, args.installTimeoutMs);
-          if (!session || session.status !== 'completed' || session.exit_code !== 0) {
-            throw new Error(
-              `in-app install failed: status=${session?.status} exit_code=${session?.exit_code} error=${session?.error || ''}`,
-            );
-          }
+        }
 
-          const newLogs = stdioBuf.slice(logOffset);
+        const newLogs = stdioBuf.slice(logOffset);
+        const installLog = parseInstallEventLog(newLogs, provider);
+        assert.ok(
+          installLog,
+          `Missing "[PROVIDER_SETUP] event=install provider=${provider} os=${osLabel} method=${method} ok=true reason=ok" log line`,
+        );
+        assert.equal(installLog.os, osLabel, `Expected os=${osLabel}, got ${installLog.line}`);
+        assert.equal(installLog.method, method, `Expected method=${method}, got ${installLog.line}`);
+        assert.equal(installLog.ok, true, `Expected ok=true, got ${installLog.line}`);
+        assert.equal(installLog.reason, 'ok', `Expected reason=ok, got ${installLog.line}`);
+
+        let npmLogMeta = null;
+        if (method === 'npm' && expectedMacNpmPrefix) {
           npmLogMeta = parseNpmInstallLog(newLogs, provider);
           assert.ok(
             npmLogMeta,
             `Missing "[PROVIDER_SETUP] event=npm_install provider=${provider} prefix=... reason=..." log line`,
           );
-          assert.equal(
-            npmLogMeta.prefix,
-            expectedMacPrefix.prefix,
-            `Expected prefix=${expectedMacPrefix.prefix}, got ${npmLogMeta.line}`,
-          );
-          assert.equal(
-            npmLogMeta.reason,
-            expectedMacPrefix.reason,
-            `Expected reason=${expectedMacPrefix.reason}, got ${npmLogMeta.line}`,
-          );
-
-          const userLocalBin = path.join(os.homedir(), '.local', 'bin');
-          if (args.scenario === 'mac-pkg-node') {
-            expectedBinDirs = [userLocalBin];
-          } else {
-            expectedBinDirs = [path.join(npmLogMeta.global, 'bin')];
-            forbiddenBinDirs = [userLocalBin];
-          }
-        } else {
-          assert.equal(
-            beforeEntry.install_available,
-            false,
-            `Expected install_available=false on ${osLabel} for ${provider}`,
-          );
-          const res = runShellInstallCommand(beforeEntry.install_command, {
-            scenario: args.scenario,
-            managedNodeBinDir: managedNode?.binDir || '',
-            timeoutMs: args.installTimeoutMs,
-          });
-          if (res.error || res.status !== 0) {
-            const tail = `${res.stdout}\n${res.stderr}`.trim().slice(-2000);
-            throw new Error(
-              `install command failed (status=${res.status}${res.error ? ` err=${res.error.message}` : ''}): ${tail}`,
-            );
-          }
-          if (args.scenario === 'linux-no-node') {
-            expectedBinDirs = [managedNode.binDir];
-          } else if (args.scenario === 'windows-clean') {
-            const appData = getEnvCaseInsensitive(process.env, 'APPDATA') || '';
-            assert.ok(appData, 'APPDATA is unset on Windows runner');
-            expectedBinDirs = [path.win32.join(appData, 'npm')];
-          }
+          assert.equal(npmLogMeta.prefix, expectedMacNpmPrefix.prefix, `Unexpected npm prefix: ${npmLogMeta.line}`);
+          assert.equal(npmLogMeta.reason, expectedMacNpmPrefix.reason, `Unexpected npm reason: ${npmLogMeta.line}`);
         }
 
+        const expectedBinDirs = expectedBinaryDirsFor({
+          provider,
+          method,
+          scenario: args.scenario,
+          stateRoot,
+          npmGlobalPrefix: npmLogMeta?.global || '',
+        });
         const binaryPath = findInstalledCliBinary({
           command: runtimeCommand,
           dirs: expectedBinDirs,
@@ -473,19 +426,6 @@ async function main() {
           binaryPath,
           `Installed ${runtimeCommand} not found in expected dir(s): ${expectedBinDirs.join(', ')}`,
         );
-
-        if (forbiddenBinDirs.length > 0) {
-          const unexpectedPath = findInstalledCliBinary({
-            command: runtimeCommand,
-            dirs: forbiddenBinDirs,
-            platform: process.platform,
-          });
-          assert.equal(
-            unexpectedPath,
-            '',
-            `Writable global prefix scenario unexpectedly installed ${runtimeCommand} into ${unexpectedPath}`,
-          );
-        }
 
         // First manifest fetch triggers lookupRuntimeBinary (which adds fallback dirs to PATH);
         // second manifest fetch confirms probeCodingCLIVersions resolves installed_version via that PATH.
@@ -509,9 +449,9 @@ async function main() {
           `Manifest installed_version empty for ${provider} after install (update_status=${secondEntry?.update_status})`,
         );
 
-        const extraPathDirs = [];
-        if (args.scenario === 'linux-no-node') {
-          extraPathDirs.push(managedNode.binDir);
+        const extraPathDirs = [path.dirname(binaryPath)];
+        if (args.scenario === 'linux-no-node' || args.scenario === 'mac-no-node') {
+          extraPathDirs.push(path.join(stateRoot, 'node', 'current', 'bin'));
         } else if (args.scenario === 'mac-pkg-node') {
           extraPathDirs.push('/usr/local/bin');
         } else if (args.scenario === 'mac-homebrew-node') {
@@ -524,11 +464,8 @@ async function main() {
           `${binaryPath} --version failed (status=${versionCheck.status} err=${versionCheck.error}): ${versionCheck.output}`,
         );
 
-        if (
-          args.scenario === 'windows-clean' &&
-          stdioBuf.includes(`[RUNTIME] event=found_outside_path program=${runtimeCommand}`)
-        ) {
-          sawWindowsNpmFallback = true;
+        if (stdioBuf.includes(`[RUNTIME] event=found_outside_path program=${runtimeCommand}`)) {
+          sawOutsidePathDiscovery = true;
         }
 
         console.log(
@@ -539,6 +476,7 @@ async function main() {
             ok: true,
             reason: 'ok',
             extra: {
+              method,
               prefix: npmLogMeta?.prefix,
               prefix_reason: npmLogMeta?.reason,
               binary: binaryPath,
@@ -562,81 +500,98 @@ async function main() {
       }
     }
 
+    if (!sawOutsidePathDiscovery && failures.length === 0) {
+      const msg = `Expected [RUNTIME] event=found_outside_path for newly installed CLI(s) in ${args.scenario}`;
+      failures.push({ provider: 'runtime-fallback', message: msg });
+      console.error(
+        formatSmokeResult({
+          provider: 'runtime-fallback',
+          os: osLabel,
+          scenario: args.scenario,
+          ok: false,
+          reason: msg,
+        }),
+      );
+    }
+
     if (args.scenario === 'windows-clean') {
-      if (!sawWindowsNpmFallback && failures.length === 0) {
-        const msg = 'Expected [RUNTIME] event=found_outside_path for at least one %APPDATA%\\npm CLI';
-        failures.push({ provider: 'windows-npm-fallback', message: msg });
-        console.error(
-          formatSmokeResult({
-            provider: 'windows-npm-fallback',
-            os: osLabel,
-            scenario: args.scenario,
-            ok: false,
-            reason: msg,
-          }),
-        );
-      }
+      const localAppData = getEnvCaseInsensitive(process.env, 'LOCALAPPDATA') || '';
+      assert.ok(localAppData, 'LOCALAPPDATA is unset on Windows runner');
 
-      // Verify #6167 %LOCALAPPDATA%\Programs\muse (.cmd) discovery without Meta OAuth login.
-      try {
-        const localAppData = getEnvCaseInsensitive(process.env, 'LOCALAPPDATA') || '';
-        assert.ok(localAppData, 'LOCALAPPDATA is unset on Windows runner');
-        const museDir = path.win32.join(localAppData, 'Programs', 'muse');
-        const museCmd = path.win32.join(museDir, 'muse.cmd');
-        fs.mkdirSync(museDir, { recursive: true });
-        createdMuseFixtureDir = museDir;
-        fs.writeFileSync(
-          museCmd,
-          '@echo off\r\nif "%1"=="--version" (\r\n  echo muse 1.3.0\r\n  exit /b 0\r\n)\r\nexit /b 0\r\n',
-          'utf8',
-        );
+      // Verify #6167 (%LOCALAPPDATA%\Programs\muse) and #6192 (%LOCALAPPDATA%\agy\bin)
+      // fallback directory discovery without requiring OAuth logins.
+      const fixtures = [
+        {
+          provider: 'muse-cli',
+          program: 'muse',
+          dir: path.win32.join(localAppData, 'Programs', 'muse'),
+          version: '1.3.0',
+        },
+        {
+          provider: 'agy-cli',
+          program: 'agy',
+          dir: path.win32.join(localAppData, 'agy', 'bin'),
+          version: '1.2.12',
+        },
+      ];
+      for (const fx of fixtures) {
+        try {
+          const shimPath = path.win32.join(fx.dir, `${fx.program}.cmd`);
+          fs.mkdirSync(fx.dir, { recursive: true });
+          createdFixtureDirs.push(fx.dir);
+          fs.writeFileSync(
+            shimPath,
+            `@echo off\r\nif "%1"=="--version" (\r\n  echo ${fx.program} ${fx.version}\r\n  exit /b 0\r\n)\r\nexit /b 0\r\n`,
+            'utf8',
+          );
 
-        const afterFirst = await fetchManifest(port, token);
-        assert.equal(
-          afterFirst.byId.get('muse-cli')?.runtime_available,
-          true,
-          'Manifest did not discover muse.cmd in %LOCALAPPDATA%\\Programs\\muse',
-        );
-        const afterSecond = await fetchManifest(port, token);
-        const museEntry = afterSecond.byId.get('muse-cli');
-        assert.equal(museEntry?.runtime_available, true, 'muse-cli runtime_available not true on second fetch');
-        assert.ok(
-          museEntry?.installed_version && museEntry.installed_version.includes('1.3.0'),
-          `Expected muse-cli installed_version to include 1.3.0, got ${JSON.stringify(museEntry?.installed_version)}`,
-        );
-        assert.ok(
-          stdioBuf.includes('[RUNTIME] event=found_outside_path program=muse '),
-          'Missing [RUNTIME] event=found_outside_path program=muse log line',
-        );
-        const ver = runCliVersionCheck(museCmd);
-        assert.ok(ver.ok, `muse.cmd --version failed: ${ver.output}`);
+          const afterFirst = await fetchManifest(port, token);
+          assert.equal(
+            afterFirst.byId.get(fx.provider)?.runtime_available,
+            true,
+            `Manifest did not discover ${shimPath}`,
+          );
+          const afterSecond = await fetchManifest(port, token);
+          const entry = afterSecond.byId.get(fx.provider);
+          assert.equal(entry?.runtime_available, true);
+          assert.ok(
+            entry?.installed_version && entry.installed_version.includes(fx.version),
+            `Expected ${fx.provider} installed_version to include ${fx.version}, got ${JSON.stringify(entry?.installed_version)}`,
+          );
+          assert.ok(
+            stdioBuf.includes(`[RUNTIME] event=found_outside_path program=${fx.program} `),
+            `Missing [RUNTIME] event=found_outside_path program=${fx.program} log line`,
+          );
+          const ver = runCliVersionCheck(shimPath);
+          assert.ok(ver.ok, `${shimPath} --version failed: ${ver.output}`);
 
-        console.log(
-          formatSmokeResult({
-            provider: 'muse-cli',
-            os: osLabel,
-            scenario: args.scenario,
-            ok: true,
-            reason: 'ok',
-            extra: {
-              binary: museCmd,
-              version: museEntry.installed_version,
-              discovery: 'fallback_dir',
-            },
-          }),
-        );
-      } catch (err) {
-        const msg = err && err.message ? err.message : String(err);
-        failures.push({ provider: 'muse-cli', message: msg });
-        console.error(
-          formatSmokeResult({
-            provider: 'muse-cli',
-            os: osLabel,
-            scenario: args.scenario,
-            ok: false,
-            reason: msg.replace(/\s+/g, ' ').slice(0, 240),
-          }),
-        );
+          console.log(
+            formatSmokeResult({
+              provider: fx.provider,
+              os: osLabel,
+              scenario: args.scenario,
+              ok: true,
+              reason: 'ok',
+              extra: {
+                binary: shimPath,
+                version: entry.installed_version,
+                discovery: 'fallback_dir',
+              },
+            }),
+          );
+        } catch (err) {
+          const msg = err && err.message ? err.message : String(err);
+          failures.push({ provider: fx.provider, message: msg });
+          console.error(
+            formatSmokeResult({
+              provider: fx.provider,
+              os: osLabel,
+              scenario: args.scenario,
+              ok: false,
+              reason: msg.replace(/\s+/g, ' ').slice(0, 240),
+            }),
+          );
+        }
       }
     }
 
@@ -658,9 +613,9 @@ async function main() {
     await stopProcessTree(workspaceChild);
     combinedStream.end();
     workspaceStream.end();
-    if (createdMuseFixtureDir) {
+    for (const dir of createdFixtureDirs) {
       try {
-        fs.rmSync(createdMuseFixtureDir, { recursive: true, force: true });
+        fs.rmSync(dir, { recursive: true, force: true });
       } catch {}
     }
     await sleep(300);

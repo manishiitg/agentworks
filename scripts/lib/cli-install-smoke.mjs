@@ -6,6 +6,7 @@ export const DEFAULT_PROVIDERS = ['codex-cli', 'claude-code', 'pi-cli'];
 
 export const VALID_SCENARIOS = new Set([
   'mac-pkg-node',
+  'mac-no-node',
   'mac-homebrew-node',
   'linux-no-node',
   'windows-clean',
@@ -17,7 +18,7 @@ export function parseSmokeCliArgs(argv) {
     scenario: '',
     providers: [...DEFAULT_PROVIDERS],
     startupTimeoutMs: 90_000,
-    installTimeoutMs: 300_000,
+    installTimeoutMs: 360_000,
     managedNodeTimeoutMs: 180_000,
   };
 
@@ -150,6 +151,10 @@ export function buildAgentServerEnv({
     const baseParts = stripped ? stripped.split(':') : [];
     const ordered = ['/usr/local/bin', ...baseParts.filter((p) => p !== '/usr/local/bin')];
     setEnvCaseInsensitive(env, 'PATH', ordered.join(':'));
+  } else if (scenario === 'mac-no-node') {
+    deleteEnvCaseInsensitive(env, 'NVM_DIR');
+    deleteEnvCaseInsensitive(env, 'NVM_BIN');
+    setEnvCaseInsensitive(env, 'PATH', '/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin');
   } else if (scenario === 'mac-homebrew-node') {
     const stripped = stripPathEntries(
       currentPath,
@@ -171,6 +176,8 @@ export function buildAgentServerEnv({
     if (appData) excluded.push(path.win32.join(appData, 'npm'));
     if (localAppData) {
       excluded.push(
+        path.win32.join(localAppData, 'Programs', 'OpenAI', 'Codex', 'bin'),
+        path.win32.join(localAppData, 'agy', 'bin'),
         path.win32.join(localAppData, 'Programs', 'muse'),
         path.win32.join(localAppData, 'Programs', 'cursor-agent'),
       );
@@ -198,7 +205,6 @@ export function buildAgentServerEnv({
     ...(workspaceApiToken ? { WORKSPACE_API_TOKEN: workspaceApiToken } : {}),
   });
 
-  // Preserve the platform's PATH casing cleanly on Windows.
   if (platform === 'win32') {
     const finalPath = getEnvCaseInsensitive(env, 'PATH') || '';
     setEnvCaseInsensitive(env, 'PATH', finalPath);
@@ -206,7 +212,11 @@ export function buildAgentServerEnv({
   return env;
 }
 
-export function expectedMacPrefixForScenario(scenario) {
+export function expectedInstallMethod(provider) {
+  return provider === 'pi-cli' ? 'npm' : 'vendor';
+}
+
+export function expectedMacNpmPrefixForScenario(scenario) {
   if (scenario === 'mac-pkg-node') {
     return { prefix: 'user', reason: 'global_not_writable' };
   }
@@ -228,6 +238,25 @@ export function parseNpmInstallLog(logText, provider) {
       prefix: match[1],
       global: match[2],
       reason: match[3],
+      line: match[0],
+    };
+  }
+  return last;
+}
+
+export function parseInstallEventLog(logText, provider) {
+  const escapedProvider = provider.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(
+    `\\[PROVIDER_SETUP\\] event=install provider=${escapedProvider} os=(\\S+) method=(\\S+) ok=(true|false) reason=(\\S+)`,
+    'g',
+  );
+  let last = null;
+  for (const match of String(logText || '').matchAll(re)) {
+    last = {
+      os: match[1],
+      method: match[2],
+      ok: match[3] === 'true',
+      reason: match[4],
       line: match[0],
     };
   }

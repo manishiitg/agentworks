@@ -624,8 +624,8 @@ jobs:
         include:
           - scenario: mac-pkg-node
             label: macOS .pkg Node
-          - scenario: mac-homebrew-node
-            label: macOS Homebrew Node
+          - scenario: mac-no-node
+            label: macOS no-node
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -695,17 +695,32 @@ jobs:
               --agent-server "$AGENT_SERVER" \
               --scenario mac-pkg-node
           else
-            if [[ ! -x /opt/homebrew/bin/npm ]]; then
-              brew install node
-            fi
-            LOGIN_NPM="$(PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash -lc 'command -v npm')"
-            LOGIN_PREFIX="$(PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" /bin/bash -lc 'npm prefix -g')"
-            echo "[SMOKE] env_check scenario=$SCENARIO npm=$LOGIN_NPM prefix=$LOGIN_PREFIX"
-            test -w "$LOGIN_PREFIX/lib/node_modules" || test -w "$LOGIN_PREFIX"
+            ORIG_NODE="$(command -v node)"
+            HARNESS_NODE="$RUNNER_TEMP/aw-harness-node"
+            cp -L "$ORIG_NODE" "$HARNESS_NODE"
+            chmod +x "$HARNESS_NODE"
 
-            /opt/homebrew/bin/node scripts/smoke-cli-install.mjs \
+            brew unlink node 2>/dev/null || true
+            for formula in $(brew list --formula 2>/dev/null | grep -E '^node(@[0-9]+)?$' || true); do
+              brew unlink "$formula" 2>/dev/null || true
+            done
+            sudo rm -rf \
+              /opt/homebrew/bin/node /opt/homebrew/bin/npm /opt/homebrew/bin/npx /opt/homebrew/bin/corepack \
+              /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+              /usr/local/lib/node_modules \
+              /Users/runner/hostedtoolcache/node \
+              "$HOME/.nvm"
+
+            CLEAN_PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            if PATH="$CLEAN_PATH" command -v node || PATH="$CLEAN_PATH" command -v npm || PATH="$CLEAN_PATH" command -v npx; then
+              echo "System node/npm/npx still present on PATH=$CLEAN_PATH"
+              exit 1
+            fi
+            echo "[SMOKE] env_check scenario=mac-no-node system_node=removed"
+
+            PATH="$CLEAN_PATH" "$HARNESS_NODE" scripts/smoke-cli-install.mjs \
               --agent-server "$AGENT_SERVER" \
-              --scenario mac-homebrew-node
+              --scenario mac-no-node
           fi
 
   cli-install-smoke-linux:
@@ -813,8 +828,14 @@ jobs:
           echo "[SMOKE] env_check scenario=windows-clean npm_prefix=$(npm prefix -g)"
 
           # Remove any preinstalled target CLIs across Windows search folders.
-          for dir in "$(cygpath -u "$APPDATA")/npm" "/c/npm/prefix" "$(cygpath -u "$LOCALAPPDATA")/Programs/muse" "$(cygpath -u "$USERPROFILE")/.local/bin"; do
-            for bin in codex claude pi muse; do
+          for dir in \
+            "$(cygpath -u "$APPDATA")/npm" \
+            "/c/npm/prefix" \
+            "$(cygpath -u "$LOCALAPPDATA")/Programs/OpenAI/Codex/bin" \
+            "$(cygpath -u "$LOCALAPPDATA")/agy/bin" \
+            "$(cygpath -u "$LOCALAPPDATA")/Programs/muse" \
+            "$(cygpath -u "$USERPROFILE")/.local/bin"; do
+            for bin in codex claude pi muse agy; do
               rm -f "$dir/$bin" "$dir/$bin.cmd" "$dir/$bin.ps1" "$dir/$bin.exe" "$dir/$bin.bat" 2>/dev/null || true
             done
           done
