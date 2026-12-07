@@ -541,6 +541,8 @@ type TeamAdminPerson struct {
 	Projects []TeamAdminProject `json:"projects,omitempty"`
 	Agents   []TeamAdminProject `json:"agents,omitempty"` // the AI programs used, same shape as a project line
 	Online   bool               `json:"online,omitempty"`
+	OpenApp  string             `json:"open_app,omitempty"` // the desktop app connected now ("Mac app", "Windows app", "Linux app")
+	Apps     []string           `json:"apps,omitempty"`     // where they use AgentWorks: desktop apps and "Website"
 	Quiet    bool               `json:"quiet,omitempty"`
 }
 
