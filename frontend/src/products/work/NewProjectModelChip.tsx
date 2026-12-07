@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import type { RunsOnSelection } from './RunsOnPicker'
 import { accountConfigured, accountOptionLabel, accountRelation, accountUsable } from '../../components/providers/ProviderAccounts'
-import { Chip, ChoiceItems } from './ComposerModelChips'
+import { ChevronRight } from 'lucide-react'
+import { Chip, ChoiceItems, contentClass } from './ComposerModelChips'
+import { menuRowClass } from './ChatContextItems'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
 
@@ -47,16 +49,26 @@ export function NewProjectModelChip({ fallbackLabel, onChange }: { fallbackLabel
   const machine = desktopLabels()
   const loginLabel = (item: (typeof accounts)[number]) => item.via_connection ? (item.display_name.split(' · ')[0]?.trim() || 'Server')
     : accountRelation(item) === 'server' ? machine.ThisComputer : accountOptionLabel(item)
+  const row = (title: string, value: string) => <Menu.SubTrigger className={menuRowClass}>
+    <span className="flex-1">{title}</span>
+    <span className="min-w-0 max-w-40 truncate text-muted-foreground">{value}</span>
+    <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+  </Menu.SubTrigger>
   return <Chip label={label} ariaLabel="The model this project starts on" disabled={!option} open={open} onOpenChange={setOpen} wide tag={accounts.length > 1 ? tag : undefined}>
-    {/* Model first: it is what people come to change; the menu scrolls, so Program and Login sit below (#6231). */}
-    {models.length > 0 && <ChoiceItems title="Model" choices={models} value={modelId} onPick={id => setPick(previous => ({ ...previous, modelId: id, effort: undefined }))} keepOpenOnPick />}
-    {levels.length > 1 && <><Menu.Separator className="my-1 h-px bg-border" />
-      <ChoiceItems title="Effort" choices={levels.map(level => ({ id: level.id, label: level.label }))} value={effort} onPick={id => setPick(previous => ({ ...previous, effort: id }))} keepOpenOnPick /></>}
-    {accounts.length > 1 && <><Menu.Separator className="my-1 h-px bg-border" />
-      <ChoiceItems title="Login" choices={accounts.map(item => ({ id: item.id, label: loginLabel(item) }))} value={connectionId}
-        onPick={id => setPick(previous => ({ optionId: previous.optionId, connectionId: id }))} keepOpenOnPick /></>}
-    {programs.length > 1 && <><Menu.Separator className="my-1 h-px bg-border" />
-      <ChoiceItems title="Program" choices={programs.map(item => ({ id: item.id, label: item.label || item.provider || item.id }))} value={option?.id}
-        onPick={id => setPick({ optionId: id })} keepOpenOnPick /></>}
+    {/* One row per choice, each opening its own list, as in the chat's model menu: a single long list scrolled the
+        model or the CLIs out of sight (#6233). */}
+    {models.length > 0 && <Menu.Sub>{row('Model', modelLabel)}<Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
+      <ChoiceItems choices={models} value={modelId} onPick={id => setPick(previous => ({ ...previous, modelId: id, effort: undefined }))} />
+    </Menu.SubContent></Menu.Portal></Menu.Sub>}
+    {levels.length > 1 && <Menu.Sub>{row('Effort', levels.find(level => level.id === effort)?.label || effort || '')}<Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
+      <ChoiceItems choices={levels.map(level => ({ id: level.id, label: level.label }))} value={effort} onPick={id => setPick(previous => ({ ...previous, effort: id }))} />
+    </Menu.SubContent></Menu.Portal></Menu.Sub>}
+    {accounts.length > 1 && <Menu.Sub>{row('Login', account ? loginLabel(account) : '')}<Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
+      <ChoiceItems choices={accounts.map(item => ({ id: item.id, label: loginLabel(item) }))} value={connectionId}
+        onPick={id => setPick(previous => ({ optionId: previous.optionId, connectionId: id }))} />
+    </Menu.SubContent></Menu.Portal></Menu.Sub>}
+    {programs.length > 1 && <Menu.Sub>{row('CLI', programLabel)}<Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
+      <ChoiceItems choices={programs.map(item => ({ id: item.id, label: item.label || item.provider || item.id }))} value={option?.id} onPick={id => setPick({ optionId: id })} />
+    </Menu.SubContent></Menu.Portal></Menu.Sub>}
   </Chip>
 }
