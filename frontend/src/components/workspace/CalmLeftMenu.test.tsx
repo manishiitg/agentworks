@@ -44,7 +44,7 @@ describe('Calm left menu (#4797)', () => {
     expect(expanded[k2]).toBe(true)
   })
 
-  it('AgentRowLine keeps only status dot visible at rest while revealing Team, schedule, CLI icon and age on hover (#4840)', async () => {
+  it('AgentRowLine keeps only the status dot on the row; Team, schedule, coding program and age are in its tooltip (owner, 7 Dec)', async () => {
     const recentIso = new Date(Date.now() - 5 * 60_000).toISOString()
     await act(async () => root.render(
       <AgentRowLine
@@ -58,23 +58,10 @@ describe('Calm left menu (#4797)', () => {
       />
     ))
     const button = host.querySelector('button')!
-    expect(button.className).toContain('group')
-
-    const teamMark = host.querySelector('[aria-label*="Team: everyone"]')!
-    expect(teamMark.className).toContain('hidden')
-    expect(teamMark.className).toContain('group-hover:inline-flex')
-
-    const agoSpan = [...host.querySelectorAll('span')].find(el => el.textContent === '5m')!
-    expect(agoSpan.className).toContain('hidden')
-    expect(agoSpan.className).toContain('group-hover:inline')
-
-    const scheduleMark = host.querySelector('[aria-label*="Daily"]')!
-    expect(scheduleMark.className).toContain('hidden')
-    expect(scheduleMark.className).toContain('group-hover:inline-flex')
-
-    const cliMark = host.querySelector('[aria-label="Claude Code"]')!
-    expect(cliMark.className).toContain('hidden')
-    expect(cliMark.className).toContain('group-hover:inline-flex')
+    expect(button.querySelectorAll('[role="img"]:not([data-theme-agent-state])')).toHaveLength(0)
+    expect(button.textContent).toBe('chat & coding agents')
+    const tip = button.getAttribute('title') || ''
+    for (const part of ['Team: everyone', 'Daily 9 AM', 'Claude Code', '5m']) expect(tip).toContain(part)
 
     const doneMark = host.querySelector('[data-theme-agent-state="done"]')!
     expect(doneMark.className).not.toContain('hidden')
