@@ -124,6 +124,8 @@ export function buildAgentServerEnv({
   docsDir,
   logFile,
   port,
+  workspaceUrl = '',
+  workspaceApiToken = '',
   homeDir,
   platform = process.platform,
   authSecret = crypto.randomBytes(32).toString('hex'),
@@ -192,6 +194,8 @@ export function buildAgentServerEnv({
     CLI_UPDATE_ENABLED: 'false',
     PUBLIC_URL: `http://127.0.0.1:${port}`,
     MCP_AGENT_SERVER_URL: `http://127.0.0.1:${port}`,
+    ...(workspaceUrl ? { WORKSPACE_API_URL: workspaceUrl } : {}),
+    ...(workspaceApiToken ? { WORKSPACE_API_TOKEN: workspaceApiToken } : {}),
   });
 
   // Preserve the platform's PATH casing cleanly on Windows.

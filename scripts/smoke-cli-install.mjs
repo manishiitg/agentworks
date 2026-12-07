@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -226,18 +227,35 @@ async function main() {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), `aw-cli-smoke-${args.scenario}-`));
   const stateRoot = path.join(userDataDir, 'state');
   const docsDir = path.join(userDataDir, 'docs');
+  const dataDir = path.join(userDataDir, 'data');
   const logsDir = path.join(userDataDir, 'logs');
   fs.mkdirSync(stateRoot, { recursive: true });
   fs.mkdirSync(docsDir, { recursive: true });
+  fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(logsDir, { recursive: true });
+
+  const workspaceBin = path.join(
+    path.dirname(args.agentServer),
+    process.platform === 'win32' ? 'workspace-server.exe' : 'workspace-server',
+  );
+  assert.ok(fs.existsSync(workspaceBin), `workspace-server binary not found next to agent-server: ${workspaceBin}`);
 
   const mcpConfigPath = path.join(userDataDir, 'mcp_config.json');
   fs.writeFileSync(mcpConfigPath, JSON.stringify({ mcpServers: {} }), 'utf8');
   const agentLogFile = path.join(logsDir, 'agent.log');
   const combinedLogFile = path.join(logsDir, 'stdio.log');
+  const workspaceLogFile = path.join(logsDir, 'workspace.log');
   const combinedStream = fs.createWriteStream(combinedLogFile, { flags: 'a' });
+  const workspaceStream = fs.createWriteStream(workspaceLogFile, { flags: 'a' });
 
-  const port = await allocatePort();
+  const workspacePort = await allocatePort();
+  let port = await allocatePort();
+  while (port === workspacePort) {
+    port = await allocatePort();
+  }
+  const workspaceApiToken = crypto.randomBytes(24).toString('hex');
+  const workspaceUrl = `http://127.0.0.1:${workspacePort}`;
+
   const serverEnv = buildAgentServerEnv({
     scenario: args.scenario,
     baseEnv: process.env,
@@ -246,42 +264,76 @@ async function main() {
     docsDir,
     logFile: agentLogFile,
     port,
+    workspaceUrl,
+    workspaceApiToken,
     homeDir: os.homedir(),
     platform: process.platform,
   });
 
-  const child = spawn(
-    args.agentServer,
-    [
-      'server',
-      '--host', '127.0.0.1',
-      '--port', String(port),
-      '--log-file', agentLogFile,
-      '--log-level', 'debug',
-      '--mcp-config', mcpConfigPath,
-    ],
+  const workspaceChild = spawn(
+    workspaceBin,
+    ['server', '--port', String(workspacePort), '--docs-dir', docsDir],
     {
       cwd: userDataDir,
-      env: serverEnv,
+      env: {
+        ...serverEnv,
+        DATA_DIR: dataDir,
+      },
       detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     },
   );
+  workspaceChild.stdout.on('data', (chunk) => workspaceStream.write(chunk));
+  workspaceChild.stderr.on('data', (chunk) => workspaceStream.write(chunk));
 
+  let child = null;
   let stdioBuf = '';
-  const onData = (chunk) => {
-    const text = chunk.toString('utf8');
-    stdioBuf += text;
-    combinedStream.write(text);
-  };
-  child.stdout.on('data', onData);
-  child.stderr.on('data', onData);
-
   const failures = [];
   let createdMuseFixtureDir = '';
 
   try {
+    const wsDeadline = Date.now() + args.startupTimeoutMs;
+    let wsHealthy = false;
+    while (Date.now() < wsDeadline) {
+      if (workspaceChild.exitCode !== null) {
+        throw new Error(`workspace-server exited prematurely with code ${workspaceChild.exitCode}`);
+      }
+      if (await pollOk(`${workspaceUrl}/health`)) {
+        wsHealthy = true;
+        break;
+      }
+      await sleep(300);
+    }
+    assert.ok(wsHealthy, `workspace-server did not become healthy on ${workspaceUrl}/health`);
+
+    child = spawn(
+      args.agentServer,
+      [
+        'server',
+        '--host', '127.0.0.1',
+        '--port', String(port),
+        '--log-file', agentLogFile,
+        '--log-level', 'debug',
+        '--mcp-config', mcpConfigPath,
+      ],
+      {
+        cwd: userDataDir,
+        env: serverEnv,
+        detached: process.platform !== 'win32',
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      },
+    );
+
+    const onData = (chunk) => {
+      const text = chunk.toString('utf8');
+      stdioBuf += text;
+      combinedStream.write(text);
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+
     const healthDeadline = Date.now() + args.startupTimeoutMs;
     let healthy = false;
     while (Date.now() < healthDeadline) {
@@ -295,7 +347,7 @@ async function main() {
       await sleep(500);
     }
     assert.ok(healthy, `agent-server did not become healthy on http://127.0.0.1:${port}/api/health`);
-    console.log(`[SMOKE] agent_server_ready scenario=${args.scenario} os=${osLabel} port=${port}`);
+    console.log(`[SMOKE] agent_server_ready scenario=${args.scenario} os=${osLabel} port=${port} workspace_port=${workspacePort}`);
 
     let managedNode = null;
     if (args.scenario === 'linux-no-node') {
@@ -595,13 +647,17 @@ async function main() {
   } catch (err) {
     console.error('[SMOKE] CLI INSTALL FAILURE:', err && err.stack ? err.stack : err);
     combinedStream.end();
+    workspaceStream.end();
     await sleep(100);
     const logs = readCombinedLogs(combinedLogFile, agentLogFile);
+    console.error('--- workspace-server logs (tail) ---\n' + readTail(workspaceLogFile, 4000));
     console.error('--- agent-server logs (tail) ---\n' + logs.slice(-12000));
     process.exitCode = 1;
   } finally {
-    await stopProcessTree(child);
+    if (child) await stopProcessTree(child);
+    await stopProcessTree(workspaceChild);
     combinedStream.end();
+    workspaceStream.end();
     if (createdMuseFixtureDir) {
       try {
         fs.rmSync(createdMuseFixtureDir, { recursive: true, force: true });
