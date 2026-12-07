@@ -669,3 +669,31 @@ test('a hook that runs past the delay shows as a step until it ends; quick hooks
   assert.equal(events.at(-1).hook_outcome, 'cancelled');
   assert.equal(tracker.observe({ type: 'assistant' }), false);
 });
+
+// A Linux start failed in 460 ms and the log said only "Error": the host log now gets the error and Claude's stderr.
+test('a run that fails before any result reports its error and stderr tail for the host log', { timeout: 5000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'sdk-failure-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(join(folder, 'sdk.mjs'), `
+export function query({ options }) {
+  const iterator = (async function* () {
+    const child = options.spawnClaudeCodeProcess({ command: process.execPath, args: ['-e', 'console.error("fatal: cannot start sk-ant-secret123")'], cwd: process.cwd(), env: process.env });
+    await new Promise(resolve => child.once('close', resolve));
+    throw Object.assign(new Error('Claude Code process exited with code 1\\nCommand: claude --append-system-prompt secret prompt'), { code: 'EXIT_1' });
+  })();
+  iterator.close = () => {};
+  return iterator;
+}`);
+  const child = spawn(process.execPath, [join(__dirname, 'claude_sdk_bridge.cjs'), join(folder, 'sdk.mjs'), 'unused'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, AGENTWORKS_CLI_LAUNCH: '' } });
+  t.after(() => child.kill());
+  let raw = '';
+  child.stdout.on('data', value => raw += value);
+  const finished = new Promise(resolve => child.once('exit', resolve));
+  child.stdin.write(JSON.stringify({ type: 'prompt', text: 'hi' }) + '\n');
+  await finished;
+  const result = raw.split('\n').filter(Boolean).map(line => JSON.parse(line)).find(event => event.type === 'result');
+  assert.equal(result?.sdk_failure?.message, 'Claude Code process exited with code 1');
+  assert.equal(result.sdk_failure.code, 'EXIT_1');
+  assert.match(result.sdk_failure.stderr_tail, /fatal: cannot start \[redacted\]/);
+  assert.equal(raw.includes('secret prompt'), false);
+});

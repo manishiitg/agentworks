@@ -1641,8 +1641,9 @@ func TestClaudeRetainedInputRefreshInvalidatesPriorIdleExpiry(t *testing.T) {
 	}
 }
 
+// A server started from a terminal inside Claude Code passed its session variables on (#agent_works Linux report).
 func TestWithoutClaudeParentSessionEnv(t *testing.T) {
-	got := withoutClaudeParentSessionEnv([]string{"PATH=/bin", "CLAUDE_CODE_CHILD_SESSION=1", "CLAUDECODE=1", "HOME=/h", "CLAUDE_CODE_MESSAGING_SOCKET=/s"})
+	got := withoutClaudeParentSessionEnv([]string{"PATH=/bin", "CLAUDE_CODE_CHILD_SESSION=1", "CLAUDECODE=1", "HOME=/h", "CLAUDE_CODE_MESSAGING_SOCKET=/s", "CLAUDE_CODE_ENTRYPOINT=cli", "CLAUDE_CODE_EXECPATH=/x/claude", "CLAUDE_PID=7"})
 	if !reflect.DeepEqual(got, []string{"PATH=/bin", "HOME=/h"}) {
 		t.Fatalf("parent Claude session env not stripped: %v", got)
 	}
