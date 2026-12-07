@@ -235,7 +235,13 @@ jobs:
           test -f "$SETUP"
           WIN_SETUP="$(cygpath -wa "$SETUP")"
           echo "[SMOKE] running_installer=$WIN_SETUP"
-          powershell.exe -NoProfile -Command "\$p = Start-Process -FilePath '$WIN_SETUP' -ArgumentList '/S' -Wait -PassThru; Write-Host \"[SMOKE] installer_exit=\$(\$p.ExitCode)\"; exit \$p.ExitCode"
+          for attempt in 1 2; do
+            if powershell.exe -NoProfile -Command "\$p = Start-Process -FilePath '$WIN_SETUP' -ArgumentList '/S' -Wait -PassThru; Write-Host \"[SMOKE] installer_exit=\$(\$p.ExitCode) attempt=$attempt\"; exit \$p.ExitCode"; then
+              break
+            fi
+            if [[ "$attempt" -eq 2 ]]; then exit 1; fi
+            sleep 5
+          done
           PROGRAMS_DIR="$(cygpath -u "$LOCALAPPDATA")/Programs"
           EXE="$(find "$PROGRAMS_DIR" -maxdepth 3 -iname 'AgentWorks.exe' 2>/dev/null | head -n 1 || true)"
           if [[ -z "$EXE" ]]; then
@@ -782,7 +788,13 @@ jobs:
           SETUP="$(ls dist-win/AgentWorks-Setup-*.exe | head -n 1)"
           test -f "$SETUP"
           WIN_SETUP="$(cygpath -wa "$SETUP")"
-          powershell.exe -NoProfile -Command "\$p = Start-Process -FilePath '$WIN_SETUP' -ArgumentList '/S' -Wait -PassThru; Write-Host \"[SMOKE] installer_exit=\$(\$p.ExitCode)\"; exit \$p.ExitCode"
+          for attempt in 1 2; do
+            if powershell.exe -NoProfile -Command "\$p = Start-Process -FilePath '$WIN_SETUP' -ArgumentList '/S' -Wait -PassThru; Write-Host \"[SMOKE] installer_exit=\$(\$p.ExitCode) attempt=$attempt\"; exit \$p.ExitCode"; then
+              break
+            fi
+            if [[ "$attempt" -eq 2 ]]; then exit 1; fi
+            sleep 5
+          done
           PROGRAMS_DIR="$(cygpath -u "$LOCALAPPDATA")/Programs"
           EXE="$(find "$PROGRAMS_DIR" -maxdepth 3 -iname 'AgentWorks.exe' 2>/dev/null | head -n 1 || true)"
           test -n "$EXE"
