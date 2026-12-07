@@ -26,6 +26,26 @@ export function accountModelLoadError(cause: unknown): string {
   return 'Models could not be loaded. Check this account in Settings → AI accounts, then refresh.'
 }
 
+/** Build an honest, OS-accurate explanation when a provider's local CLI binary is missing. */
+export function runtimeUnavailableMessage(
+  provider: ProviderManifestEntry | undefined,
+  fallbackName: string,
+  isLocalDesktop: boolean,
+): string {
+  if (provider?.runtime_available !== false) return ''
+  const name = provider.display_name || fallbackName || provider.id
+  if (!isLocalDesktop) return `${name} is not installed on this server.`
+  const labels = desktopLabels()
+  if (provider.install_available) {
+    return `${name} is not installed on ${labels.thisComputer}. Install it in Settings → AI accounts.`
+  }
+  if (provider.install_command) {
+    const shell = labels.platform === 'win32' ? 'PowerShell' : 'your terminal'
+    return `${name} is not installed on ${labels.thisComputer}. Run \`${provider.install_command}\` in ${shell} (or open Settings → AI accounts).`
+  }
+  return `${name} is not available locally on ${labels.thisComputer}. Use an online/server project or switch to an installed CLI.`
+}
+
 // The server data both the Models page and the composer chips choose from:
 // the profile's provider options, the provider catalog and this person's accounts.
 export function useWorkModelSources({ profileId, profileVersion, accountProduct, workspacePath, connection, enabled = true }: {
@@ -202,12 +222,16 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
     return () => { cancelled = true }
   }, [fetchModels, accountListedProvider, listedAccountId, workspacePath, accountProduct, connection])
 
-  // On a Mac, a connected server's account can appear in the picker even before the CLI binary is installed locally.
-  // Surface why no models are selectable (e.g. Codex CLI not installed) instead of an empty disabled dropdown (#5246).
+  // On a desktop app, a connected server's account can appear in the picker even before the CLI binary is installed locally.
+  // Surface why no models are selectable and give OS-accurate setup guidance instead of an empty disabled dropdown (#5246, #6166).
   const selectedProviderManifest = providerManifest.find(provider => provider.id === selectedOption?.provider)
-  const runtimeUnavailableError = selectedProviderManifest?.runtime_available === false
-    ? `${selectedProviderManifest.display_name || selectedOption?.label || selectedOption?.provider} is not installed${!connection && window.electronAPI?.getDesktopConnection?.() === 'local' ? ` on ${desktopLabels().thisComputer}` : ''}. Install it in Settings → AI accounts.`
-    : ''
+  const isLocalDesktop = !connection && window.electronAPI?.getDesktopConnection?.() === 'local'
+  const runtimeUnavailable = selectedProviderManifest?.runtime_available === false
+  const runtimeUnavailableError = runtimeUnavailableMessage(
+    selectedProviderManifest,
+    selectedOption?.label || selectedOption?.provider || '',
+    isLocalDesktop,
+  )
   const effectiveAccountModelsError = accountModelsError || runtimeUnavailableError
 
   const keyService = selectedOption?.provider === 'pi-cli' ? byokServiceOf(inUseAccount) : undefined
@@ -299,7 +323,7 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
     : effortForModel(modelId, requested, option)
 
   return {
-    workProviderIds, inUseAccount, keyService, accountModels, accountModelsError: effectiveAccountModelsError, accountModelsLoading, accountSelectionDisabled,
+    workProviderIds, inUseAccount, keyService, accountModels, accountModelsError: effectiveAccountModelsError, accountModelsLoading, accountSelectionDisabled, runtimeUnavailable,
     defaultForOption, selectedAllowedModels, selectableModels, modelsForOption, switchAccountFor, levelsForModel, effortForModel, effortForPick,
   }
 }

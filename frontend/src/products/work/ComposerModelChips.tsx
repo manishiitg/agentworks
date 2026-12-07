@@ -191,7 +191,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const connectionId = meta?.agentProfileConnectionID || undefined
   // A company account from a connected server counts on that server: its limits come from there.
   const companyServer = sources.accounts?.find(account => account.id === (connectionId || meta?.agentProfileChatConnectionID))?.via_connection
-  const { workProviderIds, selectableModels, switchAccountFor, accountModels, accountSelectionDisabled, defaultForOption, levelsForModel, effortForModel, effortForPick } = useWorkModelChoices(sources, {
+  const { workProviderIds, selectableModels, switchAccountFor, accountModels, accountModelsError, accountSelectionDisabled, runtimeUnavailable, defaultForOption, levelsForModel, effortForModel, effortForPick } = useWorkModelChoices(sources, {
     selectedOption, selectedConnectionId: connectionId,
     inUseConnectionId: connectionId || ownDefaultConnectionId(sources.accounts, selectedOption?.provider),
     workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: serverConnection,
@@ -262,6 +262,9 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       ((accountUsable(account) && accountConfigured(account)) || (option.id === selectedOption.id && account.id === currentAccountId))),
   })).filter(group => group.accounts.length > 0 || group.option.id === selectedOption.id)
   const onThisMac = !serverConnection && window.electronAPI?.getDesktopConnection?.() === 'local'
+  const isProviderMissing = (providerId?: string) => Boolean(
+    providerId && sources.providerManifest.find(provider => provider.id === providerId)?.runtime_available === false,
+  )
 
   const save = async (option: AgentProfileProviderOption, modelId: string, reasoningEffort: string | undefined, targetConnectionId?: string) => {
     const current = option.id === selectedOption.id
@@ -403,7 +406,10 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         <label className={fieldClass}><span className="text-muted-foreground">CLI</span><select data-testid={TID.MODEL_SWITCH_CLI} name="model-switch-cli" aria-label="CLI" className={selectClass} value={pendingSwitch.option.id} onChange={event => {
           const option = cliGroups.find(group => group.option.id === event.target.value)?.option
           if (option) stageDestination(option)
-        }}>{cliGroups.filter(group => group.option.id !== selectedOption.id).map(group => <option key={group.option.id} value={group.option.id}>{group.option.label || group.option.provider}</option>)}</select></label>
+        }}>{cliGroups.filter(group => group.option.id !== selectedOption.id).map(group => {
+          const name = group.option.label || group.option.provider || group.option.id
+          return <option key={group.option.id} value={group.option.id}>{isProviderMissing(group.option.provider) ? `${name} (not installed)` : name}</option>
+        })}</select></label>
         <label className={fieldClass}><span className="text-muted-foreground">Account</span><select data-testid={TID.MODEL_SWITCH_ACCOUNT} name="model-switch-account" aria-label="Account" className={selectClass} value={destinationConnection} onChange={event => stageDestination(pendingSwitch.option, event.target.value)}>
           {cliGroups.find(group => group.option.id === pendingSwitch.option.id)?.accounts.map(account => <option key={account.id} value={account.id}>{accountOptionLabel(account)}</option>)}
         </select></label>
@@ -416,7 +422,12 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         {destinationLevels.length > 0 && <label className={fieldClass}><span className="text-muted-foreground">Reasoning effort</span><select data-testid={TID.MODEL_SWITCH_EFFORT} name="model-switch-effort" aria-label="Reasoning effort" className={selectClass} value={destinationEffort || ''} onChange={event => setPendingSwitch({ ...pendingSwitch, effort: event.target.value })}>
           {destinationLevels.map(level => <option key={level.id} value={level.id}>{level.label}</option>)}
         </select></label>}
-        {destination.accountModelsError && <p className="px-2.5 py-2 text-xs text-muted-foreground">{destination.accountModelsError}</p>}
+        {destination.accountModelsError && <div className="px-2.5 py-2 text-xs text-muted-foreground">
+          <p>{destination.accountModelsError}</p>
+          {destination.runtimeUnavailable && <button type="button" className="mt-1.5 inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-2 hover:opacity-80" onClick={() => { setPendingSwitch(null); setMenuOpen(false); openWorkspaceSettings('providers') }}>
+            Open Settings → AI accounts
+          </button>}
+        </div>}
       </div>}
       <p className="mb-4 text-xs leading-relaxed text-muted-foreground">{changesCLI
         ? `${pendingCLI} starts with recent messages and access to the full saved conversation. It can search older history when needed—not load it all upfront.`
@@ -449,6 +460,14 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
                 <span className="min-w-0 flex-1 truncate">{group.current ? modelLabel : `Use ${group.option.label || group.option.provider}`}</span>
                 {group.current && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
               </Menu.Item>}
+          {group.current && runtimeUnavailable && accountModelsError && <>
+            {separator}
+            <p className="px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">{accountModelsError}</p>
+            <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openWorkspaceSettings('providers') }}>
+              <Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">Open Settings → AI accounts</span>
+            </Menu.Item>
+          </>}
           {group.current && keyService && <>
             {separator}
             <Menu.Item className={rowClass} onSelect={openModels}>
@@ -465,6 +484,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         {cliGroups.map(({ option, accounts }) => <Menu.Sub key={option.id}>
           <Menu.SubTrigger data-testid={TID.CLI_OPTION} data-id={option.provider || option.id} data-selected={option.id === selectedOption.id ? 'true' : undefined} className={rowClass}>
             <span className="min-w-0 flex-1 truncate">{option.label || option.provider || option.id}</span>
+            {isProviderMissing(option.provider) && <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">Not installed</span>}
             {option.id === selectedOption.id && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </Menu.SubTrigger>
