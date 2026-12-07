@@ -146,7 +146,7 @@ it('offers Worker only on a chat with a parent, expands details and saves turnin
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
   expect(document.querySelector('[data-testid="chat-worker"]')).toBeNull()
   await act(async () => root?.unmount()); document.body.innerHTML = ''
-  view = { ...codexView('project'), worker: { on: true, parent: 'Lead' } }
+  view = { ...codexView('project'), worker: { on: true, parent: 'Lead', forward_minutes: 15 } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
   const row = document.querySelector('[data-testid="chat-worker"]') as HTMLElement
   expect(row.textContent).toContain('Lead')
