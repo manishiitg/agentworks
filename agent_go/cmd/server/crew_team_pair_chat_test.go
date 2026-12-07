@@ -684,8 +684,10 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 		RegistryVersion: 1, ProjectID: "pair-proj", OwnerID: "owner", Name: "Online project", On: true,
 		People: []crewTeamPerson{{UserID: "priya"}, {UserID: "sam"}},
 		Agents: map[string]crewTeamRegisteredAgent{
-			"team-agent-lip": {ID: "team-agent-lip", OwnerID: "owner", Tab: "lip", ChatKey: "pair-proj:chat:lip", Name: "Lip sync", Place: "server", InTeam: true},
+			"team-agent-lip":   {ID: "team-agent-lip", OwnerID: "owner", Tab: "lip", ChatKey: "pair-proj:chat:lip", Name: "Lip sync", Place: "server", InTeam: true},
+			"team-agent-quiet": {ID: "team-agent-quiet", OwnerID: "owner", Tab: "quiet", ChatKey: "pair-proj:chat:quiet", Name: "Quiet", Place: "server", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries}},
 		},
+		AgentDefaults: map[string]string{"owner": crewShareOnlyMe},
 		Pairs: map[string]crewTeamPairSession{
 			"team-agent-lip": {AgentID: "team-agent-lip", OwnerID: "owner", Scope: crewTeamAudienceChosen, People: []string{"priya"}, KeepOpen: true, StartedAt: now, LastActivityAt: now},
 		},
@@ -699,6 +701,8 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 		Projects: []crewTeamProject{{ProjectID: "pair-proj"}},
 		Agents: map[string]crewTeamRegisteredAgent{
 			"team-agent-linked": {ID: "team-agent-linked", OwnerID: crewTeamProjectMakerID("pair-proj", "owner"), Tab: "lip", ChatKey: "pair-proj:chat:lip", Name: "Lip sync", Place: "server", InTeam: true},
+			// The Team's stale copy says shared; the maker set it to Only me on the project's own record.
+			"team-agent-stale": {ID: "team-agent-stale", OwnerID: crewTeamProjectMakerID("pair-proj", "owner"), Tab: "quiet", ChatKey: "pair-proj:chat:quiet", Name: "Quiet", Place: "server", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
 		},
 	}
 	if !linked.pairAllows("team-agent-linked", "priya", now) || linked.pairViewForViewer("team-agent-linked", "priya", now) == nil {
@@ -715,5 +719,25 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 	}
 	if _, _, _, err := joinCrewTeamPairSession(t.Context(), "mac-team", "sam", "team-agent-linked"); err == nil {
 		t.Fatal("someone outside the Pair joined it from the linked Team")
+	}
+	// #6102: the project's own record decides every online agent row the Team reads. An Only me chat there is not
+	// shared through the Team's stale copy, a shared one stays shared, and the maker's Only me default for new agents
+	// is read from the project too.
+	read, err := readCrewTeam("mac-team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stale := read.Agents["team-agent-stale"]; stale.InTeam || stale.Rule.ChatShare != crewChatShareSummaries {
+		t.Fatalf("the Team's copy of an Only me online chat was read as shared: in_team=%t chat_share=%q", stale.InTeam, stale.Rule.ChatShare)
+	}
+	if !read.Agents["team-agent-linked"].InTeam {
+		t.Fatal("a shared online chat was read as Only me")
+	}
+	if got := crewTeamNewAgentDefault(read, crewTeamProjectMakerID("pair-proj", "owner")); got != crewShareOnlyMe {
+		t.Fatalf("the maker's new-agent default read from the Team is %q, want the project's Only me", got)
+	}
+	// One "here" room per chat: the Team's row and the project's row are the same room.
+	if crewChatPresenceKey("mac-team", "team-agent-linked") != crewChatPresenceKey("pair-proj", "team-agent-lip") {
+		t.Fatal("the online chat has two presence rooms")
 	}
 }

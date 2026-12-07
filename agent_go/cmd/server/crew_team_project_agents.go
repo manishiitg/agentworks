@@ -178,8 +178,18 @@ type crewTeamParsedEntry struct {
 	ok    bool
 }
 
-// readCrewTeamUnchanged is readCrewTeam for read-only scans: one stat, and a parse only when the file changed.
+// readCrewTeamUnchanged is readCrewTeam for read-only scans: one stat, and a parse only when the file changed. The
+// online projects' rows are applied on every read, as their own records change without this file changing.
 func readCrewTeamUnchanged(file, project string) (crewTeam, bool) {
+	t, ok := readCrewTeamRecordUnchanged(file, project)
+	if !ok {
+		return t, false
+	}
+	return t.withProjectRecords(), true
+}
+
+// readCrewTeamRecordUnchanged is the saved record behind readCrewTeamUnchanged, shared with every caller.
+func readCrewTeamRecordUnchanged(file, project string) (crewTeam, bool) {
 	info, err := os.Stat(file)
 	if err != nil {
 		return crewTeam{}, false
@@ -190,7 +200,7 @@ func readCrewTeamUnchanged(file, project string) (crewTeam, bool) {
 	if hit && cached.size == info.Size() && cached.mtime == info.ModTime().UnixNano() {
 		return cached.team, cached.ok
 	}
-	t, err := readCrewTeam(project)
+	t, err := readCrewTeamRecord(project)
 	entry := crewTeamParsedEntry{size: info.Size(), mtime: info.ModTime().UnixNano(), team: t, ok: err == nil}
 	crewTeamParsed.Lock()
 	crewTeamParsed.byPath[file] = entry
@@ -319,8 +329,8 @@ func crewTeamProjectAgents(ctx context.Context, t crewTeam, project, maker strin
 		}
 		onlyMe := crewTeamDefaultInTeam(nil) // a new agent in an online project starts shared with the Team (owner, 1 Dec)
 		inTeam := t.agentInTeam(member, record.ConversationKey)
-		if canonInTeam, _, hasCanon := crewServerLinkedTeamRule(project, maker, record.ConversationKey); hasCanon {
-			inTeam = canonInTeam
+		if canon, hasCanon := crewTeamProjectRecordAgent(project, maker, record.ConversationKey); hasCanon {
+			inTeam = canon.InTeam // the project's own record decides (#4940)
 		}
 		out = append(out, crewTeamAgent{initialInTeam: &onlyMe, Tab: tab, Name: name, Purpose: identity.Purpose, Examples: identity.Examples, Place: "server", ChatKey: record.ConversationKey, sessionID: record.SessionID, lastWorkedAt: crewServerChatLastWorkedAt(record.SessionID), InTeam: inTeam, Activity: activity, waitingSince: since, StatusLabel: label, PlaceLabel: crewServerAgentPlaceLabel, forkedFrom: crewTeamParentTab(project, defaultKey, identity.ForkedFrom), worker: identity.workerOn()})
 	}

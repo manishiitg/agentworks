@@ -154,6 +154,7 @@ var errCrewShareUnknown = errors.New("choose only_me or team")
 // limits (a shared agent keeps its limits), whether the chat is private before the agent is shared (Only me -> Team with a
 // private chat never shows the chat, even briefly), then sharing, then who it is shared with.
 func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crewTeamAgentRuleChange) error {
+	project, person, in.Key = crewTeamProjectRecordTarget(ctx, project, person, in.Key)
 	if in.Share != nil {
 		inTeam := true
 		switch strings.TrimSpace(*in.Share) {
@@ -227,19 +228,13 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 		externalError(w, 400, "invalid_agent", "Choose your agent and give what to change: how it is shared, who it is shared with, its purpose or its limits.")
 		return
 	}
-	targetProject := project
 	if t, err := readCrewTeam(project); err == nil {
 		person = crewTeamRuleActor(t, person, in.Key)
-		// Single source of truth (#4940): editing a server project's agent from a linked Team writes to the server
-		// project's team.json by (maker, ChatKey), then mirrors to linked Teams.
-		if onlineProject, isProject := crewTeamMemberProjectID(person); isProject {
-			if maker := crewTeamProjectMaker(person); maker != "" && crewServerProjectBuilder(onlineProject, maker) {
-				if reg, ok := t.registeredAgent(person, in.Key); ok && reg.ChatKey != "" {
-					targetProject, person, in.Key = onlineProject, maker, reg.ChatKey
-				}
-			}
-		}
 	}
+	// An online project's agent changed from a Team that includes the project is saved on the project's own record
+	// (#4940, #6102); the reply reads it back from there.
+	targetProject, person, key := crewTeamProjectRecordTarget(r.Context(), project, person, in.Key)
+	in.Key = key
 	refuse := func(err error) {
 		var setup crewTeamNeedsSetupError
 		switch {
@@ -275,9 +270,6 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 	reg := t.Agents[stored]
 	rule := reg.Rule
 	inTeam := t.agentInTeam(person, stored)
-	if !IsLocalMode() && crewLivesOnServer(targetProject) && reg.ChatKey != "" {
-		crewServerSyncLinkedTeamRule(targetProject, person, reg.ChatKey, inTeam, rule)
-	}
 	people := t.audiencePeople(rule)
 	if !IsLocalMode() && crewLivesOnServer(targetProject) {
 		people = crewServerAudiencePeople(rule)

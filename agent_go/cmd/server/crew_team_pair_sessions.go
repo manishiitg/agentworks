@@ -778,6 +778,7 @@ func mutateCrewTeamPairRequest(ctx context.Context, project, caller string, in c
 		case "request":
 			agentID := strings.TrimSpace(in.AgentID)
 			a, ok := t.Agents[agentID]
+			a = t.withProjectRecord(a) // an online project's chat is shared as its own record says (#6102)
 			if !ok || a.ID == "" || !a.InTeam || !a.Rule.chosen(caller) {
 				return false, errCrewPairNotVisible
 			}

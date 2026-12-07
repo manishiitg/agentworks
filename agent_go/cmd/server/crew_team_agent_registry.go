@@ -163,7 +163,7 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 			record, ok := current.Agents[id]
 			if !ok {
 				id = crewTeamAgentIDPrefix + uuid.NewString()
-				inTeam := crewTeamDefaultInTeam(a.initialInTeam) && current.AgentDefaults[people[i].UserID] != crewShareOnlyMe
+				inTeam := crewTeamDefaultInTeam(a.initialInTeam) && crewTeamNewAgentDefault(current, people[i].UserID) != crewShareOnlyMe
 				record = crewTeamRegisteredAgent{ID: id, OwnerID: people[i].UserID, Tab: tab, InTeam: inTeam, Rule: crewTeamDefaultRule()}
 				created = append(created, record)
 				bySource[source] = id
@@ -264,6 +264,7 @@ func updateCrewTeamRegisteredAgent(project, person, id string, change func(*crew
 	}
 	publishCrewPanelChanged(project)
 	go pushCrewTeamRecordChanged(t)
+	go crewServerNotifyLinkedTeams(project) // Teams that include this online project read its rows from here
 	return nil
 }
 

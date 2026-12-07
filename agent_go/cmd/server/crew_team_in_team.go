@@ -289,6 +289,7 @@ func crewTeamOwnAgentMatch(row crewTeamAgent, key string, main bool) string {
 // person chooses (owner, 5 Nov: Only me is per person); a server agent must be one of their chats in this Crew. A
 // person may have no shared agent at all (owner, 26 Nov).
 func setCrewTeamAgentChoice(ctx context.Context, project, person, key string, inTeam bool) error {
+	project, person, key = crewTeamProjectRecordTarget(ctx, project, person, key)
 	dir, err := crewTeamDir(project)
 	if err != nil {
 		return err

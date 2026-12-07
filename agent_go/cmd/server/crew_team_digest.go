@@ -882,6 +882,8 @@ func collectCrewTeamDigestInputs(
 	remaining := crewTeamDigestMaxTurnsTotal
 
 	for _, p := range people {
+		// Online project agents are left out: the digest reads the chat copies people's Macs sync to the server, and an
+		// online project's chats have none (#6102). Reading them needs a reader of server chats, not built yet.
 		if _, isProject := crewTeamMemberProjectID(p.UserID); isProject {
 			continue
 		}

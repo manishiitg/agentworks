@@ -181,7 +181,19 @@ func crewTeamDir(project string) (string, error) {
 	}
 	return filepath.Join(root, "team-folders", project), nil
 }
+
+// readCrewTeam is the Team record with each online project's agent row as the project's own record has it
+// (crew_team_project_record.go). Writers that save the whole record back may keep that copy; it is never read.
 func readCrewTeam(project string) (crewTeam, error) {
+	t, err := readCrewTeamRecord(project)
+	if err == nil {
+		t = t.withProjectRecords()
+	}
+	return t, err
+}
+
+// readCrewTeamRecord is team.json as saved, for the project-record reads that must not apply other records.
+func readCrewTeamRecord(project string) (crewTeam, error) {
 	dir, err := crewTeamDir(project)
 	if err != nil {
 		return crewTeam{}, err

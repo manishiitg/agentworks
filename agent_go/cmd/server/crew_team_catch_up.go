@@ -306,7 +306,7 @@ func crewTeamCatchUpOf(ctx context.Context, t crewTeam, people []crewTeamAgentsP
 	outPeople := make([]crewTeamCatchUpPerson, 0, len(selectedIDs))
 	activeCount := 0
 	for _, uid := range selectedIDs {
-		own := uid == viewer
+		own := uid == viewer || crewTeamProjectOwnedBy(t, uid, viewer) // own online agents too (#6102)
 		displayName := firstNonEmptyTrimmed(labels[uid], shareOwnerLabel(uid))
 		liveAgents := liveByOwner[uid]
 		agents := make([]crewTeamCatchUpAgent, 0, len(liveAgents))

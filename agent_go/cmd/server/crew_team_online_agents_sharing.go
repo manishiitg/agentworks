@@ -7,10 +7,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"path/filepath"
-
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
-	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
 // Sharing all of one's agents in an online project at once, and how one's new agents there start (owner, 26 Nov):
@@ -26,68 +22,66 @@ func crewTeamOnlineAgentsChoice(value string) bool {
 
 // setCrewTeamOnlineAgentsSharing saves the maker's default for new agents (newAgents) and/or shares every agent they
 // made in the online project with the whole Team or nobody (allNow); "" leaves that part as it is. It returns how many
-// agents changed.
+// agents changed. Both are saved where the project's agents are decided: the default on the project's own record (the
+// Team row of a new agent reads it there too), each agent on the project's record when it has the chat, else on the
+// Team row (#6102).
 func setCrewTeamOnlineAgentsSharing(ctx context.Context, team, project, maker, newAgents, allNow string) (int, error) {
 	if !crewTeamOnlineAgentsChoice(newAgents) || !crewTeamOnlineAgentsChoice(allNow) || newAgents == "" && allNow == "" {
 		return 0, errCrewTeamOnlineAgentsChoice
 	}
-	dir, err := crewTeamDir(team)
-	if err != nil {
-		return 0, err
-	}
-	unlock, err := wf.LockWorkspace(ctx, dir)
-	if err != nil {
-		return 0, err
-	}
-	defer unlock()
-	mu := crewTeamRecordMutex(dir)
-	mu.Lock()
-	defer mu.Unlock()
-	t, err := readCrewTeam(team)
+	t, err := readCrewTeamRecord(team)
 	if err != nil || ownerOfCrewProjectID(team) != t.OwnerID || !crewTeamProjectMakerAllowed(t, project, maker) || !crewTeamAccountActive(maker) {
+		log.Printf("[CREW_TEAM] project=%s event=online_agents_sharing online_project=%s user=%s outcome=refused reason=%q", team, project, logUsernameForUserID(maker), "not a maker in this online project and Team")
 		return 0, errCrewTeamAgentNotYours
 	}
 	owner := crewTeamProjectMakerID(project, maker)
 	// New agents start in the Team (owner, 1 Dec); only an Only me choice is saved.
-	if newAgents == crewTeamAudienceWholeTeam {
-		delete(t.AgentDefaults, owner)
-	} else if newAgents == crewShareOnlyMe {
-		if t.AgentDefaults == nil {
-			t.AgentDefaults = map[string]string{}
+	if newAgents != "" {
+		value := ""
+		if newAgents == crewShareOnlyMe {
+			value = crewShareOnlyMe
 		}
-		t.AgentDefaults[owner] = crewShareOnlyMe
+		if err = setCrewTeamProjectAgentDefault(project, maker, value); err != nil {
+			return 0, err
+		}
 	}
-	var changed []string
+	changed := 0
 	if allNow != "" {
 		share := allNow == crewTeamAudienceWholeTeam
-		for id, a := range t.Agents {
-			if a.OwnerID != owner || a.InTeam == share && (!share || a.Rule.Audience == "") {
+		for _, row := range t.Agents {
+			if row.OwnerID != owner || row.ChatKey == "" {
 				continue
 			}
-			if share && !a.InTeam && crewTeamAgentSetupMissing(a.Purpose, a.Rule.WhenOthersAsk) != "" {
+			target, person, key := team, owner, row.ID
+			current := row
+			if canon, saved := crewTeamProjectRecordAgent(project, maker, row.ChatKey); saved {
+				target, person, key, current = project, maker, canon.ID, canon
+			}
+			if current.InTeam == share && (!share || current.Rule.Audience == "") {
+				continue
+			}
+			if share && !current.InTeam && crewTeamAgentSetupMissing(current.Purpose, current.Rule.WhenOthersAsk) != "" {
 				continue // sharing needs a purpose and limits, set up in the agent's own chat (#4715)
 			}
-			a.InTeam = share
-			if share {
-				a.Rule.Audience, a.Rule.People = "", nil
+			if err := updateCrewTeamRegisteredAgent(target, person, key, func(a *crewTeamRegisteredAgent) {
+				a.InTeam = share
+				if share {
+					a.Rule.Audience, a.Rule.People = "", nil
+				}
+			}); err != nil {
+				log.Printf("[CREW_TEAM] project=%s event=online_agent_share_skipped online_project=%s agent=%s saved_on=%s reason=%q", team, project, row.ID, target, err.Error())
+				continue
 			}
-			t.Agents[id] = a
-			changed = append(changed, id)
+			changed++
+			noteCrewTeamAgentChanged(target, person, key)
 		}
 	}
-	t.Revision++
-	if err = fsutil.WriteJSONAtomic(filepath.Join(dir, "team.json"), t, 0600); err != nil {
-		return 0, err
-	}
 	publishCrewPanelChanged(team)
-	go pushCrewTeamRecordChanged(t)
-	for _, id := range changed {
-		defer noteCrewTeamAgentChanged(team, owner, id)
-	}
+	crewServerNotifyLinkedTeams(project)
 	crewMacTeamTabsCache.Delete(team + "\x00" + owner)
 	crewMacTeamTabsCache.Delete(team + "\x00" + maker)
-	log.Printf("[CREW_TEAM] project=%s event=online_agents_sharing online_project=%s user=%s new_agents=%q all_now=%q changed=%d revision=%d", team, project, logUsernameForUserID(maker), newAgents, allNow, len(changed), t.Revision)
-	return len(changed), nil
+	log.Printf("[CREW_TEAM] project=%s event=online_agents_sharing online_project=%s user=%s new_agents=%q all_now=%q changed=%d saved_on=project_record", team, project, logUsernameForUserID(maker), newAgents, allNow, changed)
+	return changed, nil
 }
 
 // handleCrewTeamOnlineAgents is POST /crew-teams/{project}/online-agents {project_id, new_agents?, all_now?}.
