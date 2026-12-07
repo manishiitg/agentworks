@@ -97,6 +97,11 @@ func logSlowJournalWriter(op, sessionID string, wait, total time.Duration) {
 		op, sessionID, wait.Milliseconds(), exec.Milliseconds(), total.Milliseconds())
 }
 
+// slowChatJournalReadThreshold: only reads at least this slow are logged; faster ones are routine (PLAT-746-2041).
+const slowChatJournalReadThreshold = 500 * time.Millisecond
+
+func slowChatJournalRead(elapsed time.Duration) bool { return elapsed >= slowChatJournalReadThreshold }
+
 // coldReadConnection keeps restart-time ownership/probe/tail reads off the
 // single writer connection too (PLAT-746). Split pool wait from query/decode
 // time so a slow first chat load can be attributed without logging content.
@@ -108,12 +113,13 @@ func (j *SQLiteEventJournal) coldReadConnection(operation, sessionID string) (*s
 		if conn != nil {
 			_ = conn.Close()
 		}
-		if elapsed := time.Since(started); elapsed >= 400*time.Millisecond {
+		if elapsed := time.Since(started); slowChatJournalRead(elapsed) {
 			log.Printf("[CHAT_JOURNAL_READ] operation=%s session=%s wait_ms=%d read_ms=%d total_ms=%d", operation, sessionID,
 				acquired.Sub(started).Milliseconds(), time.Since(acquired).Milliseconds(), elapsed.Milliseconds())
 		}
 	}
 	if err != nil {
+		log.Printf("[CHAT_JOURNAL_READ] operation=%s session=%s outcome=error reason=connection_unavailable", operation, sessionID)
 		finish()
 		return nil, nil, err
 	}

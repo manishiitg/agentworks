@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -94,6 +95,13 @@ func (api *StreamingAPI) restoreNativeCodingObservers() {
 		return
 	}
 	files, _ := filepath.Glob(filepath.Join(root, "native-records", "*.json"))
+	restored := map[string]int{}
+	// One summary line per provider per startup instead of one line per chat (13.5% of all log lines, PLAT-746-2041).
+	defer func() {
+		for _, line := range nativeRestoreSummaryLines(restored) {
+			log.Print(line)
+		}
+	}()
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
@@ -134,8 +142,23 @@ func (api *StreamingAPI) restoreNativeCodingObservers() {
 		// and they must stay answerable (or close) after a restart.
 		api.restoreQuestionsOnce(saved.SessionID)
 		go func() { o.poll(true); close(o.ready); go o.run() }()
-		log.Printf("[NATIVE_RECORD] restored session=%s provider=%s native=%s", saved.SessionID, saved.Provider, saved.NativeID)
+		restored[saved.Provider]++
 	}
+}
+
+// nativeRestoreSummaryLines gives one "[NATIVE_RECORD] event=restored" line per provider, sorted, for a startup's counts.
+// Restore failures (restore_owner_mismatch) keep their own per-chat line.
+func nativeRestoreSummaryLines(restored map[string]int) []string {
+	providers := make([]string, 0, len(restored))
+	for provider := range restored {
+		providers = append(providers, provider)
+	}
+	sort.Strings(providers)
+	lines := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		lines = append(lines, fmt.Sprintf("[NATIVE_RECORD] event=restored provider=%s sessions=%d", provider, restored[provider]))
+	}
+	return lines
 }
 
 func (api *StreamingAPI) stopNativeCodingObservers() {
