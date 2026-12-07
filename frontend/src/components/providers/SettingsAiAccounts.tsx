@@ -59,7 +59,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
   const [drawer, setDrawer] = useState<{ id: string; tab: DrawerTab; autoSignIn?: boolean; syntheticRecord?: ProviderConnection } | null>(null)
   const [companySetupOpen, setCompanySetupOpen] = useState(false)
   const [companySetupServerId, setCompanySetupServerId] = useState('')
-  const [updateSession, setUpdateSession] = useState<{ providerName: string; session: ProviderSetupSession } | null>(null)
+  const [updateSession, setUpdateSession] = useState<{ providerName: string; verb: 'Installing' | 'Updating'; session: ProviderSetupSession } | null>(null)
   const [actionError, setActionError] = useState('')
 
   const connections = useConnectedWorkStore(state => state.connections)
@@ -127,18 +127,20 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
   const startCliUpdate = async (providerId: string) => {
     setActionError('')
     const provider = providerMap.get(providerId)
+    const isInstall = provider?.runtime_available === false
     try {
       const session = await llmConfigService.startProviderSetup(providerId, 'install', 100, 24)
-      setUpdateSession({ providerName: provider ? codingProviderName(provider) : providerId, session })
+      setUpdateSession({ providerName: provider ? codingProviderName(provider) : providerId, verb: isInstall ? 'Installing' : 'Updating', session })
     } catch (err) {
-      setActionError(providerApiErrorText(err, 'Could not start CLI update.'))
+      setActionError(providerApiErrorText(err, isInstall ? 'Could not start CLI install.' : 'Could not start CLI update.'))
     }
   }
 
-  // Actionable Needs attention items (sign-in needed, plan limit reached / near limit, outdated CLI on Mac)
+  // Actionable Needs attention items (sign-in needed, plan limit reached / near limit, missing or outdated CLI on desktop)
   const attentionItems = useMemo(() => {
     const items: { key: string; tone: 'bad' | 'warn'; label: string; detail: string; action?: () => void; actionLabel?: string; note?: string }[] = []
     const seenOutdatedCli = new Set<string>()
+    const seenMissingCli = new Set<string>()
     for (const record of saved) {
       if (record.paused) continue
       const provider = providerMap.get(record.provider)
@@ -175,7 +177,25 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
         }
       }
 
-      if (onThisMac && !record.via_connection && provider?.update_status === 'unsupported' && provider.install_available && !seenOutdatedCli.has(provider.id)) {
+      if (onThisMac && provider?.runtime_available === false && !seenMissingCli.has(provider.id)) {
+        seenMissingCli.add(provider.id)
+        const hasRemoteAccount = saved.some(other => !other.paused && other.provider === provider.id && other.via_connection)
+        items.push({
+          key: `missing-cli:${provider.id}`,
+          tone: 'warn',
+          label: codingProviderName(provider),
+          detail: hasRemoteAccount
+            ? `not installed on ${machine.thisComputer} (works in online projects; install locally for local projects)`
+            : `not installed on ${machine.thisComputer}`,
+          ...(provider.install_available
+            ? { action: () => void startCliUpdate(provider.id), actionLabel: 'Install now' }
+            : provider.install_command
+              ? { action: () => setSetup(provider.id), actionLabel: 'View install steps' }
+              : { note: hasRemoteAccount ? 'Use an online/server project' : `Not available on ${machine.thisComputer}` }),
+        })
+      }
+
+      if (onThisMac && !record.via_connection && provider?.runtime_available !== false && provider?.update_status === 'unsupported' && provider.install_available && !seenOutdatedCli.has(provider.id)) {
         seenOutdatedCli.add(provider.id)
         items.push({
           key: `cli:${provider.id}`,
@@ -188,7 +208,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
       }
     }
     return items
-  }, [saved, providerMap, limitsFor, onThisMac])
+  }, [saved, providerMap, limitsFor, onThisMac, machine.thisComputer])
 
   const healthChecked = useMemo(() => healthPlaces.some(place => Boolean(limitsMap.get(place.id)?.accounts)), [healthPlaces, limitsMap])
   const failedPlaces = useMemo(
@@ -198,7 +218,14 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
 
   const grouped = useMemo(() => {
     const groups: { key: GroupKey; title: string; subtitle: string; rows: ProviderConnection[] }[] = [
-      { key: 'company', title: 'Company accounts', subtitle: 'Runs on the server · shared with the team', rows: [] },
+      {
+        key: 'company',
+        title: 'Company accounts',
+        subtitle: onThisMac
+          ? 'Shared by your company server · ready online (local projects need the CLI)'
+          : 'Runs on the server · shared with the team',
+        rows: [],
+      },
       { key: 'own', title: onThisMac ? 'Your server accounts' : 'Your accounts', subtitle: 'Runs on the server · works while laptop is off', rows: [] },
       { key: 'mac', title: machine.ThisComputer, subtitle: 'Runs on your computer with local files · separate login per account', rows: [] },
     ]
@@ -244,7 +271,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
     </div>
   )
 
-  const renderStatusCell = (record: ProviderConnection, view?: AccountLimitsView) => {
+  const renderStatusCell = (record: ProviderConnection, view?: AccountLimitsView, provider?: ProviderManifestEntry) => {
     if (record.paused) {
       return <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground"><span className="h-1.5 w-1.5 rounded-full bg-current" />Paused</span>
     }
@@ -253,6 +280,19 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
     }
     if (view?.sign_in?.needed) {
       return <span className="inline-flex items-center gap-1.5 rounded-full bg-destructive/10 px-2.5 py-0.5 text-xs font-medium text-destructive"><span className="h-1.5 w-1.5 rounded-full bg-current" />Sign-in needed</span>
+    }
+    if (onThisMac && provider?.runtime_available === false) {
+      return (
+        <div className="flex flex-col items-start gap-0.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-current" />
+            {record.via_connection ? 'Online only' : 'CLI not installed'}
+          </span>
+          <span className="text-[11px] text-muted-foreground">
+            {record.via_connection ? `Install CLI for ${machine.thisComputer}` : `Not on ${machine.thisComputer}`}
+          </span>
+        </div>
+      )
     }
     const health = view ? accountHealthOf(view) : null
     const windows = view?.snapshot?.windows ?? []
@@ -326,7 +366,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
       {updateSession && (
         <div className="rounded-xl border border-border bg-card p-4">
           <div className="mb-2 flex items-center justify-between">
-            <p className="text-sm font-semibold">Updating {updateSession.providerName}</p>
+            <p className="text-sm font-semibold">{updateSession.verb} {updateSession.providerName}</p>
             <button type="button" onClick={() => setUpdateSession(null)} className="rounded p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
           </div>
           <GuidedProviderTerminal
@@ -437,15 +477,18 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                       onThisMac && !record.via_connection && provider?.installed_version ? `v${provider.installed_version}` : '',
                     ].filter(Boolean)
 
+                    const cliMissing = onThisMac && provider?.runtime_available === false
                     const accountStatus = record.paused
                       ? 'paused'
                       : record.configured === false
                         ? 'setup-needed'
                         : view?.sign_in?.needed
                           ? 'sign-in-needed'
-                          : view?.snapshot?.windows?.some(win => win.used_percent >= 100)
-                            ? 'limit-reached'
-                            : 'ready'
+                          : cliMissing
+                            ? 'cli-missing'
+                            : view?.snapshot?.windows?.some(win => win.used_percent >= 100)
+                              ? 'limit-reached'
+                              : 'ready'
 
                     return (
                       <li
@@ -467,7 +510,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                           </div>
                           <p className="truncate text-xs text-muted-foreground">{subtitleParts.join(' · ')}</p>
                         </div>
-                        <div className="col-start-2 sm:col-start-auto">{renderStatusCell(record, view)}</div>
+                        <div className="col-start-2 sm:col-start-auto">{renderStatusCell(record, view, provider)}</div>
                         <div className="col-start-2 text-xs text-muted-foreground sm:col-start-auto">{accountWhoLabel(record, onThisMac)}</div>
                         <div className="col-start-3 row-start-1 text-right sm:col-start-auto sm:row-start-auto">
                           <Button size="sm" variant="outline" onClick={() => setDrawer({ id: record.id, tab: 'overview' })}>
@@ -556,7 +599,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                 </button>
               </div>
               <p className="mt-1 mb-3 text-xs text-muted-foreground">
-                Pick a server and provider to sign in, enable Mac app sharing, or configure who can use it (admins only).
+                Pick a server and provider to sign in, enable desktop app sharing, or configure who can use it (admins only).
               </p>
               {remoteServers.length > 1 && (
                 <label className="mb-3 block space-y-1 text-xs">

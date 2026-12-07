@@ -27,6 +27,7 @@ import {
   type ServerLoginState,
 } from '../../services/llm-config-api'
 import { formatTokens } from '../../utils/formatTokens'
+import { desktopLabels } from '../../utils/desktopPlatform'
 import { SharedAccountUsageLine } from './SharedTokenUsageNotice'
 import { AccountHealthLine } from './AccountHealth'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
@@ -160,6 +161,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
   const [notice, setNotice] = useState<{ id: string; text: string; signInUrl?: string } | null>(null)
   // Connected servers, when this page shows the Mac app's own accounts: each own account can also be added there.
   const onThisMac = window.electronAPI?.getDesktopConnection?.() === 'local'
+  const machine = desktopLabels()
   const servers = useConnectedWorkStore(state => state.connections).filter(connection => connection.id !== 'local')
   useEffect(() => { if (onThisMac && manage && !directory) void useConnectedWorkStore.getState().refresh() }, [onThisMac, manage, directory])
   // Where each of your accounts stands on each connected server: ready, needs sign-in, or not there yet.
@@ -444,7 +446,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
     setBusy(true); setError(null)
     try {
       const result = await llmConfigService.moveLoginToServer(record.id, target.id)
-      setNotice({ id: record.id, text: `Moved to ${target.name}${result.signed_in_as ? ` (${result.signed_in_as})` : ''}. It now works on this Mac and for your online agents.` })
+      setNotice({ id: record.id, text: `Moved to ${target.name}${result.signed_in_as ? ` (${result.signed_in_as})` : ''}. It now works on ${machine.thisComputer} and for your online agents.` })
       changed()
     } catch (moveError) { setError(providerApiErrorText(moveError, 'Could not move the login.')) }
     finally { setBusy(false) }
@@ -486,7 +488,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
               <span className="text-amber-600 dark:text-amber-400">Different login: {account.server_login}</span>
               <button type="button" disabled={busy} className="font-medium text-violet-600 hover:underline disabled:opacity-50 dark:text-violet-400" onClick={() => signInOnServer(record, server, account)}>Sign in again</button>
             </>}
-            {(state === 'missing' || state === 'sign_in') && canMoveToServer(record) && <button type="button" disabled={busy} title="Moves this login to the server: it then works on this Mac and for your online agents, with no second sign-in" className="font-medium text-violet-600 hover:underline disabled:opacity-50 dark:text-violet-400" onClick={() => void moveToServer(record, server)}>Move login here</button>}
+            {(state === 'missing' || state === 'sign_in') && canMoveToServer(record) && <button type="button" disabled={busy} title={`Moves this login to the server: it then works on ${machine.thisComputer} and for your online agents, with no second sign-in`} className="font-medium text-violet-600 hover:underline disabled:opacity-50 dark:text-violet-400" onClick={() => void moveToServer(record, server)}>Move login here</button>}
             {state === 'missing' && !canMoveToServer(record) && <button type="button" disabled={busy} className="font-medium text-primary hover:underline disabled:opacity-50" onClick={() => isKeyAccount(record) ? void addToServer(record, server) : openAddOn(server)}>Add</button>}
             {state === 'loading' && <span className="text-gray-400">…</span>}
             {state === 'unavailable' && <span className="text-gray-400">Status unknown</span>}
@@ -528,7 +530,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
     const canManage = own || record.can_manage === true
     let detail: string
     const keyService = byokServiceOf(record)
-    if (own && record.auth_method === 'server_login') detail = 'Signed in on this server · your Mac and your online agents use it'
+    if (own && record.auth_method === 'server_login') detail = `Signed in on this server · ${machine.yourComputer} and your online agents use it`
     else if (own) detail = `${keyService ? `${keyService.label} · ` : ''}${sharingSummary(record.sharing)}`
     else if (relation === 'admin_view') detail = otherAccountDetail(record, sharingSummary(record.sharing))
     else detail = `Shared by ${record.owner_name || 'another person'}`
@@ -587,7 +589,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
     <div className="mt-3 border-t border-gray-100 pt-3 pl-11 text-xs dark:border-gray-800">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="font-medium text-gray-800 dark:text-gray-200">Use from the Mac app</p>
+          <p className="font-medium text-foreground">Use from the desktop app</p>
           <p className="mt-0.5 text-gray-500 dark:text-gray-400">{macApp.signed_in_as
             ? <>On · {macApp.signed_in_as}{provider === 'cursor-cli' && <> · shares this account's Cursor privacy settings</>}</>
             : <>Off</>}</p>
@@ -618,7 +620,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
           <div className="flex min-w-0 items-start gap-3">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"><ShieldCheck className="h-4 w-4" /></div>
             <div className="min-w-0">
-              <span className="text-sm font-medium text-gray-900 dark:text-gray-100">{onThisMac ? directory ? 'This Mac' : `${providerLabel || provider} on this Mac` : ADMIN_MANAGED_ACCOUNT_LABEL}</span>
+              <span className="text-sm font-medium text-foreground">{onThisMac ? directory ? machine.ThisComputer : `${providerLabel || provider} on ${machine.thisComputer}` : ADMIN_MANAGED_ACCOUNT_LABEL}</span>
               {statusLine(record) || (record.identity && <p className="mt-0.5 text-xs text-gray-600 dark:text-gray-300">Signed in as {record.identity}</p>)}
               {/* On a personal Mac nobody else uses it: who may use it and per-person limits only matter on a server. */}
               {!onThisMac && <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">
@@ -639,7 +641,7 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
           {!disabled && record.can_manage && (
             <div className="flex flex-wrap items-center gap-1">
               {needsSignIn(record) && <button disabled={busy} type="button" className={secondaryButtonClass} onClick={() => setConfirmSharedLogin(record)}><LogIn className="h-3.5 w-3.5" /> Sign in</button>}
-              <ActionsMenu label={onThisMac ? `More for ${providerLabel || provider} on this Mac` : 'More for the admin-managed account'} disabled={busy} items={[
+              <ActionsMenu label={onThisMac ? `More for ${providerLabel || provider} on ${machine.thisComputer}` : 'More for the admin-managed account'} disabled={busy} items={[
                 ...terminalItem(record),
                 ...(onThisMac ? [] : checkItem(record)),
                 ...(!needsSignIn(record) ? [{ label: 'Sign in with another login', onSelect: () => setConfirmSharedLogin(record) }] : []),
@@ -718,13 +720,13 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
   const whereServers = onThisMac && manage && !editingId && provider !== 'pi-cli' ? servers : []
   const addServer = whereServers.find(item => item.id === addWhere)
   const whereChoice = whereServers.length > 0 && <div className="space-y-1.5"><p className="text-xs font-medium text-foreground">Where</p>
-    <Segmented label="Where" value={addServer ? addServer.id : 'local'} options={[{ value: 'local', label: 'This Mac' }, ...whereServers.map(item => ({ value: item.id, label: item.name }))]} onChange={setAddWhere} disabled={busy} /></div>
-  // This Mac's own account to reuse there: Codex moves its login (one copy, used by both); a key is copied.
+    <Segmented label="Where" value={addServer ? addServer.id : 'local'} options={[{ value: 'local', label: machine.ThisComputer }, ...whereServers.map(item => ({ value: item.id, label: item.name }))]} onChange={setAddWhere} disabled={busy} /></div>
+  // This computer's own account to reuse there: Codex moves its login (one copy, used by both); a key is copied.
   const macCopyFor = (target: DesktopConnection) => {
     const login = [server, ...own].find(record => record && record.can_manage && canMoveToServer(record))
-    if (login) return { label: "Use this Mac's login", note: `Moves this Mac's ${providerLabel || provider} login to ${target.name}. The Mac then uses it through ${target.name}, so there is one login and no second sign-in. It is added for you only.`, run: () => moveToServer(login, target) }
+    if (login) return { label: `Use ${machine.thisComputer}'s login`, note: `Moves ${machine.thisComputer}'s ${providerLabel || provider} login to ${target.name}. ${machine.ThisComputer} then uses it through ${target.name}, so there is one login and no second sign-in. It is added for you only.`, run: () => moveToServer(login, target) }
     const key = own.find(record => record.can_manage && record.auth_method !== 'cli_login' && record.auth_method !== 'server_login')
-    if (key) return { label: "Use this Mac's key", note: `Copies the key of "${key.display_name}" to ${target.name} as your account there, for you only. Change who can use it there afterwards.`, run: () => addToServer(key, target) }
+    if (key) return { label: `Use ${machine.thisComputer}'s key`, note: `Copies the key of "${key.display_name}" to ${target.name} as your account there, for you only. Change who can use it there afterwards.`, run: () => addToServer(key, target) }
     return undefined
   }
   const addForm = keySetup || adding && (
@@ -737,8 +739,8 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
       {addServer ? <AddOnServerForm key={addServer.id} server={addServer} provider={provider} providerLabel={providerLabel || provider} macCopy={macCopyFor(addServer)}
         onSaved={() => { setAdding(false); setAddWhere('local'); setServerAccountsVersion(value => value + 1); void loadOnServer(addServer.id); setNotice(null) }} onCancel={cancel} /> : <>
       <label className="block text-xs font-medium text-gray-700 dark:text-gray-300">Account name<input required maxLength={120} placeholder="e.g. Personal account" value={name} onChange={event => setName(event.target.value)} className={inputClass} /></label>
-      {!editingId && BROWSER_LOGIN_PROVIDERS.has(provider) && <label className="block text-xs font-medium text-foreground">Authentication<select value={authMethod} onChange={event => { setAuthMethod(event.target.value); setCredential('') }} className={inputClass}>{serverLoginChoice && <option value="server_login">Sign in once on this server (works on your Mac and online)</option>}<option value="cli_login">{serverLoginChoice ? 'Browser login on this server only' : 'Browser login (sign in with your own account)'}</option><option value="api_key">API key</option></select></label>}
-      {authMethod === 'server_login' && <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">You sign in once with a link and a code. This server keeps the login: your online agents use it, and so does the Mac app when it is connected here. Uses your own plan, not API billing. Only you can use it.</p>}
+      {!editingId && BROWSER_LOGIN_PROVIDERS.has(provider) && <label className="block text-xs font-medium text-foreground">Authentication<select value={authMethod} onChange={event => { setAuthMethod(event.target.value); setCredential('') }} className={inputClass}>{serverLoginChoice && <option value="server_login">Sign in once on this server (works on {machine.yourComputer} and online)</option>}<option value="cli_login">{serverLoginChoice ? 'Browser login on this server only' : 'Browser login (sign in with your own account)'}</option><option value="api_key">API key</option></select></label>}
+      {authMethod === 'server_login' && <p className="text-xs leading-5 text-muted-foreground">You sign in once with a link and a code. This server keeps the login: your online agents use it, and so does the desktop app when it is connected here. Uses your own plan, not API billing. Only you can use it.</p>}
       {authMethod !== 'cli_login' && authMethod !== 'server_login' && <label className="block text-xs font-medium text-gray-700 dark:text-gray-300">{provider === 'claude-code' ? 'Claude Code OAuth token' : 'API key'}<input required={!editingId} type="password" placeholder={editingId ? 'Leave blank to keep current credential' : 'Paste your credential'} autoComplete="new-password" value={credential} onChange={event => setCredential(event.target.value)} className={inputClass} /></label>}
       {provider === 'claude-code' && authMethod !== 'cli_login' && <p className="text-xs leading-5 text-gray-500 dark:text-gray-400">Generate a token with <code className="rounded bg-gray-100 px-1 py-0.5 dark:bg-gray-800">claude setup-token</code> for the account you want to add.</p>}
       {provider === 'pi-cli' && !editingId && <label className="block text-xs font-medium text-gray-700 dark:text-gray-300">Pi provider ID<input required value={underlyingProvider} onChange={event => setUnderlyingProvider(event.target.value)} className={inputClass} /></label>}
@@ -775,9 +777,9 @@ export default function ProviderAccounts({ provider, providerLabel, selectedId, 
           <div className="min-w-0">
             <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{record.display_name}</p>
             {own
-              ? <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">Your own login, kept on {server}. Works on this Mac and for your online agents. Sign it out or remove it on {server}.</p>
+              ? <p className="mt-0.5 text-xs text-muted-foreground">Your own login, kept on {server}. Works on {machine.thisComputer} and for your online agents. Sign it out or remove it on {server}.</p>
               : <>
-                <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">Runs on this Mac with {server}'s login. {server}'s limits apply and the usage counts there.</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">Runs on {machine.thisComputer} with {server}'s login. {server}'s limits apply and the usage counts there.</p>
                 {record.via_connection && <AccountHealthLine place={record.via_connection} provider={provider} accountId={`global:${provider}`} />}
                 {record.via_connection && <SharedAccountUsageLine provider={provider} serverConnection={record.via_connection} />}
                 <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">Models: {allowedModelsText(record.allowed_models)}</p>

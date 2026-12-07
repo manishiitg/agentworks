@@ -13,6 +13,7 @@ import { allowedModelsSummary, allowedModelsText } from '../../utils/allowedMode
 import { parseTokenAmount } from '../../utils/tokenLimits'
 import { formatTokens } from '../../utils/formatTokens'
 import { codingProviderName } from '../../utils/codingProviderName'
+import { desktopLabels, desktopPlatform } from '../../utils/desktopPlatform'
 import { desktopRequest, type DesktopConnection } from '../../services/desktopConnections'
 import { serverAccounts } from '../../services/serverAccounts'
 import {
@@ -56,9 +57,9 @@ const usd = (value: number) => `$${value.toFixed(value < 100 ? 2 : 0)}`
 
 export function accountDisplayName(record: ProviderConnection, provider?: ProviderManifestEntry, onThisMac = false): string {
   const rel = accountRelation(record)
-  if (rel === 'server') {
+  if (rel === 'server' && !record.via_connection) {
     const base = provider ? codingProviderName(provider) : record.provider
-    return onThisMac ? `${base} (This Mac)` : base
+    return onThisMac ? `${base} (${desktopLabels().ThisComputer})` : base
   }
   return record.display_name || (provider ? codingProviderName(provider) : record.provider)
 }
@@ -111,6 +112,8 @@ export default function AccountManageDrawer({
   onChanged,
   onStartCliUpdate,
 }: AccountManageDrawerProps) {
+  const machine = desktopLabels()
+  const platform = desktopPlatform()
   const rel = accountRelation(record)
   const isServer = rel === 'server'
   const isOwn = rel === 'own'
@@ -387,7 +390,7 @@ export default function AccountManageDrawer({
       onChanged({ refreshRemote: isViaServer })
       if (result.env_managed) {
         setConfirmDisconnect(false)
-        setNotice(`Signed out and turned off Mac app sharing${viaServer ? ` on ${viaServer.name}` : ''}. Note: a key is still set in the server's .env file.`)
+        setNotice(`Signed out and turned off desktop app sharing${viaServer ? ` on ${viaServer.name}` : ''}. Note: a key is still set in the server's .env file.`)
         if (isViaServer) setRemoteReloadKey(v => v + 1)
         await runCheck(false)
         setBusy(false)
@@ -543,7 +546,7 @@ export default function AccountManageDrawer({
     try {
       await serverAccounts(server.id).add({
         provider: record.provider,
-        display_name: `${providerLabel} (from my Mac)`,
+        display_name: `${providerLabel} (from my ${machine.shortName})`,
         credential: token,
         sharing: { mode: 'private' },
       })
@@ -560,7 +563,7 @@ export default function AccountManageDrawer({
     try {
       if (move) {
         await llmConfigService.moveLoginToServer(record.id, server.id)
-        setNotice(`Moved login to ${server.name}. Your Mac and online agents now share it.`)
+        setNotice(`Moved login to ${server.name}. Your ${machine.shortName} and online agents now share it.`)
       } else {
         const result = await desktopRequest<{ status?: string; account_id?: string }>(
           `/${encodeURIComponent(server.id)}/provider-accounts`,
@@ -597,7 +600,7 @@ export default function AccountManageDrawer({
         }
       }
     } catch (err) {
-      setError(providerApiErrorText(err, 'Could not update Mac app sharing.'))
+      setError(providerApiErrorText(err, 'Could not update desktop app sharing.'))
     } finally { setBusy(false) }
   }
 
@@ -700,7 +703,14 @@ export default function AccountManageDrawer({
                     <dt className="text-muted-foreground">Endpoint</dt>
                     <dd className="break-all font-mono text-[11px]">{effectiveRecord.base_url}</dd>
                   </>}
-                  {onThisMac && !isViaServer && provider?.installed_version && <>
+                  {onThisMac && provider?.runtime_available === false ? <>
+                    <dt className="text-muted-foreground">Local CLI</dt>
+                    <dd>
+                      <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                        Not installed on {machine.thisComputer}
+                      </span>
+                    </dd>
+                  </> : onThisMac && !isViaServer && provider?.installed_version ? <>
                     <dt className="text-muted-foreground">Local CLI</dt>
                     <dd className="flex flex-wrap items-center gap-2">
                       <span>v{provider.installed_version}</span>
@@ -719,7 +729,7 @@ export default function AccountManageDrawer({
                         <span className="text-muted-foreground">· Up to date</span>
                       )}
                     </dd>
-                  </>}
+                  </> : null}
                 </dl>
 
                 {isViaServer && viaServer && (
@@ -745,14 +755,47 @@ export default function AccountManageDrawer({
                     ) : canManage ? (
                       <p className="text-muted-foreground">
                         {record.own_on_server
-                          ? `Your own login kept on ${viaServer.name}. Changes apply there and sync to this Mac.`
-                          : `Changes here update the company ${providerLabel} account on ${viaServer.name} and sync to this Mac.`}
+                          ? `Your own login kept on ${viaServer.name}. Changes apply there and sync to ${machine.thisComputer}.`
+                          : `Changes here update the company ${providerLabel} account on ${viaServer.name} and sync to ${machine.thisComputer}.`}
                       </p>
                     ) : (
                       <p className="text-muted-foreground">
                         {record.own_on_server
-                          ? 'Your own login kept on that server. Both this Mac and your online agents use it.'
-                          : `A company account lent to this Mac from ${viaServer.name}. Only an admin on ${viaServer.name} can change it.`}
+                          ? `Your own login kept on that server. Both ${machine.thisComputer} and your online agents use it.`
+                          : `A company account lent to ${machine.thisComputer} from ${viaServer.name}. Only an admin on ${viaServer.name} can change it.`}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {onThisMac && provider?.runtime_available === false && (
+                  <div className="space-y-2 rounded-xl border border-warning/30 bg-warning/10 p-3.5 text-xs">
+                    <p className="font-semibold text-foreground">{providerLabel} is not installed on {machine.thisComputer}</p>
+                    <p className="text-muted-foreground">
+                      {isViaServer
+                        ? `This account works in online/server projects. To use it in projects on ${machine.thisComputer}, install ${providerLabel} locally.`
+                        : `Install ${providerLabel} on ${machine.thisComputer} before starting chats with this account.`}
+                    </p>
+                    {provider.install_available && onStartCliUpdate ? (
+                      <button
+                        type="button"
+                        onClick={() => onStartCliUpdate(record.provider)}
+                        className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                      >
+                        Install {providerLabel}
+                      </button>
+                    ) : provider.install_command ? (
+                      <div className="space-y-1.5">
+                        <p className="text-muted-foreground">
+                          Run this command in {platform === 'win32' ? 'PowerShell' : 'your terminal'}, then refresh AI accounts:
+                        </p>
+                        <pre className="overflow-x-auto rounded-md border border-border bg-muted px-2.5 py-2 font-mono text-[11px] text-foreground select-all">
+                          <code>{provider.install_command}</code>
+                        </pre>
+                      </div>
+                    ) : (
+                      <p className="text-muted-foreground">
+                        {providerLabel} does not have a native installer for {machine.thisComputer} yet. Use it from an online/server project.
                       </p>
                     )}
                   </div>
@@ -929,7 +972,7 @@ export default function AccountManageDrawer({
                       {isClaudeSetupToken ? (
                         <>
                           <p className="text-muted-foreground">
-                            Run this in Terminal, paste the token below, and pick a server — uses your Claude plan, no browser sign-in needed on the server, and your Mac stays signed in.
+                            Run this in {platform === 'win32' ? 'PowerShell' : 'Terminal'}, paste the token below, and pick a server — uses your Claude plan, no browser sign-in needed on the server, and {machine.yourComputer} stays signed in.
                           </p>
                           <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-[11px]">
                             <code>claude setup-token</code>
@@ -1012,7 +1055,7 @@ export default function AccountManageDrawer({
                         <>
                           <p className="text-muted-foreground">
                             {canMove
-                              ? 'Move this login to a connected server so your Mac and online agents share one login.'
+                              ? `Move this login to a connected server so ${machine.yourComputer} and online agents share one login.`
                               : 'Add this account to one of your connected servers so online agents can use it too.'}
                           </p>
                           <div className="flex flex-wrap gap-2">
@@ -1036,21 +1079,21 @@ export default function AccountManageDrawer({
 
                 {!effectiveOnThisMac && effectiveIsServer && canManage && macApp?.available && (
                   <div className="space-y-2 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
-                    <p className="font-semibold">Mac app sharing</p>
+                    <p className="font-semibold">Desktop app sharing</p>
                     <p className="text-muted-foreground">
                       {macApp.signed_in_as
-                        ? `People on the Mac app can use this company account (signed in as ${macApp.signed_in_as}).`
-                        : 'Let people use this company account from the AgentWorks Mac app.'}
+                        ? `People on the desktop app can use this company account (signed in as ${macApp.signed_in_as}).`
+                        : 'Let people use this company account from the AgentWorks desktop app.'}
                     </p>
                     <div className="flex flex-wrap gap-2">
                       {!macApp.signed_in_as && (
                         <button type="button" disabled={busy} onClick={() => void changeMacApp('sign_in')} className="rounded-lg border border-border bg-card px-2.5 py-1.5 font-medium hover:bg-muted">
-                          Enable for Mac app
+                          Enable for desktop app
                         </button>
                       )}
                       {macApp.signed_in_as && (
                         <button type="button" disabled={busy} onClick={() => void changeMacApp('sign_out')} className="rounded-lg border border-border bg-card px-2.5 py-1.5 font-medium hover:bg-muted">
-                          Turn off Mac app sharing
+                          Turn off desktop app sharing
                         </button>
                       )}
                     </div>
@@ -1081,7 +1124,7 @@ export default function AccountManageDrawer({
                   <div className="space-y-2 rounded-xl border border-destructive/25 bg-destructive/5 p-3.5 text-xs">
                     <p className="font-semibold text-destructive">Disconnect company account</p>
                     <p className="text-muted-foreground">
-                      Signs out the company {providerLabel} login{viaServer ? ` on ${viaServer.name}` : ''}, clears any saved admin key, and turns off Mac app sharing. Chats using it will stop until an admin signs in again.
+                      Signs out the company {providerLabel} login{viaServer ? ` on ${viaServer.name}` : ''}, clears any saved admin key, and turns off desktop app sharing. Chats using it will stop until an admin signs in again.
                     </p>
                     {!confirmDisconnect ? (
                       <button type="button" disabled={busy} onClick={() => setConfirmDisconnect(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-destructive/40 px-2.5 py-1.5 font-medium text-destructive hover:bg-destructive/10">
@@ -1102,7 +1145,7 @@ export default function AccountManageDrawer({
                   <div className="space-y-2 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
                     <p className="font-semibold">Share as company account</p>
                     <p className="text-muted-foreground">
-                      Move this {providerLabel} login to the company account{viaServer ? ` on ${viaServer.name}` : ''} and turn on Mac app sharing. You can then choose which teammates may use it under People and set token limits. Your personal server copy is removed.
+                      Move this {providerLabel} login to the company account{viaServer ? ` on ${viaServer.name}` : ''} and turn on desktop app sharing. You can then choose which teammates may use it under People and set token limits. Your personal server copy is removed.
                     </p>
                     {!confirmPromote ? (
                       <button type="button" disabled={busy} onClick={() => setConfirmPromote(true)} className="rounded-lg border border-border bg-card px-2.5 py-1.5 font-medium hover:bg-muted disabled:opacity-50">
