@@ -5,7 +5,7 @@ import { readDocument, shownMode, shownTheme, useAppearanceStore } from '../../s
 import { ChatComposerCard, ChatComposerControls, ChatComposerSendButton, ChatComposerTextarea } from '../chat/ChatComposer'
 import { LoadingIndicator } from '../ui/LoadingIndicator'
 import SyntaxHighlightedCode from '../ui/SyntaxHighlightedCode'
-import { sidebarAgentRowClass } from '../workspace/sidebarAgentLayout'
+import { sidebarAgentRowClass, sidebarSelectedRowClass } from '../workspace/sidebarAgentLayout'
 import { AgentMark } from '../chat/AgentIcon'
 import { AppearanceLayer } from './AppearanceDecorations'
 import { AppearanceImage } from './AppearanceImage'
@@ -63,8 +63,9 @@ function ToolCard({ name, state }: { name: string; state: 'running' | 'ok' | 'er
 
 function AgentRow({ name, selected, state }: { name: string; selected?: boolean; state: 'running' | 'waiting' | 'quiet' }) {
   return <div data-theme-row="agent" data-theme-agent-state={state} data-theme-agent-selected={selected ? 'true' : 'false'} className="group relative rounded-md">
-    <div role="listitem" aria-current={selected ? 'page' : undefined} className={`${sidebarAgentRowClass} gap-2 ${selected ? 'bg-foreground/[0.06] font-medium text-foreground' : 'text-muted-foreground'}`}>
+    <div role="listitem" aria-current={selected ? 'page' : undefined} className={`${sidebarAgentRowClass} gap-2 ${selected ? sidebarSelectedRowClass : 'text-muted-foreground'}`}>
       <span className="block min-w-0 flex-1 truncate">{name}</span>
+      {selected && <span aria-hidden="true" data-sidebar-active-bar="active" className="pointer-events-none absolute inset-y-1.5 left-[1px] w-[2.5px] rounded-full bg-primary" />}
       <AgentMark state={state === 'quiet' ? null : state} dot />
     </div>
   </div>

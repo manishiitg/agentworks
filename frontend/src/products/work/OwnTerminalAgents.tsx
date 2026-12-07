@@ -8,7 +8,7 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
-import { sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarAgentRowClass } from '../../components/workspace/sidebarAgentLayout'
+import { sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarAgentRowClass, sidebarSelectedRowClass } from '../../components/workspace/sidebarAgentLayout'
 
 export type OwnTerminalAgent = { activity?:'Working'|'Waiting for you'|'Idle'|'Offline'; in_team?:boolean; id: string; name: string; provider: string; provider_name: string; app?: 'desktop'; address: string; online: boolean; presence: string }
 
@@ -89,7 +89,8 @@ export function OwnTerminalAgents({ projectId, connection = getRawActiveWorkspac
   const onlineAgents = current.agents.filter(item => !isOfflineTerminalAgent(item))
   const offlineAgents = current.agents.filter(isOfflineTerminalAgent)
   const offlineOpen = showOffline || offlineAgents.some(item => item.id === selected)
-  const renderAgent = (item: OwnTerminalAgent) => <button key={item.id} type="button" role="listitem" data-theme-row="agent" data-theme-agent-state={item.activity === 'Working' ? 'running' : item.activity === 'Waiting for you' ? 'waiting' : 'quiet'} data-theme-agent-selected={selected === item.id ? 'true' : 'false'} aria-current={selected===item.id?'page':undefined} title={`${item.name} · ${item.provider_name}${item.app === 'desktop' ? ' (desktop app)' : ''} · ${item.activity || 'Status unavailable'}${item.presence === 'Terminal closed' ? ' · Terminal closed' : ''}`} onClick={() => openTerminalConversation(projectId, current.target, item, true)} className={`group ${sidebarAgentRowClass} gap-1.5 hover:bg-muted hover:text-foreground ${selected===item.id?'bg-foreground/[0.06] font-medium text-foreground':'text-muted-foreground'}`}>
+  const renderAgent = (item: OwnTerminalAgent) => <button key={item.id} type="button" role="listitem" data-theme-row="agent" data-theme-agent-state={item.activity === 'Working' ? 'running' : item.activity === 'Waiting for you' ? 'waiting' : 'quiet'} data-theme-agent-selected={selected === item.id ? 'true' : 'false'} aria-current={selected===item.id?'page':undefined} title={`${item.name} · ${item.provider_name}${item.app === 'desktop' ? ' (desktop app)' : ''} · ${item.activity || 'Status unavailable'}${item.presence === 'Terminal closed' ? ' · Terminal closed' : ''}`} onClick={() => openTerminalConversation(projectId, current.target, item, true)} className={`group ${sidebarAgentRowClass} gap-1.5 ${selected===item.id?sidebarSelectedRowClass:'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+    {selected===item.id&&<span aria-hidden="true" data-sidebar-active-bar="active" className="pointer-events-none absolute inset-y-1.5 left-[1px] w-[2.5px] rounded-full bg-primary" />}
     {item.app === 'desktop' ? <Monitor aria-label="Claude desktop app" className="h-3.5 w-3.5 shrink-0" /> : <Terminal aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}<span className="min-w-0 flex-1 truncate">{item.name}</span><AgentInTeamMark on={item.in_team} /><AgentMark state={item.activity==='Working'?'running':item.activity==='Waiting for you'?'waiting':null} dot/>
     <img src={`/provider-icons/${item.provider === 'codex-cli' ? 'codex.png' : 'claude.ico'}`} alt={item.provider_name} title={item.provider_name} className="h-3.5 w-3.5 shrink-0 object-contain" />
     <span className="shrink-0 text-[11px]">{item.activity || 'Status unavailable'}</span>

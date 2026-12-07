@@ -247,12 +247,13 @@ export function SidebarThreadsView({
     const team = teamByProject[item.projectId]
     const rawSetup = team ? agentSetupForTab(team, item.chat.conversation_key, !!item.chat.is_default_agent, item.chat.can_write !== false) : undefined
     const setup = rawSetup ? { ...rawSetup, reach: '' as const } : undefined
-    return <div key={item.id} {...agentRowThemeProps(item.status === 'idle' ? null : item.status, isActive)} className={`group/thread flex items-start gap-0.5 rounded-lg py-0.5 ${isActive ? 'bg-foreground/[0.06]' : 'hover:bg-muted'}`}>
+    return <div key={item.id} {...agentRowThemeProps(item.status === 'idle' ? null : item.status, isActive)} className={`group/thread relative flex items-start gap-0.5 rounded-lg py-0.5 ${isActive ? 'bg-primary/[0.12]' : 'hover:bg-muted'}`}>
+      {isActive && <span aria-hidden="true" data-sidebar-active-bar="active" className="pointer-events-none absolute inset-y-1.5 left-[1px] w-[2.5px] rounded-full bg-primary" />}
       <button type="button" role="listitem" aria-current={isActive ? 'page' : undefined} onClick={() => openThread(item)}
         className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
-            <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground" title={item.name}>{item.name}</span>
+            <span className={`min-w-0 flex-1 truncate text-[13px] text-foreground ${isActive ? 'font-semibold' : 'font-medium'}`} title={item.name}>{item.name}</span>
             <AgentSetupMark setup={setup} className="hidden group-hover/thread:inline-flex group-focus-within/thread:inline-flex" />
             {age && <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">{age}</span>}
             {item.status !== 'idle' && <span aria-hidden="true" data-thread-status-dot className={`h-2 w-2 shrink-0 rounded-full ${item.status === 'running' ? 'bg-info motion-safe:animate-pulse' : 'bg-[hsl(var(--warning))]'}`} />}

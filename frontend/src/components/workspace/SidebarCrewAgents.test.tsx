@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { workConversationAgent, workConversationKey } from '../../utils/workConversationKey'
-const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}), moveGroupUnder: vi.fn(async (..._args: unknown[]) => ({ groups: {}, moved: [], skipped: [] })), team: {} as Record<string, unknown>, teamAgent: undefined as Record<string, unknown> | undefined, teamAgentsByKey: {} as Record<string, Record<string, unknown>>, watches: { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() } }))
+const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', chatTabsExtra: {} as Record<string, unknown>, canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}), moveGroupUnder: vi.fn(async (..._args: unknown[]) => ({ groups: {}, moved: [], skipped: [] })), team: {} as Record<string, unknown>, teamAgent: undefined as Record<string, unknown> | undefined, teamAgentsByKey: {} as Record<string, Record<string, unknown>>, watches: { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() } }))
 vi.mock('../chat/AgentCard', async importOriginal => ({
  ...await importOriginal<typeof import('../chat/AgentCard')>(),
  useCrewAgentsStore: () => ({ projectId: 'crew', agents: [
@@ -13,7 +13,7 @@ vi.mock('../chat/AgentCard', async importOriginal => ({
  ], closed: [{ key: 'closed', name: 'Closed fixture', sidebarOrder: 2, sidebarHidden: f.hidden.has('closed'), open: f.open }, ...f.closedExtra] }),
  AgentHoverCard: ({ children }: { children: React.ReactNode }) => <span data-details-card>{children}</span>,
 }))
-vi.mock('../../stores/useChatStore', () => ({ useChatStore: (select: (s: unknown) => unknown) => select({ activeTabId: f.active, chatTabs: {b:{sessionId:'second-session'}}, activeSessionsCache: f.hidden.size ? [{session_id:'second-session',last_activity:new Date(Date.now()-41*60_000).toISOString()}] : [], markTabUnread: f.markUnread }) }))
+vi.mock('../../stores/useChatStore', () => ({ useChatStore: (select: (s: unknown) => unknown) => select({ activeTabId: f.active, chatTabs: {b:{sessionId:'second-session'}, ...f.chatTabsExtra}, activeSessionsCache: f.hidden.size ? [{session_id:'second-session',last_activity:new Date(Date.now()-41*60_000).toISOString()}] : [], markTabUnread: f.markUnread }) }))
 vi.mock('../../stores/useLLMStore', () => ({ useLLMStore: (select: (s: unknown) => unknown) => select({ providerManifest: [] }) }))
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: 'sidebar-owner' } }) }))
 vi.mock('../../products/work/teamApi', () => ({ useTeamTab: () => f.team, teamAgentFor: (_agents: unknown, key?: string) => (key ? f.teamAgentsByKey[key] : undefined) ?? f.teamAgent, teamAgentForTab: () => f.teamAgent, agentSetupForTab: () => undefined, crewPairManage: vi.fn().mockResolvedValue({ ok: true }) }))
@@ -683,13 +683,59 @@ it('folds inactive fork trees by default while auto-expanding the parent of the 
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} />))
   expect(host.textContent).toContain('Active child')
   expect(host.textContent).not.toContain('Quiet child')
-  // Explicit collapse overrides auto-expand and persists.
+  // Explicit collapse overrides auto-expand and marks the folded parent as containing the active chat (#6184).
   await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Hide forks of Active parent"]')!.click() })
   expect(host.textContent).not.toContain('Active child')
+  const foldedParent = host.querySelector('[data-id="crew:chat:p1"]')!
+  expect(foldedParent.getAttribute('data-contains-active')).toBe('true')
+  expect(foldedParent.querySelector('[data-sidebar-active-bar="ancestor"]')).toBeTruthy()
  } finally {
   f.active = 'a'
   f.extra = []
   window.localStorage.clear()
+  await act(async () => root.unmount())
+ }
+})
+
+// #6184: active selection stays visible in loaded mode for the selected project and on collapsed Archived rows.
+it('keeps active selection visible in loaded mode for the selected project and marks collapsed Archived rows', async () => {
+ f.active = 'live-tab-2'
+ f.chatTabsExtra = {
+  'live-tab-2': {
+   sessionId: 'sess-loaded-2',
+   metadata: { agentProfileProjectId: 'crew', agentProfileConversationKey: 'crew:chat:two' },
+  },
+ }
+ const loaded: SidebarLoadedAgents = {
+  local: true,
+  closed: [],
+  agents: [
+   { tabId: 'crew:chat:one', key: 'crew:chat:one', name: 'One', isDefault: false, sessionId: 'sess-loaded-1' },
+   { tabId: 'crew:chat:two', key: 'crew:chat:two', name: 'Two', isDefault: false, sessionId: 'sess-loaded-2' },
+  ],
+ }
+ const host = document.createElement('div'), root = createRoot(host)
+ try {
+  // When selected=false (unselected project), loaded rows do not highlight.
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" selected={false} loaded={loaded} />))
+  expect(host.querySelector('[aria-current="page"]')).toBeNull()
+
+  // When selected=true (open project in loaded mode), matching by key/session highlights the active row.
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" selected loaded={loaded} />))
+  expect(host.querySelector('[aria-current="page"]')?.textContent).toBe('Two')
+  expect(host.querySelector('[aria-current="page"] [data-sidebar-active-bar="active"]')).toBeTruthy()
+
+  // When the active chat lives inside a collapsed Archived section, the Archived toggle shows an active cue.
+  f.hidden = new Set(['b'])
+  f.active = 'b'
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" selected />))
+  const archivedBtn = [...host.querySelectorAll('button')].find(btn => btn.textContent?.includes('Archived ·'))!
+  expect(archivedBtn.getAttribute('data-contains-active')).toBe('true')
+  expect(archivedBtn.querySelector('[data-sidebar-active-bar="ancestor"]')).toBeTruthy()
+ } finally {
+  f.active = 'a'
+  f.chatTabsExtra = {}
+  f.hidden.clear()
   await act(async () => root.unmount())
  }
 })
