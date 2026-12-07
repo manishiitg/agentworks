@@ -29,6 +29,8 @@ const sizeLine = (size?: { files: number; bytes: number }) => size ? `${size.fil
 export const teamCard = 'space-y-2.5 rounded-xl border border-border px-4 py-3 text-sm'
 const card = teamCard
 const shortName = (name: string) => name.split('@')[0] || name
+// The folder the server shares when a Team turns on with none chosen (crewTeamDefaultFolder).
+const DEFAULT_TEAM_FOLDER = 'team'
 
 /** The one saving pattern of these cards (owner, 6 Nov): only the clicked control shows it is working. */
 export function Saving({ on, children }: { on: boolean; children: ReactNode }) {
@@ -472,8 +474,8 @@ function PeopleCard({ view, target, projectId }: { view: TeamTabView; target: Te
   const turn = (on: boolean) => run('team', async () => {
     setNote('')
     // The owner's own Mac app switches through its Mac, which applies the record at once.
-    const result = await switchTeam(target, on, Boolean(view.can_switch && target.localProject))
-    setNote(result.folder_created ? 'Made an empty team/ folder to share.' : '')
+    // The default team/ folder it may make is not mentioned (owner, 7 Dec): it keeps working, people aren't shown it here.
+    await switchTeam(target, on, Boolean(view.can_switch && target.localProject))
   })
   const everyone = people ? [people.owner, ...people.people] : []
   const known = new Set([...everyone, ...(people?.dashboard_people || [])].map(person => person.user_id))
@@ -510,10 +512,16 @@ function FolderRow({ folder, projectId, target, canRemove, saving, disabled, onR
   </div>
 }
 
-/** "They work in: team/ · change" (owner, 9 Nov mock): the shared folders in one line; clicking a folder opens it in Files (#5576); change opens the folder card. */
+/** "They work in: docs/ · change" (owner, 9 Nov mock): the shared folders in one line; clicking a folder opens it in Files (#5576); change opens the folder card.
+ * While the only one is the default team/ folder the line is not shown (owner, 7 Dec): just "Share a folder", which opens the same card. */
 function FolderLine({ view, target, projectId }: { view: TeamTabView; target: TeamTarget; projectId: string }) {
   const [open, setOpen] = useState(false)
   const folders = view.team.folder.folders || []
+  const onlyDefault = folders.length === 1 && folders[0].path === DEFAULT_TEAM_FOLDER
+  if (onlyDefault) return <div className="space-y-2">
+    <p className="px-1 text-xs"><button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="text-primary hover:underline">{open ? 'Done' : 'Share a folder'}</button></p>
+    {open && <SharesCard view={view} target={target} projectId={projectId} />}
+  </div>
   return <div className="space-y-2">
     <p className="px-1 text-xs text-muted-foreground">They work in: {folders.length ? folders.map((item, i) => <span key={item.path}>{i > 0 && ', '}<button type="button" onClick={() => openCrewFilesFolder(projectId, item.path)} title={`Open ${item.path}/ in Files`} className="text-foreground underline decoration-border underline-offset-2 hover:text-primary hover:decoration-primary">{item.path}/</button></span>) : <span className="text-foreground">no folder yet</span>} · <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="text-primary hover:underline">{open ? 'done' : 'change'}</button></p>
     {open && <SharesCard view={view} target={target} projectId={projectId} />}

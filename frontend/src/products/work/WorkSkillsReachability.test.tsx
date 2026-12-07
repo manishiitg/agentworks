@@ -173,6 +173,15 @@ it('keeps the active agent name clickable in both sidebar states even after anot
  expect(document.querySelector('[role="dialog"]')).toBeNull()
  // #6198: no arrow beside it; the other ways to start are on the new agent's empty chat.
  expect(host.querySelector('[aria-label="More ways to add an agent"]')).toBeNull()
+ // #6242: the native chat's header replaced the app header and New agent went missing; your own keeps it, a teammate's does not.
+ for(const own of [true,false]) {
+  f.opened.mockClear()
+  await act(async()=>root.render(<ProjectAgentTabs nativeHeader={{node:<div data-native-header/>,own}} tabs={[tab]} listed={[listed]} canonicalTabId="main" projectName="Example" projectId="example" allowSideChats opening={false} surface="work" onOrder={async()=>{}} onRename={async()=>{}} onOpen={f.opened} onCloseTab={()=>{}} onSelectTab={()=>{}}/>))
+  expect(host.querySelector('[data-native-header]')).toBeTruthy()
+  const add=host.querySelector<HTMLButtonElement>('button[aria-label="New agent"]')
+  expect(Boolean(add)).toBe(own)
+  if(add){await act(async()=>add.click());expect(f.opened).toHaveBeenCalledWith('')}
+ }
 })
 
 it('opens only enabled automations from the current agent’s header clock',async()=>{

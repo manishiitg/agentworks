@@ -775,9 +775,10 @@ function workProjectChatSeed(session: WorkSession, profileId: string) {
   }
 }
 
-export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId, allowSideChats, onOpenIdentity, projectSession, request, onRequestHandled, hideAddAgent = false, projectActionReady = true, onImportAvailabilityChange, header }: {
+export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId, allowSideChats, onOpenIdentity, projectSession, request, onRequestHandled, hideAddAgent = false, projectActionReady = true, onImportAvailabilityChange, nativeHeader }: {
   projectSession: WorkSession
-  header?: React.ReactNode
+  /** A native chat shown in the chat area: its header, and whether it is the person's own (#6242). */
+  nativeHeader?: { node: React.ReactNode; own: boolean }
   /** An action asked for from the project's start page; handled once, by this project's tabs only. */
   request?: ProjectStartRequest | null
   onRequestHandled?: () => void
@@ -1177,7 +1178,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     openAgentTab(tab.tabId)
     void syncRef.current()
   }
-  return <><AgentRemovalDialog projectId={projectId} />{header || <ProjectAgentTabs tabs={tabs} listed={listed || []} listedLoaded={listed !== null} canonicalTabId={canonicalTabId} projectName={projectName} hideAddAgent={hideAddAgent} startChat={mine === 'start'} importMcpRequested={mine === 'importMcp'} onRequestHandled={onRequestHandled} projectId={projectId}
+  return <><AgentRemovalDialog projectId={projectId} /><ProjectAgentTabs nativeHeader={nativeHeader} tabs={tabs} listed={listed || []} listedLoaded={listed !== null} canonicalTabId={canonicalTabId} projectName={projectName} hideAddAgent={hideAddAgent} startChat={mine === 'start'} importMcpRequested={mine === 'importMcp'} onRequestHandled={onRequestHandled} projectId={projectId}
     allowSideChats={allowSideChats} opening={opening} surface="work" onOpenIdentity={onOpenIdentity}
     onImportLocalChat={localImportProject === projectId ? () => setImportLocalChat(true) : undefined} canImportMcp={mcpImportProject === projectId} checkingLocalImport={localImportProject === null} projectActionReady={projectActionReady} projectActivity={projectActivity}
     onDiscoverSkills={allowSideChats ? () => setDiscoverSkills(true) : undefined}
@@ -1207,7 +1208,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       const state = useChatStore.getState()
       const tab = Object.values(state.chatTabs).find(item => matchesWorkConversation(item, profileId, projectId, key))
       if (tab) state.setTabMetadata(tab.tabId, { agentProfileTabPinned: saved.pinned })
-    }} />}
+    }} />
     {importLocalChat && <LocalChatPicker key={projectId} projectId={projectId} onClose={() => setImportLocalChat(false)} onImported={openImportedChat} />}
     {discoverSkills && <DiscoverSkillsDialog key={projectSession.workspacePath} workspacePath={projectSession.workspacePath} close={() => setDiscoverSkills(false)} />}
   </>
@@ -2265,7 +2266,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
           ) : (() => {
             const mobileCompanionActive = isMobile && !isShared && !terminalConversation && Boolean(selected) && (panelHidden || mobilePane === 'chat')
             const projectDisplayName = selected.title.trim() || product.noun
-            const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} header={terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} /> : undefined} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
+            const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} nativeHeader={terminalConversation ? { node: <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} />, own: terminalConversation.owner } : undefined} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
             const rawChatContent = (
               <>
                 {terminalConversation ? <TerminalConversation key={`${terminalConversation.identity}:${terminalConversation.target.connection}:${terminalConversation.target.project}:${terminalConversation.agent.id}`} selection={terminalConversation} /> : tabId ? (

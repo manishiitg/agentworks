@@ -56,7 +56,7 @@ function AgentMenuStateWord({ tabId, workspaceActivity }: { tabId: string; works
 
 /** One tab-management view; each product supplies its existing server operations. */
 export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalTabId, projectName, allowSideChats, opening, surface,
-  onImportLocalChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId,
+  onImportLocalChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId, nativeHeader,
 }: {
   tabs: ChatTab[]; listed: AgentProfileSideChat[]; listedLoaded?: boolean; canonicalTabId: string; projectName: string
   /** The person's own default agent's purpose; undefined when it is not theirs. */
@@ -68,6 +68,9 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   importMcpRequested?: boolean
   onRequestHandled?: () => void
   projectId?: string
+  /** A native Claude/Codex chat shown in the chat area: its header line replaces the app agent's, and New agent stays
+   * beside it as for app agents when the native chat is the person's own (#6242). */
+  nativeHeader?: { node: ReactNode; own: boolean }
   allowSideChats: boolean; opening: boolean; surface: ProductSurface
   onOrder: (keys: string[]) => Promise<void>
   /** Moves a fork out from under its agent ('') or back under one (#3504). */
@@ -747,13 +750,13 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {continueOnline && macProject && <ContinueOnlineDialog project={macProject} chatKey={continueOnline.key} tabId={continueOnline.tabId} name={continueOnline.name} close={() => setContinueOnline(null)} />}
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
-      {surface === 'work' && (openTab?.metadata?.agentProfileOnlineProject ? <OnlineAgentLine tab={openTab} name={sideChatName(openTab)} team={teamState} /> : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
+      {surface === 'work' && (nativeHeader ? nativeHeader.node : openTab?.metadata?.agentProfileOnlineProject ? <OnlineAgentLine tab={openTab} name={sideChatName(openTab)} team={teamState} /> : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
       {/* Viewing someone else's agent: no New agent in its header (owner, 19 Nov). The agents menu keeps it.
           Nor on your own online agent (owner, 28 Nov: it made a Mac chat there, "its confusing"). */}
-      {surface === 'work' && !watchingOther && !openTab?.metadata?.agentProfileOnlineProject && !hideAddAgent && addAgentButton}
+      {surface === 'work' && (nativeHeader ? nativeHeader.own : !watchingOther && !openTab?.metadata?.agentProfileOnlineProject) && !hideAddAgent && addAgentButton}
       {/* Agent copies waiting for you and live teammates here sit at the header's right end (#4863). */}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        {surface === 'work' && !watchingOther && openTab && (() => {
+        {surface === 'work' && !nativeHeader && !watchingOther && openTab && (() => {
           const ownTeamRow = teamAgentForTab(teamState, openTab.metadata?.agentProfileConversationKey, openTab.tabId === canonicalTabId, true)
           if (!ownTeamRow) return null
           // During active Pairing, the left menu pill + composer Pairing button already show live status/controls;

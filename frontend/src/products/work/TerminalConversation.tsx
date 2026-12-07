@@ -168,7 +168,7 @@ export function TerminalConversationHeader({ selection, close, projectName }: { 
   const name = agent?.name || selection.agent.name
   // A native chat names its app (owner, 7 Dec mockup): its icon before the name, "Codex · this Mac · Working".
   const native = selection.kind === 'terminal'
-  return <div data-agent-header className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+  return <div data-agent-header className="flex min-w-0 shrink items-center gap-2 text-sm">
     {selection.owner
       ? projectName && <><span data-project-title title={projectName} className="min-w-0 max-w-28 shrink-0 truncate px-1 font-semibold text-muted-foreground md:max-w-40">{projectName}</span><span aria-hidden="true" className="shrink-0 text-muted-foreground/60">›</span></>
       : <button type="button" aria-label="Back to app chat" onClick={close} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted"><ArrowLeft className="h-4 w-4" /></button>}
