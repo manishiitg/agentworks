@@ -10,10 +10,6 @@ on:
       # "Get Nightly Builds" ticked are offered. The tag deliberately does not
       # start with v<digit>, so older apps and the installer never see them.
       - 'nightly-*'
-  schedule:
-    # Off the hour: GitHub skips or delays many top-of-hour schedules.
-    # Exercises the clean-machine CLI install smoke nightly even when main has not changed.
-    - cron: '17 22 * * *'
   workflow_dispatch:
     inputs:
       windows_preview_tag:
@@ -54,7 +50,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'schedule' && '[{"runner":"macos-15","arch":"arm64","goarch":"arm64"}]' || '[{"runner":"macos-15","arch":"arm64","goarch":"arm64"},{"runner":"macos-15-intel","arch":"x64","goarch":"amd64"}]') }}
+        include:
+          - runner: macos-15
+            arch: arm64
+            goarch: arm64
+          - runner: macos-15-intel
+            arch: x64
+            goarch: amd64
     runs-on: ${{ matrix.runner }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
