@@ -95,7 +95,8 @@ it('lists active Teams under their server and folds the quiet ones into one line
   await act(async()=>[...section().querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(b=>b.textContent==='Company')!.click())
   expect(section().textContent).toContain('Today: 2 chats')
   // Where they use AgentWorks, as the server names it (owner, 7 Dec).
-  expect(section().textContent).toContain('Windows appWebsite')
+  expect(section().querySelector('[role="img"][aria-label="Windows app · open now"]')).not.toBeNull()
+  expect(section().querySelector('[role="img"][aria-label="Website"]')).not.toBeNull()
   expect(section().querySelector('[role="img"][aria-label="Claude Code (Mac app)"]')).not.toBeNull()
   // Opening a person lists each project they worked in and each AI program they used.
   await act(async()=>[...section().querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find(b=>b.textContent?.startsWith('Teammate'))!.click())
