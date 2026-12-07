@@ -100,6 +100,7 @@ func workerTurnFor(ctx context.Context, owner, sessionID string, tab chatContext
 // started it answers the worker's open questions, so their cards close.
 func (api *StreamingAPI) markWorkerTurn(sessionID string, w workerTurn) func() {
 	api.closeWorkerQuestions(sessionID, w.ParentName)
+	api.workerForwardAnswered(sessionID, w.ParentName)
 	workerTurns.Store(sessionID, w)
 	return func() { workerTurns.CompareAndDelete(sessionID, w) }
 }
@@ -308,7 +309,7 @@ func chatWorkerViewFor(ctx context.Context, owner string, tab chatContextTab) *c
 	if identity, err := defaultProductConversationRegistryStore().agentIdentity(ctx, owner, tab.ProfileID, parent); err == nil && strings.TrimSpace(identity.Name) != "" {
 		name = strings.TrimSpace(identity.Name)
 	}
-	return &chatWorkerView{On: tab.Identity.workerOn(), Parent: name}
+	return &chatWorkerView{On: tab.Identity.workerOn(), Parent: name, ForwardMinutes: workerForwardMinutes(tab.Identity)}
 }
 
 // saveSpawnWorker saves a new chat's Worker choice when an agent opens or forks it: a chat beside its maker, in a
@@ -339,6 +340,10 @@ func (api *StreamingAPI) workerAwaitingParent(sessionID string) string {
 		if p != nil && p.sessionID == sessionID && p.waitsOnParent {
 			return p.forwardedTo
 		}
+	}
+	// A question sent to the parent after the person didn't answer (worker_forward.go) waits on it too.
+	if value, ok := workerForwardsOut.Load(sessionID); ok {
+		return value.(workerForwardOut).Parent
 	}
 	return ""
 }

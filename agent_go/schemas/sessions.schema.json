@@ -709,6 +709,9 @@
     "ChatWorkerView": {
       "additionalProperties": false,
       "properties": {
+        "forward_minutes": {
+          "type": "integer"
+        },
         "on": {
           "type": "boolean"
         },
@@ -718,7 +721,8 @@
       },
       "required": [
         "on",
-        "parent"
+        "parent",
+        "forward_minutes"
       ],
       "type": "object"
     },

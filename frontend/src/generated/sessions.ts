@@ -271,6 +271,7 @@ export interface ChatRepliesView {
   unrelated_tasks: ChatUnrelatedTask[];
 }
 export interface ChatWorkerView {
+  forward_minutes: number;
   on: boolean;
   parent: string;
 }

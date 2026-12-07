@@ -14,6 +14,12 @@ export type CodingAgentQuestionPrompt = {
   forwardedTo?: string
   /** When it was answered (the settled event's time). */
   answeredAt?: string
+  /** A worker's question that goes to its parent at this time if the person doesn't answer (server: forward_at, #6139). */
+  forwardAt?: string
+  forwardParent?: string
+  forwardMinutes?: number
+  /** The person kept it, or wrote instead: the countdown stopped. */
+  forwardKept?: boolean
 }
 
 // A question the agent asks never traps the person: they can skip it or type their own answer in the message box.
@@ -39,6 +45,8 @@ const text = (value: unknown) => typeof value === 'string' ? value.trim() : ''
 export function codingAgentQuestionCards(events: PollingEvent[]) {
   const cards = new Map<string, CodingAgentQuestionPrompt>()
   const pending = new Map<string, CodingAgentQuestionPrompt>()
+  // The newest card per key, answered or not: a forward update can arrive after it settled.
+  const latest = new Map<string, CodingAgentQuestionPrompt>()
   const hiddenEvents = new Set<string>()
   for (const event of events) {
     if (event.type !== 'coding_agent_question') continue
@@ -71,6 +79,13 @@ export function codingAgentQuestionCards(events: PollingEvent[]) {
       const requestKind = record(payload.metadata).native_request_kind
       if (requestKind === 'question' || requestKind === 'command_approval' || requestKind === 'plan_approval' || requestKind === 'form') prompt.requestKind = requestKind
       if (payload.kind === 'recovered') prompt.statusMessage = text(record(payload.metadata).message) || undefined
+      const metadata = record(payload.metadata)
+      const forwardAt = text(metadata.forward_at)
+      if (forwardAt) {
+        prompt.forwardAt = forwardAt
+        prompt.forwardParent = text(metadata.forward_parent) || undefined
+        prompt.forwardMinutes = typeof metadata.forward_minutes === 'number' ? metadata.forward_minutes : undefined
+      }
       const forwardedTo = text(record(payload.metadata).forwarded_to)
       if (forwardedTo) {
         prompt.forwardedTo = forwardedTo
@@ -78,12 +93,22 @@ export function codingAgentQuestionCards(events: PollingEvent[]) {
       }
       cards.set(event.id, prompt)
       pending.set(key, prompt)
+      latest.set(key, prompt)
+    } else if (typeof payload.kind === 'string' && payload.kind.startsWith('forward_')) {
+      // A forward state update (kept, answered) changes the card; it is never its own row.
+      hiddenEvents.add(event.id)
+      const prompt = latest.get(key)
+      if (!prompt) continue
+      const message = text(record(payload.metadata).message)
+      if (payload.kind === 'forward_kept') prompt.forwardKept = true
+      if (message) prompt.statusMessage = message
     } else if (payload.kind === 'settled' || payload.kind === 'user_input_prompt_settled') {
       const prompt = pending.get(key)
       if (!prompt) continue // A history page may contain only the settlement.
       // The server explains closures such as restart; unanswered never means a choice was made.
       prompt.statusMessage = text(record(payload.metadata).message) || undefined
       prompt.state = payload.outcome === 'answered' ? 'answered' : payload.outcome === 'unanswered' ? 'unanswered' : 'interrupted'
+      if (payload.outcome === 'forwarded') prompt.forwardedTo = text(record(payload.metadata).forwarded_to) || prompt.forwardParent
       prompt.answeredAt = text(event.timestamp) || text(payload.timestamp) || undefined
       prompt.answers = (Array.isArray(payload.answers) ? payload.answers : []).map(value => {
         const answer = record(value)

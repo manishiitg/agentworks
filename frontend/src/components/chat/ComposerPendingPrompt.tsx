@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { CircleHelp, ShieldQuestion } from 'lucide-react'
 import { CodingAgentQuestionCard } from '../CodingAgentQuestionCard'
 import { PlanLine } from './PlanModeControls'
+import { WorkerForwardLine } from './WorkerForwardLine'
 import { planFromQuestion } from '../../utils/planSummary'
 import { typedAnswers, type CodingAgentQuestionAnswerHandler, type CodingAgentQuestionPrompt } from '../../utils/codingAgentQuestions'
 import type { StepUsageBadge } from '../../utils/mobileCompanion'
@@ -12,12 +13,15 @@ const BUTTON_TEXT: Record<string, string> = { Allow: 'Approve', Deny: 'Decline' 
 
 // A pending approval or question, docked just above the message box until it is answered, so it
 // cannot scroll away. The answered record stays in the conversation as before.
-export function ComposerPendingPrompt({ prompt, onAnswer, stepStat, onReviewPlan }: {
+export function ComposerPendingPrompt({ prompt, onAnswer, stepStat, onReviewPlan, onForward }: {
   prompt: CodingAgentQuestionPrompt
   onAnswer: CodingAgentQuestionAnswerHandler
   stepStat?: StepUsageBadge | null
   onReviewPlan?: (plan: string) => void
+  /** A worker's question: send it to the parent now or keep it (#6139). */
+  onForward?: (action: 'now' | 'keep') => Promise<void>
 }) {
+  const forwardLine = <WorkerForwardLine prompt={prompt} onAction={onForward} />
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const question = prompt.questions[0]
@@ -60,6 +64,7 @@ export function ComposerPendingPrompt({ prompt, onAnswer, stepStat, onReviewPlan
         onReview={onReviewPlan ? () => onReviewPlan(planText) : undefined}
         answer={{ busy: submitting, approve: () => void answer(approve.label), reject: () => void answer(reject.label) }}
       />
+      {forwardLine}
       {error && <p role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
     </section>
   }
@@ -69,6 +74,7 @@ export function ComposerPendingPrompt({ prompt, onAnswer, stepStat, onReviewPlan
   if (!oneClick) {
     return <div className="mb-2 w-full px-3" data-testid="composer-pending-prompt">
       <CodingAgentQuestionCard prompt={prompt} onAnswer={onAnswer} />
+      {forwardLine}
     </div>
   }
   // Approve is the main action, so it comes last (next to where people expect "send").
@@ -98,6 +104,7 @@ export function ComposerPendingPrompt({ prompt, onAnswer, stepStat, onReviewPlan
           </button>
         })}
       </div>
+      {forwardLine}
       {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}
     </div>
   </section>

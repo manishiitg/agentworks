@@ -355,6 +355,8 @@ type ChatMessageLimitView struct {
 type ChatWorkerView struct {
 	On     bool   `json:"on"`
 	Parent string `json:"parent"`
+	// ForwardMinutes is how long its questions wait on the person before going to the parent; 0 is off.
+	ForwardMinutes int `json:"forward_minutes"`
 }
 
 type ChatModelSwitchView struct {

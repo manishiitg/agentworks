@@ -364,9 +364,21 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
                   {workerDetails ? 'Hide ▴' : 'What happens? ▾'}
                 </button>
               </div>
+              {/* How long its own questions (from you, a schedule or another agent) wait on you before going to the parent (#6139). */}
+              {worker.on && <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-1.5 text-[11.5px] text-muted-foreground" data-testid="chat-worker-forward">
+                <span className="min-w-0 flex-1">If you don't answer its questions, send them to {worker.parent} after</span>
+                <div role="radiogroup" aria-label={`Send unanswered questions to ${worker.parent} after`} className="flex gap-0.5">
+                  {[0, 5, 10, 15].map(minutes => <button key={minutes} type="button" role="radio" aria-checked={(worker.forward_minutes ?? 15) === minutes} disabled={saving}
+                    data-testid={`chat-worker-forward-${minutes}`}
+                    onClick={() => { setSaving(true); void changeChatContext(sessionId, { worker_forward_minutes: minutes }).finally(() => setSaving(false)) }}
+                    className={`rounded px-1.5 py-0.5 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${(worker.forward_minutes ?? 15) === minutes ? 'bg-primary text-primary-foreground' : 'hover:bg-muted'}`}>
+                    {minutes === 0 ? 'Off' : `${minutes} min`}
+                  </button>)}
+                </div>
+              </div>}
               {workerDetails && <ul data-testid="chat-worker-details" className="space-y-1 border-t border-border pt-1.5 text-[11.5px] leading-snug text-muted-foreground">
                 <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Tasks from {worker.parent}:</strong> questions, plans &amp; forms go to it — no “Needs you” alerts.</span></li>
-                <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Messages you type:</strong> work like a normal chat.</span></li>
+                <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Messages you type:</strong> work like a normal chat. If you don't answer its question in time, it goes to {worker.parent}; your own decisions (access, money, deploys, deleting data) stay with you.</span></li>
                 <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Override anytime:</strong> answer a waiting card yourself or turn this off.</span></li>
               </ul>}
             </div>}

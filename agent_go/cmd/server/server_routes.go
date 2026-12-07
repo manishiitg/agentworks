@@ -576,6 +576,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 
 	apiRouter.HandleFunc("/sessions/{session_id}/live-input", api.handleLiveInputMessage).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/sessions/{session_id}/coding-agent-question/answer", api.handleCodingAgentQuestionAnswer).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/sessions/{session_id}/coding-agent-question/forward", api.handleWorkerQuestionForward).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/sessions/{session_id}/muse-question/answer", api.handleCodingAgentQuestionAnswer).Methods("POST", "OPTIONS") // Existing clients.
 	apiRouter.HandleFunc("/sessions/{session_id}/control", api.handleControlKey).Methods("POST", "OPTIONS")
 
