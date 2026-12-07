@@ -1,8 +1,14 @@
 # AgentWorks
 
-**Multiplayer AI across multiple coding CLIs — inside one unified team workspace.**
+**AI coding just went multiplayer.** Your agents and your teammate's on one project: Claude Code, Codex, Cursor, Antigravity and Pi, side by side. Free and open source (MIT).
 
-AgentWorks is an MIT open-source workspace where developers, product managers, QA, and business teams work together with their AI agents on one company network. Run the coding CLIs you already use side by side from day one — **Claude Code, OpenAI Codex CLI, Cursor CLI, Antigravity, Pi CLI**, or our own agent with any model — then move from private single-player chats to multiplayer work on your own desktop (macOS, Windows, Linux) or Linux servers.
+![AI coding just went multiplayer: teammate joins, Codex hands work to Claude, human approves](docs/assets/github/multiplayer-hero.gif)
+
+⭐ **On your phone?** Star the repo so it's waiting for you on your Mac.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/manishiitg/agentworks/main/install.sh | bash
+```
 
 [![Latest Release](https://img.shields.io/github/v/release/manishiitg/agentworks?label=release)](https://github.com/manishiitg/agentworks/releases/latest)
 ![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?logo=apple)
@@ -10,15 +16,19 @@ AgentWorks is an MIT open-source workspace where developers, product managers, Q
 [![Linux](https://img.shields.io/badge/Linux-x64%20.deb%20%7C%20AppImage%20preview%20%7C%20nightly-FCC624?logo=linux&logoColor=000)](https://github.com/manishiitg/agentworks/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-[Website](https://agentworkshq.com) · [Features](docs/features/README.md) · [Docs](docs/README.md) · [User guides](https://agentworkshq.com/docs/) · [First workflow](docs/getting-started/first-workflow.md) · [Releases](https://github.com/manishiitg/agentworks/releases) · [Book a call](https://calendar.google.com/calendar/appointments/schedules/AcZssZ1IrGuhEQLUL5dEFGm4OWRJvz5M0KOaizd2SH2-oadqBESndvBRGq8s1MF41uOI931Xu1NrhfZu)
+- **Alone:** run the coding CLIs you already pay for in one app, and let one model review another's work.
+- **With your team:** share an agent, ask a teammate's agent what changed, hand work from Codex to Claude, approve from your phone.
+- **Yours:** runs on your Mac or your own server. No AgentWorks account needed.
 
-https://github.com/user-attachments/assets/58dac251-ed83-417d-9130-555dab3603d5
-
-> **Multi-CLI Developer Walkthrough (46s · 1080p)** — captured live on a real checkout repo: switching CLIs (`Claude Code`, `Codex`, `Cursor`, `Antigravity`, `Pi`), cross-model `/review` with selectable `Must fix` findings, live in-app Preview, per-message step/spend limits, batch inline diff comments, and Mobile Companion / `Continue online`. Also on [agentworkshq.com](https://agentworkshq.com/#walkthroughs).
+[Website](https://agentworkshq.com) · [Walkthroughs](https://agentworkshq.com/#walkthroughs) · [Docs](docs/README.md) · [User guides](https://agentworkshq.com/docs/) · [Releases](https://github.com/manishiitg/agentworks/releases)
 
 ## Why AgentWorks
 
 ### Day 1: Control across multiple CLIs
+
+https://github.com/user-attachments/assets/58dac251-ed83-417d-9130-555dab3603d5
+
+> **Multi-CLI Developer Walkthrough (46s · 1080p)** — captured live on a real checkout repo: switching CLIs (`Claude Code`, `Codex`, `Cursor`, `Antigravity`, `Pi`), cross-model `/review` with selectable `Must fix` findings, live in-app Preview, per-message step/spend limits, batch inline diff comments, and Mobile Companion / `Continue online`. Also on [agentworkshq.com](https://agentworkshq.com/#walkthroughs).
 
 - **Side-by-side CLIs & models:** Run Claude Code, Codex, Cursor, Antigravity, Pi, or our own agent (OpenAI, Anthropic, Gemini, open/self-hosted models) in the same project using the subscriptions or company accounts you already pay for. Attach existing terminal sessions with `agentworks attach`.
 - **Cross-model `/review` ("Review with…"):** Have another connected model audit any reply or Plan card in a fresh isolated fork (e.g., Codex reviewing Claude's plan or vice versa), return selectable `Must fix`, `Risk`, and `Suggestion` findings, and send chosen items back in one click.
@@ -96,7 +106,7 @@ AgentWorks runs each vendor's own agent (model plus harness), not a bare model A
 - **Sharing:** Every agent starts `Only me`. Share with your Team (`Agent only`, `Full chat`, or live `Chat together`) or share a server project with co-owners and Users. Approvals, file boundaries, and secrets stay owner-only; being in the company is not access ([sharing](docs/security/sharing.md)).
 - **4-scope Vault:** Separate Personal, Team, Project, and Company secrets with admin isolation. Credentials reach tools as runtime environment variables or via `$SECRET_NAME` browser typing, never shown in chat or logs ([secrets](docs/design/vault-secrets.md)).
 - **OS-level sandboxing:** On Linux, Landlock/namespaces limit each agent to the folders its project or workflow is granted. On macOS, `sandbox-exec` protects AgentWorks' own data folders and blocks app scripting (`open`, `osascript`, Apple Events), while leaving the rest of your home folder reachable. On Windows, per-user file and named-pipe ACLs protect local Vault and bridge state while OS process sandboxing is not yet enforced. Tool and MCP access stays scoped to the project across platforms ([what an agent can touch](docs/features/sandbox.md)).
-- **Zero telemetry:** No analytics, tracking, or crash-reporting SDKs; see [where your data goes](docs/PRIVACY.md).
+- **No analytics or tracking in the app:** No analytics, usage tracking, or crash-reporting SDKs in the app; see [where your data goes](docs/PRIVACY.md).
 - **Run logs & cost attribution:** Every step, tool call, and model cost is recorded, with who spent what on which project ([cost and logs](docs/workflow/cost_and_log_measurement.md)).
 - **Human decisions:** Outward messages, payments, and pull-request merges wait for human approval by default. Workflows run with saved inputs and return clear outcomes ([questions and inputs](docs/workflow/human_feedback_system.md)).
 
