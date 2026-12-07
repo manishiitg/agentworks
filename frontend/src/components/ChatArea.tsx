@@ -92,6 +92,7 @@ import {
 import { activateTab } from '../utils/activateTab'
 import { TeamAgentWatchingStatus } from './chat/TeamAgentWatchingStatus'
 import { OwnChatOverlapBanner } from '../products/work/OwnChatOverlapBanner'
+import { usePairCardAnswer } from '../products/work/usePairCardAnswer'
 import { buildCleanConversationItems } from '../utils/cleanConversation'
 import { coalesceNativeHelperActivity } from '../utils/nativeHelperActivity'
 import { ChatAgentsStrip, useChatHelpers } from './chat/ChatAgents'
@@ -971,10 +972,12 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
 
   // Primitive deps only: the tab object changes on every composer keystroke,
   // and this callback is a prop of the memoized transcript.
+  const pairCardAnswer = usePairCardAnswer(activeTab?.metadata)
   const answerCodingAgentQuestion = useCallback(async (provider: string, promptId: string, answers: Array<{ id: string; selectedLabels: string[]; otherText?: string }>, auto?: boolean) => {
     if (!activeSessionId) throw new Error('This conversation is no longer active')
     try {
       if (onQuestionAnswerOverride) await onQuestionAnswerOverride(provider, promptId, answers, auto)
+      else if (pairCardAnswer) await pairCardAnswer({ provider, prompt_id: promptId, auto: Boolean(auto), answers: answers.map(answer => ({ id: answer.id, selected_labels: answer.selectedLabels, ...(answer.otherText ? { other_text: answer.otherText } : {}) })) })
       else if (activeTab?.metadata?.externalTransport) throw new Error("Question answers are unavailable for this connection")
       else await agentApi.submitCodingAgentQuestion(activeSessionId, provider, promptId, answers, auto)
       // An approved plan turns the Plan switch off; the work runs in the same turn (#3699). Reject cancels the plan
@@ -992,7 +995,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       }
       throw new Error(detail || 'Could not submit this choice. Try again.')
     }
-  }, [activeSessionId, onQuestionAnswerOverride, activeTab?.metadata?.externalTransport, activeTab?.tabId])
+  }, [activeSessionId, onQuestionAnswerOverride, pairCardAnswer, activeTab?.metadata?.externalTransport, activeTab?.tabId])
 
   const activeTabIsExecution = isExecutionConversationTab(activeTab)
   const activeTabProfileWorkspace = activeTab?.metadata?.agentProfileWorkspace
@@ -3649,7 +3652,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
               onLoadOlder: historyPagination?.hasMore ? loadOlderConversationPage : undefined,
               landingContent,
               onRetryLastMessage: retryLastProductMessage,
-              onAnswerCodingAgentQuestion: activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : answerCodingAgentQuestion,
+              onAnswerCodingAgentQuestion: activeTab?.metadata?.isViewOnly || (observingOwnerTab && !pairCardAnswer) || isReadOnlyRunView ? undefined : answerCodingAgentQuestion,
               closedCodingAgentQuestions,
               dockedCodingAgentQuestion: canDockCodingAgentQuestion ? dockedCodingAgentPrompt?.promptId : undefined,
               onSubmitQuery: handleContentSubmitQuery,
@@ -3693,7 +3696,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     hasPinnedBackgroundTask={hasPinnedBackgroundTask}
                     events={transcriptEvents}
                     terminal={null}
-                    onAnswerCodingAgentQuestion={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : answerCodingAgentQuestion}
+                    onAnswerCodingAgentQuestion={activeTab?.metadata?.isViewOnly || (observingOwnerTab && !pairCardAnswer) || isReadOnlyRunView ? undefined : answerCodingAgentQuestion}
                     closedCodingAgentQuestions={closedCodingAgentQuestions}
             dockedCodingAgentQuestion={canDockCodingAgentQuestion ? dockedCodingAgentPrompt?.promptId : undefined}
                     onRetryLastMessage={activeTabBusy ? undefined : retryLastProductMessage}
@@ -3764,7 +3767,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     hasPinnedBackgroundTask={hasPinnedBackgroundTask}
                     events={transcriptEvents}
                     terminal={null}
-                    onAnswerCodingAgentQuestion={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : answerCodingAgentQuestion}
+                    onAnswerCodingAgentQuestion={activeTab?.metadata?.isViewOnly || (observingOwnerTab && !pairCardAnswer) || isReadOnlyRunView ? undefined : answerCodingAgentQuestion}
                     closedCodingAgentQuestions={closedCodingAgentQuestions}
             dockedCodingAgentQuestion={canDockCodingAgentQuestion ? dockedCodingAgentPrompt?.promptId : undefined}
                     onRetryLastMessage={activeTabBusy ? undefined : retryLastProductMessage}

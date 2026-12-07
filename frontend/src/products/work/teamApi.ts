@@ -707,6 +707,10 @@ export function crewPairSend(target: TeamTarget, agentId: string, message: strin
     ...(attachments?.length ? { attachments } : {}),
   })
 }
+/** Anyone pairing may answer the chat's question and approval cards and stop its running turn (owner, 7 Dec). */
+export function crewPairAction(target: TeamTarget, agentId: string, action: 'answer' | 'stop', answer?: unknown): Promise<unknown> {
+  return teamRequest<unknown>({ project: target.project, connection: target.connection }, '/pair-action', 'POST', { agent_id: agentId, action, ...(answer ? { answer } : {}) })
+}
 /** Queued messages for a Chat together session (#4863); only the sender's own unstarted rows have can_cancel=true. */
 export function crewPairQueue(target: TeamTarget, agentId: string): Promise<{ messages: PairQueuedMessage[] }> {
   return teamRequest<{ messages: PairQueuedMessage[] }>({ project: target.project, connection: target.connection }, `/pair-queue?agent_id=${encodeURIComponent(agentId)}`)

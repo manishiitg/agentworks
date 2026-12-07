@@ -610,3 +610,81 @@ func (api *StreamingAPI) handleCrewTeamPairCancelQueued(w http.ResponseWriter, r
 	}
 	externalJSON(w, map[string]any{"cancelled": true, "message_id": messageID})
 }
+
+// handleCrewTeamPairAction is POST /api/crew-teams/{project}/pair-action {agent_id, action, answer}. Anyone pairing in a
+// chat may answer its question and approval cards (action=answer, answer = the card's answer body) and stop its running
+// turn (action=stop), on the owner's Mac or the server (owner, 7 Dec: "lets not over engineer security... ease of use
+// is more important"). Admission is the same as Pair send; the action runs as the chat's own answer or Stop.
+func (api *StreamingAPI) handleCrewTeamPairAction(w http.ResponseWriter, r *http.Request) {
+	if IsLocalMode() {
+		externalError(w, http.StatusConflict, "server_only", "Pair runs through your company server.")
+		return
+	}
+	project := strings.TrimSpace(mux.Vars(r)["project"])
+	var in struct {
+		AgentID string          `json:"agent_id"`
+		Action  string          `json:"action"`
+		Answer  json.RawMessage `json:"answer,omitempty"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 160<<10)).Decode(&in); err != nil {
+		externalError(w, http.StatusBadRequest, "invalid_request", "Send agent_id and action.")
+		return
+	}
+	action := strings.TrimSpace(in.Action)
+	if action != "answer" && action != "stop" {
+		externalError(w, http.StatusBadRequest, "invalid_action", "action must be answer or stop.")
+		return
+	}
+	if action == "answer" && !json.Valid(in.Answer) {
+		externalError(w, http.StatusBadRequest, "invalid_answer", "Send a valid answer.")
+		return
+	}
+	admitted, status, code, reason := admitCrewPairChat(r, project, strings.TrimSpace(in.AgentID))
+	if status != 0 {
+		log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s event=pair_%s_refused reason=%s", project, strings.TrimSpace(in.AgentID), logUsernameForUserID(GetUserIDFromContext(r.Context())), action, code)
+		externalError(w, status, code, reason)
+		return
+	}
+	log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s owner=%s place=%s event=pair_%s", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), logUsernameForUserID(admitted.ownerID), admitted.agent.Place, action)
+	if admitted.agent.Place == "mac" {
+		sock := crewPairMacSocket(admitted.team, project, admitted.ownerID)
+		if sock == nil {
+			externalError(w, http.StatusServiceUnavailable, "mac_offline", admitted.ownerName+"'s Mac is offline. This works again when "+admitted.ownerName+"'s Mac is back online.")
+			return
+		}
+		tab := admitted.agent.Tab
+		if tab == macDefaultTab {
+			tab = ""
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
+		defer cancel()
+		res, _, err := sock.command(ctx, project, crewChatCall{ID: uuid.NewString(), Operation: "pair_" + action, Tab: tab, Caller: admitted.senderID, SenderName: admitted.senderName, Answer: in.Answer})
+		if err != nil {
+			externalError(w, http.StatusGatewayTimeout, "mac_timeout", admitted.ownerName+"'s Mac did not respond. Check the chat before trying again.")
+			return
+		}
+		writeCrewChatResult(w, res)
+		return
+	}
+	doc, err := defaultProductConversationRegistryStore().loadDocument(r.Context(), productConversationRegistryPath(admitted.ownerID))
+	if err != nil {
+		externalError(w, http.StatusConflict, "chat_unavailable", "This chat is unavailable right now.")
+		return
+	}
+	rec, ok := doc.Entries[productConversationRegistryEntryKey(crewProfileID, admitted.agent.ChatKey)]
+	if !ok || strings.TrimSpace(rec.SessionID) == "" {
+		externalError(w, http.StatusConflict, "chat_not_started", "Ask "+admitted.ownerName+" to open this chat first.")
+		return
+	}
+	ctx := context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: admitted.ownerID, Username: admitted.ownerID})
+	if action == "stop" {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/api/session/cancel-turn", nil)
+		req.Header.Set("X-Session-ID", rec.SessionID)
+		api.handleCancelCurrentTurn(w, req)
+		return
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/api/sessions/"+rec.SessionID+"/coding-agent-question/answer", bytes.NewReader(in.Answer))
+	req.Header.Set("Content-Type", "application/json")
+	req = mux.SetURLVars(req, map[string]string{"session_id": rec.SessionID})
+	api.handleCodingAgentQuestionAnswer(w, req)
+}
