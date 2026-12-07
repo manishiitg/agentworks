@@ -40,7 +40,7 @@ func NewCodexCLIImageAdapter(apiKey, modelID string, logger interfaces.Logger) *
 // GenerateImages implements llmtypes.ImageGenerationModel.
 func (a *CodexCLIImageAdapter) GenerateImages(ctx context.Context, prompt string, options ...llmtypes.ImageGenerationOption) (*llmtypes.ImageGenerationResponse, error) {
 	if _, err := exec.LookPath("codex"); err != nil {
-		return nil, fmt.Errorf("codex cli not found in PATH. Please install it first (npm install -g @openai/codex)")
+		return nil, fmt.Errorf("codex cli not found in PATH. Install it with: curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh")
 	}
 
 	opts := &llmtypes.ImageGenerationOptions{

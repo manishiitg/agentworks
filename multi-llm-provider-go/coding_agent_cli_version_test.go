@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -91,8 +92,9 @@ func TestCodingAgentCLIVersionMissingBinaryNamesInstaller(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, err := CodingAgentCLIVersion(ctx, ProviderClaudeCode)
-	if err == nil || !strings.Contains(err.Error(), "npm install -g @anthropic-ai/claude-code@latest") {
-		t.Fatalf("error = %v, want the install command", err)
+	wantCmd := CodingAgentInstallCommandForOS(ProviderClaudeCode, runtime.GOOS)
+	if err == nil || !strings.Contains(err.Error(), wantCmd) {
+		t.Fatalf("error = %v, want the install command %q", err, wantCmd)
 	}
 }
 

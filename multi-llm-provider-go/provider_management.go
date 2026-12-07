@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -546,7 +547,7 @@ func validateKimiAPIKey(apiKey string, modelID string, options map[string]interf
 			return false, "Kimi API rate limit exceeded", nil
 		}
 		if strings.Contains(err.Error(), "claude cli not found") {
-			return false, "Claude Code CLI not found. Install it with: npm install -g @anthropic-ai/claude-code", nil
+			return false, fmt.Sprintf("Claude Code CLI not found. Install it with: %s", CodingAgentInstallCommandForOS(ProviderClaudeCode, runtime.GOOS)), nil
 		}
 		if strings.Contains(err.Error(), "timeout") {
 			return false, "Kimi service timeout - check network connectivity", nil

@@ -31,7 +31,7 @@ func (c *CodexCLIAdapter) generateContentInteractive(ctx context.Context, messag
 		return nil, fmt.Errorf("tmux not found in PATH; codex-cli interactive mode requires tmux")
 	}
 	if _, err := exec.LookPath("codex"); err != nil {
-		return nil, fmt.Errorf("codex cli not found in PATH. Please install it first (npm install -g @openai/codex)")
+		return nil, fmt.Errorf("codex cli not found in PATH. Install it with: curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh")
 	}
 
 	ownerSessionID := codexInteractiveSessionIDFromOptions(opts)

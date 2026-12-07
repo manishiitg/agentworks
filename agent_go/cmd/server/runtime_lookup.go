@@ -57,6 +57,8 @@ func runtimeFallbackDirsForOS(goos string) []string {
 		if localAppData := fixedEnvDir("LOCALAPPDATA"); localAppData != "" {
 			dirs = append(dirs,
 				filepath.Join(localAppData, "agentworks"),
+				filepath.Join(localAppData, "Programs", "OpenAI", "Codex", "bin"),
+				filepath.Join(localAppData, "agy", "bin"),
 				filepath.Join(localAppData, "Programs", "muse"),
 				filepath.Join(localAppData, "Programs", "cursor-agent"),
 				filepath.Join(localAppData, "Microsoft", "WinGet", "Links"),

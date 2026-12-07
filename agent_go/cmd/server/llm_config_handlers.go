@@ -886,12 +886,12 @@ func validateProviderConfig(req llm.APIKeyValidationRequest) llm.APIKeyValidatio
 func validateClaudeCodeCLI() llm.APIKeyValidationResponse {
 	log.Printf("[CLAUDE-CODE VALIDATION] Starting CLI validation")
 
-	claudePath, err := exec.LookPath("claude")
+	claudePath, err := lookupRuntimeBinary("claude")
 	if err != nil {
 		log.Printf("[CLAUDE-CODE VALIDATION] CLI not found on PATH: %v", err)
 		return llm.APIKeyValidationResponse{
 			Valid:   false,
-			Message: "Claude Code CLI not found. Install it with: npm install -g @anthropic-ai/claude-code",
+			Message: fmt.Sprintf("Claude Code CLI not found. Install it with: %s", providerInstallCommand("claude-code")),
 		}
 	}
 	log.Printf("[CLAUDE-CODE VALIDATION] CLI found at: %s", claudePath)
@@ -965,12 +965,12 @@ func validateClaudeCodeCLI() llm.APIKeyValidationResponse {
 func validateCodexCLI(apiKey string) llm.APIKeyValidationResponse {
 	log.Printf("[CODEX-CLI VALIDATION] Starting CLI validation")
 
-	codexPath, err := exec.LookPath("codex")
+	codexPath, err := lookupRuntimeBinary("codex")
 	if err != nil {
 		log.Printf("[CODEX-CLI VALIDATION] CLI not found on PATH: %v", err)
 		return llm.APIKeyValidationResponse{
 			Valid:   false,
-			Message: "Codex CLI not found. Install it with: npm install -g @openai/codex",
+			Message: fmt.Sprintf("Codex CLI not found. Install it with: %s", providerInstallCommand("codex-cli")),
 		}
 	}
 	log.Printf("[CODEX-CLI VALIDATION] CLI found at: %s", codexPath)
@@ -1044,12 +1044,12 @@ func validateCodexCLI(apiKey string) llm.APIKeyValidationResponse {
 func validateMuseCLI(apiKey string) llm.APIKeyValidationResponse {
 	log.Printf("[MUSE-CLI VALIDATION] Starting CLI validation")
 
-	musePath, err := exec.LookPath("muse")
+	musePath, err := lookupRuntimeBinary("muse")
 	if err != nil {
 		log.Printf("[MUSE-CLI VALIDATION] CLI not found on PATH: %v", err)
 		return llm.APIKeyValidationResponse{
 			Valid:   false,
-			Message: "Muse CLI not found. Install it so the muse command is available on the backend PATH.",
+			Message: fmt.Sprintf("Muse CLI not found. Install it with: %s", providerInstallCommand("muse-cli")),
 		}
 	}
 	log.Printf("[MUSE-CLI VALIDATION] CLI found at: %s", musePath)
@@ -1121,12 +1121,12 @@ func validateMuseCLI(apiKey string) llm.APIKeyValidationResponse {
 func validateCursorCLI(apiKey, modelID string) llm.APIKeyValidationResponse {
 	log.Printf("[CURSOR-CLI VALIDATION] Starting CLI validation")
 
-	cursorPath, err := exec.LookPath("cursor-agent")
+	cursorPath, err := lookupRuntimeBinary("cursor-agent")
 	if err != nil {
 		log.Printf("[CURSOR-CLI VALIDATION] CLI not found on PATH: %v", err)
 		return llm.APIKeyValidationResponse{
 			Valid:   false,
-			Message: "Cursor Agent CLI not found. Install it with: curl https://cursor.com/install -fsS | bash",
+			Message: fmt.Sprintf("Cursor Agent CLI not found. Install it with: %s", providerInstallCommand("cursor-cli")),
 		}
 	}
 	if _, err := exec.LookPath("tmux"); err != nil {

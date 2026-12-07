@@ -44,9 +44,12 @@ type CodingAgentProviderContract struct {
 	// the CLI (e.g. "claude"). The providers page, the manifest, and the P0
 	// runner derive detection from this field — never a second hardcoded list.
 	RuntimeBinary string
-	// InstallCommand is the allowlisted command shown on the providers page
-	// and executed by guided terminal setup to install the CLI.
+	// InstallCommand is the allowlisted POSIX (macOS/Linux) command shown on
+	// the providers page and executed by guided setup to install the CLI.
 	InstallCommand string
+	// WindowsInstallCommand is the allowlisted PowerShell command for Windows.
+	// Empty means InstallCommand works on Windows as-is (e.g. npm packages).
+	WindowsInstallCommand string
 	// VersionProbeArgs asks the CLI for its version (usually ["--version"]).
 	// CodingAgentCLIVersion runs RuntimeBinary with these args.
 	VersionProbeArgs []string
@@ -286,7 +289,8 @@ var codingAgentProviderContracts = map[Provider]CodingAgentProviderContract{
 		CLIName:                       "claude",
 		Transport:                     CodingAgentTransportTmux,
 		RuntimeBinary:                 "claude",
-		InstallCommand:                "npm install -g @anthropic-ai/claude-code@latest",
+		InstallCommand:                "curl -fsSL https://claude.ai/install.sh | bash",
+		WindowsInstallCommand:         "irm https://claude.ai/install.ps1 | iex",
 		VersionProbeArgs:              []string{"--version"},
 		MinCLIVersion:                 "2.1.278",
 		RequiresWorkingDir:            true,
@@ -333,7 +337,8 @@ var codingAgentProviderContracts = map[Provider]CodingAgentProviderContract{
 		CLIName:                 "codex",
 		Transport:               CodingAgentTransportAppServer,
 		RuntimeBinary:           "codex",
-		InstallCommand:          "npm install -g @openai/codex@latest",
+		InstallCommand:          "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
+		WindowsInstallCommand:   "$env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex",
 		VersionProbeArgs:        []string{"--version"},
 		MinCLIVersion:           "0.164.0",
 		RequiresWorkingDir:      true,
@@ -384,6 +389,7 @@ var codingAgentProviderContracts = map[Provider]CodingAgentProviderContract{
 		Transport:                   CodingAgentTransportSDK,
 		RuntimeBinary:               "cursor-agent",
 		InstallCommand:              "curl --proto '=https' --proto-redir '=https' --tlsv1.2 https://cursor.com/install | bash",
+		WindowsInstallCommand:       "irm 'https://cursor.com/install?win32=true' | iex",
 		VersionProbeArgs:            []string{"--version"},
 		MinCLIVersion:               "2026.10.22",
 		RequiresWorkingDir:          true,
@@ -471,6 +477,7 @@ var codingAgentProviderContracts = map[Provider]CodingAgentProviderContract{
 		Transport:               CodingAgentTransportTmux,
 		RuntimeBinary:           "muse",
 		InstallCommand:          "curl --proto '=https' --proto-redir '=https' --tlsv1.2 https://dev.meta.ai/install.sh | bash",
+		WindowsInstallCommand:   "irm https://dev.meta.ai/install.ps1 | iex",
 		VersionProbeArgs:        []string{"--version"},
 		MinCLIVersion:           "1.3.0",
 		RequiresWorkingDir:      true,
@@ -515,6 +522,7 @@ var codingAgentProviderContracts = map[Provider]CodingAgentProviderContract{
 		Transport:               CodingAgentTransportTmux,
 		RuntimeBinary:           "agy",
 		InstallCommand:          "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+		WindowsInstallCommand:   "irm https://antigravity.google/cli/install.ps1 | iex",
 		VersionProbeArgs:        []string{"--version"},
 		MinCLIVersion:           "1.2.12",
 		RequiresWorkingDir:      true,
@@ -643,6 +651,26 @@ func GetCodingAgentProviderContractForTransport(provider Provider, modelID, clau
 	}
 
 	return contract, true
+}
+
+// InstallCommandForOS returns the allowlisted CLI install command for goos
+// ("windows", "darwin", "linux"), falling back to InstallCommand when the
+// command is cross-platform (for example npm-installed Pi).
+func (c CodingAgentProviderContract) InstallCommandForOS(goos string) string {
+	if goos == "windows" && strings.TrimSpace(c.WindowsInstallCommand) != "" {
+		return c.WindowsInstallCommand
+	}
+	return c.InstallCommand
+}
+
+// CodingAgentInstallCommandForOS returns the single-source install command for
+// provider on goos, or "" if provider is not a registered coding agent.
+func CodingAgentInstallCommandForOS(provider Provider, goos string) string {
+	contract, ok := GetCodingAgentProviderContract(provider, "")
+	if !ok {
+		return ""
+	}
+	return contract.InstallCommandForOS(goos)
 }
 
 // IsCodingAgentProvider reports whether provider/model should be treated as a
