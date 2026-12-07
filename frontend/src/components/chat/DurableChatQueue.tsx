@@ -143,7 +143,8 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
         const next = await agentApi.getChatQueueState(sessionId, { fallbacks: true })
         if (owns()) client.setQueryData(key, next)
       },
-      switchAndContinue: async (account: UsageLimitFallbackAccount) => {
+      loadCapacityChoices: async () => (await agentApi.getChatQueueState(sessionId, { fallbacks: true, reason: 'model_capacity' })).usage_limit_recovery ?? { state: 'unavailable', can_cancel: false },
+      switchAndContinue: async (account: UsageLimitFallbackAccount, reason?: 'model_capacity') => {
         if (switchingRecoveryRef.current || !owns()) return
         switchingRecoveryRef.current = true
         try {
@@ -159,6 +160,7 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
               model_id: account.model_id,
               connection_id: account.connection_id,
               label: account.display_name,
+              ...(reason ? { reason } : {}),
             },
           })
           window.dispatchEvent(new CustomEvent(chatContextChangedEvent, { detail: result.context }))

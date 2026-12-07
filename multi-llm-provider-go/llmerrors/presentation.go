@@ -114,6 +114,14 @@ func ProviderDisplay(err error) Display {
 		d.Message = "The agent needs your answer before it can continue."
 		d.NextStep = "Answer the pending question in this chat."
 	}
+	// The model, not the account, is out of room: the chat card offers another
+	// model or account (#6125). Display only; retry policy follows the Kind.
+	if IsModelCapacity(classified) {
+		d.Code = "model_capacity"
+		d.Message = "The selected model is at capacity right now."
+		d.NextStep = "Continue on another model or account, or try again in a few minutes."
+		d.Retryable = true
+	}
 	// Native account/model failures have specific next steps. Preserve these
 	// server-owned explanations rather than making every rejection look alike.
 	if typed != nil {

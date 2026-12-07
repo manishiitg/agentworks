@@ -398,10 +398,17 @@ func (api *StreamingAPI) usageIncomingRetryArmed(ctx context.Context, turn queue
 type usageLimitRecoveryStatus = apicontract.UsageLimitRecoveryStatus
 
 func (api *StreamingAPI) usageLimitQueueStatus(ctx context.Context, userID, sessionID string, turns []queuedConversationTurn) usageLimitRecoveryStatus {
-	return api.usageLimitQueueStatusWithFallbacks(ctx, userID, sessionID, turns, false)
+	return api.usageLimitQueueStatusWithFallbacks(ctx, userID, sessionID, turns, false, "")
 }
 
-func (api *StreamingAPI) usageLimitQueueStatusWithFallbacks(ctx context.Context, userID, sessionID string, turns []queuedConversationTurn, includeFallbacks bool) usageLimitRecoveryStatus {
+func (api *StreamingAPI) usageLimitQueueStatusWithFallbacks(ctx context.Context, userID, sessionID string, turns []queuedConversationTurn, includeFallbacks bool, reason string) usageLimitRecoveryStatus {
+	if includeFallbacks && reason == capacityFallbackReason {
+		// A capacity card has no auto-resume to project: only the choices (#6125).
+		status := usageLimitRecoveryStatus{State: "not_scheduled"}
+		status.CanSwitch, status.FallbackAccounts = api.chatFallbackAccounts(ctx, userID, sessionID, reason)
+		logCapacityHandoff(sessionID, userID, status.CanSwitch, status.FallbackAccounts)
+		return status
+	}
 	status := usageLimitRecoveryStatus{State: "not_scheduled"}
 	for _, turn := range turns {
 		if turn.UserID != userID || turn.SessionID != sessionID || turn.UsageLimitRecoveryID == "" {

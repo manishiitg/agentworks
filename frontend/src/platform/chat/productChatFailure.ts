@@ -3,6 +3,7 @@ export type ProductChatFailureCode =
   | 'billing_error'
   | 'authentication_failed'
   | 'rate_limited'
+  | 'model_capacity'
   | 'provider_unavailable'
   | 'configuration_error'
   | 'access_denied'
@@ -64,6 +65,20 @@ const STRONG_FAILURE_MARKERS = [
   /^usage limit reached\s*·\s*\/upgrade/i,
   /^failed to (?:start|continue|complete) (?:streaming|the request|the conversation)/i,
 ]
+
+// #6125: per-app "model at capacity" wording (Codex, Claude 529/overloaded, Gemini/Antigravity, high demand).
+const MODEL_CAPACITY_MARKER = /\bat capacity\b|server_?overloaded|overloaded_error|\boverloaded\b|high demand|(?:status(?: code)?|API Error:?)\s*529\b/i
+
+function modelCapacityFailure(provider: string | undefined, technicalDetails: string): ProductChatFailure {
+  return {
+    code: 'model_capacity',
+    title: `${provider ? `${provider} model` : 'The model'} is at capacity right now`,
+    message: 'Continue on another model or account, or try again in a few minutes.',
+    provider,
+    retryable: true,
+    technicalDetails,
+  }
+}
 
 const EMPTY_RESPONSE_MARKER = /returned no answer|empty response|no content returned|stop reason:\s*end_turn/i
 const GENERIC_ADMIN_NEXT_STEP = /^open technical details and share them with your admin\.?$/i
@@ -163,6 +178,8 @@ export function normalizeProductChatFailure(rawError: string, hints: FailureHint
   const providerMessage = text(hints.providerMessage)
   if (providerMessage && normalizedCode) {
     const isGenericInternal = normalizedCode === 'internal_error' || normalizedCode === 'unknown'
+    // #6125: the model, not the account, is out of room; the card below offers other choices.
+    if (normalizedCode === 'model_capacity') return modelCapacityFailure(provider, technicalDetails)
     const title = isGenericInternal ? 'Couldn’t finish this reply' : 'Couldn’t complete this reply'
     const rawNext = text(hints.nextStep)
     const nextStep = rawNext && !GENERIC_ADMIN_NEXT_STEP.test(rawNext) ? rawNext : undefined
@@ -249,6 +266,10 @@ export function normalizeProductChatFailure(rawError: string, hints: FailureHint
       retryable: false,
       technicalDetails,
     }
+  }
+
+  if (normalizedCode === 'model_capacity' || (!/\brate[- ]limit|too many requests|status (?:code )?429/i.test(raw) && MODEL_CAPACITY_MARKER.test(raw))) {
+    return modelCapacityFailure(provider, technicalDetails)
   }
 
   if (normalizedCode === 'rate_limited' || /\brate[- ]limit(?:ed|ing)?\b|too many requests|status (?:code )?429/i.test(raw)) {

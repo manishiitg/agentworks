@@ -127,6 +127,39 @@ func IsQuotaExhausted(err error) bool { return KindOf(err) == KindQuotaExhausted
 // IsAuth reports credential/permission failures.
 func IsAuth(err error) bool { return KindOf(err) == KindAuth }
 
+// IsModelCapacity reports a refusal because the selected model is at capacity
+// (overloaded or in high demand) rather than this account's own usage being
+// spent or throttled: Codex "Selected model is at capacity" / server_overloaded,
+// Claude overloaded_error or HTTP 529, Gemini/Antigravity "model is overloaded",
+// "experiencing high demand". It is display-only (#6125): the Kind, and so the
+// retry policy, is unchanged. The CLI's own bounded retries stay the only
+// retries, and a schedule run still fails on it (PLAT-861-236).
+func IsModelCapacity(err error) bool {
+	if err == nil {
+		return false
+	}
+	classified := Classify("", "", err)
+	switch KindOf(classified) {
+	case KindRateLimit, KindServerError, KindUnknown:
+	default:
+		return false
+	}
+	// Read the provider's own text, not the "[rate_limit]" kind label a
+	// classified error prints.
+	raw := err.Error()
+	var typed *Error
+	if errors.As(classified, &typed) && typed.Err != nil {
+		raw = typed.Err.Error()
+	}
+	msg := strings.ToLower(diagnosticPrefix(raw))
+	if containsAny(msg, "rate limit", "rate_limit", "ratelimit", "too many requests", "throttl") || extractStatusCode(msg) == 429 {
+		return false
+	}
+	return extractStatusCode(msg) == 529 || modelCapacityRe.MatchString(msg)
+}
+
+var modelCapacityRe = regexp.MustCompile(`\bat capacity\b|server_overloaded|serveroverloaded|overloaded_error|\boverloaded\b|high demand|capacity constraints`)
+
 // IsRetryable reports whether retrying the same model with backoff can help.
 func IsRetryable(err error) bool {
 	switch KindOf(err) {

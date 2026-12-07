@@ -5,8 +5,10 @@ import type { PendingQueuedMessage, UsageLimitFallbackAccount, UsageLimitRecover
 export interface QueuedMessageControls {
   recovery?: UsageLimitRecoveryStatus
   cancelRecovery?: () => Promise<void>
-  switchAndContinue?: (account: UsageLimitFallbackAccount) => Promise<void>
+  switchAndContinue?: (account: UsageLimitFallbackAccount, reason?: 'model_capacity') => Promise<void>
   loadFallbacks?: () => Promise<void>
+  /** #6125: the server's choices for a model-at-capacity card (kept by the card, not the queue poll). */
+  loadCapacityChoices?: () => Promise<UsageLimitRecoveryStatus>
   messages: Record<string, PendingQueuedMessage> // by client_message_id
   /** Server queue message IDs for rows already marked started, by client_message_id (#5326). */
   startedQueueIds?: Record<string, string>

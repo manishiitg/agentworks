@@ -31,6 +31,9 @@ type chatModelSwitchRequest struct {
 	Label string `json:"label,omitempty"`
 	// Compact summarizes the chat before switching ("Summarize & switch").
 	Compact bool `json:"compact,omitempty"`
+	// Reason is why the switch was offered ("model_capacity" from the
+	// capacity card, #6125); logging only.
+	Reason string `json:"reason,omitempty"`
 }
 
 // chatModelSwitchView is the pending switch in the chat's context view, or its last failure.

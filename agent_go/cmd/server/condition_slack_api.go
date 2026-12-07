@@ -140,11 +140,7 @@ var (
 	slackChanNames sync.Map
 )
 
-const (
-	slackWaitMaxPages           = 5
-	slackWaitRecentHistoryLimit = 50
-	slackWaitMaxActiveThreads   = 10
-)
+const slackWaitMaxPages = 5
 
 // SelfUID is the user the token signs in as: the person's own Slack account.
 func (r slackWaitReader) SelfUID(ctx context.Context) (string, error) {
@@ -199,69 +195,6 @@ func (r slackWaitReader) History(ctx context.Context, channel, oldest string) ([
 		cursor = res.ResponseMetaData.NextCursor
 	}
 	return out, nil
-}
-
-// RecentHistory reads recent top-level messages (newest first) without passing oldest to Slack,
-// so older parent messages with new thread replies (latest_reply > since) stay visible (#6124).
-// Quiet ticks take 1 API call and 0 users.info calls: messages at or before since are skipped
-// unless latest_reply > since, and paging stops as soon as a page reaches since.
-func (r slackWaitReader) RecentHistory(ctx context.Context, channel, since string) ([]slackMsg, error) {
-	var out []slackMsg
-	cursor := ""
-	for page := 0; page < slackWaitMaxPages; page++ {
-		res, err := r.client.GetConversationHistoryContext(ctx, &slack.GetConversationHistoryParameters{
-			ChannelID: channel, Limit: slackWaitRecentHistoryLimit, Cursor: cursor,
-		})
-		if err != nil {
-			return nil, err
-		}
-		if since == "" {
-			out = append(out, r.convert(ctx, res.Messages)...)
-		} else {
-			var newer []slack.Message
-			for _, m := range res.Messages {
-				if m.Timestamp == "" || slackWaitSkippedSubtypes[m.SubType] {
-					continue
-				}
-				if m.Timestamp > since {
-					newer = append(newer, m)
-					continue
-				}
-				if m.LatestReply > since {
-					out = append(out, slackThreadStub(m))
-				}
-			}
-			if len(newer) > 0 {
-				out = append(out, r.convert(ctx, newer)...)
-			}
-		}
-		if !res.HasMore || res.ResponseMetaData.NextCursor == "" || len(res.Messages) == 0 {
-			break
-		}
-		if since == "" || res.Messages[len(res.Messages)-1].Timestamp <= since {
-			break
-		}
-		cursor = res.ResponseMetaData.NextCursor
-	}
-	return out, nil
-}
-
-// slackThreadStub captures an older parent message whose thread has replies newer than the cursor,
-// without calling users.info because the parent itself will not be delivered again.
-func slackThreadStub(m slack.Message) slackMsg {
-	msg := slackMsg{
-		TS:          m.Timestamp,
-		ThreadTS:    m.ThreadTimestamp,
-		LatestReply: m.LatestReply,
-		Text:        m.Text,
-	}
-	for _, f := range m.Files {
-		if msg.Text != "" {
-			msg.Text += "\n"
-		}
-		msg.Text += "[file: " + firstNonEmptyTrimmed(f.Name, f.Title, f.ID) + "]"
-	}
-	return msg
 }
 
 // DirectChannel is the direct-message conversation with a user id (a message sent to "U…" lands there).
@@ -324,14 +257,7 @@ func (r slackWaitReader) convert(ctx context.Context, msgs []slack.Message) []sl
 		if m.Timestamp == "" || slackWaitSkippedSubtypes[m.SubType] {
 			continue
 		}
-		msg := slackMsg{
-			UID:         m.User,
-			TS:          m.Timestamp,
-			ThreadTS:    m.ThreadTimestamp,
-			LatestReply: m.LatestReply,
-			Text:        m.Text,
-			Time:        slackTSTime(m.Timestamp),
-		}
+		msg := slackMsg{UID: m.User, TS: m.Timestamp, Text: m.Text, Time: slackTSTime(m.Timestamp)}
 		msg.IsBot = m.BotID != "" || m.SubType == "bot_message"
 		switch {
 		case m.User != "":
