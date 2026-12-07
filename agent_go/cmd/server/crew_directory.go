@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	virtualtools "github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/virtual-tools"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 	"github.com/manishiitg/coding-agent-loop/workspace/publication"
@@ -338,6 +340,11 @@ func forEachProjectOfOwner(ctx context.Context, claims *UserClaims, profile agen
 				return
 			}
 			if projectSkipReason(err) == "no_manifest" {
+				// A project being created right now has its folder before its product.json; remembering it as a
+				// leftover hid the new project for a minute and its first message was lost.
+				if projectFolderJustCreated(projectRoot) {
+					continue
+				}
 				// A leftover folder (no product.json) stays one: log it the first time only, not again every retry
 				// (about 70 such folders re-logged every 10 minutes, #5024).
 				_, seen := missingProjectManifests.Load(projectRoot)
@@ -367,6 +374,13 @@ var missingProjectManifests sync.Map
 func projectManifestRecentlyMissing(root string) bool {
 	at, ok := missingProjectManifests.Load(root)
 	return ok && time.Since(at.(time.Time)) < missingProjectManifestRetry
+}
+
+// projectFolderJustCreated reports a project folder younger than the retry window: creation writes its
+// product.json moments later, so it is not a leftover yet.
+func projectFolderJustCreated(root string) bool {
+	info, err := os.Stat(filepath.Join(fsutil.WorkspaceDocsRoot(), filepath.FromSlash(root)))
+	return err == nil && time.Since(info.ModTime()) < missingProjectManifestRetry
 }
 
 // readCrewProjectMetadata reads identity and the Main pointer without loading runtime actions.
