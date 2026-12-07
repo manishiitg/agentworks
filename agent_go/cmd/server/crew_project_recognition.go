@@ -366,6 +366,12 @@ func (api *StreamingAPI) localCrewNativeSessions(r *http.Request, crew crewProje
 
 // Same owner/root/token checks for the website, MCP and Crew chat.
 func (api *StreamingAPI) localProjectAccess(w http.ResponseWriter, r *http.Request, id string, write bool) (crewProjectBinding, crewroot.Roots, bool) {
+	return api.localProjectAccessFor(w, r, id, write, false)
+}
+
+// localProjectAccessFor: otherFolder admits a project in a folder AgentWorks made too, for bringing a chat in from
+// another folder on this Mac (#6267); everything else needs the project's own local folder.
+func (api *StreamingAPI) localProjectAccessFor(w http.ResponseWriter, r *http.Request, id string, write, otherFolder bool) (crewProjectBinding, crewroot.Roots, bool) {
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || !IsLocalMode() || IsMultiUserMode() {
 		externalError(w, 404, "not_found", "Local project recognition is available on your own computer.")
@@ -387,7 +393,11 @@ func (api *StreamingAPI) localProjectAccess(w http.ResponseWriter, r *http.Reque
 		return crewProjectBinding{}, crewroot.Roots{}, false
 	}
 	roots, bound, err := localCrewRoots(crew.Binding.WorkspacePath)
+	if err == nil && !bound && otherFolder && roots.Files != "" {
+		bound = true
+	}
 	if err != nil || !bound {
+		log.Printf("[LOCAL_PROJECT] event=refused project=%s reason=no_local_folder other_folder=%t", id, otherFolder)
 		externalError(w, 404, "not_found", "This project does not use an existing local folder.")
 		return crewProjectBinding{}, crewroot.Roots{}, false
 	}
@@ -420,10 +430,14 @@ func (api *StreamingAPI) handleLocalProject(w http.ResponseWriter, r *http.Reque
 		claims := GetUserFromContext(r.Context())
 		own := false
 		chats := false
+		otherChats := false
 		folder := ""
 		if claims != nil && localDesktopImportAllowed() && (claims.AccessToken == nil || claims.AccessToken.Allows("crews:write") && claims.AccessToken.AllowsCrew(id) && claims.AccessToken.FileGuard == nil) {
 			if crew, _, _, ok := api.externalCrewResolve(r.Context(), claims, id); ok && crew.OwnerID == claims.UserID {
 				own = true
+				// Any own project can bring a chat in from a folder the person picks in the app, also one in a folder
+				// AgentWorks made, which has no chats of its own (#6267).
+				otherChats = claims.AccessToken == nil
 				roots, bound, err := localCrewRoots(crew.Binding.WorkspacePath)
 				chats = err == nil && bound
 				if chats {
@@ -431,10 +445,11 @@ func (api *StreamingAPI) handleLocalProject(w http.ResponseWriter, r *http.Reque
 				}
 			}
 		}
-		writeAgentProfileJSON(w, 200, map[string]any{"can_import_local_chats": chats, "can_import_mcp": own, "folder": folder})
+		logOnChange("local_project_availability:"+id, "[LOCAL_PROJECT] event=import_availability project=%s own=%t chats=%t other_chats=%t", id, own, chats, otherChats)
+		writeAgentProfileJSON(w, 200, map[string]any{"can_import_local_chats": chats, "can_import_other_chats": otherChats, "can_import_mcp": own, "folder": folder})
 		return
 	}
-	crew, roots, ok := api.localProjectAccess(w, r, id, r.URL.Query().Get("native_id") != "")
+	crew, roots, ok := api.localProjectAccessFor(w, r, id, r.URL.Query().Get("native_id") != "", strings.TrimSpace(r.URL.Query().Get("from")) != "")
 	if !ok {
 		return
 	}

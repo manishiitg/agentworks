@@ -33,7 +33,7 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 		externalError(w, 400, "invalid_request", "Choose a conversation from this folder's session list.")
 		return
 	}
-	crew, roots, ok := api.localProjectAccess(w, r, input.ProjectID, true)
+	crew, roots, ok := api.localProjectAccessFor(w, r, input.ProjectID, true, strings.TrimSpace(input.From) != "")
 	if !ok {
 		return
 	}

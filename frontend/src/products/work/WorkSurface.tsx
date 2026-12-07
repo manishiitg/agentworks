@@ -784,7 +784,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   onRequestHandled?: () => void
   hideAddAgent?: boolean
   projectActionReady?: boolean
-  onImportAvailabilityChange?: (availability: { projectId: string; chats: boolean; mcp: boolean; folder?: string } | null) => void
+  onImportAvailabilityChange?: (availability: { projectId: string; chats: boolean; otherChats?: boolean; mcp: boolean; folder?: string } | null) => void
   projectId: string
   projectName: string
   canonicalTabId: string
@@ -804,6 +804,8 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   }, [mine, allowSideChats, onRequestHandled])
   const [localImportProject, setLocalImportProject] = useState<string | null>(null)
   const [mcpImportProject, setMcpImportProject] = useState('')
+  // A project in a folder AgentWorks made has no chats of its own, but can bring one in from another folder (#6267).
+  const [otherChatsProject, setOtherChatsProject] = useState('')
   const [projectFolder, setProjectFolder] = useState('')
   useEffect(() => {
     const abort = new AbortController()
@@ -811,15 +813,15 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     if (allowSideChats && profileId === 'work') {
       setLocalImportProject(null)
       void api.get('/api/agent-profiles/work/local-project', { params: { project_id: projectId, availability: true }, signal: abort.signal })
-        .then(({ data }) => { if (!abort.signal.aborted) { setLocalImportProject(data.can_import_local_chats ? projectId : ''); setMcpImportProject(data.can_import_mcp ? projectId : ''); setProjectFolder(typeof data.folder === 'string' ? data.folder : '') } })
+        .then(({ data }) => { if (!abort.signal.aborted) { setLocalImportProject(data.can_import_local_chats ? projectId : ''); setMcpImportProject(data.can_import_mcp ? projectId : ''); setOtherChatsProject(data.can_import_other_chats ? projectId : ''); setProjectFolder(typeof data.folder === 'string' ? data.folder : '') } })
         .catch(() => { if (!abort.signal.aborted) setLocalImportProject('') })
     } else setLocalImportProject('')
     return () => abort.abort()
   }, [allowSideChats, profileId, projectId])
   useEffect(() => {
-    onImportAvailabilityChange?.({ projectId, chats: localImportProject === projectId, mcp: mcpImportProject === projectId, folder: projectFolder || undefined })
+    onImportAvailabilityChange?.({ projectId, chats: localImportProject === projectId, otherChats: otherChatsProject === projectId, mcp: mcpImportProject === projectId, folder: projectFolder || undefined })
     return () => onImportAvailabilityChange?.(null)
-  }, [localImportProject, mcpImportProject, projectFolder, projectId, onImportAvailabilityChange])
+  }, [localImportProject, otherChatsProject, mcpImportProject, projectFolder, projectId, onImportAvailabilityChange])
   const [opening, setOpening] = useState(false)
   const canonicalSessionId = chatTabs[canonicalTabId]?.sessionId
   // Which agents this project has, their names, order and pins come from the server's list (the person's
@@ -1180,7 +1182,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   }
   return <><AgentRemovalDialog projectId={projectId} /><ProjectAgentTabs nativeHeader={nativeHeader} tabs={tabs} listed={listed || []} listedLoaded={listed !== null} canonicalTabId={canonicalTabId} projectName={projectName} hideAddAgent={hideAddAgent} startChat={mine === 'start'} importMcpRequested={mine === 'importMcp'} onRequestHandled={onRequestHandled} projectId={projectId}
     allowSideChats={allowSideChats} opening={opening} surface="work" onOpenIdentity={onOpenIdentity}
-    onImportLocalChat={localImportProject === projectId ? () => setImportLocalChat(true) : undefined} canImportMcp={mcpImportProject === projectId} checkingLocalImport={localImportProject === null} projectActionReady={projectActionReady} projectActivity={projectActivity}
+    onImportLocalChat={localImportProject === projectId || otherChatsProject === projectId ? () => setImportLocalChat(true) : undefined} canImportMcp={mcpImportProject === projectId} checkingLocalImport={localImportProject === null} projectActionReady={projectActionReady} projectActivity={projectActivity}
     onDiscoverSkills={allowSideChats ? () => setDiscoverSkills(true) : undefined}
     onSelectTab={selectTab} onCloseTab={closeProjectTab} onRename={renameSideChat} onOpen={openSideChat}
     onReopen={async chat => {
@@ -1209,7 +1211,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       const tab = Object.values(state.chatTabs).find(item => matchesWorkConversation(item, profileId, projectId, key))
       if (tab) state.setTabMetadata(tab.tabId, { agentProfileTabPinned: saved.pinned })
     }} />
-    {importLocalChat && <LocalChatPicker key={projectId} projectId={projectId} onClose={() => setImportLocalChat(false)} onImported={openImportedChat} />}
+    {importLocalChat && <LocalChatPicker key={projectId} projectId={projectId} otherOnly={localImportProject !== projectId} onClose={() => setImportLocalChat(false)} onImported={openImportedChat} />}
     {discoverSkills && <DiscoverSkillsDialog key={projectSession.workspacePath} workspacePath={projectSession.workspacePath} close={() => setDiscoverSkills(false)} />}
   </>
 }
@@ -1320,7 +1322,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const [projectRequest, setProjectRequest] = useState<ProjectStartRequest | null>(null)
   const requestFor = useCallback((kind: ProjectStartRequest['kind']) => { if (selected) setProjectRequest({ projectId: selected.id, kind }) }, [selected])
   const clearProjectRequest = useCallback(() => setProjectRequest(null), [])
-  const [importAvailability, setImportAvailability] = useState<{ projectId: string; chats: boolean; mcp: boolean; folder?: string } | null>(null)
+  const [importAvailability, setImportAvailability] = useState<{ projectId: string; chats: boolean; otherChats?: boolean; mcp: boolean; folder?: string } | null>(null)
   const { tabId, canonicalTabId, projectReady, error: chatError } = useWorkChatTab(product, selected)
   // A project with no chat yet shows only its first-message page; the side panel comes with the first chat.
   const firstChatPending = !!selected && projectReady && !tabId && !isWorkSessionRun(selected)
@@ -2278,7 +2280,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     {teammateIdentity?.online === false && !teammateIdentity.hidden && teammateIdentity.ask.target && teammateIdentity.agentId ? <TeammateChatBackup target={teammateIdentity.ask.target} agentId={teammateIdentity.agentId} /> : worksElsewhere ? <CrewWorksElsewhere projectId={selected.id} /> : <ChatArea
                       tabId={tabId}
                       compact
-                      landingContent={<ChatEmptyState tabId={tabId} canImportChat={importAvailability?.projectId === selected.id && importAvailability.chats} />}
+                      landingContent={<ChatEmptyState tabId={tabId} canImportChat={importAvailability?.projectId === selected.id && (importAvailability.chats || !!importAvailability.otherChats)} />}
                       composerPlaceholder={openAgentName && openAgentWorksFor ? `Message ${openAgentName} directly (it works for ${openAgentWorksFor})` : openAgentName ? `Ask ${openAgentName}…` : 'Ask this project to help with your work…'}
                       showProductSteerAction
                       // Code only, and only its owner: New chat replaces this project's conversation in the same
