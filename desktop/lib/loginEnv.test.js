@@ -10,7 +10,7 @@ const {
   BEGIN,
   END,
   applyLoginEnv,
-  knownCliDirs,
+  mergePathDirs,
   mergePathValues,
   parseWindowsEnvBlock,
   resolveLoginEnvAsync,
@@ -95,7 +95,7 @@ test('parseWindowsEnvBlock extracts UTF-8 PowerShell PATH and version-manager en
   assert.equal(parsed.VOLTA_HOME, 'C:\\Users\\alice\\AppData\\Local\\Volta');
 });
 
-test('mergePathValues and applyLoginEnv with mergeKnownDirs preserve vendor CLI install dirs', () => {
+test('mergePathValues, mergePathDirs, and applyLoginEnv merge server runtime_search_dirs without duplicates', () => {
   assert.equal(
     mergePathValues('/opt/homebrew/bin:/usr/bin', '/usr/bin:/Users/me/.local/bin', 'darwin'),
     '/opt/homebrew/bin:/usr/bin:/Users/me/.local/bin',
@@ -105,29 +105,30 @@ test('mergePathValues and applyLoginEnv with mergeKnownDirs preserve vendor CLI 
     'C:\\Windows\\System32;C:\\Users\\Me\\.local\\bin\\;C:\\App\\bin',
   );
 
-  const winDirs = knownCliDirs({
-    platform: 'win32',
-    env: {
-      USERPROFILE: 'C:\\Users\\alice',
-      LOCALAPPDATA: 'C:\\Users\\alice\\AppData\\Local',
-      APPDATA: 'C:\\Users\\alice\\AppData\\Roaming',
-    },
-    checkExists: () => true,
-  });
-  assert.ok(winDirs.includes('C:\\Users\\alice\\.local\\bin'));
-  assert.ok(winDirs.includes('C:\\Users\\alice\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin'));
-  assert.ok(winDirs.includes('C:\\Users\\alice\\AppData\\Local\\agy\\bin'));
-  assert.ok(winDirs.includes('C:\\Users\\alice\\AppData\\Local\\Programs\\muse'));
-  assert.ok(winDirs.includes('C:\\Users\\alice\\AppData\\Roaming\\npm'));
+  const winTarget = { Path: 'C:\\Windows\\System32' };
+  const changed = mergePathDirs(
+    [
+      'C:\\Users\\alice\\.local\\bin',
+      'C:\\Users\\alice\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin',
+      'C:\\Users\\alice\\AppData\\Local\\missing',
+    ],
+    winTarget,
+    { platform: 'win32', checkExists: (d) => !d.endsWith('missing') },
+  );
+  assert.equal(changed, true);
+  assert.equal(winTarget.Path, undefined);
+  assert.equal(
+    winTarget.PATH,
+    'C:\\Windows\\System32;C:\\Users\\alice\\.local\\bin;C:\\Users\\alice\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin',
+  );
 
   const target = { PATH: '/usr/bin:/bin', HOME: '/Users/alice' };
   applyLoginEnv(
     { PATH: '/opt/homebrew/bin:/usr/bin' },
     target,
     {
-      mergeKnownDirs: true,
+      extraPathDirs: ['/Users/alice/.local/bin', '/Users/alice/missing'],
       platform: 'darwin',
-      homeDir: '/Users/alice',
       checkExists: (d) => d === '/Users/alice/.local/bin',
     },
   );

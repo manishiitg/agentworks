@@ -5,13 +5,13 @@
 // spawned CLIs like `claude`, `codex`, `agy`, `pi`, `muse` are not found.
 // Read the user's real login-shell / PowerShell-profile environment at startup
 // (with slow-profile retry, graceful SIGTERM before SIGKILL, and wake-from-sleep
-// recovery), then merge known vendor CLI directories into process.env.
+// recovery). Vendor CLI fallback directories are owned by agent-server
+// (runtime_lookup.go) and merged via mergePathDirs once the server is ready.
 //
 // Shared by desktop shells and their spawned tools.
 
-const { spawn, spawnSync } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
 const BEGIN = '__AW_ENV_BEGIN__';
@@ -128,57 +128,31 @@ function mergePathValues(primary, fallback, platform = process.platform) {
   return out.join(sep);
 }
 
-// knownCliDirs returns the vendor and package-manager CLI install folders that
-// exist on disk so freshly installed CLIs (~/.local/bin, Codex, Antigravity,
-// Muse, Cursor, npm) are always discoverable even before a profile reload.
-function knownCliDirs({
+// mergePathDirs appends existing directories (such as runtime_search_dirs
+// returned by agent-server) onto target's PATH without duplicates.
+function mergePathDirs(dirs, target = process.env, {
   platform = process.platform,
-  env = process.env,
-  homeDir = os.homedir(),
   checkExists = fs.existsSync,
 } = {}) {
-  const candidates = [];
-  if (platform === 'win32') {
-    const profile = readEnvCaseInsensitive(env, 'USERPROFILE') || homeDir;
-    const localAppData = readEnvCaseInsensitive(env, 'LOCALAPPDATA') || (profile ? path.win32.join(profile, 'AppData', 'Local') : '');
-    const appData = readEnvCaseInsensitive(env, 'APPDATA') || (profile ? path.win32.join(profile, 'AppData', 'Roaming') : '');
-    if (profile) {
-      candidates.push(
-        path.win32.join(profile, '.local', 'bin'),
-        path.win32.join(profile, '.bun', 'bin'),
-        path.win32.join(profile, 'scoop', 'shims'),
-      );
-    }
-    if (localAppData) {
-      candidates.push(
-        path.win32.join(localAppData, 'Programs', 'OpenAI', 'Codex', 'bin'),
-        path.win32.join(localAppData, 'agy', 'bin'),
-        path.win32.join(localAppData, 'Programs', 'muse'),
-        path.win32.join(localAppData, 'Programs', 'cursor-agent'),
-        path.win32.join(localAppData, 'agentworks'),
-        path.win32.join(localAppData, 'Volta', 'bin'),
-        path.win32.join(localAppData, 'pnpm'),
-      );
-    }
-    if (appData) {
-      candidates.push(path.win32.join(appData, 'npm'));
-    }
-  } else {
-    const home = readEnvCaseInsensitive(env, 'HOME') || homeDir;
-    if (home) {
-      candidates.push(path.posix.join(home, '.local', 'bin'));
-    }
-    if (platform === 'darwin') {
-      candidates.push('/opt/homebrew/bin', '/usr/local/bin');
-    }
-  }
-  return candidates.filter((dir) => {
+  const existingDirs = (Array.isArray(dirs) ? dirs : []).filter((dir) => {
     try {
-      return Boolean(dir) && checkExists(dir);
+      return typeof dir === 'string' && dir.length > 0 && checkExists(dir);
     } catch {
       return false;
     }
   });
+  if (existingDirs.length === 0) return false;
+  const sep = platform === 'win32' ? ';' : ':';
+  const currentPath = readEnvCaseInsensitive(target, 'PATH');
+  const merged = mergePathValues(currentPath, existingDirs.join(sep), platform);
+  if (!merged || merged === currentPath) return false;
+  if (platform === 'win32') {
+    for (const k of Object.keys(target)) {
+      if (k.toUpperCase() === 'PATH' && k !== 'PATH') delete target[k];
+    }
+  }
+  target.PATH = merged;
+  return true;
 }
 
 function posixShellCandidates(explicitShell) {
@@ -263,56 +237,6 @@ function spawnProbeAsync(command, args, { timeoutMs, terminateGraceMs = DEFAULT_
   });
 }
 
-function resolveLoginEnv({
-  shell,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
-  slowTimeoutMs = DEFAULT_SLOW_TIMEOUT_MS,
-  platform = process.platform,
-} = {}) {
-  if (platform === 'win32') {
-    for (const loadProfile of [true, false]) {
-      const args = loadProfile
-        ? ['-NoLogo', '-Command', windowsShellCaptureCommand(WINDOWS_PROFILE_ENV_NAMES, { includeRegistryPath: true })]
-        : ['-NoLogo', '-NoProfile', '-Command', windowsShellCaptureCommand(WINDOWS_PROFILE_ENV_NAMES, { includeRegistryPath: true })];
-      for (const exe of windowsPowerShellCandidates()) {
-        try {
-          const result = spawnSync(exe, args, {
-            encoding: 'utf8',
-            timeout: loadProfile ? timeoutMs : slowTimeoutMs,
-            maxBuffer: 4 * 1024 * 1024,
-            windowsHide: true,
-          });
-          if (result.error) continue;
-          const parsed = parseWindowsEnvBlock(result.stdout || '');
-          if (Object.keys(parsed).length > 0) return parsed;
-        } catch (_) {}
-      }
-    }
-    return {};
-  }
-  if (platform !== 'darwin' && platform !== 'linux') return {};
-
-  const probeCmd = `printf '%s' '${BEGIN}'; /usr/bin/env -0; printf '%s' '${END}'`;
-  for (const cand of posixShellCandidates(shell)) {
-    for (const budget of [timeoutMs, slowTimeoutMs > timeoutMs ? slowTimeoutMs : 0].filter(Boolean)) {
-      try {
-        const result = spawnSync(cand, ['-ilc', probeCmd], {
-          encoding: 'buffer',
-          timeout: budget,
-          maxBuffer: 4 * 1024 * 1024,
-        });
-        const stdout = result.stdout ? result.stdout.toString('binary') : '';
-        const parsed = parseEnvBlock(stdout);
-        if (Object.keys(parsed).length > 0) return parsed;
-        if (!(result.error && result.error.code === 'ETIMEDOUT')) break;
-      } catch (_) {
-        break;
-      }
-    }
-  }
-  return {};
-}
-
 async function resolveLoginEnvAsync({
   shell,
   timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -380,14 +304,12 @@ async function resolveLoginEnvAsync({
 
 // applyLoginEnv merges the login environment into `target` (process.env by
 // default). Existing values win — anything Electron or the launcher set
-// intentionally stands — except PATH, which comes from the login shell.
-// When mergeKnownDirs is true, existing target PATH and existing vendor CLI
-// directories (~/.local/bin, Windows Codex/Agy/Muse/Cursor/npm) are appended
-// without duplicates.
+// intentionally stands — except PATH, which puts the login shell first while
+// preserving existing PATH entries (and optional extraPathDirs from Go's
+// runtime_search_dirs) without duplicates.
 function applyLoginEnv(loginEnv, target = process.env, {
-  mergeKnownDirs = false,
+  extraPathDirs = [],
   platform = process.platform,
-  homeDir = os.homedir(),
   checkExists = fs.existsSync,
 } = {}) {
   let applied = 0;
@@ -400,42 +322,28 @@ function applyLoginEnv(loginEnv, target = process.env, {
   }
 
   const loginPath = readEnvCaseInsensitive(loginEnv, 'PATH');
-  if (mergeKnownDirs) {
-    const existingPath = readEnvCaseInsensitive(target, 'PATH');
-    const cliDirs = knownCliDirs({ platform, env: target, homeDir, checkExists });
-    const sep = platform === 'win32' ? ';' : ':';
-    const merged = mergePathValues(
-      mergePathValues(loginPath, existingPath, platform),
-      cliDirs.join(sep),
-      platform,
-    );
-    if (merged) {
-      if (platform === 'win32') {
-        for (const k of Object.keys(target)) {
-          if (k.toUpperCase() === 'PATH' && k !== 'PATH') delete target[k];
-        }
+  const existingPath = readEnvCaseInsensitive(target, 'PATH');
+  const merged = mergePathValues(loginPath, existingPath, platform);
+  if (merged && (loginPath || merged !== existingPath)) {
+    if (platform === 'win32') {
+      for (const k of Object.keys(target)) {
+        if (k.toUpperCase() === 'PATH' && k !== 'PATH') delete target[k];
       }
-      target.PATH = merged;
+    }
+    target.PATH = merged;
+    applied++;
+  }
+  if (Array.isArray(extraPathDirs) && extraPathDirs.length > 0) {
+    if (mergePathDirs(extraPathDirs, target, { platform, checkExists })) {
       applied++;
     }
-  } else if (loginPath) {
-    target.PATH = loginPath;
-    applied++;
   }
   return applied;
 }
 
-function importLoginShellEnv(options = {}) {
-  const loginEnv = resolveLoginEnv(options);
-  const applied = applyLoginEnv(loginEnv, process.env, { mergeKnownDirs: true });
-  const fromShell = Object.keys(loginEnv).length > 0;
-  console.log('[main] Imported', Object.keys(loginEnv).length, 'env vars from login shell');
-  return { loginEnv, applied, fromShell };
-}
-
 async function importLoginShellEnvAsync(options = {}) {
   const loginEnv = await resolveLoginEnvAsync(options);
-  const applied = applyLoginEnv(loginEnv, process.env, { mergeKnownDirs: true });
+  const applied = applyLoginEnv(loginEnv, process.env, { extraPathDirs: options.extraPathDirs });
   const fromShell = Object.keys(loginEnv).length > 0;
   console.log('[main] Imported', Object.keys(loginEnv).length, 'env vars from login shell');
   return { loginEnv, applied, fromShell };
@@ -450,10 +358,8 @@ module.exports = {
   parseWindowsEnvBlock,
   windowsShellCaptureCommand,
   mergePathValues,
-  knownCliDirs,
-  resolveLoginEnv,
+  mergePathDirs,
   resolveLoginEnvAsync,
   applyLoginEnv,
-  importLoginShellEnv,
   importLoginShellEnvAsync,
 };

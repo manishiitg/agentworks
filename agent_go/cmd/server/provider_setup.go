@@ -158,11 +158,9 @@ func providerSetupCommandFor(provider, action string) (providerSetupCommand, err
 		env := npmInstallPrefixEnv(provider, install)
 		script := install
 		if method == "npm" {
-			if nodeBin := managedNodeBinDir(); nodeBin != "" {
-				// /etc/profile on Linux can reset PATH; keep app-managed Node as a fallback when system npm is absent.
-				script = `if ! command -v npm >/dev/null 2>&1 && [ -d "$AGENTWORKS_NODE_BIN" ]; then export PATH="$AGENTWORKS_NODE_BIN:$PATH"; fi; ` + install
-				env = append(env, "AGENTWORKS_NODE_BIN="+nodeBin)
-			}
+			var extraEnv []string
+			script, extraEnv = managedNodeFallbackScript(install)
+			env = append(env, extraEnv...)
 		}
 		return providerSetupCommand{
 			command: "/bin/bash",
@@ -269,6 +267,22 @@ func (s *providerSetupSession) outputText() string {
 	return string(s.output)
 }
 
+func (s *providerSetupSession) logInstallEventLocked(ok bool, reason string, includeTail bool) {
+	if s.action != "install" {
+		return
+	}
+	if includeTail {
+		tail := strings.TrimSpace(string(s.output))
+		if len(tail) > 500 {
+			tail = tail[len(tail)-500:]
+		}
+		tail = strings.Join(strings.Fields(tail), " ")
+		log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=%t reason=%s output_tail=%q", s.provider, providerInstallHostOS, s.installMethod, ok, reason, tail)
+		return
+	}
+	log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=%t reason=%s", s.provider, providerInstallHostOS, s.installMethod, ok, reason)
+}
+
 func (s *providerSetupSession) finish(err error) {
 	s.mu.Lock()
 	if s.status != "running" {
@@ -295,31 +309,16 @@ func (s *providerSetupSession) finish(err error) {
 	}
 	provider := s.provider
 	log.Printf("[PROVIDER_SETUP] session=%s provider=%s action=%s finished status=%s exit_code=%d", s.id, s.provider, s.action, s.status, code)
-	if s.action == "install" {
-		method := s.installMethod
-		if method == "" {
-			method = providerInstallMethod(providerInstallCommand(s.provider))
+	if err != nil {
+		reason := fmt.Sprintf("exit_%d", code)
+		if errors.Is(err, context.DeadlineExceeded) {
+			reason = "timeout"
+		} else if errors.Is(err, context.Canceled) {
+			reason = "canceled"
 		}
-		ok := err == nil
-		reason := "ok"
-		if err != nil {
-			reason = fmt.Sprintf("exit_%d", code)
-			if errors.Is(err, context.DeadlineExceeded) {
-				reason = "timeout"
-			} else if errors.Is(err, context.Canceled) {
-				reason = "canceled"
-			}
-		}
-		if err != nil {
-			tail := strings.TrimSpace(string(s.output))
-			if len(tail) > 500 {
-				tail = tail[len(tail)-500:]
-			}
-			tail = strings.Join(strings.Fields(tail), " ")
-			log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=false reason=%s output_tail=%q", s.provider, providerInstallHostOS, method, reason, tail)
-		} else {
-			log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=%t reason=%s", s.provider, providerInstallHostOS, method, ok, reason)
-		}
+		s.logInstallEventLocked(false, reason, true)
+	} else {
+		s.logInstallEventLocked(true, "ok", false)
 	}
 	s.mu.Unlock()
 	invalidateProviderAuthProbe(provider)
@@ -391,13 +390,7 @@ func (s *providerSetupSession) stop() {
 	pipeReader := s.pipeReader
 	stdinPipe := s.stdinPipe
 	provider := s.provider
-	if s.action == "install" {
-		method := s.installMethod
-		if method == "" {
-			method = providerInstallMethod(providerInstallCommand(s.provider))
-		}
-		log.Printf("[PROVIDER_SETUP] event=install provider=%s os=%s method=%s ok=false reason=canceled", s.provider, providerInstallHostOS, method)
-	}
+	s.logInstallEventLocked(false, "canceled", false)
 	for subscriber := range s.subscribers {
 		close(subscriber)
 		delete(s.subscribers, subscriber)

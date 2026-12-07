@@ -150,39 +150,17 @@ function runCliVersionCheck(binaryPath, { extraPathDirs = [] } = {}) {
   };
 }
 
-function expectedBinaryDirsFor({ provider, method, scenario, stateRoot, npmGlobalPrefix }) {
-  const userLocalBin = path.join(os.homedir(), '.local', 'bin');
-  const managedNodeBin = path.join(stateRoot, 'node', 'current', 'bin');
-
-  if (process.platform === 'win32') {
-    const appData = getEnvCaseInsensitive(process.env, 'APPDATA') || '';
-    const localAppData = getEnvCaseInsensitive(process.env, 'LOCALAPPDATA') || '';
-    const userProfile = getEnvCaseInsensitive(process.env, 'USERPROFILE') || os.homedir();
-    if (provider === 'codex-cli') {
-      return [path.win32.join(localAppData, 'Programs', 'OpenAI', 'Codex', 'bin')];
-    }
-    if (provider === 'claude-code') {
-      return [path.win32.join(userProfile, '.local', 'bin')];
-    }
-    if (provider === 'agy-cli') {
-      return [path.win32.join(localAppData, 'agy', 'bin')];
-    }
-    if (provider === 'pi-cli') {
-      return [path.win32.join(appData, 'npm'), path.win32.join(stateRoot, 'node', 'current')];
-    }
-    return [path.win32.join(userProfile, '.local', 'bin')];
-  }
-
-  if (method === 'vendor') {
-    return [userLocalBin];
-  }
-  if (scenario === 'mac-pkg-node') {
-    return [userLocalBin];
-  }
-  if (scenario === 'mac-homebrew-node' && npmGlobalPrefix) {
-    return [path.join(npmGlobalPrefix, 'bin')];
-  }
-  return [managedNodeBin, userLocalBin];
+// expectedBinaryDirsFor uses Go's authoritative runtime_search_dirs from the
+// server manifest plus AgentWorks' app-managed Node bin folder (no duplicate
+// OS/vendor directory list in JS).
+function expectedBinaryDirsFor({ runtimeSearchDirs, stateRoot }) {
+  const dirs = Array.isArray(runtimeSearchDirs) ? [...runtimeSearchDirs] : [];
+  dirs.push(
+    process.platform === 'win32'
+      ? path.win32.join(stateRoot, 'node', 'current')
+      : path.join(stateRoot, 'node', 'current', 'bin'),
+  );
+  return Array.from(new Set(dirs.filter(Boolean)));
 }
 
 function readCombinedLogs(combinedLogFile, agentLogFile) {
@@ -339,6 +317,11 @@ async function main() {
       );
     }
 
+    assert.ok(
+      Array.isArray(initial.raw.runtime_search_dirs) && initial.raw.runtime_search_dirs.length > 0,
+      `Manifest missing runtime_search_dirs: ${JSON.stringify(initial.raw.runtime_search_dirs)}`,
+    );
+
     if (args.scenario === 'windows-clean') {
       assert.equal(initial.byId.get('claude-code')?.install_command, 'irm https://claude.ai/install.ps1 | iex');
       assert.equal(
@@ -411,11 +394,8 @@ async function main() {
         }
 
         const expectedBinDirs = expectedBinaryDirsFor({
-          provider,
-          method,
-          scenario: args.scenario,
+          runtimeSearchDirs: initial.raw.runtime_search_dirs,
           stateRoot,
-          npmGlobalPrefix: npmLogMeta?.global || '',
         });
         const binaryPath = findInstalledCliBinary({
           command: runtimeCommand,
@@ -454,9 +434,6 @@ async function main() {
           extraPathDirs.push(path.join(stateRoot, 'node', 'current', 'bin'));
         } else if (args.scenario === 'mac-pkg-node') {
           extraPathDirs.push('/usr/local/bin');
-        } else if (args.scenario === 'mac-homebrew-node') {
-          if (npmLogMeta?.global) extraPathDirs.push(path.join(npmLogMeta.global, 'bin'));
-          extraPathDirs.push('/opt/homebrew/bin');
         }
         const versionCheck = runCliVersionCheck(binaryPath, { extraPathDirs });
         assert.ok(
