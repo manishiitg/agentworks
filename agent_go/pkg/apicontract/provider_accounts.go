@@ -465,9 +465,10 @@ type ProviderManifestEntry struct {
 
 // ProviderManifestResponse is the response for GET /api/llm-config/providers.
 type ProviderManifestResponse struct {
-	Providers        []ProviderManifestEntry        `json:"providers"`
-	IntegrationKinds map[string]IntegrationKindInfo `json:"integration_kinds"`
-	ProviderOrder    []string                       `json:"provider_order"`
+	Providers         []ProviderManifestEntry        `json:"providers"`
+	IntegrationKinds  map[string]IntegrationKindInfo `json:"integration_kinds"`
+	ProviderOrder     []string                       `json:"provider_order"`
+	RuntimeSearchDirs []string                       `json:"runtime_search_dirs,omitempty"`
 }
 
 type DynamicModelEntry struct {

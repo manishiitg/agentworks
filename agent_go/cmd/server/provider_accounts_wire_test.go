@@ -65,7 +65,8 @@ func TestProviderAccountsWireContractsMatch(t *testing.T) {
 		IntegrationKinds: map[string]integrationKindInfo{
 			"coding_agent": {Label: "Coding Agent", Description: "CLI agent"},
 		},
-		ProviderOrder: []string{"claude-code"},
+		ProviderOrder:     []string{"claude-code"},
+		RuntimeSearchDirs: []string{"/usr/local/bin"},
 	}
 
 	raw, err := json.Marshal(manifest)
@@ -76,7 +77,7 @@ func TestProviderAccountsWireContractsMatch(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("unmarshal ProviderManifestResponse: %v", err)
 	}
-	if len(decoded.Providers) != 1 || decoded.Providers[0].Kind != apicontract.ProviderKindLocalCLI || decoded.Providers[0].UpdateStatus != apicontract.CLIUpdateStatusSupported || len(decoded.Providers[0].Models) != 1 || decoded.Providers[0].DefaultTierModels == nil || decoded.Providers[0].DefaultTierModels.High.ModelID != "claude-opus-4-6" {
+	if len(decoded.Providers) != 1 || decoded.Providers[0].Kind != apicontract.ProviderKindLocalCLI || decoded.Providers[0].UpdateStatus != apicontract.CLIUpdateStatusSupported || len(decoded.Providers[0].Models) != 1 || decoded.Providers[0].DefaultTierModels == nil || decoded.Providers[0].DefaultTierModels.High.ModelID != "claude-opus-4-6" || len(decoded.RuntimeSearchDirs) != 1 || decoded.RuntimeSearchDirs[0] != "/usr/local/bin" {
 		t.Fatalf("round-trip mismatch: %+v", decoded)
 	}
 }

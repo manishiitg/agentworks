@@ -1071,6 +1071,12 @@
             "$ref": "#/$defs/ProviderManifestEntry"
           },
           "type": "array"
+        },
+        "runtime_search_dirs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "required": [
