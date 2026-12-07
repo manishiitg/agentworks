@@ -183,7 +183,7 @@ func (api *StreamingAPI) handleCrewTeamTab(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("Cache-Control", "no-store")
 	reply := crewTeamTabFor(r.Context(), t, claims.UserID)
 	if crewOwnerOnlineOfMacCrew(r, t.ProjectID, claims.UserID) {
-		reply.changeOnMac()
+		reply.changeOnMac(t.ProjectID)
 	}
 	reply.Help, reply.HelpAsk = crewTeamHelp(reply)
 	own, member, offline, people := 0, 0, 0, []string{}

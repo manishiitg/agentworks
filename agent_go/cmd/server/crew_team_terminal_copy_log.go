@@ -7,13 +7,14 @@ import (
 )
 
 // Use the Crew's saved source Mac, never this caller's other computer. This
-// guidance is returned only after the ordinary Crew/attachment admission.
+// guidance is returned only after the ordinary Crew/attachment admission, and
+// only to the Team's owner joining from a chat that is not on that Mac (#6242).
 func crewTerminalCopyUnavailable(team crewTeam) string {
-	mac := "the Mac where this project lives"
+	name := firstNonEmptyTrimmed(team.Name, "this project")
 	if binding, err := crewroot.ReadSync(team.ProjectID); err == nil && binding != nil && binding.MacName != "" {
-		mac = binding.MacName
+		return fmt.Sprintf("You own %s and it lives on %s. Start this chat on that Mac, or sign this Mac in as another Team member.", name, binding.MacName)
 	}
-	return fmt.Sprintf("%s lives on %s. Run this chat there, or on this Mac join as a Team member.", firstNonEmptyTrimmed(team.Name, "This project"), mac)
+	return fmt.Sprintf("You own %s and it lives on another Mac. Start this chat on that Mac, or sign this Mac in as another Team member.", name)
 }
 
 // Fixed reason codes only: no local path, payload, journal text or error body.

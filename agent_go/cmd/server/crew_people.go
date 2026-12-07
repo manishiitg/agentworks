@@ -224,7 +224,7 @@ func (api *StreamingAPI) handleCrewPeopleView(w http.ResponseWriter, r *http.Req
 	w.Header().Set("Cache-Control", "no-store")
 	view := api.crewPeopleViewFor(claims, t)
 	if crewOwnerOnlineOfMacCrew(r, t.ProjectID, claims.UserID) {
-		setCrewPeopleViewChangeOnMac(&view)
+		setCrewPeopleViewChangeOnMac(&view, t.ProjectID)
 	}
 	externalJSON(w, view)
 }

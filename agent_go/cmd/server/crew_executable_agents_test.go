@@ -260,7 +260,7 @@ func TestCrewExecutableAgentConfigurationCannotCrossCrewOrImportChatHistory(t *t
 	}
 	for _, operation := range []string{"manage_schedules", "manage_webhooks"} {
 		_, err := edit(ctx, map[string]interface{}{"action": "edit", "workspace_path": child.Root, "operation": operation, "arguments": map[string]interface{}{"action": "list"}})
-		if err == nil || err.Error() != crewChangeOnMacLine {
+		if err == nil || err.Error() != crewChangeOnMacLine(crew.CrewID) {
 			t.Fatalf("%s bypassed Mac configuration rule: %v", operation, err)
 		}
 	}

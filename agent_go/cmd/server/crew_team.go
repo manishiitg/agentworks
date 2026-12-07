@@ -596,7 +596,7 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 		t.People = slices.DeleteFunc(t.People, func(p crewTeamPerson) bool { return !crewTeamAccountActive(p.UserID) })
 		view := t.view(claims.UserID)
 		if crewOwnerOnlineOfMacCrew(r, project, claims.UserID) {
-			view.ChangeOnMac, view.CanManage = crewChangeOnMacLine, false
+			view.ChangeOnMac, view.CanManage = crewChangeOnMacLine(project), false
 		}
 		externalJSON(w, view)
 		return

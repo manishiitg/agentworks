@@ -1487,6 +1487,7 @@ func runServer(cmd *cobra.Command, args []string) {
 	stopDesktopCrewChats := api.startDesktopCrewChats()
 	defer stopDesktopCrewChats()
 	stopThisMacConnections := api.startThisMacConnections()
+	go api.syncDesktopCLILogin(context.Background(), "app_start", "")
 	defer stopThisMacConnections()
 	stopSSHTunnels := api.startSSHTunnels()
 	defer stopSSHTunnels()
