@@ -16,7 +16,7 @@ import { openCrewFilesFolder, pendingCrewTeamSection, type CrewTeamSection } fro
 import { CrewWhereRow } from './CrewWorksElsewhere'
 import { TeamWizard } from './TeamWizard'
 import { TeamKit } from './TeamKit'
-import { TeamReleaseProcess } from './TeamReleaseProcess'
+import { TeamAlwaysOnAgents } from './TeamAlwaysOnAgents'
 import { TeamHubToday } from './TeamHubToday'
 import { TeamHubLiveBoard } from './TeamHubLiveBoard'
 import { useTeamSetupsList } from './useTeamSetupsList'
@@ -177,12 +177,12 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   if (!view || !target) return error ? <p role="alert" className="p-4 text-xs text-muted-foreground">{error}</p> : <p role="status" className="p-4 text-sm text-muted-foreground">Loading Team…</p>
   const { team } = view
   const requested = team.on && section?.project === projectId ? section.tab : team.on ? 'today' : 'people'
-  // Today is the default Team Hub landing tab (#5666, approved team-hub-mockup).
-  // Live holds the Live team board as its own top-level tab (#6041).
-  // Kit always has a tab: the Team instructions, skills, tools and keys, and setup steps (#3141).
-  // No Activity tab (owner, 29 Nov, #4730) and no Decisions tab (owner, 6 Dec, #6033).
-  // The Release process has its own tab, out of the Kit (owner, 6 Dec, #6077; renamed 7 Dec, #6084).
-  const tabs: CrewTeamSection[] = ['today', 'live', 'people', 'agents', 'sync', 'ship', 'setups']
+  // Team tabs (owner, 8 Dec, approved `team-tabs-naming-mockup` v2): what a Team uses every day as three tabs (Catch up,
+  // Always-on agents, Get set up); Live as a "● N working" pill and People, Agents and Files as small links on the right,
+  // opened when something needs changing. Release process left the Team as Deploys in the project menu.
+  const tabs: CrewTeamSection[] = ['today', 'online', 'setups']
+  const sideLinks: CrewTeamSection[] = ['people', 'agents', 'sync']
+  const tabLabel: Record<CrewTeamSection, string> = { today: 'Catch up', online: 'Always-on agents', setups: 'Get set up', live: 'Live', people: 'People', agents: 'Agents', sync: 'Files' }
   const liveWorkingCount = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
   const selected = requested
   if (team.on) wentOnline.delete(projectId)
@@ -205,21 +205,26 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
           }}
           className={`relative shrink-0 px-2.5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected === tab ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
           <span className="inline-flex items-center whitespace-nowrap">
-            {({ today: 'Today', live: 'Live', people: 'People', agents: 'Agents', sync: 'Sync', ship: 'Release process', setups: 'Kit' })[tab]}
-            {tab === 'live' && liveWorkingCount > 0 && (
-              <span className="ml-1.5 inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-                {liveWorkingCount}
-              </span>
-            )}
-            {tab === 'setups' && setups.data && <span className="ml-1 text-[10px] font-normal text-muted-foreground">{setups.data.to_do}</span>}
+            {tabLabel[tab]}
+            {tab === 'setups' && setups.data && setups.data.to_do > 0 && <span className="ml-1.5 rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary">{setups.data.to_do} left</span>}
           </span>
         </button>)}
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5">
+        {liveWorkingCount > 0
+          ? <button type="button" aria-pressed={selected === 'live'} title="Who is working now" onClick={() => setSection({ project: projectId, tab: 'live' })}
+              className={`mr-1 inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-400 ${selected === 'live' ? 'ring-1 ring-emerald-500/50' : ''}`}>
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />{liveWorkingCount} working
+            </button>
+          : <button type="button" aria-pressed={selected === 'live'} onClick={() => setSection({ project: projectId, tab: 'live' })} className={`rounded-md px-1.5 py-1 text-[11px] ${selected === 'live' ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>{tabLabel.live}</button>}
+        <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
+        {sideLinks.map(link => <button key={link} type="button" aria-pressed={selected === link} onClick={() => setSection({ project: projectId, tab: link })}
+          className={`rounded-md px-1.5 py-1 text-[11px] ${selected === link ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>{tabLabel[link]}</button>)}
       </div>
     </div>}
     <div className={team.on ? 'mx-auto max-w-6xl space-y-3 p-4' : 'space-y-3'}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
-      <div role={team.on ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={team.on ? `${tabId}-${selected}` : undefined} tabIndex={0} className="space-y-3">
+      <div role={team.on ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={team.on && tabs.includes(selected) ? `${tabId}-${selected}` : undefined} aria-label={team.on && !tabs.includes(selected) ? tabLabel[selected] : undefined} tabIndex={0} className="space-y-3">
         {selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} />}
         {selected === 'live' && (
           <div className="space-y-3">
@@ -242,12 +247,13 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
           </div>
         )}
         {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
-        {selected === 'ship' && <TeamReleaseProcess target={target} projectId={projectId} folder={team.folder.folders?.find(item=>!item.file)?.path} view={view} refreshKey={setups.version} />}
+        {selected === 'online' && liveRefusalNote && <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">{liveRefusalNote}</p>}
+        {selected === 'online' && <TeamAlwaysOnAgents target={target} projectId={projectId} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} onRefusalNote={setLiveRefusalNote} />}
         {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && view.leave_confirm && <LeaveTeam target={target} confirm={view.leave_confirm} />}{view.stop_confirm && <StopTeam view={view} target={target} confirm={view.stop_confirm} />}</>}
         {selected === 'agents' && <section aria-label="Agents" className="space-y-3">{agents}</section>}
         {selected === 'sync' && (() => {
           const sharedFolder = team.folder.folders?.find(item => !item.file)?.path
-          return <><FolderLine view={view} target={target} projectId={projectId} />{team.on && <CrewWhereRow projectId={projectId} />}{team.folder_access ? <section aria-label="Sync" className={card}><div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">Sync</h3>{sharedFolder && <button type="button" onClick={() => openCrewFilesFolder(projectId, sharedFolder)} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs hover:bg-muted"><Folder className="h-3 w-3 text-amber-500" aria-hidden="true" />Open files</button>}<AskButton projectId={projectId} card="sync" /></div><TeamSyncPanel target={target} name={team.name} projectId={projectId} server={view.sync} /></section> : <p className="text-xs text-muted-foreground">Nothing to sync yet.</p>}</>
+          return <><FolderLine view={view} target={target} projectId={projectId} />{team.on && <CrewWhereRow projectId={projectId} />}{team.folder_access ? <section aria-label="Files" className={card}><div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">Files</h3>{sharedFolder && <button type="button" onClick={() => openCrewFilesFolder(projectId, sharedFolder)} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs hover:bg-muted"><Folder className="h-3 w-3 text-amber-500" aria-hidden="true" />Open files</button>}<AskButton projectId={projectId} card="sync" /></div><TeamSyncPanel target={target} name={team.name} projectId={projectId} server={view.sync} /></section> : <p className="text-xs text-muted-foreground">Nothing to sync yet.</p>}</>
         })()}
       </div>
     </div>

@@ -210,7 +210,7 @@ it('renders grouped working rows (people + online projects) and opens an online 
    onNavigate={navigate}
   />
  ))
- const list=host.querySelector('[aria-label="design-ops online\'s agents"]')!
+ const list=host.querySelector('[aria-label="Always-on agents in design-ops online"]')!
  const projectBtns=list.querySelectorAll('button[aria-label^="Open"]')
  // Includes own shared online-project agents (#6057) while keeping unshared Only-me ones hidden.
  expect(projectBtns).toHaveLength(3)

@@ -160,7 +160,7 @@ function DigestSourcePill({ source }: { source?: DigestSource }) {
 /**
  * Compact collapsible "Today's team summary" at the top of the Team panel (#5143).
  * Reads committed `team/digests/<YYYY-MM-DD>.md` from the server and lets teammates switch
- * between recent days or jump to Team › Decisions and Team › Kit › Daily digest.
+ * between recent days or jump to Team › Get set up › Daily digest.
  */
 export function TeamDigestSummary({
   target,

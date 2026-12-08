@@ -262,7 +262,7 @@
     if (k.purpose) h += `<p class="dim">${esc(k.purpose)}</p>`;
     h += `<p class="${s[2]}">${s[1]}</p>`;
     if ((k.steps || []).length) h += `<div class="who">Steps</div>` + k.steps.map(x => `<div>${k.state === 'done' ? '✓' : '○'} ${esc(x)}</div>`).join('');
-    if ((k.keys || []).length) h += `<p class="warn">Needs a key: ${esc(k.keys.join(', '))}</p><p class="dim">Add it in AgentWorks › Team › Kit. The value stays there and never shows in this chat.</p>`;
+    if ((k.keys || []).length) h += `<p class="warn">Needs a key: ${esc(k.keys.join(', '))}</p><p class="dim">Add it in AgentWorks › Team › Get set up. The value stays there and never shows in this chat.</p>`;
     h += `<div class="foot"><button class="btn main" data-setup="${esc(k.title)}">${k.state === 'done' ? 'Check it again' : 'Set this up'}</button><span class="dim">${esc(note)}</span></div>`;
     return h;
   }

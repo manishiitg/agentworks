@@ -61,7 +61,7 @@ export function TeamHubLiveBoard({
     () => liveRows.filter(r => r.activity === 'running' || r.activity === 'waiting'),
     [liveRows],
   )
-  // Keep idle 24/7 online-project agents in Team › Today's Online agents card (#6041);
+  // Keep idle 24/7 online-project agents in Team › Always-on agents (#6041);
   // Live shows every actively working agent (including online ones) plus recently active laptop agents.
   const idleRows = useMemo(
     () =>
