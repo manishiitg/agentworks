@@ -52,7 +52,12 @@ func TestSSHAuthPromptAndMachineKeyPath(t *testing.T) {
 			t.Fatalf("%q: got %q, want %q", out, got, want)
 		}
 	}
-	t.Setenv("HOME", "/Users/owner")
+	// Written where ssh reads ~/.ssh (the account's home), whatever $HOME says.
+	t.Setenv("HOME", t.TempDir())
+	sshHome, err := sshHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for host, want := range map[string]string{"203.0.113.10:2222": "agentworks-203-0-113-10-2222", "Web.Example.com:22": "agentworks-web-example-com"} {
 		h, p, _ := strings.Cut(host, ":")
 		port := 22
@@ -60,7 +65,7 @@ func TestSSHAuthPromptAndMachineKeyPath(t *testing.T) {
 			port = 2222
 		}
 		got, err := sshMachineKeyPath(h, port)
-		if err != nil || filepath.Base(got) != want || filepath.Dir(got) != "/Users/owner/.ssh" {
+		if err != nil || filepath.Base(got) != want || filepath.Dir(got) != filepath.Join(sshHome, ".ssh") {
 			t.Fatalf("%s: got %q, %v", host, got, err)
 		}
 	}

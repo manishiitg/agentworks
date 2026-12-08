@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -196,10 +197,19 @@ func sshScanHostKeys(ctx context.Context, ep sshEndpoint) []sshHostKey {
 	return keys
 }
 
+// sshHomeDir is the home folder ssh itself uses for ~/.ssh: the account's home from the user database. OpenSSH
+// ignores $HOME, so known_hosts and keys written under a different $HOME would never be seen by ssh.
+func sshHomeDir() (string, error) {
+	if u, err := user.Current(); err == nil && u.HomeDir != "" {
+		return u.HomeDir, nil
+	}
+	return os.UserHomeDir()
+}
+
 // appendKnownHosts adds the trusted machine's host keys to ~/.ssh/known_hosts, where ssh checks them on every
 // connection and refuses if they ever change.
 func appendKnownHosts(lines []string) error {
-	home, err := os.UserHomeDir()
+	home, err := sshHomeDir()
 	if err != nil {
 		return err
 	}
@@ -272,7 +282,7 @@ var sshKeyNameUnsafe = regexp.MustCompile(`[^a-z0-9]+`)
 
 // sshMachineKeyPath is the key AgentWorks makes on this Mac for one machine: ~/.ssh/agentworks-<host>[-<port>].
 func sshMachineKeyPath(host string, port int) (string, error) {
-	home, err := os.UserHomeDir()
+	home, err := sshHomeDir()
 	if err != nil {
 		return "", err
 	}
