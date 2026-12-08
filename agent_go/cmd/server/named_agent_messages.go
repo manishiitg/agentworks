@@ -442,25 +442,6 @@ func (api *StreamingAPI) externalNamedAgentRegistration(w http.ResponseWriter, r
 			index = i
 		}
 	}
-	if externalArg(args, "action") == "register" && externalArg(args, "name_source") != "auto" && externalArg(args, "expected_agent_id") == "" {
-		// agentworks attach NEW-NAME for a chat that already has a name renames that agent in place (owner, 8 Dec): it
-		// keeps its ID, so its message threads, Team row, pairing and Catch up choice stay. Its address becomes the
-		// new name and the old one stops working (no alias). A name another of this person's agents holds is refused.
-		session := externalArg(args, "native_session_id")
-		if current := sessionAgentIndex(s.Agents, claims.UserID, externalArg(args, "provider"), session); current >= 0 && s.Agents[current].Name != name {
-			switch {
-			case index < 0:
-				from := s.Agents[current].Name
-				s.Agents[current].Name = name
-				index = current
-				log.Printf("[AGENTBRIDGE] event=renamed account=%s agent_id=%s session=%s from=%s to=%s source=explicit", claims.UserID, s.Agents[current].ID, session, from, name)
-			case !sameNativeChat(s.Agents[index], s.Agents[current]):
-				log.Printf("[AGENTBRIDGE] event=rename_refused account=%s agent_id=%s session=%s from=%s to=%s reason=name_taken", claims.UserID, s.Agents[current].ID, session, s.Agents[current].Name, name)
-				externalError(w, 409, "name_taken", fmt.Sprintf("%s is already the name of another of your agents. Choose another name, or remove that agent first.", name))
-				return
-			}
-		}
-	}
 	if expected := externalArg(args, "expected_agent_id"); expected != "" && (index < 0 || s.Agents[index].ID != expected) {
 		externalError(w, 403, "agent_account_changed", "This saved login does not own the agent. Sign in to its account, or connect this chat with a different name.")
 		return
@@ -526,38 +507,27 @@ func (api *StreamingAPI) externalNamedAgentRegistration(w http.ResponseWriter, r
 // sessionAgentName is the name a person's native chat (provider + exact session) is attached under now: online
 // first, then the most recently online, as the directory shows it. Empty when no name holds the chat.
 func sessionAgentName(agents []namedMessageAgent, userID, provider, session string) string {
-	if i := sessionAgentIndex(agents, userID, provider, session); i >= 0 {
-		return agents[i].Name
-	}
-	return ""
-}
-
-// sessionAgentIndex is the record sessionAgentName names, or -1.
-func sessionAgentIndex(agents []namedMessageAgent, userID, provider, session string) int {
 	if provider == "" || session == "" {
-		return -1
+		return ""
 	}
-	best := -1
+	var best *namedMessageAgent
 	for i := range agents {
 		a := &agents[i]
 		if a.UserID != userID || a.Hosted != nil || a.Attachment == nil || a.Attachment.Provider != provider || a.Attachment.SessionID != session || a.Attachment.DeliveryRoute == appAgentDeliveryRoute {
 			continue
 		}
-		if best < 0 {
-			best = i
+		if best == nil {
+			best = a
 			continue
 		}
-		if on, bestOn := namedAgentOnline(*a), namedAgentOnline(agents[best]); on && !bestOn || on == bestOn && a.LastOnlineAt.After(agents[best].LastOnlineAt) {
-			best = i
+		if on, bestOn := namedAgentOnline(*a), namedAgentOnline(*best); on && !bestOn || on == bestOn && a.LastOnlineAt.After(best.LastOnlineAt) {
+			best = a
 		}
 	}
-	return best
-}
-
-// sameNativeChat: two records of one person attached to the same native chat (an earlier split, before renames
-// happened in place); attaching under the other's name just uses that record.
-func sameNativeChat(a, b namedMessageAgent) bool {
-	return a.UserID == b.UserID && a.Attachment != nil && b.Attachment != nil && a.Attachment.Provider == b.Attachment.Provider && a.Attachment.SessionID == b.Attachment.SessionID
+	if best == nil {
+		return ""
+	}
+	return best.Name
 }
 
 // Purpose is display metadata; controls and invisible formatting must not

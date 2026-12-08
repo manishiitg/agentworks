@@ -39,8 +39,8 @@ it('stops polling crew-sync status after a 403 refusal', async () => {
   }
 })
 
-// Remote Control, a task's page and Artifacts stay in the side pane next to the chat; Team and Autopilot opened wide take the full width (owner, 8 Dec).
-it('uses the side pane for Remote Control, task pages and Artifacts and full width for Team and wide Autopilot', () => {
+// Remote Control, Tasks and Artifacts stay in the side pane next to the chat; only Team takes the full width (owner, 8 Dec).
+it('uses the side pane for Remote Control, Tasks and Artifacts and full width only for Team', () => {
   expect(accessSectionUsesFullWidth('mac')).toBe(false)
   expect(accessSectionUsesFullWidth('mac', 'mac')).toBe(false)
   expect(accessSectionUsesFullWidth('team', 'mac')).toBe(false)
@@ -48,7 +48,6 @@ it('uses the side pane for Remote Control, task pages and Artifacts and full wid
   expect(accessSectionUsesFullWidth('team')).toBe(true)
   expect(accessSectionUsesFullWidth('tasks')).toBe(false)
   expect(accessSectionUsesFullWidth('tasks', 'mac')).toBe(false)
-  expect(accessSectionUsesFullWidth('autopilot', 'mac')).toBe(true)
   expect(accessSectionUsesFullWidth('artifacts')).toBe(false)
   expect(accessSectionUsesFullWidth('dashboards')).toBe(false)
 })

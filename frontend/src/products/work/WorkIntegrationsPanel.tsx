@@ -34,7 +34,6 @@ const ACCESS_OPEN_TARGETS: Record<string, { section: CrewAccessSection; teamSect
   dashboards: { section: 'artifacts' },
   artifacts: { section: 'artifacts' },
   tasks: { section: 'tasks' },
-  autopilot: { section: 'autopilot' },
 }
 
 export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canEdit = false, workspacePath, projectId, projectTitle, tabId, enabledPanels, onAsk, onAccessPage, onFullScreen, onBack }: {

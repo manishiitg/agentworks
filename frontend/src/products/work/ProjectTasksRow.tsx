@@ -5,12 +5,11 @@ import type { CrewPanelRow, ProjectTask, ProjectTaskGroup, ProjectTaskMove, Proj
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { formatRelativeSeconds } from '../../utils/relativeTime'
 import { GoalCards, GoalPage } from './ProjectGoals'
-import { AutopilotResults, AutopilotSources, AutopilotStatus, AutopilotWorking, TaskBoard, useAutopilotSources } from './AutopilotView'
 import { TID } from '../../testids'
 import api from '../../services/api'
 import { useChatStore } from '../../stores/useChatStore'
 
-// Autopilot, the Tasks list (approved mockups 24 Nov and 8 Dec; tidy list and task page #3788): one
+// Tasks (approved mockups 24 Nov; tidy list and task page #3788): one
 // shared, curated list per project. The list shows Needs you first, then the
 // rest, each task in two lines; the lead, Pause, the mode and setup sit in one
 // footer with ⋯. Clicking a task opens its page in the side panel: what you need
@@ -152,9 +151,6 @@ function LeadMenu({ row, onAgent }: { row: CrewPanelRow; onAgent: Draft }) {
   }, [open])
   // How the list is run and Pause sit in the switch and strip above (owner, 27 Nov).
   const items = [
-    ...(row.lead && row.tasks_mode !== 'off' ? [row.paused
-      ? { label: 'Resume the lead', detail: 'Hand out and chase work again', message: projectLeadMessage('resume', row.lead) }
-      : { label: 'Pause the lead', detail: 'New events wait until you resume', message: projectLeadMessage('pause', row.lead) }] : []),
     { label: 'Change setup', detail: 'What it watches, the lead, steps and rules', message: projectActivityChangeMessage },
   ]
   return <div ref={ref} className="relative shrink-0">
@@ -175,7 +171,7 @@ function LeadMenu({ row, onAgent }: { row: CrewPanelRow; onAgent: Draft }) {
 export function ProjectTasksSummary({ row, projectId, storageKey, onAgent, onOpenTask, onOpenTasks }: { row: CrewPanelRow; projectId: string; storageKey: string; onAgent?: Draft; onOpenTask: (id: string) => void; onOpenTasks: () => void }) {
   const needs = (row.tasks || []).filter(t => !t.done && t.needs_you).length
   const open = row.open_count || 0
-  return <WorkspaceCompactGroup flush title="Autopilot" icon={ListChecks}
+  return <WorkspaceCompactGroup flush title="Tasks" icon={ListChecks}
     detail={<>{needs ? <span className="text-amber-600 dark:text-amber-400">{needs} need{needs === 1 ? 's' : ''} you</span> : null}
       {needs && open > needs ? ' · ' : ''}{open > needs || !needs ? `${open} open` : ''}</>}>
     {/* The open-wide icon sits inside the open list, not on the row (owner, 27 Nov). */}
@@ -196,22 +192,13 @@ function useFolded(storageKey: string, groups: ProjectTaskGroup[]) {
   return [isFolded, toggle] as const
 }
 
-function useStored<T extends string>(key: string, initial: T): [T, (value: T) => void] {
-  const [value, setValue] = useState<T>(() => { try { return (localStorage.getItem(key) as T) || initial } catch { return initial } })
-  return [value, (next: T) => { setValue(next); try { localStorage.setItem(key, next) } catch { /* this visit only */ } }]
-}
-
-// Autopilot (approved mockup, 8 Dec; was the Tasks panel #4294): the status
-// line, what needs you, what got done and the goals first; the task list
-// itself folds away below. At full width the results sit beside Needs you,
-// goals, who is working and the sources, and the list can show as a board.
-export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenTask, onOpenWide, onWatchers, wide = false }: { row: CrewPanelRow; projectId: string; storageKey: string; onAgent?: Draft; onOpenTask: (id: string) => void; onOpenWide?: () => void; onWatchers?: () => void; wide?: boolean }) {
+// The full Tasks panel (#4294): the lead's focus line, Needs you, then
+// the lead's own groups in its order (Other for the rest), each foldable with a
+// done bar; the done list; the lead's controls.
+export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenTask, onOpenWide, wide = false }: { row: CrewPanelRow; projectId: string; storageKey: string; onAgent?: Draft; onOpenTask: (id: string) => void; onOpenWide?: () => void; wide?: boolean }) {
   const onDismiss = (task: ProjectTask) => { void dismissProjectTask(projectId, task) }
-  const sources = useAutopilotSources(projectId)
   const [showDone, setShowDone] = useState(false)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
-  const [showAll, setShowAll] = useStored<'open' | 'closed'>(`${storageKey}:all`, 'closed')
-  const [layout, setLayout] = useStored<'list' | 'board'>(`${storageKey}:layout`, 'list')
   const groups = row.task_groups || []
   const [isFolded, toggle] = useFolded(storageKey, groups)
   const all = row.tasks || []
@@ -225,13 +212,16 @@ export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenT
   const sections = [...groups.map(g => ({ name: g.name, note: g.note })), { name: 'Other', note: '' }]
     .map(g => ({ ...g, tasks: rest.filter(t => (t.group || 'Other') === g.name), all: all.filter(t => (t.group || 'Other') === g.name) }))
     .filter(g => g.tasks.length)
-  const resume = onAgent ? () => onAgent(projectLeadMessage('resume', row.lead)) : undefined
-  const needs = needsYou.length ? <section aria-label="Needs you" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-1">
+  return <div data-testid={wide ? undefined : TID.PROJECT_TASKS} className="space-y-1.5 px-0.5 pb-2 text-[11.5px]">
+    <Drive row={row} onAgent={onAgent} onOpenWide={onOpenWide}/>
+    {row.focus ? <p className="rounded-md bg-muted/60 px-2 py-1 text-[11.5px] text-foreground">{row.focus}</p> : null}
+    <GoalCards row={row} onAgent={onAgent} onOpen={onOpenTask} wide={wide}/>
+    {row.goals?.length ? <p className="px-1 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Tasks <span className="font-normal normal-case tracking-normal">the work, step by step</span></p> : null}
+    {needsYou.length ? <section aria-label="Needs you" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-1">
       <p className="px-1.5 pb-0.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">Needs you <span className="font-normal">{needsYou.length}</span></p>
       {needsYou.map(task => line(task, true))}
-    </section>
-    : row.tasks_mode !== 'off' ? <p className="rounded-lg border border-dashed border-border px-2 py-1.5 text-center text-[11px] text-muted-foreground">✓ Nothing needs you.</p> : null
-  const oldBox = old.length && onAgent ? <section aria-label="Look old" className="rounded-lg border border-border bg-muted/30 p-1">
+    </section> : null}
+    {old.length && onAgent ? <section aria-label="Look old" className="rounded-lg border border-border bg-muted/30 p-1">
       <button type="button" aria-expanded={showOld} onClick={() => setShowOld(value => !value)} className={`flex w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[11px] ${ring}`}>
         <span className="font-medium text-foreground">{old.length === 1 ? '1 task looks old' : `${old.length} tasks look old`}</span>
         <span className="min-w-0 flex-1 truncate text-[10.5px] text-muted-foreground">no update for a week · still needed?</span>
@@ -243,8 +233,7 @@ export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenT
         <button type="button" onClick={() => onDismiss(task)} className={button}>Dismiss</button>
         <button type="button" onClick={() => onAgent(projectTaskMessage('keep', task))} className={button}>Still needed</button>
       </div>)}
-    </section> : null
-  const list = <>
+    </section> : null}
     <div className={wide && groups.length ? 'gap-x-4 gap-y-2 lg:grid lg:grid-cols-2' : ''}>
     {sections.map(g => {
       const folded = groups.length ? isFolded(g.name) : false
@@ -268,62 +257,40 @@ export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenT
       <button type="button" aria-expanded={showDone} onClick={() => setShowDone(value => !value)} className="px-1 text-[10.5px] text-muted-foreground hover:text-foreground">✓ {row.done_count} done {showDone ? '▾' : '▸'}</button>
       {showDone && done.map(task => line(task))}
     </div> : null}
-  </>
-  const allTasks = <section aria-label="All tasks" className="border-t border-border pt-1.5">
-    <div className="flex items-center gap-2">
-      <button type="button" aria-expanded={showAll === 'open'} onClick={() => setShowAll(showAll === 'open' ? 'closed' : 'open')} className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-[11px] font-semibold text-muted-foreground hover:text-foreground ${ring}`}>
-        <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 transition-transform ${showAll === 'open' ? 'rotate-90' : ''}`}/>
-        <span className="truncate">All tasks · {row.open_count || 0} open{row.done_count ? ` · ${row.done_count} done` : ''}</span>
-      </button>
-      {wide && showAll === 'open' && <span role="radiogroup" aria-label="Show tasks as" className="inline-flex shrink-0 overflow-hidden rounded-md border border-border">
-        {(['list', 'board'] as const).map(id => <button key={id} type="button" role="radio" aria-checked={layout === id} onClick={() => setLayout(id)}
-          className={`border-border px-2 py-0.5 text-[10.5px] [&:not(:first-child)]:border-l ${layout === id ? 'bg-foreground text-background' : 'hover:bg-background/40'} ${ring}`}>{id === 'list' ? 'List' : 'Board'}</button>)}
-      </span>}
-    </div>
-    {showAll === 'open' && <div className="space-y-1.5 pt-1">
-      {wide && layout === 'board' ? <TaskBoard row={row} onOpenTask={onOpenTask}/> : list}
-      {row.tasks_mode !== 'off' && row.task_moves?.length ? <LeadMoves row={row} shown={wide ? 8 : 3}/> : null}
-    </div>}
-  </section>
-  const focus = row.focus ? <p className="rounded-md bg-muted/60 px-2 py-1 text-[11.5px] text-foreground">{row.focus}</p> : null
-  if (wide) return <div className="space-y-3 text-[11.5px]">
-    <Drive row={row} onAgent={onAgent}/>
-    <AutopilotStatus row={row} sources={sources} wide onResume={resume}/>
-    {focus}
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-      <div className="min-w-0 space-y-3"><AutopilotResults row={row} projectId={projectId} wide onOpenTask={onOpenTask}/></div>
-      <div className="min-w-0 space-y-3">{needs}{oldBox}<GoalCards row={row} onAgent={onAgent} onOpen={onOpenTask} wide/><AutopilotWorking row={row} onOpenTask={onOpenTask}/><AutopilotSources sources={sources} onOpen={onWatchers}/></div>
-    </div>
-    {allTasks}
-  </div>
-  return <div data-testid={onOpenWide ? TID.PROJECT_TASKS : undefined} className="space-y-1.5 px-0.5 pb-2 text-[11.5px]">
-    <Drive row={row} onAgent={onAgent} onOpenWide={onOpenWide}/>
-    <AutopilotStatus row={row} sources={sources} onResume={resume}/>
-    {focus}
-    {needs}
-    {oldBox}
-    <AutopilotResults row={row} projectId={projectId} onOpenTask={onOpenTask} onMore={onOpenWide}/>
-    <GoalCards row={row} onAgent={onAgent} onOpen={onOpenTask}/>
-    {allTasks}
+    {row.tasks_mode !== 'off' && row.task_moves?.length ? <LeadMoves row={row} shown={wide ? 8 : 3}/> : null}
   </div>
 }
 
 const modes = [{ id: 'off', label: 'Off', title: 'A plain list: nobody hands work out or chases it' }, { id: 'ask', label: 'Ask me', title: 'The lead suggests who does what; you approve' }, { id: 'auto', label: 'Auto', title: 'The lead hands work out and chases it until done' }] as const
 
-// Organise vs drive (owner, 27 Nov): whether an agent runs the list is one
-// switch; the Autopilot status line under it says how it is going.
+// Organise vs drive (owner, 27 Nov): the list is always there; whether an
+// agent runs it is one switch. The strip under it says what the lead is doing.
 function Drive({ row, onAgent, onOpenWide }: { row: CrewPanelRow; onAgent?: Draft; onOpenWide?: () => void }) {
   const mode = row.tasks_mode || 'auto'
-  return <div className="flex items-center gap-2 px-1 text-[10.5px] text-muted-foreground">
-    <span className="min-w-0 flex-1 truncate">{row.lead ? <>Lead: <b className="font-medium text-foreground">{row.lead}</b></> : 'No lead yet'}</span>
-    {onAgent ? <span role="radiogroup" aria-label="How the list is run" className="inline-flex shrink-0 overflow-hidden rounded-md border border-border">
-      {modes.map(m => <button key={m.id} type="button" role="radio" aria-checked={mode === m.id} title={m.title} onClick={() => mode !== m.id && onAgent(projectLeadMessage(m.id, row.lead))}
-        className={`border-border px-2 py-0.5 text-[10.5px] [&:not(:first-child)]:border-l ${mode === m.id ? 'bg-foreground text-background' : 'hover:bg-background/40'} ${ring}`}>{m.label}</button>)}
-    </span> : <span className="shrink-0">{modes.find(m => m.id === mode)?.label}</span>}
-    {onAgent && <LeadMenu row={row} onAgent={onAgent}/>}
-    {onOpenWide && <button type="button" onClick={onOpenWide} aria-label="Open Autopilot wide" title="Open wide"
-      className={`flex h-4 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background/40 hover:text-foreground ${ring}`}><Maximize2 aria-hidden="true" className="h-3 w-3"/></button>}
-  </div>
+  const lead = row.lead || 'The lead'
+  const strip = 'flex items-center gap-2 rounded-md px-2 py-1 text-[10.5px]'
+  const link = 'shrink-0 text-[10.5px] text-primary hover:underline'
+  return <>
+    <div className="flex items-center gap-2 px-1 text-[10.5px] text-muted-foreground">
+      <span className="min-w-0 flex-1 truncate">Run by an agent</span>
+      {onAgent ? <span role="radiogroup" aria-label="How the list is run" className="inline-flex shrink-0 overflow-hidden rounded-md border border-border">
+        {modes.map(m => <button key={m.id} type="button" role="radio" aria-checked={mode === m.id} title={m.title} onClick={() => mode !== m.id && onAgent(projectLeadMessage(m.id, row.lead))}
+          className={`border-border px-2 py-0.5 text-[10.5px] [&:not(:first-child)]:border-l ${mode === m.id ? 'bg-foreground text-background' : 'hover:bg-background/40'} ${ring}`}>{m.label}</button>)}
+      </span> : <span className="shrink-0">{modes.find(m => m.id === mode)?.label}</span>}
+      {onAgent && <LeadMenu row={row} onAgent={onAgent}/>}
+      {onOpenWide && <button type="button" onClick={onOpenWide} aria-label="Open Tasks wide" title="Open wide"
+        className={`flex h-4 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background/40 hover:text-foreground ${ring}`}><Maximize2 aria-hidden="true" className="h-3 w-3"/></button>}
+    </div>
+    {mode === 'off'
+      ? <div className={`${strip} border border-dashed border-border text-muted-foreground`}><span className="min-w-0 flex-1">Not driven: a shared list you and agents keep up to date.</span>
+        {onAgent && <button type="button" onClick={() => onAgent(row.lead ? projectLeadMessage('ask', row.lead) : projectActivityChangeMessage)} className={link}>Let an agent run it</button>}</div>
+      : row.paused
+        ? <div className={`${strip} border border-border bg-muted/60`}><span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-muted-foreground"/><span className="min-w-0 flex-1 text-foreground">{lead} is paused. Nothing is handed out or chased.</span>
+          {onAgent && <button type="button" onClick={() => onAgent(projectLeadMessage('resume', row.lead))} className={link}>Resume</button>}</div>
+        : <div className={`${strip} border border-sky-500/35 bg-sky-500/5`}><span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-500"/>
+          <span className="min-w-0 flex-1 text-foreground">{row.lead ? <b className="font-semibold">{row.lead}</b> : 'No lead yet;'} {mode === 'ask' ? 'suggests who does what; you approve' : 'hands out work and chases it'}</span>
+          {onAgent && row.lead && <button type="button" onClick={() => onAgent(projectLeadMessage('pause', row.lead))} className={link}>Pause</button>}</div>}
+  </>
 }
 
 const moveMark: Record<string, string> = { goal: '◎', gave: '→', moved: '↻', nudged: '⏰', stuck: '!', suggested: '?', asked: '?', closed: '✓', step: '▸' }

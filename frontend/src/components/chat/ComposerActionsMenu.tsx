@@ -1,12 +1,10 @@
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { LoadingIndicator } from '../ui/LoadingIndicator'
-import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { useRef } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { ChevronLeft, ChevronRight, LogIn, Paperclip, Plus, RotateCcw, Search, Square, Wand2, X } from 'lucide-react'
-import { SlashCommandsSubmenu, useComposerCommandPreviewList, type ComposerCommandPreview } from './SlashCommandsSubmenu'
+import { Paperclip, Plus, LogIn } from 'lucide-react'
+import { SlashCommandsSubmenu, type ComposerCommandPreview } from './SlashCommandsSubmenu'
 import { ChatSendOptions, ComposerSendKeys, type ChatSendOptionsProps } from './ChatSendModeButton'
-import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { TID } from '../../testids'
 
 /** Presentation only: every action keeps its existing handler and admission. */
@@ -20,142 +18,8 @@ export type ComposerActions = {
   // Plan first (#3711): only for programs with a plan mode.
 }
 
-function MobileSlashCommandList({ commands, onPick, onOpenAll }: {
-  commands: ComposerCommandPreview & { onOpenCommands: () => void }
-  onPick: (name: string) => void
-  onOpenAll: () => void
-}) {
-  const preview = useComposerCommandPreviewList(commands.catalog, commands.skillsEntry)
-  const itemClass = 'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-foreground hover:bg-muted active:bg-muted'
-  return (
-    <div className="space-y-0.5 p-2" data-testid="mobile-slash-commands-list">
-      {preview.map(command => (
-        <button key={command.command} type="button" data-testid={TID.SLASH_OPTION} data-id={command.command} onClick={() => onPick(command.command)} className={itemClass}>
-          <span className="flex shrink-0 text-muted-foreground">{command.icon}</span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate font-medium">{command.label || `/${command.command}`}</span>
-            {command.description && <span className="block truncate text-xs text-muted-foreground">{command.description}</span>}
-          </span>
-        </button>
-      ))}
-      {preview.length > 0 && <div className="my-1.5 h-px bg-border" />}
-      <button type="button" onClick={onOpenAll} className={itemClass}>
-        <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span>Search all commands…</span>
-      </button>
-    </div>
-  )
-}
-
 export function ComposerActionsMenu({ uploading, onAttach, commands, sendOptions, onOpenChange }: ComposerActions) {
-  const phone = useMobileViewport()
   const afterClose = useRef<(() => void) | null>(null)
-  const [open, setOpen] = useState(false)
-  const [subView, setSubView] = useState<'main' | 'commands'>('main')
-
-  const setSheetOpen = (next: boolean) => {
-    setOpen(next)
-    if (!next) setSubView('main')
-    onOpenChange?.(next)
-  }
-
-  useEffect(() => {
-    if (!phone || !open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false)
-        setSubView('main')
-        onOpenChange?.(false)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [phone, open, onOpenChange])
-
-  // On phones, nested Radix submenus open off the right edge of the viewport; use a bottom sheet with in-place drill-down.
-  if (phone) {
-    const runAndClose = (action: () => void) => {
-      setSheetOpen(false)
-      window.setTimeout(action, 0)
-    }
-    const rowClass = 'flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-foreground hover:bg-muted active:bg-muted disabled:pointer-events-none disabled:opacity-50'
-    return <>
-      <button data-theme-action="composer-menu" data-theme-control="button" type="button" aria-label="Add files and actions" title="Add files and actions" aria-expanded={open}
-        onClick={() => setSheetOpen(!open)}
-        className="relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        {uploading ? <LoadingIndicator className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
-      </button>
-      {open && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[100] flex flex-col justify-end bg-foreground/30 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label={subView === 'commands' ? 'Slash commands' : 'Actions'} onClick={() => setSheetOpen(false)}>
-          <div data-theme-surface="menu" data-testid="mobile-composer-actions-sheet" className="max-h-[80dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
-            <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
-              {subView === 'commands' ? (
-                <button type="button" data-testid="mobile-slash-commands-back" onClick={() => setSubView('main')} className="inline-flex items-center gap-1 rounded-md py-0.5 pr-2 text-sm font-semibold text-foreground hover:bg-muted">
-                  <ChevronLeft className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                  <span>Slash commands</span>
-                </button>
-              ) : (
-                <span className="text-sm font-semibold text-foreground">Actions</span>
-              )}
-              <button type="button" aria-label="Close" onClick={() => setSheetOpen(false)} className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-            {subView === 'commands' && commands ? (
-              <MobileSlashCommandList
-                commands={commands}
-                onPick={name => runAndClose(() => commands.onSelectCommand(name))}
-                onOpenAll={() => runAndClose(commands.onOpenCommands)}
-              />
-            ) : (
-              <div className="space-y-0.5 p-2">
-                {onAttach && (
-                  <button type="button" disabled={uploading} onClick={() => runAndClose(onAttach)} data-theme-action="attach" data-testid={TID.COMPOSER_ATTACH} data-disabled={uploading ? 'true' : undefined} className={rowClass}>
-                    <Paperclip className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span>{uploading ? 'Uploading files…' : 'Attach files'}</span>
-                  </button>
-                )}
-                {commands && (
-                  <button type="button" data-testid={TID.MODEL_SETUP_SLASH} onClick={() => setSubView('commands')} className={rowClass}>
-                    <Wand2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="flex-1">Slash commands</span>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  </button>
-                )}
-                <button type="button" onClick={() => runAndClose(() => openWorkspaceSettings('providers'))} className={rowClass}>
-                  <LogIn className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span>AI accounts / Sign in</span>
-                </button>
-                {sendOptions && (sendOptions.onNewChat || sendOptions.onOpenCommands || sendOptions.onStop) && <>
-                  <div className="my-1.5 h-px bg-border" />
-                  {sendOptions.onNewChat && (
-                    <button type="button" data-testid="chat-new-chat" onClick={() => runAndClose(sendOptions.onNewChat!)} className={rowClass}>
-                      <RotateCcw className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <span>Clear chat</span>
-                    </button>
-                  )}
-                  {sendOptions.onOpenCommands && (
-                    <button type="button" data-testid={TID.MODEL_SETUP_SLASH} onClick={() => runAndClose(sendOptions.onOpenCommands!)} className={rowClass}>
-                      <Wand2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <span>Slash commands</span>
-                    </button>
-                  )}
-                  {sendOptions.onStop && (
-                    <button type="button" data-testid={TID.COMPOSER_STOP} onClick={() => runAndClose(sendOptions.onStop!)} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-sm text-destructive hover:bg-destructive/10">
-                      <Square className="h-3.5 w-3.5 shrink-0" fill="currentColor" aria-hidden="true" />
-                      <span>Stop current turn</span>
-                    </button>
-                  )}
-                </>}
-              </div>
-            )}
-          </div>
-        </div>,
-        document.body,
-      )}
-    </>
-  }
-
   return <Menu.Root modal={false} onOpenChange={onOpenChange}>
     <Menu.Trigger data-theme-action="composer-menu" data-theme-control="button" type="button" aria-label="Add files and actions" title="Add files and actions"
       className="relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted">

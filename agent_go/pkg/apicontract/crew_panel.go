@@ -433,7 +433,6 @@ type CrewPanelProjectTasksRow struct {
 	NeedsYouCount int                `json:"needs_you_count,omitempty"`
 	OpenCount     int                `json:"open_count,omitempty"`
 	OldCount      int                `json:"old_count,omitempty"` // open tasks with no update for a week
-	DoneDay       int                `json:"done_day,omitempty"`  // tasks finished in the last 24 hours (Autopilot status line)
 }
 
 // CrewPanelRow is one flat display row inside a CrewPanelSection.

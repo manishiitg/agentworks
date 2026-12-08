@@ -6,8 +6,6 @@
 export type RuntimeBrandingConfig = {
   appName?: unknown
   faviconUrl?: unknown
-  /** Raster PNG icon for iOS "Add to Home Screen" (apple-touch-icon). */
-  appleTouchIconUrl?: unknown
   /** Square mark for the sign-in card. */
   markUrl?: unknown
   /** Wide logo for the top bar (light theme), and its dark-theme version. */
@@ -63,7 +61,7 @@ export function runtimeBrandingConfig(): RuntimeBrandingConfig | null {
 }
 
 /** A same-origin asset path from the branding config, or null. */
-export function runtimeBrandAsset(key: 'markUrl' | 'logoUrl' | 'logoDarkUrl' | 'faviconUrl' | 'appleTouchIconUrl', config: RuntimeBrandingConfig | null = runtimeBrandingConfig()): string | null {
+export function runtimeBrandAsset(key: 'markUrl' | 'logoUrl' | 'logoDarkUrl' | 'faviconUrl', config: RuntimeBrandingConfig | null = runtimeBrandingConfig()): string | null {
   return config ? safeRuntimeAssetPath(config[key]) : null
 }
 
@@ -98,11 +96,7 @@ export function applyRuntimeBranding(config: RuntimeBrandingConfig | null | unde
   if (!config || typeof config !== 'object') return
 
   const appName = getRuntimeAppName(config)
-  if (appName) {
-    doc.title = appName
-    const appleTitle = doc.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]')
-    if (appleTitle) appleTitle.content = appName
-  }
+  if (appName) doc.title = appName
 
   // Inline on the root, so it wins over every theme's --primary.
   const brand = hexToHslTriplet(config.brandColor)
@@ -112,32 +106,14 @@ export function applyRuntimeBranding(config: RuntimeBrandingConfig | null | unde
   }
 
   const faviconUrl = safeRuntimeAssetPath(config.faviconUrl)
-  if (faviconUrl) {
-    let favicon = doc.querySelector<HTMLLinkElement>('link[rel~="icon"]')
-    if (!favicon) {
-      favicon = doc.createElement('link')
-      favicon.rel = 'icon'
-      doc.head.appendChild(favicon)
-    }
-    favicon.type = faviconUrl.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : 'image/png'
-    favicon.href = faviconUrl
-  }
+  if (!faviconUrl) return
 
-  // iOS Safari requires a raster PNG for apple-touch-icon (never SVG).
-  const appleTouchUrl =
-    safeRuntimeAssetPath(config.appleTouchIconUrl) ||
-    (faviconUrl?.toLowerCase().endsWith('.png') ? faviconUrl : null) ||
-    (() => {
-      const markUrl = safeRuntimeAssetPath(config.markUrl)
-      return markUrl?.toLowerCase().endsWith('.png') ? markUrl : null
-    })()
-  if (appleTouchUrl) {
-    let appleTouch = doc.querySelector<HTMLLinkElement>('link[rel="apple-touch-icon"]')
-    if (!appleTouch) {
-      appleTouch = doc.createElement('link')
-      appleTouch.rel = 'apple-touch-icon'
-      doc.head.appendChild(appleTouch)
-    }
-    appleTouch.href = appleTouchUrl
+  let favicon = doc.querySelector<HTMLLinkElement>('link[rel~="icon"]')
+  if (!favicon) {
+    favicon = doc.createElement('link')
+    favicon.rel = 'icon'
+    doc.head.appendChild(favicon)
   }
+  favicon.type = faviconUrl.toLowerCase().endsWith('.svg') ? 'image/svg+xml' : 'image/png'
+  favicon.href = faviconUrl
 }

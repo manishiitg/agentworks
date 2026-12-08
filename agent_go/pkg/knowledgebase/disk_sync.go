@@ -77,6 +77,9 @@ func (s *Service) syncDiskLocked(actor string) error {
 		return err
 	}
 	s.rememberDisk(after)
+	if idxErr := s.syncIndexWithRegistriesLocked(); idxErr != nil {
+		s.indexDirty = true
+	}
 	return nil
 }
 

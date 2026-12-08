@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarClock, Globe, Loader2, Play } from 'lucide-react'
-import './TeamHubToday.css'
+import { CalendarClock, Folder, Globe, Loader2, Play } from 'lucide-react'
 import { MODE_WORD, teammateChatMode } from './TeammateChatMode'
 import { formatRelativeIso } from '../../utils/relativeTime'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { useChatStore } from '../../stores/useChatStore'
-import { type CrewTeamSection } from './MacSharedAgents'
+import { openCrewFilesFolder, type CrewTeamSection } from './MacSharedAgents'
 import { openTeammateAgent } from './openTeammateAgent'
 import { openTerminalConversation } from './terminalConversationSelection'
 import {
@@ -21,21 +20,24 @@ import {
 
 const RAIL_LIMIT = 4
 
-/** Team › Always-on agents (owner, 8 Dec, approved `team-tabs-naming-mockup` v2): the Team's agents that run 24/7 on
- * the server and their schedules, a daily tab of its own (was a card on Today). */
-export function TeamAlwaysOnAgents({
+export function TeamHubSidebar({
   target,
   projectId,
   view,
+  sharedFolder,
+  syncLine,
   onSelectTab,
   onRefusalNote,
 }: {
   target: TeamTarget
   projectId: string
   view: TeamTabView
+  sharedFolder?: string
+  syncLine?: string
   onSelectTab: (tab: CrewTeamSection) => void
   onRefusalNote: (note: string) => void
 }) {
+  const customFolder = sharedFolder && sharedFolder !== 'team' ? sharedFolder : ''
   const [expandAgents, setExpandAgents] = useState(false)
   const [expandSchedules, setExpandSchedules] = useState(false)
   const [schedulesData, setSchedulesData] = useState<TeamOnlineSchedulesView | null>(null)
@@ -276,12 +278,12 @@ export function TeamAlwaysOnAgents({
   }
 
   return (
-    <div className="team-hub-today"><div className="team-hub-grid">
-      <section aria-label="Always-on agents" className="space-y-2.5 rounded-xl border border-border bg-card p-4">
+    <div className="min-w-0 space-y-4">
+      <section aria-label="Online agents" className="space-y-2.5 rounded-xl border border-border bg-card p-4">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="flex flex-1 items-center gap-1.5 text-sm font-semibold text-foreground">
             <Globe className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            <span>Always-on agents</span>
+            <span>Online agents</span>
           </h3>
           <span className={onlineAgents.length > 0
             ? 'rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-400'
@@ -326,7 +328,7 @@ export function TeamAlwaysOnAgents({
             ) : (
               <>
                 <p>
-                  No always-on agents are linked to this Team yet. Add this Team to a server project’s{' '}
+                  No 24/7 online agents are linked to this Team yet. Add this Team to a server project’s{' '}
                   <strong>Access › Users</strong> to share its always-on agents here.
                 </p>
                 <button
@@ -395,11 +397,11 @@ export function TeamAlwaysOnAgents({
         )}
       </section>
 
-      <section aria-label="Always-on schedules" className="space-y-2.5 rounded-xl border border-border bg-card p-4">
+      <section aria-label="Online schedules" className="space-y-2.5 rounded-xl border border-border bg-card p-4">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="flex flex-1 items-center gap-1.5 text-sm font-semibold text-foreground">
             <CalendarClock className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-            <span>Their schedules</span>
+            <span>Online schedules</span>
           </h3>
           {schedulesLoading ? (
             <span className="rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
@@ -571,6 +573,25 @@ export function TeamAlwaysOnAgents({
           </div>
         )}
       </section>
-    </div></div>
+
+      <section aria-label="Shared Team files" className="space-y-2 rounded-xl border border-border bg-card p-4">
+        <div className="flex items-center gap-2">
+          <h3 className="flex-1 text-sm font-semibold text-foreground">Shared Team files</h3>
+          <button
+            type="button"
+            onClick={() => openCrewFilesFolder(projectId, sharedFolder || 'team')}
+            className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] text-foreground hover:bg-muted"
+          >
+            <Folder className="h-3 w-3 text-amber-500" aria-hidden="true" />
+            Open in Files
+          </button>
+        </div>
+        {/* The default team/ folder is not named (owner, 7 Dec); a folder the Team chose still is. */}
+        {(customFolder || syncLine) && <p className="text-[11px] text-muted-foreground">
+          {customFolder && <code>{customFolder}/</code>}
+          {customFolder && syncLine ? ' · ' : ''}{syncLine}
+        </p>}
+      </section>
+    </div>
   )
 }

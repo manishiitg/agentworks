@@ -1,9 +1,7 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Minus } from 'lucide-react'
-import type { PersonCompanyApp } from '../../api/companyApps'
-import { useCompanyApps } from './useCompanyApps'
-import ConnectionIcon from '../connectors/ConnectionIcon'
-import { brandSlugFor } from '../connectors/brandSlug'
+import { companyAppsApi, safeSignInURL, type PersonCompanyApp, type PersonCompanyApps } from '../../api/companyApps'
+import { errorText } from '../../products/work/company/signInApps'
 
 /**
  * "Your company's apps" in a project's Connections list (#6340): the apps an administrator picked, each with a
@@ -12,9 +10,66 @@ import { brandSlugFor } from '../connectors/brandSlug'
  * that is saved on their account for every project and never disconnects anything.
  */
 export function CompanyAppsConnections({ workspacePath }: { workspacePath: string }) {
-  const { data, pending, error, note, connect, saveView } = useCompanyApps(workspacePath)
+  const [data, setData] = useState<PersonCompanyApps | null>(null)
+  const [pending, setPending] = useState<Record<string, 'working' | 'signing_in'>>({})
   const [showHidden, setShowHidden] = useState(false)
+  const [error, setError] = useState('')
+  const [note, setNote] = useState('')
+  const alive = useRef(true)
+  const load = useCallback(async () => {
+    try {
+      const next = await companyAppsApi.mine(workspacePath)
+      if (!alive.current) return
+      setData(next)
+      // A sign-in that finished elsewhere shows here as soon as the server says so.
+      setPending(current => Object.fromEntries(Object.entries(current).filter(([name, step]) => step === 'working' || next.apps.find(app => app.name === name)?.state !== 'connected')))
+    } catch (cause) {
+      // No Vault access or no project access: the list is simply not offered here.
+      console.info('[COMPANY_APPS]', { event: 'list_unavailable', workspace: workspacePath, reason: errorText(cause, 'unavailable') })
+      if (alive.current) setData({ apps: [], collapsed: false })
+    }
+  }, [workspacePath])
+  useEffect(() => { alive.current = true; void load(); return () => { alive.current = false } }, [load])
+  const signingIn = Object.values(pending).includes('signing_in')
+  useEffect(() => {
+    if (!signingIn) return
+    const refresh = () => { if (document.visibilityState === 'visible') void load() }
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh) }
+  }, [signingIn, load])
+
   if (!data || data.apps.length === 0) return null
+  const saveView = async (change: { name?: string; hidden?: boolean; collapsed?: boolean }) => {
+    setData(current => current && {
+      collapsed: change.collapsed ?? current.collapsed,
+      apps: current.apps.map(app => change.name === app.name && change.hidden !== undefined ? { ...app, hidden: change.hidden } : app),
+    })
+    try { await companyAppsApi.view(change) }
+    catch (cause) { setError(errorText(cause, 'Could not save that change.')); void load() }
+  }
+  const connect = async (app: PersonCompanyApp) => {
+    setError(''); setNote('')
+    setPending(current => ({ ...current, [app.name]: 'working' }))
+    try {
+      const result = await companyAppsApi.connect(workspacePath, app.name)
+      const signIn = safeSignInURL(result.auth_url)
+      if (signIn) {
+        window.open(signIn, '_blank', 'noopener,noreferrer')
+        setPending(current => ({ ...current, [app.name]: 'signing_in' }))
+        setNote(`${app.name} sign-in opened in a new tab. Sign in, then come back here.`)
+      } else {
+        setPending(current => { const next = { ...current }; delete next[app.name]; return next })
+        if (result.setup) setError(result.setup.message || `${app.name} needs its company app before you can connect.`)
+        else if (result.connected) setNote(`${app.name} connected and added to this project.`)
+      }
+      await load()
+    } catch (cause) {
+      setPending(current => { const next = { ...current }; delete next[app.name]; return next })
+      setError(errorText(cause, `Could not connect ${app.name}. Try again.`))
+      void load()
+    }
+  }
 
   const shown = data.apps.filter(app => !app.hidden)
   const hidden = data.apps.filter(app => app.hidden)
@@ -30,7 +85,7 @@ export function CompanyAppsConnections({ workspacePath }: { workspacePath: strin
     else right = <button type="button" className="font-medium text-primary" onClick={() => void connect(app)}>
       {app.state === 'sign_in_again' ? 'Sign in again' : app.state === 'use_here' ? 'Use here' : 'Connect'}</button>
     return <div key={app.name} data-testid={`company-app-row-${app.name}`} className={`group/company flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${isHidden ? 'opacity-70' : ''}`}>
-      <span aria-hidden="true" className="shrink-0"><ConnectionIcon icon={brandSlugFor(app.name)} name={app.name} size="xs" /></span>
+      <span aria-hidden="true" className="grid h-5 w-5 shrink-0 place-items-center rounded bg-muted text-[10px] font-semibold">{app.name.slice(0, 1).toUpperCase()}</span>
       <span className="min-w-0 flex-1 truncate">{app.name}</span>
       <span className="shrink-0 text-xs">{right}</span>
       {!isHidden && <button type="button" title="Hide for me" aria-label={`Hide ${app.name} for me`} onClick={() => void saveView({ name: app.name, hidden: true })}

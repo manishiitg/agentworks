@@ -28,6 +28,8 @@ type Identity struct {
 type Service struct {
 	cfg           Config
 	db            *sql.DB
+	idx           *sql.DB
+	indexDirty    bool
 	live, private string
 	disk          diskState
 
@@ -176,9 +178,18 @@ func New(cfg Config) (_ *Service, resultErr error) {
 			return nil, err
 		}
 	}
+	if idxErr := s.openIndexLocked(); idxErr != nil {
+		s.indexDirty = true
+	}
 	return s, nil
 }
-func (s *Service) Close() error { return s.db.Close() }
+func (s *Service) Close() error {
+	if s.idx != nil {
+		_ = s.idx.Close()
+		s.idx = nil
+	}
+	return s.db.Close()
+}
 func safeRegularDir(p string) error {
 	fi, err := os.Lstat(p)
 	if err != nil {
@@ -461,6 +472,7 @@ func (s *Service) Call(ctx context.Context, p Principal, tool string, args map[s
 			return nil, err
 		}
 		s.noteOwnWrite()
+		s.indexMutationLocked(tool, result)
 		if message := historyMessage(tool, args); message != "" {
 			s.recordHistory(p.IdentityID, message)
 		}

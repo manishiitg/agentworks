@@ -340,9 +340,6 @@ func (api *StreamingAPI) handlePutCompanyApp(w http.ResponseWriter, r *http.Requ
 type companyAppsView struct {
 	Hidden    []string `json:"hidden,omitempty"`
 	Collapsed bool     `json:"collapsed,omitempty"`
-	// PanelHidden hides the "Company apps" row on the project panel (owner, 8 Dec: A + B); Connections still lists
-	// the apps and the plug button still shows its dot.
-	PanelHidden bool `json:"panel_hidden,omitempty"`
 }
 
 var companyAppsViewMu sync.Mutex
@@ -384,30 +381,11 @@ type personCompanyApp struct {
 	State        string `json:"state"`
 	ConnectionID string `json:"connection_id,omitempty"`
 	Hidden       bool   `json:"hidden,omitempty"`
-	// NeedsYou: one click from the person makes the app work here (Connect, Sign in again, Use here), and they have
-	// not hidden it. The project panel lists these and the plug button counts them.
-	NeedsYou bool `json:"needs_you,omitempty"`
 }
 
 type personCompanyAppsView struct {
-	Apps        []personCompanyApp `json:"apps"`
-	Collapsed   bool               `json:"collapsed"`
-	PanelHidden bool               `json:"panel_hidden"`
-	ToConnect   int                `json:"to_connect"`
-}
-
-// withPrefs applies a person's minimize choices and decides which apps need them.
-func (v personCompanyAppsView) withPrefs(pref companyAppsView) personCompanyAppsView {
-	v.Collapsed, v.PanelHidden, v.ToConnect = pref.Collapsed, pref.PanelHidden, 0
-	for i := range v.Apps {
-		app := &v.Apps[i]
-		app.Hidden = slices.ContainsFunc(pref.Hidden, func(name string) bool { return strings.EqualFold(name, app.Name) })
-		app.NeedsYou = !app.Hidden && (app.State == "connect" || app.State == "sign_in_again" || app.State == "use_here")
-		if app.NeedsYou {
-			v.ToConnect++
-		}
-	}
-	return v
+	Apps      []personCompanyApp `json:"apps"`
+	Collapsed bool               `json:"collapsed"`
 }
 
 // personCompanyApps decides each company app's state for the person in one project, from their Vault inventory.
@@ -417,22 +395,18 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 	if err != nil {
 		return out, projectVaultInventory{}, err
 	}
-	apps = api.macServerCompanyApps(ctx, person, workspace, apps)
 	pref := loadCompanyAppsView(ctx, person)
+	out.Collapsed = pref.Collapsed
 	if len(apps) == 0 {
-		return out.withPrefs(pref), projectVaultInventory{}, nil
+		return out, projectVaultInventory{}, nil
 	}
-	// Without a project (a Mac asking for its signed-in server's list) only the names and readiness are answered.
-	var inventory projectVaultInventory
-	if strings.TrimSpace(workspace) != "" {
-		inventory, err = api.projectVaultInventory(ctx, person, workspace)
-		if err != nil {
-			return out, inventory, err
-		}
+	inventory, err := api.projectVaultInventory(ctx, person, workspace)
+	if err != nil {
+		return out, inventory, err
 	}
 	catalog, _ := api.loadCompanyAppCatalog()
 	for _, app := range apps {
-		row := personCompanyApp{Name: app.Name}
+		row := personCompanyApp{Name: app.Name, Hidden: slices.ContainsFunc(pref.Hidden, func(name string) bool { return strings.EqualFold(name, app.Name) })}
 		row.State, row.ConnectionID = companyAppState(inventory, app.Name)
 		if row.State == "connect" {
 			if info, ok := catalog.info(app.Name); ok && !info.ready() {
@@ -441,7 +415,7 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 		}
 		out.Apps = append(out.Apps, row)
 	}
-	return out.withPrefs(pref), inventory, nil
+	return out, inventory, nil
 }
 
 // companyAppState picks the best of the person's matching Vault connections: used here and working, used here but
@@ -473,46 +447,14 @@ func companyAppState(inventory projectVaultInventory, name string) (string, stri
 	return state, id
 }
 
-// companyAppsWorkspace is the project a request means: its workspace_path, else (on the server, for a Mac project
-// paired with a server project) the project with crew_id. Neither means no project: the list answers names only.
-func companyAppsWorkspace(workspace, crewID string) (string, error) {
-	workspace, crewID = strings.TrimSpace(workspace), strings.TrimSpace(crewID)
-	if workspace != "" || crewID == "" || IsLocalMode() {
-		return workspace, nil
-	}
-	if root := crewProjectRootByID(crewID); root != "" {
-		return root, nil
-	}
-	return "", errors.New("that project was not found on this server")
-}
-
-// GET /api/company-apps?workspace_path=... (or crew_id=...): the company's apps as the signed-in person sees them in that project.
+// GET /api/company-apps?workspace_path=...: the company's apps as the signed-in person sees them in that project.
 func (api *StreamingAPI) handlePersonCompanyApps(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || claims.UserID == "" {
 		writeUsersError(w, http.StatusUnauthorized, "sign in first")
 		return
 	}
-	workspace, err := companyAppsWorkspace(r.URL.Query().Get("workspace_path"), r.URL.Query().Get("crew_id"))
-	if err != nil {
-		log.Printf("[COMPANY_APPS] event=list_refused person=%s crew=%q reason=unknown_project", logUsernameForUserID(claims.UserID), r.URL.Query().Get("crew_id"))
-		writeUsersError(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if view, handled, result := api.pairedCompanyApps(r.Context(), claims.UserID, workspace); handled {
-		if result != "ok" {
-			writeUsersError(w, http.StatusBadGateway, "Your company server could not be reached")
-			return
-		}
-		logCompanyAppsShown(claims.UserID, workspace, "paired_server", view)
-		w.Header().Set("Cache-Control", "no-store")
-		writeUsersJSON(w, http.StatusOK, view)
-		return
-	}
-	view, _, err := api.personCompanyApps(r.Context(), claims.UserID, workspace)
-	if err == nil {
-		logCompanyAppsShown(claims.UserID, workspace, "local", view)
-	}
+	view, _, err := api.personCompanyApps(r.Context(), claims.UserID, r.URL.Query().Get("workspace_path"))
 	if err != nil {
 		log.Printf("[COMPANY_APPS] event=list_refused person=%s reason=%q", logUsernameForUserID(claims.UserID), err.Error())
 		writeUsersError(w, http.StatusForbidden, err.Error())
@@ -520,12 +462,6 @@ func (api *StreamingAPI) handlePersonCompanyApps(w http.ResponseWriter, r *http.
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeUsersJSON(w, http.StatusOK, view)
-}
-
-// logCompanyAppsShown records, when it changes, what the person's project panel and Connections show: how many company
-// apps, how many need them (the plug button's dot), and whether they hid the panel row.
-func logCompanyAppsShown(person, workspace, source string, view personCompanyAppsView) {
-	logOnChange("company_apps_shown|"+person+"|"+workspace, "[COMPANY_APPS] event=shown person=%s workspace=%q source=%s apps=%d to_connect=%d panel_row=%t", logUsernameForUserID(person), workspace, source, len(view.Apps), view.ToConnect, view.ToConnect > 0 && !view.PanelHidden)
 }
 
 // POST /api/company-apps/view {name?, hidden?, collapsed?}: the person's own minimize choices.
@@ -536,32 +472,28 @@ func (api *StreamingAPI) handleCompanyAppsView(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var body struct {
-		Name        string `json:"name"`
-		Hidden      *bool  `json:"hidden"`
-		Collapsed   *bool  `json:"collapsed"`
-		PanelHidden *bool  `json:"panel_hidden"`
+		Name      string `json:"name"`
+		Hidden    *bool  `json:"hidden"`
+		Collapsed *bool  `json:"collapsed"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
 		writeUsersError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
 	name := strings.TrimSpace(body.Name)
-	if !(body.Hidden != nil && name != "" && len(name) <= 200) && body.Collapsed == nil && body.PanelHidden == nil {
+	if !(body.Hidden != nil && name != "" && len(name) <= 200) && body.Collapsed == nil {
 		writeUsersError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
 	companyAppsViewMu.Lock()
 	defer companyAppsViewMu.Unlock()
 	view := loadCompanyAppsView(r.Context(), claims.UserID).changed(name, body.Hidden, body.Collapsed)
-	if body.PanelHidden != nil {
-		view.PanelHidden = *body.PanelHidden
-	}
 	raw, _ := json.Marshal(view)
 	if err := writeRawFileToWorkspace(r.Context(), companyAppsViewPath(claims.UserID), string(raw)); err != nil {
 		writeUsersError(w, http.StatusInternalServerError, "could not save")
 		return
 	}
-	log.Printf("[COMPANY_APPS] event=view_saved person=%s hidden=%d collapsed=%t panel_hidden=%t", logUsernameForUserID(claims.UserID), len(view.Hidden), view.Collapsed, view.PanelHidden)
+	log.Printf("[COMPANY_APPS] event=view_saved person=%s hidden=%d collapsed=%t", logUsernameForUserID(claims.UserID), len(view.Hidden), view.Collapsed)
 	writeUsersJSON(w, http.StatusOK, view)
 }
 
@@ -576,7 +508,6 @@ func (api *StreamingAPI) handleConnectCompanyApp(w http.ResponseWriter, r *http.
 	}
 	var body struct {
 		WorkspacePath string `json:"workspace_path"`
-		CrewID        string `json:"crew_id"`
 		Name          string `json:"name"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
@@ -586,21 +517,8 @@ func (api *StreamingAPI) handleConnectCompanyApp(w http.ResponseWriter, r *http.
 	person := claims.UserID
 	who := logUsernameForUserID(person)
 	refuse := func(status int, reason, message string) {
-		log.Printf("[COMPANY_APPS] event=connect_refused name=%q person=%s workspace=%q crew=%q reason=%s", body.Name, who, body.WorkspacePath, body.CrewID, reason)
+		log.Printf("[COMPANY_APPS] event=connect_refused name=%q person=%s workspace=%q reason=%s", body.Name, who, body.WorkspacePath, reason)
 		writeUsersError(w, status, message)
-	}
-	workspace, err := companyAppsWorkspace(body.WorkspacePath, body.CrewID)
-	if err != nil {
-		refuse(http.StatusNotFound, "unknown_project", err.Error())
-		return
-	}
-	if strings.TrimSpace(workspace) == "" {
-		refuse(http.StatusBadRequest, "no_project", "Open a project first, then connect the app there.")
-		return
-	}
-	body.WorkspacePath = workspace
-	if api.forwardCompanyAppConnect(w, r.Context(), person, workspace, body.Name) {
-		return
 	}
 	view, inventory, err := api.personCompanyApps(r.Context(), person, body.WorkspacePath)
 	if err != nil {

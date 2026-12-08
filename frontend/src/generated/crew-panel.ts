@@ -154,7 +154,6 @@ export interface CrewPanelRow {
   destination?: string;
   detail?: string;
   done_count?: number;
-  done_day?: number;
   fetched_at?: number;
   focus?: string;
   github_repo?: string;

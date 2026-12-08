@@ -146,7 +146,7 @@ func (api *StreamingAPI) handleCrewTeamCatchUp(w http.ResponseWriter, r *http.Re
 			return
 		}
 		_, _ = updateCrewTeamCatchUpViewer(project, claims.UserID, func(st *crewTeamCatchUpViewerState) bool {
-			st.PreferredWriter = picked.ID
+			st.PreferredWriter = picked.Address
 			return true
 		})
 		log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s event=writer_saved writer=%s", project, claims.UserID, picked.ID)

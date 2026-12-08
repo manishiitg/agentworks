@@ -881,9 +881,9 @@ func (api *StreamingAPI) crewTeamSyncChat(ctx context.Context, owner string, con
 	out := "Shared files: " + line
 	switch {
 	case problem:
-		out += "\nSync has stopped; open Team › Files to fix it."
+		out += "\nSync has stopped; open Team › Sync to fix it."
 	case attention:
-		out += "\nSomething needs a look; open Team › Files for details."
+		out += "\nSomething needs a look; open Team › Sync for details."
 	}
 	if last != "" {
 		out += "\n" + last

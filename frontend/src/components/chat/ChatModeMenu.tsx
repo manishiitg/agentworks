@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Cog, Gauge, ListChecks, Sparkles, X } from 'lucide-react'
-import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useChatContextView } from '../../products/work/useChatContextView'
 import { changeChatContext, menuLabelClass, menuRowClass } from '../../products/work/ChatContextItems'
 import api, { workFolderApi } from '../../services/api'
@@ -145,7 +143,6 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   // Opens the second-model review picker above the composer (/review).
   onReviewWith?: () => void
 }) {
-  const phone = useMobileViewport()
   const view = useChatContextView(sessionId || '')
   const access = view?.access
   const [open, setOpen] = useState(false)
@@ -156,20 +153,6 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   const [granting, setGranting] = useState(false)
   const [reachReload, setReachReload] = useState(0)
   const skipCloseAutoFocusRef = useRef(false)
-
-  useEffect(() => {
-    if (!phone || !open) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false)
-        setTab('chat')
-        setSubView('main')
-        setWorkerDetails(false)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [phone, open])
 
   useEffect(() => {
     const listener = (event: Event) => {
@@ -262,20 +245,26 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
 
   const planChip = current === 'plan' ? (planReady ? 'Plan ready' : 'Plan') : ''
   const pillBtn = (active: boolean) => `rounded-md border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 ${active ? 'border-primary bg-primary font-medium text-primary-foreground' : 'border-border bg-background/50 text-foreground hover:bg-muted'}`
-  const triggerClass = `${chipClass} ${current === 'plan' ? 'bg-sky-500/12 text-sky-700 hover:bg-sky-500/20 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300' : ''}`
-  const triggerLabel = `Mode: ${row.label}. ${row.detail}`
-  const triggerTitle = `${row.label}: ${row.detail}${plan ? ' Shift+Tab switches Plan.' : ''}`
-  const triggerInner = <>
-    {current === 'plan' && <ListChecks className="h-3 w-3" aria-hidden="true" />}
-    {goalChip
-      ? <span className="font-medium text-emerald-700 dark:text-emerald-400" data-testid="chat-mode-goal-chip">{goalChip}</span>
-      : planChip
-        ? <span className="font-medium">{planChip}</span>
-        : <span className={fallback ? 'line-through decoration-muted-foreground/60' : undefined}>{row.chip}</span>}
-    <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
-  </>
 
-  const menuBody = <>
+  return <span className="inline-flex items-center gap-0.5"><Menu.Root modal={false} open={open} onOpenChange={handleOpenChange}>
+    <Menu.Trigger type="button" data-testid={TID.COMPOSER_MODE_CHIP} data-mode={current} aria-pressed={plan?.on} aria-label={`Mode: ${row.label}. ${row.detail}`} title={`${row.label}: ${row.detail}${plan ? ' Shift+Tab switches Plan.' : ''}`} className={`${chipClass} ${current === 'plan' ? 'bg-sky-500/12 text-sky-700 hover:bg-sky-500/20 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300' : ''}`}>
+      {current === 'plan' && <ListChecks className="h-3 w-3" aria-hidden="true" />}
+      {goalChip
+        ? <span className="font-medium text-emerald-700 dark:text-emerald-400" data-testid="chat-mode-goal-chip">{goalChip}</span>
+        : planChip
+          ? <span className="font-medium">{planChip}</span>
+          : <span className={fallback ? 'line-through decoration-muted-foreground/60' : undefined}>{row.chip}</span>}
+      <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+    </Menu.Trigger>
+    <Menu.Portal>
+      <Menu.Content side="top" align="start" sideOffset={8} collisionPadding={12} data-testid="chat-mode-menu"
+        onCloseAutoFocus={event => {
+          if (skipCloseAutoFocusRef.current) {
+            skipCloseAutoFocusRef.current = false
+            event.preventDefault()
+          }
+        }}
+        className="z-[100] w-[min(336px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border bg-popover p-0 text-popover-foreground shadow-lg">
         {replies && <div role="tablist" aria-label="Chat settings sections" className="grid grid-cols-2 gap-1 border-b border-border bg-muted/35 p-1.5">
           <button type="button" role="tab" aria-selected={activeTab === 'chat'} data-testid="chat-mode-tab-chat"
             onClick={() => { setTab('chat'); setSubView('main') }}
@@ -511,49 +500,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
             </button>}
           </div>
         </div>}
-  </>
-
-  const planExit = current === 'plan' && <button type="button" onClick={onPlanToggle} data-testid="plan-mode-exit" aria-label="Exit plan mode" title="Exit plan mode (Shift+Tab)" className="inline-flex h-5 w-5 items-center justify-center rounded text-sky-700 hover:bg-sky-500/15 hover:text-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-sky-400 dark:hover:text-sky-200"><X className="h-3 w-3" aria-hidden="true" /></button>
-
-  // On phones a trigger-aligned dropdown overflows the right edge; show a viewport-fitted bottom sheet instead.
-  if (phone) {
-    return <span className="inline-flex items-center gap-0.5">
-      <button type="button" data-testid={TID.COMPOSER_MODE_CHIP} data-mode={current} data-state={open ? 'open' : 'closed'} aria-expanded={open} aria-pressed={plan?.on} aria-label={triggerLabel} title={triggerTitle} className={triggerClass} onClick={() => handleOpenChange(!open)}>
-        {triggerInner}
-      </button>
-      {open && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[100] flex flex-col justify-end bg-foreground/30 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label="Chat mode and settings" onClick={() => handleOpenChange(false)}>
-          <div data-testid="chat-mode-menu" className="max-h-[82dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
-            <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
-              <span className="text-sm font-semibold text-foreground">Chat mode</span>
-              <button type="button" aria-label="Close" onClick={() => handleOpenChange(false)} className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
-            {menuBody}
-          </div>
-        </div>,
-        document.body,
-      )}
-      {planExit}
-    </span>
-  }
-
-  return <span className="inline-flex items-center gap-0.5"><Menu.Root modal={false} open={open} onOpenChange={handleOpenChange}>
-    <Menu.Trigger type="button" data-testid={TID.COMPOSER_MODE_CHIP} data-mode={current} aria-pressed={plan?.on} aria-label={triggerLabel} title={triggerTitle} className={triggerClass}>
-      {triggerInner}
-    </Menu.Trigger>
-    <Menu.Portal>
-      <Menu.Content side="top" align="start" sideOffset={8} collisionPadding={12} data-testid="chat-mode-menu"
-        onCloseAutoFocus={event => {
-          if (skipCloseAutoFocusRef.current) {
-            skipCloseAutoFocusRef.current = false
-            event.preventDefault()
-          }
-        }}
-        className="z-[100] w-[min(336px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border bg-popover p-0 text-popover-foreground shadow-lg">
-        {menuBody}
       </Menu.Content>
     </Menu.Portal>
-  </Menu.Root>{planExit}</span>
+  </Menu.Root>{current === 'plan' && <button type="button" onClick={onPlanToggle} data-testid="plan-mode-exit" aria-label="Exit plan mode" title="Exit plan mode (Shift+Tab)" className="inline-flex h-5 w-5 items-center justify-center rounded text-sky-700 hover:bg-sky-500/15 hover:text-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-sky-400 dark:hover:text-sky-200"><X className="h-3 w-3" aria-hidden="true" /></button>}</span>
 }

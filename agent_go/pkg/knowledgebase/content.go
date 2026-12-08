@@ -1,19 +1,18 @@
 package knowledgebase
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"io"
+	"log"
+	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -565,6 +564,7 @@ func (s *Service) readEntry(p Principal, a map[string]any) (any, error) {
 		result["entry"] = publicEntry(e)
 		result["content_base64"] = base64.StdEncoding.EncodeToString(b)
 		result["size"] = len(b)
+		s.attachGraphLinksLocked(p, e.ID, result)
 		return result, nil
 	}
 	content := string(b)
@@ -620,7 +620,21 @@ func (s *Service) readEntry(p Principal, a map[string]any) (any, error) {
 		result["start_line"] = 0
 	}
 	result["end_line"] = end
+	s.attachGraphLinksLocked(p, e.ID, result)
 	return result, nil
+}
+
+func (s *Service) attachGraphLinksLocked(p Principal, entryID string, result map[string]any) {
+	backlinks, backlinksTruncated := s.entryBacklinksLocked(p, entryID)
+	result["backlinks"] = backlinks
+	if backlinksTruncated {
+		result["backlinks_truncated"] = true
+	}
+	links, linksTruncated := s.entryOutlinksLocked(p, entryID)
+	result["links"] = links
+	if linksTruncated {
+		result["links_truncated"] = true
+	}
 }
 func contentLines(content string) []string {
 	if content == "" {
@@ -875,64 +889,262 @@ func contains(xs []string, v string) bool {
 	return false
 }
 func (s *Service) search(ctx context.Context, p Principal, a map[string]any) (any, error) {
+	start := time.Now()
 	query := stringArg(a, "query")
 	if query == "" || len(query) > 4000 {
 		return nil, badArg("query must contain 1–4000 bytes.")
+	}
+	mode := strings.ToLower(strings.TrimSpace(stringArg(a, "mode")))
+	if mode == "" {
+		mode = "fts"
+	}
+	if mode != "fts" && mode != "literal" {
+		return nil, badArg("mode must be fts or literal.")
 	}
 	r, rs, err := s.listingScope(p, a)
 	if err != nil {
 		return nil, err
 	}
-	items := []any{}
+
+	typeFilter := stringArg(a, "type")
+	tagFilter := stringArg(a, "tag")
+	allowed := map[string]Entry{}
 	for _, f := range rs {
 		if !within(f.Path, r.Path) || s.effective(p, f.Path) < roleReader {
 			continue
 		}
 		for _, e := range f.Entries {
-			if stringArg(a, "type") != "" && e.Type != stringArg(a, "type") {
+			if typeFilter != "" && e.Type != typeFilter {
 				continue
 			}
-			if tag := stringArg(a, "tag"); tag != "" && !contains(e.Tags, tag) {
+			if tagFilter != "" && !contains(e.Tags, tagFilter) {
 				continue
 			}
 			if e.Binary {
 				continue
 			}
-			b, e2 := s.entryContent(e)
-			if e2 != nil {
-				return nil, e2
-			}
-			matches, matchErr := searchLines(ctx, filepath.Join(s.live, filepath.FromSlash(e.Path)), b, query)
-			if matchErr != nil {
-				return nil, matchErr
-			}
-			for _, match := range matches {
-				snippet := match.Text
-				if len(snippet) > 500 {
-					snippet = snippet[:500]
-				}
-				m := publicEntry(e)
-				m["line_number"] = match.Line
-				m["snippet"] = snippet
-				items = append(items, m)
+			allowed[e.ID] = e
+		}
+	}
+
+	var items []any
+	effectiveMode := mode
+	fallback := "none"
+	candidates := len(allowed)
+
+	if mode == "fts" {
+		ftsQuery, tokenCount := buildFTSQuery(query, false)
+		if tokenCount == 0 {
+			effectiveMode = "literal"
+			fallback = "no_fts_tokens"
+		} else if idxErr := s.openIndexLocked(); idxErr != nil || s.idx == nil {
+			effectiveMode = "literal"
+			fallback = "index_unavailable"
+		} else {
+			hits, ftsCandidates, qErr := s.searchFTSLocked(p, allowed, ftsQuery, query, tokenCount)
+			candidates = ftsCandidates
+			if qErr != nil {
+				effectiveMode = "literal"
+				fallback = "fts_error"
+			} else if len(hits) == 0 {
+				effectiveMode = "literal"
+				fallback = "zero_fts_hits"
+			} else {
+				items = hits
 			}
 		}
 	}
-	sort.Slice(items, func(i, j int) bool {
-		a, b := asMap(items[i]), asMap(items[j])
-		if stringArg(a, "path") == stringArg(b, "path") {
-			ai, _ := numeric(a["line_number"])
-			bi, _ := numeric(b["line_number"])
-			return ai < bi
+
+	if effectiveMode == "literal" {
+		litItems, litErr := s.searchLiteralLocked(ctx, p, allowed, query)
+		if litErr != nil {
+			return nil, litErr
 		}
-		return stringArg(a, "path") < stringArg(b, "path")
-	})
+		items = litItems
+	}
+
+	log.Printf("[BRAIN] event=search mode=%s hits=%d candidates=%d ms=%d fallback=%s", effectiveMode, len(items), candidates, time.Since(start).Milliseconds(), fallback)
 	out, err := s.paginate(p, "search_knowledgebase", a, items)
 	if err != nil {
 		return nil, err
 	}
 	out["matches"] = out["items"]
+	out["mode"] = effectiveMode
 	return out, nil
+}
+
+type ftsHit struct {
+	entry   Entry
+	bm25    float64
+	snippet string
+}
+
+func (s *Service) runFTSQuery(allowed map[string]Entry, matchExpr string) ([]ftsHit, int, error) {
+	rows, err := s.idx.Query(`
+SELECT entry_id, bm25(entries_fts, 0.0, 2.0, 5.0, 2.0, 3.0, 1.0) AS rank,
+       snippet(entries_fts, 5, '', '', '…', 24) AS snip
+FROM entries_fts
+WHERE entries_fts MATCH ?
+ORDER BY rank ASC
+LIMIT 250
+`, matchExpr)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var hits []ftsHit
+	scanned := 0
+	for rows.Next() {
+		var id, snip string
+		var rank float64
+		if err := rows.Scan(&id, &rank, &snip); err != nil {
+			continue
+		}
+		scanned++
+		e, ok := allowed[id]
+		if !ok {
+			continue
+		}
+		hits = append(hits, ftsHit{entry: e, bm25: rank, snippet: strings.TrimSpace(snip)})
+	}
+	return hits, scanned, nil
+}
+
+func (s *Service) searchFTSLocked(p Principal, allowed map[string]Entry, ftsQuery, rawQuery string, tokenCount int) ([]any, int, error) {
+	hits, scanned, err := s.runFTSQuery(allowed, ftsQuery)
+	if err != nil {
+		return nil, scanned, err
+	}
+	if len(hits) == 0 && tokenCount > 1 {
+		orQuery, _ := buildFTSQuery(rawQuery, true)
+		if orQuery != "" {
+			hits, scanned, err = s.runFTSQuery(allowed, orQuery)
+			if err != nil {
+				return nil, scanned, err
+			}
+		}
+	}
+	if len(hits) == 0 {
+		return nil, scanned, nil
+	}
+
+	ids := make([]string, len(hits))
+	for i, h := range hits {
+		ids[i] = h.entry.ID
+	}
+	backlinks := s.visibleBacklinkCountsLocked(p, ids)
+
+	type scored struct {
+		item  map[string]any
+		score float64
+		path  string
+	}
+	firstTok := ""
+	for _, r := range rawQuery {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			firstTok += string(unicode.ToLower(r))
+		} else if firstTok != "" {
+			break
+		}
+	}
+
+	scoredList := make([]scored, 0, len(hits))
+	for _, h := range hits {
+		base := -h.bm25
+		if base <= 0 {
+			base = 1e-9
+		}
+		bl := backlinks[h.entry.ID]
+		finalScore := base * (1.0 + 0.15*math.Log1p(float64(bl)))
+
+		lineNum := 1
+		snippet := strings.ReplaceAll(h.snippet, "\n", " ")
+		if b, err := s.entryContent(h.entry); err == nil {
+			lines := contentLines(string(b))
+			if firstTok != "" {
+				for idx, line := range lines {
+					if strings.Contains(strings.ToLower(line), firstTok) {
+						lineNum = idx + 1
+						if snippet == "" {
+							snippet = strings.TrimSpace(line)
+						}
+						break
+					}
+				}
+			}
+			if snippet == "" && len(lines) > 0 {
+				snippet = strings.TrimSpace(lines[0])
+			}
+		}
+		if snippet == "" {
+			snippet = h.entry.Title
+		}
+		if len(snippet) > 500 {
+			snippet = snippet[:500]
+		}
+		m := publicEntry(h.entry)
+		m["line_number"] = lineNum
+		m["snippet"] = snippet
+		m["score"] = finalScore
+		m["backlink_count"] = bl
+		scoredList = append(scoredList, scored{item: m, score: finalScore, path: h.entry.Path})
+	}
+
+	sort.Slice(scoredList, func(i, j int) bool {
+		if scoredList[i].score != scoredList[j].score {
+			return scoredList[i].score > scoredList[j].score
+		}
+		return scoredList[i].path < scoredList[j].path
+	})
+	items := make([]any, len(scoredList))
+	for i, s := range scoredList {
+		items[i] = s.item
+	}
+	return items, scanned, nil
+}
+
+func (s *Service) searchLiteralLocked(ctx context.Context, p Principal, allowed map[string]Entry, query string) ([]any, error) {
+	lowerQuery := strings.ToLower(query)
+	entries := make([]Entry, 0, len(allowed))
+	for _, e := range allowed {
+		entries = append(entries, e)
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
+
+	items := []any{}
+	matchedIDs := []string{}
+	for _, e := range entries {
+		b, err := s.entryContent(e)
+		if err != nil {
+			return nil, err
+		}
+		matches, err := searchLinesInProcess(ctx, b, lowerQuery)
+		if err != nil {
+			return nil, err
+		}
+		if len(matches) > 0 {
+			matchedIDs = append(matchedIDs, e.ID)
+		}
+		for _, match := range matches {
+			snippet := match.Text
+			if len(snippet) > 500 {
+				snippet = snippet[:500]
+			}
+			m := publicEntry(e)
+			m["line_number"] = match.Line
+			m["snippet"] = snippet
+			items = append(items, m)
+		}
+	}
+	if len(matchedIDs) > 0 {
+		backlinks := s.visibleBacklinkCountsLocked(p, matchedIDs)
+		for _, raw := range items {
+			m := raw.(map[string]any)
+			m["backlink_count"] = backlinks[stringArg(m, "entry_id")]
+		}
+	}
+	return items, nil
 }
 
 type lineMatch struct {
@@ -940,46 +1152,7 @@ type lineMatch struct {
 	Text string
 }
 
-// Invoke ripgrep only with already-authorized regular file paths. Private
-// registries and sibling scopes are never given to the search process.
-func searchLines(ctx context.Context, file string, content []byte, query string) ([]lineMatch, error) {
-	if rg, e := exec.LookPath("rg"); e == nil {
-		cmd := exec.CommandContext(ctx, rg, "--json", "--no-config", "--fixed-strings", "--ignore-case", "--text", "--line-number", "--", query, file)
-		b, e := cmd.Output()
-		if e != nil {
-			var ee *exec.ExitError
-			if !errors.As(e, &ee) || ee.ExitCode() != 1 {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				return nil, kbErr("SEARCH_UNAVAILABLE", "Knowledge-base search is temporarily unavailable.")
-			}
-		}
-		out := []lineMatch{}
-		decoder := json.NewDecoder(bytes.NewReader(b))
-		for {
-			var record struct {
-				Type string `json:"type"`
-				Data struct {
-					Line  int `json:"line_number"`
-					Lines struct {
-						Text string `json:"text"`
-					} `json:"lines"`
-				} `json:"data"`
-			}
-			e := decoder.Decode(&record)
-			if e == io.EOF {
-				break
-			}
-			if e != nil {
-				return nil, kbErr("SEARCH_UNAVAILABLE", "Search returned an invalid result.")
-			}
-			if record.Type == "match" {
-				out = append(out, lineMatch{Line: record.Data.Line, Text: strings.TrimSuffix(record.Data.Lines.Text, "\n")})
-			}
-		}
-		return out, nil
-	}
+func searchLinesInProcess(ctx context.Context, content []byte, lowerQuery string) ([]lineMatch, error) {
 	out := []lineMatch{}
 	for i, line := range contentLines(string(content)) {
 		select {
@@ -987,7 +1160,7 @@ func searchLines(ctx context.Context, file string, content []byte, query string)
 			return nil, ctx.Err()
 		default:
 		}
-		if strings.Contains(strings.ToLower(line), strings.ToLower(query)) {
+		if strings.Contains(strings.ToLower(line), lowerQuery) {
 			out = append(out, lineMatch{Line: i + 1, Text: line})
 		}
 	}

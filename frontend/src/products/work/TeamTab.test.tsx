@@ -31,30 +31,30 @@ vi.mock('../../services/liveFeed', () => ({ liveFeed: { subscribe: () => () => {
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 // The Team Hub tabs are Today, Live, People, Agents, Sync, Release process and Kit; there is no Activity or Decisions tab (#4730, #5666, #6033, #6041, #6077, #6084).
-it('opens on Catch up, keeps three daily tabs, and opens Live, People, Agents and Files from the side links', async () => {
+it('opens on Today by default, separates Live, People, Agents and Sync, and opens a requested tab', async () => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
   const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent?.startsWith(name))!
-  const link = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('button[aria-pressed]')].find(button => button.textContent?.trim() === name)!
   try {
     await act(async () => root.render(<TeamTab projectId="one" />))
-    // Owner, 8 Dec (team-tabs-naming-mockup v2): Catch up is the landing tab; always-on agents have their own tab.
-    expect(tab('Catch up').getAttribute('aria-selected')).toBe('true')
-    expect(host.querySelector('section[aria-label="Catch up"]')).not.toBeNull()
-    expect(host.querySelector('section[aria-label="Always-on agents"]')).toBeNull()
-    await act(async () => tab('Always-on agents').click())
-    expect(host.querySelector('section[aria-label="Always-on agents"]')).not.toBeNull()
-    expect(host.querySelector('section[aria-label="Always-on schedules"]')).not.toBeNull()
-    expect(tab('Release process')).toBeUndefined()
-    await act(async () => link('Live').click())
+    // The Expanded Team Hub opens on Today by default (#5666, approved team-hub-mockup).
+    expect(tab('Today').getAttribute('aria-selected')).toBe('true')
+    expect(host.querySelector('section[aria-label="Team Today"]')).not.toBeNull()
+    expect(host.querySelector('section[aria-label="Online agents"]')).not.toBeNull()
+    expect(host.querySelector('section[aria-label="Online schedules"]')).not.toBeNull()
+    expect(host.querySelector('section[aria-label="Live team board"]')).toBeNull()
+    expect(tab('Activity')).toBeUndefined()
+    await act(async () => tab('Live').click())
     expect(host.querySelector('section[aria-label="Live team board"]')).not.toBeNull()
-    await act(async () => link('Agents').click())
+    await act(async () => tab('Agents').click())
     expect(host.querySelector('section[aria-label="Agents"]')).not.toBeNull()
-    await act(async () => link('People').click())
+    await act(async () => tab('People').click())
     expect(host.querySelector('section[aria-label="People"]')).not.toBeNull()
     await act(async () => openCrewAccess('one', '', 'team', 'sync'))
-    expect(link('Files').getAttribute('aria-pressed')).toBe('true')
+    expect(tab('Sync').getAttribute('aria-selected')).toBe('true')
+    await act(async () => tab('Sync').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
+    expect(document.activeElement).toBe(tab('Agents'))
     await act(async () => root.render(<TeamTab projectId="off" />))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.querySelector('section[aria-label="People"]')).not.toBeNull()
@@ -62,22 +62,22 @@ it('opens on Catch up, keeps three daily tabs, and opens Live, People, Agents an
 })
 
 // The compact link must select the one existing Team strip, not an in-card page.
-// Owner, 2026-11-17/18: the setup tab (Kit, formerly Todos; Get set up since 8 Dec) stays with no setup steps listed (#3141).
-it('deep-links into Get set up with progress and keeps the tab when the server lists none',async()=>{
+// Owner, 2026-11-17/18: the Kit tab (formerly Todos) stays with no setup steps listed (#3141).
+it('deep-links into the Kit with progress and keeps the segment when the server lists none',async()=>{
  setupState.data={to_do:1,setups:[{id:'setup',title:'Example setup',revision:1,instruction_revision:1,instructions_available:true,done:1,total:2,for_you:true,assigned_to:[],people:[{person_id:'peer',name:'Colleague',done:2,total:2}]}]}
  const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
  try {
   await act(async()=>{openCrewAccess('setups-project','','team','setups');root.render(<TeamTab projectId="setups-project"/>)})
   const tabs=()=>[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Catch up','Always-on agents','Get set up1 left'])
-  const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Get set up'))!
+  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Today','Live','People','Agents','Sync','Release process','Kit1'])
+  const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Kit'))!
   expect(setup().getAttribute('aria-selected')).toBe('true')
   expect(host.textContent).toContain('Example setup');expect(host.textContent).toContain('you: 1 of 2');expect(host.textContent).toContain('Colleague✓')
   await act(async()=>setup().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})))
   expect(document.activeElement).toBe(tabs()[0])
   setupState.data={setups:[],to_do:0}
   await act(async()=>root.render(<TeamTab projectId="setups-project"/>))
-  expect(tabs().some(tab=>tab.textContent?.startsWith('Get set up'))).toBe(true)
+  expect(tabs().some(tab=>tab.textContent?.startsWith('Kit'))).toBe(true)
  } finally {setupState.data={setups:[],to_do:0};await act(async()=>root.unmount());host.remove()}
 })
 
@@ -110,7 +110,7 @@ it('bounds the invite confirmation independently of utility sizing and preserves
 })
 
 // #6057: Team › Today Online agents includes the creator's own shared online-project agents (excluded from view.reachable).
-it('shows own shared online-project agents in Always-on agents and hides unshared ones (#6057)', async () => {
+it('shows own shared online-project agents in Today Online agents and hides unshared ones (#6057)', async () => {
   teamViewOverride.online_projects = [{ id: 'project:srv-1', project_id: 'srv-1', name: 'Ops online', line: 'Online 24/7 on the server' }]
   teamViewOverride.agents = [
     { id: 'own-shared', key: 'own-shared', name: 'Server Helper', mine: true, in_team: true, online: true, online_project: 'srv-1', owner_id: 'project:srv-1/me', owner_name: 'Ops online', place: 'server', purpose: 'Watches deploys', address: 'agent:me/own-shared', chat_share: 'summaries', detail: '', can_change: true, can_edit_rule: true, can_set_purpose: true, has_rule: false },
@@ -120,8 +120,8 @@ it('shows own shared online-project agents in Always-on agents and hides unshare
   document.body.append(host)
   const root = createRoot(host)
   try {
-    await act(async () => { openCrewAccess('online-own', '', 'team', 'online'); root.render(<TeamTab projectId="online-own" />) })
-    const section = host.querySelector('section[aria-label="Always-on agents"]')!
+    await act(async () => { openCrewAccess('online-own', '', 'team', 'today'); root.render(<TeamTab projectId="online-own" />) })
+    const section = host.querySelector('section[aria-label="Online agents"]')!
     expect(section.textContent).toContain('1 online')
     expect(section.textContent).toContain('Server Helper')
     expect(section.textContent).not.toContain('Private Draft')

@@ -8,11 +8,11 @@ import { WorkspacePanelVisibilityContext } from './WorkspacePanelToggle'
 /** Complete split workspace used by Crew, Code, Vault and Brain. Product surfaces
  * supply content; pane geometry, tabs row and reopen controls have one owner. */
 export function ProductWorkspaceShell({
-  chatOpen, panelOpen, splitRatio, sidePaneWidth, mobilePane, onMobilePaneChange, splitRef,
+  chatOpen, panelOpen, splitRatio, mobilePreview = false, laptopPreview = false, mobilePaneWidth, sidePaneWidth, mobilePane, onMobilePaneChange, splitRef,
   onOpenChat, onOpenWorkspace, onCloseWorkspace, onSidePaneResizeStart, onSidePaneResizeReset, tabs, toolbar, chat, workspace, divider,
   chatProps, workspaceProps, testId, compactContext = false, compactSidePane = false, toolbarWhenPanelClosed = false, showToolbar = true, navigationActive = true, retainChat = false, retainWorkspace = false, showChatReopenControl = true,
 }: {
-  chatOpen: boolean; panelOpen: boolean; splitRatio: number; sidePaneWidth?: number | null
+  chatOpen: boolean; panelOpen: boolean; splitRatio: number; mobilePreview?: boolean; laptopPreview?: boolean; mobilePaneWidth?: number | null; sidePaneWidth?: number | null
   /** Products with a phone pane switch keep both panes mounted while hiding the inactive one. */
   mobilePane?: MobileWorkspacePane
   onMobilePaneChange?: (pane: MobileWorkspacePane) => void
@@ -36,7 +36,7 @@ export function ProductWorkspaceShell({
   /** Products with an explicit Assistant action do not need the edge tab. */
   showChatReopenControl?: boolean
 }) {
-  const layout = resolveWorkSurfaceLayout({ chatOpen, panelOpen, splitRatio, sidePaneWidth, mobilePane, compactContext, compactSidePane })
+  const layout = resolveWorkSurfaceLayout({ chatOpen, panelOpen, splitRatio, mobilePreview, laptopPreview, mobilePaneWidth, sidePaneWidth, mobilePane, compactContext, compactSidePane })
   const chatClassName = mobilePane === 'workspace' && panelOpen
     ? `hidden md:flex ${layout.chatClassName.replace(/^flex /, '')}` : layout.chatClassName
   const workspaceClassName = mobilePane === 'chat' && chatOpen
