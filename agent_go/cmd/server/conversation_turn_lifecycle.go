@@ -47,12 +47,29 @@ func (state conversationTurnTreeState) terminal() bool {
 	return state.RootFound && state.RootStatus != trackedExecutionStatusRunning && state.RunningChildren == 0
 }
 
+// isPersonTypedTurnRequest reports whether req was typed directly by the person in the app
+// (not a schedule, webhook, watcher, restart/quota continuation, bot, or another agent's message).
+func isPersonTypedTurnRequest(req QueryRequest) bool {
+	if req.IsAutoNotification || req.worker != nil || strings.TrimSpace(req.AgentMessageInbox) != "" || strings.TrimSpace(req.AgentMessageID) != "" || strings.TrimSpace(req.BotPlatform) != "" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(req.TriggeredBy)) {
+	case "", "interactive", "manual":
+		return true
+	default:
+		return false
+	}
+}
+
 func (api *StreamingAPI) trackConversationTurnStart(queryID, sessionID string, req QueryRequest) {
 	if api == nil || strings.TrimSpace(queryID) == "" || strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	metadata := map[string]string{
 		"parent_execution_id": "session:" + strings.TrimSpace(sessionID),
+	}
+	if isPersonTypedTurnRequest(req) {
+		metadata["person_turn"] = "true"
 	}
 	if req.ExecutionOptions != nil {
 		if mode := normalizeChatHistoryWorkshopMode(req.ExecutionOptions.WorkshopMode); mode != "" {

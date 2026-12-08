@@ -87,8 +87,9 @@ type workerForwardPlan struct {
 	Reason    string // why it does not count down ("" when it does)
 }
 
-// planWorkerForwardFor is the pure decision: the chat's identity, the card's kind and the running turn's trigger.
-func planWorkerForwardFor(identity ProductAgentIdentity, parentName, requestKind, turnTrigger string, external, alreadyForwarded bool) workerForwardPlan {
+// planWorkerForwardFor is the pure decision: the chat's identity, the card's kind, the running turn's trigger,
+// and whether the turn was typed directly by the person in the app.
+func planWorkerForwardFor(identity ProductAgentIdentity, parentName, requestKind, turnTrigger string, external, alreadyForwarded, personTurn bool) workerForwardPlan {
 	plan := workerForwardPlan{Parent: parentName, ParentKey: strings.TrimSpace(identity.ForkedFrom)}
 	switch {
 	case external:
@@ -101,6 +102,8 @@ func planWorkerForwardFor(identity ProductAgentIdentity, parentName, requestKind
 		plan.Reason = "not_worker"
 	case requestKind == "command_approval":
 		plan.Reason = "command_approval"
+	case requestKind == "next_card" && personTurn:
+		plan.Reason = "person_turn"
 	case turnTrigger == workerForwardTrigger:
 		plan.Reason = "one_level"
 	default:
@@ -159,7 +162,7 @@ func (api *StreamingAPI) prepareWorkerForward(p *pendingCodingAgentClarification
 		return
 	}
 	parentName := workerParentName(ctx, owner, tab.ProfileID, tab.Identity.ForkedFrom)
-	plan := planWorkerForwardFor(tab.Identity, parentName, p.requestKind, api.currentConversationTurnTrigger(p.sessionID), false, false)
+	plan := planWorkerForwardFor(tab.Identity, parentName, p.requestKind, api.currentConversationTurnTrigger(p.sessionID), false, false, false)
 	if plan.Reason != "" {
 		if plan.Reason != "not_worker" {
 			log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=%s", p.sessionID, p.promptID, plan.ParentKey, plan.Reason)

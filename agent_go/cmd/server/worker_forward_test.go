@@ -19,26 +19,47 @@ func TestWorkerForwardWaitRules(t *testing.T) {
 		return ProductAgentIdentity{ForkedFrom: "chat-parent", Worker: &on, WorkerForwardMinutes: forward}
 	}
 	cases := []struct {
-		name     string
-		identity ProductAgentIdentity
-		kind     string
-		trigger  string
-		minutes  int
-		reason   string
+		name       string
+		identity   ProductAgentIdentity
+		kind       string
+		trigger    string
+		personTurn bool
+		minutes    int
+		reason     string
 	}{
-		{"default is 15", worker(nil), "question", "", 15, ""},
-		{"5 minutes", worker(minutes(5)), "plan_approval", "", 5, ""},
-		{"capped at 15", worker(minutes(60)), "question", "", 15, ""},
-		{"off", worker(minutes(0)), "question", "", 0, "setting_off"},
-		{"command approval never goes", worker(nil), "command_approval", "", 0, "command_approval"},
-		{"one level up only", worker(nil), "question", workerForwardTrigger, 0, "one_level"},
-		{"worker switched off", ProductAgentIdentity{ForkedFrom: "chat-parent", Worker: &off}, "question", "", 0, "not_worker"},
-		{"no parent", ProductAgentIdentity{Worker: &on}, "question", "", 0, "no_parent"},
+		{"default is 15", worker(nil), "question", "", false, 15, ""},
+		{"5 minutes", worker(minutes(5)), "plan_approval", "", false, 5, ""},
+		{"capped at 15", worker(minutes(60)), "question", "", false, 15, ""},
+		{"off", worker(minutes(0)), "question", "", false, 0, "setting_off"},
+		{"command approval never goes", worker(nil), "command_approval", "", false, 0, "command_approval"},
+		{"next card on person turn stays with person", worker(nil), "next_card", "", true, 0, "person_turn"},
+		{"next card on unattended turn forwards", worker(nil), "next_card", "cron", false, 15, ""},
+		{"next card on parent or agent turn forwards", worker(nil), "next_card", "", false, 15, ""},
+		{"one level up only", worker(nil), "question", workerForwardTrigger, false, 0, "one_level"},
+		{"worker switched off", ProductAgentIdentity{ForkedFrom: "chat-parent", Worker: &off}, "question", "", false, 0, "not_worker"},
+		{"no parent", ProductAgentIdentity{Worker: &on}, "question", "", false, 0, "no_parent"},
 	}
 	for _, c := range cases {
-		plan := planWorkerForwardFor(c.identity, "Release planner", c.kind, c.trigger, false, false)
+		plan := planWorkerForwardFor(c.identity, "Release planner", c.kind, c.trigger, false, false, c.personTurn)
 		if plan.Minutes != c.minutes || plan.Reason != c.reason {
 			t.Fatalf("%s: got minutes=%d reason=%q, want %d %q", c.name, plan.Minutes, plan.Reason, c.minutes, c.reason)
+		}
+	}
+	if !isPersonTypedTurnRequest(QueryRequest{}) || !isPersonTypedTurnRequest(QueryRequest{TriggeredBy: "interactive"}) || !isPersonTypedTurnRequest(QueryRequest{TriggeredBy: "manual"}) {
+		t.Fatal("person-typed turns should be recognized")
+	}
+	for _, nonPerson := range []QueryRequest{
+		{TriggeredBy: "cron"},
+		{TriggeredBy: "webhook"},
+		{TriggeredBy: workerForwardTrigger},
+		{AgentMessageInbox: "inbox-1"},
+		{AgentMessageID: "msg-1"},
+		{IsAutoNotification: true},
+		{BotPlatform: "slack"},
+		{worker: &workerTurn{ParentKey: "chat-parent"}},
+	} {
+		if isPersonTypedTurnRequest(nonPerson) {
+			t.Fatalf("non-person turn misclassified as person-typed: %+v", nonPerson)
 		}
 	}
 	if got := clampWorkerForwardMinutes(16); got != workerForwardMaxMinutes {

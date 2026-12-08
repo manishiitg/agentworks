@@ -121,6 +121,10 @@ There is no whole-project edit lock; coordinate overlapping file changes through
     change its CLI/model/effort. From chat tools, `sessions action=move_out`
     (with `under`) and `sessions action=group` (`op=move_under`) accept
     `make_worker=true`.
+  - Same-project forks the person creates also start as workers under the
+    source chat (except `/btw` and second-opinion reviews, which stay
+    non-worker); Next-step cards from a turn the person typed directly stay
+    with the person instead of auto-forwarding to the parent.
   - When a worker finishes, read its result; delete it only when the person asks.
 - Managing a worker (a chat whose questions come to you: one you opened or
   forked under you, or one the person made your worker, which starts a turn

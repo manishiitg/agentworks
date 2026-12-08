@@ -244,8 +244,9 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	// Across projects it starts as its own top-level agent in the destination project.
 	parent := source.Record.ConversationKey
 	parentName := firstNonEmptyTrimmed(source.Identity.Name, source.Record.Title, "Chat")
+	fromBtwOrReview := isBtwConversationKey(parent) || isReviewConversationKey(parent)
 	// A kept side question or review ("Open as tab") is a fork of its hidden copy; it belongs under the chat it was asked in.
-	if !crossProject && (isBtwConversationKey(parent) || isReviewConversationKey(parent)) && strings.TrimSpace(source.Identity.ForkedFrom) != "" {
+	if !crossProject && fromBtwOrReview && strings.TrimSpace(source.Identity.ForkedFrom) != "" {
 		parent = strings.TrimSpace(source.Identity.ForkedFrom)
 	}
 	sourceProjectName, sourceFolder := crewForkProjectInfo(r.Context(), sourceProject, source.Record.WorkspacePath)
@@ -264,9 +265,16 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		reviewGuidelines = loadReviewGuidelines(r.Context(), user, source.Record.WorkspacePath)
 		forkNote = reviewFirstTurnNote(parentName, firstNonEmptyTrimmed(sourceChoice.ModelID, sourceChoice.Engine), reviewReq.Target, reviewGuidelines.Content)
 	}
+	// Same-project forks default to worker ON (owner, 8 Dec); /btw and second-opinion
+	// reviews (both hidden copies and "Open as tab") and cross-project forks stay non-worker.
+	defaultWorker, workerReason := forkDefaultWorker(crossProject, sideQuestion, reviewReq, fromBtwOrReview)
 	change := chatContextChange{ForkNote: &forkNote}
 	if !crossProject {
 		change.ForkedFrom = &parent
+		if defaultWorker {
+			on := true
+			change.Worker = &on
+		}
 	}
 	if reviewReq == nil && source.Identity.ClaudeTerminal && query.Provider == "claude-code" {
 		terminal := true
@@ -276,6 +284,7 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		externalFailure(w, err)
 		return
 	}
+	log.Printf("[CHAT_FORK] event=worker_default session=%s parent=%s worker=%t reason=%s", destination.SessionID, parent, defaultWorker, workerReason)
 	log.Printf("[CHAT_FORK_PHASE] phase=register_chat source=%s session=%s elapsed_ms=%d success=true", source.Record.SessionID, destination.SessionID, time.Since(phaseStarted).Milliseconds())
 	destination.Provider, destination.ModelID, destination.ConnectionID = query.Provider, query.ModelID, query.ConnectionID
 	// A second-model review intentionally starts a fresh native session (no native history copy) so even a same-model
@@ -893,6 +902,17 @@ func crewForkProjectInfo(ctx context.Context, projectID, workspacePath string) (
 // without it the fork can believe it is the parent and carry on the parent's role.
 // own is a fork of its own (the person's fork, or place=own or a group; owner 25 Nov): it works with the person and
 // does not report back to the agent it came from. A helper fork (place=under) sends a hand-off, blocker or result.
+func forkDefaultWorker(crossProject bool, sideQuestion string, reviewReq *chatReviewRequest, fromBtwOrReview bool) (bool, string) {
+	switch {
+	case crossProject:
+		return false, "cross_project"
+	case sideQuestion != "" || reviewReq != nil || fromBtwOrReview:
+		return false, "btw_or_review"
+	default:
+		return true, "fork_default"
+	}
+}
+
 func forkFirstTurnNote(parentName, forkName, parentPurpose string, own bool) string {
 	parentName = sanitizeForkNoteField(parentName)
 	forkName = sanitizeForkNoteField(forkName)
