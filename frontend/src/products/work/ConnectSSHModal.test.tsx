@@ -10,14 +10,14 @@ const api = vi.hoisted(() => ({
   fixSSHKeyPermissions: vi.fn(),
   trustSSHHost: vi.fn(),
   startSSHAuthSession: vi.fn(),
+  startSSHBootstrap: vi.fn(),
+  getSSHBootstrapJob: vi.fn(),
 }))
 
 vi.mock('../../services/desktopConnections', () => ({
   ...api,
   getSSHAuthSession: vi.fn(),
-  getSSHBootstrapJob: vi.fn(),
   sendSSHAuthInput: vi.fn(),
-  startSSHBootstrap: vi.fn(),
   stopSSHAuthSession: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('../../stores/useConnectedWorkStore', () => ({ useConnectedWorkStore: { getState: () => ({ refresh: vi.fn() }) } }))
@@ -31,11 +31,11 @@ const button = (root: HTMLElement, text: string) => {
   return found as HTMLButtonElement
 }
 
-async function open() {
+async function open(onConnected = vi.fn()) {
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
-  await act(async () => { root.render(<ConnectSSHModal onConnected={vi.fn()} onClose={vi.fn()} />) })
+  await act(async () => { root.render(<ConnectSSHModal onConnected={onConnected} onClose={vi.fn()} />) })
   const input = host.querySelector('#ssh-target-input') as HTMLInputElement
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, 'ubuntu@203.0.113.10')
@@ -79,6 +79,24 @@ describe('Connect SSH machine (#6304)', () => {
       expect(api.startSSHAuthSession).not.toHaveBeenCalled()
       await act(async () => { button(host, 'Trust this machine').click() })
       expect(api.trustSSHHost).toHaveBeenCalledWith({ target: 'ubuntu@203.0.113.10', port: undefined, fingerprints: ['SHA256:abc'] })
+    } finally { await done() }
+  })
+
+  // Live bug: every step showed done but the window stayed on "Setting up your SSH machine…".
+  it('hands the connected machine over once setup is done', async () => {
+    api.listSSHHosts.mockResolvedValue({ hosts: [], ssh_available: true })
+    api.probeSSHHost.mockResolvedValue({ status: 'ready', uid: 1000, user: 'ubuntu', go_arch: 'amd64', service_mgr: 'systemd', is_root: false, socket_exists: false, installed: false })
+    const step = (status: string) => [{ id: 'tunnel', label: 'Open SSH tunnel & connect', status }]
+    const connection = { id: 'conn-1', name: 'Test box', ssh: { target: 'ubuntu@203.0.113.10' } }
+    api.startSSHBootstrap.mockResolvedValue({ job_id: 'job-1', status: 'running', steps: step('running') })
+    api.getSSHBootstrapJob.mockResolvedValue({ job_id: 'job-1', status: 'done', steps: step('done'), connection })
+    const onConnected = vi.fn()
+    const { host, done } = await open(onConnected)
+    try {
+      await act(async () => { button(host, 'Check machine').click() })
+      await act(async () => { button(host, 'Set up').click() })
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)) })
+      expect(onConnected).toHaveBeenCalledWith(connection)
     } finally { await done() }
   })
 })
