@@ -208,6 +208,8 @@ func getStoredProviderAPIKey(keys *StoredProviderKeys, provider string) string {
 	}
 
 	switch normalizeManagedProvider(provider) {
+	case "claude-code":
+		return strings.TrimSpace(keys.ClaudeCode)
 	case "codex-cli":
 		return strings.TrimSpace(keys.CodexCLI)
 	case "cursor-cli":
@@ -226,6 +228,8 @@ func setStoredProviderAPIKey(keys *StoredProviderKeys, provider, apiKey string) 
 
 	value := strings.TrimSpace(apiKey)
 	switch normalizeManagedProvider(provider) {
+	case "claude-code":
+		keys.ClaudeCode = value
 	case "codex-cli":
 		keys.CodexCLI = value
 	case "cursor-cli":
