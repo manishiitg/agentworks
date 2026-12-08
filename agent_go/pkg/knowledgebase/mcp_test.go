@@ -29,7 +29,7 @@ func TestMCPToolsCompleteContentLifecycle(t *testing.T) {
 	s, admin, editor := fixture(t, true)
 	grant(t, s, admin, editor.IdentityID, "", "Editor", "grant-editor")
 	folder := mcpCall(t, s, editor, "brain_update", map[string]any{"action": "create_folder", "folder_path": "", "name": "Payments", "request_id": "create-folder"})
-	args := map[string]any{"action": "create", "folder_id": folder["folder_id"], "filename": "guide.md", "type": "skill", "title": "Guide", "content": "# Guide\r\noriginal\r\n", "request_id": "create-entry"}
+	args := map[string]any{"action": "create", "folder_id": folder["folder_id"], "filename": "guide.md", "type": "note", "title": "Guide", "content": "# Guide\r\noriginal\r\n", "request_id": "create-entry"}
 	entry := mcpCall(t, s, editor, "brain_update", args)
 	if retry := mcpCall(t, s, editor, "brain_update", args); retry["entry_id"] != entry["entry_id"] {
 		t.Fatal("create retry repeated the save")
@@ -81,7 +81,7 @@ func TestMCPDiscoveryLimitsActionsByConnection(t *testing.T) {
 	for _, def := range ToolDefinitions() {
 		fullNames = append(fullNames, def.Name)
 	}
-	if !reflect.DeepEqual(fullNames, []string{"brain_browse", "brain_read", "brain_update", "brain_skills", "brain_access"}) {
+	if !reflect.DeepEqual(fullNames, []string{"brain_browse", "brain_read", "brain_update", "brain_access"}) {
 		t.Fatal("unexpected public surface", fullNames)
 	}
 	for _, writable := range []bool{false, true} {

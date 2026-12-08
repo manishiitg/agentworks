@@ -120,7 +120,7 @@ func TestKnowledgebaseBuilderAdmitsOnlyBrainTools(t *testing.T) {
 		}
 	}
 	// The curator (PLAT-618) edits content with the person's own roles; no database or browser, and no backup tool.
-	for _, name := range []string{"brain_browse", "brain_read", "brain_update", "brain_skills"} {
+	for _, name := range []string{"brain_browse", "brain_read", "brain_update"} {
 		if !gate.Admit(name) {
 			t.Fatalf("builder cannot curate with %s", name)
 		}

@@ -15,7 +15,7 @@ func externalProjectSkillFetch(name string, args map[string]any) bool {
 	if name == "get_skill" {
 		return true
 	}
-	if name == "brain_skills" {
+	if name == "company_skills" {
 		return externalArg(args, "action") == "get"
 	}
 	switch name {
@@ -50,9 +50,9 @@ func externalDeliveredProjectSkill(name string, args, value map[string]any) (str
 	}
 	files := []map[string]any{}
 	coverage := "SKILL.md"
-	if name == "brain_skills" {
+	if name == "company_skills" {
 		coverage = "package"
-		source, project, location = "brain", "", externalArg(body, "folder_path")
+		source, project, location = "company", "", externalArg(body, "slug")
 		full := false
 		items, _ := body["files"].([]any)
 		for _, item := range items {
@@ -81,7 +81,7 @@ func externalDeliveredProjectSkill(name string, args, value map[string]any) (str
 		}
 		files = append(files, map[string]any{"path": "SKILL.md", "content": content})
 	}
-	if location == "" || source != "brain" && project == "" {
+	if location == "" || source != "brain" && source != "company" && project == "" {
 		return "", "", nil
 	}
 	sort.Slice(files, func(i, j int) bool { return externalArg(files[i], "path") < externalArg(files[j], "path") })

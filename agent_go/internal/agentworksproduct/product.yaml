@@ -111,7 +111,6 @@ chat:
       - brain_browse
       - brain_read
       - brain_update
-      - brain_skills
       - brain_access
       - settings
       - models
@@ -262,7 +261,6 @@ chat:
       - brain_browse
       - brain_read
       - brain_update
-      - brain_skills
       - brain_access
       - agent_browser
       - get_cost_summary

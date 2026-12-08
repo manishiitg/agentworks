@@ -7,11 +7,10 @@ const (
 	ToolBrowse = "brain_browse"
 	ToolRead   = "brain_read"
 	ToolUpdate = "brain_update"
-	ToolSkills = "brain_skills"
 	ToolAccess = "brain_access"
 )
 
 // ToolNames lists the public Brain tools in surface order.
 func ToolNames() []string {
-	return []string{ToolBrowse, ToolRead, ToolUpdate, ToolSkills, ToolAccess}
+	return []string{ToolBrowse, ToolRead, ToolUpdate, ToolAccess}
 }

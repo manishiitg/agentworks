@@ -415,28 +415,36 @@
     "source_action": "create_folder"
   },
   {
-    "family": "brain",
-    "name": "skills_list",
-    "member": "brain_skills__list",
-    "description": "List company skills published in Brain.",
-    "source": "brain_skills",
+    "family": "skills",
+    "name": "company_skills_list",
+    "member": "company_skills__list",
+    "description": "List company skills in the standalone company skills registry.",
+    "source": "company_skills",
     "source_action": "list"
   },
   {
-    "family": "brain",
-    "name": "skills_get",
-    "member": "brain_skills__get",
-    "description": "Read one company skill from Brain.",
-    "source": "brain_skills",
+    "family": "skills",
+    "name": "company_skills_get",
+    "member": "company_skills__get",
+    "description": "Read one company skill package by slug.",
+    "source": "company_skills",
     "source_action": "get"
   },
   {
-    "family": "brain",
-    "name": "skills_publish",
-    "member": "brain_skills__publish",
-    "description": "Publish a skill to Brain so the whole company can use it.",
-    "source": "brain_skills",
+    "family": "skills",
+    "name": "company_skills_publish",
+    "member": "company_skills__publish",
+    "description": "Publish a skill package to the standalone company skills registry.",
+    "source": "company_skills",
     "source_action": "publish"
+  },
+  {
+    "family": "skills",
+    "name": "company_skills_delete",
+    "member": "company_skills__delete",
+    "description": "Delete a skill package from the standalone company skills registry.",
+    "source": "company_skills",
+    "source_action": "delete"
   },
   {
     "family": "brain",
