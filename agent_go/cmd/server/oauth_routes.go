@@ -183,6 +183,10 @@ func (api *StreamingAPI) handleOAuthCallback(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// A sign-in started by a project on an SSH machine returns to this Mac's address; hand it over.
+	if forwardSSHOAuthReturn(w, r, state) {
+		return
+	}
 	// A Google account sign-in through the deployment's Google app returns here too (one
 	// redirect URI registered on the client); hand it to the Gmail completion.
 	if services.HasPendingGmailOAuthState(state) {
