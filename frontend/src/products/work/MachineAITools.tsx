@@ -88,11 +88,10 @@ export function MachineAITools({ server, onReadyChange }: { server: DesktopConne
   if (loadError) return <div className="mt-2 text-xs text-destructive" role="alert">{loadError} <button type="button" className="underline" onClick={() => void reload()}>Check again</button></div>
   if (!tools) return <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" />Checking the AI tools on {server.name}…</p>
 
-  const shown = tools.filter(tool => tool.installed)
-  // On Linux machines with npx, Pi reports runtime_available=true via npx fallback even when no coding CLI is
-  // installed; keep the primary Install card visible until at least one non-Pi CLI (or any signed-in CLI) is present.
-  const hasDedicatedCLI = shown.some(tool => tool.id !== 'pi-cli' || tool.signedIn)
-  const installable = tools.filter(tool => !tool.installed && tool.installAvailable)
+  // On Linux machines with npx, Pi reports runtime_available=true via npx fallback even when pi was never installed.
+  // Don't show unconfigured Pi as "Installed, not signed in"; show Pi only if the user already configured/signed it in.
+  const shown = tools.filter(tool => tool.installed && (tool.id !== 'pi-cli' || tool.signedIn))
+  const installable = tools.filter(tool => !tool.installed && tool.installAvailable && tool.id !== 'pi-cli')
   const extraInstallable = installable.filter(tool => tool.id !== 'claude-code' && tool.id !== 'codex-cli')
   const other = installError?.provider === 'claude-code' ? 'codex-cli' : 'claude-code'
   return <div className="mt-2 space-y-2" data-testid="machine-ai-tools">
@@ -109,7 +108,7 @@ export function MachineAITools({ server, onReadyChange }: { server: DesktopConne
       </div>)}
     </div>}
 
-    {!hasDedicatedCLI && !installing && !installError && <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
+    {shown.length === 0 && !installing && !installError && <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
       <div className="text-sm font-medium">Install Claude Code</div>
       <p className="mt-0.5 text-xs text-muted-foreground">For your account on this machine only. No admin rights needed. Then sign in from this Mac.</p>
       <div className="mt-2 flex flex-wrap gap-1.5">
@@ -121,7 +120,7 @@ export function MachineAITools({ server, onReadyChange }: { server: DesktopConne
       </div>
     </div>}
 
-    {hasDedicatedCLI && installable.length > 0 && !installing && !installError && <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+    {shown.length > 0 && installable.length > 0 && !installing && !installError && <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
       <span className="text-xs text-muted-foreground">Install another:</span>
       {installable.map(tool => (
         <button key={tool.id} type="button" onClick={() => void install(tool.id)} className="rounded-lg border border-border px-2 py-0.5 text-xs hover:bg-muted">{tool.label}</button>

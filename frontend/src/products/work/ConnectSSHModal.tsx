@@ -276,7 +276,7 @@ export function ConnectSSHModal({ onConnected, onClose }: {
         onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose() }}
         onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); onClose() } }}
       >
-        <div className="flex max-h-[88vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl">
+        <div className={`flex max-h-[88vh] w-full ${connected ? 'max-w-3xl' : 'max-w-xl'} flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-xl`}>
           <header className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-muted/60">
