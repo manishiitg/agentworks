@@ -137,6 +137,21 @@ func TestDesktopConnectionInventorySWRAndCooldown(t *testing.T) {
 		t.Fatalf("background inventory refresh did not update cache to crew-v2")
 	}
 
+	// Removing and re-adding a machine (same connection ID) must show its current projects at once, not the list
+	// saved before the removal (a re-added SSH machine's projects appeared only at the menu's next minute refresh).
+	mode.Store(0)
+	del := mux.SetURLVars(desktopTestRequest("DELETE", "/api/desktop-connections/saved-swr", "", owner), map[string]string{"connection": "saved-swr"})
+	api.handleDesktopConnections(httptest.NewRecorder(), del)
+	if err := writeDesktopConnections(owner, []desktopConnection{
+		{ID: "saved-swr", Server: remote.URL, Token: "tok-1"},
+		{ID: "saved-cold", Server: slowRemote.URL, Token: "tok-2"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, p, _, _ := callInventory("saved-swr"); len(p) != 1 || p[0].ID != "crew-v1" {
+		t.Fatalf("re-added connection showed the list saved before removal: %+v", p)
+	}
+
 	// 3. Cold miss on stalled server times out at desktopInventoryTimeout and
 	// trips cooldown so the immediate next call fails fast.
 	code, _, status, dur = callInventory("saved-cold")

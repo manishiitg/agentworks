@@ -72,7 +72,9 @@ export const useConnectedWorkStore = create<{
       directoryPending = undefined; activityPending = undefined; directoryAt = 0; activityAt = 0
       set({ identity, connections: [localConnection], inventory: {}, activity: {}, loaded: false, error: '' })
     }
-    if (directoryPending) return directoryPending
+    // A forced refresh (a machine was just added or removed) must not reuse a read that started before the change.
+    if (directoryPending && !force) return directoryPending
+    if (directoryPending) await directoryPending.catch(() => {})
     if (!force && Date.now() - directoryAt < DIRECTORY_FRESH_MS) return
     directoryAt = Date.now()
     const pending = (async () => {

@@ -403,6 +403,7 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 		stopThisMac(id)
 		sshTunnels.Stop(id)
 		invalidateDesktopProxyCache(owner, id)
+		forgetDesktopInventory(owner, id)
 		log.Printf("[CREW_CONNECTION] event=disconnected connection=%s", id)
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -584,6 +585,7 @@ func (api *StreamingAPI) completeDesktopSignInExchange(owner string, server *url
 		desktopConnectionsMu.Unlock()
 		if e == nil {
 			invalidateDesktopProxyCache(owner, id)
+			forgetDesktopInventory(owner, id)
 		}
 	}
 	desktopSignIns.Lock()
@@ -1062,6 +1064,7 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 					desktopInventoryRefreshing[cacheKey] = true
 				}
 				desktopInventoryCacheMu.Unlock()
+				logOnChange("desktop_inventory_shown|"+id, "[CREW_CONNECTION] event=inventory_shown connection=%s source=saved status=%s projects=%d", id, status, len(projects))
 				if needRefresh {
 					go func() {
 						defer func() {
@@ -1097,6 +1100,7 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 			}
 		}
 		api.storeDesktopInventoryCache(cacheKey, id, projects, status)
+		logOnChange("desktop_inventory_shown|"+id, "[CREW_CONNECTION] event=inventory_shown connection=%s source=fresh status=%s projects=%d", id, status, len(projects))
 		desktopJSON(w, desktopInventoryResponse{Projects: projects, Status: status})
 		return
 	}
