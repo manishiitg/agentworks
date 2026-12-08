@@ -29,7 +29,15 @@ replaced_app=false
 if [ -L "$TARGET" ]; then
     case "$(readlink "$TARGET")" in
         */AgentWorks.app/Contents/Resources/bin/agentworks|*/resources/bin/agentworks) replaced_app=true ;;
-        *) say "$TARGET links to $(readlink "$TARGET"), which is not AgentWorks, so it was left alone. Remove it to let source runs install the command."; exit 0 ;;
+        *)
+            # A link to another AgentWorks build (an earlier manual or source install) is replaced like the app's link;
+            # a link to any other program stays.
+            linked="$(real "$TARGET")"
+            if ! { [ -f "$linked" ] && grep -aqF "$MARKER" "$linked"; }; then
+                say "$TARGET links to $(readlink "$TARGET"), which is not AgentWorks, so it was left alone. Remove it to let source runs install the command."
+                exit 0
+            fi
+            ;;
     esac
 elif [ -e "$TARGET" ] && ! { [ -f "$TARGET" ] && grep -aqF "$MARKER" "$TARGET"; }; then
     say "$TARGET is another program, not AgentWorks, so it was left alone. Remove it to let source runs install the command."
