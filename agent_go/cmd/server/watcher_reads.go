@@ -116,12 +116,21 @@ func (api *StreamingAPI) resolveWatcherReadMCPServer(ctx context.Context, sessio
 		return nil, true, fmt.Errorf("load current MCP configuration: %w", err)
 	}
 	resolved, err := api.resolveScopedGovernedMCP(ctx, catalog, runtimeMCPServers(selection.servers), selection.tools, scope.userID, server, tool)
-	result := "ok"
-	if err != nil {
-		result = "refused"
-	}
-	log.Printf("[WATCHER_READ] job=%s tool=%s result=%s", scope.jobID, tool, result)
+	logWatcherRead(scope.jobID, tool, err)
 	return resolved, true, err
+}
+
+// logWatcherRead logs a Watcher check's app read. Slack watchers poll every few minutes, so result=ok goes through
+// logOnChange keyed by job and tool (once, then at most hourly); a refusal is always logged and clears the key so the
+// next ok shows the recovery (daily log check 8 Dec: 746 identical ok lines in 4.7 h).
+func logWatcherRead(jobID, tool string, err error) {
+	key := "watcher_read|" + jobID + "|" + tool
+	if err != nil {
+		logOnChangeLast.Delete(key)
+		log.Printf("[WATCHER_READ] job=%s tool=%s result=refused reason=resolve_failed", jobID, tool)
+		return
+	}
+	logOnChangeEvery(key, logOnChangeSteady, "[WATCHER_READ] job=%s tool=%s result=ok", jobID, tool)
 }
 
 // watcherReadPerson is the Watcher's owner for a check's session ("" when it is not one, or it has finished).

@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -79,5 +82,28 @@ func TestWatcherSessionReadsOnlyAndOnlyItsOwnCheck(t *testing.T) {
 	}
 	if code := call("/s/" + watcherReadSessionPrefix + "check-a/tools/mcp/vault_slack/slack_read_channel"); code != http.StatusOK {
 		t.Fatalf("a check's own token was refused on its own session: %d", code)
+	}
+}
+
+// Daily log check 8 Dec: every Slack Watcher poll wrote an identical result=ok line (746 in 4.7 h). A steady ok is
+// logged once; a refusal is always logged and the next ok after it is logged again.
+func TestWatcherReadOkLogsOnceRefusalAlways(t *testing.T) {
+	var buf bytes.Buffer
+	orig := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(orig) })
+	job := "job-" + t.Name()
+	for i := 0; i < 3; i++ {
+		logWatcherRead(job, "slack_read", nil)
+	}
+	logWatcherRead(job, "slack_read", errors.New("denied"))
+	logWatcherRead(job, "slack_read", errors.New("denied"))
+	logWatcherRead(job, "slack_read", nil)
+	out := buf.String()
+	if got := strings.Count(out, "result=ok"); got != 2 {
+		t.Fatalf("result=ok lines = %d, want 2 (first and after the refusal):\n%s", got, out)
+	}
+	if got := strings.Count(out, "result=refused reason=resolve_failed"); got != 2 {
+		t.Fatalf("refusal lines = %d, want 2:\n%s", got, out)
 	}
 }
