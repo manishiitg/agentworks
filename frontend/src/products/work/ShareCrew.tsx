@@ -1,11 +1,12 @@
 import { ForkTeammateAgent } from './ForkTeammateAgent'
+import { PROJECT_PAGE_BODY, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { WorkContextChip } from './WorkContextChip'
 import { OverlapChip } from './OverlapChip'
 import { AgentDetailSection } from '../../components/chat/AgentDetailSection'
 import { Avatar } from '../../components/ui/Avatar'
 import { useEffect, useState, type ReactNode } from 'react'
 import { openTerminalConversation } from './terminalConversationSelection'
-import { ArrowLeft, ChevronDown, ChevronRight, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Search, X } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { useChatStore } from '../../stores/useChatStore'
 import { fillLastAgentDraft, sendAgentSetup } from '../../utils/agentPurposeDraft'
@@ -59,12 +60,8 @@ export function ShareCrew({ projectId, onBack, goOnline }: { projectId: string; 
   const teamTabs = teamOn && !state.view?.new_team
   const agents = <ShareAgents page={page} target={target} projectId={projectId} />
   return <div>
-    {!teamTabs && <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
-      {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft className="h-4 w-4" aria-hidden="true" /></button>}
-      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{option.title}</h2>
-      <span className={`shrink-0 whitespace-nowrap text-xs ${option.on ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>{option.status}</span>
-    </div>}
-    <div className={teamTabs ? '' : 'space-y-3 p-4'}>
+    {!teamTabs && <ProjectPageHeader title={option.title} onBack={onBack} actions={<span className={`shrink-0 whitespace-nowrap text-xs ${option.on ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>{option.status}</span>}/>}
+    <div className={teamTabs ? '' : PROJECT_PAGE_BODY}>
       {!teamTabs && option.line && <p className="text-xs text-muted-foreground">{option.line}</p>}
       {error && <p role="alert" className={teamTabs ? 'px-4 pt-3 text-xs text-destructive' : 'text-xs text-destructive'}>{error}</p>}
       <TeamTab projectId={projectId} goOnline={goOnline} onBack={teamTabs ? onBack : undefined} agents={agents} />

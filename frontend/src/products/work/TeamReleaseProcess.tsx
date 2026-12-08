@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft } from 'lucide-react'
+import { PROJECT_PAGE_BODY, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { CheckCircle2, FlaskConical, Hammer, Hand, Link2, Lock, MessageSquare, Palette, Rocket, ShieldCheck, TrafficCone, type LucideIcon } from 'lucide-react'
 import { shortAgo } from '../../components/chat/AgentIcon'
 import { useChatStore } from '../../stores/useChatStore'
@@ -183,11 +183,8 @@ export function ProjectDeploysPage({ projectId, onBack }: { projectId: string; o
   const setups = useTeamSetupsList(target, projectId, on && !error)
   const folder = view?.team.folder.folders?.find(item => !item.file)?.path
   return <section aria-label="Deploys page" className="text-sm">
-    <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
-      {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>}
-      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Deploys</h2>
-    </div>
-    <div className="mx-auto max-w-6xl p-4">
+    <ProjectPageHeader title="Deploys" onBack={onBack}/>
+    <div className={PROJECT_PAGE_BODY}>
       {view && target && on
         ? <TeamReleaseProcess target={target} projectId={projectId} folder={folder} view={view} refreshKey={setups.version} />
         : error ? <p role="alert" className="text-xs text-muted-foreground">{error}</p>

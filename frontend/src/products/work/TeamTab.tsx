@@ -1,7 +1,8 @@
 import { captureChatIdentity } from '../../utils/chatIdentity'
+import { PROJECT_PAGE_BODY, PROJECT_PAGE_HEADER, ProjectBackButton, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ChevronRight, Folder, Loader2, Terminal, X } from 'lucide-react'
+import { ChevronRight, Folder, Loader2, Terminal, X } from 'lucide-react'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import { desktopMachineRequest } from '../../services/desktopConnections'
@@ -144,11 +145,11 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   const [noTeam, setNoTeam] = useState(false) // Cancel on the first step: nothing is saved, the normal tab shows until it is reopened
   const [starting, setStarting] = useState(false) // the Team switch was flipped on a Mac project not yet online
   // The way back to the workspace: beside the tabs, or above the People card before Mac online (owner, 18 Nov).
-  const back = onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:w-10"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>
+  const back = onBack && <ProjectBackButton onClick={onBack}/>
   // The Mac app's own Crew before Mac online pairs it: the Team is off, and turning it on turns Mac online on too.
   if (state.unbound) return <div>
-    {back && <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">{back}<h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Team</h2></div>}
-    <div className="space-y-3 p-4">
+    {back && <ProjectPageHeader title="Team" onBack={onBack}/>}
+    <div className={PROJECT_PAGE_BODY}>
       {goOnline && starting
         ? <WhereStep projectId={projectId} online={goOnline} onCancel={() => setStarting(false)} />
         : <>
@@ -189,7 +190,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   if (view.new_team && !noTeam) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
   return <div>
     {/* Pinned flat underline tab bar (#5570, #5602): flush at top-0 of the scroll pane with solid background so scrolled cards never peek above or bleed through. */}
-    {team.on && <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1 bg-background px-2.5">
+    {team.on && <div className={PROJECT_PAGE_HEADER}>
       {back}
       <div role="tablist" aria-label="Team" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
         {tabs.map(tab => <button key={tab} type="button" role="tab"
