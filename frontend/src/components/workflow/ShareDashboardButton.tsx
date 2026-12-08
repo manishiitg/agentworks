@@ -29,7 +29,6 @@ type ShareState = {
   access?: Access; summary?: string; people?: Person[]; can_share: boolean; share_blocked?: string; needs_dashboard?: boolean; local_only?: boolean
   /** Goals and Flows keep an owner list; a Crew's builders are its Team. */
   has_owners?: boolean
-  accounts?: { kind: string; name: string; use: string }[]
   /** The page this share is about: the open one, else the project's main page. */
   dashboard_id?: string
   choices?: ShareChoice[]
@@ -96,7 +95,7 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
     return () => { disposed = true }
   }, [workspacePath, documentPath, user, server, scope, streaming, attempt])
   useEffect(() => {
-    if (!expanded || !state?.can_share || !state.has_owners) return
+    if (!expanded || !coOwnersOnly || !state?.can_share || !state.has_owners) return
     const identity = captureChatIdentity()
     let disposed = false
     setOwnerSnapshot(null); setOwnersError('')
@@ -107,7 +106,7 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
     void load().then(loaded => { if (!disposed && isChatIdentityCurrent(identity)) setOwnerSnapshot({ scope, owners: loaded }) })
       .catch(() => { if (!disposed && isChatIdentityCurrent(identity)) setOwnersError('Could not load the owners. Try again.') })
     return () => { disposed = true }
-  }, [expanded, state?.can_share, state?.has_owners, workspacePath, user, server, scope, streaming, attempt])
+  }, [expanded, coOwnersOnly, state?.can_share, state?.has_owners, workspacePath, user, server, scope, streaming, attempt])
   useEffect(() => {
     if (!expanded || !state?.can_share) return
     const identity = captureChatIdentity()
@@ -283,7 +282,8 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
       </div>
     </section>}
     </>}
-    {state.has_owners && owners?.users && <section aria-label="Users" className={`space-y-3${coOwnersOnly ? '' : ' border-t border-border pt-4'}`}>
+    {/* The Share window is only the four choices (owner, 8 Dec); Users and co-owners are on the People page. */}
+    {coOwnersOnly && state.has_owners && owners?.users && <section aria-label="Users" className="space-y-3">
       <div><h3 className="font-semibold">Users</h3><p className="text-xs text-muted-foreground">Work in it through chat with your setup. They can't change it.</p></div>
       {owners.users.length > 0 && <ul aria-label="Users" className="space-y-3">
         {owners.users.map(person => <li key={person.id} className="space-y-2">
@@ -307,7 +307,7 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
         {owners.team_choices.map(team => <option key={team.team_id} value={team.team_id}>{team.name} · {team.owner}'s Team · {team.people} {team.people === 1 ? 'person' : 'people'}</option>)}
       </select>}
     </section>}
-    {state.has_owners && <section aria-label="Co-owners" className={`space-y-3${coOwnersOnly && !owners?.users ? '' : ' border-t border-border pt-4'}`}>
+    {coOwnersOnly && state.has_owners && <section aria-label="Co-owners" className={`space-y-3${owners?.users ? ' border-t border-border pt-4' : ''}`}>
       <div><h3 className="font-semibold">Co-owners</h3><p className="text-xs text-muted-foreground">Can build and change it, like you.</p></div>
       <ul aria-label="Owners" className="space-y-2">
         {owners?.owner && <li className="flex min-w-0 items-center gap-2">{avatar(owners.owner)}<span className="min-w-0 flex-1 truncate" title={who(owners.owner)}>{who(owners.owner)}</span><span className="shrink-0 text-xs text-muted-foreground">Created it</span></li>}
@@ -318,12 +318,6 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
     </section>}
     {notice && <p role="status" className="text-xs text-muted-foreground">{notice}</p>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    {/* Which agents others can message is each agent's In team / Only me, in the Team tab's one agent list. */}
-    {!coOwnersOnly && !!state.accounts?.length && <details className="border-t border-border pt-3 text-xs"><summary className="cursor-pointer py-1 text-muted-foreground">Details</summary>
-      <div className="mt-2 space-y-3">
-        {!!state.accounts?.length && <div><p className="font-medium">Accounts used</p><ul className="mt-1 space-y-1">{state.accounts.map((account, i) => <li key={i}>{account.name}<span className="block text-muted-foreground">{account.use}</span></li>)}</ul></div>}
-      </div>
-    </details>}
   </div>
   const content = peopleContent
   if (isPanel) return <div className="w-full max-w-2xl">{content}</div>
