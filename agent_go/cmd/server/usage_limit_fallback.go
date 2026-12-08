@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
@@ -294,7 +295,31 @@ func fallbackAccountDisplayName(option agentprofiles.ProviderOption, view provid
 	if name == "" {
 		return providerLabel
 	}
+	if providerLabel != "" && !fallbackNameMentionsProvider(name, providerLabel, view.Provider) {
+		return providerLabel + " · " + name
+	}
 	return name
+}
+
+func fallbackNameMentionsProvider(name, providerLabel, provider string) bool {
+	lowerName := strings.ToLower(name)
+	if strings.Contains(lowerName, strings.ToLower(providerLabel)) {
+		return true
+	}
+	words := strings.FieldsFunc(lowerName, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	var markers []string
+	if labelWords := strings.Fields(strings.ToLower(providerLabel)); len(labelWords) > 0 {
+		markers = append(markers, labelWords[0])
+	}
+	if prefix, _, _ := strings.Cut(strings.ToLower(strings.TrimSpace(provider)), "-"); prefix != "" {
+		markers = append(markers, prefix)
+	}
+	for _, word := range words {
+		if slices.Contains(markers, word) {
+			return true
+		}
+	}
+	return false
 }
 
 // switchChatAccountAndContinue switches a chat's account through the authoritative

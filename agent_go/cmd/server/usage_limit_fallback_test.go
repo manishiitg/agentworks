@@ -289,3 +289,29 @@ func TestPickOtherModelIDSkipsModelAtCapacity(t *testing.T) {
 		t.Fatalf("single-model app offered %q", got)
 	}
 }
+
+func TestFallbackAccountDisplayNameIncludesCLIWhenNameOmitsIt(t *testing.T) {
+	agyOpt := agentprofiles.ProviderOption{ID: "agy-cli", Provider: "agy-cli", Label: "Antigravity CLI"}
+	claudeOpt := agentprofiles.ProviderOption{ID: "claude-code", Provider: "claude-code", Label: "Claude Code"}
+	museOpt := agentprofiles.ProviderOption{ID: "muse-cli", Provider: "muse-cli", Label: "Muse"}
+	piOpt := agentprofiles.ProviderOption{ID: "pi-cli", Provider: "pi-cli", Label: "Pi CLI"}
+
+	cases := []struct {
+		name string
+		opt  agentprofiles.ProviderOption
+		view providerAccountView
+		want string
+	}{
+		{"personal agy", agyOpt, providerAccountView{ProviderConnection: ProviderConnection{Provider: "agy-cli", DisplayName: "personal"}, Relation: "own"}, "Antigravity CLI · personal"},
+		{"personal pi", piOpt, providerAccountView{ProviderConnection: ProviderConnection{Provider: "pi-cli", DisplayName: "personal"}, Relation: "own"}, "Pi CLI · personal"},
+		{"already names claude", claudeOpt, providerAccountView{ProviderConnection: ProviderConnection{Provider: "claude-code", DisplayName: "Claude Personal"}, Relation: "own"}, "Claude Personal"},
+		{"already names muse", museOpt, providerAccountView{ProviderConnection: ProviderConnection{Provider: "muse-cli", DisplayName: "Excellencetechnologies · Muse (company)"}, Relation: "own"}, "Excellencetechnologies · Muse (company)"},
+		{"already names agy token", agyOpt, providerAccountView{ProviderConnection: ProviderConnection{Provider: "agy-cli", DisplayName: "agy-work"}, Relation: "own"}, "agy-work"},
+		{"server default", agyOpt, providerAccountView{ProviderConnection: ProviderConnection{Provider: "agy-cli", DisplayName: adminManagedProviderAccountName}, Relation: "server"}, "Antigravity CLI · This Mac"},
+	}
+	for _, tc := range cases {
+		if got := fallbackAccountDisplayName(tc.opt, tc.view); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

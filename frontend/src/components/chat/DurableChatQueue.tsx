@@ -43,7 +43,10 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
       return messages
     },
     enabled: isChatIdentityCurrent(identity),
-    refetchInterval: state => busy || state.state.data?.messages.length || state.state.data?.usage_limit_recovery ? 2000 : false,
+    refetchInterval: state => {
+      const recoveryState = state.state.data?.usage_limit_recovery?.state
+      return busy || state.state.data?.messages.length || recoveryState === 'scheduled' || recoveryState === 'started' ? 2000 : false
+    },
     refetchOnWindowFocus: true,
   })
   useEffect(() => {
@@ -140,9 +143,9 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
         }
       },
       loadFallbacks: async () => {
-        if (!owns()) return
+        if (!owns()) return undefined
         const next = await agentApi.getChatQueueState(sessionId, { fallbacks: true })
-        if (owns()) client.setQueryData(key, next)
+        return owns() ? next.usage_limit_recovery : undefined
       },
       loadCapacityChoices: async () => (await agentApi.getChatQueueState(sessionId, { fallbacks: true, reason: 'model_capacity' })).usage_limit_recovery ?? { state: 'unavailable', can_cancel: false },
       switchAndContinue: async (account: UsageLimitFallbackAccount, reason?: 'model_capacity') => {
