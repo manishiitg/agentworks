@@ -44,13 +44,13 @@ describe('Calm left menu (#4797)', () => {
     expect(expanded[k2]).toBe(true)
   })
 
-  it('AgentRowLine keeps only the status dot on the row; Team, schedule, coding program and age are in its tooltip (owner, 7 Dec)', async () => {
+  it('AgentRowLine keeps rows calm at rest, reveals schedule, CLI icon and age on hover, and keeps Team sharing in the tooltip (owner, 8 Dec)', async () => {
     const recentIso = new Date(Date.now() - 5 * 60_000).toISOString()
     await act(async () => root.render(
       <AgentRowLine
         name="chat & coding agents"
         inTeam={{ on: true, share: { inTeam: true, chatShare: 'live' as const } }}
-        setup={{ reach: '' as const, starts_on_own: true, automations: [{ tab: 'main', kind: 'Schedule', name: 'Daily', line: '9 AM', on: true }] }}
+        setup={{ reach: 'team' as const, starts_on_own: true, automations: [{ tab: 'main', kind: 'Schedule', name: 'Daily', line: '9 AM', on: true }] }}
         lastAt={recentIso}
         provider="claude-code"
         state="done"
@@ -58,8 +58,24 @@ describe('Calm left menu (#4797)', () => {
       />
     ))
     const button = host.querySelector('button')!
-    expect(button.querySelectorAll('[role="img"]:not([data-theme-agent-state])')).toHaveLength(0)
-    expect(button.textContent).toBe('chat & coding agents')
+    expect(button.className).toContain('group')
+
+    // Team sharing remains in the tooltip only (no extra people icon on the row).
+    expect(button.querySelector('[aria-label*="Team: everyone"]')).toBeNull()
+    expect(button.querySelector('[aria-label*="Shared with team"]')).toBeNull()
+
+    const scheduleMark = button.querySelector('[aria-label*="Daily"]')!
+    expect(scheduleMark.className).toContain('hidden')
+    expect(scheduleMark.className).toContain('group-hover:inline-flex')
+
+    const cliMark = button.querySelector('[aria-label="Claude Code"]')!
+    expect(cliMark.className).toContain('hidden')
+    expect(cliMark.className).toContain('group-hover:inline-flex')
+
+    const agoSpan = [...button.querySelectorAll('span')].find(el => el.textContent === '5m')!
+    expect(agoSpan.className).toContain('hidden')
+    expect(agoSpan.className).toContain('group-hover:inline')
+
     const tip = button.getAttribute('title') || ''
     for (const part of ['Team: everyone', 'Daily 9 AM', 'Claude Code', '5m']) expect(tip).toContain(part)
 
