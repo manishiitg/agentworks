@@ -21,6 +21,7 @@ type claudeSessionRecord struct {
 	PID       int    `json:"pid"`
 	SessionID string `json:"sessionId"`
 	Socket    string `json:"messagingSocketPath"`
+	Cwd       string `json:"cwd"` // the chat's folder: its default name matches the one its own MCP process proposes
 }
 
 // The person explicitly selects a registration from Claude's session-messaging

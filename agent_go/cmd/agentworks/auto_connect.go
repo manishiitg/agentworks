@@ -116,6 +116,7 @@ func autoConnectChat(ctx context.Context, root string, o *options, req agentwork
 	}
 	req.Action, req.AgentName, req.ConfigPath = "attach", name, path
 	req.Automatic, req.Setup, req.OwnAttach = true, false, req.Provider == "codex"
+	req.DefaultName = true // a name this chat already has wins over the made-up one (helper and server keep it)
 	req.WorkspaceDir = cwd // presence context only; never a file/terminal grant
 	if req.NativeRemote == "" {
 		req.NativeRemote = discoverNativeRemote(req.Provider, req.SessionID, req.HostKey)
