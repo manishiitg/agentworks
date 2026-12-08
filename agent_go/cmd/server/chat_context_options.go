@@ -898,7 +898,11 @@ func (api *StreamingAPI) handleChatContext(w http.ResponseWriter, r *http.Reques
 	}
 	owner := productWorkspaceUserID(r.Context())
 	if r.Method == http.MethodGet {
-		tab, found := chatContextTabForSession(r.Context(), owner, r.URL.Query().Get("session_id"))
+		sessionID := strings.TrimSpace(r.URL.Query().Get("session_id"))
+		if strings.HasPrefix(sessionID, pairedMacSessionPrefix) && api.routeCrewMacChatContext(w, r, sessionID, nil) {
+			return
+		}
+		tab, found := chatContextTabForSession(r.Context(), owner, sessionID)
 		if !found {
 			writeAgentProfileError(w, http.StatusNotFound, "Only this chat's owner can see its context options.")
 			return
@@ -906,9 +910,13 @@ func (api *StreamingAPI) handleChatContext(w http.ResponseWriter, r *http.Reques
 		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"context": api.chatContextViewFor(r.Context(), owner, tab)})
 		return
 	}
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, maxAgentProfileRequestBytes))
 	var input chatContextRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, maxAgentProfileRequestBytes)).Decode(&input); err != nil || strings.TrimSpace(input.SessionID) == "" {
+	if err != nil || json.Unmarshal(rawBody, &input) != nil || strings.TrimSpace(input.SessionID) == "" {
 		writeAgentProfileError(w, http.StatusBadRequest, "send the chat's session_id and what to change")
+		return
+	}
+	if strings.HasPrefix(strings.TrimSpace(input.SessionID), pairedMacSessionPrefix) && api.routeCrewMacChatContext(w, r, strings.TrimSpace(input.SessionID), rawBody) {
 		return
 	}
 	status, out := api.applyChatContext(r.Context(), owner, input, false)

@@ -12,9 +12,117 @@ import (
 	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 )
 
 const crewMacMaxReportBytes = 5 << 20
+
+type crewMacSelfTarget struct {
+	ownerID     string
+	pairID      string
+	peerProjID  string
+	ownerRelay  bool
+	memberRelay bool
+}
+
+// crewMacSelfRelay authorizes a website caller to relay to their own paired Mac for projectID:
+// either as the project's owner (crewMacTwinForOwner) or as a Team member whose own agents work
+// on their Mac (crewTeamMemberMacPair). Never authorizes reaching another person's Mac.
+func (api *StreamingAPI) crewMacSelfRelay(r *http.Request, projectID string) (crewMacSelfTarget, bool) {
+	if IsLocalMode() || !crewChatWebsiteClaims(GetUserFromContext(r.Context())) {
+		return crewMacSelfTarget{}, false
+	}
+	caller := GetUserIDFromContext(r.Context())
+	projectID = strings.TrimSpace(projectID)
+	if caller == "" || projectID == "" {
+		return crewMacSelfTarget{}, false
+	}
+	ownerRelay := api.crewMacTwinForOwner(r, projectID)
+	memberPair := ""
+	memberRelay := false
+	if !ownerRelay {
+		memberPair, memberRelay = crewTeamMemberMacPair(projectID, caller)
+	}
+	if !ownerRelay && !memberRelay {
+		return crewMacSelfTarget{}, false
+	}
+	b, err := api.crewChatPair(r, projectID, memberPair)
+	if err != nil || b.Mode != "relay" {
+		return crewMacSelfTarget{}, false
+	}
+	return crewMacSelfTarget{
+		ownerID:     caller,
+		pairID:      b.PairID,
+		peerProjID:  b.PeerProjectID,
+		ownerRelay:  ownerRelay,
+		memberRelay: memberRelay,
+	}, true
+}
+
+func macTabIDFromMacConversationKey(macProject, rawKey string) (string, bool) {
+	rawKey = strings.TrimSpace(rawKey)
+	if rawKey == "" || macProject == "" {
+		return "", false
+	}
+	if rawKey == macProject {
+		return macDefaultTab, true
+	}
+	if base, id, ok := strings.Cut(rawKey, codeChatSideMarker); ok && base == macProject && crewMacTabID(id) {
+		return id, true
+	}
+	return "", false
+}
+
+// mapMacConversationKeyForTarget translates a Mac project's conversation key into the server key
+// expected by the calling user (owner keys for owners; mac-<user>-* keys for Team members).
+func mapMacConversationKeyForTarget(target crewMacSelfTarget, macProject, serverProject, rawKey string) (string, bool) {
+	tabID, ok := macTabIDFromMacConversationKey(macProject, rawKey)
+	if !ok || serverProject == "" {
+		return "", false
+	}
+	if target.ownerRelay {
+		if tabID == macDefaultTab {
+			return serverProject, true
+		}
+		return serverProject + codeChatSideMarker + tabID, true
+	}
+	row := crewMacTabRow(serverProject, crewMacTeamTab{Person: target.ownerID, Tab: tabID})
+	return row.ConversationKey, true
+}
+
+// macTabIDForServerConversationKey extracts the portable Mac tab ID ("main" or side tab ID)
+// from a server conversation key belonging to the caller. Refuses another person's Team tab.
+func macTabIDForServerConversationKey(target crewMacSelfTarget, serverProject, rawKey string) (string, bool) {
+	rawKey = strings.TrimSpace(rawKey)
+	if rawKey == "" || serverProject == "" {
+		return "", false
+	}
+	if target.ownerRelay {
+		if rawKey == serverProject {
+			return macDefaultTab, true
+		}
+		if base, id, ok := strings.Cut(rawKey, codeChatSideMarker); ok && base == serverProject && crewMacTabID(id) {
+			return id, true
+		}
+		return "", false
+	}
+	if person, tab, ok := crewMemberMacTarget(serverProject, rawKey); ok {
+		if person != target.ownerID {
+			return "", false
+		}
+		if tab == macDefaultTab || crewMacTabID(tab) {
+			return tab, true
+		}
+		return "", false
+	}
+	if rawKey == serverProject {
+		return macDefaultTab, true
+	}
+	if base, side, ok := strings.Cut(rawKey, codeChatSideMarker); ok && base == serverProject && !strings.HasPrefix(side, "mac-") && crewMacTabID(side) {
+		return side, true
+	}
+	return "", false
+}
 
 // mapMacConversationKeyToServer translates a Mac project's conversation key into the paired server project's key.
 func mapMacConversationKeyToServer(macProject, serverProject, rawKey string) (string, bool) {
@@ -46,21 +154,17 @@ func mapServerConversationKeyToMac(serverProject, macProject, rawKey string) (st
 	return "", false
 }
 
-// routeCrewMacChatModels relays GET/POST /api/agent-profiles/work/chat-models for an owner's Mac-hosted project (#6517).
+// routeCrewMacChatModels relays GET/POST /api/agent-profiles/work/chat-models for an owner's or Team member's own Mac-hosted project (#6517, #6543).
 func (api *StreamingAPI) routeCrewMacChatModels(w http.ResponseWriter, r *http.Request, projectID string, input AgentProfileChatModel) bool {
-	if !api.crewMacTwinForOwner(r, projectID) {
+	target, ok := api.crewMacSelfRelay(r, projectID)
+	if !ok {
 		return false
 	}
-	b, err := api.crewChatPair(r, projectID, "")
-	if err != nil || b.Mode != "relay" || b.PeerProjectID == "" {
-		return false
-	}
-	owner := GetUserIDFromContext(r.Context())
 	if r.Method == http.MethodGet && r.URL.Query().Get("access_only") == "1" {
-		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"can_open_models": crewMacSocketFor(owner, projectID, b.PairID) != nil})
+		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"can_open_models": crewMacSocketFor(target.ownerID, projectID, target.pairID) != nil})
 		return true
 	}
-	if crewMacSocketFor(owner, projectID, b.PairID) == nil {
+	if crewMacSocketFor(target.ownerID, projectID, target.pairID) == nil {
 		if r.Method == http.MethodPost {
 			log.Printf("[CREW_MAC_MODELS] event=set_refused project=%s reason=mac_offline", projectID)
 			writeAgentProfileError(w, http.StatusServiceUnavailable, "Your Mac is offline. Open AgentWorks on your Mac to change models.")
@@ -72,14 +176,23 @@ func (api *StreamingAPI) routeCrewMacChatModels(w http.ResponseWriter, r *http.R
 
 	var call crewChatCall
 	if r.Method == http.MethodPost {
-		macKey, ok := mapServerConversationKeyToMac(projectID, b.PeerProjectID, input.ConversationKey)
+		tabID, ok := macTabIDForServerConversationKey(target, projectID, input.ConversationKey)
 		if !ok {
 			log.Printf("[CREW_MAC_MODELS] event=set_refused project=%s reason=invalid_conversation_key", projectID)
 			writeAgentProfileError(w, http.StatusBadRequest, "that chat is not part of this project")
 			return true
 		}
-		payload := input
-		payload.ConversationKey = macKey
+		payload := struct {
+			AgentProfileChatModel
+			TabID string `json:"tab_id,omitempty"`
+		}{AgentProfileChatModel: input, TabID: tabID}
+		if target.ownerRelay && target.peerProjID != "" {
+			if macKey, ok := mapServerConversationKeyToMac(projectID, target.peerProjID, input.ConversationKey); ok {
+				payload.ConversationKey = macKey
+			}
+		} else {
+			payload.ConversationKey = ""
+		}
 		raw, _ := json.Marshal(payload)
 		call = crewChatCall{Operation: "set_chat_model", Args: raw}
 	} else {
@@ -108,6 +221,7 @@ func (api *StreamingAPI) routeCrewMacChatModels(w http.ResponseWriter, r *http.R
 	}
 
 	var rawResp struct {
+		MacProjectID        string                           `json:"mac_project_id,omitempty"`
 		ChatModels          []AgentProfileChatModel          `json:"chat_models"`
 		EffectiveChatModels []AgentProfileEffectiveChatModel `json:"effective_chat_models"`
 		CanOpenModels       bool                             `json:"can_open_models"`
@@ -124,16 +238,20 @@ func (api *StreamingAPI) routeCrewMacChatModels(w http.ResponseWriter, r *http.R
 		return true
 	}
 
+	macProject := strings.TrimSpace(rawResp.MacProjectID)
+	if macProject == "" && target.ownerRelay {
+		macProject = target.peerProjID
+	}
 	mappedModels := make([]AgentProfileChatModel, 0, len(rawResp.ChatModels))
 	for _, item := range rawResp.ChatModels {
-		if serverKey, ok := mapMacConversationKeyToServer(b.PeerProjectID, projectID, item.ConversationKey); ok {
+		if serverKey, ok := mapMacConversationKeyForTarget(target, macProject, projectID, item.ConversationKey); ok {
 			item.ConversationKey = serverKey
 			mappedModels = append(mappedModels, item)
 		}
 	}
 	mappedEffective := make([]AgentProfileEffectiveChatModel, 0, len(rawResp.EffectiveChatModels))
 	for _, item := range rawResp.EffectiveChatModels {
-		if serverKey, ok := mapMacConversationKeyToServer(b.PeerProjectID, projectID, item.ConversationKey); ok {
+		if serverKey, ok := mapMacConversationKeyForTarget(target, macProject, projectID, item.ConversationKey); ok {
 			item.ConversationKey = serverKey
 			mappedEffective = append(mappedEffective, item)
 		}
@@ -150,18 +268,80 @@ func (api *StreamingAPI) routeCrewMacChatModels(w http.ResponseWriter, r *http.R
 	if len(rawResp.MacModels) > 0 {
 		out["mac_models"] = rawResp.MacModels
 	}
-	log.Printf("[CREW_MAC_MODELS] event=ok method=%s project=%s effective=%d can_open=%t", r.Method, projectID, len(mappedEffective), rawResp.CanOpenModels)
+	log.Printf("[CREW_MAC_MODELS] event=ok method=%s project=%s member=%t effective=%d can_open=%t", r.Method, projectID, target.memberRelay, len(mappedEffective), rawResp.CanOpenModels)
 	writeAgentProfileJSON(w, http.StatusOK, out)
 	return true
 }
 
-// routeCrewMacProviderModels relays GET /api/llm-config/providers/{provider}/models?mac_project=... for the owner's Mac (#6517).
+// routeCrewMacChatContext relays GET/POST /api/chat-context for paired-mac-* sessions to the caller's own Mac (#6543).
+func (api *StreamingAPI) routeCrewMacChatContext(w http.ResponseWriter, r *http.Request, sessionID string, rawBody []byte) bool {
+	projectID, convID := crewChatSessionParts(sessionID)
+	if projectID == "" || convID == "" {
+		return false
+	}
+	target, ok := api.crewMacSelfRelay(r, projectID)
+	if !ok {
+		log.Printf("[CREW_MAC_CONTEXT] event=refused method=%s project=%s reason=not_self_mac", r.Method, projectID)
+		writeAgentProfileError(w, http.StatusNotFound, "Only this chat's owner can see its context options.")
+		return true
+	}
+	if crewMacSocketFor(target.ownerID, projectID, target.pairID) == nil {
+		log.Printf("[CREW_MAC_CONTEXT] event=refused method=%s project=%s reason=mac_offline", r.Method, projectID)
+		if r.Method == http.MethodPost {
+			writeAgentProfileError(w, http.StatusServiceUnavailable, "Your Mac is offline. Open AgentWorks on your Mac to change chat settings.")
+		} else {
+			writeAgentProfileError(w, http.StatusNotFound, "Your Mac is offline.")
+		}
+		return true
+	}
+	call := crewChatCall{Operation: "chat_context_get", ConversationID: convID}
+	if r.Method == http.MethodPost {
+		call = crewChatCall{Operation: "chat_context_set", ConversationID: convID, Args: rawBody}
+	}
+	result := api.callCrewMac(r, projectID, call)
+	if result.Status >= 400 {
+		reason := crewChatRelayReason(result)
+		log.Printf("[CREW_MAC_CONTEXT] event=relay_failed method=%s project=%s status=%d reason=%q", r.Method, projectID, result.Status, reason)
+		status := result.Status
+		if status < 400 || status >= 600 {
+			status = http.StatusServiceUnavailable
+		}
+		msg := reason
+		if strings.Contains(strings.ToLower(msg), "unknown") || msg == "" || msg == "no error given" {
+			if r.Method == http.MethodPost {
+				msg = "Restart or update AgentWorks on your Mac to change chat settings from your phone."
+				status = http.StatusServiceUnavailable
+			} else {
+				msg = "Only this chat's owner can see its context options."
+				status = http.StatusNotFound
+			}
+		}
+		writeAgentProfileError(w, status, msg)
+		return true
+	}
+	var out map[string]any
+	if err := json.Unmarshal(result.Body, &out); err != nil || out == nil {
+		writeAgentProfileError(w, http.StatusBadGateway, "Your Mac returned unreadable chat settings.")
+		return true
+	}
+	if ctxObj, ok := out["context"].(map[string]any); ok {
+		ctxObj["session_id"] = sessionID
+	}
+	status := result.Status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	writeAgentProfileJSON(w, status, out)
+	return true
+}
+
+// routeCrewMacProviderModels relays GET /api/llm-config/providers/{provider}/models?mac_project=... for the caller's Mac (#6517, #6543).
 func (api *StreamingAPI) routeCrewMacProviderModels(w http.ResponseWriter, r *http.Request, provider, macProject string) bool {
 	macProject = strings.TrimSpace(macProject)
 	if macProject == "" {
 		return false
 	}
-	if !api.crewMacTwinForOwner(r, macProject) {
+	if _, ok := api.crewMacSelfRelay(r, macProject); !ok {
 		log.Printf("[CREW_MAC_MODELS] event=provider_models_refused project=%s provider=%s reason=not_allowed", macProject, provider)
 		http.Error(w, "Only this project's owner can read its Mac models.", http.StatusForbidden)
 		return true
@@ -190,13 +370,13 @@ func (api *StreamingAPI) routeCrewMacProviderModels(w http.ResponseWriter, r *ht
 	return true
 }
 
-// routeCrewMacDashboardByCode relays GET /api/dashboards/by-code/{code}?mac_project=... for an owner's Mac project (#6517).
+// routeCrewMacDashboardByCode relays GET /api/dashboards/by-code/{code}?mac_project=... for the caller's Mac project (#6517, #6543).
 func (api *StreamingAPI) routeCrewMacDashboardByCode(w http.ResponseWriter, r *http.Request, code, macProject string) bool {
 	macProject = strings.TrimSpace(macProject)
 	if macProject == "" {
 		return false
 	}
-	if !api.crewMacTwinForOwner(r, macProject) {
+	if _, ok := api.crewMacSelfRelay(r, macProject); !ok {
 		log.Printf("[CREW_MAC_REPORT] event=by_code_refused project=%s code=%s reason=not_allowed", macProject, code)
 		externalError(w, http.StatusNotFound, "not_found", "dashboard unavailable")
 		return true
@@ -223,13 +403,13 @@ func (api *StreamingAPI) routeCrewMacDashboardByCode(w http.ResponseWriter, r *h
 	return true
 }
 
-// routeCrewMacReportFile relays GET /api/workflow/report-preview/file?mac_project=...&path=... for an owner's Mac project (#6517).
+// routeCrewMacReportFile relays GET /api/workflow/report-preview/file?mac_project=...&path=... for the caller's Mac project (#6517, #6543).
 func (api *StreamingAPI) routeCrewMacReportFile(w http.ResponseWriter, r *http.Request, macProject string) bool {
 	macProject = strings.TrimSpace(macProject)
 	if macProject == "" {
 		return false
 	}
-	if !api.crewMacTwinForOwner(r, macProject) {
+	if _, ok := api.crewMacSelfRelay(r, macProject); !ok {
 		log.Printf("[CREW_MAC_REPORT] event=file_refused project=%s reason=not_allowed", macProject)
 		http.Error(w, "Only this project's owner can view its Mac dashboards.", http.StatusForbidden)
 		return true
@@ -336,6 +516,7 @@ func (api *StreamingAPI) desktopCrewChatModels(ctx context.Context, claims *User
 			macModels["provider_manifest"] = manifestResp.Providers
 		}
 	}
+	body["mac_project_id"] = project
 	body["mac_models"] = macModels
 	encoded, _ := json.Marshal(body)
 	return crewChatResult{ID: call.ID, Status: http.StatusOK, Body: encoded}
@@ -346,14 +527,22 @@ func (api *StreamingAPI) desktopCrewSetChatModel(ctx context.Context, project st
 		body, _ := json.Marshal(map[string]string{"error": msg})
 		return crewChatResult{ID: call.ID, Status: status, Body: body}
 	}
-	var input AgentProfileChatModel
+	var input struct {
+		AgentProfileChatModel
+		TabID string `json:"tab_id,omitempty"`
+	}
 	if err := json.Unmarshal(call.Args, &input); err != nil {
 		return fail(http.StatusBadRequest, "Invalid model selection.")
+	}
+	if input.TabID == macDefaultTab {
+		input.ConversationKey = project
+	} else if input.TabID != "" && crewMacTabID(input.TabID) {
+		input.ConversationKey = project + codeChatSideMarker + input.TabID
 	}
 	payload, _ := json.Marshal(struct {
 		ProjectID string `json:"project_id"`
 		AgentProfileChatModel
-	}{ProjectID: project, AgentProfileChatModel: input})
+	}{ProjectID: project, AgentProfileChatModel: input.AgentProfileChatModel})
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/api/agent-profiles/work/chat-models", bytes.NewReader(payload))
 	req.Header.Set("Content-Type", "application/json")
 	req = mux.SetURLVars(req, map[string]string{"id": crewProfileID})
@@ -363,7 +552,57 @@ func (api *StreamingAPI) desktopCrewSetChatModel(ctx context.Context, project st
 	if status == 0 {
 		status = http.StatusOK
 	}
+	if status < 300 {
+		var resp map[string]any
+		if json.Unmarshal(capture.body.Bytes(), &resp) == nil && resp != nil {
+			resp["mac_project_id"] = project
+			if encoded, err := json.Marshal(resp); err == nil {
+				return crewChatResult{ID: call.ID, Status: status, Body: encoded}
+			}
+		}
+	}
 	return crewChatResult{ID: call.ID, Status: status, Body: append(json.RawMessage(nil), capture.body.Bytes()...)}
+}
+
+func (api *StreamingAPI) desktopCrewChatContext(ctx context.Context, claims *UserClaims, profile agentprofiles.Profile, project string, call crewChatCall, write bool) crewChatResult {
+	fail := func(status int, msg string) crewChatResult {
+		body, _ := json.Marshal(map[string]string{"error": msg})
+		return crewChatResult{ID: call.ID, Status: status, Body: body}
+	}
+	convID := strings.TrimSpace(call.ConversationID)
+	if convID == "" {
+		return fail(http.StatusNotFound, "Only this chat's owner can see its context options.")
+	}
+	tabs, status := desktopCrewOwnTabs(ctx, claims, profile, project)
+	if status != 0 {
+		return fail(status, "This chat is unavailable on your Mac.")
+	}
+	sessionID := ""
+	for _, tab := range tabs {
+		if tab.Record.ConversationID == convID {
+			sessionID = tab.Record.SessionID
+			break
+		}
+	}
+	if sessionID == "" {
+		return fail(http.StatusNotFound, "Only this chat's owner can see its context options.")
+	}
+	if !write {
+		tab, found := chatContextTabForSession(ctx, claims.UserID, sessionID)
+		if !found {
+			return fail(http.StatusNotFound, "Only this chat's owner can see its context options.")
+		}
+		data, _ := json.Marshal(map[string]any{"context": api.chatContextViewFor(ctx, claims.UserID, tab)})
+		return crewChatResult{ID: call.ID, Status: http.StatusOK, Body: data}
+	}
+	var input chatContextRequest
+	if err := json.Unmarshal(call.Args, &input); err != nil {
+		return fail(http.StatusBadRequest, "send the chat's session_id and what to change")
+	}
+	input.SessionID = sessionID
+	applyStatus, out := api.applyChatContext(ctx, claims.UserID, input, false)
+	data, _ := json.Marshal(out)
+	return crewChatResult{ID: call.ID, Status: applyStatus, Body: data}
 }
 
 func (api *StreamingAPI) desktopCrewProviderModels(ctx context.Context, claims *UserClaims, project string, call crewChatCall) crewChatResult {

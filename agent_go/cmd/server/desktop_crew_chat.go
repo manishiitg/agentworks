@@ -170,6 +170,12 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 	if call.Operation == "set_chat_model" {
 		return api.desktopCrewSetChatModel(ctx, project, call)
 	}
+	if call.Operation == "chat_context_get" {
+		return api.desktopCrewChatContext(ctx, claims, profile, project, call, false)
+	}
+	if call.Operation == "chat_context_set" {
+		return api.desktopCrewChatContext(ctx, claims, profile, project, call, true)
+	}
 	if call.Operation == "provider_models" {
 		return api.desktopCrewProviderModels(ctx, claims, project, call)
 	}
