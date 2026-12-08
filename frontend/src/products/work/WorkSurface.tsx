@@ -936,7 +936,8 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       try {
         // In the Mac app the Team members' own agents are listed from the Crew's online copy, as real tabs like on the
         // website (they are read from the server; only their owner types).
-        // The person's own agents in online projects the Team uses are real tabs here too, running on the server (#4121).
+        // The person's own agents in online projects the Team uses are real tabs here too, running on the server (#4121);
+        // they open from the right side (Team panel, Team › Always-on agents), not the left menu (owner, 9 Dec).
         const [rows, teammates, online] = await Promise.all([listProjectSideChats(profileId, projectId, true, force), teamSideChats(profileId, projectId).catch(() => undefined), onlineAgentSideChats(profileId, projectId).catch(() => undefined)])
         if (cancelled || !isChatIdentityCurrent(identity)) return
         ensureCurrentWorkAgentCaches()

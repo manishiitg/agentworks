@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { openOwnOnlineAgent } from './openOwnOnlineAgent'
 import { openTerminalConversation } from './terminalConversationSelection'
 import { TeamFilesRow } from './TeamFilesRow'
 import { TeamPanel, type TeamPanelAgent, type TeamPanelView, type TeamPanelShared } from './TeamPanel'
@@ -46,7 +47,8 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
   if (native && native.id && target) { openTerminalConversation(projectId, target, {id:native.id,name:native.name}, native.mine); return }
   if(row.mine) {
    const own=team.view!.agents.find(agent=>agent.mine&&(agent.id||agent.key)===row.id)
-   if(own?.online_project) {openProject(own.online_project);clickLog(row.id,'online_project_opened');return}
+   // Your own online agent opens its real chat here; its online project only when this Mac has no tab for it yet.
+   if(own?.online_project) {if(!openOwnOnlineAgent(own.online_project,own.watch_key,own.name)) {openProject(own.online_project);clickLog(row.id,'online_project_opened')};return}
    const tab=own&&teamAgentChatTab(team,projectId,own.key)
    if(tab) {openAgentTab(tab.tabId);clickLog(row.id,'chat_opened');return}
   } else {

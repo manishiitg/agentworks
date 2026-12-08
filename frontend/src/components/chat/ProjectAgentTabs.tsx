@@ -35,7 +35,6 @@ import { AgentHeaderLine, useCrewAgentsStore, useOpenAgentStore, type CrewAgentA
 import { WATCH_SLACK_CHAT_PROMPT } from './SlackWatchPicker'
 import { agentMessagePrompt } from './AgentMessageFrom'
 import { agentTeamShareFromRow } from './AgentInTeamMark'
-import { useChatRuntimeActivity } from '../../hooks/useChatRuntimeActivity'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { setUpAgentInstructions, setUpAgentPurpose, sendToTab } from '../../utils/agentPurposeDraft'
 import { AGENT_STATE_WORD, useAgentMenuState } from './agentMenuState'
@@ -419,7 +418,9 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   // follow it in Left menu mode, so reordering there changes the numbers.
   // Another person's chat is listed once even when this app holds two tabs for its session (owner, 10 Nov: a teammate's
   // the default agent showed twice after it was opened).
-  const menuOrder = tabs.filter(isAgentTab).filter((tab, index, all) => canControl(tab) || !tab.sessionId || all.findIndex(other => !canControl(other) && other.sessionId === tab.sessionId) === index)
+  // The person's own online agents (#4121) open from the right side (Team panel, Team › Always-on agents), not the
+  // left menu (owner, 9 Dec): their tabs stay so the chat opens here, but they are not listed.
+  const menuOrder = tabs.filter(isAgentTab).filter(tab => !tab.metadata?.agentProfileOnlineProject).filter((tab, index, all) => canControl(tab) || !tab.sessionId || all.findIndex(other => !canControl(other) && other.sessionId === tab.sessionId) === index)
   const sidebarOrder = new Map(listed.map((chat, index) => [chat.conversation_key, index]))
   const crewAgents: CrewAgentRow[] = surface === 'work' && placeProject ? menuOrder.map((tab, index): CrewAgentRow => {
     const chat = listedFor(tab)
@@ -431,8 +432,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       inTeam: mine && inTeamFor(tab.metadata?.agentProfileConversationKey, isDefault),
       teamShare: mine ? teamShareFor(tab.metadata?.agentProfileConversationKey, isDefault) : undefined,
       shortcut: index < 5 ? index + 1 : undefined, tabId: tab.tabId, name: tabLabel(tab), isDefault,
-      // Your own online agent runs on the server, so it shows the cloud like a server project (owner, 28 Nov).
-      place: tab.metadata?.agentProfileOnlineProject ? 'server' : chat?.chat_location === 'mac' ? 'mac' : undefined,
+      place: chat?.chat_location === 'mac' ? 'mac' : undefined,
       ownerId: mine ? undefined : tabOwnerId(tab), owner: mine ? undefined : personName(tabOwnerId(tab)),
       // A teammate's agent with a private chat can be asked, not added to your groups (owner, 28 Nov).
       messageOnly: !mine && teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, false, false)?.chat_share === 'agent' || undefined,
@@ -445,7 +445,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   }) : []
   // Listed agents without a tab keep the same saved hiding and position when they open.
   const openListedSet = new Set(tabs.map(listedFor).filter((chat): chat is AgentProfileSideChat => Boolean(chat)))
-  const closedListed = surface === 'work' && placeProject ? listed.filter(chat => !openListedSet.has(chat)) : []
+  const closedListed = surface === 'work' && placeProject ? listed.filter(chat => !openListedSet.has(chat) && !chat.online_project) : []
   const closedAgents: CrewClosedAgent[] = closedListed.map(chat => ({ owner: chat.can_write === false ? ownerShortName(chat.tab_owner_name || '') || 'Teammate' : undefined, forkedFrom: chat.forked_from, inTeam: chat.can_write===true && inTeamFor(chat.conversation_key,!!chat.is_default_agent), teamShare: chat.can_write === true ? teamShareFor(chat.conversation_key, !!chat.is_default_agent) : undefined, key: chat.conversation_key, name: workSideChatDisplayName(chat.name), purpose: chat.purpose, examples: chat.examples,
     sidebarHidden: chat.can_write !== false && chat.pinned === false, sidebarOrder: sidebarOrder.get(chat.conversation_key),
     open: () => (onReopen ? onReopen(chat) : onOpen(chat.name)).catch(cause => { useChatStore.getState().addToast(cause instanceof Error ? cause.message : 'Could not open this agent.', 'error') }) }))

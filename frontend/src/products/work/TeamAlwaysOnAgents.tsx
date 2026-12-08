@@ -7,6 +7,7 @@ import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { useChatStore } from '../../stores/useChatStore'
 import { type CrewTeamSection } from './MacSharedAgents'
 import { openTeammateAgent } from './openTeammateAgent'
+import { openOwnOnlineAgent } from './openOwnOnlineAgent'
 import { openTerminalConversation } from './terminalConversationSelection'
 import {
   isSteadyTeamRefusal,
@@ -133,6 +134,7 @@ export function TeamAlwaysOnAgents({
       canPairWrite: boolean
       isSummaries: boolean
       isPrivate: boolean
+      onlyYou?: boolean
       match?: TeamTabView['agents'][number]
     }> = []
     for (const row of view.reachable || []) {
@@ -161,10 +163,10 @@ export function TeamAlwaysOnAgents({
         match,
       })
     }
-    // Include the viewer's own shared online-project agents (#6057): view.reachable excludes own agents,
-    // while view.agents already projects them with mine=true, in_team=true, online_project=<id>.
+    // Include the viewer's own online-project agents (#6057): view.reachable excludes own agents, while view.agents
+    // projects them with mine=true and online_project=<id>. Only-me ones too (owner, 9 Dec): they left the left menu.
     for (const agent of view.agents || []) {
-      if (!agent.mine || !agent.in_team || !agent.online_project) continue
+      if (!agent.mine || !agent.online_project) continue
       const id = agent.id || agent.key
       if (!id || seen.has(id)) continue
       seen.add(id)
@@ -186,6 +188,7 @@ export function TeamAlwaysOnAgents({
         canPairWrite: true,
         isSummaries: false,
         isPrivate: false,
+        onlyYou: !agent.in_team,
         match: agent,
       })
     }
@@ -201,6 +204,8 @@ export function TeamAlwaysOnAgents({
 
   const askOnlineAgent = (row: (typeof onlineAgents)[number]) => {
     onRefusalNote('')
+    // Your own online agent: you type into its real chat (owner, 9 Dec), not an Ask box.
+    if (row.mine && openOwnOnlineAgent(row.onlinePid, row.match?.watch_key, row.name)) return
     if (!row.address) {
       onRefusalNote(`"${row.name}" does not have a direct ask address yet. Open its online project instead.`)
       return
@@ -216,6 +221,8 @@ export function TeamAlwaysOnAgents({
   const openOnlineAgent = (row: (typeof onlineAgents)[number]) => {
     onRefusalNote('')
     if (row.mine) {
+      // Your own online agent opens its real chat here (owner, 9 Dec); its project only when this Mac has no tab yet.
+      if (row.onlinePid && openOwnOnlineAgent(row.onlinePid, row.match?.watch_key, row.name)) return
       if (row.onlinePid) {
         openOnlineProject(row.onlinePid)
         return
@@ -353,6 +360,7 @@ export function TeamAlwaysOnAgents({
                       <span className="truncate text-xs font-semibold text-foreground" title={!row.mine ? `${row.name} · ${MODE_WORD[teammateChatMode({ canPairWrite: row.canPairWrite, chatShare: row.isSummaries ? 'summaries' : row.isPrivate ? 'agent' : undefined })]}` : row.name}>
                         {row.name}
                       </span>
+                      {row.onlyYou && <span className="text-[10.5px] text-muted-foreground" title="Not shared with the Team">Only you</span>}
                     </div>
                     <p className="truncate text-[11px] text-muted-foreground" title={secondaryLine ? `${row.projectName} · ${secondaryLine}` : row.projectName}>
                       {row.projectName}{secondaryLine ? ` · ${secondaryLine}` : ''}

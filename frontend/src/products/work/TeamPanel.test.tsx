@@ -212,12 +212,14 @@ it('renders grouped working rows (people + online projects) and opens an online 
  ))
  const list=host.querySelector('[aria-label="Always-on agents in design-ops online"]')!
  const projectBtns=list.querySelectorAll('button[aria-label^="Open"]')
- // Includes own shared online-project agents (#6057) while keeping unshared Only-me ones hidden.
- expect(projectBtns).toHaveLength(3)
+ // Includes all of your own online-project agents (#6057); Only-me ones are marked, since they left the left menu (owner, 9 Dec).
+ expect(projectBtns).toHaveLength(4)
  expect(projectBtns[0].textContent).toContain('sync-worker')
  expect(projectBtns[1].textContent).toContain('docs-helper')
  expect(projectBtns[2].textContent).toContain('my-online-bot')
- expect(list.textContent).not.toContain('my-private-bot')
+ expect(projectBtns[2].textContent).not.toContain('Only you')
+ expect(projectBtns[3].textContent).toContain('my-private-bot')
+ expect(projectBtns[3].textContent).toContain('Only you')
  expect(projectBtns[1].classList.contains('opacity-65')).toBe(true)
  expect(list.textContent).toContain('Idle')
  await click('Open ↗');expect(openProject).toHaveBeenCalledTimes(2)
