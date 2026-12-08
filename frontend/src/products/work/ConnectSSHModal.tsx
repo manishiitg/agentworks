@@ -244,11 +244,17 @@ export function ConnectSSHModal({ onConnected, onClose }: {
     const timer = window.setInterval(() => {
       void getSSHBootstrapJob(job.job_id).then(async next => {
         if (!active) return
-        setJob(next)
         if (next.status === 'done' && next.connection) {
+          // Hand over before setJob: the new status re-runs this effect and its cleanup would drop the hand-over,
+          // leaving the window on "Setting up your SSH machine…" with every step done.
+          active = false
+          window.clearInterval(timer)
           await useConnectedWorkStore.getState().refresh(true)
-          if (active) onConnected(next.connection)
+          setJob(next)
+          onConnected(next.connection)
+          return
         }
+        setJob(next)
       }).catch(() => {})
     }, 600)
     return () => { active = false; window.clearInterval(timer) }
