@@ -121,8 +121,11 @@ func crewRelayConfirmedOwner(project string) (string, bool) {
 	record := ownerOfCrewProjectID(project)
 	roots, found, err := crewStorageRoots(crewProjectRootByID(project))
 	confirmed := record != "" && err == nil && found && roots.ID == project && roots.Owner == record
+	key := "crew_relay_owner_unconfirmed|" + project
 	if !confirmed {
-		log.Printf("[CREW_RELAY] project=%s owner_unconfirmed record_owner=%s folder_owner=%s folder_found=%t err=%v", project, record, roots.Owner, found, err)
+		logOnChange(key, "[CREW_RELAY] project=%s owner_unconfirmed record_owner=%s folder_owner=%s folder_found=%t err=%v", project, record, roots.Owner, found, err)
+	} else {
+		logOnChangeLast.Delete(key)
 	}
 	return record, confirmed
 }

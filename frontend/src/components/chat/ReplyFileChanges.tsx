@@ -20,7 +20,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/
 import { githubConnectionChanged } from '../../utils/githubConnectionEvents'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { TID } from '../../testids'
-import { useChatCheckouts } from '../../utils/chatChangedPaths'
+import { isSnapshotPollingForbidden, isSnapshotSessionUnsupported, markSnapshotSessionUnsupported, useChatCheckouts } from '../../utils/chatChangedPaths'
 import { ChatCheckoutsList, chatCheckoutsLabel } from './ChatCheckoutsList'
 import { NewCheckoutsCard } from './NewCheckoutsCard'
 
@@ -118,6 +118,7 @@ const endpoint = '/api/workspace-snapshots'
 const paramsFor = (reference: ReplyFileChangesRef) => ({ workspace_path: reference.workspacePath, snapshot_id: reference.snapshotId, ...(reference.historyScope ? { history_scope: reference.historyScope } : {}), ...(reference.checkoutId ? { checkout_id: reference.checkoutId } : {}) })
 // The server decides the card for this viewer: its groups (PR status once looked up) and actions.
 type ReplyCard = { groups: FileGroup[]; actions: ReplyCardAction[]; can_edit: boolean; note?: string
+  snapshots_supported?: boolean; reason?: string
   // The counts as the server decides them now (settled after another chat's overlapping turn ends).
   summary?: { files: number; added: number; removed: number }; attribution?: unknown }
 
@@ -188,6 +189,13 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   const [reviewError, setReviewError] = useState('')
   const [card, setCard] = useState<ReplyCard | null>(null)
   const [checked, setChecked] = useState<ReplyCard | null>(null)
+  const [snapshotsUnsupported, setSnapshotsUnsupported] = useState(() =>
+    isSnapshotSessionUnsupported(reference.workspacePath, reference.sessionId),
+  )
+  const markSnapshotsUnsupported = () => {
+    markSnapshotSessionUnsupported(reference.workspacePath, reference.sessionId)
+    setSnapshotsUnsupported(true)
+  }
   const [sharedOpen, setSharedOpen] = useState(false)
   const [diffsOpen, setDiffsOpen] = useState(false)
   const chatTabId = useChatStore(state => Object.values(state.chatTabs).find(tab => tab.sessionId === reference.sessionId)?.tabId)
@@ -206,21 +214,35 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   const hasSummary = !!summary
   useEffect(() => {
     const controller = new AbortController()
-    if (!hasSummary) {
+    if (!hasSummary && !snapshotsUnsupported) {
       setLoadFailed(false)
-      void api.get<ReviewResult>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'snapshot_compare' }, signal: controller.signal })
-        .then(response => { if (!controller.signal.aborted) setResult(response.data) })
-        .catch(() => { if (!controller.signal.aborted) setLoadFailed(true) })
+      void api.get<ReviewResult & { snapshots_supported?: boolean }>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'snapshot_compare' }, signal: controller.signal })
+        .then(response => {
+          if (controller.signal.aborted) return
+          if (response.data?.snapshots_supported === false) {
+            markSnapshotsUnsupported()
+            return
+          }
+          setResult(response.data)
+        })
+        .catch(cause => {
+          if (controller.signal.aborted) return
+          if (isSnapshotPollingForbidden(cause)) {
+            markSnapshotsUnsupported()
+            return
+          }
+          setLoadFailed(true)
+        })
     }
     return () => controller.abort()
-  }, [reference.workspacePath, reference.snapshotId, reference.sessionId, hasSummary, revision])
+  }, [reference.workspacePath, reference.snapshotId, reference.sessionId, hasSummary, revision, snapshotsUnsupported])
   // A card saved while another chat's turn was still running is undecided
   // (pending); the server settles it once that turn ends, so read it again
   // until it is settled. Otherwise a reply whose files were all undecided
   // stays hidden (2 Dec, #5821).
   const [settleRead, setSettleRead] = useState(0)
-  const lookUpPullRequests = !hasSummary || !!summary?.groups.some(onGitHub) || !!card?.groups?.some(onGitHub)
-  const isPending = (card?.attribution as { pending?: unknown } | undefined)?.pending === true
+  const lookUpPullRequests = !snapshotsUnsupported && (!hasSummary || !!summary?.groups.some(onGitHub) || !!card?.groups?.some(onGitHub))
+  const isPending = !snapshotsUnsupported && (card?.attribution as { pending?: unknown } | undefined)?.pending === true
   useEffect(() => {
     if (!isPending) return
     const startedAt = Date.now()
@@ -250,17 +272,25 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   }, [isPending, settleRead])
   useEffect(() => {
     // When lookUpPullRequests is true, the pull_requests=true read below fetches the full card + PR status in one call.
-    if (!hasSummary || lookUpPullRequests) return
+    if (!hasSummary || lookUpPullRequests || snapshotsUnsupported) return
     const controller = new AbortController()
     // This viewer's actions, without the GitHub lookup.
     void api.get<ReplyCard>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'reply_card' }, signal: controller.signal })
       .then(response => {
         if (controller.signal.aborted) return
+        if (response.data?.snapshots_supported === false) {
+          markSnapshotsUnsupported()
+          return
+        }
         setCard(response.data)
       })
-      .catch(() => { /* Only the actions every viewer gets. */ })
+      .catch(cause => {
+        if (!controller.signal.aborted && isSnapshotPollingForbidden(cause)) {
+          markSnapshotsUnsupported()
+        }
+      })
     return () => { controller.abort() }
-  }, [reference.workspacePath, reference.snapshotId, reference.sessionId, hasSummary, lookUpPullRequests, settleRead])
+  }, [reference.workspacePath, reference.snapshotId, reference.sessionId, hasSummary, lookUpPullRequests, settleRead, snapshotsUnsupported])
   const undoParams = (op: string) => ({ ...paramsFor(reference), session_id: reference.sessionId, op, ...(revertCheckoutId ? { checkout_id: revertCheckoutId } : {}) })
   const undoCall = (method: 'get' | 'post', op: string) => method === 'get' ? api.get<{ undo: UndoPlan }>(endpoint, { params: undoParams(op) }) : api.post<{ undo: UndoPlan }>(endpoint, {}, { params: undoParams(op) })
   const startUndo = async () => {
@@ -290,17 +320,25 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   // PR shortcuts are visible on the compact toolbar; details live in the Files panel.
   const isOpen = panel
   useEffect(() => {
-    if (!lookUpPullRequests) return
+    if (!lookUpPullRequests || snapshotsUnsupported) return
     const controller = new AbortController()
     void api.get<ReplyCard>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'reply_card', pull_requests: true }, signal: controller.signal })
       .then(response => {
         if (controller.signal.aborted) return
+        if (response.data?.snapshots_supported === false) {
+          markSnapshotsUnsupported()
+          return
+        }
         setChecked(response.data)
         setCard(response.data)
       })
-      .catch(() => { /* No PR line. */ })
+      .catch(cause => {
+        if (!controller.signal.aborted && isSnapshotPollingForbidden(cause)) {
+          markSnapshotsUnsupported()
+        }
+      })
     return () => { controller.abort() }
-  }, [lookUpPullRequests, reference.workspacePath, reference.snapshotId, reference.sessionId, githubRevision, settleRead])
+  }, [lookUpPullRequests, reference.workspacePath, reference.snapshotId, reference.sessionId, githubRevision, settleRead, snapshotsUnsupported])
   // Reviews and checks often finish after the person opens the card. Refresh
   // the latest toolbar and the open panel, using the same server-owned lookup and account.
   useEffect(() => {

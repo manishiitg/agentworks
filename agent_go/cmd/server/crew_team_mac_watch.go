@@ -101,12 +101,12 @@ func callCrewMacPair(ctx context.Context, person, project, pair string, call cre
 		data, _ := json.Marshal(map[string]any{"error": crewMacOffMessage})
 		return crewChatResult{Status: 503, Body: data}
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	started := time.Now()
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	result, _, err := sock.command(ctx, project, call)
+	result, dispatched, err := sock.command(callCtx, project, call)
 	if err != nil {
-		data, _ := json.Marshal(map[string]any{"error": "That Mac did not answer in time."})
-		return crewChatResult{Status: 504, Body: data}
+		return classifyCrewMacCommandError(ctx, person, project, call.Operation, sock, dispatched, err, started, "That Mac did not answer in time.")
 	}
 	return result
 }

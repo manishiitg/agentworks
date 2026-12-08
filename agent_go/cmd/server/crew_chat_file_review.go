@@ -176,6 +176,43 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 		externalError(w, 403, "forbidden", "Open project history in a project you own.")
 		return
 	}
+	// Paired-mac sessions store their files and durable snapshots on the owner's
+	// Mac rather than in this server's snapshot store. Signal this explicitly so
+	// callers stop polling /api/workspace-snapshots without browser-side policy (#6312).
+	if !project && strings.HasPrefix(sessionID, pairedMacSessionPrefix) {
+		switch op {
+		case "reply_card", "chat_checkouts", "snapshots", "snapshot_compare":
+			actor := sanitizeUserIDForPath(GetUserIDFromContext(r.Context()))
+			logOnChange("file_review_paired_mac|"+actor+"|"+sessionID+"|"+op,
+				"[FILE_REVIEW] actor=%s session=%s op=%s snapshots_supported=false reason=paired_mac_session", actor, sessionID, op)
+			switch op {
+			case "chat_checkouts":
+				externalJSON(w, map[string]any{
+					"snapshots_supported": false,
+					"reason":              "paired_mac_session",
+					"checkouts":           []any{},
+					"outside":             map[string]any{"count": 0, "paths": []string{}},
+					"replies":             0,
+					"pending":             false,
+				})
+			case "reply_card":
+				externalJSON(w, map[string]any{
+					"snapshots_supported": false,
+					"reason":              "paired_mac_session",
+					"can_edit":            false,
+					"groups":              []any{},
+					"actions":             []any{},
+				})
+			default:
+				externalJSON(w, map[string]any{
+					"snapshots_supported": false,
+					"reason":              "paired_mac_session",
+					"replies":             []any{},
+				})
+			}
+			return
+		}
+	}
 	if !project && api.eventStore == nil {
 		externalError(w, 404, "not_found", "This chat has no saved file history.")
 		return
