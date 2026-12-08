@@ -4,11 +4,17 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { StartPage, type StartServer } from './StartPage'
 import { TID } from '../../testids'
+import { registerRemoteProject, unregisterRemoteProject } from '../../utils/remoteSessions'
 
 const mocks = vi.hoisted(() => ({
   apiGet: vi.fn(),
   apiPost: vi.fn(),
   getLocation: vi.fn(),
+  connections: [] as Array<{ id: string; name: string; server: string; kind?: string }>,
+}))
+
+vi.mock('../../stores/useConnectedWorkStore', () => ({
+  useConnectedWorkStore: (select: (state: { connections: typeof mocks.connections }) => unknown) => select({ connections: mocks.connections }),
 }))
 
 vi.mock('../../services/api', () => ({
@@ -142,6 +148,36 @@ describe('StartPage SSH machine flow', () => {
     } finally {
       await act(async () => root.unmount())
       host.remove()
+    }
+  })
+
+  // #6293: a project on an SSH machine picked "another folder" with this Mac's folder dialog, so the machine was asked
+  // to scan a Mac path. It now browses the machine's own folders and scans the picked one there.
+  it('brings setup in from another folder on the project\'s SSH machine', async () => {
+    const machine = '11112222333344441111222233334444'
+    registerRemoteProject('ssh-project-1', machine)
+    mocks.connections = [{ id: 'local', name: 'Local', server: '' }, { id: machine, name: 'devbox', server: '', kind: 'ssh' }]
+    const macPicker = vi.fn()
+    Object.assign(window, { electronAPI: { pickWorkflowFolder: macPicker } })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(<StartPage mode="project" place="This Mac" projectId="ssh-project-1" projectFolder="app" canChooseFolder={false} onSend={vi.fn()} onBringInSetup={vi.fn()} />)
+      })
+      await act(async () => { findButtonByText(host, 'Bring in setup from another folder').click() })
+      const pickBtn = document.body.querySelector('[data-testid="pick-remote-repo"]') as HTMLButtonElement
+      expect(pickBtn).not.toBeNull()
+      expect(macPicker).not.toHaveBeenCalled()
+      await act(async () => { pickBtn.click() })
+      expect(mocks.apiGet).toHaveBeenCalledWith('/api/agent-profiles/work/folder-setup', expect.objectContaining({ params: { project_id: 'ssh-project-1', from: '/home/dev/api-service' } }))
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+      unregisterRemoteProject('ssh-project-1')
+      mocks.connections = []
+      Object.assign(window, { electronAPI: undefined })
     }
   })
 })
