@@ -303,7 +303,7 @@ login is used and where it is stored:
 
 **Sign-in apps.** Providers without dynamic client registration (Google,
 GitHub, Slack, Asana, Box, ...) need an OAuth app. An admin sets the Google
-and Slack apps in **Company › Sign-in apps** (admins only; Google takes the
+and Slack apps in **Company › Apps** (admins only; Google takes the
 downloaded client file, #6306), from chat with the `sign_in_apps` tool, or
 with `server set-mcp-app --key <k> < client_secret.json`, run as the service
 user and never as root (shown as "Set during deployment"). The Google app is
@@ -313,6 +313,25 @@ place connections then sign in with one click. The app's redirect URI must
 include `<public URL>/api/oauth/callback`. Google's `human-feedback` callback
 is for the Gmail bot channel, not MCP. The app is stored sealed at
 `<tokens>/_platform/apps/<key>.json` and read live at every connect.
+
+**Company apps (#6340).** On the same **Company › Apps** tab an admin picks
+the catalog apps the company uses (Linear, Notion, Jira, ...); the list is
+`<tokens>/_platform/company_apps.json` (`GET` `/api/admin/company-apps`,
+`PUT`/`DELETE` `/api/admin/company-apps/{name}`, or from chat with
+`manage_vault_access` `company_apps` / `configure_company_app`). Google and
+Slack catalog servers are not offered there: every project already lists
+"Google apps" and "Slack as me". Every project's Connections list then shows
+"Your company's apps" (`GET /api/company-apps?workspace_path=`, read only when
+Connections opens, never by the panel poll). The server decides each app's
+state for the person: Connected, Use here (connected, not used by this project),
+Sign in again, Connect, or Waiting for your admin (the app needs a company
+OAuth app that is not set yet; an admin sets it up inline, stored as the
+sign-in app for its key). `POST /api/company-apps/connect` does the one-click
+Connect: it starts the app's own sign-in into the person's own Vault and uses
+the account in the project. Each person can fold the list or hide single apps
+(`POST /api/company-apps/view`, saved in their `preferences/company_apps.json`);
+hiding never disconnects anything. Server log lines: `[COMPANY_APPS]
+event=added|removed|refused|connect|connect_refused|view_saved ... reason=`.
 
 ## Architecture
 

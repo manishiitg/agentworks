@@ -30,12 +30,12 @@ async function render() {
 }
 
 // #6306: the Slack app is set up in Company › Sign-in apps; the project panel only points there.
-it('shows whether the default Slack app is ready and opens Company › Sign-in apps', async () => {
+it('shows whether the default Slack app is ready and opens Company › Apps', async () => {
   apiGet.mockResolvedValueOnce({ data: { redirect_uri: 'https://example.com/api/oauth/callback', apps: [{ key: 'slack', configured: false }] } })
   const host = await render()
   expect(host.textContent).toContain('Default Slack sign-in app · Not set up')
   expect(host.querySelector('form')).toBeNull()
-  const open = Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Open Sign-in apps') as HTMLButtonElement
+  const open = Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Open Company › Apps') as HTMLButtonElement
   await act(async () => { open.click() })
   expect(show).toHaveBeenCalledWith('signin')
 })

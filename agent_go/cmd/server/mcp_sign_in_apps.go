@@ -206,21 +206,26 @@ func (api *StreamingAPI) mcpAppGroups() []mcpAppGroup {
 // mcpAppGroupsFor groups a catalog's sign-in servers by the app they need and
 // marks which of those apps the deployment has set up.
 func mcpAppGroupsFor(servers map[string]mcpclient.MCPServerConfig) []mcpAppGroup {
+	return mcpAppGroupsForKeys(servers, nil)
+}
+
+// mcpAppGroupsForKeys also lists the providers in extra: company apps that need a company OAuth app (company_apps.go).
+func mcpAppGroupsForKeys(servers map[string]mcpclient.MCPServerConfig, extra map[string]bool) []mcpAppGroup {
 	byKey := map[string]*mcpAppGroup{}
 	keys := mcpAppKeyIndex(servers)
 	for name, cfg := range servers {
 		if cfg.OAuth == nil || cfg.URL == "" || len(cfg.Headers) > 0 {
 			continue
 		}
-		if cfg.OAuth.RegistrationEndpoint != "" || cfg.OAuth.ClientID != "" {
-			continue // registers itself, or carries its own app
+		if cfg.OAuth.ClientID != "" || cfg.OAuth.RegistrationEndpoint != "" && !(extra[keys[name]] && requiresRegisteredMCPClientSecret(name)) {
+			continue // registers itself, or carries its own app (a company app that needs a hand-made client still counts)
 		}
 		key := keys[name]
 		if key == "" {
 			continue // its key is shared with a server that signs in elsewhere
 		}
-		if !mcpAppFocusKeys[key] {
-			continue // no sign-in app card for this provider (see mcpAppFocusKeys)
+		if !mcpAppFocusKeys[key] && !extra[key] {
+			continue // no sign-in app card for this provider (see mcpAppFocusKeys) and not a company app
 		}
 		group := byKey[key]
 		if group == nil {
@@ -276,8 +281,13 @@ const mcpAppOperator = "operator"
 // catalog's apps, plus the Google app even when no Google server is in the catalog, because people's own Google
 // accounts (Gmail, Drive, Calendar, Docs, Sheets, Slides through gog) sign in through it (gmail_google_app_routes.go).
 // It is only this list: whether Google sign-in is ready elsewhere (signInAppReady) still follows the catalog.
+// Company apps that need a company OAuth app (#6340) are listed too, so Company › Apps can set them up.
 func (api *StreamingAPI) adminSignInApps() []mcpAppGroup {
-	return withGoogleAccountsApp(api.mcpAppGroups())
+	catalog, err := mcpclient.LoadMergedConfig(api.mcpConfigPath, api.logger)
+	if err != nil {
+		return withGoogleAccountsApp(nil)
+	}
+	return withGoogleAccountsApp(mcpAppGroupsForKeys(catalog.MCPServers, api.companyAppKeys()))
 }
 
 func withGoogleAccountsApp(groups []mcpAppGroup) []mcpAppGroup {

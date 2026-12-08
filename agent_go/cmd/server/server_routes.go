@@ -242,6 +242,12 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	// Sign-in apps (Google, GitHub, ...): set up once by an admin.
 	apiRouter.HandleFunc("/admin/mcp-apps", requireAdmin(api.handleListMCPApps)).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/admin/mcp-apps/{key}", requireAdmin(api.handlePutMCPApp)).Methods("PUT", "DELETE", "OPTIONS")
+	// Company apps (#6340): an admin's list of the company's apps; each person connects their own account in a project.
+	apiRouter.HandleFunc("/admin/company-apps", requireAdmin(api.handleListCompanyApps)).Methods("GET", "OPTIONS")
+	apiRouter.HandleFunc("/admin/company-apps/{name}", requireAdmin(api.handlePutCompanyApp)).Methods("PUT", "DELETE", "OPTIONS")
+	apiRouter.HandleFunc("/company-apps", api.handlePersonCompanyApps).Methods("GET", "OPTIONS")
+	apiRouter.HandleFunc("/company-apps/view", api.handleCompanyAppsView).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/company-apps/connect", api.handleConnectCompanyApp).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/integrations/slack/accounts", api.handlePersonalSlackAccounts).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/integrations/slack/bots", api.handleSlackVaultBots).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/agent-profiles/{id}/shared-projects/{project_id}/files", api.handleListSharedProjectFiles).Methods("GET", "OPTIONS")

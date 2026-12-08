@@ -52,6 +52,8 @@ For account-level actions, `vault` manages only vaults the person owns:
 connect/sign_in, sync/remove_connection, set_secret/remove_secret and membership.
 Administrators use `vault` for company connections and grants;
 `sign_in_apps` and `configure_sign_in_app` manage shared provider app registrations.
+`company_apps` and `configure_company_app` ({name} or {name,remove:true}) manage the company's apps,
+which every project's Connections list offers with one-click Connect; each person connects their own account.
 Do not change memberships or grant tools merely to finish a connection.
 
 ## Screen help only when requested

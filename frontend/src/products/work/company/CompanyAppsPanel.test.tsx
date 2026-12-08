@@ -1,0 +1,72 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { beforeEach, expect, it, vi } from 'vitest'
+
+const { apiGet, apiPut, apiDelete } = vi.hoisted(() => ({ apiGet: vi.fn(), apiPut: vi.fn(), apiDelete: vi.fn() }))
+vi.mock('../../../services/api', () => ({ default: { get: apiGet, put: apiPut, delete: apiDelete } }))
+vi.mock('../../../components/ui/ConfirmationDialog', () => ({
+  default: ({ isOpen, onConfirm, title }: { isOpen: boolean; onConfirm: () => void; title: string }) =>
+    isOpen ? <div role="dialog"><p>{title}</p><button type="button" onClick={onConfirm}>Confirm remove</button></div> : null,
+}))
+
+import { CompanyAppsPanel } from './CompanyAppsPanel'
+
+const REDIRECT = 'https://agents.example.com/api/oauth/callback'
+const list = (apps: unknown[], catalog: unknown[] = []) => ({ data: { redirect_uri: REDIRECT, apps, catalog } })
+
+beforeEach(() => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  apiGet.mockReset(); apiPut.mockReset(); apiDelete.mockReset()
+})
+
+async function render() {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  await act(async () => { createRoot(host).render(<CompanyAppsPanel />) })
+  return host
+}
+const button = (host: HTMLElement, text: string) => Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes(text)) as HTMLButtonElement
+function setInputValue(input: HTMLInputElement, value: string) {
+  Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set?.call(input, value)
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
+
+it('adds an app from the picker and says it now shows in every project', async () => {
+  apiGet.mockResolvedValueOnce(list([], [{ name: 'Linear', needs_company_app: false }, { name: 'Asana', needs_company_app: true }]))
+    .mockResolvedValueOnce(list([{ name: 'Linear', needs_company_app: false, ready: true, in_catalog: true }], [{ name: 'Asana', needs_company_app: true }]))
+  apiPut.mockResolvedValueOnce({ data: { added: 'Linear' } })
+  const host = await render()
+  expect(host.textContent).toContain('No company apps yet')
+  await act(async () => { button(host, 'Add apps').click() })
+  expect(host.textContent).toContain('Ready right away')
+  expect(host.textContent).toContain('Needs a company app')
+  await act(async () => { button(host, 'Linear').click() })
+  expect(apiPut).toHaveBeenCalledWith('/api/admin/company-apps/Linear')
+  expect(host.textContent).toContain('Linear added. It now shows in every project’s Connections list.')
+  expect((host.querySelector('[data-testid="company-app-Linear"]') as HTMLElement).textContent).toContain('Nothing to set up')
+})
+
+it('sets up a company app inline and removes an app after confirming', async () => {
+  apiGet.mockResolvedValueOnce(list([{ name: 'Asana', needs_company_app: true, app_key: 'asana', ready: false, in_catalog: true }]))
+    .mockResolvedValueOnce(list([{ name: 'Asana', needs_company_app: true, app_key: 'asana', ready: true, in_catalog: true }]))
+    .mockResolvedValueOnce(list([]))
+  apiPut.mockResolvedValueOnce({ data: { saved: 'asana' } })
+  apiDelete.mockResolvedValueOnce({ data: { removed: true } })
+  const host = await render()
+  const row = host.querySelector('[data-testid="company-app-Asana"]') as HTMLElement
+  expect(row.textContent).toContain('Needs setup')
+  await act(async () => { button(row, 'Set up').click() })
+  expect(host.textContent).toContain(REDIRECT)
+  await act(async () => { setInputValue(host.querySelector('input[aria-label="Asana client ID"]') as HTMLInputElement, 'asana-id') })
+  const secret = host.querySelector('input[type="password"]') as HTMLInputElement
+  await act(async () => { setInputValue(secret, 'example-secret') })
+  await act(async () => { button(host, 'Save Asana app').click() })
+  expect(apiPut).toHaveBeenCalledWith('/api/admin/mcp-apps/asana', { client_id: 'asana-id', client_secret: 'example-secret' })
+  expect(host.textContent).toContain('Asana app saved. People can now connect Asana in any project.')
+  expect(host.textContent).not.toContain('example-secret')
+  await act(async () => { button(host, 'Remove').click() })
+  await act(async () => { button(host, 'Confirm remove').click() })
+  expect(apiDelete).toHaveBeenCalledWith('/api/admin/company-apps/Asana')
+  expect(host.textContent).toContain('Accounts people already connected keep working.')
+})
