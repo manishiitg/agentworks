@@ -2,10 +2,11 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -132,9 +133,9 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 				if teams, ok := crewTeamMonitorLastGood(claims.UserID, c.ID, period, true); ok {
 					result.Teams = teams
 					crewTeamMonitorRefresh(claims.UserID, c, period, crewTeamMonitorRefreshWait)
-				} else if reason, failed := crewTeamMonitorRecentFailure(claims.UserID, c.ID, period); failed {
+				} else if reason, failed := crewTeamMonitorRecentFailureForConnection(claims.UserID, c, period); failed {
+					// Honour the failure cooldown instead of launching another background poll on every request (#6376).
 					result.Error = reason
-					crewTeamMonitorRefresh(claims.UserID, c, period, crewTeamMonitorFirstWait)
 				} else {
 					teams, err := crewTeamMonitorRead(r.Context(), claims.UserID, c, period, crewTeamMonitorFirstWait)
 					if err != nil {
@@ -185,15 +186,32 @@ var (
 
 var crewTeamMonitorRefreshing sync.Map // viewer\x00connection -> refresh in progress
 
-// A server that just failed is reported at once and retried in the background, not waited on by every poll.
-const crewTeamMonitorFailureFor = 30 * time.Second
+// A server that just failed is reported at once and retried only after its cooldown expires, not on every poll (#6376).
+var (
+	crewTeamMonitorFailureFor     = 30 * time.Second
+	crewTeamMonitorAuthFailureFor = 10 * time.Minute
+)
 
 type crewTeamMonitorFailed struct {
-	at     time.Time
-	reason string
+	at         time.Time
+	reason     string
+	authFailed bool
+	tokenHash  string
 }
 
 var crewTeamMonitorFailures sync.Map // viewer\x00connection -> crewTeamMonitorFailed
+
+func crewTeamMonitorTokenFingerprint(token string) string {
+	if token == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:8])
+}
+
+func crewTeamMonitorFailureLogKey(viewer, connection, period string) string {
+	return "monitor_failed|" + connection + "|" + viewer + "|" + period
+}
 
 // crewTeamMonitorKey keys what the monitor remembers per viewer, saved server and period.
 func crewTeamMonitorKey(viewer, connection, period string) string {
@@ -239,10 +257,42 @@ func refreshCrewTeamMonitorBackground(viewer, connection string) {
 
 func crewTeamMonitorRecentFailure(viewer, connection, period string) (string, bool) {
 	v, ok := crewTeamMonitorFailures.Load(crewTeamMonitorKey(viewer, connection, period))
-	if !ok || time.Since(v.(crewTeamMonitorFailed).at) > crewTeamMonitorFailureFor {
+	if !ok {
 		return "", false
 	}
-	return v.(crewTeamMonitorFailed).reason, true
+	failed := v.(crewTeamMonitorFailed)
+	ttl := crewTeamMonitorFailureFor
+	if failed.authFailed {
+		ttl = crewTeamMonitorAuthFailureFor
+	}
+	if time.Since(failed.at) > ttl {
+		return "", false
+	}
+	return failed.reason, true
+}
+
+// crewTeamMonitorRecentFailureForConnection honours transient and auth-failure cooldowns
+// while clearing an auth failure immediately once the saved connection's token changes on re-sign-in (#6376).
+func crewTeamMonitorRecentFailureForConnection(viewer string, c desktopConnection, period string) (string, bool) {
+	key := crewTeamMonitorKey(viewer, c.ID, period)
+	v, ok := crewTeamMonitorFailures.Load(key)
+	if !ok {
+		return "", false
+	}
+	failed := v.(crewTeamMonitorFailed)
+	if failed.authFailed && failed.tokenHash != crewTeamMonitorTokenFingerprint(c.Token) {
+		crewTeamMonitorFailures.Delete(key)
+		logOnChangeLast.Delete(crewTeamMonitorFailureLogKey(viewer, c.ID, period))
+		return "", false
+	}
+	ttl := crewTeamMonitorFailureFor
+	if failed.authFailed {
+		ttl = crewTeamMonitorAuthFailureFor
+	}
+	if time.Since(failed.at) > ttl {
+		return "", false
+	}
+	return failed.reason, true
 }
 
 // crewTeamMonitorRefresh reads one server again in the background, one read per server at a time.
@@ -269,9 +319,21 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 	defer cancel()
 	var reply crewTeamMonitorReply
 	if err := crewTeamRemoteJSON(round, viewer, c, http.MethodGet, "/api/crew-team-monitor?period="+period, nil, &reply); err != nil {
-		status, code, reason, _ := crewTeamMonitorFailure(err)
-		log.Printf("[TEAM_MONITOR] connection=%s viewer=%s outcome=failed status=%d code=%q reason=%q wait=%s", c.ID, viewer, status, code, reason, wait)
-		crewTeamMonitorFailures.Store(key, crewTeamMonitorFailed{at: time.Now(), reason: reason})
+		status, code, reason, transient := crewTeamMonitorFailure(err)
+		authFailed := !transient && (status == http.StatusUnauthorized || status == http.StatusForbidden)
+		cooldown := crewTeamMonitorFailureFor
+		if authFailed {
+			cooldown = crewTeamMonitorAuthFailureFor
+		}
+		logOnChange(crewTeamMonitorFailureLogKey(viewer, c.ID, period),
+			"[TEAM_MONITOR] connection=%s viewer=%s outcome=failed status=%d code=%q reason=%q wait=%s cooldown=%s",
+			c.ID, viewer, status, code, reason, wait, cooldown)
+		crewTeamMonitorFailures.Store(key, crewTeamMonitorFailed{
+			at:         time.Now(),
+			reason:     reason,
+			authFailed: authFailed,
+			tokenHash:  crewTeamMonitorTokenFingerprint(c.Token),
+		})
 		return nil, &crewTeamMonitorReadError{reason: reason, cause: err}
 	}
 	teams := []crewTeamLiveView{}
@@ -292,6 +354,7 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 	crewTeamMonitorGoodReads.Store(key, crewTeamMonitorGood{at: time.Now(), teams: teams})
 	crewTeamMonitorCompany.Store(key, company)
 	crewTeamMonitorFailures.Delete(key)
+	logOnChangeLast.Delete(crewTeamMonitorFailureLogKey(viewer, c.ID, period))
 	return teams, nil
 }
 
