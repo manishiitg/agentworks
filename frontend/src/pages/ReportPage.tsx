@@ -55,7 +55,7 @@ export function ReportPage({ encodedPath, workspace, documentPath: resolvedDocum
     <div className="flex h-screen min-h-0 flex-col overflow-hidden bg-background text-foreground">
       {backLink && <nav aria-label="Dashboard navigation" className="flex h-10 shrink-0 items-center border-b border-border px-3">{backLink}</nav>}
       <div className="min-h-0 flex-1">
-        <ReportView workspacePath={workspacePath!} documentPath={documentPath} allowContentQuestions={false} dashboardConversation crewConversationPane hideToolbar />
+        <ReportView workspacePath={workspacePath!} documentPath={documentPath} publishedView hideToolbar />
       </div>
     </div>
   );

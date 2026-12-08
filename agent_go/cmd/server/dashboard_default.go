@@ -17,9 +17,10 @@ import (
 )
 
 // Goals retain their starting dashboard. Crews get one only when explicitly
-// requested for sharing (PLAT-750). The standard page uses the product purpose,
-// published functions and Ask chat. Nothing is executed to build it. It is an
-// ordinary managed dashboard; the server never overwrites authored changes.
+// requested for sharing (PLAT-750). The standard page uses the product purpose
+// and published functions; dashboards have no chat (#6414). Nothing is executed
+// to build it. It is an ordinary managed dashboard; the server never overwrites
+// authored changes.
 
 const defaultDashboardID = "overview"
 
@@ -86,13 +87,12 @@ func defaultDashboardFiles(info defaultDashboardInfo) (map[string]string, error)
 	if err != nil {
 		return nil, err
 	}
-	source := `import { Stack, Grid, Heading, Text, Card, FunctionButton, AskButton } from '@agentworks/dashboard';
+	source := `import { Stack, Grid, Heading, Text, Card, FunctionButton } from '@agentworks/dashboard';
 const page = ` + string(content) + `;
-export default function Dashboard({report}) {
+export default function Dashboard() {
   return <Stack gap="xl" align="stretch">
     <Stack gap="sm" align="stretch"><Heading text={page.title} level="h1"/>{page.description && <Text text={page.description} variant="lead"/>}</Stack>
     {page.actions.length > 0 && <><Heading text="What it can do" level="h2"/><Grid columns={2} gap="md">{page.actions.map(action => <Card key={action.name} title={action.label} description={action.description} maxWidth="full"><FunctionButton name={action.name} label={'Open ' + action.label}/></Card>)}</Grid></>}
-    {report.chat?.available && <Card title="Have a question?" description="Ask about this dashboard or get help with its actions." maxWidth="full"><AskButton label="Ask about this dashboard"/></Card>}
   </Stack>;
 }
 `

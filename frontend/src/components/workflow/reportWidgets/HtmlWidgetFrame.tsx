@@ -1,8 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef } from 'react'
-import { useReportDataApi, useReportChatWidgetFactory } from './reportEmbedContext'
+import { useReportDataApi, useReportWidgetFactory } from './reportEmbedContext'
 import { OpaqueReportFrame, type ReportDocumentSnapshot, type ReportFrameOptions } from './opaqueReportFrame'
 import type { ReportTabSelection } from './reportTabSelection'
-import type { ReportContentMenu } from './reportContentQuestion'
 
 const APP_SHORTCUTS = new Set(['1', '2', '3', '6', '7', 'k', 'n'])
 function forwardShortcut(key: KeyboardEvent) {
@@ -12,19 +11,19 @@ function forwardShortcut(key: KeyboardEvent) {
 }
 
 /** Authored HTML owns its rendering in an opaque document. Only report values and named controls cross. */
-function HtmlReportFrameComponent({ html, title, className, autoHeight = false, refreshToken = 0, focusTarget, onContentContextMenu }: {
+function HtmlReportFrameComponent({ html, title, className, autoHeight = false, refreshToken = 0, focusTarget }: {
   html: string; title: string; className: string; autoHeight?: boolean; refreshToken?: number
-  focusTarget?: { value: string; token: number }; onContentContextMenu?: (menu: ReportContentMenu) => void
+  focusTarget?: { value: string; token: number }
 }) {
   const dataApi = useReportDataApi()
-  const factory = useReportChatWidgetFactory()
+  const factory = useReportWidgetFactory()
   const frame = useRef<HTMLIFrameElement>(null)
   const document = useRef<OpaqueReportFrame | null>(null)
   const binding = useRef<ReturnType<NonNullable<typeof factory>> | null>(null)
   const savedSelection = useRef<ReportTabSelection | undefined>(undefined)
   const applied = useRef({ dataApi, factory, refreshToken, focusTarget })
-  const latest = useRef({ dataApi, factory, title, autoHeight, refreshToken, focusTarget, onContentContextMenu })
-  latest.current = { dataApi, factory, title, autoHeight, refreshToken, focusTarget, onContentContextMenu }
+  const latest = useRef({ dataApi, factory, title, autoHeight, refreshToken, focusTarget })
+  latest.current = { dataApi, factory, title, autoHeight, refreshToken, focusTarget }
 
   const fitLogged = useRef<string | undefined>(undefined)
   const resize = (state: ReportDocumentSnapshot) => {
@@ -48,7 +47,7 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
     theme: window.document.documentElement.classList.contains('dark') || window.document.documentElement.classList.contains('dark-plus') ? 'dark' : 'light',
     tokenSource: frame.current, widgets: () => binding.current?.context() ?? {},
     focus: latest.current.focusTarget, selection: savedSelection.current,
-    onState: resize, onContentMenu: latest.current.onContentContextMenu, onShortcut: forwardShortcut,
+    onState: resize, onShortcut: forwardShortcut,
   })
 
   useLayoutEffect(() => {
@@ -56,7 +55,7 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
     if (!element) return
     const next = new OpaqueReportFrame(element, options)
     document.current = next
-    binding.current = latest.current.factory?.(element, next.bridge) ?? null
+    binding.current = latest.current.factory?.(next.bridge) ?? null
     applied.current = { dataApi: latest.current.dataApi, factory: latest.current.factory, refreshToken: latest.current.refreshToken, focusTarget: latest.current.focusTarget }
     next.load(html)
     return () => {
@@ -71,7 +70,7 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
     const next = document.current, element = frame.current
     if (!next || !element) return
     const previous = applied.current
-    if (previous.factory !== factory) { binding.current?.dispose(); binding.current = factory?.(element, next.bridge) ?? null }
+    if (previous.factory !== factory) { binding.current?.dispose(); binding.current = factory?.(next.bridge) ?? null }
     const refresh = previous.dataApi !== dataApi || previous.refreshToken !== refreshToken
     if (refresh || previous.factory !== factory || previous.focusTarget?.token !== focusTarget?.token) next.update(refresh)
     applied.current = { dataApi, factory, refreshToken, focusTarget }

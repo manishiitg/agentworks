@@ -2,31 +2,29 @@ import { randomUUID } from '../../../utils/randomUUID'
 import { ReportDocumentBridge } from './reportDocumentBridge'
 import { REPORT_THEME_VARS, withReportBootstrap, type ReportHostState, type ReportHostTheme } from './reportHostRuntime'
 import type { ReportDataApi } from './reportEmbedContext'
-import type { ReportContentMenu } from './reportContentQuestion'
 import type { ReportTabSelection } from './reportTabSelection'
 import { selectReportDocument } from '../reportDocuments'
 
 export type ReportDocumentContext = {
   title: string; kind: 'report' | 'html'; dataAvailable: boolean; dataMethods: string[]; workspacePath: string
   theme: ReportHostTheme; tokens: Record<string, string>; viewportHeight: number
-  chatAvailable: boolean; chatVisible: boolean; functionsAvailable: boolean; blockedFunctions: string[]
-  contentMenu: boolean; focus?: { value: string; token: number }; selection?: ReportTabSelection
+  functionsAvailable: boolean; blockedFunctions: string[]
+  focus?: { value: string; token: number }; selection?: ReportTabSelection
 }
 export type ReportDocumentSnapshot = ReportHostState & { fitViewport?: boolean; fitReason?: 'authored' | 'viewport_root'; renderer?: string; selection?: ReportTabSelection }
 export type ReportFrameOptions = {
   runtimeUrl?: string; title: string; kind?: 'report' | 'html'; dataApi: ReportDataApi | null
   theme: ReportHostTheme; tokenSource?: HTMLElement | null
-  widgets?: () => Partial<Pick<ReportDocumentContext, 'chatAvailable' | 'chatVisible' | 'functionsAvailable' | 'blockedFunctions'>>
+  widgets?: () => Partial<Pick<ReportDocumentContext, 'functionsAvailable' | 'blockedFunctions'>>
   focus?: { value: string; token: number }; selection?: ReportTabSelection
   onState?: (state: ReportDocumentSnapshot) => void
-  onContentMenu?: (menu: ReportContentMenu) => void
   onLink?: (href: string) => boolean
   onShortcut?: (event: KeyboardEvent) => boolean
 }
 // Keep the encoded document below Chromium's practical navigation URL limit.
 const MAX_DOCUMENT_BYTES = 1_500_000
 const DOCUMENT_TOO_LARGE = 'This page is too large to open (1.5 MB limit). Ask its designer to load large data separately, then publish it again.'
-const methods = ['query', 'get', 'getText', 'getHtml', 'fileUrl', 'mediaUrl', 'openFile', 'updateField', 'updateFields', 'run', 'sendChatMessage', 'uploadFile', 'getCosts'] as const
+const methods = ['query', 'get', 'getText', 'getHtml', 'fileUrl', 'mediaUrl', 'openFile', 'updateField', 'updateFields', 'run', 'uploadFile', 'getCosts'] as const
 
 /** Authenticated services stay here; the authored document receives values and named operations only. */
 export class OpaqueReportFrame {
@@ -83,16 +81,6 @@ export class OpaqueReportFrame {
       if (typeof key.key !== 'string') return
       return this.options().onShortcut?.(new KeyboardEvent('keydown', { key: key.key, ctrlKey: Boolean(key.ctrlKey), metaKey: Boolean(key.metaKey), altKey: Boolean(key.altKey), shiftKey: Boolean(key.shiftKey), bubbles: true }))
     })
-    this.bridge.handle('content.menu', value => {
-      if (!value || typeof value !== 'object') return
-      const menu = value as ReportContentMenu
-      if (!menu.context || typeof menu.context.text !== 'string' || !Number.isFinite(menu.x) || !Number.isFinite(menu.y)) return
-      const rect = frame.getBoundingClientRect()
-      const sx = rect.width / (frame.clientWidth || rect.width || 1), sy = rect.height / (frame.clientHeight || rect.height || 1)
-      this.options().onContentMenu?.({ x: rect.left + Math.max(0, Math.min(frame.clientWidth, menu.x)) * sx, y: rect.top + Math.max(0, Math.min(frame.clientHeight, menu.y)) * sy,
-        context: { text: menu.context.text.slice(0, 2000), nearbyText: String(menu.context.nearbyText || '').slice(0, 2000), selected: Boolean(menu.context.selected), capturedAt: String(menu.context.capturedAt || '').slice(0, 40),
-          ...(typeof menu.context.column === 'string' ? { column: menu.context.column.slice(0, 2000) } : {}), ...(typeof menu.context.element === 'string' ? { element: menu.context.element.slice(0, 200) } : {}) } })
-    })
   }
 
   private context(): ReportDocumentContext {
@@ -102,9 +90,9 @@ export class OpaqueReportFrame {
     const viewport = this.frame.closest('[data-report-viewport]')?.getBoundingClientRect()
     return { title: options.title, kind: options.kind ?? 'report', dataAvailable: Boolean(options.dataApi), dataMethods: methods.filter(name => typeof options.dataApi?.[name] === 'function'), workspacePath: options.dataApi?.workspacePath ?? '', theme: options.theme, tokens,
       viewportHeight: Math.max(0, Math.min(window.innerHeight, viewport?.bottom ?? window.innerHeight) - Math.max(this.frame.getBoundingClientRect().top, viewport?.top ?? 0)),
-      chatAvailable: false, chatVisible: false, functionsAvailable: false, blockedFunctions: [], ...options.widgets?.(),
-      contentMenu: Boolean(options.onContentMenu), focus: options.focus, selection: options.selection,
-      ...(this.tooLarge ? { kind: 'html' as const, dataAvailable: false, dataMethods: [], chatAvailable: false, chatVisible: false, functionsAvailable: false, blockedFunctions: [], contentMenu: false } : {}) }
+      functionsAvailable: false, blockedFunctions: [], ...options.widgets?.(),
+      focus: options.focus, selection: options.selection,
+      ...(this.tooLarge ? { kind: 'html' as const, dataAvailable: false, dataMethods: [], functionsAvailable: false, blockedFunctions: [] } : {}) }
   }
 
   load(html: string) {

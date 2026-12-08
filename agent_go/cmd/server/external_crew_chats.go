@@ -113,7 +113,7 @@ func (api *StreamingAPI) crewChats(r *http.Request, userID, crewID, workspace st
 	}
 	for _, tab := range owned {
 		record := tab.Record
-		// Dashboard user-view chats belong to that page, not the Builder tab list (as on the website, PLAT-750).
+		// /btw and /review copies are not tabs of the Builder tab list (as on the website).
 		if hiddenFromTabStrip(record.ConversationKey) {
 			continue
 		}

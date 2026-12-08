@@ -537,9 +537,7 @@ func (s *reportJSStripper) onlySpaceSinceLineStart(i int) bool {
 var reportKnownReportMethods = []string{
 	"query", "get", "getText", "getHtml", "renderMarkdown", "fileUrl", "mediaUrl", "openFile",
 	"updateField", "updateFields", "run", "getGoalMetrics", "renderGoalProgress",
-	"getCosts", "getRelayRuns", "renderCosts", "renderTable", "renderActivity",
-	"sendChatMessage", "ready",
-	"chat.mount", "chat.open", "chat.close",
+	"getCosts", "getRelayRuns", "renderCosts", "renderTable", "renderActivity", "ready",
 }
 
 var (

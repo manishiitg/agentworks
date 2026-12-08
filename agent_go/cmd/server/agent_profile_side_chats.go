@@ -203,7 +203,7 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 	joinDefault := crewTeamJoinAgentDefaults(userID, projectID, slot.binding.WorkspacePath)
 	for _, tab := range owned {
 		record := tab.Record
-		// Dashboard user-view chats belong to that page, not the Builder tab strip.
+		// /btw and /review copies are not tabs of the strip.
 		if hiddenFromTabStrip(record.ConversationKey) {
 			continue
 		}

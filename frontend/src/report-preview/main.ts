@@ -184,7 +184,6 @@ function createPreviewDataApi(): ReportDataApi {
       }
       return body.data
     },
-    sendChatMessage: async () => { throw new Error('window.report.sendChatMessage is not available in the preview. Open the report in the app to send a message.') },
   }
 }
 

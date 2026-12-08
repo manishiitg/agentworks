@@ -28,8 +28,6 @@ type dashboardFunctionCallBody struct {
 	Function     string         `json:"function"`
 	Args         map[string]any `json:"args"`
 	SubmissionID string         `json:"submission_id"`
-	// AsUser runs the call in Run mode for the Crew's owner, the way anyone else's call would run. It only narrows.
-	AsUser bool `json:"as_user,omitempty"`
 }
 
 // dashboardFunctionDispatch runs one external typed-call tool for the
@@ -69,7 +67,7 @@ func (api *StreamingAPI) dashboardFunctionDispatch(w http.ResponseWriter, r *htt
 }
 
 func (api *StreamingAPI) handleDashboardFunctionList(w http.ResponseWriter, r *http.Request) {
-	resolved, ok := api.dashboardQuestionRequest(w, r, "", false)
+	resolved, ok := api.dashboardQuestionRequest(w, r, "")
 	if !ok {
 		return
 	}
@@ -93,7 +91,7 @@ func (api *StreamingAPI) handleDashboardFunctionCall(w http.ResponseWriter, r *h
 		externalError(w, 400, "invalid_arguments", "function and a stable submission id are required")
 		return
 	}
-	resolved, ok := api.dashboardQuestionRequest(w, r, "", false)
+	resolved, ok := api.dashboardQuestionRequest(w, r, "")
 	if !ok {
 		return
 	}
@@ -101,14 +99,11 @@ func (api *StreamingAPI) handleDashboardFunctionCall(w http.ResponseWriter, r *h
 	if body.Args != nil {
 		args["input"] = body.Args
 	}
-	if body.AsUser && resolved.Capability.Mode == "owner" && resolved.Target.Kind == "crew" {
-		args["run_mode"] = true
-	}
 	api.dashboardFunctionDispatch(w, r, resolved, "project_functions_call", "project_functions_call", args)
 }
 
 func (api *StreamingAPI) handleDashboardFunctionCallRead(w http.ResponseWriter, r *http.Request) {
-	resolved, ok := api.dashboardQuestionRequest(w, r, "", false)
+	resolved, ok := api.dashboardQuestionRequest(w, r, "")
 	if !ok {
 		return
 	}

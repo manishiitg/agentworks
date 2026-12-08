@@ -10,11 +10,11 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 )
 
-// Resolve the current person's ordinary project conversation. Dashboard pages
-// supply a project, never another person's session, profile or Builder tab.
+// Resolve the current person's ordinary project conversation. A caller (a bot's
+// page) supplies a project, never another person's session, profile or Builder tab.
 // Sending remains on the normal chat submission/queue and admission path.
 func (api *StreamingAPI) handleProjectAskConversation(w http.ResponseWriter, r *http.Request) {
-	if err := requireServerInteractive("dashboard_ask"); err != nil {
+	if err := requireServerInteractive("project_ask"); err != nil {
 		externalError(w, 403, "server_only", err.Error())
 		return
 	}
@@ -27,7 +27,6 @@ func (api *StreamingAPI) handleProjectAskConversation(w http.ResponseWriter, r *
 	var body struct {
 		Workspace string `json:"workspace"`
 		AgentKey  string `json:"agent_key,omitempty"`
-		AsUser    bool   `json:"as_user,omitempty"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
 	decoder.DisallowUnknownFields()
@@ -79,7 +78,7 @@ func (api *StreamingAPI) handleProjectAskConversation(w http.ResponseWriter, r *
 			Name string `json:"name"`
 		}
 		choices := []choice{}
-		if target.Edit && !body.AsUser {
+		if target.Edit {
 			mode = "builder"
 			tabs, e := defaultProductConversationRegistryStore().projectChats(r.Context(), claims.UserID, profile.ID, target.ID)
 			if e != nil {
@@ -114,7 +113,7 @@ func (api *StreamingAPI) handleProjectAskConversation(w http.ResponseWriter, r *
 		if key == "" {
 			message := "Choose an agent to answer."
 			if len(choices) == 0 {
-				if target.Edit && !body.AsUser {
+				if target.Edit {
 					message = "Create an agent in this project before asking a question."
 				} else {
 					message = "The owner has not shared an agent for this project."
@@ -133,10 +132,6 @@ func (api *StreamingAPI) handleProjectAskConversation(w http.ResponseWriter, r *
 		if !allowed {
 			externalError(w, 404, "agent_unavailable", "Choose an agent shared with you in this project.")
 			return
-		}
-		if target.Edit && body.AsUser {
-			key = target.ID + codeChatSideMarker + "asuser-" + strings.TrimPrefix(key, target.ID+codeChatSideMarker)
-			name = "As a user"
 		}
 
 		// An unrelated active tab's transport headers cannot choose this chat.

@@ -12,11 +12,11 @@ export type ProjectChat = {
 
 /** The backend resolves project, caller, role and durable conversation. The
  * browser presents that conversation and sends through the normal chat queue. */
-export async function openProjectAskConversation(project: { product?: string; projectId?: string; workspacePath: string }, options?: { activate?: boolean; userView?: boolean; /** A bot's own chat (#4545): this agent answers, no picker. */ agentKey?: string; /** The server it lives on, from a Mac (#4545). */ connection?: string }): Promise<string> {
+export async function openProjectAskConversation(project: { product?: string; projectId?: string; workspacePath: string }, options?: { activate?: boolean; /** A bot's own chat (#4545): this agent answers, no picker. */ agentKey?: string; /** The server it lives on, from a Mac (#4545). */ connection?: string }): Promise<string> {
   const identity = captureChatIdentity()
   await waitForChatStoreHydration()
   assertChatIdentityCurrent(identity)
-  const request = { workspace: project.workspacePath, ...(options?.userView ? { as_user: true } : {}), ...(options?.agentKey ? { agent_key: options.agentKey } : {}) }
+  const request = { workspace: project.workspacePath, ...(options?.agentKey ? { agent_key: options.agentKey } : {}) }
   type Selection = { choose_agent: true; agents: { key: string; name: string }[]; message: string }
   const config = options?.connection ? { connection: options.connection } : undefined
   let { data } = await api.post<ProjectChat | Selection>('/api/project-ask/conversation', request, config)
@@ -30,7 +30,7 @@ export async function openProjectAskConversation(project: { product?: string; pr
   }
   const target = data
   assertChatIdentityCurrent(identity)
-  if (project.projectId && target.project_id !== project.projectId) throw new Error('The project conversation changed. Reopen the dashboard.')
+  if (project.projectId && target.project_id !== project.projectId) throw new Error('The project conversation changed. Open it again.')
   // A chat on another server (a bot opened from the Mac): its session's requests go there through this Mac's sign-in.
   if (options?.connection) registerRemoteSession(target.conversation.session_id, options.connection)
   return presentProjectAskConversation(target, options)
@@ -66,7 +66,7 @@ export async function presentProjectAskConversation(target: ProjectChat, options
   return tabId
 }
 
-/** One native accessible picker for dashboard Ask, embedded Ask and report questions. */
+/** One native accessible picker for choosing which agent answers. */
 function chooseAskAgent(agents: { key: string; name: string }[]): Promise<string | null> {
   return new Promise(resolve => {
     const dialog = document.createElement('dialog')

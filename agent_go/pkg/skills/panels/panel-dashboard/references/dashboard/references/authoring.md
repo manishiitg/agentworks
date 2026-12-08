@@ -9,13 +9,12 @@ external_tools: ["dashboard"]
 Follow the user’s design and motion preferences. These instructions describe
 platform operations, data access and finished defaults when no design is supplied.
 
-Sharing a product means sharing its dashboard: people use the published work there through Ask and available function buttons. Project includes projects formerly called Code; existing Builder and Run roles apply to both origins. Use the current dashboard sharing controls and returned links; a copied URL alone does not give access. Describe people as Builder or Run in replies, never as permission-level labels.
+Sharing a product means sharing its dashboard: people use the published work there through its pages and available function buttons. Dashboards have no chat: people ask in the project's own chat. Project includes projects formerly called Code; existing Builder and Run roles apply to both origins. Use the current dashboard sharing controls and returned links; a copied URL alone does not give access. Describe people as Builder or Run in replies, never as permission-level labels.
 
 A private project has no automatic dashboard. When sharing needs one, ask before
 creating the standard starting page; listing and publishing Actions do not create it.
-That page shows the project content and actions first, with an **Ask about this dashboard**
-button for shared Run users that opens the existing chat. Builders use their existing project chat; dashboard Ask buttons and panels are hidden for them. This starting layout does not constrain
-authored dashboards: their designer can choose an open panel, a button, or both.
+That page shows the project content and its function buttons first. This starting
+layout does not constrain authored dashboards.
 Automatic project pages reflect the current callable functions without
 republishing. Once the owner or their AI edits a page, its content and layout belong to them:
 new functions appear there only when they update the page. The platform does
@@ -38,7 +37,7 @@ platform. Relative imports resolve only within the submitted bundle: .tsx, .ts,
 are not installed by this authoring path; bundle needed browser code as local
 files or use the supplied modules. No server code runs during compilation.
 
-Prefer the shared components exported by `@agentworks/dashboard`: Card, Stack, Grid, Heading, Text, Metric, Table, BarChart, LineChart, Button, Tabs, Accordion, Collapsible, Alert, Badge, Input, Select, Checkbox, AskButton, ChatPanel, FunctionButton and MotionControls. `components.Name` exposes the complete catalog; `RefreshButton` refreshes loadData. BarChart and LineChart use Recharts. For more complex charts, import Recharts primitives directly from `recharts`. Do not copy platform component implementations or build a JSON interpreter.
+Prefer the shared components exported by `@agentworks/dashboard`: Card, Stack, Grid, Heading, Text, Metric, Table, BarChart, LineChart, Button, Tabs, Accordion, Collapsible, Alert, Badge, Input, Select, Checkbox, FunctionButton and MotionControls. `components.Name` exposes the complete catalog; `RefreshButton` refreshes loadData. BarChart and LineChart use Recharts. For more complex charts, import Recharts primitives directly from `recharts`. Do not copy platform component implementations or build a JSON interpreter.
 
 Pass catalog props directly in TSX; nullable props may be omitted. Button uses `onPress`; other catalog events use `on={{change: callback}}`. `useDashboardBinding(path)` returns a state value/setter, `useDashboardStore()` exposes the shared store, and `bindings={{value: path}}` connects inputs or Tabs to that state. The host supplies the providers. Use ordinary React state, conditions, loops and composition for bespoke layouts and interactions. JSON files may still contain data; they are not a dashboard layout format.
 
@@ -52,7 +51,7 @@ effect or top-level asynchronous call. Do not start business actions on page loa
 Keep the compiled page below 1.5 MB. Store large datasets in project files or the database and load them through `report.get` or `report.query`; keep library assets separate. Oversized pages show a size error in the app and preview. This source limit does not restrict the data those APIs return.
 
 ```tsx
-import { Card, Grid, Metric, Table, AskButton, RefreshButton } from '@agentworks/dashboard';
+import { Card, Grid, Metric, Table, RefreshButton } from '@agentworks/dashboard';
 type Summary = { total: number; rows: (string | number)[][] };
 export async function loadData(report): Promise<Summary> {
   return report.get('db/summary.json'); // inspect the actual file/schema first
@@ -61,7 +60,7 @@ export default function Dashboard({data}: {data: Summary}) {
   return <Card title="Overview">
     <Grid columns={2}><Metric label="Total" value={data.total}/></Grid>
     <Table columns={['Record', 'Value']} rows={data.rows}/>
-    <RefreshButton/><AskButton label="Ask about this dashboard"/>
+    <RefreshButton/>
   </Card>;
 }
 ```
@@ -70,10 +69,10 @@ For files people upload from a dashboard, and for multi-minute work started from
 one, read `panel-dashboard/references/uploads.md`. Shared exports include UploadZone.
 
 The report prop (also imported as `report` from @agentworks/dashboard) uses the
-same authorized query/get/run, file/media, updates, costs, saved progress, Ask,
+same authorized query/get/run, file/media, updates, costs, saved progress,
 published-function and motion APIs documented below. Function buttons keep the
-same data-report-action attributes in JSX. Preview never sends chat or runs a
-published function. Use report.motion for seekable animations and MP4 exports.
+same data-report-action attributes in JSX. Preview never runs a published
+function. Use report.motion for seekable animations and MP4 exports.
 Project permissions, selected sources and existing execution rights still apply.
 
 Import ordinary CSS for responsive design; the shared base theme is supplied.
@@ -90,9 +89,7 @@ JSON dashboards are not supported: do not submit index.json.
 
 ## Shared controls and charts
 
-Use `dashboard action=catalog` for the actual shared component props. `AskButton` and
-`ChatPanel` appear only for shared Run users and are hidden for Builders and preview.
-Ask opens the existing composer without sending. FunctionButton opens the current
+Use `dashboard action=catalog` for the actual shared component props. FunctionButton opens the current
 published function form; the person presses Run to execute it. Current project and
 function permissions apply.
 
@@ -122,8 +119,8 @@ Choose an editable starting composition, then adapt or combine it:
 | --- | --- |
 | Understand performance | A short title and recorded period, a small row of meaningful Metric components, a primary chart in a Card, then a compact breakdown Table. Show units, source and last refresh only when known. |
 | Manage work or follow progress | A clear current status, a table of tasks or records with useful owner/date/status columns, then next actions or recent activity. Add totals only when they help a decision. |
-| Research or compare options | A concise finding, a structured comparison Table, grouped evidence and source links, then an Ask entry point for follow-up. Long supporting notes can live in Tabs or Accordion. |
-| Use an assistant or service | The actual purpose, Card components for the available published functions, and AskButton or a placed ChatPanel. Explain each action in ordinary words; no invented metrics or decorative charts. |
+| Research or compare options | A concise finding, a structured comparison Table, grouped evidence and source links. Long supporting notes can live in Tabs or Accordion. |
+| Use an assistant or service | The actual purpose, Card components for the available published functions. Explain each action in ordinary words; no invented metrics or decorative charts. |
 
 These are examples for the agent, not user-facing modes or required sections.
 Use shared components and props returned by dashboard action=catalog, with React and its supplied runtime imports. For a broad page,
@@ -192,8 +189,8 @@ business page with fictional values to make it look complete.
    Small-text counts and scan limits are observations for review, not mandatory
    design scores. Local table scrolling can be intentional.
 6. Exercise local tabs, forms and filters with representative data and inspect
-   loading/empty/error handling. Preview does not send Ask messages or run
-   published business functions. Verify real actions separately when authorized.
+   loading/empty/error handling. Preview does not run published business
+   functions. Verify real actions separately when authorized.
    Publish the checked revision; report any unverified behavior plainly.
 
 ## React dashboards stay in Dashboards
@@ -228,8 +225,7 @@ workflow_id or other project selector exactly as returned; do not infer a new ro
    returned document_path and stays intact when adopted into a managed bundle.
    For a draft, use the exact immutable revision path returned by get. The app
    preserves that requested revision; the server requires current edit access.
-   Stable shared links still open the publication. Current published pages keep
-   Ask; a draft or older revision does not borrow the current publication’s Ask.
+   Stable shared links still open the publication.
 3. `dashboard action=create` takes dashboard_id (lowercase slug), title and files.
    Live dashboards supply index.tsx and optional relative source/assets; a quick shareable page may supply index.html. JSON dashboards are not supported.
    Images/fonts use matching base64 data URLs. Optional scripts go under scripts/.
@@ -270,118 +266,22 @@ scripts can execute. Connections without authoring consent cannot edit or publis
 consent adds no authority; reconnect for existing product authoring consent.
 Connections gain no new scopes automatically; expiry and revocation remain enforced.
 
-## Buttons that send a message to chat
+## No chat on dashboards
 
-A dashboard button or link **can send a predefined request directly to the
-project's chat**. In managed TSX use `report.sendChatMessage(message, options?)`
-from the supplied `report` prop; HTML pages use `window.report.sendChatMessage`.
-`AskButton`, `ChatPanel` and `report.chat.open()` are separate conversation
-widgets: opening them does not submit anything. Their Run-only visibility and
-`report.chat.available` do not decide whether a direct chat action can send.
-Do not tell Builders that dashboard actions are unavailable merely because
-those widgets are hidden beside their existing chat.
+Dashboards and Artifacts are pages for everyone. They have no chat: no Ask
+button, chat panel or "ask about this" menu, and a page cannot send messages
+into a chat (`report.sendChatMessage` and `report.chat` do not exist). People ask
+in the project's own chat; to let people outside the project ask, its owner
+shares an agent as a bot. For an action someone starts from the page, use a
+function button (below): the person fills its form and presses Run.
 
-Send only from an explicit click or form submission, never from render,
-loadData, effects, page load, refresh or polling. The click is the person's
-request; ordinary chat actions need no extra approval record or confirmation.
-For an approval workflow the person actually requested, use its existing
-decision tools and save the decision before requesting its execution.
-Include the selected item's identity and the requested action in the message.
-
-```tsx
-import { useState } from 'react';
-import { Button } from '@agentworks/dashboard';
-export function ReviewAction({ report, item }) {
-  const [notice, setNotice] = useState('');
-  async function review() {
-    try {
-      await report.sendChatMessage(`Review item ${item.id}: ${item.title}`);
-      setNotice('Sent to chat. Follow progress there.');
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : 'Could not send to chat.');
-    }
-  }
-  return <>
-    <Button label="Review this item" onPress={() => { void review(); }}/>
-    <p role="status">{notice}</p>
-  </>;
-}
-```
-
-The live website returns a `status: 'queued'` receipt; accepted or queued does
-not mean the work completed. An embedded project dashboard uses the chat beside
-it. Other website hosts use their supplied project-chat handler; the dashboard
-does not choose another project, user or session, or gain new permissions.
-Where the host supports it, optional `{requestId}` deduplicates the same
-item/version/action within that view; it is not a durable execution guarantee.
-
-Preview and static exports cannot send messages. In the external MCP App,
-`sendChatMessage` opens Ask with the message drafted and tells the person to
-press Send; do not report that draft as sent. Surface the host's error or next
-step rather than silently falling back or claiming completion.
-
-## HTML pages: optional native chat widgets
-
-In a managed project or workflow dashboard, the designer may add an open
-chat panel, a button, or both. Choose the placement, size, label, visibility and
-responsive layout in the dashboard's HTML/CSS. There is no required sidebar.
-For example (dimensions are only an example):
-
-```html
-<section id="questions" data-report-chat-panel style="height:420px"></section>
-<button data-report-chat-button data-report-chat-target="#questions">Ask</button>
-```
-
-Give panel containers a nonzero width and height. The host renders native chat
-above that rectangle and follows scrolling, resizing and visibility. Keep the
-container empty; author help text or other controls outside it. To start closed,
-add `data-report-chat-state="closed"`. A button without `data-report-chat-target`
-opens a native chat dialog. Button text and its location are the designer's choice.
-
-After the runtime is ready, `window.report.chat` exposes only:
-
-- `available`: whether this dashboard can open native project Ask.
-- `mount('#questions')`: register an existing div/section as a panel.
-- `open('#questions')`: open that panel; omit the selector to use the first
-  panel, or a dialog if there is no panel.
-- `close('#questions')`: hide that panel; without a selector, close the dialog
-  and the first panel.
-
-Call these from `window.report.ready` or an explicit button action and catch
-rejections. Do not repeatedly open chat on data refresh. Opening/mounting only
-opens the conversation; it never submits a question. The person types and sends
-through the native composer. There is no `report.chat.send`/`ask(text)` method.
-This restriction is only for the widget namespace: the separate
-`report.sendChatMessage` action above sends directly in the live website.
-Selectors resolve within this dashboard, and callers cannot choose another
-project, account or chat. Native Ask rechecks current project access and uses
-the signed-in person's existing conversation on both app dashboards and shared
-published links. Right-click Ask about a value still requires explicit Submit
-and captures the selected value and dashboard publication.
-
-Style a panel with optional attributes on its container: `data-report-chat-palette`
-(`anthropic`, `warm`, `cool` or `brand`, the app's report themes; they follow the
-app's light or dark mode), `data-report-chat-radius` (for example `6px` or
-`0.75rem`) and `data-report-chat-vars`, a JSON object of colours (`#rrggbb` or
-`H S% L%`) for `background`, `foreground`, `card`, `primary`, `primary-foreground`,
-`muted`, `muted-foreground`, `accent`, `border`, `input` and `ring`. Other
-properties and invalid values are ignored. The panel's size and position remain
-yours, in the dashboard's CSS.
+## Page look for the function form
 
 Set the look once for the whole dashboard in its own CSS: define `--report-background`,
 `--report-foreground`, `--report-primary`, `--report-border`, `--report-muted` (colours as
-`#rrggbb`, `rgb(...)` or `H S% L%`) and `--report-radius` on `:root`; the chat and the
-function form follow them, and the per-panel attributes above override them. Set `--report-mode: light` (or `dark`) on `:root`, or `data-report-chat-theme="light"` on a
-panel, to make the chat light or dark whatever the app's own mode is. Add
-`data-report-chat-fit="viewport"` to a panel to keep it inside the visible window so its
-composer never sits below the fold.
-
-Project includes projects formerly called Code. Both use these same widgets and
-the signed-in person’s existing project conversation; Run access stays in Run
-mode. Keep the project identity returned by discovery; do not convert it to
-another origin. Dashboard widgets are for shared Run users only: `chat.available` is false for Builders and preview, even though Builders retain their ordinary project chat and contextual questions. Use the supplied AskButton/ChatPanel or marked HTML controls, never an unconditional custom Ask button. Check
-availability before calling widget controls. These widgets require the managed dashboard
-host; loose HTML documents do not acquire native chat through markup alone.
+`#rrggbb`, `rgb(...)` or `H S% L%`) and `--report-radius` on `:root`; the function
+form follows them. Set `--report-mode: light` (or `dark`) on `:root` to make the
+form light or dark whatever the app's own mode is.
 
 ## HTML pages: function buttons
 
@@ -401,7 +301,7 @@ the person's click and Run. The function must be one the signed-in person can
 already use in this project (the owner's published functions); a button naming
 anything else shows that it is unavailable. Button text, placement and styling
 are the designer's choice. Both project project origins and workflow dashboards
-support these buttons. The chat’s `/` menu lists the same published functions.
+support these buttons.
 Current project access and each function’s allowed people are checked by the
 server when called.
 

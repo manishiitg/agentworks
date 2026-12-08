@@ -10,11 +10,9 @@
   `await window.report.getText('MEMORY.md')` reads this project's memory through
   the same authorized report file endpoint. Handle a missing file with a useful
   empty state; sharing and connection file grants still apply.
-- A Dashboard action that needs the agent to change project state may call
-  `window.report.sendChatMessage(message, { requestId })`. Use a stable,
-  item-specific request ID and make the message describe the exact requested
-  change. Queued only means the message reached the project chat; it does not
-  prove completion.
+- A Dashboard action that needs the agent to change project state uses a
+  function button (a published function the person runs from its form).
+  Dashboards have no chat and cannot send messages into one.
 - `window.report.updateField` and `updateFields` may be used for explicit,
   user-initiated edits. Keep SQL parameterized and scope updates to stable keys.
 - For data that must be current from an outside system (Notion, a CRM, an

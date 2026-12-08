@@ -44,26 +44,6 @@ function AvatarComponent({ props, ...context }: any) {
   return <shadcnComponents.Avatar {...context} props={{ ...props, src: url }} />
 }
 
-function ChatPanelRenderer({ props }: any) {
-  const available = Boolean(window.report.chat?.available)
-  const [error, setError] = useState('')
-  useEffect(() => {
-    if (!available) return
-    const selector = '#' + CSS.escape(props.id)
-    void window.report.chat.mount(selector).catch((e: Error) => setError(e.message))
-    return () => window.report.chat.close(selector)
-  }, [props.id, available])
-  if (!available) return null
-  return <section data-report-chat-panel id={props.id} className={props.className ?? ''} style={{ height: props.height }}>{error && <p role="status">{error}</p>}</section>
-}
-
-function AskButtonRenderer({ props }: any) {
-  const [error, setError] = useState('')
-  if (!window.report.chat?.available) return null
-  return <><button data-report-chat-button data-report-chat-target={props.target || undefined} type="button" className={props.className ?? 'dashboard-button'}
-    onClick={event => { event.stopPropagation(); void window.report.chat.open(props.target || undefined).catch((e: Error) => setError(e.message)) }}>{props.label}</button>{error && <p role="alert">{error}</p>}</>
-}
-
 function Chart({ props, line = false }: any) {
   const rows = Array.isArray(props.data) ? props.data.filter((r: any) => typeof r?.value === 'number' && Number.isFinite(r.value)) : []
   const progress = Math.max(0, Math.min(1, Number(props.progress ?? 1)))
@@ -98,7 +78,7 @@ export const componentRenderers = {
     Metric: ({ props }: any) => <section className={`dashboard-stat ${props.className ?? ''}`}><div className="dashboard-stat-label">{props.label}</div><strong className="dashboard-metric">{props.value}</strong>{props.detail && <p className="dashboard-stat-detail">{props.detail}</p>}</section>,
     BarChart: (context: any) => <Chart {...context} />,
     LineChart: (context: any) => <Chart {...context} line />,
-    AskButton: AskButtonRenderer, ChatPanel: ChatPanelRenderer, MotionControls: MotionControlsRenderer,
+    MotionControls: MotionControlsRenderer,
     FunctionButton: ({ props }: any) => <button type="button" className={props.className ?? 'dashboard-button'} data-report-action={props.name} data-report-action-label={props.label} data-report-action-defaults={JSON.stringify(props.defaults ?? {})}>{props.label}</button>,
 }
 // These wrappers expose the same shared shadcn primitives to authored TSX.
@@ -113,8 +93,8 @@ function direct(name: keyof typeof componentRenderers) {
   }
 }
 export const components = Object.fromEntries(Object.keys(componentRenderers).map(name => [name, direct(name as keyof typeof componentRenderers)])) as Record<keyof typeof componentRenderers, React.ComponentType<DirectProps>>
-export const { Card, Stack, Grid, Heading, Text, Metric, Table, BarChart, LineChart, Button, Tabs, Accordion, Collapsible, Alert, Badge, Input, Select, Checkbox, AskButton: DashboardAskButton, ChatPanel: DashboardChatPanel, FunctionButton, MotionControls: DashboardMotionControls } = components
-export { DashboardAskButton as AskButton, DashboardChatPanel as ChatPanel, DashboardMotionControls as MotionControls }
+export const { Card, Stack, Grid, Heading, Text, Metric, Table, BarChart, LineChart, Button, Tabs, Accordion, Collapsible, Alert, Badge, Input, Select, Checkbox, FunctionButton, MotionControls: DashboardMotionControls } = components
+export { DashboardMotionControls as MotionControls }
 export function RefreshButton({ label = 'Refresh data', ...props }: DirectProps) {
   const { refresh } = useContext(Environment)
   const [busy, setBusy] = useState(false)

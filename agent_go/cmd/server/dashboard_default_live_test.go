@@ -100,8 +100,8 @@ func TestLiveDefaultDashboardTracksOnlyCallablePublishedFunctions(t *testing.T) 
 					t.Fatalf("browser view lacks the server's automatic page: %d %v", status, out)
 				}
 				html := page["html"].(string)
-				if !strings.Contains(html, `AskButton`) || strings.Contains(html, `ChatPanel`) {
-					t.Fatal("the old automatic snapshot must receive the new live button layout")
+				if !strings.Contains(html, `FunctionButton`) || strings.Contains(html, `data-report-chat-panel`) || strings.Contains(html, `AskButton`) {
+					t.Fatal("the old automatic snapshot must receive the new live button layout, without chat")
 				}
 				return html
 			}

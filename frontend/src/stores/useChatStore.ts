@@ -3833,7 +3833,7 @@ export function migrateLegacyChatStateForVerifiedAccount(owner: string | null): 
 }
 
 // Editing the chat store in Vite dev cannot safely hot-swap via Fast Refresh: every direct
-// importer is a React component boundary (App, UpdateAvailableBar, ChatArea, ReportQuestionFrame),
+// importer is a React component boundary (App, UpdateAvailableBar, ChatArea),
 // so propagating HMR replaces the singleton store with an empty one while recreating root lazy()
 // trees, triggering React 19 removeChildFromContainer crashes across open tabs. Self-accept and
 // reload cleanly instead of propagating split-brain Fast Refresh.
