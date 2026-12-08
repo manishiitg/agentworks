@@ -1410,6 +1410,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   // An existing folder can be chosen only in the app on this computer; elsewhere the server makes the folder.
   const startCanChooseFolder = isLocalDeployment() && getActiveWorkspaceProfile().type === 'local'
   const startPlace = startCanChooseFolder ? 'This Mac' : startWorkspace?.type === 'remote' ? startWorkspace.name : 'Server'
+  // A project on an SSH machine runs there, not on this Mac: its start page names the machine.
+  const startSSHMachine = useConnectedWorkStore(state => state.connections.find(item => item.kind === 'ssh' && item.id === selected?.connectionId))
   // In the Mac app, New project can also make the project on a server or SSH machine this Mac is connected to (#4491, #6258).
   const connections = useConnectedWorkStore(useShallow(state => state.connections))
   const inventory = useConnectedWorkStore(state => state.inventory)
@@ -2166,7 +2168,13 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       setCreateOpen(false)
       // The start page's first message (#4439) opens the project's first chat and is sent there.
       if (firstMessage && !imported) { pendingSend.current = firstMessage; setProjectRequest({ projectId: created.id, kind: 'start' }) }
-      if (imported) openAppProduct({ surface: 'work', id: created.id, ...(imported ? { agent: imported.conversation_key.split(':chat:')[1] } : {}) })
+      if (imported) {
+        openAppProduct({ surface: 'work', id: created.id, agent: imported.conversation_key.split(':chat:')[1] })
+        // A new tab loads saved messages only on page load: show the imported history now, as importing inside a
+        // project does (owner, 8 Dec: a chat imported with a new project showed only the next message).
+        void hydrateTabEvents(imported.session_id, { workspacePath: created.workspacePath, preferChatHistory: true, fallbackToChatHistory: true })
+          .catch(err => console.error('[LOCAL_PROJECT] imported chat history load failed', err))
+      }
     } catch (cause) {
       setCreateError(localFileError(cause))
     } finally {
@@ -2308,7 +2316,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                   </div>
                 ) : (
                   <div className={projectReady && !welcome ? 'h-full' : 'grid h-full place-items-center p-6 text-center text-sm text-muted-foreground'}>
-                    {projectReady && welcome ? <div className="w-full self-start"><ProjectWelcome page={welcome} onStart={text => { pendingStart.current = text; requestFor('start') }} /><div className="mx-auto max-w-2xl px-6 text-left"><button type="button" className="rounded-md bg-primary px-4 py-2 text-primary-foreground" onClick={() => requestFor('start')}>Start a chat</button></div></div> : projectReady ? <StartPage mode="project" place={startPlace} projectId={selected?.id} projectFolder={importAvailability?.projectId === selected?.id ? importAvailability.folder : undefined} canChooseFolder={false}
+                    {projectReady && welcome ? <div className="w-full self-start"><ProjectWelcome page={welcome} onStart={text => { pendingStart.current = text; requestFor('start') }} /><div className="mx-auto max-w-2xl px-6 text-left"><button type="button" className="rounded-md bg-primary px-4 py-2 text-primary-foreground" onClick={() => requestFor('start')}>Start a chat</button></div></div> : projectReady ? <StartPage mode="project" place={startSSHMachine?.name || startPlace} projectId={selected?.id} projectFolder={importAvailability?.projectId === selected?.id ? importAvailability.folder : undefined} canChooseFolder={false}
                       onSend={text => { pendingSend.current = text; requestFor('start') }}
                       onImportChat={importAvailability?.projectId === selected?.id && importAvailability.chats ? () => requestFor('importChat') : undefined}
                       onBringInSetup={importAvailability?.projectId === selected?.id && importAvailability.chats ? (ids: string[]) => importFolderSetup(selected.id, ids) : undefined}
