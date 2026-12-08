@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/claudeauth"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/llmguard"
 	"github.com/manishiitg/mcpagent/llm"
@@ -384,10 +385,14 @@ func providerConnectionSetupEnvironment(label string, keys *llm.ProviderAPIKeys,
 	opts := &llmtypes.CallOptions{}
 	llmtypes.WithProviderAccountEnvironment(keys.RuntimeEnvironment)(opts)
 	env = llmtypes.MergeCodingAgentSecretEnvironment(env, opts)
-	for name, value := range map[string]*string{"CLAUDE_CODE_OAUTH_TOKEN": keys.ClaudeCodeOAuthToken, "CODEX_API_KEY": keys.CodexCLI, "CURSOR_API_KEY": keys.CursorCLI, "META_API_KEY": keys.MuseCLI, "GEMINI_API_KEY": keys.AgyCLI} {
+	for name, value := range map[string]*string{"CODEX_API_KEY": keys.CodexCLI, "CURSOR_API_KEY": keys.CursorCLI, "META_API_KEY": keys.MuseCLI, "GEMINI_API_KEY": keys.AgyCLI} {
 		if value != nil && *value != "" {
 			env = append(env, name+"="+*value)
 		}
+	}
+	if keys.ClaudeCodeOAuthToken != nil && *keys.ClaudeCodeOAuthToken != "" {
+		token := *keys.ClaudeCodeOAuthToken
+		env = append(env, claudeauth.CredentialEnvVar(token)+"="+token)
 	}
 	logChildEnv(label, before, env)
 	return env

@@ -722,7 +722,8 @@ func workflowProviderSetupEnvironment(provider string, keys *llm.ProviderAPIKeys
 func serverClaudeSetupEnvironment(keys *llm.ProviderAPIKeys) []string {
 	environment := append(minimalChildEnv(), passthroughChildEnv("CLAUDE_CONFIG_DIR")...)
 	if keys != nil && keys.ClaudeCodeOAuthToken != nil && strings.TrimSpace(*keys.ClaudeCodeOAuthToken) != "" {
-		environment = append(environment, "CLAUDE_CODE_OAUTH_TOKEN="+strings.TrimSpace(*keys.ClaudeCodeOAuthToken))
+		token := strings.TrimSpace(*keys.ClaudeCodeOAuthToken)
+		environment = append(environment, claudeauth.CredentialEnvVar(token)+"="+token)
 	}
 	logChildEnv("provider-setup:claude-code:server", os.Environ(), environment)
 	return environment
