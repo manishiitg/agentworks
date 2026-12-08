@@ -2170,6 +2170,9 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       if (firstMessage && !imported) { pendingSend.current = firstMessage; setProjectRequest({ projectId: created.id, kind: 'start' }) }
       if (imported) {
         openAppProduct({ surface: 'work', id: created.id, agent: imported.conversation_key.split(':chat:')[1] })
+        // The project's agent strip listed its chats before the import finished: list again now so the imported chat
+        // opens at once instead of at the strip's next 15 s refresh (owner, 8 Dec: "took some time but there is no loading").
+        window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId: created.id } }))
         // A new tab loads saved messages only on page load: show the imported history now, as importing inside a
         // project does (owner, 8 Dec: a chat imported with a new project showed only the next message).
         void hydrateTabEvents(imported.session_id, { workspacePath: created.workspacePath, preferChatHistory: true, fallbackToChatHistory: true })
