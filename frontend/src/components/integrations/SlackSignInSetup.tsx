@@ -33,8 +33,8 @@ export function SlackSignInSetup({ ready }: { onSaved?: () => Promise<void>; rea
     <KeyRound aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground"/>
     <div className="min-w-0 flex-1">
       <p className="text-sm font-medium">{isReady ? 'Default Slack sign-in app · Ready' : 'Default Slack sign-in app · Not set up'}</p>
-      <p className="mt-0.5 text-xs text-muted-foreground">The company’s Slack and Google sign-in apps are set up in Company › Sign-in apps.</p>
+      <p className="mt-0.5 text-xs text-muted-foreground">The company’s Slack and Google sign-in apps are set up in Company › Apps.</p>
     </div>
-    <Button type="button" size="sm" variant={isReady ? 'outline' : 'default'} onClick={() => useCompanyPageStore.getState().show('signin')}>Open Sign-in apps</Button>
+    <Button type="button" size="sm" variant={isReady ? 'outline' : 'default'} onClick={() => useCompanyPageStore.getState().show('signin')}>Open Company › Apps</Button>
   </section>
 }

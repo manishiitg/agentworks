@@ -1,0 +1,155 @@
+import { useCallback, useEffect, useState } from 'react'
+import { CheckCircle2, Copy, Search } from 'lucide-react'
+import { Button } from '../../../components/ui/Button'
+import { Input } from '../../../components/ui/Input'
+import { SecretField } from '../../../components/ui/SecretField'
+import ConfirmationDialog from '../../../components/ui/ConfirmationDialog'
+import { companyAppsApi, type AdminCompanyApp, type AdminCompanyApps } from '../../../api/companyApps'
+import { errorText } from './signInApps'
+
+/**
+ * Company › Apps (#6340): an administrator picks the apps the company uses. They show in every project's Connections
+ * list, where each person connects their own account with one click. Apps that need a company OAuth app get its setup
+ * form here; until it is saved, people see "Waiting for your admin". The server decides who may change the list.
+ */
+export function CompanyAppsPanel() {
+  const [data, setData] = useState<AdminCompanyApps | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [adding, setAdding] = useState(false)
+  const [query, setQuery] = useState('')
+  const [open, setOpen] = useState<string | null>(null)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState('')
+  const [removing, setRemoving] = useState<string | null>(null)
+  const load = useCallback(async () => {
+    try { setData(await companyAppsApi.adminList()); setLoadError('') }
+    catch (cause) { setLoadError(errorText(cause, 'Could not load the company’s apps.')) }
+  }, [])
+  useEffect(() => { void load() }, [load])
+
+  const add = async (name: string, needsApp: boolean) => {
+    setBusy(name); setError(''); setNotice('')
+    try {
+      await companyAppsApi.add(name)
+      await load()
+      setNotice(needsApp ? `${name} added. Set up its company app below so people can connect.` : `${name} added. It now shows in every project’s Connections list.`)
+      if (needsApp) setOpen(name)
+    } catch (cause) { setError(errorText(cause, `Could not add ${name}.`)) }
+    finally { setBusy('') }
+  }
+  const remove = async () => {
+    if (!removing) return
+    setBusy(removing); setError('')
+    try {
+      await companyAppsApi.remove(removing)
+      setNotice(`${removing} removed from the company’s apps. Accounts people already connected keep working.`)
+      if (open === removing) setOpen(null)
+      await load()
+    } catch (cause) { setError(errorText(cause, `Could not remove ${removing}.`)) }
+    finally { setBusy(''); setRemoving(null) }
+  }
+
+  const q = query.trim().toLowerCase()
+  const offered = (data?.catalog || []).filter(app => !q || app.name.toLowerCase().includes(q))
+  return <section aria-label="Company apps">
+    {notice && <p role="status" className="mb-4 flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"><CheckCircle2 aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0"/><span>{notice}</span></p>}
+    <div className="flex flex-wrap items-center gap-2">
+      <h2 className="flex-1 text-base font-semibold">Apps</h2>
+      {data && <Button size="sm" variant={adding ? 'outline' : 'default'} onClick={() => { setAdding(!adding); setQuery('') }}>{adding ? 'Done' : 'Add apps'}</Button>}
+    </div>
+    <p className="mb-4 mt-1 text-sm text-muted-foreground">The apps your company uses. They show in every project’s Connections list; each person connects their own account with one click.</p>
+    {loadError && <p role="alert" className="mb-4 text-xs text-destructive">{loadError} <button type="button" className="underline" onClick={() => void load()}>Try again</button></p>}
+    {error && <p role="alert" className="mb-4 text-xs text-destructive">{error}</p>}
+    {!data && !loadError && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
+    {data && adding && <div className="mb-5">
+      <label className="relative mb-3 block">
+        <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground"/>
+        <Input aria-label="Search apps" className="pl-8" placeholder="Search apps" value={query} onChange={event => setQuery(event.target.value)} autoFocus/>
+      </label>
+      {offered.length === 0 ? <p className="text-xs text-muted-foreground">{data.catalog.length ? 'No more apps match.' : 'Every app in the catalog is already on the list.'}</p>
+        : <div className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
+          {offered.map(app => <button key={app.name} type="button" disabled={!!busy} onClick={() => void add(app.name, app.needs_company_app)}
+            className="flex items-center gap-2.5 rounded-lg border border-border bg-card p-2.5 text-left hover:border-primary disabled:opacity-60">
+            <AppMark name={app.name}/>
+            <span className="min-w-0"><span className="block truncate text-sm font-medium">{busy === app.name ? 'Adding…' : app.name}</span>
+              <span className="block text-[11px] text-muted-foreground">{app.needs_company_app ? 'Needs a company app' : 'Ready right away'}</span></span>
+          </button>)}
+        </div>}
+    </div>}
+    {data && data.apps.length === 0 && !adding && <div className="rounded-lg border border-dashed border-border p-6 text-center">
+      <p className="text-sm font-medium">No company apps yet</p>
+      <p className="mb-3 mt-1 text-xs text-muted-foreground">Pick the apps your teams use, such as Linear, Notion or Jira.</p>
+      <Button size="sm" onClick={() => setAdding(true)}>Add apps</Button>
+    </div>}
+    {data && data.apps.length > 0 && <>
+      <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Company apps · {data.apps.length}</p>
+      {data.apps.map(app => <CompanyAppRow key={app.name} app={app} open={open === app.name} redirectURI={data.redirect_uri || ''} busy={busy === app.name}
+        onOpen={() => { setNotice(''); setOpen(app.name) }} onCancel={() => setOpen(null)} onRemove={() => setRemoving(app.name)}
+        onSaved={async () => { setOpen(null); await load(); setNotice(`${app.name} app saved. People can now connect ${app.name} in any project.`) }}/>)}
+    </>}
+    <ConfirmationDialog isOpen={removing !== null} onClose={() => setRemoving(null)} onConfirm={() => void remove()} isLoading={!!removing && busy === removing} loadingText="Removing…"
+      title={`Remove ${removing ?? ''} from the company’s apps?`} confirmText="Remove"
+      message="It stops showing in projects’ Connections lists. Accounts people already connected keep working."/>
+  </section>
+}
+
+function AppMark({ name }: { name: string }) {
+  return <span aria-hidden="true" className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-muted text-xs font-semibold text-foreground">{name.slice(0, 1).toUpperCase()}</span>
+}
+
+function CompanyAppRow({ app, open, redirectURI, busy, onOpen, onCancel, onRemove, onSaved }: {
+  app: AdminCompanyApp; open: boolean; redirectURI: string; busy: boolean
+  onOpen: () => void; onCancel: () => void; onRemove: () => void; onSaved: () => Promise<void>
+}) {
+  const needsSetup = app.needs_company_app && !app.ready
+  const canSetUp = app.needs_company_app && !!app.app_key
+  const line = !app.in_catalog ? 'No longer in this server’s catalog; people can’t connect it.'
+    : !app.needs_company_app ? 'People sign in with their own account. Nothing to set up.'
+      : needsSetup ? 'Needs a company app before people can connect.' : 'Company app set · people sign in with their own account.'
+  return <div data-testid={`company-app-${app.name}`} className={`mb-2.5 rounded-lg border bg-card ${open ? 'border-primary' : 'border-border'}`}>
+    <div className="flex flex-wrap items-center gap-3 p-3.5">
+      <AppMark name={app.name}/>
+      <div className="min-w-[160px] flex-1">
+        <p className="flex flex-wrap items-center gap-2 text-sm font-medium">{app.name}
+          {needsSetup || !app.in_catalog ? <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">Needs setup</span>
+            : <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">Ready</span>}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">{line}</p>
+      </div>
+      {canSetUp && !open && <Button size="sm" variant={needsSetup ? 'default' : 'outline'} onClick={onOpen}>{needsSetup ? 'Set up' : 'Change'}</Button>}
+      <Button size="sm" variant="ghost" className="text-destructive" disabled={busy} onClick={onRemove}>Remove</Button>
+    </div>
+    {open && app.app_key && <AppSetupForm name={app.name} appKey={app.app_key} configured={app.ready} redirectURI={redirectURI} onSaved={onSaved} onCancel={onCancel}/>}
+  </div>
+}
+
+function AppSetupForm({ name, appKey, configured, redirectURI, onSaved, onCancel }: { name: string; appKey: string; configured: boolean; redirectURI: string; onSaved: () => Promise<void>; onCancel: () => void }) {
+  const [clientID, setClientID] = useState('')
+  const [secret, setSecret] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [copied, setCopied] = useState('')
+  const canSave = !busy && !!clientID.trim() && !!secret.trim()
+  const save = async () => {
+    if (!canSave) return
+    setBusy(true); setError('')
+    try { await companyAppsApi.saveApp(appKey, clientID.trim(), secret.trim()); setSecret(''); await onSaved() }
+    catch (cause) { setError(errorText(cause, `Could not save the ${name} app.`)) }
+    finally { setBusy(false) }
+  }
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(redirectURI); setCopied('Copied.') } catch { setCopied('Could not copy. Select the address and copy it.') }
+  }
+  return <form aria-label={`${name} company app`} className="space-y-3 border-t border-border p-3.5 text-sm" onSubmit={event => { event.preventDefault(); void save() }}>
+    <ol className="list-decimal space-y-2 pl-5 text-xs leading-5">
+      <li>Create an OAuth app in {name}’s developer settings and add this redirect address:
+        {redirectURI && <div className="mt-1.5 flex items-start gap-2 rounded-md border border-border p-2"><code className="min-w-0 flex-1 break-all text-xs">{redirectURI}</code><Button type="button" variant="ghost" size="xs" aria-label={`Copy ${name} redirect URL`} onClick={() => void copy()}><Copy aria-hidden="true" className="h-3.5 w-3.5"/>Copy</Button></div>}
+        {copied && <p role="status" className="mt-1 text-[11px] text-muted-foreground">{copied}</p>}</li>
+      <li>Paste the app’s client ID and secret.</li>
+    </ol>
+    <label className="block text-xs font-medium">Client ID<Input aria-label={`${name} client ID`} value={clientID} disabled={busy} onChange={event => setClientID(event.target.value)} autoComplete="off"/></label>
+    <SecretField label="Client secret" value={secret} onChange={setSecret} disabled={busy} placeholder={configured ? 'Saved · enter a new secret to change it' : 'Never shown again after saving'}/>
+    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    <div className="flex flex-wrap items-center gap-3"><Button type="submit" size="sm" disabled={!canSave}>{busy ? 'Saving…' : `Save ${name} app`}</Button><Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button></div>
+  </form>
+}

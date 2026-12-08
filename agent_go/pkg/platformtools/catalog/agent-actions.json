@@ -817,6 +817,24 @@
   },
   {
     "family": "vault",
+    "name": "access_company_apps",
+    "member": "manage_vault_access__company_apps",
+    "description": "List the company's apps that every project offers with one-click Connect, and the catalog apps that can be added.",
+    "source": "manage_vault_access",
+    "source_action": "company_apps",
+    "source_key": "operation"
+  },
+  {
+    "family": "vault",
+    "name": "access_configure_company_app",
+    "member": "manage_vault_access__configure_company_app",
+    "description": "Add a catalog app to the company's apps, or remove it (administrators only).",
+    "source": "manage_vault_access",
+    "source_action": "configure_company_app",
+    "source_key": "operation"
+  },
+  {
+    "family": "vault",
     "name": "access_sign_in_connection",
     "member": "manage_vault_access__sign_in_connection",
     "description": "Start sign-in for a Vault connection and return the real sign-in link.",

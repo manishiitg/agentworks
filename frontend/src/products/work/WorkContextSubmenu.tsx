@@ -4,6 +4,7 @@ import type { DashboardChatTarget } from '../../components/workflow/DashboardEmp
 import { WorkspaceBrowserRow } from '../../components/workspace/WorkspaceBrowserRow'
 import { WorkspaceContextCard, WorkspaceContextGroup as Group, WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
 import { WorkspaceDashboardMenu } from '../../components/workspace/WorkspaceDashboardMenu'
+import { CompanyAppsConnections } from '../../components/integrations/CompanyAppsConnections'
 import { crewFullMenuGroups, type CrewMenuItem } from './crewProjectMenu'
 import type { CrewPanelRow } from './useCrewPanel'
 
@@ -102,6 +103,7 @@ export function WorkContextSubmenu({
       {moreItems.map(item => <Row key={item.id} icon={item.icon} detail={item.detail} onClick={item.onClick}>{item.label}</Row>)}
     </div> : view === 'integrations' ? <div className="space-y-0.5">
       {integrations.map(renderItem)}
+      {integrations.some(item => item.id === 'mcp:connected') && <CompanyAppsConnections workspacePath={workspacePath}/>}
       {setups.length > 0 && <div className="mt-1.5 border-t border-border pt-1.5 space-y-0.5">
         {setups.map(item => <Row key={item.id} icon={item.icon} hint={item.line} detail={<span className="font-medium text-primary">{item.action}</span>} onClick={item.onClick}>{item.title}</Row>)}
       </div>}

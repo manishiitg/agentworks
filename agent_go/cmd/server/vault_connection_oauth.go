@@ -538,6 +538,43 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 		data, _ := json.Marshal(map[string]any{"apps": api.adminSignInApps(), "redirect_uri": api.mcpToolOAuthRedirect(ctx, userID)})
 		return string(data), nil
 	}
+	if operation == "company_apps" {
+		view, err := api.adminCompanyApps()
+		if err != nil {
+			return "", err
+		}
+		view.RedirectURI = api.mcpToolOAuthRedirect(ctx, userID)
+		data, _ := json.Marshal(view)
+		return string(data), nil
+	}
+	if operation == "configure_company_app" {
+		if vaultPersonLevel(userID) != vaultManage {
+			log.Printf("[COMPANY_APPS] event=refused action=configure actor=%s via=chat reason=not_admin", userID)
+			return "", errors.New("Only an administrator can change the company's apps")
+		}
+		var in struct {
+			Name   string `json:"name"`
+			Remove bool   `json:"remove"`
+		}
+		if json.Unmarshal(args, &in) != nil || strings.TrimSpace(in.Name) == "" {
+			return "", errors.New("name the catalog app, for example {\"name\":\"Linear\"}")
+		}
+		if in.Remove {
+			removed, err := removeCompanyApp(userID, in.Name, "chat")
+			if err != nil {
+				return "", err
+			}
+			if !removed {
+				return in.Name + " was not one of the company's apps.", nil
+			}
+			return "Removed " + in.Name + " from the company's apps. Accounts people already connected keep working.", nil
+		}
+		name, err := api.addCompanyApp(userID, in.Name, "chat")
+		if err != nil {
+			return "", err
+		}
+		return "Added " + name + " to the company's apps. It now shows in every project's Connections list with a Connect button; if it needs a company OAuth app, set it up with configure_sign_in_app (company_apps shows app_key).", nil
+	}
 	if operation == "configure_sign_in_app" {
 		var in struct {
 			Key          string `json:"key"`

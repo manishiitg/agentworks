@@ -11,6 +11,7 @@ import { CompanyKeysPanel } from '../../mcp-gateway/CompanyKeysPanel'
 import { BotChatPage, BotsDirectory, useBots } from '../bots/BotsPage'
 import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
 import { SignInAppsPanel } from './SignInAppsPanel'
+import { CompanyAppsPanel } from './CompanyAppsPanel'
 
 const DashboardsPage = lazy(() => import('../../../components/DashboardsPage').then(module => ({ default: module.DashboardsPage })))
 const CostsOverview = lazy(() => import('../../../components/providers/CostsOverview'))
@@ -21,8 +22,9 @@ const TeamsOverviewPage = lazy(() => import('../../../components/workspace/Teams
  * Bots row. Bots, Vault's Company keys, Dashboards and Costs show here; Brain is a full screen with its own chat, so its
  * tab opens it. Vault's tab is the Company keys everyone can read (the server decides who changes them); Manage Vault
  * opens the full Vault screen for the people it admits (admins and Vault readers). Costs is for admins (and project
- * reviewers), the same people the server already shows it to. Sign-in apps (#6306) is for admins: the company's Google
- * and Slack apps everyone connects their own account through; the server's admin check decides, the tab only hides it.
+ * reviewers), the same people the server already shows it to. Apps is for admins: the company's apps every project
+ * offers with one-click Connect (#6340), then the Google and Slack sign-in apps everyone connects their own account
+ * through (#6306); the server's admin check decides, the tab only hides it.
  */
 export default function CompanyPage() {
   const chat = useCompanyPageStore(state => state.chat)
@@ -50,7 +52,7 @@ function CompanyTabs() {
     { id: 'teams', label: 'Teams', icon: <Users aria-hidden="true" className="h-3.5 w-3.5" /> },
     { id: 'dashboards', label: 'Dashboards', icon: <BarChart3 aria-hidden="true" className="h-3.5 w-3.5" /> },
     ...(canSeeCosts ? [{ id: 'costs' as const, label: 'Costs', icon: <DollarSign aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
-    ...(isAdmin ? [{ id: 'signin' as const, label: 'Sign-in apps', icon: <KeyRound aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
+    ...(isAdmin ? [{ id: 'signin' as const, label: 'Apps', icon: <KeyRound aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
   ]
   const current = tabs.some(item => item.id === tab) ? tab : tabs[0].id
   useEffect(() => { if (current !== tab) show(current) }, [current, tab, show])
@@ -80,7 +82,7 @@ function CompanyTabs() {
       </div>}
       {current === 'teams' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><TeamsOverviewPage embedded /></div></Suspense>}
       {current === 'dashboards' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1"><DashboardsPage embedded /></div></Suspense>}
-      {current === 'signin' && <SignInAppsPanel />}
+      {current === 'signin' && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7"><CompanyAppsPanel /><SignInAppsPanel embedded /></div>}
       {current === 'costs' && <Suspense fallback={<Loading />}><div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7"><CostsOverview /></div></Suspense>}
     </div>
   </div>

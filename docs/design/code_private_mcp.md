@@ -352,6 +352,10 @@ the deployment**, and everyone else just clicks Connect.
   removing an app drops the pooled connections that use it.
 - **UI (2026-12-08, #6306):** the Google and Slack apps moved to an admin-only
   **Company › Sign-in apps** tab; a project's Slack panel only links there.
+  The tab became **Company › Apps** (#6340): the company's apps (shown with
+  one-click Connect in every project's Connections list) on top, then the
+  Google and Slack sign-in apps. A company app that needs its own OAuth app is
+  set up inline there; its key is then listed by `/api/admin/mcp-apps` too.
   The original card, for the record:
 - **UI (original):** an admin-only "Sign-in apps" card at the top of a Code's MCPs tab:
   the setup steps, the callback URL to register with a copy button, "Upload

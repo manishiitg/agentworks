@@ -29,7 +29,7 @@ function savedLine(app: SignInApp): string {
  * connects their own account with one click in Settings › Apps. The server decides who may open it, which apps are
  * listed, the redirect URL and Slack's permissions; secrets are never read back. Also from chat: the sign_in_apps tool.
  */
-export function SignInAppsPanel() {
+export function SignInAppsPanel({ embedded = false }: { embedded?: boolean } = {}) {
   const [setup, setSetup] = useState<Setup | null>(null)
   const [loadError, setLoadError] = useState('')
   const [open, setOpen] = useState<Key | null>(null)
@@ -62,7 +62,7 @@ export function SignInAppsPanel() {
     finally { setRemoveBusy(false); setRemoving(null) }
   }
   const none = !!setup && !app('google')?.configured && !app('slack')?.configured
-  return <section aria-label="Sign-in apps" className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
+  return <section aria-label="Sign-in apps" className={embedded ? 'mt-8 border-t border-border pt-6' : 'min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7'}>
     {notice && <p role="status" className="mb-4 flex items-start gap-2 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300"><CheckCircle2 aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0"/><span>{notice}</span></p>}
     <h2 className="text-base font-semibold">Sign-in apps</h2>
     <p className="mb-4 mt-1 text-sm text-muted-foreground">{none ? 'Set these up once. Then everyone connects their own Gmail and Slack with one click, with no files to upload.' : 'Everyone connects their own account through these apps. Each person signs in as themselves; the agent never sees passwords.'}</p>
