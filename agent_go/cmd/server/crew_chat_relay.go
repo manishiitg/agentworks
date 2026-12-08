@@ -439,8 +439,22 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 				return
 			}
 		}
-		writeCrewChatResult(w, api.callCrewMac(r, project, call))
+		started := time.Now()
+		result := api.callCrewMac(r, project, call)
+		if operation == "events" {
+			logCrewMacEventsRead(project, generation, query, result, time.Since(started))
+		}
+		writeCrewChatResult(w, result)
 	})
+}
+
+func logCrewMacEventsRead(project, conversation string, query url.Values, result crewChatResult, elapsed time.Duration) {
+	since := query.Get("since")
+	if since != "0" && elapsed < 500*time.Millisecond {
+		return
+	}
+	log.Printf("[CREW_CHAT_RELAY] event=events_read project=%s conversation=%s since=%q limit=%q view=%q status=%d bytes=%d ms=%d",
+		project, conversation, since, query.Get("limit"), query.Get("view"), result.Status, len(result.Body), elapsed.Milliseconds())
 }
 
 // crewSharedChatAttachmentPath normalizes a chat upload path (uploads/<file>, shared/<user>/<file>, or with a

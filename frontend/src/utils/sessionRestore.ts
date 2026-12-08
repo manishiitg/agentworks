@@ -5,6 +5,7 @@ import { agentApi } from '../services/api'
 import type { PollingEvent } from '../services/api-types'
 import { truncateTabTitle } from './textUtils'
 import { applyLiveInputConfirmations, resolveLiveInputConfirmations, splitLiveInputConfirmations } from './liveInputReceipt'
+import { durableStreamStartCursor } from './forwardCursor'
 import { keepUnechoedProvisionals, pendingQueuedProvisionals } from './clientMessageIdentity'
 import type { LiveInputConfirmationUpdate } from './liveInputReceipt'
 import axios from 'axios'
@@ -102,7 +103,8 @@ async function doRestoreSession(
   // Step 1: Check for existing tab with events already loaded
   const existingTabWithSession = Object.values(chatStore.chatTabs).find(tab => tab.sessionId === sessionId)
   const existingTab = existingTabWithSession
-  const existingEventCount = existingTab ? chatStore.getTabEvents(sessionId).length : 0
+  const existingEvents = existingTab ? chatStore.getTabEvents(sessionId) : []
+  const existingEventCount = existingEvents.length
   if (existingTab) {
     if (existingEventCount > 0) {
       console.log(`${TAG} [${src}] Tab ${existingTab.tabId} already has ${existingEventCount} events, refreshing runtime state`)
@@ -134,9 +136,11 @@ async function doRestoreSession(
 
   // Step 7: Sync runtime state / events
   try {
-    if (existingEventCount > 0) {
-      const currentLastIndex = chatStore.getTabLastEventIndex(sessionId)
-      const runtime = await agentApi.getSessionEvents(sessionId, currentLastIndex, {
+    const resumeCursor = existingEventCount > 0
+      ? durableStreamStartCursor(chatStore.getTabLastEventIndex(sessionId), existingEvents)
+      : 0
+    if (existingEventCount > 0 && resumeCursor > 0) {
+      const runtime = await agentApi.getSessionEvents(sessionId, resumeCursor, {
         durableChat: true,
         workspacePath: options?.workspacePath || existingTab?.metadata?.agentProfileWorkspace,
       })
@@ -156,7 +160,7 @@ async function doRestoreSession(
       if (cursor !== undefined) {
         chatStore.setTabLastEventIndex(sessionId, cursor)
       }
-      console.log(`${TAG} [${src}] Refreshed runtime state for existing tab ${tabId}`)
+      console.log(`${TAG} [${src}] Refreshed runtime state for existing tab ${tabId} from cursor=${resumeCursor}`)
     } else {
       const runtime = await hydrateTabEvents(sessionId, {
         workspacePath: options?.workspacePath || existingTab?.metadata?.agentProfileWorkspace,
