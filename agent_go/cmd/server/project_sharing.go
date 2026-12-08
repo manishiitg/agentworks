@@ -16,11 +16,12 @@ var projectSharingEnabled = func() bool {
 }
 
 // Sharing is three things (#4545): People (co-owners, Users, Teams) work in a project, Bots are agents others use
-// without joining, and the dashboard is shared like a Drive file. The dashboard's audience (the registry's Private flag
-// and RunPeople) opens its pages and their live data only: never the project, its chats, agents or files.
+// without joining, and the dashboard is shared with one of four choices (#6416, dashboard_share.go). The dashboard's
+// audience (the registry's Private flag and RunPeople) opens its pages and their live data only: never the project,
+// its chats, agents or files.
 
 // crewDashboardOpenToCompany says whether anyone at the company with the link may open the dashboards of the project at
-// root (general access "Anyone at the company with the link"): project sharing is on and the owner has not restricted it.
+// root (Share's "Whole company"): project sharing is on and the owner has not restricted it.
 func crewDashboardOpenToCompany(root string) bool {
 	if !projectSharingEnabled() {
 		return false

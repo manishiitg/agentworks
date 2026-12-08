@@ -14,21 +14,34 @@ import (
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
-// Sharing a dashboard (#4545): shared like a Drive file, people added plus general access.
+// Sharing a dashboard (#4545, four choices since #6416): one choice at a time, never a mix.
 //
-//   - Project (Crew): the owner registry's Private flag (anyone at the company with the link) and RunPeople (people
-//     added). They open the dashboard pages and their data only (crewPageAccess), not the project: its People are
-//     co-owners, Users and Teams, and bots are how others ask or use it without joining.
-//   - Goal and Flow: WorkflowAccess.Readers plus RunEveryone, which still give Run use of the Goal or Flow.
+//   - team: only the people who work in the project. A Crew's People are its owner, co-owners, Users and Teams; a
+//     Goal's or Flow's are its owners.
+//   - people: the Team plus people the owner picks from the company.
+//   - company: anyone at the company with the link, signed in.
+//   - public: anyone with the link opens a frozen copy of one page without signing in (dashboard_public_link.go).
 //
-// Nothing becomes visible to more people unless its owner shares it.
+// Storage is unchanged. Project (Crew): the owner registry's Private flag (off = company) and RunPeople (people). They
+// open the dashboard pages and their data only (crewPageAccess), not the project. Goal and Flow: WorkflowAccess.Readers
+// plus RunEveryone, which still give Run use of the Goal or Flow. Public is per page: choosing it keeps the signed-in
+// audience as it is, and choosing any other access turns that page's public copy off. Nothing becomes visible to more
+// people unless its owner shares it.
 
-const runShareAccessDescription = "A dashboard is shared like a Drive file: people added plus general access (restricted or anyone at the company with the link). They open its published pages and the data on them, nothing else: not the project, its chats, agents or files, and no Ask or function buttons. People who work in a project are its co-owners, Users and Teams; to let others ask or use it without joining, share an agent as a bot. For a Goal or Flow, people added also run it and ask it in Run mode."
+const runShareAccessDescription = "Share has four choices, one at a time (access): team (only the people who work in the project: its owner, co-owners, Users and Teams; for a Goal or Flow its owners), people (the Team plus people picked from the company), company (anyone at the company with the link, signed in) or public (anyone with the link opens a frozen copy of one page without signing in; a project on the server, its main owner only). People given a project's dashboard open its published pages and the data on them, nothing else: not the project, its chats, agents or files, and no Ask or function buttons; to let others ask or use a project without joining, share an agent as a bot. For a Goal or Flow, people added also run it and ask it in Run mode."
 
 const (
 	runShareEveryone = "everyone"
 	runSharePeople   = "people"
 	runSharePrivate  = "private"
+)
+
+// The four Share choices, as screens, tools and logs name them.
+const (
+	dashboardAccessTeam    = "team"
+	dashboardAccessPeople  = "people"
+	dashboardAccessCompany = "company"
+	dashboardAccessPublic  = "public"
 )
 
 type runSharePerson struct {
@@ -43,12 +56,20 @@ type runShareAccount struct {
 	Use  string `json:"use"`
 }
 
+// dashboardShareChoice is one of the four choices as the Share window lists it, worded here.
+type dashboardShareChoice struct {
+	Access string `json:"access"`
+	Label  string `json:"label"`
+	Line   string `json:"line"`
+}
+
 type runShareState struct {
 	Accounts []runShareAccount `json:"accounts,omitempty"`
 	Mode     string            `json:"mode"`
-	// Access is the dashboard's general access, worded like a Drive file: restricted (only People and the people added)
-	// or company (anyone at the company with the link). A public copy is each page's public link.
-	Access  string           `json:"access,omitempty"`
+	// Access is the one choice in force for this page: team, people, company or public.
+	Access string `json:"access,omitempty"`
+	// Summary is Access in plain words ("Team + 3 people"), the same as the project's right panel line.
+	Summary string           `json:"summary,omitempty"`
 	People  []runSharePerson `json:"people,omitempty"`
 	Unknown []string         `json:"unknown_emails,omitempty"`
 	// Previous is who had access before this change, so the owner or agent sees exactly who was removed.
@@ -68,29 +89,72 @@ type runShareState struct {
 	// Note says anything the owner should know about what the share did.
 	Note   string            `json:"note,omitempty"`
 	Agents []sharedCrewAgent `json:"agents,omitempty"`
-	// PublicLinks is the main owner's public link control, here while the Crew's Team is off (the Team tab has it otherwise).
-	PublicLinks []dashboardPublicView `json:"public_links,omitempty"`
+	// DashboardID and DashboardTitle name the page this share speaks about: the one named, else the project's main page.
+	DashboardID    string `json:"dashboard_id,omitempty"`
+	DashboardTitle string `json:"dashboard_title,omitempty"`
+	// Choices are the choices the owner may pick here; public only where a public copy can be made.
+	Choices []dashboardShareChoice `json:"choices,omitempty"`
+	// PublicLink is this page's public copy (its address while on, the warning to show before turning it on).
+	PublicLink *dashboardPublicView `json:"public_link,omitempty"`
+	// PublicPages are the project's pages with a public copy on, so an agent sees every page anyone can open.
+	PublicPages []dashboardPublicView `json:"public_pages,omitempty"`
 }
 
-func dashboardGeneralAccess(mode string) string {
-	if mode == runShareEveryone {
-		return "company"
+// dashboardAccessOf is the signed-in choice a stored share mode stands for.
+func dashboardAccessOf(mode string) string {
+	switch mode {
+	case runShareEveryone:
+		return dashboardAccessCompany
+	case runSharePeople:
+		return dashboardAccessPeople
 	}
-	return "restricted"
+	return dashboardAccessTeam
 }
 
-const dashboardShareAccessHint = "Pass access: restricted (with the people to add in emails) or company."
+const dashboardShareAccessHint = "Pass access: team, people (with the people to add in emails), company, or public (one page, by dashboard_id)."
 
-// dashboardShareMode maps share_dashboard's general access to the stored share mode: company is everyone; restricted is
-// the people added (applyRunShare makes it private when none are).
+// dashboardShareMode maps a signed-in choice to the stored share mode (applyRunShare makes people with nobody named team).
 func dashboardShareMode(access string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(access)) {
-	case "company":
-		return runShareEveryone, true
-	case "restricted":
+	switch access {
+	case dashboardAccessTeam:
+		return runSharePrivate, true
+	case dashboardAccessPeople:
 		return runSharePeople, true
+	case dashboardAccessCompany:
+		return runShareEveryone, true
 	}
 	return "", false
+}
+
+// dashboardShareSummary is a choice in the words the Share window and the right panel use.
+func dashboardShareSummary(access string, people int) string {
+	switch access {
+	case dashboardAccessCompany:
+		return "Whole company"
+	case dashboardAccessPublic:
+		return "Anyone with the link"
+	case dashboardAccessPeople:
+		if people > 0 {
+			return fmt.Sprintf("Team + %d %s", people, plural(people, "person", "people"))
+		}
+	}
+	return "Team"
+}
+
+func dashboardShareChoices(kind string, public bool) []dashboardShareChoice {
+	team := "Only the people who work in this project."
+	if kind != "crew" {
+		team = "Only you and the other owners."
+	}
+	choices := []dashboardShareChoice{
+		{dashboardAccessTeam, "Team", team},
+		{dashboardAccessPeople, "Specific people", "The Team plus people you pick from the company."},
+		{dashboardAccessCompany, "Whole company", "Anyone at the company with the link, signed in."},
+	}
+	if public {
+		choices = append(choices, dashboardShareChoice{dashboardAccessPublic, "Anyone with the link", "A frozen copy of this page that anyone can open without signing in. It changes only when you update it."})
+	}
+	return choices
 }
 
 func dashboardShareAction(action string) bool { return action == "share" || action == "share_status" }
@@ -197,7 +261,8 @@ func (api *StreamingAPI) readRunShare(ctx context.Context, claims *UserClaims, t
 	return state, nil
 }
 
-func logDashboardShareRefusal(claims *UserClaims, target dashboardTarget, mode, stage string, err, cause error) {
+// logDashboardShareRefusal logs a refused Share change with the choice asked for (access) and where it stopped.
+func logDashboardShareRefusal(claims *UserClaims, target dashboardTarget, access, stage string, err, cause error) {
 	user := ""
 	if claims != nil {
 		user = sanitizeUserIDForPath(claims.UserID)
@@ -205,7 +270,7 @@ func logDashboardShareRefusal(claims *UserClaims, target dashboardTarget, mode, 
 	if cause == nil {
 		cause = err
 	}
-	log.Printf("[RUN_SHARE] refused user_id=%q kind=%q target=%q root=%q mode=%q stage=%q status=%d cause_status=%d reason=%q", user, target.Kind, target.ID, target.Root, mode, stage, wf.StatusCode(err), wf.StatusCode(cause), cause.Error())
+	log.Printf("[DASHBOARD_SHARE] event=refused user_id=%q kind=%q target=%q root=%q access=%q stage=%q status=%d cause_status=%d reason=%q", user, target.Kind, target.ID, target.Root, access, stage, wf.StatusCode(err), wf.StatusCode(cause), cause.Error())
 }
 
 func (api *StreamingAPI) applyRunShare(ctx context.Context, claims *UserClaims, target dashboardTarget, mode string, emails []string, createDashboard bool, changes ...crewAgentShareChange) (state runShareState, err error) {
@@ -230,7 +295,7 @@ func (api *StreamingAPI) applyRunShare(ctx context.Context, claims *UserClaims, 
 	var cause error
 	defer func() {
 		if err != nil {
-			logDashboardShareRefusal(claims, target, mode, stage, err, cause)
+			logDashboardShareRefusal(claims, target, dashboardAccessOf(mode), stage, err, cause)
 		}
 	}()
 	if mode != runShareEveryone && mode != runSharePeople && mode != runSharePrivate {
@@ -310,7 +375,7 @@ func (api *StreamingAPI) applyRunShareChange(ctx context.Context, claims *UserCl
 		if err := registry.SetAudience(id.Product, id.Folder, mode != runShareEveryone, ids, keys); err != nil {
 			return runShareState{}, dashboardFailure(500, "could not save the sharing choice")
 		}
-		log.Printf("[RUN_SHARE] %s set project %s/%s share=%s", sanitizeUserIDForPath(claims.UserID), id.Product, id.Folder, mode)
+		log.Printf("[DASHBOARD_SHARE] event=set user_id=%s kind=crew project=%s/%s access=%s people=%d unknown=%d", sanitizeUserIDForPath(claims.UserID), id.Product, id.Folder, dashboardAccessOf(mode), len(ids), len(unknown))
 		state, err := api.readRunShare(ctx, claims, target)
 		state.Unknown = unknown
 		return state, err
@@ -344,10 +409,10 @@ func (api *StreamingAPI) applyRunShareChange(ctx context.Context, claims *UserCl
 			manifest.Access.Readers = ids
 		}
 		if err := WriteWorkflowManifest(ctx, target.Root, manifest); err != nil {
-			log.Printf("[RUN_SHARE] save failed kind=%q root=%q mode=%q: %v", target.Kind, target.Root, mode, err)
+			log.Printf("[DASHBOARD_SHARE] event=save_failed kind=%q root=%q access=%q reason=%q", target.Kind, target.Root, dashboardAccessOf(mode), err)
 			return runShareState{}, dashboardFailure(500, "could not save the sharing choice")
 		}
-		log.Printf("[RUN_SHARE] %s set %s %s share=%s", sanitizeUserIDForPath(claims.UserID), target.Kind, target.ID, mode)
+		log.Printf("[DASHBOARD_SHARE] event=set user_id=%s kind=%s project=%s access=%s people=%d unknown=%d", sanitizeUserIDForPath(claims.UserID), target.Kind, target.ID, dashboardAccessOf(mode), len(manifest.Access.Readers), len(unknown))
 		state, err := api.readRunShare(ctx, claims, target)
 		state.Unknown = unknown
 		return state, err
@@ -371,26 +436,64 @@ func unknownSuffix(unknown []string) string {
 	return fmt.Sprintf(" (no account: %s)", strings.Join(unknown, ", "))
 }
 
-func (api *StreamingAPI) handleDashboardShare(w http.ResponseWriter, r *http.Request, claims *UserClaims, target dashboardTarget, action, mode string, emails []string, createDashboard bool, changes ...crewAgentShareChange) {
+// dashboardShareRequest is one Share read or change: the choice (access), the people for people, and the page it is about
+// (a dashboard_id or its document path; empty is the project's main page). PeopleOnly is the Team panel's people level,
+// which changes the signed-in audience and leaves every public page as it is.
+type dashboardShareRequest struct {
+	Access, Page    string
+	Emails          []string
+	CreateDashboard bool
+	PeopleOnly      bool
+	Changes         []crewAgentShareChange
+}
+
+// handleDashboardShare reads (share_status) or sets (share) who can open a project's dashboards: one of the four choices.
+func (api *StreamingAPI) handleDashboardShare(w http.ResponseWriter, r *http.Request, claims *UserClaims, target dashboardTarget, action string, in dashboardShareRequest) {
+	ctx := r.Context()
+	access, page, emails, changes := in.Access, in.Page, in.Emails, in.Changes
 	var (
 		state runShareState
 		err   error
 	)
+	access = strings.ToLower(strings.TrimSpace(access))
 	// A Mac Crew's empty twin is used only by its owner from the phone; sharing needs the Crew on the server (C3, PLAT-856-509).
 	macTwin := crewRelayTwin(target.ID)
-	if action == "share" && macTwin {
-		externalError(w, 409, "mac_crew", macCrewShareBlocked)
-		return
-	}
 	if action == "share" {
-		if !dashboardAuthoringAllowed(claims, &target) {
-			logDashboardShareRefusal(claims, target, mode, "authoring_scope", dashboardFailure(403, "sharing requires owner and project authoring consent"), nil)
+		mode, known := dashboardShareMode(access)
+		// No access with an agent switch keeps who can open it (applyRunShare).
+		agentOnly := access == "" && len(changes) > 0 && changes[0].changesAgents()
+		switch {
+		case macTwin:
+			logDashboardShareRefusal(claims, target, access, "mac_crew", dashboardFailure(409, "project lives on a Mac"), nil)
+			externalError(w, 409, "mac_crew", macCrewShareBlocked)
+			return
+		case !known && access != dashboardAccessPublic && !agentOnly:
+			logDashboardShareRefusal(claims, target, access, "access", dashboardFailure(400, "unknown access"), nil)
+			externalError(w, 400, "invalid_arguments", dashboardShareAccessHint)
+			return
+		case !dashboardAuthoringAllowed(claims, &target):
+			logDashboardShareRefusal(claims, target, access, "authoring_scope", dashboardFailure(403, "sharing requires owner and project authoring consent"), nil)
 			externalError(w, 403, "insufficient_scope", "Sharing needs the project's owner and existing authoring consent for this project.")
 			return
 		}
-		state, err = api.applyRunShare(r.Context(), claims, target, mode, emails, createDashboard, changes...)
+		if access == dashboardAccessPublic {
+			var id string
+			if id, err = api.shareDashboardPublic(ctx, claims, target, page); err != nil {
+				logDashboardShareRefusal(claims, target, access, "public", err, nil)
+			} else {
+				log.Printf("[DASHBOARD_SHARE] event=set user_id=%s kind=%s project=%s access=public dashboard=%s", sanitizeUserIDForPath(claims.UserID), target.Kind, target.ID, id)
+				page = id
+				state, err = api.readRunShare(ctx, claims, target)
+			}
+		} else {
+			state, err = api.applyRunShare(ctx, claims, target, mode, emails, in.CreateDashboard, changes...)
+			// Choosing another access for a public page turns its public copy off: one choice at a time.
+			if err == nil && !agentOnly && !in.PeopleOnly {
+				err = endDashboardPublicCopy(ctx, claims, target, page, access)
+			}
+		}
 	} else {
-		state, err = api.readRunShare(r.Context(), claims, target)
+		state, err = api.readRunShare(ctx, claims, target)
 	}
 	if err != nil {
 		if state.NeedsDashboard {
@@ -408,17 +511,45 @@ func (api *StreamingAPI) handleDashboardShare(w http.ResponseWriter, r *http.Req
 		dashboardError(w, err)
 		return
 	}
-	state.Owner = api.dashboardShareOwner(r.Context(), claims, target)
-	state.Access = dashboardGeneralAccess(state.Mode)
+	state.Owner = api.dashboardShareOwner(ctx, claims, target)
+	state.Access = dashboardAccessOf(state.Mode)
 	state.PagesOnly = target.Kind == "crew"
 	state.HasOwners = target.Kind != "crew" || crewLivesOnServer(target.ID)
 	state.CanShare = state.Owner && dashboardAuthoringAllowed(claims, &target) && !macTwin
 	if macTwin {
 		state.ShareBlocked = macCrewShareBlocked
 	}
-	if state.CanShare {
-		state.PublicLinks = dashboardPublicShareViews(r.Context(), claims, target)
+	publicOK := false
+	if target.Kind == "crew" {
+		chosen, published := dashboardSharePages(ctx, target.Root, page)
+		records := dashboardPublicRecords(target.Root)
+		if chosen != nil {
+			state.DashboardID, state.DashboardTitle = chosen.ID, chosen.Title
+			if _, on := records[chosen.ID]; on {
+				state.Access = dashboardAccessPublic
+			}
+		}
+		publicOK = state.CanShare && chosen != nil && publicBaseURL() != "" && !dashboardPublicMacCrewBlocked(target.ID) && dashboardPublicMainOwner(ctx, claims, target)
+		if publicOK {
+			var record *dashboardPublicRecord
+			if found, on := records[chosen.ID]; on {
+				record = &found
+			}
+			view := dashboardPublicViewOf(chosen.ID, chosen.Title, chosen.Artifact, record)
+			state.PublicLink = &view
+			for _, d := range published {
+				if found, on := records[d.ID]; on {
+					state.PublicPages = append(state.PublicPages, dashboardPublicViewOf(d.ID, d.Title, d.Artifact, &found))
+				}
+			}
+		}
 	}
+	state.Summary = dashboardShareSummary(state.Access, len(state.People))
+	if state.CanShare {
+		state.Choices = dashboardShareChoices(target.Kind, publicOK)
+	}
+	// The Share window polls this; log what it shows only when it changes.
+	logOnChange("dashboard_share:"+sanitizeUserIDForPath(claims.UserID)+":"+target.Root+":"+state.DashboardID, "[DASHBOARD_SHARE] event=state user_id=%s kind=%s project=%s dashboard=%s access=%s people=%d public_pages=%d can_share=%t", sanitizeUserIDForPath(claims.UserID), target.Kind, target.ID, state.DashboardID, state.Access, len(state.People), len(state.PublicPages), state.CanShare)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(state)
 }

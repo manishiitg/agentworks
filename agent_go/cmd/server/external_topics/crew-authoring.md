@@ -28,7 +28,7 @@ sharing never exposes secret values or unrelated private chats.
 Read `panel-access` and its Sharing and Team references before changing access.
 On the server, sharing is three things: People who work in the project (`crew_owners`),
 bots, its agents others use without joining with the functions the maker ticks (`bots`),
-and the dashboard, shared by its link (`share_dashboard`). On a Mac, Share separates the
+and the dashboard, shared with one choice: Team, Specific people, Whole company or Anyone with the link (`share_dashboard`). On a Mac, Share separates the
 Team, sharing agents, Slack and dashboards; people have the **Works with me** or
 **Dashboards only** level. Agent Ask,
 change permission and chat visibility are separate settings; Actions form one

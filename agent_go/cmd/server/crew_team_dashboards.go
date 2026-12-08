@@ -18,29 +18,11 @@ type crewTeamDashboard struct {
 	Motion   bool   `json:"motion,omitempty"`
 	// UpdatedAt is when the page last changed (Unix seconds), from the dashboard list.
 	UpdatedAt int64 `json:"updated_at,omitempty"`
-	// PublicLink is for the Crew's owner only; teammates see the same rows without it.
-	PublicLink *dashboardPublicView `json:"public_link,omitempty"`
 }
 
-// crewTeamDashboardRows lists the Crew's published dashboards, artifacts and motion for the
-// Dashboards tab: one read, one set of rows. The public link is the owner's, on a Crew that can have one.
-func (api *StreamingAPI) crewTeamDashboardRows(w http.ResponseWriter, r *http.Request, t crewTeam, root string, canShare bool) ([]crewTeamDashboard, bool) {
-	rows, errStatus, errCode, errMsg := api.fetchCrewTeamDashboardRows(r, t, root, canShare)
-	if errStatus != 0 {
-		externalError(w, errStatus, errCode, errMsg)
-		return nil, false
-	}
-	if errCode == "canceled" {
-		return nil, false
-	}
-	return rows, true
-}
-
-func (api *StreamingAPI) fetchCrewTeamDashboardRows(r *http.Request, t crewTeam, root string, canShare bool) ([]crewTeamDashboard, int, string, string) {
-	links := map[string]dashboardPublicRecord{}
-	if canShare {
-		links = dashboardPublicRecords(root)
-	}
+// fetchCrewTeamDashboardRows lists the Crew's published dashboards, artifacts and motion for the Dashboards tab: one
+// read, one set of rows. A page's public link is Share's "Anyone with the link" (#6416).
+func (api *StreamingAPI) fetchCrewTeamDashboardRows(r *http.Request, t crewTeam, root string) ([]crewTeamDashboard, int, string, string) {
 	rows := []crewTeamDashboard{}
 	for offset := 0; root != ""; {
 		var page struct {
@@ -78,17 +60,6 @@ func (api *StreamingAPI) fetchCrewTeamDashboardRows(r *http.Request, t crewTeam,
 
 		for _, d := range page.Dashboards {
 			row := crewTeamDashboard{ID: d.ID, Title: d.Title, Path: d.DocumentPath, Artifact: d.Artifact, Motion: d.Motion, UpdatedAt: d.UpdatedAt}
-			if canShare && d.Managed {
-				var record *dashboardPublicRecord
-				if found, ok := links[d.ID]; ok {
-					record = &found
-				}
-				view := dashboardPublicViewOf(d.ID, d.Title, d.Artifact, record)
-				if dashboardPublicMacCrewBlocked(t.ProjectID) {
-					view.Dialog, view.Blocked = nil, dashboardPublicMacCrew
-				}
-				row.PublicLink = &view
-			}
 			rows = append(rows, row)
 		}
 		if !page.HasMore || len(page.Dashboards) == 0 {
@@ -100,7 +71,7 @@ func (api *StreamingAPI) fetchCrewTeamDashboardRows(r *http.Request, t crewTeam,
 }
 
 // handleCrewTeamDashboardAction is POST /crew-teams/{project}/dashboards/action: the Artifacts page's buttons for one
-// page (public_link with mode, link, delete, undelete), through the Team's own route so the Mac app reaches a server
+// page (link, delete, undelete, the Team copy), through the Team's own route so the Mac app reaches a server
 // Crew's. The dashboard tool decides who may do each, the same as from chat or MCP.
 func (api *StreamingAPI) handleCrewTeamDashboardAction(w http.ResponseWriter, r *http.Request) {
 	t, claims, ok := crewTeamForTab(w, r, false)
@@ -118,8 +89,6 @@ func (api *StreamingAPI) handleCrewTeamDashboardAction(w http.ResponseWriter, r 
 	}
 	body := map[string]any{"workspace": crewProjectRootByID(t.ProjectID), "dashboard_id": args.DashboardID}
 	switch args.Action {
-	case dashboardPublicAction:
-		body["action"], body["mode"] = dashboardPublicAction, args.Mode
 	case "link", "delete", "undelete":
 		body["action"] = args.Action
 	case dashboardTeamAction:

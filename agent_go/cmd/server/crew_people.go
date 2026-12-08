@@ -370,12 +370,12 @@ func (api *StreamingAPI) changeCrewPerson(w http.ResponseWriter, r *http.Request
 			dashboardError(w, err)
 			return false
 		}
-		mode := runSharePeople
+		access := dashboardAccessPeople
 		if len(emails) == 0 {
-			mode = runSharePrivate
+			access = dashboardAccessTeam
 		}
 		return run(w, func(rec http.ResponseWriter, req *http.Request) {
-			api.handleDashboardShare(rec, req, claims, target, "share", mode, emails, in.CreateDashboard)
+			api.handleDashboardShare(rec, req, claims, target, "share", dashboardShareRequest{Access: access, Emails: emails, CreateDashboard: in.CreateDashboard, PeopleOnly: true})
 		})
 	}
 	without := slices.DeleteFunc(slices.Clone(named), func(id string) bool { return id == person })
@@ -458,12 +458,12 @@ func (api *StreamingAPI) changeCrewEveryone(w http.ResponseWriter, r *http.Reque
 		dashboardError(w, err)
 		return
 	}
-	mode := runShareEveryone
+	access := dashboardAccessCompany
 	if level == crewPeopleNone {
-		mode = runSharePrivate
+		access = dashboardAccessTeam
 	}
 	if !crewPeopleRunShare(w, r, func(rec http.ResponseWriter, req *http.Request) {
-		api.handleDashboardShare(rec, req, claims, target, "share", mode, nil, in.CreateDashboard)
+		api.handleDashboardShare(rec, req, claims, target, "share", dashboardShareRequest{Access: access, CreateDashboard: in.CreateDashboard, PeopleOnly: true})
 	}) {
 		return
 	}

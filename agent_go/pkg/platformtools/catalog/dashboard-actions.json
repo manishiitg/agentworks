@@ -76,12 +76,6 @@
   },
   {
     "family": "dashboard",
-    "name": "public_link",
-    "member": "set_dashboard_public_link",
-    "description": "Turn a frozen no-sign-in copy of one published dashboard on, update it, turn it off or read its state."
-  },
-  {
-    "family": "dashboard",
     "name": "publish",
     "member": "publish_dashboard",
     "description": "Publish the expected draft revision to its live URL."
@@ -102,12 +96,12 @@
     "family": "share",
     "name": "get",
     "member": "get_dashboard_share",
-    "description": "Inspect who the dashboard is shared with: general access and the people added."
+    "description": "Inspect who can open the dashboard: team, people, company or public, the people added and the public pages."
   },
   {
     "family": "share",
     "name": "set",
     "member": "share_dashboard",
-    "description": "Set the owner's chosen general access (restricted or company) and people added, preserving people they did not ask to remove."
+    "description": "Set the owner's one choice: team, people (with emails), company, or public for one page; keep people they did not ask to remove."
   }
 ]

@@ -64,7 +64,7 @@ func TestLiveDefaultDashboardTracksOnlyCallablePublishedFunctions(t *testing.T) 
 				}
 				return result
 			}
-			op("share", map[string]any{"mode": "everyone", "create_dashboard": true})
+			op("share", map[string]any{"access": "company", "create_dashboard": true})
 			created := op("get", nil)
 			// Seed historical platform output through the same workspace writer
 			// as automatic creation, without the authored-page HTML validator.
@@ -187,7 +187,7 @@ func TestLiveDefaultDashboardTracksOnlyCallablePublishedFunctions(t *testing.T) 
 			if status, out := view(reader); status != 200 || out["live_page"] != nil {
 				t.Fatalf("custom browser view must keep its pinned source: %d %v", status, out)
 			}
-			op("share", map[string]any{"mode": "private"})
+			op("share", map[string]any{"access": "team"})
 			stopCrewBotForTest(t, externalCommandCrewRoot)
 			if status, _ := view(reader); status != http.StatusNotFound {
 				t.Fatalf("revoked browser view remained available: %d", status)

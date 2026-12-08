@@ -13,11 +13,12 @@ Sharing is three separate things; the right menu shows them as **People**, **Bot
   setup (locked files). Use `crew_owners` and read `references/owners/SKILL.md`.
 - **Bots** are its agents that others *use* without joining, each in their own private chat, with the functions the
   maker ticks. Use `bots` and read `references/bots/SKILL.md`.
-- **Dashboard** is shared by its link, like a Drive file: people added plus general access (`share_dashboard` with
-  `access` restricted or company, and `emails`; a public copy for anyone with the link is the main owner's
-  `set_dashboard_public_link`). Someone with only the dashboard opens its pages and their data, never the project,
-  its chats, agents or files, and gets no Ask or function buttons. To let people ask or use the project without
-  joining, share an agent as a bot.
+- **Dashboard** Share is one choice of four (`share_dashboard`, `access`): **Team** (`team`, only People: the
+  default), **Specific people** (`people`, the Team plus the people in `emails`), **Whole company** (`company`,
+  anyone at the company with the link) or **Anyone with the link** (`public`, a frozen copy of one page, no sign-in;
+  the main owner's, per page by `dashboard_id`). Someone with only the dashboard opens its pages and their data,
+  never the project, its chats, agents or files, and gets no Ask or function buttons. To let people ask or use the
+  project without joining, share an agent as a bot.
 
 ## A project on a Mac
 

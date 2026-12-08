@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link2, Share as ShareIcon, Users, X } from 'lucide-react'
+import { Link2, Loader2, Share as ShareIcon, Users, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import api from '../../services/api'
 import { WORKFLOW_REPORT_REFRESH_EVENT } from './reportRefreshEvent'
@@ -10,18 +10,30 @@ import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIden
 import { folderConnection } from '../../utils/remoteSessions'
 import { OnlineOnlyNote } from '../../products/work/useMacCrew'
 import { WorkspaceContextRow as Row } from '../workspace/WorkspaceContextCard'
-import { PublicLinkControl, type PublicLink } from './PublicLinkControl'
+import ModalPortal from '../ui/ModalPortal'
+import { Button } from '../ui/Button'
 import { ProjectTeamAgents, type ProjectTeamAgent } from './ProjectTeamAgents'
 
 type Person = { id: string; email?: string; username?: string }
 /** One account from GET /api/users/directory. */
 type DirectoryUser = { id: string; username?: string; email?: string }
+/** Share's four choices, one at a time (#6416). The server lists the ones the owner may pick, worded there. */
+type Access = 'team' | 'people' | 'company' | 'public'
+type ShareChoice = { access: Access; label: string; line: string }
+/** This page's public copy, worded by the server (dashboard_public_link.go); this only shows it. */
+type PublicLink = {
+  dashboard_id: string; title?: string; on: boolean; url?: string; line?: string; copy_label?: string; update_label?: string
+  dialog?: { title: string; body: string; warning: string; note: string; cancel: string; confirm: string }
+}
 type ShareState = {
-  mode: 'everyone' | 'people' | 'private'; people?: Person[]; can_share: boolean; share_blocked?: string; needs_dashboard?: boolean
+  access?: Access; summary?: string; people?: Person[]; can_share: boolean; share_blocked?: string; needs_dashboard?: boolean
   /** Goals and Flows keep an owner list; a Crew's builders are its Team. */
   has_owners?: boolean
   accounts?: { kind: string; name: string; use: string }[]
-  public_links?: PublicLink[]
+  /** The page this share is about: the open one, else the project's main page. */
+  dashboard_id?: string
+  choices?: ShareChoice[]
+  public_link?: PublicLink
   /** A project's dashboard opens its pages only; a Goal's or Flow's share still lets people run and ask it. */
   pages_only?: boolean
 }
@@ -32,8 +44,6 @@ type ProjectUser = Person & { locked_paths?: string[] }
 type ProjectTeam = { team_id: string; name: string; owner: string; people: number; can_remove: boolean; agents?: ProjectTeamAgent[]; members?: { id: string; name: string }[]; new_agents?: 'only_me' | 'whole_team'; project_id?: string }
 type OwnersState = { owner?: Person; co_owners: Person[]; can_manage: boolean; users?: ProjectUser[]; always_locked?: string[]; teams?: ProjectTeam[]; team_choices?: ProjectTeam[] }
 const who = (person: Person) => person.email || person.username || person.id
-// General access, worded like a Drive file (owner, 28 Nov, #4545).
-const audience = (state: ShareState) => state.mode === 'everyone' ? 'Anyone at the company' : state.mode === 'people' ? `${state.people?.length || 0} ${state.people?.length === 1 ? 'person' : 'people'} added` : 'Restricted'
 const errorText = (cause: unknown, fallback: string) => {
   const data = (cause as { response?: { data?: { error?: { message?: string } | string; message?: string } } })?.response?.data
   return (typeof data?.error === 'string' ? data.error : data?.error?.message) || data?.message || fallback
@@ -66,7 +76,11 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
   const [attempt, setAttempt] = useState(0)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
-  const [pendingShare, setPendingShare] = useState<{ scope: string; mode: ShareState['mode']; emails?: string[] }>()
+  const [pendingShare, setPendingShare] = useState<{ scope: string; access: Access; emails?: string[] }>()
+  // Specific people chosen before anyone is picked: the list shows; nothing is saved until a person is added.
+  const [picking, setPicking] = useState<string>()
+  const [askingPublic, setAskingPublic] = useState(false)
+  const [copied, setCopied] = useState(false)
   const confirmation = pendingShare?.scope === scope ? pendingShare : undefined
   const trigger = useRef<HTMLButtonElement>(null)
   const isPanel = variant === 'panel'
@@ -76,11 +90,11 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
     const identity = captureChatIdentity()
     let disposed = false
     setSnapshot(null); setError('')
-    void api.post<ShareState>('/api/dashboards', { workspace: workspacePath, action: 'share_status' })
+    void api.post<ShareState>('/api/dashboards', { workspace: workspacePath, action: 'share_status', ...(documentPath ? { document_path: documentPath } : {}) })
       .then(({ data }) => { if (!disposed && isChatIdentityCurrent(identity)) setSnapshot({ scope, state: data }) })
       .catch(() => { if (!disposed && isChatIdentityCurrent(identity)) setError('Could not load access. Try again.') })
     return () => { disposed = true }
-  }, [workspacePath, user, server, scope, streaming, attempt])
+  }, [workspacePath, documentPath, user, server, scope, streaming, attempt])
   useEffect(() => {
     if (!expanded || !state?.can_share || !state.has_owners) return
     const identity = captureChatIdentity()
@@ -111,22 +125,23 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
   }, [open, close])
   if (!state) return isPanel ? <div className="text-sm">{error ? <p role="alert">{error} <button type="button" className="underline" onClick={() => setAttempt(n => n + 1)}>Try again</button></p> : <p role="status" className="text-muted-foreground">Loading access…</p>}</div> : null
   if (!state.can_share) return isPanel ? <p className="text-sm text-muted-foreground">{state.share_blocked || 'Ask a project owner to change access.'}</p> : null
-  if (variant === 'row') return <Row icon={Users} detail={audience(state)} onClick={() => onOpen?.()}>{label}</Row>
+  if (variant === 'row') return <Row icon={Users} detail={state.summary || ''} onClick={() => onOpen?.()}>{label}</Row>
   const emails = (state.people || []).map(person => person.email).filter((value): value is string => !!value)
-  /** The server decides: it takes the mode and the full list of people and answers with the saved state. */
-  const putShare = async (next: ShareState['mode'], list?: string[], createDashboard = false) => {
+  /** The server decides: it takes the one choice (and the full list of people) and answers with the saved state. */
+  const putShare = async (next: Access, list?: string[], createDashboard = false) => {
     if (useAuthStore.getState().user?.id !== user || useWorkspaceConnectionStore.getState().activeWorkspaceId !== server) return
     const identity = captureChatIdentity()
+    const page = state.dashboard_id ? { dashboard_id: state.dashboard_id } : documentPath ? { document_path: documentPath } : {}
     try {
-      const { data } = await api.post<ShareState & { unknown_emails?: string[] }>('/api/dashboards', { workspace: workspacePath, action: 'share', mode: next, ...(list ? { emails: list } : {}), ...(createDashboard ? { create_dashboard: true } : {}) })
+      const { data } = await api.post<ShareState & { unknown_emails?: string[] }>('/api/dashboards', { workspace: workspacePath, action: 'share', access: next, ...page, ...(list ? { emails: list } : {}), ...(createDashboard ? { create_dashboard: true } : {}) })
       if (!isChatIdentityCurrent(identity)) return
-      setSnapshot({ scope, state: data }); setPendingShare(undefined)
+      setSnapshot({ scope, state: data }); setPendingShare(undefined); setPicking(undefined)
       if (createDashboard) window.dispatchEvent(new CustomEvent(WORKFLOW_REPORT_REFRESH_EVENT, { detail: { workspacePath } }))
       if (data.unknown_emails?.length) setNotice(`No account for ${data.unknown_emails.join(', ')}.`)
     } catch (cause) {
       if (!isChatIdentityCurrent(identity)) return
       if ((cause as { response?: { data?: { dashboard_required?: boolean } } })?.response?.data?.dashboard_required === true) {
-        setPendingShare({ scope, mode: next, emails: list }); return
+        setPendingShare({ scope, access: next, emails: list }); return
       }
       throw cause
     }
@@ -148,15 +163,32 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
       setNotice('Link copied. People still need access to open it.')
     } catch (cause) { setError(errorText(cause, 'Could not copy the link.')) }
   }
-  // Shared like a Drive file (owner, 28 Nov, #4545): people you add, plus general access (Restricted or anyone at the
-  // company with the link); a dashboard's public link is "anyone with the link". The server stores an empty named list as
-  // private. Owner changes use the same server operation as chat.
-  const companyWide = state.mode === 'everyone'
+  // One choice of four (owner, 8 Dec, #6416): Team, Specific people, Whole company or Anyone with the link. The server
+  // stores an empty people list as Team. Owner changes use the same server operation as chat.
+  const selected = picking === scope ? 'people' : state.access || 'team'
   const shareList = (list: string[]) => putShare('people', list)
+  const choose = (next: Access) => {
+    setError(''); setNotice('')
+    if (next === selected) return
+    setPicking(undefined)
+    if (next === (state.access || 'team')) return
+    if (next === 'public') { setAskingPublic(true); return }
+    if (next === 'people') {
+      if (emails.length) void run(() => shareList(emails))
+      else setPicking(scope)
+      return
+    }
+    void run(() => putShare(next))
+  }
+  const copyPublic = async () => {
+    if (!state.public_link?.url) return
+    try { await navigator.clipboard.writeText(state.public_link.url); setCopied(true); window.setTimeout(() => setCopied(false), 1500) } catch { setError('Could not copy the link.') }
+  }
+  const publicDialog = state.public_link?.dialog
   const addOwner = (value: string) => {
     void run(async () => {
       await changeOwners('owner_add', value)
-      const { data } = await api.post<ShareState>('/api/dashboards', { workspace: workspacePath, action: 'share_status' })
+      const { data } = await api.post<ShareState>('/api/dashboards', { workspace: workspacePath, action: 'share_status', ...(documentPath ? { document_path: documentPath } : {}) })
       setSnapshot({ scope, state: data })
     })
   }
@@ -194,41 +226,53 @@ export function ShareDashboardButton({ workspacePath, documentPath, label = 'Sha
   }
   const peopleContent = <div className="space-y-6 text-sm">
     {!coOwnersOnly && <><OnlineOnlyNote projectId={crewProjectId} />
-    <section aria-label="People with access" className="space-y-3">
+    <section aria-label="Who can open it" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold">People with access</h3>
+        <h3 className="font-semibold">Who can open it</h3>
         <button type="button" onClick={() => void copyLink()} className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs hover:bg-muted"><Link2 aria-hidden="true" className="h-3.5 w-3.5" />Copy link</button>
       </div>
-      {companyWide ? <p className="text-xs text-muted-foreground">Everyone at the company can open it, so there is nobody to add.</p> : <>
-        {!!state.people?.length && <ul aria-label="People with access" className="space-y-2">
+      <div role="radiogroup" aria-label="Who can open it" className="space-y-1.5">
+        {(state.choices || []).map(choice => <label key={choice.access} className={`flex cursor-pointer items-start gap-2.5 rounded-md border p-2.5 ${selected === choice.access ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted'}`}>
+          <input type="radio" name={`share-${scope}`} value={choice.access} checked={selected === choice.access} disabled={busy} onChange={() => choose(choice.access)} className="mt-0.5 accent-primary" />
+          <span className="min-w-0"><span className="block font-medium">{choice.label}</span><span className="block text-xs text-muted-foreground">{choice.line}</span></span>
+        </label>)}
+      </div>
+      {selected === 'people' && <div className="space-y-2">
+        {!!state.people?.length && <ul aria-label="People added" className="space-y-2">
           {state.people.map(person => <li key={person.id} className="flex min-w-0 items-center gap-2">{avatar(person)}<span className="min-w-0 flex-1 truncate" title={who(person)}>{who(person)}</span>{removeButton(person, value => shareList(emails.filter(item => item !== value)))}</li>)}
         </ul>}
         {personPicker(taken, addPerson, 'Add people')}
-      </>}
+      </div>}
+      {selected === 'public' && state.public_link?.on && state.public_link.url && <div className="space-y-1 text-xs">
+        <div className="flex items-center gap-2">
+          <span title={state.public_link.url} className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1 font-mono text-[11px]">{state.public_link.url}</span>
+          <button type="button" onClick={() => void copyPublic()} className="shrink-0 rounded-full border border-border px-2.5 py-0.5 hover:bg-muted">{copied ? '✓' : state.public_link.copy_label}</button>
+        </div>
+        {state.public_link.line && <p className="text-muted-foreground">{state.public_link.line} <button type="button" disabled={busy} onClick={() => void run(() => putShare('public'))} className="text-primary underline disabled:opacity-50">{state.public_link.update_label}</button>{busy && <Loader2 aria-label="Saving" className="ml-1 inline h-3 w-3 animate-spin" />}</p>}
+      </div>}
+      <p className="text-xs text-muted-foreground">{state.pages_only ? 'They see the page only, not the project or its chats and files. To let people ask it, share an agent as a bot.' : 'They can also run it and ask it.'}</p>
     </section>
-    <section aria-label="General access" className="space-y-2">
-      <h3 className="font-semibold">General access</h3>
-      <select aria-label="General access" value={companyWide ? 'company' : 'restricted'} disabled={busy}
-        onChange={event => void run(() => event.target.value === 'company' ? putShare('everyone') : shareList([]))}
-        className="h-9 w-full rounded-md border border-border bg-background px-2 text-sm">
-        <option value="restricted">Restricted: only people added</option>
-        <option value="company">Anyone at the company with the link</option>
-      </select>
-      <p className="text-xs text-muted-foreground">{companyWide ? 'Anyone at the company signs in and sees the live page.' : state.has_owners ? 'Only people added, co-owners and Users can open it.' : 'Only people added and its Team can open it.'} {state.pages_only ? 'They see the page only, not the project or its chats and files. To let people ask it, share an agent as a bot.' : 'They can also run it and ask it.'}</p>
-    </section>
-    {!!state.public_links?.length && <section aria-label="Anyone with the link" className="space-y-3 border-t border-border pt-4">
-      <div><h3 className="font-semibold">Anyone with the link, no sign-in</h3><p className="text-xs text-muted-foreground">A frozen copy of a dashboard that anyone can open. It changes only when you update it.</p></div>
-      {state.public_links.map(link => <div key={link.dashboard_id} className="space-y-1">
-        <p className="truncate font-medium">{link.title}</p>
-        <PublicLinkControl link={link} change={async mode => (await api.post<PublicLink>('/api/dashboards', { workspace: workspacePath, action: 'public_link', mode, dashboard_id: link.dashboard_id })).data} />
-      </div>)}
-    </section>}
+    {askingPublic && publicDialog && <ModalPortal>
+      <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-overlay/50 p-4" onClick={() => { if (!busy) setAskingPublic(false) }}>
+        <div role="dialog" aria-modal="true" aria-label={publicDialog.title} onClick={event => event.stopPropagation()} className="w-full max-w-md space-y-3 rounded-xl border border-border bg-card p-5 text-sm shadow-md">
+          <h3 className="text-[15px] font-semibold">{publicDialog.title}</h3>
+          <p>{publicDialog.body}</p>
+          <p className="rounded-lg bg-amber-500/10 px-3 py-2 text-[13px]">{publicDialog.warning}</p>
+          <p className="text-xs text-muted-foreground">{publicDialog.note}</p>
+          {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => setAskingPublic(false)}>{publicDialog.cancel}</Button>
+            <Button size="sm" disabled={busy} onClick={() => void run(async () => { await putShare('public'); setAskingPublic(false) })}>{busy && <Loader2 aria-label="Saving" className="animate-spin" />}{publicDialog.confirm}</Button>
+          </div>
+        </div>
+      </div>
+    </ModalPortal>}
     {confirmation && <section role="region" aria-label="Create a dashboard to share" className="space-y-3 rounded-lg border border-border p-3">
       <h3 className="font-semibold">Create a dashboard for this project?</h3>
       <p className="text-xs text-muted-foreground">People you share with will open its pages, not the project.</p>
-      <p className="text-xs">Share with: {confirmation.mode === 'everyone' ? 'Everyone at the company' : confirmation.emails?.join(', ')}</p>
+      <p className="text-xs">Share with: {confirmation.access === 'people' ? confirmation.emails?.join(', ') : state.choices?.find(choice => choice.access === confirmation.access)?.label}</p>
       <div className="flex flex-wrap gap-2">
-        <button type="button" disabled={busy} onClick={() => void run(() => putShare(confirmation.mode, confirmation.emails, true))} className="rounded-md bg-primary px-3 py-2 text-xs text-primary-foreground disabled:opacity-50">Create dashboard and share</button>
+        <button type="button" disabled={busy} onClick={() => void run(() => putShare(confirmation.access, confirmation.emails, true))} className="rounded-md bg-primary px-3 py-2 text-xs text-primary-foreground disabled:opacity-50">Create dashboard and share</button>
         <button type="button" disabled={busy} onClick={() => setPendingShare(undefined)} className="rounded-md border border-border px-3 py-2 text-xs hover:bg-muted">Cancel</button>
       </div>
     </section>}

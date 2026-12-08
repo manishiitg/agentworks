@@ -13,7 +13,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
-var dashboardActions = map[string]string{"upload_dashboard_asset": "upload", "get_dashboard_catalog": "catalog", "export_dashboard_motion": "export_motion", "export_dashboard_static": "export_static", "set_dashboard_public_link": dashboardPublicAction, "share_dashboard_with_team": dashboardTeamAction, "list_dashboards": "list", "get_dashboard": "get", "create_dashboard": "create", "update_dashboard": "update", "validate_dashboard": "validate", "preview_dashboard": "preview", "publish_dashboard": "publish", "delete_dashboard": "delete", "undelete_dashboard": "undelete", "restore_dashboard": "restore", "get_dashboard_link": "link", "get_report_link": "link", "get_dashboard_share": "share_status", "share_dashboard": "share"}
+var dashboardActions = map[string]string{"upload_dashboard_asset": "upload", "get_dashboard_catalog": "catalog", "export_dashboard_motion": "export_motion", "export_dashboard_static": "export_static", "share_dashboard_with_team": dashboardTeamAction, "list_dashboards": "list", "get_dashboard": "get", "create_dashboard": "create", "update_dashboard": "update", "validate_dashboard": "validate", "preview_dashboard": "preview", "publish_dashboard": "publish", "delete_dashboard": "delete", "undelete_dashboard": "undelete", "restore_dashboard": "restore", "get_dashboard_link": "link", "get_report_link": "link", "get_dashboard_share": "share_status", "share_dashboard": "share"}
 
 func isDashboardTool(name string) bool { return dashboardActions[name] != "" }
 func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]any, ...string)) {
@@ -113,13 +113,6 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		"duration_s":       map[string]any{"type": "number", "minimum": 0, "maximum": 600, "description": "Playback seconds. Omit to use the dashboard clock's duration, or one second for a still page."},
 		"fps":              externalInteger(1, 60),
 	})
-	add("set_dashboard_public_link", "A public link to one published dashboard or artifact of a server project: anyone with the link opens a frozen copy without signing in, with no Ask and no function buttons. Only the project's main owner, and only when they ask: everything on the page goes public, including the data behind it (its query results, even columns the page doesn't show), so say that first. mode on makes the link, update refreshes the copy under the same link, off stops it at once, status lists the project's dashboards with their links. Refused while the page holds a secret value. A project that lives on a Mac gets this later.", true, false, map[string]any{
-		"crew_id":      externalString("Project ID from workspace action=list or the dashboard list."),
-		"workspace":    externalString("Existing project root."),
-		"workspace_id": externalString("Stable work:<id> from workspace list/get. Pass exactly one project selector."),
-		"dashboard_id": externalString("Published dashboard slug from the dashboard list. Needed for on, update and off."),
-		"mode":         map[string]any{"type": "string", "enum": []any{"on", "update", "off", "status"}},
-	}, "mode")
 	add("share_dashboard_with_team", "Share one published Artifact with this project's Team, or stop sharing it. mode on saves the page as one self-contained HTML file (styles, images and fonts inside) in the Team's shared folder under artifacts/; the folder sync carries it to every teammate, whose Artifacts page lists it under From the Team. Share again after changing the page. mode off removes the Team copy; the page itself stays. Only Artifacts: a dashboard shows live data a copy can't carry. Needs the project's Team to be on. People who build the project only.", true, false, map[string]any{
 		"crew_id":      externalString("Project ID from workspace action=list or the dashboard list."),
 		"workspace":    externalString("Existing project root."),
@@ -134,15 +127,16 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		"workspace":    externalString("Existing project root or stable work:<id> from workspace list/get."),
 		"workspace_id": externalString("Stable work:<id> from workspace list/get. Pass exactly one project selector."),
 	}
-	add("get_dashboard_share", "Read who a dashboard is shared with: general access (restricted or company) and the people added. "+runShareAccessDescription, false, false, shareProps)
+	shareProps["dashboard_id"] = externalString("Page this share is about (a published dashboard or Artifact slug from the dashboard list). Omit for the project's main page. Only public is per page; the other choices cover every page of the project.")
+	add("get_dashboard_share", "Read who can open a dashboard: access (team, people, company or public for this page), the people added, and the pages anyone with the link can open (public_pages). "+runShareAccessDescription, false, false, shareProps)
 	shareSet := map[string]any{}
 	for key, value := range shareProps {
 		shareSet[key] = value
 	}
 	shareSet["create_dashboard"] = map[string]any{"type": "boolean", "description": "Project only: create and publish the standard dashboard if none exists. Set true only after the person agrees to creating it for sharing; otherwise a missing dashboard returns dashboard_required without changing access."}
-	shareSet["access"] = map[string]any{"type": "string", "enum": []any{"restricted", "company"}, "description": "General access. restricted: only the people added (emails) and the project's own People. company: anyone at the company with the link (signed in). For anyone with the link without signing in, use set_dashboard_public_link on one page (the main owner only)."}
-	shareSet["emails"] = map[string]any{"type": "array", "maxItems": 200, "items": externalString("Email of an account to add."), "description": "With access restricted: the people added. Replaces the whole list; an empty list leaves only the project's People. An email with no account is reported back."}
-	add("share_dashboard", "Share a dashboard like a Drive file, using its owner's existing authoring consent. "+runShareAccessDescription+" A project without a published dashboard needs the person to agree to creating one first; inspect needs_dashboard, ask, and set create_dashboard=true only after agreement. Nothing is shared until the owner asks: use their choice; never pick the audience for them. emails REPLACES the whole list: inspect sharing first and keep everyone the owner did not ask to remove; the reply shows the previous list.", true, false, shareSet, "access")
+	shareSet["access"] = map[string]any{"type": "string", "enum": []any{dashboardAccessTeam, dashboardAccessPeople, dashboardAccessCompany, dashboardAccessPublic}, "description": "The one choice. team: only the people who work in the project (clears people added). people: the Team plus the people in emails. company: anyone at the company with the link, signed in. public: anyone with the link opens a frozen copy of this page (dashboard_id) without signing in; choosing it again refreshes the copy. Choosing team, people or company for a public page turns its public copy off."}
+	shareSet["emails"] = map[string]any{"type": "array", "maxItems": 200, "items": externalString("Email of an account to add."), "description": "With access people: the people added. Replaces the whole list; an empty list leaves only the Team. An email with no account is reported back."}
+	add("share_dashboard", "Set who can open a dashboard, using its owner's existing authoring consent. "+runShareAccessDescription+" Nothing is shared until the owner asks: use their choice; never pick the audience for them. emails REPLACES the whole list: inspect sharing first and keep everyone the owner did not ask to remove; the reply shows the previous list. public is the main owner's alone and only when they ask: everything on the page goes public, including the data behind it (its query results, even columns the page doesn't show), so say that first; it is refused while the page holds a secret value. A project without a published dashboard needs the person to agree to creating one first; inspect needs_dashboard, ask, and set create_dashboard=true only after agreement.", true, false, shareSet, "access")
 	// Replace the old Run-assistant proxy with a native read operation. Keep its call shape.
 	add("get_report_link", "Return a live dashboard URL directly, without starting a Run conversation. document_path defaults to db/reports/index.html; supports Goals and Flows. Requires dashboards:read consent.", false, true, map[string]any{"document_path": externalString("HTML document under db/reports/.")})
 }
@@ -150,16 +144,6 @@ func (api *StreamingAPI) externalDashboardCall(w http.ResponseWriter, r *http.Re
 	payload := map[string]any{"action": dashboardActions[name]}
 	for key, value := range args {
 		payload[key] = value
-	}
-	// share_dashboard speaks general access (#4545); the server keeps its stored modes.
-	if name == "share_dashboard" {
-		mode, ok := dashboardShareMode(externalArg(args, "access"))
-		if !ok {
-			externalError(w, 400, "invalid_arguments", dashboardShareAccessHint)
-			return
-		}
-		delete(payload, "access")
-		payload["mode"] = mode
 	}
 	// Projects are named by ID like every other MCP tool; dashboardTarget
 	// re-checks access on the resolved root.

@@ -86,7 +86,7 @@ export function WorkContextAccessFooter({
     // there are none and offers its Ask.
     if (line.kind === 'team_live') { openCrewAccess(projectId, '', 'team', 'agents'); return }
     // A server project's Dashboard line (#4545) opens the Artifacts page, whose Share sets who can open the dashboard
-    // (people added, plus general access).
+    // (Team, Specific people, Whole company or Anyone with the link).
     if (line.kind === 'share') { openCrewAccess(projectId, '', 'artifacts'); return }
     if (line.kind === 'dashboard') { openCrewAccess(projectId, '', 'artifacts'); return }
     if (line.kind === 'folder' || line.kind === 'clash') openCrewAccess(projectId, '', 'team', 'sync')
