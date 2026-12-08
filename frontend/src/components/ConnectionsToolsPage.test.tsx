@@ -3,8 +3,8 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import ConnectionsToolsPage from './ConnectionsToolsPage'
-const state = vi.hoisted(() => ({ account: 'first', network: 'one', get: vi.fn(), personal: vi.fn(), canManage: true, admin: false }))
-vi.mock('../stores/useAuthStore', () => ({ useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: state.account, is_admin: state.admin } }) }))
+const state = vi.hoisted(() => ({ account: 'first', network: 'one', get: vi.fn(), personal: vi.fn(), canManage: true, admin: false, multiUser: true }))
+vi.mock('../stores/useAuthStore', () => ({ useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: state.account, is_admin: state.admin }, isMultiUserMode: state.multiUser }) }))
 vi.mock('../stores/useWorkspaceConnectionStore', async importOriginal => ({ ...await importOriginal<typeof import('../stores/useWorkspaceConnectionStore')>(), useWorkspaceConnectionStore: (select: (s: unknown) => unknown) => select({ activeWorkspaceId: state.network }) }))
 vi.mock('../services/api', async importOriginal => ({ ...await importOriginal<typeof import('../services/api')>(), default: { get: state.get } }))
 vi.mock('./workspace/WorkspacePageHeader', () => ({ WorkspacePageHeader: () => null }))
@@ -59,6 +59,7 @@ it('shows Slack bot identity and authorized project usage alongside Slack as me'
 })
 
 it('keeps Customize user management behind the existing administrator gate', async () => {
+  state.multiUser = true
   state.admin = true
   await act(async () => root.render(<ConnectionsToolsPage />))
   const users = [...host.querySelectorAll('button')].find(button => button.textContent === 'Users & access')
@@ -67,6 +68,11 @@ it('keeps Customize user management behind the existing administrator gate', asy
   expect([...host.querySelectorAll('button')].some(button => button.textContent === 'Conversations')).toBe(false)
   await act(async () => users!.click())
   expect(host.textContent).toContain('User management')
+  state.multiUser = false
+  await act(async () => root.render(<ConnectionsToolsPage />))
+  expect(host.textContent).not.toContain('User management')
+  expect([...host.querySelectorAll('button')].some(button => button.textContent === 'Users & access')).toBe(false)
+  state.multiUser = true
   state.admin = false
   await act(async () => root.render(<ConnectionsToolsPage />))
   expect(host.textContent).not.toContain('User management')

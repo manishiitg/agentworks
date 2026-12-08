@@ -219,3 +219,68 @@ func TestUserAvatarCopyKeepsSetTime(t *testing.T) {
 		t.Fatal("newest picture order is wrong")
 	}
 }
+
+func TestUserAvatarSyncPullsIntoFreshLocalAndHandlesMissingUpdatedAt(t *testing.T) {
+	if avatarSyncDirection("", true, "", false) != 1 ||
+		avatarSyncDirection("", false, "", true) != -1 ||
+		avatarSyncDirection("", false, "", false) != 0 ||
+		avatarSyncDirection("", true, "", true) != 0 ||
+		avatarSyncDirection("2026-12-02T00:00:00Z", false, "2026-12-01T00:00:00Z", true) != 1 {
+		t.Fatal("avatarSyncDirection order is wrong")
+	}
+
+	// 1. Fresh local Mac install (no local user record yet) pulls a pre-#5229 remote avatar (empty updated_at).
+	t.Setenv("MULTI_USER_MODE", "false")
+	withMemoryUserDirectory(t, `{"users":[]}`)
+	var remoteView ownAvatarView
+	remoteView.AvatarIcon = "rocket"
+	remoteView.AvatarColor = "green"
+	var pushed []userAvatarRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			_ = json.NewEncoder(w).Encode(remoteView)
+		case http.MethodPut:
+			var req userAvatarRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, err.Error(), 400)
+				return
+			}
+			pushed = append(pushed, req)
+			remoteView.UpdatedAt = req.UpdatedAt
+			if req.Operation == "remove" {
+				remoteView.AvatarIcon, remoteView.AvatarColor, remoteView.AvatarURL = "", "", ""
+			} else {
+				remoteView.AvatarIcon, remoteView.AvatarColor = req.Icon, req.Color
+			}
+			_ = json.NewEncoder(w).Encode(remoteView)
+		}
+	}))
+	defer srv.Close()
+
+	conn := desktopConnection{ID: "srv-1", Server: srv.URL, Token: "tok-test"}
+	if got := syncAvatarWith(context.Background(), "default", conn, "test"); got != "pulled" {
+		t.Fatalf("fresh local pull = %q, want pulled", got)
+	}
+	own := ownAvatarFor("default")
+	if own.AvatarIcon != "rocket" || own.AvatarColor != "green" || own.UpdatedAt == "" {
+		t.Fatalf("local avatar after pull = %+v", own)
+	}
+
+	// 2. Pre-#5229 local avatar (empty avatar_updated_at) pushes to an empty remote and stamps both sides.
+	withMemoryUserDirectory(t, `{"users":[{"id":"default","username":"user","role":"admin","admin":true,"can_create":true,"avatar":{"icon":"star","color":"purple","revision":"rev1"}}]}`)
+	remoteView = ownAvatarView{}
+	pushed = nil
+	if got := syncAvatarWith(context.Background(), "default", conn, "test"); got != "pushed" {
+		t.Fatalf("legacy local push = %q, want pushed", got)
+	}
+	if len(pushed) != 1 || pushed[0].Operation != "set" || pushed[0].Icon != "star" || pushed[0].Color != "purple" || pushed[0].UpdatedAt == "" {
+		t.Fatalf("pushed = %+v", pushed)
+	}
+	if own2 := ownAvatarFor("default"); own2.UpdatedAt != pushed[0].UpdatedAt {
+		t.Fatalf("local updated_at = %q, want %q", own2.UpdatedAt, pushed[0].UpdatedAt)
+	}
+	if got := syncAvatarWith(context.Background(), "default", conn, "test"); got != "in_sync" {
+		t.Fatalf("second sync = %q, want in_sync", got)
+	}
+}

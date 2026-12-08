@@ -51,9 +51,10 @@ export default function ConnectionsToolsPage({ initialSection }: { initialSectio
 
 function ConnectionsToolsContent({ initialSection }: { initialSection?: Category }) {
   const user = useAuthStore(state => state.user)
+  const multiUser = useAuthStore(state => state.isMultiUserMode)
   const canReview = useCanReviewCode()
   const localMac = window.electronAPI?.getDesktopConnection?.() === 'local'
-  const availableCategories = categories.filter(item => item.id === 'users' ? user?.is_admin === true : item.id === 'servers' ? localMac : item.id === 'costs' ? canReview : item.id !== 'connect' || Boolean(user))
+  const availableCategories = categories.filter(item => item.id === 'users' ? multiUser && user?.is_admin === true : item.id === 'servers' ? localMac : item.id === 'costs' ? canReview : item.id !== 'connect' || Boolean(user))
   const readSection = (): Category => {
     const section = new URLSearchParams(window.location.search).get('section')
     if (section === 'appearance' || section === 'notifications') return section
@@ -88,7 +89,7 @@ function ConnectionsToolsContent({ initialSection }: { initialSection?: Category
             {current.id === 'mcp' && <AccountMcpPanel />}
             {current.id === 'skills' && <div className="space-y-2 rounded-lg border border-border p-4"><h3 className="text-sm font-medium">Skills belong to your work</h3><p className="text-sm text-muted-foreground">Open a project’s Skills panel to view, add or manage its skills. Plugin and tool selections also stay with that project; there is no separate account-wide plugin library.</p></div>}
             {current.id === 'secrets' && <AccountVaultSecrets />}
-            {current.id === 'users' && user?.is_admin && <UsersContent />}
+            {current.id === 'users' && multiUser && user?.is_admin && <UsersContent />}
             {current.id === 'connect' && user && <ConnectContent />}
             {current.id === 'profile' && <ProfileSettings />}
             {current.id === 'notifications' && <NotificationsContent />}
