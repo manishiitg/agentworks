@@ -775,41 +775,74 @@ func (api *StreamingAPI) seedForkChatJournal(user string, destination ProductCon
 	return api.seedForkChatJournalWithProject(user, destination, sourceKey, sourceName, "", history)
 }
 
+const forkChatJournalImportBatchSize = 128
+
 func (api *StreamingAPI) seedForkChatJournalWithProject(user string, destination ProductConversationRecord, sourceKey, sourceName, sourceProjectName string, history []llmtypes.MessageContent) error {
 	if api.eventStore == nil {
 		return fmt.Errorf("the copied conversation journal is unavailable")
-	}
-	// Reuse the one parsed model history. Only text references are projected;
-	// do not marshal/unmarshal another full history including tool payloads.
-	conversation := builderConversationLog{SessionID: destination.SessionID}
-	for _, message := range history {
-		role := string(message.Role)
-		if role != "human" && role != "user" && role != "ai" && role != "assistant" {
-			continue
-		}
-		row := builderConversationMessage{Role: role}
-		for _, part := range message.Parts {
-			if text := chatHistoryPartText(part); text != "" {
-				row.Parts = append(row.Parts, builderConversationPart{Text: text})
-			}
-		}
-		conversation.ConversationHistory = append(conversation.ConversationHistory, row)
 	}
 	api.eventStore.SetSessionOwner(destination.SessionID, user)
 	if err := api.eventStore.SetSessionPersistenceClass(destination.SessionID, storeevents.SessionPersistenceInteractiveChat); err != nil {
 		return err
 	}
-	var dialogue []storeevents.Event
-	for _, row := range builderConversationToRawEventsLimit(conversation, 0) {
-		var event storeevents.Event
-		if err := json.Unmarshal(row, &event); err != nil {
-			return err
+	started := time.Now()
+	ts := started
+	tsRFC3339 := ts.Format(time.RFC3339Nano)
+	// Stream directly from model history into bounded SQLite batches without
+	// materializing intermediate builderConversationLog, []json.RawMessage, or
+	// full []storeevents.Event slices (#6307).
+	stats, err := api.eventStore.ImportDurableChatEventsStream(destination.SessionID, forkChatJournalImportBatchSize, func(emit func(storeevents.Event) error) error {
+		dialogueIdx := 0
+		for _, message := range history {
+			role := strings.ToLower(strings.TrimSpace(string(message.Role)))
+			if role != "human" && role != "user" && role != "ai" && role != "assistant" {
+				continue
+			}
+			idx := dialogueIdx
+			dialogueIdx++
+			var textParts []string
+			for _, part := range message.Parts {
+				if text := strings.TrimSpace(chatHistoryPartText(part)); text != "" {
+					textParts = append(textParts, text)
+				}
+			}
+			text := strings.TrimSpace(strings.Join(textParts, "\n\n"))
+			if text == "" {
+				continue
+			}
+			eventType := "user_message"
+			data := map[string]interface{}{
+				"content":   text,
+				"timestamp": tsRFC3339,
+			}
+			if role == "ai" || role == "assistant" {
+				eventType = "unified_completion"
+				data = map[string]interface{}{
+					"final_result": text,
+					"status":       "completed",
+					"timestamp":    tsRFC3339,
+				}
+			}
+			agentEvent := agentevents.NewAgentEvent(storeevents.NewGenericEventData(eventType, data))
+			agentEvent.Timestamp = ts
+			ev := storeevents.Event{
+				ID:        fmt.Sprintf("builder-history-%s-%d", destination.SessionID, idx),
+				Type:      eventType,
+				Timestamp: ts,
+				SessionID: destination.SessionID,
+				Data:      agentEvent,
+			}
+			if err := emit(ev); err != nil {
+				return err
+			}
 		}
-		dialogue = append(dialogue, event)
-	}
-	if err := api.eventStore.ImportDurableChatEvents(destination.SessionID, dialogue); err != nil {
+		return nil
+	})
+	if err != nil {
 		return err
 	}
+	log.Printf("[CHAT_FORK_JOURNAL] session=%s events=%d batches=%d bytes=%d ms=%d",
+		destination.SessionID, stats.Events, stats.Batches, stats.Bytes, time.Since(started).Milliseconds())
 	project := crewResourceProjectID(sourceKey)
 	chat := strings.TrimPrefix(sourceKey, project+codeChatSideMarker)
 	if sourceKey == project {
@@ -829,7 +862,7 @@ func (api *StreamingAPI) seedForkChatJournalWithProject(user string, destination
 	if err := api.eventStore.AddEventChecked(destination.SessionID, marker); err != nil {
 		return err
 	}
-	log.Printf("[CHAT_FORK_PHASE] phase=display_history session=%s dialogue_rows=%d success=true", destination.SessionID, len(dialogue))
+	log.Printf("[CHAT_FORK_PHASE] phase=display_history session=%s dialogue_rows=%d success=true", destination.SessionID, stats.Events)
 	return nil
 }
 

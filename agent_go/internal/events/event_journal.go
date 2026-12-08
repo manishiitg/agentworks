@@ -166,6 +166,12 @@ type DurableEventJournalOwnership interface {
 	ReassignOwner(sessionID, ownerID string) error
 }
 
+// DurableEventJournalBatchAppender inserts a bounded slice of events in one
+// SQLite transaction with event_id deduplication and monotonic sequence numbers (#6307).
+type DurableEventJournalBatchAppender interface {
+	AppendBatch(sessionID string, batch []Event) (inserted int, bytesWritten int64, err error)
+}
+
 type DurableEventPageOptions struct {
 	Limit          int
 	BeforeSequence int64
@@ -416,6 +422,99 @@ func (j *SQLiteEventJournal) Append(sessionID string, event Event) (Event, bool,
 		return Event{}, false, err
 	}
 	return event, true, nil
+}
+
+// AppendBatch inserts a bounded slice of events in a single SQLite transaction,
+// preserving Append's artifact-spilling, event_id deduplication, and monotonic
+// sequence semantics without paying one transaction per event (#6307).
+func (j *SQLiteEventJournal) AppendBatch(sessionID string, batch []Event) (int, int64, error) {
+	if j == nil || j.db == nil || sessionID == "" {
+		return 0, 0, fmt.Errorf("structured event journal requires session_id")
+	}
+	if len(batch) == 0 {
+		return 0, 0, nil
+	}
+	// Spill oversized payloads before opening the write transaction so file IO
+	// never holds the SQLite writer lock.
+	spilled := make([]Event, len(batch))
+	for i, ev := range batch {
+		if ev.ID == "" {
+			return 0, 0, fmt.Errorf("structured event journal requires session_id and event_id")
+		}
+		out, err := j.spillOversizedEvent(sessionID, ev)
+		if err != nil {
+			return 0, 0, err
+		}
+		spilled[i] = out
+	}
+	started := time.Now()
+	tx, err := j.db.BeginTx(context.Background(), &sql.TxOptions{})
+	wait := time.Since(started)
+	if err != nil {
+		logSlowJournalWriter("append_batch", sessionID, wait, time.Since(started))
+		return 0, 0, err
+	}
+	defer func() {
+		logSlowJournalWriter("append_batch", sessionID, wait, time.Since(started))
+	}()
+	defer tx.Rollback()
+
+	var last int64
+	if err := tx.QueryRow(`SELECT last_sequence FROM structured_chat_sequences WHERE session_id = ?`, sessionID).Scan(&last); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, err
+	}
+	existsStmt, err := tx.Prepare(`SELECT 1 FROM structured_chat_events WHERE session_id = ? AND event_id = ?`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer existsStmt.Close()
+	insertStmt, err := tx.Prepare(`INSERT INTO structured_chat_events(session_id, sequence, event_id, payload, created_at) VALUES(?, ?, ?, ?, ?)`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer insertStmt.Close()
+
+	inserted := 0
+	var bytesWritten int64
+	seenInBatch := make(map[string]struct{}, len(spilled))
+	for _, ev := range spilled {
+		if _, dup := seenInBatch[ev.ID]; dup {
+			continue
+		}
+		seenInBatch[ev.ID] = struct{}{}
+		var exists int
+		if err := existsStmt.QueryRow(sessionID, ev.ID).Scan(&exists); err == nil {
+			continue
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return 0, 0, err
+		}
+		next := last + 1
+		if ev.Sequence > next {
+			next = ev.Sequence
+		}
+		ev.Sequence = next
+		ev.SessionID = sessionID
+		payload, err := json.Marshal(ev)
+		if err != nil {
+			return 0, 0, err
+		}
+		if _, err := insertStmt.Exec(sessionID, next, ev.ID, payload, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+			return 0, 0, err
+		}
+		last = next
+		inserted++
+		bytesWritten += int64(len(payload))
+	}
+	if inserted > 0 {
+		if _, err := tx.Exec(`INSERT INTO structured_chat_sequences(session_id, last_sequence) VALUES(?, ?)
+			ON CONFLICT(session_id) DO UPDATE SET last_sequence = excluded.last_sequence`, sessionID, last); err != nil {
+			return 0, 0, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return inserted, bytesWritten, nil
 }
 
 func (j *SQLiteEventJournal) Stats() (EventJournalStats, error) {

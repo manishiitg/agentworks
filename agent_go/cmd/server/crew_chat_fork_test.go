@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/gorilla/mux"
 	"net/http/httptest"
 	"path/filepath"
@@ -110,5 +111,49 @@ func TestForkSeedsIndependentDialogueAndSourceMarker(t *testing.T) {
 	check(page.Events)
 	if source, err := journal.ReadPage("source-session", storeevents.DurableEventPageOptions{Limit: 100}); err != nil || len(source.Events) != 0 {
 		t.Fatal("fork wrote source chat")
+	}
+}
+
+func TestForkSeedsLargeHistoryInBoundedBatches(t *testing.T) {
+	journal, err := storeevents.OpenSQLiteEventJournal(filepath.Join(t.TempDir(), "events.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	store := storeevents.NewEventStore(100)
+	defer store.Stop()
+	store.SetDurableJournal(journal)
+	api := &StreamingAPI{eventStore: store}
+
+	const turns = 150 // 300 dialogue messages -> 3 batches of 128
+	history := make([]llmtypes.MessageContent, 0, turns*2+2)
+	history = append(history, llmtypes.TextPart(llmtypes.ChatMessageTypeSystem, "system prompt"))
+	for i := range turns {
+		history = append(history,
+			llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, fmt.Sprintf("ask %d", i)),
+			llmtypes.TextPart(llmtypes.ChatMessageTypeAI, fmt.Sprintf("reply %d", i)),
+		)
+	}
+	dest := ProductConversationRecord{SessionID: "fork-large-batch"}
+	if err := api.seedForkChatJournal("owner", dest, "project:chat:source", "Large", history); err != nil {
+		t.Fatalf("seedForkChatJournal failed: %v", err)
+	}
+	page, err := journal.ReadPage(dest.SessionID, storeevents.DurableEventPageOptions{Limit: 400, FromStart: true})
+	if err != nil {
+		t.Fatalf("ReadPage failed: %v", err)
+	}
+	wantRows := turns*2 + 1 // 300 dialogue + 1 chat_forked marker
+	if len(page.Events) != wantRows {
+		t.Fatalf("expected %d rows in journal, got %d", wantRows, len(page.Events))
+	}
+	if page.Events[0].ID != "builder-history-fork-large-batch-0" || eventPayloadMap(page.Events[0])["content"] != "ask 0" {
+		t.Fatalf("unexpected first row: %+v", page.Events[0])
+	}
+	lastDialogue := page.Events[wantRows-2]
+	if lastDialogue.ID != fmt.Sprintf("builder-history-fork-large-batch-%d", turns*2-1) || eventPayloadMap(lastDialogue)["final_result"] != fmt.Sprintf("reply %d", turns-1) {
+		t.Fatalf("unexpected last dialogue row: %+v", lastDialogue)
+	}
+	if page.Events[wantRows-1].Type != "chat_forked" {
+		t.Fatalf("expected final row chat_forked, got %q", page.Events[wantRows-1].Type)
 	}
 }
