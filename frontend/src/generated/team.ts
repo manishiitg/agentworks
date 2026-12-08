@@ -31,8 +31,6 @@ export interface TeamSchema {
   crew_dashboards_tab_filter: CrewDashboardsTabFilter;
   crew_dashboards_tab_item: CrewDashboardsTabItem;
   crew_dashboards_tab_kind: CrewDashboardsTabKind;
-  crew_share_action: CrewShareAction;
-  crew_share_actions_group: CrewShareActionsGroup;
   crew_share_agent: CrewShareAgent;
   crew_share_ask: CrewShareAsk;
   crew_share_chat_level_option: CrewShareChatLevelOption;
@@ -182,25 +180,6 @@ export interface CrewDashboardsTabItem {
   when?: string;
   who: string;
   workspace?: string;
-}
-export interface CrewShareAction {
-  can_change: boolean;
-  fixed?: string;
-  inputs: string[];
-  line?: string;
-  name: string;
-  on: boolean;
-  starts: string;
-  title: string;
-  who: string;
-}
-export interface CrewShareActionsGroup {
-  hidden?: boolean;
-  line: string;
-  rows: CrewShareAction[];
-  setup_ask?: string;
-  title: string;
-  wizard_for?: string;
 }
 export interface CrewShareAgent {
   ask?: CrewShareAsk;
@@ -415,15 +394,12 @@ export interface CrewShareOption {
   title: string;
 }
 export interface CrewSharePage {
-  actions_group: CrewShareActionsGroup;
   agents: CrewShareAgent[];
   agents_empty?: string;
-  agents_intro: string;
   agents_setup_ask?: string;
   options: CrewShareOption[];
   shared_with_you: CrewShareShared[];
   slack?: CrewShareSlack;
-  who_can_use: string;
 }
 export interface CrewShareShared {
   avatar_color?: string;

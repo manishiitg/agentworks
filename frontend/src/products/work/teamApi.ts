@@ -23,8 +23,6 @@ import type {
   CrewDashboardsTabFilter,
   CrewDashboardsTabItem,
   CrewDashboardsTabKind,
-  CrewShareAction,
-  CrewShareActionsGroup,
   CrewShareAgent,
   CrewShareAsk,
   CrewShareChatLevelOption,
@@ -128,8 +126,6 @@ export type {
   CrewPeoplePreview,
   CrewPeopleReply,
   CrewPeopleView,
-  CrewShareAction,
-  CrewShareActionsGroup,
   CrewShareAgent,
   CrewShareAsk,
   CrewShareChatLevelOption,
@@ -766,12 +762,6 @@ export function crewPairStopTask(target: TeamTarget, agentId: string, task: stri
 export function crewPairCancelQueued(target: TeamTarget, agentId: string, messageId: string): Promise<{ cancelled: boolean }> {
   return teamRequest<{ cancelled: boolean }>(teamBaseTarget(target), `/pair-queue/${encodeURIComponent(messageId)}?agent_id=${encodeURIComponent(agentId)}`, 'DELETE')
 }
-/** One action's own switch (POST action, the Crew's owner only). Workflows are never shared (owner, 23 Nov). */
-export async function setCrewAction(target: TeamTarget, action: { name: string; on: boolean }): Promise<void> {
-  await teamRequest<unknown>(teamBaseTarget(target), '/action', 'POST', action)
-  changed(target.localProject || target.project)
-}
-
 /** Whether this app lists teammates' agents (teamSideChats): only the Mac app's own Crews do. Elsewhere a grouped
  * teammate agent is simply not shown, not "no longer shared". */
 export function teammateAgentsListed(workspace = getRawActiveWorkspaceId()): boolean {

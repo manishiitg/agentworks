@@ -228,83 +228,6 @@
       ],
       "type": "object"
     },
-    "CrewShareAction": {
-      "additionalProperties": false,
-      "properties": {
-        "can_change": {
-          "type": "boolean"
-        },
-        "fixed": {
-          "type": "string"
-        },
-        "inputs": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "line": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "on": {
-          "type": "boolean"
-        },
-        "starts": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "who": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "name",
-        "title",
-        "inputs",
-        "on",
-        "can_change",
-        "starts",
-        "who"
-      ],
-      "type": "object"
-    },
-    "CrewShareActionsGroup": {
-      "additionalProperties": false,
-      "properties": {
-        "hidden": {
-          "type": "boolean"
-        },
-        "line": {
-          "type": "string"
-        },
-        "rows": {
-          "items": {
-            "$ref": "#/$defs/CrewShareAction"
-          },
-          "type": "array"
-        },
-        "setup_ask": {
-          "type": "string"
-        },
-        "title": {
-          "type": "string"
-        },
-        "wizard_for": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "title",
-        "line",
-        "rows"
-      ],
-      "type": "object"
-    },
     "CrewShareAgent": {
       "additionalProperties": false,
       "properties": {
@@ -542,9 +465,6 @@
     "CrewSharePage": {
       "additionalProperties": false,
       "properties": {
-        "actions_group": {
-          "$ref": "#/$defs/CrewShareActionsGroup"
-        },
         "agents": {
           "items": {
             "$ref": "#/$defs/CrewShareAgent"
@@ -552,9 +472,6 @@
           "type": "array"
         },
         "agents_empty": {
-          "type": "string"
-        },
-        "agents_intro": {
           "type": "string"
         },
         "agents_setup_ask": {
@@ -574,17 +491,11 @@
         },
         "slack": {
           "$ref": "#/$defs/CrewShareSlack"
-        },
-        "who_can_use": {
-          "type": "string"
         }
       },
       "required": [
         "options",
         "agents",
-        "agents_intro",
-        "who_can_use",
-        "actions_group",
         "shared_with_you"
       ],
       "type": "object"
@@ -3117,12 +3028,6 @@
     "crew_dashboards_tab_kind": {
       "$ref": "#/$defs/CrewDashboardsTabKind"
     },
-    "crew_share_action": {
-      "$ref": "#/$defs/CrewShareAction"
-    },
-    "crew_share_actions_group": {
-      "$ref": "#/$defs/CrewShareActionsGroup"
-    },
     "crew_share_agent": {
       "$ref": "#/$defs/CrewShareAgent"
     },
@@ -3328,9 +3233,7 @@
     "crew_share_chat_option",
     "crew_share_chat_level_option",
     "crew_share_ask",
-    "crew_share_action",
     "crew_share_agent",
-    "crew_share_actions_group",
     "crew_share_slack_rule",
     "crew_share_slack",
     "crew_share_shared_entry",

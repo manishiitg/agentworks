@@ -158,6 +158,7 @@ export interface TeamLiveAgent {
   last_message?: string;
   last_message_at?: string;
   mac_name?: string;
+  machine_kind?: string;
   name: string;
   online?: boolean;
   overlaps?: TeamOverlap[];
@@ -322,6 +323,7 @@ export interface TeamLivePerson {
   device?: string;
   line: string;
   mac_name?: string;
+  machine_kind?: string;
   name: string;
   online: boolean;
   user_id: string;

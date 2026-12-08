@@ -6,16 +6,13 @@ import { Avatar } from '../../components/ui/Avatar'
 import { useEffect, useState, type ReactNode } from 'react'
 import { openTerminalConversation } from './terminalConversationSelection'
 import { ArrowLeft, ChevronDown, ChevronRight, Search, X } from 'lucide-react'
-import { Switch } from '../../components/ui/Switch'
 import { Button } from '../../components/ui/Button'
-import ModalPortal from '../../components/ui/ModalPortal'
 import { useChatStore } from '../../stores/useChatStore'
 import { fillLastAgentDraft, sendAgentSetup } from '../../utils/agentPurposeDraft'
 import { teamAgentChatTab } from './AgentSharingRow'
 import { openTeammateAgent } from './openTeammateAgent'
 import { Saving, TeamTab, teamSettlingServer, type TeamGoOnline } from './TeamTab'
-import { openCrewAccess } from './MacSharedAgents'
-import { crewSharePage, setCrewAction, teamChanged, teamFailure, teamRequest, useTeamTab, type CrewShareAction, type CrewShareActionsGroup, type CrewShareAgent, type CrewSharePage, type TeamTarget } from './teamApi'
+import { crewSharePage, teamChanged, teamFailure, teamRequest, useTeamTab, type CrewShareAgent, type CrewSharePage, type TeamTarget } from './teamApi'
 import { TID } from '../../testids'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
 
@@ -27,7 +24,7 @@ const toOwnAgent = (projectId: string, draft: string) => {
 /**
  * The Team page (owner, 11 Nov: Share split into Team and Online; 12 Nov: Share agents moved into Team › Agents). It
  * prints the server's /share reply: the team option's title, line and status, the Team (the first-time wizard,
- * People, Activity, Sync), and the Agents tab: Ask and actions per agent. With the Team off there are no tabs, so the
+ * People, Activity, Sync), and the Agents tab: Ask per agent. With the Team off there are no tabs, so the
  * agents follow People. The server writes every line and says what this person may change; the page prints it and
  * sends their change to the existing routes. The same page for the owner and every teammate.
  */
@@ -60,7 +57,7 @@ export function ShareCrew({ projectId, onBack, goOnline }: { projectId: string; 
   // page (owner, 11 Nov: "follow what we have everywhere"; YourComputerPanel, 4 Nov: no title row).
   const teamOn = !!state.view?.team.on
   const teamTabs = teamOn && !state.view?.new_team
-  const agents = <ShareAgents page={page} target={target} projectId={projectId} onPeople={() => openCrewAccess(projectId, '', 'team', 'people')} />
+  const agents = <ShareAgents page={page} target={target} projectId={projectId} />
   return <div>
     {!teamTabs && <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
       {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft className="h-4 w-4" aria-hidden="true" /></button>}
@@ -76,15 +73,14 @@ export function ShareCrew({ projectId, onBack, goOnline }: { projectId: string; 
   </div>
 }
 
-/** Team › Agents: teammates first, then own sharing cards and actions, then "Who can use these". */
+/** Team › Agents: teammates first, then own sharing cards. A project's functions are offered through bots (owner, 8 Dec). */
 
 function matchesAgentSearch(needle: string, parts: Array<string | number | undefined>): boolean {
   if (!needle) return true
   return parts.some(part => part !== undefined && String(part).toLowerCase().includes(needle))
 }
 
-function ShareAgents({ page, target, projectId, onPeople }: { page: CrewSharePage; target: TeamTarget; projectId: string; onPeople: () => void }) {
-  const [wizard, setWizard] = useState('')
+function ShareAgents({ page, target, projectId }: { page: CrewSharePage; target: TeamTarget; projectId: string }) {
   const [query, setQuery] = useState('')
   const needle = query.trim().toLowerCase()
   const allShared = page.shared_with_you || []
@@ -183,10 +179,6 @@ function ShareAgents({ page, target, projectId, onPeople }: { page: CrewSharePag
       {page.agents_setup_ask && <button type="button" onClick={() => toOwnAgent(projectId, page.agents_setup_ask || '')} className="ml-auto text-xs text-primary hover:underline">✦ Ask AI to configure</button>}</div>}
     {ownAgents.map(agent => <ShareAgentCard key={`${agent.team || ''}:${agent.key}`} agent={agent} target={target} projectId={projectId} />)}
     {!needle && page.agents_empty && <p className="text-xs text-muted-foreground">{page.agents_empty}</p>}
-    {/* Actions run only on the hosting server; its reply decides visibility. */}
-    <ShareActions group={page.actions_group} target={target} projectId={projectId} onWizard={setWizard} />
-    <p className="px-1 text-xs text-muted-foreground">{page.who_can_use} · <button type="button" onClick={onPeople} className="text-primary hover:underline">change</button></p>
-    {wizard && <ActionWizard name={wizard} projectId={projectId} onClose={() => setWizard('')} />}
   </div>
 }
 
@@ -339,118 +331,6 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     {failure}
   </div>
 }
-
-/** The one Actions group: every action once, each with what it starts, its inputs, its switch and who can ask. */
-function ShareActions({ group, target, projectId, onWizard }: { group: CrewShareActionsGroup; target: TeamTarget; projectId: string; onWizard: (name: string) => void }) {
-  const [pending, setPending] = useState('')
-  const [error, setError] = useState('')
-  const turn = async (item: CrewShareAction, on: boolean) => {
-    setPending(item.name); setError('')
-    try { await setCrewAction(target, { name: item.name, on }) } catch (e) { setError(teamFailure(e).message) } finally { setPending('') }
-  }
-  if (group.hidden) return null
-  return <div className="rounded-xl border border-border px-3.5 py-3 text-sm">
-    <p className="text-[15px] font-semibold">{group.title}</p>
-    <p className="text-xs text-muted-foreground">{group.line}</p>
-    {group.rows.map(item => <div key={item.name} className="flex items-center gap-3 border-t border-border pt-2 mt-2">
-      <span className="min-w-0 flex-1" title={item.line || undefined}>
-        <span className="block font-medium">{item.title}</span>
-        <span className="block text-xs text-muted-foreground">{item.starts}</span>
-        {item.inputs.length > 0 && <span className="mt-0.5 flex flex-wrap gap-1">
-          {item.inputs.map(input => <span key={input} className="rounded-full border border-border px-2 py-px text-[11px] text-muted-foreground">{input}</span>)}
-        </span>}
-        <span className="mt-0.5 block text-xs text-muted-foreground">{item.who}</span>
-      </span>
-      <span title={item.fixed || undefined} className="inline-flex shrink-0 items-center gap-1.5">
-        <Saving on={pending === item.name}>{null}</Saving>
-        <Switch aria-label={`${item.title}: on`} checked={item.on} disabled={!item.can_change || Boolean(pending)} onCheckedChange={on => void turn(item, on)} />
-      </span>
-    </div>)}
-    {group.setup_ask && <button type="button" onClick={() => toOwnAgent(projectId, group.setup_ask || '')} className="mt-2 text-[13px] text-primary hover:underline">✦ Ask AI to set up an action</button>}
-    {group.wizard_for && <button type="button" onClick={() => onWizard(group.wizard_for || '')} className="mt-2 text-[13px] text-primary hover:underline">+ Set up an action</button>}
-    {error && <p role="alert" className="mt-1.5 text-xs text-destructive">{error}</p>}
-  </div>
-}
-
-// The wizard's answers become the words of a draft in the viewer's own agent; the Crew's AI builds the action from them and shows it in
-// chat before anything is saved. The page saves nothing.
-const GETS_BACK = [
-  { label: 'A short written answer', words: 'a short written answer' },
-  { label: 'A file (report, sheet)', words: 'a file (report, sheet)' },
-  { label: 'Just “done”, with a link to the run', words: 'just “done”, with a link to the run' },
-]
-const WHO_ASKS = [
-  { label: 'Your team', words: 'my team' },
-  { label: 'Other projects you choose', words: 'other projects I choose' },
-  { label: 'Apps connected to you (Claude, ChatGPT)', words: 'apps connected to me (Claude, ChatGPT)' },
-]
-
-/** The first-time action wizard (owner, 9 Nov mock): what it should do, what people give it, what they get back and
- * who can ask; "Ask AI to build it" opens the viewer's own agent with a draft built from the answers. */
-function ActionWizard({ name, projectId, onClose }: { name: string; projectId: string; onClose: () => void }) {
-  const [step, setStep] = useState(1)
-  const [job, setJob] = useState('')
-  const [details, setDetails] = useState<string[]>([''])
-  const [back, setBack] = useState(0)
-  const [who, setWho] = useState(0)
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
-    document.addEventListener('keydown', key)
-    return () => document.removeEventListener('keydown', key)
-  }, [onClose])
-  const finish = () => {
-    const given = details.map(item => item.trim()).filter(Boolean)
-    toOwnAgent(projectId, `Set up an action for ${name}: ${job.trim()}. People give: ${given.length ? given.join(', ') : 'nothing'}. They get back: ${GETS_BACK[back].words}. Who can ask: ${WHO_ASKS[who].words}. Show me the action before you save it.`)
-    onClose()
-  }
-  const choice = (items: { label: string }[], chosen: number, choose: (index: number) => void, label: string) => <div role="radiogroup" aria-label={label} className="space-y-2">
-    {items.map((item, index) => <button key={item.label} type="button" role="radio" aria-checked={chosen === index} onClick={() => choose(index)}
-      className={`block w-full rounded-lg border px-3 py-2 text-left text-sm ${chosen === index ? 'border-primary bg-primary/10' : 'border-border hover:bg-muted'}`}>{item.label}</button>)}
-  </div>
-  return <ModalPortal>
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/50 p-4" onClick={onClose}>
-      <div role="dialog" aria-modal="true" aria-label={`Set up an action for ${name}`} onClick={event => event.stopPropagation()} className="w-full max-w-md overflow-hidden rounded-2xl border border-border bg-card text-sm shadow-md">
-        <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
-          <div aria-hidden="true" className="flex flex-1 gap-1.5">{[1, 2, 3, 4].map(n => <i key={n} className={`h-1 flex-1 rounded ${n <= step ? 'bg-primary' : 'bg-border'}`} />)}</div>
-          <button type="button" aria-label="Close" onClick={onClose} className="rounded p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
-        </div>
-        <div className="space-y-2 p-4">
-          {step === 1 && <>
-            <h3 className="text-base font-semibold">What should {name} do?</h3>
-            <p className="text-[13px] text-muted-foreground">An action is one job people can ask for. Describe it in a sentence.</p>
-            <input autoFocus aria-label="What it should do" value={job} onChange={event => setJob(event.target.value)} placeholder="Write a weekly summary of team feedback" className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
-            <p className="text-xs text-muted-foreground">Examples: “Review a pull request”, “Summarise this week's sales”, “Draft a reply to a customer”.</p>
-          </>}
-          {step === 2 && <>
-            <h3 className="text-base font-semibold">What do people give it?</h3>
-            <p className="text-[13px] text-muted-foreground">The details someone fills in each time. Leave empty if it needs nothing.</p>
-            {details.map((item, index) => <input key={index} aria-label={`Detail ${index + 1}`} value={item} placeholder={index === 0 ? 'Week (for example 2026-W45)' : 'Another detail'}
-              onChange={event => setDetails(details.map((old, at) => at === index ? event.target.value : old))} className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />)}
-            <button type="button" onClick={() => setDetails([...details, ''])} className="w-full rounded-lg border border-dashed border-border px-3 py-2 text-left text-sm text-primary hover:bg-muted">+ Add another detail</button>
-          </>}
-          {step === 3 && <>
-            <h3 className="text-base font-semibold">What do they get back?</h3>
-            <p className="text-[13px] text-muted-foreground">What the person receives when it is done.</p>
-            {choice(GETS_BACK, back, setBack, 'What they get back')}
-          </>}
-          {step === 4 && <>
-            <h3 className="text-base font-semibold">Who can ask for it?</h3>
-            <p className="text-[13px] text-muted-foreground">It runs as you, for this job only.</p>
-            {choice(WHO_ASKS, who, setWho, 'Who can ask for it')}
-            <p className="text-xs text-muted-foreground">Next, the project's AI builds the action from your answers. You see it in chat before anything is saved.</p>
-          </>}
-        </div>
-        <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
-          <Button size="sm" variant="outline" disabled={step === 1} onClick={() => setStep(step - 1)}>Back</Button>
-          {step < 4
-            ? <Button size="sm" disabled={step === 1 && !job.trim()} onClick={() => setStep(step + 1)}>Next</Button>
-            : <Button size="sm" onClick={finish}>Ask AI to build it</Button>}
-        </div>
-      </div>
-    </div>
-  </ModalPortal>
-}
-
 
 // The last Share page the server sent per Team, shown at once when the card opens again while a fresh read runs:
 // the read goes through the Team's server and took ~1.7 s, so every open showed "Loading sharing…" first (1 Dec).

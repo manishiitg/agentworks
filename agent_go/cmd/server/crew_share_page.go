@@ -9,8 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
-	"sort"
 	"strings"
 	"time"
 
@@ -19,22 +17,20 @@ import (
 
 // The share reply (owner, 9 Nov, approved mocks "Share a Crew" and "Share in Slack"; 11 Nov: Share split into Team and
 // Online; 12 Nov: Share agents moved into Team › Agents): the Team option with its status, the Agents tab (people ask
-// the viewer's agents, or start actions the owner set up), plus the Connections Slack bot rules.
+// the viewer's agents), plus the Connections Slack bot rules. A project's functions are offered through bots, not here
+// (owner, 8 Dec).
 // Dashboards have their own Online tab (crew_dashboards_tab.go). The server writes every line, chip and
 // status and says which controls this viewer may change; the page prints them and sends the person's change to the
-// existing routes (Team save, people, agent-visibility, agent-rule, the Slack bot routes), plus POST action for one
-// action's on/off.
+// existing routes (Team save, people, agent-visibility, agent-rule, the Slack bot routes).
 //
-// It is its own reply, not part of /tab: /tab is re-read by every screen on each panel notice, and this reads the
-// Crew's actions, which are needed only while the page is open.
+// It is its own reply, not part of /tab: /tab is re-read by every screen on each panel notice, and this page is
+// needed only while it is open.
 
 type crewShareOption = apicontract.CrewShareOption
 type crewShareAsk = apicontract.CrewShareAsk
 type crewShareChatOption = apicontract.CrewShareChatOption
 type crewShareChatLevelOption = apicontract.CrewShareChatLevelOption
-type crewShareAction = apicontract.CrewShareAction
 type crewShareAgent = apicontract.CrewShareAgent
-type crewShareActionsGroup = apicontract.CrewShareActionsGroup
 type crewSharePage = apicontract.CrewSharePage
 type crewShareSlack = apicontract.CrewShareSlack
 type crewShareSlackRule = apicontract.CrewShareSlackRule
@@ -128,17 +124,16 @@ func (api *StreamingAPI) crewSlackBotChoiceFor(r *http.Request, workspace string
 	return choice, err
 }
 
-// crewShareSharedPerson is one person whose agents (and, for the Crew's owner, actions) are shared with the viewer.
+// crewShareSharedPerson is one person whose agents are shared with the viewer.
 type crewShareSharedPerson = apicontract.CrewShareShared
 
-// crewShareSharedEntry is one shared agent or action: its name, where it runs or what it takes, and what the viewer can do.
+// crewShareSharedEntry is one shared agent: its name, its status line, and what the viewer can do.
 type crewShareSharedEntry = apicontract.CrewShareSharedEntry
 
-// crewShareSharedWithYou lists the agents other people share with the viewer, from the Team tab's own rows, and the
-// Crew owner's enabled actions when the viewer is not the owner. The viewer's rights come from the same rules the
+// crewShareSharedWithYou lists the agents other people share with the viewer, from the Team tab's own rows. The viewer's rights come from the same rules the
 // rows already carry (audience, chat_share); this adds no access. Each agent carries one status line, worded
 // here: working shows its Doing post, waiting shows who it waits on, idle shows its last activity time.
-func crewShareSharedWithYou(t crewTeam, viewer string, rows []crewTeamTabAgent, live crewTeamLiveView, groups map[string][]crewShareAction) []crewShareSharedPerson {
+func crewShareSharedWithYou(t crewTeam, viewer string, rows []crewTeamTabAgent, live crewTeamLiveView) []crewShareSharedPerson {
 	out := []crewShareSharedPerson{}
 	at := map[string]int{}
 	person := func(id, name string) *crewShareSharedPerson {
@@ -198,28 +193,6 @@ func crewShareSharedWithYou(t crewTeam, viewer string, rows []crewTeamTabAgent, 
 		}
 		p.Items = append(p.Items, entry)
 	}
-	if viewer != t.OwnerID {
-		var actions []crewShareAction
-		keys := make([]string, 0, len(groups))
-		for key := range groups {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			actions = append(actions, groups[key]...)
-		}
-		for _, a := range actions {
-			if !a.On {
-				continue
-			}
-			line := "Action"
-			if len(a.Inputs) > 0 {
-				line += " · " + strings.Join(a.Inputs, ", ")
-			}
-			p := person(t.OwnerID, crewPersonShortName(t.OwnerID))
-			p.Items = append(p.Items, crewShareSharedEntry{Name: a.Title, Line: line})
-		}
-	}
 	return out
 }
 
@@ -254,14 +227,6 @@ func crewShareTeammateStatusLine(row crewTeamTabAgent, live crewTeamLiveAgent, o
 	}
 }
 
-const (
-	crewShareActionsIntro     = "Ready-made jobs others can start, like “Review a pull request”. They fill in a few details and get the result back. The job uses your access, but they never get it."
-	crewShareOwnerOnlyActions = "Only the project's owner turns actions on or off. Ask the owner to change this action."
-	crewSharePublishedAction  = "This action comes from published source. Change its source and publish again."
-)
-
-// crewShareModeOptions are who can ask the agent (owner, 1 Dec: a shared agent can always be asked). What teammates
-// see of the chat is the separate choice under Team, crewShareChatOptions (#5126).
 func crewShareModeOptions(onMac bool) []crewShareChatOption {
 	team := "Teammates and their agents can ask it questions and hand it work."
 	if onMac {
@@ -315,179 +280,17 @@ func (api *StreamingAPI) crewShareSourceFor(ctx context.Context, viewer, project
 	return crewShareSource{workspace: ws, target: triggerTarget{Kind: triggerCallerCrew, Path: ws, CrewID: project, CrewProfile: crewProfileID, CrewOwner: binding.OwnerID}}, true
 }
 
-var crewShareBindingName = regexp.MustCompile(`^binding_[0-9a-fA-F]{8}(_[0-9a-fA-F]{4}){3}_[0-9a-fA-F]{12}$`)
-
-func crewShareIsBindingName(name string) bool {
-	return crewShareBindingName.MatchString(strings.TrimSpace(name))
-}
-
-var crewShareAcronyms = map[string]string{"pr": "PR", "id": "ID", "url": "URL", "api": "API", "sql": "SQL", "csv": "CSV"}
-
-func crewShareWords(name string) string {
-	words := strings.Fields(strings.ReplaceAll(strings.ToLower(name), "_", " "))
-	for i, w := range words {
-		if up, ok := crewShareAcronyms[w]; ok {
-			words[i] = up
-		}
-	}
-	return strings.Join(words, " ")
-}
-
-// crewShareActionWords is an action's title and the line under it. A short first sentence of the description is the
-// title ("Review a pull request"); otherwise the name in plain words ("review_pr" -> "Review PR"). The rest of the
-// description is the line.
-func crewShareActionWords(name, description string) (string, string) {
-	description = strings.TrimSpace(description)
-	if description != "" {
-		first, rest, found := strings.Cut(description, ". ")
-		if !found {
-			first, rest = strings.TrimSuffix(description, "."), ""
-		}
-		if n := len([]rune(first)); n > 0 && n <= 60 && !strings.Contains(first, "\n") {
-			return first, strings.TrimSpace(rest)
-		}
-	}
-	words := crewShareWords(name)
-	if words == "" {
-		return "Action", description
-	}
-	return strings.ToUpper(words[:1]) + words[1:], description
-}
-
-// crewShareInputWords prints input names as plain words: GITHUB_OWNER -> "owner", PR_NUMBER -> "PR number".
-func crewShareInputWords(names []string) []string {
-	out := make([]string, 0, len(names))
-	for _, name := range names {
-		words := crewShareWords(strings.TrimPrefix(strings.ToUpper(name), "GITHUB_"))
-		if words == "" {
-			words = name
-		}
-		out = append(out, words)
-	}
-	return out
-}
-
-func crewShareSchemaInputs(schema map[string]interface{}) []string {
-	props, _ := schema["properties"].(map[string]interface{})
-	out := []string{}
-	for name := range props {
-		out = append(out, name)
-	}
-	sort.Strings(out)
-	return out
-}
-
-// crewShareActionsFor is the Crew's own actions, on and off, grouped by the agent they name ("main" for none). The
-// implicit "ask" is never an action. A published agent's actions are listed but changed at their source.
-func crewShareActionsFor(ctx context.Context, src crewShareSource, canChange bool) (map[string][]crewShareAction, map[string]string) {
-	groups, names := map[string][]crewShareAction{}, map[string]string{}
-	add := func(fn crewFunction, on, published bool) {
-		// A generated Crew-to-Crew connection is not an action (crewShareIsBindingName).
-		if fn.Name == "" || fn.Name == crewFunctionAskName || crewShareIsBindingName(fn.Name) {
-			return
-		}
-		agent := strings.TrimSpace(fn.Agent)
-		key := crewAgentChatID(agent)
-		if agent == "" || agent == fn.Name {
-			key, agent = "main", "Default agent" // a function in its own tab, or a new chat per call: the default agent's card
-		}
-		if _, ok := names[key]; !ok {
-			names[key] = agent
-		}
-		title, line := crewShareActionWords(fn.Name, fn.Description)
-		a := crewShareAction{Name: fn.Name, Title: title, Line: line, Inputs: crewShareInputWords(crewShareSchemaInputs(fn.InputSchema)), On: on, CanChange: canChange && !published, Starts: "Asks the agent " + agent}
-		switch {
-		case published:
-			a.Fixed = crewSharePublishedAction
-		case !canChange:
-			a.Fixed = crewShareOwnerOnlyActions
-		}
-		groups[key] = append(groups[key], a)
-	}
-	if enabled, err := readCrewFunctions(ctx, src.target); err == nil {
-		for _, fn := range enabled {
-			add(fn, true, fn.publication != nil)
-		}
-	}
-	root := crewFunctionRoot(ctx, src.target)
-	if publication, err := readPublishedProject(ctx, root); err == nil {
-		if publication != nil {
-			root = publication.sourceRoot()
-		}
-		if records, err := readProjectFunctionDefinitions(ctx, root); err == nil {
-			for _, record := range records {
-				if record.Enabled || record.InputMapping != nil || record.Action.Type != "message" {
-					continue
-				}
-				if fn, err := crewFunctionExecutionView(record); err == nil {
-					add(fn, false, publication != nil)
-				}
-			}
-		}
-	}
-	for key := range groups {
-		sort.Slice(groups[key], func(i, j int) bool { return groups[key][i].Title < groups[key][j].Title })
-	}
-	return groups, names
-}
-
-func crewShareSetupAsk(name string) string {
-	return fmt.Sprintf("Help me set up another action for %s. Ask me what it should do, what people give it and what they get back, then show me the action before you save it.", name)
-}
-
-// crewShareWhoLine is "Who can use these: ...": the people who can ask the shared agents and start the actions.
-func crewShareWhoLine(t crewTeam, everyone bool, named []string) string {
-	return "Who can use these: " + crewSharePeopleWords(t, everyone, named)
-}
-
-// crewSharePeopleWords lists who may ask: the Team, people the Crew is shared with, and "N other Crews" (0: none).
-func crewSharePeopleWords(t crewTeam, everyone bool, named []string) string {
-	parts := []string{}
-	if t.On {
-		joined := 0
-		for _, p := range t.People {
-			if !p.Invited && crewTeamAccountActive(p.UserID) {
-				joined++
-			}
-		}
-		if joined > 0 {
-			parts = append(parts, fmt.Sprintf("your team (%d %s)", joined, plural(joined, "person", "people")))
-		}
-	}
-	extra := 0
-	for _, id := range named {
-		if crewTeamAccountActive(id) && !t.member(id) {
-			extra++
-		}
-	}
-	switch {
-	case everyone:
-		parts = append(parts, "everyone on this server")
-	case extra > 0:
-		parts = append(parts, fmt.Sprintf("%d more %s you shared this project with", extra, plural(extra, "person", "people")))
-	}
-	if len(parts) == 0 {
-		return "only you so far"
-	}
-	return strings.Join(parts, ", ") + ", in the app, Slack, their own AI apps and other projects"
-}
-
 func (api *StreamingAPI) crewSharePageFor(r *http.Request, t crewTeam, viewer string) crewSharePage {
 	ctx := r.Context()
 	owner := viewer == t.OwnerID
 	onMac := crewOwnerOnlineOfMacCrew(r, t.ProjectID, viewer)
 	tab := crewTeamTabFor(ctx, t, viewer)
-	root := crewProjectRootByID(t.ProjectID)
-	everyone, named := crewPeopleShareRecord(root)
-	page := crewSharePage{Agents: []crewShareAgent{}, AgentsIntro: crewShareActionsIntro,
-		WhoCanUse: crewShareWhoLine(t, everyone, named)}
+	page := crewSharePage{Agents: []crewShareAgent{}}
 
-	// Agents: the viewer's own agents with Ask, then the Crew's actions.
-	canActions := owner && !onMac
-	var groups map[string][]crewShareAction
+	// Agents: the viewer's own agents with Ask. A project's functions are offered to others through bots, not the
+	// Team page (owner, 8 Dec): Team members already work in the project and ask its agents directly.
 	dashWorkspace := ""
 	if src, ok := api.crewShareSourceFor(ctx, viewer, t.ProjectID); ok {
-		groups, _ = crewShareActionsFor(ctx, src, canActions)
 		dashWorkspace = src.workspace
 	}
 	serverProject := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
@@ -516,37 +319,7 @@ func (api *StreamingAPI) crewSharePageFor(r *http.Request, t crewTeam, viewer st
 			page.AgentsSetupAsk = "Help me set up which of my agents are shared with the team and who can ask them: "
 		}
 	}
-	// Actions: the Crew's own. A workflow is never offered to others: it stays private to the owner's Mac, or on the
-	// server for an online Crew (owner, 23 Nov).
-	keys := make([]string, 0, len(groups))
-	for key := range groups {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	rows := []crewShareAction{}
-	for _, key := range keys {
-		rows = append(rows, groups[key]...)
-	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Title < rows[j].Title })
-	for i := range rows {
-		rows[i].Who = "Who can ask: " + crewSharePeopleWords(t, everyone, named)
-	}
-	page.ActionsGroup = crewShareActionsGroup{Hidden: IsLocalMode(), Title: "Actions", Line: crewShareActionsIntro, Rows: rows}
-	if len(rows) == 0 {
-		page.ActionsGroup.Line = "None yet."
-	}
-	if canActions {
-		if len(rows) == 0 {
-			page.ActionsGroup.WizardFor = "this project"
-			for _, a := range page.Agents {
-				page.ActionsGroup.WizardFor = a.Name
-				break
-			}
-		} else {
-			page.ActionsGroup.SetupAsk = crewShareSetupAsk("this project")
-		}
-	}
-	page.SharedWithYou = crewShareSharedWithYou(t, viewer, tab.Agents, tab.Live, groups)
+	page.SharedWithYou = crewShareSharedWithYou(t, viewer, tab.Agents, tab.Live)
 	if len(page.Agents) == 0 {
 		page.AgentsEmpty = "No agents to share yet."
 	}
@@ -591,73 +364,6 @@ func (api *StreamingAPI) handleCrewSharePage(w http.ResponseWriter, r *http.Requ
 		log.Printf("[CREW_SHARE] project=%s viewer=%s agents=%d elapsed_ms=%d", t.ProjectID, claims.UserID, len(page.Agents), elapsed.Milliseconds())
 	}
 	externalJSON(w, page)
-}
-
-// setProjectFunctionEnabled turns one saved action on or off in a project's functions file. An action that is off
-// stays saved but is not offered or callable (readCrewFunctionSource and workflow function triggers skip it).
-func setProjectFunctionEnabled(ctx context.Context, root, name string, on bool) error {
-	if on {
-		if err := requireServerInteractive("function_enable"); err != nil {
-			return err
-		}
-	}
-	if refusal := publishedWriteRefusal(ctx, root+"/functions.json"); refusal != "" {
-		return fmt.Errorf("%s", refusal)
-	}
-	records, err := readProjectFunctionDefinitions(ctx, root)
-	if err != nil {
-		return err
-	}
-	for i := range records {
-		if records[i].Name != name || records[i].InputMapping != nil {
-			continue
-		}
-		if records[i].Enabled == on {
-			return nil
-		}
-		records[i].Enabled = on
-		records[i].UpdatedAt = time.Now().UTC()
-		return writeProjectFunctionDefinitions(ctx, root, records)
-	}
-	return fmt.Errorf("This action is not saved in this project. It may come from a published agent, or it was removed. Refresh the page.")
-}
-
-// handleCrewShareAction is POST /crew-teams/{project}/action {target, name, on}: one action's own switch on the Share
-// page. Only the Crew's owner turns an action on or off (the same rule as changing its functions); an action that is
-// off refuses every caller until it is on again.
-func (api *StreamingAPI) handleCrewShareAction(w http.ResponseWriter, r *http.Request) {
-	t, claims, ok := crewTeamForTab(w, r, true)
-	if !ok {
-		return
-	}
-	if claims.UserID != t.OwnerID {
-		externalError(w, http.StatusForbidden, "owner_only", crewShareOwnerOnlyActions)
-		return
-	}
-	if refuseCrewOwnerOnline(w, r, t.ProjectID, claims.UserID) {
-		return
-	}
-	var in struct {
-		Name string `json:"name"`
-		On   bool   `json:"on"`
-	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil || strings.TrimSpace(in.Name) == "" {
-		externalError(w, http.StatusBadRequest, "invalid_action", "Choose one action to turn on or off.")
-		return
-	}
-	in.Name = strings.TrimSpace(in.Name)
-	src, ok := api.crewShareSourceFor(r.Context(), claims.UserID, t.ProjectID)
-	if !ok {
-		externalError(w, http.StatusNotFound, "crew_unavailable", "This project can't be read right now. Try again.")
-		return
-	}
-	root := crewFunctionRoot(r.Context(), src.target)
-	if err := setProjectFunctionEnabled(r.Context(), root, in.Name, in.On); err != nil {
-		externalError(w, http.StatusConflict, "action_unavailable", err.Error())
-		return
-	}
-	log.Printf("[CREW_SHARE] project=%s actor=%s event=action_switch action=%s on=%v", t.ProjectID, logUsernameForUserID(claims.UserID), in.Name, in.On)
-	externalJSON(w, map[string]any{"name": in.Name, "on": in.On})
 }
 
 // One plain description of the existing server choices; never an admission rule.
