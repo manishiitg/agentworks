@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Cloud, Laptop, Lock, Terminal } from 'lucide-react'
+import { Cloud, Laptop, Lock, Server } from 'lucide-react'
 import {
   directRemoteApi,
   type DirectRemoteMethod,
@@ -99,12 +99,13 @@ export function DirectRemoteControlCard({
 }: DirectRemoteControlCardProps) {
   const labels = desktopLabels()
   const isSSHMachine = Boolean(directConnectionId)
-  const hasServers = !isSSHMachine && connections.length > 0
-  const isServerOn = !isSSHMachine && Boolean(serverBinding)
+  // An SSH machine lists its own server links (read from the machine), so Via server works for it too.
+  const hasServers = connections.length > 0
+  const isServerOn = Boolean(serverBinding)
 
   const [remote, setRemote] = useState<DirectRemoteStatusResponse | null>(null)
   const [mode, setMode] = useState<ConnectionMode>(() =>
-    !isSSHMachine && (serverLocked || isServerOn || hasServers) ? 'server' : 'local',
+    serverLocked || isServerOn || hasServers ? 'server' : 'local',
   )
   const [userPickedMode, setUserPickedMode] = useState(false)
   const [selectedServerId, setSelectedServerId] = useState<string>(
@@ -132,10 +133,6 @@ export function DirectRemoteControlCard({
       setMode('server')
       return
     }
-    if (isSSHMachine && !hasServers && !isServerOn) {
-      setMode('local')
-      return
-    }
     if (userPickedMode) return
     const directActive = remote?.status === 'on' || remote?.status === 'starting' || remote?.status === 'installing'
     // A project's own server binding takes priority over the machine-wide direct tunnel
@@ -149,7 +146,7 @@ export function DirectRemoteControlCard({
     } else {
       setMode('local')
     }
-  }, [hasServers, isSSHMachine, isServerOn, remote?.status, serverLocked, userPickedMode])
+  }, [hasServers, isServerOn, remote?.status, serverLocked, userPickedMode])
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -306,7 +303,7 @@ export function DirectRemoteControlCard({
   const hostTitle = isSSHMachine ? (machineName || remote?.mac_name || 'SSH machine') : labels.ThisComputer
   const hostNoun = isSSHMachine ? macName : labels.thisComputer
 
-  const isLocalMode = isSSHMachine || (!serverLocked && mode === 'local')
+  const isLocalMode = !serverLocked && mode === 'local'
   const activeServer = connections.find(c => c.id === selectedServerId) || connections[0]
   const activeServerLabel = serverBinding?.host || serverBinding?.name || activeServer?.host || activeServer?.name || 'your server'
 
@@ -398,7 +395,7 @@ export function DirectRemoteControlCard({
   return (
     <section aria-label={hostTitle} className={teamCard}>
       <div className="flex items-center gap-2">
-        {isSSHMachine && <Terminal aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />}
+        {isSSHMachine && <Server aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />}
         <h3 className="flex-1 font-semibold">{hostTitle}</h3>
         <AskButton projectId={projectId} card="mac" />
       </div>
@@ -425,7 +422,7 @@ export function DirectRemoteControlCard({
 
       <p className="text-[12.5px] text-muted-foreground">{subtitle}</p>
 
-      {!serverLocked && (!isSSHMachine || hasServers || isServerOn) && (
+      {!serverLocked && (
         <div role="group" aria-label="Connection mode" className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
           <button
             type="button"
@@ -436,7 +433,7 @@ export function DirectRemoteControlCard({
               isLocalMode ? 'bg-background text-foreground shadow-sm ring-1 ring-border' : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            {isSSHMachine ? <Terminal aria-hidden="true" className="h-3.5 w-3.5" /> : <Laptop aria-hidden="true" className="h-3.5 w-3.5" />}
+            {isSSHMachine ? <Server aria-hidden="true" className="h-3.5 w-3.5" /> : <Laptop aria-hidden="true" className="h-3.5 w-3.5" />}
             <span>Just {isSSHMachine ? (machineName || 'this machine') : labels.thisComputer}</span>
           </button>
           <button
