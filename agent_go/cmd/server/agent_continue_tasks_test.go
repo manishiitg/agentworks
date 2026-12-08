@@ -36,6 +36,16 @@ func TestAgentBridgeTaskRequiresRecipientThreadReply(t *testing.T) {
 	if state, _ := agentTaskState(c, other, now); state != "done" {
 		t.Fatal("the tagged reply did not close its own task", state)
 	}
+	// #6283: an untagged progress line sent after both tasks were done reopened them and woke the chat on restart.
+	c.Messages = append(c.Messages[:3], other,
+		agentMessage{Sequence: 7, From: 1, ReplyStatus: "done", TaskReplyTo: "task"},
+		agentMessage{Sequence: 8, From: 1, ReplyStatus: "done", TaskReplyTo: "other"},
+		agentMessage{Sequence: 9, From: 1, ReplyStatus: "in_progress", SentAt: now})
+	for _, request := range []agentMessage{task, other} {
+		if state, _ := agentTaskState(c, request, now); state != "done" {
+			t.Fatal("a later untagged progress line reopened a done task", request.ID, state)
+		}
+	}
 	c.Messages = c.Messages[:3]
 	task.TaskProgress.NoProgress = 2
 	if state, _ := agentTaskState(c, task, now); state != "stalled" {

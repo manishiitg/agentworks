@@ -42,21 +42,54 @@ func agentReplyStatus(status string) string {
 // agentTaskLatestReply is the latest later send from the other side that answers this task: one tagged with it
 // (TaskReplyTo), or an untagged plain reply or progress line. A reply tagged with another task, or a fresh ask or
 // counter-question back (a request), does not answer this one, so one reply never closes several tasks.
+// Once a reply has closed the task as done, later untagged sends no longer count for it: an untagged progress line is
+// sent when no request is open, so it must not reopen finished tasks and wake the chat after a restart (#6283). This
+// is read from the stored messages, so mailboxes that already hold such lines are corrected too.
 func agentTaskLatestReply(c agentConversation, task agentMessage) (agentMessage, bool) {
 	var latest agentMessage
 	found := false
+	closedAt := 0
 	for _, m := range c.Messages {
-		if m.TaskReplyTo != "" && m.TaskReplyTo != task.ID || m.TaskReplyTo == "" && m.MessageType == "request" {
+		if !agentTaskReplyCandidate(c, task, m) {
 			continue
 		}
-		isAskerWithdraw := m.From == task.From && agentTeamEndpoint(c.Endpoints[1]) && m.TaskReplyTo == task.ID && agentReplyStatus(m.ReplyStatus) == "done"
-		if m.Sequence > task.Sequence && (m.From != task.From || isAskerWithdraw) && m.Kind == "" && !m.QueuedRequest {
-			if !found || m.Sequence > latest.Sequence {
-				latest, found = m, true
-			}
+		if agentTaskReplyCloses(m) && (closedAt == 0 || m.Sequence < closedAt) {
+			closedAt = m.Sequence
+		}
+	}
+	for _, m := range c.Messages {
+		if !agentTaskReplyCandidate(c, task, m) {
+			continue
+		}
+		if m.TaskReplyTo == "" && closedAt != 0 && m.Sequence > closedAt {
+			continue
+		}
+		if !found || m.Sequence > latest.Sequence {
+			latest, found = m, true
 		}
 	}
 	return latest, found
+}
+
+// agentTaskReplyCandidate: m is a later send from the other side (or the asker's own tagged withdraw) that may answer task.
+func agentTaskReplyCandidate(c agentConversation, task, m agentMessage) bool {
+	if m.TaskReplyTo != "" && m.TaskReplyTo != task.ID || m.TaskReplyTo == "" && m.MessageType == "request" {
+		return false
+	}
+	isAskerWithdraw := m.From == task.From && agentTeamEndpoint(c.Endpoints[1]) && m.TaskReplyTo == task.ID && agentReplyStatus(m.ReplyStatus) == "done"
+	return m.Sequence > task.Sequence && (m.From != task.From || isAskerWithdraw) && m.Kind == "" && !m.QueuedRequest
+}
+
+// agentTaskReplyCloses: the reply leaves the task done (the default branch of agentTaskState).
+func agentTaskReplyCloses(m agentMessage) bool {
+	if m.WorkerQuestion {
+		return false
+	}
+	switch agentReplyStatus(m.ReplyStatus) {
+	case "blocked", "needs_you", agentTaskStalledStatus, "in_progress":
+		return false
+	}
+	return true
 }
 
 // agentTaskAwaitingParent is a task whose worker asked its parent a question the parent has not answered yet.
