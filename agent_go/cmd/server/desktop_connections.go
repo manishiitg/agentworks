@@ -857,7 +857,10 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		}
 	}
 	transport := normalTransport
-	if isStream {
+	// A change (saving MCP servers, creating a project) may take longer than the read check's header timeout; cutting
+	// it off midway left half-done work and a false "Cannot reach this server" (owner, 8 Dec). Reads keep the timeout,
+	// which is what spots a server that went away; a dead server still fails at the dial timeout.
+	if isStream || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 		transport = streamTransport
 	}
 	target, _ := url.Parse(c.Server)

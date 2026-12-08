@@ -87,6 +87,20 @@ func TestDesktopConnectionProxyBoundsTimeoutAndCooldown(t *testing.T) {
 	if w3.Code != http.StatusOK {
 		t.Fatalf("streaming call status = %d, want 200", w3.Code)
 	}
+
+	// A slow change waits for its answer: importing MCP servers onto an SSH machine was cut off at the read timeout
+	// and reported "Cannot reach this server" (owner, 8 Dec).
+	desktopProxyCooldownMu.Lock()
+	desktopProxyUnreach = map[string]time.Time{}
+	desktopProxyFailures = map[string]int{}
+	desktopProxyCooldownMu.Unlock()
+	post := desktopTestRequest(http.MethodPost, "/api/connections/conn-1/api/vault/local-mcp", "{}", "owner")
+	post = mux.SetURLVars(post, map[string]string{"connection": "conn-1", "path": "api/vault/local-mcp"})
+	w4 := httptest.NewRecorder()
+	api.handleDesktopConnectionProxy(w4, post)
+	if w4.Code != http.StatusOK {
+		t.Fatalf("slow write status = %d, want 200", w4.Code)
+	}
 }
 
 // #4394: mcpToolStatusFromSet resolves connected vs available in O(1) from a
