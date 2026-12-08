@@ -5,18 +5,14 @@
  * and run json-schema-to-typescript to regenerate this file.
  */
 
-export type CrewPeopleMoveLevel = "works" | "dashboards" | "none";
-export type CrewPeopleLevelKey = "works" | "dashboards";
+export type CrewPeopleMoveLevel = "works" | "none";
 export type TeamCatchUpPeriod = "since_last" | "day" | "week";
 export type TeamDigestCadence = "daily" | "weekdays" | "weekly";
 
 export interface TeamSubdomainsSchema {
   crew_people_change: CrewPeopleChange;
-  crew_people_level: CrewPeopleLevel;
-  crew_people_level_key: CrewPeopleLevelKey;
   crew_people_move_level: CrewPeopleMoveLevel;
   crew_people_person: CrewPeoplePerson;
-  crew_people_preview: CrewPeoplePreview;
   crew_people_reply: CrewPeopleReply;
   crew_people_view: CrewPeopleView;
   team_ask_team_post_request: TeamAskTeamPostRequest;
@@ -29,6 +25,7 @@ export interface TeamSubdomainsSchema {
   team_catch_up_roster_person: TeamCatchUpRosterPerson;
   team_catch_up_run: TeamCatchUpRun;
   team_catch_up_view: TeamCatchUpView;
+  team_confirm: TeamConfirm;
   team_digest_cadence: TeamDigestCadence;
   team_digest_config: TeamDigestConfig;
   team_digest_counts: TeamDigestCounts;
@@ -55,67 +52,48 @@ export interface TeamSubdomainsSchema {
   team_way_view: TeamWayView;
   team_wizard_agent: TeamWizardAgent;
   team_wizard_choice: TeamWizardChoice;
-  team_wizard_choice_person: TeamWizardChoicePerson;
   team_wizard_folders: TeamWizardFolders;
   team_wizard_person: TeamWizardPerson;
   team_wizard_view: TeamWizardView;
 }
 export interface CrewPeopleChange {
   confirm?: boolean;
-  create_dashboard?: boolean;
   level: CrewPeopleMoveLevel;
   person: string;
 }
-export interface CrewPeopleLevel {
-  available: boolean;
-  key: CrewPeopleLevelKey;
-  label: string;
-  line: string;
-  why?: string;
-}
 export interface CrewPeoplePerson {
+  action?: string;
   avatar_color?: string;
   avatar_icon?: string;
   avatar_url?: string;
   email?: string;
   invited?: boolean;
-  level: "works" | "dashboards" | "owner";
-  level_label: string;
-  moves?: CrewPeopleMoveLevel[];
   name: string;
   note?: string;
   owner?: boolean;
   user_id: string;
   you?: boolean;
 }
-export interface CrewPeoplePreview {
-  from: string;
-  gains: string[];
-  loses: string[];
-  notes: string[];
-  person: string;
-  summary: string;
-  to: string;
-}
 export interface CrewPeopleReply {
   changed?: boolean;
   confirm_needed?: boolean;
   next?: string;
   note?: string;
-  preview?: CrewPeoplePreview;
+  preview?: TeamConfirm;
   view?: CrewPeopleView;
 }
+export interface TeamConfirm {
+  button: string;
+  happens: string[];
+  stays: string[];
+  title: string;
+}
 export interface CrewPeopleView {
-  add_everyone?: string;
   blocked?: string;
   can_add: boolean;
-  can_share: boolean;
   change_on_mac?: string;
-  dashboard_people: CrewPeoplePerson[];
   intro: string;
   kind: "server" | "mac_online" | "mac_never_online";
-  levels: CrewPeopleLevel[];
-  more_dashboards?: string;
   owner: CrewPeoplePerson;
   people: CrewPeoplePerson[];
   team_on: boolean;
@@ -544,13 +522,8 @@ export interface TeamWizardAgent {
 }
 export interface TeamWizardChoice {
   agents: string[];
-  create_dashboard?: boolean;
   folder: string;
-  people: TeamWizardChoicePerson[];
-}
-export interface TeamWizardChoicePerson {
-  level: CrewPeopleLevelKey;
-  user_id: string;
+  people: string[];
 }
 export interface TeamWizardFolders {
   default: string;
@@ -564,9 +537,8 @@ export interface TeamWizardPerson {
 }
 export interface TeamWizardView {
   agents: TeamWizardAgent[];
-  default_level: CrewPeopleLevelKey;
   folders: TeamWizardFolders;
-  levels: CrewPeopleLevel[];
   new_team: boolean;
   people: TeamWizardPerson[];
+  people_blocked?: string;
 }

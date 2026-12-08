@@ -856,7 +856,8 @@ type TeamTabView struct {
 	CanSwitch       bool                      `json:"can_switch"`
 	AgentsLine      string                    `json:"agents_line,omitempty"`
 	CanLeave        bool                      `json:"can_leave"`
-	LeaveConfirm    string                    `json:"leave_confirm,omitempty"`
+	LeaveConfirm    *TeamConfirm              `json:"leave_confirm,omitempty"`
+	StopConfirm     *TeamConfirm              `json:"stop_confirm,omitempty"`
 	CanAddFolder    bool                      `json:"can_add_folder"`
 	CanRemoveFolder bool                      `json:"can_remove_folder"`
 	Asks            map[string]string         `json:"asks"`

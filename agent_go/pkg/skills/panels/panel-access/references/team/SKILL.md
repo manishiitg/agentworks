@@ -137,15 +137,17 @@ Chat changes folders/Team settings with `configure`; MCP uses `settings`.
 Chat uses its returned `project`; MCP uses `crew_id`. Read the current schema
 rather than copying action names or old workflow-team policy fields:
 
-- `directory` finds eligible people; `people` reads their current levels.
-  **Works with me** invites someone to join; **Dashboards only** is the project
-  owner's choice on a server project. Moving between levels or removing someone
-  uses that same People service. Show any returned gain/loss preview and apply
-  its required confirmation only after the person agrees.
+- `directory` finds eligible people; `people` reads the Team (owner, members,
+  who is still invited). `level=works` invites someone; `level=none` removes a
+  member or cancels an invite. Show the returned box (what happens, what stays)
+  and apply its required confirmation only after the person agrees. Giving
+  someone only the dashboards is the dashboard's own Share (Specific people).
 - Chat `status` / MCP `invites` lists the caller’s own invitations. Both tools
   admit `accept` and `decline`, using the returned chat `project` or MCP `crew_id`.
   Answer only from the person’s own chat. An invitation is not proof they joined.
-  Chat `leave` and **Leave this Team** let members leave.
+  Chat `leave` and **Leave this Team** let members leave; the page shows what
+  happens and what stays first. The owner stops the Team with **Stop this Team**
+  (the same box first); the people list is kept for when it starts again.
 - Chat `configure` / MCP `settings` controls Team on/off and shared folders. The main owner controls
   on/off and removing folders; joined members can add folders. `folders` is the
   complete selection, with at least one folder: include existing folders to keep

@@ -62,9 +62,8 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 		"chat_level":        map[string]any{"type": "string", "enum": []string{"whole", "summaries", "private"}, "description": "agent_rule: what teammates see of your chat: whole (readable, catch-up, fork, in digest), summaries (default for new agents; ask only; no open/read/fork; kept on server ONLY for the daily team digest), or private (ask only; no server copy; excluded from digest and catch-up)."},
 		"keep_chat_private": map[string]any{"type": "boolean", "description": "agent_rule: boolean shorthand for chat_level (true=private, false=whole)."},
 		"on":                map[string]any{"type": "boolean", "description": "configure: the Team switch (the owner only). digest settings: turn the Daily digest schedule on or off."},
-		"person":            map[string]any{"type": "string", "description": "search: optional teammate name, email, or user_id (or linked online project name) to filter by; omit for the whole Team. people: the user_id of one person (from directory), or \"everyone\" for everyone on this server (level dashboards or none; the project's main owner only); without it, people lists the project's people as the People card shows them."},
-		"level":             map[string]any{"type": "string", "enum": []string{"works", "dashboards", "none"}, "description": "people: works = Works with me (the Team), dashboards = Dashboards only (the owner's; all this project's dashboards and asking it, no files), none = remove. The change first returns what the person gains or loses: show it, ask, then call again with confirm=true."},
-		"create_dashboard":  map[string]any{"type": "boolean", "description": "people, level=dashboards: make the project's standard dashboard first when it has none (ask the person first)."},
+		"person":            map[string]any{"type": "string", "description": "search: optional teammate name, email, or user_id (or linked online project name) to filter by; omit for the whole Team. people: the user_id of one person (from directory); without it, people lists the project's Team as the People card shows it (the owner, members, and who is still invited). To give someone only the dashboards, use the dashboard's own Share (Specific people)."},
+		"level":             map[string]any{"type": "string", "enum": []string{"works", "none"}, "description": "people: works = invite to the Team, none = remove, or cancel their invite. The change first returns a box (what happens, what stays): show it, ask, then call again with confirm=true."},
 		"kind":              map[string]any{"type": "string", "enum": []string{"all", "dashboard", "artifact", "motion"}, "description": "dashboards: which kind to list (default all)."},
 		"confirm":           map[string]any{"type": "boolean", "description": "people: show the returned gain/loss preview, ask, then confirm the same change."},
 		"item":              map[string]any{"type": "string", "enum": []string{"app", "secret"}, "description": "way_add, way_remove: what to add to or take off the Team."},
@@ -705,12 +704,12 @@ func (api *StreamingAPI) crewTeamConfigureChat(ctx context.Context, caller *User
 		return w.Body.String(), nil
 	}
 	if action == "people" {
-		// The People list, or one change to a person's level (the confirm flow is the server's).
+		// The People list, or one person invited or removed (the confirm flow is the server's).
 		route, method, body := "/api/crew-teams/"+url.PathEscape(project)+"/people", http.MethodGet, []byte(nil)
 		if externalArg(args, "person") != "" {
 			method = http.MethodPost
 			in := map[string]any{"person": externalArg(args, "person"), "level": externalArg(args, "level")}
-			for _, key := range []string{"confirm", "create_dashboard"} {
+			for _, key := range []string{"confirm"} {
 				if value, ok := args[key]; ok {
 					in[key] = value
 				}

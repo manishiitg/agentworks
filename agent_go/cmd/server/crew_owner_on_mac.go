@@ -133,12 +133,9 @@ func (out *crewTeamTabReply) changeOnMac(project string) {
 
 // setCrewPeopleViewChangeOnMac is the same for the People list.
 func setCrewPeopleViewChangeOnMac(view *crewPeopleView, project string) {
-	view.ChangeOnMac, view.CanAdd, view.CanShare, view.AddEveryone = crewChangeOnMacLine(project), false, false, ""
+	view.ChangeOnMac, view.CanAdd = crewChangeOnMacLine(project), false
 	for i := range view.People {
-		view.People[i].Moves = nil
-	}
-	for i := range view.DashboardPeople {
-		view.DashboardPeople[i].Moves = nil
+		view.People[i].Action = ""
 	}
 }
 

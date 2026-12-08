@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -20,8 +19,8 @@ import (
 // The first-time Team wizard (owner, 9 Nov, approved mock "First-time Team wizard"). The server says when a Crew's
 // Team is new (crewTeamIsNew, sent as new_team on the Team tab reply) and supplies each step's options
 // (GET /crew-teams/{project}/setup); the page only renders them. One save at Finish (POST .../setup) runs the saves
-// that already exist, in order: the Team save (Team on, Works with me people, folder choice), each Dashboards only
-// person through the People route, and the owner's own agent choices. Nothing is saved before Finish, and no access
+// that already exist, in order: the Team save (Team on, the people invited, folder choice) and the owner's own agent
+// choices. Nothing is saved before Finish, and no access
 // rule is new: every step goes through the route that owns it. From chat or MCP the same writes are the team_sync
 // tool's settings, people and agent actions.
 
@@ -70,8 +69,10 @@ func (api *StreamingAPI) handleCrewTeamSetup(w http.ResponseWriter, r *http.Requ
 		api.finishCrewTeamSetup(w, r, claims, t)
 		return
 	}
-	view := crewWizardView{NewTeam: crewTeamIsNew(t, claims.UserID), People: []crewWizardPerson{}, Agents: []crewWizardAgent{}, DefaultLevel: crewPeopleWorks,
-		Levels: crewPeopleLevels(crewPeopleKind(project)), Folders: crewWizardFolders{Default: crewTeamDefaultFolder, Folders: []string{}}}
+	view := crewWizardView{NewTeam: crewTeamIsNew(t, claims.UserID), People: []crewWizardPerson{}, Agents: []crewWizardAgent{}, Folders: crewWizardFolders{Default: crewTeamDefaultFolder, Folders: []string{}}}
+	if crewPeopleKind(project) == crewKindMacNever {
+		view.PeopleBlocked = crewPeopleNeverOnlineLine
+	}
 	if !view.NewTeam || crewOwnerOnlineOfMacCrew(r, project, claims.UserID) {
 		view.NewTeam = false
 		externalJSON(w, view)
@@ -118,62 +119,27 @@ func (api *StreamingAPI) finishCrewTeamSetup(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	team := crewTeam{ProjectID: project, OwnerID: t.OwnerID, On: true, People: []crewTeamPerson{}}
-	var dashboards []string
 	seen := map[string]bool{}
-	for _, p := range in.People {
-		if p.UserID == t.OwnerID || seen[p.UserID] || !crewTeamAccountActive(p.UserID) {
+	for _, id := range in.People {
+		if id == t.OwnerID || seen[id] || !crewTeamAccountActive(id) {
+			log.Printf("[CREW_TEAM] project=%s actor=%s event=wizard_refused reason=invalid_person", project, logUsernameForUserID(claims.UserID))
 			externalError(w, 400, "invalid_person", "Choose active people from your company.")
 			return
 		}
-		seen[p.UserID] = true
-		switch p.Level {
-		case crewPeopleWorks:
-			team.People = append(team.People, crewTeamPerson{UserID: p.UserID})
-		case crewPeopleDashboards:
-			dashboards = append(dashboards, p.UserID)
-		default:
-			externalError(w, 400, "invalid_person", "Choose Works with me or Dashboards only for each person.")
-			return
-		}
+		seen[id] = true
+		team.People = append(team.People, crewTeamPerson{UserID: id})
+	}
+	if len(team.People) > 0 && crewPeopleKind(project) == crewKindMacNever {
+		log.Printf("[CREW_TEAM] project=%s actor=%s event=wizard_refused reason=mac_never_online", project, logUsernameForUserID(claims.UserID))
+		externalError(w, 409, "mac_never_online", crewPeopleNeverOnlineLine)
+		return
 	}
 	team.Folder = crewTeamFolder{Folders: []string{firstNonEmptyTrimmed(in.Folder, crewTeamDefaultFolder)}}
-	// PLAT-746: ask for a dashboard before saving the Team, so the wizard and its choices stay available.
-	// This is the same explicit creation choice as People; checking Dashboards only is not creation consent.
-	if len(dashboards) > 0 {
-		target, err := api.dashboardTarget(r.Context(), claims, crewProjectRootByID(project))
-		if err != nil {
-			dashboardError(w, err)
-			return
-		}
-		if !hasPublishedDashboard(r.Context(), target.Root) {
-			if !in.CreateDashboard {
-				externalError(w, 409, "dashboard_needed", "This project has no dashboard yet. Create a standard dashboard for the people with Dashboards only access?")
-				return
-			}
-			if _, _, err := api.ensureDefaultDashboard(r.Context(), claims, target); err != nil || !hasPublishedDashboard(r.Context(), target.Root) {
-				externalError(w, 409, "dashboard_needed", "The dashboard could not be created. Try again, or publish your own dashboard first.")
-				return
-			}
-		}
-	}
 	// The Team save: the same route and checks as the Team tab (folder limits, invites, owner only).
 	if !crewPeopleRunShare(w, r, func(rec http.ResponseWriter, req *http.Request) { api.putCrewTeam(rec, req, project, team) }) {
 		return
 	}
 	var left []string
-	for _, id := range dashboards {
-		rec := httptest.NewRecorder()
-		api.changeCrewPerson(rec, r, claims, project, crewPeopleChange{Person: id, Level: crewPeopleDashboards, Confirm: true, CreateDashboard: in.CreateDashboard})
-		if rec.Code >= 300 {
-			var failure struct {
-				Error struct {
-					Message string `json:"message"`
-				} `json:"error"`
-			}
-			_ = json.Unmarshal(rec.Body.Bytes(), &failure)
-			left = append(left, fmt.Sprintf("%s: %s", crewPersonShortName(id), firstNonEmptyTrimmed(failure.Error.Message, "not added")))
-		}
-	}
 	// The owner's agents: apply the selection explicitly, including old Only me choices.
 	// Turn the checked agents on first, so hiding the others never hides the last shared agent.
 	fresh, err := readCrewTeam(project)
@@ -205,7 +171,7 @@ func (api *StreamingAPI) finishCrewTeamSetup(w http.ResponseWriter, r *http.Requ
 			}
 		}
 	}
-	log.Printf("[CREW_TEAM] project=%s actor=%s event=wizard_finished works=%d dashboards=%d folders=%d left=%d", project, logUsernameForUserID(claims.UserID), len(team.People), len(dashboards), len(team.Folder.Folders), len(left))
+	log.Printf("[CREW_TEAM] project=%s actor=%s event=wizard_finished people=%d folders=%d left=%d", project, logUsernameForUserID(claims.UserID), len(team.People), len(team.Folder.Folders), len(left))
 	if len(left) > 0 {
 		externalError(w, 409, "setup_partial", "The Team is on, but some choices were not saved. "+strings.Join(left, " · "))
 		return

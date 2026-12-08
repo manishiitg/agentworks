@@ -16,37 +16,28 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// One People list for a Crew (owner and reviewer, 6 Nov): a person is added once and given one of two levels. "Works
-// with me" is the Crew's Team (a Team member; invited until they accept). "Dashboards only" is the Crew's Share to
-// chosen people (the owner's Run people: all this Crew's dashboards, can ask this Crew, no files). It is a view and one
-// change route over the two records that already exist, so no access rule is new: the Team record and the Share record
-// are saved by the same code as before (handleCrewTeam, handleDashboardShare). The server writes every line; the card
-// only shows them.
+// The People list (owner, 8 Dec, approved mockup "team-people-simple-mockup", replacing the 6 Nov two-level list): a
+// person is in the project's Team, invited to it, or not there. Each row has one button, Remove (or Cancel invite), and
+// every change first shows what happens and what stays, as the server writes it. Giving someone only a project's
+// dashboards is the dashboard's own Share (Specific people), not a level here. The list is a view and one change route
+// over the Team record, saved by the Team's own save (handleCrewTeam), so no access rule is new.
 const (
-	crewPeopleWorks      = "works"
-	crewPeopleDashboards = "dashboards"
-	crewPeopleNone       = "none"
+	crewPeopleWorks = "works"
+	crewPeopleNone  = "none"
 
 	crewKindServer    = "server"
 	crewKindMacOnline = "mac_online"
 	crewKindMacNever  = "mac_never_online"
 
-	// crewPeopleEveryone is the one row for "open to everyone on this server": the Share record's audience, set and
-	// cleared through the same Share save as a named person (owner, 6 Nov: one People list, no separate panel).
-	crewPeopleEveryone     = "everyone"
-	crewPeopleEveryoneName = "Everyone on this server"
-	crewPeopleEveryoneLine = "Anyone with an account on this server can open this project's dashboards and ask it. No files."
-
 	crewPeopleNeverOnlineLine = "Turn on Remote Control to share this project."
-	crewPeoplePutOnlineLine   = "To give someone dashboards only, with Ask and buttons, put this project online first."
 )
 
-type crewPeopleLevel = apicontract.CrewPeopleLevel
 type crewPeoplePerson = apicontract.CrewPeoplePerson
 type crewPeopleView = apicontract.CrewPeopleView
+type crewTeamConfirm = apicontract.TeamConfirm
 
-// crewPeopleKind says what kind of Crew this is, as the People list needs it: a server Crew (both levels), a Mac Crew
-// that is online (its Team only: dashboards only needs the Crew online) or a Mac Crew that was never online.
+// crewPeopleKind says what kind of Crew this is, as the People list needs it: a server Crew, a Mac Crew that is online,
+// or a Mac Crew that was never online (nobody can be added until it is).
 func crewPeopleKind(project string) string {
 	if crewRelayTwin(project) {
 		return crewKindMacOnline
@@ -60,65 +51,6 @@ func crewPeopleKind(project string) string {
 	return crewKindServer
 }
 
-func crewPeopleLevels(kind string) []crewPeopleLevel {
-	levels := []crewPeopleLevel{
-		{Key: crewPeopleWorks, Label: "Works with me", Line: "Their own copy of the shared files, their agents, your shared agents and the dashboards. Edits sync both ways.", Available: kind != crewKindMacNever},
-		{Key: crewPeopleDashboards, Label: "Dashboards only", Line: "Opens all this project's dashboards and can ask this project. Sees no files or agents' chats.", Available: kind == crewKindServer},
-	}
-	switch kind {
-	case crewKindMacNever:
-		levels[0].Why, levels[1].Why = crewPeopleNeverOnlineLine, crewPeopleNeverOnlineLine
-	case crewKindMacOnline:
-		levels[1].Why = crewPeoplePutOnlineLine
-	}
-	return levels
-}
-
-// crewPeopleGetsLines is what a level gives a person, for the confirm box.
-func crewPeopleGetsLines(level string) []string {
-	switch level {
-	case crewPeopleWorks:
-		return []string{"The shared files, with their own copy that syncs both ways", "Their own agents here, and your shared agents", "All this project's dashboards", "Asking this project"}
-	case crewPeopleDashboards:
-		return []string{"All this project's dashboards", "Asking this project"}
-	}
-	return nil
-}
-
-// crewPeopleShareRecord reads the Crew's Share record: open to everyone, and the people it names.
-func crewPeopleShareRecord(root string) (everyone bool, named []string) {
-	if crewDashboardOpenToCompany(root) {
-		return true, nil
-	}
-	if id, ok := projectIdentityOf(root); ok && isProjectProfileID(id.Product) {
-		if rec, found := defaultProjectOwners().Lookup(id.Product, id.Folder); found {
-			named = slices.Clone(rec.RunPeople)
-		}
-	}
-	return false, named
-}
-
-// crewPeopleLevelOf is a person's level on the two records: the Team wins, since it includes the dashboards.
-func crewPeopleLevelOf(t crewTeam, named []string, user string) string {
-	if slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == user }) {
-		return crewPeopleWorks
-	}
-	if slices.Contains(named, user) {
-		return crewPeopleDashboards
-	}
-	return crewPeopleNone
-}
-
-func crewPeopleLevelLabel(level string) string {
-	switch level {
-	case crewPeopleWorks:
-		return "Works with me"
-	case crewPeopleDashboards:
-		return "Dashboards only"
-	}
-	return "Not on this project"
-}
-
 func crewPeopleNote(invited bool) string {
 	if invited {
 		return "Invited, has not joined yet"
@@ -126,25 +58,16 @@ func crewPeopleNote(invited bool) string {
 	return ""
 }
 
-// crewPeopleMoves are the changes a viewer may make to a person: any builder adds or removes Works with me (as the Team
-// does today); dashboards only, and moving between the levels, is the owner's alone (the Share is the owner's act).
-func crewPeopleMoves(kind, level string, owner bool) []apicontract.CrewPeopleMoveLevel {
-	if kind == crewKindMacNever {
-		return nil
+// crewPeopleAction is a row's one button for this viewer: anyone who manages the Team removes a member or cancels an
+// invite; nobody removes the owner, and you leave yourself with Leave this Team.
+func crewPeopleAction(kind string, canManage bool, person crewTeamPerson, viewer string) string {
+	if kind == crewKindMacNever || !canManage || person.UserID == viewer {
+		return ""
 	}
-	var moves []apicontract.CrewPeopleMoveLevel
-	switch level {
-	case crewPeopleWorks:
-		if owner && kind == crewKindServer {
-			moves = append(moves, crewPeopleDashboards)
-		}
-		moves = append(moves, crewPeopleNone)
-	case crewPeopleDashboards:
-		if owner {
-			moves = append(moves, crewPeopleWorks, crewPeopleNone)
-		}
+	if person.Invited {
+		return "Cancel invite"
 	}
-	return moves
+	return "Remove"
 }
 
 func (api *StreamingAPI) crewPeopleViewFor(claims *UserClaims, t crewTeam) crewPeopleView {
@@ -152,8 +75,7 @@ func (api *StreamingAPI) crewPeopleViewFor(claims *UserClaims, t crewTeam) crewP
 	project := t.ProjectID
 	kind := crewPeopleKind(project)
 	owner := claims.UserID == t.OwnerID
-	root := crewProjectRootByID(project)
-	everyone, named := crewPeopleShareRecord(root)
+	canManage := crewTeamCanManage(t, claims.UserID)
 	directory, _ := loadUserDirectory()
 	email := func(id string) string {
 		if directory != nil {
@@ -163,56 +85,19 @@ func (api *StreamingAPI) crewPeopleViewFor(claims *UserClaims, t crewTeam) crewP
 		}
 		return ""
 	}
-	view := crewPeopleView{Kind: kind, TeamOn: t.On, Levels: crewPeopleLevels(kind), CanAdd: kind != crewKindMacNever && crewTeamCanManage(t, claims.UserID), CanShare: owner && kind == crewKindServer, People: []crewPeoplePerson{}, DashboardPeople: []crewPeoplePerson{}}
-	switch kind {
-	case crewKindMacNever:
+	view := crewPeopleView{Kind: kind, TeamOn: t.On, CanAdd: kind != crewKindMacNever && canManage, People: []crewPeoplePerson{}}
+	if kind == crewKindMacNever {
 		view.Blocked = crewPeopleNeverOnlineLine
 	}
-	if owner && kind == crewKindServer && !everyone {
-		view.AddEveryone = crewPeopleEveryoneName
-	}
-	view.Owner = crewPeoplePerson{UserAvatarFields: avatarFieldsFor(t.OwnerID, project), UserID: t.OwnerID, Name: labels[t.OwnerID], Email: email(t.OwnerID), Level: "owner", LevelLabel: "Owner", Owner: true, You: owner}
-	add := func(id string, invited bool, level string) {
-		person := crewPeoplePerson{UserAvatarFields: avatarFieldsFor(id, project), UserID: id, Name: labels[id], Email: email(id), Level: level, LevelLabel: crewPeopleLevelLabel(level),
-			Note: crewPeopleNote(invited), Invited: invited, You: id == claims.UserID, Moves: crewPeopleMoves(kind, level, owner)}
-		if level == crewPeopleDashboards {
-			view.DashboardPeople = append(view.DashboardPeople, person)
-		} else {
-			view.People = append(view.People, person)
-		}
-	}
+	view.Owner = crewPeoplePerson{UserAvatarFields: avatarFieldsFor(t.OwnerID, project), UserID: t.OwnerID, Name: labels[t.OwnerID], Email: email(t.OwnerID), Owner: true, You: owner}
 	for _, p := range t.People {
-		if crewTeamAccountActive(p.UserID) {
-			add(p.UserID, p.Invited, crewPeopleWorks)
+		if !crewTeamAccountActive(p.UserID) {
+			continue
 		}
+		view.People = append(view.People, crewPeoplePerson{UserAvatarFields: avatarFieldsFor(p.UserID, project), UserID: p.UserID, Name: labels[p.UserID], Email: email(p.UserID),
+			Note: crewPeopleNote(p.Invited), Invited: p.Invited, You: p.UserID == claims.UserID, Action: crewPeopleAction(kind, canManage, p, claims.UserID)})
 	}
-	for _, id := range named {
-		if crewTeamAccountActive(id) && !slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == id }) {
-			add(id, false, crewPeopleDashboards)
-		}
-	}
-	if everyone && kind == crewKindServer {
-		row := crewPeoplePerson{UserID: crewPeopleEveryone, Name: crewPeopleEveryoneName, Level: crewPeopleDashboards, LevelLabel: crewPeopleLevelLabel(crewPeopleDashboards), Note: crewPeopleEveryoneLine}
-		if owner {
-			row.Moves = []apicontract.CrewPeopleMoveLevel{crewPeopleNone}
-		}
-		view.DashboardPeople = append([]crewPeoplePerson{row}, view.DashboardPeople...)
-	}
-	view.MoreDashboards = crewPeopleMoreDashboards(everyone && kind == crewKindServer, len(view.DashboardPeople))
 	return view
-}
-
-// crewPeopleMoreDashboards is the one line under Team > People about the people who only use the dashboards.
-func crewPeopleMoreDashboards(everyone bool, n int) string {
-	switch {
-	case everyone:
-		return "Everyone on this server uses its dashboard"
-	case n == 1:
-		return "1 more uses its dashboard"
-	case n > 1:
-		return fmt.Sprintf("%d more use its dashboard", n)
-	}
-	return ""
 }
 
 // handleCrewPeopleView is GET /crew-teams/{project}/people: the one People list, for the owner and the Team.
@@ -231,262 +116,155 @@ func (api *StreamingAPI) handleCrewPeopleView(w http.ResponseWriter, r *http.Req
 
 type crewPeopleChange = apicontract.CrewPeopleChange
 
-// crewPeoplePreview is what the confirm box says: who changes, and what they gain or lose.
-func crewPeoplePreview(name, from, to string, teamOn, everyone bool) apicontract.CrewPeoplePreview {
-	gains, loses := []string{}, []string{}
-	for _, line := range crewPeopleGetsLines(to) {
-		if !slices.Contains(crewPeopleGetsLines(from), line) {
-			gains = append(gains, line)
+// What a Team member gets and loses, said once for every confirm box (it is what crewTeam.member and edits grant, and
+// what stopRemovedCrewTeamSessions ends).
+const (
+	crewConfirmLoseFiles   = "can't open the shared folder or ask the Team's agents any more."
+	crewConfirmLoseAgents  = "no longer show in this Team."
+	crewConfirmStopRunning = "Anything %s pairing on or running in this project's agents stops."
+)
+
+// crewPeopleConfirm is the confirm box for one person's change: invite, cancel an invite, or remove a member.
+func crewPeopleConfirm(name, owner string, invited, teamOn bool, to string) crewTeamConfirm {
+	if to == crewPeopleWorks {
+		c := crewTeamConfirm{Title: fmt.Sprintf("Invite %s to this Team?", name), Button: "Invite",
+			Happens: []string{"They get an invite and join when they accept.",
+				"Once they join: their own copy of the shared folder (edits sync both ways), their own agents here, and asking the Team's shared agents."},
+			Stays: []string{"Your chats, memory, passwords and keys stay private."}}
+		if !teamOn {
+			c.Happens = append(c.Happens, "The Team is stopped, so the invite reaches them when you start it.")
 		}
+		return c
 	}
-	for _, line := range crewPeopleGetsLines(from) {
-		if !slices.Contains(crewPeopleGetsLines(to), line) {
-			loses = append(loses, line)
-		}
+	if invited {
+		return crewTeamConfirm{Title: fmt.Sprintf("Cancel the invite to %s?", name), Button: "Cancel invite",
+			Happens: []string{"The invite goes away; they can't join with it."},
+			Stays:   []string{"You can invite them again any time."}}
 	}
-	notes := []string{}
-	if everyone && from != crewPeopleNone {
-		// Open to everyone: leaving a level does not take the dashboards or Ask away.
-		loses = slices.DeleteFunc(loses, func(line string) bool {
-			return line == "All this project's dashboards" || line == "Asking this project"
-		})
-		notes = append(notes, "This project is open to everyone on this server, so they can still open its dashboards and ask it.")
-	}
-	if to == crewPeopleWorks && from == crewPeopleNone {
-		notes = append(notes, "They are invited, and join when they accept.")
-	}
-	if to == crewPeopleWorks && !teamOn {
-		notes = append(notes, "The Team is off, so they get this when you turn it on.")
-	}
-	summary := fmt.Sprintf("%s will be %s.", name, map[string]string{crewPeopleWorks: "added to Works with me", crewPeopleDashboards: "given dashboards only", crewPeopleNone: "removed from this project"}[to])
-	if from != crewPeopleNone && to != crewPeopleNone {
-		summary = fmt.Sprintf("%s will move from %s to %s.", name, strings.ToLower(crewPeopleLevelLabel(from)), strings.ToLower(crewPeopleLevelLabel(to)))
-	}
-	return apicontract.CrewPeoplePreview{Person: name, From: from, To: to, Summary: summary, Gains: gains, Loses: loses, Notes: notes}
+	return crewTeamConfirm{Title: fmt.Sprintf("Remove %s from this Team?", name), Button: "Remove",
+		Happens: []string{"They " + crewConfirmLoseFiles, "Their agents " + crewConfirmLoseAgents, fmt.Sprintf(crewConfirmStopRunning, "they are")},
+		Stays:   []string{"Their own chats and agents.", fmt.Sprintf("%s can invite them again any time.", owner)}}
 }
 
-// changeCrewPerson adds, moves or removes one person. Nothing is saved until the person confirms what it gives and takes.
+// crewTeamLeaveConfirm is the member's Leave this Team box.
+func crewTeamLeaveConfirm(t crewTeam) *crewTeamConfirm {
+	return &crewTeamConfirm{Title: fmt.Sprintf("Leave %s?", firstNonEmptyTrimmed(t.Name, "this Team")), Button: "Leave",
+		Happens: []string{"You " + crewConfirmLoseFiles, "Your agents " + crewConfirmLoseAgents, fmt.Sprintf(crewConfirmStopRunning, "you are")},
+		Stays:   []string{"Your own chats and agents.", crewPersonShortName(t.OwnerID) + " can invite you again."}}
+}
+
+// crewTeamStopConfirm is the owner's Stop this Team box. Turning the Team off keeps its people list: member() is false
+// for everyone but the owner while it is off, so nobody else reads or syncs the shared folder or asks its agents, and
+// their running work is stopped (stopRemovedCrewTeamSessions); turning it on brings the same people back.
+func crewTeamStopConfirm(t crewTeam) *crewTeamConfirm {
+	joined, invited := 0, 0
+	for _, p := range t.People {
+		if !crewTeamAccountActive(p.UserID) {
+			continue
+		}
+		if p.Invited {
+			invited++
+		} else {
+			joined++
+		}
+	}
+	happens := []string{"Nobody else can open the shared folder or ask your agents.", "Nothing syncs until you start it again."}
+	if joined > 0 {
+		happens[0] = fmt.Sprintf("Your %d %s can't open the shared folder or ask your agents.", joined, plural(joined, "person", "people"))
+		happens = append(happens, fmt.Sprintf(crewConfirmStopRunning, "they are"))
+	}
+	c := &crewTeamConfirm{Title: fmt.Sprintf("Stop the Team for %s?", firstNonEmptyTrimmed(t.Name, "this project")), Button: "Stop Team", Happens: happens,
+		Stays: []string{"Your files, chats and agents.", "The people list. Start the Team again and they are back, without new invites."}}
+	if invited > 0 {
+		c.Happens = append(c.Happens, fmt.Sprintf("%d open %s until you start it again.", invited, plural(invited, "invite waits", "invites wait")))
+	}
+	return c
+}
+
+// changeCrewPerson adds (invites) or removes one person. Nothing is saved until the person confirms what it does.
 func (api *StreamingAPI) changeCrewPerson(w http.ResponseWriter, r *http.Request, claims *UserClaims, project string, in crewPeopleChange) {
 	person, level := strings.TrimSpace(in.Person), strings.TrimSpace(string(in.Level))
-	if person == "" || !slices.Contains([]string{crewPeopleWorks, crewPeopleDashboards, crewPeopleNone}, level) {
-		externalError(w, 400, "invalid_person", "Choose one person and a level: works, dashboards or none.")
+	actor := logUsernameForUserID(claims.UserID)
+	if person == "" || !slices.Contains([]string{crewPeopleWorks, crewPeopleNone}, level) {
+		log.Printf("[CREW_TEAM] project=%s actor=%s event=person_refused level=%q reason=invalid_person", project, actor, level)
+		externalError(w, 400, "invalid_person", "Choose one person, and works to add them or none to remove them.")
 		return
 	}
 	t, err := readCrewTeamOrNew(project, claims.UserID)
 	if err != nil || !crewTeamCanManage(t, claims.UserID) {
-		log.Printf("[CREW_TEAM] project=%s actor=%s event=person_refused level=%s reason=team_owner_required", project, logUsernameForUserID(claims.UserID), level)
+		log.Printf("[CREW_TEAM] project=%s actor=%s event=person_refused level=%s reason=team_owner_required", project, actor, level)
 		externalError(w, 403, "team_owner_required", "Join this project's Team to change its people.")
 		return
 	}
-	kind := crewPeopleKind(project)
+	refuse := func(code int, reason, line string) {
+		log.Printf("[CREW_TEAM] project=%s actor=%s event=person_refused level=%s reason=%s", project, actor, level, reason)
+		externalError(w, code, reason, line)
+	}
 	switch {
-	case kind == crewKindMacNever:
-		externalError(w, 409, "mac_never_online", crewPeopleNeverOnlineLine)
-		return
-	case kind == crewKindMacOnline && level == crewPeopleDashboards:
-		externalError(w, 409, "crew_online_required", crewPeoplePutOnlineLine)
-		return
-	case person == crewPeopleEveryone:
-		api.changeCrewEveryone(w, r, claims, project, t, in)
+	case crewPeopleKind(project) == crewKindMacNever:
+		refuse(409, "mac_never_online", crewPeopleNeverOnlineLine)
 		return
 	case person == t.OwnerID:
-		externalError(w, 400, "invalid_person", "The owner is already here.")
+		refuse(400, "invalid_person", "The owner is always in the Team.")
 		return
 	case person == claims.UserID && level == crewPeopleNone:
-		externalError(w, 400, "invalid_person", "Use Leave Team to leave it yourself.")
+		refuse(400, "invalid_person", "Use Leave this Team to leave it yourself.")
 		return
-	case level != crewPeopleNone && !crewTeamAccountActive(person):
-		externalError(w, 400, "invalid_person", "Choose active people from your company.")
+	case level == crewPeopleWorks && !crewTeamAccountActive(person):
+		refuse(400, "invalid_person", "Choose active people from your company.")
 		return
 	}
-	root := crewProjectRootByID(project)
-	everyone, named := crewPeopleShareRecord(root)
-	from := crewPeopleLevelOf(t, named, person)
+	at := slices.IndexFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == person })
 	name := crewPersonShortName(person)
-	if from == level || everyone && level == crewPeopleDashboards && from == crewPeopleNone {
+	if (at >= 0) == (level == crewPeopleWorks) {
 		changed := false
 		view := api.crewPeopleViewFor(claims, t)
-		externalJSON(w, apicontract.CrewPeopleReply{
-			Changed: &changed,
-			Note:    map[bool]string{true: "This project is open to everyone on this server, so they can already open its dashboards.", false: name + " is already there."}[everyone && level == crewPeopleDashboards],
-			View:    &view,
-		})
+		note := name + " is already in this Team."
+		if at < 0 {
+			note = name + " is not in this Team."
+		}
+		externalJSON(w, apicontract.CrewPeopleReply{Changed: &changed, Note: note, View: &view})
 		return
 	}
-	// Dashboards only is the Share, the owner's act; so is moving someone between the levels (the same check as before).
-	if (from == crewPeopleDashboards || level == crewPeopleDashboards) && claims.UserID != t.OwnerID {
-		externalError(w, 403, "team_owner_only", fmt.Sprintf("Only %s can give people dashboards only.", crewPersonShortName(t.OwnerID)))
-		return
-	}
+	invited := at >= 0 && t.People[at].Invited
 	if !in.Confirm {
-		preview := crewPeoplePreview(name, from, level, t.On, everyone)
+		preview := crewPeopleConfirm(name, crewPersonShortName(t.OwnerID), invited, t.On, level)
 		externalJSON(w, apicontract.CrewPeopleReply{
 			ConfirmNeeded: true,
 			Preview:       &preview,
-			Next:          "Nothing changed yet. Show the person this summary in plain words and ask. Change it only when they agree: call again with the same arguments and confirm=true.",
+			Next:          "Nothing changed yet. Show the person this box in plain words (what happens, what stays) and ask. Change it only when they agree: call again with the same arguments and confirm=true.",
 		})
 		return
 	}
-	run := func(w http.ResponseWriter, h func(http.ResponseWriter, *http.Request)) bool {
-		return crewPeopleRunShare(w, r, h)
-	}
-	// The Team half: the Team save on the current record with this one change, as the Team tab's people route does.
-	team := func(w http.ResponseWriter, add bool) bool {
-		current, err := readCrewTeamOrNew(project, claims.UserID)
-		if err != nil {
-			externalError(w, 403, "team_owner_required", "Join this project's Team to change its people.")
-			return false
-		}
-		if add && !slices.ContainsFunc(current.People, func(p crewTeamPerson) bool { return p.UserID == person }) {
-			current.People = append(current.People, crewTeamPerson{UserID: person})
-		}
-		if !add {
-			current.People = slices.DeleteFunc(slices.Clone(current.People), func(p crewTeamPerson) bool { return p.UserID == person })
-		}
-		current.People = slices.DeleteFunc(current.People, func(p crewTeamPerson) bool { return !crewTeamAccountActive(p.UserID) && p.UserID != person })
-		return run(w, func(rec http.ResponseWriter, req *http.Request) { api.putCrewTeam(rec, req, project, current) })
-	}
-	// The Share half: the Share save with the named people this change leaves (the same save as the Share screen).
-	share := func(w http.ResponseWriter, ids []string) bool {
-		if everyone {
-			return true // open to everyone: there is no list to keep
-		}
-		directory, _ := loadUserDirectory()
-		emails := []string{}
-		for _, id := range ids {
-			var record *UserRecord
-			if directory != nil {
-				record = directory.byID(id)
-			}
-			if record != nil && strings.TrimSpace(record.Email) != "" {
-				emails = append(emails, record.Email)
-			} else {
-				externalError(w, 400, "invalid_person", "This person has no email on file, so they can't be given dashboards only. Ask an admin to add their email, or choose Works with me for them.")
-				return false
-			}
-		}
-		target, err := api.dashboardTarget(r.Context(), claims, root)
-		if err != nil {
-			dashboardError(w, err)
-			return false
-		}
-		access := dashboardAccessPeople
-		if len(emails) == 0 {
-			access = dashboardAccessTeam
-		}
-		return run(w, func(rec http.ResponseWriter, req *http.Request) {
-			api.handleDashboardShare(rec, req, claims, target, "share", dashboardShareRequest{Access: access, Emails: emails, CreateDashboard: in.CreateDashboard, PeopleOnly: true})
-		})
-	}
-	without := slices.DeleteFunc(slices.Clone(named), func(id string) bool { return id == person })
-	with := append(slices.Clone(without), person)
-	ok := true
-	switch {
-	case from == crewPeopleNone && level == crewPeopleWorks:
-		ok = team(w, true)
-	case from == crewPeopleNone && level == crewPeopleDashboards:
-		ok = share(w, with)
-	case from == crewPeopleWorks && level == crewPeopleDashboards:
-		ok = share(w, with) && team(w, false)
-	case from == crewPeopleDashboards && level == crewPeopleWorks:
-		ok = team(w, true) && share(w, without)
-	case from == crewPeopleWorks && level == crewPeopleNone:
-		ok = team(w, false)
-	case from == crewPeopleDashboards && level == crewPeopleNone:
-		ok = share(w, without)
-	}
-	if !ok {
-		return
-	}
-	fresh, err := readCrewTeam(project)
+	// The Team save on the current record with this one change, as the Team tab's own save does.
+	current, err := readCrewTeamOrNew(project, claims.UserID)
 	if err != nil {
-		fresh = t
+		refuse(403, "team_owner_required", "Join this project's Team to change its people.")
+		return
 	}
-	log.Printf("[CREW_TEAM] project=%s actor=%s event=person_changed level=%s team_on=%t people=%d", project, logUsernameForUserID(claims.UserID), level, fresh.On, len(fresh.People))
-	changed := true
-	view := api.crewPeopleViewFor(claims, fresh)
-	externalJSON(w, apicontract.CrewPeopleReply{Changed: &changed, View: &view})
-}
-
-// changeCrewEveryone opens the Crew's dashboards to everyone on the server, or closes them again: the Share's own
-// audience, saved by the same Share save as a named person, and the owner's act like any Dashboards-only change.
-func (api *StreamingAPI) changeCrewEveryone(w http.ResponseWriter, r *http.Request, claims *UserClaims, project string, t crewTeam, in crewPeopleChange) {
-	level := strings.TrimSpace(string(in.Level))
 	if level == crewPeopleWorks {
-		externalError(w, 400, "invalid_person", "Everyone on this server can be given dashboards only, or removed.")
-		return
+		current.People = append(current.People, crewTeamPerson{UserID: person})
+	} else {
+		current.People = slices.DeleteFunc(slices.Clone(current.People), func(p crewTeamPerson) bool { return p.UserID == person })
 	}
-	if claims.UserID != t.OwnerID {
-		externalError(w, 403, "team_owner_only", fmt.Sprintf("Only %s can open this project's dashboards to everyone on this server.", crewPersonShortName(t.OwnerID)))
-		return
-	}
-	root := crewProjectRootByID(project)
-	everyone, named := crewPeopleShareRecord(root)
-	from := crewPeopleNone
-	if everyone {
-		from = crewPeopleDashboards
-	}
-	if from == level {
-		note := "Everyone on this server can already open this project's dashboards."
-		if level == crewPeopleNone {
-			note = "This project is not open to everyone on this server."
-		}
-		changed := false
-		externalJSON(w, apicontract.CrewPeopleReply{Changed: &changed, Note: note})
-		return
-	}
-	if !in.Confirm {
-		preview := crewPeoplePreview(crewPeopleEveryoneName, from, level, t.On, false)
-		preview.Summary = map[string]string{crewPeopleDashboards: crewPeopleEveryoneName + " will be given dashboards only.", crewPeopleNone: crewPeopleEveryoneName + " will be removed from this project."}[level]
-		notes := []string{}
-		if level == crewPeopleDashboards && len(named) > 0 {
-			notes = append(notes, "The people you gave dashboards only are covered by this, so they leave the list.")
-		}
-		if level == crewPeopleNone {
-			notes = append(notes, "Only you and your Team will be able to open its dashboards.")
-		}
-		preview.Notes = notes
-		externalJSON(w, apicontract.CrewPeopleReply{
-			ConfirmNeeded: true,
-			Preview:       &preview,
-			Next:          "Nothing changed yet. Show the person this summary in plain words and ask. Change it only when they agree: call again with the same arguments and confirm=true.",
-		})
-		return
-	}
-	target, err := api.dashboardTarget(r.Context(), claims, root)
-	if err != nil {
-		dashboardError(w, err)
-		return
-	}
-	access := dashboardAccessCompany
-	if level == crewPeopleNone {
-		access = dashboardAccessTeam
-	}
-	if !crewPeopleRunShare(w, r, func(rec http.ResponseWriter, req *http.Request) {
-		api.handleDashboardShare(rec, req, claims, target, "share", dashboardShareRequest{Access: access, CreateDashboard: in.CreateDashboard, PeopleOnly: true})
-	}) {
+	current.People = slices.DeleteFunc(current.People, func(p crewTeamPerson) bool { return !crewTeamAccountActive(p.UserID) && p.UserID != person })
+	if !crewPeopleRunShare(w, r, func(rec http.ResponseWriter, req *http.Request) { api.putCrewTeam(rec, req, project, current) }) {
 		return
 	}
 	fresh, err := readCrewTeam(project)
 	if err != nil {
 		fresh = t
 	}
-	log.Printf("[CREW_TEAM] project=%s actor=%s event=person_changed level=%s team_on=%t people=%d", project, logUsernameForUserID(claims.UserID), level, fresh.On, len(fresh.People))
+	log.Printf("[CREW_TEAM] project=%s actor=%s event=person_changed user=%s level=%s was_invited=%t team_on=%t people=%d", project, actor, logUsernameForUserID(person), level, invited, fresh.On, len(fresh.People))
 	changed := true
 	view := api.crewPeopleViewFor(claims, fresh)
 	externalJSON(w, apicontract.CrewPeopleReply{Changed: &changed, View: &view})
 }
 
-// crewPeopleRunShare runs one Share or Team save and says a refusal plainly: the Share save's own words about a missing
-// dashboard are for a tool, so a person gets the next step instead.
+// crewPeopleRunShare runs one Team save and passes its refusal on as it is.
 func crewPeopleRunShare(w http.ResponseWriter, r *http.Request, h func(http.ResponseWriter, *http.Request)) bool {
 	rec := httptest.NewRecorder()
 	h(rec, r)
-	if rec.Code == http.StatusConflict && strings.Contains(rec.Body.String(), "dashboard") && !strings.Contains(rec.Body.String(), "Mac") {
-		// The Share save's own words are for a tool; say it plainly with the next step.
-		externalError(w, http.StatusConflict, "dashboard_needed", "This project has no dashboard yet, so there is nothing to show this person. Say yes and I'll create a standard dashboard and add them, or publish your own dashboard first and then add them.")
-		return false
-	}
 	if rec.Code >= 300 {
 		w.Header().Set("Content-Type", rec.Header().Get("Content-Type"))
 		w.WriteHeader(rec.Code)

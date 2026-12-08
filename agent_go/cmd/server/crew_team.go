@@ -795,6 +795,10 @@ func (api *StreamingAPI) handleCrewTeam(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	log.Printf("[CREW_TEAM] project=%s actor=%s event=updated on=%t people=%d folder=%q revision=%d", project, logUsernameForUserID(claims.UserID), input.On, len(input.People), input.Folder.display(), input.Revision)
+	if input.On != previous.On {
+		event := map[bool]string{true: "team_started", false: "team_stopped"}[input.On]
+		log.Printf("[CREW_TEAM] project=%s actor=%s event=%s people=%d revision=%d", project, logUsernameForUserID(claims.UserID), event, len(input.People), input.Revision)
+	}
 	if folderChanged && input.Folder.ID != "" && input.Folder.ID == previous.Folder.ID {
 		if err := announceCrewTeamSharedAgain(project, claims.UserID, previous.Folder, input.Folder); err != nil {
 			log.Printf("[CREW_TEAM] project=%s event=shared_again_failed reason=%q", project, err)
