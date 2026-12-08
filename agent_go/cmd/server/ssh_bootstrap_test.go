@@ -292,9 +292,10 @@ cp "$SRC" "$OUT"
 		return string(out), err
 	}
 
-	// 1. Missing SHA256SUMS must fail closed.
-	if out, err := runDownload(nil); err == nil {
-		t.Fatalf("expected failure when SHA256SUMS is missing, got success: %s", out)
+	// 1. Missing SHA256SUMS must fail closed, and the first stderr line (the one the person sees) explains it
+	// instead of curl's raw "(22) ... 404" (seen live on a release without the Linux bundle).
+	if out, err := runDownload(nil); err == nil || !strings.HasPrefix(out, "Could not download SHA256SUMS") {
+		t.Fatalf("expected an explained failure when SHA256SUMS is missing, got err=%v out=%q", err, out)
 	}
 
 	// 2. SHA256SUMS without matching filename must fail closed.

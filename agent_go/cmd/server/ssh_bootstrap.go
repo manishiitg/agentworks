@@ -225,8 +225,15 @@ else
     echo "curl is required to download AgentWorks on this machine" >&2
     exit 1
   fi
-  curl -fsSL "$TAR_URL" -o "$WORK/$TAR_NAME" || { echo "Could not download $TAR_NAME for AgentWorks $WANT_VERSION. This release may not include the Linux bundle yet; update the Mac app and try again." >&2; exit 1; }
-  curl -fsSL "$SUMS_URL" -o "$WORK/SHA256SUMS" || { echo "Could not download SHA256SUMS for AgentWorks $WANT_VERSION." >&2; exit 1; }
+  # The explanation goes first: only the first stderr line reaches the person.
+  if ! curl -fsSL "$TAR_URL" -o "$WORK/$TAR_NAME" 2>"$WORK/curl.err"; then
+    echo "Could not download $TAR_NAME for AgentWorks $WANT_VERSION: this release may not include the Linux bundle yet. Update the Mac app and try again. ($(head -c 200 "$WORK/curl.err" | tr '\n' ' '))" >&2
+    exit 1
+  fi
+  if ! curl -fsSL "$SUMS_URL" -o "$WORK/SHA256SUMS" 2>"$WORK/curl.err"; then
+    echo "Could not download SHA256SUMS for AgentWorks $WANT_VERSION. ($(head -c 200 "$WORK/curl.err" | tr '\n' ' '))" >&2
+    exit 1
+  fi
   EXPECTED="$(awk -v f="$TAR_NAME" '$2 == f || $2 == ("*" f) {print $1; exit}' "$WORK/SHA256SUMS")"
   if [ -z "$EXPECTED" ]; then
     echo "SHA256SUMS does not contain a checksum entry for $TAR_NAME" >&2
