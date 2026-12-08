@@ -271,7 +271,7 @@ function TeamPairComposer({
  }
  const inputRef = useRef<HTMLTextAreaElement>(null)
  const picker = useRef<HTMLInputElement>(null)
- // # tags and one ! skill like the owner's composer (#6275). The server lists only what both people can reach and
+ // # tags and one ! skill like the owner's composer (#6275). The server lists what the owner's turn can reach and
  // checks every tag again on send; the browser only shows that list and sends what was picked.
  const [refs, setRefs] = useState<ReferenceContextItem[]>([])
  const [skill, setSkill] = useState<NativeSkillChoice | null>(null)

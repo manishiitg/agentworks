@@ -779,42 +779,50 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 	}
 }
 
-// Protects #6275: a # tag in a Pair send must be reachable by BOTH the chat's owner (the turn runs as them) and the
-// teammate who typed it. A project only the teammate can open, or only the owner can open, is refused with its reason;
-// a project shared with both is kept.
-func TestCrewTeamPairRefsNeedBothOwnerAndTeammate(t *testing.T) {
+// Protects #6275 (owner, 8 Dec): a # tag in a Pair send follows the chat owner's reach, since the turn runs as them.
+// A project only the owner can open is kept; one only the teammate can open is refused, naming the tag.
+func TestCrewTeamPairRefsFollowOwnerReach(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","products":["work"]},{"id":"mate","username":"mate","products":["work"]}]}`)
 	ownerOnly := registerTestCrew(t, "owner-private", "owner", false)
 	mateOnly := registerTestCrew(t, "mate-private", "mate", false)
-	both := registerTestCrew(t, "mate-shared", "mate", true)
-	shareCrewBotForTest(t, both, "owner")
 	workspace := &mockWorkspaceAPI{files: map[string]string{
 		ownerOnly + "/product.json": `{"schema_version":1,"product":"work","id":"crew-owner-private","title":"Owner private"}`,
 		mateOnly + "/product.json":  `{"schema_version":1,"product":"work","id":"crew-mate-private","title":"Mate private"}`,
-		both + "/product.json":      `{"schema_version":1,"product":"work","id":"crew-mate-shared","title":"Shared"}`,
 	}}
 	host := httptest.NewServer(workspace)
 	defer host.Close()
 	t.Setenv("WORKSPACE_API_URL", host.URL)
 
 	owner := &UserClaims{UserID: "owner", Username: "owner"}
-	mate := &UserClaims{UserID: "mate", Username: "mate", Provider: "web"}
-	refs := []workflowContextRef{{Path: ownerOnly, Label: "Owner private"}, {Path: mateOnly, Label: "Mate private"}, {Path: both, Label: "Shared"}}
-	kept, _, refused := (&StreamingAPI{}).checkCrewPairRefs(context.Background(), owner, mate, "", refs, nil)
-	if len(kept) != 1 || kept[0].Path != both {
-		t.Fatalf("only the project both people can open may be kept, got %+v", kept)
+	refs := []workflowContextRef{{Path: ownerOnly, Label: "Owner private"}, {Path: mateOnly, Label: "Mate private"}}
+	kept, _, refused := (&StreamingAPI{}).checkCrewPairRefs(context.Background(), owner, "", refs, nil)
+	if len(kept) != 1 || kept[0].Path != ownerOnly {
+		t.Fatalf("the project the owner can open must be kept, got %+v", kept)
 	}
-	reasons := map[string]string{}
-	for _, item := range refused {
-		reasons[item.Ref] = item.Reason
+	if len(refused) != 1 || refused[0].Ref != mateOnly || refused[0].Reason != "owner_no_access" {
+		t.Fatalf("a project only the teammate can open must be refused as owner_no_access, got %+v", refused)
 	}
-	if reasons[ownerOnly] != "teammate_no_access" || reasons[mateOnly] != "owner_no_access" || len(refused) != 2 {
-		t.Fatalf("each one-sided tag must be refused with whose access is missing, got %+v", refused)
+	if line := crewPairRefusalLine("Owner", refused); !strings.Contains(line, "#project:Mate private") {
+		t.Fatalf("the refusal must name the refused tag, got %q", line)
 	}
-	if line := crewPairRefusalLine("Owner", refused); !strings.Contains(line, "#project:Owner private") || !strings.Contains(line, "#project:Mate private") {
-		t.Fatalf("the refusal must name each refused tag, got %q", line)
+}
+
+// Regression for #6275 (8 Dec): a Team agent tagged in a Pair send on a Mac chat arrives with the server's address
+// "agent:<person>/<name>", but the Mac's agent list holds that agent under its network address, so admission left it
+// out as out of reach. The Mac relay routes it through the Crew's connection so the Mac's own list matches it.
+func TestCrewPairMacAgentRefsMatchMacDirectory(t *testing.T) {
+	macDirectory := map[string]interface{}{"agents": []map[string]interface{}{
+		{"kind": "team_agent", "id": "network:conn-1:agent:ada@example.com/helper", "target": "network:conn-1:agent:ada@example.com/helper", "agent_id": "helper"},
+	}}
+	index := indexReachableAgentDirectoryRows(macDirectory)
+	refs := crewPairMacAgentRefs([]agentContextRef{{Target: "agent:ada@example.com/helper", Label: "Helper"}, {Target: "network:conn-2:agent:bo@example.com/x"}}, "conn-1")
+	if _, ok := index[strings.ToLower(refs[0].Target)]; !ok {
+		t.Fatalf("the server's Team agent address must match the Mac's list after routing, got %q", refs[0].Target)
+	}
+	if refs[1].Target != "network:conn-2:agent:bo@example.com/x" {
+		t.Fatalf("an already-routed target must pass through unchanged, got %q", refs[1].Target)
 	}
 }

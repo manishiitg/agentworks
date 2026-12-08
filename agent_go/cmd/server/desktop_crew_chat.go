@@ -309,6 +309,10 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			}
 			attribution := crewPairAttribution(call.Caller, senderName, msg, submissionID)
 			ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, attribution)
+			agentRefs := crewPairMacAgentRefs(call.AgentContextRefs, connection.ID)
+			for i, ref := range agentRefs {
+				log.Printf("[CREW_CHAT_RELAY] local project=%s operation=pair_send event=agent_ref sender=%s target=%s routed=%s", project, call.Caller, call.AgentContextRefs[i].Target, ref.Target)
+			}
 			body, _ := json.Marshal(AgentProfileChatRequest{
 				Message:              crewPairPromptWithAttachments(senderName, msg, attachmentPaths),
 				DeliveryMode:         apicontract.ChatDeliveryMode(deliveryMode),
@@ -316,7 +320,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 				RequestedSkillID:     call.RequestedSkillID,
 				WorkflowContextPaths: crewPairRefPaths(call.WorkflowContextRefs),
 				WorkflowContextRefs:  call.WorkflowContextRefs,
-				AgentContextRefs:     call.AgentContextRefs,
+				AgentContextRefs:     agentRefs,
 			})
 			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/api/agent-profiles/work/query", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
@@ -419,6 +423,21 @@ type desktopCrewOwnTab struct {
 
 // desktopCrewOwnTabs lists the owner's existing, currently admitted tabs of a local Crew; a failure is
 // returned as its HTTP status. PLAT-746-876: it never initializes the default agent or another conversation.
+// crewPairMacAgentRefs routes a pair send's # agent tags through this Crew's Team server. The server names its agents
+// "agent:<person>/<name>"; this Mac's agent list, and so the owner's own # picker and the turn's admission, names the
+// same agents "network:<connection>:agent:<person>/<name>". Without this a Team agent the server admitted was left out
+// on the Mac as out of reach (#6275). Other targets pass through unchanged.
+func crewPairMacAgentRefs(refs []agentContextRef, connectionID string) []agentContextRef {
+	out := make([]agentContextRef, len(refs))
+	for i, ref := range refs {
+		if target := strings.TrimSpace(ref.Target); connectionID != "" && strings.HasPrefix(target, "agent:") {
+			ref.Target = "network:" + connectionID + ":" + target
+		}
+		out[i] = ref
+	}
+	return out
+}
+
 func desktopCrewOwnTabs(ctx context.Context, claims *UserClaims, profile agentprofiles.Profile, project string) ([]desktopCrewOwnTab, int) {
 	admitted, err := readCrewProjectBinding(ctx, claims.UserID, profile, project, "")
 	if err != nil {
