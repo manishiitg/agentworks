@@ -341,9 +341,9 @@ function BottomSheet({
 }) {
   if (!open) return null
   return (
-    <div className="fixed inset-0 z-50 flex flex-col justify-end bg-foreground/30 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label={title}>
-      <button type="button" aria-label="Close" onClick={onClose} className="min-h-12 flex-1 cursor-default" />
-      <div className="max-h-[82vh] overflow-y-auto rounded-t-2xl border-t border-border bg-background pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl">
+    <div data-mobile-sheet="" className="fixed inset-0 z-50 flex flex-col justify-end bg-overlay/60 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label={title}>
+      <button type="button" aria-label="Close" onClick={onClose} className="min-h-12 w-full max-w-none flex-1 cursor-default" />
+      <div className="max-h-[82vh] w-full max-w-none overflow-y-auto rounded-t-2xl border-t border-border bg-background pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl">
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-border bg-background/95 px-4 py-3 backdrop-blur-sm">
           <h2 className="text-sm font-semibold text-foreground">{title}</h2>
           <button
