@@ -102,8 +102,15 @@ func syncAvatarWith(ctx context.Context, owner string, c desktopConnection, trig
 		local = &own
 	}
 	localAt := ""
+	localHasAvatar := false
+	localUsername, localEmail := "user", ""
 	if local != nil {
 		localAt = local.AvatarUpdatedAt
+		localHasAvatar = local.Avatar != nil && (local.Avatar.JPEG != "" || local.Avatar.Icon != "")
+		if local.Username != "" {
+			localUsername = local.Username
+		}
+		localEmail = local.Email
 	}
 	client := desktopHTTPClient()
 	var remote ownAvatarView
@@ -111,23 +118,29 @@ func syncAvatarWith(ctx context.Context, owner string, c desktopConnection, trig
 	if err != nil {
 		return failed(avatarSyncReason(status, "read"), err)
 	}
-	switch avatarNewer(remote.UpdatedAt, localAt) {
+	remoteHasAvatar := remote.AvatarURL != "" || remote.AvatarIcon != ""
+	switch avatarSyncDirection(remote.UpdatedAt, remoteHasAvatar, localAt, localHasAvatar) {
 	case 1:
-		if local == nil {
-			return failed("no_local_account", nil)
-		}
 		next, err := downloadAvatar(ctx, client, owner, c, remote)
 		if err != nil {
 			return failed("download_failed", err)
 		}
-		if code, message := saveOwnAvatar(owner, local.Username, local.Email, next, remote.UpdatedAt); code != 0 {
+		pullAt := avatarStamp(remote.UpdatedAt)
+		if code, message := saveOwnAvatar(owner, localUsername, localEmail, next, pullAt); code != 0 {
 			return failed("local_save_failed", fmt.Errorf("%d %s", code, message))
 		}
-		log.Printf("[PROFILE_AVATAR] event=sync connection=%s trigger=%s result=pulled removed=%t at=%s", c.ID, trigger, next == nil, remote.UpdatedAt)
-		logOnChange("avatar_sync|"+owner+"|"+c.ID, "[PROFILE_AVATAR] event=sync connection=%s result=in_sync at=%s", c.ID, remote.UpdatedAt)
+		log.Printf("[PROFILE_AVATAR] event=sync connection=%s trigger=%s result=pulled removed=%t at=%s", c.ID, trigger, next == nil, pullAt)
+		logOnChange("avatar_sync|"+owner+"|"+c.ID, "[PROFILE_AVATAR] event=sync connection=%s result=in_sync at=%s", c.ID, pullAt)
 		return "pulled"
 	case -1:
-		req := userAvatarRequest{Operation: "remove", UpdatedAt: localAt}
+		if local == nil {
+			return failed("no_local_account", nil)
+		}
+		pushAt := localAt
+		if pushAt == "" {
+			pushAt = avatarStamp("")
+		}
+		req := userAvatarRequest{Operation: "remove", UpdatedAt: pushAt}
 		if a := local.Avatar; a != nil {
 			req.Operation, req.Color = "set", a.Color
 			if a.JPEG != "" {
@@ -141,13 +154,33 @@ func syncAvatarWith(ctx context.Context, owner string, c desktopConnection, trig
 		if status, err = avatarServerCall(ctx, client, owner, c, http.MethodPut, "/api/account/avatar", req, nil); err != nil {
 			return failed(avatarSyncReason(status, "write"), err)
 		}
+		if localAt == "" {
+			_, _ = saveOwnAvatar(owner, localUsername, localEmail, local.Avatar, pushAt)
+		}
 		invalidateDesktopProxyCache(owner, c.ID)
-		log.Printf("[PROFILE_AVATAR] event=sync connection=%s trigger=%s result=pushed operation=%s at=%s", c.ID, trigger, req.Operation, localAt)
-		logOnChange("avatar_sync|"+owner+"|"+c.ID, "[PROFILE_AVATAR] event=sync connection=%s result=in_sync at=%s", c.ID, localAt)
+		log.Printf("[PROFILE_AVATAR] event=sync connection=%s trigger=%s result=pushed operation=%s at=%s", c.ID, trigger, req.Operation, pushAt)
+		logOnChange("avatar_sync|"+owner+"|"+c.ID, "[PROFILE_AVATAR] event=sync connection=%s result=in_sync at=%s", c.ID, pushAt)
 		return "pushed"
 	}
 	logOnChange("avatar_sync|"+owner+"|"+c.ID, "[PROFILE_AVATAR] event=sync connection=%s result=in_sync at=%s", c.ID, localAt)
 	return "in_sync"
+}
+
+// avatarSyncDirection decides pull (1), push (-1) or in_sync (0) between a server and this Mac.
+// When neither side recorded a set time (pictures saved before #5229), whichever side has a picture wins.
+func avatarSyncDirection(remoteAt string, remoteHasAvatar bool, localAt string, localHasAvatar bool) int {
+	if d := avatarNewer(remoteAt, localAt); d != 0 {
+		return d
+	}
+	if remoteAt == "" && localAt == "" {
+		switch {
+		case remoteHasAvatar && !localHasAvatar:
+			return 1
+		case localHasAvatar && !remoteHasAvatar:
+			return -1
+		}
+	}
+	return 0
 }
 
 // avatarNewer compares two set times: 1 when a is newer, -1 when b is newer, 0 when equal or neither was ever set.

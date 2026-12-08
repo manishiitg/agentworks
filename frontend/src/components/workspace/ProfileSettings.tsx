@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
+import { connectedLocations, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
 
 /** The caller's own picture on this app's server, or, with `connection`, on the server that hosts a Team (its
@@ -15,7 +17,19 @@ async function avatarRequest(connection: string | undefined, method: 'GET' | 'PU
 /** Personal account only. The server revalidates every photo, crop and write. */
 export default function ProfileSettings({ connection }: { connection?: string } = {}) {
   const user = useAuthStore(state => state.user)
+  const multiUser = useAuthStore(state => state.isMultiUserMode)
+  const connections = useConnectedWorkStore(connectedLocations)
+  const activeWorkspaceId = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
+  const networks = connections.filter(item => item.id !== 'local')
+  const activeNet = connection
+    ? networks.find(item => item.id === connection)
+    : !multiUser
+      ? (activeWorkspaceId === 'local' ? networks[0] : networks.find(item => item.id === activeWorkspaceId))
+      : undefined
+  const fallbackConnection = !connection && !multiUser ? activeNet?.id : undefined
+  const displayName = activeNet?.user?.username || activeNet?.user?.email || (multiUser ? user?.username || user?.email : '') || 'Your account'
   const [saved, setSaved] = useState<AvatarFields>({})
+  const [avatarConnection, setAvatarConnection] = useState<string | undefined>(connection)
   const [icon, setIcon] = useState('person'), [colour, setColour] = useState('blue')
   const [photo, setPhoto] = useState<{ bytes: string; url: string }>()
   const [zoom, setZoom] = useState(1), [x, setX] = useState(.5), [y, setY] = useState(.5)
@@ -25,12 +39,24 @@ export default function ProfileSettings({ connection }: { connection?: string } 
   const canvas = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
     live.current = true
-    void avatarRequest(connection, 'GET').then(data => {
+    void avatarRequest(connection, 'GET').then(async data => {
       if (!live.current) return
-      setSaved(data); setIcon(data.avatar_icon || 'person'); setColour(data.avatar_color || 'blue'); setLoaded(true)
+      let shown = data
+      let shownConnection = connection
+      if (!data.avatar_url && !data.avatar_icon && fallbackConnection) {
+        try {
+          const remote = await avatarRequest(fallbackConnection, 'GET')
+          if (!live.current) return
+          if (remote.avatar_url || remote.avatar_icon) {
+            shown = remote
+            shownConnection = fallbackConnection
+          }
+        } catch { /* Keep the local state when the connected server cannot be reached. */ }
+      }
+      setSaved(shown); setAvatarConnection(shownConnection); setIcon(shown.avatar_icon || 'person'); setColour(shown.avatar_color || 'blue'); setLoaded(true)
     }).catch(() => { if (live.current) setError('Your current picture could not be loaded. Reopen Profile to try again.') })
     return () => { live.current = false; read.current++ }
-  }, [connection])
+  }, [connection, fallbackConnection])
   useEffect(() => {
     if (!photo) return
     const image = new Image(); let active = true
@@ -69,7 +95,7 @@ export default function ProfileSettings({ connection }: { connection?: string } 
     try {
       const data = await avatarRequest(connection, 'PUT', remove ? { operation: 'remove' } : photo ? { operation: 'set', image_base64: photo.bytes, crop: { zoom, x, y } } : { operation: 'set', icon, color: colour })
       if (!live.current) return
-      setSaved(data); setPhoto(undefined); setNotice(remove ? 'Picture removed.' : 'Profile picture saved.')
+      setSaved(data); setAvatarConnection(connection); setPhoto(undefined); setNotice(remove ? 'Picture removed.' : 'Profile picture saved.')
       if (!connection) useAuthStore.setState(state => ({ user: state.user ? { ...state.user, avatar_url: '', avatar_icon: '', avatar_color: '', ...data } : null }))
       window.dispatchEvent(new CustomEvent('agentworks:profile-updated'))
       window.dispatchEvent(new CustomEvent('agentworks:team-updated'))
@@ -79,7 +105,7 @@ export default function ProfileSettings({ connection }: { connection?: string } 
   }
   return <section aria-label="Profile picture" className="max-w-xl space-y-5">
     <p className="text-sm text-muted-foreground">Your picture appears beside your name in Team, people lists, invites and agent messages. Set it once: the Mac app copies it to every server you are signed in to.</p>
-    <div className="flex items-center gap-3"><Avatar name={user?.username || 'You'} {...saved} className="h-14 w-14 text-xl" /><span className="font-medium">{user?.username || 'Your account'}</span></div>
+    <div className="flex items-center gap-3"><Avatar name={displayName} {...saved} connection={avatarConnection} className="h-14 w-14 text-xl" /><span className="font-medium">{displayName}</span></div>
     <fieldset disabled={busy || !loaded} className="space-y-4">
       <legend className="sr-only">Choose your picture</legend>
       <label className="block space-y-2 text-sm"><span>Upload a photo</span><input type="file" accept="image/jpeg,image/png,image/webp" className="block w-full text-sm" onChange={event => { void choosePhoto(event.target.files?.[0]); event.target.value = '' }} /></label>
