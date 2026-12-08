@@ -638,12 +638,18 @@ func handleWorkspaceSkillFiles(c *gin.Context) {
 	c.JSON(200, gin.H{"files": files})
 }
 
-const brainSkillMarker = ".brain-source.json"
+const (
+	companySkillMarker = ".company-skill-source.json"
+	brainSkillMarker   = ".brain-source.json"
+)
 
-// brainSkillSource reads the record written when a skill was installed from Brain and reports whether any installed file
-// has changed since (a changed, added or missing file counts).
+// brainSkillSource reads the record written when a skill was installed from Company Skills (or legacy Brain)
+// and reports whether any installed file has changed since (a changed, added or missing file counts).
 func brainSkillSource(folder string) (string, bool) {
-	raw, err := os.ReadFile(filepath.Join(folder, brainSkillMarker))
+	raw, err := os.ReadFile(filepath.Join(folder, companySkillMarker))
+	if err != nil {
+		raw, err = os.ReadFile(filepath.Join(folder, brainSkillMarker))
+	}
 	if err != nil || len(raw) > 64*1024 {
 		return "", false
 	}
@@ -656,7 +662,7 @@ func brainSkillSource(folder string) (string, bool) {
 	edited := false
 	seen := map[string]bool{}
 	_ = filepath.WalkDir(folder, func(file string, entry os.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || entry.Name() == brainSkillMarker || entry.Name() == ".agentworks-managed" {
+		if err != nil || entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || entry.Name() == companySkillMarker || entry.Name() == brainSkillMarker || entry.Name() == ".agentworks-managed" {
 			return nil
 		}
 		rel, _ := filepath.Rel(folder, file)

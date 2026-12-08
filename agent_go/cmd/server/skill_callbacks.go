@@ -43,10 +43,10 @@ func projectSkillCallbacks(base *todo_creation_human.SkillCallbacks, projectSkil
 		}
 		var sb strings.Builder
 		fmt.Fprintf(&sb, "## Skills in this workspace (%d)\n", len(inventory.Skills))
-		brainVersions := brainSkillCurrentVersions(ctx, inventory.Skills)
+		companyVersions := companySkillCurrentVersions(ctx, inventory.Skills)
 		for _, skill := range inventory.Skills {
 			fmt.Fprintf(&sb, "- **%s** (folder %s, path %s): %s", skill.Frontmatter.Name, skill.FolderName, skill.FilePath, skill.Frontmatter.Description)
-			sb.WriteString(brainSkillUpdateNote(skill, brainVersions))
+			sb.WriteString(companySkillUpdateNote(skill, companyVersions))
 			if len(skill.UsedBy) > 0 {
 				fmt.Fprintf(&sb, " — %s", strings.Join(skill.UsedBy, ", "))
 			}
@@ -55,8 +55,8 @@ func projectSkillCallbacks(base *todo_creation_human.SkillCallbacks, projectSkil
 		return sb.String(), nil
 	}
 	scoped.InstallSkill = func(ctx context.Context, source string) (string, error) {
-		if folder, fromBrain := brainSkillFolder(source); fromBrain {
-			return installBrainSkill(ctx, wsURL, workspacePath, folder, productID)
+		if slug, fromCompany := companySkillSlug(source); fromCompany {
+			return installCompanySkill(ctx, wsURL, workspacePath, slug, productID)
 		}
 		result, err := skills.ImportToWorkspaceDir(ctx, wsURL, source, projectSkillsDir)
 		if err != nil {
@@ -93,8 +93,8 @@ func (api *StreamingAPI) buildSkillCallbacksForProduct(productID string) *todo_c
 			return fmt.Errorf("choose a workspace to uninstall skills")
 		},
 		SearchSkills: func(ctx context.Context, query string) (string, error) {
-			// Company skills (Brain) first, then the public registry.
-			company := brainSkillSearch(ctx, query)
+			// Company skills first, then the public registry.
+			company := companySkillSearch(ctx, query)
 			results, err := skills.FindSkills(ctx, query)
 			if err != nil {
 				if company != "" {
@@ -230,7 +230,7 @@ func (api *StreamingAPI) registerMultiAgentSkillToolsIn(registrar interface {
 
 	if err := registerTool(
 		"search_skills",
-		"Search the public skills registry. <!-- product:knowledgebase -->Also search company skills in Brain (your company's shared skills).<!-- /product --> Use install_skill with a returned source value to install one into this workspace.",
+		"Search the company skills registry and the public skills registry. Use install_skill with a returned source value (company:<slug> or public source) to install one into this workspace.",
 		map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{

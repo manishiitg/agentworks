@@ -11,7 +11,7 @@ metadata:
     - brain_browse
     - brain_read
     - brain_update
-    - brain_skills
+    - company_skills
     - brain_access
     - list_skills
     - search_skills
@@ -27,7 +27,7 @@ metadata:
     - brain_browse
     - brain_read
     - brain_update
-    - brain_skills
+    - company_skills
     - brain_access
     - list_skills
     - search_skills
