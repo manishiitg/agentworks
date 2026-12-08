@@ -172,6 +172,36 @@ func ValidRedirect(raw string) bool {
 	return u.Scheme == "http" && IsLoopback(u.Hostname())
 }
 
+// RedirectAllowed matches a requested redirect against a client's registered list: exactly, or, for an http loopback
+// redirect, ignoring only the port (RFC 8252 section 7.3). Native clients such as Claude Code listen on a fresh port
+// each sign-in while reusing their cached client_id; PKCE (S256, required) protects the code.
+func RedirectAllowed(registered []string, requested string) bool {
+	for _, raw := range registered {
+		if raw == requested {
+			return true
+		}
+	}
+	req, err := url.Parse(requested)
+	if err != nil || req.Scheme != "http" || !ValidRedirect(requested) {
+		return false
+	}
+	for _, raw := range registered {
+		u, err := url.Parse(raw)
+		if err == nil && u.Scheme == "http" && ValidRedirect(raw) && u.Hostname() == req.Hostname() && u.EscapedPath() == req.EscapedPath() {
+			return true
+		}
+	}
+	return false
+}
+
+// RedirectHost is a redirect's host:port for refusal logs (never its query or a token).
+func RedirectHost(raw string) string {
+	if u, err := url.Parse(raw); err == nil {
+		return u.Host
+	}
+	return "unparsable"
+}
+
 func randomToken(prefix string) (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
