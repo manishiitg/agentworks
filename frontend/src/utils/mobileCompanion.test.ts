@@ -304,7 +304,7 @@ describe('mobileCompanion utilities', () => {
         id: 'a2',
         type: 'assistant_message',
         timestamp: '2026-11-30T11:03:00Z',
-        data: { content: [{ type: 'text', text: 'All 4 services are healthy.' }] },
+        data: { data: { content: [{ type: 'text', text: 'All 4 services are healthy.' }] } },
       },
       { id: 'e2', type: 'conversation_end', timestamp: '2026-11-30T11:03:01Z', data: {} },
     ]
