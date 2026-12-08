@@ -382,9 +382,10 @@ function sortUnifiedNeeds(items: UnifiedNeedItem[]): UnifiedNeedItem[] {
 }
 
 /**
- * Promotes unread finished agent turns into the Needs-you feed (below blocking prompts,
- * next-action choices, and Team requests, sorted newest first) without duplicating sessions
- * that already have a Needs-you item (#5755).
+ * Promotes only unread failed turns ("Couldn't finish") into the Needs-you feed
+ * (below blocking prompts, next-action choices, and Team requests, sorted newest
+ * first). Normal completed/stopped replies stay in Recent agents (3h) so Needs
+ * you holds only actionable/blocking items (#6428).
  */
 export function promoteUnreadNeeds(
   baseNeeds: UnifiedNeedItem[],
@@ -398,7 +399,7 @@ export function promoteUnreadNeeds(
 
   const promoted: UnifiedNeedItem[] = []
   for (const recent of recentlyFinished) {
-    if (!recent.unread || !recent.sessionId || coveredSessions.has(recent.sessionId)) continue
+    if (!recent.unread || recent.outcome !== 'failed' || !recent.sessionId || coveredSessions.has(recent.sessionId)) continue
     coveredSessions.add(recent.sessionId)
     promoted.push({
       id: `unread:${recent.sessionId}:${recent.finishedAtMs}`,

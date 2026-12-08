@@ -779,24 +779,13 @@ describe('mobileCompanion utilities', () => {
     })
 
     const merged = promoteUnreadNeeds(baseNeeds, finished)
-    // Order: choice first, then unread newest-first; already-read stays out of Needs you
+    // Order: choice first, then unread failed turns only; normal completed replies stay in Recent agents (3h) (#6428).
     expect(merged.map(i => `${i.kind}:${i.kind !== 'team' ? i.sessionId : i.id}`)).toEqual([
       'choice:sess-choice',
-      'unread:sess-unread-new',
       'unread:sess-unread-failed',
     ])
 
-    const newestUnread = merged[1]
-    expect(newestUnread.kind).toBe('unread')
-    if (newestUnread.kind === 'unread') {
-      expect(newestUnread.outcome).toBe('completed')
-      expect(newestUnread.turnContext).toEqual({
-        userMessage: 'Why did the webhook retry?',
-        assistantMessage: 'Downstream timed out with 504; the third retry succeeded with no data loss.',
-      })
-    }
-
-    const failedUnread = merged[2]
+    const failedUnread = merged[1]
     expect(failedUnread.kind).toBe('unread')
     if (failedUnread.kind === 'unread') {
       expect(failedUnread.outcome).toBe('failed')
@@ -806,11 +795,11 @@ describe('mobileCompanion utilities', () => {
       })
     }
 
-    // Read-only list below Needs you contains only already-read items (zero duplication with Needs you)
-    const readOnlyRecent = finished.filter(item => !item.unread)
-    expect(readOnlyRecent.map(i => i.sessionId)).toEqual(['sess-already-read'])
+    // Recent agents below Needs you gets all non-promoted finished turns (completed + already-read), zero duplication.
+    const recentOnly = finished.filter(item => !(item.unread && item.outcome === 'failed'))
+    expect(recentOnly.map(i => i.sessionId)).toEqual(['sess-unread-new', 'sess-already-read'])
 
-    // Once marked read, sess-unread-new leaves Needs you and settles into read-only Recently finished
+    // Once the failed turn is marked read, it leaves Needs you and settles into Recent agents.
     const finishedAfterRead = collectRecentlyFinished({
       chatTabs: { 'tab-choice': tabChoice, 'tab-unread-new': tabUnreadNew },
       tabEvents: { 'sess-choice': choiceEvents, 'sess-unread-new': unreadEvents },
@@ -818,7 +807,7 @@ describe('mobileCompanion utilities', () => {
       excludeSessionIds: new Set(baseNeeds.filter(i => i.kind !== 'team').map(i => i.sessionId)),
       seenFinishedAt: {
         'sess-already-read': Date.parse(tenMinsAgo),
-        'sess-unread-new': Date.parse(oneMinAgo),
+        'sess-unread-failed': Date.parse(fiveMinsAgo),
       },
       scope: 'all',
       currentProjectId: 'proj-a',
@@ -828,10 +817,10 @@ describe('mobileCompanion utilities', () => {
     const mergedAfterRead = promoteUnreadNeeds(baseNeeds, finishedAfterRead)
     expect(mergedAfterRead.map(i => `${i.kind}:${i.kind !== 'team' ? i.sessionId : i.id}`)).toEqual([
       'choice:sess-choice',
-      'unread:sess-unread-failed',
     ])
-    expect(finishedAfterRead.filter(i => !i.unread).map(i => i.sessionId)).toEqual([
+    expect(finishedAfterRead.filter(i => !(i.unread && i.outcome === 'failed')).map(i => i.sessionId)).toEqual([
       'sess-unread-new',
+      'sess-unread-failed',
       'sess-already-read',
     ])
   })
