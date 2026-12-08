@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/manishiitg/multi-llm-provider-go/internal/slotfs"
@@ -154,6 +155,16 @@ func agyIsolatedHomeIn(servers []agyMCPServer, conversationHome string, login ag
 		cleanup()
 		return "", nil, err
 	}
+	// A global-account run signs in from the macOS login keychain, which agy
+	// opens under $HOME: without it every run showed "Keychain Not Found".
+	// Link the login home's own keychains in, exactly what agy in a terminal
+	// resolves. Accounts keep their file sign-in and never link.
+	if login.home == "" {
+		if err := agyLinkLoginKeychain(home, loginHome); err != nil {
+			cleanup()
+			return "", nil, err
+		}
+	}
 	baseGemini := filepath.Join(loginHome, ".gemini")
 	privateGemini := filepath.Join(home, ".gemini")
 	// Copy account metadata and settings, but never the global MCP catalogue.
@@ -283,6 +294,29 @@ func agyIsolatedHomeIn(servers []agyMCPServer, conversationHome string, login ag
 		}
 	}
 	return home, cleanup, nil
+}
+
+// agyLinkLoginKeychain points the private home's Library/Keychains at the
+// login home's own keychains, macOS only. agy opens its "antigravity" entry
+// under $HOME (Go's home lookup honours the redirected HOME); the private
+// home has no Library/Keychains, so macOS showed its "Keychain Not Found"
+// dialog. Missing keychains are skipped: a headless Mac behaves as before.
+// Seatbelt leaves the person's home readable, so confined runs resolve the
+// link too, with no profile change.
+func agyLinkLoginKeychain(privateHome, loginHome string) error {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	src := filepath.Join(loginHome, "Library", "Keychains")
+	info, err := os.Stat(src)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	dir := filepath.Join(privateHome, "Library")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.Symlink(src, filepath.Join(dir, "Keychains"))
 }
 
 func agyCopyHomeTree(src, dst string, skip map[string]bool) error {
