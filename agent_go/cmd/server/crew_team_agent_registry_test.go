@@ -98,20 +98,22 @@ func TestCrewTeamAgentIdentitySurvivesDefaultKeyChangeAndSeparatesOwners(t *test
 		t.Fatal(err)
 	}
 	terminal.InTeam = true
-	terminal.Rule.WhenOthersAsk = "Keep it short."
+	terminal.Purpose = "Researches open questions."
+	terminal.Rule = crewTeamAgentRule{WhenOthersAsk: "Keep it short.", ChatShare: crewChatShareAgent, Audience: crewTeamAudienceChosen, People: []string{"owner"}}
 	current.Agents[terminal.ID] = terminal
 	named.Attachment.ID, named.Attachment.SessionID = "lease-two", "native-two"
 	named.Label = "Research follow-up"
 	rotated, err := upsertCrewTeamTerminal(&current, "member", named, "mac-two")
-	if err != nil || rotated.ID != terminal.ID || rotated.Tab != terminal.Tab || !rotated.InTeam || rotated.Rule.WhenOthersAsk != "Keep it short." || rotated.ChatKey != "native-two" || rotated.Terminal.AttachmentID != "lease-two" || rotated.Terminal.MacPair != "mac-two" || rotated.Name != named.Label {
+	if err != nil || rotated.ID != terminal.ID || rotated.Tab != terminal.Tab || !rotated.InTeam || !reflect.DeepEqual(rotated.Rule, terminal.Rule) || rotated.ChatKey != "native-two" || rotated.Terminal.AttachmentID != "lease-two" || rotated.Terminal.MacPair != "mac-two" || rotated.Name != named.Label {
 		t.Fatalf("terminal rejoin lost identity, privacy or route: %+v %v", rotated, err)
 	}
-	// #6242: the same chat attached under a new name (agentworks attach NEW-NAME) keeps its row and sharing choices;
-	// re-joining was refused as "already registered as another Team agent".
+	// The same chat renamed (agentworks attach NEW-NAME renames the named agent in place, owner 8 Dec) keeps its row
+	// and every sharing choice: In team, chat level, who can ask, purpose and its limits. Only the name changes.
 	renamed := named
-	renamed.ID, renamed.Name, renamed.Label = "named-terminal-renamed", "fork-test", "Fork test"
-	if moved, err := upsertCrewTeamTerminal(&current, "member", renamed, "mac-two"); err != nil || moved.ID != terminal.ID || moved.Terminal.NamedAgentID != renamed.ID || moved.Name != renamed.Label || moved.Rule.WhenOthersAsk != "Keep it short." {
-		t.Fatalf("renamed chat did not keep its Team row: %+v %v", moved, err)
+	renamed.Name, renamed.Label = "fork-test", "Fork test"
+	moved, err := upsertCrewTeamTerminal(&current, "member", renamed, "mac-two")
+	if err != nil || moved.ID != terminal.ID || moved.Terminal.NamedAgentID != named.ID || moved.Name != renamed.Label || !moved.InTeam || moved.Purpose != terminal.Purpose || !reflect.DeepEqual(moved.Rule, terminal.Rule) {
+		t.Fatalf("a renamed chat must keep its Team row and sharing choices: %+v %v", moved, err)
 	}
 	if rotated, err = upsertCrewTeamTerminal(&current, "member", named, "mac-two"); err != nil || rotated.ID != terminal.ID {
 		t.Fatalf("renaming back lost the row: %+v %v", rotated, err)

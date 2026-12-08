@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useState, type ReactNode } from 'react'
 import { ProjectTasksPage } from './ProjectTasksPage'
+import { ProjectDeploysPage } from './TeamReleaseProcess'
 import { ShareDashboardButton } from '../../components/workflow/ShareDashboardButton'
 import { ArrowLeft, CheckCircle2, ChevronDown, CircleDashed, Cloud, Folder, Laptop, Lock, Terminal, TriangleAlert, Users, type LucideIcon, type LucideProps } from 'lucide-react'
 import api from '../../services/api'
@@ -205,6 +206,8 @@ const tintedIcons = new Map<string, LucideIcon>()
 /** Remote Control ('mac'), Tasks and Artifacts stay in the compact right side pane alongside chat (owner, 6 and 8 Dec:
  * only the Team view takes the full screen; live dashboards and motion open full width from the left menu). */
 export function accessSectionUsesFullWidth(section: CrewAccessSection, shown?: CrewAccessSection): boolean {
+  // Autopilot opened wide uses the whole screen (owner, 8 Dec); a task's page stays in the side pane.
+  if (section === 'autopilot') return true
   if (section === 'tasks' || section === 'artifacts' || section === 'dashboards') return false
   return section !== 'mac' && shown !== 'mac'
 }
@@ -236,7 +239,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   useEffect(() => {
     setSectionState(readSavedSection())
   }, [projectId, tabKey]) // eslint-disable-line react-hooks/exhaustive-deps
-  const setSection = (next: CrewAccessSection) => { next = crewAccessDestination(next); setSectionState(next); if (next !== 'team' && next !== 'artifacts' && next !== 'tasks') try { window.localStorage.setItem(tabKey, next) } catch { /* storage unavailable */ } }
+  const setSection = (next: CrewAccessSection) => { next = crewAccessDestination(next); setSectionState(next); if (next !== 'team' && next !== 'artifacts' && next !== 'tasks' && next !== 'deploys' && next !== 'autopilot') try { window.localStorage.setItem(tabKey, next) } catch { /* storage unavailable */ } }
   useEffect(() => {
     const openTeam = (event: Event) => { const detail = (event as CustomEvent<{ projectId: string; section?: CrewAccessSection }>).detail; if (detail?.projectId === projectId) setSection(detail.section || 'team') }
     window.addEventListener('agentworks:open-crew-access', openTeam)
@@ -357,7 +360,9 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   const needsServer = here && (!sshMachine || sshConnectionsLoaded) && !connections.length && !online
   // Old tab links and saved choices resolve to this standalone page, not Online.
   // Tasks open in the side pane next to the chat (owner, 6 Dec); only the Team page takes the full screen.
-  if (section === 'tasks') return <ProjectTasksPage projectId={projectId} workspacePath={workspacePath} onBack={onBack}/>
+  if (section === 'tasks' || section === 'autopilot') return <ProjectTasksPage wide={section === 'autopilot'} projectId={projectId} workspacePath={workspacePath} onBack={onBack}/>
+  // Deploys: the Team's way of shipping, opened from the project menu (owner, 8 Dec; was Team › Release process).
+  if (section === 'deploys') return <ProjectDeploysPage projectId={projectId} onBack={onBack}/>
   if (section === 'artifacts') return <section aria-label="Artifacts page" className="text-sm">
     {/* A server project's dashboard Share: Team, Specific people, Whole company or Anyone with the link (#6416). */}
     <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">

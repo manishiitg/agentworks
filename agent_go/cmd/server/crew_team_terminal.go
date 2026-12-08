@@ -471,8 +471,8 @@ func upsertCrewTeamTerminal(team *crewTeam, person string, named namedMessageAge
 		}
 	}
 	if record.ID == "" {
-		// The same chat attached under a new name (agentworks attach NEW-NAME) keeps its row and sharing choices
-		// instead of being refused as another agent (#6242).
+		// The same chat back as a new named agent (after a detach) keeps its row and sharing choices instead of being
+		// refused as another agent (#6242). A rename keeps the named agent, so it never reaches here.
 		for _, a := range team.Agents {
 			if a.OwnerID == person && crewTeamTerminalSameChat(a, named) {
 				record = a

@@ -330,8 +330,17 @@ sign-in app for its key). `POST /api/company-apps/connect` does the one-click
 Connect: it starts the app's own sign-in into the person's own Vault and uses
 the account in the project. Each person can fold the list or hide single apps
 (`POST /api/company-apps/view`, saved in their `preferences/company_apps.json`);
-hiding never disconnects anything. Server log lines: `[COMPANY_APPS]
-event=added|removed|refused|connect|connect_refused|view_saved ... reason=`.
+hiding never disconnects anything. The project panel also shows a
+"Company apps" row with the apps that need the person (`needs_you`, counted
+in `to_connect`) and a dot on the plug button; the person can hide the row
+(`panel_hidden`) and the dot stays. On the Mac app the list comes from the
+company server: a Mac project paired with a server project asks that server
+(`crew_id=` the server project) for its list and Connect, so the person's
+server Vault and that project decide and sign-ins run on the server; an
+unlinked Mac project lists the apps of the one server the Mac is signed in to,
+with states from the Mac's own Vault (fold and hide stay on the Mac). Server
+log lines: `[COMPANY_APPS] event=added|removed|refused|connect|connect_refused|
+connect_forwarded|list|server_list_skipped|view_saved ... source= reason=`.
 
 ## Architecture
 
