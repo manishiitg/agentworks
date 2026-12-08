@@ -13,7 +13,15 @@ const mocks = vi.hoisted(() => ({
   signOut: vi.fn(),
   getStatus: vi.fn(),
   startInstall: vi.fn(),
+  limitsAccounts: [] as Array<Record<string, unknown>>,
+  refreshAccountHealth: vi.fn(),
   signInProps: [] as Array<{ provider: string; accountId: string }>,
+}))
+
+vi.mock('../../components/providers/AccountHealth', () => ({
+  useAccountLimits: (places: string[]) => new Map(places.map(place => [place, { accounts: mocks.limitsAccounts }])),
+  refreshAccountHealth: () => mocks.refreshAccountHealth(),
+  formatResetWhen: () => 'today 2:30 PM',
 }))
 
 vi.mock('../../services/llm-config-api', () => ({
@@ -73,6 +81,32 @@ afterEach(async () => {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.signInProps = []
+  mocks.limitsAccounts = [
+    {
+      account_id: 'global:codex-cli',
+      provider: 'codex-cli',
+      billing: 'subscription',
+      snapshot: {
+        checked_at: '2026-12-08T09:00:00Z',
+        source: 'event',
+        windows: [
+          { label: 'five_hour', used_percent: 44, resets_at: '2026-12-08T14:00:00Z' },
+          { label: 'seven_day', used_percent: 68, resets_at: '2026-12-10T14:00:00Z' },
+        ],
+      },
+    },
+    {
+      account_id: 'global:agy-cli',
+      provider: 'agy-cli',
+      billing: 'api_key',
+      spend: { today_usd: 0.04, week_usd: 0.12, own_share: false },
+      snapshot: {
+        checked_at: '2026-12-08T09:00:00Z',
+        source: 'probe',
+        windows: [{ label: 'Gemini · Weekly limit', used_percent: 28, resets_at: '2026-12-13T02:00:00Z' }],
+      },
+    },
+  ]
   mocks.getStatus.mockResolvedValue({ state: 'signed_in', identity: 'dev@example.com' })
   mocks.getProviderManifest.mockResolvedValue({
     provider_order: ['codex-cli', 'agy-cli', 'pi-cli', 'claude-code'],
@@ -107,6 +141,13 @@ describe('MachineAITools', () => {
     expect(host.textContent).toContain('Work Codex')
     expect(host.textContent).toContain('Install another CLI on devbox:')
     expect(host.textContent).toContain('Claude Code')
+    expect(host.textContent).toContain('5-hour')
+    expect(host.textContent).toContain('44% used')
+    expect(host.textContent).toContain('7-day')
+    expect(host.textContent).toContain('68% used')
+    expect(host.textContent).toContain('Gemini · Weekly limit')
+    expect(host.textContent).toContain('28% used')
+    expect(host.textContent).toContain('$0.04 today · $0.12 this week')
   })
 
   it('adds a browser-login account on the SSH machine and opens its sign-in terminal', async () => {
