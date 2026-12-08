@@ -176,7 +176,6 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const moreOrder: Array<{ id: string; label?: string; detail?: string; skip?: boolean }> = [
     { id: 'database', skip: macElsewhere },
     { id: 'workflow', detail: workflowRows.length > 0 ? String(workflowRows.length) : undefined, skip: macElsewhere },
-    { id: 'history' },
     { id: 'costs' },
     { id: 'files', skip: macElsewhere || hasChangesRow },
     { id: 'shell', skip: macElsewhere || hasChangesRow },

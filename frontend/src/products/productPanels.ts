@@ -9,7 +9,7 @@
 // components/workflow/workspaceViews.ts (VIEWS); WORKFLOW_PANELS re-exports it.
 import {
   Archive, BookOpen, Brain, BrainCircuit, Database, DollarSign, Files, Fingerprint, KeyRound, LayoutDashboard,
-  MessageSquareText, Monitor, Plus, Route, Server, ShieldCheck, Terminal, UsersRound, Zap, type LucideIcon,
+  Monitor, Plus, Route, Server, ShieldCheck, Terminal, UsersRound, Zap, type LucideIcon,
 } from 'lucide-react'
 import type { WorkWorkspaceView } from './work/WorkWorkspacePane'
 import type { KnowledgebaseView } from './knowledgebase/KnowledgebaseWorkspacePane'
@@ -31,7 +31,6 @@ export const WORK_PANELS: Record<'views' | 'ops' | 'setup', ProductPanel<WorkWor
   ],
   ops: [
     { id: 'files', label: 'Files', icon: Files },
-    { id: 'history', label: 'Chat history', icon: MessageSquareText },
     // Code only: a terminal in this workspace, run as your own account and sandboxed to it (see showShell).
     { id: 'shell', label: 'Terminal', icon: Terminal },
     { id: 'database', label: 'Database', icon: Database },

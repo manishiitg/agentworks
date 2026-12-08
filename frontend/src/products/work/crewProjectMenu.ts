@@ -40,7 +40,6 @@ export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, i
   // A project on an SSH machine runs there: it has no browser of its own, can't reach this Mac's
   // folders, and computer use would drive the machine, not this Mac (#6394), so those rows are left out.
   if (!isSSHProject) add('browser', 'Use', 'Browser', panels.find(item => item.id === 'browser')?.icon || Laptop)
-  add('history', 'Use', 'Chat history', MessageSquareText)
   if (has('mcp')) {
     // Two rows for every Crew (owner, 11 Nov: the one Share row split): Team, the people who work on it with you, and
     // Online, how everyone else reaches it (Mac online, Online agents); your agents and actions are Team › Agents. Each opens its own page.
@@ -89,7 +88,7 @@ export function crewFullMenuGroups(inventory: CrewMenuItem[]) {
     ['workflow', 'schedules'],
     ['browser', 'mcp:connected', 'mcp:cli', 'mcp:gmail', 'mcp:github', 'mcp:slack-account', 'mcp:slack-bot', 'mcp:whatsapp', 'mcp:folders', 'mcp:mac-folders', 'mcp:computer-use', 'mcp:secrets', 'memory:skills'],
     ['mcp:team', 'mcp:online', 'mcp:linked-projects'],
-    ['identity:general', 'identity:models', 'memory:memory', 'history', 'costs'],
+    ['identity:general', 'identity:models', 'memory:memory', 'costs'],
   ]
   const hasSharedArtifacts = inventory.some(item => item.id === 'mcp:artifacts')
   for (const item of inventory) {

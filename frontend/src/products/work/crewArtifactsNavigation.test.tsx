@@ -67,6 +67,8 @@ it('opens old Artifacts links as a standalone page and leaves only Online tabs',
     expect(items.filter(item => item.group === 'Share').map(item => item.id)).toEqual(['mcp:team', 'mcp:artifacts'])
     expect(items.find(item => item.id === 'mcp:slack-bot')?.group).toBe('Integrations')
     expect(items.find(item => item.id === 'mcp:message-agents')).toBeUndefined()
+    // Chat history is omitted from the Crew Project Menu (#6492).
+    expect(crewProjectMenuItems({ panels: [...panels, { id: 'history', label: 'Chat history', icon: Globe }] }).find(item => item.id === 'history')).toBeUndefined()
   } finally {
     await act(async () => root.unmount())
     localStorage.removeItem('agentworks:crew-access-tab:artifacts-test')

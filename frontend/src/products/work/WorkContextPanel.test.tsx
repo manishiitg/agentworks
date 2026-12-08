@@ -110,6 +110,8 @@ it('hides the bottom footer and opens the in-place ← More card submenu from th
     expect(moreBtn).toBeTruthy()
     await act(async () => moreBtn.click())
     expect(host.querySelector('h2')?.textContent).toContain('More')
+    // Chat history was removed from the Crew Project Menu (#6492): live, archived, and closed chats live in the left sidebar.
+    expect(host.textContent).not.toContain('Chat history')
     const filesBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Files')!
     await act(async () => filesBtn.click())
     expect(f.target).toHaveBeenCalledWith('files', 'browse')
