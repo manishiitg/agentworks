@@ -53,6 +53,12 @@ func spaStaticFileHandler(root string) http.Handler {
 				// given URL is immutable and safe to cache for a year.
 				if strings.HasPrefix(relativePath, "assets/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				} else if relativePath == "manifest.webmanifest" || strings.HasSuffix(relativePath, ".webmanifest") {
+					// Ensure iOS/Android browsers never reject a .webmanifest served as text/plain (#6397).
+					w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+					w.Header().Set("Cache-Control", "no-cache")
+				} else if relativePath == "manifest.json" || relativePath == "notify-sw.js" {
+					w.Header().Set("Cache-Control", "no-cache")
 				}
 				fileServer.ServeHTTP(w, r)
 				return

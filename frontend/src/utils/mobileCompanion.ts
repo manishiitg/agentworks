@@ -20,6 +20,8 @@ export type MobileProjectScope = 'all' | 'current'
 
 export const MOBILE_RECENTLY_FINISHED_WINDOW_MS = 24 * 60 * 60_000
 export const MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT = 5
+export const MOBILE_RECENT_AGENTS_WINDOW_MS = 3 * 60 * 60_000
+export const MOBILE_RECENT_AGENTS_INITIAL_LIMIT = 8
 
 export interface StepUsageBadge {
   /** Full text shown on Need cards and approval headers, e.g. "Last step: 6 turns · $0.14". */
@@ -974,4 +976,196 @@ export function collectRecentlyFinished(input: CollectRecentlyFinishedInput): Re
   }
 
   return [...byAgent.values()]
+}
+
+export interface RecentAgentProjectRow {
+  tabId: string
+  name: string
+  ownerId?: string
+  sidebarHidden?: boolean
+  lastMessageAt?: string
+  sessionId?: string
+  session?: ActiveSessionInfo
+}
+
+export interface RecentAgentItem {
+  id: string
+  key: string
+  tabId?: string
+  sessionId?: string
+  projectId?: string
+  projectName: string
+  agentName: string
+  cli?: string
+  outcome?: 'completed' | 'failed' | 'stopped'
+  lastActiveMs: number
+  summary: string
+  userMessage?: string
+  stepStat: StepUsageBadge | null
+  isCurrent: boolean
+  session?: ActiveSessionInfo
+}
+
+export interface CollectRecentAgentsInput {
+  projectId: string
+  projectName: string
+  activeTabId: string | null
+  activeSessionId: string | null
+  chatTabs: Record<string, ChatTab>
+  tabEvents: Record<string, PollingEvent[]>
+  projectAgents: ReadonlyArray<RecentAgentProjectRow>
+  recentlyFinished: ReadonlyArray<RecentlyFinishedItem>
+  excludeSessionIds?: ReadonlySet<string>
+  excludeTabIds?: ReadonlySet<string>
+  now?: number
+  windowMs?: number
+}
+
+function latestEventTimestampMs(events?: PollingEvent[]): number {
+  if (!events || events.length === 0) return 0
+  for (let i = events.length - 1; i >= 0; i--) {
+    const raw = events[i]?.timestamp
+    if (!raw) continue
+    const parsed = Date.parse(raw)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return 0
+}
+
+/**
+ * Collects recently active agents (default: last 3 hours) for quick 1-tap access below
+ * Needs you / Running now (#6397). Combines already-read recently finished turns with
+ * this project's own non-archived agents (via server `lastMessageAt`, live session activity,
+ * or hydrated events), excluding anything already shown in Needs you or Running now.
+ */
+export function collectRecentAgents(input: CollectRecentAgentsInput): RecentAgentItem[] {
+  const now = input.now ?? Date.now()
+  const windowMs = input.windowMs ?? MOBILE_RECENT_AGENTS_WINDOW_MS
+  const excludedSessions = input.excludeSessionIds ?? new Set<string>()
+  const excludedTabs = input.excludeTabIds ?? new Set<string>()
+
+  const byKey = new Map<string, RecentAgentItem>()
+  const sessionToKey = new Map<string, string>()
+  const tabToKey = new Map<string, string>()
+
+  const registerKey = (key: string, item: RecentAgentItem) => {
+    byKey.set(key, item)
+    if (item.sessionId) sessionToKey.set(item.sessionId, key)
+    if (item.tabId) tabToKey.set(item.tabId, key)
+  }
+
+  // 1. Already-read recently finished turns within the window.
+  for (const item of input.recentlyFinished) {
+    if (item.unread) continue
+    if (item.sessionId && excludedSessions.has(item.sessionId)) continue
+    if (item.tabId && excludedTabs.has(item.tabId)) continue
+    if (item.finishedAtMs <= 0 || now - item.finishedAtMs > windowMs) continue
+    const key = item.sessionId ? `session:${item.sessionId}` : item.tabId ? `tab:${item.tabId}` : item.id
+    registerKey(key, {
+      id: `recent-agent:${key}`,
+      key,
+      tabId: item.tabId,
+      sessionId: item.sessionId,
+      projectId: item.projectId,
+      projectName: item.projectName,
+      agentName: item.agentName,
+      cli: item.cli,
+      outcome: item.outcome,
+      lastActiveMs: item.finishedAtMs,
+      summary: item.summary,
+      userMessage: item.turnContext.userMessage,
+      stepStat: item.stepStat,
+      isCurrent:
+        Boolean(item.tabId && item.tabId === input.activeTabId) ||
+        Boolean(item.sessionId && item.sessionId === input.activeSessionId),
+      session: item.session,
+    })
+  }
+
+  // 2. Current project's own non-archived agents with message/turn activity within the window.
+  const projectCandidates: Array<{
+    tabId: string
+    name: string
+    lastMessageAt?: string
+    sessionId?: string
+    session?: ActiveSessionInfo
+    tab?: ChatTab
+  }> = []
+
+  if (input.projectAgents.length > 0) {
+    for (const row of input.projectAgents) {
+      if (row.ownerId || row.sidebarHidden) continue
+      const tab = input.chatTabs[row.tabId]
+      if (tab && isExcludedMobileTab(tab)) continue
+      projectCandidates.push({
+        tabId: row.tabId,
+        name: row.name || tab?.name?.trim() || 'Agent',
+        lastMessageAt: row.lastMessageAt,
+        sessionId: tab?.sessionId || row.sessionId,
+        session: row.session,
+        tab,
+      })
+    }
+  } else {
+    for (const tab of Object.values(input.chatTabs)) {
+      if (!tab.sessionId || isExcludedMobileTab(tab)) continue
+      if (mobileTabProjectId(tab) !== input.projectId) continue
+      projectCandidates.push({
+        tabId: tab.tabId,
+        name: tab.name?.trim() || 'Agent',
+        sessionId: tab.sessionId,
+        tab,
+      })
+    }
+  }
+
+  for (const candidate of projectCandidates) {
+    const sid = candidate.sessionId
+    if (sid && excludedSessions.has(sid)) continue
+    if (excludedTabs.has(candidate.tabId)) continue
+    const events = sid ? input.tabEvents[sid] : undefined
+    const parsedLastMsg = candidate.lastMessageAt ? Date.parse(candidate.lastMessageAt) : 0
+    const parsedSessionAct = candidate.session?.last_activity ? Date.parse(candidate.session.last_activity) : 0
+    const lastActiveMs = Math.max(
+      Number.isFinite(parsedLastMsg) ? parsedLastMsg : 0,
+      Number.isFinite(parsedSessionAct) ? parsedSessionAct : 0,
+      latestEventTimestampMs(events),
+    )
+    if (lastActiveMs <= 0 || now - lastActiveMs > windowMs) continue
+
+    const existingKey = (sid ? sessionToKey.get(sid) : undefined) || tabToKey.get(candidate.tabId)
+    const isCurrent =
+      candidate.tabId === input.activeTabId || Boolean(sid && sid === input.activeSessionId)
+
+    if (existingKey) {
+      const existing = byKey.get(existingKey)!
+      if (lastActiveMs > existing.lastActiveMs) existing.lastActiveMs = lastActiveMs
+      if (!existing.tabId) existing.tabId = candidate.tabId
+      if (isCurrent) existing.isCurrent = true
+      continue
+    }
+
+    const turnContext = extractTurnContext(events, candidate.session)
+    const key = sid ? `session:${sid}` : `tab:${candidate.tabId}`
+    registerKey(key, {
+      id: `recent-agent:${key}`,
+      key,
+      tabId: candidate.tabId,
+      sessionId: sid,
+      projectId: input.projectId,
+      projectName: input.projectName,
+      agentName: candidate.name,
+      cli: tabCliLabel(candidate.tab, candidate.session),
+      lastActiveMs,
+      summary: extractLatestAssistantSummary(events, candidate.session, 'completed'),
+      userMessage: turnContext.userMessage,
+      stepStat: extractLastStepStats(events, candidate.session),
+      isCurrent,
+      session: candidate.session,
+    })
+  }
+
+  return [...byKey.values()].sort(
+    (a, b) => b.lastActiveMs - a.lastActiveMs || Number(b.isCurrent) - Number(a.isCurrent),
+  )
 }

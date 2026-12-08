@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   chatTabs: {} as Record<string, ChatTab>,
   tabEvents: {} as Record<string, PollingEvent[]>,
   activeSessionsCache: [] as ActiveSessionInfo[],
+  crewAgentsState: { projectId: null as string | null, agents: [] as Array<{ tabId: string; name: string; ownerId?: string; sidebarHidden?: boolean; lastMessageAt?: string; sessionId?: string }> },
   getActiveSessions: vi.fn().mockResolvedValue([]),
   addToast: vi.fn(),
   getSessionEvents: vi.fn(),
@@ -56,7 +57,7 @@ vi.mock('../../stores/useChatStore', () => {
   return { useChatStore }
 })
 vi.mock('../chat/AgentCard', () => ({
-  useCrewAgentsStore: () => ({ projectId: null, agents: [] }),
+  useCrewAgentsStore: () => mocks.crewAgentsState,
 }))
 vi.mock('../../stores/useProductNavigationToolbarStore', () => ({
   useProductNavigationToolbarStore: {
@@ -94,6 +95,7 @@ afterEach(() => {
   mocks.chatTabs = {}
   mocks.tabEvents = {}
   mocks.activeSessionsCache = []
+  mocks.crewAgentsState = { projectId: null, agents: [] }
   vi.clearAllMocks()
   window.localStorage.clear()
   window.history.replaceState({}, '', '/')
@@ -261,6 +263,83 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         card!.click()
       })
       expect(mocks.openAgentTab).toHaveBeenCalledWith('tab-b')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('shows Recent agents (last 3h) below Needs you and opens the tapped agent (#6397)', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?agent=agent-a&mobile_tab=needs')
+    const oneHourAgo = new Date(Date.now() - 60 * 60_000).toISOString()
+    const sixHoursAgo = new Date(Date.now() - 6 * 3600_000).toISOString()
+
+    mocks.chatTabs = {
+      'tab-recent': {
+        tabId: 'tab-recent',
+        name: 'Recent Builder',
+        sessionId: 'sess-recent',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:recent',
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+      'tab-old': {
+        tabId: 'tab-old',
+        name: 'Older Builder',
+        sessionId: 'sess-old',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:old',
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+    }
+    mocks.crewAgentsState = {
+      projectId: 'proj-1',
+      agents: [
+        { tabId: 'tab-recent', name: 'Recent Builder', lastMessageAt: oneHourAgo, sessionId: 'sess-recent' },
+        { tabId: 'tab-old', name: 'Older Builder', lastMessageAt: sixHoursAgo, sessionId: 'sess-old' },
+      ],
+    }
+    mocks.getSessionEvents.mockResolvedValue({ events: [] })
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Demo Project"
+            activeTabId="tab-a"
+            activeSessionId="sess-a"
+            chatOnly={false}
+            chat={<div data-testid="chat-body">Chat</div>}
+          />,
+        )
+      })
+
+      const section = host.querySelector('[data-testid="mobile-recent-agents"]')
+      expect(section).toBeTruthy()
+      expect(section!.textContent).toContain('Recent agents · 3h (1)')
+      expect(section!.textContent).toContain('Recent Builder')
+      expect(section!.textContent).not.toContain('Older Builder')
+
+      const rowBtn = Array.from(section!.querySelectorAll('button')).find(b => b.textContent?.includes('Recent Builder'))
+      expect(rowBtn).toBeTruthy()
+      await act(async () => {
+        rowBtn!.click()
+      })
+      expect(mocks.openAgentTab).toHaveBeenCalledWith('tab-recent')
     } finally {
       await act(async () => root.unmount())
       host.remove()
