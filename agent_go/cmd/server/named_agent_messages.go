@@ -186,6 +186,17 @@ func namedMessageAgentDirectory(ctx context.Context, userID string, s agentMessa
 			addAgentPresence(item, a)
 			if a.Attachment != nil {
 				projectAgentRuntimeInfo(item, a.Attachment.RuntimeInfo, a.UserID == userID)
+				if a.UserID == userID && a.Attachment.DeliveryRoute == appAgentDeliveryRoute {
+					if a.Attachment.DeviceID != "" {
+						item["device_id"] = a.Attachment.DeviceID
+					}
+					if a.Attachment.SessionID != "" {
+						item["conversation_id"] = a.Attachment.SessionID
+					}
+					if a.Attachment.RuntimeInfo != nil && a.Attachment.RuntimeInfo.TeamTab != "" {
+						item["device_tab"] = a.Attachment.RuntimeInfo.TeamTab
+					}
+				}
 			}
 			if a.Attachment != nil && a.Attachment.Provider != "agentworks" {
 				item["cli"] = providerAccountProductName(a.Attachment.Provider)

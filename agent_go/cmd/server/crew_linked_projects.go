@@ -16,19 +16,24 @@ import (
 )
 
 type crewLinkedProjectItem struct {
-	ID                 string   `json:"id"`
-	Name               string   `json:"name"`
-	WorkspacePath      string   `json:"workspace_path"`
-	Owner              string   `json:"owner"`
-	Access             string   `json:"access"`
-	Shared             bool     `json:"shared,omitempty"`
-	Icon               string   `json:"icon,omitempty"`
-	AgentMode          string   `json:"agent_mode,omitempty"`
-	SelectedAgents     []string `json:"selected_agents,omitempty"`
-	SelectedAgentNames []string `json:"selected_agent_names,omitempty"`
-	AgentCount         int      `json:"agent_count,omitempty"`
-	CanLinkBack        bool     `json:"can_link_back,omitempty"`
-	LinkedBack         bool     `json:"linked_back,omitempty"`
+	ID                  string   `json:"id"`
+	Name                string   `json:"name"`
+	WorkspacePath       string   `json:"workspace_path"`
+	Owner               string   `json:"owner"`
+	Access              string   `json:"access"`
+	Shared              bool     `json:"shared,omitempty"`
+	Icon                string   `json:"icon,omitempty"`
+	AgentMode           string   `json:"agent_mode,omitempty"`
+	SelectedAgents      []string `json:"selected_agents,omitempty"`
+	SelectedAgentNames  []string `json:"selected_agent_names,omitempty"`
+	AgentCount          int      `json:"agent_count,omitempty"`
+	CanLinkBack         bool     `json:"can_link_back,omitempty"`
+	LinkedBack          bool     `json:"linked_back,omitempty"`
+	ConnectionID        string   `json:"connection_id,omitempty"`
+	DeviceID            string   `json:"device_id,omitempty"`
+	MachineName         string   `json:"machine_name,omitempty"`
+	MachineOffline      bool     `json:"machine_offline,omitempty"`
+	RemoteWorkspacePath string   `json:"remote_workspace_path,omitempty"`
 }
 
 type savedLinkedProjectConfig struct {
@@ -38,7 +43,10 @@ type savedLinkedProjectConfig struct {
 
 type crewLinkedProjectsResponse struct {
 	ProjectID         string                  `json:"project_id"`
+	ProjectName       string                  `json:"project_name,omitempty"`
 	WorkspacePath     string                  `json:"workspace_path"`
+	DeviceID          string                  `json:"device_id,omitempty"`
+	MachineName       string                  `json:"machine_name,omitempty"`
 	CanEdit           bool                    `json:"can_edit"`
 	LinkedProjects    []crewLinkedProjectItem `json:"linked_projects"`
 	AvailableProjects []crewLinkedProjectItem `json:"available_projects"`
@@ -735,13 +743,20 @@ func buildLinkedProjectsResponse(ctx context.Context, api *StreamingAPI, userID,
 			available = append(available, item)
 		}
 	}
-	return crewLinkedProjectsResponse{
+	linked, available = appendLinkedMachineProjects(ctx, userID, sourceWorkspace, linked, available)
+	resp := crewLinkedProjectsResponse{
 		ProjectID:         projectID,
+		ProjectName:       readProjectDisplayName(ctx, sourceWorkspace, projectID),
 		WorkspacePath:     sourceWorkspace,
 		CanEdit:           canEdit,
 		LinkedProjects:    linked,
 		AvailableProjects: available,
-	}, nil
+	}
+	if IsLocalMode() {
+		resp.DeviceID = desktopMachineID()
+		resp.MachineName = desktopMachineDisplayName()
+	}
+	return resp, nil
 }
 
 func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http.Request) {
@@ -775,13 +790,19 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 			return
 		}
 		targetPath := strings.TrimSpace(r.URL.Query().Get("workspace_path"))
+		skipLinkBack := r.URL.Query().Get("skip_link_back") == "1" || strings.EqualFold(r.URL.Query().Get("skip_link_back"), "true")
 		var selectedAgents []string
 		var mergeAgents bool
+		var machineMeta linkedMachineSaveMeta
 		if r.Body != nil {
 			var body struct {
-				WorkspacePath string   `json:"workspace_path"`
-				Agents        []string `json:"agents"`
-				MergeAgents   bool     `json:"merge_agents"`
+				WorkspacePath       string   `json:"workspace_path"`
+				Agents              []string `json:"agents"`
+				MergeAgents         bool     `json:"merge_agents"`
+				MachineName         string   `json:"machine_name"`
+				ProjectName         string   `json:"project_name"`
+				RemoteWorkspacePath string   `json:"remote_workspace_path"`
+				SkipLinkBack        bool     `json:"skip_link_back"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
 				if targetPath == "" {
@@ -789,14 +810,28 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 				}
 				selectedAgents = body.Agents
 				mergeAgents = body.MergeAgents
+				machineMeta = linkedMachineSaveMeta{
+					MachineName:         body.MachineName,
+					ProjectName:         body.ProjectName,
+					RemoteWorkspacePath: body.RemoteWorkspacePath,
+					SkipLinkBack:        skipLinkBack || body.SkipLinkBack,
+				}
 			}
+		} else {
+			machineMeta.SkipLinkBack = skipLinkBack
 		}
 		if targetPath == "" {
 			externalError(w, http.StatusBadRequest, "invalid_request", "workspace_path is required.")
 			return
 		}
 		if r.Method == http.MethodPost {
-			if _, _, _, err := saveLinkedProjectWithOptions(r.Context(), claims.UserID, workspace, targetPath, selectedAgents, mergeAgents); err != nil {
+			var err error
+			if isLinkedMachineTarget(targetPath) {
+				_, _, err = saveLinkedMachineProject(r.Context(), claims.UserID, project, workspace, targetPath, machineMeta, selectedAgents, mergeAgents)
+			} else {
+				_, _, _, err = saveLinkedProjectWithOptions(r.Context(), claims.UserID, workspace, targetPath, selectedAgents, mergeAgents)
+			}
+			if err != nil {
 				status := http.StatusBadRequest
 				if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "not accessible") {
 					status = http.StatusNotFound
@@ -807,7 +842,13 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 				return
 			}
 		} else {
-			if _, err := removeLinkedProject(r.Context(), claims.UserID, workspace, targetPath); err != nil {
+			var err error
+			if isLinkedMachineTarget(targetPath) {
+				_, err = removeLinkedMachineProject(r.Context(), claims.UserID, project, workspace, targetPath, machineMeta.SkipLinkBack)
+			} else {
+				_, err = removeLinkedProject(r.Context(), claims.UserID, workspace, targetPath)
+			}
+			if err != nil {
 				status := http.StatusBadRequest
 				if strings.Contains(err.Error(), "owner") {
 					status = http.StatusForbidden

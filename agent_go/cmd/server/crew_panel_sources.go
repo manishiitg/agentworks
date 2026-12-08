@@ -252,22 +252,29 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 				}
 				section.Rows = append(section.Rows, crewPanelRow{ID: "slack-account", Label: "Slack as me", Detail: detail, Destination: "mcp:slack-account", Connected: connectedSlack})
 			}
+			linkedCount := 0
 			if savedLinks, linkErr := readSavedLinkedProjects(ctx, workspace); linkErr == nil && len(savedLinks) > 0 {
-				linkedCount := 0
 				for _, saved := range savedLinks {
 					if _, ok, _ := savedLinkedProjectAccessible(ctx, workspace, saved); ok {
 						linkedCount++
 					}
 				}
-				if linkedCount > 0 {
-					section.Rows = append(section.Rows, crewPanelRow{
-						ID:          "linked-projects",
-						Label:       "Linked projects",
-						Detail:      crewPanelCount(linkedCount, "project"),
-						Destination: "mcp:linked-projects",
-						Connected:   true,
-					})
+			}
+			if machineLinks, linkErr := readSavedLinkedMachineProjects(ctx, workspace); linkErr == nil && len(machineLinks) > 0 {
+				for _, saved := range machineLinks {
+					if ok, _ := savedLinkedMachineProjectAccessible(ctx, workspace, saved); ok {
+						linkedCount++
+					}
 				}
+			}
+			if linkedCount > 0 {
+				section.Rows = append(section.Rows, crewPanelRow{
+					ID:          "linked-projects",
+					Label:       "Linked projects",
+					Detail:      crewPanelCount(linkedCount, "project"),
+					Destination: "mcp:linked-projects",
+					Connected:   true,
+				})
 			}
 			section.Detail = "None selected"
 			if mcps > 0 {

@@ -1,0 +1,543 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gorilla/mux"
+)
+
+func TestCrewLinkedMachinesParseTarget(t *testing.T) {
+	side, scope, proj, ok := parseLinkedMachineTarget("machine:ssh:conn123:proj456")
+	if !ok || side != "ssh" || scope != "conn123" || proj != "proj456" {
+		t.Fatalf("valid ssh target failed: side=%q scope=%q proj=%q ok=%v", side, scope, proj, ok)
+	}
+	side, scope, proj, ok = parseLinkedMachineTarget("machine:device:dev-abc:mac-proj")
+	if !ok || side != "device" || scope != "dev-abc" || proj != "mac-proj" {
+		t.Fatalf("valid device target failed: side=%q scope=%q proj=%q ok=%v", side, scope, proj, ok)
+	}
+	for _, bad := range []string{
+		"",
+		"Crew/alpha",
+		"machine:other:a:b",
+		"machine:ssh::proj",
+		"machine:ssh:conn:",
+		"machine:ssh:conn:a:b",
+		"machine:ssh:conn:../etc",
+		"machine:device:dev with space:proj",
+	} {
+		if _, _, _, ok := parseLinkedMachineTarget(bad); ok {
+			t.Fatalf("expected invalid machine target %q to be rejected", bad)
+		}
+	}
+}
+
+func TestCrewLinkedMachinesSSHReachAndBidirectionalLink(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("AGENTWORKS_STATE_DIR", f.State)
+	resetDesktopAgentNetworkCacheForTest()
+
+	owner := fixtureUserA
+	macProjPath := f.Layout.CrewPhysical(owner, "mac-main")
+	f.put(macProjPath+"/product.json", `{"schema_version":1,"product":"work","id":"mac-proj-1","title":"Mac Main","session_id":"work:project:mac-proj-1","owner_id":"`+owner+`"}`)
+	f.put(macProjPath+"/workflow.json", `{"schema_version":1,"id":"mac-proj-1","label":"Mac Main","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "mac-main", OwnerID: owner, ProjectID: "mac-proj-1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	sockDir, err := os.MkdirTemp("", "aw-linked-ssh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "agent.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var (
+		mu             sync.Mutex
+		linkBackCalls  []map[string]any
+		unlinkBackPath string
+	)
+	remoteMux := http.NewServeMux()
+	remoteMux.HandleFunc("/api/workspaces", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ssh-link-jwt" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"workspaces": []map[string]any{
+				{"id": "remote-demo", "name": "Demo App", "workspace_path": "Crew/demo-app", "owner_name": "dev"},
+				{"id": "remote-other", "name": "Other App", "workspace_path": "Crew/other-app", "owner_name": "dev"},
+			},
+		})
+	})
+	remoteMux.HandleFunc("/api/agent-directory", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ssh-link-jwt" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"agents": []map[string]any{
+				{
+					"kind": "connected_agent", "target": "agent:dev/chat-11111111111111111111111111111111",
+					"agent_id": "", "yours": true, "crew_id": "remote-demo", "crew_name": "Demo App",
+					"chat_id": "remote-demo:chat:worker-a", "name": "Worker A",
+				},
+				{
+					"kind": "connected_agent", "target": "agent:dev/chat-22222222222222222222222222222222",
+					"agent_id": "", "yours": true, "crew_id": "remote-demo", "crew_name": "Demo App",
+					"chat_id": "remote-demo:chat:worker-b", "name": "Worker B",
+				},
+				{
+					"kind": "connected_agent", "target": "agent:dev/chat-33333333333333333333333333333333",
+					"agent_id": "", "yours": true, "crew_id": "remote-other", "crew_name": "Other App",
+					"chat_id": "remote-other:chat:secret", "name": "Unlinked Worker",
+				},
+			},
+		})
+	})
+	remoteMux.HandleFunc("/api/crews/remote-demo/linked-projects", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ssh-link-jwt" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method == http.MethodPost {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			linkBackCalls = append(linkBackCalls, body)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+			return
+		}
+		if r.Method == http.MethodDelete {
+			unlinkBackPath = r.URL.Query().Get("workspace_path")
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+			return
+		}
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	})
+	srv := &http.Server{Handler: remoteMux}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	connID := "aabbccdd11223344aabbccdd11223344"
+	conn := desktopConnection{
+		ID:     connID,
+		Name:   "devbox",
+		Server: "ssh://dev@example.com",
+		Kind:   desktopConnectionKindSSH,
+		SSH:    &desktopSSHConfig{Target: "dev@example.com"},
+		User:   UserInfo{ID: owner, Username: "dev"},
+	}
+	if err := writeDesktopConnections(owner, []desktopConnection{conn}); err != nil {
+		t.Fatal(err)
+	}
+	sshTunnels.mu.Lock()
+	sshTunnels.entries[connID] = &sshTunnelEntry{
+		id:           connID,
+		localSock:    sockPath,
+		sessionToken: "ssh-link-jwt",
+		state:        "online",
+		readyCh:      make(chan struct{}),
+	}
+	sshTunnels.mu.Unlock()
+	t.Cleanup(func() {
+		sshTunnels.mu.Lock()
+		delete(sshTunnels.entries, connID)
+		sshTunnels.mu.Unlock()
+		resetDesktopAgentNetworkCacheForTest()
+	})
+
+	ctx := f.Ctx(owner)
+
+	// 1. Network rows use friendly machine name (never raw ssh://...) and preserve unregistered SSH Crew tabs.
+	netRows, err := fetchDesktopAgentNetworkRowsForConnection(ctx, owner, conn)
+	if err != nil {
+		t.Fatalf("fetchDesktopAgentNetworkRowsForConnection: %v", err)
+	}
+	if len(netRows) != 3 {
+		t.Fatalf("got %d network rows, want 3", len(netRows))
+	}
+	if got := stringField(netRows[0]["network"]); got != "devbox" {
+		t.Fatalf("network label = %q, want devbox", got)
+	}
+	if got := stringField(netRows[0]["connection_kind"]); got != desktopConnectionKindSSH {
+		t.Fatalf("connection_kind = %q, want ssh", got)
+	}
+
+	// 2. Before linking, crewReach drops all SSH agents (even if an SSH row shares the local project's crew_id).
+	reach, err := crewReachFrom(ctx, macProjPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range netRows {
+		if reach.keepsRow(row, nil, nil, nil) {
+			t.Fatalf("unlinked SSH row %v should be hidden by crewReach", row["target"])
+		}
+	}
+	collidingRow := map[string]any{
+		"kind": "connected_agent", "target": "network:" + connID + ":agent:dev/chat-99999999999999999999999999999999",
+		"yours": true, "crew_id": "mac-proj-1", "connection_kind": desktopConnectionKindSSH,
+	}
+	if reach.keepsRow(collidingRow, nil, nil, nil) {
+		t.Fatal("unlinked SSH row with colliding project ID must stay hidden")
+	}
+
+	// 3. Link remote-demo with specific agent Worker A; verify automatic link-back to SSH machine.
+	targetRef := formatLinkedMachineTarget(linkedMachineSideSSH, connID, "remote-demo")
+	item, already, err := saveLinkedMachineProject(ctx, owner, "mac-proj-1", macProjPath, targetRef, linkedMachineSaveMeta{}, []string{"remote-demo:chat:worker-a"}, false)
+	if err != nil || already {
+		t.Fatalf("saveLinkedMachineProject: item=%+v already=%v err=%v", item, already, err)
+	}
+	if !item.LinkedBack {
+		t.Fatal("expected LinkedBack=true after SSH link-back succeeded")
+	}
+	mu.Lock()
+	if len(linkBackCalls) != 1 {
+		mu.Unlock()
+		t.Fatalf("expected 1 link-back call on SSH machine, got %d", len(linkBackCalls))
+	}
+	expectedBackTarget := formatLinkedMachineTarget(linkedMachineSideDevice, desktopMachineID(), "mac-proj-1")
+	if got := stringField(linkBackCalls[0]["workspace_path"]); got != expectedBackTarget {
+		mu.Unlock()
+		t.Fatalf("link-back workspace_path = %q, want %q", got, expectedBackTarget)
+	}
+	mu.Unlock()
+
+	// 4. Scoped reach admits ONLY Worker A, not Worker B or Unlinked Worker.
+	reach, err = crewReachFrom(ctx, macProjPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reach.keepsRow(netRows[0], nil, nil, nil) {
+		t.Fatal("linked SSH Worker A should be admitted")
+	}
+	if reach.keepsRow(netRows[1], nil, nil, nil) {
+		t.Fatal("unselected SSH Worker B must stay hidden")
+	}
+	if reach.keepsRow(netRows[2], nil, nil, nil) {
+		t.Fatal("unlinked SSH project remote-other must stay hidden")
+	}
+
+	// 5. buildLinkedProjectsResponse includes Demo App in linked_projects and Other App in available_projects.
+	resp, err := buildLinkedProjectsResponse(ctx, f.API, owner, "mac-proj-1", macProjPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundLinked, foundAvail := false, false
+	for _, lp := range resp.LinkedProjects {
+		if lp.WorkspacePath == targetRef {
+			foundLinked = true
+			if lp.MachineName != "devbox" || lp.AgentMode != "specific" || lp.AgentCount != 2 || len(lp.SelectedAgentNames) != 1 || lp.SelectedAgentNames[0] != "Worker A" {
+				t.Fatalf("unexpected linked SSH item: %+v", lp)
+			}
+		}
+	}
+	for _, ap := range resp.AvailableProjects {
+		if ap.WorkspacePath == formatLinkedMachineTarget(linkedMachineSideSSH, connID, "remote-other") {
+			foundAvail = true
+			if ap.MachineName != "devbox" {
+				t.Fatalf("unexpected available SSH item: %+v", ap)
+			}
+		}
+	}
+	if !foundLinked || !foundAvail {
+		t.Fatalf("expected linked=%v avail=%v in response: %+v", foundLinked, foundAvail, resp)
+	}
+
+	// 6. Switching to All agents admits both Worker A and Worker B, still blocking remote-other.
+	if _, _, err := saveLinkedMachineProject(ctx, owner, "mac-proj-1", macProjPath, targetRef, linkedMachineSaveMeta{}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	reach, err = crewReachFrom(ctx, macProjPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reach.keepsRow(netRows[0], nil, nil, nil) || !reach.keepsRow(netRows[1], nil, nil, nil) {
+		t.Fatal("all-agents link should admit both Worker A and Worker B")
+	}
+	if reach.keepsRow(netRows[2], nil, nil, nil) {
+		t.Fatal("unlinked SSH project remote-other must stay hidden")
+	}
+
+	// 7. Disconnecting the SSH machine revokes reach fail-closed while keeping the link removable in UI.
+	if err := writeDesktopConnections(owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	reach, err = crewReachFrom(ctx, macProjPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reach.keepsRow(netRows[0], nil, nil, nil) {
+		t.Fatal("removed SSH connection must fail closed in crewReach")
+	}
+	offlineResp, err := buildLinkedProjectsResponse(ctx, f.API, owner, "mac-proj-1", macProjPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(offlineResp.LinkedProjects) != 1 || !offlineResp.LinkedProjects[0].MachineOffline {
+		t.Fatalf("expected offline linked SSH project to remain visible for removal: %+v", offlineResp.LinkedProjects)
+	}
+
+	// 8. Re-add connection and unlink: removes from Mac and calls unlink-back on SSH machine.
+	if err := writeDesktopConnections(owner, []desktopConnection{conn}); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := removeLinkedMachineProject(ctx, owner, "mac-proj-1", macProjPath, targetRef, false)
+	if err != nil || !removed {
+		t.Fatalf("removeLinkedMachineProject: removed=%v err=%v", removed, err)
+	}
+	mu.Lock()
+	gotUnlink := unlinkBackPath
+	mu.Unlock()
+	if gotUnlink != expectedBackTarget {
+		t.Fatalf("unlink-back workspace_path = %q, want %q", gotUnlink, expectedBackTarget)
+	}
+}
+
+func TestCrewLinkedMachinesDeviceReachOnSSHHost(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("AGENTWORKS_STATE_DIR", f.State)
+
+	owner := fixtureUserA
+	sshProjPath := f.Layout.CrewPhysical(owner, "ssh-demo")
+	f.put(sshProjPath+"/product.json", `{"schema_version":1,"product":"work","id":"ssh-demo","title":"SSH Demo","session_id":"work:project:ssh-demo","owner_id":"`+owner+`"}`)
+	f.put(sshProjPath+"/workflow.json", `{"schema_version":1,"id":"ssh-demo","label":"SSH Demo","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "ssh-demo", OwnerID: owner, ProjectID: "ssh-demo"}); err != nil {
+		t.Fatal(err)
+	}
+
+	const macDevice = "mac-device-remote-1"
+	agent1 := namedMessageAgent{
+		ID: "agent-mac-1", UserID: owner, Name: "app-11111111", Label: "Mac Worker 1", CreatedAt: time.Now().UTC(),
+		Attachment: &namedAgentAttachment{
+			ID: "attach-1", DeliveryRoute: appAgentDeliveryRoute, Provider: "agentworks",
+			DeviceID: macDevice, SessionID: "conv-1",
+			RuntimeInfo: &agentRuntimeInfo{ChatOpen: true, CrewID: "mac-proj-1", CrewName: "Mac Project", TeamTab: "tab-1"},
+		},
+	}
+	agent2 := namedMessageAgent{
+		ID: "agent-mac-2", UserID: owner, Name: "app-22222222", Label: "Mac Worker 2", CreatedAt: time.Now().UTC(),
+		Attachment: &namedAgentAttachment{
+			ID: "attach-2", DeliveryRoute: appAgentDeliveryRoute, Provider: "agentworks",
+			DeviceID: macDevice, SessionID: "conv-2",
+			RuntimeInfo: &agentRuntimeInfo{ChatOpen: true, CrewID: "mac-proj-1", CrewName: "Mac Project", TeamTab: "tab-2"},
+		},
+	}
+	agentOtherProj := namedMessageAgent{
+		ID: "agent-mac-other", UserID: owner, Name: "app-33333333", Label: "Other Mac Project", CreatedAt: time.Now().UTC(),
+		Attachment: &namedAgentAttachment{
+			ID: "attach-3", DeliveryRoute: appAgentDeliveryRoute, Provider: "agentworks",
+			DeviceID: macDevice, SessionID: "conv-3",
+			RuntimeInfo: &agentRuntimeInfo{ChatOpen: true, CrewID: "ssh-demo", CrewName: "Colliding Name", TeamTab: macDefaultTab},
+		},
+	}
+	agentMessageMu.Lock()
+	store, err := readAgentMessageStore(t.Context())
+	if err == nil {
+		store.Agents = append(store.Agents, agent1, agent2, agentOtherProj)
+		err = saveAgentMessageStore(t.Context(), store)
+	}
+	agentMessageMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := f.Ctx(owner)
+	namedMap := map[string]namedMessageAgent{
+		agent1.ID:         agent1,
+		agent2.ID:         agent2,
+		agentOtherProj.ID: agentOtherProj,
+	}
+	row1 := map[string]any{"kind": "connected_agent", "yours": true, "agent_id": agent1.ID, "agent_name": agent1.Name, "target": "agent:" + agent1.Name, "device_id": macDevice, "crew_id": "mac-proj-1", "device_tab": "tab-1", "conversation_id": "conv-1"}
+	row2 := map[string]any{"kind": "connected_agent", "yours": true, "agent_id": agent2.ID, "agent_name": agent2.Name, "target": "agent:" + agent2.Name, "device_id": macDevice, "crew_id": "mac-proj-1", "device_tab": "tab-2", "conversation_id": "conv-2"}
+	rowColliding := map[string]any{"kind": "connected_agent", "yours": true, "agent_id": agentOtherProj.ID, "agent_name": agentOtherProj.Name, "target": "agent:" + agentOtherProj.Name, "device_id": macDevice, "crew_id": "ssh-demo", "device_tab": macDefaultTab, "conversation_id": "conv-3"}
+
+	// Unlinked: all remote Mac chats (including colliding project ID) are refused in keepsRow and allowsTarget.
+	reach, err := crewReachFrom(ctx, sshProjPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, row := range map[string]map[string]any{"row1": row1, "row2": row2, "colliding": rowColliding} {
+		if reach.keepsRow(row, namedMap, nil, nil) {
+			t.Fatalf("unlinked %s must be hidden", name)
+		}
+	}
+	if reach.allowsTarget(ctx, owner, triggerTarget{NamedAgentID: agent1.ID}, "") {
+		t.Fatal("unlinked Mac agent1 must be refused by allowsTarget")
+	}
+	if reach.allowsTarget(ctx, owner, triggerTarget{NamedAgentID: agentOtherProj.ID}, "") {
+		t.Fatal("unlinked colliding Mac agent must be refused by allowsTarget")
+	}
+
+	// Link mac-proj-1 with specific Mac tab key "mac-proj-1:chat:tab-1".
+	targetRef := formatLinkedMachineTarget(linkedMachineSideDevice, macDevice, "mac-proj-1")
+	if _, _, err := saveLinkedMachineProject(ctx, owner, "ssh-demo", sshProjPath, targetRef, linkedMachineSaveMeta{MachineName: "My Mac", ProjectName: "Mac Project"}, []string{"mac-proj-1:chat:tab-1"}, false); err != nil {
+		t.Fatal(err)
+	}
+	reach, err = crewReachFrom(ctx, sshProjPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reach.keepsRow(row1, namedMap, nil, nil) || !reach.allowsTarget(ctx, owner, triggerTarget{NamedAgentID: agent1.ID}, "") {
+		t.Fatal("selected Mac Worker 1 should be admitted in keepsRow and allowsTarget")
+	}
+	if reach.keepsRow(row2, namedMap, nil, nil) || reach.allowsTarget(ctx, owner, triggerTarget{NamedAgentID: agent2.ID}, "") {
+		t.Fatal("unselected Mac Worker 2 must be refused")
+	}
+	if reach.keepsRow(rowColliding, namedMap, nil, nil) {
+		t.Fatal("unlinked colliding Mac project must stay refused")
+	}
+
+	// Verify linked_projects HTTP handler round-trip shows the linked Mac project with agent summary.
+	router := mux.NewRouter()
+	router.HandleFunc("/api/crews/{project}/linked-projects", f.API.handleCrewLinkedProjects).Methods("GET", "POST", "DELETE")
+	req := httptest.NewRequest(http.MethodGet, "/api/crews/ssh-demo/linked-projects", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET linked-projects status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var gotResp crewLinkedProjectsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &gotResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(gotResp.LinkedProjects) != 1 || gotResp.LinkedProjects[0].DeviceID != macDevice || gotResp.LinkedProjects[0].AgentCount != 2 || len(gotResp.LinkedProjects[0].SelectedAgentNames) != 1 || gotResp.LinkedProjects[0].SelectedAgentNames[0] != "Mac Worker 1" {
+		t.Fatalf("unexpected SSH linked-projects response: %+v", gotResp.LinkedProjects)
+	}
+
+	// Switch to all agents via POST and verify both Mac workers are now admitted.
+	body, _ := json.Marshal(map[string]any{"workspace_path": targetRef, "machine_name": "My Mac", "project_name": "Mac Project", "agents": []string{}})
+	postReq := httptest.NewRequest(http.MethodPost, "/api/crews/ssh-demo/linked-projects", bytes.NewReader(body)).WithContext(ctx)
+	postRec := httptest.NewRecorder()
+	router.ServeHTTP(postRec, postReq)
+	if postRec.Code != http.StatusOK {
+		t.Fatalf("POST linked-projects status = %d body=%s", postRec.Code, postRec.Body.String())
+	}
+	reach, err = crewReachFrom(ctx, sshProjPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reach.allowsTarget(ctx, owner, triggerTarget{NamedAgentID: agent1.ID}, "") || !reach.allowsTarget(ctx, owner, triggerTarget{NamedAgentID: agent2.ID}, "") {
+		t.Fatal("all-agents device link should admit both Mac workers")
+	}
+}
+
+func TestDesktopAgentBridgeSessionSSHEventStream(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("AGENTWORKS_STATE_DIR", f.State)
+
+	owner := GetDefaultUserID()
+	sockDir, err := os.MkdirTemp("", "aw-bridge-ssh-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "agent.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	streamConnected := make(chan string, 1)
+	remoteMux := http.NewServeMux()
+	remoteMux.HandleFunc("/api/external/v1/agents/app", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ssh-sse-jwt" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"agents": []any{}})
+	})
+	remoteMux.HandleFunc("/api/external/v1/agents/events", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ssh-sse-jwt" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		_, _ = fmt.Fprintf(w, "data: {\"type\":\"connected\"}\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+		select {
+		case streamConnected <- r.URL.Query().Get("device_id"):
+		default:
+		}
+		<-r.Context().Done()
+	})
+	srv := &http.Server{Handler: remoteMux}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	connID := "55667788aabbccdd55667788aabbccdd"
+	conn := desktopConnection{
+		ID:     connID,
+		Name:   "devbox",
+		Server: "ssh://dev@example.com",
+		Kind:   desktopConnectionKindSSH,
+		SSH:    &desktopSSHConfig{Target: "dev@example.com"},
+		User:   UserInfo{ID: owner, Username: "dev"},
+	}
+	if err := writeDesktopConnections(owner, []desktopConnection{conn}); err != nil {
+		t.Fatal(err)
+	}
+	sshTunnels.mu.Lock()
+	sshTunnels.entries[connID] = &sshTunnelEntry{
+		id:           connID,
+		localSock:    sockPath,
+		sessionToken: "ssh-sse-jwt",
+		state:        "online",
+		readyCh:      make(chan struct{}),
+	}
+	sshTunnels.mu.Unlock()
+	t.Cleanup(func() {
+		sshTunnels.mu.Lock()
+		delete(sshTunnels.entries, connID)
+		sshTunnels.mu.Unlock()
+	})
+
+	sessionCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- f.API.desktopAgentBridgeSession(sessionCtx, connID)
+	}()
+
+	select {
+	case gotDevice := <-streamConnected:
+		if strings.TrimSpace(gotDevice) == "" {
+			t.Fatal("expected non-empty device_id on SSH SSE stream")
+		}
+		cancel()
+	case err := <-done:
+		t.Fatalf("desktopAgentBridgeSession exited before SSE stream connected: %v", err)
+	case <-time.After(5 * time.Second):
+		cancel()
+		t.Fatal("timed out waiting for SSH AgentBridge SSE stream to connect")
+	}
+	<-done
+}
