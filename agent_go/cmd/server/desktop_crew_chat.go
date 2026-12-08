@@ -150,6 +150,35 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 		data, _ := json.Marshal(map[string]any{"groups": groups, "tab_groups": tabGroups})
 		return crewChatResult{ID: call.ID, Status: 200, Body: data}
 	}
+	if call.Operation == "sidebar_order" {
+		saved, err := defaultProductConversationRegistryStore().sidebarOrder(ctx, claims.UserID, crewProfileID, project)
+		if err != nil {
+			return fail(503, "Sidebar order is temporarily unavailable on your Mac.")
+		}
+		tabOrder := make([]string, 0, len(saved))
+		for _, entry := range saved {
+			if token := encodeMacSidebarOrderEntry(project, entry); token != "" {
+				tabOrder = append(tabOrder, token)
+			}
+		}
+		data, _ := json.Marshal(map[string]any{"order": saved, "tab_order": tabOrder})
+		return crewChatResult{ID: call.ID, Status: 200, Body: data}
+	}
+	if call.Operation == "chat_models" {
+		return api.desktopCrewChatModels(ctx, claims, project, call)
+	}
+	if call.Operation == "set_chat_model" {
+		return api.desktopCrewSetChatModel(ctx, project, call)
+	}
+	if call.Operation == "provider_models" {
+		return api.desktopCrewProviderModels(ctx, claims, project, call)
+	}
+	if call.Operation == "dashboard_by_code" {
+		return api.desktopCrewDashboardByCode(ctx, project, call)
+	}
+	if call.Operation == "report_file" {
+		return api.desktopCrewReportFile(ctx, claims, project, call)
+	}
 	if call.Operation == "workspace" {
 		return api.desktopCrewWorkspace(ctx, claims, project, call)
 	}

@@ -11,6 +11,8 @@ interface ReportPageProps {
    * short link, so these come as props rather than from the address. */
   workspace?: string;
   documentPath?: string;
+  /** When set, stream report files through the owner's paired Mac relay (#6517). */
+  macProject?: string;
   ownerUid?: string;
   currentUserId?: string;
 }
@@ -27,8 +29,9 @@ function decodeBase64Utf8(value: string): string | null {
   }
 }
 
-export function ReportPage({ encodedPath, workspace, documentPath: resolvedDocument, ownerUid }: ReportPageProps) {
+export function ReportPage({ encodedPath, workspace, documentPath: resolvedDocument, macProject: resolvedMacProject, ownerUid }: ReportPageProps) {
   const phone = useMobileViewport();
+  const macProject = resolvedMacProject || new URLSearchParams(window.location.search).get("mac_project") || undefined;
   const decodedPath = workspace ?? decodeBase64Utf8(encodedPath ?? "");
   const isValidPath = decodedPath !== null && isSafeReportWorkspacePath(decodedPath);
   const workspacePath = /^Chats\/(?:Work|Code)\/projects\//.test(decodedPath ?? "") && ownerUid && /^[a-zA-Z0-9_-]{1,128}$/.test(ownerUid)
@@ -68,7 +71,7 @@ export function ReportPage({ encodedPath, workspace, documentPath: resolvedDocum
     <div className="flex h-[100dvh] min-h-0 flex-col overflow-hidden bg-background text-foreground">
       {backLink && <nav aria-label="Dashboard navigation" className="flex min-h-11 shrink-0 items-center border-b border-border bg-card/95 px-3 pt-[env(safe-area-inset-top)]">{backLink}</nav>}
       <div className="min-h-0 flex-1">
-        <ReportView workspacePath={workspacePath!} documentPath={documentPath} publishedView hideToolbar />
+        <ReportView workspacePath={workspacePath!} documentPath={documentPath} macProject={macProject} publishedView hideToolbar />
       </div>
     </div>
   );

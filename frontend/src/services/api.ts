@@ -1310,7 +1310,7 @@ export const agentApi = {
     return response.data.chat_models
   },
 
-  getAgentProfileChatModelState: async (profileId: string, projectId: string, connection?: string): Promise<{ chat_models: AgentProfileChatModel[]; effective_chat_models: AgentProfileEffectiveChatModel[]; can_open_models: boolean; new_chat_model?: { display_label?: string; reasoning_effort?: string } }> => {
+  getAgentProfileChatModelState: async (profileId: string, projectId: string, connection?: string): Promise<{ chat_models: AgentProfileChatModel[]; effective_chat_models: AgentProfileEffectiveChatModel[]; can_open_models: boolean; new_chat_model?: { display_label?: string; reasoning_effort?: string }; mac_models?: { options?: unknown[]; accounts?: unknown[]; provider_manifest?: unknown[] } }> => {
     const response = await api.get(`/api/agent-profiles/${encodeURIComponent(profileId)}/chat-models`, { params: { project_id: projectId }, ...(connection ? { connection } : {}) })
     if (!Array.isArray(response.data.chat_models)) throw new Error('Chat models are unavailable on this server.')
     if (!Array.isArray(response.data.effective_chat_models)) throw new Error('Effective chat models are unavailable on this server.')
@@ -1377,6 +1377,18 @@ export const agentApi = {
   moveAgentGroupUnder: async (projectId: string, group: string, targetKey: string, makeWorker = false): Promise<AgentGroupsResponse> => {
     const response = await api.post<AgentGroupsResponse>('/api/agent-profiles/work/side-chats/groups', { project_id: projectId, op: 'move_under', group, key: targetKey, ...(makeWorker ? { make_worker: true } : {}) })
     return { groups: response.data?.groups || {}, moved: response.data?.moved || [], skipped: response.data?.skipped || [] }
+  },
+
+  /** Reads the caller's left-menu agent/group row order for one project (#6517). */
+  sidebarAgentOrder: async (projectId: string): Promise<string[]> => {
+    const response = await api.get<{ order?: string[] }>('/api/agent-profiles/work/side-chats/order', { params: { project_id: projectId } })
+    return Array.isArray(response.data?.order) ? response.data.order.filter((item): item is string => typeof item === 'string') : []
+  },
+
+  /** Saves the caller's left-menu agent/group row order for one project (#6517). */
+  saveSidebarAgentOrder: async (projectId: string, order: string[]): Promise<string[]> => {
+    const response = await api.post<{ order?: string[] }>('/api/agent-profiles/work/side-chats/order', { project_id: projectId, order })
+    return Array.isArray(response.data?.order) ? response.data.order.filter((item): item is string => typeof item === 'string') : order
   },
 
   /** Moves a fork out from under the agent it hangs under (forkedFrom ''), or puts it back under that agent (#3504, #5816);

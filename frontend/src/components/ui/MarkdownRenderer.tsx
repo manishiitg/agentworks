@@ -5,7 +5,8 @@ import { ChatImage, ChatVideo } from './ChatImage'
 import { ConversationImageRoot } from './ConversationImageRoot'
 import { sharedLink, repairLocalAppLink, isSharedAppRoute } from '../../utils/sharedLinks'
 import { PanelsTopLeft } from 'lucide-react'
-import { dashboardWorkspaceLink } from '../../services/dashboardDirectory'
+import { dashboardWorkspaceLink, macRelayedDashboardLink } from '../../services/dashboardDirectory'
+import { useChatStore } from '../../stores/useChatStore'
 import React, { lazy, Suspense, useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -892,6 +893,10 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
     handleWorkspaceLink(workspaceTarget.filepath, workspaceTarget.displayPath)
   }, [handleWorkspaceLink, onWorkspaceLinkClick])
 
+  const activeMacProjectId = useChatStore(state => {
+    const activeTab = state.activeTabId ? state.chatTabs[state.activeTabId] : undefined
+    return activeTab?.metadata?.agentProfileChatLocation === 'mac' ? activeTab.metadata.agentProfileProjectId : undefined
+  })
   const handleMarkdownClickCapture = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     const target = event.target
     if (!(target instanceof Element)) return
@@ -1210,19 +1215,21 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
           </span>
         )
       }
-      const isDashboardLink = !untrustedContent && Boolean(dashboardWorkspaceLink(externalHref))
+      const macDashTarget = !untrustedContent ? macRelayedDashboardLink(externalHref, activeMacProjectId) : null
+      const isDashboardLink = !untrustedContent && Boolean(dashboardWorkspaceLink(externalHref) || macDashTarget)
+      const resolvedHref = macDashTarget && typeof window !== 'undefined' ? `${window.location.origin}${macDashTarget.path}` : externalHref
       return (
         <a
-          href={externalHref}
+          href={resolvedHref}
           target="_blank"
           rel="noopener noreferrer"
           onClick={(e) => {
             if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
             // On phones (especially iOS Home Screen PWAs), window.open('_blank') kicks out to an unauthenticated
-            // Safari view; open same-origin dashboard/artifact links in-app instead so auth and Back work.
+            // Safari view; open same-origin or Mac-relayed dashboard/artifact links in-app instead so auth and Back work.
             if (isDashboardLink && typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches) {
               try {
-                const dest = new URL(externalHref, window.location.href)
+                const dest = new URL(resolvedHref, window.location.href)
                 if (dest.origin === window.location.origin) {
                   e.preventDefault()
                   e.stopPropagation()
@@ -1235,7 +1242,7 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
                 }
               } catch { /* fall through to external open */ }
             }
-            if (openExternalHref(externalHref)) {
+            if (openExternalHref(resolvedHref)) {
               e.preventDefault()
               e.stopPropagation()
             }
@@ -1263,7 +1270,7 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
         ? 'my-3 max-h-80 max-w-full rounded-lg object-contain'
         : 'my-3 max-h-[75vh] max-w-full rounded-lg object-contain'} />
     },
-  }), [renderPre, scopedChatFiles, untrustedContent, renderEmbeddedWidget, disablePathLinking, resolveWorkspaceTargetForView, workspaceLinkHref, openResolvedWorkspaceTarget, resolveWorkspaceHref, conversationImageRoot, compactImages])
+  }), [renderPre, scopedChatFiles, untrustedContent, renderEmbeddedWidget, disablePathLinking, resolveWorkspaceTargetForView, workspaceLinkHref, openResolvedWorkspaceTarget, resolveWorkspaceHref, conversationImageRoot, compactImages, activeMacProjectId])
 
   return (
     <div

@@ -139,6 +139,9 @@ type productConversationRegistryDocument struct {
 	// AgentGroups are the person's own left-menu folders (#3288): per project (its registry entry key), each agent's
 	// conversation key and the name of the group it sits in. Layout only, never access (crew_agent_groups.go).
 	AgentGroups map[string]map[string]string `json:"agent_groups,omitempty"`
+	// SidebarOrder stores the person's own left-menu row order per project (group:<name> and agent:<key>) so web/mobile
+	// stays synced with the Mac sidebar (#6517). Layout only, never access.
+	SidebarOrder map[string][]string `json:"sidebar_order,omitempty"`
 }
 
 // ProductAgentIdentity is the name and one-line purpose of an agent in a project, with who last changed it.

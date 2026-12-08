@@ -6,6 +6,7 @@ import { byokServiceOf } from '../../utils/byok'
 import { readyCodingProviders } from '../../utils/providerCatalogFilter'
 import { allowedModelOrFirst, filterAllowedModels } from '../../utils/allowedModels'
 import { desktopLabels } from '../../utils/desktopPlatform'
+import { useMacProjectModelSourcesStore } from './useWorkChatModels'
 
 /** Programs whose models come from the selected account itself (`cursor-agent --list-models`, `agy models`). */
 export const ACCOUNT_LISTED_PROVIDERS = new Set(['cursor-cli', 'agy-cli'])
@@ -48,15 +49,18 @@ export function runtimeUnavailableMessage(
 
 // The server data both the Models page and the composer chips choose from:
 // the profile's provider options, the provider catalog and this person's accounts.
-export function useWorkModelSources({ profileId, profileVersion, accountProduct, workspacePath, connection, enabled = true }: {
+export function useWorkModelSources({ profileId, profileVersion, accountProduct, workspacePath, connection, macProject, enabled = true }: {
   profileId: string
   profileVersion?: number
   accountProduct: string
   workspacePath: string
   /** When set (an online agent tab inside a Mac project), read accounts and manifest from that connected server. */
   connection?: string
+  /** When set (Mac-relayed project opened on mobile/web), use the Mac's relayed options, accounts and manifest (#6517). */
+  macProject?: string
   enabled?: boolean
 }) {
+  const macSources = useMacProjectModelSourcesStore(state => macProject ? state.byProject[macProject] : undefined)
   const localProviderManifest = useLLMStore(state => state.providerManifest)
   const providerManifestLoaded = useLLMStore(state => state.providerManifestLoaded)
   const loadProviderManifest = useLLMStore(state => state.loadProviderManifest)
@@ -64,19 +68,20 @@ export function useWorkModelSources({ profileId, profileVersion, accountProduct,
   const [options, setOptions] = useState<AgentProfileProviderOption[]>([])
   const [accounts, setAccounts] = useState<ProviderConnection[] | null>(null)
   const effectiveWorkspacePath = connection ? '' : workspacePath
-  const providerManifest = connection ? remoteManifest : localProviderManifest
+  const providerManifest = macSources ? macSources.providerManifest : connection ? remoteManifest : localProviderManifest
+  const fetchLocally = enabled && !macProject
 
   useEffect(() => {
-    if (!enabled) return
+    if (!fetchLocally) return
     let cancelled = false
     void loadAgentProfileProviderOptions(profileId, profileVersion).then(loaded => {
       if (!cancelled) setOptions(loaded)
     })
     return () => { cancelled = true }
-  }, [profileId, profileVersion, enabled])
+  }, [profileId, profileVersion, fetchLocally])
 
   useEffect(() => {
-    if (!enabled) return
+    if (!fetchLocally) return
     if (connection) {
       let cancelled = false
       void llmConfigService.getProviderManifest(connection).then(manifest => {
@@ -85,10 +90,10 @@ export function useWorkModelSources({ profileId, profileVersion, accountProduct,
       return () => { cancelled = true }
     }
     if (!providerManifestLoaded) void loadProviderManifest()
-  }, [loadProviderManifest, providerManifestLoaded, connection, enabled])
+  }, [loadProviderManifest, providerManifestLoaded, connection, fetchLocally])
 
   useEffect(() => {
-    if (!enabled) return
+    if (!fetchLocally) return
     let cancelled = false
     setAccounts(null)
     const refreshAccounts = () => {
@@ -99,9 +104,10 @@ export function useWorkModelSources({ profileId, profileVersion, accountProduct,
     refreshAccounts()
     window.addEventListener('provider-connections-changed', refreshAccounts)
     return () => { cancelled = true; window.removeEventListener('provider-connections-changed', refreshAccounts) }
-  }, [effectiveWorkspacePath, accountProduct, connection, enabled])
+  }, [effectiveWorkspacePath, accountProduct, connection, fetchLocally])
 
   const refresh = useCallback(async () => {
+    if (macProject) return
     const [loaded, records] = await Promise.all([
       loadAgentProfileProviderOptions(profileId, profileVersion),
       llmConfigService.getProviderConnections({ workspacePath: effectiveWorkspacePath, product: accountProduct, connection }),
@@ -111,9 +117,14 @@ export function useWorkModelSources({ profileId, profileVersion, accountProduct,
     ])
     setOptions(loaded)
     setAccounts(records)
-  }, [loadProviderManifest, profileId, profileVersion, accountProduct, effectiveWorkspacePath, connection])
+  }, [loadProviderManifest, profileId, profileVersion, accountProduct, effectiveWorkspacePath, connection, macProject])
 
-  return { options, accounts, providerManifest, refresh }
+  return {
+    options: macSources ? macSources.options : options,
+    accounts: macSources ? macSources.accounts : accounts,
+    providerManifest,
+    refresh,
+  }
 }
 
 /** The person's newest usable own account on this machine/server for a provider (excludes accounts synced from a connected server). */
@@ -151,7 +162,7 @@ function toModelMetadata(base: {
   }
 }
 
-export function useWorkModelChoices({ options, accounts, providerManifest }: ReturnType<typeof useWorkModelSources>, { selectedOption, selectedConnectionId, inUseConnectionId, workspacePath, accountProduct, connection, fetchModels = true }: {
+export function useWorkModelChoices({ options, accounts, providerManifest }: ReturnType<typeof useWorkModelSources>, { selectedOption, selectedConnectionId, inUseConnectionId, workspacePath, accountProduct, connection, macProject, fetchModels = true }: {
   selectedOption: AgentProfileProviderOption | undefined
   /** The account the saved choice names (allowed-model limits follow it). */
   selectedConnectionId: string | undefined
@@ -161,6 +172,8 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
   accountProduct: string
   /** When set (an online agent tab inside a Mac project), query dynamic models on that connected server. */
   connection?: string
+  /** When set (Mac-relayed project opened on mobile/web), relay dynamic model listing to the owner's Mac (#6517). */
+  macProject?: string
   /** Defer live CLI/BYOK model discovery until the picker/menu is actually open. */
   fetchModels?: boolean
 }) {
@@ -210,7 +223,7 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
     if (fetchModels && accountListedProvider && listedAccountId) {
       setAccountModelsLoading(true)
       void llmConfigService.getProviderModels(accountListedProvider, false, false, {
-        connection_id: listedAccountId, workspace_path: connection ? '' : workspacePath, product: accountProduct, connection,
+        connection_id: listedAccountId, workspace_path: connection || macProject ? '' : workspacePath, product: accountProduct, connection, mac_project: macProject,
       }).then(result => {
         if (!cancelled) {
           setAccountModels(result.models || [])
@@ -221,7 +234,7 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
         .finally(() => { if (!cancelled) setAccountModelsLoading(false) })
     }
     return () => { cancelled = true }
-  }, [fetchModels, accountListedProvider, listedAccountId, workspacePath, accountProduct, connection])
+  }, [fetchModels, accountListedProvider, listedAccountId, workspacePath, accountProduct, connection, macProject])
 
   // On a desktop app, a connected server's account can appear in the picker even before the CLI binary is installed locally.
   // Surface why no models are selectable and give OS-accurate setup guidance instead of an empty disabled dropdown (#5246, #6166).

@@ -4,8 +4,11 @@ import { ComposerDisplayMenu } from './ComposerDisplayMenu'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { formatTokens } from '../../utils/formatTokens'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { ArrowRight, BarChart3, Check, ChevronDown, ChevronRight, Laptop, LogIn, Plus, Server, Settings2, Terminal } from 'lucide-react'
+import { ArrowRight, BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, Laptop, LogIn, Plus, Search, Server, Settings2, Terminal, Wand2, X } from 'lucide-react'
+import { useMobileViewport } from '../../hooks/useMobileViewport'
+import { useComposerCommandPreviewList } from '../../components/chat/SlashCommandsSubmenu'
 import { useQueryClient } from '@tanstack/react-query'
 import { agentApi } from '../../services/api'
 import { llmConfigService, type ProviderConnection } from '../../services/llm-config-api'
@@ -208,12 +211,15 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   actions?: ComposerActions
   busy?: boolean
 }) {
+  const phone = useMobileViewport()
   const afterClose = useRef<(() => void) | null>(null)
   const queryClient = useQueryClient()
   const meta = useChatStore(state => state.chatTabs[tabId]?.metadata)
   const sessionId = useChatStore(state => state.chatTabs[tabId]?.sessionId) || ''
   const [saving, setSaving] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
+  const [mobileSheetView, setMobileSheetView] = useState<'main' | 'model' | 'cli' | 'account' | 'commands'>('main')
+  const [mobileEffortOpen, setMobileEffortOpen] = useState(false)
   // This chat's switch note, read when the menu opens, and a model picked in a long chat waiting for the choice.
   const [switchNote, setSwitchNote] = useState('')
   const [contextTokens, setContextTokens] = useState(0)
@@ -263,7 +269,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const sshMachine = useConnectedWorkStore(state => sshConnectionId ? state.connections.find(entry => entry.id === sshConnectionId && entry.kind === 'ssh') : undefined)
   const [machineAccountsModal, setMachineAccountsModal] = useState<{ addProvider?: string } | null>(null)
   const sourceConnection = serverConnection || (sshMachine ? sshMachine.id : undefined)
-  const effectiveWorkspacePath = sourceConnection ? '' : workspacePath
+  const macProject = meta?.agentProfileChatLocation === 'mac' && !sourceConnection && projectId ? projectId : undefined
+  const effectiveWorkspacePath = sourceConnection || macProject ? '' : workspacePath
   const key = meta?.agentProfileConversationKey
   const conversationKey = key && (key === projectId || key.startsWith(`${projectId}:chat:`)) ? key : meta?.agentProfileIsDefaultAgent ? projectId : ''
   const enabled = Boolean(meta?.agentProfileCanOpenModels && !meta.isViewOnly && projectId && conversationKey && meta.agentProfileEngine)
@@ -279,7 +286,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     window.addEventListener(openChatModelPickerEvent, listener)
     return () => window.removeEventListener(openChatModelPickerEvent, listener)
   }, [enabled, tabId])
-  const sources = useWorkModelSources({ profileId, profileVersion: meta?.agentProfileVersion, accountProduct: profileId, workspacePath: effectiveWorkspacePath, connection: sourceConnection, enabled })
+  const sources = useWorkModelSources({ profileId, profileVersion: meta?.agentProfileVersion, accountProduct: profileId, workspacePath: effectiveWorkspacePath, connection: sourceConnection, macProject, enabled })
   const selectedOption = enabled ? sources.options.find(option => option.id === meta?.agentProfileEngine) : undefined
   const connectionId = meta?.agentProfileConnectionID || undefined
   // A company account from a connected server counts on that server: its limits come from there.
@@ -287,8 +294,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const { workProviderIds, selectableModels, switchAccountFor, accountModels, accountModelsError, accountSelectionDisabled, runtimeUnavailable, defaultForOption, levelsForModel, effortForModel, effortForPick } = useWorkModelChoices(sources, {
     selectedOption, selectedConnectionId: connectionId,
     inUseConnectionId: connectionId || ownDefaultConnectionId(sources.accounts, selectedOption?.provider),
-    workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: sourceConnection,
-    fetchModels: menuOpen,
+    workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: sourceConnection, macProject,
+    fetchModels: menuOpen || mobileEffortOpen,
   })
 
   const destinationConnection = pendingSwitch
@@ -296,7 +303,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     : undefined
   const destination = useWorkModelChoices(sources, {
     selectedOption: pendingSwitch?.option, selectedConnectionId: destinationConnection,
-    inUseConnectionId: destinationConnection, workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: sourceConnection,
+    inUseConnectionId: destinationConnection, workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: sourceConnection, macProject,
     fetchModels: Boolean(pendingSwitch),
   })
 
@@ -309,11 +316,11 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       const provider = option.provider || ''
       if (!ACCOUNT_LISTED_PROVIDERS.has(provider) || option.id === selectedOption?.id || !workProviderIds.includes(provider)) continue
       const connId = switchAccountFor(option) || `global:${provider}`
-      const warmKey = `${sourceConnection || 'local'}:${effectiveWorkspacePath}:${provider}:${connId}`
+      const warmKey = `${sourceConnection || macProject || 'local'}:${effectiveWorkspacePath}:${provider}:${connId}`
       if (now - (lastWarmedRef.current.get(warmKey) ?? 0) < 60_000) continue
       lastWarmedRef.current.set(warmKey, now)
       void llmConfigService.getProviderModels(provider, false, false, {
-        connection_id: connId, workspace_path: effectiveWorkspacePath, product: profileId, connection: sourceConnection,
+        connection_id: connId, workspace_path: effectiveWorkspacePath, product: profileId, connection: sourceConnection, mac_project: macProject,
       }).catch(() => undefined)
     }
   }
@@ -329,11 +336,28 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const onMenuOpen = (open: boolean) => {
     setMenuOpen(open)
     if (open) {
+      setMobileSheetView('main')
       if (sshMachine) void sources.refresh()
       warmAccountModelLists()
-    } else setPendingSwitch(null)
+    } else {
+      setPendingSwitch(null)
+      setMobileSheetView('main')
+    }
     actions?.onOpenChange?.(open)
   }
+  useEffect(() => {
+    if (!phone || (!menuOpen && !mobileEffortOpen)) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false)
+        setMobileEffortOpen(false)
+        setPendingSwitch(null)
+        setMobileSheetView('main')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [phone, menuOpen, mobileEffortOpen])
   const onMenuClose = (event: Event) => { const action = afterClose.current; afterClose.current = null; if (action) { event.preventDefault(); action() } }
   const triggerExtra = <>
   </>
@@ -515,6 +539,251 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const switchActionClass = 'flex w-full cursor-pointer items-center rounded-md border px-3 py-2.5 text-left text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50'
   const accountKind = inUseAccount ? (inUseAccount.via_connection ? 'server' : 'mac') : undefined
   const confirmDisabled = Boolean(changesCLI && (!destinationReady || destination.accountModelsLoading))
+
+  // On phones, nested Radix Menu.SubContent overflows the right edge of the viewport; use full-width bottom sheets
+  // with in-place drill-down for Model, Effort, CLI, Account, and Slash commands (#6517).
+  if (phone) {
+    const mobileEffortChoices = agyModel ? agyEfforts : levels
+    const mobileEffortValue = agyModel ? agyModel.effort : currentEffort
+    const mobileEffortDisplay = agyModel ? agyEffortLabel : effortLabel
+    const mobilePickEffort = (nextEffort: string) => {
+      setMobileEffortOpen(false)
+      if (agyModel) void save(selectedOption, agyModelId(models, agyModel.base, nextEffort), nextEffort)
+      else pickEffort(nextEffort)
+    }
+    const mobileRowClass = 'flex w-full items-center gap-2.5 rounded-xl px-3 py-3 text-left text-sm text-foreground hover:bg-muted active:bg-muted disabled:pointer-events-none disabled:opacity-50'
+    const currentCliLabel = selectedOption.label || selectedOption.provider || selectedOption.id
+    const mobileSheetTitle = pendingSwitch
+      ? `Switch to ${changesCLI ? pendingCLI : pendingModelLabel}?`
+      : mobileSheetView === 'model'
+        ? 'Model'
+        : mobileSheetView === 'cli'
+          ? 'CLI'
+          : mobileSheetView === 'account'
+            ? 'Account'
+            : mobileSheetView === 'commands'
+              ? 'Slash commands'
+              : 'Model & actions'
+    return <>
+      {attach}
+      <button type="button" disabled={saving} data-testid={TID.COMPOSER_MODEL_CHIP}
+        data-cli={selectedOption.provider || selectedOption.id} data-model={currentModel} data-account-kind={accountKind}
+        aria-label={`Model: ${chipLabel}${shownEffortLabel ? `, effort ${shownEffortLabel}` : ''}`}
+        aria-expanded={menuOpen}
+        onClick={() => onMenuOpen(!menuOpen)}
+        className="inline-flex max-w-[150px] items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+        {(inUseAccountChoice?.accent_color || inUseAccount?.accent_color) && (
+          <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: inUseAccountChoice?.accent_color || inUseAccount?.accent_color }} aria-hidden="true" />
+        )}
+        <span className="min-w-0 truncate">{chipLabel}</span>
+        <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+      </button>
+      {mobileEffortChoices.length > 1 && mobileEffortDisplay && (
+        <button type="button" disabled={saving} data-testid={TID.COMPOSER_EFFORT_CHIP} data-effort={mobileEffortValue}
+          aria-label={`Effort: ${mobileEffortDisplay}`} aria-expanded={mobileEffortOpen}
+          onClick={() => setMobileEffortOpen(true)}
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+          <span>{mobileEffortDisplay}</span>
+          <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+        </button>
+      )}
+      {queuedSwitch && queuedSwitch.stage !== 'failed' && <span data-testid={TID.MODEL_SWITCH_QUEUED} className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+        <span className="truncate">{queuedSwitch.stage === 'compacting' ? `Summarizing → ${queuedSwitch.label}` : `→ ${queuedSwitch.label}`}</span>
+      </span>}
+
+      {/* Mobile Effort bottom sheet */}
+      {mobileEffortOpen && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[100] flex flex-col justify-end bg-foreground/30 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label="Reasoning effort" onClick={() => setMobileEffortOpen(false)}>
+          <div data-testid="mobile-effort-sheet" className="max-h-[75dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
+            <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
+              <span className="text-sm font-semibold text-foreground">Reasoning effort</span>
+              <button type="button" aria-label="Close" onClick={() => setMobileEffortOpen(false)} className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="space-y-0.5 p-2">
+              {mobileEffortChoices.map(choice => (
+                <button key={choice.id} type="button" disabled={saving} data-selected={choice.id === mobileEffortValue ? 'true' : undefined}
+                  onClick={() => mobilePickEffort(choice.id)} className={mobileRowClass}>
+                  <span className="min-w-0 flex-1 font-medium">{choice.label}</span>
+                  {choice.id === mobileEffortValue && <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>,
+        document.body,
+      )}
+
+      {/* Mobile Model / CLI / Account bottom sheet */}
+      {menuOpen && typeof document !== 'undefined' && createPortal(
+        <div className="fixed inset-0 z-[100] flex flex-col justify-end bg-foreground/30 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label={mobileSheetTitle} onClick={() => onMenuOpen(false)}>
+          <div data-testid={TID.MODEL_SETUP_MENU} className="max-h-[82dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
+            <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
+              {pendingSwitch ? (
+                <button type="button" onClick={() => setPendingSwitch(null)} className="inline-flex items-center gap-1 rounded-md py-0.5 pr-2 text-sm font-semibold text-foreground hover:bg-muted">
+                  <ChevronLeft className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                  <span>{mobileSheetTitle}</span>
+                </button>
+              ) : mobileSheetView !== 'main' ? (
+                <button type="button" data-testid="mobile-model-sheet-back" onClick={() => setMobileSheetView('main')} className="inline-flex items-center gap-1 rounded-md py-0.5 pr-2 text-sm font-semibold text-foreground hover:bg-muted">
+                  <ChevronLeft className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                  <span>{mobileSheetTitle}</span>
+                </button>
+              ) : (
+                <span className="text-sm font-semibold text-foreground">{mobileSheetTitle}</span>
+              )}
+              <button type="button" aria-label="Close" onClick={() => onMenuOpen(false)} className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {pendingSwitch ? (
+              <div className="min-w-0 p-3.5" aria-label="Finish changing the model" data-testid={TID.MODEL_SWITCH_PANEL} data-target-cli={pendingSwitch.option.provider || pendingSwitch.option.id} data-target-model={pendingModelID}>
+                <p className="mb-3 text-xs text-muted-foreground">{changesCLI ? 'Continue in this tab' : currentCLI}{pendingAccountLabel ? ` · ${pendingAccountLabel}` : ''}</p>
+                <div className="mb-3 flex items-center gap-2.5 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs">
+                  <div className="min-w-0 flex-1"><span className="block text-[10px] text-muted-foreground">Current</span><span>{changesCLI ? `${currentCLI} · ` : ''}{modelLabel}</span></div>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <div className="min-w-0 flex-1"><span className="block text-[10px] text-muted-foreground">Next reply</span><span>{changesCLI ? `${pendingCLI} · ` : ''}{pendingModelLabel}</span></div>
+                </div>
+                {changesCLI && <div className="mb-3 rounded-lg border border-border">
+                  <label className={fieldClass}><span className="text-muted-foreground">CLI</span><select data-testid={TID.MODEL_SWITCH_CLI} name="model-switch-cli" aria-label="CLI" className={selectClass} value={pendingSwitch.option.id} onChange={event => {
+                    const option = cliGroups.find(group => group.option.id === event.target.value)?.option
+                    if (option) stageDestination(option)
+                  }}>{cliGroups.filter(group => group.option.id !== selectedOption.id).map(group => {
+                    const name = group.option.label || group.option.provider || group.option.id
+                    return <option key={group.option.id} value={group.option.id}>{isProviderMissing(group.option.provider) ? `${name} (not installed)` : name}</option>
+                  })}</select></label>
+                  <label className={fieldClass}><span className="text-muted-foreground">Account</span><select data-testid={TID.MODEL_SWITCH_ACCOUNT} name="model-switch-account" aria-label="Account" className={selectClass} value={destinationConnection} onChange={event => stageDestination(pendingSwitch.option, event.target.value)}>
+                    {cliGroups.find(group => group.option.id === pendingSwitch.option.id)?.accounts.map(account => <option key={account.id} value={account.id}>{accountChoiceLabel(account)}</option>)}
+                  </select></label>
+                  <label className={fieldClass}><span className="text-muted-foreground">Model</span><select data-testid={TID.MODEL_SWITCH_MODEL} name="model-switch-model" aria-label="Model" className={selectClass} value={destination.accountModelsLoading ? '' : destinationReady ? pendingModelID : ''} disabled={destination.accountModelsLoading || destination.accountSelectionDisabled || !destinationModels.length} onChange={event => setPendingSwitch({ ...pendingSwitch, modelId: event.target.value, effort: undefined })}>
+                    {destination.accountModelsLoading ? <option value="">Loading models…</option> : !destinationReady && <option value="">Choose a model</option>}
+                    {modelOptionGroups(destinationModels).map(group => group.label
+                      ? <optgroup key={group.label} label={group.label}>{group.models.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}</optgroup>
+                      : group.models.map(model => <option key={model.id} value={model.id}>{model.label}</option>))}
+                  </select></label>
+                  {destinationLevels.length > 0 && <label className={fieldClass}><span className="text-muted-foreground">Reasoning effort</span><select data-testid={TID.MODEL_SWITCH_EFFORT} name="model-switch-effort" aria-label="Reasoning effort" className={selectClass} value={destinationEffort || ''} onChange={event => setPendingSwitch({ ...pendingSwitch, effort: event.target.value })}>
+                    {destinationLevels.map(level => <option key={level.id} value={level.id}>{level.label}</option>)}
+                  </select></label>}
+                </div>}
+                <button type="button" data-testid={TID.MODEL_SWITCH_CONFIRM} disabled={confirmDisabled} className={`${switchActionClass} mb-2 border-foreground/80 bg-foreground text-background hover:opacity-90`}
+                  onClick={() => void finishSwitch(!changesCLI)}>{changesCLI ? `Switch to ${pendingCLI}` : 'Summarize & switch'}</button>
+                {!changesCLI && <button type="button" className={`${switchActionClass} border-border hover:bg-muted`} onClick={() => void finishSwitch(false)}>Keep full history & switch</button>}
+              </div>
+            ) : mobileSheetView === 'model' ? (
+              <div className="space-y-1 p-2">
+                {accountChoices.length > 1 ? (
+                  <AccountModelPicker models={accountChoices} selectedModelId={currentModel} onSelect={modelId => { if (!pickModel(selectedOption, modelId)) onMenuOpen(false) }} />
+                ) : models.length > 0 ? (
+                  models.map(model => (
+                    <button key={model.id} type="button" disabled={saving} data-testid={TID.MODEL_OPTION} data-id={model.id} data-selected={model.id === currentModel ? 'true' : undefined}
+                      onClick={() => { if (!pickModel(selectedOption, model.id)) onMenuOpen(false) }} className={mobileRowClass}>
+                      <span className="min-w-0 flex-1 truncate font-medium">{model.label}</span>
+                      {model.isFree && <span className="shrink-0 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">Free</span>}
+                      {model.id === currentModel && <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />}
+                    </button>
+                  ))
+                ) : (
+                  <p className="px-3 py-2 text-xs text-muted-foreground">{accountModelsError || 'No alternate models available for this CLI.'}</p>
+                )}
+              </div>
+            ) : mobileSheetView === 'cli' ? (
+              <div className="space-y-1 p-2">
+                {cliGroups.map(({ option, accounts }) => {
+                  const missing = isProviderMissing(option.provider)
+                  const cliStatus = missing ? null : cliStatusMeta(accounts)
+                  const activeCli = option.id === selectedOption.id
+                  const targetAccount = accounts.find(account => accountUsable(account) && accountConfigured(account))
+                  return (
+                    <button key={option.id} type="button" disabled={saving || missing || (!activeCli && !targetAccount)}
+                      data-testid={TID.CLI_OPTION} data-id={option.provider || option.id} data-selected={activeCli ? 'true' : undefined}
+                      onClick={() => {
+                        if (activeCli) { setMobileSheetView('main'); return }
+                        if (!pickModel(option, undefined, targetAccount?.id)) onMenuOpen(false)
+                      }} className={mobileRowClass}>
+                      <span className="min-w-0 flex-1 truncate font-medium">{option.label || option.provider || option.id}</span>
+                      {missing ? <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">Not installed</span> : renderStatusHint(cliStatus)}
+                      {activeCli && <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />}
+                    </button>
+                  )
+                })}
+              </div>
+            ) : mobileSheetView === 'account' ? (
+              <div className="space-y-1 p-2">
+                {currentAccounts.map(account => {
+                  const available = accountUsable(account) && accountConfigured(account)
+                  const status = accountStatusMeta(account, available)
+                  return (
+                    <button key={account.id} type="button" disabled={saving || !available}
+                      data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={account.id === currentAccountId ? 'true' : undefined}
+                      onClick={() => { if (!pickModel(selectedOption, undefined, account.id)) onMenuOpen(false) }} className={mobileRowClass}>
+                      {account.accent_color && <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
+                      <span className="min-w-0 flex-1 truncate font-medium">{accountChoiceLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
+                      {renderStatusHint(status)}
+                      {account.id === currentAccountId && <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />}
+                    </button>
+                  )
+                })}
+              </div>
+            ) : mobileSheetView === 'commands' && actions?.commands ? (
+              <MobileModelCommandsView commands={actions.commands} onPick={name => { onMenuOpen(false); window.setTimeout(() => actions.commands!.onSelectCommand(name), 0) }} onOpenAll={() => { onMenuOpen(false); window.setTimeout(() => actions.commands!.onOpenCommands(), 0) }} />
+            ) : (
+              <div className="space-y-0.5 p-2">
+                {sourceText && <div className="flex items-center gap-1.5 px-3 pb-1.5 pt-1 text-xs text-muted-foreground">
+                  {sshMachine ? <Terminal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : sourceTag === machine.shortName ? <Laptop className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <Server className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                  <span className="min-w-0 truncate">{sourceText}</span>
+                </div>}
+                <button type="button" data-testid={TID.MODEL_SETUP_MODEL} onClick={() => setMobileSheetView('model')} className={mobileRowClass}>
+                  <span className="flex-1 font-medium">Model</span>
+                  <span className="max-w-[55%] truncate text-xs text-muted-foreground">{modelLabel}</span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                </button>
+                {mobileEffortChoices.length > 1 && mobileEffortDisplay && (
+                  <button type="button" onClick={() => { onMenuOpen(false); setMobileEffortOpen(true) }} className={mobileRowClass}>
+                    <span className="flex-1 font-medium">Effort</span>
+                    <span className="text-xs text-muted-foreground">{mobileEffortDisplay}</span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  </button>
+                )}
+                <button type="button" data-testid={TID.MODEL_SETUP_CLI} onClick={() => setMobileSheetView('cli')} className={mobileRowClass}>
+                  <span className="flex-1 font-medium">CLI</span>
+                  <span className="max-w-[55%] truncate text-xs text-muted-foreground">{currentCliLabel}</span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                </button>
+                {currentAccounts.length > 0 && (
+                  <button type="button" data-testid={TID.MODEL_SETUP_ACCOUNT} onClick={() => setMobileSheetView('account')} className={mobileRowClass}>
+                    <span className="flex-1 font-medium">Account</span>
+                    <span className="max-w-[55%] truncate text-xs text-muted-foreground">{inUseAccountChoice ? accountChoiceLabel(inUseAccountChoice) : NO_LONGER_AVAILABLE}</span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  </button>
+                )}
+                {actions?.commands && <>
+                  <div className="my-1.5 h-px bg-border" />
+                  <button type="button" data-testid={TID.MODEL_SETUP_SLASH} onClick={() => setMobileSheetView('commands')} className={mobileRowClass}>
+                    <Wand2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="flex-1 font-medium">Slash commands</span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  </button>
+                </>}
+                {!macProject && <>
+                  <div className="my-1.5 h-px bg-border" />
+                  <button type="button" data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} onClick={() => { onMenuOpen(false); openModels() }} className={mobileRowClass}>
+                    <Settings2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span className="flex-1 font-medium">Models &amp; accounts</span>
+                  </button>
+                </>}
+              </div>
+            )}
+          </div>
+        </div>,
+        document.body,
+      )}
+      {machineAccountsModal && sshMachine && (
+        <MachineAIAccountsModal server={sshMachine} initialAddProvider={machineAccountsModal.addProvider} onClose={closeMachineAccounts} onChanged={refreshMachineSources} />
+      )}
+    </>
+  }
   return <>{attach}<Chip label={chipLabel} ariaLabel={`Model: ${chipLabel}${shownEffortLabel ? `, effort ${shownEffortLabel}` : ''}${sourceText ? `. ${sourceText}` : ''}`} disabled={saving} open={menuOpen} onOpenChange={onMenuOpen} onCloseAutoFocus={onMenuClose}
     testId={TID.COMPOSER_MODEL_CHIP} menuTestId={TID.MODEL_SETUP_MENU}
     triggerData={{ 'data-cli': selectedOption.provider || selectedOption.id, 'data-model': currentModel, 'data-account-kind': accountKind }}
@@ -738,4 +1007,31 @@ function modelOptionGroups(models: { model_id: string; model_name?: string }[]) 
       : { label: '', models: entries.map(({ id, name }) => ({ id, label: name })) })
   }
   return groups
+}
+
+function MobileModelCommandsView({ commands, onPick, onOpenAll }: {
+  commands: NonNullable<ComposerActions['commands']>
+  onPick: (name: string) => void
+  onOpenAll: () => void
+}) {
+  const preview = useComposerCommandPreviewList(commands.catalog, commands.skillsEntry)
+  const itemClass = 'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm text-foreground hover:bg-muted active:bg-muted'
+  return (
+    <div className="space-y-0.5 p-2">
+      {preview.map(command => (
+        <button key={command.command} type="button" data-testid={TID.SLASH_OPTION} data-id={command.command} onClick={() => onPick(command.command)} className={itemClass}>
+          <span className="flex shrink-0 text-muted-foreground">{command.icon}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{command.label || `/${command.command}`}</span>
+            {command.description && <span className="block truncate text-xs text-muted-foreground">{command.description}</span>}
+          </span>
+        </button>
+      ))}
+      {preview.length > 0 && <div className="my-1.5 h-px bg-border" />}
+      <button type="button" onClick={onOpenAll} className={itemClass}>
+        <Search className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span>Search all commands…</span>
+      </button>
+    </div>
+  )
 }

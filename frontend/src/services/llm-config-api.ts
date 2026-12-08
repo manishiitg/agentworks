@@ -252,7 +252,7 @@ export const llmConfigService = {
   },
 
   // Get dynamic model list for a provider (cursor-cli, pi-cli, etc.)
-  getProviderModels: async (provider: string, full?: boolean, availableOnly?: boolean, account?: { connection_id: string; workspace_path: string; product: string; connection?: string }): Promise<DynamicModelsResponse> => {
+  getProviderModels: async (provider: string, full?: boolean, availableOnly?: boolean, account?: { connection_id: string; workspace_path: string; product: string; connection?: string; mac_project?: string }): Promise<DynamicModelsResponse> => {
     const query = new URLSearchParams()
     if (full) query.set('full', 'true')
     if (availableOnly) query.set('available_only', 'true')
@@ -262,6 +262,7 @@ export const llmConfigService = {
       if (account.connection_id) query.set('connection_id', account.connection_id)
       if (account.workspace_path) query.set('workspace_path', account.workspace_path)
       if (account.product) query.set('product', account.product)
+      if (account.mac_project) query.set('mac_project', account.mac_project)
     }
     const suffix = query.size > 0 ? `?${query.toString()}` : ''
     const url = `/api/llm-config/providers/${provider}/models${suffix}`

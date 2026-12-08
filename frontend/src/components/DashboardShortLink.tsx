@@ -5,7 +5,7 @@ import { useMobileViewport } from '../hooks/useMobileViewport'
 import { openAppPage } from '../utils/appNavigation'
 import { ReportPage } from '../pages/ReportPage'
 
-type Resolved = { root: string; document_path: string }
+type Resolved = { root: string; document_path: string; mac_project?: string }
 
 /** Opens /d/<code>: asks the server which dashboard the code names (it answers
  * only for a signed-in person who can already open it), then shows it with the
@@ -13,6 +13,7 @@ type Resolved = { root: string; document_path: string }
  * copy from it is the same share link. */
 export function DashboardShortLink({ code }: { code: string }) {
   const phone = useMobileViewport()
+  const macProjectParam = new URLSearchParams(window.location.search).get('mac_project') || undefined
   const [resolved, setResolved] = useState<Resolved | null>(null)
   const [removed, setRemoved] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -23,11 +24,14 @@ export function DashboardShortLink({ code }: { code: string }) {
     setFailed(false)
     void (async () => {
       try {
-        const response = await api.get<Resolved>(`/api/dashboards/by-code/${encodeURIComponent(code)}`)
+        const response = await api.get<Resolved>(
+          `/api/dashboards/by-code/${encodeURIComponent(code)}`,
+          macProjectParam ? { params: { mac_project: macProjectParam } } : undefined,
+        )
         const found = response?.data
         if (cancelled) return
         if (!found?.root || !found?.document_path) { setFailed(true); return }
-        setResolved({ root: found.root, document_path: found.document_path })
+        setResolved({ root: found.root, document_path: found.document_path, mac_project: found.mac_project })
       } catch (error) {
         if (!cancelled) {
           const response = (error as { response?: { status?: number; data?: { error?: string } } }).response
@@ -37,8 +41,8 @@ export function DashboardShortLink({ code }: { code: string }) {
       }
     })()
     return () => { cancelled = true }
-  }, [code])
-  if (resolved) return <ReportPage workspace={resolved.root} documentPath={resolved.document_path} />
+  }, [code, macProjectParam])
+  if (resolved) return <ReportPage workspace={resolved.root} documentPath={resolved.document_path} macProject={resolved.mac_project} />
   const goBackMobile = () => {
     if (window.history.length > 1) {
       window.history.back()

@@ -404,3 +404,190 @@ func (api *StreamingAPI) handleAgentGroups(w http.ResponseWriter, r *http.Reques
 	}
 	writeAgentProfileJSON(w, http.StatusOK, apicontract.AgentGroupsResponse{Groups: groups})
 }
+
+const (
+	sidebarOrderMaxEntries = 500
+	sidebarOrderMaxBytes   = 512
+)
+
+func sanitizeSidebarOrder(entries []string) []string {
+	out := make([]string, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
+	for _, raw := range entries {
+		item := strings.TrimSpace(raw)
+		if item == "" || len(item) > sidebarOrderMaxBytes {
+			continue
+		}
+		if _, dup := seen[item]; dup {
+			continue
+		}
+		seen[item] = struct{}{}
+		out = append(out, item)
+		if len(out) >= sidebarOrderMaxEntries {
+			break
+		}
+	}
+	return out
+}
+
+func (store productConversationRegistryStore) sidebarOrder(ctx context.Context, userID, profileID, projectID string) ([]string, error) {
+	path := productConversationRegistryPath(userID)
+	mutex := productConversationRegistryMutex(path)
+	mutex.Lock()
+	defer mutex.Unlock()
+	document, err := store.directoryReadDocument(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	saved := document.SidebarOrder[productConversationRegistryEntryKey(profileID, projectID)]
+	out := make([]string, len(saved))
+	copy(out, saved)
+	return out, nil
+}
+
+func (store productConversationRegistryStore) setSidebarOrder(ctx context.Context, userID, profileID, projectID string, entries []string) ([]string, error) {
+	path := productConversationRegistryPath(userID)
+	mutex := productConversationRegistryMutex(path)
+	mutex.Lock()
+	defer mutex.Unlock()
+	document, err := store.loadDocument(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	project := productConversationRegistryEntryKey(profileID, projectID)
+	clean := sanitizeSidebarOrder(entries)
+	if document.SidebarOrder == nil {
+		document.SidebarOrder = map[string][]string{}
+	}
+	if len(clean) == 0 {
+		delete(document.SidebarOrder, project)
+	} else {
+		document.SidebarOrder[project] = clean
+	}
+	document.Version = productConversationRegistryVersion
+	if err := store.writeDocument(ctx, path, document); err != nil {
+		return nil, err
+	}
+	log.Printf("[SIDEBAR_ORDER] person=%s project=%s entries=%d", userID, projectID, len(clean))
+	livefeed.Default.PublishProjectToUser(livefeed.AgentGroups, projectID, userID)
+	return clean, nil
+}
+
+// encodeMacSidebarOrderEntry turns a Mac local sidebar order entry ("group:<name>" or "agent:<rawKey>")
+// into a portable token so the paired server can map it back into its own project ID space.
+func encodeMacSidebarOrderEntry(macProject, entry string) string {
+	entry = strings.TrimSpace(entry)
+	if strings.HasPrefix(entry, "group:") {
+		return entry
+	}
+	rawKey, ok := strings.CutPrefix(entry, "agent:")
+	if !ok {
+		return ""
+	}
+	if rawKey == macProject {
+		return "agent:" + macDefaultTab
+	}
+	if base, teamKey, ok := strings.Cut(rawKey, ":team:"); ok && base == macProject && teamKey != "" {
+		return "agent:team:" + teamKey
+	}
+	if base, id, ok := strings.Cut(rawKey, codeChatSideMarker); ok && base == macProject && crewMacTabID(id) {
+		return "agent:" + id
+	}
+	return ""
+}
+
+// handleSidebarAgentOrder reads (GET ?project_id=) or writes (POST {"project_id":...,"order":[...]}) the caller's
+// left-menu agent/group row order (#6517). For Mac-relayed projects, GET relays the Mac's saved order.
+func (api *StreamingAPI) handleSidebarAgentOrder(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	var body struct {
+		ProjectID string   `json:"project_id"`
+		Order     []string `json:"order"`
+	}
+	if r.Method == http.MethodPost {
+		if err := json.NewDecoder(io.LimitReader(r.Body, maxAgentProfileRequestBytes)).Decode(&body); err != nil {
+			writeAgentProfileError(w, http.StatusBadRequest, "send the project and its sidebar order")
+			return
+		}
+	} else {
+		body.ProjectID = r.URL.Query().Get("project_id")
+	}
+	projectID := strings.TrimSpace(body.ProjectID)
+	caller := GetUserIDFromContext(r.Context())
+	ownerRelay := api.crewMacTwinForOwner(r, projectID)
+	memberPair, memberRelay := "", false
+	if !ownerRelay && !IsLocalMode() && crewChatWebsiteClaims(GetUserFromContext(r.Context())) {
+		memberPair, memberRelay = crewTeamMemberMacPair(projectID, caller)
+	}
+	if ownerRelay || memberRelay {
+		if r.Method == http.MethodPost {
+			writeAgentProfileError(w, http.StatusConflict, "Arrange this project's agents on your Mac.")
+			return
+		}
+		order := []string{}
+		if b, err := api.crewChatPair(r, projectID, memberPair); err == nil && b.Mode == "relay" && crewMacSocketFor(caller, projectID, b.PairID) != nil {
+			result := api.callCrewMac(r, projectID, crewChatCall{Operation: "sidebar_order"})
+			var payload struct {
+				TabOrder []string `json:"tab_order"`
+			}
+			if result.Status == http.StatusOK && json.Unmarshal(result.Body, &payload) == nil {
+				for _, token := range payload.TabOrder {
+					if strings.HasPrefix(token, "group:") {
+						order = append(order, token)
+						continue
+					}
+					tabKey, ok := strings.CutPrefix(token, "agent:")
+					if !ok {
+						continue
+					}
+					if strings.HasPrefix(tabKey, "team:") {
+						serverKey := strings.TrimPrefix(tabKey, "team:")
+						if strings.HasPrefix(serverKey, projectID+codeChatSideMarker) {
+							order = append(order, "agent:"+serverKey)
+						}
+						continue
+					}
+					if ownerRelay {
+						if tabKey == macDefaultTab {
+							order = append(order, "agent:"+projectID)
+						} else if crewMacTabID(tabKey) {
+							order = append(order, "agent:"+projectID+codeChatSideMarker+tabKey)
+						}
+					} else if tabKey == macDefaultTab || crewMacTabID(tabKey) {
+						row := crewMacTabRow(projectID, crewMacTeamTab{Person: caller, Tab: tabKey})
+						order = append(order, "agent:"+row.ConversationKey)
+					}
+				}
+			}
+		}
+		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"order": sanitizeSidebarOrder(order)})
+		return
+	}
+	userID, slot, ok := api.agentProfileConversationSlot(w, r, projectID)
+	if !ok {
+		return
+	}
+	if mux.Vars(r)["id"] != crewProfileID || !limitsSideChats(slot.profile.ID) {
+		writeAgentProfileError(w, http.StatusBadRequest, "only a project's agents can be ordered")
+		return
+	}
+	store := defaultProductConversationRegistryStore()
+	if r.Method == http.MethodPost {
+		saved, err := store.setSidebarOrder(r.Context(), userID, slot.profile.ID, projectID, body.Order)
+		if err != nil {
+			writeAgentProfileError(w, http.StatusServiceUnavailable, "Sidebar order could not be saved. Try again.")
+			return
+		}
+		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"order": saved})
+		return
+	}
+	saved, err := store.sidebarOrder(r.Context(), userID, slot.profile.ID, projectID)
+	if err != nil {
+		writeAgentProfileError(w, http.StatusServiceUnavailable, "Sidebar order is temporarily unavailable. Try again.")
+		return
+	}
+	writeAgentProfileJSON(w, http.StatusOK, map[string]any{"order": saved})
+}
