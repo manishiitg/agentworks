@@ -5,15 +5,12 @@ import (
 	"testing"
 )
 
-// /btw: the side question's copy is hidden from the tab strip and agent lists, is not a user-view (Run mode) chat,
+// /btw: the side question's copy is hidden from the tab strip and agent lists,
 // is named after its question and is told to answer without changing anything.
 func TestBtwSideQuestionCopyIsHiddenAndReadOnly(t *testing.T) {
 	key := "proj" + codeChatSideMarker + btwChatPrefix + "1234"
 	if !isBtwConversationKey(key) || !hiddenFromTabStrip(key) {
 		t.Fatalf("a side-question copy must be hidden from the tab strip: %q", key)
-	}
-	if isUserViewConversationKey(key) {
-		t.Fatal("a side-question copy is the owner's own chat, not a user-view chat")
 	}
 	if hiddenFromTabStrip("proj"+codeChatSideMarker+"fork-1234") || isBtwConversationKey("proj"+codeChatSideMarker+"fork-1234") {
 		t.Fatal("an ordinary fork stays visible")

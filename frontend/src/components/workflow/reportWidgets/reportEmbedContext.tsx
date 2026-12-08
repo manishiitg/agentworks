@@ -5,13 +5,6 @@ import type { ReportDocumentContext } from './opaqueReportFrame'
 
 export interface ReportCostOptions { days?: number; before?: string }
 
-export type ReportChatReceipt = { status: 'queued'; tabId: string; reused: boolean; queuedBehindRunningTurn: boolean }
-
-export type ReportChatOptions = {
-  /** Stable identity for this item/version/action. Deduplicates in this report view. */
-  requestId?: string
-}
-
 // Live data access for HTML report documents. HTML renders its OWN visuals
 // (charts/tables/branded CSS) — we just hand it the data. `query` runs read-only
 // SQL against the workflow's db/db.sqlite (the primary data source); `get`/
@@ -21,11 +14,6 @@ export interface ReportDataApi {
   workspacePath: string
   uploadFile?: (file: File) => Promise<{ path: string; name: string; size: number; content_type?: string }>
   getCosts?: (options: ReportCostOptions) => Promise<WorkflowCostsResponse>
-  /** Recorded Relay results; never starts a run or reads its private journal. */
-  // Sends directly from a report action through the human-decision chat queue.
-  // Reuses an interactive automation chat, or creates one only if none exists.
-  // Queued is not proof of execution or completion.
-  sendChatMessage: (message: string, options?: ReportChatOptions) => Promise<ReportChatReceipt>
   query: (sql: string, params?: unknown[]) => Promise<Record<string, unknown>[]>
   get: (path: string) => Promise<unknown>
   getText: (path: string) => Promise<string | null>
@@ -79,15 +67,8 @@ export interface ReportDataApi {
 
 export interface ReportRuntime {
   data: ReportDataApi
-  chatWidgets?: (frame: HTMLIFrameElement, bridge: ReportDocumentBridge) => { api: ReportChatWidgetApi; context: () => Partial<ReportDocumentContext>; dispose: () => void }
-}
-
-/** Designer controls only; identity, history and native UI stay in the host. */
-export interface ReportChatWidgetApi {
-  available: boolean
-  mount: (selector: string) => Promise<void>
-  open: (selector?: string) => Promise<void>
-  close: (selector?: string) => void
+  /** A published dashboard's function buttons (#6414: dashboards have no chat). */
+  widgets?: (bridge: ReportDocumentBridge) => { context: () => Partial<ReportDocumentContext>; dispose: () => void }
 }
 
 const ReportRuntimeContext = createContext<ReportRuntime | null>(null)
@@ -99,6 +80,6 @@ export function useReportDataApi(): ReportDataApi | null {
   return useContext(ReportRuntimeContext)?.data ?? null
 }
 
-export function useReportChatWidgetFactory() {
-  return useContext(ReportRuntimeContext)?.chatWidgets
+export function useReportWidgetFactory() {
+  return useContext(ReportRuntimeContext)?.widgets
 }

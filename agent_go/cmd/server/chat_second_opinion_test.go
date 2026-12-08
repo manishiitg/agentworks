@@ -20,8 +20,8 @@ func TestSecondOpinionCopyIsHiddenAndReadOnly(t *testing.T) {
 	if !isReviewConversationKey(key) || !hiddenFromTabStrip(key) {
 		t.Fatalf("a review copy must be hidden from the tab strip: %q", key)
 	}
-	if isUserViewConversationKey(key) || isBtwConversationKey(key) {
-		t.Fatal("a review copy has its own prefix, distinct from user-view and btw copies")
+	if isBtwConversationKey(key) {
+		t.Fatal("a review copy has its own prefix, distinct from btw copies")
 	}
 	if hiddenFromTabStrip("proj"+codeChatSideMarker+"fork-1234") || isReviewConversationKey("proj"+codeChatSideMarker+"fork-1234") {
 		t.Fatal("an ordinary fork stays visible")

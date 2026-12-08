@@ -7,16 +7,16 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
+// What a person may do on a published dashboard page: view it and press its
+// function buttons. Dashboards have no chat (#6414); people ask in the project chat.
 type dashboardQuestionCapability struct {
 	CanUseFunctions bool   `json:"can_use_functions"`
 	CanView         bool   `json:"can_view"`
-	CanAsk          bool   `json:"can_ask"`
 	Reason          string `json:"reason,omitempty"`
-	Mode            string `json:"mode,omitempty"`
 }
 
 type dashboardQuestionPolicy struct {
-	Authenticated, Active, Product, View, Published, AskScope, Owner bool
+	Authenticated, Active, Product, View, Published bool
 }
 
 func dashboardQuestionCapabilities(p dashboardQuestionPolicy) dashboardQuestionCapability {
@@ -34,16 +34,6 @@ func dashboardQuestionCapabilities(p dashboardQuestionPolicy) dashboardQuestionC
 		capability.Reason = "not_published"
 	default:
 		capability.CanView = true
-		switch {
-		case !p.AskScope:
-			capability.Reason = "ask_consent_required"
-		default:
-			capability.CanAsk = true
-			capability.Mode = "question_only"
-			if p.Owner {
-				capability.Mode = "owner"
-			}
-		}
 	}
 	return capability
 }
@@ -115,46 +105,24 @@ func (api *StreamingAPI) resolveDashboardQuestionResource(ctx context.Context, c
 	}
 	out.Document = *result.Dashboard
 	out.Snapshot = result.Snapshot
-	owner := false
-	switch target.Kind {
-	case "crew":
-		crew, ok := resolveCrewPath(ctx, claims.UserID, target.Root)
-		if !ok {
+	if target.Kind == "crew" {
+		if _, ok := resolveCrewPath(ctx, claims.UserID, target.Root); !ok {
 			return out, dashboardFailure(404, "dashboard unavailable")
 		}
-		owner = crewAccessFor(claims, crew) == crewAccessOwner
-	case "workflow", "relay":
-		access, _ := workflowAccessForWorkspacePath(ctx, claims, target.Root)
-		owner = access == WorkflowAccessOwner
 	}
-	askScope := true
-	owner = owner && dashboardAuthoringAllowed(claims, &target)
-	if token := claims.AccessToken; token != nil {
-		// A run-only, agent-bound or folder-capped connection cannot gain
-		// the full owner conversation mode just because its person owns it.
-		owner = owner && token.FileGuard == nil && token.BoundAgentID == "" && token.BoundAgentName == ""
-		switch target.Kind {
-		case "crew":
-			askScope = token.Allows("crews:run")
-		case "workflow", "relay":
-			askScope = token.Allows("runs:execute")
-		}
-	}
-	out.Capability = dashboardQuestionCapabilities(dashboardQuestionPolicy{Authenticated: true, Active: !userAccessForClaims(claims).Disabled, Product: true, View: true, Published: true, AskScope: askScope, Owner: owner})
-	if IsLocalMode() {
-		out.Capability.CanAsk, out.Capability.Mode, out.Capability.Reason = false, "", "server_only"
-	}
-
-	// An Artifact is a finished page to read and share, not a dashboard to ask
-	// (PLAT-750): no chat pane, Ask or function buttons beside it.
-	if out.Snapshot.Artifact {
-		out.Capability.CanAsk, out.Capability.Mode, out.Capability.Reason = false, "", "artifact"
-	}
-	out.Capability.CanUseFunctions = out.Capability.CanView && !IsLocalMode() && !out.Snapshot.Artifact
-	// Someone with the dashboard but not the project gets the page only: no Ask, no function buttons (#4545). To let
-	// people ask or use a project without joining it, its maker shares a bot.
-	if target.PageOnly {
-		out.Capability.CanAsk, out.Capability.CanUseFunctions, out.Capability.Mode, out.Capability.Reason = false, false, "", "page_only"
+	out.Capability = dashboardQuestionCapabilities(dashboardQuestionPolicy{Authenticated: true, Active: !userAccessForClaims(claims).Disabled, Product: true, View: true, Published: true})
+	switch {
+	case target.PageOnly:
+		// Someone with the dashboard but not the project gets the page only, no function buttons (#4545). To let
+		// people ask or use a project without joining it, its maker shares a bot.
+		out.Capability.Reason = "page_only"
+	case out.Snapshot.Artifact:
+		// An Artifact is a finished page to read and share (PLAT-750): no function buttons.
+		out.Capability.Reason = "artifact"
+	case IsLocalMode():
+		out.Capability.Reason = "server_only"
+	default:
+		out.Capability.CanUseFunctions = out.Capability.CanView
 	}
 	return out, nil
 }

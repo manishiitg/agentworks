@@ -1181,7 +1181,6 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 	if err := constrainProductChatModel(ctx, &query); err != nil {
 		return QueryRequest{}, err
 	}
-	applyUserViewChat(&query, userID, conversation.ConversationKey, conversation.WorkspacePath)
 	// Another person's message to a shared agent runs as its owner set it up, in the agent's own chat (#3469), with the
 	// owner's secrets (4 Nov) but none of the owner-only tools (owner, 3 Nov, decisions log).
 	if ask != nil && ask.Sender != "" {

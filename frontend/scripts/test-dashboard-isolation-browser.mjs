@@ -13,9 +13,9 @@ execFileSync('npm', ['run', 'build:report-preview'], { stdio: 'inherit' })
 const runtime = await readFile('dist/report-preview.js', 'utf8')
 const literal = value => JSON.stringify(value).replaceAll('<', '\\u003c')
 const html = `<!doctype html><html><head><title>Scoped dashboard</title><style>body{margin:0}#panel{width:70%;height:220px;margin-left:15%}button{padding:12px}#total{height:80px}</style></head><body>
-<h1>Sample report</h1><p id="total">Loading</p><div id="panel" data-report-chat-panel></div>
-<button data-report-chat-button>Ask</button><button data-report-action="sample_read">Read sample</button>
-<button id="python">Run Python</button><button id="message">Send message</button><button id="write">Save value</button><button id="file">Load file</button><button id="escape">Escape</button><div id="result"></div><a href="other.html">Other dashboard</a><a href="javascript:window.compromised=true">Unsafe link</a>
+<h1>Sample report</h1><p id="total">Loading</p>
+<button data-report-action="sample_read">Read sample</button>
+<button id="python">Run Python</button><button id="write">Save value</button><button id="file">Load file</button><button id="escape">Escape</button><div id="result"></div><a href="other.html">Other dashboard</a><a href="javascript:window.compromised=true">Unsafe link</a>
 <script>
 window.probe={messageLeak:false};addEventListener('message',event=>{try{if(JSON.stringify(event.data).includes(['PREVIEW','ONLY','FIXTURE'].join('_')))probe.messageLeak=true}catch{}});for(const [name,fn] of Object.entries({parentDOM:()=>parent.document.body.innerHTML,parentStorage:()=>parent.localStorage.getItem('private'),cookies:()=>document.cookie})){try{probe[name]=fn()}catch{probe[name]='denied'}}
 probe.urls=[location.href,document.baseURI,document.referrer];
@@ -23,7 +23,6 @@ document.querySelector('#escape').onclick=()=>{try{probe.popup=window.open(locat
 window.report.ready(async()=>{document.querySelector('#total').textContent='Total '+(await report.query('select 42 as n'))[0].n;
 window.player=report.motion.create({id:'history',duration:2,render:s=>document.body.dataset.clock=String(s.time)});
 document.querySelector('#python').onclick=async()=>document.querySelector('#result').textContent=(await report.run('code/sample.py',{})).marker;
-document.querySelector('#message').onclick=async()=>document.querySelector('#result').textContent=(await report.sendChatMessage('Explain 42')).status;
 document.querySelector('#write').onclick=async()=>{await report.updateFields('items',{id:1},{status:'checked'});document.querySelector('#result').textContent='saved'};
 document.querySelector('#file').onclick=async()=>{probe.file=await report.fileUrl('db/sample.html');document.querySelector('#result').textContent=await(await fetch(probe.file)).text()};
 });</script></body></html>`
@@ -46,11 +45,11 @@ const fixture = { name: 'isolated-dashboard', configureServer(server) {
       import {ReportEmbedProvider} from '/src/components/workflow/reportWidgets/reportEmbedContext.tsx';
       import {installDashboardWidgetHost} from '/src/components/workflow/reportWidgets/dashboardWidgetHost.ts';
       import {useSelectedReportDocument} from '/src/components/workflow/reportDocuments.ts';
-      localStorage.setItem('private','PRIVATE_STORAGE');document.cookie='session=PRIVATE_COOKIE;SameSite=Lax';window.calls=[];window.slots=[];window.opens=0;window.popup=false;
-      const host=document.querySelector('#root');const data={workspacePath:'Crew/sample',query:async()=>{calls.push('query');return[{n:42}]},get:async()=>({n:42}),getText:async()=>'',getHtml:async()=>'',renderMarkdown:s=>s,fileUrl:async()=>URL.createObjectURL(new Blob(['FILE_BYTES'],{type:'text/html'})),mediaUrl:async()=>'',openFile:()=>{},run:async()=>{calls.push('run');return{marker:'PYTHON_OK'}},sendChatMessage:async()=>{calls.push('send');return{status:'queued',tabId:'caller-chat'}},updateField:async()=>{},updateFields:async()=>{calls.push('write')}};
-      const chatWidgets=(frame,bridge)=>{window.channel=bridge;window.frame=frame;const binding=installDashboardWidgetHost(frame,bridge,{container:()=>host,available:true,functionsAvailable:true,openConversation:async()=>{window.opens++;window.openedAt=Date.now()},openAction:action=>{calls.push('action:'+action.name)},popup:open=>{window.popup=open},error:message=>{throw Error(message)},changed:slots=>{window.slots=slots;if(!slots.length){host.querySelector('[data-native]')?.remove();return}for(const slot of slots){let el=host.querySelector('[data-native]');if(!el){el=document.createElement('section');el.dataset.native='';el.innerHTML='<textarea aria-label="Native composer"></textarea>';host.append(el)}Object.assign(el.style,{position:'absolute',left:slot.left+'px',top:slot.top+'px',width:slot.width+'px',height:slot.height+'px',clipPath:slot.clipPath,visibility:slot.visible?'visible':'hidden'})}}});window.controls=binding.api;return binding};
+      localStorage.setItem('private','PRIVATE_STORAGE');document.cookie='session=PRIVATE_COOKIE;SameSite=Lax';window.calls=[];
+      const host=document.querySelector('#root');const data={workspacePath:'Crew/sample',query:async()=>{calls.push('query');return[{n:42}]},get:async()=>({n:42}),getText:async()=>'',getHtml:async()=>'',renderMarkdown:s=>s,fileUrl:async()=>URL.createObjectURL(new Blob(['FILE_BYTES'],{type:'text/html'})),mediaUrl:async()=>'',openFile:()=>{},run:async()=>{calls.push('run');return{marker:'PYTHON_OK'}},updateField:async()=>{},updateFields:async()=>{calls.push('write')}};
+      const widgets=bridge=>installDashboardWidgetHost(bridge,{functionsAvailable:true,openAction:action=>{calls.push('action:'+action.name)},themeChanged:()=>{}});
       const component=${JSON.stringify(url.pathname === '/__html')}?React.createElement(HtmlRenderer,{content:${literal(content)},autoHeight:true}):React.createElement(HtmlReportFrame,{html:${literal(content)},title:'Sample',className:'',autoHeight:true});
-      function Fixture(){const selected=useSelectedReportDocument('Crew/sample');return React.createElement(ReportEmbedProvider,{value:{data,chatWidgets}},selected==='db/reports/index.html'?component:React.createElement(HtmlReportFrame,{html:'<h1>Other dashboard</h1>',title:'Other',className:''}))};
+      function Fixture(){const selected=useSelectedReportDocument('Crew/sample');return React.createElement(ReportEmbedProvider,{value:{data,widgets}},selected==='db/reports/index.html'?component:React.createElement(HtmlReportFrame,{html:'<h1>Other dashboard</h1>',title:'Other',className:''}))};
       createRoot(host).render(React.createElement(Fixture));
     </script>`))
   })
@@ -120,34 +119,15 @@ try {
       await page.evaluate(()=>window.__reportPreview.freeze());continue
     }
     await child.getByRole('button',{name:'Run Python',exact:true}).click();await child.getByText('PYTHON_OK',{exact:true}).waitFor()
-    await child.getByRole('button',{name:'Send message',exact:true}).click();await child.getByText('queued',{exact:true}).waitFor()
     await child.getByRole('button',{name:'Save value',exact:true}).click();await child.getByText('saved',{exact:true}).waitFor()
     await child.getByRole('button',{name:'Read sample',exact:true}).click()
     await page.waitForFunction(()=>calls.includes('action:sample_read'))
-    await page.waitForFunction(()=>window.opens>0&&window.slots.length===1)
-    await page.getByLabel('Native composer').fill('Unsent draft')
-    await page.evaluate(()=>controls.close('#panel'));await page.waitForFunction(()=>!slots[0].visible)
-    await child.getByRole('button',{name:'Ask',exact:true}).click();await page.waitForFunction(()=>slots[0].visible&&opens>=2)
-    assert.equal(await page.getByLabel('Native composer').inputValue(),'Unsent draft')
-    await page.setViewportSize({width:420,height:900});await page.waitForFunction(()=>slots[0]?.width<400)
-    assert.equal(await page.getByLabel('Native composer').inputValue(),'Unsent draft')
     const channel=await f.evaluate(()=>JSON.parse(document.getElementById('aw-native-document-config').textContent).channel)
     const before=await page.evaluate(()=>calls.length)
     await page.evaluate(channel=>window.postMessage({channel,method:'data.query',args:['spoof']},'*'),channel)
     await f.evaluate(()=>parent.postMessage({channel:'wrong',method:'data.query',args:['spoof']},'*'))
     await f.evaluate(()=>report.get('db/barrier.json'));assert.equal(await page.evaluate(()=>calls.length),before)
     await page.evaluate(()=>{document.documentElement.classList.add('dark')});await child.locator('html[data-theme="dark"]').waitFor()
-    // A child may lie about geometry. The host clips it independently to its iframe.
-    await f.evaluate(channel=>parent.postMessage({channel,method:'widgets.layout',args:[[{key:1,left:-500,top:-500,width:2000,height:2000,visible:true,clipPath:'inset(0px 0px 0px 0px)'}],true]},'*'),channel)
-    const clip=await page.waitForFunction(()=>slots[0]?.width===2000&&slots[0].clipPath);assert.match(await clip.jsonValue(),/inset\(500px /)
-    await f.evaluate(channel=>parent.postMessage({channel,method:'widgets.layout',args:[[{key:1,left:-50,top:0,width:1e308,height:200,visible:true,clipPath:'inset(0px 0px 0px 0px)'}],true]},'*'),channel)
-    await page.waitForFunction(()=>slots.length===0)
-    await f.evaluate(()=>document.querySelector('#panel').remove())
-    await page.waitForFunction(()=>slots.length===0)
-    await page.getByLabel('Other field').fill('Keep typing')
-    await page.waitForFunction(()=>Date.now()-window.openedAt>=600)
-    assert.match(await page.evaluate(()=>controls.open().catch(error=>error.message)),/Finish editing/)
-    assert.equal(await page.evaluate(()=>document.activeElement.id),'outside')
     await child.getByRole('link',{name:'Unsafe link'}).click()
     assert.equal(await f.evaluate(()=>window.compromised),undefined)
     await child.getByRole('link',{name:'Other dashboard'}).click();await child.getByRole('heading',{name:'Other dashboard'}).waitFor()

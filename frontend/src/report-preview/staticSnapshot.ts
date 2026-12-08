@@ -54,7 +54,6 @@ export function staticDataApi(snapshot: StaticSnapshot, renderMarkdown: ReportDa
     fileUrl: (...args) => read('fileUrl', args),
     mediaUrl: (...args) => read('mediaUrl', args),
     openFile: () => { if (snapshot.live_url) window.open(snapshot.live_url, '_blank', 'noopener,noreferrer') },
-    sendChatMessage: async () => { throw new Error('Open the live dashboard to ask its agent.') },
     updateField: async () => { throw new Error('Open the live dashboard to edit data.') },
     updateFields: async () => { throw new Error('Open the live dashboard to edit data.') },
   }

@@ -16,30 +16,25 @@ import (
 )
 
 func TestDashboardQuestionCapabilityMatrix(t *testing.T) {
-	allowed := dashboardQuestionPolicy{Authenticated: true, Active: true, Product: true, View: true, Published: true, AskScope: true}
+	allowed := dashboardQuestionPolicy{Authenticated: true, Active: true, Product: true, View: true, Published: true}
 	for _, tc := range []struct {
 		name   string
 		change func(*dashboardQuestionPolicy)
 		view   bool
-		ask    bool
 		reason string
-		mode   string
 	}{
-		{"reader", func(*dashboardQuestionPolicy) {}, true, true, "", "question_only"},
-		{"editor", func(*dashboardQuestionPolicy) {}, true, true, "", "question_only"},
-		{"owner", func(p *dashboardQuestionPolicy) { p.Owner = true }, true, true, "", "owner"},
-		{"signed_out", func(p *dashboardQuestionPolicy) { p.Authenticated = false }, false, false, "authentication_required", ""},
-		{"disabled", func(p *dashboardQuestionPolicy) { p.Active = false }, false, false, "account_disabled", ""},
-		{"product", func(p *dashboardQuestionPolicy) { p.Product = false }, false, false, "product_unavailable", ""},
-		{"private", func(p *dashboardQuestionPolicy) { p.View = false }, false, false, "dashboard_unavailable", ""},
-		{"draft", func(p *dashboardQuestionPolicy) { p.Published = false }, false, false, "not_published", ""},
-		{"read_consent", func(p *dashboardQuestionPolicy) { p.AskScope = false }, true, false, "ask_consent_required", ""},
+		{"allowed", func(*dashboardQuestionPolicy) {}, true, ""},
+		{"signed_out", func(p *dashboardQuestionPolicy) { p.Authenticated = false }, false, "authentication_required"},
+		{"disabled", func(p *dashboardQuestionPolicy) { p.Active = false }, false, "account_disabled"},
+		{"product", func(p *dashboardQuestionPolicy) { p.Product = false }, false, "product_unavailable"},
+		{"private", func(p *dashboardQuestionPolicy) { p.View = false }, false, "dashboard_unavailable"},
+		{"draft", func(p *dashboardQuestionPolicy) { p.Published = false }, false, "not_published"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			policy := allowed
 			tc.change(&policy)
 			got := dashboardQuestionCapabilities(policy)
-			if got.CanView != tc.view || got.CanAsk != tc.ask || got.Reason != tc.reason || got.Mode != tc.mode {
+			if got.CanView != tc.view || got.Reason != tc.reason {
 				t.Fatalf("capability: %+v", got)
 			}
 		})
@@ -66,7 +61,7 @@ func TestDashboardQuestionHTTPContract(t *testing.T) {
 	}
 	server := start()
 	tokens := map[string]string{}
-	for _, user := range []string{"owner", "reader", "readonly-owner", "outsider"} {
+	for _, user := range []string{"owner", "reader", "outsider"} {
 		token, err := GenerateJWT(user, user, "")
 		if err != nil {
 			t.Fatal(err)
@@ -130,12 +125,12 @@ func TestDashboardQuestionHTTPContract(t *testing.T) {
 	base := "/api/dashboards/" + resource
 	ownerView := call("owner", http.MethodGet, base, nil, 200)
 	readerView := call("reader", http.MethodGet, base, nil, 200)
-	if ownerView["capability"].(map[string]any)["mode"] != "owner" || readerView["capability"].(map[string]any)["mode"] != "question_only" {
-		t.Fatalf("owner/reader modes: %v %v", ownerView, readerView)
-	}
-	readonlyView := call("readonly-owner", http.MethodGet, base, nil, 200)
-	if readonlyView["capability"].(map[string]any)["mode"] != "question_only" {
-		t.Fatal("read-only account gained full owner mode")
+	// Dashboards have no chat (#6414): the page gets view and function rights only, no Ask.
+	for _, view := range []map[string]any{ownerView, readerView} {
+		capability := view["capability"].(map[string]any)
+		if capability["can_view"] != true || capability["can_ask"] != nil || capability["mode"] != nil {
+			t.Fatalf("dashboard capability: %v", capability)
+		}
 	}
 
 	// Standalone sends resolve the current person's own conversation, never a

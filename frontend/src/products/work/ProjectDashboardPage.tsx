@@ -30,6 +30,6 @@ export default function ProjectDashboardPage() {
   if (!page) return null
   const actions = <button type="button" onClick={() => void openInBrowser(page.workspace, page.path)} aria-label="Open in browser" title={window.electronAPI?.openExternal ? 'Open in your browser' : 'Open in a new tab'} className={iconButton}><ExternalLink className="h-3.5 w-3.5" /></button>
   return <div className="h-full min-h-0 bg-background">
-    <ReportView key={`${page.workspace}|${page.path || ''}`} workspacePath={page.workspace} documentPath={page.path} dashboardConversation headerActions={actions} onClose={close} />
+    <ReportView key={`${page.workspace}|${page.path || ''}`} workspacePath={page.workspace} documentPath={page.path} publishedView headerActions={actions} onClose={close} />
   </div>
 }

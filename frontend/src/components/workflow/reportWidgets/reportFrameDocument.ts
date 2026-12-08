@@ -1,9 +1,8 @@
 import { ReportDocumentBridge } from './reportDocumentBridge'
 import { applyReportDocumentTheme, installReportDocumentHost, readReportDocumentState, reportFillsViewport, REPORT_THEME_VARS } from './reportHostRuntime'
 import { renderReportMarkdown } from './reportMarkdown'
-import { installDashboardChatWidgets } from './dashboardChatWidgets'
+import { readReportTheme } from './reportTheme'
 import { installDashboardActionButtons } from './reportActionButtons'
-import { bindReportContentMenu } from './reportContentQuestion'
 import { readReportTabSelection, restoreReportTabSelection } from './reportTabSelection'
 import { reportMotionCapture } from './reportMotion'
 import { inspectReportUI } from '../../../report-preview/uiChecks'
@@ -15,9 +14,8 @@ import { REPORT_OPEN_ATTR } from './reportMarkdownLinks'
 export function startReportFrameDocument(initial: ReportDocumentContext & { channel: string }) {
   const bridge = new ReportDocumentBridge(() => window.parent, initial.channel)
   let context = initial as ReportDocumentContext
-  let chat: ReturnType<typeof installDashboardChatWidgets> | undefined
   let actions: ReturnType<typeof installDashboardActionButtons> | undefined
-  let removeMenu: (() => void) | undefined
+  let lastTheme = ''
   let focusToken: number | undefined
   let selectionRestored = false
   let animation = 0
@@ -35,7 +33,6 @@ export function startReportFrameDocument(initial: ReportDocumentContext & { chan
     updateField: (...args) => call('updateField', args) as ReturnType<ReportDataApi['updateField']>,
     updateFields: (...args) => call('updateFields', args) as ReturnType<ReportDataApi['updateFields']>,
     run: (...args) => call('run', args),
-    sendChatMessage: (...args) => call('sendChatMessage', args) as ReturnType<ReportDataApi['sendChatMessage']>,
     uploadFile: file => call('uploadFile', [file]) as ReturnType<NonNullable<ReportDataApi['uploadFile']>>,
   }
   const snapshot = () => {
@@ -43,10 +40,19 @@ export function startReportFrameDocument(initial: ReportDocumentContext & { chan
     const fit = authored ? 'authored' as const : reportFillsViewport(document) ? 'viewport_root' as const : undefined
     return { ...readReportDocumentState(document), renderer: document.documentElement.dataset.reportRenderer, fitViewport: !!fit, fitReason: fit, selection: readReportTabSelection(document) ?? undefined }
   }
+  // The page's own --report-* look, for the host's function form.
+  const publishTheme = () => {
+    if (context.kind !== 'report') return
+    const root = getComputedStyle(document.documentElement)
+    const theme = readReportTheme(name => root.getPropertyValue(name))
+    const key = JSON.stringify(theme)
+    if (key !== lastTheme) { lastTheme = key; bridge.notify('widgets.theme', [theme]) }
+  }
   const publishState = () => {
     if (animation) return
     animation = requestAnimationFrame(() => {
       animation = 0
+      publishTheme()
       if (document.documentElement.getAttribute('data-report-state') === 'ready') {
         if (!selectionRestored && context.selection) selectionRestored = restoreReportTabSelection(document, context.selection)
         if (context.focus && context.focus.token !== focusToken) {
@@ -60,33 +66,22 @@ export function startReportFrameDocument(initial: ReportDocumentContext & { chan
   }
   const apply = (next: ReportDocumentContext, dispatchData: boolean) => {
     const themeChanged = context.theme !== next.theme
-    const widgetsChanged = context.chatAvailable !== next.chatAvailable || context.chatVisible !== next.chatVisible || context.functionsAvailable !== next.functionsAvailable
-    if (widgetsChanged) { chat?.dispose(); chat = undefined; actions?.dispose(); actions = undefined }
+    if (context.functionsAvailable !== next.functionsAvailable) { actions?.dispose(); actions = undefined }
+    lastTheme = '' // a new host binding hears the current theme again
     context = next
     api.workspacePath = next.workspacePath
     api.getCosts = next.dataMethods.includes('getCosts') ? options => call('getCosts', [options]) as ReturnType<NonNullable<ReportDataApi['getCosts']>> : undefined
     for (const name of REPORT_THEME_VARS) document.documentElement.style.setProperty('--' + name, next.tokens[name] || '')
     if (next.kind === 'report') {
-      if (!chat) chat = installDashboardChatWidgets(document, {
-        available: next.chatAvailable, visible: next.chatVisible, viewportHeight: () => context.viewportHeight,
-        openConversation: async () => { await bridge.request('chat.open') },
-        changed: (slots, authored) => bridge.notify('widgets.layout', [slots, authored]),
-        popup: open => bridge.notify('chat.popup', [open]), error: message => bridge.notify('chat.error', [message]),
-        themeChanged: theme => bridge.notify('widgets.theme', [theme]),
-      })
       if (!actions) actions = installDashboardActionButtons(document, { available: next.functionsAvailable, open: request => { void bridge.request('action.open', [request]) } })
       actions.setBlocked(next.blockedFunctions)
       installReportDocumentHost(document, {
         title: next.title, dataApi: next.dataAvailable ? api : null, theme: next.theme, tokenSource: null, dispatchData,
-        chatApi: chat.api,
         forwardShortcut: key => {
           if (!(key.ctrlKey || key.metaKey) || key.altKey || !['1', '2', '3', '6', '7', 'k', 'n'].includes(key.key.toLowerCase())) return false
           bridge.notify('shortcut', [{ key: key.key, ctrlKey: key.ctrlKey, metaKey: key.metaKey, altKey: key.altKey, shiftKey: key.shiftKey }]); return true
         },
       })
-      removeMenu?.()
-      removeMenu = bindReportContentMenu(document, menu => bridge.notify('content.menu', [menu]), () => context.contentMenu)
-
     }
     if (next.kind === 'html' && document.documentElement.getAttribute('data-report-state') !== 'error') document.documentElement.setAttribute('data-report-state', 'ready')
     applyReportDocumentTheme(document, null, next.theme, themeChanged && !dispatchData)
@@ -96,10 +91,6 @@ export function startReportFrameDocument(initial: ReportDocumentContext & { chan
   bridge.handle('context', (next, refresh) => {
     if (next && typeof next === 'object') apply(next as ReportDocumentContext, refresh === true)
   })
-  bridge.handle('widgets.mount', selector => chat?.api.mount(String(selector)))
-  bridge.handle('widgets.open', selector => chat?.api.open(typeof selector === 'string' ? selector : undefined))
-  bridge.handle('widgets.close', selector => chat?.api.close(typeof selector === 'string' ? selector : undefined))
-  bridge.handle('widgets.reveal', selector => chat?.reveal(typeof selector === 'string' ? selector : undefined))
   bridge.handle('actions.blocked', names => { if (Array.isArray(names)) actions?.setBlocked(names.filter(name => typeof name === 'string')) })
   bridge.handle('inspect', snapshot)
   bridge.handle('ui.checks', () => inspectReportUI(document, window.innerWidth))

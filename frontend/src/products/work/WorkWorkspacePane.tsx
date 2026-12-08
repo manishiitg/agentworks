@@ -319,12 +319,6 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
     keepOpenRoots={showWorkflowCode ? ['Workflow'] : undefined} />
   const contextPanels = workWorkspacePanels({ profileId: product.profileId, readOnly: Boolean(readOnly), showShell, enabledPanels })
   const admittedPanels = [...contextPanels.views, ...contextPanels.ops, ...contextPanels.setup]
-  // The dashboard's only link to the chat beside it: a stable callback, so
-  // nothing on the chat side re-renders or re-runs the dashboard.
-  const sendDashboardMessage = useCallback(async (message: string) => ({
-    status: 'queued' as const,
-    ...await ask(`From this project's dashboard:\n\n${message}`),
-  }), [ask])
 
   const openFileSeqRef = useRef(0)
   const openProjectFile = async (filePath: string) => {
@@ -449,11 +443,9 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
           {view === 'dashboard' && <CrewDashboardPanel
             projectId={projectId}
             workspacePath={workspacePath}
-            dashboardConversation
-            crewConversationPane={readOnly}
+            publishedView
             emptyDescription={readOnly ? "No dashboard is available right now. Check again, or ask the project owner for help." : 'Live data, forms, agent actions and visual stories. Describe what your team needs in chat.'}
             emptyAction={!readOnly && <DashboardCreateDraftButton target={product.profileId === 'work' ? { tabId } : { profileId: product.profileId, conversationKey: projectId }} />}
-            sendChatMessage={sendDashboardMessage}
           />}
           {view === 'database' && <DatabaseView workspacePath={workspacePath} />}
           {view === 'browser' && <WorkBrowserPanel tabId={tabId} workspacePath={workspacePath} />}

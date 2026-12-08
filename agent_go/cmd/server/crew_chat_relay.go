@@ -63,7 +63,7 @@ type crewChatCall struct {
 }
 
 // One rule on both sides for a tab id carried over the relay: the ids the app makes (8 characters of a UUID, or
-// "agent-"/"asuser-" plus one), never path characters.
+// "agent-" plus one), never path characters.
 var crewMacTabPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 func crewMacTabID(id string) bool { return crewMacTabPattern.MatchString(id) }

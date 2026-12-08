@@ -9,7 +9,7 @@
 import { getReportCosts, renderReportCosts } from './reportOperationalMetrics'
 import type { ReportActivityOptions, ReportTableOptions } from './reportComposition'
 import { renderReportActivity, renderReportTable } from './reportComposition'
-import type { ReportChatWidgetApi, ReportCostOptions, ReportDataApi } from './reportEmbedContext'
+import type { ReportCostOptions, ReportDataApi } from './reportEmbedContext'
 import { REPORT_OPEN_ATTR, REPORT_SRC_ATTR } from './reportMarkdownLinks'
 import { reportDaisyUiHead } from './reportDaisyUi'
 import { selectReportDocument } from '../reportDocuments'
@@ -90,15 +90,6 @@ export const REPORT_BOOTSTRAP = `<script>(function(){
   };
   // Actions must not be replayed from a render/initialization callback.
   api.uploadFile = function(){ return Promise.reject(new Error("Wait for the live dashboard before uploading a file.")); };
-  api.sendChatMessage = function(){
-    return Promise.reject(new Error('Dashboard chat is not ready. Try again after the dashboard loads.'));
-  };
-  api.chat = {
-    available: false,
-    mount: queueCall('chat.mount'),
-    open: function(){ return Promise.reject(new Error('Dashboard chat is not ready. Open it after the dashboard loads.')); },
-    close: function(){}
-  };
   var theme = 'light';
   try {
     var config = document.getElementById('aw-native-document-config') || document.getElementById('aw-document-config');
@@ -248,7 +239,6 @@ export interface ReportHostInstallOptions {
   title: string
   /** The live data API; null renders the HTML standalone with no window.report. */
   dataApi: ReportDataApi | null
-  chatApi?: ReportChatWidgetApi
   /** Element whose computed `--token` custom properties are the app palette
    * (the themed app root, or the frame itself in the app). */
   tokenSource: HTMLElement | null
@@ -484,12 +474,6 @@ export function installReportDocumentHost(document: Document, options: ReportHos
 
   win.report = {
     motion: reportMotionFor(doc, error => showReportError(String(error), 'report.motion')),
-    chat: options.chatApi ?? {
-      available: false,
-      mount: async () => { throw new Error('Chat widgets require an authenticated project dashboard. Preview does not open conversations.') },
-      open: async () => { throw new Error('Chat widgets require an authenticated project dashboard. Preview does not open conversations.') },
-      close: () => {},
-    },
     getCosts, renderCosts,
     renderTable,
     renderActivity,
@@ -511,7 +495,6 @@ export function installReportDocumentHost(document: Document, options: ReportHos
     updateField: dataApi.updateField,
     updateFields: dataApi.updateFields,
     run: dataApi.run,
-    sendChatMessage: dataApi.sendChatMessage,
     uploadFile: dataApi.uploadFile ?? (() => Promise.reject(new Error("Uploads are available in the signed-in live dashboard."))),
     theme: options.theme,
   }
@@ -550,16 +533,6 @@ export function installReportDocumentHost(document: Document, options: ReportHos
   win.__reportPendingCalls = []
   const replayed: Promise<unknown>[] = []
   pendingCalls.forEach(({ name, args, resolve, reject }) => {
-    if (name === 'chat.mount') {
-      const selector = args[0]
-      if (!options.chatApi || typeof selector !== 'string') {
-        reject(new Error('Chat widgets are unavailable or their container selector is invalid.'))
-      } else {
-        const settled = options.chatApi.mount(selector).then(resolve, reject)
-        replayed.push(settled)
-      }
-      return
-    }
     if (name === 'openFile') {
       try {
         dataApi.openFile(...(args as Parameters<typeof dataApi.openFile>))

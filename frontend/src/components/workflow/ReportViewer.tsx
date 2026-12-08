@@ -2,7 +2,7 @@
 // db/reports/. The shared toolbar selects the active document; each HTML file
 // tabs, sections, a sidebar, or a single scrolling page.
 
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { LayoutDashboard, Loader2, RefreshCw } from 'lucide-react'
 import { DashboardEmptyState } from './DashboardEmptyState'
 import api, { agentApi, getApiBaseUrl } from '../../services/api'
@@ -15,15 +15,12 @@ import {
 } from '../../utils/reportPreviewPreference'
 import ModalPortal from '../ui/ModalPortal'
 import { FilePreviewModal } from './reportWidgets/FilePreviewModal'
-import { ReportQuestionFrame } from './reportWidgets/ReportQuestionFrame'
-import { DashboardQuestionConversation, type DashboardQuestionCapability } from './reportWidgets/DashboardQuestionConversation'
+import { HtmlReportFrame } from './reportWidgets/HtmlWidgetFrame'
+import { DashboardPageFrame, type DashboardPageCapability } from './reportWidgets/DashboardPageFrame'
 import { ReportEmbedProvider, type ReportDataApi } from './reportWidgets/reportEmbedContext'
 import { createReportQuery } from './reportWidgets/reportQuery'
 import { isStreamableReportMediaPath } from './reportWidgets/reportMedia'
 import { allowedReportPath, normalizeReportSource, renderReportMarkdown, reportMarkdownBasePath } from './reportWidgets/reportMarkdown'
-import { useReportChat } from './reportWidgets/useReportChat'
-import { DashboardChatDialog } from './reportWidgets/DashboardChatDialog'
-import { ProjectAskPane } from './reportWidgets/ProjectAskPane'
 
 import { WORKFLOW_REPORT_REFRESH_EVENT } from './reportRefreshEvent'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
@@ -42,10 +39,10 @@ type ReportDocument = {
   path: string
   label: string
   html?: string
-  questions?: { resourceId: string; revision: string; projectId: string; workspacePath: string; capability: DashboardQuestionCapability; product: string }
+  /** A published dashboard's server identity, for its function buttons. */
+  published?: { resourceId: string; capability: DashboardPageCapability; product: string }
 }
 
-const DashboardChatArea = lazy(() => import('../ChatArea'))
 const otherWorkspacePrefix = 'workspace:'
 
 interface ReportViewerProps {
@@ -64,12 +61,8 @@ interface ReportViewProps {
   documentPath?: string
   emptyDescription?: string
   emptyAction?: React.ReactNode
-  sendChatMessage?: ReportDataApi['sendChatMessage']
-  /** Standalone viewing links have no project chat destination. */
-  allowContentQuestions?: boolean
-  dashboardConversation?: boolean
-  /** Standalone Crew links keep the caller's native chat beside the UI. */
-  crewConversationPane?: boolean
+  /** Open managed dashboards as their published page, with function buttons (dashboards have no chat, #6414). */
+  publishedView?: boolean
   /** Standalone dashboard pages show the dashboard alone, without the app's help, refresh and close buttons. */
   hideToolbar?: boolean
   /** Extra header buttons, before Refresh (the left-menu dashboard page's Open in browser). */
@@ -104,13 +97,7 @@ function reportRunError(error: unknown): string {
   return error instanceof Error ? error.message : 'Script failed.'
 }
 
-function useReportDataApi(workspacePath: string, sendChatMessage: ReportDataApi['sendChatMessage']): ReportDataApi {
-  // Parents often pass sendChatMessage as an inline arrow, a new function on
-  // every render (e.g. each keystroke in the chat input). A new data API makes
-  // the report re-dispatch report:data and re-run its live scripts, so the
-  // callback is read through a ref and never changes the API's identity.
-  const sendChatMessageRef = useRef(sendChatMessage)
-  sendChatMessageRef.current = sendChatMessage
+function useReportDataApi(workspacePath: string): ReportDataApi {
   return useMemo(() => {
     const getText = async (path: string): Promise<string | null> => {
       const allowed = allowedReportPath(path)
@@ -148,7 +135,6 @@ function useReportDataApi(workspacePath: string, sendChatMessage: ReportDataApi[
       },
 
       getCosts: (options) => agentApi.getCosts(workspacePath, { ...options, view: 'summary' }),
-      sendChatMessage: (...args: Parameters<ReportDataApi['sendChatMessage']>) => sendChatMessageRef.current(...args),
       query: createReportQuery(workspacePath, async body => {
         const response = await api.post('/api/workflow/report-preview/query', body)
         return response.data
@@ -213,20 +199,20 @@ function useReportDataApi(workspacePath: string, sendChatMessage: ReportDataApi[
   }, [workspacePath])
 }
 
-async function loadReportDocument(workspacePath: string, documentPath = 'db/reports/index.html', dashboardConversation = false): Promise<ReportDocument | null> {
+async function loadReportDocument(workspacePath: string, documentPath = 'db/reports/index.html', publishedView = false): Promise<ReportDocument | null> {
   let allowedDocumentPath = allowedReportPath(documentPath)
   if (!allowedDocumentPath) return null
-  let questions: ReportDocument['questions']
+  let published: ReportDocument['published']
   let liveHTML: string | undefined
   // An explicit immutable revision is resolved by the server, including its
-  // current draft permission check. Current publication links keep their Ask widgets.
+  // current draft permission check.
   const explicitRevision = /^db\/reports\/managed\/[^/]+\/[a-f0-9]{64}\//.test(allowedDocumentPath)
-  if (dashboardConversation && allowedDocumentPath.startsWith('db/reports/managed/')) {
+  if (publishedView && allowedDocumentPath.startsWith('db/reports/managed/')) {
     const slug = allowedDocumentPath.split('/')[3]
     const { data: discovery } = await api.post<{ resource_id?: string; dashboard?: { published_revision?: string } }>('/api/dashboards', { workspace: workspacePath, action: 'get', dashboard_id: slug })
     const currentPublication = discovery.dashboard?.published_revision
     if (discovery.resource_id && (!explicitRevision || allowedDocumentPath.startsWith(`db/reports/managed/${slug}/${currentPublication}/`))) {
-      const { data: view } = await api.get<{ resource_id: string; project_id: string; product: string; dashboard: { published_revision: string }; capability: DashboardQuestionCapability; live_page?: { document_path: string; html: string } }>(`/api/dashboards/${encodeURIComponent(discovery.resource_id)}`)
+      const { data: view } = await api.get<{ resource_id: string; product: string; dashboard: { published_revision: string }; capability: DashboardPageCapability; live_page?: { document_path: string; html: string } }>(`/api/dashboards/${encodeURIComponent(discovery.resource_id)}`)
       // Authored pages keep their captured publication. The server may supply
       // current HTML for its untouched automatic page on the stable URL.
       if (view.live_page && allowedDocumentPath === view.live_page.document_path) {
@@ -235,10 +221,10 @@ async function loadReportDocument(workspacePath: string, documentPath = 'db/repo
       } else if (!explicitRevision) {
         allowedDocumentPath = `db/reports/managed/${slug}/${view.dashboard.published_revision}/index.html`
       }
-      questions = { resourceId: view.resource_id, revision: view.dashboard.published_revision, projectId: view.project_id, workspacePath, capability: view.capability, product: view.product }
+      published = { resourceId: view.resource_id, capability: view.capability, product: view.product }
     }
   }
-  if (!questions && allowedDocumentPath.startsWith('db/reports/managed/')) {
+  if (!published && allowedDocumentPath.startsWith('db/reports/managed/')) {
     const { data } = await api.post<{ resolved_path: string }>('/api/dashboards', { workspace: workspacePath, action: 'resolve', document_path: allowedDocumentPath })
     allowedDocumentPath = data.resolved_path
   }
@@ -246,10 +232,10 @@ async function loadReportDocument(workspacePath: string, documentPath = 'db/repo
   const html = liveHTML ?? await readWorkspaceText(normalizeSource(workspacePath), allowedDocumentPath)
   if (html == null) return null
   const title = html.match(/<title[^>]*>\s*([^<]+?)\s*<\/title>/i)?.[1]?.trim()
-  return { path, html, label: title || 'Dashboard', questions }
+  return { path, html, label: title || 'Dashboard', published }
 }
 
-function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, emptyDescription, emptyAction, sendChatMessage, hideToolbar = false, headerActions, allowContentQuestions = true, dashboardConversation = false, crewConversationPane = false, workspaceName, otherWorkspaces, onOpenWorkspace }: ReportViewProps) {
+function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, emptyDescription, emptyAction, hideToolbar = false, headerActions, publishedView = false, workspaceName, otherWorkspaces, onOpenWorkspace }: ReportViewProps) {
   const [report, setReport] = useState<ReportDocument | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -262,8 +248,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
     ? { value: viewTarget.target, token: viewTarget.token }
     : undefined, [viewTarget])
   const [previewPreference, setPreviewPreference] = useState<ReportPreviewDevice>(() => readReportPreviewPreference(workspacePath))
-  const reportChat = useReportChat(workspacePath)
-  const dataApi = useReportDataApi(workspacePath, sendChatMessage ?? reportChat.request)
+  const dataApi = useReportDataApi(workspacePath)
   const selectedDocumentPath = useSelectedReportDocument(workspacePath, documentPath)
 
   const refresh = useCallback(() => setRefreshNonce(value => value + 1), [])
@@ -298,7 +283,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
         if (cancelled) return null
         if (documents.documents.length && !documents.documents.some(document => document.path === path)) path = documents.defaultPath
       }
-      const next = await loadReportDocument(workspacePath, path, dashboardConversation)
+      const next = await loadReportDocument(workspacePath, path, publishedView)
       if (cancelled) return null
       setCatalog(documents ? { ...documents, workspacePath, activePath: path } : null)
       const named = documents?.documents.find(document => document.path === path)
@@ -311,7 +296,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
       if (!cancelled) setError(reason instanceof Error ? reason.message : 'Failed to load report.')
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [refreshNonce, selectedDocumentPath, workspacePath, dashboardConversation, documentPath])
+  }, [refreshNonce, selectedDocumentPath, workspacePath, publishedView, documentPath])
 
   useEffect(() => {
     debugReportView('mounted', { workspacePath })
@@ -319,8 +304,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   }, [workspacePath])
 
   const currentCatalog = catalog?.workspacePath === workspacePath ? catalog : null
-  const emptyChat = crewConversationPane && !loading && !error && !report
-  const dashboardTitle = emptyChat ? 'Chat' : !loading && !error && report ? report.label : 'Dashboard'
+  const dashboardTitle = !loading && !error && report ? report.label : 'Dashboard'
   const others = onOpenWorkspace ? otherWorkspaces ?? [] : []
   const ownOptions = currentCatalog?.documents.map(document => <option key={document.path} value={document.path}>{reportDocumentLabel(document, currentCatalog.documents)}</option>)
   const title = !documentPath && currentCatalog && (currentCatalog.documents.length > 1 || (others.length > 0 && currentCatalog.documents.length > 0))
@@ -333,7 +317,6 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
     : dashboardTitle
   const previewMode = focusTier || previewPreference
   const shellClass = previewMode === 'mobile' ? 'mx-auto w-full max-w-[480px] p-1.5' : 'w-full max-w-full'
-  const conversationPane = emptyChat || (crewConversationPane && report?.questions?.product === 'crew' && report.questions.capability.can_ask)
   const runtime = useMemo(() => ({ data: dataApi }), [dataApi])
 
   return (
@@ -341,7 +324,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
         {!hideToolbar && <WorkspaceViewHeader icon={LayoutDashboard} title={title} actions={<>
           {/* Share is the main action on a page people pass around (PLAT-750): the link and who can open it. */}
-          {report && !dashboardConversation && <ShareDashboardButton workspacePath={workspacePath} documentPath={report.path} />}
+          {report && !publishedView && <ShareDashboardButton workspacePath={workspacePath} documentPath={report.path} />}
           {headerActions}
           <button type="button" onClick={refresh} aria-label="Refresh dashboard" title="Refresh dashboard" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">
             <RefreshCw className="h-3.5 w-3.5" />
@@ -353,23 +336,21 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
           tabIndex={0}
           aria-label="Dashboard content"
           data-report-viewport
-          className={`min-h-0 flex-1 overscroll-y-contain ${conversationPane ? 'flex flex-col overflow-hidden' : 'overflow-y-auto'} ${!loading && !error && !report && !emptyChat ? 'flex flex-col' : ''}`}
+          className={`min-h-0 flex-1 overflow-y-auto overscroll-y-contain ${!loading && !error && !report ? 'flex flex-col' : ''}`}
         >
-          <div className={`${conversationPane ? 'flex min-h-0 w-full flex-1 flex-col' : shellClass} ${!loading && !error && !report && !emptyChat ? 'flex flex-1 items-center justify-center' : ''}`}>
+          <div className={`${shellClass} ${!loading && !error && !report ? 'flex flex-1 items-center justify-center' : ''}`}>
             {loading && !report && <div className="flex min-h-64 items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading dashboard…</div>}
             {error && <div className="m-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">Failed to load report: {error}</div>}
 
-            {emptyChat && <ProjectAskPane key={workspacePath} workspacePath={workspacePath} />}
-            {!loading && !error && !report && !emptyChat && (
+            {!loading && !error && !report && (
               <DashboardEmptyState description={emptyDescription} action={emptyAction} onRefresh={refresh} />
             )}
             {!loading && report && !report.html && <div className="m-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">Could not read {report.label}.</div>}
-            {report?.html && (report.questions
-              ? <DashboardQuestionConversation key={report.questions.resourceId} {...report.questions} conversationPane={conversationPane} sendChatMessage={sendChatMessage} html={report.html} title={report.label} documentPath={report.path} autoHeight refreshToken={refreshNonce} focusTarget={reportFocus} className="block w-full border-0" />
-              : <ReportQuestionFrame key={report.path} html={report.html} title={report.label} documentPath={report.path} allowQuestions={allowContentQuestions} autoHeight refreshToken={refreshNonce} focusTarget={reportFocus} className="block w-full border-0" />)}
+            {report?.html && (report.published
+              ? <DashboardPageFrame key={report.published.resourceId} {...report.published} html={report.html} title={report.label} autoHeight refreshToken={refreshNonce} focusTarget={reportFocus} className="block w-full border-0" />
+              : <HtmlReportFrame key={report.path} html={report.html} title={report.label} autoHeight refreshToken={refreshNonce} focusTarget={reportFocus} className="block w-full border-0" />)}
           </div>
         </div>
-        {reportChat.tabId && !report?.questions && <DashboardChatDialog onClose={reportChat.close}><Suspense fallback={<p>Opening chat…</p>}><DashboardChatArea tabId={reportChat.tabId} compact hideHeader previousChatsWorkspacePath={workspacePath} landingContent={<div />} composerPlaceholder="Ask a question…" /></Suspense></DashboardChatDialog>}
         <FilePreviewModal />
       </div>
     </ReportEmbedProvider>
@@ -384,7 +365,7 @@ export function ReportViewer({ workspacePath, isOpen, onClose }: ReportViewerPro
     <ModalPortal>
       <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 px-2 py-3 backdrop-blur-sm sm:px-4 sm:py-6" onClick={onClose}>
         <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-border/70 bg-background shadow-[0_24px_80px_rgba(0,0,0,0.45)] sm:max-h-[90vh] sm:rounded-2xl" onClick={event => event.stopPropagation()}>
-          <ReportView workspacePath={workspacePath} onClose={onClose} dashboardConversation />
+          <ReportView workspacePath={workspacePath} onClose={onClose} publishedView />
         </div>
       </div>
     </ModalPortal>

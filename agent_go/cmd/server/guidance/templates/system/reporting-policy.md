@@ -53,10 +53,9 @@ runtime; a dashboard edit does not authorize workflow source or execution change
   Dashboard can run a script from `code/` on each load or Refresh with
   `window.report.run(path, args)` — see "Live data from a script" below.
   Prefer `db/` for anything a run already stores.
-- A user action button can offer a contextual workflow-agent request through
-  `window.report.sendChatMessage`. The app sends it directly to an existing automation chat,
-  creating one only if none exists. For Dashboard-owned approvals, save first and then offer the request;
-  see "Sending a Dashboard request to the workflow agent" below.
+- Dashboards have no chat: no Ask button, chat panel, "ask about this" menu or
+  `window.report.sendChatMessage`. People ask in the project's own chat. An
+  action started from the page is a function button (below).
 - A markdown file under `db/` renders inline with
   `el.innerHTML = await window.report.getHtml('db/notes/brief.md')`; a
   markdown string from a query row with `window.report.renderMarkdown(text)`.
@@ -118,66 +117,18 @@ runtime; a dashboard edit does not authorize workflow source or execution change
   route as clean, or copy a workflow total into each route. No extra plan step
   or workflow-owned activity table is needed.
 
-## Optional native chat widgets
+## No chat on dashboards
 
-In a managed project or workflow<!-- product:relays --> or Flow<!-- /product --> dashboard, the designer may add an open
-chat panel, a button, or both. Choose the placement, size, label, visibility and
-responsive layout in the dashboard's HTML/CSS. There is no required sidebar.
-For example (dimensions are only an example):
-
-```html
-<section id="questions" data-report-chat-panel style="height:420px"></section>
-<button data-report-chat-button data-report-chat-target="#questions">Ask</button>
-```
-
-Give panel containers a nonzero width and height. The host renders native chat
-above that rectangle and follows scrolling, resizing and visibility. Keep the
-container empty; author help text or other controls outside it. To start closed,
-add `data-report-chat-state="closed"`. A button without `data-report-chat-target`
-opens a native chat dialog. Button text and its location are the designer's choice.
-
-After the runtime is ready, `window.report.chat` exposes only:
-
-- `available`: whether this dashboard can open native project Ask.
-- `mount('#questions')`: register an existing div/section as a panel.
-- `open('#questions')`: open that panel; omit the selector to use the first
-  panel, or a dialog if there is no panel.
-- `close('#questions')`: hide that panel; without a selector, close the dialog
-  and the first panel.
-
-Call these from `window.report.ready` or an explicit button action and catch
-rejections. Do not repeatedly open chat on data refresh. Opening/mounting only
-opens the conversation; it never submits a question. The person types and sends
-through the native composer. There is no widget `send`/`ask(text)` method.
-Selectors resolve within this dashboard, and callers cannot choose another
-project, account or chat. Native Ask rechecks current project access and uses
-the signed-in person's existing conversation on both app dashboards and shared
-published links. Right-click Ask about a value still requires explicit Submit
-and captures the selected value and dashboard publication.
-
-Style a panel with optional attributes on its container: `data-report-chat-palette`
-(`anthropic`, `warm`, `cool` or `brand`, the app's report themes; they follow the
-app's light or dark mode), `data-report-chat-radius` (for example `6px` or
-`0.75rem`) and `data-report-chat-vars`, a JSON object of colours (`#rrggbb` or
-`H S% L%`) for `background`, `foreground`, `card`, `primary`, `primary-foreground`,
-`muted`, `muted-foreground`, `accent`, `border`, `input` and `ring`. Other
-properties and invalid values are ignored. The panel's size and position remain
-yours, in the dashboard's CSS.
+Dashboards and Artifacts are pages for everyone. They have no chat: no Ask
+button, chat panel or "ask about this" menu, and `window.report.chat` and
+`window.report.sendChatMessage` do not exist. People ask in the project's own
+chat. Function buttons stay (see "Function buttons" below).
 
 Set the look once for the whole dashboard in its own CSS: define `--report-background`,
 `--report-foreground`, `--report-primary`, `--report-border`, `--report-muted` (colours as
-`#rrggbb`, `rgb(...)` or `H S% L%`) and `--report-radius` on `:root`; the chat and the
-function form follow them, and the per-panel attributes above override them. Set `--report-mode: light` (or `dark`) on `:root`, or `data-report-chat-theme="light"` on a
-panel, to make the chat light or dark whatever the app's own mode is. Add
-`data-report-chat-fit="viewport"` to a panel to keep it inside the visible window so its
-composer never sits below the fold.
-
-Project includes projects formerly called Code. Both use these same widgets and
-the signed-in person’s existing project conversation; Run access stays in Run
-mode. Keep the project identity returned by discovery; do not convert it to
-another origin. Preview has no conversation: `chat.available` is false. Check
-availability before calling widget controls. These widgets require the managed dashboard
-viewer; loose HTML documents do not acquire native chat through markup alone.
+`#rrggbb`, `rgb(...)` or `H S% L%`) and `--report-radius` on `:root`; the function
+form follows them. Set `--report-mode: light` (or `dark`) on `:root` to make the
+form light or dark whatever the app's own mode is.
 
 ### Responding to `report:focus` (tabbed Dashboards)
 
@@ -248,8 +199,8 @@ either function, and no declaration step is needed first:
   objects/arrays.
 
 Dashboard-owned approval buttons are supported: update an existing business row
-(an email's `status`, an audit finding's approval), then optionally offer a
-scoped agent request using `sendChatMessage` below.
+(an email's `status`, an audit finding's approval). A later run or a function
+button acts on the saved approval.
 
 ### Live data from a script: `window.report.run`
 
@@ -331,63 +282,6 @@ Test the script before wiring it: run it once from the shell with
 `dashboard action=validate` and `dashboard action=preview` (the preview runs the script
 for real).
 
-### Sending a Dashboard request to the workflow agent
-
-When choosing between a business approval, a blocking checkpoint, and an agent
-request, read
-`read_skill(skills=[{"name":"builder-reference","path":"references/human-in-the-loop.md"}])`.
-The API details below implement the Dashboard-to-chat pattern.
-
-`await window.report.sendChatMessage(message, { requestId })` sends directly
-from the Dashboard action, without a second popup or chat-choice step. The app
-uses the workflow-scoped chat queue: reuse an interactive chat,
-queue behind its running foreground turn, or create a chat if none exists.
-Scheduled/view-only/bot tabs are excluded. This sends a conversational request;
-it does not directly execute a route or trigger the scheduler.
-
-Call this only from a user action handler. Never call it from `ready`, render,
-polling, or refresh handlers. It is unavailable in `dashboard action=preview`. Before the
-host initializes, it rejects instead of queuing a request to replay on load.
-The host supplies the workspace; Dashboards cannot choose another workspace.
-Messages must be non-empty and at most 12,000 characters.
-
-For an existing Dashboard-owned approval, await the DB commit before offering the
-action request. Include the exact row/proposal version and the intended route
-or consumer step. Ask the agent to re-read the current approval, skip work
-already applied, and act only on that item. Do not use a generic “run workflow”
-message when it would repeat collection/audit or another approval gate.
-
-```js
-// In a user click handler, with the button disabled until finally.
-await window.report.updateField('audit_findings', row.id, 'status', 'approved');
-showStatus('Approval saved. Sending action request…');
-const result = await window.report.sendChatMessage(
-  `Apply only approved audit_findings row ${row.id}, proposal version ${row.proposal_version}. ` +
-  `Re-read its current approval and proposed fix from the database; skip it if already applied. ` +
-  `Use the existing remediation route for this item, then verify and refresh the Dashboard.`,
-  { requestId: `finding:${row.id}:${row.proposal_version}:apply` }
-);
-showStatus(result.queuedBehindRunningTurn
-  ? 'Request queued behind the current chat turn.'
-  : 'Request queued in chat.');
-```
-
-Use real schema fields/versions and actual route or step IDs, never copy
-placeholder names into a workflow that lacks them. The successful result is
-`{ status: 'queued', tabId, reused,
-queuedBehindRunningTurn }`. Queued is not proof that work started or completed;
-show applied/verified outcomes only from fresh execution evidence.
-
-The approval write and chat enqueue are separate operations. A failed enqueue
-does not undo the saved approval (a later scheduled consumer can still read it).
-On failure, keep that approval visible and offer **Send action request** again
-without rewriting it. Catch errors locally and re-enable the
-button in `finally`. Repeated clicks while sending share one request;
-an optional stable `requestId` (max 200 characters) reuses a successful receipt
-for the same message in the current Dashboard view (up to 100 receipts). Reloads,
-different views, and later sessions still require the consumer's durable
-already-applied check. This API does not provide atomic approval-and-execution.
-
 ### Referenced files must live under `db/`
 
 A Dashboard may only reference paths under `db/`. That is the durable store the
@@ -416,8 +310,7 @@ workflow behavior or evaluation. Run mode never authors Dashboard pages; it only
 produces the durable data those pages read.
 
 A Dashboard can expose its own business approval buttons using `updateField`/`updateFields`
-and hand a specific request to the workflow agent using `sendChatMessage`.
-See "Writing back" and "Sending a Dashboard request" above.
+and function buttons for published functions. See "Writing back" above.
 
 For typed route rows, `summary_text` contains only the shared lead; `message`
 remains the complete rendered digest for older Dashboards. Render the lead plus
@@ -517,11 +410,9 @@ the person's click and Run. The function must be one the signed-in person can
 already use in this project (the owner's published functions); a button naming
 anything else shows that it is unavailable. Button text, placement and styling
 are the designer's choice. Both project project origins and workflow dashboards
-support these buttons. The chat’s `/` menu lists the same published functions.
+support these buttons.
 Current project access and each function’s allowed people are checked by the
 server when called.
 
-
-Dashboard `sendChatMessage(message, {requestId})` uses the current person's normal project chat, including standalone links and shared recipients. It does not select a workflow Builder tab by a path. A queued receipt is acceptance, not a finished action: show progress/results from the existing chat, function call or data refresh. Ask widgets and direct message buttons use the same conversation. Keep placement and appearance in the designer's control.
 
 An Action button uses the current callable definition and declared input contract. A draft dashboard is not a new publication or an access grant; current sharing/function checks still decide who can call. Use the returned function catalog rather than inventing another runner.

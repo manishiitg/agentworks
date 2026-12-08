@@ -76,7 +76,6 @@ queue, and restores a stuck session. Callers are one-liners:
 |---|---|
 | Ask AI buttons (everywhere) | `AskAIButton.tsx` |
 | Crew views | `WorkWorkspacePane.tsx` (adds the project id, same function) |
-| Reports dashboard widgets | `reportWidgets/useReportChat.ts` |
 | Human decisions (Report) | `utils/reportHumanInputChat.ts` |
 | Capabilities panel | `WorkflowCapabilitiesPanel.tsx` |
 

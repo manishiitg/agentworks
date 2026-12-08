@@ -10,7 +10,7 @@ import (
 )
 
 // /btw side questions. The person asks something on the side while a chat may still be working. The server forks the
-// chat into a hidden copy (a btw- key, hidden from the tab strip and agent lists like a user-view chat) and runs one
+// chat into a hidden copy (a btw- key, hidden from the tab strip and agent lists) and runs one
 // read-only turn there. The source chat never sees the question. The app shows the answer above the message box;
 // "Open as tab" forks the copy into a normal chat under the source, and Dismiss removes the copy.
 

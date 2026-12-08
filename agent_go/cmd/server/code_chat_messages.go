@@ -121,7 +121,7 @@ func (api *StreamingAPI) codeChatsFor(ctx context.Context, userID, sessionID, wo
 		if record.SessionID == sessionID && tab.OwnerID == userID {
 			project.Self, found = chat, true
 		}
-		// A dashboard user-view chat can be the caller, but it is not another agent to list (PLAT-750).
+		// A /btw or /review copy can be the caller, but it is not another agent to list.
 		if hiddenFromTabStrip(record.ConversationKey) {
 			continue
 		}

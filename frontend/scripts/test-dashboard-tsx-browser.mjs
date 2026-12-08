@@ -89,7 +89,6 @@ try {
   assert.deepEqual([reads, queries, runs], [1, 1, 1])
   await frame.getByRole('button', { name: 'Details', exact: true }).click()
   await frame.getByText('Recorded details', { exact: true }).waitFor()
-  assert.equal(await frame.getByRole('button', { name: 'Ask', exact: true }).count(), 0)
   assert.equal(await frame.locator('.dashboard-stat').count(), 1)
   await frame.locator('.recharts-line-curve').waitFor()
   assert.equal(await frame.locator('table').count(), 2)
@@ -102,19 +101,6 @@ try {
   await page.evaluate(() => window.__reportPreview.setWidth(390))
   assert.equal(await frame.evaluate(() => document.documentElement.scrollWidth <= 392), true)
   await page.screenshot({ path: path.join(output, 'tsx-mobile.png'), fullPage: true })
-  // Rebind the real runtime to shared/owner presentation; no actual chat call.
-  await frame.evaluate(async () => {
-    window.__askOpened = 0
-    window.report.chat = { available: true, open: async () => { window.__askOpened++ }, close() {}, mount: async () => {} }
-    await Promise.all(window.__reportQueuedCallbacks.map(callback => window.__runReportCallback(callback)))
-  })
-  await frame.getByRole('button', { name: 'Ask', exact: true }).click()
-  assert.equal(await frame.evaluate(() => window.__askOpened), 1, 'shared Ask opened more than once')
-  await frame.evaluate(async () => {
-    window.report.chat.available = false
-    await Promise.all(window.__reportQueuedCallbacks.map(callback => window.__runReportCallback(callback)))
-  })
-  assert.equal(await frame.getByRole('button', { name: 'Ask', exact: true }).count(), 0)
   assert.deepEqual(errors, [])
   // The exact same source waits for data in export and surfaces real failures.
   await page.goto(previewURL + '&export=1')
