@@ -249,7 +249,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=tab_create tab=%s conversation=%s request=%s", project, call.Tab, conversation.ConversationID, call.ID)
 		}
 	}
-	pairOp := call.Operation == "pair_send" || call.Operation == "pair_queue" || call.Operation == "pair_cancel_queued" || call.Operation == "pair_answer" || call.Operation == "pair_stop" || call.Operation == "pair_skills"
+	pairOp := call.Operation == "pair_send" || call.Operation == "pair_queue" || call.Operation == "pair_cancel_queued" || call.Operation == "pair_answer" || call.Operation == "pair_stop" || call.Operation == "pair_skills" || call.Operation == "pair_tasks" || call.Operation == "pair_stop_task"
 	if call.Operation != "resolve" && !(pairOp && call.ConversationID == "") && call.ConversationID != conversation.ConversationID {
 		return fail(409, "The main chat changed on your Mac. Reopen this project to continue it.")
 	}
@@ -265,6 +265,23 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			call.Operation = map[string]string{"pair_answer": "answer", "pair_stop": "cancel", "pair_skills": "skills"}[call.Operation]
 		}
 		switch call.Operation {
+		case "pair_tasks":
+			// The chat's running sub-agents and background commands for a teammate pairing on it (#6280).
+			data, _ := json.Marshal(map[string]any{"items": api.sessionBackgroundWork(conversation.SessionID)})
+			return crewChatResult{ID: call.ID, Status: http.StatusOK, Body: data}
+		case "pair_stop_task":
+			// Anyone pairing may stop one of them, as this chat's own background-work Stop (#6280).
+			task := strings.TrimSpace(call.Message)
+			if task == "" || len(task) > crewPairTaskIDMaxBytes {
+				return fail(400, "Choose a running task to stop.")
+			}
+			if !api.stopSessionBackgroundWorkItem(conversation.SessionID, task) {
+				log.Printf("[CREW_CHAT_RELAY] local project=%s operation=pair_stop_task sender=%s session=%s task=%s outcome=refused reason=not_running", project, call.Caller, conversation.SessionID, task)
+				return fail(404, "This task has already finished.")
+			}
+			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=pair_stop_task sender=%s session=%s task=%s outcome=stopped", project, call.Caller, conversation.SessionID, task)
+			data, _ := json.Marshal(map[string]any{"stopped": true, "id": task})
+			return crewChatResult{ID: call.ID, Status: http.StatusOK, Body: data}
 		case "pair_queue":
 			data, _ := json.Marshal(map[string]any{"messages": api.crewPairQueuedMessages(ctx, claims.UserID, conversation.SessionID, call.Caller)})
 			return crewChatResult{ID: call.ID, Status: http.StatusOK, Body: data}

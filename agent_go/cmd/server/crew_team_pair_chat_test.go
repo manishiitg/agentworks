@@ -139,6 +139,27 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 	if rec := pairAction("priya", `{"agent_id":"team-agent-pair","action":"stop"}`); rec.Code != http.StatusConflict {
 		t.Fatalf("expected pairing teammate admitted to stop, got %d %s", rec.Code, rec.Body.String())
 	}
+	// Running sub-agents and background commands (#6280): stopping one and reading the list use the same admission, and
+	// the list never offers the teammate the owner's remove (×) or a sub-agent's own conversation.
+	if rec := pairAction("priya", `{"agent_id":"team-agent-full","action":"stop_task","task":"claude-task:t1"}`); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "pair_ended_shared") {
+		t.Fatalf("expected reader without Pair refused task stop, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := pairAction("priya", `{"agent_id":"team-agent-pair","action":"stop_task","task":"claude-task:t1"}`); rec.Code != http.StatusConflict {
+		t.Fatalf("expected pairing teammate admitted to stop a task, got %d %s", rec.Code, rec.Body.String())
+	}
+	pairTasks := func(uid, agent string) *httptest.ResponseRecorder {
+		r := reqAs(uid, uid, false)
+		r = mux.SetURLVars(httptest.NewRequest(http.MethodGet, "/api/crew-teams/pair-proj/pair-tasks?agent_id="+agent, nil).WithContext(r.Context()), map[string]string{"project": "pair-proj"})
+		rec := httptest.NewRecorder()
+		(&StreamingAPI{}).handleCrewTeamPairTasks(rec, r)
+		return rec
+	}
+	if rec := pairTasks("priya", "team-agent-full"); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected reader without Pair refused the task list, got %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := pairTasks("priya", "team-agent-pair"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items":[]`) || !strings.Contains(rec.Body.String(), `"can_dismiss":false`) || !strings.Contains(rec.Body.String(), `"can_open_conversation":false`) {
+		t.Fatalf("expected pairing teammate to read the task list without remove or open, got %d %s", rec.Code, rec.Body.String())
+	}
 	// Owner-only slash commands refused.
 	if !crewPairChatOwnerOnlySlash("/compact") || !crewPairChatOwnerOnlySlash("/model sonnet") || crewPairChatOwnerOnlySlash("check /api/orders") {
 		t.Fatal("owner-only slash command filter mismatch")

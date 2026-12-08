@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { SubagentChatPanel } from './SubagentChatPanel'
 import { useChatDisplayStore } from '../../stores/useChatDisplayStore'
+import { useChatStore } from '../../stores/useChatStore'
 
 const instant = (value: unknown): number | undefined => {
   if (typeof value !== 'string' || value.startsWith('0001-')) return undefined
@@ -61,6 +62,9 @@ export function backgroundTaskLine(record: Record<string, unknown>, now: number)
 // formats elapsed time; it never ends a task or assigns a parent's tokens.
 export function NativeBackgroundTaskLine({ record, sessionId }: { record: Record<string, unknown>; sessionId?: string }) {
   const showTools = useChatDisplayStore(state => state.showTools)
+  // A subagent's own conversation is read by the chat's own person only (the subagent route); in someone else's chat
+  // (watching or pairing, the server's can_write=false) the line stays plain text (#6280).
+  const othersChat = useChatStore(state => !!sessionId && Object.values(state.chatTabs).some(tab => tab.sessionId === sessionId && tab.metadata?.agentProfileTabCanWrite === false))
   const [open, setOpen] = useState(false)
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -78,7 +82,7 @@ export function NativeBackgroundTaskLine({ record, sessionId }: { record: Record
   const title = command && showTools ? command : (record.kind === 'helper' || showTools) && typeof record.name === 'string' ? record.name : undefined
   // A Claude subagent's row opens its own conversation beside the chat (#3132).
   const toolCallId = typeof record.tool_id === 'string' ? record.tool_id.trim() : ''
-  if (sessionId && toolCallId && record.kind === 'helper' && record.provider === 'claude-code') return <>
+  if (sessionId && toolCallId && !othersChat && record.kind === 'helper' && record.provider === 'claude-code') return <>
     <button type="button" data-testid="native-background-task-line" data-background-agent-id={String(record.work_id)} onClick={() => setOpen(true)} title={title ? `${title} · open its conversation` : 'Open its conversation'}
       className="my-1 flex items-center gap-2 rounded text-left text-xs text-muted-foreground hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       {dot}<span>{line}</span>

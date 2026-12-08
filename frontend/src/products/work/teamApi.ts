@@ -3,7 +3,7 @@ import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { isLocalDeployment } from '../productSurfaceConfig'
 import { useCallback, useEffect, useState } from 'react'
 import api, { getAuthToken, getDesktopApiBaseUrl, getLocalApiBaseUrl } from '../../services/api'
-import type { AgentProfileSideChat } from '../../services/api-types'
+import type { AgentProfileSideChat, SessionBackgroundWorkItem } from '../../services/api-types'
 import { desktopRequest } from '../../services/desktopConnections'
 import { liveFeed } from '../../services/liveFeed'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
@@ -726,6 +726,15 @@ export function crewPairAction(target: TeamTarget, agentId: string, action: 'ans
 /** Queued messages for a Chat together session (#4863); only the sender's own unstarted rows have can_cancel=true. */
 export function crewPairQueue(target: TeamTarget, agentId: string): Promise<{ messages: PairQueuedMessage[] }> {
   return teamRequest<{ messages: PairQueuedMessage[] }>({ project: target.project, connection: target.connection }, `/pair-queue?agent_id=${encodeURIComponent(agentId)}`)
+}
+/** The paired chat's running sub-agents and background commands, as the server lets the teammate see and use them (#6280). */
+export type PairTasks = { items: SessionBackgroundWorkItem[]; can_dismiss: boolean; can_open_conversation: boolean }
+export function crewPairTasks(target: TeamTarget, agentId: string): Promise<PairTasks> {
+  return teamRequest<PairTasks>({ project: target.project, connection: target.connection }, `/pair-tasks?agent_id=${encodeURIComponent(agentId)}`)
+}
+/** Stop one running sub-agent or background command of the paired chat; it runs as the chat's own Stop (#6280). */
+export function crewPairStopTask(target: TeamTarget, agentId: string, task: string): Promise<unknown> {
+  return teamRequest<unknown>({ project: target.project, connection: target.connection }, '/pair-action', 'POST', { agent_id: agentId, action: 'stop_task', task })
 }
 /** Cancel one of your own unstarted queued messages in a Chat together session (#4863). */
 export function crewPairCancelQueued(target: TeamTarget, agentId: string, messageId: string): Promise<{ cancelled: boolean }> {
