@@ -2783,7 +2783,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     textareaRef.current?.focus()
     console.info('[CHAT_UPLOAD] starting upload', { count: files.length, target: uploadTargetFolder })
     const conversationKey = activeTab?.metadata?.agentProfileConversationKey
-    const batch = agentProfileId === 'work' && uploadProject && uploadSessionId && conversationKey
+    const isMacRelayedSession = Boolean(uploadSessionId?.startsWith('paired-mac-'))
+    const batch = agentProfileId === 'work' && uploadProject && uploadSessionId && conversationKey && !isMacRelayedSession
       ? { tabId: activeTabId, sessionId: uploadSessionId, pending: [] as { hash: string; name: string }[], submitted: false, completedFiles: [] as { name: string; path: string; type: 'file'; admittedAttachment?: { hash: string; name: string } }[] }
       : null
     pendingUploadBatchRef.current = batch
@@ -2793,6 +2794,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         prepared = await Promise.all(files.map(file => agentApi.prepareCrewChatFile(file, uploadProject!, { sessionId: batch.sessionId, conversationKey: conversationKey! })))
         batch.pending = prepared.map(file => file.attachment)
         if (stillOwnsUpload()) setUploadingFiles({ tabId: activeTabId, files, canSend: true })
+      } catch (error) {
+        setIsUploadingFiles(false); setUploadingFiles(null)
+        addToast(error instanceof Error ? error.message : 'The attachment could not be prepared. Attach it again.', 'error')
+        return
+      }
+    } else if (isMacRelayedSession && agentProfileId === 'work' && uploadProject && uploadSessionId && conversationKey) {
+      try {
+        prepared = await Promise.all(files.map(file => agentApi.prepareCrewChatFile(file, uploadProject, { sessionId: uploadSessionId, conversationKey })))
       } catch (error) {
         setIsUploadingFiles(false); setUploadingFiles(null)
         addToast(error instanceof Error ? error.message : 'The attachment could not be prepared. Attach it again.', 'error')

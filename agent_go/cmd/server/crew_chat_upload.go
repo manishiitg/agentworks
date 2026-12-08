@@ -215,6 +215,10 @@ func (api *StreamingAPI) crewChunkedUpload(w http.ResponseWriter, r *http.Reques
 		writeAgentProfileError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("This file is too large. Choose a file smaller than %d MB and attach it again.", publication.MaxFileBytes>>20))
 		return
 	}
+	if !IsLocalMode() && strings.HasPrefix(in.SessionID, pairedMacSessionPrefix) {
+		api.crewMacRelayedChunkedUpload(w, r, claims, project, store, mode, step, in.Name, in.File, in.ConversationKey, in.SessionID)
+		return
+	}
 	bound := in.ConversationKey != "" || in.SessionID != ""
 	key := pendingChatUploadKey{claims.UserID, project, in.ConversationKey, in.SessionID, in.File.Hash}
 	if bound && !api.admitPendingChatUpload(w, r, project, in.ConversationKey, in.SessionID) {
@@ -282,4 +286,127 @@ func (api *StreamingAPI) crewChunkedUpload(w http.ResponseWriter, r *http.Reques
 	pruneChunks(store, nil, crewNativeChunkKeep)
 	logChunkTransfer("upload", project, "up", 1, distinctChunks([]chunkedFile{*in.File}), 0, in.File.Size, started)
 	writeAgentProfileJSON(w, http.StatusOK, map[string]any{"filepath": workspace + "/" + rel})
+}
+
+// crewMacRelayedChunkedUpload handles chunked chat attachments for a Mac-relayed chat (paired-mac-...) opened on web
+// or mobile (#6445). Chunks are staged in the server's per-caller chunk store, then assembled and relayed to the Mac's
+// local project uploads/ folder so the Mac agent receives a real local workspace filepath.
+func (api *StreamingAPI) crewMacRelayedChunkedUpload(w http.ResponseWriter, r *http.Request, claims *UserClaims, project, store, mode, step, name string, file *chunkedFile, conversationKey, sessionID string) {
+	selectedProject, generation := crewChatSessionParts(sessionID)
+	if !crewChatWebsiteClaims(claims) || selectedProject != project || generation == "" || crewResourceProjectID(conversationKey) != project {
+		log.Printf("[CREW_CHAT_UPLOAD] event=upload_refused request_id=%q actor=%q crew=%q target=mac status=403 reason=invalid_mac_session", requestLogID(r), claims.UserID, project)
+		writeAgentProfileError(w, http.StatusForbidden, "Open this chat again before attaching files.")
+		return
+	}
+	if _, err := api.crewChatPair(r, project, ""); err != nil {
+		log.Printf("[CREW_CHAT_UPLOAD] event=upload_refused request_id=%q actor=%q crew=%q target=mac status=403 reason=mac_pair_denied", requestLogID(r), claims.UserID, project)
+		writeAgentProfileError(w, http.StatusForbidden, err.Error())
+		return
+	}
+	macTab, ok := crewMacUploadTab(project, claims.UserID, conversationKey)
+	if !ok {
+		log.Printf("[CREW_CHAT_UPLOAD] event=upload_refused request_id=%q actor=%q crew=%q target=mac status=400 reason=invalid_mac_tab", requestLogID(r), claims.UserID, project)
+		writeAgentProfileError(w, http.StatusBadRequest, "This tab is unavailable.")
+		return
+	}
+	if file.Size <= 0 {
+		writeAgentProfileError(w, http.StatusBadRequest, "This file is empty. Choose another file and attach it again.")
+		return
+	}
+	if file.Size > crewPairMaxAttachmentBytes {
+		log.Printf("[CREW_CHAT_UPLOAD] event=upload_refused request_id=%q actor=%q crew=%q target=mac status=413 reason=mac_upload_too_large bytes=%d limit=%d", requestLogID(r), claims.UserID, project, file.Size, crewPairMaxAttachmentBytes)
+		writeAgentProfileError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("This file is too large for a Mac chat. Choose a file smaller than %d MB and attach it again.", crewPairMaxAttachmentBytes>>20))
+		return
+	}
+	if step == "plan" {
+		log.Printf("[CHAT_ATTACHMENTS] action=plan caller=%q project=%q session=%q conversation=%q bound=false mac_relayed=true", claims.UserID, project, sessionID, conversationKey)
+		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"missing": missingChunks(store, []chunkedFile{*file}), "pending_attachments": false})
+		return
+	}
+	started := time.Now()
+	stage, err := os.MkdirTemp(filepath.Dir(store), "assemble-")
+	if err != nil {
+		writeAgentProfileError(w, http.StatusInternalServerError, "Uploads are unavailable right now. Attach the file again.")
+		return
+	}
+	defer os.RemoveAll(stage)
+	assembled := filepath.Join(stage, "file")
+	if err := assembleFiles(map[string]chunkedFile{"file": *file}, func(string) (string, error) { return assembled, nil }, func(c transferChunk) ([]byte, error) { return readChunk(store, c) }); err != nil {
+		writeAgentProfileError(w, http.StatusConflict, "Some of the file has not arrived. Attach it again.")
+		return
+	}
+	f, err := os.Open(assembled)
+	if err != nil {
+		writeAgentProfileError(w, http.StatusInternalServerError, "Uploads are unavailable right now. Attach the file again.")
+		return
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, crewPairMaxAttachmentBytes+1))
+	if err != nil {
+		writeAgentProfileError(w, http.StatusInternalServerError, "Uploads are unavailable right now. Attach the file again.")
+		return
+	}
+	if len(raw) == 0 {
+		writeAgentProfileError(w, http.StatusBadRequest, "This file is empty. Choose another file and attach it again.")
+		return
+	}
+	if len(raw) > crewPairMaxAttachmentBytes {
+		writeAgentProfileError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("This file is too large for a Mac chat. Choose a file smaller than %d MB and attach it again.", crewPairMaxAttachmentBytes>>20))
+		return
+	}
+	result := api.callCrewMac(r, project, crewChatCall{
+		Operation:      "upload",
+		ConversationID: generation,
+		Tab:            macTab,
+		PairAttachments: []crewPairAttachment{{
+			FileName:   crewUploadName(name),
+			FileBase64: base64.StdEncoding.EncodeToString(raw),
+		}},
+	})
+	if result.Status == http.StatusBadRequest && strings.Contains(string(result.Body), "This action is unavailable through the website.") {
+		log.Printf("[CREW_CHAT_UPLOAD] event=upload_refused request_id=%q actor=%q crew=%q target=mac status=503 reason=mac_upgrade_required", requestLogID(r), claims.UserID, project)
+		writeAgentProfileError(w, http.StatusServiceUnavailable, "Restart or update the AgentWorks app on your Mac to attach files from here.")
+		return
+	}
+	if result.Status != http.StatusOK {
+		log.Printf("[CREW_CHAT_UPLOAD] event=upload_refused request_id=%q actor=%q crew=%q target=mac status=%d reason=mac_relay_failed", requestLogID(r), claims.UserID, project, result.Status)
+		writeCrewChatResult(w, result)
+		return
+	}
+	pruneChunks(store, nil, crewNativeChunkKeep)
+	logChunkTransfer("upload", project, "up", 1, distinctChunks([]chunkedFile{*file}), 0, int64(len(raw)), started)
+	log.Printf("[CREW_CHAT_UPLOAD] event=upload_complete request_id=%q actor=%q crew=%q mode=%s target=mac bytes=%d status=200", requestLogID(r), claims.UserID, project, mode, len(raw))
+	writeCrewChatResult(w, result)
+}
+
+func crewMacUploadTab(project, caller, conversationKey string) (string, bool) {
+	trimmed := strings.TrimSpace(conversationKey)
+	if _, memberOnMac := crewTeamMemberMacPair(project, caller); memberOnMac {
+		if person, tab, ok := crewMemberMacTarget(project, trimmed); ok {
+			if person != caller {
+				return "", false
+			}
+			if tab == macDefaultTab {
+				return "", true
+			}
+			return tab, true
+		}
+		if base, side, ok := strings.Cut(trimmed, codeChatSideMarker); ok {
+			if base != project || !crewMacTabID(side) || strings.HasPrefix(side, "mac-") {
+				return "", false
+			}
+			return side, true
+		}
+		return "", trimmed == project
+	}
+	if base, side, ok := strings.Cut(trimmed, codeChatSideMarker); ok {
+		if base != project || !crewMacTabID(side) {
+			return "", false
+		}
+		if crewMacAgentTabForKey(project, trimmed) == macDefaultTab {
+			return "", true
+		}
+		return side, true
+	}
+	return "", trimmed == project
 }

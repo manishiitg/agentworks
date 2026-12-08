@@ -154,7 +154,7 @@ func (api *StreamingAPI) callCrewMac(r *http.Request, project string, call crewC
 	if _, err := api.crewChatPair(r, project, b.PairID); err != nil {
 		return failure(403, err.Error())
 	}
-	if call.Operation == "send" || call.Operation == "resolve" {
+	if call.Operation == "send" || call.Operation == "resolve" || call.Operation == "upload" {
 		log.Printf("[CREW_CHAT_RELAY] completed owner=%s project=%s operation=%s request=%s status=%d", GetUserIDFromContext(r.Context()), project, call.Operation, result.ID, result.Status)
 	}
 	// The browser addresses the pair. Native IDs remain in the local
