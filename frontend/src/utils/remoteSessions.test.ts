@@ -7,7 +7,7 @@ import { registerRemoteProject, registerRemoteSession, remoteRequestConnection, 
 it('routes only requests that name a server project, its chats or its open folders', () => {
   let open: string | null = 'remote-crew'
   setRemoteOpenProjectLookup(() => open)
-  setRemoteSessionProjectLookup(session => session === 'remote-chat' ? 'remote-crew' : undefined)
+  setRemoteSessionProjectLookup(session => session === 'remote-chat' ? 'remote-crew' : session === 'mac-chat' ? 'mac-crew' : undefined)
   registerRemoteProject('remote-crew', 'srv', 'Crew/shared-name', 'Files/shared-name')
   registerRemoteSession('teammate-chat', 'srv')
   const route = (request: Parameters<typeof remoteRequestConnection>[0]) => remoteRequestConnection(request)
@@ -42,6 +42,8 @@ it('routes only requests that name a server project, its chats or its open folde
   // This Mac's own work and app-wide reads stay here.
   expect(route({ url: '/api/agent-profiles/work/side-chats', params: { project_id: 'mac-crew' } })).toBeUndefined()
   expect(route({ url: '/api/sessions/mac-chat/events' })).toBeUndefined()
+  // A Mac chat's background updates while a server chat is open went to that server and got 404.
+  expect(route({ url: '/api/sessions/mac-chat/events', headers: { 'X-Session-ID': 'remote-chat' } })).toBeUndefined()
   // A server chat being open must not pull this Mac's own project with it (its X-Session-ID rides every request).
   expect(route({ url: '/api/agent-profiles/work/side-chats', params: { project_id: 'mac-crew' }, headers: { 'X-Session-ID': 'remote-chat' } })).toBeUndefined()
   // A list request never follows the open chat (this Mac's project list was read from the server).

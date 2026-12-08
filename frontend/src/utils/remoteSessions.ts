@@ -113,8 +113,14 @@ export function remoteRequestConnection(request: { url?: string; params?: unknow
   const document = DOCUMENT_PATH.exec(path)?.[1]
   const conversation = read('conversation_key')
   const workspace = read('workspace_id')
-  const sessionConnection = session && remoteSessionConnection(decoded(session))
-  if (sessionConnection) return sessionConnection
+  if (session) {
+    const named = decoded(session)
+    const sessionConnection = remoteSessionConnection(named)
+    if (sessionConnection) return sessionConnection
+    // A chat tab this window knows answers for itself: a Mac chat's background updates stay here even while a server
+    // or SSH machine chat is open, whose X-Session-ID would otherwise send them there (they answered 404).
+    if (sessionProject(named)) return undefined
+  }
   // A request that names its project goes to that project's own server: this window's own project stays here even
   // while a server chat is open, whose X-Session-ID would otherwise send it there (a Mac project then answered 422).
   const namedProject = (project && decoded(project)) || read('project_id')
