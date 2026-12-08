@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
-import { Activity, Cloud, Laptop, Layers, MoreHorizontal, Plug, Plus, RefreshCw, Route, Server, Terminal, Users, Zap } from 'lucide-react'
+import { Activity, Cloud, Laptop, Layers, MoreHorizontal, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
 import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
@@ -344,7 +344,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     }] : []),
     ...(remoteItem ? [{
       id: 'remote' as const,
-      icon: theirs ? Users : computerState === 'online' ? Cloud : sshMachine ? Terminal : Laptop,
+      icon: theirs ? Users : computerState === 'online' ? Cloud : Laptop,
       hint: rcHint,
       statusDot: rcOn ? 'on' as const : rcOffline ? 'warn' as const : undefined,
       testId: TID.CONTEXT_REMOTE,

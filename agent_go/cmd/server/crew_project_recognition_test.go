@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/sessiontransfer"
 )
@@ -210,6 +211,15 @@ func TestLocalProjectRecognitionAndResumeHTTP(t *testing.T) {
 		t.Fatalf("preview: %d %s", preview.Code, preview.Body.String())
 	}
 	original, _ := os.ReadFile(path)
+	journal, err := storeevents.OpenSQLiteEventJournal(filepath.Join(t.TempDir(), "events.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { journal.Close() })
+	oldStore := f.api.eventStore
+	f.api.eventStore = storeevents.NewEventStore(100)
+	f.api.eventStore.SetDurableJournal(journal)
+	t.Cleanup(func() { f.api.eventStore.Stop(); f.api.eventStore = oldStore })
 	w = request(http.MethodPost, "", body, owner)
 	if w.Code != 200 {
 		t.Fatalf("resume: %d %s", w.Code, w.Body.String())
@@ -219,6 +229,10 @@ func TestLocalProjectRecognitionAndResumeHTTP(t *testing.T) {
 		Key       string `json:"conversation_key"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &response)
+	// An imported chat opened empty: only the model's copy was saved, not the journal the chat screen reads (owner, 8 Dec).
+	if page, err := f.api.eventStore.ReadDurableChatPage(response.SessionID, storeevents.DurableEventPageOptions{Limit: 10, FromStart: true}); err != nil || len(page.Events) != 2 {
+		t.Fatalf("imported dialogue not in the chat journal: %+v %v", page, err)
+	}
 	if !strings.HasPrefix(response.Key, project+codeChatSideMarker) {
 		t.Fatal("replaced main chat")
 	}
