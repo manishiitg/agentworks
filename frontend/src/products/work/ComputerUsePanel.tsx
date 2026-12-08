@@ -29,19 +29,41 @@ export function ComputerUsePanel({ projectId }: { projectId: string }) {
     generation.current++
     setSnapshot(undefined); setBusy(false); setError('')
     let inFlight = false
+    let stopped = false
+    let timer: number | undefined
+    const stopPolling = () => {
+      if (stopped) return
+      stopped = true
+      if (timer !== undefined) {
+        window.clearInterval(timer)
+        timer = undefined
+      }
+      window.removeEventListener('focus', load)
+    }
     const load = () => {
-      if (document.hidden || inFlight) return
+      if (stopped || document.hidden || inFlight) return
       inFlight = true
       const request = ++generation.current
       void api.get<ComputerUseStatus>(computerUseURL(projectId), { signal: abort.signal })
         .then(({ data }) => { if (!abort.signal.aborted && request === generation.current && isChatIdentityCurrent(identity) && currentScope.current === scope) { setSnapshot({ scope, value: data }); setError('') } })
-        .catch(() => { if (!abort.signal.aborted && request === generation.current && isChatIdentityCurrent(identity) && currentScope.current === scope) setError('Could not check Computer use. Try again.') })
+        .catch((cause: unknown) => {
+          if (abort.signal.aborted || request !== generation.current || !isChatIdentityCurrent(identity) || currentScope.current !== scope) return
+          const statusCode = (cause as { response?: { status?: number } })?.response?.status
+          if (statusCode === 401 || statusCode === 403 || statusCode === 404) {
+            stopPolling()
+          }
+          const serverErr = (cause as { response?: { data?: { error?: { message?: string } | string } } })?.response?.data?.error
+          const message = typeof serverErr === 'string' ? serverErr : serverErr?.message
+          setError(message || 'Could not check Computer use. Try again.')
+        })
         .finally(() => { inFlight = false })
     }
     load()
-    const timer = window.setInterval(load, 3000)
-    window.addEventListener('focus', load)
-    return () => { abort.abort(); window.clearInterval(timer); window.removeEventListener('focus', load) }
+    if (!stopped) {
+      timer = window.setInterval(load, 3000)
+      window.addEventListener('focus', load)
+    }
+    return () => { abort.abort(); stopPolling() }
   }, [scope, projectId, revision])
   const run = async (action: 'install' | 'permissions' | 'enable' | 'disable') => {
     const identity = captureChatIdentity()
