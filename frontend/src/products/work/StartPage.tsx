@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Check, ChevronDown, Cloud, Folder, Laptop, Loader2, MessageSquare, Plus, Sparkles, Terminal } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Cloud, Folder, Laptop, Loader2, MessageSquare, Plus, Server, Sparkles, Trash2 } from 'lucide-react'
 import { FolderChoice, folderName, type FolderChoiceValue } from './FolderChoice'
 import { NewProjectModelChip } from './NewProjectModelChip'
 import type { RunsOnSelection } from './RunsOnPicker'
@@ -9,7 +9,7 @@ import { TID } from '../../testids'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { FolderSetupSheet, FolderSetupSummary, useFolderSetupScan, useProjectSetupImport, type FolderSetupResult } from './FolderSetup'
 import { ConnectSSHModal } from './ConnectSSHModal'
-import { setSSHConnectionKey } from '../../services/desktopConnections'
+import { desktopRequest, setSSHConnectionKey } from '../../services/desktopConnections'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 
 /** Where a new project goes: a new folder (undefined) or an existing folder on this Mac. */
@@ -62,6 +62,20 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const [sheet, setSheet] = useState(false)
   const [connectSSHOpen, setConnectSSHOpen] = useState(false)
   const [keyError, setKeyError] = useState('')
+  // Remove an SSH machine from this Mac (owner, 8 Dec: remove and add it again to test the whole flow). Its projects
+  // and AgentWorks stay on the machine; connecting it again shows them.
+  const [removing, setRemoving] = useState<string | null>(null)
+  const removeMachine = async (connectionId: string) => {
+    setKeyError('')
+    try {
+      await desktopRequest(`/${encodeURIComponent(connectionId)}`, 'DELETE')
+      setRemoving(null)
+      if (server?.id === connectionId) setServer(undefined)
+      await useConnectedWorkStore.getState().refresh(true)
+    } catch (cause) {
+      setKeyError(cause instanceof Error ? cause.message : 'Could not remove that machine.')
+    }
+  }
   const chooseSSHKey = async (connectionId: string) => {
     const picked = await window.electronAPI?.pickSSHKeyFile?.().catch(() => null)
     if (!picked) return
@@ -162,8 +176,8 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
       </form>
       <div ref={under} className="relative mt-1.5 flex flex-wrap items-center gap-1">
         {mode === 'new' && (servers.length > 0 || canChooseFolder)
-          ? <button type="button" aria-expanded={menu === 'place'} onClick={() => setMenu(menu === 'place' ? false : 'place')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid={TID.NEW_PROJECT_LOCATION}>{liveServer ? (isSSH ? <Terminal className="h-3.5 w-3.5" /> : <Cloud className="h-3.5 w-3.5" />) : <Laptop className="h-3.5 w-3.5" />}{liveServer ? liveServer.name : displayPlace}<ChevronDown className="h-3 w-3" /></button>
-          : <span data-testid={TID.NEW_PROJECT_LOCATION} className={pill} title={place === 'This Mac' ? `Runs on ${machine.thisComputer} while it is on and awake` : `Runs on ${place}`}><Laptop className="h-3.5 w-3.5" />{displayPlace}</span>}
+          ? <button type="button" aria-expanded={menu === 'place'} onClick={() => setMenu(menu === 'place' ? false : 'place')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid={TID.NEW_PROJECT_LOCATION}>{liveServer ? (isSSH ? <Server className="h-3.5 w-3.5" /> : <Cloud className="h-3.5 w-3.5" />) : <Laptop className="h-3.5 w-3.5" />}{liveServer ? liveServer.name : displayPlace}<ChevronDown className="h-3 w-3" /></button>
+          : <span data-testid={TID.NEW_PROJECT_LOCATION} className={pill} title={place === 'This Mac' ? `Runs on ${machine.thisComputer} while it is on and awake` : `Runs on ${place}`}>{place === 'This Mac' ? <Laptop className="h-3.5 w-3.5" /> : <Server className="h-3.5 w-3.5" />}{displayPlace}</span>}
         {mode === 'project' ? projectFolder && <span data-testid={TID.NEW_PROJECT_FOLDER} className={pill} title="This project's folder"><Folder className="h-3.5 w-3.5" />{projectFolder}</span>
           : supportsFolderAndImport && <FolderChoice value={choice} connection={isSSH ? liveServer?.id : undefined} machineName={isSSH ? liveServer?.name : undefined} onChange={next => { setChoice(next); input.current?.focus() }} />}
         {folderNeeded && <span className="text-xs text-muted-foreground">Pick where this project lives to send</span>}
@@ -175,7 +189,18 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
             <div className="mx-2 my-1 border-t border-border" />
             <p className="px-3 pb-1 pt-1 text-xs text-muted-foreground">SSH machines</p>
             {sshServers.map(entry => <div key={entry.id}>
-              <button type="button" role="menuitem" disabled={!entry.online} className={`${item} disabled:opacity-50`} onClick={() => pickPlace(entry)}><Terminal className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1"><span className="block truncate">{entry.name}</span><span className={sub}>{entry.online ? (entry.sshUser && entry.sshTarget ? `${entry.sshUser} · always on over SSH` : 'Always on over SSH') : entry.sshError ? `Can't connect: ${entry.sshError}` : entry.sshState === 'reconnecting' ? 'Reconnecting SSH tunnel…' : 'SSH machine unreachable right now'}</span></span>{liveServer?.id === entry.id && <Check className="h-4 w-4 shrink-0" />}</button>
+              <div className="group/machine flex items-center">
+              <button type="button" role="menuitem" disabled={!entry.online} className={`${item} min-w-0 flex-1 disabled:opacity-50`} onClick={() => pickPlace(entry)}><Server className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1"><span className="block truncate">{entry.name}</span><span className={sub}>{entry.online ? (entry.sshUser && entry.sshTarget ? `${entry.sshUser} · always on over SSH` : 'Always on over SSH') : entry.sshError ? `Can't connect: ${entry.sshError}` : entry.sshState === 'reconnecting' ? 'Reconnecting SSH tunnel…' : 'SSH machine unreachable right now'}</span></span>{liveServer?.id === entry.id && <Check className="h-4 w-4 shrink-0" />}</button>
+              <button type="button" aria-label={`Remove ${entry.name}`} title={`Remove ${entry.name} from this Mac`} onClick={() => setRemoving(removing === entry.id ? null : entry.id)}
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(hover:hover)]:opacity-0 group-hover/machine:opacity-100 focus-visible:opacity-100"><Trash2 className="h-3.5 w-3.5" /></button>
+              </div>
+              {removing === entry.id && <div className="mx-2 mb-1.5 rounded-lg border border-border p-2.5 text-xs">
+                <p className="text-muted-foreground">Remove {entry.name} from {machine.thisComputer}? Its projects and AgentWorks stay on {entry.name}; connect it again to see them.</p>
+                <div className="mt-2 flex gap-1.5">
+                  <button type="button" onClick={() => void removeMachine(entry.id)} className="rounded-md bg-destructive px-2.5 py-1 text-destructive-foreground hover:opacity-90">Remove</button>
+                  <button type="button" onClick={() => setRemoving(null)} className="rounded-md border border-border px-2.5 py-1 hover:bg-muted">Cancel</button>
+                </div>
+              </div>}
               {/* A machine saved with a key file that moved: choose it again here (#6304). */}
               {!entry.online && entry.sshKeyFile && window.electronAPI?.pickSSHKeyFile && <button type="button" className="mb-1 ml-9 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted" onClick={() => void chooseSSHKey(entry.id)}>Choose key file…</button>}
             </div>)}

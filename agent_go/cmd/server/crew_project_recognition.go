@@ -441,7 +441,7 @@ func (api *StreamingAPI) handleLocalProject(w http.ResponseWriter, r *http.Reque
 				roots, bound, err := localCrewRoots(crew.Binding.WorkspacePath)
 				chats = err == nil && bound
 				if chats {
-					folder = filepath.Base(roots.Owner)
+					folder = filepath.Base(roots.Files)
 				}
 			}
 		}
