@@ -88,13 +88,13 @@ func GetCodingAgentDefaultTierModels(provider Provider) (*CodingAgentDefaultTier
 		}, true
 	case ProviderMuseCLI:
 		// Spark 1.3 for Main, High and Medium; Low runs Muse Ember, the small
-		// low-cost model (owner, 2026-11-10).
+		// low-cost model (owner, 2026-11-10); 1.1 since its release (2026-12-08).
 		const museModel = DefaultMuseCLIModel
 		return &CodingAgentDefaultTierModels{
 			Main:   codingAgentReasoningRef(providerID, museModel, "max"),
 			High:   codingAgentReasoningRef(providerID, museModel, "xhigh"),
 			Medium: codingAgentReasoningRef(providerID, museModel, "high"),
-			Low:    codingAgentReasoningRef(providerID, "muse-ember-1.0", "high"),
+			Low:    codingAgentReasoningRef(providerID, "muse-ember-1.1", "high"),
 		}, true
 	case ProviderAgyCLI:
 		// Effort is baked into agy's model slugs. Gemini 4 Hydrogen for Main

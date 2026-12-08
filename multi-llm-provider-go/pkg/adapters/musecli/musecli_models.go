@@ -76,7 +76,11 @@ var knownMuseCLIModels = []knownMuseModel{
 	// announcement (research.meta.ai/blog/muse-ember): 0.10 input, 0.50 output,
 	// 0.004 cached input per 1M tokens for prompts up to 200K tokens; longer
 	// prompts cost 0.30/1.50/0.012, which this flat rate does not model.
-	{id: "muse-ember-1.0", name: "Muse Ember", context: 1007997, output: 128000, input: 0.10, out: 0.50, cached: 0.004},
+	{id: "muse-ember-1.0", name: "Muse Ember 1.0", context: 1007997, output: 128000, input: 0.10, out: 0.50, cached: 0.004},
+	// Ember 1.1 (released 2026-12-08, dev.meta.ai/models/muse-ember): 0.07 input,
+	// 0.35 output, 0.002 cached input per 1M tokens, no long-prompt premium,
+	// 1M context. Checked: Muse Code 1.4.25 runs it with --model muse-ember-1.1.
+	{id: "muse-ember-1.1", name: "Muse Ember 1.1", context: 1007997, output: 128000, input: 0.07, out: 0.35, cached: 0.002},
 	{id: "muse-spark-1.3-contributor", name: "Muse Spark 1.3 Contributor", context: 1007997, output: 128000, input: 0.10, out: 0.20, cached: 0.002},
 	{id: "muse-spark-1.3", name: "Muse Spark 1.3", context: 1007997, output: 128000, input: 1.25, out: 4.25, cached: 0.15},
 }

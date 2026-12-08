@@ -184,7 +184,7 @@ func TestCodingAgentDefaultTierModelsMuse(t *testing.T) {
 	check("main", defaults.Main, "muse-spark-1.3", "max")
 	check("high", defaults.High, "muse-spark-1.3", "xhigh")
 	check("medium", defaults.Medium, "muse-spark-1.3", "high")
-	check("low", defaults.Low, "muse-ember-1.0", "high")
+	check("low", defaults.Low, "muse-ember-1.1", "high")
 	t.Setenv("MUSE_CLI_PRIMARY_MODEL", "")
 	if got := GetDefaultModel(ProviderMuseCLI); got != "muse-spark-1.3" {
 		t.Fatalf("unpinned Muse default = %q, want regular Spark 1.3", got)
