@@ -266,31 +266,94 @@ func (es *EventStore) DeleteDurableChatSessions(sessionIDs []string) error {
 	return nil
 }
 
+const defaultDurableChatImportBatchSize = 128
+
+// DurableChatImportStats reports how many events, batches, and serialized bytes
+// ImportDurableChatEventsStream persisted to the durable journal (#6307).
+type DurableChatImportStats struct {
+	Events  int
+	Batches int
+	Bytes   int64
+}
+
 // ImportDurableChatEvents seeds the canonical journal without publishing old
 // events to live subscribers. Callers register the destination's owner and
 // persistence class before importing a conversation archive.
 func (es *EventStore) ImportDurableChatEvents(sessionID string, imported []Event) error {
-	if es == nil || strings.TrimSpace(sessionID) == "" {
+	_, err := es.ImportDurableChatEventsStream(sessionID, defaultDurableChatImportBatchSize, func(emit func(Event) error) error {
+		for _, event := range imported {
+			if err := emit(event); err != nil {
+				return err
+			}
+		}
 		return nil
+	})
+	return err
+}
+
+// ImportDurableChatEventsStream streams durable chat events into the journal in
+// bounded batches so large forks never materialize full-history raw JSON and
+// Event slices simultaneously (#6307).
+func (es *EventStore) ImportDurableChatEventsStream(sessionID string, batchSize int, produce func(emit func(Event) error) error) (DurableChatImportStats, error) {
+	var stats DurableChatImportStats
+	if es == nil || strings.TrimSpace(sessionID) == "" || produce == nil {
+		return stats, nil
 	}
 	es.mu.RLock()
 	journal := es.durableJournal
 	es.mu.RUnlock()
 	if journal == nil {
+		return stats, nil
+	}
+	if batchSize <= 0 {
+		batchSize = defaultDurableChatImportBatchSize
+	}
+	batchAppender, hasBatch := journal.(DurableEventJournalBatchAppender)
+	batch := make([]Event, 0, batchSize)
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		if hasBatch {
+			inserted, written, err := batchAppender.AppendBatch(sessionID, batch)
+			if err != nil {
+				return err
+			}
+			stats.Events += inserted
+			stats.Bytes += written
+		} else {
+			for _, ev := range batch {
+				if _, inserted, err := journal.Append(sessionID, ev); err != nil {
+					return err
+				} else if inserted {
+					stats.Events++
+				}
+			}
+		}
+		stats.Batches++
+		clear(batch)
+		batch = batch[:0]
 		return nil
 	}
-	for _, event := range imported {
+	if err := produce(func(event Event) error {
 		projected, keep := projectDurableChatEvent(event)
 		if !keep {
-			continue
+			return nil
 		}
-		if _, _, err := journal.Append(sessionID, projected); err != nil {
-			return err
+		batch = append(batch, projected)
+		if len(batch) >= batchSize {
+			return flush()
 		}
+		return nil
+	}); err != nil {
+		return stats, err
+	}
+	if err := flush(); err != nil {
+		return stats, err
 	}
 	if migrator, ok := journal.(DurableEventJournalMigrator); ok {
 		if err := migrator.MarkMigrationComplete(sessionID); err != nil {
-			return err
+			return stats, err
 		}
 	}
 	// A pane can subscribe before a fork finishes importing. Its first read
@@ -301,7 +364,7 @@ func (es *EventStore) ImportDurableChatEvents(sessionID string, imported []Event
 	delete(es.hydratedSessions, sessionID)
 	es.mu.Unlock()
 	es.hydrateMu.Unlock()
-	return nil
+	return stats, nil
 }
 
 // ReassignDurableChatOwner records a new owner for a durable chat; the server calls it only for a Crew's own main session.
