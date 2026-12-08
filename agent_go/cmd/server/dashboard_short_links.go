@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"net/http"
 	"strings"
 
@@ -10,7 +11,8 @@ import (
 // Short dashboard links (/d/<code>): the code names one registered dashboard
 // resource, nothing more. Opening it needs a signed-in person who can already
 // open that dashboard, so a code grants no access and an unknown code and a
-// dashboard you cannot see answer the same way.
+// dashboard you cannot see answer the same way. The page stays at /d/<code> in
+// the address bar (no redirect): that address is the share link.
 func (api *StreamingAPI) registerDashboardShortLinkRoutes(router *mux.Router) {
 	router.HandleFunc("/dashboards/by-code/{code}", api.handleDashboardByCode).Methods(http.MethodGet)
 }
@@ -30,12 +32,14 @@ func validDashboardShortCode(code string) bool {
 func (api *StreamingAPI) handleDashboardByCode(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	claims := GetUserFromContext(r.Context())
+	code := strings.TrimSpace(mux.Vars(r)["code"])
 	if claims == nil || claims.UserID == "" {
+		log.Printf("[DASHBOARD_LINK] event=refused code=%q reason=signed_out", code)
 		externalError(w, 401, "authentication_required", "sign in to open this dashboard")
 		return
 	}
-	code := strings.TrimSpace(mux.Vars(r)["code"])
 	if !validDashboardShortCode(code) {
+		log.Printf("[DASHBOARD_LINK] event=refused code=%q user=%s reason=malformed_code", code, claims.UserID)
 		externalError(w, 404, "not_found", "dashboard unavailable")
 		return
 	}
@@ -44,6 +48,7 @@ func (api *StreamingAPI) handleDashboardByCode(w http.ResponseWriter, r *http.Re
 	err := readDashboardQuestionJSON(r.Context(), dashboardQuestionRegistryPath, &registry)
 	dashboardQuestionRegistryMu.Unlock()
 	if err != nil {
+		log.Printf("[DASHBOARD_LINK] event=refused code=%s user=%s reason=registry_unreadable err=%v", code, claims.UserID, err)
 		dashboardError(w, err)
 		return
 	}
@@ -52,19 +57,23 @@ func (api *StreamingAPI) handleDashboardByCode(w http.ResponseWriter, r *http.Re
 			continue
 		}
 		if resource.Removed {
+			log.Printf("[DASHBOARD_LINK] event=refused code=%s user=%s resource=%s reason=removed", code, claims.UserID, resource.ID)
 			externalError(w, http.StatusGone, "dashboard_removed", dashboardRemovedMessage)
 			return
 		}
 		resolved, err := api.resolveDashboardQuestionResource(r.Context(), claims, resource, "")
 		if err != nil || !resolved.Capability.CanView {
+			log.Printf("[DASHBOARD_LINK] event=refused code=%s user=%s resource=%s reason=no_access err=%v", code, claims.UserID, resource.ID, err)
 			externalError(w, 404, "not_found", "dashboard unavailable")
 			return
 		}
+		log.Printf("[DASHBOARD_LINK] event=opened code=%s user=%s resource=%s project=%s product=%s dashboard=%s", code, claims.UserID, resource.ID, resolved.Target.ID, resolved.Target.Kind, resource.Dashboard)
 		externalJSON(w, map[string]any{
 			"resource_id": resource.ID, "project_id": resolved.Target.ID, "product": resolved.Target.Kind,
 			"root": resource.Root, "document_path": "db/reports/managed/" + resource.Dashboard + "/index.html", "title": resolved.Document.Title,
 		})
 		return
 	}
+	log.Printf("[DASHBOARD_LINK] event=refused code=%s user=%s reason=unknown_code", code, claims.UserID)
 	externalError(w, 404, "not_found", "dashboard unavailable")
 }

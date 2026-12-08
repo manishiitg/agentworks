@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -23,6 +25,11 @@ func TestDashboardShortLinkOpensOnlyForPeopleWithAccess(t *testing.T) {
 	routes := router.PathPrefix("/api").Subrouter()
 	routes.HandleFunc("/dashboards", f.api.handleDashboards).Methods(http.MethodPost)
 	f.api.registerDashboardShortLinkRoutes(routes)
+	shell := t.TempDir()
+	if err := os.WriteFile(filepath.Join(shell, "index.html"), []byte("<div id=app-shell></div>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	router.PathPrefix("/").Handler(spaStaticFileHandler(shell))
 	server := httptest.NewServer(AuthMiddleware(router))
 	t.Cleanup(server.Close)
 	tokens := map[string]string{}
@@ -73,6 +80,18 @@ func TestDashboardShortLinkOpensOnlyForPeopleWithAccess(t *testing.T) {
 		t.Fatalf("the short code must stay the same: %v vs %v", again["short_path"], shortPath)
 	}
 	code := strings.TrimPrefix(shortPath, "/d/")
+	// The address bar is the share link: /d/<code> is served the app itself, never redirected to a longer address.
+	noFollow := *server.Client()
+	noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	page, err := noFollow.Get(server.URL + shortPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pageBody, _ := io.ReadAll(page.Body)
+	page.Body.Close()
+	if page.StatusCode != 200 || page.Header.Get("Location") != "" || !strings.Contains(string(pageBody), "app-shell") {
+		t.Fatalf("a short link must open the app at the same address: %d location=%q", page.StatusCode, page.Header.Get("Location"))
+	}
 	status, out := do("reader", http.MethodGet, "/api/dashboards/by-code/"+code, nil)
 	if status != 200 || out["document_path"] != "db/reports/managed/overview/index.html" || out["root"] != "Workflow/invoices" || out["resource_id"] != got["resource_id"] {
 		t.Fatalf("a person with access resolves the code: %d %v", status, out)

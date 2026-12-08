@@ -1,5 +1,5 @@
 import { useWorkspaceConnectionStore } from '../stores/useWorkspaceConnectionStore'
-import { lazy, Suspense, useEffect, useState, useCallback } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useAuthStore } from "../stores/useAuthStore";
 import { Login } from "../pages/Login";
 import { AuthCallback } from "../pages/AuthCallback";
@@ -70,11 +70,6 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
   const [reportWorkspacePath, setReportWorkspacePath] = useState<string | null>(null);
   const [dashboardCode, setDashboardCode] = useState<string | null>(null);
   const [dashboardList, setDashboardList] = useState(false);
-  const openDashboardLink = useCallback((root: string, documentPath: string) => {
-    const params = new URLSearchParams({ document: documentPath, path: encodeBase64Utf8(root) });
-    window.history.replaceState({}, "", `/report?${params.toString()}`);
-    window.dispatchEvent(new PopStateEvent("popstate"));
-  }, []);
   const [sharedUid, setSharedUid] = useState<string | null>(null);
   const [isAuthCallback, setIsAuthCallback] = useState(false);
   const [isPhoneAuth, setIsPhoneAuth] = useState(() => {
@@ -121,7 +116,7 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
         return;
       }
 
-      // Short dashboard link: /d/<code> (resolved after sign-in).
+      // Short dashboard link: /d/<code>, resolved after sign-in. The address stays /d/<code>: it is the share link.
       const shortLink = /^\/d\/([2-9a-hj-km-np-z]{10})$/.exec(path);
       if (shortLink) {
         setDashboardCode(shortLink[1]);
@@ -282,7 +277,7 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
     if (isDesktopAppOnlyMode() && !window.electronAPI) {
       return <DesktopAppOnlyGate />;
     }
-    if (dashboardCode) return <DashboardShortLink code={dashboardCode} onResolved={openDashboardLink} />;
+    if (dashboardCode) return <DashboardShortLink code={dashboardCode} />;
     if (reportWorkspacePath) {
       return (
         <ReportPage
@@ -311,7 +306,7 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
     return <DesktopAppOnlyGate />;
   }
 
-  if (dashboardCode) return <DashboardShortLink code={dashboardCode} onResolved={openDashboardLink} />;
+  if (dashboardCode) return <DashboardShortLink code={dashboardCode} />;
 
   if (reportWorkspacePath) {
     return (

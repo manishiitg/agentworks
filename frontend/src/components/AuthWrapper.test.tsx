@@ -16,15 +16,16 @@ vi.mock("../pages/SharedFolder", () => ({
   SharedFolder: () => <div>Shared folder</div>,
 }));
 vi.mock("../pages/ReportPage", () => ({
-  ReportPage: ({ encodedPath, ownerUid, currentUserId }: { encodedPath: string; ownerUid?: string; currentUserId?: string }) => (
+  ReportPage: ({ encodedPath, workspace, documentPath, ownerUid, currentUserId }: { encodedPath?: string; workspace?: string; documentPath?: string; ownerUid?: string; currentUserId?: string }) => (
     <div>
-      Report {encodedPath} owner {ownerUid} viewer {currentUserId}
+      {workspace ? `Dashboard ${workspace} page ${documentPath}` : `Report ${encodedPath} owner ${ownerUid} viewer ${currentUserId}`}
     </div>
   ),
 }));
 vi.mock("./workspace/DesktopConnections", () => ({ DesktopConnections: () => null }));
 vi.mock("./DesktopAppOnlyGate", () => ({ DesktopAppOnlyGate: () => null }));
-vi.mock("../services/api", () => ({ isDesktopAppOnlyMode: () => false }));
+const apiGet = vi.hoisted(() => vi.fn());
+vi.mock("../services/api", () => ({ default: { get: apiGet }, isDesktopAppOnlyMode: () => false }));
 import { useAuthStore } from "../stores/useAuthStore";
 import "./ProductRouteBoundary";
 import { AuthWrapper } from "./AuthWrapper";
@@ -141,6 +142,36 @@ describe("Shared asset sign in", () => {
     try {
       await act(async () => root.render(<AuthWrapper>Home</AuthWrapper>));
       expect(host.textContent).toContain("Report Q2hhdHMvV29yay9wcm9qZWN0cy9kZW1v owner work-user viewer work-user");
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      window.history.replaceState({}, "", "/");
+    }
+  });
+
+  // Opening a short link used to rewrite the address bar to /report?document=...&path=..., so a person copying the
+  // address shared a long link instead of the share link. The address must stay /d/<code>.
+  it("keeps a short dashboard link in the address bar while showing the dashboard", async () => {
+    apiGet.mockResolvedValue({ data: { root: "Workflow/invoices", document_path: "db/reports/managed/overview/index.html" } });
+    window.history.replaceState({}, "", "/d/23456789ab");
+    mockAuth({
+      user: { id: "teammate", username: "teammate" },
+      isMultiUserMode: true,
+      isMultiUserModeChecked: true,
+      isAuthenticated: true,
+      isLoading: false,
+      checkAuth: vi.fn(),
+      checkAuthMode: vi.fn(),
+      login: vi.fn(),
+    } as ReturnType<typeof useAuthStore>);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<AuthWrapper>Home</AuthWrapper>));
+      expect(apiGet).toHaveBeenCalledWith("/api/dashboards/by-code/23456789ab");
+      expect(host.textContent).toContain("Dashboard Workflow/invoices page db/reports/managed/overview/index.html");
+      expect(window.location.pathname + window.location.search).toBe("/d/23456789ab");
     } finally {
       await act(async () => root.unmount());
       host.remove();
