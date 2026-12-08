@@ -232,3 +232,100 @@ func TestLoginAndDialOverSSHUnixSocket(t *testing.T) {
 		t.Fatalf("offline SSH dial err = %v, want 'SSH tunnel is offline'", err)
 	}
 }
+
+// Regression test for #6360: background helpers (agent directory, notification
+// relay) read persisted desktopConnection records where SSH Token == "". They
+// must resolve the in-memory SSH token, keep renewed tokens in memory only,
+// clear the in-memory token on 401, and never send empty "Bearer ".
+func TestSSHBackgroundHelpersUseInMemoryToken(t *testing.T) {
+	dir := t.TempDir()
+	sockPath := filepath.Join(dir, "s.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatalf("net.Listen(unix): %v", err)
+	}
+	defer ln.Close()
+	_ = os.Chmod(sockPath, 0600)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/ok", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ssh-jwt-1" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set(renewedTokenHeader, "ssh-jwt-2")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	mux.HandleFunc("/api/expire", func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, `{"error":"expired"}`, http.StatusUnauthorized)
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	defer srv.Close()
+
+	connID := "11223344aabbccdd11223344aabbccdd"
+	sshTunnels.mu.Lock()
+	sshTunnels.entries[connID] = &sshTunnelEntry{
+		id:           connID,
+		localSock:    sockPath,
+		sessionToken: "ssh-jwt-1",
+		state:        "online",
+		readyCh:      make(chan struct{}),
+	}
+	sshTunnels.mu.Unlock()
+	t.Cleanup(func() {
+		sshTunnels.mu.Lock()
+		delete(sshTunnels.entries, connID)
+		sshTunnels.mu.Unlock()
+	})
+
+	// Persisted SSH record has empty Token on disk (S2).
+	persisted := desktopConnection{
+		ID:   connID,
+		Kind: desktopConnectionKindSSH,
+		SSH:  &desktopSSHConfig{Target: "dev@example.com"},
+	}
+
+	resp, err := crewTeamRemoteDo(context.Background(), "default", persisted, http.MethodGet, "/api/ok", "application/json", nil)
+	if err != nil {
+		t.Fatalf("crewTeamRemoteDo(/api/ok): %v", err)
+	}
+	resp.Body.Close()
+	if got := sshTunnels.SessionToken(connID); got != "ssh-jwt-2" {
+		t.Fatalf("renewed SSH token in memory = %q, want ssh-jwt-2", got)
+	}
+
+	// On 401, clear the stale in-memory SSH token so the next call refreshes it.
+	if _, err := crewTeamRemoteDo(context.Background(), "default", persisted, http.MethodGet, "/api/expire", "application/json", nil); err == nil {
+		t.Fatal("expected 401 error from /api/expire")
+	}
+	if got := sshTunnels.SessionToken(connID); got != "" {
+		t.Fatalf("after 401, SSH token in memory = %q, want empty", got)
+	}
+
+	// saveRenewedDesktopToken must keep SSH tokens in memory only and never fail.
+	if err := saveRenewedDesktopToken("default", persisted, "ssh-jwt-3"); err != nil {
+		t.Fatalf("saveRenewedDesktopToken(ssh): %v", err)
+	}
+	if got := sshTunnels.SessionToken(connID); got != "ssh-jwt-3" {
+		t.Fatalf("saveRenewedDesktopToken in-memory token = %q, want ssh-jwt-3", got)
+	}
+
+	// When an SSH tunnel is offline with no token, crewTeamRemoteDo returns a transport error instead of sending "Bearer ".
+	offline := desktopConnection{
+		ID:   "ffffffff00000000ffffffff00000000",
+		Kind: desktopConnectionKindSSH,
+		SSH:  &desktopSSHConfig{Target: "dev@example.com"},
+	}
+	sshTunnels.mu.Lock()
+	sshTunnels.entries[offline.ID] = &sshTunnelEntry{id: offline.ID, state: "reconnecting", readyCh: make(chan struct{})}
+	sshTunnels.mu.Unlock()
+	t.Cleanup(func() {
+		sshTunnels.mu.Lock()
+		delete(sshTunnels.entries, offline.ID)
+		sshTunnels.mu.Unlock()
+	})
+	if _, err := crewTeamRemoteDo(context.Background(), "default", offline, http.MethodGet, "/api/ok", "application/json", nil); err == nil {
+		t.Fatal("expected error for offline SSH tunnel with empty token")
+	}
+}
