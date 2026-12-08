@@ -2289,7 +2289,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
             const activeCenterHeader = terminalConversation
               ? { node: <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} />, own: terminalConversation.owner }
               : sidebarToolTab
-                ? { node: <SidebarToolTabHeader tab={sidebarToolTab} onMoveToRightPane={!isShared && !chatOnly ? () => moveToolTabToRightPane(sidebarToolTab) : undefined} onClose={closeSidebarToolTab} />, own: true }
+                ? { node: <SidebarToolTabHeader tab={sidebarToolTab} showShell={showShell} onMoveToRightPane={!isShared && !chatOnly ? () => moveToolTabToRightPane(sidebarToolTab) : undefined} onClose={closeSidebarToolTab} />, own: false }
                 : undefined
             const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} nativeHeader={activeCenterHeader} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
             const rawChatContent = (
@@ -2302,6 +2302,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     showShell={showShell}
                     onEnableDeveloperTools={product.profileId === 'work' && !isShared ? () => changeDeveloperTools('on') : undefined}
                     onOpenBrowserSettings={!isShared && !chatOnly ? () => selectWorkspaceView('browser') : undefined}
+                    onMoveToRightPane={!isShared && !chatOnly ? () => moveToolTabToRightPane(sidebarToolTab) : undefined}
                   />
                 ) : tabId ? (
                   <div className="relative flex min-h-0 flex-1 flex-col">

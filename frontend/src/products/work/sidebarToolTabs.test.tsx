@@ -19,10 +19,13 @@ vi.mock('../../utils/appNavigation', () => ({
 }))
 
 import api from '../../services/api'
+import { shellShortcut } from './codeShellPanelHelpers'
 import {
   defaultPreviewTitle,
   parseSidebarPreviewInput,
   shownSidebarToolTab,
+  terminalTabLayout,
+  terminalTabPages,
   terminalTabPanes,
   useSidebarToolTabsStore,
   type SidebarTerminalTab,
@@ -35,6 +38,7 @@ beforeEach(() => {
     scope: 'local',
     tabsByProject: {},
     active: null,
+    focusedShellByTab: {},
   })
   vi.clearAllMocks()
 })
@@ -62,19 +66,22 @@ describe('parseSidebarPreviewInput and defaultPreviewTitle (#6512)', () => {
 })
 
 describe('useSidebarToolTabsStore (#6512)', () => {
-  it('adds, reuses promoted shells, renames, groups, persists, and closes on agent switch event', () => {
+  it('keeps one Terminal row per project, reuses promoted shells, renames, groups, persists, and closes on agent switch event', () => {
     const store = useSidebarToolTabsStore.getState()
-    const t1 = store.addTerminalTab('proj-1', { shellTab: 2, title: 'Terminal: api' })
+    const t1 = store.addTerminalTab('proj-1', { shellTab: 2, title: 'Terminal' })
     expect(t1.shellTab).toBe(2)
     expect(useSidebarToolTabsStore.getState().active?.tabId).toBe(t1.id)
 
-    // Promoting the same right-pane shell reuses the existing pinned tab.
-    const same = useSidebarToolTabsStore.getState().addTerminalTab('proj-1', { shellTab: 2 })
+    // Calling addTerminalTab again reuses the single Terminal row in the left menu.
+    const same = useSidebarToolTabsStore.getState().addTerminalTab('proj-1')
     expect(same.id).toBe(t1.id)
+    expect(useSidebarToolTabsStore.getState().tabsByProject['proj-1']).toHaveLength(1)
 
-    // Adding a fresh terminal allocates a distinct shell tab number.
-    const t2 = useSidebarToolTabsStore.getState().addTerminalTab('proj-1')
-    expect(t2.shellTab).not.toBe(2)
+    // Promoting another right-pane shell adds an internal page inside the same single Terminal row.
+    const promoted = useSidebarToolTabsStore.getState().addTerminalTab('proj-1', { shellTab: 4 })
+    expect(promoted.id).toBe(t1.id)
+    expect(terminalTabPages(promoted)).toHaveLength(2)
+    expect(useSidebarToolTabsStore.getState().tabsByProject['proj-1']).toHaveLength(1)
 
     const p1 = useSidebarToolTabsStore.getState().addPreviewTab('proj-1', { url: '5173' })
     expect(p1.mode).toBe('localhost')
@@ -90,42 +97,116 @@ describe('useSidebarToolTabsStore (#6512)', () => {
     expect(shown?.title).toBe('Checkout Preview')
     expect(shown?.group).toBe('frontend')
 
-    // Switching to another view dispatches close event and clears active tab while keeping it pinned.
+    // Switching to another view dispatches close event and clears active tab while keeping tabs pinned.
     window.dispatchEvent(new Event('agentworks:close-sidebar-tool-tab'))
     expect(useSidebarToolTabsStore.getState().active).toBeNull()
-    expect(useSidebarToolTabsStore.getState().tabsByProject['proj-1']).toHaveLength(3)
+    expect(useSidebarToolTabsStore.getState().tabsByProject['proj-1']).toHaveLength(2)
 
     // Persisted in localStorage.
     const persisted = JSON.parse(window.localStorage.getItem('agentworks.sidebar.toolTabs.v1:local') || '{}')
-    expect(persisted['proj-1']).toHaveLength(3)
+    expect(persisted['proj-1']).toHaveLength(2)
 
     // Removing deletes the tab.
     useSidebarToolTabsStore.getState().removeTab('proj-1', p1.id)
-    expect(useSidebarToolTabsStore.getState().tabsByProject['proj-1']).toHaveLength(2)
+    expect(useSidebarToolTabsStore.getState().tabsByProject['proj-1']).toHaveLength(1)
   })
 
-  it('splits a pinned terminal tab, persists split sizes, and closes a split pane cleanly', () => {
+  it('consolidates legacy multiple terminal rows per project into one Terminal entry on load', () => {
+    window.localStorage.setItem('agentworks.sidebar.toolTabs.v1:migrated', JSON.stringify({
+      'proj-1': [
+        { id: 'term-a', projectId: 'proj-1', kind: 'terminal', title: 'Terminal 1', shellTab: 1 },
+        { id: 'term-b', projectId: 'proj-1', kind: 'terminal', title: 'Terminal 2', shellTab: 2 },
+        { id: 'prev-a', projectId: 'proj-1', kind: 'preview', title: 'Preview :5173', mode: 'localhost', url: 'http://localhost:5173/' },
+      ],
+    }))
+    useSidebarToolTabsStore.getState().syncScope('migrated')
+    const tabs = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!
+    expect(tabs).toHaveLength(2)
+    const term = tabs[0] as SidebarTerminalTab
+    expect(term.kind).toBe('terminal')
+    expect(term.title).toBe('Terminal')
+    expect(terminalTabPages(term)).toHaveLength(2)
+  })
+
+  it('supports horizontal (Split right) and nested vertical splits, resizing, and unwrapping on close', () => {
     const t1 = useSidebarToolTabsStore.getState().addTerminalTab('proj-1', { shellTab: 2, title: 'Terminal: api' })
-    const splitShell = useSidebarToolTabsStore.getState().splitTerminalTab('proj-1', t1.id)
-    expect(splitShell).toBeTypeOf('number')
-    expect(splitShell).not.toBe(2)
+    const rightShell = useSidebarToolTabsStore.getState().splitTerminalTab('proj-1', t1.id, 'horizontal', 2)
+    expect(rightShell).toBeTypeOf('number')
+    expect(rightShell).not.toBe(2)
 
-    const afterSplit = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
-    expect(terminalTabPanes(afterSplit)).toEqual([2, splitShell])
+    const afterHorizontal = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
+    const layout1 = terminalTabLayout(afterHorizontal)
+    expect(layout1.type).toBe('split')
+    if (layout1.type === 'split') {
+      expect(layout1.direction).toBe('horizontal')
+      expect(layout1.children).toHaveLength(2)
+    }
 
-    useSidebarToolTabsStore.getState().resizeTerminalSplitPanes('proj-1', t1.id, { 2: 1.4, [splitShell!]: 0.6 })
+    // Split the right pane vertically -> nested vertical split inside right branch.
+    const bottomRightShell = useSidebarToolTabsStore.getState().splitTerminalTab('proj-1', t1.id, 'vertical', rightShell!)
+    expect(bottomRightShell).toBeTypeOf('number')
+    const afterNested = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
+    expect(terminalTabPanes(afterNested)).toEqual([2, rightShell, bottomRightShell])
+    const layout2 = terminalTabLayout(afterNested)
+    expect(layout2.type).toBe('split')
+    if (layout2.type === 'split') {
+      expect(layout2.direction).toBe('horizontal')
+      expect(layout2.children[1].type).toBe('split')
+      useSidebarToolTabsStore.getState().resizeTerminalSplit('proj-1', t1.id, layout2.id, [1.4, 0.6])
+    }
     const afterResize = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
-    expect(afterResize.splitSizes).toEqual({ 2: 1.4, [splitShell!]: 0.6 })
+    const resizedLayout = terminalTabLayout(afterResize)
+    expect(resizedLayout.type === 'split' ? resizedLayout.sizes : undefined).toEqual([1.4, 0.6])
 
-    // Closing the original pane promotes the surviving split shell cleanly.
+    // Closing the bottom-right pane unwraps the inner vertical split, leaving [2, rightShell].
+    useSidebarToolTabsStore.getState().closeTerminalSplitPane('proj-1', t1.id, bottomRightShell!)
+    const afterFirstClose = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
+    expect(terminalTabPanes(afterFirstClose)).toEqual([2, rightShell])
+    const layout3 = terminalTabLayout(afterFirstClose)
+    expect(layout3.type === 'split' && layout3.children[1].type === 'pane').toBe(true)
+
+    // Closing the original pane unwraps the root split back to a single pane.
     useSidebarToolTabsStore.getState().closeTerminalSplitPane('proj-1', t1.id, 2)
-    const afterClose = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
-    expect(terminalTabPanes(afterClose)).toEqual([splitShell])
-    expect(afterClose.shellTab).toBe(splitShell)
+    const afterFinalClose = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
+    expect(terminalTabPanes(afterFinalClose)).toEqual([rightShell])
+    expect(afterFinalClose.layout).toBeUndefined()
+    expect(afterFinalClose.shellTab).toBe(rightShell)
+  })
+
+  it('maps Cmd+D (Mac) and Alt+Shift+D (non-Mac) to splitRight', () => {
+    expect(shellShortcut({ key: 'd', code: 'KeyD', metaKey: true, ctrlKey: false, shiftKey: false, altKey: false }, true)).toBe('splitRight')
+    expect(shellShortcut({ key: 'd', code: 'KeyD', metaKey: true, ctrlKey: false, shiftKey: true, altKey: false }, true)).toBe('split')
+    expect(shellShortcut({ key: 'D', code: 'KeyD', metaKey: false, ctrlKey: false, shiftKey: true, altKey: true }, false)).toBe('splitRight')
   })
 })
 
 describe('SidebarToolTabCanvas and SidebarToolTabHeader (#6512)', () => {
+  it('exposes Split right, Split down, and + New actions directly in the simplified terminal header', async () => {
+    const tab = useSidebarToolTabsStore.getState().addTerminalTab('proj-1', { shellTab: 2, title: 'Terminal 2' })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const renderHeader = async () => {
+      const latest = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(x => x.id === tab.id)!
+      await act(async () => {
+        root.render(<SidebarToolTabHeader tab={latest} showShell onClose={vi.fn()} />)
+      })
+    }
+    await renderHeader()
+
+    await act(async () => (host.querySelector('[data-testid="sidebar-terminal-split-right"]') as HTMLButtonElement).click())
+    const afterRight = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(x => x.id === tab.id) as SidebarTerminalTab
+    const layout = terminalTabLayout(afterRight)
+    expect(layout.type === 'split' ? layout.direction : null).toBe('horizontal')
+    expect(terminalTabPanes(afterRight)).toHaveLength(2)
+
+    await act(async () => (host.querySelector('[data-testid="sidebar-terminal-new"]') as HTMLButtonElement).click())
+    const afterNew = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(x => x.id === tab.id) as SidebarTerminalTab
+    expect(useSidebarToolTabsStore.getState().tabsByProject['proj-1']).toHaveLength(1)
+    expect(terminalTabPages(afterNew)).toHaveLength(2)
+
+    act(() => root.unmount())
+  })
   it('shows Standard-mode refusal card for Terminal and calls onEnableDeveloperTools', async () => {
     const onEnable = vi.fn(async () => {})
     const tab = useSidebarToolTabsStore.getState().addTerminalTab('proj-1', { title: 'Terminal 1' })

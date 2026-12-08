@@ -9,6 +9,18 @@ import { closeTerminalConversation } from './terminalConversationSelection'
 
 export type SidebarPreviewMode = 'localhost' | 'browser'
 export type SidebarPreviewViewport = 'fit' | 'desktop' | 'mobile'
+/** 'horizontal' places panes side-by-side (Split right); 'vertical' stacks top-to-bottom (Split down). */
+export type TerminalSplitDirection = 'horizontal' | 'vertical'
+
+export type TerminalSplitNode =
+  | { type: 'pane'; shell: number }
+  | { type: 'split'; id: string; direction: TerminalSplitDirection; children: TerminalSplitNode[]; sizes?: number[] }
+
+export type SidebarTerminalPage = {
+  id: string
+  title: string
+  layout: TerminalSplitNode
+}
 
 export type SidebarTerminalTab = {
   id: string
@@ -16,9 +28,14 @@ export type SidebarTerminalTab = {
   kind: 'terminal'
   title: string
   shellTab: number
-  /** Ordered shell tab numbers stacked top-to-bottom when split down (#6512). Defaults to [shellTab]. */
+  /** Internal terminal tabs inside the single left-menu Terminal entry (#6512). */
+  pages?: SidebarTerminalPage[]
+  activePageId?: string
+  /** Legacy/active layout mirrored for backward compatibility. */
+  layout?: TerminalSplitNode
+  /** Legacy flat stacked panes list kept in sync for backward compatibility. */
   panes?: number[]
-  /** Flex weights keyed by shell tab number for dragged split heights. */
+  /** Legacy flex weights keyed by shell tab number. */
   splitSizes?: Record<number, number>
   group?: string | null
 }
@@ -54,6 +71,151 @@ function storageKey(scope: string): string {
   return `${STORAGE_PREFIX}${scope || 'local'}`
 }
 
+export function collectLayoutShells(node: TerminalSplitNode): number[] {
+  if (node.type === 'pane') return [node.shell]
+  const out: number[] = []
+  for (const child of node.children) out.push(...collectLayoutShells(child))
+  return out
+}
+
+function normalizeLayoutNode(raw: unknown, seen: Set<number>): TerminalSplitNode | null {
+  if (!raw || typeof raw !== 'object') return null
+  const r = raw as Record<string, unknown>
+  if (r.type === 'pane') {
+    const shell = r.shell
+    if (typeof shell !== 'number' || !Number.isInteger(shell) || shell < 1 || seen.has(shell)) return null
+    seen.add(shell)
+    return { type: 'pane', shell }
+  }
+  if (r.type === 'split') {
+    const direction: TerminalSplitDirection = r.direction === 'horizontal' ? 'horizontal' : 'vertical'
+    const id = typeof r.id === 'string' && r.id.trim() ? r.id.trim() : `split-${randomUUID().slice(0, 8)}`
+    const rawChildren = Array.isArray(r.children) ? r.children : []
+    const rawSizes = Array.isArray(r.sizes) ? r.sizes : []
+    const children: TerminalSplitNode[] = []
+    const sizes: number[] = []
+    rawChildren.forEach((child, index) => {
+      const normalized = normalizeLayoutNode(child, seen)
+      if (!normalized) return
+      children.push(normalized)
+      const weight = rawSizes[index]
+      sizes.push(typeof weight === 'number' && Number.isFinite(weight) && weight > 0 ? weight : 1)
+    })
+    if (children.length === 0) return null
+    if (children.length === 1) return children[0]
+    return { type: 'split', id, direction, children, sizes }
+  }
+  return null
+}
+
+export function terminalTabPages(tab: SidebarTerminalTab): SidebarTerminalPage[] {
+  if (tab.pages && tab.pages.length > 0) return tab.pages
+  const fallbackLayout: TerminalSplitNode = tab.layout
+    ? tab.layout
+    : tab.panes && tab.panes.length > 1
+      ? {
+          type: 'split',
+          id: `split-${tab.id}`,
+          direction: 'vertical',
+          children: tab.panes.map(shell => ({ type: 'pane', shell })),
+          sizes: tab.panes.map(shell => tab.splitSizes?.[shell] ?? 1),
+        }
+      : { type: 'pane', shell: tab.shellTab }
+  const firstShell = collectLayoutShells(fallbackLayout)[0] ?? tab.shellTab
+  return [{ id: `page-${tab.id}`, title: `Terminal ${firstShell}`, layout: fallbackLayout }]
+}
+
+export function activeTerminalPage(tab: SidebarTerminalTab): SidebarTerminalPage {
+  const pages = terminalTabPages(tab)
+  return (tab.activePageId ? pages.find(p => p.id === tab.activePageId) : undefined) ?? pages[0]
+}
+
+export function terminalTabLayout(tab: SidebarTerminalTab): TerminalSplitNode {
+  return activeTerminalPage(tab).layout
+}
+
+export function terminalTabAllShells(tab: SidebarTerminalTab): number[] {
+  const seen = new Set<number>()
+  for (const page of terminalTabPages(tab)) {
+    for (const shell of collectLayoutShells(page.layout)) seen.add(shell)
+  }
+  return [...seen]
+}
+
+export function splitLayoutNode(
+  node: TerminalSplitNode,
+  targetShell: number,
+  newShell: number,
+  direction: TerminalSplitDirection,
+  splitId: string,
+): TerminalSplitNode {
+  if (node.type === 'pane') {
+    if (node.shell !== targetShell) return node
+    return {
+      type: 'split',
+      id: splitId,
+      direction,
+      children: [node, { type: 'pane', shell: newShell }],
+      sizes: [1, 1],
+    }
+  }
+  const directIndex = node.direction === direction
+    ? node.children.findIndex(child => child.type === 'pane' && child.shell === targetShell)
+    : -1
+  if (directIndex >= 0) {
+    const baseSizes = node.sizes && node.sizes.length === node.children.length
+      ? [...node.sizes]
+      : node.children.map(() => 1)
+    const half = baseSizes[directIndex] / 2
+    baseSizes.splice(directIndex, 1, half, half)
+    const children = [...node.children]
+    children.splice(directIndex + 1, 0, { type: 'pane', shell: newShell })
+    return { ...node, children, sizes: baseSizes }
+  }
+  let changed = false
+  const children = node.children.map(child => {
+    const next = splitLayoutNode(child, targetShell, newShell, direction, splitId)
+    if (next !== child) changed = true
+    return next
+  })
+  return changed ? { ...node, children } : node
+}
+
+export function removeLayoutShell(node: TerminalSplitNode, targetShell: number): TerminalSplitNode | null {
+  if (node.type === 'pane') {
+    return node.shell === targetShell ? null : node
+  }
+  const nextChildren: TerminalSplitNode[] = []
+  const nextSizes: number[] = []
+  let changed = false
+  node.children.forEach((child, index) => {
+    const updated = removeLayoutShell(child, targetShell)
+    if (updated !== child) changed = true
+    if (updated) {
+      nextChildren.push(updated)
+      nextSizes.push(node.sizes?.[index] ?? 1)
+    }
+  })
+  if (!changed) return node
+  if (nextChildren.length === 0) return null
+  if (nextChildren.length === 1) return nextChildren[0]
+  return { ...node, children: nextChildren, sizes: nextSizes }
+}
+
+export function resizeLayoutSplit(node: TerminalSplitNode, splitId: string, sizes: number[]): TerminalSplitNode {
+  if (node.type === 'pane') return node
+  if (node.id === splitId && sizes.length === node.children.length) {
+    return { ...node, sizes: [...sizes] }
+  }
+  let changed = false
+  const children = node.children.map(child => {
+    const next = resizeLayoutSplit(child, splitId, sizes)
+    if (next !== child) changed = true
+    return next
+  })
+  return changed ? { ...node, children } : node
+}
+
 function normalizeLoadedTab(raw: unknown, projectId: string): SidebarToolTab | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
@@ -63,6 +225,49 @@ function normalizeLoadedTab(raw: unknown, projectId: string): SidebarToolTab | n
   if (!id || !title) return null
   if (r.kind === 'terminal') {
     const shellTab = typeof r.shellTab === 'number' && Number.isInteger(r.shellTab) && r.shellTab >= 1 ? r.shellTab : 1
+    if (Array.isArray(r.pages) && r.pages.length > 0) {
+      const seen = new Set<number>()
+      const pages: SidebarTerminalPage[] = []
+      for (const rawPage of r.pages) {
+        if (!rawPage || typeof rawPage !== 'object') continue
+        const p = rawPage as Record<string, unknown>
+        const pageLayout = normalizeLayoutNode(p.layout, seen)
+        if (!pageLayout) continue
+        const firstShell = collectLayoutShells(pageLayout)[0] ?? shellTab
+        const pageId = typeof p.id === 'string' && p.id.trim() ? p.id.trim() : `page-${randomUUID().slice(0, 8)}`
+        const pageTitle = typeof p.title === 'string' && p.title.trim() ? p.title.trim() : `Terminal ${firstShell}`
+        pages.push({ id: pageId, title: pageTitle, layout: pageLayout })
+      }
+      if (pages.length > 0) {
+        const activePageId = typeof r.activePageId === 'string' && pages.some(p => p.id === r.activePageId) ? r.activePageId : pages[0].id
+        const activeLayout = (pages.find(p => p.id === activePageId) ?? pages[0]).layout
+        const shells = collectLayoutShells(activeLayout)
+        return {
+          id,
+          projectId,
+          kind: 'terminal',
+          title,
+          shellTab: shells[0] ?? shellTab,
+          pages,
+          activePageId,
+          ...(activeLayout.type === 'split' ? { layout: activeLayout, panes: shells } : {}),
+          group,
+        }
+      }
+    }
+    const layout = r.layout ? normalizeLayoutNode(r.layout, new Set<number>()) : null
+    if (layout) {
+      const shells = collectLayoutShells(layout)
+      return {
+        id,
+        projectId,
+        kind: 'terminal',
+        title,
+        shellTab: shells[0] ?? shellTab,
+        ...(layout.type === 'split' ? { layout, panes: shells } : {}),
+        group,
+      }
+    }
     const rawPanes = Array.isArray(r.panes)
       ? r.panes.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1)
       : []
@@ -99,6 +304,47 @@ function normalizeLoadedTab(raw: unknown, projectId: string): SidebarToolTab | n
   return null
 }
 
+function consolidateProjectTabs(tabs: SidebarToolTab[]): SidebarToolTab[] {
+  const terminals = tabs.filter((tab): tab is SidebarTerminalTab => tab.kind === 'terminal')
+  if (terminals.length <= 1) return tabs
+  const first = terminals[0]
+  const seenShells = new Set<number>()
+  const mergedPages: SidebarTerminalPage[] = []
+  for (const term of terminals) {
+    for (const page of terminalTabPages(term)) {
+      const cleaned = normalizeLayoutNode(page.layout, seenShells)
+      if (!cleaned) continue
+      const firstShell = collectLayoutShells(cleaned)[0] ?? term.shellTab
+      mergedPages.push({
+        id: page.id,
+        title: page.title || `Terminal ${firstShell}`,
+        layout: cleaned,
+      })
+    }
+  }
+  const primary: SidebarTerminalTab = {
+    ...first,
+    title: /^Terminal \d+$/.test(first.title) ? 'Terminal' : first.title,
+    shellTab: mergedPages[0] ? (collectLayoutShells(mergedPages[0].layout)[0] ?? first.shellTab) : first.shellTab,
+    pages: mergedPages.length > 0 ? mergedPages : undefined,
+    activePageId: mergedPages[0]?.id,
+    layout: mergedPages[0]?.layout.type === 'split' ? mergedPages[0].layout : undefined,
+    panes: mergedPages[0] ? collectLayoutShells(mergedPages[0].layout) : undefined,
+    splitSizes: undefined,
+  }
+  let inserted = false
+  const out: SidebarToolTab[] = []
+  for (const tab of tabs) {
+    if (tab.kind !== 'terminal') {
+      out.push(tab)
+    } else if (!inserted) {
+      out.push(primary)
+      inserted = true
+    }
+  }
+  return out
+}
+
 function readPersistedMap(scope: string): Record<string, SidebarToolTab[]> {
   const store = safeStorage()
   if (!store) return {}
@@ -108,11 +354,15 @@ function readPersistedMap(scope: string): Record<string, SidebarToolTab[]> {
     const parsed = JSON.parse(raw) as Record<string, unknown>
     if (!parsed || typeof parsed !== 'object') return {}
     const out: Record<string, SidebarToolTab[]> = {}
+    let migrated = false
     for (const [projectId, list] of Object.entries(parsed)) {
       if (!Array.isArray(list)) continue
       const tabs = list.map(item => normalizeLoadedTab(item, projectId)).filter((x): x is SidebarToolTab => Boolean(x))
-      if (tabs.length > 0) out[projectId] = tabs
+      const consolidated = consolidateProjectTabs(tabs)
+      if (consolidated.length !== tabs.length) migrated = true
+      if (consolidated.length > 0) out[projectId] = consolidated
     }
+    if (migrated) writePersistedMap(scope, out)
     return out
   } catch {
     return {}
@@ -191,7 +441,7 @@ function nextFreeShellTab(projectId: string, existingTabs: SidebarToolTab[]): nu
   for (const tab of existingTabs) {
     if (tab.kind === 'terminal') {
       used.add(tab.shellTab)
-      for (const pane of tab.panes ?? []) used.add(pane)
+      for (const pane of terminalTabAllShells(tab)) used.add(pane)
     }
   }
   const panelTabs = readShellTabs(projectId, safeStorage())
@@ -204,21 +454,27 @@ function nextFreeShellTab(projectId: string, existingTabs: SidebarToolTab[]): nu
 }
 
 export function terminalTabPanes(tab: SidebarTerminalTab): number[] {
-  return tab.panes && tab.panes.length > 0 ? tab.panes : [tab.shellTab]
+  return collectLayoutShells(terminalTabLayout(tab))
 }
 
 type SidebarToolTabsState = {
   scope: string
   tabsByProject: Record<string, SidebarToolTab[]>
   active: ActiveSidebarToolTab | null
+  focusedShellByTab: Record<string, number>
   syncScope: (scope?: string) => void
   addTerminalTab: (projectId: string, opts?: { title?: string; shellTab?: number; group?: string | null; open?: boolean }) => SidebarTerminalTab
+  addTerminalPage: (projectId: string, tabId: string) => SidebarTerminalPage | null
+  selectTerminalPage: (projectId: string, tabId: string, pageId: string) => void
+  closeTerminalPage: (projectId: string, tabId: string, pageId: string) => number[]
   addPreviewTab: (projectId: string, opts?: { title?: string; url?: string; mode?: SidebarPreviewMode; viewport?: SidebarPreviewViewport; group?: string | null; open?: boolean }) => SidebarPreviewTab
   openTab: (projectId: string, tabId: string) => void
   closeActive: () => void
   renameTab: (projectId: string, tabId: string, title: string) => void
-  splitTerminalTab: (projectId: string, tabId: string) => number | null
+  setFocusedTerminalPane: (tabId: string, shellTab: number) => void
+  splitTerminalTab: (projectId: string, tabId: string, direction?: TerminalSplitDirection, targetShell?: number) => number | null
   closeTerminalSplitPane: (projectId: string, tabId: string, shellTab: number) => void
+  resizeTerminalSplit: (projectId: string, tabId: string, splitId: string, sizes: number[]) => void
   resizeTerminalSplitPanes: (projectId: string, tabId: string, sizes: Record<number, number>) => void
   updatePreviewTab: (projectId: string, tabId: string, patch: Partial<Pick<SidebarPreviewTab, 'url' | 'mode' | 'viewport' | 'title'>>) => void
   moveTabToGroup: (projectId: string, tabId: string, group: string | null) => void
@@ -231,6 +487,7 @@ export const useSidebarToolTabsStore = create<SidebarToolTabsState>((set, get) =
   scope: initialScope,
   tabsByProject: readPersistedMap(initialScope),
   active: null,
+  focusedShellByTab: {},
 
   syncScope: (explicitScope?: string) => {
     const nextScope = explicitScope ?? getRawActiveWorkspaceId()
@@ -246,30 +503,174 @@ export const useSidebarToolTabsStore = create<SidebarToolTabsState>((set, get) =
     get().syncScope()
     const state = get()
     const current = state.tabsByProject[projectId] ?? []
-    // Reuse existing pinned tab if promoting a right-pane shell that is already pinned.
-    if (opts?.shellTab !== undefined) {
-      const existing = current.find((t): t is SidebarTerminalTab => t.kind === 'terminal' && t.shellTab === opts.shellTab)
-      if (existing) {
+    // One Terminal row per project in the left menu (#6512): reuse the existing entry, adding an internal page if
+    // promoting a distinct shell from the right pane.
+    const existing = current.find((t): t is SidebarTerminalTab => t.kind === 'terminal')
+    if (existing) {
+      if (opts?.shellTab !== undefined) {
+        const existingPages = terminalTabPages(existing)
+        const matchingPage = existingPages.find(page => collectLayoutShells(page.layout).includes(opts.shellTab!))
+        if (matchingPage) {
+          if (existing.activePageId !== matchingPage.id) {
+            get().selectTerminalPage(projectId, existing.id, matchingPage.id)
+          }
+          if (opts.open !== false) get().openTab(projectId, existing.id)
+          return existing
+        }
+        const addedPage: SidebarTerminalPage = {
+          id: `page-${randomUUID().slice(0, 8)}`,
+          title: `Terminal ${opts.shellTab}`,
+          layout: { type: 'pane', shell: opts.shellTab },
+        }
+        const nextPages = [...existingPages, addedPage]
+        const updated: SidebarTerminalTab = {
+          ...existing,
+          shellTab: opts.shellTab,
+          pages: nextPages,
+          activePageId: addedPage.id,
+          layout: undefined,
+          panes: undefined,
+          splitSizes: undefined,
+        }
+        const nextList = current.map(t => t.id === existing.id ? updated : t)
+        const nextMap = { ...state.tabsByProject, [projectId]: nextList }
+        writePersistedMap(state.scope, nextMap)
+        set({
+          tabsByProject: nextMap,
+          focusedShellByTab: { ...state.focusedShellByTab, [existing.id]: opts.shellTab },
+        })
         if (opts.open !== false) get().openTab(projectId, existing.id)
-        return existing
+        return updated
       }
+      if (opts?.open !== false) get().openTab(projectId, existing.id)
+      return existing
     }
     const shellTab = opts?.shellTab ?? nextFreeShellTab(projectId, current)
-    const terminalCount = current.filter(t => t.kind === 'terminal').length
-    const title = opts?.title?.trim() || `Terminal ${opts?.shellTab ?? (terminalCount + 1)}`
+    const title = opts?.title?.trim() || 'Terminal'
+    const initialPage: SidebarTerminalPage = {
+      id: `page-${randomUUID().slice(0, 8)}`,
+      title: `Terminal ${shellTab}`,
+      layout: { type: 'pane', shell: shellTab },
+    }
     const tab: SidebarTerminalTab = {
       id: `term-${randomUUID().slice(0, 8)}`,
       projectId,
       kind: 'terminal',
       title,
       shellTab,
+      pages: [initialPage],
+      activePageId: initialPage.id,
       group: opts?.group ?? null,
     }
     const nextMap = { ...state.tabsByProject, [projectId]: [...current, tab] }
     writePersistedMap(state.scope, nextMap)
-    set({ tabsByProject: nextMap })
+    set({
+      tabsByProject: nextMap,
+      focusedShellByTab: { ...state.focusedShellByTab, [tab.id]: shellTab },
+    })
     if (opts?.open !== false) get().openTab(projectId, tab.id)
     return tab
+  },
+
+  addTerminalPage: (projectId, tabId) => {
+    get().syncScope()
+    const state = get()
+    const current = state.tabsByProject[projectId]
+    if (!current) return null
+    const target = current.find((tab): tab is SidebarTerminalTab => tab.id === tabId && tab.kind === 'terminal')
+    if (!target) return null
+    const nextShell = nextFreeShellTab(projectId, current)
+    const nextPage: SidebarTerminalPage = {
+      id: `page-${randomUUID().slice(0, 8)}`,
+      title: `Terminal ${nextShell}`,
+      layout: { type: 'pane', shell: nextShell },
+    }
+    const nextPages = [...terminalTabPages(target), nextPage]
+    const nextList = current.map(tab =>
+      tab.id === tabId && tab.kind === 'terminal'
+        ? {
+            ...tab,
+            shellTab: nextShell,
+            pages: nextPages,
+            activePageId: nextPage.id,
+            layout: undefined,
+            panes: undefined,
+            splitSizes: undefined,
+          }
+        : tab,
+    )
+    const nextMap = { ...state.tabsByProject, [projectId]: nextList }
+    writePersistedMap(state.scope, nextMap)
+    set({
+      tabsByProject: nextMap,
+      focusedShellByTab: { ...state.focusedShellByTab, [tabId]: nextShell },
+    })
+    return nextPage
+  },
+
+  selectTerminalPage: (projectId, tabId, pageId) => {
+    const state = get()
+    const current = state.tabsByProject[projectId]
+    if (!current) return
+    let focusedShell: number | undefined
+    const nextList = current.map(tab => {
+      if (tab.id !== tabId || tab.kind !== 'terminal') return tab
+      const pages = terminalTabPages(tab)
+      const chosen = pages.find(p => p.id === pageId)
+      if (!chosen) return tab
+      const shells = collectLayoutShells(chosen.layout)
+      focusedShell = shells[0] ?? tab.shellTab
+      return {
+        ...tab,
+        shellTab: shells[0] ?? tab.shellTab,
+        pages,
+        activePageId: chosen.id,
+        layout: chosen.layout.type === 'split' ? chosen.layout : undefined,
+        panes: shells.length > 1 ? shells : undefined,
+      }
+    })
+    const nextMap = { ...state.tabsByProject, [projectId]: nextList }
+    writePersistedMap(state.scope, nextMap)
+    set({
+      tabsByProject: nextMap,
+      ...(focusedShell !== undefined ? { focusedShellByTab: { ...state.focusedShellByTab, [tabId]: focusedShell } } : {}),
+    })
+  },
+
+  closeTerminalPage: (projectId, tabId, pageId) => {
+    const state = get()
+    const current = state.tabsByProject[projectId]
+    if (!current) return []
+    let closedShells: number[] = []
+    let nextFocused: number | undefined
+    const nextList = current.map(tab => {
+      if (tab.id !== tabId || tab.kind !== 'terminal') return tab
+      const pages = terminalTabPages(tab)
+      if (pages.length <= 1) return tab
+      const index = pages.findIndex(p => p.id === pageId)
+      if (index < 0) return tab
+      closedShells = collectLayoutShells(pages[index].layout)
+      const remaining = pages.filter(p => p.id !== pageId)
+      const nextActive = tab.activePageId === pageId ? remaining[Math.max(0, index - 1)] : (remaining.find(p => p.id === tab.activePageId) ?? remaining[0])
+      const activeShells = collectLayoutShells(nextActive.layout)
+      nextFocused = activeShells[0]
+      return {
+        ...tab,
+        shellTab: activeShells[0] ?? tab.shellTab,
+        pages: remaining,
+        activePageId: nextActive.id,
+        layout: nextActive.layout.type === 'split' ? nextActive.layout : undefined,
+        panes: activeShells.length > 1 ? activeShells : undefined,
+      }
+    })
+    if (closedShells.length === 0) return []
+    const nextMap = { ...state.tabsByProject, [projectId]: nextList }
+    writePersistedMap(state.scope, nextMap)
+    set({
+      tabsByProject: nextMap,
+      ...(nextFocused !== undefined ? { focusedShellByTab: { ...state.focusedShellByTab, [tabId]: nextFocused } } : {}),
+    })
+    return closedShells
   },
 
   addPreviewTab: (projectId, opts) => {
@@ -328,7 +729,12 @@ export const useSidebarToolTabsStore = create<SidebarToolTabsState>((set, get) =
     set({ tabsByProject: nextMap })
   },
 
-  splitTerminalTab: (projectId, tabId) => {
+  setFocusedTerminalPane: (tabId, shellTab) => {
+    if (get().focusedShellByTab[tabId] === shellTab) return
+    set(state => ({ focusedShellByTab: { ...state.focusedShellByTab, [tabId]: shellTab } }))
+  },
+
+  splitTerminalTab: (projectId, tabId, direction = 'vertical', targetShell) => {
     get().syncScope()
     const state = get()
     const current = state.tabsByProject[projectId]
@@ -336,15 +742,33 @@ export const useSidebarToolTabsStore = create<SidebarToolTabsState>((set, get) =
     const target = current.find((tab): tab is SidebarTerminalTab => tab.id === tabId && tab.kind === 'terminal')
     if (!target) return null
     const nextShell = nextFreeShellTab(projectId, current)
-    const nextPanes = [...terminalTabPanes(target), nextShell]
+    const pages = terminalTabPages(target)
+    const currentPage = activeTerminalPage(target)
+    const existingPanes = collectLayoutShells(currentPage.layout)
+    const focused = targetShell ?? state.focusedShellByTab[tabId]
+    const anchor = focused && existingPanes.includes(focused) ? focused : existingPanes[existingPanes.length - 1] ?? target.shellTab
+    const nextLayout = splitLayoutNode(currentPage.layout, anchor, nextShell, direction, `split-${randomUUID().slice(0, 8)}`)
+    const nextPanes = collectLayoutShells(nextLayout)
+    const nextPages = pages.map(page => page.id === currentPage.id ? { ...page, layout: nextLayout } : page)
     const nextList = current.map(tab =>
       tab.id === tabId && tab.kind === 'terminal'
-        ? { ...tab, panes: nextPanes }
+        ? {
+            ...tab,
+            shellTab: nextPanes[0] ?? tab.shellTab,
+            pages: nextPages,
+            activePageId: currentPage.id,
+            layout: nextLayout,
+            panes: nextPanes,
+            splitSizes: undefined,
+          }
         : tab,
     )
     const nextMap = { ...state.tabsByProject, [projectId]: nextList }
     writePersistedMap(state.scope, nextMap)
-    set({ tabsByProject: nextMap })
+    set({
+      tabsByProject: nextMap,
+      focusedShellByTab: { ...state.focusedShellByTab, [tabId]: nextShell },
+    })
     return nextShell
   },
 
@@ -352,18 +776,52 @@ export const useSidebarToolTabsStore = create<SidebarToolTabsState>((set, get) =
     const state = get()
     const current = state.tabsByProject[projectId]
     if (!current) return
+    let nextFocused = state.focusedShellByTab[tabId]
     const nextList = current.map(tab => {
       if (tab.id !== tabId || tab.kind !== 'terminal') return tab
-      const panes = terminalTabPanes(tab)
+      const pages = terminalTabPages(tab)
+      const currentPage = activeTerminalPage(tab)
+      const panes = collectLayoutShells(currentPage.layout)
       if (panes.length <= 1 || !panes.includes(shellTab)) return tab
-      const remaining = panes.filter(p => p !== shellTab)
-      const nextSizes = tab.splitSizes ? { ...tab.splitSizes } : undefined
-      if (nextSizes) delete nextSizes[shellTab]
+      const updated = removeLayoutShell(currentPage.layout, shellTab)
+      if (!updated) return tab
+      const remaining = collectLayoutShells(updated)
+      if (nextFocused === shellTab) nextFocused = remaining[0]
+      const nextPages = pages.map(page => page.id === currentPage.id ? { ...page, layout: updated } : page)
       return {
         ...tab,
         shellTab: remaining[0],
+        pages: nextPages,
+        activePageId: currentPage.id,
+        layout: updated.type === 'split' ? updated : undefined,
         panes: remaining.length > 1 ? remaining : undefined,
-        splitSizes: remaining.length > 1 && nextSizes && Object.keys(nextSizes).length > 0 ? nextSizes : undefined,
+        splitSizes: undefined,
+      }
+    })
+    const nextMap = { ...state.tabsByProject, [projectId]: nextList }
+    writePersistedMap(state.scope, nextMap)
+    set({
+      tabsByProject: nextMap,
+      ...(nextFocused !== undefined ? { focusedShellByTab: { ...state.focusedShellByTab, [tabId]: nextFocused } } : {}),
+    })
+  },
+
+  resizeTerminalSplit: (projectId, tabId, splitId, sizes) => {
+    const state = get()
+    const current = state.tabsByProject[projectId]
+    if (!current) return
+    const nextList = current.map(tab => {
+      if (tab.id !== tabId || tab.kind !== 'terminal') return tab
+      const pages = terminalTabPages(tab)
+      const currentPage = activeTerminalPage(tab)
+      const nextLayout = resizeLayoutSplit(currentPage.layout, splitId, sizes)
+      if (nextLayout === currentPage.layout) return tab
+      const nextPages = pages.map(page => page.id === currentPage.id ? { ...page, layout: nextLayout } : page)
+      return {
+        ...tab,
+        pages: nextPages,
+        activePageId: currentPage.id,
+        layout: nextLayout,
       }
     })
     const nextMap = { ...state.tabsByProject, [projectId]: nextList }

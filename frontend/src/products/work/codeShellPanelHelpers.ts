@@ -57,6 +57,7 @@ export const SHELL_TABS_KEY_PREFIX = 'code_terminal_tabs:'
 export type ShellTabs = { tabs: number[][]; active: number; sizes?: Record<number, number> }
 
 export const SHELL_PANE_MIN_HEIGHT = 72
+export const SHELL_PANE_MIN_WIDTH = 160
 
 const DEFAULT_TABS: ShellTabs = { tabs: [[1]], active: 1 }
 
@@ -151,14 +152,14 @@ export function closeShellTab(state: ShellTabs, index: number): ShellTabs {
   return { tabs, active, sizes: withoutSizes(state.sizes, closed) }
 }
 
-/** New heights after dragging the line between two stacked terminals by `delta` pixels: the pair keeps its combined weight and
- * neither gets shorter than the minimum. */
-export function resizeShellPanes(weights: [number, number], heights: [number, number], delta: number): [number, number] {
-  const total = heights[0] + heights[1]
+/** New sizes after dragging the line between two adjacent terminals by `delta` pixels: the pair keeps its combined weight and
+ * neither gets smaller than the minimum. */
+export function resizeShellPanes(weights: [number, number], spans: [number, number], delta: number, minSpan = SHELL_PANE_MIN_HEIGHT): [number, number] {
+  const total = spans[0] + spans[1]
   const weight = weights[0] + weights[1]
   if (total <= 0 || weight <= 0) return weights
-  const min = Math.min(SHELL_PANE_MIN_HEIGHT, total / 2)
-  const first = Math.min(total - min, Math.max(min, heights[0] + delta))
+  const min = Math.min(minSpan, total / 2)
+  const first = Math.min(total - min, Math.max(min, spans[0] + delta))
   const firstWeight = weight * first / total
   return [firstWeight, weight - firstWeight]
 }
@@ -167,7 +168,7 @@ export function resizeShellPanes(weights: [number, number], heights: [number, nu
 // Ctrl+C stays the shell's interrupt, so copy and paste are Ctrl+Shift+C/V like other terminals.
 export type ShellAction =
   | 'search' | 'copy' | 'paste' | 'clear' | 'larger' | 'smaller' | 'fullscreen'
-  | 'newTab' | 'split' | 'tab1' | 'tab2' | 'tab3'
+  | 'newTab' | 'split' | 'splitRight' | 'tab1' | 'tab2' | 'tab3'
 
 export type ShellKey = { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }
 
@@ -177,6 +178,7 @@ export function shellShortcut(event: ShellKey, isMac: boolean): ShellAction | nu
   // Alt shortcuts read the physical key: on a Mac Option changes the character (⌥1 types ¡).
   if (event.altKey && !event.ctrlKey && !event.metaKey) {
     if (event.shiftKey && (code === 'KeyT' || key === 't')) return 'newTab'
+    if (event.shiftKey && (code === 'KeyD' || key === 'd')) return 'splitRight'
     if (!event.shiftKey) {
       if (code === 'Digit1' || key === '1') return 'tab1'
       if (code === 'Digit2' || key === '2') return 'tab2'
@@ -195,6 +197,7 @@ export function shellShortcut(event: ShellKey, isMac: boolean): ShellAction | nu
     if (key === 'c') return 'copy'
     if (key === 'v') return 'paste'
     if (key === 'k') return 'clear'
+    if (code === 'KeyD' || key === 'd') return 'splitRight'
   } else {
     if (!event.shiftKey && key === 'f') return 'search'
     if (event.shiftKey && key === 'c') return 'copy'
@@ -222,6 +225,7 @@ export function shellShortcutLabel(action: ShellAction, isMac: boolean): string 
     case 'fullscreen': return isMac ? '⌘⇧Enter' : 'Ctrl+Shift+Enter'
     case 'newTab': return isMac ? '⌥⇧T' : 'Alt+Shift+T'
     case 'split': return isMac ? '⌘⇧D' : 'Ctrl+Shift+D'
+    case 'splitRight': return isMac ? '⌘D' : 'Alt+Shift+D'
     case 'tab1': return `${alt}1`
     case 'tab2': return `${alt}2`
     case 'tab3': return `${alt}3`
