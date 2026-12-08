@@ -45,13 +45,19 @@ export const BtwPanel: React.FC<{ tabId: string; onAddToChat: (text: string) => 
 
   useEffect(() => {
     if (!view) return
+    // Esc closes this panel first, before the message box sees it: the message box's Esc stops the main chat's turn,
+    // so one Esc used to stop the chat and leave the panel open. A second Esc reaches the message box as before.
+    // Esc inside a dialog stays with the dialog.
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
+      if ((event.target as HTMLElement | null)?.closest?.('[role="dialog"], [role="alertdialog"]')) return
+      event.preventDefault()
+      event.stopPropagation()
       if (view.kind === 'item') dismissBtw(tabId, view.item.id)
       else openBtwItem(tabId, null)
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [tabId, view])
 
   if (!view) return null
