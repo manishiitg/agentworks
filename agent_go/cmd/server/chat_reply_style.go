@@ -179,11 +179,16 @@ const chatUnrelatedAskPrompt = "\n\nUnrelated work (the person's choice): before
 
 // chatRulesTurnNote is the note for this turn's message, or "": on the person's own app turn only a due reminder
 // (reminderDue); on any other turn, while a rule is on, a line saying the rules don't apply to it.
-func chatRulesTurnNote(identity ProductAgentIdentity, attended, reminderDue bool) string {
+// workerUnattended is a worker chat's own unattended turn (a schedule, not its parent's ask): its next card is allowed,
+// because nobody may be watching and the card goes to the parent when nobody picks (worker_forward_next.go, owner 8 Dec).
+func chatRulesTurnNote(identity ProductAgentIdentity, attended, reminderDue, workerUnattended bool) string {
 	ask := normalizedUnrelatedAsk(identity)
 	card := chatNextStepsOn(identity)
 	if !ask && !card {
 		return ""
+	}
+	if !attended && workerUnattended && card {
+		return chatRepliesMarker + " This message is not from the person in the app: no unrelated-work question. If you end waiting on a choice or a go-ahead, end with the ```next card; it goes to your parent when nobody picks."
 	}
 	if !attended {
 		return chatRepliesMarker + " This message is not from the person in the app: no next card and no unrelated-work question."

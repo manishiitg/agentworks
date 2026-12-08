@@ -42,7 +42,7 @@ export const agentRowThemeProps = (state: AgentMenuState, active: boolean) =>
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwardAt, person, inTeam, setup, place, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick }: {
+export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwardAt, nextPick = false, person, inTeam, setup, place, status, pairJoin, watches, lastAt, provider, state, asking, active = false, containsActive = false, embedded = false, nested = false, grip = false, onClick }: {
   agentId?: string
   projectId?: string
   name: string
@@ -51,6 +51,8 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   workerFor?: string
   /** When this worker's question waiting on the person goes to its parent (server: runtime_state.forward_at). */
   forwardAt?: string
+  /** The last reply ends with a next card nobody picked yet. */
+  nextPick?: boolean
   person?: string
   inTeam?: { on?: boolean; share?: AgentTeamShare }
   setup?: ComponentProps<typeof AgentSetupMark>['setup']
@@ -118,6 +120,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
     {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}
     {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
     {forwardAt && state !== 'running' && <ForwardCountdown at={forwardAt} parent={workerFor} />}
+    {nextPick && !forwardAt && !active && state !== 'running' && <span data-testid="sidebar-next-pick" title="Waiting for you to pick a next step" aria-label="Waiting for you to pick a next step" className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80">Pick</span>}
     <SidebarWatchMarks watches={watches} />
     <AgentMark state={state} asking={asking} dot />
   </button>

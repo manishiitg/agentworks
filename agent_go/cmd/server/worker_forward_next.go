@@ -42,6 +42,35 @@ var (
 	workerNextCards   = map[string]*workerNextCard{}
 )
 
+// Any chat whose last reply ends with a next card nobody picked shows a "Pick" badge in the left menu (owner 8 Dec:
+// "use for next actions even when there is no parent or worker"). Set at turn end, cleared when a new turn starts.
+var (
+	nextCardsWaitingMu sync.Mutex
+	nextCardsWaiting   = map[string]bool{}
+)
+
+func nextCardWaiting(sessionID string) bool {
+	nextCardsWaitingMu.Lock()
+	defer nextCardsWaitingMu.Unlock()
+	return nextCardsWaiting[sessionID]
+}
+
+// setNextCardWaiting records the change and logs it; it reports whether the state changed.
+func setNextCardWaiting(sessionID string, waiting bool, reason string) bool {
+	nextCardsWaitingMu.Lock()
+	changed := nextCardsWaiting[sessionID] != waiting
+	if waiting {
+		nextCardsWaiting[sessionID] = true
+	} else {
+		delete(nextCardsWaiting, sessionID)
+	}
+	nextCardsWaitingMu.Unlock()
+	if changed {
+		log.Printf("[NEXT_CARD] event=waiting session=%s waiting=%t reason=%s", sessionID, waiting, reason)
+	}
+	return changed
+}
+
 var trailingNextBlock = regexp.MustCompile("(?s)```next[ \\t]*\\r?\\n(.*?)\\r?\\n?```\\s*$")
 
 // parseWorkerNextCard reads a reply's trailing next card; nil without one (the same rules as the app's card).
@@ -100,6 +129,10 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string) {
 	if card == nil {
 		return
 	}
+	if setNextCardWaiting(sessionID, true, "turn_end") {
+		api.observeRuntimeSnapshot(sessionID)
+		api.publishSessionChanged(sessionID)
+	}
 	owner := api.eventStore.GetSessionOwner(sessionID)
 	if owner == "" {
 		return
@@ -146,11 +179,16 @@ func workerNextCardDue(sessionID string) (*time.Time, string) {
 
 // dropWorkerNextCard stops a countdown: reason is new_turn, person_message or keep_for_me.
 func (api *StreamingAPI) dropWorkerNextCard(sessionID, reason string) bool {
+	cleared := reason != "keep_for_me" && setNextCardWaiting(sessionID, false, reason)
 	workerNextCardsMu.Lock()
 	card := workerNextCards[sessionID]
 	delete(workerNextCards, sessionID)
 	workerNextCardsMu.Unlock()
 	if card == nil {
+		if cleared {
+			api.observeRuntimeSnapshot(sessionID)
+			api.publishSessionChanged(sessionID)
+		}
 		return false
 	}
 	if card.timer != nil {
@@ -174,6 +212,7 @@ func (api *StreamingAPI) forwardNextCardToParent(sessionID string, card *workerN
 	if card.timer != nil {
 		card.timer.Stop()
 	}
+	setNextCardWaiting(sessionID, false, "forwarded")
 	workerForwardsOut.Store(sessionID, workerForwardOut{PromptID: workerNextCardPromptID, Parent: card.Parent, ParentKey: card.ParentKey, Owner: card.Owner})
 	log.Printf("[WORKER_FORWARD] event=forwarded session=%s prompt=%s parent=%s via=%s minutes=%d kind=next_card", sessionID, workerNextCardPromptID, card.ParentKey, via, card.Minutes)
 	api.observeRuntimeSnapshot(sessionID)

@@ -134,11 +134,13 @@ type RuntimeSnapshot struct {
 	// ForwardAt is when a worker chat's question waiting on the person goes to its parent (left-menu countdown).
 	ForwardAt *time.Time `json:"forward_at,omitempty"`
 	// ForwardParent names that parent while a worker's next card counts down (the question card carries its own).
-	ForwardParent  string     `json:"forward_parent,omitempty"`
-	LastProgressAt time.Time  `json:"last_progress_at"`
-	StartedAt      time.Time  `json:"started_at"`
-	CompletedAt    *time.Time `json:"completed_at,omitempty"`
-	ObservedAt     time.Time  `json:"observed_at"`
+	ForwardParent string `json:"forward_parent,omitempty"`
+	// NextCardWaiting: the chat's last reply ends with a next card nobody has picked yet (left-menu "Pick" badge).
+	NextCardWaiting bool       `json:"next_card_waiting,omitempty"`
+	LastProgressAt  time.Time  `json:"last_progress_at"`
+	StartedAt       time.Time  `json:"started_at"`
+	CompletedAt     *time.Time `json:"completed_at,omitempty"`
+	ObservedAt      time.Time  `json:"observed_at"`
 }
 
 // ActiveSession is the wire representation of an active or recently finished

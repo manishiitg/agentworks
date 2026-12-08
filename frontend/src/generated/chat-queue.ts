@@ -95,6 +95,7 @@ export interface RuntimeSnapshot {
   forward_parent?: string;
   generation: number;
   last_progress_at: string;
+  next_card_waiting?: boolean;
   observed_at: string;
   phase: RuntimePhase;
   raw_session_status?: string;
