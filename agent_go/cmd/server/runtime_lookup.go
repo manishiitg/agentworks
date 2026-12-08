@@ -225,3 +225,8 @@ func runtimeMissingMessage(provider, displayName string, onLocalDesktop bool) st
 	}
 	return name + " is not installed" + where + ". Install it in Settings → AI accounts."
 }
+
+// queryRuntimeMissingMessage is the refusal when a chat's coding CLI is not installed where the chat runs.
+func queryRuntimeMissingMessage(provider string) string {
+	return providerLabel(normalizeManagedProvider(provider)) + " isn't installed on this machine, so this chat can't run. Pick an AI tool that is installed here in the model menu, or set one up for this machine."
+}

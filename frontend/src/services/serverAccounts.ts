@@ -73,6 +73,10 @@ export const serverAccounts = (serverId: string) => ({
   // The sign-in / terminal window: the server runs the program's own CLI for the account; it streams through the connection.
   startSetup: async (provider: string, action: 'authenticate' | 'inspect', accountId: string, replaceRunning = false): Promise<ProviderSetupSession> =>
     (await client(serverId).post('/api/provider-setup/sessions', { provider, action, connection_id: accountId, cols: 100, rows: 24, replace_running: replaceRunning || undefined })).data.session,
+  // Installs a coding CLI for the machine's own account (an SSH machine set up from this Mac; the server refuses
+  // anywhere installs are managed by deployment).
+  startInstall: async (provider: string, replaceRunning = false): Promise<ProviderSetupSession> =>
+    (await client(serverId).post('/api/provider-setup/sessions', { provider, action: 'install', cols: 100, rows: 24, replace_running: replaceRunning || undefined })).data.session,
   startSignIn: async (provider: string, accountId: string, replaceRunning = false): Promise<ProviderSetupSession> =>
     (await client(serverId).post('/api/provider-setup/sessions', { provider, action: 'authenticate', connection_id: accountId, cols: 100, rows: 24, replace_running: replaceRunning || undefined })).data.session,
   cancelSignIn: async (sessionId: string): Promise<void> => { await client(serverId).delete(`/api/provider-setup/sessions/${encodeURIComponent(sessionId)}`) },
