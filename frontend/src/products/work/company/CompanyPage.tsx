@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react'
-import { BarChart3, Bot, Building2, DollarSign, ExternalLink, KeyRound, Settings2, Users, X } from 'lucide-react'
+import { BarChart3, Bot, Building2, DollarSign, ExternalLink, KeyRound, Puzzle, Settings2, Users, X } from 'lucide-react'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { useCanReviewCode } from '../../../hooks/useCanReviewCode'
 import { connectedLocations, useConnectedWorkStore } from '../../../stores/useConnectedWorkStore'
@@ -12,6 +12,7 @@ import { BotChatPage, BotsDirectory, useBots } from '../bots/BotsPage'
 import { useCompanyPageStore, type CompanyTab } from './companyPageStore'
 import { SignInAppsPanel } from './SignInAppsPanel'
 import { CompanyAppsPanel } from './CompanyAppsPanel'
+import { CompanySkillsPanel } from './CompanySkillsPanel'
 
 const DashboardsPage = lazy(() => import('../../../components/DashboardsPage').then(module => ({ default: module.DashboardsPage })))
 const CostsOverview = lazy(() => import('../../../components/providers/CostsOverview'))
@@ -48,6 +49,7 @@ function CompanyTabs() {
   const bots = useBots()
   const tabs: { id: CompanyTab; label: string; icon: ReactNode; count?: number }[] = [
     ...(hasBots ? [{ id: 'bots' as const, label: 'Bots', icon: <Bot aria-hidden="true" className="h-3.5 w-3.5" />, count: bots.bots?.length }] : []),
+    ...(!local ? [{ id: 'skills' as const, label: 'Skills', icon: <Puzzle aria-hidden="true" className="h-3.5 w-3.5" /> }] : []),
     ...(hasVault ? [{ id: 'vault' as const, label: 'Vault', icon: <VaultMark className="h-3.5 w-3.5" /> }] : []),
     { id: 'teams', label: 'Teams', icon: <Users aria-hidden="true" className="h-3.5 w-3.5" /> },
     { id: 'dashboards', label: 'Dashboards', icon: <BarChart3 aria-hidden="true" className="h-3.5 w-3.5" /> },
@@ -73,6 +75,7 @@ function CompanyTabs() {
     </nav>
     <div className="flex min-h-0 flex-1 flex-col">
       {current === 'bots' && <BotsDirectory {...bots} />}
+      {current === 'skills' && <CompanySkillsPanel />}
       {current === 'vault' && <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <h2 className="text-base font-semibold">Company keys</h2>
