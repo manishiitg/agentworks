@@ -16,6 +16,10 @@ export type SidebarTerminalTab = {
   kind: 'terminal'
   title: string
   shellTab: number
+  /** Ordered shell tab numbers stacked top-to-bottom when split down (#6512). Defaults to [shellTab]. */
+  panes?: number[]
+  /** Flex weights keyed by shell tab number for dragged split heights. */
+  splitSizes?: Record<number, number>
   group?: string | null
 }
 
@@ -59,7 +63,32 @@ function normalizeLoadedTab(raw: unknown, projectId: string): SidebarToolTab | n
   if (!id || !title) return null
   if (r.kind === 'terminal') {
     const shellTab = typeof r.shellTab === 'number' && Number.isInteger(r.shellTab) && r.shellTab >= 1 ? r.shellTab : 1
-    return { id, projectId, kind: 'terminal', title, shellTab, group }
+    const rawPanes = Array.isArray(r.panes)
+      ? r.panes.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1)
+      : []
+    const uniquePanes = [...new Set(rawPanes.length > 0 ? rawPanes : [shellTab])]
+    const rawSizes = r.splitSizes && typeof r.splitSizes === 'object' ? r.splitSizes as Record<string, unknown> : undefined
+    let splitSizes: Record<number, number> | undefined
+    if (rawSizes) {
+      const cleaned: Record<number, number> = {}
+      for (const [k, v] of Object.entries(rawSizes)) {
+        const keyNum = Number(k)
+        if (Number.isInteger(keyNum) && keyNum >= 1 && typeof v === 'number' && Number.isFinite(v) && v > 0) {
+          cleaned[keyNum] = v
+        }
+      }
+      if (Object.keys(cleaned).length > 0) splitSizes = cleaned
+    }
+    return {
+      id,
+      projectId,
+      kind: 'terminal',
+      title,
+      shellTab: uniquePanes[0] ?? shellTab,
+      ...(uniquePanes.length > 1 ? { panes: uniquePanes } : {}),
+      ...(splitSizes ? { splitSizes } : {}),
+      group,
+    }
   }
   if (r.kind === 'preview') {
     const mode: SidebarPreviewMode = r.mode === 'browser' ? 'browser' : 'localhost'
@@ -160,7 +189,10 @@ export function defaultPreviewTitle(url: string, mode: SidebarPreviewMode): stri
 function nextFreeShellTab(projectId: string, existingTabs: SidebarToolTab[]): number {
   const used = new Set<number>()
   for (const tab of existingTabs) {
-    if (tab.kind === 'terminal') used.add(tab.shellTab)
+    if (tab.kind === 'terminal') {
+      used.add(tab.shellTab)
+      for (const pane of tab.panes ?? []) used.add(pane)
+    }
   }
   const panelTabs = readShellTabs(projectId, safeStorage())
   for (const group of panelTabs.tabs) {
@@ -169,6 +201,10 @@ function nextFreeShellTab(projectId: string, existingTabs: SidebarToolTab[]): nu
   let candidate = 1
   while (used.has(candidate)) candidate += 1
   return candidate
+}
+
+export function terminalTabPanes(tab: SidebarTerminalTab): number[] {
+  return tab.panes && tab.panes.length > 0 ? tab.panes : [tab.shellTab]
 }
 
 type SidebarToolTabsState = {
@@ -181,6 +217,9 @@ type SidebarToolTabsState = {
   openTab: (projectId: string, tabId: string) => void
   closeActive: () => void
   renameTab: (projectId: string, tabId: string, title: string) => void
+  splitTerminalTab: (projectId: string, tabId: string) => number | null
+  closeTerminalSplitPane: (projectId: string, tabId: string, shellTab: number) => void
+  resizeTerminalSplitPanes: (projectId: string, tabId: string, sizes: Record<number, number>) => void
   updatePreviewTab: (projectId: string, tabId: string, patch: Partial<Pick<SidebarPreviewTab, 'url' | 'mode' | 'viewport' | 'title'>>) => void
   moveTabToGroup: (projectId: string, tabId: string, group: string | null) => void
   removeTab: (projectId: string, tabId: string) => void
@@ -289,6 +328,63 @@ export const useSidebarToolTabsStore = create<SidebarToolTabsState>((set, get) =
     set({ tabsByProject: nextMap })
   },
 
+  splitTerminalTab: (projectId, tabId) => {
+    get().syncScope()
+    const state = get()
+    const current = state.tabsByProject[projectId]
+    if (!current) return null
+    const target = current.find((tab): tab is SidebarTerminalTab => tab.id === tabId && tab.kind === 'terminal')
+    if (!target) return null
+    const nextShell = nextFreeShellTab(projectId, current)
+    const nextPanes = [...terminalTabPanes(target), nextShell]
+    const nextList = current.map(tab =>
+      tab.id === tabId && tab.kind === 'terminal'
+        ? { ...tab, panes: nextPanes }
+        : tab,
+    )
+    const nextMap = { ...state.tabsByProject, [projectId]: nextList }
+    writePersistedMap(state.scope, nextMap)
+    set({ tabsByProject: nextMap })
+    return nextShell
+  },
+
+  closeTerminalSplitPane: (projectId, tabId, shellTab) => {
+    const state = get()
+    const current = state.tabsByProject[projectId]
+    if (!current) return
+    const nextList = current.map(tab => {
+      if (tab.id !== tabId || tab.kind !== 'terminal') return tab
+      const panes = terminalTabPanes(tab)
+      if (panes.length <= 1 || !panes.includes(shellTab)) return tab
+      const remaining = panes.filter(p => p !== shellTab)
+      const nextSizes = tab.splitSizes ? { ...tab.splitSizes } : undefined
+      if (nextSizes) delete nextSizes[shellTab]
+      return {
+        ...tab,
+        shellTab: remaining[0],
+        panes: remaining.length > 1 ? remaining : undefined,
+        splitSizes: remaining.length > 1 && nextSizes && Object.keys(nextSizes).length > 0 ? nextSizes : undefined,
+      }
+    })
+    const nextMap = { ...state.tabsByProject, [projectId]: nextList }
+    writePersistedMap(state.scope, nextMap)
+    set({ tabsByProject: nextMap })
+  },
+
+  resizeTerminalSplitPanes: (projectId, tabId, sizes) => {
+    const state = get()
+    const current = state.tabsByProject[projectId]
+    if (!current) return
+    const nextList = current.map(tab =>
+      tab.id === tabId && tab.kind === 'terminal'
+        ? { ...tab, splitSizes: { ...(tab.splitSizes ?? {}), ...sizes } }
+        : tab,
+    )
+    const nextMap = { ...state.tabsByProject, [projectId]: nextList }
+    writePersistedMap(state.scope, nextMap)
+    set({ tabsByProject: nextMap })
+  },
+
   updatePreviewTab: (projectId, tabId, patch) => {
     const state = get()
     const current = state.tabsByProject[projectId]
@@ -359,7 +455,5 @@ export function shownSidebarToolTab(
 }
 
 export function useShownSidebarToolTab(projectId: string | undefined, connection?: string): SidebarToolTab | undefined {
-  const active = useSidebarToolTabsStore(state => state.active)
-  const tabsByProject = useSidebarToolTabsStore(state => state.tabsByProject)
-  return shownSidebarToolTab(active, tabsByProject, projectId, connection)
+  return useSidebarToolTabsStore(state => shownSidebarToolTab(state.active, state.tabsByProject, projectId, connection))
 }

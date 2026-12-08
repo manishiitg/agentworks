@@ -5,7 +5,9 @@ import api from '../../services/api'
 import { isLocalPreviewWorkspace } from '../../components/workspace/previewEnvironment'
 import {
   defaultPreviewTitle,
+  isLoopbackHost,
   parseSidebarPreviewInput,
+  terminalTabPanes,
   useSidebarToolTabsStore,
   type SidebarPreviewMode,
   type SidebarPreviewTab,
@@ -23,6 +25,24 @@ type WorkspaceBrowserSettings = {
   mode: string
   port: number
   error: string
+}
+
+function isSameAppOrigin(url: string): boolean {
+  if (typeof window === 'undefined' || !window.location?.origin) return false
+  try {
+    const target = new URL(url)
+    const current = new URL(window.location.origin)
+    if (target.origin === current.origin) return true
+    // Guard localhost vs 127.0.0.1 on the exact same port as the running AgentWorks window.
+    return (
+      target.protocol === current.protocol &&
+      target.port === current.port &&
+      isLoopbackHost(target.hostname) &&
+      isLoopbackHost(current.hostname)
+    )
+  } catch {
+    return false
+  }
 }
 
 function liveViewportSize(vp: SidebarPreviewViewport): { width: number; height: number } | undefined {
@@ -387,6 +407,21 @@ function SidebarPreviewCanvas({
               </div>
             </div>
           )
+        ) : isSameAppOrigin(tab.url) ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="sidebar-preview-self-origin">
+            <p className="text-sm font-medium text-foreground">This URL is the AgentWorks app itself</p>
+            <p className="max-w-sm text-xs text-muted-foreground">
+              Embedding AgentWorks inside its own preview tab creates a recursive copy that slows down the app. Enter your app’s dev server port instead, or open this URL in a separate browser window.
+            </p>
+            <button
+              type="button"
+              onClick={openExternal}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+            >
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              Open in browser
+            </button>
+          </div>
         ) : (
           <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-auto p-2">
             <iframe
@@ -424,6 +459,9 @@ export function SidebarToolTabCanvas({
 }) {
   const [enablingDev, setEnablingDev] = useState(false)
   const addTerminalTab = useSidebarToolTabsStore(state => state.addTerminalTab)
+  const splitTerminalTab = useSidebarToolTabsStore(state => state.splitTerminalTab)
+  const closeTerminalSplitPane = useSidebarToolTabsStore(state => state.closeTerminalSplitPane)
+  const resizeTerminalSplitPanes = useSidebarToolTabsStore(state => state.resizeTerminalSplitPanes)
 
   if (tab.kind === 'terminal') {
     if (!showShell) {
@@ -455,13 +493,18 @@ export function SidebarToolTabCanvas({
       <Suspense fallback={<div className="grid h-full place-items-center text-sm text-muted-foreground">Loading terminal…</div>}>
         <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="sidebar-terminal-canvas">
           <LazyPinnedCodeShellTerminal
-            key={`${tab.projectId}:${tab.shellTab}`}
+            key={`${tab.projectId}:${tab.id}`}
             projectId={tab.projectId}
             chatContextTabId={chatTabId}
             tab={tab.shellTab}
+            panes={terminalTabPanes(tab)}
+            splitSizes={tab.splitSizes}
             title={tab.title}
             active
             onNewTerminal={() => addTerminalTab(tab.projectId)}
+            onSplitDown={() => splitTerminalTab(tab.projectId, tab.id)}
+            onClosePane={shell => closeTerminalSplitPane(tab.projectId, tab.id, shell)}
+            onResizePanes={sizes => resizeTerminalSplitPanes(tab.projectId, tab.id, sizes)}
           />
         </div>
       </Suspense>
