@@ -89,7 +89,7 @@ export function folderConnection(path: unknown): string | undefined {
 const PROJECT_PATH = /\/(?:projects|shared-projects|crews|crew-teams|crew-sync)\/([^/?]+)/
 const SESSION_PATH = /^\/api\/(?:sessions|chat-history\/sessions)\/([^/?]+)/
 const DOCUMENT_PATH = /^\/api\/documents\/(.+?)(?:\?|$)/
-const CHAT_REQUEST_PATH = /^\/api\/(?:query|stop|steer|cancel|chat|sessions|chat-history|agent-profiles\/[^/]+\/(?:conversation|query))(?:\/|$|\?)/
+const CHAT_REQUEST_PATH = /^\/api\/(?:query|stop|steer|cancel|chat|sessions?|chat-history|agent-profiles\/[^/]+\/(?:conversation|query))(?:\/|$|\?)/
 
 function decoded(value: string): string { try { return decodeURIComponent(value) } catch { return value } }
 
