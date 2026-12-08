@@ -9,6 +9,7 @@ import type { ExecutionInspectionTarget, RunFolderInfo, RunMetadata, RunPythonSt
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { AiStepTag, PageCard, PageRow, RowButton, RunDot } from '../../components/automation/AutomationKit'
 import { CrewRunStepCard } from './CrewRunStepCard'
+import { CrewAgentActivity } from './CrewAgentActivity'
 import { CrewRunCost } from './CrewRunCost'
 import { CrewRunSummary } from './CrewRunSummary'
 import { CrewRunFiles } from './CrewRunFiles'
@@ -315,6 +316,13 @@ function OpenedRun({ workflowId, workspacePath, script, folder, task, codeSteps,
   const listClass = timeline ? 'md:hidden' : ''
   // With the List/Timeline switch, its row is the Steps heading on wide screens.
   const headingClass = script && persistedSteps.length > 0 ? 'md:hidden' : ''
+  // #6485: each agent() call shows what its agent did, under the step it ran in. Calls outside a shown step (and, on
+  // the timeline, every call) are listed after the steps.
+  const agents = Object.values(meta?.python_agents ?? {}).sort((a, b) => a.started_at.localeCompare(b.started_at))
+  const agentsIn = (stepId?: string) => stepId ? agents.filter(agent => agent.step_execution_id === stepId) : []
+  const shownStepIds = new Set(persistedSteps.map(step => step.id))
+  const looseAgents = agents.filter(agent => !agent.step_execution_id || !shownStepIds.has(agent.step_execution_id))
+  const activity = (list: typeof agents) => list.map(agent => <CrewAgentActivity key={agent.id} workspacePath={workspacePath} runFolder={folder.name} agent={agent} />)
   return <div className="-mx-4 -my-3 space-y-1 py-2">
     {error && <p role="alert" className="px-4 py-3 text-xs text-destructive">{error}</p>}
     {script
@@ -342,14 +350,14 @@ function OpenedRun({ workflowId, workspacePath, script, folder, task, codeSteps,
       return <div key={row.key} className="px-4 py-1.5"><CrewRunStepCard title={row.title} kind={row.kind} description={row.description} position={`Step ${index + 1} of ${taskRows.length}`}
         state={step ? stepDot(step.status) : 'idle'}
         when={step ? [whenLabel(step.started_at), step.duration_ms !== undefined ? formatDuration(step.duration_ms) : ''].filter(Boolean).join(' · ') : waiting}
-        checks={step ? checkLines.get(step.id) : undefined} detail={step?.detail} /></div>
+        checks={step ? checkLines.get(step.id) : undefined} detail={step?.detail} />{activity(agentsIn(step?.id))}</div>
     })}
     {!useTaskRows && visibleLines.length > 0 && <p className={`px-4 pt-3 text-xs font-semibold ${headingClass}`}>Steps</p>}
     {!useTaskRows && visibleLines.map(line => {
       const record = line.record
       const step = line.persisted
       if (step) return <div key={line.key} className="px-4 py-1.5"><CrewRunStepCard title={line.title} kind={line.kind} state={stepDot(step.status)}
-        when={[whenLabel(step.started_at), step.duration_ms !== undefined ? formatDuration(step.duration_ms) : ''].filter(Boolean).join(' · ')} checks={checkLines.get(step.id)} detail={step.detail} /></div>
+        when={[whenLabel(step.started_at), step.duration_ms !== undefined ? formatDuration(step.duration_ms) : ''].filter(Boolean).join(' · ')} checks={checkLines.get(step.id)} detail={step.detail} />{activity(agentsIn(step.id))}</div>
       if (!record) return <PageRow key={line.key} lead={<RunDot state="idle" />} title={line.title} lines={[meta?.status === 'running' ? 'Not started yet' : 'Not reached']} />
       const spent = stepCost(record)
       const isOpen = target?.execution_id === record.inspection.execution_id && target.session_id === record.inspection.session_id
@@ -360,6 +368,14 @@ function OpenedRun({ workflowId, workspacePath, script, folder, task, codeSteps,
       </PageRow>
     })}
     </div>
+    {timeline && agents.length > looseAgents.length && <div className="hidden space-y-1 px-4 py-1.5 md:block">
+      <p className="text-xs font-semibold">What the AI steps did</p>
+      {activity(agents.filter(agent => !looseAgents.includes(agent)))}
+    </div>}
+    {looseAgents.length > 0 && <div className="space-y-1 px-4 py-1.5">
+      <p className="text-xs font-semibold">{persistedSteps.length ? 'AI steps outside a step' : 'AI steps'}</p>
+      {activity(looseAgents)}
+    </div>}
     {!!meta?.python_resume_calls?.length && <>
       <p className="px-4 pt-3 text-xs font-semibold">Calls during Resume</p>
       {meta.python_resume_calls.map((call, index) => <PageRow key={`resume:${index}`} title={call.key} lines={[call.reused ? 'Reused saved result' : 'Ran again']} aside={whenLabel(call.at)} />)}

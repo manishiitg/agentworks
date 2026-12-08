@@ -138,6 +138,9 @@ def _call(action: str, arguments: dict[str, Any], key: str | None, redo: bool) -
     active = _active_step.get()
     if action in ("check", "notify") and active:
         arguments = {**arguments, "source_call": active[0], "step_execution_id": active[1]}
+    elif action == "agent" and active:
+        # agent() keeps its own call site; the server records which step it ran in.
+        arguments = {**arguments, "step_execution_id": active[1]}
     request = urllib.request.Request(
         base + "/python_automation",
         data=json.dumps({"action": action, "arguments": arguments, "key": label,
