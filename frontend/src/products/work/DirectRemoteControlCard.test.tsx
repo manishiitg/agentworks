@@ -96,7 +96,7 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
         domain_url: undefined,
         domain_token: undefined,
         auto_install: true,
-      })
+      }, undefined)
       expect(onServerTurnOn).not.toHaveBeenCalled()
       expect(host.textContent).toContain('Online · MacBook Pro')
       const qr = host.querySelector('[data-testid="mock-phone-qr"]')
@@ -164,7 +164,7 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
       const signOutBtn = findButtonByText(host, 'Sign out')
       await act(async () => { signOutBtn.click() })
 
-      expect(revokeSpy).toHaveBeenCalledWith('sess-1')
+      expect(revokeSpy).toHaveBeenCalledWith('sess-1', undefined)
       expect(host.textContent).not.toContain('iPhone · Safari')
     } finally {
       await act(async () => root.unmount())
@@ -305,7 +305,7 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
     }
   })
 
-  it('keeps a server-bound project on Via server even when the machine-wide Direct Remote tunnel is on (#6424)', async () => {
+  it('hides Just this Mac and keeps a server-bound project on server mode even when the machine-wide Direct Remote tunnel is on (#6424, #6496)', async () => {
     vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue({
       ...baseStatus,
       status: 'on',
@@ -332,8 +332,8 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
         />,
       ))
 
-      const viaServerBtn = findButtonByText(host, 'Via server')
-      expect(viaServerBtn.getAttribute('aria-pressed')).toBe('true')
+      expect(host.querySelector('[aria-label="Connection mode"]')).toBeNull()
+      expect(host.textContent).not.toContain('Just this')
       const qr = host.querySelector('[data-testid="mock-phone-qr"]')
       expect(qr?.getAttribute('data-direct')).toBe('false')
       expect(qr?.textContent).toContain('https://agents.example.com/projects/peer-proj-1')
