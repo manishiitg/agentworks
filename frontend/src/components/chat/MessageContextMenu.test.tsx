@@ -74,7 +74,7 @@ describe('MessageContextMenu', () => {
     const onRewind = vi.fn(async () => {})
     const messageEdit: MessageEditActions = {
       events: sampleEvents,
-      preview: vi.fn(async () => ({ provider: 'claude-code', native: true, later_messages: 1, team_copy: false })),
+      preview: vi.fn(async () => ({ ok: true, provider: 'claude-code', native: true, later_messages: 1, team_copy: false })),
       resend: vi.fn(async () => {}),
       rewind: onRewind,
       putInComposer: vi.fn(),

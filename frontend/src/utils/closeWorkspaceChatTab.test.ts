@@ -13,7 +13,7 @@ function makeEmptySideTab(overrides: Partial<ChatTab> = {}): ChatTab {
     isStreaming: false,
     isCompleted: false,
     createdAt: 1,
-    lastViewedEventCounts: { tiny: 0, micro: 0, medium: 0, full: 0 },
+    lastViewedEventCounts: { micro: 0 },
     metadata: {
       mode: 'multi-agent',
       agentProfileId: 'work',
