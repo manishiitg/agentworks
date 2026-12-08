@@ -128,12 +128,12 @@ export function DirectRemoteControlCard({
   }, [connections, selectedServerId, serverBinding?.connectionId])
 
   useEffect(() => {
-    if (isSSHMachine) {
-      setMode('local')
-      return
-    }
     if (serverLocked) {
       setMode('server')
+      return
+    }
+    if (isSSHMachine && !hasServers && !isServerOn) {
+      setMode('local')
       return
     }
     if (userPickedMode) return
@@ -425,7 +425,7 @@ export function DirectRemoteControlCard({
 
       <p className="text-[12.5px] text-muted-foreground">{subtitle}</p>
 
-      {!serverLocked && !isSSHMachine && (
+      {!serverLocked && (!isSSHMachine || hasServers || isServerOn) && (
         <div role="group" aria-label="Connection mode" className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
           <button
             type="button"
@@ -436,8 +436,8 @@ export function DirectRemoteControlCard({
               isLocalMode ? 'bg-background text-foreground shadow-sm ring-1 ring-border' : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <Laptop aria-hidden="true" className="h-3.5 w-3.5" />
-            <span>Just {labels.thisComputer}</span>
+            {isSSHMachine ? <Terminal aria-hidden="true" className="h-3.5 w-3.5" /> : <Laptop aria-hidden="true" className="h-3.5 w-3.5" />}
+            <span>Just {isSSHMachine ? (machineName || 'this machine') : labels.thisComputer}</span>
           </button>
           <button
             type="button"
@@ -504,7 +504,7 @@ export function DirectRemoteControlCard({
               onToggleOptions={() => setShowOptions(v => !v)}
             />
           )}
-          {!hasServers && <RemoteServerConnectBox onConnected={onServerConnected} />}
+          {!hasServers && <RemoteServerConnectBox onConnected={onServerConnected} sshConnectionId={directConnectionId} machineName={machineName} />}
           {showOptions && !serverLocked && connections.length > 1 && (
             <RemoteServerPicker
               connections={connections}

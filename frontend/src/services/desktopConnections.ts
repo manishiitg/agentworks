@@ -106,7 +106,16 @@ export type DesktopProject = WireDesktopProject
 export type DesktopInventory = WireDesktopInventoryResponse
 
 export async function desktopRequest<T>(path = '', method = 'GET', body?: unknown): Promise<T> {
-  const response = await fetch(`${getDesktopApiBaseUrl()}/api/desktop-connections${path}`, {
+  return desktopMachineRequest<T>(undefined, path, method, body)
+}
+
+/** Sends a desktop-connections request either to this Mac's local backend (when sshConnectionId is
+ * empty) or to a connected SSH machine's own backend through the Mac proxy (#6402). */
+export async function desktopMachineRequest<T>(sshConnectionId: string | undefined, path = '', method = 'GET', body?: unknown): Promise<T> {
+  const prefix = sshConnectionId
+    ? `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(sshConnectionId)}/api/desktop-connections`
+    : `${getDesktopApiBaseUrl()}/api/desktop-connections`
+  const response = await fetch(`${prefix}${path}`, {
     method, headers: { ...admissionWindowHeaders(), Authorization: `Bearer ${getAuthToken() || ''}`, 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }).catch(() => { throw new Error('Could not reach the local app. Check that the backend is running, then try again.') })
@@ -126,6 +135,9 @@ export async function desktopRequest<T>(path = '', method = 'GET', body?: unknow
   }
   return response.status === 204 ? undefined as T : response.json()
 }
+
+export const startSSHServerSignIn = (sshConnectionId: string, server: string) =>
+  desktopRequest<{ state: string; url: string }>(`/ssh/connections/${encodeURIComponent(sshConnectionId)}/server-sign-in`, 'POST', { server })
 
 export const listSSHHosts = () =>
   desktopRequest<{ hosts: SSHConfigHost[]; ssh_available: boolean }>('/ssh/hosts')

@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/Button'
 import { useChatStore } from '../../stores/useChatStore'
 import { activateTab } from '../../utils/activateTab'
 import { CHAT_FOCUS_COMPOSER_EVENT } from '../../utils/workspacePaneChat'
-import { desktopRequest } from '../../services/desktopConnections'
+import { desktopMachineRequest } from '../../services/desktopConnections'
 import { useLocalSync, type SyncProgress } from './teamLocalSync'
 import { teamError, teamRequest, type TeamClash, type TeamEvent, type TeamTabSync, type TeamTarget } from './teamApi'
 
@@ -55,18 +55,18 @@ export function TeamSyncPanel({ target, name, projectId, server }: { target: Tea
         if (!active) return
         setClashes(a.clashes); setEvents(b.events); setError('')
         if (target.connection) {
-          const local = await desktopRequest<{ skipped: string[]; skipped_files?: string[]; synced_on_purpose?: string[] }>(`/${encodeURIComponent(target.connection)}/crew-teams/${encodeURIComponent(target.project)}/local`)
+          const local = await desktopMachineRequest<{ skipped: string[]; skipped_files?: string[]; synced_on_purpose?: string[] }>(target.sshConnection, `/${encodeURIComponent(target.connection)}/crew-teams/${encodeURIComponent(target.project)}/local`)
           if (active) { setSkipped(local.skipped || []); setChoosable(local.skipped_files || []); setOnPurpose(local.synced_on_purpose || []) }
         }
       } catch (e) { if (active) setError(teamError(e)) }
     }
     void load(); const timer = window.setInterval(() => { if (!document.hidden) void load() }, 10000)
     return () => { active = false; window.clearInterval(timer) }
-  }, [target.project, target.connection, version])
+  }, [target.project, target.connection, target.sshConnection, version])
   const syncAnyway = async (path: string, on: boolean) => {
     if (!target.connection) return
     setBusy(true); setError('')
-    try { await desktopRequest(`/${encodeURIComponent(target.connection)}/crew-teams/${encodeURIComponent(target.project)}/sync-anyway`, 'POST', { path, on }); setVersion(v => v + 1) }
+    try { await desktopMachineRequest(target.sshConnection, `/${encodeURIComponent(target.connection)}/crew-teams/${encodeURIComponent(target.project)}/sync-anyway`, 'POST', { path, on }); setVersion(v => v + 1) }
     catch (e) { setError(teamError(e)) } finally { setBusy(false) }
   }
   const resolve = async (clash: TeamClash, keep: string) => {
@@ -116,7 +116,7 @@ export function TeamSyncPanel({ target, name, projectId, server }: { target: Tea
     </>}
     {(skipped.length > 0 || onPurpose.length > 0) && <section aria-label="Private-looking files" className="space-y-1.5">
       <h3 className="font-semibold">Skipped private files</h3>
-      <p className="text-xs text-muted-foreground">These look like they may hold passwords or keys, so they stay on this Mac unless you choose to sync them. A synced file goes to everyone in the Team.</p>
+      <p className="text-xs text-muted-foreground">These look like they may hold passwords or keys, so they stay on {target.sshConnection ? 'this machine' : 'this Mac'} unless you choose to sync them. A synced file goes to everyone in the Team.</p>
       <ul className="space-y-1 text-xs">
         {skipped.map(path => <li key={path} className="flex items-center gap-2"><span className="min-w-0 flex-1 break-all text-muted-foreground">{path}</span>
           {choosable.includes(path) && <button type="button" disabled={busy} onClick={() => void syncAnyway(path, true)} className="shrink-0 text-primary hover:underline">Sync it anyway</button>}</li>)}

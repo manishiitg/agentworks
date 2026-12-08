@@ -29,6 +29,7 @@ type crewSyncRequest struct {
 	PreviousProjectID string           `json:"previous_project_id,omitempty"`
 	Name              string           `json:"name,omitempty"`
 	MacName           string           `json:"mac_name,omitempty"`
+	MachineKind       string           `json:"machine_kind,omitempty"`
 	Agents            []macSharedAgent `json:"agents,omitempty"` // share_agents: the Mac Crew's shared agents
 }
 
@@ -53,7 +54,9 @@ type crewSyncReply struct {
 	Workspace   string                `json:"workspace,omitempty"` // the Crew's folder on this server, for its Slack setup from the Mac app
 	Binding     *crewroot.SyncBinding `json:"binding"`
 	// Place is where the Crew lives for the Access row: mac, mac_off, offline or online (the server decides).
-	Place string `json:"place,omitempty"`
+	Place       string `json:"place,omitempty"`
+	MachineKind string `json:"machine_kind,omitempty"`
+	MachineName string `json:"machine_name,omitempty"`
 	// Agents: share_agents' answer, each with the address the server gave it.
 	Agents     []macSharedAgent `json:"agents,omitempty"`
 	AgentOwner string           `json:"agent_owner,omitempty"` // the owner's name in each agent's address: agent:<owner>/<address>
@@ -198,14 +201,16 @@ func (api *StreamingAPI) handleCrewSync(w http.ResponseWriter, r *http.Request) 
 			// cut off), written for the member.
 			b, _ := crewroot.ReadSync(project)
 			place := "online"
+			machineKind, machineName := "", ""
 			if pair, onMac := t.memberMac(caller); onMac {
+				machineKind, machineName = crewMachineForPerson(t, caller)
 				if crewMacSocketFor(caller, project, pair) != nil {
 					place = "mac"
 				} else {
 					place = "mac_off"
 				}
 			}
-			reply := crewSyncReply{ProjectID: project, Place: place, Role: "member", AccessView: "team", AccessSummary: crewMemberAccessSummary(t),
+			reply := crewSyncReply{ProjectID: project, Place: place, MachineKind: machineKind, MachineName: machineName, Role: "member", AccessView: "team", AccessSummary: crewMemberAccessSummary(t),
 				AccessTree: api.crewAccessTreeFor(r.Context(), GetUserFromContext(r.Context()), project, b), Where: crewTeamWhereFor(project, caller)}
 			crewAccessPage(&reply)
 			externalJSON(w, reply)
@@ -282,6 +287,7 @@ func (api *StreamingAPI) handleCrewSync(w http.ResponseWriter, r *http.Request) 
 		out.Place = crewPlace(GetUserIDFromContext(r.Context()), out.ProjectID, out.Binding)
 	}
 	if r.Method == http.MethodGet {
+		out.MachineKind, out.MachineName = crewMachineForProject(out.ProjectID)
 		out.SharedAgents = len(readMacSharedAgents(out.ProjectID))
 		out.AccessSummary = api.crewAccessSummaryFor(r.Context(), GetUserIDFromContext(r.Context()), out.ProjectID, out.Binding)
 		out.AccessTree = api.crewAccessTreeFor(r.Context(), GetUserFromContext(r.Context()), out.ProjectID, out.Binding)
@@ -297,11 +303,7 @@ func (api *StreamingAPI) handleCrewSync(w http.ResponseWriter, r *http.Request) 
 					name = title
 				}
 			}
-			mac := ""
-			if out.Binding != nil {
-				mac = out.Binding.MacName
-			}
-			out.ChatOnlyLine = crewChatOnlyLine(name, mac, out.Place == "mac")
+			out.ChatOnlyLine = crewChatOnlyLineFor(name, out.MachineName, out.MachineKind, out.Place == "mac")
 		}
 	}
 	externalJSON(w, out)
@@ -328,7 +330,7 @@ func (api *StreamingAPI) crewSync(ctx context.Context, claims *UserClaims, id st
 		if b != nil {
 			return crewSyncReply{ProjectID: existing, Binding: b}, nil
 		}
-		binding := crewroot.SyncBinding{Mode: "relay", ArchiveOnly: input.ArchiveOnly, SplitFiles: input.SplitFiles, PairID: input.PairID, Side: "server", Editing: "local", PeerProjectID: input.SourceID, MacName: input.MacName, MacID: input.MacID}
+		binding := crewroot.SyncBinding{Mode: "relay", ArchiveOnly: input.ArchiveOnly, SplitFiles: input.SplitFiles, PairID: input.PairID, Side: "server", Editing: "local", PeerProjectID: input.SourceID, MacName: input.MacName, MacID: input.MacID, MachineKind: normalizeMachineKind(input.MachineKind)}
 		created, err := api.createWorkspace(ctx, claims, crewProfileID, crewSpec{Name: input.Name}, false, workspaceCreation{SyncBinding: &binding})
 		if err != nil {
 			return crewSyncReply{}, err

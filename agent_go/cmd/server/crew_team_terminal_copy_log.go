@@ -11,6 +11,13 @@ import (
 // only to the Team's owner joining from a chat that is not on that Mac (#6242).
 func crewTerminalCopyUnavailable(team crewTeam) string {
 	name := firstNonEmptyTrimmed(team.Name, "this project")
+	kind, host := crewMachineForProject(team.ProjectID)
+	if isLinuxMachineKind(kind) {
+		if host != "" {
+			return fmt.Sprintf("You own %s and it lives on %s. Start this chat on %s, or sign in as another Team member.", name, host, host)
+		}
+		return fmt.Sprintf("You own %s and it lives on your Linux machine. Start this chat there, or sign in as another Team member.", name)
+	}
 	if binding, err := crewroot.ReadSync(team.ProjectID); err == nil && binding != nil && binding.MacName != "" {
 		return fmt.Sprintf("You own %s and it lives on %s. Start this chat on that Mac, or sign this Mac in as another Team member.", name, binding.MacName)
 	}

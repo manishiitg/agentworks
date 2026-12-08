@@ -68,8 +68,8 @@ func (api *StreamingAPI) switchCrewTeam(ctx context.Context, claims *UserClaims,
 		return out, err
 	}
 	out.FolderCreated = api.applyCrewTeamOnMac(ctx, roots.ID, out.Team)
-	log.Printf("[CREW_TEAM] local project=%s server_project=%s event=switch on=%t people=%d folder=%q folder_created=%t",
-		project, binding.PeerProjectID, on, len(out.Team.People), out.Team.Folder.display(), out.FolderCreated)
+	log.Printf("[CREW_TEAM] local project=%s server_project=%s event=switch place=mac machine_kind=%s on=%t people=%d folder=%q folder_created=%t",
+		project, binding.PeerProjectID, currentMachineKind(), on, len(out.Team.People), out.Team.Folder.display(), out.FolderCreated)
 	return out, nil
 }
 
@@ -77,8 +77,18 @@ func (api *StreamingAPI) switchCrewTeam(ctx context.Context, claims *UserClaims,
 // as Mac online's own switch.
 func (api *StreamingAPI) turnMacOnlineOnForTeam(ctx context.Context, claims *UserClaims, project, connection string) error {
 	if connection == "" {
-		saved, err := readDesktopConnections(claims.UserID)
-		if err != nil || len(saved) == 0 {
+		rawSaved, err := readDesktopConnections(claims.UserID)
+		if err != nil {
+			return fmt.Errorf("Sign in to a network in the AgentWorks app first.")
+		}
+		saved := make([]desktopConnection, 0, len(rawSaved))
+		for _, item := range rawSaved {
+			if item.Kind == desktopConnectionKindSSH {
+				continue
+			}
+			saved = append(saved, item)
+		}
+		if len(saved) == 0 {
 			return fmt.Errorf("Sign in to a network in the AgentWorks app first.")
 		}
 		if len(saved) > 1 {

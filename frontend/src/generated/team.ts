@@ -265,6 +265,8 @@ export interface TeamTabPerson {
 }
 export interface TeamTabPresence {
   line: string;
+  machine_kind?: string;
+  machine_name?: string;
   online: boolean;
   tone: TeamTabPresenceTone;
 }
@@ -296,6 +298,8 @@ export interface TeamTabAgent {
   kind?: string;
   last_message?: string;
   last_message_at?: string;
+  machine_kind?: string;
+  machine_name?: string;
   mine: boolean;
   model_id?: string;
   name: string;
@@ -510,6 +514,7 @@ export interface TeamLiveAgent {
   last_message?: string;
   last_message_at?: string;
   mac_name?: string;
+  machine_kind?: string;
   name: string;
   online?: boolean;
   overlaps?: TeamOverlap[];
@@ -538,6 +543,7 @@ export interface TeamLivePerson {
   device?: string;
   line: string;
   mac_name?: string;
+  machine_kind?: string;
   name: string;
   online: boolean;
   user_id: string;
@@ -711,6 +717,8 @@ export interface TeamPanelReachableAgent {
   kind: string;
   last_message?: string;
   last_message_at?: string;
+  machine_kind?: string;
+  machine_name?: string;
   model_id?: string;
   name: string;
   offline_line?: string;
@@ -746,6 +754,8 @@ export interface TeamPanelRuntime {
 export interface TeamPerson {
   invited?: boolean;
   mac_pair?: string;
+  machine_kind?: string;
+  machine_name?: string;
   user_id: string;
   where?: string;
 }
@@ -762,6 +772,8 @@ export interface TeamReachableAgent {
   children?: string[];
   examples?: string[];
   kind: string;
+  machine_kind?: string;
+  machine_name?: string;
   name: string;
   offline_line?: string;
   offline_since?: string;
@@ -835,6 +847,8 @@ export interface Team {
   folder: TeamFolder;
   folder_access: boolean;
   folder_note?: string;
+  machine_kind?: string;
+  machine_name?: string;
   name: string;
   on: boolean;
   owner_id: string;

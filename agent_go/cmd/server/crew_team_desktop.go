@@ -240,7 +240,7 @@ func (api *StreamingAPI) handleDesktopTeamStatus(w http.ResponseWriter, r *http.
 	message := b.Error
 	if !reachable {
 		status = "offline"
-		message = "Saved on this Mac. Changes will send when connected."
+		message = "Saved on " + machineDisplayLabel(currentMachineKind(), desktopMacDisplayName()) + ". Changes will send when connected."
 	}
 	if len(b.TooLarge) > 0 && message == "" {
 		message = crewTeamTooLargeNotice(b.TooLarge)

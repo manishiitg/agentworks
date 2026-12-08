@@ -294,10 +294,11 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 		return crews, pairs
 	}
 	crews, pairs := offered()
-	if err = send(crewRelayMessage{Type: "hello", DeviceID: desktopRelayDeviceID(connection.ID), MacName: desktopMacDisplayName(), AppVersion: os.Getenv("AGENTWORKS_APP_VERSION"), Platform: runtime.GOOS, Crews: crews}); err != nil {
+	appVersion := desktopRelayAppVersion()
+	if err = send(crewRelayMessage{Type: "hello", DeviceID: desktopRelayDeviceID(connection.ID), MacName: desktopMacDisplayName(), AppVersion: appVersion, Platform: runtime.GOOS, Crews: crews}); err != nil {
 		return err
 	}
-	log.Printf("[CREW_RELAY] desktop connect connection=%s crews=%d", connectionID, len(crews))
+	log.Printf("[CREW_RELAY] desktop connect connection=%s crews=%d machine_kind=%s version=%q", connectionID, len(crews), currentMachineKind(), appVersion)
 	desktopRelayLive.Store(connectionID, true)
 	defer desktopRelayLive.Delete(connectionID)
 	// A reconnect may follow a brief offline window: force an immediate full Team sync round
@@ -362,7 +363,7 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 				pairs = nextPairs
 				pairsMu.Unlock()
 				if changed {
-					_ = send(crewRelayMessage{Type: "hello", DeviceID: desktopRelayDeviceID(connection.ID), MacName: desktopMacDisplayName(), AppVersion: os.Getenv("AGENTWORKS_APP_VERSION"), Platform: runtime.GOOS, Crews: next})
+					_ = send(crewRelayMessage{Type: "hello", DeviceID: desktopRelayDeviceID(connection.ID), MacName: desktopMacDisplayName(), AppVersion: appVersion, Platform: runtime.GOOS, Crews: next})
 					busy.refresh(session, current(), "crews_changed")
 					busy.reportAll(session, false)
 				}

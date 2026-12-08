@@ -4,7 +4,7 @@ import { isLocalDeployment } from '../productSurfaceConfig'
 import { useCallback, useEffect, useState } from 'react'
 import api, { getAuthToken, getDesktopApiBaseUrl, getLocalApiBaseUrl } from '../../services/api'
 import type { AgentProfileSideChat, SessionBackgroundWorkItem } from '../../services/api-types'
-import { desktopRequest } from '../../services/desktopConnections'
+import { desktopMachineRequest } from '../../services/desktopConnections'
 import { liveFeed } from '../../services/liveFeed'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { registerRemoteProject, registerRemoteSession, remoteProjectConnection } from '../../utils/remoteSessions'
@@ -205,7 +205,20 @@ export type {
 }
 export type WorkContext = SidebarWorkContext
 export type TeamReachableAgent = TeamPanelReachableAgent
-export type TeamTarget = { project: string; connection?: string; localProject?: string; folderId?: string }
+export type TeamTarget = { project: string; connection?: string; sshConnection?: string; localProject?: string; folderId?: string }
+
+export function isSSHConnectionId(connectionId?: string): boolean {
+  if (!connectionId || connectionId === 'local') return false
+  return Boolean(useConnectedWorkStore.getState?.()?.connections?.some(c => c.id === connectionId && c.kind === 'ssh'))
+}
+
+function teamBaseTarget(target: TeamTarget, project = target.project): TeamTarget {
+  return {
+    project,
+    ...(target.connection ? { connection: target.connection } : {}),
+    ...(target.sshConnection ? { sshConnection: target.sshConnection } : {}),
+  }
+}
 export type TeamClash = { path: string; source: string; winning_revision: number; losing_revision: number; winning_author: string; losing_author: string }
 export type TeamEvent = { path: string; kind: string; revision: number; author: string; time: string }
 export const teamError = (e: unknown) => e instanceof Error ? e.message : 'Could not open the shared folder. Try again.'
@@ -276,7 +289,7 @@ onChatIdentityInvalidate(() => {
 export async function teamRequest<T>(target: TeamTarget, suffix = '', method = 'GET', body?: unknown, raw: boolean | 'blob' = false, signal?: AbortSignal): Promise<T> {
   const identity = captureChatIdentity()
   const route = `/api/crew-teams/${encodeURIComponent(target.project)}${suffix}${suffix && target.folderId ? `${suffix.includes('?') ? '&' : '?'}folder_id=${encodeURIComponent(target.folderId)}` : ''}`
-  const read = method === 'GET' ? `${identity}\x00${target.connection || ''}\x00${route.split('?')[0]}` : ''
+  const read = method === 'GET' ? `${identity}\x00${target.sshConnection || ''}\x00${target.connection || ''}\x00${route.split('?')[0]}` : ''
   const stopped = read ? stoppedTeamReads.get(read) : undefined
   if (stopped) throw stopped.error
   try {
@@ -292,11 +305,16 @@ export async function teamRequest<T>(target: TeamTarget, suffix = '', method = '
 }
 
 async function teamFetch<T>(target: TeamTarget, route: string, method: string, body: unknown, raw: boolean | 'blob', signal?: AbortSignal): Promise<T> {
-  if (!target.connection) {
+  if (!target.connection && !target.sshConnection) {
     const { data } = await api.request<T>({ url: route, method, data: body, skipSessionContext: true, ...(signal ? { signal, timeout: 0 } : {}), ...(raw ? { responseType: raw === 'blob' ? 'blob' : 'text', headers: { 'Content-Type': 'application/octet-stream' } } : {}) })
     return data
   }
-  const response = await fetch(`${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(target.connection)}${route}`, {
+  const proxyPrefix = target.sshConnection && target.connection
+    ? `/api/connections/${encodeURIComponent(target.sshConnection)}/api/connections/${encodeURIComponent(target.connection)}`
+    : target.sshConnection
+      ? `/api/connections/${encodeURIComponent(target.sshConnection)}`
+      : `/api/connections/${encodeURIComponent(target.connection!)}`
+  const response = await fetch(`${getDesktopApiBaseUrl()}${proxyPrefix}${route}`, {
     signal, method, headers: { Authorization: `Bearer ${getAuthToken() || ''}`, 'Content-Type': raw ? 'application/octet-stream' : 'application/json' },
     ...(body === undefined ? {} : { body: typeof body === 'string' || body instanceof Blob ? body : JSON.stringify(body) }),
   })
@@ -311,14 +329,20 @@ async function teamFetch<T>(target: TeamTarget, route: string, method: string, b
   return (response.status === 204 ? '' : raw === 'blob' ? await response.blob() : raw ? await response.text() : await response.json()) as T
 }
 
-/** The Mac app's own Crew is kept online through Mac online (its crew-sync binding); undefined elsewhere. */
+/** A local or SSH machine's Crew is kept online through its crew-sync binding; undefined elsewhere. */
 async function macBinding(project: string, workspace = getRawActiveWorkspaceId()): Promise<{ connection: string; peer: string; side?: string } | undefined> {
-  if (workspace !== 'local') return undefined
+  const ssh = isSSHConnectionId(workspace)
+  if (workspace !== 'local' && !ssh) return undefined
   const route = `/api/crew-sync/${encodeURIComponent(project)}`
   type Binding = { binding?: { connection_id: string; peer_project_id: string; side?: string } }
   let data: Binding
-  if (workspace === getRawActiveWorkspaceId()) data = (await api.get<Binding>(route, { skipSessionContext: true })).data
-  else {
+  if (ssh) {
+    const response = await fetch(`${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(workspace)}${route}`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` } })
+    if (!response.ok) throw new Error('The machine Team connection is unavailable.')
+    data = await response.json() as Binding
+  } else if (workspace === getRawActiveWorkspaceId()) {
+    data = (await api.get<Binding>(route, { skipSessionContext: true })).data
+  } else {
     const response = await fetch(`${getLocalApiBaseUrl()}${route}`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` } })
     if (!response.ok) throw new Error('The local Team connection is unavailable.')
     data = await response.json() as Binding
@@ -331,14 +355,15 @@ export async function crewTerminalTarget(project: string, workspace = getRawActi
   return await teamTarget(project, workspace) ?? { project, ...(workspace !== getRawActiveWorkspaceId() && workspace !== 'local' ? { connection: workspace } : {}) }
 }
 
-/** Where this Crew's Team is kept: on the website the Crew itself; in the Mac app its online copy, through the Mac's
- * saved sign-in (undefined until Mac online pairs it). */
+/** Where this Crew's Team is kept: on the website the Crew itself; in the Mac app (or on a connected SSH machine)
+ * its online copy, through that machine's saved sign-in (undefined until paired). */
 async function teamTarget(project: string, workspace = getRawActiveWorkspaceId()): Promise<TeamTarget | undefined> {
   const resolved = workspace === 'local' ? (remoteProjectConnection(project) ?? workspace) : workspace
   const local = useCapabilitiesStore.getState().capabilities?.local_mode ?? isLocalDeployment()
-  if (!(local && resolved === 'local')) return { project, ...(resolved !== getRawActiveWorkspaceId() ? { connection: resolved } : {}) }
+  const ssh = isSSHConnectionId(resolved)
+  if (!(local && (resolved === 'local' || ssh))) return { project, ...(resolved !== getRawActiveWorkspaceId() ? { connection: resolved } : {}) }
   const binding = await macBinding(project, resolved)
-  return binding ? { connection: binding.connection, project: binding.peer, localProject: project } : undefined
+  return binding ? { connection: binding.connection, ...(ssh ? { sshConnection: resolved } : {}), project: binding.peer, localProject: project } : undefined
 }
 
 export function teamCatchUpGet(target: TeamTarget, ack = false, signal?: AbortSignal): Promise<TeamCatchUpView> {
@@ -434,9 +459,10 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
         const target = await teamTarget(project, workspace)
         lastTargetProject = target?.project
         if (!target) {
-          // An unpaired Mac still owns its schedules. Read only setup marks locally;
+          // An unpaired Mac or SSH machine still owns its schedules. Read only setup marks locally;
           // keep Team unbound so this never offers local sharing controls.
-          const local = await teamRequest<TeamTabView>({ project }, '/tab')
+          const localTarget: TeamTarget = isSSHConnectionId(workspace) ? { project, sshConnection: workspace } : { project }
+          const local = await teamRequest<TeamTabView>(localTarget, '/tab')
           created.stoppedOnRefusal = false
           startPolling()
           publish({ unbound: true, localSetups: Object.fromEntries((local?.agents || []).filter(agent => agent.mine && agent.setup).map(agent => [agent.tab, agent.setup!])), error: '' })
@@ -444,7 +470,7 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
         else {
           const [remote, local] = await Promise.all([
             readTeamTabState(target),
-            target.localProject ? teamRequest<TeamTabView>({ project: target.localProject }, '/tab').catch(() => undefined) : Promise.resolve(undefined),
+            target.localProject ? teamRequest<TeamTabView>({ project: target.localProject, ...(target.sshConnection ? { sshConnection: target.sshConnection } : {}) }, '/tab').catch(() => undefined) : Promise.resolve(undefined),
           ])
           created.stoppedOnRefusal = false
           startPolling()
@@ -565,7 +591,7 @@ const changed = teamChanged
 
 export async function saveTeam(target: TeamTarget, team: Team): Promise<Team> {
   const saved = target.connection && target.localProject
-    ? await desktopRequest<Team>(`/${encodeURIComponent(target.connection)}/crew-teams/${encodeURIComponent(target.localProject)}`, 'PUT', team)
+    ? await desktopMachineRequest<Team>(target.sshConnection, `/${encodeURIComponent(target.connection)}/crew-teams/${encodeURIComponent(target.localProject)}`, 'PUT', team)
     : await teamRequest<Team>(target, '', 'PUT', team)
   changed(target.localProject || target.project)
   return saved
@@ -590,12 +616,12 @@ export function teamFailure(cause: unknown): { code: string; reason: string; sta
 }
 
 export function crewPeople(target: TeamTarget): Promise<CrewPeopleView> {
-  return teamRequest<CrewPeopleView>({ project: target.project, connection: target.connection }, '/people')
+  return teamRequest<CrewPeopleView>(teamBaseTarget(target), '/people')
 }
 
 /** One person's level: first what they gain and lose (confirm_needed), saved only with confirm=true (crew_people.go). */
 export async function changeCrewPerson(target: TeamTarget, change: CrewPeopleChange): Promise<CrewPeopleReply> {
-  const reply = await teamRequest<CrewPeopleReply>({ project: target.project, connection: target.connection }, '/people', 'POST', change)
+  const reply = await teamRequest<CrewPeopleReply>(teamBaseTarget(target), '/people', 'POST', change)
   if (!reply.confirm_needed) changed(target.localProject || target.project)
   return reply
 }
@@ -611,7 +637,7 @@ export async function switchTeam(target: TeamTarget, on: boolean, ownMac = false
     changed(target.localProject || target.project)
     return { team: saved }
   }
-  const result = await desktopRequest<TeamSwitchResult>(`/${encodeURIComponent(target.connection)}/crew-teams/${encodeURIComponent(target.localProject)}/switch`, 'POST', { on })
+  const result = await desktopMachineRequest<TeamSwitchResult>(target.sshConnection, `/${encodeURIComponent(target.connection)}/crew-teams/${encodeURIComponent(target.localProject)}/switch`, 'POST', { on })
   changed(target.localProject || target.project)
   return result
 }
@@ -655,35 +681,35 @@ export function teamAgentForTab(state: TeamTabState, key: string | undefined, is
  * server Crew, its public link. Every line is the server's; the card shows them.
  * CrewDashboardsTab is generated from agent_go/pkg/apicontract/team.go. */
 export function crewDashboardsTab(target: TeamTarget, kind: string): Promise<CrewDashboardsTab> {
-  return teamRequest<CrewDashboardsTab>({ project: target.project, connection: target.connection }, `/dashboards-tab?kind=${encodeURIComponent(kind)}`)
+  return teamRequest<CrewDashboardsTab>(teamBaseTarget(target), `/dashboards-tab?kind=${encodeURIComponent(kind)}`)
 }
 /** One page's buttons on the Artifacts page: the server's dashboard tool decides who may do each. */
 export function teamDashboardAction(target: TeamTarget, id: string, action: 'link' | 'delete' | 'undelete'): Promise<{ url?: string; deleted?: boolean }> {
-  return teamRequest<{ url?: string; deleted?: boolean }>({ project: target.project, connection: target.connection }, '/dashboards/action', 'POST', { dashboard_id: id, action })
+  return teamRequest<{ url?: string; deleted?: boolean }>(teamBaseTarget(target), '/dashboards/action', 'POST', { dashboard_id: id, action })
 }
 /** Share an Artifact with the Team (a self-contained copy in the Team's shared folder) or take the copy back. */
 export function teamShareArtifact(target: TeamTarget, id: string, on: boolean): Promise<{ team_shared: boolean; note?: string }> {
-  return teamRequest<{ team_shared: boolean; note?: string }>({ project: target.project, connection: target.connection }, '/dashboards/action', 'POST', { dashboard_id: id, action: 'team_share', mode: on ? 'on' : 'off' })
+  return teamRequest<{ team_shared: boolean; note?: string }>(teamBaseTarget(target), '/dashboards/action', 'POST', { dashboard_id: id, action: 'team_share', mode: on ? 'on' : 'off' })
 }
 /** A Team copy's page, to show in the Artifacts pane. */
 export function teamArtifactPage(target: TeamTarget, id: string): Promise<{ html: string }> {
-  return teamRequest<{ html: string }>({ project: target.project, connection: target.connection }, '/dashboards/action', 'POST', { dashboard_id: id, action: 'team_open' })
+  return teamRequest<{ html: string }>(teamBaseTarget(target), '/dashboards/action', 'POST', { dashboard_id: id, action: 'team_open' })
 }
 export function teamFolders(target: TeamTarget, query: string): Promise<TeamFolderListing> {
-  return teamRequest<TeamFolderListing>({ project: target.project, connection: target.connection }, `/folders?${query}`)
+  return teamRequest<TeamFolderListing>(teamBaseTarget(target), `/folders?${query}`)
 }
 
 /** The Share page (crew_share_page.go, owner 9 Nov mocks): generated from agent_go/pkg/apicontract/team.go. */
 export type CrewShareOptionKey = CrewShareOption['key']
 export function crewSharePage(target: TeamTarget): Promise<CrewSharePage> {
-  return teamRequest<CrewSharePage>({ project: target.project, connection: target.connection }, '/share')
+  return teamRequest<CrewSharePage>(teamBaseTarget(target), '/share')
 }
 /** Start, update, join, or stop a standalone Pair session (#5108, #6031). Never changes Share. */
 export async function crewPairManage(
   target: TeamTarget,
   body: { agent_id?: string; agent_key?: string; action: 'start' | 'stop' | 'add' | 'remove' | 'join'; scope?: 'chosen' | 'whole_team'; people?: string[]; keep_open?: boolean },
 ): Promise<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }> {
-  const res = await teamRequest<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }>({ project: target.project, connection: target.connection }, '/pair', 'POST', body)
+  const res = await teamRequest<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }>(teamBaseTarget(target), '/pair', 'POST', body)
   changed(target.localProject || target.project)
   return res
 }
@@ -692,19 +718,19 @@ export async function crewPairRequest(
   target: TeamTarget,
   body: { agent_id?: string; action: 'request' | 'cancel' | 'approve' | 'approve_everyone' | 'decline'; request_id?: string; requester_id?: string; note?: string },
 ): Promise<{ ok: boolean; pair?: TeamPairState | null; request?: TeamPairRequest | null }> {
-  const res = await teamRequest<{ ok: boolean; pair?: TeamPairState | null; request?: TeamPairRequest | null }>({ project: target.project, connection: target.connection }, '/pair-request', 'POST', body)
+  const res = await teamRequest<{ ok: boolean; pair?: TeamPairState | null; request?: TeamPairRequest | null }>(teamBaseTarget(target), '/pair-request', 'POST', body)
   changed(target.localProject || target.project)
   return res
 }
 /** Live people currently watching this shared chat (#4863), excluding the caller. */
 export function crewChatPresence(target: TeamTarget, agentId: string): Promise<ChatPresencePayload> {
-  return teamRequest<ChatPresencePayload>({ project: target.project, connection: target.connection }, `/chat-presence?agent_id=${encodeURIComponent(agentId)}`)
+  return teamRequest<ChatPresencePayload>(teamBaseTarget(target), `/chat-presence?agent_id=${encodeURIComponent(agentId)}`)
 }
 /** # tags and one ! skill on a Pair send (#6275); the server checks each against both the chat's owner and you. */
 export type PairSendRefs = { workflow_context_refs?: WorkflowContextRef[]; agent_context_refs?: AgentContextRef[]; requested_skill_id?: string }
 /** Send a message (and optional attachments) directly into a teammate's Chat together session (#4863). */
 export function crewPairSend(target: TeamTarget, agentId: string, message: string, submissionId?: string, attachments?: PairAttachment[], deliveryMode?: 'steer' | 'queue', refs?: PairSendRefs): Promise<unknown> {
-  return teamRequest<unknown>({ project: target.project, connection: target.connection }, '/pair-send', 'POST', {
+  return teamRequest<unknown>(teamBaseTarget(target), '/pair-send', 'POST', {
     agent_id: agentId,
     message,
     ...(submissionId ? { submission_id: submissionId } : {}),
@@ -717,32 +743,32 @@ export function crewPairSend(target: TeamTarget, agentId: string, message: strin
 }
 /** What a pairing teammate's # and ! pickers offer in this chat: what the chat owner's turn can reach (#6275). */
 export function crewPairRefs(target: TeamTarget, agentId: string): Promise<CrewReferenceSourceData & { skills: NativeSkillCatalog }> {
-  return teamRequest<CrewReferenceSourceData & { skills: NativeSkillCatalog }>({ project: target.project, connection: target.connection }, `/pair-refs?agent_id=${encodeURIComponent(agentId)}`)
+  return teamRequest<CrewReferenceSourceData & { skills: NativeSkillCatalog }>(teamBaseTarget(target), `/pair-refs?agent_id=${encodeURIComponent(agentId)}`)
 }
 /** Anyone pairing may answer the chat's question and approval cards and stop its running turn (owner, 7 Dec). */
 export function crewPairAction(target: TeamTarget, agentId: string, action: 'answer' | 'stop', answer?: unknown): Promise<unknown> {
-  return teamRequest<unknown>({ project: target.project, connection: target.connection }, '/pair-action', 'POST', { agent_id: agentId, action, ...(answer ? { answer } : {}) })
+  return teamRequest<unknown>(teamBaseTarget(target), '/pair-action', 'POST', { agent_id: agentId, action, ...(answer ? { answer } : {}) })
 }
 /** Queued messages for a Chat together session (#4863); only the sender's own unstarted rows have can_cancel=true. */
 export function crewPairQueue(target: TeamTarget, agentId: string): Promise<{ messages: PairQueuedMessage[] }> {
-  return teamRequest<{ messages: PairQueuedMessage[] }>({ project: target.project, connection: target.connection }, `/pair-queue?agent_id=${encodeURIComponent(agentId)}`)
+  return teamRequest<{ messages: PairQueuedMessage[] }>(teamBaseTarget(target), `/pair-queue?agent_id=${encodeURIComponent(agentId)}`)
 }
 /** The paired chat's running sub-agents and background commands, as the server lets the teammate see and use them (#6280). */
 export type PairTasks = { items: SessionBackgroundWorkItem[]; can_dismiss: boolean; can_open_conversation: boolean }
 export function crewPairTasks(target: TeamTarget, agentId: string): Promise<PairTasks> {
-  return teamRequest<PairTasks>({ project: target.project, connection: target.connection }, `/pair-tasks?agent_id=${encodeURIComponent(agentId)}`)
+  return teamRequest<PairTasks>(teamBaseTarget(target), `/pair-tasks?agent_id=${encodeURIComponent(agentId)}`)
 }
 /** Stop one running sub-agent or background command of the paired chat; it runs as the chat's own Stop (#6280). */
 export function crewPairStopTask(target: TeamTarget, agentId: string, task: string): Promise<unknown> {
-  return teamRequest<unknown>({ project: target.project, connection: target.connection }, '/pair-action', 'POST', { agent_id: agentId, action: 'stop_task', task })
+  return teamRequest<unknown>(teamBaseTarget(target), '/pair-action', 'POST', { agent_id: agentId, action: 'stop_task', task })
 }
 /** Cancel one of your own unstarted queued messages in a Chat together session (#4863). */
 export function crewPairCancelQueued(target: TeamTarget, agentId: string, messageId: string): Promise<{ cancelled: boolean }> {
-  return teamRequest<{ cancelled: boolean }>({ project: target.project, connection: target.connection }, `/pair-queue/${encodeURIComponent(messageId)}?agent_id=${encodeURIComponent(agentId)}`, 'DELETE')
+  return teamRequest<{ cancelled: boolean }>(teamBaseTarget(target), `/pair-queue/${encodeURIComponent(messageId)}?agent_id=${encodeURIComponent(agentId)}`, 'DELETE')
 }
 /** One action's own switch (POST action, the Crew's owner only). Workflows are never shared (owner, 23 Nov). */
 export async function setCrewAction(target: TeamTarget, action: { name: string; on: boolean }): Promise<void> {
-  await teamRequest<unknown>({ project: target.project, connection: target.connection }, '/action', 'POST', action)
+  await teamRequest<unknown>(teamBaseTarget(target), '/action', 'POST', action)
   changed(target.localProject || target.project)
 }
 
@@ -857,10 +883,10 @@ export async function teamSideChats(profileId: string, projectId: string, worksp
 /** A Team invite as the invited person sees it (owner, 5 Nov): accept on the web or on this Mac, or decline. */
 export type TeamInvite = AvatarFields & { project_id: string; name: string; owner_name: string; connection?: string; can_add_to_mac?: boolean; folder?: TeamFolder; notice?: {line:string;multiple:string;joined:string;join:string;decline:string;join_all:string;review:string;open:string;connection_required:string;where?:string;new_folder?:string;choose_folder?:string;choose_hint?:string;choose_another?:string;place_question?:string;pin_question?:string;pin?:string;add_to_section?:string;new_section?:string;leave?:string} }
 /** The server's answer for a chosen folder: link the project already there, or make the Team's project there. */
-export type TeamJoinPreview = { kind: 'link' | 'new'; folder: string; project_id?: string; name?: string; confirm: string; use: string }
+export type TeamJoinPreview = { kind: 'link' | 'new'; folder: string; project_id?: string; name?: string; confirm: string; use: string; move_notice?: string }
 
-export async function answerTeamInvite(invite: TeamInvite, accept: boolean) {
-  await teamRequest<unknown>({ project: invite.project_id, connection: invite.connection }, '/invite', 'POST', { accept })
+export async function answerTeamInvite(invite: TeamInvite, accept: boolean, sshConnection?: string) {
+  await teamRequest<unknown>({ project: invite.project_id, connection: invite.connection, ...(sshConnection ? { sshConnection } : {}) }, '/invite', 'POST', { accept })
   changed(invite.project_id)
 }
 
@@ -878,7 +904,7 @@ export function useTeamInvites() {
     let active = true
     const load = async () => {
       const found: TeamInvite[] = []
-      const sources = hasDesktopConnections() && getRawActiveWorkspaceId() === 'local' ? connections.filter(c => c.id !== 'local').map(c => c.id) : [undefined]
+      const sources = hasDesktopConnections() && getRawActiveWorkspaceId() === 'local' ? connections.filter(c => c.id !== 'local' && c.kind !== 'ssh').map(c => c.id) : [undefined]
       await Promise.all(sources.map(async connection => {
         try {
           let data: { invites?: TeamInvite[] }
@@ -905,11 +931,11 @@ export function useTeamInvites() {
  * TeamWizardView and TeamWizardChoice are generated from agent_go/pkg/apicontract/team_subdomains.go. */
 /** The setup's options. */
 export function teamWizard(target: TeamTarget): Promise<TeamWizardView> {
-  return teamRequest<TeamWizardView>({ project: target.project, connection: target.connection }, '/setup')
+  return teamRequest<TeamWizardView>(teamBaseTarget(target), '/setup')
 }
 export async function finishTeamWizard(target: TeamTarget, choice: TeamWizardChoice): Promise<void> {
   try {
-    await teamRequest<unknown>({ project: target.project, connection: target.connection }, '/setup', 'POST', choice)
+    await teamRequest<unknown>(teamBaseTarget(target), '/setup', 'POST', choice)
     changed(target.localProject || target.project)
   }
   catch (cause) {
@@ -981,7 +1007,7 @@ export function teamSearch(
   if (params.regex) qs.set('regex', 'true')
   const suffix = qs.toString() ? `/search?${qs.toString()}` : '/search'
   const effectiveTarget: TeamTarget = params.project
-    ? { project: params.project, connection: target.connection }
+    ? teamBaseTarget(target, params.project)
     : target
   return teamRequest<TeamSearchResult>(effectiveTarget, suffix)
 }

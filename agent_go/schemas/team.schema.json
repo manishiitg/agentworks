@@ -847,6 +847,12 @@
         "folder_note": {
           "type": "string"
         },
+        "machine_kind": {
+          "type": "string"
+        },
+        "machine_name": {
+          "type": "string"
+        },
         "name": {
           "type": "string"
         },
@@ -1245,6 +1251,9 @@
         "mac_name": {
           "type": "string"
         },
+        "machine_kind": {
+          "type": "string"
+        },
         "name": {
           "type": "string"
         },
@@ -1343,6 +1352,9 @@
           "type": "string"
         },
         "mac_name": {
+          "type": "string"
+        },
+        "machine_kind": {
           "type": "string"
         },
         "name": {
@@ -2144,6 +2156,12 @@
         "last_message_at": {
           "type": "string"
         },
+        "machine_kind": {
+          "type": "string"
+        },
+        "machine_name": {
+          "type": "string"
+        },
         "model_id": {
           "type": "string"
         },
@@ -2265,6 +2283,12 @@
         "mac_pair": {
           "type": "string"
         },
+        "machine_kind": {
+          "type": "string"
+        },
+        "machine_name": {
+          "type": "string"
+        },
         "user_id": {
           "type": "string"
         },
@@ -2320,6 +2344,12 @@
           "type": "array"
         },
         "kind": {
+          "type": "string"
+        },
+        "machine_kind": {
+          "type": "string"
+        },
+        "machine_name": {
           "type": "string"
         },
         "name": {
@@ -2562,6 +2592,12 @@
           "type": "string"
         },
         "last_message_at": {
+          "type": "string"
+        },
+        "machine_kind": {
+          "type": "string"
+        },
+        "machine_name": {
           "type": "string"
         },
         "mine": {
@@ -2817,6 +2853,12 @@
       "additionalProperties": false,
       "properties": {
         "line": {
+          "type": "string"
+        },
+        "machine_kind": {
+          "type": "string"
+        },
+        "machine_name": {
           "type": "string"
         },
         "online": {

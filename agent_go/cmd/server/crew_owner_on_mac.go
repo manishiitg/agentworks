@@ -23,11 +23,18 @@ import (
 // crewMacPairHeader carries the Crew's pair ID on the Mac's own calls to this server.
 const crewMacPairHeader = "X-AgentWorks-Mac-Pair"
 
-// crewChangeOnMacLine is the one line of the refusal and of the screen. It names the Mac the project lives on when
-// known, so an owner signed in on a second Mac knows which one to use (#6242).
+// crewChangeOnMacLine is the one line of the refusal and of the screen. It names the machine the project lives on when
+// known, so an owner signed in on another machine knows which one to use (#6242, #6402).
 func crewChangeOnMacLine(project string) string {
-	if b, err := crewroot.ReadSync(project); err == nil && b != nil && strings.TrimSpace(b.MacName) != "" {
-		return "This project lives on your Mac (" + strings.TrimSpace(b.MacName) + "). Change it in the app there."
+	kind, name := crewMachineForProject(project)
+	if isLinuxMachineKind(kind) {
+		if name != "" {
+			return "This project lives on " + name + ". Change it in the app there."
+		}
+		return "This project lives on your Linux machine. Change it in the app there."
+	}
+	if name != "" {
+		return "This project lives on your Mac (" + name + "). Change it in the app there."
 	}
 	return "This project lives on your Mac. Change it in the app on your Mac."
 }
@@ -35,6 +42,18 @@ func crewChangeOnMacLine(project string) string {
 // crewChatOnlyLine is the one line above the chat of the owner's Mac Crew opened through the server: which copy
 // this is and what stays on the Mac, plus, while the Mac is off, that replies wait (owner, 12 Nov).
 func crewChatOnlyLine(name, macName string, online bool) string {
+	return crewChatOnlyLineFor(name, macName, "", online)
+}
+
+func crewChatOnlyLineFor(name, macName, machineKind string, online bool) string {
+	if isLinuxMachineKind(machineKind) {
+		host := firstNonEmptyTrimmed(sanitizeMachineName(macName), "your machine")
+		line := "Online copy of " + name + " from " + host + ". Chat here; files, Team and settings stay on " + host + "."
+		if !online {
+			line += " " + host + " is off, so replies wait until it is back."
+		}
+		return line
+	}
 	line := "Online copy of " + name + " from your Mac"
 	if macName != "" {
 		line += " (" + macName + ")"
@@ -65,7 +84,8 @@ func refuseCrewOwnerOnline(w http.ResponseWriter, r *http.Request, project, user
 	if !crewOwnerOnlineOfMacCrew(r, project, user) {
 		return false
 	}
-	log.Printf("[CREW_TEAM] project=%s event=change_on_mac path=%s", project, r.URL.Path)
+	kind, _ := crewMachineForProject(project)
+	log.Printf("[CREW_TEAM] project=%s event=change_on_mac place=mac machine_kind=%s path=%s", project, firstNonEmptyTrimmed(kind, "mac"), r.URL.Path)
 	externalError(w, http.StatusForbidden, "change_on_mac", crewChangeOnMacLine(project))
 	return true
 }

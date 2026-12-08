@@ -1,16 +1,17 @@
 import { captureChatIdentity } from '../../utils/chatIdentity'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ArrowLeft, ChevronRight, Folder, Loader2, X } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Folder, Loader2, Terminal, X } from 'lucide-react'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
+import { desktopMachineRequest } from '../../services/desktopConnections'
 import { useChatStore } from '../../stores/useChatStore'
 import { Switch } from '../../components/ui/Switch'
 import { Button } from '../../components/ui/Button'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { openAppPage } from '../../utils/appNavigation'
 import ModalPortal from '../../components/ui/ModalPortal'
-import { changeCrewPerson, crewPeople, saveTeam, switchTeam, teamChanged, teamError, teamFailure, teamFolders, teamRequest, useTeamTab, type CrewPeopleChange, type CrewPeopleLevelKey, type CrewPeoplePerson, type CrewPeoplePreview, type CrewPeopleView, type Team, type TeamFolderListing, type TeamTabAgent, type TeamTabPerson, type TeamTabView, type TeamTarget } from './teamApi'
+import { answerTeamInvite, changeCrewPerson, crewPeople, saveTeam, switchTeam, teamChanged, teamError, teamFailure, teamFolders, teamRequest, useTeamTab, type CrewPeopleChange, type CrewPeopleLevelKey, type CrewPeoplePerson, type CrewPeoplePreview, type CrewPeopleView, type Team, type TeamFolderListing, type TeamInvite, type TeamJoinPreview, type TeamTabAgent, type TeamTabPerson, type TeamTabView, type TeamTarget } from './teamApi'
 import { TeamSyncPanel } from './TeamSyncPanel'
 import { openCrewAccess, openCrewFilesFolder, pendingCrewTeamSection, type CrewTeamSection } from './MacSharedAgents'
 import { CrewWhereRow } from './CrewWorksElsewhere'
@@ -86,7 +87,14 @@ function useFolderSize(target: TeamTarget, query?: string) {
 /** The Team page. agents is the Agents tab's content (ShareCrew's own agents and actions, owner 12 Nov). */
 /** How a Mac project not yet online goes online for its Team (#3797): the servers this Mac is signed in to, the call
  * that turns Mac online on through one of them, and the way to sign in to a first one. */
-export type TeamGoOnline = { servers: { id: string; name: string }[]; go: (server: string) => Promise<boolean>; signIn: () => void }
+export type TeamGoOnline = {
+  servers: { id: string; name: string }[]
+  go: (server: string) => Promise<boolean>
+  signIn: () => void
+  machineName?: string
+  sshConnectionId?: string
+  onJoined?: () => void
+}
 
 // A Mac project that just went online for its Team, kept across the Team page's remount (the unpaired page and the
 // paired one are different trees): its first Team read may still fail while the connection settles, so the page keeps
@@ -144,15 +152,25 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
     <div className="space-y-3 p-4">
       {goOnline && starting
         ? <WhereStep projectId={projectId} online={goOnline} onCancel={() => setStarting(false)} />
-        : <section aria-label="People" className={card}>
-          <div className="flex items-center gap-2">
-            <h3 className="flex-1 font-semibold">People</h3>
-            <span className="text-xs text-muted-foreground">Only you</span>
-            {goOnline && <Switch aria-label="Team" checked={false} onCheckedChange={on => { if (!on) return; if (goOnline.servers.length) setStarting(true); else goOnline.signIn() }} />}
-          </div>
-          <p className="text-xs text-muted-foreground">Off: only you. Turn it on to work on this project with people and with your projects on the server.</p>
-          <NeverOnlinePeople projectId={projectId} />
-        </section>}
+        : <>
+          <section aria-label="People" className={card}>
+            <div className="flex items-center gap-2">
+              <h3 className="flex-1 font-semibold">People</h3>
+              <span className="text-xs text-muted-foreground">Only you</span>
+              {goOnline && <Switch aria-label="Team" checked={false} onCheckedChange={on => { if (!on) return; if (goOnline.servers.length) setStarting(true); else goOnline.signIn() }} />}
+            </div>
+            <p className="text-xs text-muted-foreground">Off: only you. Turn it on to work on this project with people and with your projects on the server.</p>
+            <NeverOnlinePeople projectId={projectId} sshConnection={goOnline?.sshConnectionId} />
+          </section>
+          {goOnline?.sshConnectionId && goOnline.servers.length > 0 && (
+            <SSHJoinTeamCard
+              sshConnectionId={goOnline.sshConnectionId}
+              machineName={goOnline.machineName || 'this machine'}
+              servers={goOnline.servers}
+              onJoined={goOnline.onJoined}
+            />
+          )}
+        </>}
     </div>
   </div>
   const settling = wentOnline.get(projectId)
@@ -263,7 +281,7 @@ function WhereStep({ projectId, online, onCancel }: { projectId: string; online:
   return <section aria-label="Where does the Team work" className="rounded-xl border border-border text-sm">
     <div className="space-y-2 px-4 py-4">
       <h3 className="text-[15px] font-semibold">Where does the Team work?</h3>
-      <p className="pb-1 text-xs text-muted-foreground">Your Team meets on a server. This project goes online there so teammates can reach it. Your files and chats stay on this Mac.</p>
+      <p className="pb-1 text-xs text-muted-foreground">Your Team meets on a server. This project goes online there so teammates can reach it. Your files and chats stay on {online.machineName || 'this Mac'}.</p>
       {!only && <div role="radiogroup" aria-label="Server" className="space-y-2">{online.servers.map(item => <button key={item.id} type="button" role="radio" aria-checked={server === item.id} disabled={going}
         onClick={() => setServer(item.id)} className={`flex w-full items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left ${server === item.id ? 'border-primary bg-primary/5' : 'border-border'} disabled:opacity-60`}>
         <span aria-hidden="true" className={`h-4 w-4 shrink-0 rounded-full border-[1.5px] ${server === item.id ? 'border-primary bg-primary' : 'border-muted-foreground'}`} />
@@ -279,14 +297,233 @@ function WhereStep({ projectId, online, onCancel }: { projectId: string; online:
   </section>
 }
 
-function NeverOnlinePeople({ projectId }: { projectId: string }) {
+function NeverOnlinePeople({ projectId, sshConnection }: { projectId: string; sshConnection?: string }) {
   const [line, setLine] = useState('')
   useEffect(() => {
     let active = true
-    void crewPeople({ project: projectId }).then(data => { if (active) setLine(data.blocked || '') }).catch(() => {})
+    void crewPeople({ project: projectId, ...(sshConnection ? { sshConnection } : {}) }).then(data => { if (active) setLine(data.blocked || '') }).catch(() => {})
     return () => { active = false }
-  }, [projectId])
+  }, [projectId, sshConnection])
   return line ? <p className="text-xs text-muted-foreground opacity-80">{line}</p> : null
+}
+
+type SSHJoinableTeam = {
+  project_id: string
+  name: string
+  owner_name: string
+  server_id: string
+  server_name: string
+  invited: boolean
+  invite?: TeamInvite
+}
+
+/** Join an existing Team (or accept a Team invite) onto a connected SSH machine by Team name,
+ * never by ID (#6402). Picks New folder (~/AgentWorks/<Team>), Choose a folder, or Decline,
+ * and shows the single plain move notice when replacing another machine's working copy. */
+function SSHJoinTeamCard({
+  sshConnectionId,
+  machineName,
+  servers,
+  onJoined,
+}: {
+  sshConnectionId: string
+  machineName: string
+  servers: { id: string; name: string }[]
+  onJoined?: () => void
+}) {
+  const [items, setItems] = useState<SSHJoinableTeam[]>([])
+  const [loading, setLoading] = useState(true)
+  const [selected, setSelected] = useState<SSHJoinableTeam | null>(null)
+  const [defaultFolder, setDefaultFolder] = useState('')
+  const [moveNotice, setMoveNotice] = useState('')
+  const [customOpen, setCustomOpen] = useState(false)
+  const [customPath, setCustomPath] = useState('')
+  const [preview, setPreview] = useState<TeamJoinPreview | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [receipt, setReceipt] = useState<{ notice: string; moveNotice?: string } | null>(null)
+  const [error, setError] = useState('')
+  const serverKey = servers.map(s => s.id).join(',')
+
+  useEffect(() => {
+    let active = true
+    setLoading(true)
+    const load = async () => {
+      const found: SSHJoinableTeam[] = []
+      await Promise.all(servers.map(async server => {
+        try {
+          const response = await fetch(
+            `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(sshConnectionId)}/api/connections/${encodeURIComponent(server.id)}/api/crew-teams`,
+            { headers: { Authorization: `Bearer ${getAuthToken() || ''}` } },
+          )
+          if (!response.ok) return
+          const data = await response.json() as { teams?: Team[]; invites?: TeamInvite[] }
+          for (const invite of data.invites || []) {
+            if (!invite.can_add_to_mac) continue
+            found.push({
+              project_id: invite.project_id,
+              name: invite.name,
+              owner_name: invite.owner_name,
+              server_id: server.id,
+              server_name: server.name,
+              invited: true,
+              invite: { ...invite, connection: server.id },
+            })
+          }
+          for (const team of data.teams || []) {
+            if (!team.on || !team.folder_access) continue
+            // Skip Teams where this person is the owner (they already have the owner copy).
+            if (!team.where) continue
+            found.push({
+              project_id: team.project_id,
+              name: team.name,
+              owner_name: team.owner_name || '',
+              server_id: server.id,
+              server_name: server.name,
+              invited: false,
+            })
+          }
+        } catch { /* Offline server keeps its existing local copies. */ }
+      }))
+      if (active) {
+        setItems(found)
+        setLoading(false)
+      }
+    }
+    void load()
+    return () => { active = false }
+  }, [sshConnectionId, serverKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pickTeam = async (item: SSHJoinableTeam) => {
+    setSelected(item)
+    setDefaultFolder('')
+    setMoveNotice('')
+    setCustomOpen(false)
+    setCustomPath('')
+    setPreview(null)
+    setError('')
+    try {
+      const data = await desktopMachineRequest<{ folder?: string; move_notice?: string }>(
+        sshConnectionId,
+        `/${encodeURIComponent(item.server_id)}/crew-teams/${encodeURIComponent(item.project_id)}/join?name=${encodeURIComponent(item.name)}`,
+        'GET',
+      )
+      setDefaultFolder(data.folder || '')
+      setMoveNotice(data.move_notice || '')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not prepare this Team folder.')
+    }
+  }
+
+  const checkFolder = async () => {
+    if (!selected || !customPath.trim()) return
+    setBusy(true); setError(''); setPreview(null)
+    try {
+      const data = await desktopMachineRequest<TeamJoinPreview>(
+        sshConnectionId,
+        `/${encodeURIComponent(selected.server_id)}/crew-teams/${encodeURIComponent(selected.project_id)}/join?name=${encodeURIComponent(selected.name)}&folder=${encodeURIComponent(customPath.trim())}`,
+        'GET',
+      )
+      setPreview(data)
+      if (data.move_notice) setMoveNotice(data.move_notice)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'This folder cannot hold the Team. Choose another folder.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doJoin = async (choice: { new: true } | { folder: string }) => {
+    if (!selected) return
+    setBusy(true); setError('')
+    try {
+      const result = await desktopMachineRequest<{ project_id: string; notice?: string; move_notice?: string }>(
+        sshConnectionId,
+        `/${encodeURIComponent(selected.server_id)}/crew-teams/${encodeURIComponent(selected.project_id)}/join`,
+        'POST',
+        choice,
+      )
+      setReceipt({ notice: result.notice || `Joined ${selected.name} on ${machineName}.`, moveNotice: result.move_notice || moveNotice || undefined })
+      setItems(current => current.filter(entry => !(entry.project_id === selected.project_id && entry.server_id === selected.server_id)))
+      setSelected(null)
+      teamChanged()
+      onJoined?.()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not join this Team. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const doDecline = async (item: SSHJoinableTeam) => {
+    if (!item.invite) return
+    setBusy(true); setError('')
+    try {
+      await answerTeamInvite(item.invite, false, sshConnectionId)
+      setItems(current => current.filter(entry => !(entry.project_id === item.project_id && entry.server_id === item.server_id)))
+      if (selected?.project_id === item.project_id && selected.server_id === item.server_id) setSelected(null)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not decline invite.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (loading && !receipt) return null
+  if (!items.length && !receipt) return null
+
+  return <section aria-label={`Join a Team on ${machineName}`} className={card}>
+    <div className="flex items-center gap-2">
+      <Terminal aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground" />
+      <h3 className="flex-1 font-semibold">Join a Team on {machineName}</h3>
+    </div>
+    {receipt && <div role="status" className="space-y-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
+      <p className="font-medium text-foreground">{receipt.notice}</p>
+      {receipt.moveNotice && <p className="text-muted-foreground">{receipt.moveNotice}</p>}
+    </div>}
+    {!selected && items.length > 0 && <div className="space-y-1.5">
+      {items.map(item => <div key={`${item.server_id}:${item.project_id}`} className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-xs">
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium text-foreground">{item.name}{item.invited ? ' · Invited' : ''}</p>
+          <p className="truncate text-muted-foreground">{item.owner_name ? `${item.owner_name} · ` : ''}{item.server_name}</p>
+        </div>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void pickTeam(item)}>Join on {machineName}</Button>
+        {item.invited && <button type="button" disabled={busy} onClick={() => void doDecline(item)} className="shrink-0 text-xs text-muted-foreground hover:text-destructive">Decline</button>}
+      </div>)}
+    </div>}
+    {selected && <div className="space-y-2.5 rounded-lg border border-border bg-muted/30 p-3 text-xs">
+      <div className="flex items-center gap-2">
+        <p className="min-w-0 flex-1 font-medium text-foreground">Where should {selected.name} live on {machineName}?</p>
+        <button type="button" disabled={busy} onClick={() => { setSelected(null); setError('') }} className="text-muted-foreground hover:text-foreground">Back</button>
+      </div>
+      {moveNotice && <p role="note" className="rounded-md bg-muted px-2.5 py-1.5 text-xs text-muted-foreground">{moveNotice}</p>}
+      {preview ? <div className="space-y-2">
+        <p>{preview.confirm}</p>
+        <p className="truncate font-mono text-[11px] text-muted-foreground" title={preview.folder}>{preview.folder}</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" disabled={busy} onClick={() => void doJoin({ folder: preview.folder })}>{preview.use}</Button>
+          <button type="button" disabled={busy} onClick={() => setPreview(null)} className="text-muted-foreground hover:text-foreground">Choose another folder</button>
+        </div>
+      </div> : <>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="button" disabled={busy || !defaultFolder} onClick={() => void doJoin({ new: true })} className="flex flex-col items-start rounded-md border border-primary bg-background px-2.5 py-1.5 text-left disabled:opacity-50">
+            <span className="font-medium">New folder</span>
+            <span className="font-mono text-[11px] text-muted-foreground">{defaultFolder || 'Checking…'}</span>
+          </button>
+          <button type="button" disabled={busy} onClick={() => setCustomOpen(v => !v)} className="flex flex-col items-start rounded-md border border-border bg-background px-2.5 py-1.5 text-left disabled:opacity-50">
+            <span className="font-medium">Choose a folder…</span>
+            <span className="text-[11px] text-muted-foreground">a project you already have, or any folder on {machineName}</span>
+          </button>
+          {selected.invited && <button type="button" disabled={busy} onClick={() => void doDecline(selected)} className="ml-auto text-muted-foreground hover:text-destructive">Decline</button>}
+        </div>
+        {customOpen && <form className="flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); void checkFolder() }}>
+          <input type="text" value={customPath} onChange={e => setCustomPath(e.target.value)} placeholder={`/home/user/projects/${selected.name.toLowerCase().replace(/\s+/g, '-')}`} aria-label={`Folder path on ${machineName}`}
+            className="min-w-48 flex-1 rounded-md border border-border bg-background px-2.5 py-1 font-mono text-xs" />
+          <Button size="sm" type="submit" disabled={busy || !customPath.trim()}>Check folder</Button>
+        </form>}
+      </>}
+    </div>}
+    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+  </section>
 }
 
 const changeLabel = (to: CrewPeopleChange['level'], from: string) => to === 'none' ? 'Remove' : from === 'none' ? 'Add' : 'Move'

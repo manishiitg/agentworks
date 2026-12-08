@@ -344,6 +344,9 @@ set -a
 . "$BASE/env"
 set +a
 export PATH="$BASE/bin:$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+if [ -s "$BASE/VERSION" ] && [ -z "${AGENTWORKS_APP_VERSION:-}" ]; then
+  export AGENTWORKS_APP_VERSION="$(head -n 1 "$BASE/VERSION" 2>/dev/null || true)"
+fi
 cd "$BASE"
 
 WP_PORT="${WORKSPACE_PORT:-18081}"

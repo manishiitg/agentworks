@@ -20,8 +20,8 @@ func logCrewTeamShownRows(t crewTeam, viewer string, rows []crewTeamTabAgent) {
 			continue
 		}
 		purposeSet, limitsSet := strings.TrimSpace(row.Purpose) != "", strings.TrimSpace(row.WhenOthersAsk) != ""
-		shown := fmt.Sprintf("in_team=%t chat_share=%q needs_setup=%t purpose_set=%t limits_set=%t can_change=%t place=%s",
-			row.InTeam, row.ChatShare, row.NeedsSetup, purposeSet, limitsSet, row.CanChange, row.Place)
+		shown := fmt.Sprintf("in_team=%t chat_share=%q needs_setup=%t purpose_set=%t limits_set=%t can_change=%t place=%s machine_kind=%s",
+			row.InTeam, row.ChatShare, row.NeedsSetup, purposeSet, limitsSet, row.CanChange, row.Place, firstNonEmptyTrimmed(row.MachineKind, "none"))
 		saved, mismatch := "saved=none", []string{}
 		if a, ok := t.Agents[row.ID]; ok {
 			savedPurpose := strings.TrimSpace(a.Purpose) != ""

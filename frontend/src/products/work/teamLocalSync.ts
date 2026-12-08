@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { desktopRequest } from '../../services/desktopConnections'
+import { desktopMachineRequest } from '../../services/desktopConnections'
 import { teamError, type TeamTarget } from './teamApi'
 
 /** A sync round in progress, from the sync client itself (Mac status "progress"). */
@@ -16,13 +16,13 @@ export function useLocalSync(target?: TeamTarget, enabled = true): LocalSync | u
     let active = true, timer = 0
     const load = async () => {
       let next: LocalSync | undefined
-      try { next = await desktopRequest<LocalSync>(`/${encodeURIComponent(target.connection!)}/crew-teams/${encodeURIComponent(target.project)}/local`) } catch (e) { next = { line: `Can't sync: ${teamError(e)}`, problem: true } }
+      try { next = await desktopMachineRequest<LocalSync>(target.sshConnection, `/${encodeURIComponent(target.connection!)}/crew-teams/${encodeURIComponent(target.project)}/local`) } catch (e) { next = { line: `Can't sync: ${teamError(e)}`, problem: true } }
       if (!active) return
       setLocal(next)
       timer = window.setTimeout(() => void load(), next?.progress ? 2000 : 10000)
     }
     void load()
     return () => { active = false; window.clearTimeout(timer) }
-  }, [target?.connection, target?.project, enabled])
+  }, [target?.sshConnection, target?.connection, target?.project, enabled])
   return local
 }

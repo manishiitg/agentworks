@@ -110,13 +110,13 @@ export function RemoteServerPicker({
   )
 }
 
-export function RemoteServerConnectBox({ onConnected }: { onConnected: () => void }) {
+export function RemoteServerConnectBox({ onConnected, sshConnectionId, machineName }: { onConnected: () => void; sshConnectionId?: string; machineName?: string }) {
   return (
     <div className="space-y-2.5 rounded-lg border border-border bg-muted/25 p-3">
       <p className="text-xs text-muted-foreground">
         Sign in to your company or Team server to connect this way.
       </p>
-      <ConnectServerForm onConnected={onConnected} />
+      <ConnectServerForm onConnected={onConnected} sshConnectionId={sshConnectionId} machineName={machineName} />
     </div>
   )
 }
