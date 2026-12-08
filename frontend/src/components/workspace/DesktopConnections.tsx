@@ -603,7 +603,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
             <button type="button" title={project.name} onClick={() => open(project)} className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <span className={`flex min-w-[35%] flex-1 items-center gap-1.5 text-sm font-medium ${cloud && unreachable(project.connection) ? 'opacity-60' : ''}`}>
                 <span className="truncate">{project.name}</span>
-                {cloud && <span role="img" aria-label={cloud} title={cloud} className="inline-flex shrink-0 text-primary/80">{project.connection.kind === 'ssh' ? <Terminal className="h-3.5 w-3.5" aria-hidden="true" /> : <Cloud className="h-3.5 w-3.5" aria-hidden="true" />}</span>}
+                {cloud && (project.connection.kind === 'ssh' ? <span title={cloud} aria-label={cloud} className="inline-flex max-w-28 shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground"><Terminal className="h-3 w-3 shrink-0 text-primary/80" aria-hidden="true" /><span className="truncate">{project.connection.name}</span></span> : <span role="img" aria-label={cloud} title={cloud} className="inline-flex shrink-0 text-primary/80"><Cloud className="h-3.5 w-3.5" aria-hidden="true" /></span>)}
               </span>
               {detail && <span title={[detail, macStatus].filter(Boolean).join(' · ')} className="min-w-0 max-w-[45%] shrink truncate text-xs text-muted-foreground">{detail}</span>}
               {by && <span title={by === 'yours' ? 'Yours' : `From ${by}`} className="flex min-w-0 max-w-[40%] shrink items-center gap-1.5 text-xs text-muted-foreground">
