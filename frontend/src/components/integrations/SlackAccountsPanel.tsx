@@ -52,7 +52,7 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', em
  const accounts = [...(saved?.accounts || []), ...(scoped?.accounts || []).filter(account => !saved?.accounts.some(item => key(item) === key(account)))]
  const hasMine = accounts.some(account => account.mine)
  const hasSelectedMine = accounts.some(account => account.mine && scopedByKey.get(key(account))?.selected)
- return <section aria-label="My Slack account" className="space-y-5">
+ return <section aria-label="Slack" className="space-y-5">
   {!embedded && <h3 className="text-base font-semibold">Let this {noun} send messages as you</h3>}
   <p className="text-sm text-muted-foreground">Messages appear from your Slack account. This {noun} uses one personal Slack workspace at a time.</p>
   {!!savedBotNames.length && <p className="rounded-md bg-muted/30 p-3 text-xs text-muted-foreground"><b className="text-foreground">Saved bots available: {savedBotNames.join(', ')}.</b> Connect your personal account here to send messages as you. You can reuse the same Slack app for sign-in.</p>}
