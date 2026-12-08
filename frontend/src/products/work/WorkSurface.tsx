@@ -37,7 +37,7 @@ import { useChatTabsWithoutDrafts } from '../../hooks/useChatTabsWithoutDrafts'
 import { useCrewAgentsStore } from '../../components/chat/AgentCard'
 import { liveFeed } from '../../services/liveFeed'
 import { ProjectsEntry } from '../../components/workspace/ProjectsEntry'
-import { MobileCompanion } from '../../components/workspace/MobileCompanion'
+import { MobileCompanion, MobileWorkspaceHeader } from '../../components/workspace/MobileCompanion'
 import { APP_PRODUCT_OPEN_EVENT, openAppProduct } from '../../utils/appNavigation'
 import { REPORT_SELECTION_EVENT } from '../../components/workflow/reportDocuments'
 import { GlobalHumanFeedbackPrompt } from '../../components/GlobalHumanFeedbackPrompt'
@@ -2279,7 +2279,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
           ) : error ? (
             <div className="grid h-full place-items-center p-6 text-center text-sm text-destructive">{error}</div>
           ) : (() => {
-            const mobileCompanionActive = isMobile && !isShared && !terminalConversation && Boolean(selected) && (panelHidden || mobilePane === 'chat')
+            const mobileCompanionSurface = isMobile && !isShared && !terminalConversation && Boolean(selected)
+            const mobileWorkspaceActive = mobileCompanionSurface && !panelHidden && mobilePane === 'workspace'
             const projectDisplayName = selected.title.trim() || product.noun
             const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} nativeHeader={terminalConversation ? { node: <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} />, own: terminalConversation.owner } : undefined} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
             const rawChatContent = (
@@ -2342,7 +2343,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 : undefined}
               onSidePaneResizeReset={expandedTeamHub ? resetTeamHubPaneWidth : widePane ? resetCodePaneWidth : resetSidePaneWidth}
               toolbarWhenPanelClosed={!isWorkSessionRun(selected) && !panelHidden && !firstChatPending}
-              showToolbar={(!!terminalConversation || !isShared) && !mobileCompanionActive}
+              showToolbar={(!!terminalConversation || !isShared) && !mobileCompanionSurface}
               chatOpen={!!terminalConversation || panelHidden || firstChatPending || (!isShared && chatOpen && !teamHubFullWidth)} panelOpen={effectivePanelOpen} splitRatio={workspaceView === 'dashboard' ? splitRatio : expandedTeamHub ? teamHubSplitRatio : widePane ? codeSplitRatio : 0.5}
               retainWorkspace={!chatOnly}
               onCloseWorkspace={isShared || panelHidden || firstChatPending ? undefined : () => setPanelOpen(false)}
@@ -2356,7 +2357,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={selected.id} sessionId={activeSessionId || ''} workspacePath={selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(selected)} showShell={showShell} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
               chatProps={{ 'data-tour': 'crew-chat' } as React.HTMLAttributes<HTMLElement>}
               workspaceProps={{ 'data-tour': 'crew-workspace', 'data-ui-workspace': selected.workspacePath, 'data-ui-view': workPresentationView(workspaceView) } as React.HTMLAttributes<HTMLElement>}
-              chat={mobileCompanionActive ? (
+              chat={mobileCompanionSurface ? (
                 <>
                   {workChatTabsNode && <div className="hidden" aria-hidden="true">{workChatTabsNode}</div>}
                   <MobileCompanion
@@ -2384,6 +2385,13 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 chatVisible={chatOpen && !isShared}
                 onToggleChat={() => setChatOpen(value => !value)}
               /> : null}><>
+                  {mobileWorkspaceActive && (
+                    <MobileWorkspaceHeader
+                      projectName={projectDisplayName}
+                      onBack={handleOpenChat}
+                    />
+                  )}
+                  <div className="flex min-h-0 flex-1 flex-col">
                   {projectReady || tabId || isWorkSessionRun(selected) ? (
                     <><span hidden data-ui-view-mounted /><WorkWorkspacePane
                         key={`${selected.id}:${workspaceViewRefresh}`}
@@ -2416,6 +2424,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                   ) : (
                     <div className="grid h-full place-items-center text-sm text-muted-foreground">Opening workspace…</div>
                   )}
+                  </div>
               </></DashboardLayoutProvider>}
             />
             )

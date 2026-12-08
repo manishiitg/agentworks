@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AlertCircle,
+  ArrowLeft,
   Bell,
   BellOff,
   Check,
@@ -2069,5 +2070,38 @@ export function MobileCompanion({
         </div>
       </BottomSheet>
     </div>
+  )
+}
+
+/** Compact mobile header shown above the project/settings pane so phones never fall back to the cramped desktop toolbar (#6438). */
+export function MobileWorkspaceHeader({
+  projectName,
+  subtitle = 'Project settings',
+  onBack,
+}: {
+  projectName: string
+  subtitle?: string
+  onBack: () => void
+}) {
+  return (
+    <header
+      data-testid="mobile-workspace-header"
+      className="z-30 flex shrink-0 items-center gap-2 border-b border-border bg-background/95 px-2.5 py-2 backdrop-blur-sm"
+    >
+      <button
+        type="button"
+        onClick={onBack}
+        aria-label="Back to chat"
+        data-testid="mobile-workspace-back-button"
+        className="inline-flex h-9 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      >
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        <span>Back</span>
+      </button>
+      <div className="min-w-0 flex-1 pr-2">
+        <div className="truncate text-[13px] font-semibold leading-tight text-foreground">{projectName}</div>
+        <div className="truncate text-[11px] leading-tight text-muted-foreground">{subtitle}</div>
+      </div>
+    </header>
   )
 }
