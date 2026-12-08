@@ -14,10 +14,12 @@ import (
 )
 
 // Worker forward for next cards (#6139, owner 7 Dec: "what about if there next cards to select?"): a worker chat's
-// reply that ends with a next card (the ```next block, chat_reply_style.go) counts down like a question card. When the
-// person picks nothing in time, the card's summary, question and answers go to the parent, which picks one (or
-// "nothing for now") and messages the worker. The same wait setting, card line, left-menu badge and Send now / Keep for
-// me apply. A new turn in the worker, or the person writing, stops it.
+// unattended or parent/agent-started reply that ends with a next card (the ```next block, chat_reply_style.go) counts
+// down like a question card. Next cards from a turn the person typed directly stay with the person so casual forks
+// never wake their parent (owner, 8 Dec). When the person picks nothing in time on a non-person turn, the card's
+// summary, question and answers go to the parent, which picks one (or "nothing for now") and messages the worker. The
+// same wait setting, card line, left-menu badge and Send now / Keep for me apply. A new turn in the worker, or the
+// person writing, stops it.
 
 // workerNextCardPromptID is the next card's id on the forward route (a chat has one next card at a time).
 const workerNextCardPromptID = "next-card"
@@ -121,7 +123,7 @@ func lastReplyNextCard(rows []storeevents.Event) *workerNextCard {
 }
 
 // workerNextCardAfterTurn starts a worker chat's next-card countdown once a turn ends with one.
-func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string) {
+func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string, personTurn bool) {
 	if api == nil || api.eventStore == nil || strings.TrimSpace(sessionID) == "" || api.sessionTurnRunning(sessionID) {
 		return
 	}
@@ -144,7 +146,7 @@ func (api *StreamingAPI) workerNextCardAfterTurn(sessionID, trigger string) {
 		return
 	}
 	parentName := workerParentName(ctx, owner, tab.ProfileID, tab.Identity.ForkedFrom)
-	plan := planWorkerForwardFor(tab.Identity, parentName, "next_card", trigger, false, false)
+	plan := planWorkerForwardFor(tab.Identity, parentName, "next_card", trigger, false, false, personTurn)
 	if plan.Reason != "" {
 		if plan.Reason != "not_worker" {
 			log.Printf("[WORKER_FORWARD] event=kept session=%s prompt=%s parent=%s reason=%s", sessionID, workerNextCardPromptID, plan.ParentKey, plan.Reason)

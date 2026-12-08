@@ -91,9 +91,59 @@ func TestProjectBoundForkKeepsHistoryWithoutPersonalMenuDependency(t *testing.T)
 	if !seenParent || !seenFork {
 		t.Fatalf("external list missing chat: %+v", rows)
 	}
-	// #3288: the fork remembers its parent, and the person's own groups follow the server's name rules.
-	if identity, err := defaultProductConversationRegistryStore().agentIdentity(ctx, "owner", "work", fork.ConversationKey); err != nil || identity.ForkedFrom != parent.ConversationKey {
-		t.Fatalf("fork parent not recorded: %+v %v", identity, err)
+	// #3288: the fork remembers its parent, defaults to worker ON (owner 8 Dec), and groups follow the server's name rules.
+	if identity, err := defaultProductConversationRegistryStore().agentIdentity(ctx, "owner", "work", fork.ConversationKey); err != nil || identity.ForkedFrom != parent.ConversationKey || !identity.workerOn() {
+		t.Fatalf("fork parent or default worker not recorded: %+v %v", identity, err)
+	}
+	// Guardrail 1: /btw and second-opinion reviews (hidden copies and "Open as tab") and cross-project forks stay non-worker.
+	for _, tc := range []struct {
+		name         string
+		crossProject bool
+		sideQuestion string
+		reviewReq    *chatReviewRequest
+		fromBtw      bool
+		wantWorker   bool
+		wantReason   string
+	}{
+		{"regular fork", false, "", nil, false, true, "fork_default"},
+		{"cross-project fork", true, "", nil, false, false, "cross_project"},
+		{"btw hidden copy", false, "Quick check?", nil, false, false, "btw_or_review"},
+		{"review hidden copy", false, "", &chatReviewRequest{Target: "last"}, false, false, "btw_or_review"},
+		{"open as tab from btw or review", false, "", nil, true, false, "btw_or_review"},
+	} {
+		gotWorker, gotReason := forkDefaultWorker(tc.crossProject, tc.sideQuestion, tc.reviewReq, tc.fromBtw)
+		if gotWorker != tc.wantWorker || gotReason != tc.wantReason {
+			t.Fatalf("%s: got (%t, %q), want (%t, %q)", tc.name, gotWorker, gotReason, tc.wantWorker, tc.wantReason)
+		}
+	}
+	btwBinding, _, err := resolveConversationBindingForUser(ctx, "owner", profile, "team:chat:btw-quick123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	btwRecord, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, "owner", profile, btwBinding, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, "owner", profile.ID, btwRecord.ConversationKey, chatContextChange{ForkedFrom: &parent.ConversationKey}, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	btwHistoryFile := filepath.Join(private, "builder", "conversation", time.Now().Format("2006-01-02"), chatHistoryConversationFileName(btwRecord.SessionID))
+	btwHistory := `{"session_id":"` + btwRecord.SessionID + `","conversation_history":[{"Role":"human","Parts":[{"Text":"Quick check?"}]},{"Role":"ai","Parts":[{"Text":"Looks fine"}]}]}`
+	if err := os.WriteFile(btwHistoryFile, []byte(btwHistory), 0600); err != nil {
+		t.Fatal(err)
+	}
+	keptStatus, keptBody := scheduleHandler(request, f.api.handleForkCrewChat, "POST", "/api/agent-profiles/work/conversation/fork", map[string]string{"id": "work"}, nil, map[string]any{"conversation_key": btwRecord.ConversationKey, "name": "btw: Quick check?"})
+	if keptStatus != 200 {
+		t.Fatalf("btw open-as-tab fork: %d %s", keptStatus, keptBody)
+	}
+	var keptFork struct {
+		ConversationKey string `json:"conversation_key"`
+	}
+	if err := json.Unmarshal(keptBody, &keptFork); err != nil {
+		t.Fatal(err)
+	}
+	if identity, err := defaultProductConversationRegistryStore().agentIdentity(ctx, "owner", "work", keptFork.ConversationKey); err != nil || identity.ForkedFrom != parent.ConversationKey || identity.workerOn() {
+		t.Fatalf("btw open-as-tab fork should stay non-worker under parent: %+v %v", identity, err)
 	}
 	// #3329: the fork's first turn is told once that it is a fork, and the parent chat gets a "fork ready" line.
 	if note := defaultProductConversationRegistryStore().takeForkNote(ctx, "owner", "work", fork.ConversationKey); !strings.Contains(note, "You are not") {
