@@ -37,20 +37,31 @@ it('pins the newest goal, shows the blocked reason, sends goal commands and disa
     await act(async () => [...dialog.querySelectorAll('button')].find(button => button.textContent === 'Clear goal')!.click())
     expect(send.mock.calls).toEqual([['/goal resume'], ['/goal clear']])
     expect(document.querySelector('[role="dialog"]')).toBeNull()
-    // Pause is not destructive, and changing chats/goals dismisses an old confirmation.
+    // Pause is not destructive, Clear is hidden while active, and changing chats/goals dismisses an old confirmation.
     const active = [goalEvent('3', { objective: 'next goal', status: 'active' })]
     await act(async () => root.render(<PinnedGoalBar events={active} onCommand={send} />))
+    expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['next goal', 'Pause'])
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Pause')!.click())
     expect(send).toHaveBeenLastCalledWith('/goal pause')
+    const paused = [goalEvent('3b', { objective: 'next goal', status: 'paused' })]
+    await act(async () => root.render(<PinnedGoalBar events={paused} onCommand={send} />))
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Clear')!.click())
-    await act(async () => root.render(<PinnedGoalBar events={[goalEvent('4', { objective: 'different goal', status: 'active' })]} onCommand={send} />))
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    await act(async () => root.render(<PinnedGoalBar events={[goalEvent('4', { objective: 'different goal', status: 'paused' })]} onCommand={send} />))
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     const longObjective = '🚀'.repeat(140)
-    await act(async () => root.render(<PinnedGoalBar events={[goalEvent('5', { objective: longObjective, status: 'active' })]} onCommand={send} />))
+    await act(async () => root.render(<PinnedGoalBar events={[goalEvent('5', { objective: longObjective, status: 'paused' })]} onCommand={send} />))
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Clear')!.click())
     dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain('🚀'.repeat(120) + '…')
     expect(dialog.textContent).not.toContain(longObjective)
+    // Clearing a completed goal removes it immediately with no confirmation dialog.
+    send.mockClear()
+    await act(async () => root.render(<PinnedGoalBar events={[goalEvent('6', { objective: 'finished goal', status: 'complete' })]} onCommand={send} />))
+    expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['finished goal', 'Clear'])
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Clear')!.click())
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(send.mock.calls).toEqual([['/goal clear']])
 
     await act(async () => root.render(<PinnedGoalBar events={[goalEvent('3', { objective: 'x', status: 'active' })]} />))
     expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['x'])
@@ -69,7 +80,7 @@ it.each(['agy-cli', 'cursor-cli'])('shows Stop and Start again for a %s goal', a
   try {
     await act(async () => root.render(<PinnedGoalBar events={[agyGoal('1', 'active')]} onCommand={send} />))
     expect(host.querySelector('[role="status"]')?.textContent).toBe('Working')
-    expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['make the tests pass', 'Stop', 'Clear'])
+    expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['make the tests pass', 'Stop'])
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Stop')!.click())
     await act(async () => root.render(<PinnedGoalBar events={[agyGoal('1', 'active'), agyGoal('2', 'paused')]} onCommand={send} />))
     expect(host.querySelector('[role="status"]')?.textContent).toBe('Stopped')
@@ -79,6 +90,9 @@ it.each(['agy-cli', 'cursor-cli'])('shows Stop and Start again for a %s goal', a
     await act(async () => root.render(<PinnedGoalBar events={[agyGoal('3', 'complete')]} onCommand={send} />))
     expect(host.querySelector('[role="status"]')?.textContent).toBe('Done')
     expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['make the tests pass', 'Clear'])
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Clear')!.click())
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(send.mock.calls).toEqual([['/goal pause'], ['/goal resume'], ['/goal clear']])
   } finally {
     await act(async () => root.unmount())
   }
@@ -92,7 +106,7 @@ it('shows Stop and the latest check for a Claude Code goal', async () => {
   try {
     await act(async () => root.render(<PinnedGoalBar events={[claudeGoal]} onCommand={vi.fn()} />))
     expect(host.querySelector('[role="status"]')?.textContent).toBe('Working')
-    expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['ship the fix', 'Stop', 'Clear'])
+    expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['ship the fix', 'Stop'])
     expect(host.textContent).toContain('Not done yet: The tests have not been run yet.')
   } finally {
     await act(async () => root.unmount())
@@ -108,7 +122,7 @@ it('shows progress and now/next for a Muse goal', async () => {
     await act(async () => root.render(<PinnedGoalBar events={[museGoal]} onCommand={vi.fn()} />))
     expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('100')
     expect(host.textContent).toContain('Now: fixing the drag test · Next: rerun the suite')
-    expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['make the tests pass', 'Pause', 'Clear'])
+    expect([...host.querySelectorAll('button')].map(button => button.textContent)).toEqual(['make the tests pass', 'Pause'])
   } finally {
     await act(async () => root.unmount())
   }
