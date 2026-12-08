@@ -86,6 +86,9 @@ type Record struct {
 type CaptureStats struct {
 	// Phase timings distinguish Git change detection from queue and history work.
 	DiscoveryMS int64 `json:"discovery_ms,omitempty"`
+	// SettleMS is the part of DiscoveryMS spent waiting for the file watcher to
+	// flush pending events before reading loose/repo tokens (#6317).
+	SettleMS int64 `json:"settle_ms,omitempty"`
 	// WalkMS is the part of DiscoveryMS spent walking the project for loose
 	// files and checkouts; LimitReused means the stored too-many-files verdict
 	// skipped that walk (#3878).

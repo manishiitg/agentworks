@@ -141,7 +141,7 @@ type repoPlan struct {
 }
 
 // planRepos decides which checkouts this capture reads (repo_watch.go).
-func (s Store) planRepos(dirs []string) ([]repoPlan, []gitTurnRepo) {
+func (s Store) planRepos(dirs []string, settled bool, stats *CaptureStats) ([]repoPlan, []gitTurnRepo) {
 	plans, reused := make([]repoPlan, len(dirs)), make([]gitTurnRepo, len(dirs))
 	if s.Watch == nil {
 		for i := range plans {
@@ -149,7 +149,9 @@ func (s Store) planRepos(dirs []string) ([]repoPlan, []gitTurnRepo) {
 		}
 		return plans, reused
 	}
-	s.Watch.Settle()
+	if !settled {
+		s.settleWatch(stats)
+	}
 	type aged struct {
 		i  int
 		at time.Time
