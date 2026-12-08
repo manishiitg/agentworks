@@ -766,6 +766,11 @@ func probeSSHHost(ctx context.Context, ep sshEndpoint) sshProbeResult {
 	stdout, stderr, err := runSSHCommand(ctx, ep, strings.NewReader(sshProbeScript), "sh", "-s")
 	if err != nil {
 		res := classifySSHProbeError(stderr, err)
+		if res.Status == "unreachable" {
+			// Name what was tried, so a wrong address or port is obvious (owner, 8 Dec: a test with the wrong
+			// address showed only "Timed out connecting to the SSH machine.").
+			res.Error = sshUnreachableMessage(ep, res.Error)
+		}
 		if res.AuthReason == "host_key" {
 			// A machine this Mac has not seen: show its fingerprint so the person can trust it with one click.
 			res.HostKeys = sshScanHostKeys(ctx, ep)
@@ -1694,4 +1699,16 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	log.Printf("[SSH_BOOTSTRAP] event=job_complete job=%s connection=%s target=%s user=%s service=%s key_source=%s", job.ID, conn.ID, finalTarget, probe.User, serviceMgr, ep.keySource())
 	job.setStep("tunnel", "done", "Connected over private Unix socket")
 	job.complete(conn)
+}
+
+// sshUnreachableMessage puts the address (and port, when one was given) in front of the reason.
+func sshUnreachableMessage(ep sshEndpoint, reason string) string {
+	where := strings.TrimSpace(ep.Target)
+	if ep.Port > 0 {
+		where = fmt.Sprintf("%s, port %d", where, ep.Port)
+	}
+	if where == "" {
+		return reason
+	}
+	return fmt.Sprintf("Couldn't connect to %s. %s", where, reason)
 }

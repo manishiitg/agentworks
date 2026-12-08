@@ -704,11 +704,13 @@ func summarizeSSHStderr(stderr string, err error) string {
 	case strings.Contains(lower, "permission denied"):
 		return "SSH authentication was refused. Check your SSH key or sign in interactively."
 	case strings.Contains(lower, "could not resolve hostname"):
-		return "Could not resolve the SSH hostname."
+		return "Could not resolve the machine's name. Check the spelling, or use its IP address."
 	case strings.Contains(lower, "connection refused"):
-		return "SSH connection refused on the remote host."
+		return "The machine refused the SSH connection: SSH isn't running there or uses another port. Check the port."
+	case strings.Contains(lower, "no route to host") || strings.Contains(lower, "network is unreachable"):
+		return "This Mac has no route to the machine. Join its network or VPN, then try again."
 	case strings.Contains(lower, "operation timed out") || strings.Contains(lower, "timed out"):
-		return "Timed out connecting to the SSH machine."
+		return "Nothing answered on the machine's SSH port. Check the address and port, and that this Mac can reach it (same network or VPN)."
 	case strings.Contains(lower, "forwarding failed") || strings.Contains(lower, "connect_to") || strings.Contains(lower, "open failed"):
 		return "SSH connected, but AgentWorks is not listening on its Unix socket yet."
 	}

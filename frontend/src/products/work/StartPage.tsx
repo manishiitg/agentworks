@@ -183,7 +183,7 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
         {folderNeeded && <span className="text-xs text-muted-foreground">Pick where this project lives to send</span>}
         {supportsFolderAndImport ? <span className="ml-auto"><NewProjectModelChip fallbackLabel={model?.display_label} connection={isSSH ? liveServer?.id : undefined} machineLabel={isSSH ? liveServer?.name : undefined} onChange={setRunsOn} /></span>
           : model?.display_label && <span className={`${pill} ml-auto`} title="The model a new chat starts on; change it in the chat's message box">{model.display_label}{model.reasoning_effort && <span className="capitalize">{model.reasoning_effort}</span>}</span>}
-        {menu === 'place' && <div role="menu" className="absolute bottom-full left-0 z-30 mb-1.5 w-80 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl">
+        {menu === 'place' && <div role="menu" className="absolute bottom-full left-0 z-30 mb-1.5 max-h-[min(70vh,34rem)] w-80 overflow-y-auto rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl">
           <button type="button" role="menuitem" className={item} onClick={() => pickPlace(undefined)}><Laptop className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1">{displayPlace}<span className={sub}>Runs on {machine.thisComputer} while it is on and awake</span></span>{!liveServer && <Check className="h-4 w-4 shrink-0" />}</button>
           {(canChooseFolder || sshServers.length > 0) && <>
             <div className="mx-2 my-1 border-t border-border" />
