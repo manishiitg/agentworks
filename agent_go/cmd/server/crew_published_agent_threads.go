@@ -276,7 +276,7 @@ func (api *StreamingAPI) deliverPublishedReplyToMac(ctx context.Context, c agent
 		return true, admissionRefused("The original reply chat is unavailable.")
 	}
 	args, _ := json.Marshal(map[string]any{"chat_id": tab, "message": agentMessageText(c, m), "submission_id": "published-reply:" + m.ID})
-	result := callCrewMacPair(ctx, dest.UserID, dest.ID, pair, crewChatCall{Operation: "workspace", Action: "ask", Caller: c.Endpoints[m.From].Label, Args: args, SubmissionID: m.ID}, 60*time.Second)
+	result := callCrewMacPair(ctx, dest.UserID, dest.ID, pair, crewChatCall{Operation: "workspace", Action: "ask", Caller: c.Endpoints[m.From].Label, Args: args, SubmissionID: m.ID, CallerConnection: "published-reply:" + m.ID, CallerExternalToken: true}, 60*time.Second)
 	if result.Status == http.StatusServiceUnavailable {
 		return true, conditiontrigger.HoldError{Err: fmt.Errorf("The asker's computer is offline.")}
 	}

@@ -34,6 +34,7 @@ type pendingCodingAgentClarification struct {
 	askedAt        time.Time
 	expiresAt      time.Time
 	ask            *crewAskInputScope // Non-nil only for an external, attended Crew Ask.
+	sharedSender   string             // Non-empty only for another person's shared Mac agent turn (#3469).
 	turnID         string
 	askedTurn      string // the turn that asked, as clarificationTurnToken saw it
 	recovered      bool   // ordinary question restored as new-message input, never a native approval
@@ -161,9 +162,13 @@ func (api *StreamingAPI) askCodingAgentQuestionWithoutWaitingThen(sessionID, pro
 	if unansweredAfter > 0 {
 		wait = unansweredAfter
 	}
+	requestKind := "question"
+	if kind, _ := args["native_request_kind"].(string); kind == "question" || kind == "command_approval" || kind == "plan_approval" || kind == "form" {
+		requestKind = kind
+	}
 	p := &pendingCodingAgentClarification{sessionID: sessionID, provider: provider, promptID: clarificationPromptPrefix + "async-" + uuid.NewString(), questions: questions,
 		answers: make(chan []unifiedevents.CodingAgentQuestionAnswer, 1), ctx: context.Background(), askedAt: now, expiresAt: now.Add(wait),
-		turnID: api.currentConversationTurnExecutionID(sessionID), askedTurn: api.clarificationTurnToken(sessionID), nativeAsync: true, requestKind: "question", onSettled: onSettled}
+		turnID: api.currentConversationTurnExecutionID(sessionID), askedTurn: api.clarificationTurnToken(sessionID), nativeAsync: true, requestKind: requestKind, onSettled: onSettled}
 	api.prepareWorkerForward(p)
 	api.codingAgentClarificationsMu.Lock()
 	if api.codingAgentClarifications == nil {
@@ -358,7 +363,12 @@ func (api *StreamingAPI) waitForCodingAgentClarification(ctx context.Context, se
 		return "", err
 	}
 	ask := crewAskInputFromContext(ctx)
-	if _, settledByServer := ctx.Value(clarificationSettledKey{}).(func(bool, []unifiedevents.CodingAgentQuestionAnswer)); ask == nil && !settledByServer {
+	onSettled, settledByServer := ctx.Value(clarificationSettledKey{}).(func(bool, []unifiedevents.CodingAgentQuestionAnswer))
+	requestKind := ""
+	if kind, _ := args["native_request_kind"].(string); kind == "question" || kind == "command_approval" || kind == "plan_approval" || kind == "form" {
+		requestKind = kind
+	}
+	if ask == nil && !settledByServer {
 		// A worker turn's question goes to its parent chat (worker_chats.go); the agent gets the host's instruction.
 		if text, handled := api.forwardWorkerQuestion(ctx, sessionID, provider, args); handled {
 			return "", llmtypes.HostRedirect{Text: text}
@@ -368,19 +378,25 @@ func (api *StreamingAPI) waitForCodingAgentClarification(ctx context.Context, se
 		if ask.Session != sessionID || api.currentConversationTurnExecutionID(sessionID) != ask.Query {
 			return "", fmt.Errorf("this Ask turn has ended; read your chat for its current status")
 		}
+		if clarificationRequiresOwnerApproval(requestKind, settledByServer) {
+			kindLabel := firstNonEmptyTrimmed(requestKind, "server_approval")
+			log.Printf("[APPROVAL] event=refused reason=agent_caller session=%s query=%s kind=%s source=external_ask", sessionID, ask.Query, kindLabel)
+			return "", fmt.Errorf("only the chat owner can approve %s in their own chat", kindLabel)
+		}
 		if err := validateCrewAskQuestions(args); err != nil {
 			return "", err
 		}
 	}
-	p := &pendingCodingAgentClarification{sessionID: sessionID, provider: provider, promptID: clarificationPromptPrefix + uuid.NewString(), questions: questions, answers: make(chan []unifiedevents.CodingAgentQuestionAnswer, 1), ctx: ctx, askedAt: time.Now(), ask: ask, turnID: api.currentConversationTurnExecutionID(sessionID), askedTurn: api.clarificationTurnToken(sessionID)}
+	sharedSender := ""
+	if sharedAsk, _ := ctx.Value(crewMacSharedAskKey{}).(*crewMacSharedAsk); sharedAsk != nil {
+		sharedSender = strings.TrimSpace(sharedAsk.Sender)
+	}
+	p := &pendingCodingAgentClarification{sessionID: sessionID, provider: provider, promptID: clarificationPromptPrefix + uuid.NewString(), questions: questions, answers: make(chan []unifiedevents.CodingAgentQuestionAnswer, 1), ctx: ctx, askedAt: time.Now(), ask: ask, sharedSender: sharedSender, turnID: api.currentConversationTurnExecutionID(sessionID), askedTurn: api.clarificationTurnToken(sessionID), requestKind: requestKind}
 	if after, _ := ctx.Value(questionUnansweredAfterKey{}).(time.Duration); after > 0 && ask == nil {
 		p.expiresAt = p.askedAt.Add(after)
 	}
-	if fn, ok := ctx.Value(clarificationSettledKey{}).(func(bool, []unifiedevents.CodingAgentQuestionAnswer)); ok {
-		p.onSettled = fn
-	}
-	if kind, _ := args["native_request_kind"].(string); kind == "question" || kind == "command_approval" || kind == "plan_approval" || kind == "form" {
-		p.requestKind = kind
+	if settledByServer {
+		p.onSettled = onSettled
 	}
 	api.prepareWorkerForward(p)
 	api.codingAgentClarificationsMu.Lock()
@@ -729,14 +745,34 @@ func (api *StreamingAPI) settleCodingAgentClarificationLocked(p *pendingCodingAg
 	return nil
 }
 
-// The relay derives sessionID from the authenticated sender's own shared thread.
+// clarificationRequiresOwnerApproval reports prompts that grant command/file
+// execution, repo script trust, or permission-mode changes. Only the human
+// owner (or an explicitly admitted pairing teammate via pair_answer) may settle
+// them; external Ask and shared-agent callers can answer ordinary questions only.
+func clarificationRequiresOwnerApproval(requestKind string, hasOnSettled bool) bool {
+	return hasOnSettled || requestKind == "command_approval" || requestKind == "plan_approval"
+}
+
+// Since #3469 ("one agent, one chat"), another person's shared-agent turn runs
+// in the owner's own chat session. Require both matching sender-turn ownership
+// and an ordinary (non-approval) prompt so a shared caller can never answer a
+// prompt from the owner's own turn or approve commands, plans, or repo setup.
 // Never follow an ended question into a new turn under the owner's identity.
-func (api *StreamingAPI) submitSharedAgentQuestion(sessionID, provider, promptID string, auto bool, input []codingAgentQuestionAnswerInput) error {
+func (api *StreamingAPI) submitSharedAgentQuestion(sessionID, senderID, provider, promptID string, auto bool, input []codingAgentQuestionAnswerInput) error {
 	api.codingAgentClarificationsMu.Lock()
 	defer api.codingAgentClarificationsMu.Unlock()
 	p := api.codingAgentClarifications[sessionID]
 	if p == nil || p.promptID != promptID || p.provider != provider || p.ctx.Err() != nil || p.ask != nil || p.nativeAsync || p.recovered || clarificationAskingTurnEnded(p.askedTurn, api.clarificationTurnToken(sessionID)) {
 		return fmt.Errorf("this question is no longer pending")
+	}
+	senderID = strings.TrimSpace(senderID)
+	if senderID == "" || p.sharedSender == "" || p.sharedSender != senderID {
+		log.Printf("[APPROVAL] event=refused reason=sender_mismatch session=%s prompt=%s kind=%s source=shared_agent", sessionID, p.promptID, firstNonEmptyTrimmed(p.requestKind, "question"))
+		return fmt.Errorf("this question is no longer pending")
+	}
+	if clarificationRequiresOwnerApproval(p.requestKind, p.onSettled != nil) {
+		log.Printf("[APPROVAL] event=refused reason=agent_caller session=%s prompt=%s kind=%s source=shared_agent", sessionID, p.promptID, firstNonEmptyTrimmed(p.requestKind, "server_approval"))
+		return fmt.Errorf("only the chat owner can approve commands, plans or repo setup")
 	}
 	return api.settleCodingAgentClarificationLocked(p, auto, input)
 }

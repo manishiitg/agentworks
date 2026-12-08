@@ -745,7 +745,7 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 		if json.Unmarshal(call.Answer, &input) != nil || input.PromptID == "" {
 			return reply(400, map[string]string{"error": "Give the pending question and your answer."})
 		}
-		if err := api.submitSharedAgentQuestion(conversation.SessionID, input.Provider, input.PromptID, input.Auto, input.Answers); err != nil {
+		if err := api.submitSharedAgentQuestion(conversation.SessionID, args.SenderID, input.Provider, input.PromptID, input.Auto, input.Answers); err != nil {
 			return reply(409, map[string]string{"error": err.Error()})
 		}
 		return reply(200, map[string]any{"success": true})

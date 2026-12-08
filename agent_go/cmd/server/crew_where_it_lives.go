@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -53,6 +54,34 @@ func crewLivesOnMac(profileID, conversationKey, caller string) bool {
 
 type crewMacCallerKey struct{}
 
+// crewMacWorkspaceProvenance carries the remote caller's connection identity
+// and external-token flag across the Mac relay (Operation=="workspace").
+type crewMacWorkspaceProvenance struct {
+	Connection    string
+	ExternalToken bool
+}
+type crewMacWorkspaceProvenanceKey struct{}
+
+func crewMacWorkspaceProvenanceFromContext(ctx context.Context) *crewMacWorkspaceProvenance {
+	if ctx == nil {
+		return nil
+	}
+	p, _ := ctx.Value(crewMacWorkspaceProvenanceKey{}).(*crewMacWorkspaceProvenance)
+	return p
+}
+
+func crewMacWorkspaceExternalToken(ctx context.Context) bool {
+	p := crewMacWorkspaceProvenanceFromContext(ctx)
+	return p != nil && p.ExternalToken
+}
+
+func workspaceRelayProvenance(r *http.Request) (connection string, externalToken bool) {
+	_, connection = mcpTaskPrincipal(r)
+	claims := GetUserFromContext(r.Context())
+	externalToken = claims != nil && (claims.AccessToken != nil || claims.ExecutionPrincipal != nil || claims.BotRouteGrant != "")
+	return connection, externalToken
+}
+
 // desktopCrewWorkspace runs the owner's own AI app call (ask, read_chat, reply_input) on this Mac, through the same
 // conversation service a direct ask uses, in a tab named after the app. Only the server's checked owner call reaches
 // here, over the owner's own connection; only the conversation arguments are taken from it.
@@ -78,7 +107,19 @@ func (api *StreamingAPI) desktopCrewWorkspace(ctx context.Context, claims *UserC
 	if !ok {
 		return fail(404, "This project is unavailable on your Mac.")
 	}
+	conn := strings.TrimSpace(call.CallerConnection)
+	externalToken := call.CallerExternalToken
+	if conn == "" {
+		// Fail closed when a relay omits provenance: never treat an unidentified
+		// remote workspace call as an attended local turn or share "website" Ask scope.
+		externalToken = true
+		conn = "relayed-unknown:" + firstNonEmptyTrimmed(call.ID, uuid.NewString())
+	}
 	callCtx := context.WithValue(ctx, crewMacCallerKey{}, call.Caller)
+	callCtx = context.WithValue(callCtx, crewMacWorkspaceProvenanceKey{}, &crewMacWorkspaceProvenance{
+		Connection:    conn,
+		ExternalToken: externalToken,
+	})
 	r := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(callCtx)
 	recorder := httptest.NewRecorder()
 	if call.Action == "open_chat" || call.Action == "chats" {

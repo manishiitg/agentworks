@@ -50,6 +50,9 @@ func mcpTaskPrincipal(r *http.Request) (string, string) {
 	if c == nil {
 		return "", ""
 	}
+	if prov := crewMacWorkspaceProvenanceFromContext(r.Context()); prov != nil {
+		return c.UserID, prov.Connection
+	}
 	connection := "website"
 	if c.AccessToken != nil {
 		connection = c.AccessToken.ID

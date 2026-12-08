@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
@@ -378,5 +381,72 @@ func TestWorkspaceGitMainRepoRootsAndConcurrentWorktreeRepos(t *testing.T) {
 	repos := out.(map[string]any)["repos"].([]worktreeRepoInfo)
 	if len(repos) != 2 || repos[0].Root != "alpha" || repos[0].Copies != 0 || repos[1].Root != "repo" || repos[1].Copies != 1 || !repos[1].HasFile {
 		t.Fatalf("unexpected concurrent worktree_repos output: %+v", repos)
+	}
+}
+
+func TestWorktreeApprovalIsCommandApprovalAndRefusesExternalAndSharedAsk(t *testing.T) {
+	project, main, copyDir := worktreeTestRepo(t, `{"setup":["echo hi"]}`)
+	target, err := resolveWorktreeTarget(project, copyDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &worktreeTestStore{m: map[string]worktreeApproval{}}
+	d, asked := store.deps(project, worktreeApprove, false)
+	d.sessionID = "wt-session"
+
+	// 1. Approval card must be tagged command_approval, not question.
+	args := d.approvalArgs(target, worktreeApproval{}, false)
+	if got := args["native_request_kind"]; got != "command_approval" {
+		t.Fatalf("approvalArgs native_request_kind = %v, want command_approval", got)
+	}
+
+	// 2. Cursor async path must preserve command_approval requestKind.
+	api := &StreamingAPI{eventStore: events.NewEventStore(100)}
+	if _, err := api.askCodingAgentQuestionWithoutWaitingThen("cursor-sess", "cursor-cli", args, 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	api.codingAgentClarificationsMu.Lock()
+	var asyncKind string
+	for _, p := range api.codingAgentClarifications {
+		asyncKind = p.requestKind
+	}
+	api.codingAgentClarificationsMu.Unlock()
+	if asyncKind != "command_approval" {
+		t.Fatalf("askCodingAgentQuestionWithoutWaitingThen requestKind = %q, want command_approval", asyncKind)
+	}
+
+	// 3. External Ask and shared-agent turns must refuse without prompting or saving.
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"external_ask", context.WithValue(context.Background(), crewAskInputKey{}, &crewAskInputScope{User: "default", Connection: "conn-a", Session: "wt-session", Query: "q1"})},
+		{"shared_agent", context.WithValue(context.Background(), crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: "teammate"})},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+			ok, msg, err := d.approved(tc.ctx, target)
+			if err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if ok {
+				t.Fatalf("%s approved worktree commands", tc.name)
+			}
+			if msg["status"] != "needs_approval" {
+				t.Fatalf("status = %v, want needs_approval", msg["status"])
+			}
+			if *asked != 0 {
+				t.Fatalf("%s invoked ask callback %d times", tc.name, *asked)
+			}
+			if _, saved := store.m[main]; saved {
+				t.Fatalf("%s saved worktree approval", tc.name)
+			}
+			if !strings.Contains(logs.String(), "[APPROVAL] event=refused reason=agent_caller") {
+				t.Fatalf("expected [APPROVAL] refused log, got: %s", logs.String())
+			}
+		})
 	}
 }

@@ -15,6 +15,7 @@ import (
 // queued turn, but is never accepted from model arguments or a request body.
 type crewAskInputScope struct {
 	User, Connection, Workspace, Chat, Session, Query string
+	ExternalToken                                     bool `json:"external_token,omitempty"`
 }
 type crewAskInputKey struct{}
 
@@ -36,7 +37,7 @@ func (api *StreamingAPI) externalCrewAskPending(r *http.Request, workspace, chat
 	api.codingAgentClarificationsMu.Lock()
 	defer api.codingAgentClarificationsMu.Unlock()
 	p := api.codingAgentClarifications[session]
-	if p == nil || !p.ask.matches(r, workspace, chat, session, query) || p.ctx.Err() != nil || api.currentConversationTurnExecutionID(session) != query || clarificationAskingTurnEnded(p.askedTurn, api.clarificationTurnToken(session)) {
+	if p == nil || !p.ask.matches(r, workspace, chat, session, query) || clarificationRequiresOwnerApproval(p.requestKind, p.onSettled != nil) || p.ctx.Err() != nil || api.currentConversationTurnExecutionID(session) != query || clarificationAskingTurnEnded(p.askedTurn, api.clarificationTurnToken(session)) {
 		return []map[string]any{}
 	}
 	return []map[string]any{{"request_id": p.promptID, "questions": p.questions}}
@@ -59,6 +60,14 @@ func (api *StreamingAPI) replyCrewAskInput(w http.ResponseWriter, r *http.Reques
 	if p == nil || !p.ask.matches(r, workspace, chat, session, query) || p.promptID != externalArg(args, "request_id") || p.ctx.Err() != nil || api.currentConversationTurnExecutionID(session) != query || clarificationAskingTurnEnded(p.askedTurn, api.clarificationTurnToken(session)) {
 		api.codingAgentClarificationsMu.Unlock()
 		externalError(w, 409, "input_not_pending", "That question is no longer pending for this Ask. Read your chat for its current status.")
+		return
+	}
+	if clarificationRequiresOwnerApproval(p.requestKind, p.onSettled != nil) {
+		kindLabel := firstNonEmptyTrimmed(p.requestKind, "server_approval")
+		promptID := p.promptID
+		api.codingAgentClarificationsMu.Unlock()
+		log.Printf("[APPROVAL] event=refused reason=agent_caller session=%s query=%s prompt=%s kind=%s source=reply_input", session, query, promptID, kindLabel)
+		externalError(w, 403, "approval_owner_only", "Only the chat owner can approve commands, plans or repo setup in their own chat.")
 		return
 	}
 	err = api.settleCodingAgentClarificationLocked(p, false, answers)

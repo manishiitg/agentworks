@@ -42,7 +42,8 @@ func (api *StreamingAPI) externalWorkspaceConversation(w http.ResponseWriter, r 
 			return
 		}
 		raw, _ := json.Marshal(args)
-		call := crewChatCall{Operation: "workspace", Action: action, Args: raw, Caller: externalCallerTabName(r.Context(), claims)}
+		conn, extToken := workspaceRelayProvenance(r)
+		call := crewChatCall{Operation: "workspace", Action: action, Args: raw, Caller: externalCallerTabName(r.Context(), claims), CallerConnection: conn, CallerExternalToken: extToken}
 		writeCrewChatResult(w, callCrewMacFor(r.Context(), claims.UserID, manifest.ID, call, externalCrewWait(args)+40*time.Second))
 		return
 	}
@@ -116,7 +117,8 @@ func (api *StreamingAPI) externalWorkspaceConversation(w http.ResponseWriter, r 
 		_, after, _ = codeChatTranscript(r.Context(), claims.UserID, chat.SessionID, project.Binding.WorkspacePath, 0, 0)
 		body, _ := json.Marshal(AgentProfileChatRequest{Message: message, ConversationKey: chat.Key})
 		user, connection := mcpTaskPrincipal(r)
-		scope := &crewAskInputScope{User: user, Connection: connection, Workspace: workspaceID, Chat: chat.ID, Session: chat.SessionID, Query: fmt.Sprintf("query_%d", time.Now().UnixNano())}
+		externalToken := (claims != nil && (claims.AccessToken != nil || claims.ExecutionPrincipal != nil || claims.BotRouteGrant != "")) || crewMacWorkspaceExternalToken(r.Context())
+		scope := &crewAskInputScope{User: user, Connection: connection, Workspace: workspaceID, Chat: chat.ID, Session: chat.SessionID, Query: fmt.Sprintf("query_%d", time.Now().UnixNano()), ExternalToken: externalToken}
 		askContext := context.WithValue(r.Context(), crewAskInputKey{}, scope)
 		if appInMain {
 			askContext = context.WithValue(askContext, deliveredAgentMessageKey{}, map[string]interface{}{"source": "owner_app", "sender_label": appLabel})
