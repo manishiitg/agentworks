@@ -2,6 +2,8 @@ import { requestSidebarProjectAction, type SidebarProjectAction } from '../../pr
 import { listProjectSideChats } from '../../products/work/sideChatListCache'
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { useTerminalConversationSelection } from '../../products/work/terminalConversationSelection'
+import { useSidebarToolTabsStore } from '../../products/work/sidebarToolTabs'
+import { AddPreviewTabDialog } from '../../products/work/SidebarToolTabCanvas'
 import { markSidebarInteraction, revealSidebarTarget, sidebarProjectShortcuts } from '../../utils/sidebarProjectOrder'
 import { teamSideChats } from '../../products/work/teamApi'
 import { queueTeammateAgent } from '../../products/work/openTeammateAgent'
@@ -110,6 +112,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   const { pinned, recent, sections, canPin, setPinned, movePinned, createSection, renameSection, deleteSection, toggleSectionCollapsed, moveSection, assignProjectToSection } = useWorkHistory()
   const [creatingSection, setCreatingSection] = useState<{ assignKey?: string } | null>(null)
   const [newSectionName, setNewSectionName] = useState('')
+  const [addingPreviewProjectId, setAddingPreviewProjectId] = useState<string | null>(null)
   const [pinnedDragOver, setPinnedDragOver] = useState(false)
   const [moreDragOver, setMoreDragOver] = useState(false)
   const moreProjectsKey = sidebarExpansionKey(historyScope, 'more-projects')
@@ -232,6 +235,8 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       onCreateSectionForProject={canPin && crew ? () => { setCreatingSection({ assignKey: key }); setNewSectionName('') } : undefined}
       draggableProjectKey={canPin && crew ? key : undefined}
       onNewAgent={(currentCrew ? canAddAgent : openForAction) ? fromCrew('new') : undefined}
+      onAddTerminalTab={here && crew && project.mode === 'builder' && project.owned_by_caller !== false ? () => { expand?.(); useSidebarToolTabsStore.getState().addTerminalTab(project.id) } : undefined}
+      onAddPreviewTab={here && crew && project.mode === 'builder' && project.owned_by_caller !== false ? () => { expand?.(); setAddingPreviewProjectId(project.id) } : undefined}
       onImportLocalChat={(currentCrew ? canImportChat : openForAction && localMode && !sshProject && project.owned_by_caller !== false) ? fromCrew('chat') : undefined}
       onDiscoverSkills={(currentCrew ? canDiscoverSkills : openForAction) ? fromCrew('skills') : undefined}
       onSettings={(here && crew && project.mode === 'builder') ? fromCrew('settings') : undefined}
@@ -481,6 +486,12 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
           {pinnedRows.length === 0 && resolvedSections.length === 0 && allMoreRows.length === 0 && headerControls && <div className="flex justify-end px-2 pt-2">{headerControls}</div>}
         </>}
       </div>
+      {addingPreviewProjectId && (
+        <AddPreviewTabDialog
+          projectId={addingPreviewProjectId}
+          onClose={() => setAddingPreviewProjectId(null)}
+        />
+      )}
     </div>
   }
 

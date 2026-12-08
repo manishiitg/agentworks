@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Check, Maximize2, Minimize2, MoreHorizontal } from 'lucide-react'
+import { ArrowLeft, Check, Maximize2, Minimize2, MoreHorizontal, Pin } from 'lucide-react'
 import type { WorkFilesView } from './useWorkFilesView'
 import type { FileSearchMode } from '../../utils/fileSearchRequest'
 import type { DevPreviewIndicator } from './useDevPreviewJobs'
@@ -28,6 +28,7 @@ export function CodePaneTabs({
   projectMode,
   expanded = false,
   onToggleExpand,
+  onPinToLeftMenu,
   onSelect,
   onClose,
 }: {
@@ -38,6 +39,7 @@ export function CodePaneTabs({
   projectMode?: CodePaneProjectMode
   expanded?: boolean
   onToggleExpand?: () => void
+  onPinToLeftMenu?: () => void
   onSelect: (tab: CodePaneTab) => void
   onClose?: () => void
 }) {
@@ -75,9 +77,22 @@ export function CodePaneTabs({
         {tab.label}
       </button>)}
     </div>
-    {/* The project mode menu and width toggle sit right of the tabs so the code pane needs no second header bar. */}
-    {(projectMode?.onChange || onToggleExpand) && (
+    {/* The pin button, project mode menu and width toggle sit right of the tabs so the code pane needs no second header bar. */}
+    {(onPinToLeftMenu || projectMode?.onChange || onToggleExpand) && (
       <div className="ml-auto flex shrink-0 items-center gap-1">
+        {onPinToLeftMenu && (active === 'terminal' || active === 'preview') && (
+          <button
+            type="button"
+            data-testid={`code-pane-pin-${active}`}
+            onClick={onPinToLeftMenu}
+            aria-label={`Pin ${active} to left menu`}
+            title={`Pin ${active} to left menu for full-width switching`}
+            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Pin className="h-3 w-3 shrink-0" aria-hidden="true" />
+            <span className="hidden lg:inline">Pin</span>
+          </button>
+        )}
         {projectMode?.onChange && <ProjectModeMenu active={projectMode.active} busy={modeBusy !== null} onSwitch={next => void switchProjectMode(next)} />}
         {onToggleExpand && (
           <button

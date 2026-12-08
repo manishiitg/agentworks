@@ -39,6 +39,8 @@ import { sharedCrewFileClient } from './sharedCrewFiles'
 import { useProjectProduct } from './projectProduct'
 import { useWorkFilesView } from './useWorkFilesView'
 import { CodePaneTabs, codePaneTab, type CodePaneTab } from './CodePaneTabs'
+import { readShellTabs } from './codeShellPanelHelpers'
+import { useSidebarToolTabsStore } from './sidebarToolTabs'
 import { useDevPreviewJobs } from './useDevPreviewJobs'
 import type { DeveloperToolsState } from './useDeveloperTools'
 import { OPEN_DEV_PREVIEW_EVENT } from '../../services/workspaceGit'
@@ -381,6 +383,22 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
               await onDeveloperToolsChange(mode)
             },
           } : undefined}
+          onPinToLeftMenu={
+            !readOnly && product.profileId === 'work' && (paneTab === 'terminal' || paneTab === 'preview')
+              ? () => {
+                  const store = useSidebarToolTabsStore.getState()
+                  if (paneTab === 'terminal') {
+                    let shellTab = 1
+                    try { shellTab = readShellTabs(projectId, window.localStorage).active } catch { /* default 1 */ }
+                    store.addTerminalTab(projectId, { shellTab })
+                  } else {
+                    const runningUrl = devPreview.jobs.find(j => j.state === 'running' && j.url)?.url
+                    store.addPreviewTab(projectId, { url: runningUrl || 'http://localhost:5173/' })
+                  }
+                  selectPaneTab('changes')
+                }
+              : undefined
+          }
           onSelect={selectPaneTab}
           onClose={() => onViewChange('context')}
         />

@@ -5,6 +5,8 @@ import { hasQueuedWorkSession, takeQueuedWorkSession } from './queuedWorkSession
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
 import { TerminalConversation, TerminalConversationHeader } from './TerminalConversation'
 import { closeTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
+import { SidebarToolTabCanvas, SidebarToolTabHeader } from './SidebarToolTabCanvas'
+import { closeSidebarToolTab, useShownSidebarToolTab, useSidebarToolTabsStore, type SidebarToolTab } from './sidebarToolTabs'
 import { AgentRemovalDialog } from '../../components/chat/AgentRemovalDialog'
 import { openCrewMacFoldersEvent } from '../../components/chat/ChatModeMenu'
 import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
@@ -1606,7 +1608,25 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const activeSessionId = useChatStore(state => tabId ? state.chatTabs[tabId]?.sessionId : undefined)
   const teammateIdentity = useTeammateChatIdentity(tabId)
   const terminalConversation = useShownTerminalConversation(selected?.id)
-  useEffect(() => { if (terminalConversation) openChatPane() }, [terminalConversation, openChatPane])
+  const sidebarToolTab = useShownSidebarToolTab(selected?.id)
+  useEffect(() => { if (terminalConversation || sidebarToolTab) openChatPane() }, [terminalConversation, sidebarToolTab, openChatPane])
+  useEffect(() => {
+    const onMoveRight = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: string; tabId?: string; kind?: 'terminal' | 'preview' }>).detail
+      if (!selected?.id || !detail?.tabId || detail.projectId !== selected.id) return
+      useSidebarToolTabsStore.getState().removeTab(detail.projectId, detail.tabId)
+      if (detail.kind === 'terminal') {
+        setWorkspaceView('shell')
+      } else {
+        setWorkspaceViewTarget('files', 'dev_preview')
+        setWorkspaceView('files')
+      }
+      setPanelOpen(true)
+      setMobilePane('workspace')
+    }
+    window.addEventListener('agentworks:move-tool-tab-to-right', onMoveRight)
+    return () => window.removeEventListener('agentworks:move-tool-tab-to-right', onMoveRight)
+  }, [selected?.id])
   const openAgentName = useCrewAgentsStore(state => (tabId ? state.agents.find(agent => agent.tabId === tabId)?.name : undefined))
   // A worker: what you type goes to it directly (it then asks you, not its parent), so the box says whom it works for (owner, 4 Dec).
   const openAgentWorksFor = useCrewAgentsStore(state => {
@@ -2290,13 +2310,36 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
           ) : error ? (
             <div className="grid h-full place-items-center p-6 text-center text-sm text-destructive">{error}</div>
           ) : (() => {
-            const mobileCompanionSurface = isMobile && !isShared && !terminalConversation && Boolean(selected)
+            const moveToolTabToRightPane = (toolTab: SidebarToolTab) => {
+              useSidebarToolTabsStore.getState().removeTab(toolTab.projectId, toolTab.id)
+              if (toolTab.kind === 'terminal') {
+                selectWorkspaceView('shell')
+              } else {
+                setWorkspaceViewTarget('files', 'dev_preview')
+                selectWorkspaceView('files')
+              }
+            }
+            const mobileCompanionSurface = isMobile && !isShared && !terminalConversation && !sidebarToolTab && Boolean(selected)
             const mobileWorkspaceActive = mobileCompanionSurface && !panelHidden && mobilePane === 'workspace'
             const projectDisplayName = selected.title.trim() || product.noun
-            const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} nativeHeader={terminalConversation ? { node: <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} />, own: terminalConversation.owner } : undefined} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
+            const activeCenterHeader = terminalConversation
+              ? { node: <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} />, own: terminalConversation.owner }
+              : sidebarToolTab
+                ? { node: <SidebarToolTabHeader tab={sidebarToolTab} onMoveToRightPane={!isShared && !chatOnly ? () => moveToolTabToRightPane(sidebarToolTab) : undefined} onClose={closeSidebarToolTab} />, own: true }
+                : undefined
+            const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} nativeHeader={activeCenterHeader} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
             const rawChatContent = (
               <>
-                {terminalConversation ? <TerminalConversation key={`${terminalConversation.identity}:${terminalConversation.target.connection}:${terminalConversation.target.project}:${terminalConversation.agent.id}`} selection={terminalConversation} /> : tabId ? (
+                {terminalConversation ? <TerminalConversation key={`${terminalConversation.identity}:${terminalConversation.target.connection}:${terminalConversation.target.project}:${terminalConversation.agent.id}`} selection={terminalConversation} /> : sidebarToolTab ? (
+                  <SidebarToolTabCanvas
+                    tab={sidebarToolTab}
+                    workspacePath={selected.workspacePath}
+                    chatTabId={tabId ?? undefined}
+                    showShell={showShell}
+                    onEnableDeveloperTools={product.profileId === 'work' && !isShared ? () => changeDeveloperTools('on') : undefined}
+                    onOpenBrowserSettings={!isShared && !chatOnly ? () => selectWorkspaceView('browser') : undefined}
+                  />
+                ) : tabId ? (
                   <div className="relative flex min-h-0 flex-1 flex-col">
                     {(chatOnly || projectUser) && chatOnlyLine ? <p role="note" className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted-foreground">{chatOnlyLine}</p> : null}
                     <ChatFilePaths.Provider value={chatFileScope}>
@@ -2354,12 +2397,12 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 : undefined}
               onSidePaneResizeReset={expandedTeamHub ? resetTeamHubPaneWidth : widePane ? resetCodePaneWidth : resetSidePaneWidth}
               toolbarWhenPanelClosed={!isWorkSessionRun(selected) && !panelHidden && !firstChatPending}
-              showToolbar={(!!terminalConversation || !isShared) && !mobileCompanionSurface}
-              chatOpen={!!terminalConversation || panelHidden || firstChatPending || (!isShared && chatOpen && !teamHubFullWidth)} panelOpen={effectivePanelOpen} splitRatio={workspaceView === 'dashboard' ? splitRatio : expandedTeamHub ? teamHubSplitRatio : widePane ? codeSplitRatio : 0.5}
+              showToolbar={(!!terminalConversation || !!sidebarToolTab || !isShared) && !mobileCompanionSurface}
+              chatOpen={!!terminalConversation || !!sidebarToolTab || panelHidden || firstChatPending || (!isShared && chatOpen && !teamHubFullWidth)} panelOpen={effectivePanelOpen} splitRatio={workspaceView === 'dashboard' ? splitRatio : expandedTeamHub ? teamHubSplitRatio : widePane ? codeSplitRatio : 0.5}
               retainWorkspace={!chatOnly}
               onCloseWorkspace={isShared || panelHidden || firstChatPending ? undefined : () => setPanelOpen(false)}
               showChatReopenControl={!isShared}
-              mobilePane={terminalConversation || panelHidden ? 'chat' : mobilePane}
+              mobilePane={terminalConversation || sidebarToolTab || panelHidden ? 'chat' : mobilePane}
               onMobilePaneChange={panelHidden ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}
               laptopPreview={workspaceView === 'dashboard' && reportPreviewPreference === 'desktop'}
               mobilePreview={workspaceView === 'dashboard' && reportPreviewPreference === 'mobile'} mobilePaneWidth={mobilePaneWidth}

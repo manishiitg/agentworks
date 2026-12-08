@@ -1,4 +1,5 @@
 import { closeTerminalConversation } from '../products/work/terminalConversationSelection'
+import { closeSidebarToolTab } from '../products/work/sidebarToolTabs'
 import { useProjectDashboardPage } from '../products/work/projectDashboardOpen'
 import { queueWorkSession } from '../products/work/queuedWorkSession'
 import { markViewSwitchStart } from './chatDeliveryTelemetry'
@@ -14,6 +15,7 @@ const notifyAgentChatOpened = () => {
 /** Open the selected agent through its admitted Crew route. */
 export function openAgentTab(tabId: string) {
   closeTerminalConversation()
+  closeSidebarToolTab()
   // Clicking an agent, even the one already selected, leaves a full-width dashboard for its chat.
   useProjectDashboardPage.getState().close()
   const state = useChatStore.getState()

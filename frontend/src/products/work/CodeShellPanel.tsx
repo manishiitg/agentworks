@@ -179,6 +179,47 @@ export function CodeShellPanel({ projectId, chatContextTabId }: { projectId: str
   return <div className="flex h-full min-h-0 flex-col">{children}</div>
 }
 
+/** Single-shell wrapper for a pinned left-menu Terminal tab (#6512): reuses the same live xterm/PTY terminal without the right-pane tab strip. */
+export function PinnedCodeShellTerminal({
+  projectId,
+  chatContextTabId,
+  tab,
+  title,
+  active = true,
+  onNewTerminal,
+}: {
+  projectId: string
+  chatContextTabId?: string
+  tab: number
+  title: string
+  active?: boolean
+  onNewTerminal?: () => void
+}) {
+  const handleTabAction = useCallback((action: ShellAction) => {
+    if (action === 'newTab') onNewTerminal?.()
+  }, [onNewTerminal])
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <CodeShellTerminal
+        projectId={projectId}
+        chatContextTabId={chatContextTabId}
+        tab={tab}
+        active={active}
+        focused={active}
+        split={false}
+        header={
+          <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-1.5 py-0.5 font-medium text-foreground">
+            <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="truncate">{title}</span>
+          </span>
+        }
+        onTabAction={handleTabAction}
+      />
+    </div>
+  )
+}
+
 // One terminal. `active` means its tab is shown; `focused` means it has the keyboard (one of a split). In a split each terminal keeps
 // its actions on its own bar, with ✕ to close just that one.
 function CodeShellTerminal({ projectId, chatContextTabId, tab, active, focused, split, header, onClose, onTabAction }: { projectId: string; chatContextTabId?: string; tab: number; active: boolean; focused: boolean; split: boolean; header: ReactNode; onClose?: () => void; onTabAction: (action: ShellAction) => void }) {
