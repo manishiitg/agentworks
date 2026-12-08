@@ -410,8 +410,14 @@ func (api *StreamingAPI) linkThisMacDownloads(ctx context.Context, owner, connec
 
 var gitHubRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
+// macPrivacyFolders are home folders macOS guards with a privacy prompt ("AgentWorks would like to access files in
+// your Documents folder", and an iCloud Drive prompt when Desktop and Documents sync to iCloud). A background search
+// never opens them; the person adds a folder there with Finder instead.
+var macPrivacyFolders = map[string]bool{"Desktop": true, "Documents": true, "Downloads": true, "Pictures": true, "Movies": true, "Music": true, "Library": true, "Applications": true, "Public": true}
+
 // handleThisMacCheckout finds a copy of a GitHub repo on this Mac (its origin is that repo), so a server project that
-// works on the repo can offer it in one click. It looks in the home folder and the usual code folders, two levels deep.
+// works on the repo can offer it in one click. It looks in the home folder and the usual code folders, two levels deep,
+// and never in the folders macOS guards with a privacy prompt.
 func (api *StreamingAPI) handleThisMacCheckout(w http.ResponseWriter, r *http.Request) {
 	if !desktopConnectionGate(w, r) {
 		return
@@ -448,16 +454,17 @@ func (api *StreamingAPI) handleThisMacCheckout(w http.ResponseWriter, r *http.Re
 		}
 		for _, e := range entries {
 			name := e.Name()
-			if !e.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" || name == "Library" || name == "Applications" {
+			if !e.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" || (dir == home && macPrivacyFolders[name]) {
 				continue
 			}
 			walk(filepath.Join(dir, name), depth-1)
 		}
 	}
-	for _, base := range []string{"code", "Code", "projects", "Projects", "src", "dev", "work", "git", "repos", "github", "GitHub", "Developer", "Documents", "Desktop", "AgentWorks"} {
+	for _, base := range []string{"code", "Code", "projects", "Projects", "src", "dev", "work", "git", "repos", "github", "GitHub", "Developer", "AgentWorks"} {
 		walk(filepath.Join(home, base), 2)
 	}
 	walk(home, 1)
+	log.Printf("[CREW_THIS_MAC] event=checkout_search repo=%s found=%d folders_checked=%d timed_out=%t", repo, len(found), len(seen), time.Now().After(deadline))
 	desktopJSON(w, map[string]any{"paths": found})
 }
 
