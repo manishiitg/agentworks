@@ -536,7 +536,7 @@ func (c *conditionService) projectTasksRowWithConvs(ctx context.Context, viewer,
 	}
 	row := crewPanelRow{
 		ID:                   "project-tasks",
-		Label:                "Tasks",
+		Label:                "Autopilot",
 		Group:                "project-tasks",
 		Detail:               "No tasks yet",
 		crewPanelActivityRow: crewPanelActivityRow{Steps: list.steps(), Rules: list.Rules},
@@ -544,11 +544,15 @@ func (c *conditionService) projectTasksRowWithConvs(ctx context.Context, viewer,
 	tasks := conditionFeedTaskIndexWithConvs(ctx, viewer, sharedConvs)
 	tasks.cli = c.s.teamAgentCLI(ctx, project)
 	open, done := 0, 0
+	dayAgo := time.Now().Add(-24 * time.Hour).Unix()
 	for i := len(list.Tasks) - 1; i >= 0; i-- {
 		t := list.Tasks[i]
 		view := projectTaskView(list, t, tasks)
 		if view.Done {
 			row.DoneCount++
+			if view.At >= dayAgo && !view.Dismissed {
+				row.DoneDay++
+			}
 			if done >= projectTasksDoneShown {
 				continue
 			}
@@ -579,6 +583,15 @@ func (c *conditionService) projectTasksRowWithConvs(ctx context.Context, viewer,
 	for i := len(list.Moves) - 1; i >= 0 && len(row.TaskMoves) < projectTaskMovesShown; i-- {
 		row.TaskMoves = append(row.TaskMoves, list.Moves[i])
 	}
+	// What the Autopilot status line is built from, logged when it changes.
+	stuck := 0
+	for _, t := range row.Tasks {
+		if !t.Done && t.Chase == apicontract.ProjectTaskChaseStuck {
+			stuck++
+		}
+	}
+	logOnChange("project_tasks|autopilot|"+project+"|"+viewer, "[PROJECT_TASKS] event=autopilot_status project=%s viewer=%s mode=%s paused=%t open=%d needs_you=%d stuck=%d old=%d done_day=%d",
+		project, viewer, list.mode(), list.Paused, open, row.NeedsYouCount, stuck, row.OldCount, row.DoneDay)
 	// Pinned tasks lead their group; the rest keep newest first.
 	sort.SliceStable(row.Tasks, func(i, j int) bool { return row.Tasks[i].Pinned && !row.Tasks[j].Pinned })
 	return row, true, nil
