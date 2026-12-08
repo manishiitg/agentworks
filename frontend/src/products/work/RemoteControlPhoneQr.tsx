@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, CheckCircle2, Copy, Loader2, RefreshCw, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { Check, CheckCircle2, Copy, Link2, Loader2, RefreshCw, ShieldCheck, Smartphone, TriangleAlert } from 'lucide-react'
 import { authApi, directRemoteApi, type PhoneLoginCodeResponse, type PhoneLoginStatusResponse } from '../../services/api'
 import { desktopRequest } from '../../services/desktopConnections'
 import { Button } from '../../components/ui/Button'
+
+export type PhoneQrMode = 'signin' | 'link'
 
 export function phoneReturnDestination(projectId: string): string {
   return `/projects/${encodeURIComponent(projectId)}?mobile_tab=needs`
@@ -27,7 +29,7 @@ function phoneLoginErrorMessage(cause: unknown): string {
   const status = (cause as { response?: { status?: number }; status?: number } | null | undefined)?.response?.status
   const rawMsg = cause instanceof Error ? cause.message : ''
   if (status === 404 || /\(HTTP 404\)/.test(rawMsg)) {
-    return 'Sign-in QR needs a server update.'
+    return 'Instant sign-in QR needs a server update. You can still use Link only.'
   }
   const data = (cause as { response?: { data?: { error?: string } | string } } | null | undefined)?.response?.data
   if (typeof data === 'object' && data && typeof data.error === 'string' && data.error.trim()) {
@@ -84,6 +86,7 @@ export function RemoteControlPhoneQr({
   directRemoteConnectionId,
   onRedeemed,
 }: RemoteControlPhoneQrProps) {
+  const [mode, setMode] = useState<PhoneQrMode>('signin')
   const [loading, setLoading] = useState(false)
   const [issued, setIssued] = useState<PhoneLoginCodeResponse | null>(null)
   const [codeStatus, setCodeStatus] = useState<'pending' | 'redeemed' | 'expired'>('pending')
@@ -149,8 +152,18 @@ export function RemoteControlPhoneQr({
     }
   }, [desktopConnectionId, directRemote, directRemoteConnectionId, revokeCode, targetProjectId])
 
-  // Issue on mount; revoke on unmount (#6496: single simple QR view, no Instant sign-in / Link only toggle).
+  // Issue on mount / when switching back to Instant sign-in; revoke on unmount or switch to Link only.
   useEffect(() => {
+    if (mode !== 'signin') {
+      ++requestSeqRef.current
+      const prev = activeCodeIdRef.current
+      activeCodeIdRef.current = null
+      if (prev) revokeCode(prev)
+      setIssued(null)
+      setError('')
+      setLoading(false)
+      return
+    }
     void issueCode()
     return () => {
       ++requestSeqRef.current
@@ -158,11 +171,11 @@ export function RemoteControlPhoneQr({
       activeCodeIdRef.current = null
       if (prev) revokeCode(prev)
     }
-  }, [issueCode, revokeCode])
+  }, [mode, issueCode, revokeCode])
 
   // Countdown tick while a sign-in QR is active and pending.
   useEffect(() => {
-    if (!issued || codeStatus !== 'pending') return
+    if (mode !== 'signin' || !issued || codeStatus !== 'pending') return
     const expiresAtMs = Date.parse(issued.expires_at)
     const fallbackDeadline = Date.now() + (issued.ttl_seconds || 120) * 1000
     const deadline = Number.isFinite(expiresAtMs) ? expiresAtMs : fallbackDeadline
@@ -178,11 +191,11 @@ export function RemoteControlPhoneQr({
     update()
     const timer = window.setInterval(update, 1000)
     return () => window.clearInterval(timer)
-  }, [issued, codeStatus])
+  }, [mode, issued, codeStatus])
 
   // Poll status every 2s so the drawer confirms as soon as the phone scans and signs in.
   useEffect(() => {
-    if (!issued || codeStatus !== 'pending') return
+    if (mode !== 'signin' || !issued || codeStatus !== 'pending') return
     const codeId = issued.code_id
     let stopped = false
 
@@ -216,7 +229,7 @@ export function RemoteControlPhoneQr({
       stopped = true
       window.clearInterval(timer)
     }
-  }, [issued, codeStatus, desktopConnectionId, directRemote, directRemoteConnectionId, onRedeemed])
+  }, [mode, issued, codeStatus, desktopConnectionId, directRemote, directRemoteConnectionId, onRedeemed])
 
   const copyPlainLink = () => {
     void navigator.clipboard?.writeText(reachLink).then(() => {
@@ -238,7 +251,52 @@ export function RemoteControlPhoneQr({
 
   return (
     <div className="mt-1 mb-2.5 space-y-3 rounded-xl border border-border bg-muted/25 p-3">
-      {loading ? (
+      <div role="tablist" aria-label="QR mode" className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'signin'}
+          onClick={() => setMode('signin')}
+          className={`flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+            mode === 'signin'
+              ? 'bg-background text-foreground shadow-sm ring-1 ring-border'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Smartphone aria-hidden="true" className="h-3.5 w-3.5" />
+          <span>Instant sign-in</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'link'}
+          onClick={() => setMode('link')}
+          className={`flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 font-medium transition-colors ${
+            mode === 'link'
+              ? 'bg-background text-foreground shadow-sm ring-1 ring-border'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Link2 aria-hidden="true" className="h-3.5 w-3.5" />
+          <span>Link only</span>
+        </button>
+      </div>
+
+      {mode === 'link' ? (
+        <div className="flex flex-col items-center gap-2.5 text-center">
+          <QrImage value={reachLink} alt={`QR code that opens ${reachLink}`} />
+          <div className="space-y-1">
+            <p className="text-xs font-medium text-foreground">Safe for screen sharing</p>
+            <p className="text-[11.5px] text-muted-foreground">
+              Opens {host || 'this project'} without a login code. Your phone will ask you to sign in if needed.
+            </p>
+          </div>
+          <Button type="button" size="sm" variant="outline" className="h-7 rounded-full px-3 text-xs" onClick={copyPlainLink}>
+            {copied ? <Check aria-hidden="true" className="mr-1.5 h-3.5 w-3.5 text-emerald-500" /> : <Copy aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />}
+            {copied ? 'Copied' : 'Copy link'}
+          </Button>
+        </div>
+      ) : loading ? (
         <div role="status" className="flex flex-col items-center gap-2.5 py-6 text-center">
           <Loader2 aria-hidden="true" className="h-6 w-6 animate-spin text-primary" />
           <p className="text-xs text-muted-foreground">Generating one-time sign-in QR…</p>
@@ -252,12 +310,9 @@ export function RemoteControlPhoneQr({
               <RefreshCw aria-hidden="true" className="mr-1.5 h-3 w-3" />
               Try again
             </Button>
-            {reachLink && (
-              <Button type="button" size="sm" variant="secondary" className="h-7 rounded-full px-3 text-xs" onClick={copyPlainLink}>
-                {copied ? <Check aria-hidden="true" className="mr-1.5 h-3.5 w-3.5 text-emerald-500" /> : <Copy aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />}
-                {copied ? 'Copied' : 'Copy link'}
-              </Button>
-            )}
+            <Button type="button" size="sm" variant="secondary" className="h-7 rounded-full px-3 text-xs" onClick={() => setMode('link')}>
+              Use Link only
+            </Button>
           </div>
         </div>
       ) : codeStatus === 'redeemed' ? (

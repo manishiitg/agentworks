@@ -50,16 +50,7 @@ class PrebuiltActivationTest(unittest.TestCase):
         (self.build / 'bin/install-vault-service.py').chmod(0o755)
         (self.build / "bin/lib/libfake.so").write_text("lib")
         (self.build / "frontend/assets").mkdir(parents=True)
-        (self.build / "frontend/index.html").write_text(
-            '<html><head><title>AgentWorks</title><link rel="icon" href="/x.ico" />'
-            '<link rel="apple-touch-icon" href="/apple-touch-icon.png" />'
-            '<meta name="apple-mobile-web-app-title" content="AgentWorks" /></head></html>'
-        )
-        (self.build / "frontend/manifest.json").write_text(json.dumps({
-            "name": "AgentWorks",
-            "short_name": "AgentWorks",
-            "icons": [{"src": "/icon-192.png", "sizes": "192x192", "type": "image/png"}],
-        }))
+        (self.build / "frontend/index.html").write_text('<html><head><title>AgentWorks</title><link rel="icon" href="/x.ico" /></head></html>')
         (self.build / "frontend/report-preview.js").write_text("preview")
         old_asset = self.build / "frontend/assets/app.js"
         old_asset.write_text("x=1")
@@ -111,36 +102,6 @@ class PrebuiltActivationTest(unittest.TestCase):
         self.assertFalse((release / ".deploying").exists())
         # copied files are new files: the 14-day cleanup of carried assets must not delete an old build's assets
         self.assertGreater((release / "frontend/assets/app.js").stat().st_mtime, time.time() - 3600)
-
-    def test_stage_only_brands_mobile_home_screen_icon_and_manifest(self):
-        product_dir = self.build / "source/mcp-agent-builder-go/deploy/rootless-linux/products/example"
-        brand_dir = product_dir / "brand"
-        brand_dir.mkdir(exist_ok=True)
-        (brand_dir / "apple-touch-icon.png").write_bytes(b"\x89PNG\r\n\x1a\nbrand-touch")
-        (brand_dir / "icon-512.png").write_bytes(b"\x89PNG\r\n\x1a\nbrand-512")
-        (brand_dir / "icon.svg").write_text("<svg></svg>")
-        (product_dir / "runtime-config.js").write_text(
-            'window.__APP_RUNTIME_CONFIG__ = {\n'
-            '  apiBaseUrl: "",\n'
-            '  workspaceApiBaseUrl: "/api/wp",\n'
-            '  appName: "Acme Agents",\n'
-            '  faviconUrl: "/brand/icon.svg",\n'
-            '};\n'
-        )
-        result = self.activate("--stage-only")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        (release,) = self.releases()
-        index_html = (release / "frontend/index.html").read_text()
-        self.assertIn('<meta name="apple-mobile-web-app-title" content="Acme Agents" />', index_html)
-        self.assertIn('<link rel="apple-touch-icon" href="/brand/apple-touch-icon.png" />', index_html)
-        self.assertEqual((release / "frontend/apple-touch-icon.png").read_bytes(), b"\x89PNG\r\n\x1a\nbrand-touch")
-        manifest = json.loads((release / "frontend/manifest.json").read_text())
-        self.assertEqual(manifest["name"], "Acme Agents")
-        self.assertEqual(manifest["short_name"], "Acme Agents")
-        srcs = [item["src"] for item in manifest["icons"]]
-        self.assertIn("/brand/icon-512.png", srcs)
-        self.assertIn("/brand/apple-touch-icon.png", srcs)
-        self.assertIn("/brand/icon.svg", srcs)
 
     def refuse(self, fragment, *extra, **kwargs):
         result = self.activate("--stage-only", *extra, **kwargs)

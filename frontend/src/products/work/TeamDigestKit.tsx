@@ -19,7 +19,7 @@ export function formatDigestCadenceLabel(cadence: TeamDigestCadence, time: strin
 }
 
 /**
- * Daily team digest settings drawer rendered inside Team › Catch up (#5666, #5688).
+ * Daily team digest settings drawer rendered inside Team › Today (#5666, #5688).
  * Lets anyone in the Team toggle, schedule (This Mac or Online project), and inspect
  * what the digest reads, writes, and runs on.
  */

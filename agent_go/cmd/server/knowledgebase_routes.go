@@ -373,7 +373,7 @@ func (api *StreamingAPI) handleKnowledgebaseViewer(w http.ResponseWriter, r *htt
 		return
 	}
 	args := map[string]any{}
-	for _, key := range []string{"folder_path", "entry_id", "path", "query", "type", "tag", "cursor", "glob", "since"} {
+	for _, key := range []string{"folder_path", "entry_id", "path", "query", "mode", "type", "tag", "cursor", "glob", "since"} {
 		if r.URL.Query().Has(key) {
 			args[key] = r.URL.Query().Get(key)
 		}

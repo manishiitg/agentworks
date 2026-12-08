@@ -81,6 +81,7 @@ import { openChatContextPanelEvent } from '../../components/workspace/ChatContex
 import { localFileError } from './codeLocalFiles'
 import { useProductCreateRequest } from '../../hooks/useProductCreateRequest'
 import { useCommandDialogStore } from '../../stores/useCommandDialogStore'
+import { DashboardLayoutControls, DashboardLayoutProvider } from '../../components/workflow/DashboardLayoutControls'
 import { clampCodeSplitRatio, clampWorkSplitRatio, DEFAULT_CODE_SPLIT_RATIO, DEFAULT_TEAM_HUB_SPLIT_RATIO, isCompactSidePaneView, isWideCodePaneView, MAX_CODE_CHAT_RATIO, MIN_CODE_CHAT_RATIO } from './workSurfaceLayoutResolver'
 import { ProductWorkspaceShell } from '../../components/workspace/ProductWorkspaceShell'
 import { loadAgentProfileInteractionKinds, loadAgentProfileUIPanels } from '../../utils/agentProfileCapabilities'
@@ -114,6 +115,12 @@ import { getActiveWorkspaceProfile, getWorkspaceScopedStorageKey, useWorkspaceCo
 import { EntityIdentityIcon } from '../../components/ui/EntityIdentityIcon'
 import ConfirmationDialog from '../../components/ui/ConfirmationDialog'
 import { ProjectAgentTabs } from '../../components/chat/ProjectAgentTabs'
+import {
+  REPORT_PREVIEW_PREFERENCE_CHANGED_EVENT,
+  readReportPreviewPreference,
+  type ReportPreviewDevice,
+  writeReportPreviewPreference,
+} from '../../utils/reportPreviewPreference'
 
 const WORK_SPLIT_PREFERENCE_KEY = 'work_workspace_split_ratio'
 const WORK_VIEW_PREFERENCE_KEY = 'work_workspace_view'
@@ -156,6 +163,10 @@ function workSplitStorageKey(projectId: string): string {
   return getWorkspaceScopedStorageKey(`${WORK_SPLIT_PREFERENCE_KEY}:${projectId}`)
 }
 
+function mobilePaneStorageKey(projectId: string): string {
+  return getWorkspaceScopedStorageKey(`${WORK_SPLIT_PREFERENCE_KEY}:mobile:${projectId}`)
+}
+
 function readWorkSplitRatio(projectId?: string): number {
   if (typeof window === 'undefined' || !projectId) return 0.5
   try {
@@ -182,6 +193,34 @@ function readWorkSplitRatio(projectId?: string): number {
 function writeWorkSplitRatio(projectId: string | undefined, ratio: number) {
   if (typeof window === 'undefined' || !projectId) return
   try { window.localStorage.setItem(workSplitStorageKey(projectId), String(ratio)) } catch { /* UI preference only. */ }
+}
+
+// Mobile preview shows the workspace as a phone-width column; the person may still drag the rail a little, so that width is
+// remembered per project (px), separately from the split ratio of the other previews.
+const MOBILE_PANE_MIN = 320
+function readMobilePaneWidth(projectId?: string): number | null {
+  if (typeof window === 'undefined' || !projectId) return null
+  try {
+    const scopedKey = mobilePaneStorageKey(projectId)
+    const saved = window.localStorage.getItem(scopedKey)
+    if (saved !== null) {
+      const value = Number.parseFloat(saved)
+      return Number.isFinite(value) && value >= MOBILE_PANE_MIN && value <= 1600 ? value : null
+    }
+    const legacy = window.localStorage.getItem(`${WORK_SPLIT_PREFERENCE_KEY}:mobile:${projectId}`)
+    if (legacy !== null) {
+      const value = Number.parseFloat(legacy)
+      if (Number.isFinite(value) && value >= MOBILE_PANE_MIN && value <= 1600) {
+        window.localStorage.setItem(scopedKey, legacy)
+        return value
+      }
+    }
+    return null
+  } catch { return null }
+}
+function writeMobilePaneWidth(projectId: string | undefined, width: number) {
+  if (typeof window === 'undefined' || !projectId) return
+  try { window.localStorage.setItem(mobilePaneStorageKey(projectId), String(Math.round(width))) } catch { /* UI preference only. */ }
 }
 
 async function restoreWorkRuntimeSelection(tabId: string, sessionId: string, workspacePath: string): Promise<WorkRuntimeSelection | null> {
@@ -346,7 +385,9 @@ function useWorkSessions(product: ProjectProductConfig) {
     try {
       window.localStorage.removeItem(`${WORK_VIEW_PREFERENCE_KEY}:${projectId}`)
       window.localStorage.removeItem(`${WORK_SPLIT_PREFERENCE_KEY}:${projectId}`)
+      window.localStorage.removeItem(`${WORK_SPLIT_PREFERENCE_KEY}:mobile:${projectId}`)
       window.localStorage.removeItem(workSplitStorageKey(projectId))
+      window.localStorage.removeItem(mobilePaneStorageKey(projectId))
     } catch { /* UI preferences only. */ }
 
     writeWorkspaceViewPreference(origin, projectId, null)
@@ -1552,6 +1593,10 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   // Team Hub opens full workspace width by default (#5684); clicking the left-edge Chat tab or a card Ask button
   // reopens chat side-by-side at 40/60, and leaving Team Hub resets back to full-width for the next visit.
   const [teamHubChatOpen, setTeamHubChatOpen] = useState(false)
+  const [mobilePaneWidth, setMobilePaneWidthState] = useState<number | null>(() => readMobilePaneWidth(selected?.id))
+  const mobilePaneWidthRef = useRef(mobilePaneWidth)
+  useEffect(() => { const next = readMobilePaneWidth(selected?.id); mobilePaneWidthRef.current = next; setMobilePaneWidthState(next) }, [selected?.id])
+  const [reportPreviewPreference, setReportPreviewPreference] = useState<ReportPreviewDevice>(() => readReportPreviewPreference(selected?.workspacePath))
   // All split classes derive from the shared layout resolver: one decision
   // point for every flag combination (see workSurfaceLayoutResolver.ts).
   const [createError, setCreateError] = useState<string | null>(null)
@@ -2017,14 +2062,17 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     const nextRatio = readWorkSplitRatio(selected?.id)
     splitRatioRef.current = nextRatio
     setSplitRatioState(nextRatio)
+    setReportPreviewPreference(readReportPreviewPreference(selected?.workspacePath))
     setMobilePane(routeSuppliedView && routeSuppliedView !== 'context' ? 'workspace' : 'chat')
   }, [product.defaultView, product.profileId, selected?.id, selected?.shared, selected?.workspacePath])
 
   useWorkspaceReturn(product.profileId, selected?.id, selected ? workspaceView : undefined,
-    { chat_open: chatOpen, panel_open: panelOpen, split_ratio: splitRatio, navigation_mode: 'fixed' },
+    { chat_open: chatOpen, panel_open: panelOpen, split_ratio: splitRatio, navigation_mode: 'fixed', preview_device: reportPreviewPreference, mobile_pane_width: mobilePaneWidth ?? undefined },
     saved => {
       setChatOpen(isMobile || saved.chat_open); setPanelOpen(saved.panel_open)
       splitRatioRef.current = saved.split_ratio; setSplitRatioState(saved.split_ratio); writeWorkSplitRatio(selected?.id, saved.split_ratio)
+      if (saved.preview_device) writeReportPreviewPreference(selected?.workspacePath, saved.preview_device)
+      if (saved.mobile_pane_width) { mobilePaneWidthRef.current = saved.mobile_pane_width; setMobilePaneWidthState(saved.mobile_pane_width); writeMobilePaneWidth(selected?.id, saved.mobile_pane_width) }
     },
   )
 
@@ -2036,6 +2084,16 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     previousPanelLocation.current = location
     setChatOpen(true)
   }, [selected?.id, workspaceView])
+
+  useEffect(() => {
+    const sync = () => setReportPreviewPreference(readReportPreviewPreference(selected?.workspacePath))
+    window.addEventListener(REPORT_PREVIEW_PREFERENCE_CHANGED_EVENT, sync as EventListener)
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener(REPORT_PREVIEW_PREFERENCE_CHANGED_EVENT, sync as EventListener)
+      window.removeEventListener('storage', sync)
+    }
+  }, [selected?.workspacePath])
 
   useEffect(() => {
     if (isWorkSessionRun(selected) || projectUser) {
@@ -2059,24 +2117,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     setSplitRatioState(ratio)
     if (persist) writeWorkSplitRatio(selected?.id, ratio)
   }, [selected?.id])
-  // The dashboard pane is sized by dragging its edge (owner, 8 Dec), like the other side panes; no layout menu.
-  const startDashboardPaneResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const container = splitLayoutRef.current
-    if (!container) return
-    event.preventDefault()
-    const rect = container.getBoundingClientRect()
-    const onMove = (moveEvent: PointerEvent) => setSplitRatio((moveEvent.clientX - rect.left) / Math.max(rect.width, 1))
-    const onUp = () => {
-      setSplitRatio(splitRatioRef.current, true)
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
-  }, [setSplitRatio])
-  const resetDashboardPaneWidth = useCallback(() => setSplitRatio(0.5, true), [setSplitRatio])
 
   const createProject = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, onboarding?: CrewOnboarding, rootPath?: string, localChat?: LocalChat, firstMessage?: string, connection?: string, setupIds?: string[]) => {
     if (creating) return
@@ -2308,13 +2348,11 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                   ? startSidePaneResize
                   : expandedTeamHub
                     ? startTeamHubPaneResize
-                    : workspaceView === 'dashboard'
-                      ? startDashboardPaneResize
-                      : widePane
-                        ? startCodePaneResize
-                        : undefined
+                    : widePane
+                      ? startCodePaneResize
+                      : undefined
                 : undefined}
-              onSidePaneResizeReset={expandedTeamHub ? resetTeamHubPaneWidth : workspaceView === 'dashboard' ? resetDashboardPaneWidth : widePane ? resetCodePaneWidth : resetSidePaneWidth}
+              onSidePaneResizeReset={expandedTeamHub ? resetTeamHubPaneWidth : widePane ? resetCodePaneWidth : resetSidePaneWidth}
               toolbarWhenPanelClosed={!isWorkSessionRun(selected) && !panelHidden && !firstChatPending}
               showToolbar={(!!terminalConversation || !isShared) && !mobileCompanionSurface}
               chatOpen={!!terminalConversation || panelHidden || firstChatPending || (!isShared && chatOpen && !teamHubFullWidth)} panelOpen={effectivePanelOpen} splitRatio={workspaceView === 'dashboard' ? splitRatio : expandedTeamHub ? teamHubSplitRatio : widePane ? codeSplitRatio : 0.5}
@@ -2323,6 +2361,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               showChatReopenControl={!isShared}
               mobilePane={terminalConversation || panelHidden ? 'chat' : mobilePane}
               onMobilePaneChange={panelHidden ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}
+              laptopPreview={workspaceView === 'dashboard' && reportPreviewPreference === 'desktop'}
+              mobilePreview={workspaceView === 'dashboard' && reportPreviewPreference === 'mobile'} mobilePaneWidth={mobilePaneWidth}
               onOpenChat={handleOpenChat} onOpenWorkspace={() => setPanelOpen(true)}
               tabs={isShared && terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : workChatTabsNode || <div className="min-w-0 flex-1" />}
               toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={selected.id} sessionId={activeSessionId || ''} workspacePath={selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(selected)} showShell={showShell} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
@@ -2342,7 +2382,20 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                   />
                 </>
               ) : rawChatContent}
-              workspace={<>
+              workspace={<DashboardLayoutProvider value={workspaceView === 'dashboard' && !isShared ? <DashboardLayoutControls
+                width={reportPreviewPreference === 'mobile' ? mobilePaneWidth ?? 494 : Math.round((1 - splitRatio) * 100)}
+                minWidth={reportPreviewPreference === 'mobile' ? MOBILE_PANE_MIN : 15}
+                maxWidth={reportPreviewPreference === 'mobile' ? Math.max(MOBILE_PANE_MIN, (splitLayoutRef.current?.clientWidth || window.innerWidth) - 240) : 85}
+                widthUnit={reportPreviewPreference === 'mobile' ? 'px' : '%'}
+                onWidthChange={reportPreviewPreference === 'desktop' ? undefined : width => {
+                  if (reportPreviewPreference !== 'mobile') { setSplitRatio(1 - width / 100, true); return }
+                  mobilePaneWidthRef.current = width; setMobilePaneWidthState(width); writeMobilePaneWidth(selected.id, width)
+                }}
+                previewDevice={reportPreviewPreference}
+                onPreviewDeviceChange={device => writeReportPreviewPreference(selected.workspacePath, device)}
+                chatVisible={chatOpen && !isShared}
+                onToggleChat={() => setChatOpen(value => !value)}
+              /> : null}><>
                   {mobileWorkspaceActive && (
                     <MobileWorkspaceHeader
                       projectName={projectDisplayName}
@@ -2383,7 +2436,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     <div className="grid h-full place-items-center text-sm text-muted-foreground">Opening workspace…</div>
                   )}
                   </div>
-              </>}
+              </></DashboardLayoutProvider>}
             />
             )
           })()}

@@ -104,7 +104,7 @@ export function TeamHubSearchBar({
   const openAddMoreSearchesInChat = () => {
     const currentList = quickSearches.map(c => c.label).join(', ')
     onAskInChat(
-      `Help me add or customize the quick-search pills in Team › Catch up (stored in ${TEAM_SEARCHES_PATH} in the shared Team folder). Current pills: ${currentList}. Suggest 2–3 tailored pills for this Team and ask what I want to add, rename, or remove before saving. Format is a JSON array of {"label": "...", "query": "optional keywords or regex", "person": "optional name", "since": "24h|7d|30d", "all_teams": false}.`,
+      `Help me add or customize the quick-search pills in Team › Today (stored in ${TEAM_SEARCHES_PATH} in the shared Team folder). Current pills: ${currentList}. Suggest 2–3 tailored pills for this Team and ask what I want to add, rename, or remove before saving. Format is a JSON array of {"label": "...", "query": "optional keywords or regex", "person": "optional name", "since": "24h|7d|30d", "all_teams": false}.`,
     )
   }
 

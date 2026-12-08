@@ -18,7 +18,7 @@ work and run output in your own workspace.
 ## Tools
 
 - ` + "`brain_browse`" + `: action=folders or entries for a folder. Start here; never guess paths.
-- ` + "`brain_read`" + `: action=read (whole note, a line range or a heading section) or action=search (literal text).
+- ` + "`brain_read`" + `: action=read (whole note, a line range or a heading section; also returns readable backlinks and outgoing links) or action=search (BM25-ranked full-text search by default; pass mode=literal for exact code or punctuation).
 - ` + "`brain_update`" + `: create, update (diff, content or metadata), delete, create_folder. Only if you may write.
 - ` + "`brain_skills`" + `: company skills: list, get (install by writing its files under your skills folder), publish
   (only when the person asks to share one; default folder Skills/<name>).
@@ -29,8 +29,9 @@ work and run output in your own workspace.
    describes. Put a note where its subject belongs, not where you happen to be.
 2. Read before you change: update with the version you just read (` + "`expected_version`" + `) and a stable
    ` + "`request_id`" + ` (reuse it when retrying the same change; use a new one for a new change).
-3. One subject per note, kebab-case file names, a type (fact, note, source, skill). Improve an existing note
-   rather than adding a near-duplicate; delete only what you merged.
+3. One subject per note, kebab-case file names, a type (fact, note, source, skill). Connect related notes with
+   ` + "`[[note-name]]`" + ` or relative Markdown links so ` + "`brain_read`" + ` surfaces backlinks automatically. Improve an
+   existing note rather than adding a near-duplicate; delete only what you merged.
 4. Dated events (decisions, releases, incidents) also get one line in ` + "`Timeline/<year>/<year>-<month>.md`" + `
    when the Brain keeps a Timeline: ` + "`YYYY-MM-DD · type · one-line summary → path`" + `.
 5. Your step's description says which Brain notes it reads and writes (Inputs, Guides, Output, Rules). Stay inside

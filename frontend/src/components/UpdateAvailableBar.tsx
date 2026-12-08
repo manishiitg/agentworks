@@ -102,32 +102,9 @@ export function UpdateAvailableBar() {
   }, [])
 
   if (!updated || dismissed) return null
-  if (isPhone()) return (
-    <div role="status" className="pointer-events-none fixed inset-0 z-[100] flex items-center justify-center px-6">
-      <div className="pointer-events-auto w-full max-w-[300px] rounded-2xl border border-primary/35 bg-card/95 p-3.5 text-card-foreground shadow-2xl backdrop-blur">
-        <div className="mb-2.5 flex items-center justify-between gap-2">
-          <span className="text-sm font-semibold text-foreground">Update ready</span>
-          <button
-            type="button"
-            aria-label="Dismiss"
-            onClick={() => setDismissed(true)}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            <X className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-        <button
-          type="button"
-          data-testid="mobile-update-refresh"
-          onClick={() => reloadWebApp('tap')}
-          className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-base font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 active:scale-[0.98]"
-        >
-          <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Tap to refresh</span>
-        </button>
-      </div>
-    </div>
-  )
+  if (isPhone()) return <button type="button" onClick={() => reloadWebApp('tap')} className="fixed left-1/2 top-[calc(env(safe-area-inset-top)+58px)] z-[100] -translate-x-1/2 whitespace-nowrap rounded-full border border-primary/30 bg-background/95 px-3 py-1 text-xs text-foreground shadow-sm backdrop-blur">
+    Update ready · Tap to refresh
+  </button>
   return (
     <div role="status" className="fixed inset-x-0 top-0 z-[100] flex items-center justify-center gap-3 border-b border-primary/30 bg-background/95 px-4 py-1.5 text-sm text-foreground shadow-sm backdrop-blur">
       <RefreshCw className="h-3.5 w-3.5 text-primary" />

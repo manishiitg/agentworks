@@ -520,15 +520,6 @@ func crewTeamCatchUpRosterOf(t crewTeam, people []crewTeamAgentsPerson, live cre
 // 2. Viewer's last chosen own shared agent (PreferredWriter).
 // 3. First idle own shared agent (preferring online).
 // 4. Busy/offline fallback if all own agents are busy or offline.
-// crewTeamCatchUpWriterAddress is the saved writer choice as the card shows it: the chosen agent's current address.
-// The choice is saved by the agent's Team row ID, so it survives a rename (8 Dec); older saved addresses still match.
-func crewTeamCatchUpWriterAddress(own []crewTeamCatchUpOwnAgent, saved string) string {
-	if picked, _ := crewTeamCatchUpPickWriter(own, saved, ""); picked != nil && saved != "" {
-		return picked.Address
-	}
-	return saved
-}
-
 func crewTeamCatchUpPickWriter(own []crewTeamCatchUpOwnAgent, explicit, preferred string) (*crewTeamCatchUpOwnAgent, string) {
 	if len(own) == 0 {
 		return nil, "no_own_agent"
@@ -632,7 +623,7 @@ func (api *StreamingAPI) buildCrewTeamCatchUpView(ctx context.Context, t crewTea
 		LastCatchUpAt:    state.LastCatchUpAt,
 		LastCatchUpLabel: formatCatchUpMarkLabel(state.LastCatchUpAt, now),
 		NewAgentsCount:   newCount,
-		PreferredWriter:  crewTeamCatchUpWriterAddress(own, state.PreferredWriter),
+		PreferredWriter:  state.PreferredWriter,
 		Roster:           roster,
 		OwnAgents:        own,
 		Run:              viewRun,
@@ -858,7 +849,7 @@ func (api *StreamingAPI) startCrewTeamCatchUpRun(ctx context.Context, claims *Us
 	_, _ = updateCrewTeamCatchUpViewer(t.ProjectID, viewer, func(st *crewTeamCatchUpViewerState) bool {
 		if explicitWriter != "" {
 			if picked, _ := crewTeamCatchUpPickWriter(ownAtStart, explicitWriter, ""); picked != nil {
-				st.PreferredWriter = picked.ID
+				st.PreferredWriter = picked.Address
 			}
 		}
 		st.Run = initialRun

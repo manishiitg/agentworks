@@ -4,7 +4,7 @@ import { cn } from '../../lib/utils'
 
 /** The three ways to use a teammate's chat (owner, 7 Dec, mockup "Teammate chat: Pairing, Ask, Private"). Every surface
  * names the same mode in the same colour: the teammate chat view (header chip, strip above the box, the Send button's
- * tooltip), the Team panel row, the Live board, Team › Always-on agents and the terminal view.
+ * tooltip), the Team panel row, the Live board, Today › Online agents and the terminal view.
  * - Pairing: you work in the chat; what you send goes to the agent and it acts on it.
  * - Ask: you read it and ask questions; answers come from what it already said, so the agent isn't interrupted.
  * - Private: you see its card only; your own agent asks it for you. */
@@ -62,7 +62,7 @@ export function ModeChip({ mode, className }: { mode: TeammateChatMode; classNam
  </span>
 }
 
-/** Row mark on lists (Team panel, Live board, Team › Always-on agents): a dot in the mode's colour, its word on hover. */
+/** Row mark on lists (Team panel, Live board, Today › Online agents): a dot in the mode's colour, its word on hover. */
 /** The coloured strip above a teammate chat's box: bold mode sentence, plain explanation, actions on the right. */
 export function ModeStrip({ mode, title, children, actions }: { mode: TeammateChatMode; title: string; children?: ReactNode; actions?: ReactNode }) {
  // One line (owner, 7 Dec): the sentence is cut to fit; hovering shows all of it.

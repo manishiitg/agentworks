@@ -18,7 +18,7 @@ type Props = ComposerCommandPreview & {
   rowClass: string
 }
 
-export function useComposerCommandPreviewList(catalog: ComposerCatalogOptions, skillsEntry?: CommandDefinition): CommandDefinition[] {
+function PreviewItems({ catalog, skillsEntry, onSelectCommand, onOpenCommands, deferAction, rowClass }: Props) {
   useSyncExternalStore(subscribeCommands, getCommandRevision)
   // Personal commands are loaded for the current workspace by the full picker.
   // Hover never loads them or shows the previous workspace's cached commands.
@@ -26,11 +26,6 @@ export function useComposerCommandPreviewList(catalog: ComposerCatalogOptions, s
     .filter(command => catalog.commands || command.source !== 'user')
     .slice(0, 5)
   if (skillsEntry) preview.push(skillsEntry)
-  return preview
-}
-
-function PreviewItems({ catalog, skillsEntry, onSelectCommand, onOpenCommands, deferAction, rowClass }: Props) {
-  const preview = useComposerCommandPreviewList(catalog, skillsEntry)
   return <>
     {preview.map(command => <Menu.Item key={command.command} data-testid={TID.SLASH_OPTION} data-id={command.command} className={rowClass} onSelect={() => deferAction(() => onSelectCommand(command.command))}>
       <span className="flex shrink-0 text-muted-foreground">{command.icon}</span>

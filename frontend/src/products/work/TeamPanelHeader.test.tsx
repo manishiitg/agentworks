@@ -36,11 +36,11 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
   // #4929: online project globe icons in the header select the project's agents like a teammate avatar.
   const onlineView={...view,online_projects:[{id:'project:proj-1',project_id:'proj-1',name:'Server Ops',line:'Online 24/7 on the server'}]}
   await act(async()=>root.render(<TeamPanelHeader view={onlineView} selectedPerson="project:proj-1" onPersonSelect={select}/>))
-  const globe=host.querySelector<HTMLButtonElement>('[aria-label="Show always-on agents in Server Ops"]')!
+  const globe=host.querySelector<HTMLButtonElement>('[aria-label="Show Server Ops\'s agents"]')!
   expect(globe.getAttribute('aria-pressed')).toBe('true')
   await act(async()=>globe.click());expect(select).toHaveBeenLastCalledWith(undefined)
   await act(async()=>root.render(<TeamPanelHeader view={onlineView} onPersonSelect={select}/>))
-  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show always-on agents in Server Ops"]')!.click());expect(select).toHaveBeenLastCalledWith('project:proj-1')
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show Server Ops\'s agents"]')!.click());expect(select).toHaveBeenLastCalledWith('project:proj-1')
   // Catch me up is just the star (owner, 1 Dec): the count of teammate agents since the last mark is only in the tooltip.
   const catchUpClick=vi.fn()
   await act(async()=>root.render(<TeamPanelHeader view={{...view,catch_up:{new_agents:4}}} onCatchUp={catchUpClick}/>))

@@ -305,7 +305,7 @@ export function DirectRemoteControlCard({
   const hostTitle = isSSHMachine ? (machineName || remote?.mac_name || 'SSH machine') : labels.ThisComputer
   const hostNoun = isSSHMachine ? macName : labels.thisComputer
 
-  const isLocalMode = !serverLocked && !isServerOn && mode === 'local'
+  const isLocalMode = !serverLocked && mode === 'local'
   const activeServer = connections.find(c => c.id === selectedServerId) || connections[0]
   const activeServerLabel = serverBinding?.host || serverBinding?.name || activeServer?.host || activeServer?.name || 'your server'
 
@@ -424,7 +424,7 @@ export function DirectRemoteControlCard({
 
       <p className="text-[12.5px] text-muted-foreground">{subtitle}</p>
 
-      {!serverLocked && !isServerOn && (!isSSHMachine || hasServers) && (
+      {!serverLocked && (!isSSHMachine || hasServers || isServerOn) && (
         <div role="group" aria-label="Connection mode" className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
           <button
             type="button"

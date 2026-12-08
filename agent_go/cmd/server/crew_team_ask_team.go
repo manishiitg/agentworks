@@ -60,13 +60,12 @@ var (
 
 func (api *StreamingAPI) buildCrewTeamAskTeamView(t crewTeam, people []crewTeamAgentsPerson, viewer string) crewTeamAskTeamView {
 	st := readCrewTeamCatchUpViewer(t.ProjectID, viewer)
-	own := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
 	return crewTeamAskTeamView{
 		ProjectID:       t.ProjectID,
 		TeamName:        firstNonEmptyTrimmed(t.Name, "Team"),
 		GeneratedAt:     time.Now().UTC().Format(time.RFC3339),
-		PreferredWriter: crewTeamCatchUpWriterAddress(own, st.PreferredWriter),
-		OwnAgents:       own,
+		PreferredWriter: st.PreferredWriter,
+		OwnAgents:       crewTeamCatchUpOwnAgentsOf(t, people, viewer),
 		Ask:             st.Ask,
 	}
 }
@@ -443,7 +442,7 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 
 	_, _ = updateCrewTeamCatchUpViewer(t.ProjectID, viewer, func(st *crewTeamCatchUpViewerState) bool {
 		if explicitWriter != "" {
-			st.PreferredWriter = writer.ID
+			st.PreferredWriter = writer.Address
 		}
 		st.Ask = baseAsk
 		return true
