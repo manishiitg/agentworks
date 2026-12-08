@@ -303,7 +303,11 @@ func (api *StreamingAPI) handleThisMac(w http.ResponseWriter, r *http.Request) {
 	if status == "" {
 		status = "not_connected"
 	}
-	desktopJSON(w, map[string]string{"device_id": device, "status": status})
+	desktopJSON(w, map[string]string{
+		"device_id":  device,
+		"status":     status,
+		"host_label": localHostComputerLabel(),
+	})
 }
 
 // handleThisMacDownloads links the person's Downloads folder (Read) to a server project opened in this Mac app (owner,

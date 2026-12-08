@@ -101,6 +101,9 @@ func (api *StreamingAPI) handleCapabilities(w http.ResponseWriter, r *http.Reque
 		// runtime.capabilities.voice instead.
 		"voice": currentVoiceService().Status(),
 	}
+	if IsLocalMode() {
+		payload["host_label"] = localHostComputerLabel()
+	}
 	if sandbox := cliLinuxSandboxStatus(); sandbox != nil {
 		payload["linux_sandbox"] = sandbox
 	}

@@ -189,20 +189,30 @@ func cursorAppInstalled() bool {
 	return false
 }
 
+// localHostComputerLabelForOS returns the plain-language label for the host
+// computer ("this Mac", "this PC", or "this computer").
+func localHostComputerLabelForOS(goos string) string {
+	switch goos {
+	case "windows":
+		return "this PC"
+	case "darwin":
+		return "this Mac"
+	default:
+		return "this computer"
+	}
+}
+
+func localHostComputerLabel() string {
+	return localHostComputerLabelForOS(runtimeLookupHostOS)
+}
+
 // runtimeMissingMessage is what a person sees when a provider's program is missing. For Cursor it says which part
 // is missing when the editor app is installed but its command-line tool is not.
 func runtimeMissingMessage(provider, displayName string, onLocalDesktop bool) string {
 	name := strings.TrimSpace(displayName)
 	where := ""
 	if onLocalDesktop {
-		switch runtimeLookupHostOS {
-		case "windows":
-			where = " on this PC"
-		case "darwin":
-			where = " on this Mac"
-		default:
-			where = " on this computer"
-		}
+		where = " on " + localHostComputerLabel()
 	}
 	if normalizeManagedProvider(provider) == "cursor-cli" && cursorAppInstalled() {
 		return "The Cursor app is installed, but AgentWorks needs the Cursor CLI (cursor-agent), which the app doesn't include. Install it in Settings → AI accounts."

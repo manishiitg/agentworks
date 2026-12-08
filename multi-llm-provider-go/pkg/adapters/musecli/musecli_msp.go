@@ -762,6 +762,9 @@ func (a *MuseCLIAdapter) runMuseMSPTurns(ctx context.Context, s *museMSPSession,
 			s.mu.Lock()
 			s.starting, s.stopPending = false, false
 			s.mu.Unlock()
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				log.Printf("[MUSE_MSP] event=interrupt owner=%s native=%s turn= reason=turn_start_canceled result=close_session", owner, s.sessionID)
+			}
 			CloseMuseMSPSession(owner)
 			return nil, err
 		}

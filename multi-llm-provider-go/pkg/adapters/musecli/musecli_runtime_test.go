@@ -102,6 +102,37 @@ func TestMuseSweepPreludeRemovesOldProbesThenRunsTheCommand(t *testing.T) {
 	}
 }
 
+func TestMusePreludeWindowsLaunchesDirectlyWithoutShWrapper(t *testing.T) {
+	tmp := t.TempDir()
+	old := filepath.Join(tmp, museProbePrefix+"old")
+	fresh := filepath.Join(tmp, museProbePrefix+"fresh")
+	other := filepath.Join(tmp, "keep-me")
+	for _, d := range []string{old, fresh, other} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	past := time.Now().Add(-10 * time.Minute)
+	if err := os.Chtimes(old, past, past); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	t.Setenv("PATH", t.TempDir())
+
+	launch := musePreludeArgvForOS("windows", &llmtypes.CallOptions{}, []string{"muse", "serve", "--provider", "meta"})
+	if len(launch) != 4 || launch[0] != "muse" || launch[1] != "serve" {
+		t.Fatalf("windows prelude must launch muse directly without sh wrapper, got %v", launch)
+	}
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Error("old probe folder survived windows Go sweep")
+	}
+	for _, keep := range []string{fresh, other} {
+		if _, err := os.Stat(keep); err != nil {
+			t.Errorf("%s must stay: %v", keep, err)
+		}
+	}
+}
+
 // A refused message ("Message not sent -- another run is still starting")
 // leaves the pane changed, so it must be recognised by its notice.
 func TestMuseRejectedNotice(t *testing.T) {

@@ -4,7 +4,9 @@ import { useShallow } from 'zustand/react/shallow'
 import api from '../../services/api'
 import { laptopSettingsEndpoint } from '../../components/workspace/laptopAccess'
 import { useChatStore } from '../../stores/useChatStore'
+import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { desktopRequest } from '../../services/desktopConnections'
+import { desktopLabels } from '../../utils/desktopPlatform'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { onChatIdentityInvalidate } from '../../utils/chatIdentity'
 
@@ -24,12 +26,21 @@ export function CodeChatConnectionStatus({ sessionId }: { sessionId: string }) {
   const [computer, setComputer] = useState('')
   const [folders, setFolders] = useState<string[]>([])
   const [thisMac, setThisMac] = useState('')
-  // A server project opened in the Mac app: say "on this Mac" when the chat uses this Mac (owner, 27 Nov).
+  const [thisComputerLabel, setThisComputerLabel] = useState('')
+  const capabilityHostLabel = useCapabilitiesStore(state => state.capabilities?.host_label || '')
+  // A server project opened in the desktop app: say "on this Mac" / "on this PC" / "on this computer"
+  // using the local backend's host_label (owner, 27 Nov; #6331).
   const connection = remoteProjectConnection(project)
   useEffect(() => {
     let active = true
     setThisMac('')
-    if (connection) void desktopRequest<{ device_id: string }>(`/${encodeURIComponent(connection)}/this-mac`).then(result => { if (active) setThisMac(result.device_id) }).catch(() => undefined)
+    setThisComputerLabel('')
+    if (connection) void desktopRequest<{ device_id: string; host_label?: string }>(`/${encodeURIComponent(connection)}/this-mac`).then(result => {
+      if (active) {
+        setThisMac(result.device_id)
+        setThisComputerLabel(result.host_label || '')
+      }
+    }).catch(() => undefined)
     return () => { active = false }
   }, [connection])
   // Opening a server project here links this Mac's Downloads (Read) for the person, like this Mac's own projects
@@ -54,7 +65,8 @@ export function CodeChatConnectionStatus({ sessionId }: { sessionId: string }) {
   }, [endpoint])
   if (!computer) return null
   // Opens the Crew's Local laptop panel, the way the model name opens Models.
-  const where = computer === thisMac ? 'this Mac' : computer
+  const hostLabel = thisComputerLabel || capabilityHostLabel || desktopLabels().thisComputer
+  const where = computer === thisMac ? hostLabel : computer
   const short = folders.map(path => path.replace(/^\/Users\/[^/]+/, '~'))
   // Every linked folder counts, not only the first (#4535): "~/Downloads + 1", all of them on hover.
   const label = short.length ? `Using ${short[0]}${short.length > 1 ? ` + ${short.length - 1}` : ''} on ${where}` : `Laptop · ${where}`
