@@ -60,3 +60,25 @@ func TestClaudeSDKAccountDoesNotInheritAmbientCredentials(t *testing.T) {
 		}
 	}
 }
+
+// Issue #6322: Console API keys (sk-ant-api / sk-ant-usr-) route to ANTHROPIC_API_KEY
+// in both interactive and structured Claude Code adapters while OAuth tokens stay on CLAUDE_CODE_OAUTH_TOKEN.
+func TestClaudeAdaptersRouteConsoleAPIKeysToAnthropicAPIKey(t *testing.T) {
+	base := []string{"PATH=/usr/bin", "CLAUDE_CODE_OAUTH_TOKEN=ambient-oauth", "ANTHROPIC_API_KEY=ambient-key"}
+	for _, tc := range []struct {
+		token   string
+		wantVar string
+	}{
+		{"sk-ant-usr-example", "ANTHROPIC_API_KEY"},
+		{"sk-ant-api03-example", "ANTHROPIC_API_KEY"},
+		{"sk-ant-oat01-example", "CLAUDE_CODE_OAUTH_TOKEN"},
+	} {
+		wantEntry := tc.wantVar + "=" + tc.token
+		if got := claudeInteractiveFinalEnv(tc.token); !reflect.DeepEqual(got, []string{wantEntry}) {
+			t.Fatalf("claudeInteractiveFinalEnv(%q) = %#v, want [%q]", tc.token, got, wantEntry)
+		}
+		if got := claudeStructuredProcessEnv(base, nil, tc.token); !reflect.DeepEqual(got, []string{"PATH=/usr/bin", wantEntry}) {
+			t.Fatalf("claudeStructuredProcessEnv(%q) = %#v, want [PATH=/usr/bin %q]", tc.token, got, wantEntry)
+		}
+	}
+}

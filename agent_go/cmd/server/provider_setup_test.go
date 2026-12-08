@@ -43,6 +43,17 @@ func TestServerClaudeSetupEnvironmentUsesChatCredentialWithoutOtherSecrets(t *te
 	if _, present := environmentValue(serverClaudeSetupEnvironment(&llm.ProviderAPIKeys{}), "CLAUDE_CODE_OAUTH_TOKEN"); present {
 		t.Fatal("an absent resolved token fell back to an ambient credential")
 	}
+	// Issue #6322: Console API keys (sk-ant-api / sk-ant-usr-) route to ANTHROPIC_API_KEY, not CLAUDE_CODE_OAUTH_TOKEN.
+	for _, apiKey := range []string{"sk-ant-usr-example-key", "sk-ant-api03-example-key"} {
+		key := apiKey
+		env := serverClaudeSetupEnvironment(&llm.ProviderAPIKeys{ClaudeCodeOAuthToken: &key})
+		if value, _ := environmentValue(env, "ANTHROPIC_API_KEY"); value != key {
+			t.Fatalf("API key %q did not route to ANTHROPIC_API_KEY (got %q)", key, value)
+		}
+		if _, present := environmentValue(env, "CLAUDE_CODE_OAUTH_TOKEN"); present {
+			t.Fatalf("API key %q unexpectedly set CLAUDE_CODE_OAUTH_TOKEN", key)
+		}
+	}
 }
 
 func TestWorkflowProviderSetupEnvironmentUsesClaudeTokenInIsolation(t *testing.T) {

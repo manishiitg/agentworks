@@ -1342,7 +1342,7 @@ func claudeStructuredProcessEnv(base []string, opts *llmtypes.CallOptions, oauth
 		}
 		filtered = append(filtered, entry)
 	}
-	return append(filtered, "CLAUDE_CODE_OAUTH_TOKEN="+oauthToken)
+	return append(filtered, claudeCredentialEnvVar(oauthToken)+"="+oauthToken)
 }
 
 // accumulateClaudeUsage folds one stream usage event into the running total.

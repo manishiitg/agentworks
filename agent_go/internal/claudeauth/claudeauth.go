@@ -61,9 +61,16 @@ func ValidateOAuthToken(parent context.Context, token string) error {
 	if err := json.Unmarshal(statusOut, &status); err != nil {
 		return fmt.Errorf("Claude Code returned an unreadable authentication status")
 	}
+	wantMethod := "oauth_token"
+	if IsAPIKey(token) {
+		wantMethod = "api_key"
+	}
 	// authMethod matters as much as loggedIn: a machine-wide login would also
 	// report loggedIn, and accepting it is exactly the fallback being prevented.
-	if !status.LoggedIn || status.AuthMethod != "oauth_token" {
+	if !status.LoggedIn || status.AuthMethod != wantMethod {
+		if IsAPIKey(token) {
+			return fmt.Errorf("Claude Code did not recognize this as an API key")
+		}
 		return fmt.Errorf("Claude Code did not recognize this as an OAuth token")
 	}
 
@@ -102,6 +109,23 @@ func firstLine(output string) string {
 	return ""
 }
 
+// IsAPIKey reports whether credential is an Anthropic Console API key
+// (sk-ant-api... or sk-ant-usr-...) rather than a Claude Code OAuth token.
+func IsAPIKey(credential string) bool {
+	trimmed := strings.TrimSpace(credential)
+	return strings.HasPrefix(trimmed, "sk-ant-api") || strings.HasPrefix(trimmed, "sk-ant-usr-")
+}
+
+// CredentialEnvVar returns the environment variable Claude Code expects for
+// credential: ANTHROPIC_API_KEY for Console API keys, CLAUDE_CODE_OAUTH_TOKEN
+// for OAuth setup tokens.
+func CredentialEnvVar(credential string) string {
+	if IsAPIKey(credential) {
+		return "ANTHROPIC_API_KEY"
+	}
+	return "CLAUDE_CODE_OAUTH_TOKEN"
+}
+
 // CheckEnv builds the environment for a credential check: base with every
 // ambient Anthropic credential removed, plus the token under test.
 //
@@ -125,5 +149,5 @@ func CheckEnv(base []string, configDir, token string) []string {
 		}
 		out = append(out, entry)
 	}
-	return append(out, "CLAUDE_CONFIG_DIR="+configDir, "CLAUDE_CODE_OAUTH_TOKEN="+token)
+	return append(out, "CLAUDE_CONFIG_DIR="+configDir, CredentialEnvVar(token)+"="+token)
 }

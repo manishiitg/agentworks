@@ -297,12 +297,20 @@ func writeClaudeSkillScopedSettings(opts *llmtypes.CallOptions, settings map[str
 	return path, nil
 }
 
+func claudeCredentialEnvVar(token string) string {
+	trimmed := strings.TrimSpace(token)
+	if strings.HasPrefix(trimmed, "sk-ant-api") || strings.HasPrefix(trimmed, "sk-ant-usr-") {
+		return "ANTHROPIC_API_KEY"
+	}
+	return "CLAUDE_CODE_OAUTH_TOKEN"
+}
+
 func claudeInteractiveFinalEnv(oauthToken string) []string {
 	oauthToken = strings.TrimSpace(oauthToken)
 	if oauthToken == "" {
 		return nil
 	}
-	return []string{"CLAUDE_CODE_OAUTH_TOKEN=" + oauthToken}
+	return []string{claudeCredentialEnvVar(oauthToken) + "=" + oauthToken}
 }
 
 // claudeAmbientAuthEnvKeys route Claude Code's own auth. They must never leak
