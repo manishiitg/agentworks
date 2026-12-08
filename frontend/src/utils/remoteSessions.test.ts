@@ -15,6 +15,10 @@ it('routes only requests that name a server project, its chats or its open folde
   expect(route({ url: '/api/chat-history/sessions/teammate-chat' })).toBe('srv')
   expect(route({ url: '/api/query', headers: { 'X-Session-ID': 'teammate-chat' } })).toBe('srv')
   expect(route({ url: '/api/stop', data: JSON.stringify({ session_id: 'teammate-chat' }) })).toBe('srv')
+  // Stop, Stop-and-close and Clear on a server chat opened in place went to this computer's backend and got 404.
+  for (const url of ['/api/session/cancel-turn', '/api/session/cancel-turn?force=true', '/api/session/stop', '/api/session/clear']) {
+    expect(route({ url, headers: { 'X-Session-ID': 'teammate-chat' } })).toBe('srv')
+  }
   expect(remoteSessionConnection('teammate-chat')).toBe('srv')
   // #4121: typing into your own online agent's tab sends the agent-profile query to its server.
   expect(route({ url: '/api/agent-profiles/work/query', headers: { 'X-Session-ID': 'teammate-chat' } })).toBe('srv')
