@@ -350,7 +350,10 @@ the deployment**, and everyone else just clicks Connect.
   deployment's app for `app_key`, read live. So a rotated app reaches
   everyone, and nothing shared is copied into a person's store. Saving or
   removing an app drops the pooled connections that use it.
-- **UI:** an admin-only "Sign-in apps" card at the top of a Code's MCPs tab:
+- **UI (2026-12-08, #6306):** the Google and Slack apps moved to an admin-only
+  **Company › Sign-in apps** tab; a project's Slack panel only links there.
+  The original card, for the record:
+- **UI (original):** an admin-only "Sign-in apps" card at the top of a Code's MCPs tab:
   the setup steps, the callback URL to register with a copy button, "Upload
   client_secret.json" (Google's download, parsed in the browser), and the two
   fields. People who still have to bring their own app get the same upload

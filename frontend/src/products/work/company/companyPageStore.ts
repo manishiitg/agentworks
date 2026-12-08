@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 
 /** The Company page's own tabs. Brain is a full screen of its own; its Company tab opens it. */
-export type CompanyTab = 'bots' | 'teams' | 'vault' | 'dashboards' | 'costs'
+export type CompanyTab = 'bots' | 'teams' | 'vault' | 'dashboards' | 'costs' | 'signin'
 
 /**
  * The Company page, over the workspace (the left menu's Company row): what the whole company shares, in tabs. With
