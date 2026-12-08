@@ -250,6 +250,9 @@ func landlockSystemReadPaths() []string {
 		"/proc/self", "/proc/thread-self",
 		"/proc/cpuinfo", "/proc/meminfo", "/proc/stat",
 		"/proc/sys/fs/inotify/max_user_watches",
+		// systemd's shell hook (profile.d/80-systemd-osc-context.sh, Ubuntu 25.10+) reads a fresh random UUID and the
+		// boot ID before every prompt; without them each terminal prompt prints two "Permission denied" lines.
+		"/proc/sys/kernel/random/uuid", "/proc/sys/kernel/random/boot_id",
 		"/sys/devices", "/sys/bus/pci/devices",
 		"/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty",
 	}
