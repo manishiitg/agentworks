@@ -1695,6 +1695,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	}
 
 	invalidateDesktopProxyCache(job.Owner, conn.ID)
+	forgetDesktopInventory(job.Owner, conn.ID)
 	clearDesktopProxyUnreachable(conn.ID)
 	log.Printf("[SSH_BOOTSTRAP] event=job_complete job=%s connection=%s target=%s user=%s service=%s key_source=%s", job.ID, conn.ID, finalTarget, probe.User, serviceMgr, ep.keySource())
 	job.setStep("tunnel", "done", "Connected over private Unix socket")

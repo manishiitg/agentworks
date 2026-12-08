@@ -101,6 +101,25 @@ func invalidateDesktopProxyCache(owner, connID string) {
 	invalidateDesktopAgentNetworkCache(owner, connID)
 }
 
+// forgetDesktopInventory drops a connection's saved project list. A removed and re-added SSH machine keeps its
+// connection ID, so without this the menu showed the list saved before the removal (up to 5 minutes old) until its
+// next minute refresh.
+func forgetDesktopInventory(owner, connID string) {
+	dropped := 0
+	desktopInventoryCacheMu.Lock()
+	for key := range desktopInventoryCache {
+		parts := strings.SplitN(key, "\x00", 3)
+		if len(parts) == 3 && parts[1] == connID && (owner == "" || parts[0] == owner) {
+			delete(desktopInventoryCache, key)
+			dropped++
+		}
+	}
+	desktopInventoryCacheMu.Unlock()
+	if dropped > 0 {
+		log.Printf("[CREW_CONNECTION] event=inventory_forgotten connection=%s entries=%d", connID, dropped)
+	}
+}
+
 func invalidateDesktopProxyCacheForOwner(owner string) {
 	if owner == "" {
 		return
