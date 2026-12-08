@@ -1690,7 +1690,13 @@
     inset-inline: 0;
     height: var(--app-viewport-height, 100dvh);
     padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
+    padding-bottom: max(env(safe-area-inset-bottom), var(--app-keyboard-overlay-inset, 0px));
+  }
+  [data-app-shell][data-keyboard-open="true"] [data-testid="mobile-companion-nav"] {
+    display: none;
+  }
+  [data-app-shell][data-keyboard-open="true"] [data-tour="chat-input-area"] {
+    padding-bottom: 8px;
   }
   [data-app-main] input, [data-app-main] textarea, [data-app-main] select { font-size: 16px; }
   [data-terminal-focus-chrome="toolbar"] button,
