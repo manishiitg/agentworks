@@ -20,6 +20,11 @@ vi.mock('../../services/desktopConnections', () => ({
   sendSSHAuthInput: vi.fn(),
   stopSSHAuthSession: vi.fn().mockResolvedValue(undefined),
 }))
+const manifest = vi.hoisted(() => vi.fn())
+vi.mock('../../services/llm-config-api', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../services/llm-config-api')>()),
+  default: { getProviderManifest: manifest },
+}))
 vi.mock('../../stores/useConnectedWorkStore', () => ({ useConnectedWorkStore: { getState: () => ({ refresh: vi.fn() }) } }))
 vi.mock('../../components/ui/ModalPortal', () => ({ default: ({ children }: { children: unknown }) => children }))
 
@@ -82,20 +87,27 @@ describe('Connect SSH machine (#6304)', () => {
     } finally { await done() }
   })
 
-  // Live bug: every step showed done but the window stayed on "Setting up your SSH machine…".
-  it('hands the connected machine over once setup is done', async () => {
+  // Live bugs: every step showed done but the window stayed on "Setting up your SSH machine…"; and a machine with no
+  // AI tool connected silently, so its first chat failed (#6345).
+  it('after setup shows the AI tools on the machine, offers to install one, and hands the machine over', async () => {
     api.listSSHHosts.mockResolvedValue({ hosts: [], ssh_available: true })
     api.probeSSHHost.mockResolvedValue({ status: 'ready', uid: 1000, user: 'ubuntu', go_arch: 'amd64', service_mgr: 'systemd', is_root: false, socket_exists: false, installed: false })
     const step = (status: string) => [{ id: 'tunnel', label: 'Open SSH tunnel & connect', status }]
     const connection = { id: 'conn-1', name: 'Test box', ssh: { target: 'ubuntu@203.0.113.10' } }
     api.startSSHBootstrap.mockResolvedValue({ job_id: 'job-1', status: 'running', steps: step('running') })
     api.getSSHBootstrapJob.mockResolvedValue({ job_id: 'job-1', status: 'done', steps: step('done'), connection })
+    manifest.mockResolvedValue({ provider_order: ['claude-code'], providers: [{ id: 'claude-code', display_name: 'Claude Code', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: false, auth_configured: false, install_available: true }] })
     const onConnected = vi.fn()
     const { host, done } = await open(onConnected)
     try {
       await act(async () => { button(host, 'Check machine').click() })
       await act(async () => { button(host, 'Set up').click() })
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)) })
+      expect(manifest).toHaveBeenCalledWith('conn-1')
+      expect(host.textContent).toContain('AI on this machine')
+      button(host, 'Install Claude Code')
+      expect(button(host, 'Start a chat').disabled).toBe(true)
+      await act(async () => { button(host, 'Skip for now').click() })
       expect(onConnected).toHaveBeenCalledWith(connection)
     } finally { await done() }
   })

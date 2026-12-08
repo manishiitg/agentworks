@@ -19,6 +19,7 @@ import {
   type SSHProbeResult,
 } from '../../services/desktopConnections'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { MachineAITools } from './MachineAITools'
 
 type Stage = 'pick' | 'trust' | 'auth' | 'review' | 'progress'
 
@@ -64,6 +65,9 @@ export function ConnectSSHModal({ onConnected, onClose }: {
 
   // Bootstrap job progress
   const [job, setJob] = useState<SSHBootstrapJob | null>(null)
+  // The machine once setup is done; the window stays open on "AI on this machine" until Start a chat.
+  const [connected, setConnected] = useState<DesktopConnection | null>(null)
+  const [aiReady, setAIReady] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -245,13 +249,13 @@ export function ConnectSSHModal({ onConnected, onClose }: {
       void getSSHBootstrapJob(job.job_id).then(async next => {
         if (!active) return
         if (next.status === 'done' && next.connection) {
-          // Hand over before setJob: the new status re-runs this effect and its cleanup would drop the hand-over,
-          // leaving the window on "Setting up your SSH machine…" with every step done.
+          // Keep the window open on "AI on this machine" (#6345); Start a chat hands the machine over. Set the
+          // connection before setJob: the new status re-runs this effect and its cleanup ends this poll.
           active = false
           window.clearInterval(timer)
           await useConnectedWorkStore.getState().refresh(true)
+          setConnected(next.connection)
           setJob(next)
-          onConnected(next.connection)
           return
         }
         setJob(next)
@@ -646,6 +650,18 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                       </div>
                     </div>
                   ))}
+                  {connected && (
+                    <div className="flex items-start gap-2.5 rounded-lg border border-border/70 px-3 py-2.5 text-sm" data-testid="ssh-ai-step">
+                      <span className="mt-0.5 shrink-0">
+                        {aiReady ? <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> : <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-medium text-foreground">AI on this machine</p>
+                        {!aiReady && <p className="mt-0.5 text-xs text-muted-foreground">Chats on {connected.name} run there, so they need an AI coding tool installed and signed in on it.</p>}
+                        <MachineAITools server={connected} onReadyChange={setAIReady} />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -713,6 +729,14 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                     </button>
                     <button type="button" onClick={() => void startSetup()} className="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground">
                       Retry setup
+                    </button>
+                  </>
+                ) : connected ? (
+                  <>
+                    {aiReady ? <p className="text-xs text-muted-foreground">Ready. Change these later under Models &amp; accounts.</p>
+                      : <button type="button" onClick={() => onConnected(connected)} className="text-xs text-primary underline-offset-2 hover:underline">Skip for now</button>}
+                    <button type="button" disabled={!aiReady} onClick={() => onConnected(connected)} className="rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50">
+                      Start a chat
                     </button>
                   </>
                 ) : (

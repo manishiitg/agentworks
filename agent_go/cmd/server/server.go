@@ -1979,6 +1979,16 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// The FINAL account of the turn: a workflow chat that does not override
 	// the manifest runs on the workflow's saved model and account.
 	var admittedQueryAccount *storedProviderConnection
+	// A coding CLI that is not on this machine can only fail; say so before the turn starts, so the chat shows what
+	// to do instead of the CLI's "not in PATH" (an SSH machine set up without any AI tool, #6345).
+	if turnProvider != "" && !req.IsAutoNotification {
+		if rt := providerRuntimeAvailable(turnProvider); rt != nil && !*rt {
+			log.Printf("[QUERY_ADMISSION] event=runtime_missing session=%s provider=%s reason=cli_not_installed", sessionID, normalizeManagedProvider(turnProvider))
+			logQueryAdmissionRefusal(w, r, "runtime_missing")
+			http.Error(w, queryRuntimeMissingMessage(turnProvider), http.StatusConflict)
+			return
+		}
+	}
 	if turnProvider != "" {
 		admitID := turnConnectionID
 		if admitID == "" {

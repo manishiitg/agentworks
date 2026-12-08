@@ -5,7 +5,7 @@ import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { formatTokens } from '../../utils/formatTokens'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { ArrowRight, BarChart3, Check, ChevronDown, ChevronRight, Laptop, LogIn, Server, Settings2 } from 'lucide-react'
+import { ArrowRight, BarChart3, Check, ChevronDown, ChevronRight, Laptop, LogIn, Server, Settings2, Terminal, X } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { agentApi } from '../../services/api'
 import { llmConfigService } from '../../services/llm-config-api'
@@ -24,6 +24,10 @@ import { byokServiceOf, openChatModelPickerEvent } from '../../utils/byok'
 import { changeChatContext, chatContextChangedEvent, menuLabelClass, menuRowClass, openChatContextMenuEvent } from './ChatContextItems'
 import { openChatContextPanelEvent } from '../../components/workspace/ChatContextSection'
 import { desktopLabels } from '../../utils/desktopPlatform'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import ModalPortal from '../../components/ui/ModalPortal'
+import { MachineAITools } from './MachineAITools'
 import { TID } from '../../testids'
 
 const chipClass = 'inline-flex max-w-40 items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[state=open]:bg-muted'
@@ -170,7 +174,12 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const onlineProject = meta?.agentProfileOnlineProject
   const projectId = onlineProject?.id || meta?.agentProfileProjectId || ''
   const serverConnection = onlineProject?.connection || undefined
-  const effectiveWorkspacePath = serverConnection ? '' : workspacePath
+  // A project on an SSH machine: its chats run there, so the tools, accounts and models are the machine's (#6345).
+  const sshConnectionId = serverConnection ? undefined : remoteProjectConnection(projectId)
+  const sshMachine = useConnectedWorkStore(state => sshConnectionId ? state.connections.find(entry => entry.id === sshConnectionId && entry.kind === 'ssh') : undefined)
+  const [machineSetupOpen, setMachineSetupOpen] = useState(false)
+  const sourceConnection = serverConnection || (sshMachine ? sshMachine.id : undefined)
+  const effectiveWorkspacePath = sourceConnection ? '' : workspacePath
   const key = meta?.agentProfileConversationKey
   const conversationKey = key && (key === projectId || key.startsWith(`${projectId}:chat:`)) ? key : meta?.agentProfileIsDefaultAgent ? projectId : ''
   const enabled = Boolean(meta?.agentProfileCanOpenModels && !meta.isViewOnly && projectId && conversationKey && meta.agentProfileEngine)
@@ -186,7 +195,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     window.addEventListener(openChatModelPickerEvent, listener)
     return () => window.removeEventListener(openChatModelPickerEvent, listener)
   }, [enabled, tabId])
-  const sources = useWorkModelSources({ profileId, profileVersion: meta?.agentProfileVersion, accountProduct: profileId, workspacePath: effectiveWorkspacePath, connection: serverConnection, enabled })
+  const sources = useWorkModelSources({ profileId, profileVersion: meta?.agentProfileVersion, accountProduct: profileId, workspacePath: effectiveWorkspacePath, connection: sourceConnection, enabled })
   const selectedOption = enabled ? sources.options.find(option => option.id === meta?.agentProfileEngine) : undefined
   const connectionId = meta?.agentProfileConnectionID || undefined
   // A company account from a connected server counts on that server: its limits come from there.
@@ -194,7 +203,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const { workProviderIds, selectableModels, switchAccountFor, accountModels, accountModelsError, accountSelectionDisabled, runtimeUnavailable, defaultForOption, levelsForModel, effortForModel, effortForPick } = useWorkModelChoices(sources, {
     selectedOption, selectedConnectionId: connectionId,
     inUseConnectionId: connectionId || ownDefaultConnectionId(sources.accounts, selectedOption?.provider),
-    workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: serverConnection,
+    workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: sourceConnection,
     fetchModels: menuOpen,
   })
 
@@ -261,7 +270,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     accounts: (sources.accounts || []).filter(account => account.provider === option.provider &&
       ((accountUsable(account) && accountConfigured(account)) || (option.id === selectedOption.id && account.id === currentAccountId))),
   })).filter(group => group.accounts.length > 0 || group.option.id === selectedOption.id)
-  const onThisMac = !serverConnection && window.electronAPI?.getDesktopConnection?.() === 'local'
+  const onThisMac = !serverConnection && !sshMachine && window.electronAPI?.getDesktopConnection?.() === 'local'
   const isProviderMissing = (providerId?: string) => Boolean(
     providerId && sources.providerManifest.find(provider => provider.id === providerId)?.runtime_available === false,
   )
@@ -349,7 +358,9 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
 
   if (workProviderIds.length < 2 && groups.length < 2 && models.length < 2 && levels.length < 2 && !sessionId) return <>{fallbackMenu}</>
   // The chip names the model; effort is its own dropdown beside it, so changing it is one click (owner, 25 Nov).
-  const chipLabel = modelLabel
+  // On an SSH machine without this chat's tool the chat can't run (the machine refuses the turn): say so on the chip.
+  const missingOnMachine = Boolean(sshMachine && isProviderMissing(selectedOption.provider))
+  const chipLabel = missingOnMachine ? 'No AI tool' : modelLabel
   const shownEffortLabel = agyModel ? agyEffortChoices(models, currentModel).find(choice => choice.id === agyModel.effort)?.label : effortLabel
   const agyEfforts = agyModel?.effort ? agyEffortChoices(models, currentModel) : []
   const agyEffortLabel = agyEfforts.find(choice => choice.id === agyModel?.effort)?.label
@@ -363,7 +374,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         <ChoiceItems title="Effort" choices={levels} value={currentEffort} onPick={pickEffort} />
       </Chip> : null
   // One composer trigger; the main list keeps the current model and account visible.
-  const sourceText = sourceTag ? (sourceTag === machine.shortName ? `Runs on ${machine.thisComputer}` : `Runs on ${sourceTag} (company account)`) : ''
+  const sourceText = sshMachine ? `Runs on ${sshMachine.name} (SSH machine)`
+    : sourceTag ? (sourceTag === machine.shortName ? `Runs on ${machine.thisComputer}` : `Runs on ${sourceTag} (company account)`) : ''
   const changesCLI = Boolean(pendingSwitch && pendingSwitch.option.id !== selectedOption.id)
   const pendingCLI = pendingSwitch?.option.label || pendingSwitch?.option.provider || ''
   const currentCLI = selectedOption.label || selectedOption.provider || ''
@@ -439,8 +451,15 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       <button type="button" data-testid={TID.MODEL_SWITCH_CANCEL} className="ml-auto mt-3 block w-fit cursor-pointer rounded px-1 py-0.5 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setPendingSwitch(null)}>Cancel</button>
     </div> : <div className="min-w-0">
     {sourceText && <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-0.5 text-[11px] text-muted-foreground">
-      {sourceTag === machine.shortName ? <Laptop className="h-3 w-3 shrink-0" aria-hidden="true" /> : <Server className="h-3 w-3 shrink-0" aria-hidden="true" />}
+      {sshMachine ? <Terminal className="h-3 w-3 shrink-0" aria-hidden="true" /> : sourceTag === machine.shortName ? <Laptop className="h-3 w-3 shrink-0" aria-hidden="true" /> : <Server className="h-3 w-3 shrink-0" aria-hidden="true" />}
       <span className="min-w-0 truncate" title={sourceText}>{sourceText}</span>
+    </div>}
+    {sshMachine && missingOnMachine && <div className="mx-1.5 mb-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs dark:border-amber-700 dark:bg-amber-950/40" data-testid="machine-tool-missing">
+      <p className="font-medium text-foreground">{selectedOption.label || selectedOption.provider} isn't on {sshMachine.name}</p>
+      <p className="mt-0.5 text-muted-foreground">Chats here run on the machine, so they need an AI tool installed there.</p>
+      <Menu.Item className="mt-1.5 inline-flex cursor-pointer rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground outline-none" onSelect={() => { afterClose.current = () => setMachineSetupOpen(true) }}>
+        Set up AI on {sshMachine.name}
+      </Menu.Item>
     </div>}
     <Menu.Label className={labelClass}>Model setup</Menu.Label>
     <Menu.Sub>
@@ -537,7 +556,18 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   </Chip>{effortChip}{queuedSwitch && queuedSwitch.stage !== 'failed' && <span data-testid={TID.MODEL_SWITCH_QUEUED} className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title={queuedSwitch.compact ? 'The chat is summarized first, then the model changes.' : 'The model changes when the current reply finishes.'}>
     <span className="truncate">{queuedSwitch.stage === 'compacting' ? `Summarizing → ${queuedSwitch.label}` : `→ ${queuedSwitch.label} after this reply`}</span>
     {queuedSwitch.stage === 'waiting' && <button type="button" className="rounded px-1 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void changeChatContext(sessionId, { action: 'cancel_switch' })}>Cancel</button>}
-  </span>}</>
+  </span>}
+  {machineSetupOpen && sshMachine && <ModalPortal>
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4" onMouseDown={event => { if (event.target === event.currentTarget) setMachineSetupOpen(false) }}>
+      <div role="dialog" aria-label={`AI on ${sshMachine.name}`} className="w-full max-w-lg rounded-xl border border-border bg-background p-5 shadow-xl">
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1"><h2 className="text-base font-semibold">AI on {sshMachine.name}</h2><p className="text-xs text-muted-foreground">Chats in this project run on this machine.</p></div>
+          <button type="button" aria-label="Close" onClick={() => { setMachineSetupOpen(false); void queryClient.invalidateQueries() }} className="rounded-md p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
+        </div>
+        <MachineAITools server={sshMachine} />
+      </div>
+    </div>
+  </ModalPortal>}</>
 }
 
 /** "Gemini 4 Neon (High)" and "Gemini 4 Neon (Low)" go in one "Gemini 4 Neon" group, so a long account list
