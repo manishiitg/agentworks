@@ -29,6 +29,18 @@ export function withInsert(draft: string, detail: Pick<InsertQuoteDetail, 'text'
   return `${existing ? `${existing}\n\n` : ''}${detail.text}`
 }
 
+/** Inserts text as a Markdown quote into the tab's composer (live if mounted, else saved draft). */
+export function quoteIntoComposer(tabId: string, text: string): void {
+  if (!tabId || !text.trim()) return
+  const detail: InsertQuoteDetail = { tabId, text }
+  window.dispatchEvent(new CustomEvent<InsertQuoteDetail>(CHAT_INSERT_QUOTE_EVENT, { detail }))
+  if (!detail.handled) {
+    const store = useChatStore.getState()
+    store.setTabConfig(tabId, { inputText: withQuote(store.getTabConfig(tabId)?.inputText || '', text) })
+    window.setTimeout(() => window.dispatchEvent(new CustomEvent(CHAT_FOCUS_COMPOSER_EVENT)), 30)
+  }
+}
+
 /** Selecting text in one of this chat's replies shows a Quote button; it puts
  *  the text in the message box as a quote. Front-end only: the agent gets the
  *  quote as part of the message. Mounted beside the chat's transcript. */
@@ -68,15 +80,7 @@ export function ReplyQuote({ tabId, disabled }: { tabId: string; disabled?: bool
 
   const quote = () => {
     if (!shown) return
-    // The composer holds keystrokes not yet saved to the store, so it adds
-    // the quote itself; without a mounted composer the saved draft gets it.
-    const detail: InsertQuoteDetail = { tabId, text: shown.text }
-    window.dispatchEvent(new CustomEvent<InsertQuoteDetail>(CHAT_INSERT_QUOTE_EVENT, { detail }))
-    if (!detail.handled) {
-      const store = useChatStore.getState()
-      store.setTabConfig(tabId, { inputText: withQuote(store.getTabConfig(tabId)?.inputText || '', shown.text) })
-      window.setTimeout(() => window.dispatchEvent(new CustomEvent(CHAT_FOCUS_COMPOSER_EVENT)), 30)
-    }
+    quoteIntoComposer(tabId, shown.text)
     window.getSelection()?.removeAllRanges()
     setShown(null)
   }

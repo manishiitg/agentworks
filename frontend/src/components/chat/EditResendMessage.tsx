@@ -13,6 +13,8 @@ export type MessageEditActions = {
   preview: (eventId: string) => Promise<RewindPreview>
   /** Rejects with { message, code } in plain words. */
   resend: (input: { eventId: string; sequence: number; text: string; revertFiles: boolean }) => Promise<void>
+  /** Takes this message and everything after it out of the conversation without resending. */
+  rewind?: (input: { eventId: string; sequence: number; revertFiles: boolean }) => Promise<void>
   putInComposer: (text: string) => void
 }
 
@@ -115,6 +117,77 @@ export function EditResendEditor({ eventId, sequence, text, onClose }: { eventId
       <button type="button" onClick={onClose} disabled={state === 'going'} className="rounded-md border border-border px-2 py-1 hover:bg-muted">Cancel</button>
       <button type="button" data-testid="edit-resend-send" onClick={() => void send()} disabled={state === 'going' || !preview || !draft.trim()}
         className="rounded-md bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50">{state === 'failed' ? 'Try again' : 'Resend'}</button>
+    </div>
+  </div>
+}
+
+export function RewindConfirmEditor({ eventId, sequence, text, onClose }: { eventId: string; sequence: number; text: string; onClose: () => void }) {
+  const actions = useContext(MessageEditContext)
+  const [revertFiles, setRevertFiles] = useState(false)
+  const [preview, setPreview] = useState<RewindPreview | null>(null)
+  const [refusal, setRefusal] = useState('')
+  const [state, setState] = useState<'confirming' | 'going' | 'failed'>('confirming')
+  const [error, setError] = useState('')
+  const events = actions?.events
+  const files = useMemo(() => events ? changedFileNames(events, sequence) : [], [events, sequence])
+  const replies = useMemo(() => events ? fileChangesAfter(events, sequence).length : 0, [events, sequence])
+
+  const previewRef = useRef(actions?.preview)
+  previewRef.current = actions?.preview
+  useEffect(() => {
+    const check = previewRef.current
+    if (!check) return
+    let current = true
+    check(eventId)
+      .then(result => { if (current) setPreview(result) })
+      .catch((cause: { message?: string; code?: string }) => { if (current) setRefusal(cause?.message || 'This message cannot be rewound right now.') })
+    return () => { current = false }
+  }, [eventId])
+
+  if (!actions?.rewind) return null
+  const putInComposer = () => { actions.putInComposer(text); onClose() }
+  if (refusal) {
+    return <div data-testid="rewind-confirm-refusal" className="mt-1 max-w-full text-right text-xs text-muted-foreground">
+      <p>{refusal}</p>
+      <div className="mt-1 flex justify-end gap-2">
+        <button type="button" onClick={onClose} className="rounded-md border border-border px-2 py-1 hover:bg-muted">Close</button>
+        <button type="button" onClick={putInComposer} className="rounded-md border border-border px-2 py-1 hover:bg-muted">Put the text in the message box</button>
+      </div>
+    </div>
+  }
+  const later = preview?.later_messages ?? 0
+  const confirm = async () => {
+    if (!actions.rewind) return
+    setState('going')
+    setError('')
+    try {
+      await actions.rewind({ eventId, sequence, revertFiles })
+      onClose()
+    } catch (cause) {
+      const failure = cause as { message?: string; code?: string }
+      if (failure?.code === notInAgentCode) setRefusal(failure.message || '')
+      setError(failure?.message || 'Couldn\'t go back. Nothing was changed.')
+      setState('failed')
+    }
+  }
+  return <div data-testid="rewind-confirm-editor" className="w-full min-w-[16rem] text-left">
+    <p className="text-xs font-medium text-foreground">Rewind to before this message?</p>
+    {replies > 0 && <label className="mt-2 flex items-start gap-2 text-xs text-foreground">
+      <input type="checkbox" checked={revertFiles} disabled={state === 'going'} onChange={event => setRevertFiles(event.target.checked)} className="mt-0.5" />
+      <span>Also revert the file changes made after this message
+        <span className="block text-muted-foreground">{files.slice(0, 6).join(', ')}{files.length > 6 ? ` and ${files.length - 6} more` : ''}{files.length ? ' · ' : ''}{replies === 1 ? '1 reply' : `${replies} replies`}</span>
+      </span>
+    </label>}
+    <p className="mt-2 text-xs text-muted-foreground">
+      {preview ? `${later === 0 ? 'This message will leave the chat.' : later === 1 ? 'This message and the message after it will leave the chat.' : `This message and the ${later} messages after it will leave the chat.`} ${howItGoesBack(preview)}` : 'Checking…'}
+    </p>
+    {preview?.team_copy && <p data-testid="rewind-confirm-team-copy" className="mt-1 text-xs text-muted-foreground">The Team's copy of this chat is updated when it next syncs.</p>}
+    {state === 'going' && <p role="status" className="mt-1 text-xs text-muted-foreground">Going back to before this message{revertFiles ? ' and putting files back' : ''}…</p>}
+    {state === 'failed' && <p role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
+    <div className="mt-2 flex flex-wrap justify-end gap-2 text-xs">
+      <button type="button" onClick={onClose} disabled={state === 'going'} className="rounded-md border border-border px-2 py-1 hover:bg-muted">Cancel</button>
+      <button type="button" data-testid="rewind-confirm-submit" onClick={() => void confirm()} disabled={state === 'going' || !preview}
+        className="rounded-md bg-foreground px-3 py-1 font-medium text-background disabled:opacity-50">{state === 'failed' ? 'Try again' : 'Rewind'}</button>
     </div>
   </div>
 }
