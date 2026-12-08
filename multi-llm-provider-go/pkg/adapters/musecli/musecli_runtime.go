@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"time"
 
 	"github.com/manishiitg/multi-llm-provider-go/internal/slotfs"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -80,16 +82,51 @@ const museProbePrefix = "muse-workspace-probe-"
 // start in progress and stays.
 const museSweepScript = `d="$1"; shift; if [ -n "$d" ]; then find "$d" -maxdepth 1 -type d -name '` + museProbePrefix + `*' -mmin +2 -exec rm -rf {} + 2>/dev/null; fi; exec "$@"`
 
+// museSweepOldProbes removes stale Muse workspace probe folders directly in Go.
+// Used on Windows so launching Muse never wraps the binary in POSIX `sh -c`
+// (which either fails without Git Bash or adds an extra MSYS2 shell layer that
+// breaks clean process-tree teardown on Stop).
+func museSweepOldProbes(dir string, now time.Time) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	cutoff := now.Add(-2 * time.Minute)
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), museProbePrefix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || info.ModTime().After(cutoff) {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(dir, entry.Name()))
+	}
+}
+
 // musePreludeArgv puts the sweep in front of a Muse launch argv. The temp
 // folder is the one the CLI will use: its private home's tmp when confined,
 // else the system one.
 func musePreludeArgv(opts *llmtypes.CallOptions, argv []string) []string {
+	return musePreludeArgvForOS(runtime.GOOS, opts, argv)
+}
+
+func musePreludeArgvForOS(goos string, opts *llmtypes.CallOptions, argv []string) []string {
 	dir := llmtypes.CLIHomeEnvironment(opts)["TMPDIR"]
 	if strings.TrimSpace(dir) == "" {
 		dir = os.TempDir()
 	}
+	resolved := museArgvWithAbsoluteBinary(argv)
+	if goos == "windows" {
+		museSweepOldProbes(dir, time.Now())
+		return resolved
+	}
 	out := []string{"sh", "-c", museSweepScript, "muse-sweep", dir}
-	return append(out, museArgvWithAbsoluteBinary(argv)...)
+	return append(out, resolved...)
 }
 
 // museArgvWithAbsoluteBinary replaces the bare command name "muse" in argv with the path this process resolves it to. The sweep's `exec "$@"` runs inside the

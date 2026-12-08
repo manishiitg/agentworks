@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -250,5 +251,48 @@ func TestProviderManifestRuntimeSearchDirsLocalOnly(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")
 	if resp := fetch(); resp["runtime_search_dirs"] != nil {
 		t.Fatalf("multi-user server leaked runtime_search_dirs: %#v", resp["runtime_search_dirs"])
+	}
+}
+
+// #6331: server exposes OS-appropriate host_label ("this Mac", "this PC",
+// "this computer") on local installs so the composer footer does not say
+// "on this Mac" on Windows or Linux.
+func TestLocalHostComputerLabelByOS(t *testing.T) {
+	origOS := runtimeLookupHostOS
+	t.Cleanup(func() { runtimeLookupHostOS = origOS })
+
+	cases := map[string]string{
+		"darwin":  "this Mac",
+		"windows": "this PC",
+		"linux":   "this computer",
+	}
+	api := &StreamingAPI{}
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	for goos, want := range cases {
+		runtimeLookupHostOS = goos
+		if got := localHostComputerLabel(); got != want {
+			t.Fatalf("localHostComputerLabel(%s) = %q, want %q", goos, got, want)
+		}
+		rec := httptest.NewRecorder()
+		api.handleCapabilities(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
+		var caps map[string]interface{}
+		if err := json.Unmarshal(rec.Body.Bytes(), &caps); err != nil {
+			t.Fatalf("decode capabilities (%s): %v", goos, err)
+		}
+		if caps["host_label"] != want {
+			t.Fatalf("capabilities host_label (%s) = %#v, want %q", goos, caps["host_label"], want)
+		}
+	}
+
+	// Hosted server omits host_label.
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	rec := httptest.NewRecorder()
+	api.handleCapabilities(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
+	var serverCaps map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &serverCaps); err != nil {
+		t.Fatalf("decode server capabilities: %v", err)
+	}
+	if serverCaps["host_label"] != nil {
+		t.Fatalf("hosted server should omit host_label, got %#v", serverCaps["host_label"])
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
 
 	llmproviders "github.com/manishiitg/multi-llm-provider-go"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
@@ -36,18 +37,22 @@ var deliverCLIPaneInterrupt = func(ctx context.Context, provider llmproviders.Pr
 	return llmproviders.SendCodingAgentControlKey(ctx, provider, "", sessionID, "Escape")
 }
 
+// museMSPSessionActiveCheck reports whether sessionID has a live `muse serve`
+// MSP session (overridable in tests).
+var museMSPSessionActiveCheck = musecli.MuseMSPSessionActive
+
 // A conversational Stop is a CLI interrupt, not a terminal teardown, for every terminal coding CLI (Pi, Codex,
 // Claude, Cursor, Muse, Agy): Escape goes to the provider's pane. Deliver it before canceling the Go turn: after
 // cancellation the provider's tmux command would inherit a dead context and never reach the running TUI. A turn
 // that was typed into the retained pane has no Go turn at all, so the pane is found through the chat's live
 // terminal. Stop on a Pi live turn logged "No active LLM turn to cancel" and the command ran on.
-func (api *StreamingAPI) interruptInteractiveCLITurn(sessionID string, hasGoTurn bool) {
+func (api *StreamingAPI) interruptInteractiveCLITurn(sessionID string, hasGoTurn bool) (provider, method, result, reason string) {
 	api.activeSessionsMux.RLock()
 	session := api.activeSessions[sessionID]
 	interactive := session != nil && !isScheduledSessionIdentity(sessionID, session.TriggeredBy) && strings.TrimSpace(session.BotPlatform) == ""
 	api.activeSessionsMux.RUnlock()
 	if !interactive {
-		return
+		return "", "none", "skipped", "not_interactive"
 	}
 	api.runningAgentsMux.RLock()
 	agent := api.runningAgents[sessionID]
@@ -56,32 +61,46 @@ func (api *StreamingAPI) interruptInteractiveCLITurn(sessionID string, hasGoTurn
 	// a second Esc), so it goes only to a turn that is running: a Go turn, or one the server's turn state still shows.
 	if !hasGoTurn && !(api.eventStore != nil && api.eventStore.TurnInProgress(sessionID)) {
 		log.Printf("[SESSION STOP] interrupt provider= method=esc result=skipped reason=idle session=%s", sessionID)
-		return
+		return "", "esc", "skipped", "idle"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	provider := ""
 	var err error
 	switch {
 	case agent != nil && mcpagent.AgentSupportsSteering(agent):
 		provider = string(mcpagent.ReadAgentRuntimeInfo(agent).Provider)
+		method = "esc"
+		if provider == string(llmproviders.ProviderMuseCLI) && museMSPSessionActiveCheck(sessionID) {
+			method = "msp"
+		}
 		err = deliverCLITurnInterrupt(ctx, agent, sessionID)
+	case museMSPSessionActiveCheck(sessionID):
+		// A live `muse serve` (MSP) session has no tmux pane (and Windows has
+		// no tmux at all). Deliver turn/interrupt even when runningAgents has
+		// not registered or already cleared the agent wrapper (#6331).
+		provider = string(llmproviders.ProviderMuseCLI)
+		method = "msp"
+		err = deliverCLIPaneInterrupt(ctx, llmproviders.ProviderMuseCLI, sessionID)
 	default:
 		snapshot, live := api.liveMainCodingTmuxSnapshot(sessionID)
 		if !live {
-			return
+			return "", "none", "skipped", "no_live_target"
 		}
 		provider = retainedCodingAgentProvider(snapshot)
 		if provider == "" {
-			return
+			return "", "none", "skipped", "no_provider"
 		}
+		method = "esc"
 		err = deliverCLIPaneInterrupt(ctx, llmproviders.Provider(provider), sessionID)
 	}
-	result := "sent"
+	result = "sent"
+	reason = "ok"
 	if err != nil {
 		result = "failed: " + err.Error()
+		reason = "interrupt_failed"
 	}
-	log.Printf("[SESSION STOP] interrupt provider=%s method=esc result=%s session=%s", provider, result, sessionID)
+	log.Printf("[SESSION STOP] interrupt provider=%s method=%s result=%s session=%s", provider, method, result, sessionID)
+	return provider, method, result, reason
 }
 
 // handleCancelCurrentTurn cancels only the currently running LLM turn for a session.
@@ -126,7 +145,7 @@ func (api *StreamingAPI) stopCurrentTurn(sessionID string, force bool) {
 	api.agentCancelMux.Lock()
 	_, hasGoTurn := api.agentCancelFuncs[sessionID]
 	api.agentCancelMux.Unlock()
-	api.interruptInteractiveCLITurn(sessionID, hasGoTurn || api.retainedMainTurnTracked(sessionID))
+	provider, method, interruptResult, interruptReason := api.interruptInteractiveCLITurn(sessionID, hasGoTurn || api.retainedMainTurnTracked(sessionID))
 	api.agentCancelMux.Lock()
 	cancelFunc, exists := api.agentCancelFuncs[sessionID]
 	if exists {
@@ -138,21 +157,34 @@ func (api *StreamingAPI) stopCurrentTurn(sessionID string, force bool) {
 	api.pauseNativeGoalForStop(sessionID)
 
 	if force {
+		log.Printf("[CHAT_STOP] event=turn_stop session=%s os=%s force=true has_go_turn=%t provider=%s method=%s interrupt=%q cancel_called=%t held_pending=false reason=force_stop",
+			sessionID, cliHostOS, hasGoTurn, provider, method, interruptResult, exists)
 		api.forceStopCodingAgentTurn(sessionID)
 		return
 	}
 
+	heldPending := false
+	stopReason := interruptReason
 	if !exists {
 		if api.isSessionBusy(sessionID) && !api.retainedMainTurnTracked(sessionID) {
 			// The turn was accepted but is still starting (Stop pressed 6 times at 09:17 on server B, each dropped as
 			// "idle"). Hold the Stop; the turn applies it as soon as it can be cancelled.
 			api.holdPendingTurnStop(sessionID)
+			heldPending = true
+			stopReason = "held_until_started"
 			log.Printf("[SESSION STOP] holding Stop until the starting turn can be cancelled session=%s", sessionID)
 		} else {
+			if stopReason == "" || stopReason == "ok" {
+				stopReason = "no_active_go_turn"
+			}
 			log.Printf("[SESSION DEBUG] No active LLM turn to cancel for session %s", sessionID)
 			go api.settleStoppedTurnWithNoOwner(sessionID)
 		}
+	} else if stopReason == "" {
+		stopReason = "ok"
 	}
+	log.Printf("[CHAT_STOP] event=turn_stop session=%s os=%s force=false has_go_turn=%t provider=%s method=%s interrupt=%q cancel_called=%t held_pending=%t reason=%s",
+		sessionID, cliHostOS, hasGoTurn, provider, method, interruptResult, exists, heldPending, stopReason)
 
 }
 

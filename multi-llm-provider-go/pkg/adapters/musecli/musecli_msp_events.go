@@ -565,12 +565,18 @@ func InterruptMuseMSP(ctx context.Context, owner string) error {
 
 // museMSPInterrupt stops one turn after its Go caller gave up on it, and logs
 // the result (it was silent, so a Stop that did not stop could not be told
-// from one that did).
+// from one that did). If turn/interrupt fails or times out, fall back to
+// closing the serve session so Muse cannot keep generating in the background.
 func museMSPInterrupt(s *museMSPSession, turnID, reason string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	err := s.rpc.call(ctx, "turn/interrupt", map[string]any{"commandId": museCommandID(), "sessionId": s.sessionID, "turnId": turnID}, nil)
-	museMSPLogInterrupt(s.owner, s.sessionID, turnID, reason, err)
+	if err != nil {
+		log.Printf("[MUSE_MSP] event=interrupt owner=%s native=%s turn=%s reason=%s result=failed fallback=close_session error=%v", s.owner, s.sessionID, turnID, reason, err)
+		CloseMuseMSPSession(s.owner)
+		return
+	}
+	museMSPLogInterrupt(s.owner, s.sessionID, turnID, reason, nil)
 }
 
 func museMSPLogInterrupt(owner, sessionID, turnID, reason string, err error) {
