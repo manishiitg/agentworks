@@ -420,6 +420,33 @@ wait "$AGENT_PID"
 EOF
 chmod 755 "$BASE/bin/start.sh"
 
+# Ubuntu 24.04+ blocks user namespaces for unprivileged programs (kernel.apparmor_restrict_unprivileged_userns=1).
+# The terminal and command sandbox needs them, like on servers (provision-slots.sh): allow them for AgentWorks' own
+# launcher and workspace server only, when sudo works without a password. Otherwise the sandbox refusal says what to do.
+if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = "1" ]; then
+  USERNS_PROFILE="/etc/apparmor.d/agentworks-ssh-userns-$(id -un)"
+  USERNS_BODY="abi <abi/4.0>,
+
+# AgentWorks for $(id -un): its sandbox launcher and workspace server need user namespaces for the
+# terminal and command sandbox. Path-scoped; every other program keeps the restriction.
+$BASE/bin/video-studio-landlock-runner flags=(unconfined) {
+  userns,
+}
+
+$BASE/bin/workspace-server flags=(unconfined) {
+  userns,
+}"
+  if [ "$(cat "$USERNS_PROFILE" 2>/dev/null)" = "$USERNS_BODY" ]; then
+    echo "SANDBOX_USERNS=present"
+  elif sudo -n true >/dev/null 2>&1 && sudo -n sh -c 'command -v apparmor_parser' >/dev/null 2>&1; then
+    printf '%s\n' "$USERNS_BODY" | sudo -n tee "$USERNS_PROFILE" >/dev/null && sudo -n apparmor_parser -r "$USERNS_PROFILE" \
+      && { echo "SANDBOX_USERNS=installed"; RESTART=1; } \
+      || echo "SANDBOX_USERNS=failed"
+  else
+    echo "SANDBOX_USERNS=no_passwordless_sudo"
+  fi
+fi
+
 SOCK="$BASE/run/agent.sock"
 UNIT="agentworks-remote.service"
 ME="$(id -un)"
@@ -1394,6 +1421,9 @@ func startLinuxRemoteService(ctx context.Context, ep sshEndpoint, restart bool) 
 			svc.Sock = v
 		case "SURVIVES_REBOOT":
 			svc.SurvivesReboot = v == "1"
+		case "SANDBOX_USERNS":
+			// present / installed / failed / no_passwordless_sudo: whether terminals can use the sandbox on this machine.
+			log.Printf("[SSH_SANDBOX] event=userns_profile target=%s status=%s", ep.Target, v)
 		case "SOCK_WAIT_DS":
 			if ds, err := strconv.Atoi(v); err == nil {
 				svc.SockWaitMs = ds * 100
