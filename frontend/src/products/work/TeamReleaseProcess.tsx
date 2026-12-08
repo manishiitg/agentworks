@@ -1,11 +1,9 @@
 import { useEffect, useState } from 'react'
-import { PROJECT_PAGE_BODY, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { CheckCircle2, FlaskConical, Hammer, Hand, Link2, Lock, MessageSquare, Palette, Rocket, ShieldCheck, TrafficCone, type LucideIcon } from 'lucide-react'
 import { shortAgo } from '../../components/chat/AgentIcon'
 import { useChatStore } from '../../stores/useChatStore'
 import { fillLastAgentDraft, sendToOpenChat } from '../../utils/agentPurposeDraft'
-import { teamRequest, useTeamTab, type TeamTabView, type TeamTarget } from './teamApi'
-import { useTeamSetupsList } from './useTeamSetupsList'
+import { teamRequest, type TeamTabView, type TeamTarget } from './teamApi'
 
 /** Deploys (owner, 7 Dec, #6084, approved `team-how-we-ship-mockup` v2; moved out of the Team tabs into the project
  * menu and renamed from Release process on 8 Dec, `team-tabs-naming-mockup` v2): the Team's formal way of shipping, for
@@ -172,24 +170,5 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
       })}</div>
       <p className="text-[11px] text-muted-foreground">Status comes from the deploy agent's report after each deploy.</p>
     </div>}
-  </section>
-}
-
-/** The Deploys page in the project menu (owner, 8 Dec): the same page for anyone in the project's Team, read from the
- * Team's shared folder. A project without a Team has nothing to deploy from here and says how to start one. */
-export function ProjectDeploysPage({ projectId, onBack }: { projectId: string; onBack?: () => void }) {
-  const { view, target, error } = useTeamTab(projectId)
-  const on = Boolean(view?.team.on)
-  const setups = useTeamSetupsList(target, projectId, on && !error)
-  const folder = view?.team.folder.folders?.find(item => !item.file)?.path
-  return <section aria-label="Deploys page" className="text-sm">
-    <ProjectPageHeader title="Deploys" onBack={onBack}/>
-    <div className={PROJECT_PAGE_BODY}>
-      {view && target && on
-        ? <TeamReleaseProcess target={target} projectId={projectId} folder={folder} view={view} refreshKey={setups.version} />
-        : error ? <p role="alert" className="text-xs text-muted-foreground">{error}</p>
-        : view ? <p className="text-xs text-muted-foreground">Deploys are written down by the project's Team. Start a Team on the Team page first.</p>
-        : <p role="status" className="text-xs text-muted-foreground">Loading…</p>}
-    </div>
   </section>
 }

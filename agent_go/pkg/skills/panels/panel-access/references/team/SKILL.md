@@ -43,7 +43,7 @@ and ask before creating one. Do not create it as a side effect of listing.
   has them automatically) and **Add if you want** (shared themes, schedules,
   skills and commands). Each row shows who shared it and who has it. Each
   person's own agent does the steps and ticks them. A setup step is not a task.
-- **Deploys** (project menu → Deploys; formerly Team → Release process): the Team's formal way of
+- **Deploys** (Team → Deploys, a side link next to People, Agents and Files; formerly Release process): the Team's formal way of
   shipping, for everyone. Any teammate's agent writes it from
   `TEAM_INSTRUCTIONS.md` as `release-process.json` in the Team's shared folder
   (`team_sync write_file`): `{"version": N, "stages": [{"name", "owner",
