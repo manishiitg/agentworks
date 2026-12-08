@@ -128,6 +128,12 @@ type LaunchSpec struct {
 	PreApproved func(title string, rawInput json.RawMessage) bool
 	// Outcome classifies turn failures; nil uses the stop reason only.
 	Outcome Outcome
+	// GeneratedImageRoot is the agent's ephemeral directory holding per-session
+	// artifacts/images (e.g. agy's <privateHome>/.gemini/antigravity-cli/brain).
+	// When set on a full-tools turn with a workspace target in ctx, new images
+	// created there during the turn are copied into the workspace and embedded
+	// inline in the reply.
+	GeneratedImageRoot string
 }
 
 // Outcome classifies an agent's turn failures beyond its stop reason.

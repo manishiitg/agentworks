@@ -160,6 +160,7 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 	s.mu.Lock()
 	label := s.handleModel()
 	s.mu.Unlock()
+	genImages := newGeneratedImagePromoter(ctx, s.agent.providerID(), s.rpc.owner, sessionID, s.generatedImageRoot, s.fullTools)
 	var outcome func(model, stopReason string) error
 	if s.outcome != nil {
 		outcome = s.outcome.BeginTurn(sessionID)
@@ -225,7 +226,21 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 		}
 		turnEmit(chunk)
 	}
+	emitContentDelta := func(delta string) {
+		if delta == "" {
+			return
+		}
+		chunkMeta := map[string]any{llmtypes.ContentDeltaMetadataKey: true}
+		for k, v := range meta {
+			chunkMeta[k] = v
+		}
+		emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeContent, Content: delta, Metadata: chunkMeta})
+	}
 	endBlock := func() {
+		if leftover := genImages.flushStream(); leftover != "" {
+			text.WriteString(leftover)
+			emitContentDelta(leftover)
+		}
 		if blockOpen {
 			blockOpen = false
 			turnEmit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeAssistantBlock, Content: text.String(), Metadata: map[string]any{llmtypes.AssistantBlockIDMetadataKey: blockID(), llmtypes.AssistantBlockPhaseMetadataKey: "end"}})
@@ -233,6 +248,22 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 			// Like a native reply split by a steer, the final answer is the text after the last steer.
 			text.Reset()
 		}
+	}
+	finishAnswer := func(answer string) string {
+		if leftover := genImages.flushStream(); leftover != "" {
+			text.WriteString(leftover)
+			answer += leftover
+			emitContentDelta(leftover)
+		}
+		final := genImages.finalize(answer, func(extra string) {
+			text.WriteString(extra)
+			emitContentDelta(extra)
+		})
+		if blockOpen && final != text.String() {
+			text.Reset()
+			text.WriteString(final)
+		}
+		return final
 	}
 	defer endBlock()
 	tools := map[string]*toolCall{}
@@ -266,7 +297,7 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 		if json.Unmarshal(msg.Params, &envelope) != nil || envelope.SessionID != sessionID {
 			return ""
 		}
-		s.handleUpdate(envelope.Update, meta, tools, &text, emit)
+		s.handleUpdateWithImages(envelope.Update, meta, tools, &text, genImages, emit)
 		return envelope.Update.Kind
 	}
 	// After the latest prompt has answered, the turn may be held open while the agent's work goes on (hold.go).
@@ -322,6 +353,7 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 		if strings.TrimSpace(answer) == "" {
 			answer = settledText
 		}
+		answer = finishAnswer(answer)
 		log.Printf("[ACP_CLI] session=%s agent=%s action=completed reason=hold_settled", s.rpc.owner, s.agent.ID)
 		return s.response(answer, settledUsage)
 	}
@@ -413,7 +445,7 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 			// of queuing behind a prompt that will not end.
 			log.Printf("[ACP_CLI] session=%s agent=%s action=completed reason=silent_prompt_reply_finished silent_for=%s", s.rpc.owner, s.agent.ID, time.Since(lastProgress).Round(time.Second))
 			s.rpc.finish(errors.New("agent finished its reply but never ended its prompt"))
-			return s.response(text.String(), steeredUsage), nil
+			return s.response(finishAnswer(text.String()), steeredUsage), nil
 		case req := <-steers:
 			if cancelled {
 				req.reply <- errSteerNotTaken("the turn is stopping")
@@ -500,7 +532,7 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 			if !answered && len(tools) == 0 {
 				return nil, fmt.Errorf("%s returned no answer (stop reason: %s)", s.agent.Label, result.StopReason)
 			}
-			return s.response(text.String(), usage), nil
+			return s.response(finishAnswer(text.String()), usage), nil
 		case <-ctx.Done():
 			if !cancelled {
 				cancelled = true
@@ -544,6 +576,10 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 }
 
 func (s *session) handleUpdate(u sessionUpdate, meta map[string]any, tools map[string]*toolCall, text *strings.Builder, emit func(llmtypes.StreamChunk)) {
+	s.handleUpdateWithImages(u, meta, tools, text, nil, emit)
+}
+
+func (s *session) handleUpdateWithImages(u sessionUpdate, meta map[string]any, tools map[string]*toolCall, text *strings.Builder, genImages *generatedImagePromoter, emit func(llmtypes.StreamChunk)) {
 	switch u.Kind {
 	case "agent_message_chunk", "agent_thought_chunk":
 		var content struct {
@@ -554,16 +590,23 @@ func (s *session) handleUpdate(u sessionUpdate, meta map[string]any, tools map[s
 			return
 		}
 		kind := llmtypes.StreamChunkTypeContent
+		outText := content.Text
 		if u.Kind == "agent_thought_chunk" {
 			kind = llmtypes.StreamChunkTypeReasoning
 		} else {
-			text.WriteString(content.Text)
+			if genImages != nil {
+				outText = genImages.filterStreamChunk(outText)
+				if outText == "" {
+					return
+				}
+			}
+			text.WriteString(outText)
 		}
 		chunkMeta := map[string]any{llmtypes.ContentDeltaMetadataKey: true}
 		for k, v := range meta {
 			chunkMeta[k] = v
 		}
-		emit(llmtypes.StreamChunk{Type: kind, Content: content.Text, Metadata: chunkMeta})
+		emit(llmtypes.StreamChunk{Type: kind, Content: outText, Metadata: chunkMeta})
 	case "tool_call", "tool_call_update":
 		t := tools[u.ToolCallID]
 		if t == nil && s.agent.StepsTool != "" && u.Title == "Run "+s.agent.StepsTool && (u.ToolKind == "" || u.ToolKind == "other") {
@@ -607,6 +650,9 @@ func (s *session) handleUpdate(u sessionUpdate, meta map[string]any, tools map[s
 		}
 		if !t.ended && (u.Status == "completed" || u.Status == "failed") {
 			t.ended = true
+			if genImages != nil && u.Status == "completed" {
+				genImages.sync(t.result)
+			}
 			emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeToolCallEnd, ToolCallID: u.ToolCallID, ToolName: t.name, ToolArgs: t.args, ToolResult: t.result, ToolDuration: time.Since(t.started), Metadata: meta})
 		}
 	case "plan":

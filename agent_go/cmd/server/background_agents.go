@@ -2821,6 +2821,9 @@ func (api *StreamingAPI) executeSyntheticTurnWithContext(sessionID, syntheticMsg
 		if dest := notificationDestinationFromQuery(req, req.userID); dest != nil {
 			agentCtx = context.WithValue(agentCtx, virtualtools.BotNotificationDestinationKey, dest)
 		}
+		if target, ok := codingAgentGeneratedImagesTargetForTurn(req.SelectedFolder, req.userID, req.PinRunMode || req.CrewAskReadOnly); ok {
+			agentCtx = llmtypes.WithCodingAgentGeneratedImagesTarget(agentCtx, target)
+		}
 	}
 
 	// Reuse the current wrapper's admitted question mode, just like its tools

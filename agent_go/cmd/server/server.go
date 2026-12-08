@@ -198,21 +198,21 @@ type StreamingAPI struct {
 
 	botExecutionSessions sync.Map // session -> trusted connector request context
 
-	playwrightLive      playwrightLiveRegistry
-	accessTokenSessions accessTokenSessionRegistry
-	guidanceStoreMu     sync.Mutex
-	guidanceStore       *guidancesessions.Store
-	guidanceStorePath   string
+	playwrightLive         playwrightLiveRegistry
+	accessTokenSessions    accessTokenSessionRegistry
+	guidanceStoreMu        sync.Mutex
+	guidanceStore          *guidancesessions.Store
+	guidanceStorePath      string
 	uiControlOnce          sync.Once
 	uiControl              *uiControlBroker
 	liveFeedShutdownMu     sync.Mutex
 	liveFeedShutdownCh     chan struct{}
 	liveFeedShutdownClosed bool
-	config              ServerConfig
-	cliSecurityStore    *clisecurity.Store
-	agentProfiles       *agentprofiles.Registry
-	projectActions      *ProjectActionDispatcher
-	gmailInbound        *gmailinbound.Service
+	config                 ServerConfig
+	cliSecurityStore       *clisecurity.Store
+	agentProfiles          *agentprofiles.Registry
+	projectActions         *ProjectActionDispatcher
+	gmailInbound           *gmailinbound.Service
 
 	// internalQueryHandler is a narrow test seam for server-owned follow-up
 	// turns. Production dispatch falls back to handleQuery.
@@ -3836,6 +3836,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			} else {
 				logfWithContext(queryLogCtx, "[WORK FOLDER GUARD] event=scratch_unavailable session=%s", sessionID)
 			}
+		}
+		if target, ok := codingAgentGeneratedImagesTargetForTurn(req.SelectedFolder, currentUserID, currentUserIsReadOnly || crewAskOnly); ok {
+			streamCtx = llmtypes.WithCodingAgentGeneratedImagesTarget(streamCtx, target)
 		}
 
 		if turnFolderNotice != "" {
