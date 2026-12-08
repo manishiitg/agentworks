@@ -214,7 +214,7 @@ func agyACPOpenLog(path string) (*sql.DB, error) {
 			return nil, errors.New("linked native log companion")
 		}
 	}
-	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro"}
+	uri := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}
 	if filepath.VolumeName(path) != "" {
 		uri.Path = "/" + uri.Path
 	}
