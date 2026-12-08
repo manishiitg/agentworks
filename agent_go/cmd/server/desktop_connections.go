@@ -874,6 +874,7 @@ var (
 	desktopInventoryFreshTTL = 30 * time.Second
 	desktopInventoryStaleTTL = 5 * time.Minute
 	desktopInventoryTimeout  = 5 * time.Second
+	sshInventoryTunnelWait   = 10 * time.Second
 
 	desktopInventoryCacheMu    sync.Mutex
 	desktopInventoryCache      = map[string]desktopInventoryCacheEntry{}
@@ -922,6 +923,19 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 		if err != nil {
 			http.Error(w, `{"error":"Connection is unavailable."}`, 404)
 			return
+		}
+		// An SSH machine's tunnel starts with the app: wait for it briefly instead of failing the first list, which
+		// put the machine on the unreachable cooldown and left its projects out of the menu for up to a minute.
+		if c.Kind == desktopConnectionKindSSH && sshTunnels.ActiveSocket(id) == "" {
+			waitCtx, cancel := context.WithTimeout(r.Context(), sshInventoryTunnelWait)
+			_, waitErr := sshTunnels.WaitReady(waitCtx, id)
+			cancel()
+			logOnChange("ssh_inventory_wait|"+id, "[CREW_CONNECTION] event=inventory_waited_for_tunnel connection=%s ready=%t", id, waitErr == nil)
+			if waitErr == nil {
+				if fresh, err := desktopConnectionFor(user, id); err == nil {
+					c = fresh
+				}
+			}
 		}
 		base, token = c.Server, c.Token
 		selfConnection = c

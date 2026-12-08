@@ -64,7 +64,7 @@ export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, i
     add('mcp', 'Integrations', 'Linked projects', Link2, 'linked-projects')
     if (isWorkIntegrationTabEnabled('secrets', enabledPanels)) add('mcp', 'Integrations', 'GitHub', Github, 'github')
     if (isLocalDeployment() && !isSSHProject) add('mcp', 'Integrations', 'Computer use', MonitorCog, 'computer-use')
-    if (!enabledPanels || enabledPanels.has('bots')) add('mcp', 'Integrations', 'My Slack account', MessageSquareText, 'slack-account')
+    if (!enabledPanels || enabledPanels.has('bots')) add('mcp', 'Integrations', 'Slack', MessageSquareText, 'slack-account')
   }
   add('identity', 'Setup', 'Instructions & identity', Settings, 'general')
   if (!enabledPanels || enabledPanels.has('memory')) add('memory', 'Setup', 'Memory', BookOpen, 'memory')
