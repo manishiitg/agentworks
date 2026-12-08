@@ -779,6 +779,9 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 				pr.Out.Header.Set("Sec-WebSocket-Key", r.Header.Get("Sec-WebSocket-Key"))
 				pr.Out.Header.Set("Sec-WebSocket-Version", r.Header.Get("Sec-WebSocket-Version"))
 			}
+			if c.Kind == desktopConnectionKindSSH {
+				sshOAuthForwardedOrigin(pr.Out.Header, r)
+			}
 			pr.Out.Header.Set("Authorization", "Bearer "+c.Token)
 			setCrewMacPair(pr.Out.Header, owner, c, path)
 			// Session id is a request selector, validated against the remote user.
@@ -798,7 +801,11 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 				}
 			}
 			resp.Header.Del("X-Renewed-Token")
-			resp.Header.Del("Set-Cookie")
+			if c.Kind == desktopConnectionKindSSH {
+				keepSSHOAuthBindCookie(resp, owner, c.ID)
+			} else {
+				resp.Header.Del("Set-Cookie")
+			}
 			resp.Header.Del("X-AgentWorks-Login")
 			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 				if resp.StatusCode == http.StatusUnauthorized && c.Kind == desktopConnectionKindSSH {
