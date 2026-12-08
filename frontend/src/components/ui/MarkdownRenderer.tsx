@@ -1210,6 +1210,7 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
           </span>
         )
       }
+      const isDashboardLink = !untrustedContent && Boolean(dashboardWorkspaceLink(externalHref))
       return (
         <a
           href={externalHref}
@@ -1217,17 +1218,34 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
           rel="noopener noreferrer"
           onClick={(e) => {
             if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+            // On phones (especially iOS Home Screen PWAs), window.open('_blank') kicks out to an unauthenticated
+            // Safari view; open same-origin dashboard/artifact links in-app instead so auth and Back work.
+            if (isDashboardLink && typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches) {
+              try {
+                const dest = new URL(externalHref, window.location.href)
+                if (dest.origin === window.location.origin) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  const nextPath = `${dest.pathname}${dest.search}${dest.hash}`
+                  if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== nextPath) {
+                    window.history.pushState({}, '', nextPath)
+                  }
+                  window.dispatchEvent(new PopStateEvent('popstate'))
+                  return
+                }
+              } catch { /* fall through to external open */ }
+            }
             if (openExternalHref(externalHref)) {
               e.preventDefault()
               e.stopPropagation()
             }
           }}
           // A dashboard or artifact link reads as something to open, not a raw URL (PLAT-750).
-          className={!untrustedContent && dashboardWorkspaceLink(externalHref)
+          className={isDashboardLink
             ? 'inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5 align-middle font-medium text-foreground no-underline hover:bg-muted'
             : 'text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 underline break-words overflow-wrap-anywhere'}
         >
-          {!untrustedContent && dashboardWorkspaceLink(externalHref)
+          {isDashboardLink
             ? <><PanelsTopLeft aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /><span className="truncate">{children}</span></>
             : children}
         </a>
