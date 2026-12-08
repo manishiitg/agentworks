@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -168,11 +169,11 @@ func crewTeamDigestMutex(project string) *sync.Mutex {
 	return v.(*sync.Mutex)
 }
 
-func crewTeamDigestSyncedChat(t crewTeam, a crewTeamRegisteredAgent) (crewTeamChatLines, error) {
+func crewTeamDigestSyncedChat(t crewTeam, a crewTeamRegisteredAgent, w crewTeamChatWindow) (crewTeamChatLines, error) {
 	if crewTeamDigestSyncedChatFn != nil {
 		return crewTeamDigestSyncedChatFn(t, a)
 	}
-	return crewTeamSyncedChatLines(t, a)
+	return crewTeamSyncedChatDigestWindow(t, a, w, crewTeamTurnRangeMax)
 }
 
 func parseHHMM(raw string) (int, int, error) {
@@ -940,7 +941,7 @@ func collectCrewTeamDigestInputs(
 			online := liveRow.Online || a.Place == "server" || p.MacOn
 			activeInWindow := crewTeamAgentActiveSince(t.ProjectID, a, liveRow, true, since)
 
-			chat, err := crewTeamDigestSyncedChat(t, reg)
+			chat, err := crewTeamDigestSyncedChat(t, reg, w)
 			var kept []crewTeamChatTurnView
 			totalInWindow := 0
 			capped := false
@@ -1404,8 +1405,10 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 				c.LastRunDurationMs = durMs
 				c.ActiveRunID, c.ActiveInboxID, c.ActiveMessageID = "", "", ""
 			})
-			log.Printf("[TEAM_DIGEST] project=%s run=%s event=done agents_read=%d turns_read=%d skipped_private=%d skipped_only_me=%d duration_ms=%d",
-				t.ProjectID, runID, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe, durMs)
+			var ms runtime.MemStats
+			runtime.ReadMemStats(&ms)
+			log.Printf("[TEAM_DIGEST] project=%s run=%s event=done agents_read=%d turns_read=%d skipped_private=%d skipped_only_me=%d duration_ms=%d heap_mb=%d",
+				t.ProjectID, runID, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe, durMs, ms.HeapInuse/(1024*1024))
 			publishCrewPanelChanged(t.ProjectID)
 			return
 		}
