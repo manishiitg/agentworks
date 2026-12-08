@@ -174,3 +174,36 @@ func TestNativeGoalNonModelControlsPreserveQuotaCooldown(t *testing.T) {
 		}
 	}
 }
+
+// A model_not_found skip returns KindModelNotFound (not KindQuotaExhausted)
+// until it expires or is cleared on explicit re-pick.
+func TestModelNotFoundSkipReturnsModelNotFoundAndRespectsClear(t *testing.T) {
+	model := LLMModel{Provider: "agy-cli", ModelID: "gemini-4-neon-high", ConnectionID: "acc-skip-test"}
+	key := modelQuotaKey(model)
+	t.Cleanup(func() { forgetSharedModelNotFound(key) })
+
+	calls := 0
+	stop := errors.New("test reached account resolution")
+	keys := &llm.ProviderAPIKeys{ResolveConnection: func(_ context.Context, _ llm.Provider, _ string) (*llm.ProviderAPIKeys, error) {
+		calls++
+		return nil, stop
+	}}
+	a := &Agent{llmConfig: AgentLLMConfiguration{Primary: model}, logger: loggerv2.NewNoop(), apiKeys: keys}
+
+	markModelNotFoundShared(key)
+	_, _, err := generateContentWithRetry(a, context.Background(), nil, nil, 1)
+	if llmerrors.KindOf(err) != llmerrors.KindModelNotFound {
+		t.Fatalf("skipped model_not_found returned kind=%v err=%v, want KindModelNotFound", llmerrors.KindOf(err), err)
+	}
+	if calls != 0 {
+		t.Fatalf("skipped model should not reach provider initialization, got calls=%d", calls)
+	}
+
+	if !ClearModelNotFoundSkip("agy-cli", "gemini-4-neon-high", "acc-skip-test") {
+		t.Fatal("ClearModelNotFoundSkip should clear the active mark")
+	}
+	_, _, err = generateContentWithRetry(a, context.Background(), nil, nil, 2)
+	if !errors.Is(err, stop) || calls != 1 {
+		t.Fatalf("after clear, model should reach provider initialization: calls=%d err=%v", calls, err)
+	}
+}

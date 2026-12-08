@@ -104,3 +104,85 @@ func forgetSharedModelQuotaExhaustion(key quotaModelKey) {
 	delete(sharedQuotaExhaustedModels, key)
 	sharedQuotaExhaustedMu.Unlock()
 }
+
+// sharedModelNotFoundSkips remembers models that returned model_not_found so
+// later turns do not rediscover a broken model_id the slow way. Each mark
+// expires after modelNotFoundSkipTTL (default 1h) so a transient/wrong mark
+// never sticks until restart, and can be cleared immediately when the person
+// re-picks the model or account.
+var (
+	sharedModelNotFoundMu    sync.RWMutex
+	sharedModelNotFoundSkips = map[quotaModelKey]time.Time{}
+)
+
+func modelNotFoundSkipTTL() time.Duration {
+	if raw := os.Getenv("MODEL_NOT_FOUND_SKIP_TTL_SECONDS"); raw != "" {
+		if secs, err := strconv.Atoi(raw); err == nil && secs > 0 {
+			return time.Duration(secs) * time.Second
+		}
+	}
+	return time.Hour
+}
+
+func markModelNotFoundShared(key quotaModelKey) time.Time {
+	until := time.Now().Add(modelNotFoundSkipTTL())
+	sharedModelNotFoundMu.Lock()
+	sharedModelNotFoundSkips[key] = until
+	sharedModelNotFoundMu.Unlock()
+	return until
+}
+
+// sharedModelNotFoundSkip reports whether key is currently skipped, its expiry
+// time, and whether an expired entry was just cleared on this read.
+func sharedModelNotFoundSkip(key quotaModelKey) (until time.Time, skipped, expired bool) {
+	sharedModelNotFoundMu.RLock()
+	until, ok := sharedModelNotFoundSkips[key]
+	sharedModelNotFoundMu.RUnlock()
+	if !ok {
+		return time.Time{}, false, false
+	}
+	now := time.Now()
+	if !until.After(now) {
+		sharedModelNotFoundMu.Lock()
+		if cur, exists := sharedModelNotFoundSkips[key]; exists && !cur.After(now) {
+			delete(sharedModelNotFoundSkips, key)
+		}
+		sharedModelNotFoundMu.Unlock()
+		return time.Time{}, false, true
+	}
+	return until, true, false
+}
+
+func forgetSharedModelNotFound(key quotaModelKey) bool {
+	sharedModelNotFoundMu.Lock()
+	_, existed := sharedModelNotFoundSkips[key]
+	delete(sharedModelNotFoundSkips, key)
+	sharedModelNotFoundMu.Unlock()
+	return existed
+}
+
+// ClearModelNotFoundSkip clears a model_not_found skip mark for the given
+// provider/model/account (e.g. when the person explicitly re-picks it). If
+// modelID is empty, clears all model_not_found skip marks for that provider
+// and account. Returns true if at least one mark was cleared.
+func ClearModelNotFoundSkip(provider, modelID, connectionID string) bool {
+	provider = strings.TrimSpace(provider)
+	modelID = strings.TrimSpace(modelID)
+	if provider == "" {
+		return false
+	}
+	key := modelQuotaKey(LLMModel{Provider: provider, ModelID: modelID, ConnectionID: connectionID})
+	if modelID != "" {
+		return forgetSharedModelNotFound(key)
+	}
+	sharedModelNotFoundMu.Lock()
+	defer sharedModelNotFoundMu.Unlock()
+	cleared := false
+	for k := range sharedModelNotFoundSkips {
+		if k.provider == key.provider && k.connectionID == key.connectionID {
+			delete(sharedModelNotFoundSkips, k)
+			cleared = true
+		}
+	}
+	return cleared
+}
