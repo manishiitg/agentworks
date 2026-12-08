@@ -29,7 +29,7 @@ func (iso *Isolator) executeIsolatedLinuxPlatform(ctx context.Context, command s
 	if abi, err := landlockABI(); err == nil && abi >= 1 {
 		policy, policyErr := iso.landlockPolicy()
 		if policyErr == nil && (len(policy.ReadOnlyOverlays) > 0 || len(policy.HiddenPaths) > 0 || len(policy.PrivateRoots) > 0) && !landlockNamespacesAvailable() {
-			policyErr = fmt.Errorf("blocked paths inside granted paths need the launcher's namespaces")
+			policyErr = fmt.Errorf("blocked paths inside granted paths need the launcher's namespaces; this machine blocks user namespaces for programs (on Ubuntu, kernel.apparmor_restrict_unprivileged_userns). Reconnect the machine from the AgentWorks app to add the exception when sudo works without a password, or ask an administrator to allow user namespaces for AgentWorks' launcher and workspace server")
 		}
 		if policyErr != nil {
 			// Never fall back to the mount-namespace backend here. It ignores the user's slot (the command ran as the
