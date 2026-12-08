@@ -72,7 +72,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
  const personal=selectedUser
   ?[...agents.filter(row=>row.person_id===selectedUser.user_id)].sort((a,b)=>Number(working(b))-Number(working(a)))
   :selectedProject
-   ?[...agents.filter(row=>row.online_project===selectedProject.project_id&&(!row.mine||row.in_team!==false))].sort((a,b)=>Number(working(b))-Number(working(a)))
+   ?[...agents.filter(row=>row.online_project===selectedProject.project_id)].sort((a,b)=>Number(working(b))-Number(working(a)))
    :[]
  const globeBadge=<span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"><Globe aria-hidden="true" className="h-2.5 w-2.5"/><span className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/></span>
  const button='flex w-full min-w-0 items-start gap-2 rounded-md px-1 py-1.5 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -98,6 +98,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
   const rowButton=<button key={row.id} type="button" data-testid={TID.TEAM_AGENT} data-id={row.id} data-sharing={teamAgentSharing(row)} aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[runtime(row,true),status(row),!row.mine&&MODE_WORD[teammateChatMode({canPairWrite:row.can_pair_write,chatShare:row.chat_share})],row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
    <span className="flex w-full min-w-0 items-center gap-1.5">
     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
+    {row.mine&&row.online_project&&row.in_team===false&&<span className="shrink-0 text-[10px] text-muted-foreground" title="Not shared with the Team">Only you</span>}
     
     <CodingCliIcon provider={row.cli||row.engine} className="inline-flex h-3.5 w-3.5 shrink-0 items-center opacity-80"/>
     <AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
@@ -138,7 +139,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
     {personalWorking.map(row=>compactAgent(row))}
     {personalWorking.length>0&&personalIdle.length>0&&<p className="px-1.5 pt-1.5 text-[10.5px] font-medium text-muted-foreground/80">Idle</p>}
     {personalIdle.map(row=>compactAgent(row))}
-    {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No always-on agents shared with this Team yet.':`${selectedUser!.name} hasn't added an agent to this Team yet.`}</p>}
+    {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No always-on agents here yet.':`${selectedUser!.name} hasn't added an agent to this Team yet.`}</p>}
    </section>:<>
     {summary}
     {workingGroups.length>0?<section aria-label="Working now" className="space-y-2">
