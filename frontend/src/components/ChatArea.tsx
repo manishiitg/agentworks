@@ -93,6 +93,7 @@ import { activateTab } from '../utils/activateTab'
 import { TeamAgentWatchingStatus } from './chat/TeamAgentWatchingStatus'
 import { OwnChatOverlapBanner } from '../products/work/OwnChatOverlapBanner'
 import { usePairCardAnswer } from '../products/work/usePairCardAnswer'
+import { usePairTasks } from '../products/work/usePairTasks'
 import { buildCleanConversationItems } from '../utils/cleanConversation'
 import { coalesceNativeHelperActivity } from '../utils/nativeHelperActivity'
 import { ChatAgentsStrip, useChatHelpers } from './chat/ChatAgents'
@@ -973,6 +974,8 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // Primitive deps only: the tab object changes on every composer keystroke,
   // and this callback is a prop of the memoized transcript.
   const pairCardAnswer = usePairCardAnswer(activeTab?.metadata)
+  // Pairing in a teammate's chat: its running sub-agents and background commands, from the server's Pair routes (#6280).
+  const pairTasks = usePairTasks(activeTab?.metadata)
   const answerCodingAgentQuestion = useCallback(async (provider: string, promptId: string, answers: Array<{ id: string; selectedLabels: string[]; otherText?: string }>, auto?: boolean) => {
     if (!activeSessionId) throw new Error('This conversation is no longer active')
     try {
@@ -3819,6 +3822,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       )}
       {sentHere && !hideInput && !observingOwnerTab && <NotifyNudge agentName={activeTab?.name || 'the agent'} />}
       {!hideInput && !observingOwnerTab && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} tabId={activeTab?.tabId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} onPinnedChange={handlePinnedBackgroundChange} />}
+      {!hideInput && observingOwnerTab && pairTasks && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} pair={pairTasks} />}
       {!hideInput && !observingOwnerTab && activeSessionId && activeTab?.tabId && (
         <ComposerReviewChip key={`${activeTab.tabId}:${activeSessionId}`} tabId={activeTab.tabId} sessionId={activeSessionId} workspacePath={activeTabProfileWorkspace || activeWorkflowPreset?.selectedFolder?.filepath || ''} canSend={!activeTab.metadata?.isViewOnly && !isReadOnlyRunView} />
       )}

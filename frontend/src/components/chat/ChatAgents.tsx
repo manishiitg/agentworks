@@ -13,6 +13,7 @@ import { useSessionBackgroundWork } from '../../hooks/useSessionBackgroundWork'
 import { backgroundWorkLabel } from '../BackgroundWorkPill'
 import { openStepInspection } from '../../utils/stepInspection'
 import type { SessionBackgroundWorkItem } from '../../services/api-types'
+import type { PairTasksView } from '../../products/work/usePairTasks'
 
 /** Codex helpers whose state the server is asked for, newest first. */
 const CODEX_STATE_LIMIT = 8
@@ -214,11 +215,15 @@ function inCurrentTurn(helper: ChatHelper, turnStartedAt?: number): boolean {
  * Above the message box (#3245): one line per helper at work, shown in full
  * with its actions on the line, open its conversation (or its tab) and stop
  * (owner, 19 Nov). Finished helpers are not shown.
+ * pair: a teammate pairing on someone else's chat (#6280). The running work and what each line allows come from the
+ * server's Pair routes; Stop goes through them, and remove (×) and Open conversation show only when the server allows.
  */
-export function ChatAgentsStrip({ sessionId, tabId, helpers, turnStartedAt, onPinnedChange }: { sessionId: string; tabId?: string; helpers: ChatHelper[]; turnStartedAt?: number; onPinnedChange?: (pinned: boolean, sessionId: string) => void }) {
+export function ChatAgentsStrip({ sessionId, tabId, helpers, turnStartedAt, onPinnedChange, pair }: { sessionId: string; tabId?: string; helpers: ChatHelper[]; turnStartedAt?: number; onPinnedChange?: (pinned: boolean, sessionId: string) => void; pair?: PairTasksView }) {
   // Everything else running for this chat (background commands, workflow runs, steps, calls) sits here too, so it
   // is in one place with its Stop (owner, 25 Nov: no "N running" in the menu). A helper already listed is not repeated.
-  const work = useSessionBackgroundWork(tabId, true)
+  const ownWork = useSessionBackgroundWork(pair ? undefined : tabId, true)
+  const work = pair ?? ownWork
+  const canHide = !pair || pair.canDismiss
   const [all, setAll] = useState(false)
   const [conversation, setConversation] = useState<ChatHelper | null>(null)
   const [hidden, setHidden] = useState<Set<string>>(() => readHidden(sessionId))
@@ -249,8 +254,8 @@ export function ChatAgentsStrip({ sessionId, tabId, helpers, turnStartedAt, onPi
   const more = active.length - shown.length
   return <>
     {(active.length > 0 || others.length > 0) && <div data-testid="chat-agents-strip" className="max-h-48 space-y-1 overflow-y-auto px-3 pt-1.5">
-      {shown.map(helper => <HelperLine key={helper.key} sessionId={sessionId} helper={helper} now={now} onOpen={() => setConversation(helper)} onHide={() => hide(helper.key)} />)}
-      {others.map(item => <WorkLine key={item.id} item={item} now={work.now} stopping={work.isStopping(item)} onStop={() => void work.stopItem(item)} onHide={() => hide(`work:${item.id}`)} />)}
+      {shown.map(helper => <HelperLine key={helper.key} sessionId={sessionId} helper={helper} now={now} pair={pair} onOpen={() => setConversation(helper)} onHide={canHide ? () => hide(helper.key) : undefined} />)}
+      {others.map(item => <WorkLine key={item.id} item={item} now={work.now} stopping={work.isStopping(item)} onStop={() => void work.stopItem(item)} onHide={canHide ? () => hide(`work:${item.id}`) : undefined} />)}
       {(more > 0 || all) && active.length > STRIP_SHOWN && <button type="button" onClick={() => setAll(!all)} className="px-1 text-[11px] text-muted-foreground hover:text-foreground">{all ? 'Show fewer' : `+${more} more`}</button>}
     </div>}
     {conversation?.toolCallId && <SubagentChatPanel sessionId={sessionId} toolCallId={conversation.toolCallId} title={conversation.name} onClose={() => setConversation(null)} />}
@@ -265,17 +270,20 @@ function openLinkedChat(key: string) {
   if (projectId && agent) openAppProduct({ surface: 'work', id: projectId, agent })
 }
 
-function HelperLine({ sessionId, helper, now, onOpen, onHide }: { sessionId: string; helper: ChatHelper; now: number; onOpen: () => void; onHide: () => void }) {
+function HelperLine({ sessionId, helper, now, pair, onOpen, onHide }: { sessionId: string; helper: ChatHelper; now: number; pair?: PairTasksView; onOpen: () => void; onHide?: () => void }) {
   const [stopping, setStopping] = useState(false)
   const linked = helper.linkedChat
-  // A handed-off task stops by stopping the other tab's turn; a helper by its own stop id.
-  const canStop = helper.state === 'running' && (linked ? !!linked.sessionId && linked.running : !!helper.stopId)
-  const canOpen = !!helper.toolCallId || !!linked
+  // A handed-off task stops by stopping the other tab's turn; a helper by its own stop id. A teammate pairing stops a
+  // helper only through the Pair route, when the server listed its stop id as stoppable (#6280).
+  const pairStoppable = !!pair && !linked && !!helper.stopId && pair.items.some(item => item.id === helper.stopId && item.can_stop)
+  const canStop = helper.state === 'running' && (pair ? pairStoppable : linked ? !!linked.sessionId && linked.running : !!helper.stopId)
+  const canOpen = pair ? pair.canOpenConversation && !linked && !!helper.toolCallId : !!helper.toolCallId || !!linked
   const stop = async () => {
     if (!canStop || stopping) return
     setStopping(true)
     try {
-      if (linked?.sessionId) await agentApi.cancelCurrentTurn(linked.sessionId)
+      if (pair && helper.stopId) await pair.stopTask(helper.stopId)
+      else if (linked?.sessionId) await agentApi.cancelCurrentTurn(linked.sessionId)
       else if (helper.stopId) await agentApi.stopSessionBackgroundWork(sessionId, helper.stopId)
     } catch {
       useChatStore.getState().addToast(`Could not stop "${helper.name}".`, 'error')
@@ -294,13 +302,13 @@ function HelperLine({ sessionId, helper, now, onOpen, onHide }: { sessionId: str
     <span className="ml-auto flex shrink-0 items-center gap-1.5">
       {canOpen && <button type="button" onClick={open} className={action}>{linked ? 'Open its tab' : 'Open conversation'}</button>}
       {canStop && <button type="button" disabled={stopping} onClick={() => void stop()} className={action}>{stopping ? 'Stopping…' : 'Stop'}</button>}
-      <button type="button" onClick={onHide} aria-label={`Remove "${helper.name}" from this list`} title="Remove from this list (does not stop it)" className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><X className="h-3.5 w-3.5" aria-hidden="true" /></button>
+      {onHide && <button type="button" onClick={onHide} aria-label={`Remove "${helper.name}" from this list`} title="Remove from this list (does not stop it)" className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><X className="h-3.5 w-3.5" aria-hidden="true" /></button>}
     </span>
   </div>
 }
 
 /** One line for other background work (a background command, a workflow run, a step), the same shape as a helper's. */
-function WorkLine({ item, now, stopping, onStop, onHide }: { item: SessionBackgroundWorkItem; now: number; stopping: boolean; onStop: () => void; onHide: () => void }) {
+function WorkLine({ item, now, stopping, onStop, onHide }: { item: SessionBackgroundWorkItem; now: number; stopping: boolean; onStop: () => void; onHide?: () => void }) {
   const label = backgroundWorkLabel(item)
   const started = Date.parse(item.started_at)
   const seconds = Number.isFinite(started) && !item.started_at.startsWith('0001-') ? Math.max(0, Math.floor((now - started) / 1000)) : -1
@@ -321,7 +329,7 @@ function WorkLine({ item, now, stopping, onStop, onHide }: { item: SessionBackgr
       {item.can_stop && <button type="button" disabled={stopping} onClick={onStop} aria-label={`Stop ${label}`} className={`${action} inline-flex items-center gap-1`}>
         {stopping ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <Square className="h-2.5 w-2.5" fill="currentColor" aria-hidden="true" />}{stopping ? 'Stopping…' : 'Stop'}
       </button>}
-      <button type="button" onClick={onHide} aria-label={`Remove "${label}" from this list`} title="Remove from this list (does not stop it)" className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><X className="h-3.5 w-3.5" aria-hidden="true" /></button>
+      {onHide && <button type="button" onClick={onHide} aria-label={`Remove "${label}" from this list`} title="Remove from this list (does not stop it)" className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><X className="h-3.5 w-3.5" aria-hidden="true" /></button>}
     </span>
   </div>
 }

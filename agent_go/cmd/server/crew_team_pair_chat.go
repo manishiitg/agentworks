@@ -623,10 +623,11 @@ func (api *StreamingAPI) handleCrewTeamPairCancelQueued(w http.ResponseWriter, r
 	externalJSON(w, map[string]any{"cancelled": true, "message_id": messageID})
 }
 
-// handleCrewTeamPairAction is POST /api/crew-teams/{project}/pair-action {agent_id, action, answer}. Anyone pairing in a
-// chat may answer its question and approval cards (action=answer, answer = the card's answer body) and stop its running
-// turn (action=stop), on the owner's Mac or the server (owner, 7 Dec: "lets not over engineer security... ease of use
-// is more important"). Admission is the same as Pair send; the action runs as the chat's own answer or Stop.
+// handleCrewTeamPairAction is POST /api/crew-teams/{project}/pair-action {agent_id, action, answer, task}. Anyone pairing
+// in a chat may answer its question and approval cards (action=answer, answer = the card's answer body), stop its running
+// turn (action=stop) and stop one of its running sub-agents or background commands (action=stop_task, task = the item's
+// id from pair-tasks, #6280), on the owner's Mac or the server (owner, 7 Dec: "lets not over engineer security... ease
+// of use is more important"). Admission is the same as Pair send; the action runs as the chat's own answer or Stop.
 func (api *StreamingAPI) handleCrewTeamPairAction(w http.ResponseWriter, r *http.Request) {
 	if IsLocalMode() {
 		externalError(w, http.StatusConflict, "server_only", "Pair runs through your company server.")
@@ -637,24 +638,38 @@ func (api *StreamingAPI) handleCrewTeamPairAction(w http.ResponseWriter, r *http
 		AgentID string          `json:"agent_id"`
 		Action  string          `json:"action"`
 		Answer  json.RawMessage `json:"answer,omitempty"`
+		Task    string          `json:"task,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 160<<10)).Decode(&in); err != nil {
 		externalError(w, http.StatusBadRequest, "invalid_request", "Send agent_id and action.")
 		return
 	}
 	action := strings.TrimSpace(in.Action)
-	if action != "answer" && action != "stop" {
-		externalError(w, http.StatusBadRequest, "invalid_action", "action must be answer or stop.")
+	if action != "answer" && action != "stop" && action != "stop_task" {
+		externalError(w, http.StatusBadRequest, "invalid_action", "action must be answer, stop or stop_task.")
 		return
 	}
 	if action == "answer" && !json.Valid(in.Answer) {
 		externalError(w, http.StatusBadRequest, "invalid_answer", "Send a valid answer.")
 		return
 	}
+	task := strings.TrimSpace(in.Task)
+	if action == "stop_task" && (task == "" || len(task) > crewPairTaskIDMaxBytes) {
+		externalError(w, http.StatusBadRequest, "invalid_task", "Choose a running task to stop.")
+		return
+	}
 	admitted, status, code, reason := admitCrewPairChat(r, project, strings.TrimSpace(in.AgentID))
 	if status != 0 {
-		log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s event=pair_%s_refused reason=%s", project, strings.TrimSpace(in.AgentID), logUsernameForUserID(GetUserIDFromContext(r.Context())), action, code)
+		if action == "stop_task" {
+			log.Printf("[CREW_PAIR] event=pair_bg_stop project=%s agent=%s teammate=%s task=%s outcome=refused reason=%s", project, strings.TrimSpace(in.AgentID), logUsernameForUserID(GetUserIDFromContext(r.Context())), task, code)
+		} else {
+			log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s event=pair_%s_refused reason=%s", project, strings.TrimSpace(in.AgentID), logUsernameForUserID(GetUserIDFromContext(r.Context())), action, code)
+		}
 		externalError(w, status, code, reason)
+		return
+	}
+	if action == "stop_task" {
+		api.crewPairStopTask(w, r, project, admitted, task)
 		return
 	}
 	log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s owner=%s place=%s event=pair_%s", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), logUsernameForUserID(admitted.ownerID), admitted.agent.Place, action)

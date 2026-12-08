@@ -24,6 +24,25 @@ it('shows each running helper in full with Open conversation and Stop on its lin
   expect(strip).not.toContain('Explore checkout code') // finished helpers are not shown
 })
 
+// #6280 (owner, 8 Dec): a teammate pairing sees the running helper and background command with Stop, but not the
+// owner's remove (×) or the helper's conversation, which the server's Pair reply does not allow.
+it('shows a pairing teammate the running work with Stop only, as the server allows', () => {
+  const pair = {
+    items: [
+      { id: 'task:a', kind: 'claude_task' as const, label: 'Build helper', started_at: new Date(started).toISOString(), can_stop: true },
+      { id: 'claude-task:sh', kind: 'claude_task' as const, label: 'Run remote verify on build host', started_at: new Date(started).toISOString(), can_stop: true },
+    ],
+    now: Date.now(), canDismiss: false, canOpenConversation: false,
+    isStopping: () => false, stopItem: async () => {}, stopTask: async () => {},
+  }
+  const strip = renderToStaticMarkup(<ChatAgentsStrip sessionId="chat" helpers={helpers} pair={pair} />)
+  expect(strip).toContain(longName)
+  expect(strip).toContain('Run remote verify on build host')
+  expect(strip.match(/>Stop</g)).toHaveLength(2)
+  expect(strip).not.toContain('Open conversation')
+  expect(strip).not.toContain('Remove &quot;')
+})
+
 it('shows nothing above the message box when no helper runs', () => {
   expect(renderToStaticMarkup(<ChatAgentsStrip sessionId="chat" helpers={helpers.slice(1)} />)).toBe('')
 })
