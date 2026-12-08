@@ -145,3 +145,63 @@ func TestSharedQuotaExhaustionConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestModelNotFoundSkipExpiresAndClearsOnRepick(t *testing.T) {
+	key := modelQuotaKey(LLMModel{Provider: "agy-cli", ModelID: "gemini-4-neon-high", ConnectionID: "acc-1"})
+	otherModel := modelQuotaKey(LLMModel{Provider: "agy-cli", ModelID: "gemini-4-flash", ConnectionID: "acc-1"})
+	otherAccount := modelQuotaKey(LLMModel{Provider: "agy-cli", ModelID: "gemini-4-neon-high", ConnectionID: "acc-2"})
+	t.Cleanup(func() {
+		forgetSharedModelNotFound(key)
+		forgetSharedModelNotFound(otherModel)
+		forgetSharedModelNotFound(otherAccount)
+		os.Unsetenv("MODEL_NOT_FOUND_SKIP_TTL_SECONDS")
+	})
+	t.Setenv("MODEL_NOT_FOUND_SKIP_TTL_SECONDS", "1")
+
+	until := markModelNotFoundShared(key)
+	if !until.After(time.Now()) {
+		t.Fatalf("expected future expiry, got %v", until)
+	}
+	gotUntil, skipped, expired := sharedModelNotFoundSkip(key)
+	if !skipped || expired || !gotUntil.Equal(until) {
+		t.Fatalf("immediately after mark: until=%v skipped=%t expired=%t", gotUntil, skipped, expired)
+	}
+
+	time.Sleep(1200 * time.Millisecond)
+
+	if _, skipped, expired := sharedModelNotFoundSkip(key); skipped || !expired {
+		t.Fatalf("after TTL: skipped=%t expired=%t, want false/true", skipped, expired)
+	}
+	if _, skipped, expired := sharedModelNotFoundSkip(key); skipped || expired {
+		t.Fatalf("second read after expiry must be clean: skipped=%t expired=%t", skipped, expired)
+	}
+
+	// Explicit clear on re-pick removes only the matching key; blank modelID clears the account's marks only.
+	t.Setenv("MODEL_NOT_FOUND_SKIP_TTL_SECONDS", "3600")
+	markModelNotFoundShared(key)
+	if !ClearModelNotFoundSkip("agy-cli", "gemini-4-neon-high", "acc-1") {
+		t.Fatal("ClearModelNotFoundSkip should report true when a mark was cleared")
+	}
+	if ClearModelNotFoundSkip("agy-cli", "gemini-4-neon-high", "acc-1") {
+		t.Fatal("ClearModelNotFoundSkip should report false once already cleared")
+	}
+	if _, skipped, _ := sharedModelNotFoundSkip(key); skipped {
+		t.Fatal("cleared model should no longer be skipped")
+	}
+
+	markModelNotFoundShared(key)
+	markModelNotFoundShared(otherModel)
+	markModelNotFoundShared(otherAccount)
+	if !ClearModelNotFoundSkip("agy-cli", "", "acc-1") {
+		t.Fatal("account-wide clear should clear acc-1 marks")
+	}
+	if _, skipped, _ := sharedModelNotFoundSkip(key); skipped {
+		t.Fatal("acc-1 primary model should be cleared")
+	}
+	if _, skipped, _ := sharedModelNotFoundSkip(otherModel); skipped {
+		t.Fatal("acc-1 other model should be cleared")
+	}
+	if _, skipped, _ := sharedModelNotFoundSkip(otherAccount); !skipped {
+		t.Fatal("acc-2 mark must stay untouched when acc-1 is cleared")
+	}
+}

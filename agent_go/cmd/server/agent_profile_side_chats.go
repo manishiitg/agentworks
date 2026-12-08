@@ -18,6 +18,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
+	mcpagent "github.com/manishiitg/mcpagent/agent"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 
 	"github.com/gorilla/mux"
@@ -603,6 +604,15 @@ func (api *StreamingAPI) handleAgentProfileChatModels(w http.ResponseWriter, r *
 		if _, err := store.setAgentModel(r.Context(), userID, slot.profile.ID, key, input.Engine, input.ModelID, input.ReasoningEffort, input.ConnectionID, userID); err != nil {
 			writeAgentProfileError(w, http.StatusUnprocessableEntity, err.Error())
 			return
+		}
+		if opt, ok := findProviderOptionByID(slot.profile.Runtime.ProviderOptions, input.Engine); ok && strings.TrimSpace(opt.Provider) != "" {
+			modelID := strings.TrimSpace(input.ModelID)
+			if modelID == "" {
+				modelID = strings.TrimSpace(opt.ModelID)
+			}
+			if mcpagent.ClearModelNotFoundSkip(opt.Provider, modelID, input.ConnectionID) {
+				log.Printf("[MODEL_NOT_FOUND] event=cleared provider=%s model=%s account=%q reason=repicked", opt.Provider, modelID, canonicalProviderConnectionID(opt.Provider, input.ConnectionID))
+			}
 		}
 		if fallback := rememberOwnerProjectModel(r.Context(), userID, slot.profile, slot.binding.WorkspacePath, input); fallback != nil {
 			slot.binding.ProjectLLMConfig = fallback

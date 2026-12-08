@@ -1573,6 +1573,19 @@ func generateContentWithRetry(a *Agent, ctx context.Context, messages []llmtypes
 			}
 		}
 	}
+	if !nonModelGoalControl {
+		if until, skipped, expired := sharedModelNotFoundSkip(key); expired {
+			logger.Info(fmt.Sprintf("🔄 [MODEL_NOT_FOUND] event=expired model=%s", key))
+		} else if skipped {
+			logger.Warn(fmt.Sprintf("🚫 [MODEL_NOT_FOUND] event=skipped model=%s until=%s", key, until.UTC().Format(time.RFC3339)))
+			return nil, usage, &llmerrors.Error{
+				Kind:     llmerrors.KindModelNotFound,
+				Provider: model.Provider,
+				Model:    model.ModelID,
+				Err:      fmt.Errorf("selected model is temporarily unavailable (skipped until %s)", until.UTC().Format(time.RFC3339)),
+			}
+		}
+	}
 
 	generationStartTime := time.Now()
 
@@ -1623,6 +1636,7 @@ func generateContentWithRetry(a *Agent, ctx context.Context, messages []llmtypes
 		}
 
 		if err == nil {
+			forgetSharedModelNotFound(key)
 			usage = extractUsageMetricsWithMessages(resp, messages)
 
 			logger.Info(fmt.Sprintf("✅ LLM succeeded: %s/%s", model.Provider, model.ModelID))
@@ -1679,18 +1693,11 @@ func generateContentWithRetry(a *Agent, ctx context.Context, messages []llmtypes
 			logger.Warn(fmt.Sprintf("🔑 [AUTH] Authentication/permission failed for %s/%s; skipping same-model retry, returning the error", model.Provider, model.ModelID))
 			break
 		} else if errorType == "model_not_found_error" {
-			// Unknown/unavailable model ID — a permanent config error. Memoize it
-			// (like quota) so future turns skip it.
-			if a.quotaExhaustedModels == nil {
-				a.quotaExhaustedModels = make(map[quotaModelKey]time.Time)
-			}
-			// A missing model is a config error, not a window that reopens:
-			// the zero reset keeps it skipped permanently rather than
-			// retried on a schedule. Shared so a broken model_id learned by
-			// one turn does not get rediscovered the slow way by the next.
-			a.quotaExhaustedModels[key] = time.Time{}
-			markModelQuotaExhaustedShared(key, time.Time{})
-			logger.Warn(fmt.Sprintf("🚫 [MODEL_NOT_FOUND] Model %s is unavailable; marked to skip on future turns, returning the error", key))
+			// Unknown/unavailable model ID — skip for a bounded window so a broken
+			// model_id is not rediscovered slowly on every turn, while recovering
+			// automatically on expiry or when the person explicitly re-picks it.
+			until := markModelNotFoundShared(key)
+			logger.Warn(fmt.Sprintf("🚫 [MODEL_NOT_FOUND] event=marked model=%s until=%s", key, until.UTC().Format(time.RFC3339)))
 			break
 		} else if errorType == "zero_candidates_error" {
 			// Zero candidates: retry up to 3 times (attempts 0, 1, 2 = 3 retries total)
