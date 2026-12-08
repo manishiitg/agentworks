@@ -375,6 +375,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     {here && !online && shown === 'mac' && (
       <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">
         <DirectRemoteControlCard
+          key={projectId}
           projectId={projectId}
           directConnectionId={sshMachine?.id}
           machineName={sshMachine?.name}

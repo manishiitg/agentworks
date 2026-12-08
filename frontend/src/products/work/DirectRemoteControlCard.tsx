@@ -138,9 +138,13 @@ export function DirectRemoteControlCard({
     }
     if (userPickedMode) return
     const directActive = remote?.status === 'on' || remote?.status === 'starting' || remote?.status === 'installing'
-    if (directActive) {
+    // A project's own server binding takes priority over the machine-wide direct tunnel
+    // so server-connected projects never default to another project's direct link (#6424).
+    if (isServerOn) {
+      setMode('server')
+    } else if (directActive) {
       setMode('local')
-    } else if (isServerOn || hasServers) {
+    } else if (hasServers) {
       setMode('server')
     } else {
       setMode('local')

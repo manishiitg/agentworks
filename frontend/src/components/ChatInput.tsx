@@ -39,7 +39,7 @@ const DBG = '[skill-popup]'
 const ONLINE_TAB_MAC_FOLDER = 'This Mac'
 /** A stand-in root for the server project's listing in that picker; its paths come back project-relative. */
 const ONLINE_TAB_SERVER_ROOT = 'online-project'
-import { ArrowUp, Wand2, Globe, Layers, X, History, Server, Download, Square } from 'lucide-react'
+import { ArrowUp, Wand2, Globe, Layers, X, History, Server, Download, Square, Image as ImageIcon } from 'lucide-react'
 import { Button } from './ui/Button'
 import { SessionStopButton } from './SessionStopButton'
 import { attachmentDisplayName } from '../utils/chatMessageContent'
@@ -1527,6 +1527,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }, [activeTabId])
 
   const fileUploadInputRef = useRef<HTMLInputElement>(null)
+  const imageUploadInputRef = useRef<HTMLInputElement>(null)
 
   const uploadFilesToChatRef = useRef<(files: File[]) => Promise<void>>(async () => {})
   const dragCounterRef = useRef(0)
@@ -3156,6 +3157,15 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
     inputEl.click()
   }
+  const openImagePicker = () => {
+    closeComposerPickers()
+    const inputEl = imageUploadInputRef.current
+    if (!inputEl) {
+      addToast('Photo picker not ready. Please retry.', 'error')
+      return
+    }
+    inputEl.click()
+  }
   // Shared controls are defined once and placed in the appropriate composer
   // group. The mic always stays with the right-hand send actions.
   const micEl = voiceCapabilityEnabled && (showMicrophone || micActive) && (
@@ -3446,6 +3456,19 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     onNewChat: showNewChatAction ? onNewChat : undefined,
                   }}
                 />}
+                {compactComposerActions && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && (
+                  <button
+                    type="button"
+                    disabled={isUploadingFiles}
+                    onClick={openImagePicker}
+                    aria-label={isUploadingFiles ? 'Uploading photo…' : 'Attach photo or screenshot'}
+                    title="Attach photo or screenshot"
+                    data-testid="mobile-photo-attach-button"
+                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 md:hidden"
+                  >
+                    <ImageIcon className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                )}
 
                 {chatInputStatusLine && (
                   <Tooltip>
@@ -3877,6 +3900,15 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         <input
           ref={fileUploadInputRef}
           type="file"
+          multiple
+          onChange={handleUploadFilesSelected}
+          className="hidden"
+          disabled={isUploadingFiles}
+        />
+        <input
+          ref={imageUploadInputRef}
+          type="file"
+          accept="image/*"
           multiple
           onChange={handleUploadFilesSelected}
           className="hidden"

@@ -147,6 +147,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         last_line: '```',
       } as ActiveSessionInfo,
     ]
+    const longReply = `${'Build passed with 0 errors. '.repeat(16)}Final summary line.`
     mocks.getSessionEvents.mockResolvedValue({
       events: [
         { id: 'u1', type: 'user_message', timestamp: nowIso, data: { data: { content: 'Check the build' } } },
@@ -154,7 +155,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
           id: 'a1',
           type: 'unified_completion',
           timestamp: nowIso,
-          data: { data: { final_result: 'Build passed with 0 errors.' } },
+          data: { data: { final_result: longReply } },
         },
       ],
     })
@@ -187,16 +188,29 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         workspacePath: 'Crew/proj-1',
       })
       expect(host.textContent).toContain('Check the build')
-      expect(host.textContent).toContain('Build passed with 0 errors.')
+      expect(host.textContent).toContain('Final summary line.')
+      expect(host.textContent).not.toContain('Show full response')
       expect(host.textContent).not.toContain('Finished turn. Tap to open chat.')
       expect(host.textContent).not.toContain('Open chat')
+      expect(host.querySelector('[data-testid="mobile-agent-switcher-trigger"]')).toBeNull()
+      expect(host.querySelector('[data-testid="mobile-header-identity"]')).not.toBeNull()
 
-      // Clicking Mark read must NOT open the chat.
+      // No separate Mark read button; swiping left marks the card read without opening chat.
       const markReadBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Mark read'))
-      expect(markReadBtn).toBeTruthy()
+      expect(markReadBtn).toBeUndefined()
+      const unreadCard = host.querySelector('[data-testid="mobile-need-unread"]') as HTMLElement | null
+      expect(unreadCard).toBeTruthy()
+      const touchEvent = (type: string, clientX: number, clientY: number) => {
+        const ev = new Event(type, { bubbles: true, cancelable: true })
+        Object.defineProperty(ev, 'touches', { value: [{ clientX, clientY }] })
+        return ev
+      }
       await act(async () => {
-        markReadBtn!.click()
+        unreadCard!.dispatchEvent(touchEvent('touchstart', 240, 100))
+        unreadCard!.dispatchEvent(touchEvent('touchmove', 130, 102))
+        unreadCard!.dispatchEvent(new Event('touchend', { bubbles: true, cancelable: true }))
       })
+      expect(host.querySelector('[data-testid="mobile-need-unread"]')).toBeNull()
       expect(mocks.openAgentTab).not.toHaveBeenCalled()
     } finally {
       await act(async () => root.unmount())
