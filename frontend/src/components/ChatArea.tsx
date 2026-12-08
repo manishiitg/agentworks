@@ -2058,11 +2058,12 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
         // Restore owns the first durable page/cursor; never race it with a
         // recovery read from zero. All later reads preserve the same cursor.
         if (sseRestoreInFlightRef.current.has(effectiveSessionId)) continue
-        // The selected formatted loader owns the first page, including during
-        // a slow read or Retry. Recovery must not replay from zero meanwhile.
-        if (effectiveSessionId === activeSessionIdRef.current &&
-          durableChat &&
-          !useChatStore.getState().tabHistoryLoaded[effectiveSessionId]) continue
+        // The formatted loader owns the first durable page and cursor, both for
+        // the active tab (including Retry) and for unhydrated background/paired
+        // tabs whose cursor is still 0. Never replay a full history from since=0 (#6319).
+        if (durableChat &&
+          !useChatStore.getState().tabHistoryLoaded[effectiveSessionId] &&
+          (effectiveSessionId === activeSessionIdRef.current || currentLastEventIndex <= 0)) continue
         const response = await eventRecovery.poll(effectiveSessionId, useChatStore.getState().sseConnections[effectiveSessionId],
           () => agentApi.getSessionEvents(effectiveSessionId, currentLastEventIndex, { durableChat }))
         if (!response) continue

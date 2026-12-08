@@ -1,33 +1,54 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
+  chatTabs: {} as Record<string, { tabId: string; sessionId: string; metadata?: { agentProfileWorkspace?: string } }>,
   markTabHistoryLoaded: vi.fn(),
   setTabEvents: vi.fn(),
   addTabEvents: vi.fn(),
   setTabLastEventIndex: vi.fn(),
+  getTabLastEventIndex: vi.fn(),
   setTabHasMoreOlderEvents: vi.fn(),
   setTabHistoryPagination: vi.fn(),
+  setTabCompleted: vi.fn(),
+  setTabStreaming: vi.fn(),
+  setTabHasRunningBgAgents: vi.fn(),
+  setTabSyntheticTurn: vi.fn(),
+  setTabCanSteer: vi.fn(),
+  clearStreamingText: vi.fn(),
   getTabEvents: vi.fn(),
   getRecentChatEvents: vi.fn(),
+  getSessionEvents: vi.fn(),
 }))
 
 vi.mock('../stores/useChatStore', () => ({
   useChatStore: { getState: () => ({
-    chatTabs: {},
+    chatTabs: mocks.chatTabs,
     markTabHistoryLoaded: mocks.markTabHistoryLoaded,
     setTabEvents: mocks.setTabEvents,
     addTabEvents: mocks.addTabEvents,
     setTabLastEventIndex: mocks.setTabLastEventIndex,
+    getTabLastEventIndex: mocks.getTabLastEventIndex,
     setTabHasMoreOlderEvents: mocks.setTabHasMoreOlderEvents,
     setTabHistoryPagination: mocks.setTabHistoryPagination,
+    setTabCompleted: mocks.setTabCompleted,
+    setTabStreaming: mocks.setTabStreaming,
+    setTabHasRunningBgAgents: mocks.setTabHasRunningBgAgents,
+    setTabSyntheticTurn: mocks.setTabSyntheticTurn,
+    setTabCanSteer: mocks.setTabCanSteer,
+    clearStreamingText: mocks.clearStreamingText,
     getTabEvents: mocks.getTabEvents,
   }) },
 }))
 vi.mock('../stores/useModeStore', () => ({ useModeStore: { getState: () => ({ setModeCategory: vi.fn() }) } }))
-vi.mock('../services/api', () => ({ agentApi: { getRecentChatEvents: mocks.getRecentChatEvents } }))
+vi.mock('../services/api', () => ({
+  agentApi: {
+    getRecentChatEvents: mocks.getRecentChatEvents,
+    getSessionEvents: mocks.getSessionEvents,
+  },
+}))
 
 import { invalidateChatIdentity } from './chatIdentity'
-import { hydrateTabEvents } from './sessionRestore'
+import { hydrateTabEvents, restoreSession } from './sessionRestore'
 
 const response = (events: unknown[], latest = 2) => ({
   events,
@@ -42,7 +63,9 @@ describe('durable SQLite hydration isolation', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     invalidateChatIdentity()
+    for (const key of Object.keys(mocks.chatTabs)) delete mocks.chatTabs[key]
     mocks.getTabEvents.mockReturnValue([])
+    mocks.getTabLastEventIndex.mockReturnValue(-1)
   })
 
   it('ignores an older request that resolves after a newer page', async () => {
@@ -154,4 +177,48 @@ it('restores a goal snapshot without moving the journal pagination boundary', as
   expect(mocks.addTabEvents).toHaveBeenCalledWith('goal-chat', [newerGoal])
   expect(mocks.setTabLastEventIndex).toHaveBeenCalledWith('goal-chat', 100)
   expect(mocks.setTabHistoryPagination).toHaveBeenCalledWith('goal-chat', expect.objectContaining({ nextOffset: 100 }))
+})
+
+describe('restoreSession cursor resume (no since=0 full replay)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    invalidateChatIdentity()
+    for (const key of Object.keys(mocks.chatTabs)) delete mocks.chatTabs[key]
+    mocks.getTabEvents.mockReturnValue([])
+    mocks.getTabLastEventIndex.mockReturnValue(-1)
+  })
+
+  it('derives the sequence cursor from loaded events when stored tabEventIndex is -1 or 0', async () => {
+    const sid = 'paired-mac-test.conversation-1'
+    mocks.chatTabs['tab-1'] = { tabId: 'tab-1', sessionId: sid, metadata: { agentProfileWorkspace: 'Crew/team' } }
+    mocks.getTabEvents.mockReturnValue([
+      { id: 'e1', type: 'user_message', sequence: 277280 },
+      { id: 'e2', type: 'unified_completion', sequence: 277282 },
+    ])
+    mocks.getTabLastEventIndex.mockReturnValue(-1)
+    mocks.getSessionEvents.mockResolvedValueOnce(response([], 277282))
+
+    await restoreSession(sid, { source: 'project-switch' })
+
+    expect(mocks.getSessionEvents).toHaveBeenCalledTimes(1)
+    expect(mocks.getSessionEvents).toHaveBeenCalledWith(sid, 277282, {
+      durableChat: true,
+      workspacePath: 'Crew/team',
+    })
+    expect(mocks.getRecentChatEvents).not.toHaveBeenCalled()
+  })
+
+  it('uses bounded hydrateTabEvents instead of since=0 when loaded events have no sequence cursor', async () => {
+    const sid = 'paired-mac-test.conversation-2'
+    mocks.chatTabs['tab-2'] = { tabId: 'tab-2', sessionId: sid, metadata: { agentProfileWorkspace: 'Crew/team' } }
+    mocks.getTabEvents.mockReturnValue([{ id: 'local-only', type: 'user_message' }])
+    mocks.getTabLastEventIndex.mockReturnValue(0)
+    mocks.getRecentChatEvents.mockResolvedValueOnce(response([{ id: 'e9', type: 'user_message', sequence: 500 }], 500))
+
+    await restoreSession(sid, { source: 'project-switch' })
+
+    expect(mocks.getSessionEvents).not.toHaveBeenCalled()
+    expect(mocks.getRecentChatEvents).toHaveBeenCalledTimes(1)
+    expect(mocks.setTabLastEventIndex).toHaveBeenCalledWith(sid, 500)
+  })
 })
