@@ -67,6 +67,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   captureFlowImage: (payload) => ipcRenderer.invoke('capture-flow-image', payload),
   captureRegion: (payload) => ipcRenderer.invoke('capture-region', payload),
   pickWorkflowFolder: () => ipcRenderer.invoke('pick-workflow-folder'),
+  pickSSHKeyFile: () => ipcRenderer.invoke('pick-ssh-key-file'),
   // Forward uncaught renderer errors to the main process so they land in the
   // main log file even when DevTools can't be opened (blank-screen post-mortem).
   logRendererError: (payload) => ipcRenderer.send('renderer-error', payload),

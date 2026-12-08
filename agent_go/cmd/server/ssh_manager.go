@@ -37,6 +37,9 @@ type desktopSSHConfig struct {
 	RemoteSock string `json:"remote_sock,omitempty"`
 	RemoteArch string `json:"remote_arch,omitempty"`
 	ServiceMgr string `json:"service_mgr,omitempty"`
+	// IdentityFile is the key file chosen in Connect SSH machine, or the key made after a password sign-in (#6304).
+	// Empty: ssh uses the Mac's usual keys. Only the path is saved, never the key.
+	IdentityFile string `json:"identity_file,omitempty"`
 }
 
 func sshConnectionID(owner, target string, port int) string {
@@ -163,6 +166,7 @@ func buildSSHTunnelArgs(cfg desktopSSHConfig, localSock string, controlPath stri
 	if overrideUser := sshEffectiveOverrideUser(cfg); overrideUser != "" {
 		args = append(args, "-l", overrideUser)
 	}
+	args = append(args, sshIdentityArgs(cfg.IdentityFile)...)
 	args = append(args,
 		"-L", fmt.Sprintf("%s:%s", localSock, resolveRemoteSocketPath(cfg)),
 		"--", strings.TrimSpace(cfg.Target),
@@ -523,6 +527,28 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 		_ = os.MkdirAll(filepath.Dir(localSock), 0700)
 		_ = os.Chmod(filepath.Dir(localSock), 0700)
 		_ = os.Remove(localSock)
+
+		// A key file that moved or changed can't connect; say so instead of a generic ssh refusal, and keep retrying
+		// so it reconnects once the file is back or another one is chosen.
+		if entry.cfg.IdentityFile != "" {
+			if _, keyErr := resolveSSHIdentityFile(entry.cfg.IdentityFile); keyErr != nil {
+				entry.setState("reconnecting", keyErr.Error(), "")
+				logOnChange("ssh_tunnel_key:"+entry.id, "[SSH_TUNNEL] event=start_failed connection=%s target=%s reason=key_file_unusable", entry.id, entry.cfg.Target)
+				timer := time.NewTimer(backoff)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-entry.nudgeCh:
+					timer.Stop()
+				case <-timer.C:
+				}
+				if backoff *= 2; backoff > maxBackoff {
+					backoff = maxBackoff
+				}
+				continue
+			}
+		}
 
 		ctrl := sshControlSocketPath(entry.cfg.Target, entry.cfg.Port, sshEffectiveOverrideUser(entry.cfg))
 		if _, statErr := os.Stat(ctrl); statErr != nil {

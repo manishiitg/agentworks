@@ -38,6 +38,7 @@ interface ElectronBridge {
   captureFlowImage?: (payload: Record<string, unknown>) => Promise<string | null>
   captureRegion?: (payload: Record<string, unknown>) => Promise<string | null>
   pickWorkflowFolder?: () => Promise<string | null>
+  pickSSHKeyFile?: () => Promise<string | null>
   logRendererError?: (payload: unknown) => void
   getUpdateState?: () => Promise<ElectronUpdateProgress | null>
   downloadUpdate?: (version?: string) => void

@@ -14,6 +14,8 @@ export type DesktopSSHInfo = {
   remote_sock?: string
   remote_arch?: string
   service_mgr?: string
+  /** The key file this machine connects with (#6304); none means the Mac's usual keys. Only the path is saved. */
+  identity_file?: string
 }
 
 export type DesktopConnection = {
@@ -42,7 +44,7 @@ export type SSHExistingUser = {
 }
 
 export type SSHProbeResult = {
-  status: 'ready' | 'unsupported' | 'auth_required' | 'host_key_changed' | 'unreachable'
+  status: 'ready' | 'unsupported' | 'auth_required' | 'host_key_changed' | 'unreachable' | 'key_permissions'
   auth_reason?: 'host_key' | 'password_or_2fa'
   error?: string
   os?: string
@@ -62,7 +64,11 @@ export type SSHProbeResult = {
   detected_clis?: string[]
   missing_deps?: string[]
   recommended_mode?: 'connect_existing' | 'normal_user' | 'root_bootstrap'
+  /** A machine this Mac has not seen yet: its fingerprints, to trust it with one click. */
+  host_keys?: SSHHostKey[]
 }
+
+export type SSHHostKey = { type: string; fingerprint: string }
 
 export type SSHBootstrapStep = {
   id: string
@@ -85,6 +91,15 @@ export type SSHAuthSession = {
   output?: string
   exit_code?: number
   error?: string
+  /** What ssh is waiting for. */
+  prompt?: 'host_key' | 'passphrase' | 'password' | 'code' | ''
+  keep_signed_in?: boolean
+  /** After a password sign-in, a key for this machine is being added. */
+  adding_key?: boolean
+  /** The key file to connect with from now on (the chosen one, or the one just added). */
+  identity_file?: string
+  key_added?: boolean
+  key_error?: string
 }
 
 export type DesktopProject = WireDesktopProject
@@ -115,7 +130,7 @@ export async function desktopRequest<T>(path = '', method = 'GET', body?: unknow
 export const listSSHHosts = () =>
   desktopRequest<{ hosts: SSHConfigHost[]; ssh_available: boolean }>('/ssh/hosts')
 
-export const probeSSHHost = (payload: { target: string; port?: number; linux_user?: string }) =>
+export const probeSSHHost = (payload: { target: string; port?: number; linux_user?: string; identity_file?: string }) =>
   desktopRequest<SSHProbeResult>('/ssh/probe', 'POST', payload)
 
 export const startSSHBootstrap = (payload: {
@@ -125,19 +140,32 @@ export const startSSHBootstrap = (payload: {
   root_mode?: 'create_user' | 'use_existing'
   linux_user?: string
   install_deps?: boolean
+  identity_file?: string
 }) => desktopRequest<SSHBootstrapJob>('/ssh/bootstrap', 'POST', payload)
 
 export const getSSHBootstrapJob = (jobId: string) =>
   desktopRequest<SSHBootstrapJob>(`/ssh/bootstrap/${encodeURIComponent(jobId)}`)
 
-export const startSSHAuthSession = (payload: { target: string; port?: number }) =>
+export const startSSHAuthSession = (payload: { target: string; port?: number; identity_file?: string; keep_signed_in?: boolean }) =>
   desktopRequest<SSHAuthSession>('/ssh/auth-sessions', 'POST', payload)
 
 export const getSSHAuthSession = (id: string) =>
   desktopRequest<SSHAuthSession>(`/ssh/auth-sessions/${encodeURIComponent(id)}`)
 
-export const sendSSHAuthInput = (id: string, input: string) =>
-  desktopRequest<void>(`/ssh/auth-sessions/${encodeURIComponent(id)}/input`, 'POST', { input })
+export const sendSSHAuthInput = (id: string, input: string, keepSignedIn?: boolean) =>
+  desktopRequest<void>(`/ssh/auth-sessions/${encodeURIComponent(id)}/input`, 'POST', { input, ...(keepSignedIn === undefined ? {} : { keep_signed_in: keepSignedIn }) })
+
+/** "Fix it": make a chosen key file readable only by you. */
+export const fixSSHKeyPermissions = (identityFile: string) =>
+  desktopRequest<{ identity_file: string; fixed: boolean }>('/ssh/key-permissions', 'POST', { identity_file: identityFile })
+
+/** Trust a machine this Mac has not seen, by the fingerprints the person was shown. */
+export const trustSSHHost = (payload: { target: string; port?: number; fingerprints: string[] }) =>
+  desktopRequest<{ trusted: number }>('/ssh/trust-host', 'POST', payload)
+
+/** Connect a saved SSH machine with another key file (the old one moved). */
+export const setSSHConnectionKey = (connectionId: string, identityFile: string) =>
+  desktopRequest<{ ok: boolean }>(`/ssh/connections/${encodeURIComponent(connectionId)}/key`, 'POST', { identity_file: identityFile })
 
 export const stopSSHAuthSession = (id: string) =>
   desktopRequest<void>(`/ssh/auth-sessions/${encodeURIComponent(id)}`, 'DELETE')

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, ArrowLeft, Check, CheckCircle2, KeyRound, Loader2, ShieldAlert, ShieldCheck, Terminal, UserPlus, X } from 'lucide-react'
 import ModalPortal from '../../components/ui/ModalPortal'
 import {
+  fixSSHKeyPermissions,
   getSSHAuthSession,
   getSSHBootstrapJob,
   listSSHHosts,
@@ -10,6 +11,7 @@ import {
   startSSHAuthSession,
   startSSHBootstrap,
   stopSSHAuthSession,
+  trustSSHHost,
   type DesktopConnection,
   type SSHAuthSession,
   type SSHBootstrapJob,
@@ -18,7 +20,9 @@ import {
 } from '../../services/desktopConnections'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 
-type Stage = 'pick' | 'auth' | 'review' | 'progress'
+type Stage = 'pick' | 'trust' | 'auth' | 'review' | 'progress'
+
+const fileName = (path: string) => path.split('/').pop() || path
 
 export function ConnectSSHModal({ onConnected, onClose }: {
   onConnected: (connection: DesktopConnection) => void
@@ -35,6 +39,16 @@ export function ConnectSSHModal({ onConnected, onClose }: {
   const [probing, setProbing] = useState(false)
   const [probe, setProbe] = useState<SSHProbeResult | null>(null)
   const [error, setError] = useState('')
+
+  // Which key to sign in with (#6304): the Mac's usual keys, or a key file the person chose. Only the path is kept.
+  const [keyMode, setKeyMode] = useState<'usual' | 'file'>('usual')
+  const [identityFile, setIdentityFile] = useState('')
+  const [fixingKey, setFixingKey] = useState(false)
+  const [trusting, setTrusting] = useState(false)
+  // After a password sign-in, add a key for this machine so the always-on connection can reconnect on its own.
+  const [keepSignedIn, setKeepSignedIn] = useState(true)
+  const [keyNote, setKeyNote] = useState<{ added?: string; error?: string } | null>(null)
+  const pickKeyFile = window.electronAPI?.pickSSHKeyFile
 
   // Root VPS bootstrap options
   const [rootMode, setRootMode] = useState<'create_user' | 'use_existing'>('create_user')
@@ -83,16 +97,23 @@ export function ConnectSSHModal({ onConnected, onClose }: {
     return Number.isInteger(n) && n > 0 && n <= 65535 ? n : undefined
   }
 
-  const runProbe = async (overrideTarget?: string, overridePort?: number) => {
+  const chosenKey = (override?: string) => override ?? (keyMode === 'file' ? identityFile.trim() : '')
+
+  const runProbe = async (overrideTarget?: string, overridePort?: number, overrideKey?: string) => {
     const chosenTarget = (overrideTarget ?? target).trim()
     if (!chosenTarget) {
       setError('Choose a host from ~/.ssh/config or enter user@host.')
       return
     }
+    const key = chosenKey(overrideKey)
+    if (keyMode === 'file' && !key && overrideKey === undefined) {
+      setError('Choose your key file first.')
+      return
+    }
     setProbing(true)
     setError('')
     try {
-      const res = await probeSSHHost({ target: chosenTarget, port: overridePort ?? parsedPort() })
+      const res = await probeSSHHost({ target: chosenTarget, port: overridePort ?? parsedPort(), ...(key ? { identity_file: key } : {}) })
       setProbe(res)
       if (res.status === 'ready') {
         if (!displayName.trim() && res.suggested_name) setDisplayName(res.suggested_name)
@@ -103,9 +124,13 @@ export function ConnectSSHModal({ onConnected, onClose }: {
           setInstallDeps((res.missing_deps?.length || 0) > 0)
         }
         setStage('review')
+      } else if (res.status === 'key_permissions') {
+        setStage('pick')
+      } else if (res.status === 'auth_required' && res.auth_reason === 'host_key' && res.host_keys?.length) {
+        setStage('trust')
       } else if (res.status === 'auth_required') {
         setStage('auth')
-        const started = await startSSHAuthSession({ target: chosenTarget, port: overridePort ?? parsedPort() })
+        const started = await startSSHAuthSession({ target: chosenTarget, port: overridePort ?? parsedPort(), ...(key ? { identity_file: key } : {}), keep_signed_in: keepSignedIn })
         authSessionRef.current = started.id
         setAuthSession(started)
       } else {
@@ -115,6 +140,37 @@ export function ConnectSSHModal({ onConnected, onClose }: {
       setError(cause instanceof Error ? cause.message : 'Could not check this SSH machine.')
     } finally {
       setProbing(false)
+    }
+  }
+
+  const chooseKeyFile = async () => {
+    const picked = await pickKeyFile?.().catch(() => null)
+    if (picked) { setIdentityFile(picked); setKeyMode('file'); setProbe(null); setError('') }
+  }
+
+  const fixKey = async () => {
+    setFixingKey(true)
+    try {
+      await fixSSHKeyPermissions(identityFile.trim())
+      await runProbe()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not fix the key file.')
+    } finally {
+      setFixingKey(false)
+    }
+  }
+
+  const trustHost = async () => {
+    if (!probe?.host_keys?.length) return
+    setTrusting(true)
+    setError('')
+    try {
+      await trustSSHHost({ target: target.trim(), port: parsedPort(), fingerprints: probe.host_keys.map(key => key.fingerprint) })
+      await runProbe()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not trust this machine.')
+    } finally {
+      setTrusting(false)
     }
   }
 
@@ -128,7 +184,15 @@ export function ConnectSSHModal({ onConnected, onClose }: {
         setAuthSession(next)
         if (next.status === 'done') {
           authSessionRef.current = null
-          void runProbe()
+          // A password sign-in may have added a key for this machine: connect with it from now on.
+          if (next.key_added && next.identity_file) {
+            setKeyMode('file')
+            setIdentityFile(next.identity_file)
+            setKeyNote({ added: next.identity_file })
+          } else if (next.key_error) {
+            setKeyNote({ error: next.key_error })
+          }
+          void runProbe(undefined, undefined, next.key_added && next.identity_file ? next.identity_file : undefined)
         }
       }).catch(() => {})
     }, 500)
@@ -140,7 +204,7 @@ export function ConnectSSHModal({ onConnected, onClose }: {
     if (!authSession?.id || sendingAuth) return
     setSendingAuth(true)
     try {
-      await sendSSHAuthInput(authSession.id, value + '\n')
+      await sendSSHAuthInput(authSession.id, value + '\n', authSession.prompt === 'password' ? keepSignedIn : undefined)
       setAuthInput('')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not send input to SSH.')
@@ -163,6 +227,7 @@ export function ConnectSSHModal({ onConnected, onClose }: {
         target: target.trim(),
         port: parsedPort(),
         name: displayName.trim() || undefined,
+        ...(chosenKey() ? { identity_file: chosenKey() } : {}),
         ...(probe?.is_root ? { root_mode: rootMode, linux_user: effectiveLinuxUser, install_deps: installDeps } : {}),
       })
       setJob(started)
@@ -242,6 +307,8 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                             onClick={() => {
                               setTarget(host.alias)
                               setPort(host.port ? String(host.port) : '')
+                              setKeyMode('usual')
+                              setProbe(null)
                               setDisplayName(host.alias)
                               setError('')
                             }}
@@ -291,6 +358,71 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                   </div>
 
                   <div>
+                    <p className="mb-1 block text-xs font-medium text-foreground">SSH key</p>
+                    <div role="radiogroup" aria-label="SSH key" className="flex gap-1 rounded-lg border border-border bg-muted/50 p-1">
+                      {([['usual', 'My usual keys'], ['file', 'A key file (.pem)']] as const).map(([mode, label]) => (
+                        <button
+                          key={mode}
+                          type="button"
+                          role="radio"
+                          aria-checked={keyMode === mode}
+                          onClick={() => {
+                            setKeyMode(mode); setProbe(null); setError('')
+                            if (mode === 'file' && !identityFile && pickKeyFile) void chooseKeyFile()
+                          }}
+                          className={`flex-1 rounded-md px-2 py-1.5 text-xs ${keyMode === mode ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {keyMode === 'usual' ? (
+                      <p className="mt-1.5 text-xs text-muted-foreground">Uses the keys in <code>~/.ssh</code>, <code>ssh-agent</code> and <code>~/.ssh/config</code> on this Mac.</p>
+                    ) : (
+                      <div className="mt-2 space-y-1.5">
+                        {identityFile && pickKeyFile ? (
+                          <div className="flex items-center gap-2.5 rounded-lg border border-border px-3 py-2">
+                            <KeyRound className="h-4 w-4 shrink-0 text-muted-foreground" />
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium">{fileName(identityFile)}</span>
+                              <span className="block truncate text-xs text-muted-foreground">{identityFile}</span>
+                            </span>
+                            <button type="button" onClick={() => void chooseKeyFile()} className="shrink-0 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted">Change…</button>
+                          </div>
+                        ) : pickKeyFile ? (
+                          <button type="button" onClick={() => void chooseKeyFile()} className="inline-flex items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-muted">
+                            <KeyRound className="h-3.5 w-3.5" />Choose file…
+                          </button>
+                        ) : (
+                          <input
+                            aria-label="Key file path"
+                            value={identityFile}
+                            onChange={event => { setIdentityFile(event.target.value); setProbe(null) }}
+                            placeholder="~/Downloads/server.pem"
+                            className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs outline-none focus:ring-2 focus:ring-ring"
+                          />
+                        )}
+                        <p className="text-xs text-muted-foreground">Only where the file is gets saved. The key itself stays on this Mac.</p>
+                        {probe?.status === 'key_permissions' && (
+                          <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs">
+                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                            <div>
+                              <p className="font-medium text-foreground">Other people on this Mac can read this key file</p>
+                              <p className="mt-0.5 text-muted-foreground">ssh refuses keys like that. Downloaded keys often come this way.</p>
+                              <div className="mt-2 flex flex-wrap gap-1.5">
+                                <button type="button" disabled={fixingKey} onClick={() => void fixKey()} className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50">
+                                  {fixingKey && <Loader2 className="h-3 w-3 animate-spin" />}Fix it
+                                </button>
+                                {pickKeyFile && <button type="button" onClick={() => void chooseKeyFile()} className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted">Choose another key…</button>}
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
                     <label htmlFor="ssh-name-input" className="mb-1 block text-xs font-medium text-foreground">Display name (optional)</label>
                     <input
                       id="ssh-name-input"
@@ -304,9 +436,25 @@ export function ConnectSSHModal({ onConnected, onClose }: {
 
                 <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
                   <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                  <span>Uses your system <code>ssh</code>, <code>~/.ssh/config</code>, <code>ssh-agent</code>, and <code>known_hosts</code>. No SSH keys or passwords are stored, and no firewall ports are opened on the Linux machine.</span>
+                  <span>Uses your Mac&apos;s own <code>ssh</code>. AgentWorks stores no passwords or keys, and opens no firewall ports on the Linux machine.</span>
                 </div>
               </>
+            )}
+
+            {stage === 'trust' && probe?.host_keys && (
+              <div className="space-y-3">
+                <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-foreground">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <div className="min-w-0">
+                    <p className="font-medium">First time connecting to {target.trim()}</p>
+                    <p className="mt-0.5 text-muted-foreground">This Mac has not seen this machine before. If you can, check that this fingerprint matches the one your hosting provider shows.</p>
+                    {probe.host_keys.map(key => (
+                      <p key={key.fingerprint} className="mt-1.5 break-all rounded-md border border-border bg-background px-2 py-1.5 font-mono text-[11px]">{key.type} · {key.fingerprint}</p>
+                    ))}
+                  </div>
+                </div>
+                <p className="text-xs text-muted-foreground">After you trust it, this Mac remembers it in <code>~/.ssh/known_hosts</code> and refuses to connect if it ever changes.</p>
+              </div>
             )}
 
             {stage === 'auth' && (
@@ -314,8 +462,15 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                 <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-foreground">
                   <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
                   <div>
-                    <p className="font-medium">{probe?.auth_reason === 'host_key' ? 'Verify host key fingerprint' : 'Interactive SSH sign-in needed'}</p>
-                    <p className="mt-0.5 text-muted-foreground">{probe?.error || 'Complete the prompt from /usr/bin/ssh below. Your input goes straight to ssh and is never saved.'}</p>
+                    <p className="font-medium">{authSession?.adding_key ? 'Adding a key for this machine…'
+                      : authSession?.prompt === 'password' ? 'This machine asked for a password'
+                      : authSession?.prompt === 'passphrase' ? `${fileName(chosenKey() || 'This key')} is locked with a passphrase`
+                      : authSession?.prompt === 'code' ? 'Enter your sign-in code'
+                      : probe?.auth_reason === 'host_key' ? 'Verify host key fingerprint' : 'Interactive SSH sign-in needed'}</p>
+                    <p className="mt-0.5 text-muted-foreground">{authSession?.adding_key ? 'So this Mac can reconnect without your password.'
+                      : authSession?.prompt === 'passphrase' ? 'Type it once. It is kept in this Mac’s keychain so the machine can reconnect on its own.'
+                      : authSession?.prompt === 'password' ? 'Your password goes straight to ssh and is never saved.'
+                      : probe?.error || 'Complete the prompt from /usr/bin/ssh below. Your input goes straight to ssh and is never saved.'}</p>
                   </div>
                 </div>
 
@@ -327,17 +482,24 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                   <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void submitAuthLine(authInput) }}>
                     <input
                       autoFocus
-                      type={probe?.auth_reason === 'host_key' ? 'text' : 'password'}
+                      type={authSession.prompt === 'host_key' || (!authSession.prompt && probe?.auth_reason === 'host_key') ? 'text' : 'password'}
                       value={authInput}
                       onChange={event => setAuthInput(event.target.value)}
                       placeholder={probe?.auth_reason === 'host_key' ? 'Type yes to trust fingerprint' : 'Enter password, passphrase, or 2FA code'}
                       className="min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
                     />
-                    <button type="submit" disabled={sendingAuth} className="rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground disabled:opacity-50">
+                    <button type="submit" disabled={sendingAuth || authSession.adding_key} className="rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground disabled:opacity-50">
                       Send
                     </button>
                   </form>
-                ) : authSession?.status === 'failed' ? (
+                ) : null}
+                {authSession?.status === 'running' && authSession.prompt === 'password' && (
+                  <label className="flex cursor-pointer items-start gap-2 text-xs">
+                    <input type="checkbox" checked={keepSignedIn} onChange={event => setKeepSignedIn(event.target.checked)} className="mt-0.5 h-3.5 w-3.5 accent-primary" />
+                    <span><span className="font-medium text-foreground">Stay connected without the password</span><span className="block text-muted-foreground">AgentWorks makes a key for this machine on this Mac and adds it to the machine, so it can reconnect after the Mac sleeps or restarts.</span></span>
+                  </label>
+                )}
+                {authSession?.status === 'failed' ? (
                   <p role="alert" className="text-xs text-destructive">{authSession.error || 'SSH sign-in failed.'}</p>
                 ) : null}
 
@@ -351,6 +513,18 @@ export function ConnectSSHModal({ onConnected, onClose }: {
 
             {stage === 'review' && probe && (
               <div className="space-y-4">
+                {keyNote?.added && (
+                  <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3 text-xs">
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span><span className="font-medium text-foreground">Added a key for this machine</span><span className="block text-muted-foreground">Saved on this Mac as <code>{keyNote.added}</code> and added to the machine. You won&apos;t need the password again.</span></span>
+                  </div>
+                )}
+                {keyNote?.error && (
+                  <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <span><span className="font-medium text-foreground">Signed in, but no key was added</span><span className="block text-muted-foreground">{keyNote.error} The connection works now, but needs the password again after it drops.</span></span>
+                  </div>
+                )}
                 <div className="rounded-lg border border-border bg-muted/40 p-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-foreground">{probe.user}@{probe.hostname || target}</span>
@@ -490,6 +664,15 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                 >
                   {probing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   Check machine
+                </button>
+              </>
+            ) : stage === 'trust' ? (
+              <>
+                <button type="button" onClick={() => { setStage('pick'); setError('') }} className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-1.5 text-xs hover:bg-muted">
+                  <ArrowLeft className="h-3.5 w-3.5" />Back
+                </button>
+                <button type="button" disabled={trusting || probing} onClick={() => void trustHost()} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50">
+                  {(trusting || probing) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}Trust this machine
                 </button>
               </>
             ) : stage === 'auth' ? (

@@ -9,6 +9,8 @@ import { TID } from '../../testids'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { FolderSetupSheet, FolderSetupSummary, useFolderSetupScan, useProjectSetupImport, type FolderSetupResult } from './FolderSetup'
 import { ConnectSSHModal } from './ConnectSSHModal'
+import { setSSHConnectionKey } from '../../services/desktopConnections'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 
 /** Where a new project goes: a new folder (undefined) or an existing folder on this Mac. */
 export type StartFolder = string | undefined
@@ -28,6 +30,10 @@ export type StartServer = {
   sshTarget?: string
   sshUser?: string
   sshState?: string
+  /** Why the SSH machine can't connect right now, in the server's words. */
+  sshError?: string
+  /** The key file it connects with; when it can't, the person can choose it again (#6304). */
+  sshKeyFile?: string
 }
 
 export function StartPage({ mode, place, projectId, projectFolder, canChooseFolder, servers = [], submitting = false, error, onSend, onImportChat, onBringInSetup, setupResults }: {
@@ -55,6 +61,18 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const [text, setText] = useState('')
   const [sheet, setSheet] = useState(false)
   const [connectSSHOpen, setConnectSSHOpen] = useState(false)
+  const [keyError, setKeyError] = useState('')
+  const chooseSSHKey = async (connectionId: string) => {
+    const picked = await window.electronAPI?.pickSSHKeyFile?.().catch(() => null)
+    if (!picked) return
+    setKeyError('')
+    try {
+      await setSSHConnectionKey(connectionId, picked)
+      await useConnectedWorkStore.getState().refresh(true)
+    } catch (cause) {
+      setKeyError(cause instanceof Error ? cause.message : 'Could not use that key file.')
+    }
+  }
   const [summaryClosed, setSummaryClosed] = useState(false)
   // Required on this Mac and SSH machines (owner, 7 Dec): nothing is picked for the person.
   const [choice, setChoice] = useState<FolderChoiceValue>(null)
@@ -156,7 +174,12 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
           {(canChooseFolder || sshServers.length > 0) && <>
             <div className="mx-2 my-1 border-t border-border" />
             <p className="px-3 pb-1 pt-1 text-xs text-muted-foreground">SSH machines</p>
-            {sshServers.map(entry => <button key={entry.id} type="button" role="menuitem" disabled={!entry.online} className={`${item} disabled:opacity-50`} onClick={() => pickPlace(entry)}><Terminal className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1"><span className="block truncate">{entry.name}</span><span className={sub}>{entry.online ? (entry.sshUser && entry.sshTarget ? `${entry.sshUser} · always on over SSH` : 'Always on over SSH') : entry.sshState === 'reconnecting' ? 'Reconnecting SSH tunnel…' : 'SSH machine unreachable right now'}</span></span>{liveServer?.id === entry.id && <Check className="h-4 w-4 shrink-0" />}</button>)}
+            {sshServers.map(entry => <div key={entry.id}>
+              <button type="button" role="menuitem" disabled={!entry.online} className={`${item} disabled:opacity-50`} onClick={() => pickPlace(entry)}><Terminal className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1"><span className="block truncate">{entry.name}</span><span className={sub}>{entry.online ? (entry.sshUser && entry.sshTarget ? `${entry.sshUser} · always on over SSH` : 'Always on over SSH') : entry.sshError ? `Can't connect: ${entry.sshError}` : entry.sshState === 'reconnecting' ? 'Reconnecting SSH tunnel…' : 'SSH machine unreachable right now'}</span></span>{liveServer?.id === entry.id && <Check className="h-4 w-4 shrink-0" />}</button>
+              {/* A machine saved with a key file that moved: choose it again here (#6304). */}
+              {!entry.online && entry.sshKeyFile && window.electronAPI?.pickSSHKeyFile && <button type="button" className="mb-1 ml-9 rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted" onClick={() => void chooseSSHKey(entry.id)}>Choose key file…</button>}
+            </div>)}
+            {keyError && <p role="alert" className="px-3 pb-1 text-xs text-destructive">{keyError}</p>}
             {canChooseFolder && <button type="button" role="menuitem" className={`${item} text-primary`} onClick={() => { setMenu(false); setConnectSSHOpen(true) }}><Plus className="h-4 w-4 shrink-0" /><span className="min-w-0 flex-1">Connect SSH machine…<span className={sub}>Use a Linux machine or VPS over SSH</span></span></button>}
           </>}
           {onlineServers.length > 0 && <>

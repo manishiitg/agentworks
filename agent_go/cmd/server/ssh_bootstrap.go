@@ -39,7 +39,7 @@ type sshExistingUser struct {
 }
 
 type sshProbeResult struct {
-	Status       string `json:"status"`                // "ready", "unsupported", "auth_required", "host_key_changed", "unreachable"
+	Status       string `json:"status"`                // "ready", "unsupported", "auth_required", "host_key_changed", "unreachable", "key_permissions"
 	AuthReason   string `json:"auth_reason,omitempty"` // "host_key", "password_or_2fa"
 	Error        string `json:"error,omitempty"`
 	OS           string `json:"os,omitempty"`
@@ -61,6 +61,8 @@ type sshProbeResult struct {
 	DetectedCLIs     []string          `json:"detected_clis,omitempty"`
 	MissingDeps      []string          `json:"missing_deps,omitempty"`
 	RecommendedMode  string            `json:"recommended_mode,omitempty"` // "connect_existing", "normal_user", "root_bootstrap"
+	// HostKeys: a machine this Mac has not seen yet, with the fingerprints to show before trusting it.
+	HostKeys []sshHostKey `json:"host_keys,omitempty"`
 }
 
 const sshProbeScript = `set -u
@@ -595,7 +597,7 @@ func classifySSHProbeError(stderr string, err error) sshProbeResult {
 	}
 }
 
-func runSSHCommand(ctx context.Context, target string, port int, overrideUser string, stdin io.Reader, remoteArgs ...string) (string, string, error) {
+func runSSHCommand(ctx context.Context, ep sshEndpoint, stdin io.Reader, remoteArgs ...string) (string, string, error) {
 	sshBin := sshBinaryPath()
 	if sshBin == "" {
 		return "", "", errors.New("OpenSSH (/usr/bin/ssh) is not installed on this computer")
@@ -606,20 +608,25 @@ func runSSHCommand(ctx context.Context, target string, port int, overrideUser st
 		"-o", "StrictHostKeyChecking=yes",
 	}
 	effectiveOverride := ""
-	if overrideUser != "" && !sshTargetHasUser(target) {
-		effectiveOverride = overrideUser
+	if ep.User != "" && !sshTargetHasUser(ep.Target) {
+		effectiveOverride = ep.User
 	}
-	ctrl := sshControlSocketPath(target, port, effectiveOverride)
-	if _, statErr := os.Stat(ctrl); statErr == nil {
-		args = append(args, "-o", "ControlPath="+ctrl, "-o", "ControlMaster=auto")
+	if ep.NoControl {
+		args = append(args, "-o", "ControlPath=none")
+	} else {
+		ctrl := sshControlSocketPath(ep.Target, ep.Port, effectiveOverride)
+		if _, statErr := os.Stat(ctrl); statErr == nil {
+			args = append(args, "-o", "ControlPath="+ctrl, "-o", "ControlMaster=auto")
+		}
 	}
-	if port > 0 {
-		args = append(args, "-p", strconv.Itoa(port))
+	if ep.Port > 0 {
+		args = append(args, "-p", strconv.Itoa(ep.Port))
 	}
 	if effectiveOverride != "" {
 		args = append(args, "-l", effectiveOverride)
 	}
-	args = append(args, "--", strings.TrimSpace(target), sshRemoteCommand(remoteArgs))
+	args = append(args, sshIdentityArgs(ep.IdentityFile)...)
+	args = append(args, "--", strings.TrimSpace(ep.Target), sshRemoteCommand(remoteArgs))
 
 	cmd := exec.CommandContext(ctx, sshBin, args...)
 	cmd.Stdin = stdin
@@ -669,17 +676,21 @@ func sanitizeSSHDisplayName(name, fallback string) string {
 	return strings.TrimSpace(fallback)
 }
 
-func probeSSHHost(ctx context.Context, target string, port int, overrideUser string) sshProbeResult {
-	stdout, stderr, err := runSSHCommand(ctx, target, port, overrideUser, strings.NewReader(sshProbeScript), "sh", "-s")
+func probeSSHHost(ctx context.Context, ep sshEndpoint) sshProbeResult {
+	stdout, stderr, err := runSSHCommand(ctx, ep, strings.NewReader(sshProbeScript), "sh", "-s")
 	if err != nil {
 		res := classifySSHProbeError(stderr, err)
-		log.Printf("[SSH_BOOTSTRAP] event=probe_failed target=%s status=%s reason=%q", target, res.Status, res.AuthReason)
+		if res.AuthReason == "host_key" {
+			// A machine this Mac has not seen: show its fingerprint so the person can trust it with one click.
+			res.HostKeys = sshScanHostKeys(ctx, ep)
+		}
+		log.Printf("[SSH_BOOTSTRAP] event=probe_failed target=%s key_source=%s status=%s reason=%q host_keys=%d", ep.Target, ep.keySource(), res.Status, res.AuthReason, len(res.HostKeys))
 		return res
 	}
 	res := parseSSHProbeOutput(stdout)
-	res.SuggestedName = sanitizeSSHDisplayName(res.Hostname, target)
-	log.Printf("[SSH_BOOTSTRAP] event=probe_complete target=%s status=%s os=%s arch=%s uid=%d installed=%t installed_version=%q sock=%t service=%s",
-		target, res.Status, res.OS, res.GoArch, res.UID, res.Installed, res.InstalledVersion, res.SocketExists, res.ServiceMgr)
+	res.SuggestedName = sanitizeSSHDisplayName(res.Hostname, ep.Target)
+	log.Printf("[SSH_BOOTSTRAP] event=probe_complete target=%s key_source=%s status=%s os=%s arch=%s uid=%d installed=%t installed_version=%q sock=%t service=%s",
+		ep.Target, ep.keySource(), res.Status, res.OS, res.GoArch, res.UID, res.Installed, res.InstalledVersion, res.SocketExists, res.ServiceMgr)
 	return res
 }
 
@@ -688,9 +699,10 @@ func (api *StreamingAPI) handleSSHProbe(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var req struct {
-		Target    string `json:"target"`
-		Port      int    `json:"port,omitempty"`
-		LinuxUser string `json:"linux_user,omitempty"`
+		Target       string `json:"target"`
+		Port         int    `json:"port,omitempty"`
+		LinuxUser    string `json:"linux_user,omitempty"`
+		IdentityFile string `json:"identity_file,omitempty"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&req); err != nil {
 		http.Error(w, `{"error":"Enter an SSH host to check."}`, http.StatusBadRequest)
@@ -710,9 +722,19 @@ func (api *StreamingAPI) handleSSHProbe(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	identity, keyErr := resolveSSHIdentityFile(req.IdentityFile)
+	if errors.Is(keyErr, errSSHKeyTooOpen) {
+		log.Printf("[SSH_BOOTSTRAP] event=probe_refused target=%s key_source=file reason=key_too_open", strings.TrimSpace(req.Target))
+		desktopJSON(w, sshProbeResult{Status: "key_permissions", Error: keyErr.Error()})
+		return
+	} else if keyErr != nil {
+		log.Printf("[SSH_BOOTSTRAP] event=probe_refused target=%s key_source=file reason=key_unusable", strings.TrimSpace(req.Target))
+		http.Error(w, fmt.Sprintf(`{"error":%q}`, keyErr.Error()), http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	res := probeSSHHost(ctx, strings.TrimSpace(req.Target), req.Port, strings.TrimSpace(req.LinuxUser))
+	res := probeSSHHost(ctx, sshEndpoint{Target: strings.TrimSpace(req.Target), Port: req.Port, User: strings.TrimSpace(req.LinuxUser), IdentityFile: identity})
 	desktopJSON(w, res)
 }
 
@@ -732,6 +754,15 @@ type sshAuthSession struct {
 	exitCode int
 	errMsg   string
 	updated  time.Time
+	// prompt is what ssh is waiting for ("host_key", "passphrase", "password", "code"); a password sign-in can't
+	// reconnect on its own, so with keepSignedIn a key for this machine is added once it succeeds (#6304).
+	prompt       string
+	sawPassword  bool
+	keepSignedIn bool
+	identityFile string
+	addingKey    bool
+	addedKey     string
+	keyErr       string
 }
 
 var sshAuthSessions = struct {
@@ -762,11 +793,18 @@ func (api *StreamingAPI) handleSSHAuthSessionStart(w http.ResponseWriter, r *htt
 		return
 	}
 	var req struct {
-		Target string `json:"target"`
-		Port   int    `json:"port,omitempty"`
+		Target       string `json:"target"`
+		Port         int    `json:"port,omitempty"`
+		IdentityFile string `json:"identity_file,omitempty"`
+		KeepSignedIn *bool  `json:"keep_signed_in,omitempty"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
 		http.Error(w, `{"error":"Enter an SSH host."}`, http.StatusBadRequest)
+		return
+	}
+	identity, keyErr := resolveSSHIdentityFile(req.IdentityFile)
+	if keyErr != nil {
+		http.Error(w, fmt.Sprintf(`{"error":%q}`, keyErr.Error()), http.StatusBadRequest)
 		return
 	}
 	target := strings.TrimSpace(req.Target)
@@ -795,6 +833,11 @@ func (api *StreamingAPI) handleSSHAuthSessionStart(w http.ResponseWriter, r *htt
 	if req.Port > 0 {
 		args = append(args, "-p", strconv.Itoa(req.Port))
 	}
+	if identity != "" {
+		// A passphrase typed here is kept in the Mac's keychain, so the always-on connection can use the key later.
+		args = append(args, sshIdentityArgs(identity)...)
+		args = append(args, "-o", "AddKeysToAgent=yes")
+	}
 	args = append(args, "--", target, "true")
 
 	ctx, cancel := context.WithTimeout(context.Background(), sshAuthMaxDuration)
@@ -818,6 +861,9 @@ func (api *StreamingAPI) handleSSHAuthSessionStart(w http.ResponseWriter, r *htt
 		cancel:  cancel,
 		status:  "running",
 		updated: time.Now(),
+
+		keepSignedIn: req.KeepSignedIn == nil || *req.KeepSignedIn,
+		identityFile: identity,
 	}
 
 	sshAuthSessions.Lock()
@@ -825,7 +871,7 @@ func (api *StreamingAPI) handleSSHAuthSessionStart(w http.ResponseWriter, r *htt
 	sshAuthSessions.m[sess.id] = sess
 	sshAuthSessions.Unlock()
 
-	log.Printf("[SSH_BOOTSTRAP] event=auth_pty_started session=%s target=%s", sess.id, target)
+	log.Printf("[SSH_BOOTSTRAP] event=auth_pty_started session=%s target=%s key_source=%s keep_signed_in=%t", sess.id, target, (sshEndpoint{IdentityFile: identity}).keySource(), sess.keepSignedIn)
 
 	go func() {
 		defer recoverDetachedGoroutine("ssh_auth_pty_read", sess.id)
@@ -846,6 +892,10 @@ func (api *StreamingAPI) handleSSHAuthSessionStart(w http.ResponseWriter, r *htt
 					sess.output.Write(buf[:n])
 				}
 				sess.updated = time.Now()
+				if prompt := sshAuthPrompt(sess.output.String()); prompt != "" && prompt != sess.prompt {
+					sess.prompt = prompt
+					sess.sawPassword = sess.sawPassword || prompt == "password"
+				}
 				sess.mu.Unlock()
 			}
 			if rerr != nil {
@@ -856,7 +906,26 @@ func (api *StreamingAPI) handleSSHAuthSessionStart(w http.ResponseWriter, r *htt
 		_ = ptmx.Close()
 		cancel()
 		sess.mu.Lock()
+		addKey := waitErr == nil && sess.sawPassword && sess.keepSignedIn
+		sess.addingKey = addKey
+		sess.mu.Unlock()
+		addedKey, keyErr := "", ""
+		if addKey {
+			// Over the sign-in that just succeeded (its shared connection stays open for 10 minutes).
+			keyCtx, keyCancel := context.WithTimeout(context.Background(), 60*time.Second)
+			path, err := addSSHKeyForMachine(keyCtx, sshEndpoint{Target: target, Port: req.Port})
+			keyCancel()
+			if err != nil {
+				keyErr = err.Error()
+			} else {
+				addedKey = path
+			}
+			log.Printf("[SSH_BOOTSTRAP] event=key_added session=%s target=%s ok=%t key=%q reason=%q", sess.id, target, err == nil, filepath.Base(path), keyErr)
+		}
+		sess.mu.Lock()
 		sess.updated = time.Now()
+		sess.addingKey = false
+		sess.addedKey, sess.keyErr = addedKey, keyErr
 		if waitErr == nil {
 			sess.status = "done"
 			sess.exitCode = 0
@@ -868,9 +937,9 @@ func (api *StreamingAPI) handleSSHAuthSessionStart(w http.ResponseWriter, r *htt
 			}
 			sess.errMsg = summarizeSSHStderr(sess.output.String(), waitErr)
 		}
-		status := sess.status
+		status, prompt := sess.status, sess.prompt
 		sess.mu.Unlock()
-		log.Printf("[SSH_BOOTSTRAP] event=auth_pty_finished session=%s target=%s status=%s", sess.id, target, status)
+		log.Printf("[SSH_BOOTSTRAP] event=auth_pty_finished session=%s target=%s status=%s last_prompt=%s password=%t key_added=%t", sess.id, target, status, prompt, addKey, addedKey != "")
 	}()
 
 	desktopJSON(w, map[string]any{"id": sess.id, "status": "running"})
@@ -901,11 +970,17 @@ func (api *StreamingAPI) handleSSHAuthSession(w http.ResponseWriter, r *http.Req
 	}
 	sess.mu.Lock()
 	out := map[string]any{
-		"id":        sess.id,
-		"status":    sess.status,
-		"output":    sess.output.String(),
-		"exit_code": sess.exitCode,
-		"error":     sess.errMsg,
+		"id":             sess.id,
+		"status":         sess.status,
+		"output":         sess.output.String(),
+		"exit_code":      sess.exitCode,
+		"error":          sess.errMsg,
+		"prompt":         sess.prompt,
+		"keep_signed_in": sess.keepSignedIn,
+		"adding_key":     sess.addingKey,
+		"identity_file":  firstNonEmptyTrimmed(sess.addedKey, sess.identityFile),
+		"key_added":      sess.addedKey != "",
+		"key_error":      sess.keyErr,
 	}
 	sess.mu.Unlock()
 	desktopJSON(w, out)
@@ -926,6 +1001,8 @@ func (api *StreamingAPI) handleSSHAuthSessionInput(w http.ResponseWriter, r *htt
 	}
 	var req struct {
 		Input string `json:"input"`
+		// KeepSignedIn: the "Stay connected without the password" box, sent with each answer.
+		KeepSignedIn *bool `json:"keep_signed_in,omitempty"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil {
 		http.Error(w, `{"error":"Invalid input."}`, http.StatusBadRequest)
@@ -935,6 +1012,9 @@ func (api *StreamingAPI) handleSSHAuthSessionInput(w http.ResponseWriter, r *htt
 	sess.mu.Lock()
 	running := sess.status == "running"
 	ptmx := sess.ptmx
+	if req.KeepSignedIn != nil {
+		sess.keepSignedIn = *req.KeepSignedIn
+	}
 	sess.mu.Unlock()
 	if !running || ptmx == nil {
 		http.Error(w, `{"error":"SSH sign-in session has already finished."}`, http.StatusConflict)
@@ -956,6 +1036,8 @@ type sshBootstrapRequest struct {
 	RootMode    string `json:"root_mode,omitempty"`    // "create_user" | "use_existing"
 	LinuxUser   string `json:"linux_user,omitempty"`   // default "agentworks" when root
 	InstallDeps *bool  `json:"install_deps,omitempty"` // default true when root
+	// IdentityFile: the key file for this machine (chosen, or made after a password sign-in), saved on the connection.
+	IdentityFile string `json:"identity_file,omitempty"`
 }
 
 type sshBootstrapStep struct {
@@ -1092,6 +1174,12 @@ func (api *StreamingAPI) handleSSHBootstrapStart(w http.ResponseWriter, r *http.
 		http.Error(w, `{"error":"Invalid root setup mode."}`, http.StatusBadRequest)
 		return
 	}
+	identity, keyErr := resolveSSHIdentityFile(req.IdentityFile)
+	if keyErr != nil {
+		http.Error(w, fmt.Sprintf(`{"error":%q}`, keyErr.Error()), http.StatusBadRequest)
+		return
+	}
+	req.IdentityFile = identity
 
 	owner := GetUserFromContext(r.Context()).UserID
 	job := &sshBootstrapJob{
@@ -1205,7 +1293,7 @@ func sshInstallAction(installed bool, installedVersion, want string) string {
 }
 
 // installLinuxRemoteBundle installs b on the machine and records its version there.
-func installLinuxRemoteBundle(ctx context.Context, target string, port int, overrideUser string, b linuxRemoteBundle) error {
+func installLinuxRemoteBundle(ctx context.Context, ep sshEndpoint, b linuxRemoteBundle) error {
 	var stderr string
 	var err error
 	if b.LocalTar != "" {
@@ -1215,9 +1303,9 @@ func installLinuxRemoteBundle(ctx context.Context, target string, port int, over
 		}
 		defer f.Close()
 		// The archive comes on stdin, so the script goes as sh -c's argument.
-		_, stderr, err = runSSHCommand(ctx, target, port, overrideUser, f, "sh", "-c", sshNormalInstallScript, "sh", "stdin", "", "", b.TarName, b.Version)
+		_, stderr, err = runSSHCommand(ctx, ep, f, "sh", "-c", sshNormalInstallScript, "sh", "stdin", "", "", b.TarName, b.Version)
 	} else {
-		_, stderr, err = runSSHCommand(ctx, target, port, overrideUser, strings.NewReader(sshNormalInstallScript), "sh", "-s", "--", "url", b.TarURL, b.SumsURL, b.TarName, b.Version)
+		_, stderr, err = runSSHCommand(ctx, ep, strings.NewReader(sshNormalInstallScript), "sh", "-s", "--", "url", b.TarURL, b.SumsURL, b.TarName, b.Version)
 	}
 	if err != nil {
 		return errors.New(summarizeSSHStderr(stderr, err))
@@ -1233,12 +1321,12 @@ type linuxRemoteService struct {
 
 // startLinuxRemoteService writes the machine's env and start script and makes sure the service runs; restart starts
 // it again on a newly installed bundle.
-func startLinuxRemoteService(ctx context.Context, target string, port int, overrideUser string, restart bool) (linuxRemoteService, error) {
+func startLinuxRemoteService(ctx context.Context, ep sshEndpoint, restart bool) (linuxRemoteService, error) {
 	flag := "0"
 	if restart {
 		flag = "1"
 	}
-	stdout, stderr, err := runSSHCommand(ctx, target, port, overrideUser, strings.NewReader(sshNormalConfigureAndStartScript), "sh", "-s", "--", flag)
+	stdout, stderr, err := runSSHCommand(ctx, ep, strings.NewReader(sshNormalConfigureAndStartScript), "sh", "-s", "--", flag)
 	if err != nil {
 		return linuxRemoteService{}, errors.New(summarizeSSHStderr(stderr, err))
 	}
@@ -1268,8 +1356,8 @@ var sshVersionChecked sync.Map
 // updating the Mac app updates the machine too. A machine that can't be checked or updated keeps running its
 // current version; the reason is logged.
 func upgradeSSHMachineIfOutdated(ctx context.Context, connID string, cfg desktopSSHConfig) {
-	user := sshEffectiveOverrideUser(cfg)
-	probe := probeSSHHost(ctx, cfg.Target, cfg.Port, user)
+	ep := cfg.endpoint()
+	probe := probeSSHHost(ctx, ep)
 	if probe.Status != "ready" || probe.IsRoot || !probe.Installed {
 		log.Printf("[SSH_UPGRADE] event=skipped connection=%s reason=probe_%s installed=%t root=%t", connID, firstNonEmptyTrimmed(probe.Status, "failed"), probe.Installed, probe.IsRoot)
 		return
@@ -1285,11 +1373,11 @@ func upgradeSSHMachineIfOutdated(ctx context.Context, connID string, cfg desktop
 		sshVersionChecked.Store(connID, bundle.Version)
 		return
 	}
-	if err := installLinuxRemoteBundle(ctx, cfg.Target, cfg.Port, user, bundle); err != nil {
+	if err := installLinuxRemoteBundle(ctx, ep, bundle); err != nil {
 		log.Printf("[SSH_UPGRADE] event=failed connection=%s step=install want_version=%q reason=%q", connID, bundle.Version, err.Error())
 		return
 	}
-	svc, err := startLinuxRemoteService(ctx, cfg.Target, cfg.Port, user, true)
+	svc, err := startLinuxRemoteService(ctx, ep, true)
 	if err != nil {
 		log.Printf("[SSH_UPGRADE] event=failed connection=%s step=service want_version=%q reason=%q", connID, bundle.Version, err.Error())
 		return
@@ -1316,7 +1404,8 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	defer cancel()
 
 	// 1. Probe target.
-	probe := probeSSHHost(ctx, req.Target, req.Port, "")
+	ep := sshEndpoint{Target: req.Target, Port: req.Port, IdentityFile: req.IdentityFile}
+	probe := probeSSHHost(ctx, ep)
 	if probe.Status != "ready" {
 		msg := probe.Error
 		if msg == "" {
@@ -1353,7 +1442,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		if req.InstallDeps != nil && !*req.InstallDeps {
 			installDeps = "0"
 		}
-		_, stderr, err := runSSHCommand(ctx, req.Target, req.Port, "", strings.NewReader(sshRootBootstrapScript), "sh", "-s", "--", targetUser, mode, installDeps)
+		_, stderr, err := runSSHCommand(ctx, ep, strings.NewReader(sshRootBootstrapScript), "sh", "-s", "--", targetUser, mode, installDeps)
 		if err != nil {
 			msg := summarizeSSHStderr(stderr, err)
 			log.Printf("[SSH_BOOTSTRAP] event=root_handoff_failed job=%s target=%s linux_user=%s reason=%q", job.ID, req.Target, targetUser, msg)
@@ -1362,7 +1451,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		}
 
 		finalTarget, overrideUser = targetForHandoffUser(req.Target, targetUser)
-		handoffProbe := probeSSHHost(ctx, finalTarget, req.Port, overrideUser)
+		handoffProbe := probeSSHHost(ctx, sshEndpoint{Target: finalTarget, Port: req.Port, User: overrideUser, IdentityFile: req.IdentityFile})
 		if handoffProbe.Status != "ready" || handoffProbe.IsRoot {
 			msg := handoffProbe.Error
 			if handoffProbe.IsRoot {
@@ -1389,7 +1478,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	// 3. Path A: install the Linux bundle that matches this Mac app, or upgrade an older one.
 	bundle, bundleErr := linuxRemoteBundleFor(probe.GoArch)
 	if bundleErr != nil {
-		log.Printf("[SSH_BOOTSTRAP] event=install_refused job=%s target=%s reason=no_matching_bundle", job.ID, finalTarget)
+		log.Printf("[SSH_BOOTSTRAP] event=install_refused job=%s target=%s reason=no_matching_bundle app_version=%q bundle_dir_set=%t", job.ID, finalTarget, strings.TrimSpace(os.Getenv("AGENTWORKS_APP_VERSION")), strings.TrimSpace(os.Getenv("AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR")) != "")
 		job.fail("install", bundleErr.Error())
 		return
 	}
@@ -1400,7 +1489,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		job.setStep("install", "skipped", "Up to date (AgentWorks "+bundle.Version+")")
 	} else {
 		job.setStep("install", "running", fmt.Sprintf("Installing AgentWorks %s for Linux %s", bundle.Version, probe.GoArch))
-		if err := installLinuxRemoteBundle(ctx, finalTarget, req.Port, overrideUser, bundle); err != nil {
+		if err := installLinuxRemoteBundle(ctx, sshEndpoint{Target: finalTarget, Port: req.Port, User: overrideUser, IdentityFile: req.IdentityFile}, bundle); err != nil {
 			log.Printf("[SSH_BOOTSTRAP] event=install_failed job=%s target=%s want_version=%q reason=%q", job.ID, finalTarget, bundle.Version, err.Error())
 			job.fail("install", err.Error())
 			return
@@ -1415,7 +1504,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 
 	// 4. Configure env + start always-on service (systemd --user with linger, else tmux).
 	job.setStep("service", "running", "Starting background service")
-	svc, err := startLinuxRemoteService(ctx, finalTarget, req.Port, overrideUser, action != "keep")
+	svc, err := startLinuxRemoteService(ctx, sshEndpoint{Target: finalTarget, Port: req.Port, User: overrideUser, IdentityFile: req.IdentityFile}, action != "keep")
 	if err != nil {
 		log.Printf("[SSH_BOOTSTRAP] event=service_start_failed job=%s target=%s reason=%q", job.ID, finalTarget, err.Error())
 		job.fail("service", err.Error())
@@ -1452,6 +1541,8 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 			RemoteSock: remoteSock,
 			RemoteArch: probe.GoArch,
 			ServiceMgr: serviceMgr,
+
+			IdentityFile: req.IdentityFile,
 		},
 	}
 
@@ -1502,7 +1593,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 
 	invalidateDesktopProxyCache(job.Owner, conn.ID)
 	clearDesktopProxyUnreachable(conn.ID)
-	log.Printf("[SSH_BOOTSTRAP] event=job_complete job=%s connection=%s target=%s user=%s service=%s", job.ID, conn.ID, finalTarget, probe.User, serviceMgr)
+	log.Printf("[SSH_BOOTSTRAP] event=job_complete job=%s connection=%s target=%s user=%s service=%s key_source=%s", job.ID, conn.ID, finalTarget, probe.User, serviceMgr, ep.keySource())
 	job.setStep("tunnel", "done", "Connected over private Unix socket")
 	job.complete(conn)
 }

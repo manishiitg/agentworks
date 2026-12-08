@@ -66,6 +66,16 @@ func TestBuildSSHTunnelArgsAndID(t *testing.T) {
 	if slices.Contains(argsWithUser, "-l") {
 		t.Errorf("argsWithUser %v should not contain -l when target already specifies user@", argsWithUser)
 	}
+	if slices.Contains(argsWithUser, "-i") {
+		t.Errorf("without a chosen key file ssh uses the Mac's usual keys: %v", argsWithUser)
+	}
+
+	// #6304: a machine saved with a key file reconnects with exactly that key, before the target.
+	withKey := buildSSHTunnelArgs(desktopSSHConfig{Target: "ubuntu@example.com", IdentityFile: "/Users/owner/keys/server.pem"}, localSock, "")
+	keyAt, targetAt := slices.Index(withKey, "-i"), slices.Index(withKey, "--")
+	if keyAt < 0 || withKey[keyAt+1] != "/Users/owner/keys/server.pem" || !slices.Contains(withKey, "IdentitiesOnly=yes") || keyAt > targetAt {
+		t.Fatalf("tunnel must use the saved key file: %v", withKey)
+	}
 }
 
 func TestSSHControlSocketPathIncludesUser(t *testing.T) {
