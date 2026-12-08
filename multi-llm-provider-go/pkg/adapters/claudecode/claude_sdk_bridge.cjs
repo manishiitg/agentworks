@@ -368,7 +368,11 @@ async function main() {
     // that names the reason instead of stderr alone.
     cwd: process.cwd(), // An action Auto-review could not check is refused, not run; the reply stands and the host adds a note,
     // instead of SDK 0.3.337's failed turn and thrown query that would end a kept session.
-    env: { ...process.env, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1', CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1' },
+    env: { ...process.env, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1', CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1', CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG: '1' },
+    // Where auto mode's safety check is not available, the action comes to canUseTool instead of being refused
+    // (SDK 0.3.339). The host never allows on its own: a command or file change goes to the person as an approval
+    // card, anything else, or an unattended turn, is denied. One answer covers that one action.
+    askWhenAutoModeCannotCheck: true,
     includePartialMessages: true,
     // A host-authorized later turn may select bypass; current permissionMode still governs every call.
     allowDangerouslySkipPermissions: true,
@@ -508,7 +512,9 @@ async function main() {
     const response = new Promise(resolve => permissions.set(id, resolve));
     context.signal.addEventListener('abort', abort, { once: true });
     // Claude's own "always allow" rule for this request, offered as a choice; the host scopes it to this chat.
-    emit({ type: 'sdk_permission', request_id: id, tool_name: tool, input: toolInput, ...(context.suggestions?.length ? { suggestions: context.suggestions } : {}) });
+    // An action auto mode could not check is approved once: never offer its "always allow" rule.
+    const suggestions = context.autoModeUnchecked || context.suppressAlwaysAllowRule ? [] : context.suggestions || [];
+    emit({ type: 'sdk_permission', request_id: id, tool_name: tool, input: toolInput, ...(context.autoModeUnchecked ? { auto_mode_unchecked: true } : {}), ...(suggestions.length ? { suggestions } : {}) });
     try { return planApproval(tool, await response); }
     finally { context.signal.removeEventListener('abort', abort); permissions.delete(id); }
   };

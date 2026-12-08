@@ -1270,6 +1270,9 @@ func claudePromptSuggestionEnvArgs() []string {
 		// takes over the input box; its documented off switch keeps it from
 		// ever appearing in an unattended session.
 		"-e", "CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY=1",
+		// Claude Code 2.1.339 stops before continuing a conversation on another account; switching a chat's
+		// Claude account in AgentWorks is the person's choice, so a terminal chat must not wait on that question.
+		"-e", "CLAUDE_CODE_DISABLE_ACCOUNT_DIALOG=1",
 		"-e", EnvClaudeMCPToolIdleTimeout + "=" + strconv.FormatInt(mcpToolIdleTimeoutMS, 10),
 		// Keep the classic renderer. Claude Code's fullscreen renderer (the
 		// default on recent builds) draws inside the alternate screen, which

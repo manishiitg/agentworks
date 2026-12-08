@@ -91,7 +91,7 @@ sys.exit(0 if hashlib.sha512(pathlib.Path(path).read_bytes()).hexdigest()==expec
         for name in ('claude', 'codex', 'cursor-agent', 'pi', 'muse', 'agy'):
             self.assertTrue((self.prefix/'bin'/name).is_file(), name)
         calls = (self.root/'npm-calls').read_text().splitlines()
-        for package in ('@anthropic-ai/claude-code@latest', '@openai/codex@latest', '@earendil-works/pi-coding-agent@latest', 'agent-browser@latest', '@anthropic-ai/claude-agent-sdk@0.3.337', f'@cursor/sdk@{CURSOR_SDK}'):
+        for package in ('@anthropic-ai/claude-code@latest', '@openai/codex@latest', '@earendil-works/pi-coding-agent@latest', 'agent-browser@latest', '@anthropic-ai/claude-agent-sdk@0.3.339', f'@cursor/sdk@{CURSOR_SDK}'):
             self.assertEqual(sum(package in call for call in calls), 1)
         self.assertEqual((self.root/'curl-calls').read_text().count('https://cursor.com/install'), 1)
         self.assertFalse((self.home/'.gemini/antigravity-cli/settings.json').exists())
