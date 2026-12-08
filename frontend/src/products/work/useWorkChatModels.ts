@@ -1,12 +1,29 @@
 import { useEffect, useMemo } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { create } from 'zustand'
 import { agentApi } from '../../services/api'
 import type { AgentProfileEffectiveChatModel, PresetLLMConfig } from '../../services/api-types'
+import type { ProviderConnection, ProviderManifestEntry } from '../../services/llm-config-api'
+import type { AgentProfileProviderOption } from '../../utils/agentProfileCapabilities'
 import { chatModelChangedEvent, useChatStore } from '../../stores/useChatStore'
 import { belongsToWorkProject } from './workTabs'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
+
+export type MacProjectModelSources = {
+  options: AgentProfileProviderOption[]
+  accounts: ProviderConnection[]
+  providerManifest: ProviderManifestEntry[]
+}
+
+export const useMacProjectModelSourcesStore = create<{
+  byProject: Record<string, MacProjectModelSources>
+  setForProject: (projectId: string, sources: MacProjectModelSources) => void
+}>(set => ({
+  byProject: {},
+  setForProject: (projectId, sources) => set(state => ({ byProject: { ...state.byProject, [projectId]: sources } })),
+}))
 
 export const workChatModelsQueryKey = (profileId: string, projectId: string) => ['project-chat-models', profileId, projectId] as const
 
@@ -16,7 +33,7 @@ export function applyWorkChatModels(profileId: string, projectId: string, models
   const store = useChatStore.getState()
   for (const tab of Object.values(store.chatTabs)) {
     const key = tab.metadata?.agentProfileConversationKey
-    if (!belongsToWorkProject(tab, projectId) || tab.metadata?.agentProfileId !== profileId || !key || key.startsWith(`${projectId}:chat:agent-`) || tab.metadata?.isViewOnly || tab.metadata?.agentProfileChatLocation === 'mac') continue
+    if (!belongsToWorkProject(tab, projectId) || tab.metadata?.agentProfileId !== profileId || !key || key.startsWith(`${projectId}:chat:agent-`) || tab.metadata?.isViewOnly) continue
     const model = models.find(item => item.conversation_key === key)
     if (!model) continue
     if (model.error) {
@@ -96,7 +113,16 @@ export function useWorkChatModels(profileId: string, projectId: string | undefin
   const tabModels = useChatStore(state => Object.values(state.chatTabs).filter(tab => projectId && belongsToWorkProject(tab, projectId))
     .map(tab => `${tab.tabId}=${tab.metadata?.agentProfileEngine}/${tab.metadata?.agentProfileModelID}/${tab.metadata?.agentProfileReasoningEffort}/${tab.metadata?.agentProfileConnectionID}`).sort().join('|'))
   useEffect(() => {
-    if (projectId && models.data && isChatIdentityCurrent(identity)) applyWorkChatModels(profileId, projectId, models.data.effective_chat_models, models.data.can_open_models)
+    if (projectId && models.data && isChatIdentityCurrent(identity)) {
+      if (models.data.mac_models) {
+        useMacProjectModelSourcesStore.getState().setForProject(projectId, {
+          options: Array.isArray(models.data.mac_models.options) ? models.data.mac_models.options as AgentProfileProviderOption[] : [],
+          accounts: Array.isArray(models.data.mac_models.accounts) ? models.data.mac_models.accounts as ProviderConnection[] : [],
+          providerManifest: Array.isArray(models.data.mac_models.provider_manifest) ? models.data.mac_models.provider_manifest as ProviderManifestEntry[] : [],
+        })
+      }
+      applyWorkChatModels(profileId, projectId, models.data.effective_chat_models, models.data.can_open_models)
+    }
   }, [profileId, projectId, models.data, tabKeys, tabModels, identity])
   const onlineModelsStamp = onlineModels.map(q => q.dataUpdatedAt).join('|')
   useEffect(() => {

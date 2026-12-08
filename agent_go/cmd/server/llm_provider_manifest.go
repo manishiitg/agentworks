@@ -473,6 +473,11 @@ func (api *StreamingAPI) handleGetProviderModels(w http.ResponseWriter, r *http.
 		http.Error(w, "provider is required", http.StatusBadRequest)
 		return
 	}
+	if macProject := strings.TrimSpace(r.URL.Query().Get("mac_project")); macProject != "" {
+		if api.routeCrewMacProviderModels(w, r, provider, macProject) {
+			return
+		}
+	}
 
 	if _, listed := accountModelListers[provider]; listed && r.URL.Query().Get("latest") == "true" {
 		api.handleAccountModelPicker(w, r, provider)

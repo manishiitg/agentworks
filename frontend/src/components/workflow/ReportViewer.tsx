@@ -65,14 +65,16 @@ interface ReportViewProps {
   workspaceName?: string
   otherWorkspaces?: { workspace_path: string; name: string }[]
   onOpenWorkspace?: (workspacePath: string) => void
+  /** When set, stream report files from the owner's paired Mac project (#6517). */
+  macProject?: string
 }
 
 const normalizeSource = normalizeReportSource
 
-async function readWorkspaceText(workspacePath: string, path: string): Promise<string | null> {
+async function readWorkspaceText(workspacePath: string, path: string, macProject?: string): Promise<string | null> {
   try {
     const response = await api.get<string>('/api/workflow/report-preview/file', {
-      params: { workspace: workspacePath, path },
+      params: { workspace: workspacePath, path, ...(macProject ? { mac_project: macProject } : {}) },
       responseType: 'text',
     })
     return typeof response.data === 'string' ? response.data : null
@@ -91,11 +93,11 @@ function reportRunError(error: unknown): string {
   return error instanceof Error ? error.message : 'Script failed.'
 }
 
-function useReportDataApi(workspacePath: string): ReportDataApi {
+function useReportDataApi(workspacePath: string, macProject?: string): ReportDataApi {
   return useMemo(() => {
     const getText = async (path: string): Promise<string | null> => {
       const allowed = allowedReportPath(path)
-      return allowed ? readWorkspaceText(workspacePath, allowed) : null
+      return allowed ? readWorkspaceText(workspacePath, allowed, macProject) : null
     }
     const renderMarkdown = (markdown: string): string => renderReportMarkdown(markdown)
     const mediaUrl = async (allowedPath: string): Promise<string> => {
@@ -159,7 +161,7 @@ function useReportDataApi(workspacePath: string): ReportDataApi {
         }
         try {
           const response = await api.get('/api/workflow/report-preview/file', {
-            params: { workspace: workspacePath, path: allowed }, responseType: 'blob', headers: { Accept: 'application/octet-stream' }, transformResponse: [(data) => data],
+            params: { workspace: workspacePath, path: allowed, ...(macProject ? { mac_project: macProject } : {}) }, responseType: 'blob', headers: { Accept: 'application/octet-stream' }, transformResponse: [(data) => data],
           })
           const blob = response.data instanceof Blob ? response.data : new Blob([response.data])
           return URL.createObjectURL(blob)
@@ -190,12 +192,18 @@ function useReportDataApi(workspacePath: string): ReportDataApi {
         }
       },
     }
-  }, [workspacePath])
+  }, [workspacePath, macProject])
 }
 
-async function loadReportDocument(workspacePath: string, documentPath = 'db/reports/index.html', publishedView = false): Promise<ReportDocument | null> {
+async function loadReportDocument(workspacePath: string, documentPath = 'db/reports/index.html', publishedView = false, macProject?: string): Promise<ReportDocument | null> {
   let allowedDocumentPath = allowedReportPath(documentPath)
   if (!allowedDocumentPath) return null
+  if (macProject) {
+    const html = await readWorkspaceText(normalizeSource(workspacePath), allowedDocumentPath, macProject)
+    if (html == null) return null
+    const title = html.match(/<title[^>]*>\s*([^<]+?)\s*<\/title>/i)?.[1]?.trim()
+    return { path: `${normalizeSource(workspacePath)}/${allowedDocumentPath}`, html, label: title || 'Dashboard' }
+  }
   let published: ReportDocument['published']
   let liveHTML: string | undefined
   // An explicit immutable revision is resolved by the server, including its
@@ -229,7 +237,7 @@ async function loadReportDocument(workspacePath: string, documentPath = 'db/repo
   return { path, html, label: title || 'Dashboard', published }
 }
 
-function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, emptyDescription, emptyAction, hideToolbar = false, headerActions, publishedView = false, workspaceName, otherWorkspaces, onOpenWorkspace }: ReportViewProps) {
+function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, emptyDescription, emptyAction, hideToolbar = false, headerActions, publishedView = false, workspaceName, otherWorkspaces, onOpenWorkspace, macProject }: ReportViewProps) {
   const [report, setReport] = useState<ReportDocument | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -241,7 +249,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   const reportFocus = useMemo(() => viewTarget?.view === 'report'
     ? { value: viewTarget.target, token: viewTarget.token }
     : undefined, [viewTarget])
-  const dataApi = useReportDataApi(workspacePath)
+  const dataApi = useReportDataApi(workspacePath, macProject)
   const selectedDocumentPath = useSelectedReportDocument(workspacePath, documentPath)
 
   const refresh = useCallback(() => setRefreshNonce(value => value + 1), [])
@@ -265,12 +273,12 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
       // project defaults are ready before looking for a legacy index.html.
       let path = selectedDocumentPath
       let documents: ReportDocumentCatalog | undefined
-      if (!documentPath) {
+      if (!documentPath && !macProject) {
         documents = await loadReportDocumentCatalog(workspacePath)
         if (cancelled) return null
         if (documents.documents.length && !documents.documents.some(document => document.path === path)) path = documents.defaultPath
       }
-      const next = await loadReportDocument(workspacePath, path, publishedView)
+      const next = await loadReportDocument(workspacePath, path, publishedView, macProject)
       if (cancelled) return null
       setCatalog(documents ? { ...documents, workspacePath, activePath: path } : null)
       const named = documents?.documents.find(document => document.path === path)
@@ -283,7 +291,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
       if (!cancelled) setError(reason instanceof Error ? reason.message : 'Failed to load report.')
     }).finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
-  }, [refreshNonce, selectedDocumentPath, workspacePath, publishedView, documentPath])
+  }, [refreshNonce, selectedDocumentPath, workspacePath, publishedView, documentPath, macProject])
 
   useEffect(() => {
     debugReportView('mounted', { workspacePath })

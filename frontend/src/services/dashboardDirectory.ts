@@ -67,3 +67,29 @@ export function dashboardWorkspaceLink(href: string): { workspace: string; docum
     return { workspace, document: url.searchParams.get('document') || 'db/reports/index.html' }
   } catch { return null }
 }
+
+const MAC_LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]'])
+
+/** Rewrites a dashboard or artifact link inside a Mac-relayed chat (including Mac localhost URLs)
+ * to a same-origin route carrying `mac_project` so mobile/web can stream it from the owner's Mac (#6517). */
+export function macRelayedDashboardLink(href: string, macProjectId?: string): { path: string; isLocalHost: boolean } | null {
+  const project = macProjectId?.trim()
+  if (!project) return null
+  try {
+    const url = new URL(href, window.location.href)
+    const isLocalHost = MAC_LOCAL_HOSTS.has(url.hostname) && url.origin !== window.location.origin
+    const isSameOrigin = url.origin === window.location.origin
+    if (!isLocalHost && !isSameOrigin) return null
+    if (/^\/d\/[2-9a-hj-km-np-z]{10}$/.test(url.pathname)) {
+      const params = new URLSearchParams(url.search)
+      params.set('mac_project', project)
+      return { path: `${url.pathname}?${params.toString()}${url.hash}`, isLocalHost }
+    }
+    if (url.pathname === '/report' && url.searchParams.has('path')) {
+      const params = new URLSearchParams(url.search)
+      params.set('mac_project', project)
+      return { path: `/report?${params.toString()}${url.hash}`, isLocalHost }
+    }
+    return null
+  } catch { return null }
+}

@@ -547,6 +547,9 @@ func (api *StreamingAPI) handleAgentProfileChatModels(w http.ResponseWriter, r *
 		writeAgentProfileJSON(w, http.StatusOK, response)
 		return
 	}
+	if mux.Vars(r)["id"] == crewProfileID && projectID != "" && api.routeCrewMacChatModels(w, r, projectID, input) {
+		return
+	}
 	// Phase timings: a reasoning change on server C took 14 s with no log of where (PLAT-872-76).
 	started := time.Now()
 	userID, slot, ok := api.agentProfileConversationSlot(w, r, projectID)

@@ -74,6 +74,11 @@ func (api *StreamingAPI) handleDashboardByCode(w http.ResponseWriter, r *http.Re
 		})
 		return
 	}
+	if macProject := strings.TrimSpace(r.URL.Query().Get("mac_project")); macProject != "" {
+		if api.routeCrewMacDashboardByCode(w, r, code, macProject) {
+			return
+		}
+	}
 	log.Printf("[DASHBOARD_LINK] event=refused code=%s user=%s reason=unknown_code", code, claims.UserID)
 	externalError(w, 404, "not_found", "dashboard unavailable")
 }

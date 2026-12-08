@@ -236,6 +236,11 @@ func (api *StreamingAPI) reportPreviewWorkspaceClient(ctx context.Context, claim
 // Streams the file's bytes with a content type from its extension, so the
 // preview page can fetch text and also point <img src> straight at it.
 func (api *StreamingAPI) handleReportPreviewFile(w http.ResponseWriter, r *http.Request) {
+	if macProject := strings.TrimSpace(r.URL.Query().Get("mac_project")); macProject != "" {
+		if api.routeCrewMacReportFile(w, r, macProject) {
+			return
+		}
+	}
 	claims := GetUserFromContext(r.Context())
 	workspacePath, err := reportPreviewWorkspace(r, claims, r.URL.Query().Get("workspace"))
 	if err == nil {
