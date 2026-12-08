@@ -561,7 +561,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   </span>}
   {machineSetupOpen && sshMachine && <ModalPortal>
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget) { setMachineSetupOpen(false); void queryClient.invalidateQueries() } }}>
-      <div role="dialog" aria-label={`AI on ${sshMachine.name}`} className="w-full max-w-lg rounded-xl border border-border bg-background p-5 shadow-xl">
+      <div role="dialog" aria-label={`AI on ${sshMachine.name}`} className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-xl">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1"><h2 className="text-base font-semibold">AI on {sshMachine.name}</h2><p className="text-xs text-muted-foreground">Chats in this project run on this machine.</p></div>
           <button type="button" aria-label="Close" onClick={() => { setMachineSetupOpen(false); void queryClient.invalidateQueries() }} className="rounded-md p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>

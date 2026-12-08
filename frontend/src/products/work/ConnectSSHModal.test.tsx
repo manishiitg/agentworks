@@ -112,7 +112,7 @@ describe('Connect SSH machine (#6304)', () => {
     } finally { await done() }
   })
 
-  it('offers Sign in for every coding CLI (including Pi) and still offers Install when only Pi npx fallback is present', async () => {
+  it('hides unconfigured Pi npx fallback and shows Sign in / Install for the coding CLIs', async () => {
     api.listSSHHosts.mockResolvedValue({ hosts: [], ssh_available: true })
     api.probeSSHHost.mockResolvedValue({ status: 'ready', uid: 1000, user: 'ubuntu', go_arch: 'amd64', service_mgr: 'systemd', is_root: false, socket_exists: false, installed: false })
     const step = (status: string) => [{ id: 'tunnel', label: 'Open SSH tunnel & connect', status }]
@@ -135,8 +135,8 @@ describe('Connect SSH machine (#6304)', () => {
       await act(async () => { button(host, 'Check machine').click() })
       await act(async () => { button(host, 'Set up').click() })
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)) })
-      // Pi is shown with Sign in (all CLIs support sign-in), AND Install Claude Code / Codex / other CLIs stay offered.
-      button(host, 'Sign in')
+      // Unconfigured Pi (npx fallback) stays hidden; Install Claude Code / Codex / other CLIs stay offered.
+      expect(host.textContent).not.toContain('Installed, not signed in')
       button(host, 'Install Claude Code')
       button(host, 'Codex instead')
       button(host, 'Cursor')
