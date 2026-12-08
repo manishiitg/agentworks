@@ -3585,7 +3585,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
 
         <div className={`min-w-0 ${shouldUseFullHeightContent ? 'flex h-full flex-col' : 'min-h-full'} ${ContentRenderer ? '' : compact ? 'px-2 pb-2' : hasActiveTranscript ? 'pl-2 pr-0 pb-4' : 'pl-2 pr-1.5 pb-4'}`}>
           {/* A Crew on a Mac that is off shows what the server kept; the rest of the history is on the Mac. */}
-          {macChatOff && <p className="px-1 pt-3 text-center text-[11px] text-muted-foreground">Earlier messages are on your Mac.</p>}
+          {macChatOff && multiAgentSurface !== 'landing' && <p className="px-1 pt-3 text-center text-[11px] text-muted-foreground">Earlier messages are on your Mac.</p>}
           {/* Loading indicator for historical events */}
           {!ContentRenderer && isLoadingHistory && (
             <div className={`flex items-center justify-center ${compact ? 'py-4' : 'py-8'}`}>

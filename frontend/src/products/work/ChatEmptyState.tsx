@@ -6,6 +6,7 @@ import { CHAT_INSERT_QUOTE_EVENT, type InsertQuoteDetail } from '../../component
 import { GitFork, MessageSquare, Pencil, Sparkles } from 'lucide-react'
 import { useProjectSetupImport } from './FolderSetup'
 import { AGENT_START_OPTION_EVENT, type AgentStartOption } from './agentStartOption'
+import { useYourComputerSummary } from './YourComputerPanel'
 import { TID } from '../../testids'
 
 /** Puts a starter's request in this chat's message box, ready to finish and send. */
@@ -37,14 +38,19 @@ export function ChatEmptyState({ tabId, canImportChat = false }: { tabId?: strin
   const isDefault = tab?.metadata?.agentProfileIsDefaultAgent === true
   const own = tab?.metadata?.agentProfileTabCanWrite !== false
   const projectId = tab?.metadata?.agentProfileProjectId
+  const macOff = useYourComputerSummary(tab?.metadata?.agentProfileChatLocation === 'mac', projectId) === 'mac_off'
   const team = useTeamTab(projectId)
   const agent = own ? teamAgentForTab(team, tab?.metadata?.agentProfileConversationKey, isDefault, own) : undefined
   const shared = Boolean((team.view?.team.on || team.view?.shared_in) && agent?.in_team)
   // The project's welcome page, when it has one, replaces the line in your own new chats (owner, 25 Nov).
-  const welcome = useProjectWelcome(own ? projectId : undefined)
-  const starting = own && !isDefault && Boolean(projectId && tabId)
+  const welcome = useProjectWelcome(own && !macOff ? projectId : undefined)
+  const starting = own && !isDefault && !macOff && Boolean(projectId && tabId)
   // The project's own folder, or another folder the person picks (#6205).
   const setup = useProjectSetupImport(starting ? projectId : undefined)
+  if (macOff) return <div data-theme-surface="empty" data-testid="mac-chat-offline-empty" className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center text-sm text-muted-foreground">
+    {tab?.name && <p className="font-medium text-foreground/80">{tab.name}</p>}
+    <p>Your Mac is offline. Earlier messages will appear when it reconnects.</p>
+  </div>
   if (welcome && tabId) return <div className="flex flex-1 flex-col overflow-y-auto">
     <ProjectWelcome page={welcome} onStart={text => startInChat(tabId, text)} />
     {shared && <p className="pb-4 text-center text-xs text-muted-foreground">Shared with team · people in this project's Team can watch this agent</p>}

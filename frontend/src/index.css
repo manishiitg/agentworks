@@ -1762,6 +1762,18 @@ html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-sco
   background: hsl(var(--background));
 }
 
+/* Keep mobile inputs and the chat composer >= 16px after the appearance scale rule
+   so iOS WebKit never auto-zooms the viewport and clips the right edge on focus (#6420). */
+@media (max-width: 767px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select,
+  [data-app-main] :is(input, textarea, select),
+  html:is([data-appearance="dark"], [data-appearance="light"]) [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) [data-chat-composer] {
+    font-size: max(16px, calc(var(--app-font-size, 14px) * var(--chat-scale, 1))) !important;
+  }
+}
+
 /* Dark chat prose: soften body glare while keeping headings/bold crisp and inline tokens quiet (#5805). */
 html.dark[data-appearance="dark"] [data-chat-find-scope]:not(:where(.force-light, .force-light *, [data-report-theme], [data-report-theme] *)) .conversation-markdown :is(p, li) {
   color: hsl(var(--foreground) / 0.86) !important;

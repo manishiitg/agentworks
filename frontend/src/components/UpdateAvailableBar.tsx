@@ -102,7 +102,7 @@ export function UpdateAvailableBar() {
   }, [])
 
   if (!updated || dismissed) return null
-  if (isPhone()) return <button type="button" onClick={() => reloadWebApp('tap')} className="fixed left-1/2 top-[calc(env(safe-area-inset-top)+6px)] z-[100] -translate-x-1/2 rounded-full border border-primary/30 bg-background/95 px-3 py-1 text-xs text-foreground shadow-sm backdrop-blur">
+  if (isPhone()) return <button type="button" onClick={() => reloadWebApp('tap')} className="fixed left-1/2 top-[calc(env(safe-area-inset-top)+58px)] z-[100] -translate-x-1/2 whitespace-nowrap rounded-full border border-primary/30 bg-background/95 px-3 py-1 text-xs text-foreground shadow-sm backdrop-blur">
     Update ready · Tap to refresh
   </button>
   return (

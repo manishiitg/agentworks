@@ -94,7 +94,7 @@ export function ChatComposerForm({ product = false, className, onSubmit, aboveCa
   aboveCard?: ReactNode
   children: ReactNode
 }) {
-  return <form onSubmit={onSubmit} className={cn(product ? 'relative' : 'relative space-y-1', className)}>
+  return <form onSubmit={onSubmit} autoComplete="off" className={cn(product ? 'relative' : 'relative space-y-1', className)}>
     {aboveCard}
     <ChatComposerCard product={product}>{children}</ChatComposerCard>
   </form>
