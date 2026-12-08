@@ -67,6 +67,43 @@ type crewMacSocket struct {
 	pending             map[string]chan crewChatResult
 	dispatched          map[string]chan struct{}
 	lastSeen            time.Time
+	consecutiveTimeouts int
+	lastTimeoutAt       time.Time
+}
+
+var crewRelayDeadSocketTimeoutThreshold = 3
+
+// recordCommandTimeout tracks distinct sequential command timeout waves on a
+// relay socket (parallel calls started before the previous timeout share one
+// wave so a single busy burst never drops a healthy Mac). Once consecutive
+// timeout waves without an intervening ack reach the threshold, the half-open
+// socket is unregistered and closed so the Mac reconnects cleanly (#6375).
+func (sock *crewMacSocket) recordCommandTimeout(started time.Time) (int, bool) {
+	if sock == nil {
+		return 0, false
+	}
+	threshold := crewRelayDeadSocketTimeoutThreshold
+	if threshold <= 0 {
+		threshold = 3
+	}
+	sock.mu.Lock()
+	if !sock.lastTimeoutAt.IsZero() && started.Before(sock.lastTimeoutAt) {
+		count := sock.consecutiveTimeouts
+		sock.mu.Unlock()
+		return count, false
+	}
+	sock.consecutiveTimeouts++
+	sock.lastTimeoutAt = time.Now()
+	count := sock.consecutiveTimeouts
+	shouldClose := count >= threshold
+	sock.mu.Unlock()
+	if shouldClose {
+		sock.unregister()
+		if sock.close != nil {
+			sock.close()
+		}
+	}
+	return count, shouldClose
 }
 
 var crewMacSockets = struct {
@@ -163,6 +200,7 @@ func (api *StreamingAPI) crewRelayRegister(ctx context.Context, claims *UserClai
 	log.Printf("[CREW_RELAY] connect owner=%s device=%s mac=%q app_version=%q app=%q crews=%d", sanitizeUserIDForPath(claims.UserID), hello.DeviceID, sock.name, sock.version, sock.app, len(sock.twins))
 	sock.mu.Lock()
 	for project := range sock.twins {
+		clearCrewMacTabsBackoff(sock.owner, project)
 		publishCrewPanelChanged(project)
 	}
 	sock.mu.Unlock()
@@ -213,6 +251,7 @@ func (api *StreamingAPI) crewRelayOffer(ctx context.Context, sock *crewMacSocket
 	previous := sock.twins
 	sock.twins = twins
 	for project := range twins {
+		clearCrewMacTabsBackoff(sock.owner, project)
 		publishCrewPanelChanged(project)
 		// A Mac that starts serving a Team's Crew is online for its people, and is told who else is (crew_team_push.go).
 		if _, had := previous[project]; !had {
@@ -366,6 +405,10 @@ func (api *StreamingAPI) crewRelayHandle(ctx context.Context, sock *crewMacSocke
 		_ = sock.send(crewRelayMessage{Type: "pong"})
 		return
 	case "hello":
+		sock.mu.Lock()
+		sock.consecutiveTimeouts = 0
+		sock.lastTimeoutAt = time.Time{}
+		sock.mu.Unlock()
 		api.crewRelayOffer(ctx, sock, msg.Crews)
 		api.deliverCrewMacWaitingAll(sock)
 		return
@@ -377,6 +420,8 @@ func (api *StreamingAPI) crewRelayHandle(ctx context.Context, sock *crewMacSocke
 			return
 		}
 		sock.mu.Lock()
+		sock.consecutiveTimeouts = 0
+		sock.lastTimeoutAt = time.Time{}
 		result := sock.pending[msg.Result.ID]
 		sock.mu.Unlock()
 		if result != nil {

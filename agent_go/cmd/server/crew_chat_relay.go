@@ -194,6 +194,11 @@ func classifyCrewMacCommandError(reqCtx context.Context, owner, project, operati
 	reason := "timeout"
 	if !errors.Is(err, context.DeadlineExceeded) {
 		reason = "command_error"
+	} else if timeouts, closed := sock.recordCommandTimeout(started); closed {
+		reason = "command_timeout_dead_socket"
+		log.Printf("[CREW_CHAT_RELAY] event=command_failed owner=%s project=%s operation=%s reason=%s consecutive_timeouts=%d ms=%d err=%q",
+			safeOwner, project, operation, reason, timeouts, elapsedMS, err.Error())
+		return failure(503, crewMacOffMessage)
 	}
 	log.Printf("[CREW_CHAT_RELAY] event=command_failed owner=%s project=%s operation=%s reason=%s ms=%d err=%q",
 		safeOwner, project, operation, reason, elapsedMS, err.Error())

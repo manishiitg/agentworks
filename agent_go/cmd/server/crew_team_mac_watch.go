@@ -167,7 +167,7 @@ func readPersonMacTabsWithPair(ctx context.Context, person, project, pair string
 	// A list read before is answered at once; an online Mac is asked again in the background when it is older than
 	// 15 s. Waiting on the Mac here held every Team tab up to 20 s whenever that Mac was busy (owner, 10 Nov).
 	if v, ok := cached.(crewMacTeamTabsRead); ok {
-		if online && time.Since(v.at) >= 15*time.Second {
+		if online && time.Since(v.at) >= 15*time.Second && !crewMacTabsBackedOff(key, time.Now()) {
 			refreshPersonMacTabs(key, person, project, pair, withDefault)
 		}
 		return v.tabs, true
@@ -176,12 +176,12 @@ func readPersonMacTabsWithPair(ctx context.Context, person, project, pair string
 	// agents still waits for the Mac instead of being refused as not shared.
 	if tabs, ok := readSavedCrewMacTabs(project, person); ok {
 		crewMacTeamTabsCache.Store(key, crewMacTeamTabsRead{tabs: tabs}) // zero time: read the Mac again once it is back
-		if online {
+		if online && !crewMacTabsBackedOff(key, time.Now()) {
 			refreshPersonMacTabs(key, person, project, pair, withDefault)
 		}
 		return tabs, true
 	}
-	if !online {
+	if !online || crewMacTabsBackedOff(key, time.Now()) {
 		return nil, false
 	}
 	// Never read from this Mac: ask it now, briefly.
@@ -246,6 +246,72 @@ func pruneDeletedCrewMacAgents(project, person string, present map[string]bool) 
 
 var crewMacTabsRefreshing sync.Map // key -> true while one background read of that Mac's list runs
 
+type crewMacTabsFailure struct {
+	failures    int
+	nextRetryAt time.Time
+}
+
+var (
+	crewMacTabsFailures     sync.Map // project\x00person -> crewMacTabsFailure
+	crewMacTabsBackoffSteps = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute}
+)
+
+func crewMacTabsBackoffKey(project, person string) string {
+	return project + "\x00" + person
+}
+
+func crewMacTabsBackoffLogKey(key string) string {
+	return "crew_mac_tabs_backoff|" + key
+}
+
+func crewMacTabsBackoffDuration(failures int) time.Duration {
+	if len(crewMacTabsBackoffSteps) == 0 {
+		return 30 * time.Second
+	}
+	idx := failures - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(crewMacTabsBackoffSteps) {
+		idx = len(crewMacTabsBackoffSteps) - 1
+	}
+	return crewMacTabsBackoffSteps[idx]
+}
+
+func crewMacTabsBackedOff(key string, now time.Time) bool {
+	v, ok := crewMacTabsFailures.Load(key)
+	if !ok {
+		return false
+	}
+	return now.Before(v.(crewMacTabsFailure).nextRetryAt)
+}
+
+func noteCrewMacTabsFailure(person, project string) {
+	key := crewMacTabsBackoffKey(project, person)
+	failures := 1
+	if v, ok := crewMacTabsFailures.Load(key); ok {
+		failures = v.(crewMacTabsFailure).failures + 1
+	}
+	backoff := crewMacTabsBackoffDuration(failures)
+	crewMacTabsFailures.Store(key, crewMacTabsFailure{
+		failures:    failures,
+		nextRetryAt: time.Now().Add(backoff),
+	})
+	logOnChange(crewMacTabsBackoffLogKey(key),
+		"[CREW_MAC_TABS] event=backoff person=%s project=%s failures=%d backoff=%s",
+		sanitizeUserIDForPath(person), project, failures, backoff)
+}
+
+func clearCrewMacTabsBackoff(person, project string) {
+	key := crewMacTabsBackoffKey(project, person)
+	prev, had := crewMacTabsFailures.LoadAndDelete(key)
+	logOnChangeLast.Delete(crewMacTabsBackoffLogKey(key))
+	if had {
+		log.Printf("[CREW_MAC_TABS] event=recovered person=%s project=%s after_failures=%d",
+			sanitizeUserIDForPath(person), project, prev.(crewMacTabsFailure).failures)
+	}
+}
+
 // refreshPersonMacTabs reads a Mac's agent list again in the background, once at a time per Mac; a failed read keeps
 // the list it had (an empty answer from a busy Mac made its agents disappear from the Team tab).
 func refreshPersonMacTabs(key, person, project, pair string, withDefault bool) {
@@ -272,8 +338,10 @@ func readPersonMacTabsNow(ctx context.Context, person, project, pair string, wit
 	result := callCrewMacPair(ctx, person, project, pair, crewChatCall{Operation: "tabs", Query: map[string][]string{"team_preview": {"1"}}}, 10*time.Second)
 	var rows []AgentProfileSideChat
 	if result.Status != http.StatusOK || json.Unmarshal(result.Body, &rows) != nil {
+		noteCrewMacTabsFailure(person, project)
 		return nil, false
 	}
+	clearCrewMacTabsBackoff(person, project)
 	var usageRows []crewMacTabUsage
 	_ = json.Unmarshal(result.Body, &usageRows)
 	usage := crewMacTeamUsage{tokens: map[string][2]int64{}}
