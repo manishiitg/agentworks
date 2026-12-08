@@ -340,3 +340,46 @@ it('exposes All tools search and Terminal from the ← More submenu only when of
   window.removeEventListener('open-quick-switcher', search)
  }
 })
+
+// #6300: Give it a name on an empty local chat renames that chat in place instead of creating a second one and prompting to remove "New chat".
+it('renames the empty New chat in place when Give it a name submits locally', async () => {
+ const emptyTab = {
+  tabId: 'empty',
+  name: 'New chat',
+  sessionId: 'sess-empty',
+  metadata: { mode: 'multi-agent', agentProfileId: 'work', agentProfileProjectId: 'example', agentProfileConversationKey: 'example:chat:empty', agentProfileTabCanWrite: true },
+ }
+ const rename = vi.fn(async () => true)
+ const discard = vi.fn()
+ await act(async () => root.render(
+  <ProjectAgentTabs
+   tabs={[emptyTab as React.ComponentProps<typeof ProjectAgentTabs>['tabs'][number]]}
+   listed={[{ conversation_key: 'example:chat:empty', name: 'New chat', can_write: true, pinned: true } as React.ComponentProps<typeof ProjectAgentTabs>['listed'][number]]}
+   canonicalTabId="main"
+   projectName="Example"
+   projectId="example"
+   allowSideChats
+   opening={false}
+   surface="work"
+   onOrder={async () => {}}
+   onRename={rename}
+   onOpen={f.opened}
+   onCloseTab={f.closed}
+   onDiscardEmptyTab={discard}
+   onSelectTab={() => {}}
+  />,
+ ))
+ await act(async () => window.dispatchEvent(new CustomEvent(AGENT_START_OPTION_EVENT, { detail: { projectId: 'example', tabId: 'empty', option: 'name' } })))
+ const input = document.querySelector<HTMLInputElement>('[role="dialog"] [aria-label="Agent name"]')!
+ await act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Research')
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+ })
+ await click('Create agent')
+ expect(rename).toHaveBeenCalledOnce()
+ expect(rename).toHaveBeenCalledWith(emptyTab, 'Research')
+ expect(f.opened).not.toHaveBeenCalled()
+ expect(f.closed).not.toHaveBeenCalled()
+ expect(discard).not.toHaveBeenCalled()
+ expect(document.querySelector('[role="dialog"]')).toBeNull()
+})

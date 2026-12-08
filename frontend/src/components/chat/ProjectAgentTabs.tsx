@@ -56,7 +56,7 @@ function AgentMenuStateWord({ tabId, workspaceActivity }: { tabId: string; works
 
 /** One tab-management view; each product supplies its existing server operations. */
 export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalTabId, projectName, allowSideChats, opening, surface,
-  onImportLocalChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId, nativeHeader,
+  onImportLocalChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onDiscardEmptyTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId, nativeHeader,
 }: {
   tabs: ChatTab[]; listed: AgentProfileSideChat[]; listedLoaded?: boolean; canonicalTabId: string; projectName: string
   /** The person's own default agent's purpose; undefined when it is not theirs. */
@@ -88,7 +88,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   projectActionReady?: boolean
   onDiscoverSkills?: () => void
   onOpenIdentity?: () => void
-  onCloseTab: (tabId: string) => void; onSelectTab: (tabId: string) => void
+  onCloseTab: (tabId: string) => void; onDiscardEmptyTab?: (tabId: string) => void; onSelectTab: (tabId: string) => void
   projectActivity?: 'running' | 'waiting' | null
   renderAfterTab?: (tab: ChatTab) => ReactNode; isTabActive?: (tab: ChatTab) => boolean; onMakeInteractive?: (tabId: string) => void
 }) {
@@ -137,7 +137,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const selectTab = (tabId: string) => { onSelectTab(tabId); phoneNavigation?.onChange('chat') }
   const closeProjectTab = onCloseTab
   const renameSideChat = onRename
-  const replaceEmptyChat = () => { if (replaceTab) closeProjectTab(replaceTab); setReplaceTab(null) }
+  const replaceEmptyChat = () => { if (replaceTab) (onDiscardEmptyTab ?? closeProjectTab)(replaceTab); setReplaceTab(null) }
   const submitNewAgent = async (requested: string) => {
     const name = requested.trim()
     if (!name || opening || makingOnline) return
@@ -156,6 +156,19 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
         }
       } catch (cause) { useChatStore.getState().addToast(teamFailure(cause).message, 'error') }
       finally { setMakingOnline(false) }
+      return
+    }
+    // Give it a name on an empty local chat (#6300): rename the placeholder chat in place instead of creating a second
+    // chat and removing the first (which triggered the destructive "Remove New chat?" dialog).
+    const replaceTarget = replaceTab ? tabs.find(tab => tab.tabId === replaceTab) : undefined
+    if (replaceTarget && replaceTarget.sessionId && canControl(replaceTarget)) {
+      try {
+        if (await renameSideChat(replaceTarget, name) !== false) {
+          setReplaceTab(null); setNewTabName(null); setAddMode(null); phoneNavigation?.onChange('chat')
+        }
+      } catch (cause) {
+        useChatStore.getState().addToast(cause instanceof Error ? cause.message : 'Could not rename this agent.', 'error')
+      }
       return
     }
     try { if (await onOpen(name) !== false) { replaceEmptyChat(); setNewTabName(null); setAddMode(null); phoneNavigation?.onChange('chat') } }

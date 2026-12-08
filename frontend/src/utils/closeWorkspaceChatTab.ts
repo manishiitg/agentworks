@@ -31,7 +31,11 @@ export function canCloseWorkspaceChatTab(tab: ChatTab, tabs: Record<string, Chat
 }
 
 /** Shared by the project tab strip and cross-product sidebar. */
-export async function closeWorkspaceChatTab(tabId: string, canonicalTabId?: string): Promise<void> {
+export async function closeWorkspaceChatTab(
+  tabId: string,
+  canonicalTabId?: string,
+  options?: { /** Skip the Remove confirmation dialog when replacing a 0-message placeholder chat with no linked dependencies. */ silentIfEmpty?: boolean },
+): Promise<void> {
   const identity = captureChatIdentity()
   const state = useChatStore.getState()
   const tab = state.chatTabs[tabId]
@@ -63,8 +67,19 @@ export async function closeWorkspaceChatTab(tabId: string, canonicalTabId?: stri
   // The server decides whether a physical chat can close and releases idle
   // runtime resources. Never stop a running agent as a side effect of Close.
   if (side && meta?.agentProfileConversationKey && meta.agentProfileId) {
+    const isEmptyPlaceholder = () =>
+      meta.isRestored !== true &&
+      (tab.sessionId ? (useChatStore.getState().tabEvents[tab.sessionId]?.length ?? 0) === 0 : true)
     try {
-      const decision = await requestAgentRemoval(tab)
+      let decision: { confirmation: string; choices: Record<string, string> } | null = null
+      if (options?.silentIfEmpty && isEmptyPlaceholder()) {
+        const preview = await agentApi.previewAgentRemoval(meta.agentProfileId, meta.agentProfileConversationKey)
+        if (!stillCurrent()) return
+        if (preview.dependencies.length === 0 && isEmptyPlaceholder()) {
+          decision = { confirmation: preview.confirmation, choices: {} }
+        }
+      }
+      if (!decision) decision = await requestAgentRemoval(tab)
       if (!decision || !stillCurrent()) return
       await agentApi.closeAgentProfileSideChat(meta.agentProfileId, meta.agentProfileConversationKey, decision.confirmation, decision.choices)
     } catch (cause) {
