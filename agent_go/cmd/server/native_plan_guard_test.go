@@ -1,9 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"log"
+	"os"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/mcpagent/toolguard"
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -47,5 +53,114 @@ func TestPlanTurnRefusesChangingTools(t *testing.T) {
 	shell := toolguard.Call{SessionID: session, Kind: toolguard.KindVirtual, Tool: "execute_shell_command"}
 	if serverToolGuard(context.Background(), shell).Stub {
 		t.Fatal("after the plan turn ends, its tools run again")
+	}
+}
+
+// #6446: approving a plan card mid-turn clears nativePlanTurns before the coding app
+// resumes execution in the same turn; requesting changes, rejecting, auto-answering,
+// or answering a non-plan question keeps the guard active.
+func TestPlanApprovalClearsNativePlanTurnGuard(t *testing.T) {
+	planArgs := func(kind string) map[string]interface{} {
+		return map[string]interface{}{
+			"native_request_kind": kind,
+			"questions": []map[string]interface{}{{
+				"id":          "plan",
+				"question":    "Approve this plan?",
+				"options":     []map[string]interface{}{{"label": "Approve"}, {"label": "Reject"}},
+				"allow_other": true,
+			}},
+		}
+	}
+	cases := []struct {
+		name        string
+		kind        string
+		auto        bool
+		input       []codingAgentQuestionAnswerInput
+		wantCleared bool
+	}{
+		{
+			name:        "explicit approve clears guard",
+			kind:        "plan_approval",
+			input:       []codingAgentQuestionAnswerInput{{ID: "plan", SelectedLabels: []string{"Approve"}}},
+			wantCleared: true,
+		},
+		{
+			name:        "changes text keeps guard",
+			kind:        "plan_approval",
+			input:       []codingAgentQuestionAnswerInput{{ID: "plan", OtherText: "revise step 2"}},
+			wantCleared: false,
+		},
+		{
+			name:        "reject keeps guard",
+			kind:        "plan_approval",
+			input:       []codingAgentQuestionAnswerInput{{ID: "plan", SelectedLabels: []string{"Reject"}}},
+			wantCleared: false,
+		},
+		{
+			name:        "auto answer keeps guard",
+			kind:        "plan_approval",
+			auto:        true,
+			wantCleared: false,
+		},
+		{
+			name:        "ordinary question with Approve keeps guard",
+			kind:        "question",
+			input:       []codingAgentQuestionAnswerInput{{ID: "plan", SelectedLabels: []string{"Approve"}}},
+			wantCleared: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+			session := "chat-plan-approve-" + strings.ReplaceAll(tc.name, " ", "-")
+			end := markNativePlanTurn(session)
+			defer end()
+
+			msgCall := toolguard.Call{SessionID: session + ":vt:trace", Kind: toolguard.KindCustom, Tool: "messages", Args: map[string]any{"action": "send"}}
+			if !serverToolGuard(context.Background(), msgCall).Stub {
+				t.Fatal("expected messages send to be refused before plan settlement")
+			}
+
+			api := &StreamingAPI{eventStore: events.NewEventStore(100)}
+			api.setSessionBusy(session, true)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			done := make(chan error, 1)
+			var guardActiveWhenResumed bool
+			go func() {
+				_, err := api.waitForCodingAgentClarification(ctx, session, "claude-code", planArgs(tc.kind))
+				_, guardActiveWhenResumed = inNativePlanTurn(session)
+				done <- err
+			}()
+			p := pendingClarificationForTest(t, api, session)
+			if err := api.submitCodingAgentClarification(session, "claude-code", p.promptID, tc.auto, tc.input); err != nil {
+				t.Fatalf("submitCodingAgentClarification: %v", err)
+			}
+			if err := <-done; err != nil {
+				t.Fatalf("waitForCodingAgentClarification: %v", err)
+			}
+
+			stillRefused := serverToolGuard(context.Background(), msgCall).Stub
+			if tc.wantCleared {
+				if guardActiveWhenResumed || stillRefused {
+					t.Fatalf("expected plan guard cleared before resume: guardActiveWhenResumed=%t stillRefused=%t", guardActiveWhenResumed, stillRefused)
+				}
+				wantLog := "[PLAN_MODE] session=" + session + " action=guard_cleared prompt=" + p.promptID + " reason=plan_approved"
+				if !strings.Contains(logs.String(), wantLog) {
+					t.Fatalf("expected log %q, got: %s", wantLog, logs.String())
+				}
+			} else {
+				if !guardActiveWhenResumed || !stillRefused {
+					t.Fatalf("expected plan guard to stay active: guardActiveWhenResumed=%t stillRefused=%t", guardActiveWhenResumed, stillRefused)
+				}
+				if strings.Contains(logs.String(), "action=guard_cleared") {
+					t.Fatalf("unexpected guard_cleared log: %s", logs.String())
+				}
+			}
+		})
 	}
 }
