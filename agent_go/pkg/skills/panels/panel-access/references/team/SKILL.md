@@ -227,7 +227,7 @@ whose same-named copy the person has differs, do this:
 5. Owner side ("update the shared review command"): compare the person's own item with
    the shared file, say what differs, and after a yes `save_file` the same file
    (reuse its path and base hash). Teammates' copies do not change; their own agents offer them the update.
-A shared skill is updated the same way (compare the files, show changed script lines, ask once, then write them to the person's own `skills/<name>/`); for the owner, `save_file` the same shared file with its base hash.
+A shared skill is updated the same way (compare the files, show changed script lines, ask once, then write them to the person's own `skills/<name>/`); for the owner, `save_file` the same shared file with its base hash. When the person creates a reusable slash command or schedule useful to teammates in a Team project, offer once to share it in the Team folder (`commands/` or `schedules/`).
 
 Connections, accounts and secret selections keep their own Vault rules. Team
 membership alone does not copy all local files or sign-ins. A person's agent
