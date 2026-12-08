@@ -151,7 +151,7 @@ beforeEach(() => {
 })
 
 describe('Team for SSH projects (#6402)', () => {
-  it('shows Connect devbox to a server pre-filled from Mac and uses relayed SSH server sign-in', async () => {
+  it('picks the company server for devbox from the servers on this Mac (no address to type) and uses relayed SSH server sign-in', async () => {
     mocks.apiGet.mockResolvedValue({
       data: {
         place: 'offline',
@@ -193,12 +193,12 @@ describe('Team for SSH projects (#6402)', () => {
     })
     await flush()
 
-    expect(host.textContent).toContain('Connect devbox to a server')
     expect(host.textContent).toContain('Your files stay on devbox.')
-    const input = host.querySelector('input[type="url"]') as HTMLInputElement
-    expect(input.value).toBe('https://team.example.com')
+    expect(host.querySelector('input[type="url"]')).toBeNull()
+    const picker = host.querySelector('select') as HTMLSelectElement
+    expect(picker.value).toBe('https://team.example.com')
 
-    const signInBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Sign in with browser'))!
+    const signInBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Link')!
     await act(async () => { signInBtn.click() })
     await flush()
 

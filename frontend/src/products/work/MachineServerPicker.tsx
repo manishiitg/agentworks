@@ -1,0 +1,84 @@
+import { useEffect, useRef, useState } from 'react'
+import { desktopMachineRequest, startSSHServerSignIn } from '../../services/desktopConnections'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
+
+function hostOf(server: string) {
+  try { return new URL(server).host } catch { return server }
+}
+
+/**
+ * An SSH machine's one company server: picked from this Mac's own servers (no address to type),
+ * then the machine signs in as the person in their browser, so it keeps working with the Mac off.
+ */
+export function MachineServerPicker({ sshConnectionId, machineName, onLinked }: {
+  sshConnectionId: string
+  machineName: string
+  onLinked?: () => void
+}) {
+  const allConnections = useConnectedWorkStore(state => state.connections)
+  const servers = allConnections.filter(item => item.id !== 'local' && item.kind !== 'ssh' && item.server)
+  const [server, setServer] = useState('')
+  const [pending, setPending] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [linkedTo, setLinkedTo] = useState('')
+  const [error, setError] = useState('')
+  const picked = server || servers[0]?.server || ''
+  const linkedRef = useRef(onLinked)
+  linkedRef.current = onLinked
+
+  useEffect(() => {
+    if (!pending) return
+    let disposed = false
+    let timer: ReturnType<typeof setTimeout>
+    const check = async () => {
+      try {
+        const data = await desktopMachineRequest<{ connection_id: string; error: string }>(sshConnectionId, `/sign-in/${pending}`)
+        if (disposed) return
+        if (data.error) throw new Error(data.error)
+        if (data.connection_id) { setPending(null); setLinkedTo(picked); linkedRef.current?.(); return }
+        timer = setTimeout(() => void check(), 1500)
+      } catch (cause) {
+        if (!disposed) { setPending(null); setError(`${machineName} didn't finish signing in to ${hostOf(picked)}. Approve it in your browser, or press Link again. (${(cause as Error).message})`) }
+      }
+    }
+    void check()
+    return () => { disposed = true; clearTimeout(timer) }
+  }, [pending, sshConnectionId, machineName, picked])
+
+  const link = async () => {
+    if (!picked) return
+    setBusy(true); setError('')
+    try {
+      const result = await startSSHServerSignIn(sshConnectionId, picked)
+      setPending(result.state)
+      if (window.electronAPI?.openExternal) await window.electronAPI.openExternal(result.url)
+      else window.open(result.url, '_blank', 'noopener,noreferrer')
+    } catch (cause) { setError((cause as Error).message) }
+    finally { setBusy(false) }
+  }
+
+  if (linkedTo) return <p className="text-xs text-muted-foreground">Linked to {hostOf(linkedTo)}. Every project on {machineName} can use it.</p>
+  if (servers.length === 0) {
+    return <p className="text-xs text-muted-foreground">
+      This Mac isn't linked to a company server yet, so {machineName} works on its own.{' '}
+      <button type="button" className="text-primary hover:underline" onClick={() => openConnectedServers()}>Connect this Mac to a server</button>
+    </p>
+  }
+  return <div className="space-y-1.5">
+    <div className="flex items-center gap-2">
+      <select aria-label={`Company server for ${machineName}`} value={picked} onChange={event => setServer(event.target.value)} disabled={busy || !!pending}
+        className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2 py-1.5 text-sm">
+        {servers.map(item => <option key={item.id} value={item.server}>{hostOf(item.server)}</option>)}
+      </select>
+      <button type="button" disabled={busy || !!pending || !picked} onClick={() => void link()}
+        className="shrink-0 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50">
+        {pending ? 'Waiting…' : busy ? 'Opening…' : 'Link'}
+      </button>
+    </div>
+    <p role={pending ? 'status' : undefined} className="text-xs text-muted-foreground">
+      {pending ? 'Approve in your browser. This updates by itself.' : `${machineName} signs in as you, so Team and your phone work with this Mac off.`}
+    </p>
+    {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+  </div>
+}

@@ -99,7 +99,7 @@ beforeEach(() => {
 })
 
 describe('DirectRemoteControlCard on SSH machines (#6369)', () => {
-  it('routes status, start, QR code, and stop calls to the SSH machine and still offers Via server (the machine links a server itself)', async () => {
+  it('routes status, start, QR code, and stop calls to the SSH machine and offers Choose server when the machine has none', async () => {
     const host = document.createElement('div')
     document.body.appendChild(host)
     root = createRoot(host)
@@ -118,7 +118,8 @@ describe('DirectRemoteControlCard on SSH machines (#6369)', () => {
     expect(mocks.getStatus).toHaveBeenCalledWith('ssh-conn-1')
     expect(host.textContent).toContain('devbox')
     expect(host.textContent).toContain('Runs directly on devbox')
-    expect(host.textContent).toContain('Via server')
+    expect(host.textContent).toContain('Choose server')
+    expect(host.querySelector('[aria-label="Connection mode"]')).toBeNull()
 
     const turnOnBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.includes('Turn on Remote Control'))!
     await act(async () => { turnOnBtn.click() })
