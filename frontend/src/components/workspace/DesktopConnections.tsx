@@ -195,7 +195,10 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   const renderProject = (project: typeof rows[number], pinnedShortcut: boolean) => {
     const { location: where, mac, state: crewState, connection, ...rest } = project
     const key = keyFor(project)
-    const here = connection.id === active
+    // An SSH machine's projects open in this window (the Mac stays the active connection) and their requests go to the
+    // machine, so the owner gets the same project menu there: settings, new agent, delete.
+    const sshProject = desktop && connection.kind === 'ssh'
+    const here = connection.id === active || sshProject
     const pinnedIndex = pinnedRows.findIndex(item => keyFor(item) === key)
     const move = (offset: number) => {
       const target = pinnedRows[pinnedIndex + offset]
@@ -229,7 +232,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       onCreateSectionForProject={canPin && crew ? () => { setCreatingSection({ assignKey: key }); setNewSectionName('') } : undefined}
       draggableProjectKey={canPin && crew ? key : undefined}
       onNewAgent={(currentCrew ? canAddAgent : openForAction) ? fromCrew('new') : undefined}
-      onImportLocalChat={(currentCrew ? canImportChat : openForAction && localMode && project.owned_by_caller !== false) ? fromCrew('chat') : undefined}
+      onImportLocalChat={(currentCrew ? canImportChat : openForAction && localMode && !sshProject && project.owned_by_caller !== false) ? fromCrew('chat') : undefined}
       onDiscoverSkills={(currentCrew ? canDiscoverSkills : openForAction) ? fromCrew('skills') : undefined}
       onSettings={(here && crew && project.mode === 'builder') ? fromCrew('settings') : undefined}
       onDeleteProject={(here && crew && project.mode === 'builder' && project.owned_by_caller !== false && !(!desktop && where === 'mac')) ? fromCrew('delete') : undefined}
