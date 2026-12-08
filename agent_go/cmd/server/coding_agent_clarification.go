@@ -741,8 +741,22 @@ func (api *StreamingAPI) settleCodingAgentClarificationLocked(p *pendingCodingAg
 	if p.onSettled != nil {
 		p.onSettled(auto, answers)
 	}
+	if p.ask == nil && !auto && p.requestKind == "plan_approval" && planApprovalExplicitlyApproved(answers) {
+		if clearNativePlanTurn(p.sessionID) {
+			log.Printf("[PLAN_MODE] session=%s action=guard_cleared prompt=%s reason=plan_approved", p.sessionID, p.promptID)
+		}
+	}
 	p.answers <- answers
 	return nil
+}
+
+// planApprovalExplicitlyApproved matches planAnswerDenial in claudecode_sdk.go:
+// only an explicit "Approve" with no requested-changes text lifts plan mode.
+func planApprovalExplicitlyApproved(answers []unifiedevents.CodingAgentQuestionAnswer) bool {
+	return len(answers) == 1 &&
+		strings.TrimSpace(answers[0].OtherText) == "" &&
+		len(answers[0].SelectedLabels) == 1 &&
+		answers[0].SelectedLabels[0] == "Approve"
 }
 
 // clarificationRequiresOwnerApproval reports prompts that grant command/file

@@ -23,6 +23,21 @@ func markNativePlanTurn(sessionID string) func() {
 	return func() { nativePlanTurns.Delete(sessionID) }
 }
 
+// clearNativePlanTurn lifts a session's active plan-turn guard early (for example,
+// when the person explicitly approves a plan card mid-turn and the coding app
+// leaves plan mode in the same turn, #6446). Returns true when a guard was cleared.
+func clearNativePlanTurn(sessionID string) bool {
+	base := strings.TrimSpace(sessionID)
+	if i := strings.Index(base, ":vt:"); i >= 0 {
+		base = base[:i]
+	}
+	if base == "" {
+		return false
+	}
+	_, loaded := nativePlanTurns.LoadAndDelete(base)
+	return loaded
+}
+
 // inNativePlanTurn: the calling bridge session (or its virtual-tool scope, session:vt:<trace>) runs a plan turn.
 func inNativePlanTurn(sessionID string) (string, bool) {
 	base := strings.TrimSpace(sessionID)
