@@ -236,10 +236,12 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 	if reset && status.Wanted && status.Reset {
 		clearCrewOfflineRewind(record)
 	}
+	skipKey := "offline_copy_app_skip|" + project + "|" + session
 	if !status.Wanted {
-		log.Printf("[AGENT_OFFLINE_COPY] project=%s session=%s event=skipped reason=app_not_shared", project, session)
+		logOnChange(skipKey, "[AGENT_OFFLINE_COPY] project=%s session=%s event=skipped reason=app_not_shared", project, session)
 		return nil
 	}
+	logOnChangeLast.Delete(skipKey)
 	if status.Agent == "" {
 		return fmt.Errorf("source agent unavailable")
 	}
