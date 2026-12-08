@@ -167,7 +167,10 @@ func (hcpo *StepBasedWorkflowOrchestrator) pythonAutomationHandler(parent contex
 		if label == "" || order < 1 || order != float64(int64(order)) || arguments == nil || (action != "ask_agent" && action != "check" && action != "notify" && action != "run_script" && action != "agent" && action != "step" && action != "call_function" && action != "function_status" && action != "send_email" && action != "send_slack" && action != "google" && action != "github" && action != "slack_read") {
 			return encode(pythonHelperReply{Error: "Invalid Python helper request; use the installed agentworks package."})
 		}
-		if action == "check" || action == "notify" {
+		// The step an agent() call ran in (#6485). It stays out of the call's
+		// arguments so a resumed call with the same key and arguments still reuses.
+		var agentStepID, agentStepName string
+		if action == "check" || action == "notify" || action == "agent" {
 			// Source locations can be shared by many labelled calls. Only a
 			// currently active receipt in this invocation proves attribution.
 			arguments = maps.Clone(arguments)
@@ -177,7 +180,9 @@ func (hcpo *StepBasedWorkflowOrchestrator) pythonAutomationHandler(parent contex
 			activityLifecycle.Lock()
 			activity, found := activities[execution]
 			activityLifecycle.Unlock()
-			if found {
+			if found && action == "agent" {
+				agentStepID, agentStepName = execution, activity.name
+			} else if found {
 				arguments["step_execution_id"], arguments["step_name"] = execution, activity.name
 			}
 		}
@@ -355,10 +360,30 @@ func (hcpo *StepBasedWorkflowOrchestrator) pythonAutomationHandler(parent contex
 				mutex.(*sync.Mutex).Lock()
 				defer mutex.(*sync.Mutex).Unlock()
 			}
-			if source, _ := arguments["source_call"].(string); source != "" {
+			source, _ := arguments["source_call"].(string)
+			if source != "" {
 				ctx = context.WithValue(ctx, pythonSourceCallKey{}, pythonHelperPreview(source))
 			}
+			// The run record names each agent call and its step, so the Runs page can
+			// show what the agent is doing from its transcript (<id>-provider.log).
+			agentName, _ := arguments["name"].(string)
+			agentStarted := time.Now()
+			agentEvidence := PythonAgentEvidence{ID: id, Name: agentName, SourceCall: source, StepExecutionID: agentStepID, StepName: agentStepName,
+				StartedAt: agentStarted.UTC().Format(time.RFC3339Nano), Status: "running"}
+			if err := hcpo.savePythonAgentEvidence(ctx, agentEvidence); err != nil {
+				hcpo.GetLogger().Warn(fmt.Sprintf("[PYTHON_AGENT] event=agent_record_failed run=%s agent=%s reason=%q", hcpo.selectedRunFolder, id, err.Error()))
+			}
 			call.Reply = hcpo.runPythonAgent(ctx, step, arguments, id)
+			agentEvidence.CompletedAt = time.Now().UTC().Format(time.RFC3339Nano)
+			agentEvidence.DurationMs = time.Since(agentStarted).Milliseconds()
+			agentEvidence.ConversationID, agentEvidence.Status = call.Reply.ConversationID, "completed"
+			if !call.Reply.OK {
+				agentEvidence.Status, agentEvidence.Detail = "failed", call.Reply.Error
+			}
+			if err := hcpo.savePythonAgentEvidence(ctx, agentEvidence); err != nil {
+				hcpo.GetLogger().Warn(fmt.Sprintf("[PYTHON_AGENT] event=agent_record_failed run=%s agent=%s reason=%q", hcpo.selectedRunFolder, id, err.Error()))
+			}
+			hcpo.GetLogger().Info(fmt.Sprintf("[PYTHON_AGENT] event=agent_call_recorded run=%s agent=%s step=%s in_step=%t status=%s duration_ms=%d", hcpo.selectedRunFolder, id, agentStepID, agentStepID != "", agentEvidence.Status, agentEvidence.DurationMs))
 		case "run_script":
 			childCtx := context.WithValue(ctx, pythonScriptStackKey{}, stack)
 			call.Reply = hcpo.runPythonSavedScript(childCtx, step, child, arguments, scriptInvocation)

@@ -2164,6 +2164,21 @@ export interface RunPythonStep {
   parallel_group?: string;
 }
 
+/** One agent() call of a Python run and the step it ran in (#6485); its activity is read on demand. */
+export interface RunPythonAgent {
+  id: string;
+  name: string;
+  source_call?: string;
+  step_execution_id?: string;
+  step_name?: string;
+  conversation_id?: string;
+  started_at: string;
+  completed_at?: string;
+  duration_ms?: number;
+  status: string; // "running", "completed", "failed"
+  detail?: string;
+}
+
 /** A check() or notify() a Python run recorded in its own metadata (the latest 200). */
 export interface RunPythonEvidence {
   step_execution_id?: string;
@@ -2197,6 +2212,7 @@ export interface RunMetadata {
   /** The attempt that produced this run folder. */
   execution_id?: string;
   python_steps?: Record<string, RunPythonStep>;
+  python_agents?: Record<string, RunPythonAgent>;
   python_evidence?: RunPythonEvidence[];
   started_at?: string;
   completed_at?: string;

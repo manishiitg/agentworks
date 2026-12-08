@@ -1,0 +1,222 @@
+package step_based_workflow
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/redaction"
+	"github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
+)
+
+// PythonAgentEvidence is one agent() call of a Python run, saved on the run
+// record (#6485) so the Runs page can show which step it belongs to and read
+// what the agent did from its provider transcript.
+type PythonAgentEvidence struct {
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	SourceCall      string `json:"source_call,omitempty"`
+	StepExecutionID string `json:"step_execution_id,omitempty"`
+	StepName        string `json:"step_name,omitempty"`
+	ConversationID  string `json:"conversation_id,omitempty"`
+	StartedAt       string `json:"started_at"`
+	CompletedAt     string `json:"completed_at,omitempty"`
+	DurationMs      int64  `json:"duration_ms"`
+	Status          string `json:"status"`
+	Detail          string `json:"detail,omitempty"`
+}
+
+func (hcpo *StepBasedWorkflowOrchestrator) savePythonAgentEvidence(ctx context.Context, event PythonAgentEvidence) error {
+	event.Name = boundedRunEvidenceText(event.Name)
+	event.SourceCall = boundedRunEvidenceText(event.SourceCall)
+	event.StepName = boundedRunEvidenceText(event.StepName)
+	event.Detail = boundedRunEvidenceText(event.Detail)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return hcpo.upsertRunMetadata(saveCtx, hcpo.selectedRunFolder, func(meta map[string]interface{}) {
+		agents, _ := meta["python_agents"].(map[string]interface{})
+		if agents == nil {
+			agents = map[string]interface{}{}
+		}
+		agents[event.ID] = event
+		meta["python_agents"] = agents
+	})
+}
+
+// PythonAgentActivity is one thing an agent did, as a short line for people:
+// a tool it ran, something it said, or the message it was given. Tool start and
+// end records share an ID so a reader can replace the running line.
+type PythonAgentActivity struct {
+	At     string `json:"at"`
+	Kind   string `json:"kind"` // "tool", "said", "asked"
+	ID     string `json:"id,omitempty"`
+	Tool   string `json:"tool,omitempty"`
+	Text   string `json:"text"`
+	Status string `json:"status,omitempty"` // tools: "running", "completed", "error"
+	Result string `json:"result,omitempty"`
+}
+
+const (
+	pythonAgentActivityReadLimit = 4 << 20
+	pythonAgentActivityMaxEvents = 400
+)
+
+var pythonAgentIDPattern = regexp.MustCompile(`^python-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// ReadPythonAgentActivity is called only after the server authorizes the
+// workspace. It reads one agent() call's provider transcript from byte offset
+// after, returns its lines as activity, and the offset to continue from. Only
+// complete lines are read, so a live transcript is never read half-written.
+func ReadPythonAgentActivity(docs, workspace, runFolder, agentID string, after int64) ([]PythonAgentActivity, int64, error) {
+	if err := ValidateWorkflowRunFolder(runFolder); err != nil {
+		return nil, after, err
+	}
+	if !pythonAgentIDPattern.MatchString(agentID) {
+		return nil, after, fmt.Errorf("choose an AI step from this run")
+	}
+	if after < 0 {
+		after = 0
+	}
+	view := workflowfiles.WorkflowFS{Docs: docs, Root: workspace}
+	file, err := view.Open(path.Join("runs", runFolder, "logs", "helpers", agentID+"-provider.log"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return []PythonAgentActivity{}, after, nil
+	}
+	if err != nil {
+		return nil, after, err
+	}
+	defer file.Close()
+	if after > 0 {
+		seeker, ok := file.(io.Seeker)
+		if !ok {
+			return nil, after, fmt.Errorf("this transcript cannot be read from an offset")
+		}
+		if _, err := seeker.Seek(after, io.SeekStart); err != nil {
+			return nil, after, err
+		}
+	}
+	items, consumed := parsePythonAgentActivity(io.LimitReader(file, pythonAgentActivityReadLimit))
+	return items, after + consumed, nil
+}
+
+// parsePythonAgentActivity reads runlog lines ("<RFC3339Nano> [<kind>] <data>")
+// and returns the activity they hold and how many bytes of complete lines it
+// read. Streamed chunks, prompts, process notes and request records are left out.
+func parsePythonAgentActivity(reader io.Reader) ([]PythonAgentActivity, int64) {
+	items := []PythonAgentActivity{}
+	var consumed int64
+	buffered := bufio.NewReader(reader)
+	for len(items) < pythonAgentActivityMaxEvents {
+		line, err := buffered.ReadBytes('\n')
+		if err != nil {
+			break // EOF or the read limit: an unfinished line is read on the next call.
+		}
+		consumed += int64(len(line))
+		if item, ok := pythonAgentActivityLine(bytes.TrimRight(line, "\r\n")); ok {
+			items = append(items, item)
+		}
+	}
+	return items, consumed
+}
+
+func pythonAgentActivityLine(line []byte) (PythonAgentActivity, bool) {
+	space := bytes.IndexByte(line, ' ')
+	if space < 0 || len(line) < space+3 || line[space+1] != '[' {
+		return PythonAgentActivity{}, false
+	}
+	at := string(line[:space])
+	rest := line[space+2:]
+	end := bytes.IndexByte(rest, ']')
+	if end < 0 || len(rest) < end+2 {
+		return PythonAgentActivity{}, false
+	}
+	kind, data := string(rest[:end]), rest[end+2:]
+	if _, err := time.Parse(time.RFC3339Nano, at); err != nil {
+		return PythonAgentActivity{}, false
+	}
+	var event struct {
+		Timestamp time.Time `json:"timestamp"`
+		Text      string    `json:"text"`
+		ToolCall  *struct {
+			ID        string `json:"tool_call_id"`
+			Name      string `json:"tool_name"`
+			Arguments string `json:"arguments"`
+			Result    string `json:"result"`
+			Error     string `json:"error"`
+			Status    string `json:"status"`
+		} `json:"tool_call"`
+	}
+	switch kind {
+	case "assistant_message", "user_message", "tool_call":
+		if json.Unmarshal(data, &event) != nil {
+			return PythonAgentActivity{}, false
+		}
+	default:
+		return PythonAgentActivity{}, false
+	}
+	if !event.Timestamp.IsZero() {
+		at = event.Timestamp.UTC().Format(time.RFC3339Nano)
+	}
+	switch kind {
+	case "assistant_message":
+		text := pythonActivityText(event.Text, 400)
+		return PythonAgentActivity{At: at, Kind: "said", Text: text}, text != ""
+	case "user_message":
+		text := pythonActivityText(event.Text, 400)
+		return PythonAgentActivity{At: at, Kind: "asked", Text: text}, text != ""
+	}
+	call := event.ToolCall
+	if call == nil || strings.TrimSpace(call.Name) == "" {
+		return PythonAgentActivity{}, false
+	}
+	item := PythonAgentActivity{At: at, Kind: "tool", ID: call.ID, Tool: pythonActivityText(call.Name, 80), Text: pythonToolSummary(call.Arguments), Status: call.Status}
+	if call.Error != "" {
+		item.Status, item.Result = "error", pythonActivityFirstLine(call.Error)
+	} else if call.Result != "" {
+		item.Result = pythonActivityFirstLine(call.Result)
+	}
+	return item, true
+}
+
+// The argument people recognise first: the command, file, query or address.
+var pythonToolSummaryKeys = []string{"command", "cmd", "file_path", "path", "filename", "sql", "query", "url", "pattern", "name"}
+
+func pythonToolSummary(arguments string) string {
+	var values map[string]interface{}
+	if json.Unmarshal([]byte(arguments), &values) != nil {
+		return ""
+	}
+	for _, key := range pythonToolSummaryKeys {
+		if text, ok := values[key].(string); ok && strings.TrimSpace(text) != "" {
+			return pythonActivityText(text, 200)
+		}
+	}
+	return ""
+}
+
+func pythonActivityFirstLine(text string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) != "" {
+			return pythonActivityText(line, 160)
+		}
+	}
+	return ""
+}
+
+func pythonActivityText(text string, limit int) string {
+	text = strings.Join(strings.Fields(redaction.Text(text)), " ")
+	runes := []rune(text)
+	if len(runes) > limit {
+		return string(runes[:limit-1]) + "…"
+	}
+	return text
+}
