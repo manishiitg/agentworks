@@ -11,6 +11,7 @@ import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
 import { chatForkedEvent } from '../../utils/forkChatTab'
 import { matchesWorkConversation, workConversationKey, workOpeningAgentKey } from '../../utils/workConversationKey'
 import { openAgentTab } from '../../utils/openAgentTab'
+import { hydrateTabEvents } from '../../utils/sessionRestore'
 import { useWorkflowRunNavigation } from './workflowRunNavigation'
 import { LocalChatPicker, type ImportedLocalChat, type LocalChat } from './LocalChatPicker'
 import { listenForProjectIntegrationNavigation } from '../../utils/projectIntegrationNavigation'
@@ -1178,6 +1179,11 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     setListed(current => [...(current || []).filter(row => row.conversation_key !== chat.conversation_key), { ...chat, can_write: true, pinned: true }])
     if (!tab) throw new Error('Could not open the imported chat. Try again.')
     openAgentTab(tab.tabId)
+    // A new tab loads saved messages only on page load; show the imported history now.
+    if (useChatStore.getState().getTabEvents(chat.session_id).length === 0) {
+      void hydrateTabEvents(chat.session_id, { workspacePath: primary.metadata?.agentProfileWorkspace, preferChatHistory: true, fallbackToChatHistory: true })
+        .catch(err => console.error('[LOCAL_PROJECT] imported chat history load failed', err))
+    }
     void syncRef.current()
   }
   return <><AgentRemovalDialog projectId={projectId} /><ProjectAgentTabs nativeHeader={nativeHeader} tabs={tabs} listed={listed || []} listedLoaded={listed !== null} canonicalTabId={canonicalTabId} projectName={projectName} hideAddAgent={hideAddAgent} startChat={mine === 'start'} importMcpRequested={mine === 'importMcp'} onRequestHandled={onRequestHandled} projectId={projectId}
