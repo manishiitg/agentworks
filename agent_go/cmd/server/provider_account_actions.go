@@ -622,6 +622,11 @@ func clearStoredProviderKey(stored *StoredProviderKeys, provider string) bool {
 		return false
 	}
 	switch provider {
+	case "claude-code":
+		if strings.TrimSpace(stored.ClaudeCode) != "" {
+			stored.ClaudeCode = ""
+			return true
+		}
 	case "codex-cli":
 		if strings.TrimSpace(stored.CodexCLI) != "" {
 			stored.CodexCLI = ""

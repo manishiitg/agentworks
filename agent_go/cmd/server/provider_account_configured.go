@@ -73,6 +73,12 @@ func rememberProviderAccountStatus(id string, status providerAccountStatus) {
 	providerAccountConfiguredCache.Unlock()
 }
 
+func forgetProviderAccountStatus(id string) {
+	providerAccountConfiguredCache.Lock()
+	delete(providerAccountConfiguredCache.entries, id)
+	providerAccountConfiguredCache.Unlock()
+}
+
 func rememberProviderAccountProbeFailure(id string) {
 	providerAccountConfiguredCache.Lock()
 	// Keep any existing non-expired stale value if present; otherwise cache a

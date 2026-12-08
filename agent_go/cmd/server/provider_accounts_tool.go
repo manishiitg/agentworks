@@ -34,10 +34,11 @@ func providerAccountsToolDefinition(add func(string, string, bool, bool, map[str
 		"try_model: send one short tool-calling probe to verify that model on your own BYOK account_id can call tools as an agent (owner only). "+
 		"set_limits (admin only): set daily and/or weekly token limits or max_effort on a company account (global:<provider>) as the account default, a per-model cap (model), or a per-person override (user_id/email); omit account_id with user_id/email for a person's overall cap. 0 = unlimited/default, -1 = unlimited override for a person; max_effort caps reasoning effort (minimal/low/medium/high/xhigh/max, or \"\" to clear). "+
 		"usage (admin/reviewer): read per-person daily/weekly token usage, effective limits, and allowed models on company accounts (optionally filtered by account_id, user_id/email). "+
+		"set_key: save or replace the API key or setup token on a company account (global:<provider>, admin only) or on one of your own API-key accounts (owner only). Pass key directly or secret_name from your Vault (resolved without exposing the value). "+
 		"Use account_id from list and user IDs from targets.", true, false, map[string]any{
-		"action":           map[string]any{"type": "string", "enum": []any{"list", "targets", "status", "sign_in", "sign_out", "remove", "add_on_server", "move_to_server", "share", "promote_to_company", "set_models", "list_models", "try_model", "set_limits", "usage"}},
+		"action":           map[string]any{"type": "string", "enum": []any{"list", "targets", "status", "sign_in", "sign_out", "remove", "add_on_server", "move_to_server", "share", "promote_to_company", "set_models", "list_models", "try_model", "set_limits", "usage", "set_key"}},
 		"account_id":       externalString("Account id from list; required except for list, targets, usage, list_models (when service is given), and overall per-person set_limits."),
-		"server":           externalString("Connected server id or name from list (servers). On Mac: destination for add_on_server/move_to_server, or target server for list/targets/share/promote_to_company/set_models/list_models/try_model/set_limits/usage/status/sign_in/sign_out/remove."),
+		"server":           externalString("Connected server id or name from list (servers). On Mac: destination for add_on_server/move_to_server, or target server for list/targets/share/promote_to_company/set_models/list_models/try_model/set_limits/usage/set_key/status/sign_in/sign_out/remove."),
 		"auth_method":      map[string]any{"type": "string", "enum": []any{"cli_login"}, "description": "add_on_server: pass \"cli_login\" to add a browser-login account on the server even when a local API key is set."},
 		"verify":           map[string]any{"type": "boolean", "description": "status: also send one small model request to prove the login works."},
 		"access":           map[string]any{"type": "string", "enum": []any{"private", "people", "all"}, "description": "share: private (only you on personal accounts, admins only on company accounts), people (chosen users), or all (everyone, company accounts only)."},
@@ -56,6 +57,8 @@ func providerAccountsToolDefinition(add func(string, string, bool, bool, map[str
 		"daily":            map[string]any{"type": "integer", "minimum": -1, "description": "set_limits: daily token cap (UTC day; 0 = unlimited or inherit default, -1 = unlimited override for a person)."},
 		"weekly":           map[string]any{"type": "integer", "minimum": -1, "description": "set_limits: weekly token cap (Monday-start UTC week; 0 = unlimited or inherit default, -1 = unlimited override for a person)."},
 		"max_effort":       map[string]any{"type": "string", "enum": []any{"", "minimal", "low", "medium", "high", "xhigh", "max"}, "description": "set_limits: cap maximum reasoning effort on a company account (global:<provider>); empty string clears the cap."},
+		"key":              externalString("set_key: API key or setup token to save on account_id (never logged or returned)."),
+		"secret_name":      externalString("set_key: name of a secret in your Vault whose value should be saved on account_id (alternative to key; never logged or returned)."),
 	}, "action")
 }
 
@@ -146,6 +149,9 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 	case "usage":
 		api.providerAccountsUsage(w, r, id, args)
 		return
+	case "set_key":
+		api.providerAccountsSetKey(w, r, claims, id, path, vars, args)
+		return
 	case "add_on_server", "move_to_server":
 		server, err := providerAccountsServer(claims.UserID, externalArg(args, "server"))
 		if err != nil {
@@ -164,7 +170,7 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 			api.copyProviderAccountToServer(w, r, server)
 		})
 	default:
-		externalError(w, http.StatusBadRequest, "invalid_arguments", "Use list, targets, status, sign_in, sign_out, remove, add_on_server, move_to_server, share, promote_to_company, set_models, list_models, try_model, set_limits or usage.")
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Use list, targets, status, sign_in, sign_out, remove, add_on_server, move_to_server, share, promote_to_company, set_models, list_models, try_model, set_limits, usage or set_key.")
 		return
 	}
 	if status >= 300 {
@@ -449,6 +455,117 @@ func (api *StreamingAPI) providerAccountsUsage(w http.ResponseWriter, r *http.Re
 	api.externalTokenLimitCall(w, r, "get_token_usage", mapped)
 }
 
+// providerAccountsSetKey saves or replaces an API key or setup token on a company account (global:<provider>, admin
+// only) or a user-owned API-key account (owner only). Never logs or returns the credential value.
+func (api *StreamingAPI) providerAccountsSetKey(w http.ResponseWriter, r *http.Request, claims *UserClaims, id, path string, vars map[string]string, args map[string]any) {
+	key := strings.TrimSpace(externalArg(args, "key"))
+	secretName := strings.TrimSpace(externalArg(args, "secret_name"))
+	source := "direct"
+	if key == "" && secretName != "" {
+		resolved, found, err := resolveProviderAccountSecretValue(r.Context(), claims.UserID, secretName)
+		if err != nil || !found {
+			reason := "secret_not_found"
+			msg := fmt.Sprintf("Secret %q was not found in your Vault.", secretName)
+			if err != nil {
+				reason = "secret_unavailable"
+				msg = err.Error()
+			}
+			log.Printf("[PROVIDER_ACCOUNT] event=tool_set_key_refused actor=%s account=%s reason=%s", claims.UserID, id, reason)
+			externalError(w, http.StatusBadRequest, "invalid_arguments", msg)
+			return
+		}
+		key = resolved
+		source = "vault"
+	}
+	if key == "" {
+		log.Printf("[PROVIDER_ACCOUNT] event=tool_set_key_refused actor=%s account=%s reason=missing_key", claims.UserID, id)
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Give key or secret_name to save on this account.")
+		return
+	}
+	if key == "__DELETE__" || isMaskedProviderKey(key) {
+		log.Printf("[PROVIDER_ACCOUNT] event=tool_set_key_refused actor=%s account=%s reason=invalid_key", claims.UserID, id)
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Give a valid API key or setup token; use action=sign_out to clear a company account key.")
+		return
+	}
+
+	if strings.HasPrefix(id, "global:") {
+		if !currentUserIsAdmin(r) {
+			log.Printf("[PROVIDER_ACCOUNT] event=tool_set_key_refused actor=%s account=%s reason=not_admin", claims.UserID, id)
+			externalError(w, http.StatusForbidden, "forbidden", "Only admins can set a key on a company account.")
+			return
+		}
+		provider := strings.TrimPrefix(id, "global:")
+		if !providerEnabled(provider) {
+			log.Printf("[PROVIDER_ACCOUNT] event=tool_set_key_refused actor=%s account=%s reason=provider_disabled", claims.UserID, id)
+			externalError(w, http.StatusBadRequest, "invalid_arguments", "That provider is not enabled on this server.")
+			return
+		}
+		var incoming StoredProviderKeys
+		if !setStoredProviderAPIKey(&incoming, provider, key) {
+			log.Printf("[PROVIDER_ACCOUNT] event=tool_set_key_refused actor=%s account=%s reason=unsupported_provider", claims.UserID, id)
+			externalError(w, http.StatusBadRequest, "invalid_arguments", "Company account keys can be set for claude-code, codex-cli, cursor-cli, and pi-cli.")
+			return
+		}
+		status, body := api.providerAccountsForward(r, http.MethodPut, "/api/provider-keys", nil, incoming, api.handleSaveProviderKeys)
+		if status >= 300 {
+			log.Printf("[PROVIDER_ACCOUNT] event=tool_set_key_refused actor=%s account=%s status=%d reason=save_failed", claims.UserID, id, status)
+			externalError(w, status, "refused", laptopActionErrorText(body))
+			return
+		}
+		forgetProviderAccountStatus(id)
+		accountSignIns.record(provider, id, false, "", time.Now().UTC())
+		log.Printf("[PROVIDER_ACCOUNT] event=tool_set_key actor=%s account=%s source=%s", claims.UserID, id, source)
+		externalJSON(w, map[string]any{"ok": true, "account_id": id, "saved": true, "next": "Run ai_accounts action=status verify=true on this account to verify the key works."})
+		return
+	}
+
+	status, body := api.providerAccountsForward(r, http.MethodPatch, path, vars, map[string]any{"credential": key}, api.handleProviderConnection)
+	if status >= 300 {
+		log.Printf("[PROVIDER_ACCOUNT] event=tool_set_key_refused actor=%s account=%s status=%d reason=save_failed", claims.UserID, id, status)
+		externalError(w, status, "refused", laptopActionErrorText(body))
+		return
+	}
+	forgetProviderAccountStatus(id)
+	log.Printf("[PROVIDER_ACCOUNT] event=tool_set_key actor=%s account=%s source=%s", claims.UserID, id, source)
+	externalJSON(w, map[string]any{"ok": true, "account_id": id, "saved": true, "next": "Run ai_accounts action=status verify=true on this account to verify the key works."})
+}
+
+// resolveProviderAccountSecretValue looks up a secret permitted to userID by exact or short Vault name.
+func resolveProviderAccountSecretValue(ctx context.Context, userID, secretName string) (string, bool, error) {
+	secretName = strings.TrimSpace(secretName)
+	if secretName == "" {
+		return "", false, nil
+	}
+	entries, err := permittedGlobalSecrets(ctx, userID)
+	if err != nil {
+		return "", false, fmt.Errorf("could not read Vault secrets right now")
+	}
+	var shortMatches []globalSecretEntry
+	for _, entry := range entries {
+		if entry.Name == secretName {
+			val := strings.TrimSpace(entry.Value)
+			if val == "" {
+				return "", false, fmt.Errorf("secret %q has no value", secretName)
+			}
+			return val, true, nil
+		}
+		if vaultSecretShortName(entry.Name) == secretName {
+			shortMatches = append(shortMatches, entry)
+		}
+	}
+	if len(shortMatches) == 1 {
+		val := strings.TrimSpace(shortMatches[0].Value)
+		if val == "" {
+			return "", false, fmt.Errorf("secret %q has no value", secretName)
+		}
+		return val, true, nil
+	}
+	if len(shortMatches) > 1 {
+		return "", false, fmt.Errorf("multiple Vault secrets match %q; pass the full secret name or key directly", secretName)
+	}
+	return "", false, nil
+}
+
 // maybeForwardProviderAccountsToServer routes Mac app ai_accounts calls to a connected server when server is named,
 // when action=targets (which only exists on a server), or when account_id refers to a server-synced account mirror.
 func (api *StreamingAPI) maybeForwardProviderAccountsToServer(w http.ResponseWriter, r *http.Request, claims *UserClaims, action, id string, args map[string]any) bool {
@@ -470,7 +587,7 @@ func (api *StreamingAPI) maybeForwardProviderAccountsToServer(w http.ResponseWri
 			return true
 		}
 		conn = &c
-	} else if id != "" && (action == "share" || action == "promote_to_company" || action == "set_models" || action == "list_models" || action == "try_model" || action == "set_limits" || action == "status" || action == "sign_out") {
+	} else if id != "" && (action == "share" || action == "promote_to_company" || action == "set_models" || action == "list_models" || action == "try_model" || action == "set_limits" || action == "set_key" || action == "status" || action == "sign_out") {
 		if view, ok := api.findMacSyncedAccountView(r.Context(), claims.UserID, currentUserIsAdmin(r), id); ok {
 			c, err := providerAccountsDesktopConnection(claims.UserID, view.ViaConnection)
 			if err != nil {
@@ -504,12 +621,26 @@ func (api *StreamingAPI) maybeForwardProviderAccountsToServer(w http.ResponseWri
 	if remoteID != "" {
 		forwarded["account_id"] = remoteID
 	}
+	if action == "set_key" && strings.TrimSpace(externalArg(forwarded, "key")) == "" {
+		if secretName := strings.TrimSpace(externalArg(forwarded, "secret_name")); secretName != "" {
+			resolved, found, err := resolveProviderAccountSecretValue(r.Context(), claims.UserID, secretName)
+			if err != nil {
+				log.Printf("[PROVIDER_ACCOUNT] event=tool_set_key_refused actor=%s account=%s reason=secret_unavailable", claims.UserID, remoteID)
+				externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
+				return true
+			}
+			if found {
+				forwarded["key"] = resolved
+				delete(forwarded, "secret_name")
+			}
+		}
+	}
 	result, err := callServerTool(r.Context(), claims.UserID, *conn, providerAccountsTool, forwarded)
 	if err != nil {
 		externalError(w, http.StatusBadGateway, "refused", err.Error())
 		return true
 	}
-	if action == "promote_to_company" || action == "share" || action == "set_models" || action == "set_limits" || action == "sign_out" || action == "remove" {
+	if action == "promote_to_company" || action == "share" || action == "set_models" || action == "set_limits" || action == "set_key" || action == "sign_out" || action == "remove" {
 		forgetCompanySync(claims.UserID)
 	}
 	externalJSON(w, result)

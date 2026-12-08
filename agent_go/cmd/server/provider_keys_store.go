@@ -79,6 +79,7 @@ type StoredProviderKeys struct {
 	ZAI               string               `json:"zai,omitempty"`
 	Kimi              string               `json:"kimi,omitempty"`
 	Vertex            string               `json:"vertex,omitempty"`
+	ClaudeCode        string               `json:"claude_code,omitempty"`
 	CodexCLI          string               `json:"codex_cli,omitempty"`
 	CursorCLI         string               `json:"cursor_cli,omitempty"`
 	PiCLI             string               `json:"pi_cli,omitempty"`
@@ -147,6 +148,7 @@ func hasStoredProviderKeys(keys *StoredProviderKeys) bool {
 		keys.ZAI,
 		keys.Kimi,
 		keys.Vertex,
+		keys.ClaudeCode,
 		keys.CodexCLI,
 		keys.CursorCLI,
 		keys.PiCLI,
@@ -268,6 +270,9 @@ func LoadProviderKeysAsLLMKeys(ctx context.Context) *llm.ProviderAPIKeys {
 	if keys.Vertex != "" {
 		result.Vertex = &keys.Vertex
 	}
+	if keys.ClaudeCode != "" {
+		result.ClaudeCodeOAuthToken = &keys.ClaudeCode
+	}
 	if keys.CodexCLI != "" {
 		result.CodexCLI = &keys.CodexCLI
 	}
@@ -294,6 +299,9 @@ func LoadProviderKeysAsLLMKeys(ctx context.Context) *llm.ProviderAPIKeys {
 	var loaded []string
 	if result.OpenRouter != nil {
 		loaded = append(loaded, "openrouter")
+	}
+	if result.ClaudeCodeOAuthToken != nil {
+		loaded = append(loaded, "claude-code")
 	}
 	if result.CodexCLI != nil {
 		loaded = append(loaded, "codex-cli")
@@ -500,6 +508,7 @@ func mergeStoredProviderKeyValues(existing, incoming *StoredProviderKeys) *Store
 		ZAI:        pick(existing.ZAI, incoming.ZAI),
 		Kimi:       pick(existing.Kimi, incoming.Kimi),
 		Vertex:     pick(existing.Vertex, incoming.Vertex),
+		ClaudeCode: pick(existing.ClaudeCode, incoming.ClaudeCode),
 		CodexCLI:   pick(existing.CodexCLI, incoming.CodexCLI),
 		CursorCLI:  pick(existing.CursorCLI, incoming.CursorCLI),
 		PiCLI:      pick(existing.PiCLI, incoming.PiCLI),
@@ -599,6 +608,7 @@ func discardMaskedProviderKeys(keys *StoredProviderKeys) *StoredProviderKeys {
 	sanitized.ZAI = clearMasked(sanitized.ZAI)
 	sanitized.Kimi = clearMasked(sanitized.Kimi)
 	sanitized.Vertex = clearMasked(sanitized.Vertex)
+	sanitized.ClaudeCode = clearMasked(sanitized.ClaudeCode)
 	sanitized.CodexCLI = clearMasked(sanitized.CodexCLI)
 	sanitized.CursorCLI = clearMasked(sanitized.CursorCLI)
 	sanitized.PiCLI = clearMasked(sanitized.PiCLI)
@@ -634,6 +644,7 @@ func maskStoredProviderKeys(keys *StoredProviderKeys) *StoredProviderKeys {
 	masked.ZAI = maskProviderKey(masked.ZAI)
 	masked.Kimi = maskProviderKey(masked.Kimi)
 	masked.Vertex = maskProviderKey(masked.Vertex)
+	masked.ClaudeCode = maskProviderKey(masked.ClaudeCode)
 	masked.CodexCLI = maskProviderKey(masked.CodexCLI)
 	masked.CursorCLI = maskProviderKey(masked.CursorCLI)
 	masked.PiCLI = maskProviderKey(masked.PiCLI)

@@ -42,6 +42,10 @@ const cursorBackend = "https://api2.cursor.sh"
 func serverAccountKey(ctx context.Context, provider string) string {
 	if stored, _ := LoadProviderKeys(ctx); stored != nil {
 		switch provider {
+		case "claude-code":
+			if key := strings.TrimSpace(stored.ClaudeCode); key != "" {
+				return key
+			}
 		case "codex-cli":
 			if key := strings.TrimSpace(stored.CodexCLI); key != "" {
 				return key

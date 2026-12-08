@@ -74,6 +74,8 @@ func serverAccountSource(provider string, stored *StoredProviderKeys) (kind, sou
 	if stored != nil {
 		value := ""
 		switch provider {
+		case "claude-code":
+			value = stored.ClaudeCode
 		case "codex-cli":
 			value = stored.CodexCLI
 		case "cursor-cli":

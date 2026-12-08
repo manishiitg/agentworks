@@ -54,6 +54,9 @@ func serverAccountBilling(provider string, stored *StoredProviderKeys) string {
 	}
 	switch provider {
 	case "claude-code":
+		if token := storedValue(func(s *StoredProviderKeys) string { return s.ClaudeCode }); token != "" {
+			return claudeTokenBilling(token)
+		}
 		if env("ANTHROPIC_API_KEY") != "" {
 			return billingAPIKey
 		}
