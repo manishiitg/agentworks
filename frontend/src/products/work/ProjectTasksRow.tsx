@@ -160,7 +160,7 @@ function LeadMenu({ row, onAgent }: { row: CrewPanelRow; onAgent: Draft }) {
   return <div ref={ref} className="relative shrink-0">
     <button type="button" aria-label="Tasks options" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}
       className={`flex h-4 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/40 hover:text-foreground ${ring}`}><MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5"/></button>
-    {open && <div role="menu" className="absolute bottom-5 right-0 z-20 w-56 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg">
+    {open && <div role="menu" className="absolute right-0 top-5 z-30 w-56 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg">
       {items.map(item => <button key={item.label} type="button" role="menuitem" onClick={() => { setOpen(false); onAgent(item.message) }}
         className="block w-full rounded px-2 py-1 text-left text-[11px] hover:bg-muted focus-visible:bg-muted focus-visible:outline-none">
         {item.label}<span className="block text-[10px] text-muted-foreground">{item.detail}</span>
@@ -211,7 +211,7 @@ export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenT
   const [showDone, setShowDone] = useState(false)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [showAll, setShowAll] = useStored<'open' | 'closed'>(`${storageKey}:all`, 'closed')
-  const [layout, setLayout] = useStored<'list' | 'board'>(`${storageKey}:layout`, 'list')
+  const [layout, setLayout] = useStored<'list' | 'board'>(`${storageKey}:layout`, 'board')
   const groups = row.task_groups || []
   const [isFolded, toggle] = useFolded(storageKey, groups)
   const all = row.tasks || []
@@ -269,35 +269,40 @@ export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenT
       {showDone && done.map(task => line(task))}
     </div> : null}
   </>
-  const allTasks = <section aria-label="All tasks" className="border-t border-border pt-1.5">
+  // Full screen shows the tasks open, as a board by default (owner, 9 Dec); the side pane folds them.
+  const tasksOpen = wide || showAll === 'open'
+  const allTasks = <section aria-label="All tasks" className={wide ? '' : 'border-t border-border pt-1.5'}>
     <div className="flex items-center gap-2">
-      <button type="button" aria-expanded={showAll === 'open'} onClick={() => setShowAll(showAll === 'open' ? 'closed' : 'open')} className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-[11px] font-semibold text-muted-foreground hover:text-foreground ${ring}`}>
+      {wide ? <p className="min-w-0 flex-1 truncate px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Tasks <span className="font-normal normal-case tracking-normal">{row.open_count || 0} open{row.done_count ? ` · ${row.done_count} done` : ''}</span></p>
+      : <button type="button" aria-expanded={showAll === 'open'} onClick={() => setShowAll(showAll === 'open' ? 'closed' : 'open')} className={`flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-0.5 text-left text-[11px] font-semibold text-muted-foreground hover:text-foreground ${ring}`}>
         <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 transition-transform ${showAll === 'open' ? 'rotate-90' : ''}`}/>
         <span className="truncate">All tasks · {row.open_count || 0} open{row.done_count ? ` · ${row.done_count} done` : ''}</span>
-      </button>
-      {wide && showAll === 'open' && <span role="radiogroup" aria-label="Show tasks as" className="inline-flex shrink-0 overflow-hidden rounded-md border border-border">
+      </button>}
+      {wide && <span role="radiogroup" aria-label="Show tasks as" className="inline-flex shrink-0 overflow-hidden rounded-md border border-border">
         {(['list', 'board'] as const).map(id => <button key={id} type="button" role="radio" aria-checked={layout === id} onClick={() => setLayout(id)}
           className={`border-border px-2 py-0.5 text-[10.5px] [&:not(:first-child)]:border-l ${layout === id ? 'bg-foreground text-background' : 'hover:bg-background/40'} ${ring}`}>{id === 'list' ? 'List' : 'Board'}</button>)}
       </span>}
     </div>
-    {showAll === 'open' && <div className="space-y-1.5 pt-1">
+    {tasksOpen && <div className="space-y-1.5 pt-1">
       {wide && layout === 'board' ? <TaskBoard row={row} onOpenTask={onOpenTask}/> : list}
       {row.tasks_mode !== 'off' && row.task_moves?.length ? <LeadMoves row={row} shown={wide ? 8 : 3}/> : null}
     </div>}
   </section>
   const focus = row.focus ? <p className="rounded-md bg-muted/60 px-2 py-1 text-[11.5px] text-foreground">{row.focus}</p> : null
-  if (wide) return <div className="space-y-3 text-[11.5px]">
-    <Drive row={row} onAgent={onAgent}/>
+  // Full screen (owner, 9 Dec): the lead and mode sit in the page header; status, what needs you, the board, then
+  // results beside goals, work in progress and sources.
+  if (wide) return <div className="space-y-4 text-[11.5px]">
     <AutopilotStatus row={row} sources={sources} wide onResume={resume}/>
     {focus}
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-      <div className="min-w-0 space-y-3"><AutopilotResults row={row} projectId={projectId} wide onOpenTask={onOpenTask}/></div>
-      <div className="min-w-0 space-y-3">{needs}{oldBox}<GoalCards row={row} onAgent={onAgent} onOpen={onOpenTask} wide/><AutopilotWorking row={row} onOpenTask={onOpenTask}/><AutopilotSources sources={sources} onOpen={onWatchers}/></div>
-    </div>
+    {needsYou.length || old.length ? <div className="grid gap-3 lg:grid-cols-2">{needsYou.length ? needs : null}{oldBox}</div> : null}
     {allTasks}
+    <div className="grid gap-6 border-t border-border pt-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="min-w-0"><AutopilotResults row={row} projectId={projectId} wide onOpenTask={onOpenTask}/></div>
+      <div className="min-w-0 space-y-4"><GoalCards row={row} onAgent={onAgent} onOpen={onOpenTask} wide/><AutopilotWorking row={row} onOpenTask={onOpenTask}/><AutopilotSources sources={sources} onOpen={onWatchers}/></div>
+    </div>
   </div>
   return <div data-testid={onOpenWide ? TID.PROJECT_TASKS : undefined} className="space-y-1.5 px-0.5 pb-2 text-[11.5px]">
-    <Drive row={row} onAgent={onAgent} onOpenWide={onOpenWide}/>
+    <AutopilotControls row={row} onAgent={onAgent} onOpenWide={onOpenWide}/>
     <AutopilotStatus row={row} sources={sources} onResume={resume}/>
     {focus}
     {needs}
@@ -312,7 +317,7 @@ const modes = [{ id: 'off', label: 'Off', title: 'A plain list: nobody hands wor
 
 // Organise vs drive (owner, 27 Nov): whether an agent runs the list is one
 // switch; the Autopilot status line under it says how it is going.
-function Drive({ row, onAgent, onOpenWide }: { row: CrewPanelRow; onAgent?: Draft; onOpenWide?: () => void }) {
+export function AutopilotControls({ row, onAgent, onOpenWide }: { row: CrewPanelRow; onAgent?: Draft; onOpenWide?: () => void }) {
   const mode = row.tasks_mode || 'auto'
   return <div className="flex items-center gap-2 px-1 text-[10.5px] text-muted-foreground">
     <span className="min-w-0 flex-1 truncate">{row.lead ? <>Lead: <b className="font-medium text-foreground">{row.lead}</b></> : 'No lead yet'}</span>

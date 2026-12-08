@@ -22,7 +22,8 @@ export function useAutopilotSources(projectId: string): ConditionTrigger[] {
   useEffect(() => {
     let live = true
     if (!projectId) return
-    conditionTriggersApi.list(projectId).then(out => { if (live) setSources((out.triggers || []).filter(t => !t.completed_at)) }).catch(() => { if (live) setSources([]) })
+    // Reply waits and pull-request Watchers follow one thread or PR; they don't bring new work in.
+    conditionTriggersApi.list(projectId).then(out => { if (live) setSources((out.triggers || []).filter(t => !t.completed_at && !t.reply_wait && !t.github_pr)) }).catch(() => { if (live) setSources([]) })
     return () => { live = false }
   }, [projectId])
   return sources
@@ -62,21 +63,19 @@ export function AutopilotStatus({ row, sources, wide = false, onResume }: { row:
     sub = [broken.length ? `${broken.length === 1 ? `Watcher "${broken[0].name}" is` : `${broken.length} Watchers are`} failing` : '', stuck.length ? `${stuck.length} task${stuck.length === 1 ? '' : 's'} stuck` : ''].filter(Boolean).join(' · ')
   } else if (needs) { tone = 'warn'; sub = `${needs} need${needs === 1 ? 's' : ''} you` }
   const counts = [`${doneDay} done in 24h`, working ? `${working} being worked on` : '', `${open} open`].filter(Boolean).join(' · ')
-  return <>
-    <div role="status" className={`flex items-center gap-2.5 rounded-lg border px-2.5 py-2 ${toneBox[tone]}`}>
-      <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${toneDot[tone]}`}/>
-      <span className="min-w-0 flex-1">
-        <span className="block text-[12px] font-semibold text-foreground">Autopilot · {main}</span>
-        <span className="block truncate text-[10.5px] text-muted-foreground">{sub ? `${sub} · ` : ''}{counts}</span>
-      </span>
-      {row.paused && mode !== 'off' && onResume && <button type="button" onClick={onResume} className={`shrink-0 rounded-md border border-transparent bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 ${ring}`}>Resume</button>}
-    </div>
-    {wide && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-      {[[doneDay, 'done in 24h', ''], [working, 'being worked on', ''], [needs, 'need you', needs ? 'text-amber-600 dark:text-amber-400' : ''], [open, 'open', '']].map(([n, l, c]) => <div key={l as string} className="rounded-lg border border-border bg-muted/30 px-3 py-2">
-        <div className={`text-xl font-semibold ${c}`}>{n}</div><div className="text-[11px] text-muted-foreground">{l}</div>
-      </div>)}
-    </div>}
-  </>
+  // Full screen keeps the numbers inside the status card, not a row of boxes (owner, 9 Dec).
+  const stats: [number, string, string][] = [[doneDay, 'done in 24h', ''], [working, 'being worked on', ''], [needs, 'need you', needs ? 'text-amber-600 dark:text-amber-400' : ''], [open, 'open', '']]
+  return <div role="status" className={`flex items-center gap-2.5 rounded-lg border px-2.5 py-2 ${toneBox[tone]}`}>
+    <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${toneDot[tone]}`}/>
+    <span className="min-w-0 flex-1">
+      <span className="block text-[12px] font-semibold text-foreground">Autopilot · {main}</span>
+      <span className="block truncate text-[10.5px] text-muted-foreground">{wide ? sub : `${sub ? `${sub} · ` : ''}${counts}`}</span>
+    </span>
+    {wide && <span className="hidden shrink-0 items-center gap-5 pr-1 sm:flex">{stats.map(([n, l, c]) => <span key={l} className="text-right">
+      <span className={`block text-base font-semibold leading-tight ${c || 'text-foreground'}`}>{n}</span><span className="block text-[10px] text-muted-foreground">{l}</span>
+    </span>)}</span>}
+    {row.paused && mode !== 'off' && onResume && <button type="button" onClick={onResume} className={`shrink-0 rounded-md border border-transparent bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 ${ring}`}>Resume</button>}
+  </div>
 }
 
 /** What a finished task produced: its newest link, else the newest event with a link. */
@@ -96,7 +95,7 @@ export function AutopilotResults({ row, projectId, wide = false, onOpenTask, onM
   const done = (row.tasks || []).filter(t => t.done && !t.dismissed).sort((a, b) => b.at - a.at)
   const since = seen ? done.filter(t => t.at > seen) : []
   const list = since.length ? since : done
-  const shown = wide ? list : list.slice(0, 4)
+  const shown = list.slice(0, wide ? 8 : 4)
   return <section aria-label="Results">
     <p className={label}>{since.length ? 'While you were away' : 'Done lately'}{since.length ? <span className="rounded-full bg-muted px-1.5 font-normal normal-case tracking-normal">{since.length}</span> : null}</p>
     {!shown.length ? <p className="rounded-lg border border-dashed border-border px-2 py-2 text-center text-[11px] text-muted-foreground">Nothing finished yet. Results show here as agents finish tasks.</p>
@@ -111,12 +110,12 @@ export function AutopilotResults({ row, projectId, wide = false, onOpenTask, onM
               <span className="shrink-0">{task.yours ? 'you' : task.assignee || row.lead || 'an agent'}</span>
               {out?.url ? <a href={out.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-w-0 items-center gap-0.5 text-primary hover:underline"><span className="truncate">{out.title}</span><ExternalLink aria-hidden="true" className="h-2.5 w-2.5 shrink-0"/></a> : null}
             </span>
-            {wide && note ? <span className="mt-1 line-clamp-2 block rounded-md border border-border bg-muted/30 px-2 py-1 text-[11px] text-muted-foreground">{note}</span> : null}
+            {wide && note && note !== out?.title ? <span className="block truncate text-[10.5px] text-muted-foreground">{note}</span> : null}
           </span>
           <span className="shrink-0 text-[10px] text-muted-foreground">{formatRelativeSeconds(task.at)}</span>
         </li>
       })}</ul>}
-    {!wide && list.length > shown.length && onMore ? <button type="button" onClick={onMore} className="px-1 text-[10.5px] text-primary hover:underline">See all {list.length} →</button> : null}
+    {list.length > shown.length && onMore ? <button type="button" onClick={onMore} className="px-1 text-[10.5px] text-primary hover:underline">See all {list.length} →</button> : null}
   </section>
 }
 
@@ -136,15 +135,20 @@ export function AutopilotWorking({ row, onOpenTask }: { row: CrewPanelRow; onOpe
 }
 
 export function AutopilotSources({ sources, onOpen }: { sources: ConditionTrigger[]; onOpen?: () => void }) {
+  const [showPaused, setShowPaused] = useState(false)
   if (!sources.length) return null
+  const on = sources.filter(t => t.enabled), paused = sources.filter(t => !t.enabled)
+  const shown = showPaused ? sources : on
   return <section aria-label="Sources">
     <p className={label}>Sources{onOpen && <button type="button" onClick={onOpen} className="ml-auto font-normal normal-case tracking-normal text-primary hover:underline">Watchers</button>}</p>
-    <ul className="space-y-0.5">{sources.map(t => <li key={t.id} className="flex items-baseline gap-2 px-1 text-[11.5px]">
+    {!on.length && !showPaused ? <p className="px-1 text-[11px] text-muted-foreground">No Watcher is on.</p> : null}
+    <ul className="space-y-0.5">{shown.map(t => <li key={t.id} className="flex items-baseline gap-2 px-1 text-[11.5px]">
       <span className="min-w-0 flex-1 truncate text-foreground">{t.name}</span>
       <span className={`shrink-0 text-[10.5px] ${failing(t) ? 'font-medium text-red-600 dark:text-red-400' : 'text-muted-foreground'}`}>
         {!t.enabled ? 'paused' : failing(t) ? 'failing' : t.last_run_at ? `checked ${formatRelativeSeconds(Date.parse(t.last_run_at) / 1000)}` : 'on'}
       </span>
     </li>)}</ul>
+    {paused.length ? <button type="button" onClick={() => setShowPaused(v => !v)} className="px-1 text-[10.5px] text-muted-foreground hover:text-foreground">{showPaused ? 'Hide paused' : `${paused.length} paused`}</button> : null}
   </section>
 }
 
@@ -156,8 +160,9 @@ export function TaskBoard({ row, onOpenTask }: { row: CrewPanelRow; onOpenTask: 
   return <div className="flex gap-2 overflow-x-auto pb-1">
     {steps.map(step => {
       const items = tasks.filter(t => step === last ? t.done && !t.dismissed : !t.done && (t.step || steps[0]) === step).sort((a, b) => (b.needs_you ? 1 : 0) - (a.needs_you ? 1 : 0) || b.at - a.at)
-      return <section key={step} aria-label={step} className="flex w-60 shrink-0 flex-col rounded-lg border border-border bg-muted/30 p-1.5">
+      return <section key={step} aria-label={step} className="flex min-w-56 flex-1 flex-col rounded-lg border border-border bg-muted/30 p-1.5">
         <p className="flex items-center gap-1.5 px-1 pb-1 text-[11px] font-semibold text-foreground">{step}<span className="font-normal text-muted-foreground">{items.length}</span></p>
+        {!items.length ? <p className="px-1 py-2 text-center text-[10.5px] text-muted-foreground">Nothing here</p> : null}
         <div className="space-y-1">{items.slice(0, 30).map(task => <button key={task.id} type="button" onClick={() => task.id && onOpenTask(task.id)}
           className={`block w-full rounded-md border bg-background px-2 py-1.5 text-left hover:border-foreground/30 ${task.needs_you ? 'border-amber-500/50' : 'border-border'} ${ring}`}>
           <span className="line-clamp-2 text-[11.5px] text-foreground">{task.title}</span>
