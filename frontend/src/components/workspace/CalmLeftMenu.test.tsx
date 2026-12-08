@@ -99,11 +99,8 @@ describe('Calm left menu (#4797)', () => {
     expect(nestedRow.className).toContain('text-[12.5px]')
     expect(nestedRow.className).toContain('text-muted-foreground')
     expect(nestedRow.firstElementChild?.textContent).toBe('Worker child')
-    const nestedChildren = [...nestedRow.children]
-    const nestedSpacerIndex = nestedChildren.findIndex(el => el.className.includes('flex-1'))
-    const workerMarkIndex = nestedChildren.findIndex(el => el.getAttribute('aria-label') === 'Worker for Parent')
-    expect(nestedSpacerIndex).toBeGreaterThan(-1)
-    expect(workerMarkIndex).toBeGreaterThan(nestedSpacerIndex)
+    expect(nestedRow.querySelector('[aria-label^="Worker for"]')).toBeNull()
+    expect(nestedRow.getAttribute('title')).toContain('Worker for Parent')
   })
 
   it('a live pairing row shows one people icon and no dot; the dot is left for status (owner, 7 Dec)', () => {

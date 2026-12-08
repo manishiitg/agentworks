@@ -1,4 +1,4 @@
-import { Cog, GripVertical, Users } from 'lucide-react'
+import { GripVertical, Users } from 'lucide-react'
 import { useEffect, useState, type ComponentProps } from 'react'
 import { describeAgentShare, type AgentTeamShare } from '../chat/AgentInTeamMark'
 import { AgentMark, AgentPlaceMark, type AgentSetupMark, enabledAgentAutomations, shortAgo } from '../chat/AgentIcon'
@@ -47,7 +47,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   projectId?: string
   name: string
   title?: string
-  /** A worker chat: the chat its questions go to. Always shown, since it says what the chat is (owner, 4 Dec). */
+  /** A worker chat: the chat its questions go to. Shown in the row tooltip and countdown, not as a row gear icon (owner, 8 Dec). */
   workerFor?: string
   /** When this worker's question waiting on the person goes to its parent (server: runtime_state.forward_at). */
   forwardAt?: string
@@ -87,7 +87,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   const program = codingCliName(provider)
   const rowTitle = [
     title ? `${name} · ${title}` : name,
-    [share?.tooltip, pairLine].filter(Boolean).join(' · '),
+    [workerFor ? `Worker for ${workerFor}` : '', share?.tooltip, pairLine].filter(Boolean).join(' · '),
     automations.length ? `${automations.length} ${automations.length === 1 ? 'schedule' : 'schedules'} · ${automations.map(item => `${item.name} ${item.line}`).join(', ')}` : '',
     [program, ago ? (ago === 'now' ? 'active now' : `last active ${ago} ago`) : ''].filter(Boolean).join(' · '),
   ].filter(Boolean).join('\n')
@@ -113,8 +113,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
     <AgentPlaceMark place={place} />
     {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
-    {/* Worker and pairing marks stay visible on the right so chat names align cleanly (#6088, #6103). */}
-    {workerFor && <span role="img" aria-label={`Worker for ${workerFor}`} title={`Worker for ${workerFor}: its questions go to ${workerFor}, not to you`} className={`inline-flex shrink-0 transition-colors ${active ? 'text-muted-foreground/80' : 'text-muted-foreground/45 group-hover:text-muted-foreground/80'}`}><Cog aria-hidden="true" className="h-2.5 w-2.5" strokeWidth={1.7} /></span>}
+    {/* Pairing marks stay visible on the right so chat names align cleanly (#6088, #6103); worker status lives in the tooltip and header (owner, 8 Dec). */}
     {person && <PairedChatMark name={person} pairJoin={pairJoin} active={active} />}
     {pairJoin === 'hosting' && <span role="img" aria-label="Pairing live with teammates" title="Pairing live with teammates" className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-success/60 transition-colors group-hover:text-success/80"><Users aria-hidden="true" className="h-3 w-3" strokeWidth={1.75} /></span>}
     {pairJoin === 'live' && !active && <span title="Pairing: click to join and message directly" className="shrink-0 rounded-full border border-border/80 bg-muted/50 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80 group-hover:bg-muted">Join</span>}

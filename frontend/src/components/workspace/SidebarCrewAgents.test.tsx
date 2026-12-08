@@ -239,8 +239,10 @@ it('shows groups with own agents and paired teammates only, hides non-paired tea
   expect(host.textContent).not.toContain('Manual mate')
   // Paired teammate rows show the calm Pair icon with owner label instead of a blue initial circle (#6037).
   expect(host.querySelector('[role="img"][aria-label="Paired with Ana"]')).toBeTruthy()
-  // A worker fork is marked with the chat its questions go to; its parent is not (owner, 4 Dec).
-  expect([...host.querySelectorAll('[aria-label^="Worker for"]')].map(mark => mark.getAttribute('aria-label'))).toEqual(['Worker for Parent'])
+  // Worker status lives in the row tooltip and chat header instead of a repeated sidebar gear icon (owner, 8 Dec).
+  expect(host.querySelector('[aria-label^="Worker for"]')).toBeNull()
+  expect(host.querySelector('[data-id="crew:chat:fork"]')?.getAttribute('title')).toContain('Worker for Parent')
+  expect(host.querySelector('[data-id="crew:chat:parent"]')?.getAttribute('title')).not.toContain('Worker for')
   // Ungrouped non-paired teammates' chats live in the Team panel on both Mac Teams and online server projects (owner, 30 Nov).
   expect(names('[aria-label="Agents"] > div:not([aria-label^="Group"])')).toEqual(['Second', 'First', 'Third'])
   expect(host.textContent).not.toContain('Teammates’ chats')
@@ -302,7 +304,8 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
   expect(host.querySelector<HTMLSpanElement>('span[title="1 fork"]')?.textContent).toBe('1')
   await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Show forks of Parent"]')!.click() })
   expect([...host.querySelectorAll('[aria-label="Group Design"] [role="listitem"]')].map(row => row.textContent)).toEqual(['Parent', 'Parent (fork)', 'Their agentJoin'])
-  expect([...host.querySelectorAll('[aria-label^="Worker for"]')].map(mark => mark.getAttribute('aria-label'))).toEqual(['Worker for Parent'])
+  expect(host.querySelector('[aria-label^="Worker for"]')).toBeNull()
+  expect(host.querySelector('[data-id="k:fork"]')?.getAttribute('title')).toContain('Worker for Parent')
   expect(host.querySelector('[data-testid="sidebar-watch-marks"]')).not.toBeNull()
   expect(host.textContent).toContain('Solo')
   expect([...host.querySelectorAll('button[role="listitem"]')].some(row => /Claude Code · last active 5m ago/.test(row.getAttribute('title') || ''))).toBe(true)
