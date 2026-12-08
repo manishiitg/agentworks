@@ -291,11 +291,28 @@ describe('mobileCompanion utilities', () => {
       'Build exited with status 1.',
     )
     expect(extractLatestAssistantSummary([], null, 'failed')).toContain('error')
-    // Lone closing code fences / dividers from session.last_line must not render as blank code blocks (#5770)
-    expect(extractLatestAssistantSummary([], { last_line: '```' }, 'completed')).toBe('Finished turn. Tap to open chat.')
-    expect(extractLatestAssistantSummary([], { last_line: '---' }, 'completed')).toBe('Finished turn. Tap to open chat.')
+    // Lone closing code fences / dividers from session.last_line must not render as blank code blocks (#5770, #6387)
+    expect(extractLatestAssistantSummary([], { last_line: '```' }, 'completed')).toBe('')
+    expect(extractLatestAssistantSummary([], { last_line: '---' }, 'completed')).toBe('')
     expect(extractTurnContext([], { last_line: '```' })).toEqual({})
     expect(extractTurnContext([], { last_line: '```json' })).toEqual({})
+
+    // Assistant replies carried in llm_generation_end or assistant_message (e.g. durable view=messages preview)
+    const msgEvents: PollingEvent[] = [
+      { id: 'u2', type: 'user_message', timestamp: '2026-11-30T11:02:00Z', data: { data: { content: 'Check status' } } },
+      {
+        id: 'a2',
+        type: 'assistant_message',
+        timestamp: '2026-11-30T11:03:00Z',
+        data: { content: [{ type: 'text', text: 'All 4 services are healthy.' }] },
+      },
+      { id: 'e2', type: 'conversation_end', timestamp: '2026-11-30T11:03:01Z', data: {} },
+    ]
+    expect(extractLatestAssistantSummary(msgEvents, null, 'completed')).toBe('All 4 services are healthy.')
+    expect(extractTurnContext(msgEvents, null)).toEqual({
+      userMessage: 'Check status',
+      assistantMessage: 'All 4 services are healthy.',
+    })
   })
 
   it('collects recently finished turns across projects with scope filtering, unread state, and exclusions', () => {

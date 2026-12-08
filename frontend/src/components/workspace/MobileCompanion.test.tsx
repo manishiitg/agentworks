@@ -1,0 +1,269 @@
+// @vitest-environment happy-dom
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ActiveSessionInfo, PollingEvent } from '../../services/api-types'
+import type { ChatTab } from '../../stores/useChatStore'
+
+const mocks = vi.hoisted(() => ({
+  chatTabs: {} as Record<string, ChatTab>,
+  tabEvents: {} as Record<string, PollingEvent[]>,
+  activeSessionsCache: [] as ActiveSessionInfo[],
+  getActiveSessions: vi.fn().mockResolvedValue([]),
+  addToast: vi.fn(),
+  getSessionEvents: vi.fn(),
+  openAgentTab: vi.fn(() => true),
+  openGlobalTab: vi.fn(() => true),
+  openGlobalActivitySession: vi.fn().mockResolvedValue(undefined),
+  sendWorkspacePaneMessageToChat: vi.fn().mockResolvedValue(undefined),
+}))
+
+vi.mock('../../services/api', () => ({
+  agentApi: {
+    getSessionEvents: mocks.getSessionEvents,
+    submitCodingAgentQuestion: vi.fn().mockResolvedValue({}),
+    cancelCurrentTurn: vi.fn().mockResolvedValue({}),
+  },
+}))
+vi.mock('../../services/notifications', () => ({
+  loadNotifySettings: vi.fn().mockResolvedValue({ devices: [], needs_me: true }),
+  notifyDeviceId: () => 'dev-1',
+  notifyDevicesChangedEvent: 'notify-devices-changed',
+  notifyErrorToast: () => ['Error', 'error'] as const,
+  notifyNeedsHomeScreen: () => false,
+  NOTIFY_HOME_SCREEN_HINT: '',
+  saveNotifyNeedsMe: vi.fn(),
+  turnNotificationsOff: vi.fn(),
+  turnNotificationsOn: vi.fn(),
+  webPushSupported: () => false,
+}))
+vi.mock('../../stores/useChatStore', () => {
+  const useChatStore = (selector: (s: unknown) => unknown) =>
+    selector({
+      chatTabs: mocks.chatTabs,
+      tabEvents: mocks.tabEvents,
+      activeSessionsCache: mocks.activeSessionsCache,
+      getActiveSessions: mocks.getActiveSessions,
+      addToast: mocks.addToast,
+    })
+  useChatStore.getState = () => ({
+    chatTabs: mocks.chatTabs,
+    tabEvents: mocks.tabEvents,
+    activeSessionsCache: mocks.activeSessionsCache,
+    getActiveSessions: mocks.getActiveSessions,
+    addToast: mocks.addToast,
+  })
+  return { useChatStore }
+})
+vi.mock('../chat/AgentCard', () => ({
+  useCrewAgentsStore: () => ({ projectId: null, agents: [] }),
+}))
+vi.mock('../../stores/useProductNavigationToolbarStore', () => ({
+  useProductNavigationToolbarStore: {
+    getState: () => ({ leadingTarget: null }),
+    setState: vi.fn(),
+  },
+}))
+vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: vi.fn() }))
+vi.mock('../../utils/openAgentTab', () => ({ openAgentTab: mocks.openAgentTab }))
+vi.mock('../../utils/globalProductNavigation', () => ({
+  isWorkProductSession: () => true,
+  openGlobalActivitySession: mocks.openGlobalActivitySession,
+  openGlobalTab: mocks.openGlobalTab,
+}))
+vi.mock('../../utils/workspacePaneChat', () => ({
+  sendWorkspacePaneMessageToChat: mocks.sendWorkspacePaneMessageToChat,
+}))
+vi.mock('../../products/work/ActivitySection', () => ({ NeedCard: () => null }))
+vi.mock('../../products/work/YourComputerPanel', () => ({
+  refreshCrewPlace: vi.fn(),
+  useYourComputerSummary: () => 'online',
+}))
+vi.mock('../../products/work/teamApi', () => ({ teamRequest: vi.fn() }))
+vi.mock('./TeamMonitor', () => ({ useTeamCrews: () => ({ sources: [] }) }))
+vi.mock('../ui/MarkdownRenderer', () => ({
+  MarkdownRenderer: ({ content }: { content: string }) => <div data-testid="markdown-body">{content}</div>,
+}))
+vi.mock('../../utils/chatIdentity', () => ({ getAccountScopedStorageKey: (base: string) => base }))
+
+import { MobileCompanion } from './MobileCompanion'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+afterEach(() => {
+  mocks.chatTabs = {}
+  mocks.tabEvents = {}
+  mocks.activeSessionsCache = []
+  vi.clearAllMocks()
+  window.localStorage.clear()
+  window.history.replaceState({}, '', '/')
+})
+
+describe('MobileCompanion Needs-you cards (#6387)', () => {
+  it('loads the real turn message instead of a placeholder, removes Open chat buttons, and opens chat on card tap', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?agent=agent-a&mobile_tab=needs')
+    const nowIso = new Date(Date.now() - 60_000).toISOString()
+
+    mocks.chatTabs = {
+      'tab-a': {
+        tabId: 'tab-a',
+        name: 'Agent A',
+        sessionId: 'sess-a',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:agent-a',
+          agentProfileWorkspace: 'Crew/proj-1',
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+      'tab-b': {
+        tabId: 'tab-b',
+        name: 'Agent B',
+        sessionId: 'sess-b',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:agent-b',
+          agentProfileWorkspace: 'Crew/proj-1',
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+    }
+    mocks.activeSessionsCache = [
+      {
+        session_id: 'sess-b',
+        status: 'completed',
+        display_status: 'idle',
+        crew_project_id: 'proj-1',
+        title: 'Agent B',
+        last_activity: nowIso,
+        last_line: '```',
+      } as ActiveSessionInfo,
+    ]
+    mocks.getSessionEvents.mockResolvedValue({
+      events: [
+        { id: 'u1', type: 'user_message', timestamp: nowIso, data: { data: { content: 'Check the build' } } },
+        {
+          id: 'a1',
+          type: 'unified_completion',
+          timestamp: nowIso,
+          data: { data: { final_result: 'Build passed with 0 errors.' } },
+        },
+      ],
+    })
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Demo Project"
+            activeTabId="tab-a"
+            activeSessionId="sess-a"
+            chatOnly={false}
+            chat={<div data-testid="chat-body">Chat</div>}
+          />,
+        )
+      })
+      // Allow the lazy preview fetch promise to resolve and re-render.
+      await act(async () => {
+        await Promise.resolve()
+      })
+
+      expect(mocks.getSessionEvents).toHaveBeenCalledWith('sess-b', undefined, {
+        limit: 6,
+        compactView: true,
+        durableChat: true,
+        workspacePath: 'Crew/proj-1',
+      })
+      expect(host.textContent).toContain('Check the build')
+      expect(host.textContent).toContain('Build passed with 0 errors.')
+      expect(host.textContent).not.toContain('Finished turn. Tap to open chat.')
+      expect(host.textContent).not.toContain('Open chat')
+
+      // Clicking Mark read must NOT open the chat.
+      const markReadBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Mark read'))
+      expect(markReadBtn).toBeTruthy()
+      await act(async () => {
+        markReadBtn!.click()
+      })
+      expect(mocks.openAgentTab).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('tapping an unread card box opens that exact chat via openAgentTab', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?agent=agent-a&mobile_tab=needs')
+    const nowIso = new Date(Date.now() - 60_000).toISOString()
+
+    mocks.chatTabs = {
+      'tab-b': {
+        tabId: 'tab-b',
+        name: 'Agent B',
+        sessionId: 'sess-b',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:agent-b',
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+    }
+    mocks.tabEvents = {
+      'sess-b': [
+        { id: 'u1', type: 'user_message', timestamp: nowIso, data: { data: { content: 'Ship it' } } },
+        { id: 'a1', type: 'unified_completion', timestamp: nowIso, data: { data: { final_result: 'Shipped v2.' } } },
+      ],
+    }
+    mocks.activeSessionsCache = [
+      {
+        session_id: 'sess-b',
+        status: 'completed',
+        display_status: 'idle',
+        crew_project_id: 'proj-1',
+        title: 'Agent B',
+        last_activity: nowIso,
+      } as ActiveSessionInfo,
+    ]
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Demo Project"
+            activeTabId="tab-a"
+            activeSessionId="sess-a"
+            chatOnly={false}
+            chat={<div data-testid="chat-body">Chat</div>}
+          />,
+        )
+      })
+
+      const card = host.querySelector('[data-testid="mobile-need-unread"]') as HTMLElement | null
+      expect(card).toBeTruthy()
+      await act(async () => {
+        card!.click()
+      })
+      expect(mocks.openAgentTab).toHaveBeenCalledWith('tab-b')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+})

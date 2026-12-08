@@ -599,12 +599,88 @@ func (api *StreamingAPI) desktopCrewConversationLastLine(ctx context.Context, lo
 		ID:             "last-line",
 		Operation:      "events",
 		ConversationID: conversation,
-		Query:          url.Values{"view": {"messages"}, "durable_chat": {"1"}, "limit": {"2"}},
+		Query:          url.Values{"view": {"messages"}, "durable_chat": {"1"}, "limit": {"6"}},
 	})
 	if result.Status != 200 {
 		return ""
 	}
 	return crewEventsLastLine(result.Body)
+}
+
+func stripNextFenceBlock(raw string) string {
+	var out strings.Builder
+	pos := 0
+	for pos < len(raw) {
+		idx := strings.Index(raw[pos:], "```")
+		if idx < 0 {
+			out.WriteString(raw[pos:])
+			break
+		}
+		start := pos + idx
+		afterTicks := start + 3
+		if afterTicks+4 <= len(raw) && strings.EqualFold(raw[afterTicks:afterTicks+4], "next") {
+			out.WriteString(raw[pos:start])
+			nl := strings.IndexByte(raw[afterTicks+4:], '\n')
+			if nl < 0 {
+				break
+			}
+			searchFrom := afterTicks + 4 + nl + 1
+			closeIdx := strings.Index(raw[searchFrom:], "```")
+			if closeIdx < 0 {
+				break
+			}
+			pos = searchFrom + closeIdx + 3
+			continue
+		}
+		out.WriteString(raw[pos:afterTicks])
+		pos = afterTicks
+	}
+	return out.String()
+}
+
+func isEmptyMarkdownLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return true
+	}
+	if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+		return true
+	}
+	if len(trimmed) >= 3 && (strings.Trim(trimmed, "-") == "" || strings.Trim(trimmed, "*") == "" || strings.Trim(trimmed, "_") == "") {
+		return true
+	}
+	return false
+}
+
+func crewEventPreviewText(raw string) string {
+	cleaned := strings.TrimSpace(stripNextFenceBlock(raw))
+	if cleaned == "" {
+		return ""
+	}
+	parts := make([]string, 0, 4)
+	totalRunes := 0
+	for _, line := range strings.Split(cleaned, "\n") {
+		if isEmptyMarkdownLine(line) {
+			continue
+		}
+		trimmed := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#"))
+		if strings.HasPrefix(trimmed, "- ") || strings.HasPrefix(trimmed, "* ") {
+			trimmed = strings.TrimSpace(trimmed[2:])
+		}
+		if isEmptyMarkdownLine(trimmed) {
+			continue
+		}
+		parts = append(parts, trimmed)
+		totalRunes += len([]rune(trimmed)) + 1
+		if totalRunes >= 280 {
+			break
+		}
+	}
+	joined := strings.TrimSpace(strings.Join(parts, " "))
+	if runes := []rune(joined); len(runes) > 280 {
+		return strings.TrimSpace(string(runes[:279])) + "…"
+	}
+	return joined
 }
 
 func crewEventsLastLine(raw []byte) string {
@@ -617,7 +693,7 @@ func crewEventsLastLine(raw []byte) string {
 	if json.Unmarshal(raw, &envelope) != nil {
 		return ""
 	}
-	for _, kinds := range [][]string{{"unified_completion", "conversation_end", "agent_end"}, {"user_message"}} {
+	for _, kinds := range [][]string{{"unified_completion", "conversation_end", "agent_end", "llm_generation_end", "assistant_message"}, {"user_message"}} {
 		for i := len(envelope.Events) - 1; i >= 0; i-- {
 			event := envelope.Events[i]
 			if !slices.Contains(kinds, event.Type) {
@@ -626,12 +702,9 @@ func crewEventsLastLine(raw []byte) string {
 			var data any
 			if json.Unmarshal(event.Data, &data) == nil {
 				if text := crewEventText(data, 0); text != "" {
-					lines := strings.Split(strings.TrimSpace(text), "\n")
-					line := strings.TrimSpace(lines[len(lines)-1])
-					if runes := []rune(line); len(runes) > 280 {
-						line = string(runes[:279]) + "…"
+					if preview := crewEventPreviewText(text); preview != "" {
+						return preview
 					}
-					return line
 				}
 			}
 		}
