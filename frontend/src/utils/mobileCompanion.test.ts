@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ActiveSessionInfo, PollingEvent } from '../services/api-types'
 import type { ChatTab } from '../stores/useChatStore'
 import {
+  collectRecentAgents,
   collectRecentlyFinished,
   collectUnifiedNeeds,
   extractLastStepStats,
@@ -833,5 +834,87 @@ describe('mobileCompanion utilities', () => {
       'sess-unread-new',
       'sess-already-read',
     ])
+  })
+
+  it('collects recent agents within the last 3 hours from project history and read finished turns, excluding duplicates and older chats (#6397)', () => {
+    const now = Date.parse('2026-12-08T12:00:00Z')
+    const twentyMinsAgo = new Date(now - 20 * 60_000).toISOString()
+    const twoHoursAgo = new Date(now - 2 * 3600_000).toISOString()
+    const fiveHoursAgo = new Date(now - 5 * 3600_000).toISOString()
+
+    const chatTabs: Record<string, ChatTab> = {
+      'tab-recent-msg': {
+        tabId: 'tab-recent-msg',
+        name: 'UI Agent',
+        sessionId: 'sess-ui',
+        isStreaming: false,
+        metadata: { agentProfileId: 'work', agentProfileProjectId: 'proj-a' },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+      'tab-stale': {
+        tabId: 'tab-stale',
+        name: 'Stale Agent',
+        sessionId: 'sess-stale',
+        isStreaming: false,
+        metadata: { agentProfileId: 'work', agentProfileProjectId: 'proj-a' },
+        createdAt: 1,
+        lastAccessedAt: now, // hydration access time must NOT qualify a 5h-old chat
+      } as ChatTab,
+      'tab-running': {
+        tabId: 'tab-running',
+        name: 'Running Agent',
+        sessionId: 'sess-running',
+        isStreaming: true,
+        metadata: { agentProfileId: 'work', agentProfileProjectId: 'proj-a' },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+    }
+
+    const recent = collectRecentAgents({
+      projectId: 'proj-a',
+      projectName: 'Project Alpha',
+      activeTabId: 'tab-recent-msg',
+      activeSessionId: 'sess-ui',
+      chatTabs,
+      tabEvents: {
+        'sess-ui': [
+          { id: 'u1', type: 'user_message', timestamp: twoHoursAgo, data: { data: { content: 'Polish layout' } } },
+          { id: 'a1', type: 'unified_completion', timestamp: twoHoursAgo, data: { data: { final_result: 'Updated spacing.' } } },
+        ],
+      },
+      projectAgents: [
+        { tabId: 'tab-recent-msg', name: 'UI Agent', lastMessageAt: twoHoursAgo, sessionId: 'sess-ui' },
+        { tabId: 'tab-stale', name: 'Stale Agent', lastMessageAt: fiveHoursAgo, sessionId: 'sess-stale' },
+        { tabId: 'tab-running', name: 'Running Agent', lastMessageAt: twentyMinsAgo, sessionId: 'sess-running' },
+        { tabId: 'tab-archived', name: 'Archived Agent', sidebarHidden: true, lastMessageAt: twentyMinsAgo },
+        { tabId: 'tab-peer', name: 'Teammate Agent', ownerId: 'peer-1', lastMessageAt: twentyMinsAgo },
+      ],
+      recentlyFinished: [
+        {
+          id: 'recent:sess-read',
+          sessionId: 'sess-read',
+          tabId: 'tab-read',
+          projectId: 'proj-a',
+          projectName: 'Project Alpha',
+          agentName: 'Backend Agent',
+          outcome: 'completed',
+          finishedAtMs: Date.parse(twentyMinsAgo),
+          summary: 'Migration ready.',
+          stepStat: null,
+          turnContext: {},
+          unread: false,
+        },
+      ],
+      excludeSessionIds: new Set(['sess-running']),
+      excludeTabIds: new Set(['tab-running']),
+      now,
+    })
+
+    expect(recent.map(r => r.agentName)).toEqual(['Backend Agent', 'UI Agent'])
+    expect(recent[0].summary).toBe('Migration ready.')
+    expect(recent[1].summary).toBe('Updated spacing.')
+    expect(recent[1].isCurrent).toBe(true)
   })
 })

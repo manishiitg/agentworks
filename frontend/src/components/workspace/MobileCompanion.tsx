@@ -48,17 +48,18 @@ import type { TeamNeedAnswer } from '../../products/work/TeamActivity'
 import { useTeamCrews } from './TeamMonitor'
 import { MarkdownRenderer } from '../ui/MarkdownRenderer'
 import {
+  collectRecentAgents,
   collectRecentlyFinished,
   collectUnifiedNeeds,
   extractLastStepStats,
   formatRelativeTimeShort,
   isMacRelayedSessionId,
-  MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT,
+  MOBILE_RECENT_AGENTS_INITIAL_LIMIT,
   mobileCompanionTabFromSearch,
   mobileSessionProjectId,
   promoteUnreadNeeds,
   type MobileCompanionTab,
-  type RecentlyFinishedItem,
+  type RecentAgentItem,
   type StepUsageBadge,
   type TeamNeedSource,
   type TurnContextPreview,
@@ -636,85 +637,6 @@ export function MobileCompanion({
     [allRecentlyFinished],
   )
 
-  const visibleRecentlyFinished = useMemo(
-    () => (showAllRecent ? recentlyFinished : recentlyFinished.slice(0, MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT)),
-    [recentlyFinished, showAllRecent],
-  )
-
-  // Lazily fetch the last few durable message events for visible Needs-you / Recently-finished cards
-  // whose tab history isn't loaded yet, so cards show the actual turn reply instead of a placeholder (#6387).
-  const previewTargets = useMemo(() => {
-    if (tab !== 'needs') return []
-    const seen = new Set<string>()
-    const out: Array<{ sessionId: string; key: string; workspacePath?: string }> = []
-    const addCandidate = (sessionId: string | undefined, stamp: string, tabId?: string, session?: ActiveSessionInfo) => {
-      if (!sessionId || seen.has(sessionId) || out.length >= 10) return
-      if (tabEvents[sessionId] && tabEvents[sessionId].length > 0) return
-      const key = `${sessionId}:${stamp}`
-      if (attemptedPreviewKeysRef.current.has(key)) return
-      seen.add(sessionId)
-      const workspacePath =
-        (tabId ? chatTabs[tabId]?.metadata?.agentProfileWorkspace : undefined) || session?.workspace_path
-      out.push({ sessionId, key, workspacePath })
-    }
-    for (const item of unifiedNeeds) {
-      if (item.kind === 'unread') {
-        addCandidate(item.sessionId, String(item.finishedAtMs), item.tabId, item.session)
-      } else if (item.kind === 'waiting') {
-        addCandidate(item.sessionId, item.session.last_activity || 'waiting', item.tabId, item.session)
-      }
-    }
-    for (const item of visibleRecentlyFinished) {
-      addCandidate(item.sessionId, String(item.finishedAtMs), item.tabId, item.session)
-    }
-    return out
-  }, [tab, unifiedNeeds, visibleRecentlyFinished, tabEvents, chatTabs])
-
-  useEffect(() => {
-    if (previewTargets.length === 0) return
-    for (const target of previewTargets) {
-      attemptedPreviewKeysRef.current.add(target.key)
-    }
-    setLoadingPreviewSessions(prev => {
-      const next = new Set(prev)
-      for (const target of previewTargets) next.add(target.sessionId)
-      return next
-    })
-
-    let cursor = 0
-    const worker = async () => {
-      while (mountedRef.current) {
-        const target = previewTargets[cursor++]
-        if (!target) break
-        try {
-          const resp = await agentApi.getSessionEvents(target.sessionId, undefined, {
-            limit: 6,
-            compactView: true,
-            durableChat: true,
-            workspacePath: target.workspacePath,
-          })
-          if (mountedRef.current && Array.isArray(resp.events) && resp.events.length > 0) {
-            setPreviewEventsBySession(prev => ({ ...prev, [target.sessionId]: resp.events }))
-          }
-        } catch {
-          /* ignore offline / unavailable preview */
-        } finally {
-          if (mountedRef.current) {
-            setLoadingPreviewSessions(prev => {
-              if (!prev.has(target.sessionId)) return prev
-              const next = new Set(prev)
-              next.delete(target.sessionId)
-              return next
-            })
-          }
-        }
-      }
-    }
-
-    const workers = Array.from({ length: Math.min(3, previewTargets.length) }, () => worker())
-    void Promise.all(workers)
-  }, [previewTargets])
-
   const markFinishedRead = useCallback((sessionId: string, finishedAtMs: number) => {
     setSeenFinishedAt(prev => {
       const nextStamp = Math.max(prev[sessionId] || 0, finishedAtMs, Date.now())
@@ -884,6 +806,128 @@ export function MobileCompanion({
   ])
 
   const runningAgents = useMemo(() => agentRoster.filter(a => a.status === 'running'), [agentRoster])
+
+  // Recently used agents (last 3h) below Needs you / Running now for 1-tap open without duplicating live/unread items (#6397).
+  const recentAgents = useMemo(() => {
+    const excludeSessions = new Set<string>()
+    const excludeTabs = new Set<string>()
+    for (const item of unifiedNeeds) {
+      if (item.kind !== 'team') {
+        excludeSessions.add(item.sessionId)
+        if (item.tabId) excludeTabs.add(item.tabId)
+      }
+    }
+    for (const row of runningAgents) {
+      if (row.session?.session_id) excludeSessions.add(row.session.session_id)
+      if (row.tab?.sessionId) excludeSessions.add(row.tab.sessionId)
+      if (row.tab?.tabId) excludeTabs.add(row.tab.tabId)
+    }
+    return collectRecentAgents({
+      projectId,
+      projectName,
+      activeTabId,
+      activeSessionId,
+      chatTabs,
+      tabEvents: effectiveTabEvents,
+      projectAgents: crewAgentsState.projectId === projectId ? crewAgentsState.agents : [],
+      recentlyFinished,
+      excludeSessionIds: excludeSessions,
+      excludeTabIds: excludeTabs,
+      now: relativeNow,
+    })
+  }, [
+    unifiedNeeds,
+    runningAgents,
+    projectId,
+    projectName,
+    activeTabId,
+    activeSessionId,
+    chatTabs,
+    effectiveTabEvents,
+    crewAgentsState,
+    recentlyFinished,
+    relativeNow,
+  ])
+
+  const visibleRecentAgents = useMemo(
+    () => (showAllRecent ? recentAgents : recentAgents.slice(0, MOBILE_RECENT_AGENTS_INITIAL_LIMIT)),
+    [recentAgents, showAllRecent],
+  )
+
+  // Lazily fetch the last few durable message events for visible Needs-you / Recent-agent cards
+  // whose tab history isn't loaded yet, so cards show the actual turn reply instead of a placeholder (#6387, #6397).
+  const previewTargets = useMemo(() => {
+    if (tab !== 'needs') return []
+    const seen = new Set<string>()
+    const out: Array<{ sessionId: string; key: string; workspacePath?: string }> = []
+    const addCandidate = (sessionId: string | undefined, stamp: string, tabId?: string, session?: ActiveSessionInfo) => {
+      if (!sessionId || seen.has(sessionId) || out.length >= 10) return
+      if (tabEvents[sessionId] && tabEvents[sessionId].length > 0) return
+      const key = `${sessionId}:${stamp}`
+      if (attemptedPreviewKeysRef.current.has(key)) return
+      seen.add(sessionId)
+      const workspacePath =
+        (tabId ? chatTabs[tabId]?.metadata?.agentProfileWorkspace : undefined) || session?.workspace_path
+      out.push({ sessionId, key, workspacePath })
+    }
+    for (const item of unifiedNeeds) {
+      if (item.kind === 'unread') {
+        addCandidate(item.sessionId, String(item.finishedAtMs), item.tabId, item.session)
+      } else if (item.kind === 'waiting') {
+        addCandidate(item.sessionId, item.session.last_activity || 'waiting', item.tabId, item.session)
+      }
+    }
+    for (const item of visibleRecentAgents) {
+      addCandidate(item.sessionId, String(item.lastActiveMs), item.tabId, item.session)
+    }
+    return out
+  }, [tab, unifiedNeeds, visibleRecentAgents, tabEvents, chatTabs])
+
+  useEffect(() => {
+    if (previewTargets.length === 0) return
+    for (const target of previewTargets) {
+      attemptedPreviewKeysRef.current.add(target.key)
+    }
+    setLoadingPreviewSessions(prev => {
+      const next = new Set(prev)
+      for (const target of previewTargets) next.add(target.sessionId)
+      return next
+    })
+
+    let cursor = 0
+    const worker = async () => {
+      while (mountedRef.current) {
+        const target = previewTargets[cursor++]
+        if (!target) break
+        try {
+          const resp = await agentApi.getSessionEvents(target.sessionId, undefined, {
+            limit: 6,
+            compactView: true,
+            durableChat: true,
+            workspacePath: target.workspacePath,
+          })
+          if (mountedRef.current && Array.isArray(resp.events) && resp.events.length > 0) {
+            setPreviewEventsBySession(prev => ({ ...prev, [target.sessionId]: resp.events }))
+          }
+        } catch {
+          /* ignore offline / unavailable preview */
+        } finally {
+          if (mountedRef.current) {
+            setLoadingPreviewSessions(prev => {
+              if (!prev.has(target.sessionId)) return prev
+              const next = new Set(prev)
+              next.delete(target.sessionId)
+              return next
+            })
+          }
+        }
+      }
+    }
+
+    const workers = Array.from({ length: Math.min(3, previewTargets.length) }, () => worker())
+    void Promise.all(workers)
+  }, [previewTargets])
+
   const currentTab = activeTabId ? chatTabs[activeTabId] : undefined
   const currentAgentName = currentTab?.name?.trim() || agentRoster.find(a => a.isCurrent)?.name || 'Chat'
   const currentAgentStatus = agentRoster.find(a => a.isCurrent)?.status || (currentTab?.isStreaming ? 'running' : 'idle')
@@ -927,9 +971,9 @@ export function MobileCompanion({
     [activeSessionsCache],
   )
 
-  const handleOpenRecentFinished = useCallback(
-    async (item: RecentlyFinishedItem) => {
-      markFinishedRead(item.sessionId, item.finishedAtMs)
+  const handleOpenRecentAgent = useCallback(
+    async (item: RecentAgentItem) => {
+      if (item.sessionId) markFinishedRead(item.sessionId, item.lastActiveMs)
       await openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })
     },
     [markFinishedRead, openAgentInChat],
@@ -1658,29 +1702,44 @@ export function MobileCompanion({
               </section>
             )}
 
-            {/* Recently finished turns (read) */}
-            {recentlyFinished.length > 0 && (
-              <section className="mt-5" data-testid="mobile-recently-finished">
+            {/* Recent agents (last 3 hours) + All agents trigger (#6397) */}
+            {recentAgents.length > 0 ? (
+              <section className="mt-5" data-testid="mobile-recent-agents">
                 <div className="mb-2 flex items-center justify-between gap-2 px-1">
                   <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                    Recently finished ({recentlyFinished.length})
+                    Recent agents · 3h ({recentAgents.length})
                   </h3>
+                  {agentRoster.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSwitcherOpen(true)}
+                      data-testid="mobile-all-agents-button"
+                      className="shrink-0 text-[11.5px] font-medium text-primary hover:underline"
+                    >
+                      All agents
+                    </button>
+                  )}
                 </div>
                 <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-                  {visibleRecentlyFinished.map(item => {
+                  {visibleRecentAgents.map(item => {
                     const isFailed = item.outcome === 'failed'
                     const isStopped = item.outcome === 'stopped'
                     const dotClass = isFailed ? 'bg-destructive' : 'bg-muted-foreground/35'
-                    const showMeta = Boolean(item.projectName) || Boolean(item.stepStat) || Boolean(item.cli)
+                    const showCrossProject = Boolean(item.projectId && item.projectId !== projectId && item.projectName)
+                    const showMeta = showCrossProject || Boolean(item.stepStat) || Boolean(item.cli)
+                    const previewLine =
+                      item.summary ||
+                      item.userMessage ||
+                      (item.sessionId && loadingPreviewSessions.has(item.sessionId) ? 'Loading reply…' : '')
                     return (
                       <button
                         key={item.id}
                         type="button"
-                        onClick={() => void handleOpenRecentFinished(item)}
+                        onClick={() => void handleOpenRecentAgent(item)}
                         className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/40 active:bg-muted/60"
                       >
                         <span
-                          aria-label={isFailed ? 'Failed' : 'Read'}
+                          aria-label={isFailed ? 'Failed' : 'Recent'}
                           className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dotClass}`}
                         />
                         <div className="min-w-0 flex-1">
@@ -1692,6 +1751,11 @@ export function MobileCompanion({
                             >
                               {item.agentName}
                             </span>
+                            {item.isCurrent && (
+                              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-px text-[10px] font-medium text-primary">
+                                Open
+                              </span>
+                            )}
                             {isFailed && (
                               <span className="shrink-0 rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-medium text-destructive">
                                 Couldn&apos;t finish
@@ -1703,17 +1767,15 @@ export function MobileCompanion({
                               </span>
                             )}
                             <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                              {formatRelativeTimeShort(item.finishedAtMs, relativeNow)}
+                              {formatRelativeTimeShort(item.lastActiveMs, relativeNow)}
                             </span>
                           </div>
-                          {(item.summary || item.turnContext.userMessage || loadingPreviewSessions.has(item.sessionId)) && (
-                            <p className="mt-0.5 truncate text-xs text-muted-foreground">
-                              {item.summary || item.turnContext.userMessage || 'Loading reply…'}
-                            </p>
+                          {previewLine && (
+                            <p className="mt-0.5 truncate text-xs text-muted-foreground">{previewLine}</p>
                           )}
                           {showMeta && (
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                              <ProjectPill name={item.projectName} show={Boolean(item.projectName)} />
+                              <ProjectPill name={item.projectName} show={showCrossProject} />
                               <StepPill stat={item.stepStat} compact />
                               {item.cli && (
                                 <span className="rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
@@ -1728,7 +1790,7 @@ export function MobileCompanion({
                     )
                   })}
                 </div>
-                {recentlyFinished.length > MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT && (
+                {recentAgents.length > MOBILE_RECENT_AGENTS_INITIAL_LIMIT && (
                   <button
                     type="button"
                     onClick={() => setShowAllRecent(prev => !prev)}
@@ -1736,11 +1798,28 @@ export function MobileCompanion({
                   >
                     {showAllRecent
                       ? 'Show fewer'
-                      : `Show ${recentlyFinished.length - MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT} more`}
+                      : `Show ${recentAgents.length - MOBILE_RECENT_AGENTS_INITIAL_LIMIT} more`}
                   </button>
                 )}
               </section>
-            )}
+            ) : agentRoster.length > 0 ? (
+              <section className="mt-5" data-testid="mobile-recent-agents-empty">
+                <button
+                  type="button"
+                  onClick={() => setSwitcherOpen(true)}
+                  data-testid="mobile-all-agents-button"
+                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-left transition-colors hover:bg-muted/40 active:bg-muted/60"
+                >
+                  <span className="min-w-0 truncate text-xs font-medium text-foreground">
+                    Agents in {projectName} ({agentRoster.length})
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary">
+                    All agents
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </span>
+                </button>
+              </section>
+            ) : null}
 
             {/* Handled just now — 2-line layout so long summaries never overlap the outcome pill */}
             {handled.length > 0 && (

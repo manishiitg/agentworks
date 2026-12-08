@@ -90,7 +90,7 @@ function base64UrlToBytes(value: string): Uint8Array {
 }
 
 // An iPhone or iPad shows notifications only for a site opened from its Home Screen (Apple's rule).
-export const NOTIFY_HOME_SCREEN_HINT = 'First add AgentWorks to your Home Screen (Share › Add to Home Screen), then open it from there and tap Turn on.'
+export const NOTIFY_HOME_SCREEN_HINT = 'Open in Safari, tap Share › Add to Home Screen (with "Open as Web App" on), then launch AgentWorks from your Home Screen icon and tap Turn on.'
 
 // notifyErrorToast words a failed change for the toast; the Home Screen step is advice, not an error.
 export function notifyErrorToast(error: unknown): [string, 'info' | 'error'] {
@@ -101,7 +101,10 @@ export function notifyErrorToast(error: unknown): [string, 'info' | 'error'] {
 export function notifyNeedsHomeScreen(): boolean {
   if (typeof window === 'undefined' || isMacApp()) return false
   const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
-  const standalone = window.matchMedia?.('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone === true
+  const standalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.matchMedia?.('(display-mode: fullscreen)').matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
   return apple && !standalone
 }
 
