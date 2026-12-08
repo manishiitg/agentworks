@@ -1203,6 +1203,22 @@ func chatHistoryTerminalSnapshotIsMainAgent(snapshot terminals.Snapshot) bool {
 }
 
 func (api *StreamingAPI) resolveRestoredCodingConversationPersistTarget(userID, currentSessionID, restoredConversationPath, restoredConversationSessionID, workspacePath, currentProvider, currentWorkshopMode string) (*restoredChatHistoryPersistTarget, bool, error) {
+	target, ok, err := api.resolveRestoredCodingConversationPersistTargetHeader(userID, currentSessionID, restoredConversationPath, restoredConversationSessionID, workspacePath, currentProvider, currentWorkshopMode)
+	if err != nil || !ok || target == nil {
+		return nil, false, err
+	}
+	full, fullOK, fullErr := readRestoredChatHistoryPersistTargetFromPath(userID, target.ConversationPath)
+	if fullErr != nil || !fullOK || full == nil {
+		return nil, false, fullErr
+	}
+	return full, true, nil
+}
+
+// resolveRestoredCodingConversationPersistTargetHeader resolves the persisted
+// coding-agent target from conversation header metadata only (never reassembling
+// .history.jsonl or unmarshaling conversation_history, #6303). Callers on a
+// proven tail-append path skip loading disk History completely.
+func (api *StreamingAPI) resolveRestoredCodingConversationPersistTargetHeader(userID, currentSessionID, restoredConversationPath, restoredConversationSessionID, workspacePath, currentProvider, currentWorkshopMode string) (*restoredChatHistoryPersistTarget, bool, error) {
 	currentSessionID = strings.TrimSpace(currentSessionID)
 	restoredConversationPath = strings.TrimSpace(restoredConversationPath)
 	restoredConversationSessionID = strings.TrimSpace(restoredConversationSessionID)
@@ -1214,13 +1230,13 @@ func (api *StreamingAPI) resolveRestoredCodingConversationPersistTarget(userID, 
 	var ok bool
 	var err error
 	if restoredConversationPath != "" {
-		target, ok, err = readRestoredChatHistoryPersistTargetFromPath(userID, restoredConversationPath)
+		target, ok, err = readRestoredChatHistoryPersistTargetHeaderFromPath(userID, restoredConversationPath)
 	} else if restoredConversationSessionID != "" {
-		target, ok, err = readRestoredChatHistoryPersistTargetForSession(userID, restoredConversationSessionID, workspacePath)
+		target, ok, err = readRestoredChatHistoryPersistTargetHeaderForSession(userID, restoredConversationSessionID, workspacePath)
 	} else if api != nil {
 		target, ok = api.rememberedRestoredConversationPersistTarget(currentSessionID)
 		if ok {
-			target, ok, err = readRestoredChatHistoryPersistTargetFromPath(userID, target.ConversationPath)
+			target, ok, err = readRestoredChatHistoryPersistTargetHeaderFromPath(userID, target.ConversationPath)
 		}
 	}
 	if err != nil || !ok || target == nil {
@@ -1365,6 +1381,68 @@ func (api *StreamingAPI) forgetRestoredConversationPersistTarget(currentSessionI
 	api.restoredConversationPersistMux.Lock()
 	defer api.restoredConversationPersistMux.Unlock()
 	delete(api.restoredConversationPersistTargets, currentSessionID)
+}
+
+func readRestoredChatHistoryPersistTargetHeaderFromPath(userID, conversationPath string) (*restoredChatHistoryPersistTarget, bool, error) {
+	normalizedPath, ok := normalizeRestoredChatHistoryConversationPath(userID, conversationPath)
+	if !ok {
+		return nil, false, nil
+	}
+	data, exists, err := readChatHistoryConversationHeaderDataFromPath(normalizedPath)
+	if err != nil || !exists {
+		return nil, exists, err
+	}
+	return parseRestoredChatHistoryPersistTargetHeader(data, chatHistorySessionIDFromConversationPath(userID, normalizedPath), normalizedPath)
+}
+
+func readRestoredChatHistoryPersistTargetHeaderForSession(userID, sessionID, workspacePath string) (*restoredChatHistoryPersistTarget, bool, error) {
+	sessionID = sanitizeChatHistorySessionID(sessionID)
+	if sessionID == "" {
+		return nil, false, nil
+	}
+	conversationPath, ok, err := FindChatHistoryConversationPathForSession(userID, sessionID, workspacePath)
+	if err != nil {
+		return nil, false, err
+	}
+	if ok && strings.TrimSpace(conversationPath) != "" {
+		return readRestoredChatHistoryPersistTargetHeaderFromPath(userID, conversationPath)
+	}
+	data, err := ReadChatHistoryConversationHeader(userID, sessionID, workspacePath)
+	if err != nil {
+		if strings.Contains(err.Error(), "conversation not found") {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return parseRestoredChatHistoryPersistTargetHeader([]byte(data), sessionID, "")
+}
+
+func parseRestoredChatHistoryPersistTargetHeader(data []byte, fallbackSessionID, conversationPath string) (*restoredChatHistoryPersistTarget, bool, error) {
+	var raw struct {
+		SessionID string                   `json:"session_id"`
+		Runtime   *ChatHistoryAgentRuntime `json:"runtime,omitempty"`
+		Mode      string                   `json:"workshop_mode,omitempty"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return nil, false, err
+	}
+	sessionID := sanitizeChatHistorySessionID(raw.SessionID)
+	if sessionID == "" {
+		sessionID = sanitizeChatHistorySessionID(fallbackSessionID)
+	}
+	if sessionID == "" || strings.TrimSpace(conversationPath) == "" {
+		return nil, false, nil
+	}
+	if raw.Runtime != nil && raw.Runtime.WorkshopMode == "" {
+		raw.Runtime.WorkshopMode = normalizeChatHistoryWorkshopMode(raw.Mode)
+	}
+	normalizeChatHistoryRuntime(raw.Runtime)
+	return &restoredChatHistoryPersistTarget{
+		SessionID:        sessionID,
+		ConversationPath: conversationPath,
+		Runtime:          raw.Runtime,
+		WorkshopMode:     normalizeChatHistoryWorkshopMode(raw.Mode),
+	}, true, nil
 }
 
 func readRestoredChatHistoryPersistTargetFromPath(userID, conversationPath string) (*restoredChatHistoryPersistTarget, bool, error) {
