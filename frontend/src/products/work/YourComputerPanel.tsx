@@ -13,6 +13,7 @@ import { Switch } from '../../components/ui/Switch'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { useLocalFileDevices } from './codeLocalFiles'
 import { ConnectServerForm } from '../../components/providers/ProvidersOverview'
+import { MachineServerPicker } from './MachineServerPicker'
 import { AskButton, teamCard } from './TeamTab'
 import { ShareCrew } from './ShareCrew'
 import { CrewDashboardsTab } from './CrewDashboardsTab'
@@ -430,7 +431,6 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     {needsServer && shown !== 'mac' && <SignInToServer
       sshConnectionId={sshMachine?.id}
       machineName={sshMachine?.name}
-      defaultServer={sshMachine ? macServerConnections[0]?.server : undefined}
       onConnected={() => setReload(value => value + 1)}
     />}
     {/* Website / non-Mac view of a machine project: simplified card with collapsed Details and QR shown directly when reachable. */}
@@ -517,13 +517,11 @@ function SignInToServer({
   line,
   sshConnectionId,
   machineName,
-  defaultServer,
 }: {
   onConnected: () => void
   line?: string
   sshConnectionId?: string
   machineName?: string
-  defaultServer?: string
 }) {
   const targetName = machineName || desktopLabels().thisComputer
   const description = line ?? (machineName
@@ -531,12 +529,9 @@ function SignInToServer({
     : `Sign in to your company's AgentWorks server to use this project from your phone and the web and work with a team. Your files stay on ${targetName}.`)
   return <section aria-label={machineName ? `Connect ${machineName} to a server` : 'Sign in to a server'} className="space-y-3 rounded-xl border border-border p-4">
     <p className="text-[13px] text-muted-foreground">{description}</p>
-    <ConnectServerForm
-      onConnected={onConnected}
-      sshConnectionId={sshConnectionId}
-      machineName={machineName}
-      defaultServer={defaultServer}
-    />
+    {sshConnectionId && machineName
+      ? <MachineServerPicker sshConnectionId={sshConnectionId} machineName={machineName} onLinked={onConnected} />
+      : <ConnectServerForm onConnected={onConnected} />}
   </section>
 }
 

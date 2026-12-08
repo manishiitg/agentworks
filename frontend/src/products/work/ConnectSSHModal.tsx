@@ -20,6 +20,7 @@ import {
 } from '../../services/desktopConnections'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { MachineAITools } from './MachineAITools'
+import { MachineServerPicker } from './MachineServerPicker'
 
 type Stage = 'pick' | 'trust' | 'auth' | 'review' | 'progress'
 
@@ -68,6 +69,7 @@ export function ConnectSSHModal({ onConnected, onClose }: {
   // The machine once setup is done; the window stays open on "AI on this machine" until Start a chat.
   const [connected, setConnected] = useState<DesktopConnection | null>(null)
   const [aiReady, setAIReady] = useState(false)
+  const [serverLinked, setServerLinked] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -659,6 +661,17 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                         <p className="font-medium text-foreground">AI on this machine</p>
                         {!aiReady && <p className="mt-0.5 text-xs text-muted-foreground">Chats on {connected.name} run there, so they need an AI coding tool installed and signed in on it.</p>}
                         <MachineAITools server={connected} onReadyChange={setAIReady} compact />
+                      </div>
+                    </div>
+                  )}
+                  {connected && (
+                    <div className="flex items-start gap-2.5 rounded-lg border border-border/70 px-3 py-2.5 text-sm" data-testid="ssh-server-step">
+                      <span className="mt-0.5 shrink-0">
+                        {serverLinked ? <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /> : <span className="block h-4 w-4 rounded-full border border-border" />}
+                      </span>
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <p className="font-medium text-foreground">Company server</p>
+                        <MachineServerPicker sshConnectionId={connected.id} machineName={connected.name} onLinked={() => setServerLinked(true)} />
                       </div>
                     </div>
                   )}

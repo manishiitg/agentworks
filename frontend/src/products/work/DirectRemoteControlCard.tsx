@@ -23,6 +23,7 @@ import {
   type RemoteServerBinding,
   type RemoteServerOption,
 } from './DirectRemoteServerSection'
+import { MachineServerPicker } from './MachineServerPicker'
 import { RemoteControlDetails, RemoteControlQrSection } from './DirectRemoteReachDetails'
 import { notifyDirectRemoteChanged } from './useCrewPanel'
 
@@ -108,6 +109,7 @@ export function DirectRemoteControlCard({
     serverLocked || isServerOn || hasServers ? 'server' : 'local',
   )
   const [userPickedMode, setUserPickedMode] = useState(false)
+  const [choosingServer, setChoosingServer] = useState(false)
   const [selectedServerId, setSelectedServerId] = useState<string>(
     () => serverBinding?.connectionId || connections[0]?.id || '',
   )
@@ -422,7 +424,7 @@ export function DirectRemoteControlCard({
 
       <p className="text-[12.5px] text-muted-foreground">{subtitle}</p>
 
-      {!serverLocked && (
+      {!serverLocked && (!isSSHMachine || hasServers || isServerOn) && (
         <div role="group" aria-label="Connection mode" className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
           <button
             type="button"
@@ -501,7 +503,7 @@ export function DirectRemoteControlCard({
               onToggleOptions={() => setShowOptions(v => !v)}
             />
           )}
-          {!hasServers && <RemoteServerConnectBox onConnected={onServerConnected} sshConnectionId={directConnectionId} machineName={machineName} />}
+          {!hasServers && !isSSHMachine && <RemoteServerConnectBox onConnected={onServerConnected} />}
           {showOptions && !serverLocked && connections.length > 1 && (
             <RemoteServerPicker
               connections={connections}
@@ -534,6 +536,21 @@ export function DirectRemoteControlCard({
         <Button type="button" className="h-9 w-full rounded-lg text-xs font-medium" onClick={handleTurnOnCurrent}>
           Turn on Remote Control
         </Button>
+      )}
+
+      {/* An SSH machine has one company server, picked from this Mac's servers; never typed here (owner, 8 Dec). */}
+      {isSSHMachine && directConnectionId && !hasServers && !isServerOn && (
+        choosingServer ? (
+          <div className="space-y-2 rounded-lg border border-border bg-muted/25 p-3">
+            <p className="text-xs font-semibold text-foreground">Choose {macName}'s company server</p>
+            <MachineServerPicker sshConnectionId={directConnectionId} machineName={macName} onLinked={onServerConnected} />
+          </div>
+        ) : (
+          <p className="text-[12.5px] text-muted-foreground">
+            {macName} has no company server yet, so Via server and Team aren't available.{' '}
+            <button type="button" className="text-primary hover:underline" onClick={() => setChoosingServer(true)}>Choose server</button>
+          </p>
+        )
       )}
 
       {isCurrentModeOn && reachLink && (
