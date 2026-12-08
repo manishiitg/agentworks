@@ -1599,7 +1599,10 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     setWorkspaceView(allowedView)
     setPanelOpen(true)
     setMobilePane('workspace')
-    if (navigation) setViewNavigationRevision(value => value + 1)
+    if (navigation) {
+      closeSidebarToolTab()
+      setViewNavigationRevision(value => value + 1)
+    }
   }, [])
 
   useEffect(() => {
@@ -1626,7 +1629,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const showShell = product.hasTerminal && !isWorkSessionRun(selected) && !projectUser && developerToolsActive
   useEffect(() => {
     if (workspaceView === 'shell' && !showShell && !developerTools.loading) {
-      selectWorkspaceView('context')
+      selectWorkspaceView('context', false)
     }
   }, [workspaceView, showShell, developerTools.loading, selectWorkspaceView])
   // Ctrl+` opens the terminal, or closes the pane when the terminal is showing, as in code editors (owner, 20 Nov).
@@ -1712,12 +1715,12 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     const prev = prevTeamHubTabId.current
     prevTeamHubTabId.current = tabId
     if (teamHubActive && !teamHubChatOpen && tabId && prev && tabId !== prev) {
-      selectWorkspaceView('context')
+      selectWorkspaceView('context', false)
     }
   }, [tabId, teamHubActive, teamHubChatOpen, selectWorkspaceView])
   useEffect(() => {
     if (terminalConversation && teamHubActive && !teamHubChatOpen) {
-      selectWorkspaceView('context')
+      selectWorkspaceView('context', false)
     }
   }, [terminalConversation, teamHubActive, teamHubChatOpen, selectWorkspaceView])
   useEffect(() => {
@@ -2332,9 +2335,12 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 )}
               </>
             )
+            const toolTabActive = Boolean(sidebarToolTab)
             const expandedTeamHub = !isWorkSessionRun(selected) && workspaceView === 'mcp' && accessPageOpen
             const widePane = isWideCodePaneView(workspaceView) || expandedTeamHub
-            const effectivePanelOpen = !panelHidden && !firstChatPending && (isShared || panelOpen)
+            // A pinned left-menu Terminal or Preview tab owns the full canvas; hide the right Changes/workspace
+            // pane without changing panelOpen so switching back to a chat restores it immediately (#6512).
+            const effectivePanelOpen = !panelHidden && !firstChatPending && !toolTabActive && (isShared || panelOpen)
             const teamHubFullWidth = expandedTeamHub && effectivePanelOpen && !teamHubChatOpen
             const handleOpenChat = () => {
               if (expandedTeamHub) setTeamHubChatOpen(true)
@@ -2363,10 +2369,10 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               showToolbar={(!!terminalConversation || !!sidebarToolTab || !isShared) && !mobileCompanionSurface}
               chatOpen={!!terminalConversation || !!sidebarToolTab || panelHidden || firstChatPending || (!isShared && chatOpen && !teamHubFullWidth)} panelOpen={effectivePanelOpen} splitRatio={workspaceView === 'dashboard' ? splitRatio : expandedTeamHub ? teamHubSplitRatio : widePane ? codeSplitRatio : 0.5}
               retainWorkspace={!chatOnly}
-              onCloseWorkspace={isShared || panelHidden || firstChatPending ? undefined : () => setPanelOpen(false)}
+              onCloseWorkspace={isShared || panelHidden || firstChatPending || toolTabActive ? undefined : () => setPanelOpen(false)}
               showChatReopenControl={!isShared}
               mobilePane={terminalConversation || sidebarToolTab || panelHidden ? 'chat' : mobilePane}
-              onMobilePaneChange={panelHidden ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}
+              onMobilePaneChange={panelHidden || toolTabActive ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}
               onOpenChat={handleOpenChat} onOpenWorkspace={() => setPanelOpen(true)}
               tabs={isShared && terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : workChatTabsNode || <div className="min-w-0 flex-1" />}
               toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={selected.id} sessionId={activeSessionId || ''} workspacePath={selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(selected)} showShell={showShell} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
