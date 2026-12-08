@@ -64,6 +64,11 @@ type sshProbeResult struct {
 }
 
 const sshProbeScript = `set -u
+# Some sshd setups start no login session, so XDG_RUNTIME_DIR is unset and systemctl --user can't find the user
+# manager even though it runs (linger on). Its bus lives in /run/user/<uid>.
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+fi
 printf 'OS=%s\n' "$(uname -s 2>/dev/null || true)"
 printf 'ARCH=%s\n' "$(uname -m 2>/dev/null || true)"
 printf 'UID=%s\n' "$(id -u 2>/dev/null || echo -1)"
@@ -275,6 +280,11 @@ printf '%s\n' "$WANT_VERSION" > "$BASE/VERSION"
 const sshNormalConfigureAndStartScript = `set -eu
 RESTART="${1:-0}"
 BASE="$HOME/.local/share/agentworks"
+# Some sshd setups start no login session, so XDG_RUNTIME_DIR is unset and systemctl --user can't find the user
+# manager even though it runs (linger on). Its bus lives in /run/user/<uid>.
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+fi
 mkdir -p "$BASE/bin" "$BASE/run" "$BASE/logs" "$BASE/state" "$BASE/workspace-docs"
 chmod 700 "$BASE/run" "$BASE/state"
 

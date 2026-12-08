@@ -138,6 +138,13 @@ func TestSSHBootstrapScriptsCLIContract(t *testing.T) {
 	if !strings.Contains(sshNormalConfigureAndStartScript, "systemctl --user show-environment") {
 		t.Fatalf("start script should detect user systemd bus via show-environment")
 	}
+	// Seen live: an SSH session without a login session has no XDG_RUNTIME_DIR, so systemctl --user failed and the
+	// service fell back to tmux although linger was on. Both the probe and the start script must find the user bus.
+	for name, script := range map[string]string{"probe": sshProbeScript, "start": sshNormalConfigureAndStartScript} {
+		if !strings.Contains(script, `export XDG_RUNTIME_DIR="/run/user/$(id -u)"`) {
+			t.Fatalf("%s script must fall back to /run/user/<uid> when XDG_RUNTIME_DIR is unset", name)
+		}
+	}
 	if strings.Contains(sshNormalConfigureAndStartScript, "nohup") {
 		t.Fatalf("start script should not include fragile nohup fallback")
 	}
