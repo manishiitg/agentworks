@@ -403,6 +403,9 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 		log.Printf("[MODEL_PROXY] event=model_mismatch person=%s provider=%s requested=%s actual=%s", caller, provider, model, served)
 	}
 	log.Printf("[MODEL_PROXY] %s used the server's %s account from the Mac: %s %s -> %d (%s) tokens in=%d out=%d cached=%d counted=%v", caller, provider, effectiveModel, path, resp.StatusCode, time.Since(started).Round(time.Millisecond), input, output, cached, counted)
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		accountSignIns.record(provider, account, false, "", time.Now().UTC())
+	}
 	if !counted || api.tokenLimitLedger() == nil {
 		return
 	}
@@ -647,6 +650,44 @@ func forgetCompanySync(owner string) {
 	companySync.Unlock()
 }
 
+type syncedAccountHealthSnapshot struct {
+	Health       string
+	LastWorkedAt *time.Time
+}
+
+var syncedAccountHealth = struct {
+	sync.RWMutex
+	entries map[string]syncedAccountHealthSnapshot
+}{entries: map[string]syncedAccountHealthSnapshot{}}
+
+func syncedAccountHealthKey(connectionID, provider string, own bool) string {
+	if own {
+		return connectionID + "\x00" + provider + "\x00own"
+	}
+	return connectionID + "\x00" + provider + "\x00server"
+}
+
+func setSyncedAccountHealth(connectionID, provider string, own bool, health string, lastWorkedAt *time.Time) {
+	if connectionID == "" || provider == "" {
+		return
+	}
+	snap := syncedAccountHealthSnapshot{Health: health}
+	if lastWorkedAt != nil && !lastWorkedAt.IsZero() {
+		t := *lastWorkedAt
+		snap.LastWorkedAt = &t
+	}
+	syncedAccountHealth.Lock()
+	syncedAccountHealth.entries[syncedAccountHealthKey(connectionID, provider, own)] = snap
+	syncedAccountHealth.Unlock()
+}
+
+func syncedAccountHealthFor(connectionID, provider string, own bool) (syncedAccountHealthSnapshot, bool) {
+	syncedAccountHealth.RLock()
+	snap, ok := syncedAccountHealth.entries[syncedAccountHealthKey(connectionID, provider, own)]
+	syncedAccountHealth.RUnlock()
+	return snap, ok
+}
+
 // syncCompanyAccounts, on the Mac, keeps "<server> · <program> (company)" in the person's accounts for every connected
 // server that lends that program's account to them, and removes it when the server stops or the connection is gone.
 // Connecting to a server is all it takes: the account then shows wherever accounts are picked, Crews included.
@@ -711,8 +752,10 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 				if view.Relation == "server" {
 					models[c.ID][view.Provider] = view.AllowedModels
 					colors[c.ID][view.Provider] = view.AccentColor
+					setSyncedAccountHealth(c.ID, view.Provider, false, view.Health, view.LastWorkedAt)
 				} else if view.Relation == "own" && view.AuthMethod == providerAuthServerLogin {
 					ownColors[c.ID][view.Provider] = view.AccentColor
+					setSyncedAccountHealth(c.ID, view.Provider, true, view.Health, view.LastWorkedAt)
 				}
 			}
 		}(c)

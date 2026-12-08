@@ -287,6 +287,8 @@ type ProviderAccountView struct {
 	Configured           *bool                      `json:"configured,omitempty"`
 	Identity             string                     `json:"identity,omitempty"`
 	CanManage            bool                       `json:"can_manage"`
+	Health               string                     `json:"health,omitempty"`
+	LastWorkedAt         *time.Time                 `json:"last_worked_at,omitempty"`
 }
 
 // ProviderAccountStatus is the response of GET /api/provider-connections/{id}/status.

@@ -685,6 +685,9 @@
         "display_name": {
           "type": "string"
         },
+        "health": {
+          "type": "string"
+        },
         "id": {
           "type": "string"
         },
@@ -693,6 +696,10 @@
         },
         "kind": {
           "$ref": "#/$defs/ProviderAccountKind"
+        },
+        "last_worked_at": {
+          "format": "date-time",
+          "type": "string"
         },
         "own_on_server": {
           "type": "boolean"
