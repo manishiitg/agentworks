@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
 	"net/url"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/agycli"
@@ -47,7 +49,9 @@ func readDatabase(ctx context.Context, provider, session, path string, c Cursor)
 	if provider != "agy-cli" {
 		return b, fmt.Errorf("provider has no native SQLite reader")
 	}
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro"}
+	started := time.Now()
+	// Wait out brief concurrent agy-cli writes instead of failing immediately with SQLITE_BUSY (#6378).
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&_pragma=busy_timeout(5000)"}
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return b, err
@@ -174,6 +178,9 @@ func readDatabase(ctx context.Context, provider, session, path string, c Cursor)
 	count, err := consume(rows, false)
 	b.CaughtUp = count < 1024
 	if err == nil {
+		if elapsedMS := time.Since(started).Milliseconds(); elapsedMS >= 50 {
+			log.Printf("[NATIVE_RECORD] event=sqlite_read_waited provider=%s session=%s rows=%d ms=%d busy_timeout_ms=5000", provider, session, count, elapsedMS)
+		}
 		// A launched child whose own conversation has ended closes its row.
 		ids := make([]string, 0, len(b.Next.Tasks))
 		for id, state := range b.Next.Tasks {

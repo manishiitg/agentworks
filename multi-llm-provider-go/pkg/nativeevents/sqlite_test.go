@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protowire"
 )
@@ -192,5 +193,61 @@ func TestAgySubagentRowOpensAndClosesWithItsChild(t *testing.T) {
 	b = read(b.Next)
 	if got := states(b); len(got) != 0 {
 		t.Fatalf("completion replayed: %v", got)
+	}
+}
+
+// A read-only agy-cli nativeevents read must wait out a brief concurrent write
+// lock via busy_timeout instead of failing immediately with SQLITE_BUSY (#6378).
+func TestAgyNativeReadWaitsOutConcurrentWriteLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "native.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`PRAGMA journal_mode=DELETE`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE steps(idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB, status INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	inner := protowire.AppendString(protowire.AppendTag(nil, 1, protowire.BytesType), "AfterLock")
+	payload := protowire.AppendBytes(protowire.AppendTag(nil, 20, protowire.BytesType), inner)
+
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `BEGIN EXCLUSIVE`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO steps VALUES(1,15,?,3)`, payload); err != nil {
+		_, _ = conn.ExecContext(ctx, `ROLLBACK`)
+		t.Fatal(err)
+	}
+
+	commitErr := make(chan error, 1)
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		_, err := conn.ExecContext(ctx, `COMMIT`)
+		commitErr <- err
+	}()
+
+	started := time.Now()
+	b, err := Read(ctx, "agy-cli", "native", path, Cursor{})
+	elapsed := time.Since(started)
+	if cerr := <-commitErr; cerr != nil {
+		t.Fatalf("commit failed: %v", cerr)
+	}
+	if err != nil {
+		t.Fatalf("Read failed under concurrent write lock (missing busy_timeout?): %v", err)
+	}
+	if elapsed < 100*time.Millisecond {
+		t.Fatalf("expected Read to wait out concurrent write lock, finished in %v", elapsed)
+	}
+	if len(b.Records) != 1 || b.Records[0].Text != "AfterLock" || b.Records[0].State != "committed" {
+		t.Fatalf("unexpected records after concurrent write commit: %+v", b.Records)
 	}
 }
