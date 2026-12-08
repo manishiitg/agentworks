@@ -10,6 +10,10 @@ export type ProjectDashboardPage = { projectId: string; workspace: string; path?
 export const useProjectDashboardPage = create<{ page: ProjectDashboardPage | null; open: (page: ProjectDashboardPage) => void; close: () => void }>(set => ({
   page: null,
   // Set before the page renders, so its first reads already go to the right server.
-  open: page => { setRemoteDashboardFolder(page.workspace, page.connection); set({ page }) },
+  open: page => {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event('agentworks:close-sidebar-tool-tab'))
+    setRemoteDashboardFolder(page.workspace, page.connection)
+    set({ page })
+  },
   close: () => { setRemoteDashboardFolder(); set({ page: null }) },
 }))

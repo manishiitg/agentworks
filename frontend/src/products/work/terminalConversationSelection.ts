@@ -24,8 +24,9 @@ export function useShownTerminalConversation(projectId: string | undefined, conn
 }
 export function openTerminalConversation(projectId: string, target: TeamTarget, agent: { id: string; name: string; provider?: string; provider_name?: string; address?: string }, owner = false, kind: 'terminal' | 'app' = 'terminal') {
   openAppProduct({ surface: 'work', id: projectId })
-  // Opens in the chat area like an app agent: a full-width dashboard gives way to it, as openAgentTab does.
+  // Opens in the chat area like an app agent: a full-width dashboard or pinned tool tab gives way to it, as openAgentTab does.
   useProjectDashboardPage.getState().close()
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event('agentworks:close-sidebar-tool-tab'))
   useTerminalConversationSelection.setState({ selection: { projectId, target, agent, owner, kind, identity: captureChatIdentity(), workspace: getRawActiveWorkspaceId() } })
   window.dispatchEvent(new Event('close-app-sidebar'))
   console.info('[TEAM_AGENT_CLICK]', { project: projectId, agent: agent.id, outcome: kind === 'app' ? 'hidden_chat_opened' : 'terminal_chat_opened' })

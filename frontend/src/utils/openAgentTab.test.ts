@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   activateTab: vi.fn((_id: string) => true),
   openAppProduct: vi.fn(),
   closeTerminalConversation: vi.fn(),
+  closeSidebarToolTab: vi.fn(),
   closeDashboard: vi.fn(),
   setSelectedWorkProjectId: vi.fn(),
   setProductSurface: vi.fn(),
@@ -36,6 +37,9 @@ vi.mock('../stores/useProductSurfaceStore', () => ({
 }))
 vi.mock('../products/work/terminalConversationSelection', () => ({
   closeTerminalConversation: mocks.closeTerminalConversation,
+}))
+vi.mock('../products/work/sidebarToolTabs', () => ({
+  closeSidebarToolTab: mocks.closeSidebarToolTab,
 }))
 vi.mock('../products/work/projectDashboardOpen', () => ({
   useProjectDashboardPage: { getState: () => ({ close: mocks.closeDashboard }) },

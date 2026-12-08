@@ -1,7 +1,7 @@
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronRight, Cog, MessageSquare, MoreHorizontal, X } from 'lucide-react'
+import { ChevronRight, Cog, Globe, MessageSquare, MoreHorizontal, PanelRight, Terminal as TerminalIcon, Trash2, X } from 'lucide-react'
 import { AgentActionsMenu, useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { AgentMark, latestTime } from '../chat/AgentIcon'
 import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
@@ -14,6 +14,7 @@ import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
 import { agentSetupForTab, teamAgentFor, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
 import { openTeammateAgent } from '../../products/work/openTeammateAgent'
 import { closeTerminalConversation, useShownTerminalConversation } from '../../products/work/terminalConversationSelection'
+import { closeSidebarToolTab, useProjectSidebarToolTabs, useShownSidebarToolTab, useSidebarToolTabsStore, type SidebarToolTab } from '../../products/work/sidebarToolTabs'
 import { groupNames, useAgentGroups, useAgentGroupsStore } from './agentGroups'
 import { moveSidebarRow, sidebarAgentId, sidebarGroupId, sidebarRowsInOrder, useSidebarAgentOrder } from './sidebarAgentOrder'
 
@@ -174,11 +175,13 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       sessionId: tab?.sessionId,
     }
   }))
-  // A native or hidden chat shown in the chat area is the selected row; no app agent row is then (#6242).
+  // A native/hidden chat or a pinned Terminal/Preview tab shown in the main canvas is the selected row; no app agent row is then (#6242, #6512).
   const nativeShown = Boolean(useShownTerminalConversation(isSelectedProject ? projectId : undefined, connectionId))
+  const shownToolTab = useShownSidebarToolTab(isSelectedProject ? projectId : undefined, connectionId)
+  const toolTabs = useProjectSidebarToolTabs(local ? projectId : undefined)
   // Match active chat reliably across live tabs, duplicate tabs, and loaded-mode transitions (#6184).
   const isAgentActive = (agent: CrewAgentRow): boolean => {
-    if (!isSelectedProject || !activeTab.tabId || nativeShown) return false
+    if (!isSelectedProject || !activeTab.tabId || nativeShown || Boolean(shownToolTab)) return false
     if (editable && agent.tabId === activeTab.tabId) return true
     if (activeTab.projectId && activeTab.projectId !== projectId) return false
     if (agent.key && activeTab.key && agent.key === activeTab.key) return true
@@ -602,7 +605,17 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
         {members.map(agent => tree(agent))}
         {theirs.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
         {theirsClosed.map(closedRow)}
-        {!count && <p className="px-2 py-1 text-[11px] text-muted-foreground">{editable ? 'Drag an agent here.' : 'Open the project to add agents here.'}</p>}
+        {toolTabs.filter(tab => tab.group === name).map(tab => (
+          <SidebarToolTabRow
+            key={tab.id}
+            tab={tab}
+            active={shownToolTab?.id === tab.id}
+            groupNamesList={names}
+            popup={popup}
+            onOpen={() => useSidebarToolTabsStore.getState().openTab(projectId, tab.id)}
+          />
+        ))}
+        {!count && toolTabs.every(tab => tab.group !== name) && <p className="px-2 py-1 text-[11px] text-muted-foreground">{editable ? 'Drag an agent here.' : 'Open the project to add agents here.'}</p>}
       </div>}
     </div>
   }
@@ -612,6 +625,18 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
     {editable && naming?.kind === 'new' && nameBox('New group name', draft => edit({ op: 'new', key: naming.key, name: draft }))}
     {loaded?.error ? <span className="px-2 text-xs text-muted-foreground">Could not load agents</span> : <>
       {top.map(({ id, value }) => <Fragment key={id}>{editable && between(id)}{typeof value === 'string' ? groupBlock(value) : tree(value)}</Fragment>)}
+      {toolTabs
+        .filter(tab => !tab.group || !names.includes(tab.group))
+        .map(tab => (
+          <SidebarToolTabRow
+            key={tab.id}
+            tab={tab}
+            active={shownToolTab?.id === tab.id}
+            groupNamesList={names}
+            popup={popup}
+            onOpen={() => useSidebarToolTabsStore.getState().openTab(projectId, tab.id)}
+          />
+        ))}
       {editable && between(null)}
     </>}
     {editable && draggedGrouped && <div className={`mx-1 my-1 rounded-md border border-dashed px-2 py-2 text-center text-[11px] text-muted-foreground ${dropOn === 'out' ? 'border-primary bg-primary/10' : 'border-border'}`}
@@ -823,7 +848,7 @@ function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, tea
     <div className="flex min-w-0 items-center">
       <div className="relative min-w-0 flex-1">
         <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} forwardAt={forwardAt} nextPick={nextPick} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
-          place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} containsActive={containsActive} embedded nested={nested} grip={reordering && !!dragKey} onClick={() => { closeTerminalConversation(); onSelect(agent.tabId) }} />
+          place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} containsActive={containsActive} embedded nested={nested} grip={reordering && !!dragKey} onClick={() => { closeTerminalConversation(); closeSidebarToolTab(); onSelect(agent.tabId) }} />
         {activeDrag && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
           className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
           {dropState.mode === 'nest' ? (draggingGroup ? 'Move group here' : 'Make sub-chat') : (dropState.reason || 'Can’t drop')}
@@ -1006,5 +1031,185 @@ function MoveGroupUnderDialog({ group, targetName, willMove, willSkip, makeWorke
       </div>
     </div>,
     document.body,
+  )
+}
+
+/** Pinned Terminal or Browser Preview row sitting right alongside agent rows in the left menu (#6512). */
+function SidebarToolTabRow({
+  tab,
+  active,
+  groupNamesList,
+  popup,
+  onOpen,
+}: {
+  tab: SidebarToolTab
+  active: boolean
+  groupNamesList: string[]
+  popup: boolean
+  onOpen: () => void
+}) {
+  const [menu, setMenu] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const [draft, setDraft] = useState(tab.title)
+  const box = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!menu) return
+    const close = (event: MouseEvent) => { if (!box.current?.contains(event.target as Node)) setMenu(false) }
+    const esc = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenu(false) }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', esc)
+    return () => {
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', esc)
+    }
+  }, [menu])
+
+  const commitRename = () => {
+    const trimmed = draft.trim()
+    if (trimmed && trimmed !== tab.title) {
+      useSidebarToolTabsStore.getState().renameTab(tab.projectId, tab.id, trimmed)
+    }
+    setRenaming(false)
+  }
+
+  const isTerminal = tab.kind === 'terminal'
+  const metaLabel = tab.kind === 'preview' ? (tab.mode === 'localhost' ? 'local' : 'web') : undefined
+  const titleHint = isTerminal ? `${tab.title} · Terminal` : `${tab.title} · ${tab.url}`
+
+  if (renaming) {
+    return (
+      <form
+        className="flex items-center gap-1 px-1 py-0.5"
+        onSubmit={event => { event.preventDefault(); commitRename() }}
+      >
+        <input
+          autoFocus
+          value={draft}
+          aria-label={`Rename ${tab.title}`}
+          onChange={e => setDraft(e.target.value)}
+          onBlur={commitRename}
+          onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); setDraft(tab.title); setRenaming(false) } }}
+          className={nameInput}
+        />
+      </form>
+    )
+  }
+
+  return (
+    <div
+      ref={box}
+      role="listitem"
+      data-testid={`sidebar-tool-tab-${tab.kind}`}
+      data-tool-tab-id={tab.id}
+      className={`group relative rounded-md ${active ? sidebarSelectedRowClass : 'hover:bg-muted'}`}
+    >
+      <div className="flex min-w-0 items-center">
+        <button
+          type="button"
+          title={titleHint}
+          aria-current={active ? 'page' : undefined}
+          onClick={onOpen}
+          className="flex h-[30px] max-md:min-h-10 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-[12.5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {isTerminal ? (
+            <TerminalIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          ) : (
+            <Globe aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          )}
+          <span className={`min-w-0 flex-1 truncate ${active ? 'font-medium text-foreground' : 'text-foreground/90'}`}>
+            {tab.title}
+          </span>
+          {metaLabel && (
+            <span className="shrink-0 font-mono text-[10px] text-muted-foreground/80 group-hover:hidden">
+              {metaLabel}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          aria-label={`More for ${tab.title}`}
+          aria-expanded={menu}
+          onClick={() => setMenu(v => !v)}
+          className={`absolute right-1 ${popup ? 'top-0.5' : 'top-1/2 -translate-y-1/2'} h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-9 max-md:w-9 ${menu ? 'grid' : 'hidden group-hover:grid group-focus-within:grid max-md:grid [@media(hover:none)]:grid'}`}
+        >
+          <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      {menu && (
+        <div
+          role="menu"
+          aria-label={`Options for ${tab.title}`}
+          className={`${popup ? 'relative mx-1 my-1' : 'absolute right-0 top-full z-50 mt-1 w-48'} rounded-xl border border-border bg-popover p-1 shadow-lg`}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className={menuItem}
+            onClick={() => { setMenu(false); setDraft(tab.title); setRenaming(true) }}
+          >
+            <span>Rename</span>
+          </button>
+          {groupNamesList.length > 0 && (
+            <div className="my-0.5 border-y border-border py-0.5">
+              {tab.group && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={menuItem}
+                  onClick={() => {
+                    useSidebarToolTabsStore.getState().moveTabToGroup(tab.projectId, tab.id, null)
+                    setMenu(false)
+                  }}
+                >
+                  <span>Move out of {tab.group}</span>
+                </button>
+              )}
+              {groupNamesList.filter(g => g !== tab.group).map(groupName => (
+                <button
+                  key={groupName}
+                  type="button"
+                  role="menuitem"
+                  className={menuItem}
+                  onClick={() => {
+                    useSidebarToolTabsStore.getState().moveTabToGroup(tab.projectId, tab.id, groupName)
+                    setMenu(false)
+                  }}
+                >
+                  <span className="truncate">Move to {groupName}</span>
+                </button>
+              ))}
+            </div>
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            className={menuItem}
+            onClick={() => {
+              setMenu(false)
+              window.dispatchEvent(new CustomEvent('agentworks:move-tool-tab-to-right', {
+                detail: { projectId: tab.projectId, tabId: tab.id, kind: tab.kind },
+              }))
+            }}
+          >
+            <PanelRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span>Move to right pane</span>
+          </button>
+          <div className="my-0.5 border-t border-border" />
+          <button
+            type="button"
+            role="menuitem"
+            className={`${menuItem} text-destructive`}
+            onClick={() => {
+              setMenu(false)
+              useSidebarToolTabsStore.getState().removeTab(tab.projectId, tab.id)
+            }}
+          >
+            <Trash2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+            <span>Unpin &amp; close</span>
+          </button>
+        </div>
+      )}
+    </div>
   )
 }

@@ -1,0 +1,613 @@
+import { Suspense, lazy, useCallback, useEffect, useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
+import { ExternalLink, Globe, Loader2, Maximize2, Monitor, PanelRight, RefreshCw, Smartphone, Terminal as TerminalIcon, X } from 'lucide-react'
+import api from '../../services/api'
+import { isLocalPreviewWorkspace } from '../../components/workspace/previewEnvironment'
+import {
+  defaultPreviewTitle,
+  parseSidebarPreviewInput,
+  useSidebarToolTabsStore,
+  type SidebarPreviewMode,
+  type SidebarPreviewTab,
+  type SidebarPreviewViewport,
+  type SidebarToolTab,
+} from './sidebarToolTabs'
+
+const LazyPinnedCodeShellTerminal = lazy(() =>
+  import('./CodeShellPanel').then(module => ({ default: module.PinnedCodeShellTerminal })),
+)
+const LazyWorkflowLiveBrowser = lazy(() => import('../../components/workflow/WorkflowLiveBrowser'))
+
+type WorkspaceBrowserSettings = {
+  loading: boolean
+  mode: string
+  port: number
+  error: string
+}
+
+function liveViewportSize(vp: SidebarPreviewViewport): { width: number; height: number } | undefined {
+  if (vp === 'mobile') return { width: 390, height: 844 }
+  if (vp === 'desktop') return { width: 1280, height: 800 }
+  return undefined
+}
+
+/** Header shown in the main canvas top bar when a pinned left-menu Terminal or Browser Preview tab is active (#6512). */
+export function SidebarToolTabHeader({
+  tab,
+  onMoveToRightPane,
+  onClose,
+}: {
+  tab: SidebarToolTab
+  onMoveToRightPane?: () => void
+  onClose: () => void
+}) {
+  const isTerminal = tab.kind === 'terminal'
+  const badge = isTerminal ? 'Terminal' : tab.mode === 'localhost' ? 'Localhost' : 'Live Browser'
+  return (
+    <div
+      data-testid="sidebar-tool-tab-header"
+      className="flex min-w-0 flex-1 items-center gap-2 pr-2"
+    >
+      <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
+        {isTerminal ? (
+          <TerminalIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        ) : (
+          <Globe className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        )}
+        <span className="truncate">{tab.title}</span>
+      </span>
+      <span className="shrink-0 rounded-full border border-border bg-muted px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
+        {badge}
+      </span>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        {onMoveToRightPane && (
+          <button
+            type="button"
+            data-testid="sidebar-tool-tab-move-right"
+            onClick={onMoveToRightPane}
+            title="Move back to right pane"
+            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <PanelRight className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="hidden sm:inline">Move to right pane</span>
+          </button>
+        )}
+        <button
+          type="button"
+          data-testid="sidebar-tool-tab-close"
+          onClick={onClose}
+          title="Return to chat (keeps tab in left menu)"
+          aria-label="Return to chat"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function SidebarPreviewCanvas({
+  tab,
+  workspacePath,
+  chatTabId,
+  onOpenBrowserSettings,
+}: {
+  tab: SidebarPreviewTab
+  workspacePath: string
+  chatTabId?: string
+  onOpenBrowserSettings?: () => void
+}) {
+  const updatePreviewTab = useSidebarToolTabsStore(state => state.updatePreviewTab)
+  const isLocal = isLocalPreviewWorkspace(workspacePath)
+  const viewport: SidebarPreviewViewport = tab.viewport ?? 'fit'
+  const [urlDraft, setUrlDraft] = useState(tab.url)
+  const [urlError, setUrlError] = useState('')
+  const [reloadNonce, setReloadNonce] = useState(0)
+  const [localLiveOverride, setLocalLiveOverride] = useState(false)
+  const [browserSettings, setBrowserSettings] = useState<WorkspaceBrowserSettings>({
+    loading: false,
+    mode: '',
+    port: 9222,
+    error: '',
+  })
+  const [enablingBrowser, setEnablingBrowser] = useState(false)
+
+  useEffect(() => {
+    setUrlDraft(tab.url)
+    setUrlError('')
+  }, [tab.id, tab.url])
+
+  // Localhost uses fast local iframe on Mac/local workspaces unless the user switches to Live Browser;
+  // external URLs and remote workspaces always stream via Live Browser.
+  const useLiveBrowser = tab.mode === 'browser' || !isLocal || localLiveOverride
+
+  const loadBrowserSettings = useCallback(async () => {
+    if (!workspacePath) return
+    setBrowserSettings(prev => ({ ...prev, loading: true, error: '' }))
+    try {
+      const { data } = await api.get<{ mode?: string; port?: number }>('/api/browser/workspace', {
+        params: { workspace_path: workspacePath, profile_id: 'work' },
+      })
+      setBrowserSettings({
+        loading: false,
+        mode: data?.mode || 'none',
+        port: data?.port || 9222,
+        error: '',
+      })
+    } catch (err) {
+      setBrowserSettings({
+        loading: false,
+        mode: '',
+        port: 9222,
+        error: err instanceof Error ? err.message : 'Unable to check project browser settings.',
+      })
+    }
+  }, [workspacePath])
+
+  useEffect(() => {
+    if (!useLiveBrowser) return
+    void loadBrowserSettings()
+  }, [useLiveBrowser, loadBrowserSettings])
+
+  const browserReady = browserSettings.mode !== '' && browserSettings.mode !== 'none'
+
+  const enableLiveBrowser = async () => {
+    setEnablingBrowser(true)
+    const targetMode = isLocal ? 'cdp' : 'headless'
+    try {
+      await api.post(
+        '/api/browser/workspace',
+        { action: 'save', mode: targetMode, port: browserSettings.port || 9222 },
+        { params: { workspace_path: workspacePath, profile_id: 'work' } },
+      )
+      await loadBrowserSettings()
+    } catch (err) {
+      setBrowserSettings(prev => ({
+        ...prev,
+        error: err instanceof Error ? err.message : 'Could not enable Live Browser.',
+      }))
+    } finally {
+      setEnablingBrowser(false)
+    }
+  }
+
+  const handleNavigate = (event: FormEvent) => {
+    event.preventDefault()
+    const parsed = parseSidebarPreviewInput(urlDraft)
+    if ('error' in parsed) {
+      setUrlError(parsed.error)
+      return
+    }
+    setUrlError('')
+    const prevDefault = defaultPreviewTitle(tab.url, tab.mode)
+    const nextPatch: Partial<Pick<SidebarPreviewTab, 'url' | 'mode' | 'title'>> = {
+      url: parsed.url,
+      mode: parsed.mode,
+    }
+    if (tab.title === prevDefault) {
+      nextPatch.title = defaultPreviewTitle(parsed.url, parsed.mode)
+    }
+    updatePreviewTab(tab.projectId, tab.id, nextPatch)
+    setReloadNonce(n => n + 1)
+  }
+
+  const switchMode = (nextMode: SidebarPreviewMode) => {
+    setUrlError('')
+    if (nextMode === 'localhost') {
+      setLocalLiveOverride(false)
+      if (tab.mode !== 'localhost') {
+        const nextUrl = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])/i.test(tab.url) ? tab.url : 'http://localhost:5173/'
+        updatePreviewTab(tab.projectId, tab.id, { mode: 'localhost', url: nextUrl })
+      }
+      return
+    }
+    if (tab.mode !== 'browser') {
+      updatePreviewTab(tab.projectId, tab.id, { mode: 'browser' })
+    }
+  }
+
+  const openExternal = () => {
+    if (!tab.url) return
+    window.open(tab.url, '_blank', 'noopener,noreferrer')
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-background" data-testid="sidebar-preview-canvas">
+      <form
+        onSubmit={handleNavigate}
+        className="flex flex-wrap items-center gap-1.5 border-b border-border bg-muted/30 px-3 py-1.5"
+      >
+        <div role="group" aria-label="Preview mode" className="inline-flex h-7 shrink-0 overflow-hidden rounded-md border border-border bg-background p-0.5">
+          <button
+            type="button"
+            aria-pressed={tab.mode === 'localhost'}
+            onClick={() => switchMode('localhost')}
+            className={`rounded px-2 text-[11px] font-medium ${tab.mode === 'localhost' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            Localhost
+          </button>
+          <button
+            type="button"
+            aria-pressed={tab.mode === 'browser'}
+            onClick={() => switchMode('browser')}
+            className={`rounded px-2 text-[11px] font-medium ${tab.mode === 'browser' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            Live Browser
+          </button>
+        </div>
+
+        <input
+          type="text"
+          value={urlDraft}
+          onChange={e => { setUrlDraft(e.target.value); if (urlError) setUrlError('') }}
+          aria-label="Preview URL"
+          placeholder="5173, localhost:3000, or https://example.com"
+          className="h-7 min-w-[160px] flex-1 rounded-md border border-border bg-background px-2.5 font-mono text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+
+        <button
+          type="submit"
+          className="inline-flex h-7 shrink-0 items-center rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+        >
+          Go
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setReloadNonce(n => n + 1)}
+          title="Reload preview"
+          aria-label="Reload preview"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+
+        <div role="group" aria-label="Preview viewport" className="inline-flex h-7 shrink-0 overflow-hidden rounded-md border border-border bg-background">
+          <button
+            type="button"
+            aria-label="Fit"
+            aria-pressed={viewport === 'fit'}
+            title="Fit width"
+            onClick={() => updatePreviewTab(tab.projectId, tab.id, { viewport: 'fit' })}
+            className={`inline-flex h-full w-7 items-center justify-center ${viewport === 'fit' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Desktop"
+            aria-pressed={viewport === 'desktop'}
+            title="Desktop width (1280px)"
+            onClick={() => updatePreviewTab(tab.projectId, tab.id, { viewport: 'desktop' })}
+            className={`inline-flex h-full w-7 items-center justify-center border-l border-border ${viewport === 'desktop' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Mobile"
+            aria-pressed={viewport === 'mobile'}
+            title="Mobile width (390px)"
+            onClick={() => updatePreviewTab(tab.projectId, tab.id, { viewport: 'mobile' })}
+            className={`inline-flex h-full w-7 items-center justify-center border-l border-border ${viewport === 'mobile' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+
+        {isLocal && tab.mode === 'localhost' && (
+          <button
+            type="button"
+            onClick={() => setLocalLiveOverride(v => !v)}
+            title={localLiveOverride ? 'Switch back to fast local iframe' : 'Stream through Live Browser (CDP) for iframe-blocked pages'}
+            className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] font-medium ${localLiveOverride ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border bg-background text-muted-foreground hover:text-foreground'}`}
+          >
+            <Globe className="h-3 w-3" aria-hidden="true" />
+            {localLiveOverride ? 'Live' : 'Embed'}
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={openExternal}
+          title="Open in default browser"
+          aria-label="Open in default browser"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </form>
+
+      {urlError && (
+        <p role="alert" className="border-b border-destructive/20 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">
+          {urlError}
+        </p>
+      )}
+
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-muted/20">
+        {useLiveBrowser ? (
+          browserSettings.loading ? (
+            <div className="flex flex-1 items-center justify-center gap-2 p-6 text-xs text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
+              <span>Checking project browser settings…</span>
+            </div>
+          ) : browserReady ? (
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center gap-2 p-6 text-xs text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
+                  <span>Loading Live Browser…</span>
+                </div>
+              }
+            >
+              <LazyWorkflowLiveBrowser
+                workspacePath={workspacePath}
+                scopeNoun="project"
+                profileId="work"
+                chatContextTabId={chatTabId}
+                minimal
+                embedded
+                embeddedLabel={browserSettings.mode === 'cdp' ? 'AgentWorks’ own Chrome' : 'Browser on the server'}
+                targetUrl={tab.url}
+                navigationNonce={reloadNonce}
+                viewportSize={liveViewportSize(viewport)}
+                autoStart
+              />
+            </Suspense>
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="sidebar-preview-browser-setup">
+              <p className="text-sm font-medium text-foreground">
+                {isLocal ? 'AgentWorks’ own Chrome isn’t enabled for this project' : 'Browser on the server isn’t enabled for this project'}
+              </p>
+              <p className="max-w-sm text-xs text-muted-foreground">
+                Live Browser streams interactive web pages and iframe-blocked apps directly inside this tab. Turn it on once to browse {tab.url}.
+              </p>
+              {browserSettings.error && (
+                <p role="alert" className="max-w-sm text-xs text-destructive">{browserSettings.error}</p>
+              )}
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={enablingBrowser}
+                  onClick={() => void enableLiveBrowser()}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                >
+                  {enablingBrowser ? 'Enabling…' : isLocal ? 'Enable Live Browser' : 'Enable Browser on server'}
+                </button>
+                {onOpenBrowserSettings && (
+                  <button
+                    type="button"
+                    onClick={onOpenBrowserSettings}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+                  >
+                    Browser settings
+                  </button>
+                )}
+              </div>
+            </div>
+          )
+        ) : (
+          <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-auto p-2">
+            <iframe
+              key={`${tab.id}:${tab.url}:${reloadNonce}`}
+              src={tab.url}
+              title={tab.title}
+              className="h-full rounded-md border border-border bg-background shadow-sm"
+              style={{
+                width: viewport === 'mobile' ? '390px' : viewport === 'desktop' ? '1280px' : '100%',
+                maxWidth: '100%',
+              }}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Main-canvas host for a pinned left-menu Terminal or Browser Preview tab (#6512). */
+export function SidebarToolTabCanvas({
+  tab,
+  workspacePath,
+  chatTabId,
+  showShell,
+  onEnableDeveloperTools,
+  onOpenBrowserSettings,
+}: {
+  tab: SidebarToolTab
+  workspacePath: string
+  chatTabId?: string
+  showShell: boolean
+  onEnableDeveloperTools?: () => Promise<unknown>
+  onOpenBrowserSettings?: () => void
+}) {
+  const [enablingDev, setEnablingDev] = useState(false)
+  const addTerminalTab = useSidebarToolTabsStore(state => state.addTerminalTab)
+
+  if (tab.kind === 'terminal') {
+    if (!showShell) {
+      return (
+        <div className="flex h-full min-h-0 flex-1 items-center justify-center p-6" data-testid="sidebar-terminal-refusal">
+          <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-left shadow-sm">
+            <h3 className="text-sm font-semibold text-foreground">Terminal is off in Standard mode</h3>
+            <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+              This project uses Standard mode (Files and version history only). Turn on Developer tools to open interactive terminals in the left menu.
+            </p>
+            {onEnableDeveloperTools && (
+              <button
+                type="button"
+                disabled={enablingDev}
+                onClick={async () => {
+                  setEnablingDev(true)
+                  try { await onEnableDeveloperTools() } finally { setEnablingDev(false) }
+                }}
+                className="mt-3 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+              >
+                {enablingDev ? 'Turning on…' : 'Turn on Developer tools'}
+              </button>
+            )}
+          </div>
+        </div>
+      )
+    }
+    return (
+      <Suspense fallback={<div className="grid h-full place-items-center text-sm text-muted-foreground">Loading terminal…</div>}>
+        <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="sidebar-terminal-canvas">
+          <LazyPinnedCodeShellTerminal
+            key={`${tab.projectId}:${tab.shellTab}`}
+            projectId={tab.projectId}
+            chatContextTabId={chatTabId}
+            tab={tab.shellTab}
+            title={tab.title}
+            active
+            onNewTerminal={() => addTerminalTab(tab.projectId)}
+          />
+        </div>
+      </Suspense>
+    )
+  }
+
+  return (
+    <SidebarPreviewCanvas
+      tab={tab}
+      workspacePath={workspacePath}
+      chatTabId={chatTabId}
+      onOpenBrowserSettings={onOpenBrowserSettings}
+    />
+  )
+}
+
+/** Compact dialog for adding a Browser Preview tab (localhost port or any http(s) URL) to the left menu (#6512). */
+export function AddPreviewTabDialog({
+  projectId,
+  defaultGroup,
+  onClose,
+}: {
+  projectId: string
+  defaultGroup?: string | null
+  onClose: () => void
+}) {
+  const addPreviewTab = useSidebarToolTabsStore(state => state.addPreviewTab)
+  const [urlInput, setUrlInput] = useState('http://localhost:5173')
+  const [titleInput, setTitleInput] = useState('')
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); onClose() }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    const parsed = parseSidebarPreviewInput(urlInput)
+    if ('error' in parsed) {
+      setError(parsed.error)
+      return
+    }
+    addPreviewTab(projectId, {
+      url: parsed.url,
+      mode: parsed.mode,
+      title: titleInput.trim() || defaultPreviewTitle(parsed.url, parsed.mode),
+      group: defaultGroup ?? null,
+    })
+    onClose()
+  }
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[110] flex items-center justify-center bg-background/70 p-4 backdrop-blur-[1px]"
+      onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}
+    >
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-label="Add browser preview tab"
+        onSubmit={submit}
+        className="w-full max-w-sm rounded-xl border border-border bg-popover p-4 text-xs text-popover-foreground shadow-xl"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">Add browser preview tab</h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Pin a localhost dev server or live Browser URL in the left menu.
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Close"
+            onClick={onClose}
+            className="grid h-6 w-6 shrink-0 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+
+        <div className="mt-3 space-y-2.5">
+          <div>
+            <label htmlFor="aw-preview-url" className="mb-1 block text-[11px] font-medium text-muted-foreground">
+              URL or localhost port
+            </label>
+            <input
+              id="aw-preview-url"
+              autoFocus
+              type="text"
+              value={urlInput}
+              onChange={e => { setUrlInput(e.target.value); if (error) setError('') }}
+              placeholder="5173 or https://example.com"
+              className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+            <div className="mt-1.5 flex flex-wrap gap-1">
+              {['5173', '3000', '8080'].map(port => (
+                <button
+                  key={port}
+                  type="button"
+                  onClick={() => { setUrlInput(`http://localhost:${port}`); setError('') }}
+                  className="rounded border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-[10.5px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  :{port}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="aw-preview-title" className="mb-1 block text-[11px] font-medium text-muted-foreground">
+              Tab name (optional)
+            </label>
+            <input
+              id="aw-preview-title"
+              type="text"
+              value={titleInput}
+              onChange={e => setTitleInput(e.target.value)}
+              placeholder="Auto-named from port or host"
+              className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+          </div>
+
+          {error && <p role="alert" className="text-[11px] text-destructive">{error}</p>}
+        </div>
+
+        <div className="mt-4 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+          >
+            Add to left menu
+          </button>
+        </div>
+      </form>
+    </div>,
+    document.body,
+  )
+}
