@@ -2,14 +2,16 @@
 // (machine default login + additional browser logins or API keys kept on that machine — never laptop
 // accounts). Everything runs against the machine's own routes through the SSH tunnel (serverAccounts.ts).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, CircleAlert, KeyRound, Loader2, LogIn, LogOut, Plus, Terminal, Trash2, UserRound, X } from 'lucide-react'
+import { CheckCircle2, CircleAlert, KeyRound, Loader2, LogIn, LogOut, Plus, RefreshCw, Terminal, Trash2, UserRound, X } from 'lucide-react'
 import GuidedProviderTerminal from '../../components/providers/GuidedProviderTerminal'
+import { formatResetWhen, refreshAccountHealth, useAccountLimits } from '../../components/providers/AccountHealth'
 import { accountRelation, accountStatusText } from '../../components/providers/ProviderAccounts'
 import { Segmented } from '../../components/providers/ChoiceChips'
 import { ServerSignIn } from '../../components/providers/ServerAccounts'
 import ModalPortal from '../../components/ui/ModalPortal'
 import llmConfigService, {
   providerApiErrorText,
+  type AccountLimitsView,
   type ProviderAccountStatus,
   type ProviderConnection,
   type ProviderSetupSession,
@@ -44,6 +46,18 @@ export type MachineTool = {
   installAvailable: boolean
   version?: string
 }
+
+function formatUsageWindowLabel(raw: string): string {
+  const trimmed = raw.trim()
+  const lower = trimmed.toLowerCase()
+  if (lower === 'five_hour' || lower === '5-hour limit' || lower === '5h') return '5-hour'
+  if (lower === 'seven_day' || lower === 'weekly limit' || lower === '7d') return '7-day'
+  if (lower.startsWith('seven_day_')) return `7-day · ${trimmed.slice('seven_day_'.length).replace(/_/g, ' ')}`
+  return trimmed
+}
+
+const usagePct = (value: number) => Math.min(100, Math.max(0, Math.round(value)))
+const formatUsd = (value: number) => `$${value.toFixed(value < 100 ? 2 : 0)}`
 
 function keyHelpFor(provider: string): { label: string; hint: string } {
   switch (provider) {
@@ -118,6 +132,8 @@ export function MachineAITools({
   const [installError, setInstallError] = useState<{ provider: string; text: string } | null>(null)
   const [signingIn, setSigningIn] = useState<SigningInTarget | null>(null)
   const [confirming, setConfirming] = useState<ConfirmAction | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
+  const limitsMap = useAccountLimits(compact ? [] : [server.id])
 
   // Inline "+ Add account on <machine>" state.
   const [adding, setAdding] = useState(false)
@@ -353,6 +369,50 @@ export function MachineAITools({
     )
   }
 
+  const renderUsage = (providerId: string, accountId: string) => {
+    if (compact) return null
+    const view: AccountLimitsView | undefined = limitsMap.get(server.id)?.accounts?.find(
+      item => item.provider === providerId && item.account_id === accountId,
+    )
+    if (!view) return null
+    const windows = view.snapshot?.windows ?? []
+    const showSpend = view.billing === 'api_key' && view.spend && (view.spend.today_usd > 0 || view.spend.week_usd > 0)
+    if (!view.sign_in?.needed && windows.length === 0 && !showSpend) return null
+    return (
+      <div data-testid={`machine-account-usage-${accountId}`} className="mt-2 space-y-1.5 pl-9 text-xs">
+        {view.sign_in?.needed && (
+          <p className="text-destructive">
+            Sign-in expired{view.sign_in.since ? ` (${formatResetWhen(view.sign_in.since)})` : ''} · sign in again to resume chats.
+          </p>
+        )}
+        {!view.sign_in?.needed && windows.length > 0 && (
+          <div className="grid grid-cols-[max-content_minmax(5rem,10rem)_max-content] items-center gap-x-2.5 gap-y-1 text-muted-foreground">
+            {windows.map((win, index) => {
+              const used = usagePct(win.used_percent)
+              const barColor = used >= 90 ? 'bg-destructive' : used >= 70 ? 'bg-amber-500' : 'bg-emerald-500'
+              return (
+                <div key={`${win.label}:${index}`} className="contents">
+                  <span className="truncate">{formatUsageWindowLabel(win.label)}</span>
+                  <span className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                    <span className={`block h-full rounded-full ${barColor}`} style={{ width: `${used}%` }} />
+                  </span>
+                  <span className="tabular-nums">
+                    {used}% used{win.resets_at ? ` · resets ${formatResetWhen(win.resets_at)}` : ''}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        )}
+        {showSpend && view.spend && (
+          <p className="text-muted-foreground">
+            Spend: <span className="font-medium text-foreground">{formatUsd(view.spend.today_usd)} today · {formatUsd(view.spend.week_usd)} this week</span>
+          </p>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="mt-3 space-y-3" data-testid="machine-ai-tools">
       {!compact && shown.length > 0 && (
@@ -360,16 +420,31 @@ export function MachineAITools({
           <p className="text-xs text-muted-foreground">
             {shown.length} {shown.length === 1 ? 'CLI' : 'CLIs'} installed · {totalAccounts} {totalAccounts === 1 ? 'account' : 'accounts'} on {server.name}
           </p>
-          {addableTools.length > 0 && !adding && (
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              data-testid="machine-add-account-btn"
-              onClick={() => openAddForm()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+              aria-label={`Refresh accounts and usage on ${server.name}`}
+              disabled={refreshing}
+              onClick={() => {
+                setRefreshing(true)
+                refreshAccountHealth()
+                void reload(false).finally(() => setRefreshing(false))
+              }}
+              className="inline-flex items-center justify-center rounded-lg border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
             >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />Add account
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
             </button>
-          )}
+            {addableTools.length > 0 && !adding && (
+              <button
+                type="button"
+                data-testid="machine-add-account-btn"
+                onClick={() => openAddForm()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />Add account
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -565,6 +640,7 @@ export function MachineAITools({
                         )}
                       </div>
                     </div>
+                    {tool.signedIn && renderUsage(tool.id, defaultId)}
                     {isSigningDefault && (
                       <ServerSignIn server={server} provider={tool.id} accountId="" onDone={() => { setSigningIn(null); void reload(true) }} />
                     )}
@@ -633,6 +709,7 @@ export function MachineAITools({
                             )}
                           </div>
                         </div>
+                        {record.configured !== false && renderUsage(tool.id, record.id)}
                         {isSigningThis && (
                           <ServerSignIn server={server} provider={tool.id} accountId={record.id} onDone={() => { setSigningIn(null); void reload(true) }} />
                         )}
