@@ -394,44 +394,53 @@ func (api *StreamingAPI) runNotifyRelays(ctx context.Context) {
 	}
 }
 
-// notifyRelayStream reads one company server's stream for this Mac and forwards each message, reconnecting.
+// notifyRelayStream reads one connected server's stream for this Mac and forwards each message, reconnecting.
 func notifyRelayStream(ctx context.Context, owner string, c desktopConnection, device string) {
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	_, streamTransport := desktopProxyTransports()
+	client := &http.Client{
+		Transport:     streamTransport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 	for ctx.Err() == nil {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Server+"/api/notifications/stream?device="+url.QueryEscape(device), nil)
-		if err == nil {
-			// The token may have been renewed since this stream started.
-			if records, readErr := readDesktopConnections(owner); readErr == nil {
-				for _, record := range records {
-					if record.ID == c.ID {
-						c = record
-					}
+		// The token may have been renewed since this stream started (and SSH connections keep their JWT in memory).
+		if records, readErr := readDesktopConnections(owner); readErr == nil {
+			for _, record := range records {
+				if record.ID == c.ID {
+					c = record
 				}
 			}
-			req.Header.Set("Accept", "text/event-stream")
-			var resp *http.Response
-			if resp, err = desktopServerDo(client, owner, c, req); err == nil {
-				if resp.StatusCode == http.StatusOK {
-					scanner := bufio.NewScanner(resp.Body)
-					event := ""
-					for scanner.Scan() {
-						line := scanner.Text()
-						switch {
-						case strings.HasPrefix(line, "event: "):
-							event = strings.TrimPrefix(line, "event: ")
-						case strings.HasPrefix(line, "data: ") && event == "notify":
-							var msg notifyMessage
-							if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &msg) == nil {
-								msg.Connection = c.ID
-								notifyStreamSend(notifyMacAppDevice, msg)
-								log.Printf("[NOTIFY] relay connection=%.8s event=%s session=%s result=forwarded", c.ID, msg.Event, msg.Session)
+		}
+		if c.Kind == desktopConnectionKindSSH {
+			c = resolveSSHConnection(owner, c)
+		}
+		if c.Server != "" && c.Token != "" {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Server+"/api/notifications/stream?device="+url.QueryEscape(device), nil)
+			if err == nil {
+				req.Header.Set("Accept", "text/event-stream")
+				var resp *http.Response
+				if resp, err = desktopServerDo(client, owner, c, req); err == nil {
+					if resp.StatusCode == http.StatusOK {
+						scanner := bufio.NewScanner(resp.Body)
+						event := ""
+						for scanner.Scan() {
+							line := scanner.Text()
+							switch {
+							case strings.HasPrefix(line, "event: "):
+								event = strings.TrimPrefix(line, "event: ")
+							case strings.HasPrefix(line, "data: ") && event == "notify":
+								var msg notifyMessage
+								if json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &msg) == nil {
+									msg.Connection = c.ID
+									notifyStreamSend(notifyMacAppDevice, msg)
+									log.Printf("[NOTIFY] relay connection=%.8s event=%s session=%s result=forwarded", c.ID, msg.Event, msg.Session)
+								}
+							case line == "":
+								event = ""
 							}
-						case line == "":
-							event = ""
 						}
 					}
+					resp.Body.Close()
 				}
-				resp.Body.Close()
 			}
 		}
 		select {

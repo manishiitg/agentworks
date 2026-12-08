@@ -162,6 +162,7 @@ func desktopConnectionFile(owner string) (string, error) {
 	hash := sha256.Sum256([]byte(owner))
 	return filepath.Join(root, "desktop-connections", hex.EncodeToString(hash[:])+".sealed"), nil
 }
+
 type desktopConnectionsCacheEntry struct {
 	path        string
 	size        int64
@@ -279,8 +280,15 @@ func desktopConnectionFor(owner, id string) (desktopConnection, error) {
 }
 
 // saveRenewedDesktopToken keeps the server's renewed sign-in for this saved connection (X-Renewed-Token); "" is a no-op.
+// SSH remote session JWTs stay in memory only and are never written to disk (#6256, #6360).
 func saveRenewedDesktopToken(owner string, c desktopConnection, token string) error {
 	if token == "" {
+		return nil
+	}
+	if c.Kind == desktopConnectionKindSSH {
+		if c.ID != "" {
+			sshTunnels.SetToken(c.ID, token)
+		}
 		return nil
 	}
 	desktopConnectionsMu.Lock()
@@ -301,10 +309,16 @@ func saveRenewedDesktopToken(owner string, c desktopConnection, token string) er
 // sign-in the server returns, so a Mac in daily use is never signed out after the session's 7 days. A failed save is
 // only logged: the current sign-in still works. owner is the local person who saved the connection.
 func desktopServerDo(client *http.Client, owner string, c desktopConnection, req *http.Request) (*http.Response, error) {
+	if c.Kind == desktopConnectionKindSSH && c.Token == "" {
+		c = resolveSSHConnection(owner, c)
+	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized && c.Kind == desktopConnectionKindSSH {
+		sshTunnels.ClearToken(c.ID)
 	}
 	keepRenewedDesktopToken(owner, c, resp.Header)
 	return resp, nil
@@ -1001,10 +1015,10 @@ func (api *StreamingAPI) fetchLocalDesktopInventory(r *http.Request, switchID st
 		}
 		var inventory struct {
 			Workspaces []struct {
-				TeamLive      *apicontract.TeamLiveView `json:"team_live"`
-				OwnedByCaller *bool             `json:"owned_by_caller"`
-				OwnerName     string            `json:"owner_name"`
-				SharedLine    string            `json:"shared_line"`
+				TeamLive      *apicontract.TeamLiveView      `json:"team_live"`
+				OwnedByCaller *bool                          `json:"owned_by_caller"`
+				OwnerName     string                         `json:"owner_name"`
+				SharedLine    string                         `json:"shared_line"`
 				ID            string                         `json:"id"`
 				Name          string                         `json:"name"`
 				Mode          apicontract.SidebarProjectMode `json:"mode"`
@@ -1134,10 +1148,10 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 			}
 			var inventory struct {
 				Workspaces []struct {
-					TeamLive      *apicontract.TeamLiveView `json:"team_live"`
-					OwnedByCaller *bool             `json:"owned_by_caller"`
-					OwnerName     string            `json:"owner_name"`
-					SharedLine    string            `json:"shared_line"`
+					TeamLive      *apicontract.TeamLiveView      `json:"team_live"`
+					OwnedByCaller *bool                          `json:"owned_by_caller"`
+					OwnerName     string                         `json:"owner_name"`
+					SharedLine    string                         `json:"shared_line"`
 					ID            string                         `json:"id"`
 					Name          string                         `json:"name"`
 					Mode          apicontract.SidebarProjectMode `json:"mode"`

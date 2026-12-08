@@ -935,6 +935,12 @@ func crewTeamRemoteJSON(ctx context.Context, localOwner string, c desktopConnect
 // crewTeamRemoteDo is one request to the team's server with the saved sign-in (renewed when the server says so); a
 // non-2xx answer is an error with the server's plain message. The caller closes the body.
 func crewTeamRemoteDo(ctx context.Context, localOwner string, c desktopConnection, method, route, contentType string, body io.Reader) (*http.Response, error) {
+	if c.Kind == desktopConnectionKindSSH {
+		c = resolveSSHConnection(localOwner, c)
+		if c.Token == "" {
+			return nil, &crewRemoteTransportError{Message: "SSH machine is connecting; retrying"}
+		}
+	}
 	req, e := http.NewRequestWithContext(ctx, method, c.Server+route, body)
 	if e != nil {
 		return nil, e
@@ -958,6 +964,9 @@ func crewTeamRemoteDo(ctx context.Context, localOwner string, c desktopConnectio
 		return nil, err
 	}
 	if resp.StatusCode >= 300 {
+		if resp.StatusCode == http.StatusUnauthorized && c.Kind == desktopConnectionKindSSH {
+			sshTunnels.ClearToken(c.ID)
+		}
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 		resp.Body.Close()
 		var refusal struct {

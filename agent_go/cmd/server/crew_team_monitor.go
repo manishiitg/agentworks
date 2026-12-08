@@ -119,6 +119,10 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 		var mu sync.Mutex
 		var wg sync.WaitGroup
 		for _, connection := range connections {
+			// Single-user personal SSH boxes do not host multi-user Teams (#6360).
+			if connection.Kind == desktopConnectionKindSSH {
+				continue
+			}
 			wg.Add(1)
 			go func(c desktopConnection) {
 				defer wg.Done()
@@ -219,6 +223,9 @@ func refreshCrewTeamMonitorBackground(viewer, connection string) {
 	}
 	for _, c := range connections {
 		if c.ID == connection {
+			if c.Kind == desktopConnectionKindSSH {
+				return
+			}
 			crewTeamMonitorRefresh(viewer, c, "day", crewTeamMonitorRefreshWait)
 			// The week view (Teams overview) is refreshed too once someone has read it, so it doesn't stay behind
 			// the day view; a week nobody opened is not read (review of 494248ca9a).
