@@ -519,6 +519,8 @@ func (hcpo *StepBasedWorkflowOrchestrator) pythonAutomationHandler(parent contex
 					if err != nil {
 						call.Reply.Error += " " + pythonHelperPreview(err.Error())
 					}
+				} else {
+					hcpo.recordRunUpdatesTo(ctx, destination)
 				}
 			}
 

@@ -623,6 +623,27 @@ func (hcpo *StepBasedWorkflowOrchestrator) markRunMetadataStartedForExecution(ct
 		delete(meta, "active_slot_at_start")
 		meta["plan_revision"] = planRevision
 		meta["run_folder"] = runFolder
+		// #6485: every run says how it started; a new execution clears the last one's failure.
+		delete(meta, "error")
+		delete(meta, "failed_step")
+		delete(meta, "stopped")
+		if opts := hcpo.GetExecutionOptions(); opts != nil {
+			// A scheduled run's own trigger (timer, webhook, Watcher) wins over
+			// the session's generic one.
+			by := opts.TriggeredBy
+			if opts.TriggerSource != "" {
+				by = opts.TriggerSource
+			}
+			if strings.HasPrefix(by, "condition:") {
+				by = "watcher"
+			}
+			if by != "" {
+				meta["triggered_by"] = by
+			}
+			if opts.TriggerLabel != "" {
+				meta["trigger_label"] = opts.TriggerLabel
+			}
+		}
 		if opts := hcpo.GetExecutionOptions(); opts != nil && (opts.RunKind == "schedule" || opts.RunKind == "slack") {
 			meta["run_kind"] = opts.RunKind
 			meta["schedule_run_id"] = opts.ScheduleRunID

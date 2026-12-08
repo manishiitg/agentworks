@@ -55,6 +55,7 @@ func (s *SchedulerService) executeDirectScheduledRun(ctx context.Context, sctx *
 	opts.ScheduleRunID = invocation.RunID
 	opts.ScheduleID = invocation.ScheduleID
 	opts.TriggerSource = invocation.TriggerSource
+	opts.TriggerLabel = sctx.Schedule.Name
 	opts.ScheduledFor = invocation.ScheduledFor
 	req["query"] = "Run: " + sctx.Schedule.Name
 	// A catch-up start stands for every occurrence it replaced: one run.
