@@ -622,8 +622,30 @@ func (api *StreamingAPI) openAgentTasks(userID, session string) []openAgentTask 
 	return open
 }
 
-// openAgentTask names one open request for the restart wake prompt and its log line (#6283).
-type openAgentTask struct{ Inbox, Message string }
+// openAgentTask names one open request for the restart wake prompt and its log line (#6283), with the endpoint that
+// asked it.
+type openAgentTask struct {
+	Inbox, Message string
+	Asker          agentMessageEndpoint
+}
+
+// withoutRemovedAskers drops requests whose asker was an app chat that has since been removed: no reply can reach it,
+// so the request can never close and would wake the chat on every restart (#6283). Only a definite refusal from the
+// chat registry counts; a registry read error keeps the request.
+func withoutRemovedAskers(ctx context.Context, session string, tasks []openAgentTask) []openAgentTask {
+	kept := tasks[:0]
+	for _, task := range tasks {
+		if task.Asker.Hosted != nil && task.Asker.UserID != "" {
+			var refused agentAdmissionRefusal
+			if _, err := currentHostedBridgeRecord(ctx, task.Asker.UserID, *task.Asker.Hosted); errors.As(err, &refused) {
+				log.Printf("[AGENT_CONTINUE] reason=restart_resume session=%s event=open_task_skipped inbox=%s message=%s skip_reason=asker_removed", session, task.Inbox, task.Message)
+				continue
+			}
+		}
+		kept = append(kept, task)
+	}
+	return kept
+}
 
 // openAgentTaskRefs is "inbox/message" for each open request, for the [AGENT_CONTINUE] line.
 func openAgentTaskRefs(tasks []openAgentTask) string {
@@ -676,7 +698,11 @@ func (api *StreamingAPI) countOpenAgentTasks(userID, session string) ([]openAgen
 				continue
 			}
 			if state, _ := agentTaskState(c, m, now); state == "open" || state == "in_progress" {
-				open = append(open, openAgentTask{Inbox: c.ID, Message: m.ID})
+				task := openAgentTask{Inbox: c.ID, Message: m.ID}
+				if m.From >= 0 && m.From < len(c.Endpoints) {
+					task.Asker = c.Endpoints[m.From]
+				}
+				open = append(open, task)
 				if strings.HasPrefix(c.ID, "network:") {
 					if stale == nil {
 						stale = map[string]agentMessage{}
@@ -699,7 +725,7 @@ func (api *StreamingAPI) taskRestartResume(userID, sessionID string, record rest
 	if record.QueryID == "" {
 		return "", false
 	}
-	open := api.openAgentTasks(userID, sessionID)
+	open := withoutRemovedAskers(context.Background(), sessionID, api.openAgentTasks(userID, sessionID))
 	if len(open) == 0 {
 		return "", false
 	}
