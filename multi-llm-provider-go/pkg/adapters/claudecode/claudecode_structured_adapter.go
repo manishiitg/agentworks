@@ -91,6 +91,8 @@ type claudeStreamEvent struct {
 		Message    string `json:"message"`
 		StderrTail string `json:"stderr_tail"`
 	} `json:"sdk_failure,omitempty"`
+	// SDKUnchecked counts actions Auto-review could not check in this turn; they were refused, not run (SDK 0.3.337).
+	SDKUnchecked *claudeUncheckedActions `json:"sdk_unchecked,omitempty"`
 	// StartupFailureReason says why Claude Code refused to start (CLAUDE_CODE_STARTUP_FAILURE_RESULTS).
 	StartupFailureReason string          `json:"startup_failure_reason,omitempty"`
 	RequestID            string          `json:"request_id,omitempty"`
@@ -636,7 +638,8 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 			scope.Finish(llmtypes.NextPromptResult{Reason: "first_or_unattended_turn"})
 		}
 		request := map[string]any{"type": "prompt", "text": prompt, "keep_warm": keepAllowed,
-			"next_prompt_capable": scope.Complete != nil, "next_prompt": scope.Eligible && scope.Current(), "next_prompt_turn": scope.TurnID}
+			"next_prompt_capable": scope.Complete != nil, "next_prompt": scope.Eligible && scope.Current(), "next_prompt_turn": scope.TurnID,
+			"person": llmtypes.PersonTypedInputForSession(ctx, owner)}
 		var effort any
 		if opts != nil && opts.Metadata != nil {
 			if level, ok := opts.Metadata.Custom[MetadataKeyEffort].(string); ok && level != "" {
@@ -1050,6 +1053,12 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 				}
 				if f := ev.SDKFailure; f != nil {
 					c.logger.Infof("[CLAUDE_SDK] event=sdk_failed session=%s name=%s code=%s message=%q stderr=%q", sessionID, f.Name, f.Code, f.Message, f.StderrTail)
+				}
+				if ev.SDKUnchecked != nil && ev.SDKUnchecked.Count > 0 {
+					c.logger.Infof("[CLAUDE_SDK] event=auto_mode_unchecked session=%s count=%d reason=%s", sessionID, ev.SDKUnchecked.Count, ev.SDKUnchecked.Reason)
+					for _, chunk := range claudeUncheckedActionsNotice(*ev.SDKUnchecked) {
+						emitChunk(chunk)
+					}
 				}
 				if ev.StartupFailureReason != "" {
 					c.logger.Infof("[CLAUDE_SDK] event=startup_failed session=%s reason=%s", sessionID, ev.StartupFailureReason)
