@@ -175,6 +175,24 @@ Avoid choosing a different output path based on who called the project.
   (action=setup with your copy's path) instead of running its commands yourself;
   use action=run for its named actions and action=finish when you are done.
   The person approves the commands; never edit that file to get past a card.
+- **Suggesting and authoring `.agentworks/worktree.json` (local-folder projects only):**
+  - Suggest setting it up **once per repo** (never nag on unrelated turns) when the repo's main branch lacks `.agentworks/worktree.json` and the person is running dev servers/tests/builds repeatedly or spinning up agent worktrees.
+  - Read real commands from the repo's `AGENTS.md`, `CLAUDE.md`, `package.json`, `Makefile`, or build scripts. Exact JSON schema read by the server:
+    ```json
+    {
+      "setup": ["npm install"],
+      "actions": {
+        "dev": { "command": "npm run dev -- --port $PORT", "background": true },
+        "test": "npm test",
+        "build": "npm run build"
+      },
+      "teardown": ["rm -rf .cache"]
+    }
+    ```
+    - `setup` and `teardown` (`string[]`) run only in linked worktrees (`worktree` `action=setup` / `action=finish`), never on the main checkout.
+    - `actions` map names to a command string or `{ "command": "...", "background": true }`; they appear as one-click buttons in **Actions** and **Dev Preview**.
+    - Every command gets `AGENTWORKS_MAIN` and `AGENTWORKS_WORKTREE`; `background: true` actions also get a free local port in `PORT` and `AGENTWORKS_PORT` (and a live Preview chip once listening).
+  - Always commit/land `.agentworks/worktree.json` on the repository's **main branch** (`origin/HEAD`, `main`, or `master`) — AgentWorks reads it from main, never from a feature branch. Tell the person they will click **Approve** once on their computer before commands run (and re-approve if the file changes).
 - Implement complete behavior unless asked for a sketch. Validate proportionally
   with relevant tests, types, builds, or execution before reporting success.
   Explain outcomes and material tradeoffs without dumping raw output.
