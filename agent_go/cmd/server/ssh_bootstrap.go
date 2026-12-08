@@ -276,6 +276,11 @@ if [ -d "$WORK/unpacked/static" ] && [ -f "$WORK/unpacked/static/index.html" ]; 
   rm -rf "$BASE/static"
   mv "$BASE/static.new" "$BASE/static"
 fi
+# The bundled MCP catalog replaces the base file each install; servers people add live in mcp_servers_clean_user.json.
+if [ -f "$WORK/unpacked/configs/mcp_servers_clean.json" ]; then
+  mkdir -p "$BASE/configs"
+  mv -f "$WORK/unpacked/configs/mcp_servers_clean.json" "$BASE/configs/mcp_servers_clean.json"
+fi
 printf '%s\n' "$WANT_VERSION" > "$BASE/VERSION"
 `
 

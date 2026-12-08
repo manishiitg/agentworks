@@ -159,7 +159,11 @@ if $CREATE_TAR; then
   rm -rf "$TAR_STAGE"
   mkdir -p "$TAR_STAGE"
   cp "$BIN_DIR/agent-server" "$BIN_DIR/workspace-server" "$BIN_DIR/mcpbridge" "$BIN_DIR/video-studio-landlock-runner" "$BIN_DIR/agentworks-vault" "$TAR_STAGE/"
-  TAR_MEMBERS=(agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault)
+  TAR_MEMBERS=(agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault configs)
+  # The MCP server catalog (Slack, Google, GitHub, ... entries the sign-in and connect flows resolve against).
+  # Without it an SSH machine starts with an empty catalog and every catalog sign-in fails.
+  mkdir -p "$TAR_STAGE/configs"
+  cp "$REPO_ROOT/agent_go/configs/mcp_servers_clean.json" "$TAR_STAGE/configs/mcp_servers_clean.json"
   if [[ "$INCLUDE_STATIC" == "yes" ]]; then
     cp -R "$OUT/static" "$TAR_STAGE/static"
     TAR_MEMBERS+=(static)
@@ -171,13 +175,17 @@ if $CREATE_TAR; then
   tar_list="$(tar -tzf "$OUT/$TAR_NAME")"
   top_entries="$(awk -F/ '{print $1}' <<<"$tar_list" | LC_ALL=C sort -u)"
   if [[ "$INCLUDE_STATIC" == "yes" ]]; then
-    expected_top=$'agent-server\nagentworks-vault\nmcpbridge\nstatic\nvideo-studio-landlock-runner\nworkspace-server'
+    expected_top=$'agent-server\nagentworks-vault\nconfigs\nmcpbridge\nstatic\nvideo-studio-landlock-runner\nworkspace-server'
   else
-    expected_top=$'agent-server\nagentworks-vault\nmcpbridge\nvideo-studio-landlock-runner\nworkspace-server'
+    expected_top=$'agent-server\nagentworks-vault\nconfigs\nmcpbridge\nvideo-studio-landlock-runner\nworkspace-server'
   fi
   if [[ "$top_entries" != "$expected_top" ]]; then
     echo "ERROR: unexpected top-level tarball entries in $OUT/$TAR_NAME:" >&2
     echo "$top_entries" >&2
+    exit 1
+  fi
+  if ! grep -qx 'configs/mcp_servers_clean.json' <<<"$tar_list"; then
+    echo "ERROR: configs/mcp_servers_clean.json missing from $OUT/$TAR_NAME" >&2
     exit 1
   fi
   if [[ "$INCLUDE_STATIC" == "yes" ]] && ! grep -qx 'static/index.html' <<<"$tar_list"; then
