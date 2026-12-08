@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { LockKeyhole, Plus } from 'lucide-react'
 import api from '../../services/api'
+import { folderConnection } from '../../utils/remoteSessions'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { Button } from '../ui/Button'
 import { SlackConnectForm, type SlackConnectPayload } from './SlackConnectForm'
@@ -21,19 +22,21 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', em
  const [notice, setNotice] = useState('')
  const [authURL, setAuthURL] = useState('')
  const admin = useAuthStore(state => state.user?.is_admin === true)
+ // A project on another machine (SSH or a server) keeps its Slack accounts there: every call goes to its server.
+ const connection = folderConnection(workspacePath)
  const refresh = useCallback(async () => {
   try {
-   const [all, here] = await Promise.all([api.get<SlackAccounts>('/api/integrations/slack/accounts', { params: { workspace_path: '' } }), api.get<SlackAccounts>('/api/integrations/slack/accounts', { params: { workspace_path: workspacePath } })])
+   const [all, here] = await Promise.all([api.get<SlackAccounts>('/api/integrations/slack/accounts', { params: { workspace_path: '' }, connection }), api.get<SlackAccounts>('/api/integrations/slack/accounts', { params: { workspace_path: workspacePath }, connection })])
    setSaved(all.data); setScoped(here.data); setError('')
    const active = here.data.accounts.find(account => account.selected && account.connected)
    onStatus?.(active ? `Using ${active.team_name || active.label || 'Slack'}` : all.data.accounts.some(account => account.connected) ? 'Choose a workspace' : all.data.sign_in_ready === false ? 'Sign-in setup needed' : 'Not connected')
   } catch (cause) { setError(slackErrorText(cause, 'Could not load Slack accounts.')); onStatus?.('Could not load') }
- }, [workspacePath, onStatus])
+ }, [workspacePath, connection, onStatus])
  useEffect(() => { void refresh(); const focus = () => void refresh(); window.addEventListener('focus', focus); return () => window.removeEventListener('focus', focus) }, [refresh])
  const act = async (action: string, account?: SlackAccount, extra?: SlackConnectPayload) => {
   setBusy(true); setError(''); setNotice(''); setAuthURL('')
   try {
-   const result = (await api.post('/api/integrations/slack/accounts', { action, workspace_path: action === 'attach' || action === 'detach' ? workspacePath : '', connection_id: account?.id, connection_owner: account?.owner, ...extra })).data
+   const result = (await api.post('/api/integrations/slack/accounts', { action, workspace_path: action === 'attach' || action === 'detach' ? workspacePath : '', connection_id: account?.id, connection_owner: account?.owner, ...extra }, { connection })).data
    if (result.auth_url) { setAuthURL(result.auth_url); window.open(result.auth_url, '_blank', 'noopener,noreferrer') }
    if (action === 'connect') setAddOpen(false)
    const workspaceLabel = account?.team_name || account?.label
@@ -68,7 +71,7 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', em
     const handle = account.user_name ? `@${account.user_name.replace(/^@/, '')}` : ''
     const subtitle = [account.team_domain, account.connected ? 'Connected' : 'Needs sign-in', here?.selected ? `Used by this ${noun}` : `Not used by this ${noun}`].filter(Boolean).join(' · ')
     return <div key={key(account)} className="space-y-3 rounded-lg border border-border p-4">
-     <div className="flex flex-wrap items-center gap-3"><div className="min-w-0 flex-1"><p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 break-words text-sm font-medium"><span>{heading}</span>{handle && <span className="font-normal text-muted-foreground">{handle}</span>}{here?.selected && account.connected && <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">Used here</span>}</p><p className="mt-1 text-xs text-muted-foreground">{subtitle}</p></div>
+     <div className="flex flex-wrap items-center gap-3"><div className="min-w-[12rem] flex-1"><p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 break-words text-sm font-medium"><span>{heading}</span>{handle && <span className="font-normal text-muted-foreground">{handle}</span>}{here?.selected && account.connected && <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">Used here</span>}</p><p className="mt-1 text-xs text-muted-foreground">{subtitle}</p></div>
       {here?.can_add && !here.selected && account.connected && <Button size="sm" variant="outline" disabled={busy} onClick={() => void act('attach', account)}>{hasSelectedMine ? 'Switch here' : 'Use here'}</Button>}
       {here?.can_detach && <Button size="sm" variant="outline" disabled={busy} onClick={() => void act('detach', account)}>Remove from this {noun}</Button>}
       {account.can_reconnect && !account.connected && <Button size="sm" variant="outline" disabled={busy} onClick={() => void act('reconnect', account)}>Sign in again</Button>}
