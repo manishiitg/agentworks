@@ -324,7 +324,11 @@ func (c *crewPanelCache) refreshInBackgroundNotify(base context.Context, key cre
 			close(done)
 			// Background refreshes repeat every few seconds: log only a failed or slow one.
 			if took := time.Since(started); err != nil || took >= crewPanelSlowLog {
-				log.Printf("[CREW_PANEL] project=%s section=%s background_refresh ok=%t ms=%d", key.project, source.id, err == nil, took.Milliseconds())
+				reason := ""
+				if err != nil {
+					reason = err.Error()
+				}
+				log.Printf("[CREW_PANEL] project=%s section=%s background_refresh ok=%t ms=%d reason=%q", key.project, source.id, err == nil, took.Milliseconds(), reason)
 			}
 		}()
 		ctx, cancel := context.WithTimeout(base, limit)
