@@ -290,5 +290,5 @@ export function requestOpenDevPreview(detail: { repo: string; jobId?: string }) 
 }
 
 export function worktreeAddPrompt(repository: string): string {
-  return `Add worktree setup commands for ${repository} (.agentworks/worktree.json): setup for a new copy, actions such as running the app and the checks, and teardown if needed, from its AGENTS.md / CLAUDE.md. Land them on main.`
+  return `Read the crew-builder skill first. Add worktree setup commands for ${repository} (.agentworks/worktree.json): setup for a new copy, actions such as running the app and the checks, and teardown if needed, from its AGENTS.md / CLAUDE.md. Land them on main.`
 }

@@ -23,7 +23,7 @@ Read the matching skill first when working in an area:
 - Engineering incidents, QA/security findings, running web apps/APIs: `software-work`.
 - Files, tables, memory, skills (and server Brain when available): `panel-data`.
 - Slack, Google, WhatsApp, email: `panel-channels`.
-- Project agents, tabs, forks, Continue online: `crew-agents` (git worktrees and repo setup: `crew-builder`).
+- Project agents, tabs, forks, Continue online: `crew-agents` (git worktrees, repo setup & one-click Actions/dev servers via `.agentworks/worktree.json` — suggest adding it once when a local repo lacks it and the person runs dev/test/build or uses worktrees: `crew-builder`).
 - Computer/Mac folders, Computer use, laptop commands, or "Operation not permitted": `crew-laptop`.
 - Project's single Python workflow (different tasks are paths chosen through its inputs): `python-workflows`.
 

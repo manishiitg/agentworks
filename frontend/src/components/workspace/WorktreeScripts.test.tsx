@@ -64,6 +64,7 @@ it('on a copy without commands, explains the feature and Add drafts the ask in t
   const add = [...host.querySelectorAll('button')].find(b => b.textContent === 'Add') as HTMLButtonElement
   await act(async () => add.click())
   expect(draft).toHaveBeenCalledWith({ tabId: 'chat', message: expect.stringContaining('web-app (.agentworks/worktree.json)') })
+  expect(draft).toHaveBeenCalledWith({ tabId: 'chat', message: expect.stringContaining('crew-builder') })
   // × hides it for that repository, also after a reload.
   await act(async () => (host.querySelector('[aria-label="Don\'t show for web-app"]') as HTMLButtonElement).click())
   expect(host.querySelector('[data-testid="worktree-hint"]')).toBeNull()
@@ -126,6 +127,7 @@ it('distinguishes API errors from missing config when showWhenEmpty is enabled',
     const askBtn = [...host.querySelectorAll('[data-testid="worktree-setup-empty"] button')].find(b => b.textContent?.includes('Ask agent to set up')) as HTMLButtonElement
     await act(async () => askBtn.click())
     expect(draft).toHaveBeenCalledWith({ tabId: 'chat', message: expect.stringContaining('web-app (.agentworks/worktree.json)') })
+    expect(draft).toHaveBeenCalledWith({ tabId: 'chat', message: expect.stringContaining('crew-builder') })
   } finally {
     act(() => root.unmount())
     host.remove()
