@@ -411,13 +411,17 @@ func (api *StreamingAPI) handleGetProviderManifest(w http.ResponseWriter, r *htt
 
 	entries = limitManifestModelsToAccount(r, entries)
 
+	var runtimeSearchDirs []string
+	if IsLocalMode() && !IsMultiUserMode() {
+		runtimeSearchDirs = runtimeFallbackDirs()
+	}
 	resp := providerManifestResponse{
 		Providers: entries,
 		IntegrationKinds: map[string]integrationKindInfo{
 			"coding_agent": {Label: "Coding Agents", Description: "Local agent CLI runtimes"},
 		},
 		ProviderOrder:     providerOrder,
-		RuntimeSearchDirs: runtimeFallbackDirs(),
+		RuntimeSearchDirs: runtimeSearchDirs,
 	}
 
 	w.Header().Set("Content-Type", "application/json")

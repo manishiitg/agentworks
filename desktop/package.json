@@ -167,6 +167,10 @@
           "to": "bin"
         }
       ]
+    },
+    "deb": {
+      "afterInstall": "scripts/linux/after-install.tpl",
+      "afterRemove": "scripts/linux/after-remove.tpl"
     }
   },
   "dependencies": {

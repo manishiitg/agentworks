@@ -71,7 +71,7 @@ func (api *StreamingAPI) handleCapabilities(w http.ResponseWriter, r *http.Reque
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	payload := map[string]interface{}{
 		"providers":    append([]string(nil), supportedLLMProviders...),
 		"streaming":    true,
 		"native_goals": nativeGoalProgramCapabilities(),
@@ -100,7 +100,11 @@ func (api *StreamingAPI) handleCapabilities(w http.ResponseWriter, r *http.Reque
 		// product composers keep gating on their profile's
 		// runtime.capabilities.voice instead.
 		"voice": currentVoiceService().Status(),
-	})
+	}
+	if sandbox := cliLinuxSandboxStatus(); sandbox != nil {
+		payload["linux_sandbox"] = sandbox
+	}
+	json.NewEncoder(w).Encode(payload)
 }
 
 // handleCdpCheck checks if Chrome DevTools is reachable on localhost.

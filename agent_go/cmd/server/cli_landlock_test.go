@@ -2,7 +2,10 @@ package server
 
 import (
 	"bytes"
+	"encoding/json"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -331,5 +334,100 @@ func TestDecideCLIConfinementShellWrapDesktopVsServer(t *testing.T) {
 	serverPolicy, serverDecision, serverWhy := cliConfinementHost().Policy("sess-server", "claude-code", "/w/run", nil)
 	if serverDecision != cliRunConfined || serverPolicy == nil || serverPolicy.AllowSkipShellWrap {
 		t.Fatalf("multi-user server (ShellWrap ok): decision=%s why=%q policy=%+v, want confined with AllowSkipShellWrap=false", serverDecision, serverWhy, serverPolicy)
+	}
+}
+
+// #6274: GET /api/capabilities surfaces linux_sandbox.reduced only on personal
+// Linux desktops when ShellWrap is skipped (e.g. AppImage on Ubuntu 24.04),
+// logging [SANDBOX] event=reduced_sandbox_warning once per process, and omits
+// it on .deb with working ShellWrap, hosted servers, multi-user servers, Mac,
+// Windows, and transient probe timeouts.
+func TestLinuxReducedSandboxCapabilitiesAndLogging(t *testing.T) {
+	origOS, origRunner, origShellWrap := cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable
+	t.Cleanup(func() {
+		cliHostOS, cliLandlockRunner, cliLandlockShellWrapAvailable = origOS, origRunner, origShellWrap
+	})
+	reducedSandboxWarningLogged.Range(func(k, _ any) bool { reducedSandboxWarningLogged.Delete(k); return true })
+	t.Cleanup(func() {
+		reducedSandboxWarningLogged.Range(func(k, _ any) bool { reducedSandboxWarningLogged.Delete(k); return true })
+	})
+
+	var logs bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	api := &StreamingAPI{}
+	fetchCaps := func() map[string]interface{} {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		api.handleCapabilities(rec, httptest.NewRequest(http.MethodGet, "/api/capabilities", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /api/capabilities HTTP %d: %s", rec.Code, rec.Body.String())
+		}
+		var out map[string]interface{}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode capabilities: %v", err)
+		}
+		return out
+	}
+
+	// 1. Personal Linux AppImage with userns_restricted -> emits linux_sandbox and logs once.
+	cliHostOS = "linux"
+	const appImageRunner = "/tmp/.mount_AgentWorks/resources/bin/video-studio-landlock-runner"
+	cliLandlockRunner = func() (string, bool) { return appImageRunner, true }
+	cliLandlockShellWrapAvailable = func(string) (bool, string) { return false, "userns_restricted" }
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "")
+	t.Setenv("APPIMAGE", "/home/owner/AgentWorks.AppImage")
+
+	caps := fetchCaps()
+	rawSB, ok := caps["linux_sandbox"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("expected linux_sandbox in capabilities, got %+v", caps["linux_sandbox"])
+	}
+	if rawSB["reduced"] != true || rawSB["reason"] != "userns_restricted" || rawSB["package_kind"] != "appimage" || rawSB["fix_url"] != linuxDebReleasesURL {
+		t.Fatalf("unexpected linux_sandbox payload: %+v", rawSB)
+	}
+	// Second poll must not duplicate the warning log line.
+	_ = fetchCaps()
+	wantLog := "[SANDBOX] event=reduced_sandbox_warning reason=userns_restricted package=appimage runner=" + appImageRunner
+	if count := strings.Count(logs.String(), wantLog); count != 1 {
+		t.Fatalf("expected %q once in logs, got %d:\n%s", wantLog, count, logs.String())
+	}
+
+	// 2. Personal Linux .deb with ShellWrap working -> omitted.
+	t.Setenv("APPIMAGE", "")
+	cliLandlockRunner = func() (string, bool) { return "/opt/AgentWorks/resources/bin/video-studio-landlock-runner", true }
+	cliLandlockShellWrapAvailable = func(string) (bool, string) { return true, "ok" }
+	if caps := fetchCaps(); caps["linux_sandbox"] != nil {
+		t.Fatalf(".deb with working ShellWrap should omit linux_sandbox, got %+v", caps["linux_sandbox"])
+	}
+
+	// 3. Transient probe_timeout -> omitted.
+	cliLandlockShellWrapAvailable = func(string) (bool, string) { return false, "probe_timeout" }
+	if caps := fetchCaps(); caps["linux_sandbox"] != nil {
+		t.Fatalf("probe_timeout should omit linux_sandbox, got %+v", caps["linux_sandbox"])
+	}
+
+	// 4. Hosted server -> omitted even when userns_restricted.
+	cliLandlockShellWrapAvailable = func(string) (bool, string) { return false, "userns_restricted" }
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	if caps := fetchCaps(); caps["linux_sandbox"] != nil {
+		t.Fatalf("hosted server should omit linux_sandbox, got %+v", caps["linux_sandbox"])
+	}
+
+	// 5. Multi-user server -> omitted.
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "true")
+	if caps := fetchCaps(); caps["linux_sandbox"] != nil {
+		t.Fatalf("multi-user server should omit linux_sandbox, got %+v", caps["linux_sandbox"])
+	}
+
+	// 6. macOS -> omitted.
+	t.Setenv("MULTI_USER_MODE", "")
+	cliHostOS = "darwin"
+	if caps := fetchCaps(); caps["linux_sandbox"] != nil {
+		t.Fatalf("macOS should omit linux_sandbox, got %+v", caps["linux_sandbox"])
 	}
 }

@@ -1586,6 +1586,13 @@ export interface CapabilitiesResponse {
    * `available` is a build-time fact (false in a CGO_ENABLED=0 build);
    * `installed` means the model is on disk; `ready` flips once it has loaded. */
   voice?: VoiceEngineStatus;
+  /** Present only on personal Linux desktops running with ShellWrap skipped (e.g. AppImage on Ubuntu 24.04). */
+  linux_sandbox?: {
+    reduced: boolean;
+    reason?: string;
+    package_kind?: string;
+    fix_url?: string;
+  };
 }
 
 /** Mirrors voicestt.Status — also what GET /api/voice/status returns. */
