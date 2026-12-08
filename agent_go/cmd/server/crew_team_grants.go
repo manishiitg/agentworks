@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -80,7 +79,9 @@ func crewTeamNativeFoldersFor(ctx context.Context, claims *UserClaims, project s
 			// lives there and there is nothing to fall back on.
 			last, kept := crewTeamLastGrants(claims.UserID, c.ID)
 			bound := crewTeamBoundOn(claims.UserID, c.ID, project)
-			log.Printf("[CREW_TEAM] event=turn_folders_unavailable project=%s connection=%s team_here=%t kept_last=%t reason=%q", project, c.ID, bound, kept, crewTeamFailureReason(e))
+			logOnChange("turn_folders_unavailable|"+project+"|"+c.ID+"|"+claims.UserID,
+				"[CREW_TEAM] event=turn_folders_unavailable project=%s connection=%s team_here=%t kept_last=%t reason=%q",
+				project, c.ID, bound, kept, crewTeamFailureReason(e))
 			if kept {
 				grants = append(grants, last...)
 			} else if bound {
@@ -88,6 +89,7 @@ func crewTeamNativeFoldersFor(ctx context.Context, claims *UserClaims, project s
 			}
 			continue
 		}
+		logOnChangeLast.Delete("turn_folders_unavailable|" + project + "|" + c.ID + "|" + claims.UserID)
 		var mine []workflowtypes.WorkflowFolderGrant
 		for _, team := range out.Teams {
 			if !team.FolderAccess {
