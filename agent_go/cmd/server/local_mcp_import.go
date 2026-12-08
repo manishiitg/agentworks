@@ -210,7 +210,7 @@ func localMCPCandidateFrom(source, scope, name string, entry localMCPEntry, fold
 		}
 		c.Importable = c.command != "" && c.Program != "" && c.Program != "."
 		if !c.Importable {
-			c.Note = "Program " + c.Program + " is not installed on this Mac."
+			c.Note = "Program " + c.Program + " is not installed on " + localHostComputerLabel() + "."
 		}
 	}
 	sort.Strings(c.Keys)
