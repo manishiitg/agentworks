@@ -68,6 +68,10 @@ type codexExecItem struct {
 	ReceiverThreadIDs []string               `json:"receiver_thread_ids,omitempty"`
 	Prompt            string                 `json:"prompt,omitempty"`
 	AgentsStates      json.RawMessage        `json:"agents_states,omitempty"`
+	// image_generation fields — Codex app-server imageGeneration item.
+	RevisedPrompt string `json:"revised_prompt,omitempty"`
+	SavedPath     string `json:"saved_path,omitempty"`
+	WorkspacePath string `json:"workspace_path,omitempty"`
 }
 
 // isCodexToolItem reports whether an item type represents a real tool
@@ -78,7 +82,7 @@ type codexExecItem struct {
 // final agent_message still fires normally) but no tool-call signal ever
 // reached callers relying on the stream to know a search happened.
 func isCodexToolItem(itemType string) bool {
-	return itemType == "command_execution" || itemType == "mcp_tool_call" || itemType == "web_search" || itemType == "file_change" || itemType == "collab_tool_call"
+	return itemType == "command_execution" || itemType == "mcp_tool_call" || itemType == "web_search" || itemType == "file_change" || itemType == "collab_tool_call" || itemType == "image_generation"
 }
 
 // codexToolItemLabel renders a human-readable label for a tool-call chunk.
@@ -88,6 +92,12 @@ func codexToolItemLabel(item *codexExecItem) string {
 	}
 	if item.Type == "web_search" {
 		return item.Query
+	}
+	if item.Type == "image_generation" {
+		if strings.TrimSpace(item.RevisedPrompt) != "" {
+			return strings.TrimSpace(item.RevisedPrompt)
+		}
+		return "Generate image"
 	}
 	return item.Command
 }
@@ -114,6 +124,9 @@ func codexToolItemName(item *codexExecItem) string {
 	}
 	if item.Type == "collab_tool_call" {
 		return item.Tool
+	}
+	if item.Type == "image_generation" {
+		return "image_gen"
 	}
 	return ""
 }
@@ -144,6 +157,12 @@ func codexToolItemArgs(item *codexExecItem) string {
 	if item.Type == "web_search" {
 		return codexWebSearchArgs(item.Query, item.Action)
 	}
+	if item.Type == "image_generation" && strings.TrimSpace(item.RevisedPrompt) != "" {
+		raw, err := json.Marshal(map[string]string{"prompt": strings.TrimSpace(item.RevisedPrompt)})
+		if err == nil {
+			return string(raw)
+		}
+	}
 	return ""
 }
 
@@ -165,6 +184,27 @@ func codexToolItemResult(item *codexExecItem) string {
 		if text := codexWebSearchResultText(item.Query, item.Action, item.Results); text != "" {
 			return text
 		}
+	}
+	if item.Type == "image_generation" {
+		out := map[string]string{}
+		if item.Status != "" {
+			out["status"] = item.Status
+		}
+		if item.WorkspacePath != "" {
+			out["workspace_path"] = item.WorkspacePath
+		}
+		if item.SavedPath != "" {
+			out["saved_path"] = item.SavedPath
+		}
+		if item.RevisedPrompt != "" {
+			out["revised_prompt"] = item.RevisedPrompt
+		}
+		if len(out) > 0 {
+			if raw, err := json.Marshal(out); err == nil {
+				return string(raw)
+			}
+		}
+		return ""
 	}
 	if result := compactCodexJSON(item.Result); result != "" {
 		return result
