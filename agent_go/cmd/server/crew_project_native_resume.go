@@ -187,11 +187,18 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 			externalFailure(w, err)
 			return
 		}
+		// The saved history is the model's context; the chat screen reads the session's journal, so copy the
+		// dialogue there too or the imported tab opens empty (owner, 8 Dec).
+		journal := "ok"
+		if _, err := api.seedChatJournalDialogue(roots.Owner, conversation, history); err != nil {
+			journal = "failed"
+			log.Printf("[LOCAL_PROJECT] project=%s event=journal_failed session=%s reason=%q", roots.ID, conversation.SessionID, err)
+		}
 		native := ""
 		if runtime != nil {
 			native = runtime.ExternalSessionID
 		}
-		log.Printf("[LOCAL_PROJECT] project=%s action=continue provider=%s source_native=%s native=%s session=%s account=%s recent_only=%t messages=%d other_folder=%t", roots.ID, selected.Provider, selected.NativeID, native, conversation.SessionID, selected.Source.ConnectionID, input.RecentOnly, len(history), filepath.Clean(folder) != filepath.Clean(roots.Files))
+		log.Printf("[LOCAL_PROJECT] project=%s journal=%s action=continue provider=%s source_native=%s native=%s session=%s account=%s recent_only=%t messages=%d other_folder=%t", roots.ID, journal, selected.Provider, selected.NativeID, native, conversation.SessionID, selected.Source.ConnectionID, input.RecentOnly, len(history), filepath.Clean(folder) != filepath.Clean(roots.Files))
 	}
 	next := localHistoryNotice(input.RecentOnly)
 	if selected.Provider == "cursor-cli" && !input.RecentOnly {

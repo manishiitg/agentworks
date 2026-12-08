@@ -785,12 +785,21 @@ func (api *StreamingAPI) seedForkChatJournal(user string, destination ProductCon
 const forkChatJournalImportBatchSize = 128
 
 func (api *StreamingAPI) seedForkChatJournalWithProject(user string, destination ProductConversationRecord, sourceKey, sourceName, sourceProjectName string, history []llmtypes.MessageContent) error {
+	stats, err := api.seedChatJournalDialogue(user, destination, history)
+	if err != nil {
+		return err
+	}
+	return api.markChatForked(destination, stats, sourceKey, sourceName, sourceProjectName)
+}
+
+// seedChatJournalDialogue copies a conversation's dialogue into a new chat's journal (what its screen shows).
+func (api *StreamingAPI) seedChatJournalDialogue(user string, destination ProductConversationRecord, history []llmtypes.MessageContent) (storeevents.DurableChatImportStats, error) {
 	if api.eventStore == nil {
-		return fmt.Errorf("the copied conversation journal is unavailable")
+		return storeevents.DurableChatImportStats{}, fmt.Errorf("the copied conversation journal is unavailable")
 	}
 	api.eventStore.SetSessionOwner(destination.SessionID, user)
 	if err := api.eventStore.SetSessionPersistenceClass(destination.SessionID, storeevents.SessionPersistenceInteractiveChat); err != nil {
-		return err
+		return storeevents.DurableChatImportStats{}, err
 	}
 	started := time.Now()
 	ts := started
@@ -846,10 +855,15 @@ func (api *StreamingAPI) seedForkChatJournalWithProject(user string, destination
 		return nil
 	})
 	if err != nil {
-		return err
+		return stats, err
 	}
 	log.Printf("[CHAT_FORK_JOURNAL] session=%s events=%d batches=%d bytes=%d ms=%d",
 		destination.SessionID, stats.Events, stats.Batches, stats.Bytes, time.Since(started).Milliseconds())
+	return stats, nil
+}
+
+// markChatForked adds the "Forked from" line under a fork's copied dialogue.
+func (api *StreamingAPI) markChatForked(destination ProductConversationRecord, stats storeevents.DurableChatImportStats, sourceKey, sourceName, sourceProjectName string) error {
 	project := crewResourceProjectID(sourceKey)
 	chat := strings.TrimPrefix(sourceKey, project+codeChatSideMarker)
 	if sourceKey == project {
