@@ -190,8 +190,11 @@ func TestLocalDesktopImportSplitPreservesConfinement(t *testing.T) {
 	if got, _, _ := decideCLIConfinement("claude-code", "/w"); got != cliRunConfined {
 		t.Fatalf("linux local confinement = %s, want confined", got)
 	}
-	if got := cliPolicyPath("/home/someone"); got != "/home/someone" {
-		t.Fatalf("linux local cliPolicyPath = %q, want /home/someone", got)
+	// filepath.IsAbs follows the real host: "/home/someone" is not absolute on a Windows runner.
+	if runtime.GOOS != "windows" {
+		if got := cliPolicyPath("/home/someone"); got != "/home/someone" {
+			t.Fatalf("linux local cliPolicyPath = %q, want /home/someone", got)
+		}
 	}
 
 	// Multi-user or server mode must refuse localDesktopImportAllowed() and drop host grants on every OS.
