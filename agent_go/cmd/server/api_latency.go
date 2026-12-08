@@ -109,6 +109,7 @@ func startAPILatencySummary() {
 			defer ticker.Stop()
 			for range ticker.C {
 				logAPILatencySummary(interval, apiLatency.drain(), 12)
+				logSSHProxyLatencySummary(interval, sshProxyLatency.drain())
 			}
 		}()
 	})

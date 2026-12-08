@@ -866,6 +866,12 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		transport = streamTransport
 	}
 	target, _ := url.Parse(c.Server)
+	proxyStarted := time.Now()
+	sshProxyOp := ""
+	if c.Kind == desktopConnectionKindSSH && !isSSHProxyLongLivedStream(r, path, streamUpgrade) {
+		sshProxyOp = classifySSHProxyOp(r.Method, path)
+	}
+	sshProxyRecorded := false
 	proxy := &httputil.ReverseProxy{
 		Transport:     transport,
 		FlushInterval: -1,
@@ -906,6 +912,10 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			clearDesktopProxyUnreachable(c.ID)
+			if sshProxyOp != "" && !sshProxyRecorded {
+				sshProxyRecorded = true
+				sshProxyLatency.record(c.ID, sshProxyOp, resp.StatusCode, time.Since(proxyStarted), isSSHProxyTimeout(nil, resp.StatusCode))
+			}
 			if renewed := resp.Header.Get("X-Renewed-Token"); renewed != "" {
 				if c.Kind == desktopConnectionKindSSH {
 					sshTunnels.SetToken(c.ID, renewed)
@@ -934,6 +944,10 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			return nil
 		},
 		ErrorHandler: func(out http.ResponseWriter, req *http.Request, proxyErr error) {
+			if sshProxyOp != "" && !sshProxyRecorded && req.Context().Err() == nil && !errors.Is(proxyErr, context.Canceled) {
+				sshProxyRecorded = true
+				sshProxyLatency.record(c.ID, sshProxyOp, http.StatusBadGateway, time.Since(proxyStarted), isSSHProxyTimeout(proxyErr, 0))
+			}
 			if !isStream && proxyErr != nil && req.Context().Err() == nil && !errors.Is(proxyErr, context.Canceled) && !errors.Is(proxyErr, errDesktopProxyRedirectRefused) {
 				markDesktopProxyUnreachable(c.ID)
 				logOnChange("proxy_err|"+c.ID, "[CREW_CONNECTION] event=proxy_failed connection=%s path=%q err=%v", c.ID, path, proxyErr)
@@ -1078,6 +1092,9 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 						refreshedProjects, refreshedStatus := api.fetchDesktopConnectionInventory(refreshCtx, id, user, base, token, selfConnection, "")
 						api.storeDesktopInventoryCache(cacheKey, id, refreshedProjects, refreshedStatus)
 					}()
+				}
+				if selfConnection.Kind == desktopConnectionKindSSH {
+					sshProxyLatency.recordCacheHit(id, sshProxyOpProjectList)
 				}
 				desktopJSON(w, desktopInventoryResponse{Projects: projects, Status: status})
 				return
@@ -1231,9 +1248,11 @@ func (api *StreamingAPI) storeDesktopInventoryCache(cacheKey, connID string, pro
 }
 
 func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id, user, base, token string, selfConnection desktopConnection, switchID string) ([]desktopProject, apicontract.DesktopInventoryStatus) {
+	invStart := time.Now()
 	type result struct {
 		projects []desktopProject
 		status   int
+		timedOut bool
 	}
 	results := make(chan result, 2)
 	failed := func(kind string, status int, reason string, err error) {
@@ -1273,13 +1292,13 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 			resp, err := client.Do(req)
 			if err != nil {
 				failed(kind, 502, "request_failed", err)
-				results <- result{status: 502}
+				results <- result{status: 502, timedOut: isSSHProxyTimeout(err, 0)}
 				return
 			}
 			defer resp.Body.Close()
 			if resp.StatusCode != 200 {
 				failed(kind, resp.StatusCode, "http_status", nil)
-				results <- result{status: resp.StatusCode}
+				results <- result{status: resp.StatusCode, timedOut: isSSHProxyTimeout(nil, resp.StatusCode)}
 				return
 			}
 			var inventory struct {
@@ -1335,14 +1354,29 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 	}
 	projects := []desktopProject{}
 	status := apicontract.DesktopInventoryConnected
+	anyTimeout := false
 	for range 2 {
 		result := <-results
 		projects = append(projects, result.projects...)
+		if result.timedOut {
+			anyTimeout = true
+		}
 		if result.status == 401 {
 			status = apicontract.DesktopInventorySignIn
 		} else if result.status != 200 && status != apicontract.DesktopInventorySignIn {
 			status = apicontract.DesktopInventoryUnavailable
 		}
+	}
+	if id != "local" && selfConnection.Kind == desktopConnectionKindSSH {
+		httpStatus := http.StatusOK
+		if status == apicontract.DesktopInventorySignIn {
+			httpStatus = http.StatusUnauthorized
+		} else if anyTimeout {
+			httpStatus = http.StatusGatewayTimeout
+		} else if status != apicontract.DesktopInventoryConnected {
+			httpStatus = http.StatusBadGateway
+		}
+		sshProxyLatency.record(id, sshProxyOpProjectList, httpStatus, time.Since(invStart), anyTimeout)
 	}
 	if id != "local" && status == apicontract.DesktopInventoryConnected && selfConnection.ID != "" && selfConnection.Kind != desktopConnectionKindSSH {
 		api.syncAvatarSoon(user, selfConnection, "reachable")

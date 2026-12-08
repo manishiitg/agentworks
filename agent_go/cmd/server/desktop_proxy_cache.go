@@ -432,7 +432,21 @@ type desktopProxyFetchResult struct {
 	err     error
 }
 
-func fetchDesktopProxyGET(ctx context.Context, owner string, c desktopConnection, path, rawQuery string, origHeaders http.Header, transport *http.Transport) desktopProxyFetchResult {
+func fetchDesktopProxyGET(ctx context.Context, owner string, c desktopConnection, path, rawQuery string, origHeaders http.Header, transport *http.Transport) (res desktopProxyFetchResult) {
+	started := time.Now()
+	if c.Kind == desktopConnectionKindSSH {
+		op := classifySSHProxyOp(http.MethodGet, path)
+		defer func() {
+			if res.err != nil && errors.Is(res.err, context.Canceled) {
+				return
+			}
+			status := res.status
+			if status == 0 && res.err != nil {
+				status = http.StatusBadGateway
+			}
+			sshProxyLatency.record(c.ID, op, status, time.Since(started), isSSHProxyTimeout(res.err, res.status))
+		}()
+	}
 	target, err := url.Parse(c.Server)
 	if err != nil {
 		return desktopProxyFetchResult{err: err}
@@ -507,6 +521,9 @@ func serveDesktopProxyCachedGET(w http.ResponseWriter, r *http.Request, owner st
 	entry, found := desktopProxyCache.entries[cacheKey]
 	if found && now.Before(entry.freshUntil) {
 		desktopProxyCache.Unlock()
+		if c.Kind == desktopConnectionKindSSH {
+			sshProxyLatency.recordCacheHit(c.ID, classifySSHProxyOp(r.Method, path))
+		}
 		writeDesktopProxyCachedResponse(w, entry, "hit")
 		return
 	}
@@ -547,6 +564,9 @@ func serveDesktopProxyCachedGET(w http.ResponseWriter, r *http.Request, owner st
 				storeDesktopProxyCacheEntry(cacheKey, owner, c.ID, path, fetchStartedAt, startGen, wildGen, res.status, res.headers, res.body, isAvatar)
 			}()
 		}
+		if c.Kind == desktopConnectionKindSSH {
+			sshProxyLatency.recordCacheHit(c.ID, classifySSHProxyOp(r.Method, path))
+		}
 		writeDesktopProxyCachedResponse(w, entry, "stale")
 		return
 	}
@@ -556,6 +576,9 @@ func serveDesktopProxyCachedGET(w http.ResponseWriter, r *http.Request, owner st
 	allowed, releaseProbe := desktopProxyTryAcquire(c.ID)
 	if !allowed {
 		if hasErrFallback {
+			if c.Kind == desktopConnectionKindSSH {
+				sshProxyLatency.recordCacheHit(c.ID, classifySSHProxyOp(r.Method, path))
+			}
 			writeDesktopProxyCachedResponse(w, entry, "stale-error")
 			return
 		}

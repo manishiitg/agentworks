@@ -1449,34 +1449,39 @@ var sshVersionChecked sync.Map
 // updating the Mac app updates the machine too. A machine that can't be checked or updated keeps running its
 // current version; the reason is logged.
 func upgradeSSHMachineIfOutdated(ctx context.Context, connID string, cfg desktopSSHConfig) {
+	started := time.Now()
 	ep := cfg.endpoint()
 	probe := probeSSHHost(ctx, ep)
 	if probe.Status != "ready" || probe.IsRoot || !probe.Installed {
-		log.Printf("[SSH_UPGRADE] event=skipped connection=%s reason=probe_%s installed=%t root=%t", connID, firstNonEmptyTrimmed(probe.Status, "failed"), probe.Installed, probe.IsRoot)
+		log.Printf("[SSH_UPGRADE] event=skipped connection=%s reason=probe_%s installed=%t root=%t ms=%d", connID, firstNonEmptyTrimmed(probe.Status, "failed"), probe.Installed, probe.IsRoot, time.Since(started).Milliseconds())
 		return
 	}
 	bundle, err := linuxRemoteBundleFor(probe.GoArch)
 	if err != nil {
-		log.Printf("[SSH_UPGRADE] event=skipped connection=%s installed_version=%q reason=no_matching_bundle", connID, probe.InstalledVersion)
+		log.Printf("[SSH_UPGRADE] event=skipped connection=%s installed_version=%q reason=no_matching_bundle ms=%d", connID, probe.InstalledVersion, time.Since(started).Milliseconds())
 		return
 	}
 	action := sshInstallAction(true, probe.InstalledVersion, bundle.Version)
-	log.Printf("[SSH_UPGRADE] event=version_check connection=%s installed_version=%q want_version=%q source=%s action=%s", connID, probe.InstalledVersion, bundle.Version, bundle.source(), action)
+	log.Printf("[SSH_UPGRADE] event=version_check connection=%s installed_version=%q want_version=%q source=%s action=%s ms=%d", connID, probe.InstalledVersion, bundle.Version, bundle.source(), action, time.Since(started).Milliseconds())
 	if action == "keep" {
 		sshVersionChecked.Store(connID, bundle.Version)
 		return
 	}
+	installStart := time.Now()
 	if err := installLinuxRemoteBundle(ctx, ep, bundle); err != nil {
-		log.Printf("[SSH_UPGRADE] event=failed connection=%s step=install want_version=%q reason=%q", connID, bundle.Version, err.Error())
+		log.Printf("[SSH_UPGRADE] event=failed connection=%s step=install want_version=%q ms=%d reason=%q", connID, bundle.Version, time.Since(started).Milliseconds(), err.Error())
 		return
 	}
+	installMs := time.Since(installStart).Milliseconds()
+	serviceStart := time.Now()
 	svc, err := startLinuxRemoteService(ctx, ep, true)
 	if err != nil {
-		log.Printf("[SSH_UPGRADE] event=failed connection=%s step=service want_version=%q reason=%q", connID, bundle.Version, err.Error())
+		log.Printf("[SSH_UPGRADE] event=failed connection=%s step=service want_version=%q ms=%d reason=%q", connID, bundle.Version, time.Since(started).Milliseconds(), err.Error())
 		return
 	}
+	serviceMs := time.Since(serviceStart).Milliseconds()
 	sshVersionChecked.Store(connID, bundle.Version)
-	log.Printf("[SSH_UPGRADE] event=upgraded connection=%s from=%q to=%q service=%s survives_reboot=%t", connID, probe.InstalledVersion, bundle.Version, svc.Manager, svc.SurvivesReboot)
+	log.Printf("[SSH_UPGRADE] event=upgraded connection=%s from=%q to=%q service=%s survives_reboot=%t ms=%d install_ms=%d service_ms=%d", connID, probe.InstalledVersion, bundle.Version, svc.Manager, svc.SurvivesReboot, time.Since(started).Milliseconds(), installMs, serviceMs)
 }
 
 func localRemoteBundleArchive(goArch string) string {
@@ -1493,12 +1498,15 @@ func localRemoteBundleArchive(goArch string) string {
 
 func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstrapRequest) {
 	defer recoverDetachedGoroutine("ssh_bootstrap_job", job.ID)
+	jobStart := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
 	// 1. Probe target.
+	probeStart := time.Now()
 	ep := sshEndpoint{Target: req.Target, Port: req.Port, IdentityFile: req.IdentityFile}
 	probe := probeSSHHost(ctx, ep)
+	probeMs := time.Since(probeStart).Milliseconds()
 	if probe.Status != "ready" {
 		msg := probe.Error
 		if msg == "" {
@@ -1578,6 +1586,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	action := sshInstallAction(probe.Installed, probe.InstalledVersion, bundle.Version)
 	log.Printf("[SSH_BOOTSTRAP] event=install_decision job=%s target=%s installed=%t installed_version=%q want_version=%q source=%s action=%s",
 		job.ID, finalTarget, probe.Installed, probe.InstalledVersion, bundle.Version, bundle.source(), action)
+	var installMs int64
 	if action == "keep" {
 		detail := "Already installed"
 		if v := strings.TrimSpace(probe.InstalledVersion); v != "" && v != "latest" {
@@ -1590,11 +1599,13 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		} else {
 			job.setStep("install", "running", fmt.Sprintf("Installing AgentWorks %s for Linux %s", bundle.Version, probe.GoArch))
 		}
+		installStart := time.Now()
 		if err := installLinuxRemoteBundle(ctx, sshEndpoint{Target: finalTarget, Port: req.Port, User: overrideUser, IdentityFile: req.IdentityFile}, bundle); err != nil {
-			log.Printf("[SSH_BOOTSTRAP] event=install_failed job=%s target=%s want_version=%q reason=%q", job.ID, finalTarget, bundle.Version, err.Error())
+			log.Printf("[SSH_BOOTSTRAP] event=install_failed job=%s target=%s want_version=%q ms=%d reason=%q", job.ID, finalTarget, bundle.Version, time.Since(jobStart).Milliseconds(), err.Error())
 			job.fail("install", err.Error())
 			return
 		}
+		installMs = time.Since(installStart).Milliseconds()
 		if action == "upgrade" {
 			job.setStep("install", "done", fmt.Sprintf("Updated from %s to %s", firstNonEmptyTrimmed(probe.InstalledVersion, "an older version"), bundle.Version))
 		} else if bundle.Version == "latest" {
@@ -1607,12 +1618,14 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 
 	// 4. Configure env + start always-on service (systemd --user with linger, else tmux).
 	job.setStep("service", "running", "Starting background service")
+	serviceStart := time.Now()
 	svc, err := startLinuxRemoteService(ctx, sshEndpoint{Target: finalTarget, Port: req.Port, User: overrideUser, IdentityFile: req.IdentityFile}, action != "keep")
 	if err != nil {
-		log.Printf("[SSH_BOOTSTRAP] event=service_start_failed job=%s target=%s reason=%q", job.ID, finalTarget, err.Error())
+		log.Printf("[SSH_BOOTSTRAP] event=service_start_failed job=%s target=%s ms=%d reason=%q", job.ID, finalTarget, time.Since(jobStart).Milliseconds(), err.Error())
 		job.fail("service", err.Error())
 		return
 	}
+	serviceMs := time.Since(serviceStart).Milliseconds()
 	serviceMgr := svc.Manager
 	remoteSock := svc.Sock
 	if remoteSock == "" {
@@ -1650,6 +1663,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	}
 
 	// Restart tunnel fresh in case a previous failed entry existed for this ID.
+	tunnelStart := time.Now()
 	sshTunnels.Stop(connID)
 	sshTunnels.EnsureStarted(job.Owner, conn)
 	waitCtx, waitCancel := context.WithTimeout(ctx, 15*time.Second)
@@ -1657,7 +1671,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	waitCancel()
 	if waitErr != nil {
 		sshTunnels.Stop(connID)
-		log.Printf("[SSH_BOOTSTRAP] event=tunnel_failed job=%s connection=%s target=%s err=%v", job.ID, connID, finalTarget, waitErr)
+		log.Printf("[SSH_BOOTSTRAP] event=tunnel_failed job=%s connection=%s target=%s ms=%d err=%v", job.ID, connID, finalTarget, time.Since(jobStart).Milliseconds(), waitErr)
 		job.fail("tunnel", waitErr.Error())
 		return
 	}
@@ -1665,10 +1679,11 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	token, userInfo, loginErr := loginOverSSHUnixSocket(ctx, localSock)
 	if loginErr != nil {
 		sshTunnels.Stop(connID)
-		log.Printf("[SSH_BOOTSTRAP] event=tunnel_login_failed job=%s connection=%s target=%s err=%v", job.ID, connID, finalTarget, loginErr)
+		log.Printf("[SSH_BOOTSTRAP] event=tunnel_login_failed job=%s connection=%s target=%s ms=%d err=%v", job.ID, connID, finalTarget, time.Since(jobStart).Milliseconds(), loginErr)
 		job.fail("tunnel", loginErr.Error())
 		return
 	}
+	tunnelMs := time.Since(tunnelStart).Milliseconds()
 	// Keep the session JWT in memory only (re-minted over the 0600 Mac Unix socket).
 	sshTunnels.SetToken(connID, token)
 
@@ -1697,7 +1712,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	invalidateDesktopProxyCache(job.Owner, conn.ID)
 	forgetDesktopInventory(job.Owner, conn.ID)
 	clearDesktopProxyUnreachable(conn.ID)
-	log.Printf("[SSH_BOOTSTRAP] event=job_complete job=%s connection=%s target=%s user=%s service=%s key_source=%s", job.ID, conn.ID, finalTarget, probe.User, serviceMgr, ep.keySource())
+	log.Printf("[SSH_BOOTSTRAP] event=job_complete job=%s connection=%s target=%s user=%s service=%s key_source=%s ms=%d probe_ms=%d install_ms=%d service_ms=%d tunnel_ms=%d", job.ID, conn.ID, finalTarget, probe.User, serviceMgr, ep.keySource(), time.Since(jobStart).Milliseconds(), probeMs, installMs, serviceMs, tunnelMs)
 	job.setStep("tunnel", "done", "Connected over private Unix socket")
 	job.complete(conn)
 }
