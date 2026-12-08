@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -191,7 +192,12 @@ func (s *Server) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 			resolver = DefaultCIMDResolver
 		}
 		client, err = resolver.Resolve(r.Context(), clientID)
-		if err != nil || !slices.Contains(client.RedirectURIs, redirect) {
+		if err != nil || !RedirectAllowed(client.RedirectURIs, redirect) {
+			reason := "redirect_mismatch"
+			if err != nil {
+				reason = "cimd_resolve_failed"
+			}
+			log.Printf("[MCP_OAUTH] event=authorize_refused client=%s reason=%s redirect_host=%s", clientID, reason, RedirectHost(redirect))
 			oauthError(w, http.StatusBadRequest, "invalid_client")
 			return
 		}
@@ -201,7 +207,13 @@ func (s *Server) HandleAuthorize(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		client, err = store.Client(r.Context(), clientID)
-		if err != nil || !slices.Contains(client.RedirectURIs, redirect) {
+		if err != nil || !RedirectAllowed(client.RedirectURIs, redirect) {
+			// unknown_client: the client holds a client_id this server no longer has; invalid_client makes it register again.
+			reason := "redirect_mismatch"
+			if err != nil {
+				reason = "unknown_client"
+			}
+			log.Printf("[MCP_OAUTH] event=authorize_refused client=%s reason=%s redirect_host=%s", clientID, reason, RedirectHost(redirect))
 			oauthError(w, http.StatusBadRequest, "invalid_client")
 			return
 		}

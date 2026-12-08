@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -293,7 +294,12 @@ func (api *StreamingAPI) handleMCPOAuthAuthorize(w http.ResponseWriter, r *http.
 			resolver = mcpoauth.DefaultCIMDResolver
 		}
 		resolved, resolveErr := resolver.Resolve(r.Context(), clientID)
-		if resolveErr != nil || !slices.Contains(resolved.RedirectURIs, redirect) {
+		if resolveErr != nil || !mcpoauth.RedirectAllowed(resolved.RedirectURIs, redirect) {
+			reason := "redirect_mismatch"
+			if resolveErr != nil {
+				reason = "cimd_resolve_failed"
+			}
+			log.Printf("[MCP_OAUTH] event=authorize_refused client=%s reason=%s redirect_host=%s", clientID, reason, mcpoauth.RedirectHost(redirect))
 			mcpOAuthError(w, http.StatusBadRequest, "invalid_client")
 			return
 		}
@@ -304,7 +310,14 @@ func (api *StreamingAPI) handleMCPOAuthAuthorize(w http.ResponseWriter, r *http.
 		}
 	} else {
 		client, err = store.Client(r.Context(), clientID)
-		if err != nil || !slices.Contains(client.RedirectURIs, redirect) {
+		if err != nil || !mcpoauth.RedirectAllowed(client.RedirectURIs, redirect) {
+			// unknown_client: the client holds a client_id this server no longer has (store reset or another server);
+			// invalid_client tells it to register again.
+			reason := "redirect_mismatch"
+			if err != nil {
+				reason = "unknown_client"
+			}
+			log.Printf("[MCP_OAUTH] event=authorize_refused client=%s reason=%s redirect_host=%s", clientID, reason, mcpoauth.RedirectHost(redirect))
 			mcpOAuthError(w, http.StatusBadRequest, "invalid_client")
 			return
 		}
@@ -393,6 +406,7 @@ func (api *StreamingAPI) handleMCPOAuthConsent(w http.ResponseWriter, r *http.Re
 		}
 		client, err := store.Client(r.Context(), request.ClientID)
 		if err != nil {
+			log.Printf("[MCP_OAUTH] event=consent_refused client=%s reason=unknown_client redirect_host=%s", request.ClientID, mcpoauth.RedirectHost(request.RedirectURI))
 			mcpOAuthError(w, http.StatusNotFound, "invalid_client")
 			return
 		}
