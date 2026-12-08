@@ -202,11 +202,10 @@ export function cloudStateIcon(state?: CloudState, theirs = false, machineKind?:
 }
 const tintedIcons = new Map<string, LucideIcon>()
 
-/** Remote Control ('mac') and Tasks stay in the compact right side pane alongside chat (owner, 6 Dec: only
- * Team view takes the full screen); Team Hub and Artifacts use full width (#5752). */
+/** Remote Control ('mac'), Tasks and Artifacts stay in the compact right side pane alongside chat (owner, 6 and 8 Dec:
+ * only the Team view takes the full screen; live dashboards and motion open full width from the left menu). */
 export function accessSectionUsesFullWidth(section: CrewAccessSection, shown?: CrewAccessSection): boolean {
-  if (section === 'tasks') return false
-  if (section === 'artifacts' || section === 'dashboards') return true
+  if (section === 'tasks' || section === 'artifacts' || section === 'dashboards') return false
   return section !== 'mac' && shown !== 'mac'
 }
 

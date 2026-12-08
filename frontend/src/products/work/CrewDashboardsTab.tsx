@@ -6,6 +6,7 @@ import { HtmlRenderer } from '../../components/ui/HtmlRenderer'
 import { Button } from '../../components/ui/Button'
 import { selectReportDocument } from '../../components/workflow/reportDocuments'
 import { teamCard } from './TeamTab'
+import { useProjectDashboardPage } from './projectDashboardOpen'
 import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
 import { crewDashboardsTab, teamArtifactPage, teamDashboardAction, teamFailure, teamShareArtifact, useTeamTab, type CrewDashboardsTab as DashboardsTab, type TeamTarget } from './teamApi'
@@ -83,6 +84,8 @@ export function CrewDashboardsTab({ projectId }: { projectId: string }) {
     } catch (e) { fail(e) }
   }
   async function open(item: Item) {
+    // A motion page plays full width like a live dashboard; an Artifact opens here in the side pane (owner, 8 Dec).
+    if (!item.from_team && item.kind === 'motion') { useProjectDashboardPage.getState().open({ projectId, workspace: item.workspace || tab!.workspace, path: item.path, title: item.title, connection: where?.connection }); return }
     if (!item.from_team) { selectReportDocument(item.workspace || tab!.workspace, item.path, true); return }
     if (!where) return
     try {
