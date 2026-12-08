@@ -51,16 +51,11 @@ thread; people from other workspaces or whose Slack email is not an AgentWorks
 account are refused). Read `panel-channels`' Slack bot procedure for setup and
 diagnostics. Personal **Use Slack as me** stays in Connections.
 
-Dashboards have their own **Dashboards** tab under Online: everything the
-Project publishes in three kinds (Dashboards, Artifacts, Motion, each shown even at
-0 with a one-line hint and, for the owner, Ask the project), who can open each one,
-or "No dashboard yet" with Ask the project.
-Share an existing publication, or ask whether to create a standard dashboard
-when one is required. Set `create_dashboard=true` only after agreement. Listing
-or publishing an Action does not create a dashboard. The project menu's Online
-row has a **Dashboards** header (how many, and who can open them) that opens and closes
-the list of dashboards by name; a name opens that dashboard, and **Manage
-dashboards** opens the Dashboards tab.
+Where pages are: live dashboards (React apps with data) and motion pages are in the left menu under the project
+and open full width; Artifacts (plain HTML pages, no data) are on the right menu's **Artifacts** page and open
+beside the chat. Dashboards have no chat. Share an existing page with the four choices above, or ask whether to
+create a standard dashboard when one is required (`create_dashboard=true` only after agreement). Listing or
+publishing an Action does not create a dashboard.
 
 There is one **Actions** group for the whole project, separate from agent Ask
 switches. An Action either **Starts the workflow** with typed inputs and saved

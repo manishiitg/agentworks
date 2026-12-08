@@ -39,8 +39,8 @@ it('stops polling crew-sync status after a 403 refusal', async () => {
   }
 })
 
-// #5752: Remote Control ('mac') stays in the compact side pane; Team Hub / Tasks / Artifacts keep full width.
-it('uses compact side pane for Remote Control and full width for Team, Tasks, and Artifacts', () => {
+// Remote Control, Tasks and Artifacts stay in the side pane next to the chat; only Team takes the full width (owner, 8 Dec).
+it('uses the side pane for Remote Control, Tasks and Artifacts and full width only for Team', () => {
   expect(accessSectionUsesFullWidth('mac')).toBe(false)
   expect(accessSectionUsesFullWidth('mac', 'mac')).toBe(false)
   expect(accessSectionUsesFullWidth('team', 'mac')).toBe(false)
@@ -48,7 +48,6 @@ it('uses compact side pane for Remote Control and full width for Team, Tasks, an
   expect(accessSectionUsesFullWidth('team')).toBe(true)
   expect(accessSectionUsesFullWidth('tasks')).toBe(false)
   expect(accessSectionUsesFullWidth('tasks', 'mac')).toBe(false)
-  expect(accessSectionUsesFullWidth('artifacts')).toBe(true)
-  expect(accessSectionUsesFullWidth('artifacts', 'mac')).toBe(true)
-  expect(accessSectionUsesFullWidth('dashboards', 'mac')).toBe(true)
+  expect(accessSectionUsesFullWidth('artifacts')).toBe(false)
+  expect(accessSectionUsesFullWidth('dashboards')).toBe(false)
 })
