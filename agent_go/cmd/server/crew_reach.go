@@ -17,10 +17,12 @@ import (
 // turn via # project -> agent drill-down.
 // The person's other Crews and other Teams stay hidden and refused; other people's shared agents and Relays are unchanged.
 type crewReach struct {
-	roots          map[string]bool            // this Crew, all-agents linked_projects, and this turn's #-referenced Crews
-	projects       map[string]bool            // their project IDs, each one's paired copy (Mac or server) and the Team a home belongs to
-	scopedProjects map[string]map[string]bool // scoped linked_projects (keyed by canonical root and project ID) -> lowercased allowed agent IDs
-	turnAgents     map[string]bool            // one-turn single-agent targets/IDs admitted via # drill-down (lowercased)
+	roots                 map[string]bool            // this Crew, all-agents linked_projects, and this turn's #-referenced Crews
+	projects              map[string]bool            // their project IDs, each one's paired copy (Mac or server) and the Team a home belongs to
+	scopedProjects        map[string]map[string]bool // scoped linked_projects (keyed by canonical root and project ID) -> lowercased allowed agent IDs
+	machineProjects       map[string]bool            // cross-machine links ("ssh:<connID>:<projectID>" or "device:<deviceID>:<projectID>")
+	scopedMachineProjects map[string]map[string]bool // scoped cross-machine links -> lowercased allowed agent selectors
+	turnAgents            map[string]bool            // one-turn single-agent targets/IDs admitted via # drill-down (lowercased)
 }
 
 // crewReachNote is the one refusal line.
@@ -74,13 +76,42 @@ func crewReachFrom(ctx context.Context, here string) (*crewReach, error) {
 	if err != nil {
 		return nil, err
 	}
+	savedMachineLinks, err := readSavedLinkedMachineProjects(ctx, here)
+	if err != nil {
+		return nil, err
+	}
 	roots := make([]string, 0, 1+len(savedLinks)+len(turnReachReferences(ctx)))
 	roots = append(roots, here)
 	r := &crewReach{
-		roots:          map[string]bool{},
-		projects:       map[string]bool{},
-		scopedProjects: map[string]map[string]bool{},
-		turnAgents:     map[string]bool{},
+		roots:                 map[string]bool{},
+		projects:              map[string]bool{},
+		scopedProjects:        map[string]map[string]bool{},
+		machineProjects:       map[string]bool{},
+		scopedMachineProjects: map[string]map[string]bool{},
+		turnAgents:            map[string]bool{},
+	}
+	for _, saved := range savedMachineLinks {
+		allowed, reason := savedLinkedMachineProjectAccessible(ctx, here, saved)
+		if !allowed {
+			log.Printf("[CREW_LINK] event=saved_machine_link_skipped source=%s target=%s reason=%s", canonicalCrewWorkspaceRoot(here), saved.reachKey(), reason)
+			continue
+		}
+		key := saved.reachKey()
+		if len(saved.Agents) == 0 {
+			r.machineProjects[key] = true
+			continue
+		}
+		allowSet := make(map[string]bool, len(saved.Agents))
+		for _, id := range saved.Agents {
+			if clean := strings.ToLower(strings.TrimSpace(id)); clean != "" {
+				allowSet[clean] = true
+			}
+		}
+		if len(allowSet) == 0 {
+			r.machineProjects[key] = true
+			continue
+		}
+		r.scopedMachineProjects[key] = allowSet
 	}
 	for _, saved := range savedLinks {
 		resolved, allowed, reason := savedLinkedProjectAccessible(ctx, here, saved.Root)
@@ -189,6 +220,24 @@ func (r *crewReach) allowsScopedAgent(path, id string, candidates ...string) boo
 	return false
 }
 
+func (r *crewReach) allowsMachineAgent(side, scopeID, projectID string, candidates ...string) bool {
+	if r == nil {
+		return false
+	}
+	key := linkedMachineReachKey(side, scopeID, projectID)
+	if key == "" {
+		return false
+	}
+	if r.machineProjects[key] {
+		return true
+	}
+	allow := r.scopedMachineProjects[key]
+	if len(allow) == 0 {
+		return false
+	}
+	return machineSelectorMatchesAllowSet(allow, projectID, candidates)
+}
+
 func (r *crewReach) allowsTurnAgent(candidates ...string) bool {
 	if r == nil || len(r.turnAgents) == 0 {
 		return false
@@ -258,6 +307,48 @@ func (r *crewReach) keepsRow(row map[string]any, named map[string]namedMessageAg
 	if row["yours"] != true {
 		return true
 	}
+	// Cross-machine linked projects (Mac <-> SSH machine): explicit opt-in via linked_machine_projects.
+	target := firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"]))
+	if connID, inner, ok := splitDesktopAgentNetworkAddress(target); ok {
+		if crewID := stringField(row["crew_id"]); crewID != "" {
+			if r.allowsMachineAgent(linkedMachineSideSSH, connID, crewID, append(candidates, inner)...) {
+				return true
+			}
+		}
+		if stringField(row["connection_kind"]) == desktopConnectionKindSSH {
+			return false
+		}
+	}
+	deviceID := stringField(row["device_id"])
+	deviceCrewID := stringField(row["crew_id"])
+	deviceTab := stringField(row["device_tab"])
+	deviceSession := stringField(row["conversation_id"])
+	if a, ok := named[stringField(row["agent_id"])]; ok && a.Attachment != nil && a.Attachment.DeliveryRoute == appAgentDeliveryRoute {
+		if deviceID == "" {
+			deviceID = a.Attachment.DeviceID
+		}
+		if deviceSession == "" {
+			deviceSession = a.Attachment.SessionID
+		}
+		if a.Attachment.RuntimeInfo != nil {
+			if deviceCrewID == "" {
+				deviceCrewID = a.Attachment.RuntimeInfo.CrewID
+			}
+			if deviceTab == "" {
+				deviceTab = a.Attachment.RuntimeInfo.TeamTab
+			}
+		}
+	}
+	if deviceID != "" && deviceCrewID != "" {
+		extra := machineDeviceAgentCandidates(stringField(row["owner_id"]), deviceCrewID, deviceTab, deviceSession)
+		if r.allowsMachineAgent(linkedMachineSideDevice, deviceID, deviceCrewID, append(candidates, extra...)...) {
+			return true
+		}
+		// On a single-user SSH machine, a remote Mac chat is never admitted by accidental project ID collision.
+		if IsLocalMode() && deviceID != desktopMachineID() {
+			return false
+		}
+	}
 	// The person's own agent in a Team out of reach still shows when its own project is linked (#3663).
 	ids := []string{team, stringField(row["crew_id"]), appCrews[stringField(row["agent_name"])]}
 	if a, ok := named[stringField(row["agent_id"])]; ok {
@@ -308,6 +399,15 @@ func (r *crewReach) allowsTarget(ctx context.Context, userID string, target trig
 		}
 		if r.allowsTurnAgent(namedCandidates...) {
 			return true
+		}
+		if a.Attachment != nil && a.Attachment.DeliveryRoute == appAgentDeliveryRoute && a.Attachment.DeviceID != "" && a.Attachment.RuntimeInfo != nil && a.Attachment.RuntimeInfo.CrewID != "" {
+			deviceCandidates := append(namedCandidates, machineDeviceAgentCandidates(userID, a.Attachment.RuntimeInfo.CrewID, a.Attachment.RuntimeInfo.TeamTab, a.Attachment.SessionID)...)
+			if r.allowsMachineAgent(linkedMachineSideDevice, a.Attachment.DeviceID, a.Attachment.RuntimeInfo.CrewID, deviceCandidates...) {
+				return true
+			}
+			if IsLocalMode() && a.Attachment.DeviceID != desktopMachineID() {
+				return false
+			}
 		}
 		terminals, _ := terminalCrewMemberships()
 		crewIDs := namedAgentCrews(a, terminals)

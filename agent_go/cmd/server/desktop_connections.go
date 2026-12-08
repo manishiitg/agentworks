@@ -397,7 +397,11 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 		// servers as "Agentworkshq" from their web address).
 		records[i].Name = friendlyServerName(records[i].Name, records[i].Server)
 	}
-	desktopJSON(w, map[string]any{"connections": records})
+	desktopJSON(w, map[string]any{
+		"connections":  records,
+		"device_id":    desktopMachineID(),
+		"machine_name": desktopMachineDisplayName(),
+	})
 }
 
 func desktopServerURL(value string) (*url.URL, error) {

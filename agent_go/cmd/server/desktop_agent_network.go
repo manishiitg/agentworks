@@ -185,7 +185,15 @@ func fetchDesktopAgentNetworkRowsForConnection(ctx context.Context, owner string
 			cp[key] = value
 		}
 		address := "network:" + connection.ID + ":" + target
-		cp["id"], cp["target"], cp["network"] = address, address, connection.Server
+		networkLabel := connection.Server
+		if connection.Kind == desktopConnectionKindSSH {
+			networkLabel = sshConnectionDisplayName(connection)
+		}
+		cp["id"], cp["target"], cp["network"] = address, address, networkLabel
+		cp["connection_id"] = connection.ID
+		if connection.Kind != "" {
+			cp["connection_kind"] = connection.Kind
+		}
 		cp["reach"] = "messages action=send(target=<this exact id>, message=…); read replies using the returned inbox_id"
 		rows = append(rows, cp)
 	}

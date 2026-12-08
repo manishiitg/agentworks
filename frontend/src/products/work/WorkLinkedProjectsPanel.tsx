@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Link2, Loader2, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { Check, Laptop, Link2, Loader2, Plus, Search, SlidersHorizontal, Terminal, Trash2 } from 'lucide-react'
 import api from '../../services/api'
 import { SettingsCard } from '../../components/ui/SettingsCard'
 import { Button } from '../../components/ui/Button'
@@ -7,6 +7,9 @@ import { Input } from '../../components/ui/Input'
 import { StatusBanner } from '../../components/workflow/bots/StatusBanner'
 import { EntityIdentityIcon } from '../../components/ui/EntityIdentityIcon'
 import { normalizeWorkspacePath } from '../../utils/workspacePathUtils'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { isLocalDeployment } from '../productSurfaceConfig'
 
 export interface CrewLinkedProjectItem {
   id: string
@@ -22,11 +25,19 @@ export interface CrewLinkedProjectItem {
   agent_count?: number
   can_link_back?: boolean
   linked_back?: boolean
+  connection_id?: string
+  device_id?: string
+  machine_name?: string
+  machine_offline?: boolean
+  remote_workspace_path?: string
 }
 
 export interface CrewLinkedProjectsResponse {
   project_id: string
+  project_name?: string
   workspace_path: string
+  device_id?: string
+  machine_name?: string
   can_edit: boolean
   linked_projects: CrewLinkedProjectItem[]
   available_projects: CrewLinkedProjectItem[]
@@ -240,7 +251,14 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
   projectId: string
   canEdit?: boolean
 }) {
+  const remoteConnId = remoteProjectConnection(projectId)
+  const remoteConn = useConnectedWorkStore(state =>
+    remoteConnId ? state.connections?.find(c => c.id === remoteConnId) : undefined,
+  )
+  const sshConnId = isLocalDeployment() && remoteConn?.kind === 'ssh' ? remoteConn.id : ''
+
   const [data, setData] = useState<CrewLinkedProjectsResponse | null>(null)
+  const [localMacAvailable, setLocalMacAvailable] = useState<CrewLinkedProjectItem[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [busyPath, setBusyPath] = useState<string | null>(null)
@@ -265,12 +283,55 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         { skipSessionContext: true },
       )
       setData(resp)
+      if (sshConnId) {
+        try {
+          const [connRes, wsRes] = await Promise.all([
+            api.get<{ device_id?: string; machine_name?: string }>('/api/desktop-connections', {
+              connection: '',
+              skipSessionContext: true,
+            }),
+            api.post<{ workspaces?: Array<{ id?: string; name?: string; workspace_path?: string; icon?: string; owner_name?: string }> }>(
+              '/api/workspaces',
+              { action: 'list' },
+              { connection: '', skipSessionContext: true },
+            ),
+          ])
+          const macDeviceId = (connRes.data?.device_id || '').trim()
+          const macName = (connRes.data?.machine_name || '').trim() || 'This Mac'
+          if (macDeviceId) {
+            const macItems: CrewLinkedProjectItem[] = (wsRes.data?.workspaces || [])
+              .filter(w => (w.id || '').trim() !== '')
+              .map(w => {
+                const id = (w.id || '').trim()
+                return {
+                  id,
+                  name: (w.name || id).trim(),
+                  workspace_path: `machine:device:${macDeviceId}:${id}`,
+                  owner: (w.owner_name || macName).trim(),
+                  access: 'owner',
+                  icon: (w.icon || '').trim() || undefined,
+                  device_id: macDeviceId,
+                  machine_name: macName,
+                  remote_workspace_path: (w.workspace_path || '').trim() || undefined,
+                  can_link_back: true,
+                }
+              })
+            setLocalMacAvailable(macItems)
+          } else {
+            setLocalMacAvailable([])
+          }
+        } catch {
+          setLocalMacAvailable([])
+        }
+      } else {
+        setLocalMacAvailable([])
+      }
     } catch (cause) {
       setError(errorMessage(cause, 'Could not load linked projects.'))
     } finally {
       setLoading(false)
     }
-  }, [projectId])
+  }, [projectId, sshConnId])
 
   useEffect(() => {
     void load()
@@ -292,16 +353,24 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
 
   const effectiveCanEdit = canEdit && data?.can_edit !== false
   const linked = useMemo(() => data?.linked_projects || [], [data?.linked_projects])
+  const allAvailable = useMemo(() => {
+    const base = data?.available_projects || []
+    if (!sshConnId || localMacAvailable.length === 0) return base
+    const linkedPaths = new Set(linked.map(item => item.workspace_path))
+    const existingPaths = new Set(base.map(item => item.workspace_path))
+    const extras = localMacAvailable.filter(item => !linkedPaths.has(item.workspace_path) && !existingPaths.has(item.workspace_path))
+    return [...base, ...extras]
+  }, [data?.available_projects, sshConnId, localMacAvailable, linked])
   const available = useMemo(() => {
-    const items = data?.available_projects || []
     const q = query.trim().toLowerCase()
-    if (!q) return items
-    return items.filter(item =>
+    if (!q) return allAvailable
+    return allAvailable.filter(item =>
       item.name.toLowerCase().includes(q) ||
       item.workspace_path.toLowerCase().includes(q) ||
-      item.owner.toLowerCase().includes(q),
+      item.owner.toLowerCase().includes(q) ||
+      (item.machine_name || '').toLowerCase().includes(q),
     )
-  }, [data?.available_projects, query])
+  }, [allAvailable, query])
 
   const chooserRequestSeq = useRef(0)
 
@@ -332,10 +401,16 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     setChooserAgents([])
     setChooserLoading(true)
     try {
-      const { data: dir } = await api.get<{ agents?: DirectoryAgentRow[]; has_remote?: boolean }>('/api/agent-directory', {
+      const dirConfig: { skipSessionContext: true; params: { view: string; crew: string; scope: string }; connection?: string } = {
         skipSessionContext: true,
         params: { view: 'message', crew: item.id, scope: 'local' },
-      })
+      }
+      if (item.connection_id) {
+        dirConfig.connection = item.connection_id
+      } else if (item.device_id && sshConnId) {
+        dirConfig.connection = ''
+      }
+      const { data: dir } = await api.get<{ agents?: DirectoryAgentRow[]; has_remote?: boolean }>('/api/agent-directory', dirConfig)
       if (chooserRequestSeq.current !== reqSeq) return
       const localRaw = dir?.agents || []
       const agents = extractSelectableProjectAgents(localRaw, item.id)
@@ -345,7 +420,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
       } else if (!isAdding && initialMode === 'all') {
         setChooserSelected(new Set(agents.map(a => a.id)))
       }
-      if (dir?.has_remote === true) {
+      if (!item.connection_id && !item.device_id && dir?.has_remote === true) {
         void api
           .get<{ agents?: DirectoryAgentRow[] }>('/api/agent-directory/remote', {
             skipSessionContext: true,
@@ -373,7 +448,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         setChooserLoading(false)
       }
     }
-  }, [chooserTarget, closeChooser])
+  }, [chooserTarget, closeChooser, sshConnId])
 
   const saveChooser = async () => {
     if (!effectiveCanEdit || !chooserTarget || busyPath) return
@@ -382,15 +457,31 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     setBusyPath(item.workspace_path)
     setError(null)
     try {
-      const payload = {
+      const payload: Record<string, unknown> = {
         workspace_path: item.workspace_path,
         agents: chooserMode === 'specific' ? Array.from(chooserSelected) : [],
+      }
+      if (item.device_id) {
+        if (item.machine_name) payload.machine_name = item.machine_name
+        if (item.name) payload.project_name = item.name
+        if (item.remote_workspace_path) payload.remote_workspace_path = item.remote_workspace_path
       }
       const { data: resp } = await api.post<CrewLinkedProjectsResponse>(
         `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
         payload,
         { skipSessionContext: true },
       )
+      if (sshConnId && item.device_id) {
+        await api.post(
+          `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
+          {
+            workspace_path: `machine:ssh:${sshConnId}:${projectId}`,
+            merge_agents: true,
+            skip_link_back: true,
+          },
+          { connection: '', skipSessionContext: true },
+        ).catch(() => undefined)
+      }
       setData(resp)
       notifyLinkedProjectsChanged(projectId, resp)
       if (item.id) {
@@ -413,6 +504,16 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
         { params: { workspace_path: item.workspace_path }, skipSessionContext: true },
       )
+      if (sshConnId && item.device_id) {
+        await api.delete(
+          `/api/crews/${encodeURIComponent(item.id)}/linked-projects`,
+          {
+            connection: '',
+            params: { workspace_path: `machine:ssh:${sshConnId}:${projectId}`, skip_link_back: '1' },
+            skipSessionContext: true,
+          },
+        ).catch(() => undefined)
+      }
       setData(resp)
       notifyLinkedProjectsChanged(projectId, resp)
       if (item.id) {
@@ -605,10 +706,29 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
+                        {item.machine_name && (
+                          <span
+                            className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                            title={item.connection_id ? `SSH machine: ${item.machine_name}` : `Computer: ${item.machine_name}`}
+                          >
+                            {item.connection_id
+                              ? <Terminal aria-hidden="true" className="h-2.5 w-2.5" />
+                              : <Laptop aria-hidden="true" className="h-2.5 w-2.5" />}
+                            {item.machine_name}
+                          </span>
+                        )}
+                        {item.machine_offline && (
+                          <span
+                            className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                            title="This machine is currently offline; you can still remove the link"
+                          >
+                            Offline
+                          </span>
+                        )}
                         {!item.linked_back && (
                           <span
                             className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
-                            title="Only this project links to the target (shared project owned by someone else)"
+                            title="Only this project links to the target"
                           >
                             One-way
                           </span>
@@ -625,7 +745,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
                           type="button"
                           variant="outline"
                           size="sm"
-                          disabled={busyPath !== null}
+                          disabled={busyPath !== null || item.machine_offline === true}
                           onClick={() => void openChooser(item, false)}
                         >
                           <SlidersHorizontal aria-hidden="true" className="mr-1 h-3.5 w-3.5" />
@@ -658,15 +778,17 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         <SettingsCard
           icon={<Plus aria-hidden="true" className="h-4 w-4 text-primary" />}
           title="Add a project"
-          description="Choose a project on this workspace, then pick specific agents or all agents."
+          description={sshConnId
+            ? 'Choose a project on this machine or your computer, then pick specific agents or all agents.'
+            : 'Choose a project here or on a connected SSH machine, then pick specific agents or all agents.'}
         >
-          {(data?.available_projects?.length ?? 0) === 0 ? (
+          {allAvailable.length === 0 ? (
             <p className="py-1 text-sm text-muted-foreground">
               All accessible projects are already linked.
             </p>
           ) : (
             <div className="space-y-2.5">
-              {(data?.available_projects?.length ?? 0) > 4 && (
+              {allAvailable.length > 4 && (
                 <div className="relative">
                   <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
@@ -690,6 +812,17 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center gap-2">
                               <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
+                              {item.machine_name && (
+                                <span
+                                  className="inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                                  title={item.connection_id ? `SSH machine: ${item.machine_name}` : `Computer: ${item.machine_name}`}
+                                >
+                                  {item.connection_id
+                                    ? <Terminal aria-hidden="true" className="h-2.5 w-2.5" />
+                                    : <Laptop aria-hidden="true" className="h-2.5 w-2.5" />}
+                                  {item.machine_name}
+                                </span>
+                              )}
                               {item.shared && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Shared</span>}
                             </div>
                             {item.shared && item.owner && (
