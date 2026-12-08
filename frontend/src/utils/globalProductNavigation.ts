@@ -5,6 +5,9 @@ import type { ActiveSessionInfo } from '../services/api-types'
 import { useChatStore, type ChatTab } from '../stores/useChatStore'
 import { useProductSurfaceStore } from '../stores/useProductSurfaceStore'
 import { activateTab } from './activateTab'
+import { openAgentTab } from './openAgentTab'
+import { openAppProduct } from './appNavigation'
+import { currentProductRoute } from './productRoutes'
 import { isScheduledSession } from './workflowSessionKinds'
 import { workflowSurfaceForPreset } from './workflowNavigation'
 import { isScheduledWorkflowSession, openCanonicalActivitySession } from './workflowSessionRestore'
@@ -50,7 +53,11 @@ export function openGlobalTab(tabId: string): boolean {
   if (!tab) return false
   const surfaces = useProductSurfaceStore.getState()
   if (tab.metadata?.agentProfileId === 'work') {
-    surfaces.setSelectedWorkProjectId(workProjectIdForTab(tab))
+    const projectId = workProjectIdForTab(tab)
+    if (projectId && tab.metadata?.agentProfileConversationKey) {
+      return openAgentTab(tabId)
+    }
+    surfaces.setSelectedWorkProjectId(projectId)
     surfaces.setProductSurface('work')
   } else if (tab.metadata?.agentProfileId === 'caplayer') {
     surfaces.setProductSurface('mcp-gateway')
@@ -112,24 +119,42 @@ async function openGlobalActivitySessionInner(
     return
   }
   const chatStore = useChatStore.getState()
-  const tab = Object.values(chatStore.chatTabs).find(candidate => candidate.sessionId === session.session_id)
+  const tab =
+    Object.values(chatStore.chatTabs).find(candidate => candidate.sessionId === session.session_id && !candidate.metadata?.isViewOnly) ||
+    Object.values(chatStore.chatTabs).find(candidate => candidate.sessionId === session.session_id)
   if (tab?.metadata?.agentProfileId === 'knowledgebase' || /(?:^|\/)Chats\/Knowledgebase(?:\/|$)/i.test(normalizedPath(session.workspace_path))) {
     useProductSurfaceStore.getState().setProductSurface('knowledgebase')
     if (tab) activateTab(tab.tabId)
     return
   }
   if (tab?.metadata?.agentProfileId === 'work' || isWorkProductSession(session)) {
+    if (tab?.metadata?.agentProfileId === 'work' && workProjectIdForTab(tab) && tab.metadata?.agentProfileConversationKey) {
+      openAgentTab(tab.tabId)
+      return
+    }
     const surfaces = useProductSurfaceStore.getState()
     const targetProjectId = workProjectIdForSession(session, tab)
-    if (!tab && targetProjectId && session.session_id) {
+    if (tab) {
+      surfaces.setSelectedWorkProjectId(targetProjectId)
+      surfaces.setProductSurface('work')
+      activateTab(tab.tabId)
+      return
+    }
+    if (targetProjectId && session.session_id) {
       queueWorkSession({ projectId: targetProjectId, sessionId: session.session_id })
     }
-    surfaces.setSelectedWorkProjectId(targetProjectId)
-    if (!tab) {
-      surfaces.setPendingWorkView(session.bot_platform ? 'bots' : session.triggered_by ? 'schedules' : null)
+    surfaces.setPendingWorkView(session.bot_platform ? 'bots' : session.triggered_by ? 'schedules' : null)
+    if (targetProjectId) {
+      const current = currentProductRoute()
+      if (current?.surface === 'work' && current.id === targetProjectId) {
+        window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId: targetProjectId } }))
+      } else {
+        openAppProduct({ surface: 'work', id: targetProjectId })
+      }
+    } else {
+      surfaces.setSelectedWorkProjectId(targetProjectId)
+      surfaces.setProductSurface('work')
     }
-    surfaces.setProductSurface('work')
-    if (tab) activateTab(tab.tabId)
     return
   }
   useProductSurfaceStore.getState().setProductSurface(workflowSurfaceForPreset(tab?.metadata?.presetQueryId))
