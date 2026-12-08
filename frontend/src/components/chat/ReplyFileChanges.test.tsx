@@ -5,16 +5,31 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { ReplyFileChangesRef } from '../../utils/replyFileChanges'
 
 const apiMock = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
-vi.mock('../../services/api', () => ({ default: apiMock }))
+vi.mock('../../services/api', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  default: apiMock,
+}))
 vi.mock('./PRWatcherControls', () => ({ PRWatcherControls: () => null }))
 vi.mock('./ReviewPRButton', () => ({ ReviewPRButton: () => null }))
 vi.mock('./ChatCheckoutsList', () => ({ ChatCheckoutsList: () => null, chatCheckoutsLabel: () => 'This chat' }))
 vi.mock('./NewCheckoutsCard', () => ({ NewCheckoutsCard: () => null }))
-vi.mock('../../utils/chatChangedPaths', () => ({ useChatCheckouts: () => null }))
+vi.mock('../../utils/chatChangedPaths', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../utils/chatChangedPaths')>()
+  return { ...actual, useChatCheckouts: () => null }
+})
 vi.mock('../workspace/chatFileReviewData', () => ({ useReviewRevision: () => [0] }))
+vi.mock('../workspace/chatFileNavigation', () => ({ openChatFiles: vi.fn(), openReplyChanges: vi.fn(), pullRequestClick: vi.fn() }))
+vi.mock('../../utils/workspacePaneChat', () => ({ sendWorkspacePaneMessageToChat: vi.fn(), openWorkspacePaneChatWithDraft: vi.fn() }))
+vi.mock('../../utils/projectIntegrationNavigation', () => ({ openProjectIntegrations: vi.fn() }))
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: (select: (s: { user?: { id: string } }) => unknown) => select({ user: { id: 'u1' } }) }))
-vi.mock('../../stores/useWorkspaceConnectionStore', () => ({ useWorkspaceConnectionStore: (select: (s: { activeWorkspaceId: string }) => unknown) => select({ activeWorkspaceId: 'local' }) }))
+vi.mock('../../stores/useWorkspaceConnectionStore', () => ({
+  getWorkspaceScopedStorageKey: (key: string) => key,
+  getRawActiveWorkspaceId: () => 'local',
+  getActiveWorkspaceProfile: () => ({ id: 'local', name: 'Local', type: 'local', apiBaseUrl: '' }),
+  useWorkspaceConnectionStore: (select: (s: { activeWorkspaceId: string }) => unknown) => select({ activeWorkspaceId: 'local' }),
+}))
 vi.mock('../../stores/useChatStore', () => ({
+  waitForChatStoreHydration: vi.fn(),
   useChatStore: Object.assign(
     (select: (s: { chatTabs: Record<string, { sessionId: string; tabId: string }> }) => unknown) => select({ chatTabs: { t1: { sessionId: 's1', tabId: 't1' } } }),
     { getState: () => ({ chatTabs: { t1: { sessionId: 's1', tabId: 't1' } } }) },
@@ -23,6 +38,7 @@ vi.mock('../../stores/useChatStore', () => ({
 vi.mock('../../hooks/useMobileViewport', () => ({ useMobileViewport: () => false }))
 
 import { ReplyFileChanges } from './ReplyFileChanges'
+import { resetUnsupportedSnapshotSessionsForTest } from '../../utils/chatChangedPaths'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -38,6 +54,7 @@ afterEach(() => {
   host = null
   vi.useRealTimers()
   vi.clearAllMocks()
+  resetUnsupportedSnapshotSessionsForTest()
 })
 
 const flush = async () => {
@@ -118,4 +135,71 @@ it('settles a pending zero-file card and triggers GitHub PR lookup once settled 
   expect(card?.textContent).toContain('1 file')
   expect(apiMock.get).toHaveBeenCalledTimes(3)
   expect(apiMock.get.mock.calls[2][1]?.params).toMatchObject({ op: 'reply_card', pull_requests: true, snapshot_id: 'snap-1' })
+})
+
+it('stops polling and suppresses sibling requests when backend signals snapshots_supported=false or 403', async () => {
+  vi.useFakeTimers()
+  apiMock.get.mockResolvedValueOnce({
+    data: { snapshots_supported: false, reason: 'paired_mac_session', can_edit: false, groups: [], actions: [] },
+  })
+
+  const githubGroup = {
+    checkout_id: 'repo-1',
+    kind: 'repo' as const,
+    root: 'app',
+    name: 'app',
+    branch: 'feat/fix',
+    github_repo: 'example/app',
+    new_checkout: false,
+    total_files: 1,
+    files: [{ path: 'app/a.ts', status: 'M' as const, added: 1, removed: 0 }],
+    more_count: 0,
+  }
+  const ref1: ReplyFileChangesRef = {
+    snapshotId: 'snap-a',
+    workspacePath: 'Crew/team-proj',
+    sessionId: 'sess-backend-unsupported',
+    summary: { files: 1, added: 1, removed: 0, groups: [githubGroup] },
+  }
+  const ref2: ReplyFileChangesRef = { ...ref1, snapshotId: 'snap-b' }
+
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => { root!.render(<ReplyFileChanges reference={ref1} />) })
+  await flush()
+
+  expect(apiMock.get).toHaveBeenCalledTimes(1)
+
+  // Advancing 3 minutes + firing window focus must not trigger further PR polling.
+  await act(async () => {
+    vi.advanceTimersByTime(180_000)
+    window.dispatchEvent(new Event('focus'))
+  })
+  await flush()
+  expect(apiMock.get).toHaveBeenCalledTimes(1)
+
+  // A sibling card in the same (workspacePath, sessionId) makes zero additional requests.
+  await act(async () => { root!.render(<ReplyFileChanges reference={ref2} />) })
+  await flush()
+  expect(apiMock.get).toHaveBeenCalledTimes(1)
+
+  // Same stop behavior when the backend returns HTTP 403.
+  apiMock.get.mockRejectedValueOnce({ response: { status: 403 } })
+  const ref403: ReplyFileChangesRef = {
+    snapshotId: 'snap-403',
+    workspacePath: 'Crew/private-proj',
+    sessionId: 'sess-forbidden',
+    summary: { files: 1, added: 1, removed: 0, groups: [githubGroup] },
+  }
+  await act(async () => { root!.render(<ReplyFileChanges reference={ref403} />) })
+  await flush()
+  expect(apiMock.get).toHaveBeenCalledTimes(2)
+
+  await act(async () => {
+    vi.advanceTimersByTime(180_000)
+    window.dispatchEvent(new Event('focus'))
+  })
+  await flush()
+  expect(apiMock.get).toHaveBeenCalledTimes(2)
 })

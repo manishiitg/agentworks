@@ -16,7 +16,41 @@ export type {
   CheckoutBaseState,
   OtherCheckout,
 }
-export type ChatCheckouts = ChatCheckoutsResult
+export type ChatCheckouts = ChatCheckoutsResult & { snapshots_supported?: boolean; reason?: string }
+
+// Sessions where the backend explicitly signaled snapshots_supported=false or
+// refused snapshot polling (HTTP 403). Bounded in-memory set so sibling cards
+// and event listeners stop re-polling without hardcoding session-ID rules (#6312).
+const unsupportedSnapshotSessions = new Set<string>()
+const maxUnsupportedSnapshotSessions = 500
+
+function snapshotSupportKey(workspacePath: string, sessionId: string): string {
+  return `${workspacePath}\0${sessionId}`
+}
+
+export function isSnapshotSessionUnsupported(workspacePath: string, sessionId: string): boolean {
+  if (!workspacePath || !sessionId) return false
+  return unsupportedSnapshotSessions.has(snapshotSupportKey(workspacePath, sessionId))
+}
+
+export function markSnapshotSessionUnsupported(workspacePath: string, sessionId: string): void {
+  if (!workspacePath || !sessionId) return
+  if (unsupportedSnapshotSessions.size >= maxUnsupportedSnapshotSessions) {
+    unsupportedSnapshotSessions.clear()
+  }
+  unsupportedSnapshotSessions.add(snapshotSupportKey(workspacePath, sessionId))
+}
+
+export function resetUnsupportedSnapshotSessionsForTest(): void {
+  unsupportedSnapshotSessions.clear()
+}
+
+export function isSnapshotPollingForbidden(cause: unknown): boolean {
+  if (!cause || typeof cause !== 'object') return false
+  const status = (cause as { response?: { status?: unknown }; status?: unknown }).response?.status
+    ?? (cause as { status?: unknown }).status
+  return status === 403
+}
 
 /** "made by <chat>" / "made in this chat" for another checkout's row; '' when unknown. */
 export function checkoutMaker(data: ChatCheckouts | null, root: string): string {
@@ -30,13 +64,38 @@ export function checkoutMaker(data: ChatCheckouts | null, root: string): string 
 export function useChatCheckouts(workspacePath: string, sessionId: string, revision = 0, enabled = true): ChatCheckouts | null {
   const [data, setData] = useState<ChatCheckouts | null>(null)
   useEffect(() => {
-    if (!sessionId || !workspacePath || !enabled) { setData(null); return }
+    if (!sessionId || !workspacePath || !enabled || isSnapshotSessionUnsupported(workspacePath, sessionId)) {
+      setData(null)
+      return
+    }
     const controller = new AbortController()
+    let stopped = false
+    const stopPolling = () => {
+      stopped = true
+      markSnapshotSessionUnsupported(workspacePath, sessionId)
+      window.removeEventListener('chat-file-review-changed', load)
+      if (!controller.signal.aborted) setData(null)
+    }
     const load = () => {
+      if (stopped || isSnapshotSessionUnsupported(workspacePath, sessionId)) return
       void Promise.resolve()
         .then(() => api.get<ChatCheckouts>('/api/workspace-snapshots', { params: { workspace_path: workspacePath, session_id: sessionId, op: 'chat_checkouts' }, signal: controller.signal }))
-        .then(response => { if (!controller.signal.aborted) setData(response?.data?.checkouts ? response.data : null) })
-        .catch(() => { if (!controller.signal.aborted) setData(null) })
+        .then(response => {
+          if (controller.signal.aborted) return
+          if (response?.data?.snapshots_supported === false) {
+            stopPolling()
+            return
+          }
+          setData(response?.data?.checkouts ? response.data : null)
+        })
+        .catch(cause => {
+          if (controller.signal.aborted) return
+          if (isSnapshotPollingForbidden(cause)) {
+            stopPolling()
+            return
+          }
+          setData(null)
+        })
     }
     load()
     window.addEventListener('chat-file-review-changed', load)

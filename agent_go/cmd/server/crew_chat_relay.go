@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -137,11 +138,13 @@ func (api *StreamingAPI) callCrewMac(r *http.Request, project string, call crewC
 		return failure(503, crewMacOffMessage)
 	}
 	timeout := 55 * time.Second
+	started := time.Now()
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	result, _, err := sock.command(ctx, project, call)
+	result, dispatched, err := sock.command(ctx, project, call)
 	if err != nil {
-		return failure(504, "Your Mac did not respond. Reopen the chat to check whether your message arrived before sending it again.")
+		return classifyCrewMacCommandError(r.Context(), GetUserIDFromContext(r.Context()), project, call.Operation, sock, dispatched, err, started,
+			"Your Mac did not respond. Reopen the chat to check whether your message arrived before sending it again.")
 	}
 	if _, err := api.crewChatPair(r, project, b.PairID); err != nil {
 		return failure(403, err.Error())
@@ -159,6 +162,42 @@ func (api *StreamingAPI) callCrewMac(r *http.Request, project string, call crewC
 		}
 	}
 	return result
+}
+
+// classifyCrewMacCommandError distinguishes dead-socket write errors, client
+// cancellations, and real timeouts from sock.command, logs the reason, and
+// unregisters broken sockets immediately so dead relays do not trigger bursts
+// of fast 504s (#6312).
+func classifyCrewMacCommandError(reqCtx context.Context, owner, project, operation string, sock *crewMacSocket, dispatched bool, err error, started time.Time, timeoutMessage string) crewChatResult {
+	elapsedMS := time.Since(started).Milliseconds()
+	safeOwner := sanitizeUserIDForPath(owner)
+	failure := func(code int, message string) crewChatResult {
+		data, _ := json.Marshal(map[string]any{"error": message})
+		return crewChatResult{Status: code, Body: data}
+	}
+	if !dispatched {
+		log.Printf("[CREW_CHAT_RELAY] event=command_failed owner=%s project=%s operation=%s reason=socket_write_error ms=%d err=%q",
+			safeOwner, project, operation, elapsedMS, err.Error())
+		if sock != nil {
+			sock.unregister()
+			if sock.close != nil {
+				sock.close()
+			}
+		}
+		return failure(503, crewMacOffMessage)
+	}
+	if reqCtx != nil && reqCtx.Err() != nil {
+		log.Printf("[CREW_CHAT_RELAY] event=command_failed owner=%s project=%s operation=%s reason=client_canceled ms=%d",
+			safeOwner, project, operation, elapsedMS)
+		return failure(499, "Request canceled.")
+	}
+	reason := "timeout"
+	if !errors.Is(err, context.DeadlineExceeded) {
+		reason = "command_error"
+	}
+	log.Printf("[CREW_CHAT_RELAY] event=command_failed owner=%s project=%s operation=%s reason=%s ms=%d err=%q",
+		safeOwner, project, operation, reason, elapsedMS, err.Error())
+	return failure(504, timeoutMessage)
 }
 
 func writeCrewChatResult(w http.ResponseWriter, result crewChatResult) {
