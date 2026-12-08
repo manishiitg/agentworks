@@ -1,8 +1,11 @@
 package server
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -45,5 +48,43 @@ func TestSSHOAuthReturnKeepsOnlyBindCookieAndNeverTakesLocalSignIns(t *testing.T
 	plain := httptest.NewRequest(http.MethodGet, "/api/oauth/callback?state=other&code=x", nil)
 	if forwardSSHOAuthReturn(httptest.NewRecorder(), plain, "other") {
 		t.Fatal("a return without the machine's binding cookie was forwarded")
+	}
+}
+
+// Real failure (8 Dec 2026): "Sign in again" for Slack as me on an SSH machine sets no binding cookie, so the
+// provider's return reached the Mac with nothing to route it by and never got to the machine. The Mac now asks each
+// connected machine whether the state is its own, and routes only to the one that says yes.
+func TestSSHOAuthReturnFindsTheMachineThatStartedTheSignIn(t *testing.T) {
+	sockPath := filepath.Join(t.TempDir(), "s.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/oauth/pending", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer ssh-jwt" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"pending":` + map[bool]string{true: "true", false: "false"}[r.URL.Query().Get("state") == "machine-state"] + `}`))
+	})
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	connID := "aabbccdd11223344aabbccdd11223344"
+	sshTunnels.mu.Lock()
+	sshTunnels.entries[connID] = &sshTunnelEntry{id: connID, owner: "owner", cfg: desktopSSHConfig{Target: "dev@example.com"}, localSock: sockPath, sessionToken: "ssh-jwt", state: "online", readyCh: make(chan struct{})}
+	sshTunnels.mu.Unlock()
+	t.Cleanup(func() {
+		sshTunnels.mu.Lock()
+		delete(sshTunnels.entries, connID)
+		sshTunnels.mu.Unlock()
+	})
+
+	if ret, ok := sshOAuthReturnByState(context.Background(), "machine-state"); !ok || ret.connID != connID || ret.owner != "owner" {
+		t.Fatalf("machine that started the sign-in not found: %+v %v", ret, ok)
+	}
+	if _, ok := sshOAuthReturnByState(context.Background(), "someone-elses-state"); ok {
+		t.Fatal("a state no machine started was routed to a machine")
 	}
 }

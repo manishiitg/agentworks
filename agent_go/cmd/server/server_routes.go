@@ -486,6 +486,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	// OAuth API routes (from oauth_routes.go)
 	apiRouter.HandleFunc("/oauth/start", api.handleOAuthStart).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/oauth/callback", api.handleOAuthCallback).Methods("GET")
+	apiRouter.HandleFunc("/oauth/pending", handleOAuthPending).Methods("GET")
 	apiRouter.HandleFunc("/oauth/complete", api.handleOAuthReturnComplete).Methods("POST")
 	apiRouter.HandleFunc("/oauth/status", api.handleOAuthStatus).Methods("GET")
 	apiRouter.HandleFunc("/oauth/logout", api.handleOAuthLogout).Methods("POST", "OPTIONS")
