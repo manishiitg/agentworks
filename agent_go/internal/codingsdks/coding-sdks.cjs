@@ -6,7 +6,7 @@ const { spawnSync } = require('node:child_process');
 class SetupError extends Error {}
 
 const sdks = [
-  { provider: 'claude-code', label: 'Claude', package: '@anthropic-ai/claude-agent-sdk', version: '0.3.337', entry: 'sdk.mjs', exported: 'query', variable: 'CLAUDE_AGENT_SDK_PATH' },
+  { provider: 'claude-code', label: 'Claude', package: '@anthropic-ai/claude-agent-sdk', version: '0.3.339', entry: 'sdk.mjs', exported: 'query', variable: 'CLAUDE_AGENT_SDK_PATH' },
   { provider: 'cursor-cli', label: 'Cursor', package: '@cursor/sdk', version: '1.5.5', entry: 'dist/cjs/index.js', exported: 'Agent', variable: 'CURSOR_SDK_PATH' },
 ];
 const probe = `

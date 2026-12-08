@@ -91,6 +91,8 @@ type claudeStreamEvent struct {
 		Message    string `json:"message"`
 		StderrTail string `json:"stderr_tail"`
 	} `json:"sdk_failure,omitempty"`
+	// AutoModeUnchecked marks an approval request for an action auto mode's safety check could not check.
+	AutoModeUnchecked bool `json:"auto_mode_unchecked,omitempty"`
 	// SDKUnchecked counts actions Auto-review could not check in this turn; they were refused, not run (SDK 0.3.337).
 	SDKUnchecked *claudeUncheckedActions `json:"sdk_unchecked,omitempty"`
 	// StartupFailureReason says why Claude Code refused to start (CLAUDE_CODE_STARTUP_FAILURE_RESULTS).
@@ -857,6 +859,9 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 			}
 			switch ev.Type {
 			case "sdk_permission":
+				if ev.AutoModeUnchecked {
+					c.logger.Infof("[CLAUDE_SDK] event=auto_mode_unchecked_ask session=%s tool=%s", sessionID, ev.ToolName)
+				}
 				if sdkProcess != nil {
 					request := ev
 					questions.Start(ctx, request.RequestID, func(questionCtx context.Context) {
