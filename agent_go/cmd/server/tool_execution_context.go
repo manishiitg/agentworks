@@ -109,6 +109,9 @@ func (api *StreamingAPI) bindToolExecutionContextForSession(requestCtx context.C
 		if ask := crewAskInputFromContext(requestCtx); ask != nil && toolSession == authoritySession {
 			ctx = context.WithValue(ctx, crewAskInputKey{}, ask)
 		}
+		if sharedAsk, ok := requestCtx.Value(crewMacSharedAskKey{}).(*crewMacSharedAsk); ok && sharedAsk != nil && toolSession == authoritySession {
+			ctx = context.WithValue(ctx, crewMacSharedAskKey{}, sharedAsk)
+		}
 		// A delegated or different product binding must not inherit setup authority.
 		ctx = context.WithValue(ctx, vaultBuilderKey{}, nil)
 		ctx = context.WithValue(ctx, knowledgeProjectBuilderKey{}, nil)

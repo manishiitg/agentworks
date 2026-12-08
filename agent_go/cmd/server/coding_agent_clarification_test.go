@@ -347,11 +347,12 @@ func TestClarificationFollowUpStartsOncePerPrompt(t *testing.T) {
 	}
 }
 
-// PLAT-746-314: a shared-page answer must settle only its sender's live thread.
+// PLAT-746-314: a shared-page answer must settle only its sender's live turn.
 func TestSharedAgentQuestionAnswerStaysInSenderThread(t *testing.T) {
 	api := &StreamingAPI{eventStore: events.NewEventStore(100)}
 	api.setSessionBusy("sender-thread", true)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	baseCtx := context.WithValue(context.Background(), crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: "sender-a"})
+	ctx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
@@ -360,24 +361,102 @@ func TestSharedAgentQuestionAnswerStaysInSenderThread(t *testing.T) {
 	}()
 	p := pendingClarificationForTest(t, api, "sender-thread")
 	for _, session := range []string{"owner-tab", "another-sender"} {
-		if err := api.submitSharedAgentQuestion(session, p.provider, p.promptID, true, nil); err == nil {
+		if err := api.submitSharedAgentQuestion(session, "sender-a", p.provider, p.promptID, true, nil); err == nil {
 			t.Fatalf("answer from %s consumed the sender's question", session)
 		}
 	}
-	if err := api.submitSharedAgentQuestion("sender-thread", p.provider, "wrong-prompt", true, nil); err == nil {
+	for _, wrongSender := range []string{"", "sender-b"} {
+		if err := api.submitSharedAgentQuestion("sender-thread", wrongSender, p.provider, p.promptID, true, nil); err == nil {
+			t.Fatalf("wrong sender %q consumed sender-a's question", wrongSender)
+		}
+	}
+	if err := api.submitSharedAgentQuestion("sender-thread", "sender-a", p.provider, "wrong-prompt", true, nil); err == nil {
 		t.Fatal("a different prompt was accepted")
 	}
-	if err := api.submitSharedAgentQuestion("sender-thread", p.provider, p.promptID, false, []codingAgentQuestionAnswerInput{{ID: "scope", SelectedLabels: []string{"unknown"}}}); err == nil {
+	if err := api.submitSharedAgentQuestion("sender-thread", "sender-a", p.provider, p.promptID, false, []codingAgentQuestionAnswerInput{{ID: "scope", SelectedLabels: []string{"unknown"}}}); err == nil {
 		t.Fatal("invalid answer was accepted")
 	}
-	if err := api.submitSharedAgentQuestion("sender-thread", p.provider, p.promptID, true, nil); err != nil {
+	if err := api.submitSharedAgentQuestion("sender-thread", "sender-a", p.provider, p.promptID, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := api.submitSharedAgentQuestion("sender-thread", p.provider, p.promptID, true, nil); err == nil {
+	if err := api.submitSharedAgentQuestion("sender-thread", "sender-a", p.provider, p.promptID, true, nil); err == nil {
 		t.Fatal("settled question was accepted again")
+	}
+}
+
+func TestSharedAgentQuestionRefusesOwnerTurnAndApprovals(t *testing.T) {
+	api := &StreamingAPI{eventStore: events.NewEventStore(100)}
+	api.setSessionBusy("owner-chat", true)
+
+	// 1. A prompt from the owner's own turn (no crewMacSharedAskKey) must never be
+	// answerable via submitSharedAgentQuestion, even if a sender learns prompt_id.
+	ownerCtx, ownerCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer ownerCancel()
+	ownerDone := make(chan error, 1)
+	go func() {
+		_, err := api.waitForCodingAgentClarification(ownerCtx, "owner-chat", "claude-code", clarificationTestArgs())
+		ownerDone <- err
+	}()
+	ownerPrompt := pendingClarificationForTest(t, api, "owner-chat")
+	for _, sender := range []string{"", "teammate"} {
+		if err := api.submitSharedAgentQuestion("owner-chat", sender, "claude-code", ownerPrompt.promptID, true, nil); err == nil {
+			t.Fatalf("shared caller %q answered owner's own turn prompt", sender)
+		}
+	}
+	ownerCancel()
+	<-ownerDone
+
+	// 2. Even in the sender's own shared turn, command_approval, plan_approval, and
+	// server-settled approvals (onSettled != nil) must be refused and logged.
+	for _, tc := range []struct {
+		name      string
+		kind      string
+		onSettled bool
+	}{
+		{"command_approval", "command_approval", false},
+		{"plan_approval", "plan_approval", false},
+		{"server_settled", "question", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+			sess := "shared-" + tc.name
+			api.setSessionBusy(sess, true)
+			ctx := context.WithValue(context.Background(), crewMacSharedAskKey{}, &crewMacSharedAsk{Sender: "alice"})
+			settledCalled := false
+			if tc.onSettled {
+				ctx = withClarificationSettled(ctx, func(bool, []unifiedevents.CodingAgentQuestionAnswer) {
+					settledCalled = true
+				})
+			}
+			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			args := clarificationTestArgs()
+			args["native_request_kind"] = tc.kind
+			done := make(chan error, 1)
+			go func() {
+				_, err := api.waitForCodingAgentClarification(ctx, sess, "claude-code", args)
+				done <- err
+			}()
+			p := pendingClarificationForTest(t, api, sess)
+			err := api.submitSharedAgentQuestion(sess, "alice", "claude-code", p.promptID, true, nil)
+			if err == nil || !strings.Contains(err.Error(), "owner") {
+				t.Fatalf("expected owner-only refusal for %s, got %v", tc.name, err)
+			}
+			if settledCalled {
+				t.Fatalf("onSettled ran for refused %s", tc.name)
+			}
+			if !strings.Contains(logs.String(), "[APPROVAL] event=refused reason=agent_caller") {
+				t.Fatalf("expected [APPROVAL] refused log, got: %s", logs.String())
+			}
+			cancel()
+			<-done
+		})
 	}
 }
 
@@ -432,7 +511,7 @@ func TestNativeAsyncQuestionSurvivesTurnAndRefusesSharedContinuation(t *testing.
 	if api.codingAgentClarificationLocked("session", p.promptID) != p {
 		t.Fatal("answering the second card removed the first")
 	}
-	if err := api.submitSharedAgentQuestion("session", "codex-cli", p.promptID, true, nil); err == nil {
+	if err := api.submitSharedAgentQuestion("session", "sender-a", "codex-cli", p.promptID, true, nil); err == nil {
 		t.Fatal("shared answer could resume owner's native async question")
 	}
 	outcome, err := api.submitCodingAgentClarificationOutcome("session", "codex-cli", p.promptID, true, nil)

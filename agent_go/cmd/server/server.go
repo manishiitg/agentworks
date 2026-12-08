@@ -4165,7 +4165,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		// Every website tab shows the agent's questions and waits for the person; the server decides from the
 		// turn's origin (codingAgentTurnAttended). The card is a platform capability of that tab, not a product
 		// tool, so it is declared on every product's surface. Run people ask in plain text.
-		attendedTurn := codingAgentTurnAttended(GetUserFromContext(r.Context()), &req, sessionID) && !currentUserIsReadOnly &&
+		attendedTurn := codingAgentTurnAttendedContext(r.Context(), &req, sessionID) && !currentUserIsReadOnly &&
 			isCodingAgentProvider(finalProvider, finalModelID)
 		if attendedTurn {
 			toolGate.Declare("request_clarification")
@@ -4174,7 +4174,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[QUESTIONS] session=%s attended=%t trigger=%q agent_message=%t provider=%s", sessionID, attendedTurn, req.TriggeredBy, req.AgentMessageInbox != "", finalProvider)
 		// The person's own new message answers for any question card kept from before a restart.
 		if trigger := strings.TrimSpace(req.TriggeredBy); (trigger == "" || trigger == "interactive") && !req.IsAutoNotification && req.AgentMessageInbox == "" &&
-			codingAgentTurnAttended(GetUserFromContext(r.Context()), &req, sessionID) {
+			codingAgentTurnAttendedContext(r.Context(), &req, sessionID) {
 			go func() {
 				api.restoreQuestionsOnce(sessionID)
 				api.supersedeRecoveredQuestions(sessionID)

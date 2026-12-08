@@ -53,7 +53,8 @@ func (api *StreamingAPI) relayTeamMemberWorkspace(w http.ResponseWriter, r *http
 	// Only normal workspace fields cross the existing exact-pair channel. The
 	// Mac supplies its local project and owner, not identities from this JSON.
 	raw, _ := json.Marshal(args)
-	result := callCrewMacPair(r.Context(), claims.UserID, project, pair, crewChatCall{Operation: "workspace", Action: action, Args: raw, Caller: externalCallerTabName(r.Context(), claims)}, externalCrewWait(args)+40*time.Second)
+	conn, extToken := workspaceRelayProvenance(r)
+	result := callCrewMacPair(r.Context(), claims.UserID, project, pair, crewChatCall{Operation: "workspace", Action: action, Args: raw, Caller: externalCallerTabName(r.Context(), claims), CallerConnection: conn, CallerExternalToken: extToken}, externalCrewWait(args)+40*time.Second)
 	current, err := readCrewTeam(project)
 	now, stillOnMac := current.memberMac(claims.UserID)
 	if err != nil || !crewTeamReachOpen(current, claims.UserID) || !crewTeamAccountActive(claims.UserID) || !stillOnMac || now != pair {

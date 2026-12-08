@@ -106,6 +106,19 @@ func codingAgentTurnAttended(claims *UserClaims, req *QueryRequest, sessionID st
 	return trigger == "" || trigger == "interactive"
 }
 
+// codingAgentTurnAttendedContext adds relayed Mac workspace provenance on top of
+// codingAgentTurnAttended so external-token callers relayed onto a Mac stay
+// non-attended, matching server-side AccessToken turns.
+func codingAgentTurnAttendedContext(ctx context.Context, req *QueryRequest, sessionID string) bool {
+	if ask := crewAskInputFromContext(ctx); ask != nil && ask.ExternalToken {
+		return false
+	}
+	if crewMacWorkspaceExternalToken(ctx) {
+		return false
+	}
+	return codingAgentTurnAttended(GetUserFromContext(ctx), req, sessionID)
+}
+
 // codingAgentClaudeCodeChatTransport is the transport a chat's Claude Code runs on: the chat's own choice, else
 // "" for the server's setting (the Agent SDK by default).
 // chatClaudeCodeTransport is the chat's own Claude choice, read from its saved tab: a turn reaches the query

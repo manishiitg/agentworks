@@ -621,7 +621,7 @@ func (d worktreeToolDeps) approvalArgs(t worktreeTarget, before worktreeApproval
 		header = "Setup changed"
 		question = fmt.Sprintf("This repository's setup commands changed since you approved them on %s:\n\n```diff\n%s\n```\n\nNow (read from %s):\n\n```\n%s\n```", strings.SplitN(before.ApprovedAt, "T", 2)[0], worktreeTextDiff(before.Text, t.Text), t.Ref, t.Text)
 	}
-	return map[string]any{"native_request_kind": "question", "questions": []any{map[string]any{
+	return map[string]any{"native_request_kind": "command_approval", "questions": []any{map[string]any{
 		"id": worktreeQuestion, "header": header, "question": question,
 		"options": []any{
 			map[string]any{"label": worktreeApprove, "description": "Run them now and whenever an agent uses this repository's actions"},
@@ -637,6 +637,14 @@ func (d worktreeToolDeps) approved(ctx context.Context, t worktreeTarget) (bool,
 	before, had := d.approval(ctx, t.Main)
 	if had && before.Hash == worktreeConfigHash(t.Text) {
 		return true, nil, nil
+	}
+	if crewAskInputFromContext(ctx) != nil {
+		log.Printf("[APPROVAL] event=refused reason=agent_caller session=%s kind=worktree_setup source=external_ask", d.sessionID)
+		return false, map[string]any{"status": "needs_approval", "message": "Only the person in their own chat can approve this repository's commands on this computer; nothing ran."}, nil
+	}
+	if sharedAsk, _ := ctx.Value(crewMacSharedAskKey{}).(*crewMacSharedAsk); sharedAsk != nil && strings.TrimSpace(sharedAsk.Sender) != "" {
+		log.Printf("[APPROVAL] event=refused reason=agent_caller session=%s kind=worktree_setup source=shared_agent", d.sessionID)
+		return false, map[string]any{"status": "needs_approval", "message": "Only the owner in their own chat can approve this repository's commands on this computer; nothing ran."}, nil
 	}
 	if !d.attended || d.ask == nil {
 		return false, map[string]any{"status": "needs_approval", "message": "The person has not approved this repository's commands on this computer. Ask them in their own chat; nothing ran."}, nil

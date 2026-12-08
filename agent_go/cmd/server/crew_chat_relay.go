@@ -52,6 +52,11 @@ type crewChatCall struct {
 	Args       json.RawMessage `json:"args,omitempty"`
 	Caller     string          `json:"caller,omitempty"`
 	SenderName string          `json:"sender_name,omitempty"`
+	// Provenance for Operation=="workspace" relayed from the server: isolates
+	// each remote connection's Ask scope on the Mac and preserves whether the
+	// caller used an external/API token (non-attended).
+	CallerConnection    string `json:"caller_connection,omitempty"`
+	CallerExternalToken bool   `json:"caller_external_token,omitempty"`
 	// Tab: one of the Mac Crew's own side tabs (the <id> of "<project>:chat:<id>"); empty is the default agent. Name names a new one.
 	Tab  string `json:"tab,omitempty"`
 	Name string `json:"name,omitempty"`
