@@ -40,15 +40,15 @@ func TestMuseWonderModelsPublishedWithEfforts(t *testing.T) {
 func TestMuseEmberModelListed(t *testing.T) {
 	var found bool
 	for _, model := range GetAllMuseCLIModels() {
-		if model.ModelID != "muse-ember-1.0" {
+		if model.ModelID != "muse-ember-1.1" {
 			continue
 		}
 		found = true
-		if model.ContextWindow != 1007997 || model.InputCostPer1MTokens != 0.10 || model.OutputCostPer1MTokens != 0.50 || len(model.ReasoningEffortLevels) == 0 {
+		if model.ContextWindow != 1007997 || model.InputCostPer1MTokens != 0.07 || model.OutputCostPer1MTokens != 0.35 || len(model.ReasoningEffortLevels) == 0 {
 			t.Fatalf("ember metadata = %+v", model)
 		}
 	}
 	if !found {
-		t.Fatal("muse-ember-1.0 is not listed")
+		t.Fatal("muse-ember-1.1 is not listed")
 	}
 }

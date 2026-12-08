@@ -472,7 +472,7 @@ func discoveryModelOptions(provider string) []string {
 	case "pi-cli":
 		return piCuratedModelIDs()
 	case "muse-cli":
-		return []string{llmproviders.DefaultMuseCLIModel, "muse-wonder-1.0", "muse-ember-1.0", "muse-spark-1.3-contributor"}
+		return []string{llmproviders.DefaultMuseCLIModel, "muse-wonder-1.0", "muse-ember-1.1", "muse-ember-1.0", "muse-spark-1.3-contributor"}
 	case "agy-cli":
 		var ids []string
 		for _, model := range agycli.GetAllAgyCLIModels() {
