@@ -25,6 +25,12 @@ func (refusalOutcome) BeginTurn(string) func(model, stop string) error {
 }
 func (refusalOutcome) RPCFailure(_, _ string, err error) error { return err }
 
+type modelRefusalOutcome struct{ refusalOutcome }
+
+func (modelRefusalOutcome) RPCFailure(model, _ string, err error) error {
+	return &llmerrors.Error{Provider: "agy-cli", Model: model, Kind: llmerrors.KindModelNotFound, Err: err}
+}
+
 func agyCall(owner, workdir, effort string, extra ...llmtypes.CallOption) *llmtypes.CallOptions {
 	opts := &llmtypes.CallOptions{ReasoningEffort: effort}
 	for _, opt := range append([]llmtypes.CallOption{WithInteractiveSessionID(owner), WithWorkingDir(workdir)}, extra...) {
@@ -154,6 +160,24 @@ func TestAgyAutoReviewRunsInAgyAutoMode(t *testing.T) {
 	}
 	if resp.Choices[0].Content != "ok" {
 		t.Fatalf("answer = %q", resp.Choices[0].Content)
+	}
+	CloseAgentSession(owner, "agy")
+	peer.wait(t)
+}
+
+// Offline, agy opens a session with no model list and refuses the switch: that is a retryable connection failure,
+// not a missing model (which the app would skip on later turns).
+func TestAgyOfflineModelRefusalIsANetworkError(t *testing.T) {
+	// Like agy's own outcome, a refused model switch maps to model_not_found.
+	SetLaunch("agy", func(LaunchRequest) (*LaunchSpec, error) {
+		return &LaunchSpec{Env: []string{"GEMINI_API_KEY=test-only"}, AutoApprove: true, QuestionIDPrefix: "interaction_", NoSessionMCP: true, Outcome: modelRefusalOutcome{}}, nil
+	})
+	t.Cleanup(func() { SetLaunch("agy", nil) })
+	workdir, owner := t.TempDir(), "chat-agy-offline"
+	peer := installReplay(t, "agy_offline_model", workdir)
+	_, err := Generate(context.Background(), "agy", "gemini-4-pro-high", human("hello"), agyCall(owner, workdir, ""))
+	if llmerrors.KindOf(err) != llmerrors.KindNetwork || !llmerrors.IsRetryable(err) {
+		t.Fatalf("err = %v (kind %s), want a retryable network error", err, llmerrors.KindOf(err))
 	}
 	CloseAgentSession(owner, "agy")
 	peer.wait(t)
