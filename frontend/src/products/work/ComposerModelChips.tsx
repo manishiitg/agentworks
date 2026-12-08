@@ -593,8 +593,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
 
       {/* Mobile Effort bottom sheet */}
       {mobileEffortOpen && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[100] flex flex-col justify-end bg-foreground/30 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label="Reasoning effort" onClick={() => setMobileEffortOpen(false)}>
-          <div data-testid="mobile-effort-sheet" className="max-h-[75dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
+        <div data-mobile-sheet="" className="fixed inset-0 z-[100] flex flex-col justify-end bg-overlay/60 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label="Reasoning effort" onClick={() => setMobileEffortOpen(false)}>
+          <div data-testid="mobile-effort-sheet" className="max-h-[75dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
             <div className="flex items-center justify-between border-b border-border px-3.5 py-2.5">
               <span className="text-sm font-semibold text-foreground">Reasoning effort</span>
               <button type="button" aria-label="Close" onClick={() => setMobileEffortOpen(false)} className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
@@ -617,8 +617,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
 
       {/* Mobile Model / CLI / Account bottom sheet */}
       {menuOpen && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[100] flex flex-col justify-end bg-foreground/30 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label={mobileSheetTitle} onClick={() => onMenuOpen(false)}>
-          <div data-testid={TID.MODEL_SETUP_MENU} className="max-h-[82dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
+        <div data-mobile-sheet="" className="fixed inset-0 z-[100] flex flex-col justify-end bg-overlay/60 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label={mobileSheetTitle} onClick={() => onMenuOpen(false)}>
+          <div data-testid={TID.MODEL_SETUP_MENU} className="max-h-[82dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
             <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
               {pendingSwitch ? (
                 <button type="button" onClick={() => setPendingSwitch(null)} className="inline-flex items-center gap-1 rounded-md py-0.5 pr-2 text-sm font-semibold text-foreground hover:bg-muted">

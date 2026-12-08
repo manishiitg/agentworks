@@ -86,8 +86,8 @@ export function ComposerActionsMenu({ uploading, onAttach, commands, sendOptions
         {uploading ? <LoadingIndicator className="h-4 w-4" aria-hidden="true" /> : <Plus className="h-4 w-4" aria-hidden="true" />}
       </button>
       {open && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[100] flex flex-col justify-end bg-foreground/30 backdrop-blur-[1px]" role="dialog" aria-modal="true" aria-label={subView === 'commands' ? 'Slash commands' : 'Actions'} onClick={() => setSheetOpen(false)}>
-          <div data-theme-surface="menu" data-testid="mobile-composer-actions-sheet" className="max-h-[80dvh] w-full overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(0.75rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
+        <div data-mobile-sheet="" className="fixed inset-0 z-[100] flex flex-col justify-end bg-overlay/60 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label={subView === 'commands' ? 'Slash commands' : 'Actions'} onClick={() => setSheetOpen(false)}>
+          <div data-theme-surface="menu" data-testid="mobile-composer-actions-sheet" className="max-h-[80dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>
             <div className="flex items-center justify-between gap-2 border-b border-border px-3.5 py-2.5">
               {subView === 'commands' ? (
                 <button type="button" data-testid="mobile-slash-commands-back" onClick={() => setSubView('main')} className="inline-flex items-center gap-1 rounded-md py-0.5 pr-2 text-sm font-semibold text-foreground hover:bg-muted">

@@ -7,14 +7,14 @@
   box-sizing: border-box;
 }
 
-:where([class~="fixed"][class~="inset-0"]:not([data-theme-video])) > * {
+:where([class~="fixed"][class~="inset-0"]:not([data-theme-video]):not([data-mobile-sheet])) > * {
   min-width: 0;
   max-width: min(100%, calc(100vw - 1rem));
   max-height: calc(100dvh - 1rem);
 }
 
 @media (min-width: 640px) {
-  :where([class~="fixed"][class~="inset-0"]:not([data-theme-video])) > * {
+  :where([class~="fixed"][class~="inset-0"]:not([data-theme-video]):not([data-mobile-sheet])) > * {
     max-width: min(100%, calc(100vw - 2rem));
     max-height: calc(100dvh - 2rem);
   }
