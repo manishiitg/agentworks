@@ -271,3 +271,25 @@ func TestDashboardShareRequiresMainOwnerNotCoOwner(t *testing.T) {
 		t.Fatalf("owner remove co-owner: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// A project only on the Mac app (no online copy, no Team) shares nothing: its link stays local (owner, 8 Dec).
+func TestDashboardShareMacOnlyProjectStaysLocal(t *testing.T) {
+	f := newExternalToolsFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["agentworks"]}]}`)
+	raw, _ := json.Marshal(WorkflowManifest{ID: "invoices", Label: "Invoices", CreatedBy: "owner", Access: &WorkflowAccess{Owners: []string{"owner"}}})
+	f.write(t, "Workflow/invoices/workflow.json", string(raw))
+	claims := &UserClaims{UserID: "owner", Username: "owner"}
+	post := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", body, claims, nil))
+		return w
+	}
+	state := externalTestBody(t, post(`{"workspace":"Workflow/invoices","action":"share_status"}`), 200)
+	if state["local_only"] != true || state["can_share"] != false || state["choices"] != nil {
+		t.Fatalf("a Mac-only project must offer no sharing: %v", state)
+	}
+	if w := post(`{"workspace":"Workflow/invoices","action":"share","access":"company"}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "mac_only") {
+		t.Fatalf("sharing a Mac-only project must be refused: %d %s", w.Code, w.Body.String())
+	}
+}
