@@ -1115,6 +1115,9 @@ const TurnFailureMessage: React.FC<{ sessionId: string; eventId: string; failure
     )
   }
   const hardError = !failure.retryable && failure.code !== 'delivery_uncertain'
+  // Retry is on every failed reply (owner 8 Dec: a dropped connection came back as "model not available"), except
+  // when it isn't known whether the message arrived: sending it again could run it twice.
+  const canRetry = Boolean(onRetry) && failure.code !== 'delivery_uncertain'
   return (
     <article data-testid={TID.CHAT_ERROR_CARD} data-kind={failure.code} className="my-2 rounded-lg border border-border/70 bg-muted/30 px-3 py-2">
       <div className="flex items-start gap-2.5">
@@ -1127,9 +1130,9 @@ const TurnFailureMessage: React.FC<{ sessionId: string; eventId: string; failure
           </div>
           {failure.code === 'quota_exhausted' && <UsageLimitRecoveryNotice sessionId={sessionId} eventId={eventId} />}
           {failure.code === 'model_capacity' && <CapacityHandoffNotice sessionId={sessionId} eventId={eventId} />}
-          {(failure.actionUrl || (failure.retryable && onRetry) || failure.technicalDetails) && (
+          {(failure.actionUrl || canRetry || failure.technicalDetails) && (
             <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              {failure.retryable && onRetry && (
+              {canRetry && onRetry && (
                 <button
                   type="button"
                   disabled={retrying}
