@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -80,21 +81,29 @@ func oauthStatePendingHere(state string) bool {
 }
 
 // forwardSSHOAuthReturn hands a provider's return to the SSH machine that started the sign-in and
-// shows its page. It reports false when the return belongs to this installation.
+// shows its page. It reports false when the return belongs to this installation. The machine is found by
+// its binding cookie, or, for sign-ins that set none (Slack as me, links an agent gives in chat), by asking
+// each connected machine whether the state is its own.
 func forwardSSHOAuthReturn(w http.ResponseWriter, r *http.Request, state string) bool {
-	ck, err := r.Cookie(oauthBindCookieName)
-	if err != nil {
+	if state == "" || oauthStatePendingHere(state) {
 		return false
 	}
-	sshOAuthReturns.Lock()
-	ret, ok := sshOAuthReturns.m[ck.Value]
-	sshOAuthReturns.Unlock()
-	if !ok || oauthStatePendingHere(state) {
-		return false
+	var ret sshOAuthReturn
+	matched, bindCookie := false, ""
+	if ck, err := r.Cookie(oauthBindCookieName); err == nil {
+		sshOAuthReturns.Lock()
+		ret, matched = sshOAuthReturns.m[ck.Value]
+		delete(sshOAuthReturns.m, ck.Value)
+		sshOAuthReturns.Unlock()
+		if matched {
+			bindCookie = ck.Value
+		}
 	}
-	sshOAuthReturns.Lock()
-	delete(sshOAuthReturns.m, ck.Value)
-	sshOAuthReturns.Unlock()
+	if !matched {
+		if ret, matched = sshOAuthReturnByState(r.Context(), state); !matched {
+			return false
+		}
+	}
 	if time.Since(ret.created) > oauthReturnTTL {
 		log.Printf("[SSH_OAUTH] event=return_refused connection=%s reason=expired", ret.connID)
 		writeOAuthPage(w, http.StatusBadRequest, "Sign-in expired", "Close this window and try again from the app.")
@@ -119,7 +128,9 @@ func forwardSSHOAuthReturn(w http.ResponseWriter, r *http.Request, state string)
 		writeOAuthPage(w, http.StatusBadGateway, "Sign-in could not finish", "Close this window and try again from the app.")
 		return true
 	}
-	req.Header.Set("Cookie", (&http.Cookie{Name: oauthBindCookieName, Value: ck.Value}).String())
+	if bindCookie != "" {
+		req.Header.Set("Cookie", (&http.Cookie{Name: oauthBindCookieName, Value: bindCookie}).String())
+	}
 	normal, _ := desktopProxyTransports()
 	client := &http.Client{Transport: normal, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
@@ -136,4 +147,43 @@ func forwardSSHOAuthReturn(w http.ResponseWriter, r *http.Request, state string)
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, io.LimitReader(resp.Body, 1<<20))
 	return true
+}
+
+// sshOAuthReturnByState asks each connected SSH machine whether it started the sign-in with this state.
+func sshOAuthReturnByState(ctx context.Context, state string) (sshOAuthReturn, bool) {
+	online := sshTunnels.Online()
+	for _, t := range online {
+		askCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		pending := sshMachineHasOAuthState(askCtx, t, state)
+		cancel()
+		if pending {
+			log.Printf("[SSH_OAUTH] event=return_matched_by_state connection=%s machines_asked=%d", t.id, len(online))
+			return sshOAuthReturn{owner: t.owner, connID: t.id, created: time.Now()}, true
+		}
+	}
+	if len(online) > 0 {
+		log.Printf("[SSH_OAUTH] event=return_not_matched machines_asked=%d reason=no_machine_started_it", len(online))
+	}
+	return sshOAuthReturn{}, false
+}
+
+func sshMachineHasOAuthState(ctx context.Context, t sshOnlineTunnel, state string) bool {
+	cfg := t.cfg
+	c := desktopConnection{ID: t.id, Kind: desktopConnectionKindSSH, SSH: &cfg}
+	resp, err := crewTeamRemoteDo(ctx, t.owner, c, http.MethodGet, "/api/oauth/pending?state="+url.QueryEscape(state), "application/json", nil)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Pending bool `json:"pending"`
+	}
+	return resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out) == nil && out.Pending
+}
+
+// handleOAuthPending answers GET /api/oauth/pending?state=: whether this installation started that sign-in. The
+// Mac that added this machine asks it to route a provider's return here (signed in, so only the owner's Mac asks).
+func handleOAuthPending(w http.ResponseWriter, r *http.Request) {
+	state := r.URL.Query().Get("state")
+	writeAgentProfileJSON(w, http.StatusOK, map[string]bool{"pending": state != "" && len(state) <= 512 && oauthStatePendingHere(state)})
 }

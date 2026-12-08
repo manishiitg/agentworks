@@ -355,6 +355,28 @@ func (m *sshTunnelManager) RefreshToken(ctx context.Context, connID string) (str
 	return token, user, nil
 }
 
+type sshOnlineTunnel struct {
+	owner, id string
+	cfg       desktopSSHConfig
+}
+
+// Online lists the tunnels that are up, with the person who owns each.
+func (m *sshTunnelManager) Online() []sshOnlineTunnel {
+	m.mu.Lock()
+	entries := make([]*sshTunnelEntry, 0, len(m.entries))
+	for _, e := range m.entries {
+		entries = append(entries, e)
+	}
+	m.mu.Unlock()
+	out := []sshOnlineTunnel{}
+	for _, e := range entries {
+		if e.activeSocket() != "" {
+			out = append(out, sshOnlineTunnel{owner: e.owner, id: e.id, cfg: e.cfg})
+		}
+	}
+	return out
+}
+
 func (m *sshTunnelManager) Status(connID string) (string, string) {
 	m.mu.Lock()
 	entry := m.entries[connID]
