@@ -5,7 +5,7 @@ import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { formatTokens } from '../../utils/formatTokens'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { ArrowRight, BarChart3, Check, ChevronDown, ChevronRight, Laptop, LogIn, Server, Settings2, Terminal, X } from 'lucide-react'
+import { ArrowRight, BarChart3, Check, ChevronDown, ChevronRight, Laptop, LogIn, Plus, Server, Settings2, Terminal } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { agentApi } from '../../services/api'
 import { llmConfigService } from '../../services/llm-config-api'
@@ -26,8 +26,7 @@ import { openChatContextPanelEvent } from '../../components/workspace/ChatContex
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
-import ModalPortal from '../../components/ui/ModalPortal'
-import { MachineAITools } from './MachineAITools'
+import { MachineAIAccountsModal } from './MachineAITools'
 import { TID } from '../../testids'
 
 const chipClass = 'inline-flex max-w-40 items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[state=open]:bg-muted'
@@ -177,7 +176,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   // A project on an SSH machine: its chats run there, so the tools, accounts and models are the machine's (#6345).
   const sshConnectionId = serverConnection ? undefined : remoteProjectConnection(projectId)
   const sshMachine = useConnectedWorkStore(state => sshConnectionId ? state.connections.find(entry => entry.id === sshConnectionId && entry.kind === 'ssh') : undefined)
-  const [machineSetupOpen, setMachineSetupOpen] = useState(false)
+  const [machineAccountsModal, setMachineAccountsModal] = useState<{ addProvider?: string } | null>(null)
   const sourceConnection = serverConnection || (sshMachine ? sshMachine.id : undefined)
   const effectiveWorkspacePath = sourceConnection ? '' : workspacePath
   const key = meta?.agentProfileConversationKey
@@ -233,10 +232,14 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       }).catch(() => undefined)
     }
   }
-  const closeMachineSetup = () => {
-    setMachineSetupOpen(false)
+  const refreshMachineSources = () => {
     void sources.refresh()
     void queryClient.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })
+  }
+  const openMachineAccounts = (addProvider?: string) => setMachineAccountsModal({ addProvider })
+  const closeMachineAccounts = () => {
+    setMachineAccountsModal(null)
+    refreshMachineSources()
   }
   const onMenuOpen = (open: boolean) => {
     setMenuOpen(open)
@@ -348,8 +351,11 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     } else switchTo(pending.option, pending.modelId, pending.connectionId)
   }
   const pickEffort = (effort: string) => void save(selectedOption, currentModel, effort)
-  // Accounts and providers live in the Providers dialog; this chat's model is chosen right here.
-  const openModels = () => useCommandDialogStore.getState().openDialog('models')
+  // Accounts and providers live in the Providers dialog (or the SSH machine's own accounts dialog); this chat's model is chosen right here.
+  const openModels = () => {
+    if (sshMachine) { afterClose.current = () => openMachineAccounts(); return }
+    useCommandDialogStore.getState().openDialog('models')
+  }
   const openUsage = () => window.dispatchEvent(new CustomEvent('agentworks:open-chat-usage', { detail: { projectId } }))
   // Cursor and Antigravity list every variant of a model as its own entry; show them the way the Models page does:
   // by company, one row per model, variants as chips, older versions folded away.
@@ -360,7 +366,11 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   // This chat's account, one row in the menu: which account it uses and where that login works (PLAT-856-441).
   const currentAccounts = cliGroups.find(group => group.option.id === selectedOption.id)?.accounts || []
   const inUseAccountChoice = currentAccounts.find(account => account.id === currentAccountId)
-  const accountChoiceLabel = (account: (typeof currentAccounts)[number]) => account.via_connection ? account.display_name.replace(/ \(yours, Mac \+ online\)$/, '') : sshMachine && accountRelation(account) === 'server' ? sshMachine.name : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)
+  const accountChoiceLabel = (account: (typeof currentAccounts)[number]) => account.via_connection
+    ? account.display_name.replace(/ \(yours, Mac \+ online\)$/, '')
+    : sshMachine
+      ? (accountRelation(account) === 'server' ? sshMachine.name : account.display_name)
+      : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)
   const accountReach = (account: (typeof currentAccounts)[number]) => account.own_on_server || account.auth_method === 'server_login' ? `${machine.shortName} + online` : ''
   const subRow = (title: string, value: string, testId?: string) => <Menu.SubTrigger data-testid={testId} className={rowClass}>
     <span className="flex-1">{title}</span>
@@ -404,7 +414,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     || pendingModelID || 'Default model'
   const pendingAccount = sources.accounts?.find(account => account.id === (destinationConnection || currentAccountId))
   const pendingAccountLabel = pendingAccount ? pendingAccount.via_connection ? pendingAccount.display_name
-    : sshMachine && accountRelation(pendingAccount) === 'server' ? sshMachine.name
+    : sshMachine ? (accountRelation(pendingAccount) === 'server' ? sshMachine.name : pendingAccount.display_name)
     : onThisMac && accountRelation(pendingAccount) === 'server' ? machine.ThisComputer : accountOptionLabel(pendingAccount) : ''
   const destinationModels = destination.selectableModels
   const destinationLevels = destination.levelsForModel(pendingModelID, pendingSwitch?.option)
@@ -441,7 +451,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
           return <option key={group.option.id} value={group.option.id}>{isProviderMissing(group.option.provider) ? `${name} (not installed)` : name}</option>
         })}</select></label>
         <label className={fieldClass}><span className="text-muted-foreground">Account</span><select data-testid={TID.MODEL_SWITCH_ACCOUNT} name="model-switch-account" aria-label="Account" className={selectClass} value={destinationConnection} onChange={event => stageDestination(pendingSwitch.option, event.target.value)}>
-          {cliGroups.find(group => group.option.id === pendingSwitch.option.id)?.accounts.map(account => <option key={account.id} value={account.id}>{accountOptionLabel(account)}</option>)}
+          {cliGroups.find(group => group.option.id === pendingSwitch.option.id)?.accounts.map(account => <option key={account.id} value={account.id}>{accountChoiceLabel(account)}</option>)}
         </select></label>
         <label className={fieldClass}><span className="text-muted-foreground">Model</span><select data-testid={TID.MODEL_SWITCH_MODEL} name="model-switch-model" aria-label="Model" className={selectClass} value={destination.accountModelsLoading ? '' : destinationReady ? pendingModelID : ''} disabled={destination.accountModelsLoading || destination.accountSelectionDisabled || !destinationModels.length} onChange={event => setPendingSwitch({ ...pendingSwitch, modelId: event.target.value, effort: undefined })}>
           {destination.accountModelsLoading ? <option value="">Loading models…</option> : !destinationReady && <option value="">Choose a model</option>}
@@ -454,8 +464,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         </select></label>}
         {destination.accountModelsError && <div className="px-2.5 py-2 text-xs text-muted-foreground">
           <p>{destination.accountModelsError}</p>
-          {destination.runtimeUnavailable && <button type="button" className="mt-1.5 inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-2 hover:opacity-80" onClick={() => { setPendingSwitch(null); setMenuOpen(false); openWorkspaceSettings('providers') }}>
-            Open Settings → AI accounts
+          {destination.runtimeUnavailable && <button type="button" className="mt-1.5 inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-2 hover:opacity-80" onClick={() => { setPendingSwitch(null); setMenuOpen(false); if (sshMachine) openMachineAccounts(); else openWorkspaceSettings('providers') }}>
+            {sshMachine ? `AI accounts on ${sshMachine.name}` : 'Open Settings → AI accounts'}
           </button>}
         </div>}
       </div>}
@@ -485,13 +495,13 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
             </Menu.Item>
           })}
           <Menu.Item className="inline-flex cursor-pointer rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground outline-none hover:bg-muted"
-            onSelect={() => { afterClose.current = () => setMachineSetupOpen(true) }}>
-            AI tools
+            onSelect={() => { afterClose.current = () => openMachineAccounts() }}>
+            AI accounts
           </Menu.Item>
         </div>
       </> : <>
         <p className="mt-0.5 text-muted-foreground">Chats here run on the machine, so they need an AI tool installed there.</p>
-        <Menu.Item className="mt-1.5 inline-flex cursor-pointer rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground outline-none" onSelect={() => { afterClose.current = () => setMachineSetupOpen(true) }}>
+        <Menu.Item className="mt-1.5 inline-flex cursor-pointer rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground outline-none" onSelect={() => { afterClose.current = () => openMachineAccounts() }}>
           Set up AI on {sshMachine.name}
         </Menu.Item>
       </>}
@@ -517,9 +527,9 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
           {group.current && runtimeUnavailable && accountModelsError && <>
             {separator}
             <p className="px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">{accountModelsError}</p>
-            <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openWorkspaceSettings('providers') }}>
-              <Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate">Open Settings → AI accounts</span>
+            <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => { if (sshMachine) openMachineAccounts(); else openWorkspaceSettings('providers') } }}>
+              {sshMachine ? <Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /> : <Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />}
+              <span className="min-w-0 flex-1 truncate">{sshMachine ? `AI accounts on ${sshMachine.name}` : 'Open Settings → AI accounts'}</span>
             </Menu.Item>
           </>}
           {group.current && keyService && <>
@@ -549,15 +559,19 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
               const current = option.id === selectedOption.id && account.id === currentAccountId
               return <Menu.Item key={account.id} data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={current ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(option, undefined, account.id)) event.preventDefault() }}>
                 {account.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
-                <span className="min-w-0 flex-1 truncate">{account.via_connection ? account.display_name : sshMachine && accountRelation(account) === 'server' ? sshMachine.name : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
+                <span className="min-w-0 flex-1 truncate">{account.via_connection ? account.display_name : sshMachine ? (accountRelation(account) === 'server' ? sshMachine.name : account.display_name) : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
                 {current && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
               </Menu.Item>
             })}
             {accounts.length === 0 && <Menu.Item disabled className={rowClass}>{sources.accounts === null ? 'Loading accounts…' : NO_LONGER_AVAILABLE}</Menu.Item>}
-            {separator}<Menu.Item className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">All models & accounts…</span></Menu.Item>
+            {separator}{sshMachine
+              ? <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts(option.provider) }}><Plus className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">Add account on {sshMachine.name}</span></Menu.Item>
+              : <Menu.Item className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">All models & accounts…</span></Menu.Item>}
           </Menu.SubContent></Menu.Portal>
         </Menu.Sub>)}
-        {separator}<Menu.Item className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">All models & accounts…</span></Menu.Item>
+        {separator}{sshMachine
+          ? <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts() }}><Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">AI accounts on {sshMachine.name}</span></Menu.Item>
+          : <Menu.Item className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">All models & accounts…</span></Menu.Item>}
       </Menu.SubContent></Menu.Portal>
     </Menu.Sub>
     {currentAccounts.length > 0 && <Menu.Sub>
@@ -572,10 +586,19 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
             {account.id === currentAccountId && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
           </Menu.Item>
         })}
-        {separator}<Menu.Item className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">All models & accounts…</span></Menu.Item>
-        {actions && <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openWorkspaceSettings('providers') }}>
-          <LogIn className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />AI accounts / Sign in
-        </Menu.Item>}
+        {separator}{sshMachine ? <>
+          <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts(selectedOption.provider) }}>
+            <Plus className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">Add account on {sshMachine.name}</span>
+          </Menu.Item>
+          <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts() }}>
+            <Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">AI accounts on {sshMachine.name}</span>
+          </Menu.Item>
+        </> : <>
+          <Menu.Item className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">All models & accounts…</span></Menu.Item>
+          {actions && <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openWorkspaceSettings('providers') }}>
+            <LogIn className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />AI accounts / Sign in
+          </Menu.Item>}
+        </>}
       </Menu.SubContent></Menu.Portal>
     </Menu.Sub>}
     {companyServer || serverConnection
@@ -584,26 +607,24 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         || (meta?.agentProfileChatProvider === selectedOption.provider ? meta?.agentProfileChatConnectionID : undefined), selectedOption.provider)} />}
     <ComposerDisplayMenu busy={busy} />
     {separator}
-    {actions && <ComposerActionItems {...actions} attachOnBar showAccountLink={currentAccounts.length === 0} deferAction={action => { afterClose.current = action }} />}
+    {actions && <ComposerActionItems {...actions} attachOnBar showAccountLink={currentAccounts.length === 0} onOpenAccounts={sshMachine ? () => openMachineAccounts() : undefined} deferAction={action => { afterClose.current = action }} />}
     {!sessionId && <Menu.Item className={rowClass} onSelect={openUsage}><BarChart3 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Usage history</Menu.Item>}
-    {sshMachine && <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => setMachineSetupOpen(true) }}><Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">AI tools on {sshMachine.name}</span></Menu.Item>}
-    <Menu.Item data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Models & accounts</Menu.Item>
+    {sshMachine
+      ? <Menu.Item data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts() }}><Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">AI accounts on {sshMachine.name}</span></Menu.Item>
+      : <Menu.Item data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Models & accounts</Menu.Item>}
     </div>}
   </Chip>{effortChip}{queuedSwitch && queuedSwitch.stage !== 'failed' && <span data-testid={TID.MODEL_SWITCH_QUEUED} className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title={queuedSwitch.compact ? 'The chat is summarized first, then the model changes.' : 'The model changes when the current reply finishes.'}>
     <span className="truncate">{queuedSwitch.stage === 'compacting' ? `Summarizing → ${queuedSwitch.label}` : `→ ${queuedSwitch.label} after this reply`}</span>
     {queuedSwitch.stage === 'waiting' && <button type="button" className="rounded px-1 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void changeChatContext(sessionId, { action: 'cancel_switch' })}>Cancel</button>}
   </span>}
-  {machineSetupOpen && sshMachine && <ModalPortal>
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget) closeMachineSetup() }}>
-      <div role="dialog" aria-label={`AI on ${sshMachine.name}`} className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-xl">
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1"><h2 className="text-base font-semibold">AI on {sshMachine.name}</h2><p className="text-xs text-muted-foreground">Chats in this project run on this machine.</p></div>
-          <button type="button" aria-label="Close" onClick={closeMachineSetup} className="rounded-md p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
-        </div>
-        <MachineAITools server={sshMachine} />
-      </div>
-    </div>
-  </ModalPortal>}</>
+  {machineAccountsModal && sshMachine && (
+    <MachineAIAccountsModal
+      server={sshMachine}
+      initialAddProvider={machineAccountsModal.addProvider}
+      onClose={closeMachineAccounts}
+      onChanged={refreshMachineSources}
+    />
+  )}</>
 }
 
 /** "Gemini 4 Neon (High)" and "Gemini 4 Neon (Low)" go in one "Gemini 4 Neon" group, so a long account list

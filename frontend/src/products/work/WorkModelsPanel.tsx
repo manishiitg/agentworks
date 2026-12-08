@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react'
-import { BrainCircuit, ChevronDown, Cpu, KeyRound } from 'lucide-react'
+import { BrainCircuit, ChevronDown, Cpu, KeyRound, Terminal } from 'lucide-react'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { TierModelSelector } from '../../components/ui/TierModelSelector'
 import { AccountModelPicker } from '../../components/ui/AccountModelPicker'
@@ -25,6 +25,9 @@ import { allowedModelOrFirst } from '../../utils/allowedModels'
 import { ACCOUNT_LISTED_PROVIDERS, ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
 import { SharedTokenUsageNotice } from '../../components/providers/SharedTokenUsageNotice'
 import { sharedAccountProvider } from '../../utils/tokenLimits'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { MachineAIAccountsModal } from './MachineAITools'
 
 export function WorkModelsPanel({
   tabId,
@@ -57,6 +60,9 @@ export function WorkModelsPanel({
   const effectiveAccountProduct = accountProduct ?? effectiveProfileId
   const tab = useChatStore(state => state.chatTabs[tabId])
   const projectId = projectIdProp || tab?.metadata?.agentProfileProjectId
+  const sshConnectionId = projectId ? remoteProjectConnection(projectId) : undefined
+  const sshMachine = useConnectedWorkStore(state => sshConnectionId ? state.connections.find(entry => entry.id === sshConnectionId && entry.kind === 'ssh') : undefined)
+  const [machineAccountsOpen, setMachineAccountsOpen] = useState(false)
   const initialModelTarget = tab?.metadata?.agentProfileConversationKey
   const supportsChatModels = isProjectProductId(effectiveProfileId) && Boolean(projectId)
   const [chatModels, setChatModels] = useState<AgentProfileChatModel[]>([])
@@ -92,7 +98,7 @@ export function WorkModelsPanel({
       const models = await agentApi.setAgentProfileChatModel(effectiveProfileId, projectId, {
         conversation_key: modelTarget, engine: selection?.engine || '', model_id: selection?.modelId,
         reasoning_effort: selection?.reasoningEffort, connection_id: selection?.connectionId,
-      })
+      }, sshMachine?.id)
       setChatModels(models)
       await queryClient.invalidateQueries({ queryKey: workChatModelsQueryKey(effectiveProfileId, projectId) })
     } catch (cause) {
@@ -104,7 +110,8 @@ export function WorkModelsPanel({
   const activeRuntime = useChatStore(state => tab?.sessionId
     ? state.activeSessionsCache.find(session => session.session_id === tab.sessionId)?.runtime
     : undefined)
-  const sources = useWorkModelSources({ profileId: effectiveProfileId, profileVersion: effectiveProfileVersion, accountProduct: effectiveAccountProduct, workspacePath })
+  const effectiveWorkspacePath = sshMachine ? '' : workspacePath
+  const sources = useWorkModelSources({ profileId: effectiveProfileId, profileVersion: effectiveProfileVersion, accountProduct: effectiveAccountProduct, workspacePath: effectiveWorkspacePath, connection: sshMachine?.id })
   const { options, accounts, providerManifest, refresh: refreshSources } = sources
   const [refreshing, setRefreshing] = useState(false)
   const [modelPickerOpen, setModelPickerOpen] = useState(false)
@@ -146,7 +153,7 @@ export function WorkModelsPanel({
   const {
     workProviderIds, inUseAccount, keyService, accountModels, accountModelsError, accountSelectionDisabled,
     defaultForOption, selectedAllowedModels, selectableModels, levelsForModel, effortForModel, effortForPick,
-  } = useWorkModelChoices(sources, { selectedOption, selectedConnectionId, inUseConnectionId, workspacePath, accountProduct: effectiveAccountProduct })
+  } = useWorkModelChoices(sources, { selectedOption, selectedConnectionId, inUseConnectionId, workspacePath: effectiveWorkspacePath, accountProduct: effectiveAccountProduct, connection: sshMachine?.id })
   const [keyBrowserOpen, setKeyBrowserOpen] = useState(false)
   const [keyPicksDraft, setKeyPicksDraft] = useState<string[] | null>(null)
   const [keySetupOpen, setKeySetupOpen] = useState(false)
@@ -360,8 +367,23 @@ export function WorkModelsPanel({
         )}
         <ProviderChangeNotice turnRunning={Boolean(tab?.isStreaming)} runningProvider={activeRuntime?.provider} selectedProvider={selectedOption?.provider} />
         </fieldset>
-        {/* Accounts and keys for every program live in Settings; the chat's model menu stays about this chat. */}
-        <button type="button" onClick={() => openWorkspaceSettings('providers')} className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"><Cpu className="h-3.5 w-3.5" aria-hidden="true" />AI models &amp; accounts</button>
+        {/* Accounts and keys for every program live in Settings (or the SSH machine's own dialog); the chat's model menu stays about this chat. */}
+        {sshMachine ? (
+          <>
+            <button type="button" onClick={() => setMachineAccountsOpen(true)} className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline">
+              <Terminal className="h-3.5 w-3.5" aria-hidden="true" />AI accounts on {sshMachine.name}
+            </button>
+            {machineAccountsOpen && (
+              <MachineAIAccountsModal
+                server={sshMachine}
+                onClose={() => { setMachineAccountsOpen(false); void refresh() }}
+                onChanged={() => { void refresh() }}
+              />
+            )}
+          </>
+        ) : (
+          <button type="button" onClick={() => openWorkspaceSettings('providers')} className="mt-4 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"><Cpu className="h-3.5 w-3.5" aria-hidden="true" />AI models &amp; accounts</button>
+        )}
     </>
   )
 
