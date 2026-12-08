@@ -97,19 +97,23 @@ func (api *StreamingAPI) failPendingChatUpload(key pendingChatUploadKey) {
 // send-while-uploading plans to an admitted, saved conversation, not a label.
 func (api *StreamingAPI) admitPendingChatUpload(w http.ResponseWriter, r *http.Request, project, conversation, session string) bool {
 	if conversation == "" || session == "" || crewResourceProjectID(conversation) != project {
+		log.Printf("[CHAT_ATTACHMENTS] action=admit_refused project=%q conversation=%q session=%q reason=invalid_scope", project, conversation, session)
 		writeAgentProfileError(w, 400, "Open this project chat, then attach the file again.")
 		return false
 	}
 	user, slot, ok := api.agentProfileConversationSlot(w, r, conversation)
 	if !ok {
+		log.Printf("[CHAT_ATTACHMENTS] action=admit_refused project=%q conversation=%q session=%q reason=slot_denied", project, conversation, session)
 		return false
 	}
 	if slot.binding.ResourceID != project {
+		log.Printf("[CHAT_ATTACHMENTS] action=admit_refused caller=%q project=%q conversation=%q session=%q bound_project=%q reason=project_mismatch", user, project, conversation, session, slot.binding.ResourceID)
 		writeAgentProfileError(w, 403, "Attach files in their own project chat.")
 		return false
 	}
 	current, has, previous, err := defaultProductConversationRegistryStore().history(r.Context(), user, slot.profile, slot.binding)
 	if err != nil {
+		log.Printf("[CHAT_ATTACHMENTS] action=admit_refused caller=%q project=%q conversation=%q session=%q reason=store_unavailable", user, project, conversation, session)
 		writeAgentProfileError(w, 503, "Chat attachments are unavailable. Try again.")
 		return false
 	}
@@ -120,6 +124,7 @@ func (api *StreamingAPI) admitPendingChatUpload(w http.ResponseWriter, r *http.R
 		}
 	}
 	if !found {
+		log.Printf("[CHAT_ATTACHMENTS] action=admit_refused caller=%q project=%q conversation=%q session=%q has_current=%t reason=session_not_found", user, project, conversation, session, has)
 		writeAgentProfileError(w, 403, "Open this chat again before attaching files.")
 		return false
 	}

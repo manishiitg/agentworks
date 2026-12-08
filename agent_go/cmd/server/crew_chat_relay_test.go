@@ -165,6 +165,27 @@ func checkCrewChatRelayOwnerBoundary(t *testing.T, api *StreamingAPI, project, p
 		if got := api.runDesktopCrewChat(t.Context(), "local-id", pair, crewChatCall{ID: "bad-tab", Operation: "resolve", Tab: "../x", Name: "x"}); got.Status != 400 {
 			t.Fatalf("a tab id with path characters was accepted: %d", got.Status)
 		}
+		// #6445: upload over the Mac relay saves into the local project's uploads/ folder and returns its workspace filepath.
+		imgBytes := []byte("fake-png-bytes")
+		uploaded := api.runDesktopCrewChat(t.Context(), "local-id", pair, crewChatCall{
+			ID:             "tab-upload",
+			Operation:      "upload",
+			ConversationID: tab.ConversationID,
+			Tab:            "a1b2c3d4",
+			PairAttachments: []crewPairAttachment{{
+				FileName:   "IMG_1069.png",
+				FileBase64: base64.StdEncoding.EncodeToString(imgBytes),
+			}},
+		})
+		var upReply struct {
+			Filepath string `json:"filepath"`
+		}
+		if uploaded.Status != http.StatusOK || json.Unmarshal(uploaded.Body, &upReply) != nil || !strings.Contains(upReply.Filepath, "/uploads/") || !strings.HasSuffix(upReply.Filepath, "-IMG_1069.png") {
+			t.Fatalf("local relay upload = %d %s", uploaded.Status, uploaded.Body)
+		}
+		if got := api.runDesktopCrewChat(t.Context(), "local-id", pair, crewChatCall{ID: "empty-upload", Operation: "upload", ConversationID: tab.ConversationID, Tab: "a1b2c3d4"}); got.Status != http.StatusBadRequest {
+			t.Fatalf("empty relay upload must return 400: %d %s", got.Status, got.Body)
+		}
 	})
 	t.Run("main website chat routes locally but other callers do not", func(t *testing.T) {
 		t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
@@ -482,6 +503,30 @@ func TestDesktopCrewStatusReadsOnlyCurrentOwnedRecords(t *testing.T) {
 		tab := f.api.runDesktopCrewChat(ctx, "team", "pair", crewChatCall{Operation: "resolve", Tab: "abcdef12"})
 		if tab.Status != 200 {
 			t.Fatalf("owned tab requires Main: %d %s", tab.Status, tab.Body)
+		}
+		var resolvedTab AgentProfileConversationResponse
+		if err := json.Unmarshal(tab.Body, &resolvedTab); err != nil || resolvedTab.ConversationID == "" {
+			t.Fatalf("decode resolved tab: %v %s", err, tab.Body)
+		}
+		uploadRes := f.api.runDesktopCrewChat(ctx, "team", "pair", crewChatCall{
+			ID:             "tab-upload",
+			Operation:      "upload",
+			ConversationID: resolvedTab.ConversationID,
+			Tab:            "abcdef12",
+			PairAttachments: []crewPairAttachment{{
+				FileName:   "IMG_1069.png",
+				FileBase64: base64.StdEncoding.EncodeToString([]byte("png-data")),
+			}},
+		})
+		var uploaded struct {
+			Filepath string `json:"filepath"`
+		}
+		if uploadRes.Status != http.StatusOK || json.Unmarshal(uploadRes.Body, &uploaded) != nil || !strings.Contains(uploaded.Filepath, "/uploads/") || !strings.HasSuffix(uploaded.Filepath, "-IMG_1069.png") {
+			t.Fatalf("local relay upload: %d %s", uploadRes.Status, uploadRes.Body)
+		}
+		savedBytes, err := os.ReadFile(filepath.Join(f.docs, uploaded.Filepath))
+		if err != nil || string(savedBytes) != "png-data" {
+			t.Fatalf("saved local relay upload mismatch: err=%v got=%q", err, string(savedBytes))
 		}
 		denied := f.api.runDesktopCrewChat(ctx, "team", "foreign-pair", crewChatCall{Operation: "tabs"})
 		if denied.Status != 403 {

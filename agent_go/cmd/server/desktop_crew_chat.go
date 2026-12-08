@@ -363,6 +363,18 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 		}
 		body, _ = json.Marshal(AgentProfileChatRequest{Message: call.Message, DeliveryMode: apicontract.ChatDeliveryMode(call.DeliveryMode), RequestedSkillID: call.RequestedSkillID, PlanMode: call.PlanMode, PendingAttachments: call.PendingAttachments, ConversationKey: conversation.ConversationKey})
 		method, path, handler = http.MethodPost, "/api/agent-profiles/work/query", api.handleAgentProfileChatQuery
+	case "upload":
+		if len(call.PairAttachments) != 1 {
+			return fail(400, "Choose one file to attach.")
+		}
+		attachmentPaths, err := api.saveCrewPairAttachments(ctx, claims, project, conversation.WorkspacePath, call.PairAttachments)
+		if err != nil {
+			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=upload session=%s outcome=refused err=%q", project, conversation.SessionID, err.Error())
+			return fail(400, err.Error())
+		}
+		log.Printf("[CREW_CHAT_RELAY] local project=%s operation=upload session=%s path=%q status=200", project, conversation.SessionID, attachmentPaths[0])
+		data, _ := json.Marshal(map[string]any{"filepath": attachmentPaths[0]})
+		return crewChatResult{ID: call.ID, Status: http.StatusOK, Body: data}
 	case "skills":
 		query.Set("session_id", conversation.SessionID)
 		path, handler = "/api/skills/invocation", api.ownNativeSkillRoute(false, api.nativeSkillCatalogHandler)

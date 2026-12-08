@@ -387,6 +387,28 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         { tabId: 'tab-old', name: 'Older Builder', lastMessageAt: sixHoursAgo, sessionId: 'sess-old' },
       ],
     }
+    mocks.activeSessionsCache = [
+      {
+        session_id: 'sess-recent',
+        status: 'completed',
+        display_status: 'idle',
+        crew_project_id: 'proj-1',
+        title: 'Recent Builder',
+        last_activity: oneHourAgo,
+        last_line: 'Finished **`agy fixes`** on [#6403](https://example.com/issues/6403).',
+      } as ActiveSessionInfo,
+    ]
+    mocks.tabEvents = {
+      'sess-recent': [
+        { id: 'u-recent', type: 'user_message', timestamp: oneHourAgo, data: { data: { content: 'Run check' } } } as PollingEvent,
+        {
+          id: 'a-recent',
+          type: 'unified_completion',
+          timestamp: oneHourAgo,
+          data: { data: { final_result: 'Finished **`agy fixes`** on [#6403](https://example.com/issues/6403).' } },
+        } as PollingEvent,
+      ],
+    }
     mocks.getSessionEvents.mockResolvedValue({ events: [] })
 
     const host = document.createElement('div')
@@ -410,6 +432,11 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
       expect(section).toBeTruthy()
       expect(section!.textContent).toContain('Recent agents · 3h (1)')
       expect(section!.textContent).toContain('Recent Builder')
+      expect(section!.textContent).toContain('Finished agy fixes on #6403.')
+      expect(section!.textContent).not.toContain('**')
+      expect(section!.textContent).not.toContain('1 turn')
+      expect(section!.textContent).not.toContain('Mac')
+      expect(section!.querySelector('[aria-label="Recent"]')).toBeNull()
       expect(section!.textContent).not.toContain('Older Builder')
 
       const rowBtn = Array.from(section!.querySelectorAll('button')).find(b => b.textContent?.includes('Recent Builder'))

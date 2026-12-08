@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -14,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"github.com/manishiitg/coding-agent-loop/workspace/chunks"
@@ -366,5 +368,158 @@ func TestCrewChunkedUploadUsesTheSameChecksAndWriter(t *testing.T) {
 	stopCrewBotForTest(t, externalCommandCrewRoot)
 	if w := call(runner, http.MethodPost, "plan", plan, "application/json"); w.Code != http.StatusNotFound {
 		t.Fatalf("revoked plan: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// Regression for #6445: attaching photos/files from web or mobile into a Mac-relayed chat (paired-mac-...)
+// must authorize against the Mac pair, admit /uploads/plan without looking up a server-only session,
+// enforce the relay size bound, and relay the assembled file to the Mac's local uploads/ folder.
+func TestCrewChatUploadMacRelayed(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]},{"id":"other","role":"editor","products":["work"]}]}`)
+	shareCrewBotForTest(t, externalCommandCrewRoot, "other")
+
+	const project = "team"
+	const pair = "pair-mac-upload-test"
+	if err := crewroot.WriteSync(project, crewroot.SyncBinding{
+		PairID:        pair,
+		Side:          "server",
+		Editing:       "local",
+		PeerProjectID: "local-team",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	image, err := base64.StdEncoding.DecodeString("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aOS8AAAAASUVORK5CYII=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chunkBuf bytes.Buffer
+	file, err := chunks.Split(bytes.NewReader(image), int64(len(image)), false, func(id string, piece []byte) error {
+		return chunks.WriteFrame(&chunkBuf, id, piece)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	other := &UserClaims{UserID: "other", Username: "other"}
+	sessionID := crewChatSessionID(project, "conv-1")
+	convKey := project + codeChatSideMarker + "side1"
+
+	call := func(claims *UserClaims, method, step string, body []byte, contentType string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := adminRequest(method, "/api/agent-profiles/work/projects/"+project+"/uploads", "", claims, map[string]string{"id": "work", "project_id": project, "step": step})
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		r.Header.Set("Content-Type", contentType)
+		w := httptest.NewRecorder()
+		f.api.handleCrewChatUpload(w, r)
+		return w
+	}
+
+	// Plan must succeed for the owner's Mac-relayed side tab (not 403 "Open this chat again").
+	planBody, _ := json.Marshal(map[string]any{"file": file, "session_id": sessionID, "conversation_key": convKey})
+	if w := call(owner, http.MethodPost, "plan", planBody, "application/json"); w.Code != http.StatusOK {
+		t.Fatalf("mac plan = %d %s", w.Code, w.Body.String())
+	} else {
+		var reply struct {
+			Missing            []string `json:"missing"`
+			PendingAttachments bool     `json:"pending_attachments"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || len(reply.Missing) == 0 || reply.PendingAttachments {
+			t.Fatalf("unexpected mac plan reply: %s", w.Body.String())
+		}
+	}
+
+	// Refusals: wrong project session, non-website token, another user, oversized file.
+	wrongSessPlan, _ := json.Marshal(map[string]any{"file": file, "session_id": crewChatSessionID("other-project", "conv-1"), "conversation_key": convKey})
+	if w := call(owner, http.MethodPost, "plan", wrongSessPlan, "application/json"); w.Code != http.StatusForbidden {
+		t.Fatalf("wrong project session = %d %s", w.Code, w.Body.String())
+	}
+	tokenOwner := &UserClaims{UserID: "owner", Username: "owner", AccessToken: &accesstokens.Token{Scopes: []string{"crews:write"}, AllCrews: true}}
+	if w := call(tokenOwner, http.MethodPost, "plan", planBody, "application/json"); w.Code != http.StatusForbidden {
+		t.Fatalf("non-website token mac plan = %d %s", w.Code, w.Body.String())
+	}
+	if w := call(other, http.MethodPost, "plan", planBody, "application/json"); w.Code != http.StatusForbidden && w.Code != http.StatusNotFound {
+		t.Fatalf("non-owner mac plan = %d %s", w.Code, w.Body.String())
+	}
+	oversized, err := chunks.Split(bytes.NewReader(make([]byte, crewPairMaxAttachmentBytes+1)), int64(crewPairMaxAttachmentBytes+1), false, func(string, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	bigPlan, _ := json.Marshal(map[string]any{"file": oversized, "session_id": sessionID, "conversation_key": convKey})
+	if w := call(owner, http.MethodPost, "plan", bigPlan, "application/json"); w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized mac plan = %d %s", w.Code, w.Body.String())
+	}
+
+	// Upload chunks, then finish and verify relay command to the Mac.
+	if w := call(owner, http.MethodPut, "chunks", chunkBuf.Bytes(), "application/octet-stream"); w.Code != http.StatusOK {
+		t.Fatalf("chunks = %d %s", w.Code, w.Body.String())
+	}
+
+	commands := make(chan crewRelayMessage, 4)
+	sock, err := f.api.crewRelayRegister(t.Context(), owner, crewRelayMessage{Type: "hello", DeviceID: "mac", Crews: []crewRelayCrew{{Project: project, Pair: pair}}}, func(m crewRelayMessage) error { commands <- m; return nil }, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sock.unregister()
+
+	finishBody, _ := json.Marshal(map[string]any{"name": "IMG_1069.png", "file": file, "session_id": sessionID, "conversation_key": convKey})
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- call(owner, http.MethodPost, "", finishBody, "application/json")
+	}()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var cmd crewRelayMessage
+	select {
+	case cmd = <-commands:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for Mac upload command")
+	}
+	if cmd.Call == nil || cmd.Call.Operation != "upload" || cmd.Call.ConversationID != "conv-1" || cmd.Call.Tab != "side1" || len(cmd.Call.PairAttachments) != 1 {
+		t.Fatalf("unexpected Mac relay call: %+v", cmd.Call)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(cmd.Call.PairAttachments[0].FileBase64)
+	if err != nil || !bytes.Equal(decoded, image) || cmd.Call.PairAttachments[0].FileName != "IMG_1069.png" {
+		t.Fatalf("relayed attachment mismatch: name=%q err=%v", cmd.Call.PairAttachments[0].FileName, err)
+	}
+	f.api.crewRelayHandle(t.Context(), sock, crewRelayMessage{
+		Type: "ack",
+		Result: &crewChatResult{
+			ID:     cmd.Call.ID,
+			Status: http.StatusOK,
+			Body:   json.RawMessage(`{"filepath":"Crew/local-team/uploads/abc-IMG_1069.png"}`),
+		},
+	})
+	w := <-done
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Crew/local-team/uploads/abc-IMG_1069.png") {
+		t.Fatalf("mac finish = %d %s", w.Code, w.Body.String())
+	}
+
+	// Legacy Mac app returning 400 "This action is unavailable through the website." surfaces a 503 upgrade hint.
+	done2 := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done2 <- call(owner, http.MethodPost, "", finishBody, "application/json")
+	}()
+	select {
+	case cmd = <-commands:
+	case <-ctx.Done():
+		t.Fatal("timed out waiting for second Mac upload command")
+	}
+	f.api.crewRelayHandle(t.Context(), sock, crewRelayMessage{
+		Type: "ack",
+		Result: &crewChatResult{
+			ID:     cmd.Call.ID,
+			Status: http.StatusBadRequest,
+			Body:   json.RawMessage(`{"error":"This action is unavailable through the website."}`),
+		},
+	})
+	w2 := <-done2
+	if w2.Code != http.StatusServiceUnavailable || !strings.Contains(w2.Body.String(), "Restart or update") {
+		t.Fatalf("legacy Mac response = %d %s", w2.Code, w2.Body.String())
 	}
 }

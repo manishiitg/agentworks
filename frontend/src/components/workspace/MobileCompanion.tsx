@@ -1769,13 +1769,18 @@ export function MobileCompanion({
                   {visibleRecentAgents.map(item => {
                     const isFailed = item.outcome === 'failed'
                     const isStopped = item.outcome === 'stopped'
-                    const dotClass = isFailed ? 'bg-destructive' : 'bg-muted-foreground/35'
                     const showCrossProject = Boolean(item.projectId && item.projectId !== projectId && item.projectName)
-                    const showMeta = showCrossProject || Boolean(item.stepStat) || Boolean(item.cli)
-                    const previewLine =
+                    const rawPreview =
                       item.summary ||
                       item.userMessage ||
                       (item.sessionId && loadingPreviewSessions.has(item.sessionId) ? 'Loading reply…' : '')
+                    const previewLine = rawPreview
+                      ? rawPreview
+                          .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+                          .replace(/[*_`]+/g, '')
+                          .replace(/\s+/g, ' ')
+                          .trim()
+                      : ''
                     return (
                       <button
                         key={item.id}
@@ -1783,10 +1788,6 @@ export function MobileCompanion({
                         onClick={() => void handleOpenRecentAgent(item)}
                         className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/40 active:bg-muted/60"
                       >
-                        <span
-                          aria-label={isFailed ? 'Failed' : 'Recent'}
-                          className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dotClass}`}
-                        />
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span
@@ -1818,19 +1819,13 @@ export function MobileCompanion({
                           {previewLine && (
                             <p className="mt-0.5 truncate text-xs text-muted-foreground">{previewLine}</p>
                           )}
-                          {showMeta && (
+                          {showCrossProject && (
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                               <ProjectPill name={item.projectName} show={showCrossProject} />
-                              <StepPill stat={item.stepStat} compact />
-                              {item.cli && (
-                                <span className="rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
-                                  {item.cli}
-                                </span>
-                              )}
                             </div>
                           )}
                         </div>
-                        <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                        <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
                       </button>
                     )
                   })}
