@@ -456,6 +456,7 @@ func (api *StreamingAPI) collectRuntimeSnapshot(sessionID string) RuntimeSnapsho
 		// agent worked on plan changes, and nothing said which record kept it on).
 		logOnChange("user_input|"+sessionID, "[USER_INPUT] event=state session=%s waiting=%t source=%s", sessionID, waiting, firstNonEmptyTrimmed(source, "none"))
 	}
+	snapshot.NextCardWaiting = nextCardWaiting(sessionID)
 	if !snapshot.WaitingForUser {
 		snapshot.AwaitingFrom = api.workerAwaitingParent(sessionID)
 		snapshot.ForwardAt, snapshot.ForwardParent = workerNextCardDue(sessionID)

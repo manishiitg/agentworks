@@ -900,6 +900,9 @@
           "format": "date-time",
           "type": "string"
         },
+        "next_card_waiting": {
+          "type": "boolean"
+        },
         "observed_at": {
           "format": "date-time",
           "type": "string"

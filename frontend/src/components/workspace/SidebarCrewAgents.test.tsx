@@ -329,6 +329,11 @@ it('keeps groups, forks, worker wrenches, watches and activity states for a proj
    const session = { session_id: 'unopened', runtime_state: { forward_at: forwardAt } } as unknown as NonNullable<SidebarLoadedAgents['agents'][number]['session']>
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, activity: 'waiting', session }] }} />))
    expect(host.querySelector('[data-testid="sidebar-forward-countdown"]')?.textContent).toBe('→ 12m')
+   expect(host.querySelector('[data-testid="sidebar-next-pick"]')).toBeNull()
+   // Owner 8 Dec: any chat whose last reply ends with an unpicked next card says so on its row.
+   const picking = { session_id: 'unopened', runtime_state: { next_card_waiting: true } } as unknown as NonNullable<SidebarLoadedAgents['agents'][number]['session']>
+   await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, session: picking }] }} />))
+   expect(host.querySelector('[data-testid="sidebar-next-pick"]')?.textContent).toBe('Pick')
    f.teamAgent = { status_label: 'Mac off' }
    await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local }] }} />))
    expect(host.querySelector('[aria-label="Working"]')).toBeNull()
