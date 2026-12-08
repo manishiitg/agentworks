@@ -272,6 +272,39 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
     }
   })
 
+  it('shows Connecting… without a QR code while waiting for tunnel readiness, then shows error on timeout', async () => {
+    vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue(baseStatus)
+    let resolveStart!: (value: DirectRemoteStatusResponse) => void
+    vi.spyOn(directRemoteApi, 'start').mockImplementation(
+      () => new Promise<DirectRemoteStatusResponse>(resolve => { resolveStart = resolve }),
+    )
+
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(<DirectRemoteControlCard projectId="proj-1" onServerConnected={vi.fn()} />))
+      const turnOnBtn = findButtonByText(host, 'Turn on Remote Control')
+      await act(async () => { turnOnBtn.click() })
+
+      expect(host.textContent).toContain('Connecting…')
+      expect(host.textContent).not.toContain('Online ·')
+      expect(host.querySelector('[data-testid="mock-phone-qr"]')).toBeNull()
+
+      await act(async () => {
+        resolveStart({
+          ...baseStatus,
+          status: 'error',
+          error: "Cloudflare link didn't finish DNS setup in time. Try again, or use Tailscale or Your own domain.",
+        })
+      })
+
+      expect(host.textContent).toContain("Cloudflare link didn't finish DNS setup in time.")
+      expect(host.querySelector('[data-testid="mock-phone-qr"]')).toBeNull()
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
   it('respects explicit empty apiBaseUrl from tunnel runtime-config even in DEV mode', () => {
     const win = window as Window & { __APP_RUNTIME_CONFIG__?: { apiBaseUrl?: string } }
     const prev = win.__APP_RUNTIME_CONFIG__

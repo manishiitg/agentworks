@@ -195,7 +195,14 @@ export function DirectRemoteControlCard({
     setLocalError('')
     setShowOptions(false)
     setRemote(prev => prev
-      ? { ...prev, status: prev.helper_installed || method === 'tailscale' ? 'starting' : 'installing', method, error: '' }
+      ? {
+          ...prev,
+          status: prev.helper_installed || method === 'tailscale' ? 'starting' : 'installing',
+          method,
+          url: undefined,
+          host: undefined,
+          error: '',
+        }
       : {
           status: method === 'tailscale' ? 'starting' : 'installing',
           method,
@@ -321,7 +328,7 @@ export function DirectRemoteControlCard({
     statusTitle = 'Installing helper…'
     dotClass = 'bg-amber-500 ring-2 ring-amber-500/20 animate-pulse'
   } else if (isStarting) {
-    statusTitle = 'Starting…'
+    statusTitle = 'Connecting…'
     dotClass = 'bg-amber-500 ring-2 ring-amber-500/20 animate-pulse'
   } else if (isLocalMode && directStatus === 'needs_helper') {
     statusTitle = 'Helper needed'
@@ -342,7 +349,7 @@ export function DirectRemoteControlCard({
     subtitle = isLocalMode
       ? (directStatus === 'installing'
           ? `Downloading Cloudflare’s free helper on ${hostNoun} once and verifying integrity…`
-          : `Opening a private link to ${hostNoun} (2–3s)…`)
+          : `Opening a private link to ${hostNoun} and waiting for it to be reachable…`)
       : `Connecting to ${activeServerLabel}…`
   }
 

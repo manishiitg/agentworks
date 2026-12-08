@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +20,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -240,11 +244,12 @@ func TestDirectRemoteTunnelLifecycleWithFakeCloudflared(t *testing.T) {
 	router, mgr, localToken := setupDirectRemoteTestRouter(t)
 
 	fakeBin := filepath.Join(t.TempDir(), "cloudflared")
-	script := "#!/bin/sh\necho 'INF +------------------------------------------------------------+' >&2\necho 'INF |  https://fake-unit-test.trycloudflare.com                  |' >&2\nsleep 30\n"
+	script := "#!/bin/sh\necho 'INF +------------------------------------------------------------+' >&2\necho 'INF |  https://fake-unit-test.trycloudflare.com                  |' >&2\necho 'INF Registered tunnel connection connIndex=0' >&2\nsleep 30\n"
 	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake cloudflared: %v", err)
 	}
 	t.Setenv("AGENTWORKS_CLOUDFLARED_BIN", fakeBin)
+	mgr.resolveQuickHost = func(context.Context, string) error { return nil }
 
 	// Start Instant link.
 	req := httptest.NewRequest(http.MethodPost, "/api/direct-remote/start", strings.NewReader(`{"method":"instant"}`))
@@ -709,4 +714,204 @@ func TestDirectRemoteHeadlessRequiresStaticFrontend(t *testing.T) {
 	if !strings.Contains(snap.Error, "Web UI assets") {
 		t.Fatalf("expected clear missing static UI error, got %q", snap.Error)
 	}
+}
+
+type syncLogBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncLogBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func remoteTunnelLogLines(logs string) []string {
+	var lines []string
+	for _, line := range strings.Split(logs, "\n") {
+		if strings.Contains(line, "[REMOTE_TUNNEL]") {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func TestDirectRemoteQuickTunnelReadinessWait(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fake helper is POSIX-only")
+	}
+
+	t.Run("waits_for_registration_and_dns_before_online", func(t *testing.T) {
+		router, mgr, localToken := setupDirectRemoteTestRouter(t)
+
+		fakeBin := filepath.Join(t.TempDir(), "cloudflared")
+		script := "#!/bin/sh\necho 'INF |  https://fake-ready-test.trycloudflare.com                 |' >&2\nsleep 0.1\necho 'INF Registered tunnel connection connIndex=0' >&2\nsleep 30\n"
+		if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+			t.Fatalf("write fake cloudflared: %v", err)
+		}
+		t.Setenv("AGENTWORKS_CLOUDFLARED_BIN", fakeBin)
+
+		var attempts atomic.Int32
+		var sawStartingWhileResolving atomic.Bool
+		var sawInactiveURLWhileResolving atomic.Bool
+		mgr.quickDNSPollInterval = 25 * time.Millisecond
+		mgr.resolveQuickHost = func(_ context.Context, host string) error {
+			n := attempts.Add(1)
+			if n == 1 {
+				if mgr.Status().Status == directRemoteStatusStarting {
+					sawStartingWhileResolving.Store(true)
+				}
+				if _, _, active := mgr.ActiveURL(); !active {
+					sawInactiveURLWhileResolving.Store(true)
+				}
+			}
+			if n < 3 {
+				return &net.DNSError{Name: host, Err: "no such host", IsNotFound: true}
+			}
+			return nil
+		}
+
+		var logBuf syncLogBuffer
+		prevOut := log.Writer()
+		log.SetOutput(&logBuf)
+		defer log.SetOutput(prevOut)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/direct-remote/start", strings.NewReader(`{"method":"instant"}`))
+		req.Header.Set("Authorization", "Bearer "+localToken)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("start returned %d: %s", rec.Code, rec.Body.String())
+		}
+
+		var started directRemoteStatusResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &started); err != nil {
+			t.Fatalf("decode start response: %v", err)
+		}
+		if started.Status != directRemoteStatusOn || started.URL != "https://fake-ready-test.trycloudflare.com" {
+			t.Fatalf("expected status=on with ready URL, got %+v", started)
+		}
+		if got := attempts.Load(); got != 3 {
+			t.Fatalf("expected 3 DNS resolution attempts, got %d", got)
+		}
+		if !sawStartingWhileResolving.Load() || !sawInactiveURLWhileResolving.Load() {
+			t.Fatalf("expected tunnel to stay starting with no active URL/QR while waiting for DNS")
+		}
+
+		lines := remoteTunnelLogLines(logBuf.String())
+		if len(lines) != 1 || !strings.Contains(lines[0], "event=ready wait_ms=") || !strings.Contains(lines[0], "dns_attempts=3") {
+			t.Fatalf("expected single [REMOTE_TUNNEL] event=ready log line, got %q", lines)
+		}
+		if strings.Contains(lines[0], "trycloudflare") || strings.Contains(lines[0], "fake-ready-test") || strings.Contains(lines[0], "127.0.0.1") {
+			t.Fatalf("log line must not include hostnames or IPs: %q", lines[0])
+		}
+	})
+
+	t.Run("register_timeout_returns_error_without_qr", func(t *testing.T) {
+		router, mgr, localToken := setupDirectRemoteTestRouter(t)
+
+		fakeBin := filepath.Join(t.TempDir(), "cloudflared")
+		script := "#!/bin/sh\necho 'INF |  https://fake-reg-timeout.trycloudflare.com               |' >&2\nsleep 30\n"
+		if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+			t.Fatalf("write fake cloudflared: %v", err)
+		}
+		t.Setenv("AGENTWORKS_CLOUDFLARED_BIN", fakeBin)
+		mgr.quickRegisterTimeout = 200 * time.Millisecond
+		mgr.resolveQuickHost = func(context.Context, string) error {
+			t.Errorf("DNS resolver must not be called before tunnel registration")
+			return nil
+		}
+
+		var logBuf syncLogBuffer
+		prevOut := log.Writer()
+		log.SetOutput(&logBuf)
+		defer log.SetOutput(prevOut)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/direct-remote/start", strings.NewReader(`{"method":"instant"}`))
+		req.Header.Set("Authorization", "Bearer "+localToken)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("start returned %d: %s", rec.Code, rec.Body.String())
+		}
+
+		var snap directRemoteStatusResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+			t.Fatalf("decode start response: %v", err)
+		}
+		if snap.Status != directRemoteStatusError || snap.URL != "" || snap.Error == "" {
+			t.Fatalf("expected status=error with empty URL and clear message, got %+v", snap)
+		}
+		if _, _, active := mgr.ActiveURL(); active {
+			t.Fatalf("expected no active URL after register timeout")
+		}
+
+		lines := remoteTunnelLogLines(logBuf.String())
+		if len(lines) != 1 || !strings.Contains(lines[0], "event=not_ready reason=register_timeout wait_ms=") || !strings.Contains(lines[0], "dns_attempts=0") {
+			t.Fatalf("expected [REMOTE_TUNNEL] register_timeout log line, got %q", lines)
+		}
+		if strings.Contains(lines[0], "trycloudflare") || strings.Contains(lines[0], "fake-reg-timeout") {
+			t.Fatalf("log line must not include hostnames or IPs: %q", lines[0])
+		}
+	})
+
+	t.Run("dns_timeout_returns_error_without_qr", func(t *testing.T) {
+		router, mgr, localToken := setupDirectRemoteTestRouter(t)
+
+		fakeBin := filepath.Join(t.TempDir(), "cloudflared")
+		script := "#!/bin/sh\necho 'INF |  https://fake-dns-timeout.trycloudflare.com               |' >&2\necho 'INF Registered tunnel connection connIndex=0' >&2\nsleep 30\n"
+		if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+			t.Fatalf("write fake cloudflared: %v", err)
+		}
+		t.Setenv("AGENTWORKS_CLOUDFLARED_BIN", fakeBin)
+		mgr.quickDNSTimeout = 220 * time.Millisecond
+		mgr.quickDNSPollInterval = 40 * time.Millisecond
+		var attempts atomic.Int32
+		mgr.resolveQuickHost = func(_ context.Context, host string) error {
+			attempts.Add(1)
+			return &net.DNSError{Name: host, Err: "no such host", IsNotFound: true}
+		}
+
+		var logBuf syncLogBuffer
+		prevOut := log.Writer()
+		log.SetOutput(&logBuf)
+		defer log.SetOutput(prevOut)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/direct-remote/start", strings.NewReader(`{"method":"instant"}`))
+		req.Header.Set("Authorization", "Bearer "+localToken)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("start returned %d: %s", rec.Code, rec.Body.String())
+		}
+
+		var snap directRemoteStatusResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+			t.Fatalf("decode start response: %v", err)
+		}
+		if snap.Status != directRemoteStatusError || snap.URL != "" || !strings.Contains(snap.Error, "DNS") {
+			t.Fatalf("expected status=error with empty URL and DNS error message, got %+v", snap)
+		}
+		if _, _, active := mgr.ActiveURL(); active {
+			t.Fatalf("expected no active URL after DNS timeout")
+		}
+		if got := attempts.Load(); got < 2 {
+			t.Fatalf("expected multiple DNS attempts before timeout, got %d", got)
+		}
+
+		lines := remoteTunnelLogLines(logBuf.String())
+		if len(lines) != 1 || !strings.Contains(lines[0], "event=not_ready reason=dns_timeout wait_ms=") || !strings.Contains(lines[0], "dns_attempts=") {
+			t.Fatalf("expected [REMOTE_TUNNEL] dns_timeout log line, got %q", lines)
+		}
+		if strings.Contains(lines[0], "trycloudflare") || strings.Contains(lines[0], "fake-dns-timeout") {
+			t.Fatalf("log line must not include hostnames or IPs: %q", lines[0])
+		}
+	})
 }
