@@ -9,12 +9,12 @@ import llmConfigService, { providerApiErrorText, type ProviderSetupSession } fro
 import { serverAccounts } from '../../services/serverAccounts'
 import type { DesktopConnection } from '../../services/desktopConnections'
 
-/** The tools offered for install when a machine has none: Claude Code first, Codex as the other choice. */
-const INSTALL_CHOICES = [{ id: 'claude-code', label: 'Claude Code' }, { id: 'codex-cli', label: 'Codex' }] as const
-/** Tools that sign in with the browser through their own CLI; the others take a key in Models & accounts. */
-const BROWSER_SIGN_IN = new Set(['claude-code', 'codex-cli', 'cursor-cli', 'muse-cli', 'agy-cli'])
+/** The tools offered first when a machine has none: Claude Code first, Codex next; any other installable CLI follows. */
+const PRIMARY_INSTALL_CHOICES = [{ id: 'claude-code', label: 'Claude Code' }, { id: 'codex-cli', label: 'Codex' }] as const
+/** Every coding CLI whose own sign-in flow runs inside the app's terminal window (provider_setup.go). */
+const CLI_SIGN_IN = new Set(['claude-code', 'codex-cli', 'cursor-cli', 'pi-cli', 'muse-cli', 'agy-cli'])
 
-export type MachineTool = { id: string; label: string; installed: boolean; signedIn: boolean; browserSignIn: boolean }
+export type MachineTool = { id: string; label: string; installed: boolean; signedIn: boolean; canSignIn: boolean; installAvailable: boolean }
 
 /** Every coding CLI the machine's server knows, in its own order, with what is installed and signed in there. */
 export async function loadMachineTools(serverId: string): Promise<MachineTool[]> {
@@ -28,7 +28,8 @@ export async function loadMachineTools(serverId: string): Promise<MachineTool[]>
       label: entry.display_name || entry.id,
       installed: entry.runtime_available === true,
       signedIn: entry.runtime_available === true && entry.auth_configured === true,
-      browserSignIn: BROWSER_SIGN_IN.has(entry.id),
+      canSignIn: CLI_SIGN_IN.has(entry.id),
+      installAvailable: entry.install_available === true,
     }))
 }
 
@@ -42,7 +43,7 @@ export function MachineAITools({ server, onReadyChange }: { server: DesktopConne
   const [installError, setInstallError] = useState<{ provider: string; text: string } | null>(null)
   const [signingIn, setSigningIn] = useState('')
   const api = serverAccounts(server.id)
-  const label = (provider: string) => tools?.find(tool => tool.id === provider)?.label || INSTALL_CHOICES.find(tool => tool.id === provider)?.label || provider
+  const label = (provider: string) => tools?.find(tool => tool.id === provider)?.label || PRIMARY_INSTALL_CHOICES.find(tool => tool.id === provider)?.label || provider
 
   const reload = useCallback(async () => {
     try {
@@ -88,6 +89,11 @@ export function MachineAITools({ server, onReadyChange }: { server: DesktopConne
   if (!tools) return <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" />Checking the AI tools on {server.name}…</p>
 
   const shown = tools.filter(tool => tool.installed)
+  // On Linux machines with npx, Pi reports runtime_available=true via npx fallback even when no coding CLI is
+  // installed; keep the primary Install card visible until at least one non-Pi CLI (or any signed-in CLI) is present.
+  const hasDedicatedCLI = shown.some(tool => tool.id !== 'pi-cli' || tool.signedIn)
+  const installable = tools.filter(tool => !tool.installed && tool.installAvailable)
+  const extraInstallable = installable.filter(tool => tool.id !== 'claude-code' && tool.id !== 'codex-cli')
   const other = installError?.provider === 'claude-code' ? 'codex-cli' : 'claude-code'
   return <div className="mt-2 space-y-2" data-testid="machine-ai-tools">
     {shown.length > 0 && <div className="divide-y divide-border rounded-lg border border-border">
@@ -95,21 +101,31 @@ export function MachineAITools({ server, onReadyChange }: { server: DesktopConne
         <div className="flex items-center gap-2">
           <div className="min-w-0 flex-1">
             <div className="text-sm font-medium">{tool.label}</div>
-            <div className={`text-xs ${tool.signedIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>{tool.signedIn ? 'Signed in' : tool.browserSignIn ? 'Installed, not signed in' : 'Installed. Add its key under Models & accounts.'}</div>
+            <div className={`text-xs ${tool.signedIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>{tool.signedIn ? 'Signed in' : tool.canSignIn ? 'Installed, not signed in' : 'Installed. Add its key under Models & accounts.'}</div>
           </div>
-          {!tool.signedIn && tool.browserSignIn && signingIn !== tool.id && <button type="button" onClick={() => setSigningIn(tool.id)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">Sign in</button>}
+          {!tool.signedIn && tool.canSignIn && signingIn !== tool.id && <button type="button" onClick={() => setSigningIn(tool.id)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">Sign in</button>}
         </div>
         {signingIn === tool.id && <ServerSignIn server={server} provider={tool.id} accountId="" onDone={() => { setSigningIn(''); void reload() }} />}
       </div>)}
     </div>}
 
-    {shown.length === 0 && !installing && !installError && <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
+    {!hasDedicatedCLI && !installing && !installError && <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
       <div className="text-sm font-medium">Install Claude Code</div>
       <p className="mt-0.5 text-xs text-muted-foreground">For your account on this machine only. No admin rights needed. Then sign in from this Mac.</p>
       <div className="mt-2 flex flex-wrap gap-1.5">
         <button type="button" onClick={() => void install('claude-code')} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground">Install Claude Code</button>
         <button type="button" onClick={() => void install('codex-cli')} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">Codex instead</button>
+        {extraInstallable.map(tool => (
+          <button key={tool.id} type="button" onClick={() => void install(tool.id)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">{tool.label}</button>
+        ))}
       </div>
+    </div>}
+
+    {hasDedicatedCLI && installable.length > 0 && !installing && !installError && <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+      <span className="text-xs text-muted-foreground">Install another:</span>
+      {installable.map(tool => (
+        <button key={tool.id} type="button" onClick={() => void install(tool.id)} className="rounded-lg border border-border px-2 py-0.5 text-xs hover:bg-muted">{tool.label}</button>
+      ))}
     </div>}
 
     {installing && <div>

@@ -111,4 +111,37 @@ describe('Connect SSH machine (#6304)', () => {
       expect(onConnected).toHaveBeenCalledWith(connection)
     } finally { await done() }
   })
+
+  it('offers Sign in for every coding CLI (including Pi) and still offers Install when only Pi npx fallback is present', async () => {
+    api.listSSHHosts.mockResolvedValue({ hosts: [], ssh_available: true })
+    api.probeSSHHost.mockResolvedValue({ status: 'ready', uid: 1000, user: 'ubuntu', go_arch: 'amd64', service_mgr: 'systemd', is_root: false, socket_exists: false, installed: false })
+    const step = (status: string) => [{ id: 'tunnel', label: 'Open SSH tunnel & connect', status }]
+    const connection = { id: 'conn-2', name: 'Linux box', ssh: { target: 'ubuntu@203.0.113.10' } }
+    api.startSSHBootstrap.mockResolvedValue({ job_id: 'job-2', status: 'running', steps: step('running') })
+    api.getSSHBootstrapJob.mockResolvedValue({ job_id: 'job-2', status: 'done', steps: step('done'), connection })
+    manifest.mockResolvedValue({
+      provider_order: ['claude-code', 'codex-cli', 'cursor-cli', 'pi-cli', 'muse-cli', 'agy-cli'],
+      providers: [
+        { id: 'claude-code', display_name: 'Claude Code', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: false, auth_configured: false, install_available: true },
+        { id: 'codex-cli', display_name: 'Codex', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: false, auth_configured: false, install_available: true },
+        { id: 'cursor-cli', display_name: 'Cursor', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: false, auth_configured: false, install_available: true },
+        { id: 'pi-cli', display_name: 'Pi', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: true, auth_configured: false, install_available: true },
+        { id: 'muse-cli', display_name: 'Muse', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: false, auth_configured: false, install_available: true },
+        { id: 'agy-cli', display_name: 'Antigravity', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: false, auth_configured: false, install_available: true },
+      ],
+    })
+    const { host, done } = await open()
+    try {
+      await act(async () => { button(host, 'Check machine').click() })
+      await act(async () => { button(host, 'Set up').click() })
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 1500)) })
+      // Pi is shown with Sign in (all CLIs support sign-in), AND Install Claude Code / Codex / other CLIs stay offered.
+      button(host, 'Sign in')
+      button(host, 'Install Claude Code')
+      button(host, 'Codex instead')
+      button(host, 'Cursor')
+      button(host, 'Antigravity')
+      button(host, 'Muse')
+    } finally { await done() }
+  })
 })

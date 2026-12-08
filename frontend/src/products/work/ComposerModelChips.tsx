@@ -212,7 +212,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     : undefined
   const destination = useWorkModelChoices(sources, {
     selectedOption: pendingSwitch?.option, selectedConnectionId: destinationConnection,
-    inUseConnectionId: destinationConnection, workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: serverConnection,
+    inUseConnectionId: destinationConnection, workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: sourceConnection,
     fetchModels: Boolean(pendingSwitch),
   })
 
@@ -225,11 +225,11 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       const provider = option.provider || ''
       if (!ACCOUNT_LISTED_PROVIDERS.has(provider) || option.id === selectedOption?.id || !workProviderIds.includes(provider)) continue
       const connId = switchAccountFor(option) || `global:${provider}`
-      const warmKey = `${serverConnection || 'local'}:${effectiveWorkspacePath}:${provider}:${connId}`
+      const warmKey = `${sourceConnection || 'local'}:${effectiveWorkspacePath}:${provider}:${connId}`
       if (now - (lastWarmedRef.current.get(warmKey) ?? 0) < 60_000) continue
       lastWarmedRef.current.set(warmKey, now)
       void llmConfigService.getProviderModels(provider, false, false, {
-        connection_id: connId, workspace_path: effectiveWorkspacePath, product: profileId, connection: serverConnection,
+        connection_id: connId, workspace_path: effectiveWorkspacePath, product: profileId, connection: sourceConnection,
       }).catch(() => undefined)
     }
   }
@@ -348,7 +348,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   // This chat's account, one row in the menu: which account it uses and where that login works (PLAT-856-441).
   const currentAccounts = cliGroups.find(group => group.option.id === selectedOption.id)?.accounts || []
   const inUseAccountChoice = currentAccounts.find(account => account.id === currentAccountId)
-  const accountChoiceLabel = (account: (typeof currentAccounts)[number]) => account.via_connection ? account.display_name.replace(/ \(yours, Mac \+ online\)$/, '') : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)
+  const accountChoiceLabel = (account: (typeof currentAccounts)[number]) => account.via_connection ? account.display_name.replace(/ \(yours, Mac \+ online\)$/, '') : sshMachine && accountRelation(account) === 'server' ? sshMachine.name : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)
   const accountReach = (account: (typeof currentAccounts)[number]) => account.own_on_server || account.auth_method === 'server_login' ? `${machine.shortName} + online` : ''
   const subRow = (title: string, value: string, testId?: string) => <Menu.SubTrigger data-testid={testId} className={rowClass}>
     <span className="flex-1">{title}</span>
@@ -387,6 +387,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     || pendingModelID || 'Default model'
   const pendingAccount = sources.accounts?.find(account => account.id === (destinationConnection || currentAccountId))
   const pendingAccountLabel = pendingAccount ? pendingAccount.via_connection ? pendingAccount.display_name
+    : sshMachine && accountRelation(pendingAccount) === 'server' ? sshMachine.name
     : onThisMac && accountRelation(pendingAccount) === 'server' ? machine.ThisComputer : accountOptionLabel(pendingAccount) : ''
   const destinationModels = destination.selectableModels
   const destinationLevels = destination.levelsForModel(pendingModelID, pendingSwitch?.option)
@@ -514,7 +515,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
               const current = option.id === selectedOption.id && account.id === currentAccountId
               return <Menu.Item key={account.id} data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={current ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(option, undefined, account.id)) event.preventDefault() }}>
                 {account.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
-                <span className="min-w-0 flex-1 truncate">{account.via_connection ? account.display_name : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
+                <span className="min-w-0 flex-1 truncate">{account.via_connection ? account.display_name : sshMachine && accountRelation(account) === 'server' ? sshMachine.name : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
                 {current && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
               </Menu.Item>
             })}
@@ -551,6 +552,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     {separator}
     {actions && <ComposerActionItems {...actions} attachOnBar showAccountLink={currentAccounts.length === 0} deferAction={action => { afterClose.current = action }} />}
     {!sessionId && <Menu.Item className={rowClass} onSelect={openUsage}><BarChart3 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Usage history</Menu.Item>}
+    {sshMachine && <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => setMachineSetupOpen(true) }}><Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">AI tools on {sshMachine.name}</span></Menu.Item>}
     <Menu.Item data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Models & accounts</Menu.Item>
     </div>}
   </Chip>{effortChip}{queuedSwitch && queuedSwitch.stage !== 'failed' && <span data-testid={TID.MODEL_SWITCH_QUEUED} className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title={queuedSwitch.compact ? 'The chat is summarized first, then the model changes.' : 'The model changes when the current reply finishes.'}>
@@ -558,7 +560,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     {queuedSwitch.stage === 'waiting' && <button type="button" className="rounded px-1 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void changeChatContext(sessionId, { action: 'cancel_switch' })}>Cancel</button>}
   </span>}
   {machineSetupOpen && sshMachine && <ModalPortal>
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4" onMouseDown={event => { if (event.target === event.currentTarget) setMachineSetupOpen(false) }}>
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget) { setMachineSetupOpen(false); void queryClient.invalidateQueries() } }}>
       <div role="dialog" aria-label={`AI on ${sshMachine.name}`} className="w-full max-w-lg rounded-xl border border-border bg-background p-5 shadow-xl">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1"><h2 className="text-base font-semibold">AI on {sshMachine.name}</h2><p className="text-xs text-muted-foreground">Chats in this project run on this machine.</p></div>
