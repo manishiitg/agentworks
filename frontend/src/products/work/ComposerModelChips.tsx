@@ -233,7 +233,19 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       }).catch(() => undefined)
     }
   }
-  const onMenuOpen = (open: boolean) => { setMenuOpen(open); if (open) warmAccountModelLists(); else setPendingSwitch(null); actions?.onOpenChange?.(open) }
+  const closeMachineSetup = () => {
+    setMachineSetupOpen(false)
+    void sources.refresh()
+    void queryClient.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })
+  }
+  const onMenuOpen = (open: boolean) => {
+    setMenuOpen(open)
+    if (open) {
+      if (sshMachine) void sources.refresh()
+      warmAccountModelLists()
+    } else setPendingSwitch(null)
+    actions?.onOpenChange?.(open)
+  }
   const onMenuClose = (event: Event) => { const action = afterClose.current; afterClose.current = null; if (action) { event.preventDefault(); action() } }
   const triggerExtra = <>
   </>
@@ -282,7 +294,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     try {
       await agentApi.setAgentProfileChatModel(profileId, projectId, {
         conversation_key: conversationKey, engine: option.id, model_id: modelId, reasoning_effort: reasoningEffort, connection_id: targetConnectionId || (current ? connectionId : switchAccountFor(option)),
-      }, serverConnection)
+      }, sourceConnection)
       await queryClient.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })
     } catch (cause) {
       const reason = (cause as { response?: { data?: { error?: string } } })?.response?.data?.error
@@ -360,7 +372,12 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   // The chip names the model; effort is its own dropdown beside it, so changing it is one click (owner, 25 Nov).
   // On an SSH machine without this chat's tool the chat can't run (the machine refuses the turn): say so on the chip.
   const missingOnMachine = Boolean(sshMachine && isProviderMissing(selectedOption.provider))
-  const chipLabel = missingOnMachine ? 'No AI tool' : modelLabel
+  const readyMachineOptions = sshMachine
+    ? cliGroups.filter(group => group.option.id !== selectedOption.id
+      && !isProviderMissing(group.option.provider)
+      && group.accounts.some(account => accountUsable(account) && accountConfigured(account)))
+    : []
+  const chipLabel = missingOnMachine ? (readyMachineOptions.length > 0 ? 'Pick AI tool' : 'No AI tool') : modelLabel
   const shownEffortLabel = agyModel ? agyEffortChoices(models, currentModel).find(choice => choice.id === agyModel.effort)?.label : effortLabel
   const agyEfforts = agyModel?.effort ? agyEffortChoices(models, currentModel) : []
   const agyEffortLabel = agyEfforts.find(choice => choice.id === agyModel?.effort)?.label
@@ -457,10 +474,27 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     </div>}
     {sshMachine && missingOnMachine && <div className="mx-1.5 mb-1.5 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-2 text-xs dark:border-amber-700 dark:bg-amber-950/40" data-testid="machine-tool-missing">
       <p className="font-medium text-foreground">{selectedOption.label || selectedOption.provider} isn't on {sshMachine.name}</p>
-      <p className="mt-0.5 text-muted-foreground">Chats here run on the machine, so they need an AI tool installed there.</p>
-      <Menu.Item className="mt-1.5 inline-flex cursor-pointer rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground outline-none" onSelect={() => { afterClose.current = () => setMachineSetupOpen(true) }}>
-        Set up AI on {sshMachine.name}
-      </Menu.Item>
+      {readyMachineOptions.length > 0 ? <>
+        <p className="mt-0.5 text-muted-foreground">Switch this chat to an AI tool ready on {sshMachine.name}:</p>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          {readyMachineOptions.map(group => {
+            const readyAccount = group.accounts.find(account => accountUsable(account) && accountConfigured(account))
+            return <Menu.Item key={group.option.id} className="inline-flex cursor-pointer rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground outline-none hover:opacity-90"
+              onSelect={() => { switchTo(group.option, undefined, readyAccount?.id) }}>
+              Use {group.option.label || group.option.provider}
+            </Menu.Item>
+          })}
+          <Menu.Item className="inline-flex cursor-pointer rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground outline-none hover:bg-muted"
+            onSelect={() => { afterClose.current = () => setMachineSetupOpen(true) }}>
+            AI tools
+          </Menu.Item>
+        </div>
+      </> : <>
+        <p className="mt-0.5 text-muted-foreground">Chats here run on the machine, so they need an AI tool installed there.</p>
+        <Menu.Item className="mt-1.5 inline-flex cursor-pointer rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground outline-none" onSelect={() => { afterClose.current = () => setMachineSetupOpen(true) }}>
+          Set up AI on {sshMachine.name}
+        </Menu.Item>
+      </>}
     </div>}
     <Menu.Label className={labelClass}>Model setup</Menu.Label>
     <Menu.Sub>
@@ -560,11 +594,11 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     {queuedSwitch.stage === 'waiting' && <button type="button" className="rounded px-1 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void changeChatContext(sessionId, { action: 'cancel_switch' })}>Cancel</button>}
   </span>}
   {machineSetupOpen && sshMachine && <ModalPortal>
-    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget) { setMachineSetupOpen(false); void queryClient.invalidateQueries() } }}>
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm" onMouseDown={event => { if (event.target === event.currentTarget) closeMachineSetup() }}>
       <div role="dialog" aria-label={`AI on ${sshMachine.name}`} className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-xl">
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1"><h2 className="text-base font-semibold">AI on {sshMachine.name}</h2><p className="text-xs text-muted-foreground">Chats in this project run on this machine.</p></div>
-          <button type="button" aria-label="Close" onClick={() => { setMachineSetupOpen(false); void queryClient.invalidateQueries() }} className="rounded-md p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
+          <button type="button" aria-label="Close" onClick={closeMachineSetup} className="rounded-md p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
         </div>
         <MachineAITools server={sshMachine} />
       </div>
