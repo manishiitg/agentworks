@@ -305,8 +305,8 @@ function isCtrlNavKey(event: KeyboardEvent): 'down' | 'up' | null {
   return null
 }
 
-/** A list the server already narrowed for this picker: a teammate pairing gets only what both they and the chat's
- * owner can reach (#6275). The picker shows it as is and never loads its own directory for it. */
+/** A list the server already narrowed for this picker: a teammate pairing gets what the chat owner's turn can reach
+ * (#6275). The picker shows it as is and never loads its own directory for it. */
 export interface CrewReferenceSourceData {
   projects: Array<{ id: string; title: string; workspace_path: string; shared?: boolean }>
   agents: DirectoryAgentRow[]

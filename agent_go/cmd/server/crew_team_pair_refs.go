@@ -15,9 +15,10 @@ import (
 )
 
 // Pair # and ! tags (owner, 8 Dec, #6275): a teammate pairing on someone's chat may tag projects, workflows and agents
-// with # and pick one skill with ! like the chat's owner. The turn still runs as the owner, so every tag must be
-// reachable by BOTH the owner (the turn) and the teammate (who typed it); anything one of them cannot reach refuses the
-// send with a plain line naming the tag, so nothing silently disappears. The pickers list only what both can reach.
+// with # and pick one skill with ! like the chat's owner. The turn runs as the owner, so the owner's reach decides
+// (owner, 8 Dec: "i should be able to tag all agents the other user has access to"): the pickers list what the owner's
+// own # picker offers in that chat, and a tag the owner's turn cannot reach refuses the send with a plain line naming
+// it, so nothing silently disappears.
 
 const crewPairMaxRefs = 10
 
@@ -25,7 +26,7 @@ type crewPairRefRefusal struct {
 	Kind   string // project, workflow or agent
 	Ref    string // path or agent target (IDs only, for logs)
 	Label  string // the tag as the teammate picked it (shown back to them, never logged)
-	Reason string // owner_no_access, teammate_no_access or both_no_access
+	Reason string // owner_no_access
 }
 
 func crewPairRefTag(kind, label, ref string) string {
@@ -33,25 +34,21 @@ func crewPairRefTag(kind, label, ref string) string {
 	return "#" + kind + ":" + label
 }
 
-// crewPairRefusalLine is the one plain refusal for a pair send carrying tags one of the two people cannot reach.
+// crewPairRefusalLine is the one plain refusal for a pair send carrying tags the chat owner's turn cannot reach.
 func crewPairRefusalLine(ownerName string, refusals []crewPairRefRefusal) string {
 	parts := make([]string, 0, len(refusals))
 	for _, item := range refusals {
-		who := ownerName + " can't reach it"
-		switch item.Reason {
-		case "teammate_no_access":
-			who = "you can't reach it"
-		case "both_no_access":
-			who = "neither of you can reach it"
-		}
-		parts = append(parts, crewPairRefTag(item.Kind, item.Label, item.Ref)+" ("+who+")")
+		parts = append(parts, crewPairRefTag(item.Kind, item.Label, item.Ref))
 	}
-	return "Only tags you and " + ownerName + " can both reach work here. Remove " + strings.Join(parts, ", ") + " and send again."
+	it := "it"
+	if len(parts) > 1 {
+		it = "them"
+	}
+	return "This chat works as " + ownerName + ", and " + ownerName + " can't reach " + strings.Join(parts, ", ") + ". Remove " + it + " and send again."
 }
 
-// crewPairAgentReach answers "can this person's turn reach this agent" with the same directory and project drill-down
-// that admitTurnAgentRefs uses for a normal turn. here limits it to the chat's project reach (the owner's turn); an
-// empty here is the person's whole directory (the teammate).
+// crewPairAgentReach answers "can the owner's turn reach this agent" with the same directory and project drill-down
+// that admitTurnAgentRefs uses for a normal turn, limited to the chat's project reach (here).
 type crewPairAgentReach struct {
 	api       *StreamingAPI
 	ctx       context.Context
@@ -110,24 +107,10 @@ func crewPairRefKind(ref workflowContextRef) string {
 	return "project"
 }
 
-// checkCrewPairRefs keeps the tags both the chat's owner and the teammate can reach and lists the rest as refusals.
-// Project and workflow tags use the same check that admits a # tag for a normal turn, once per person.
-func (api *StreamingAPI) checkCrewPairRefs(ctx context.Context, owner, teammate *UserClaims, here string, refs []workflowContextRef, agents []agentContextRef) ([]workflowContextRef, []agentContextRef, []crewPairRefRefusal) {
-	opens := func(claims *UserClaims, path string) ([]string, bool) {
-		_, roots, err := authorizeContextPathsWithReadRoots(context.WithValue(ctx, UserContextKey, claims), []string{path}, false)
-		return roots, err == nil && len(roots) == 1
-	}
-	reason := func(ownerOK, teammateOK bool) string {
-		switch {
-		case !ownerOK && !teammateOK:
-			return "both_no_access"
-		case !ownerOK:
-			return "owner_no_access"
-		case !teammateOK:
-			return "teammate_no_access"
-		}
-		return ""
-	}
+// checkCrewPairRefs keeps the tags the chat owner's turn can reach and lists the rest as refusals. Project and
+// workflow tags use the same check that admits a # tag for the owner's own turn.
+func (api *StreamingAPI) checkCrewPairRefs(ctx context.Context, owner *UserClaims, here string, refs []workflowContextRef, agents []agentContextRef) ([]workflowContextRef, []agentContextRef, []crewPairRefRefusal) {
+	ownerCtx := context.WithValue(ctx, UserContextKey, owner)
 	var refusals []crewPairRefRefusal
 	keptRefs := make([]workflowContextRef, 0, len(refs))
 	var ownerReadRoots []string
@@ -139,17 +122,15 @@ func (api *StreamingAPI) checkCrewPairRefs(ctx context.Context, owner, teammate 
 		}
 		seen[path] = true
 		ref.Path = path
-		roots, ownerOK := opens(owner, path)
-		_, teammateOK := opens(teammate, path)
-		if why := reason(ownerOK, teammateOK); why != "" {
-			refusals = append(refusals, crewPairRefRefusal{Kind: crewPairRefKind(ref), Ref: path, Label: ref.Label, Reason: why})
+		_, roots, err := authorizeContextPathsWithReadRoots(ownerCtx, []string{path}, false)
+		if err != nil || len(roots) != 1 {
+			refusals = append(refusals, crewPairRefRefusal{Kind: crewPairRefKind(ref), Ref: path, Label: ref.Label, Reason: "owner_no_access"})
 			continue
 		}
 		ownerReadRoots = append(ownerReadRoots, roots...)
 		keptRefs = append(keptRefs, ref)
 	}
 	ownerReach := &crewPairAgentReach{api: api, ctx: ctx, claims: owner, here: here, turnPaths: ownerReadRoots}
-	teammateReach := &crewPairAgentReach{api: api, ctx: ctx, claims: teammate}
 	keptAgents := make([]agentContextRef, 0, len(agents))
 	for _, ref := range agents {
 		target := strings.TrimSpace(ref.Target)
@@ -158,8 +139,8 @@ func (api *StreamingAPI) checkCrewPairRefs(ctx context.Context, owner, teammate 
 		}
 		seen["agent:"+strings.ToLower(target)] = true
 		ref.Target = target
-		if why := reason(ownerReach.reachable(ref), teammateReach.reachable(ref)); why != "" {
-			refusals = append(refusals, crewPairRefRefusal{Kind: "agent", Ref: target, Label: ref.Label, Reason: why})
+		if !ownerReach.reachable(ref) {
+			refusals = append(refusals, crewPairRefRefusal{Kind: "agent", Ref: target, Label: ref.Label, Reason: "owner_no_access"})
 			continue
 		}
 		keptAgents = append(keptAgents, ref)
@@ -172,7 +153,8 @@ func crewPairTurnRoot(admitted crewPairAdmitted, project string) string {
 	return crewProjectRootByID(firstNonEmptyTrimmed(crewResourceProjectID(admitted.agent.ChatKey), project))
 }
 
-// crewPairRefsFromRequest admits a pair send's tags for both people, logging the counts and every refused tag.
+// crewPairRefsFromRequest admits a pair send's tags against the chat owner's reach, logging the counts, every admitted
+// agent tag (its target is what the owner's Mac or turn admits again) and every refused tag.
 // It writes the refusal and returns false when any tag is refused.
 func (api *StreamingAPI) crewPairRefsFromRequest(w http.ResponseWriter, r *http.Request, project string, admitted crewPairAdmitted, refs []workflowContextRef, agents []agentContextRef, skillID string) ([]workflowContextRef, []agentContextRef, bool) {
 	if len(refs) == 0 && len(agents) == 0 && skillID == "" {
@@ -189,8 +171,10 @@ func (api *StreamingAPI) crewPairRefsFromRequest(w http.ResponseWriter, r *http.
 		return nil, nil, false
 	}
 	owner := &UserClaims{UserID: admitted.ownerID, Username: admitted.ownerID}
-	teammate := GetUserFromContext(r.Context())
-	keptRefs, keptAgents, refusals := api.checkCrewPairRefs(r.Context(), owner, teammate, crewPairTurnRoot(admitted, project), refs, agents)
+	keptRefs, keptAgents, refusals := api.checkCrewPairRefs(r.Context(), owner, crewPairTurnRoot(admitted, project), refs, agents)
+	for _, ref := range keptAgents {
+		log.Printf("[CREW_PAIR] event=pair_ref_admitted project=%s agent=%s teammate=%s place=%s ref_kind=agent ref=%s", project, admitted.agent.ID, teammateLog, admitted.agent.Place, ref.Target)
+	}
 	for _, item := range refusals {
 		log.Printf("[CREW_PAIR] event=pair_ref_refused project=%s agent=%s teammate=%s ref_kind=%s ref=%s reason=%s", project, admitted.agent.ID, teammateLog, item.Kind, item.Ref, item.Reason)
 	}
@@ -231,7 +215,7 @@ type crewPairRefProject struct {
 }
 
 // handleCrewTeamPairRefs is GET /api/crew-teams/{project}/pair-refs?agent_id=<id>: what the pairing teammate's # and !
-// pickers offer in this chat, already narrowed by the server to what both the chat's owner and the teammate can reach.
+// pickers offer in this chat: what the chat owner's turn can reach, the same list the owner's own # picker shows there.
 func (api *StreamingAPI) handleCrewTeamPairRefs(w http.ResponseWriter, r *http.Request) {
 	if IsLocalMode() {
 		externalError(w, http.StatusConflict, "server_only", "Pair runs through your company server.")
@@ -243,57 +227,42 @@ func (api *StreamingAPI) handleCrewTeamPairRefs(w http.ResponseWriter, r *http.R
 		externalError(w, status, code, reason)
 		return
 	}
-	teammate := GetUserFromContext(r.Context())
 	owner := &UserClaims{UserID: admitted.ownerID, Username: admitted.ownerID}
 	here := crewPairTurnRoot(admitted, project)
 	hereID := crewProjectIDOfRoot(here)
 
-	// Projects: Crews both people can open, the same check a # project tag gets on send. The chat's own project is
+	// Projects: Crews the owner can open, the same check a # project tag gets on send. The chat's own project is
 	// already the turn's home, so it is not offered.
+	ownerReq := context.WithValue(r.Context(), UserContextKey, owner)
 	projects := []crewPairRefProject{}
-	if ownerRows, err := listAccessibleWorkspaceProjects(context.WithValue(r.Context(), UserContextKey, owner), owner, ""); err == nil {
-		teammateIDs := map[string]bool{}
-		if rows, err := listAccessibleWorkspaceProjects(r.Context(), teammate, ""); err == nil {
-			for _, row := range rows {
-				teammateIDs[stringField(row["id"])] = true
-			}
-		}
+	if ownerRows, err := listAccessibleWorkspaceProjects(ownerReq, owner, ""); err == nil {
 		seen := map[string]bool{}
 		for _, row := range ownerRows {
 			id, path := stringField(row["id"]), stringField(row["workspace_path"])
-			if id == "" || path == "" || seen[id] || id == hereID || !teammateIDs[id] || stringField(row["profile_id"]) != crewProfileID {
+			if id == "" || path == "" || seen[id] || id == hereID || stringField(row["profile_id"]) != crewProfileID {
 				continue
 			}
 			seen[id] = true
-			if requireCurrentCrewPathAccess(context.WithValue(r.Context(), UserContextKey, owner), path) != nil || requireCurrentCrewPathAccess(r.Context(), path) != nil {
+			if requireCurrentCrewPathAccess(ownerReq, path) != nil {
 				continue
 			}
 			projects = append(projects, crewPairRefProject{ID: id, Title: stringField(row["name"]), WorkspacePath: path, Shared: stringField(row["owner"]) != "" && !crewProjectOwnedByCaller(admitted.ownerID, path)})
 		}
 	}
 
-	// Agents: rows in the owner's turn reach from this chat's project that the teammate can also reach, minus this chat.
+	// Agents: rows in the owner's turn reach from this chat's project, minus this chat.
 	agents := []map[string]interface{}{}
-	ownerCtx := withDirectoryLocalOnly(withDirectorySkipRelays(context.WithValue(r.Context(), UserContextKey, owner)))
+	ownerCtx := withDirectoryLocalOnly(withDirectorySkipRelays(ownerReq))
 	if here != "" {
 		ownerCtx = withDirectoryThisCrew(ownerCtx, here)
 	}
 	if ownerDir, err := listAgentDirectory(ownerCtx, owner, api); err == nil {
-		teammateIndex := map[string]map[string]interface{}{}
-		if teammateDir, err := listAgentDirectory(withDirectoryLocalOnly(withDirectorySkipRelays(r.Context())), teammate, api); err == nil {
-			teammateIndex = indexReachableAgentDirectoryRows(teammateDir)
-		}
 		rows, _ := ownerDir["agents"].([]map[string]interface{})
 		for _, row := range rows {
 			if agentDirectoryProjectKind(stringField(row["kind"])) || stringField(row["chat_id"]) == admitted.agent.ChatKey {
 				continue
 			}
-			for _, candidate := range append([]string{stringField(row["target"]), stringField(row["id"])}, agentDirectoryAddresses(row)...) {
-				if _, ok := teammateIndex[strings.ToLower(strings.TrimSpace(candidate))]; ok && strings.TrimSpace(candidate) != "" {
-					agents = append(agents, row)
-					break
-				}
-			}
+			agents = append(agents, row)
 		}
 	}
 

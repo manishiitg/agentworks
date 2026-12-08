@@ -715,7 +715,7 @@ export function crewPairSend(target: TeamTarget, agentId: string, message: strin
     ...(refs?.requested_skill_id ? { requested_skill_id: refs.requested_skill_id } : {}),
   })
 }
-/** What a pairing teammate's # and ! pickers offer in this chat: only what both the owner and you can reach (#6275). */
+/** What a pairing teammate's # and ! pickers offer in this chat: what the chat owner's turn can reach (#6275). */
 export function crewPairRefs(target: TeamTarget, agentId: string): Promise<CrewReferenceSourceData & { skills: NativeSkillCatalog }> {
   return teamRequest<CrewReferenceSourceData & { skills: NativeSkillCatalog }>({ project: target.project, connection: target.connection }, `/pair-refs?agent_id=${encodeURIComponent(agentId)}`)
 }
