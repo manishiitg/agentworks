@@ -23,7 +23,9 @@ import {
   defaultPreviewTitle,
   parseSidebarPreviewInput,
   shownSidebarToolTab,
+  terminalTabPanes,
   useSidebarToolTabsStore,
+  type SidebarTerminalTab,
 } from './sidebarToolTabs'
 import { SidebarToolTabCanvas, SidebarToolTabHeader } from './SidebarToolTabCanvas'
 
@@ -100,6 +102,26 @@ describe('useSidebarToolTabsStore (#6512)', () => {
     // Removing deletes the tab.
     useSidebarToolTabsStore.getState().removeTab('proj-1', p1.id)
     expect(useSidebarToolTabsStore.getState().tabsByProject['proj-1']).toHaveLength(2)
+  })
+
+  it('splits a pinned terminal tab, persists split sizes, and closes a split pane cleanly', () => {
+    const t1 = useSidebarToolTabsStore.getState().addTerminalTab('proj-1', { shellTab: 2, title: 'Terminal: api' })
+    const splitShell = useSidebarToolTabsStore.getState().splitTerminalTab('proj-1', t1.id)
+    expect(splitShell).toBeTypeOf('number')
+    expect(splitShell).not.toBe(2)
+
+    const afterSplit = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
+    expect(terminalTabPanes(afterSplit)).toEqual([2, splitShell])
+
+    useSidebarToolTabsStore.getState().resizeTerminalSplitPanes('proj-1', t1.id, { 2: 1.4, [splitShell!]: 0.6 })
+    const afterResize = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
+    expect(afterResize.splitSizes).toEqual({ 2: 1.4, [splitShell!]: 0.6 })
+
+    // Closing the original pane promotes the surviving split shell cleanly.
+    useSidebarToolTabsStore.getState().closeTerminalSplitPane('proj-1', t1.id, 2)
+    const afterClose = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
+    expect(terminalTabPanes(afterClose)).toEqual([splitShell])
+    expect(afterClose.shellTab).toBe(splitShell)
   })
 })
 

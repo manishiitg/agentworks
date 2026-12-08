@@ -179,45 +179,136 @@ export function CodeShellPanel({ projectId, chatContextTabId }: { projectId: str
   return <div className="flex h-full min-h-0 flex-col">{children}</div>
 }
 
-/** Single-shell wrapper for a pinned left-menu Terminal tab (#6512): reuses the same live xterm/PTY terminal without the right-pane tab strip. */
+/** Pinned left-menu Terminal host (#6512): reuses the same live xterm/PTY terminals and supports Split down + drag resize without the right-pane tab strip. */
 export function PinnedCodeShellTerminal({
   projectId,
   chatContextTabId,
   tab,
+  panes,
+  splitSizes,
   title,
   active = true,
   onNewTerminal,
+  onSplitDown,
+  onClosePane,
+  onResizePanes,
 }: {
   projectId: string
   chatContextTabId?: string
   tab: number
+  panes?: number[]
+  splitSizes?: Record<number, number>
   title: string
   active?: boolean
   onNewTerminal?: () => void
+  onSplitDown?: () => number | null
+  onClosePane?: (shell: number) => void
+  onResizePanes?: (sizes: Record<number, number>) => void
 }) {
+  const { profileId } = useProjectProduct()
+  const shown = panes && panes.length > 0 ? panes : [tab]
+  const shownKey = shown.join(',')
+  const split = shown.length > 1
+  const [focusedShell, setFocusedShell] = useState(shown[0])
+  const [liveSizes, setLiveSizes] = useState<Record<number, number>>(() => splitSizes ?? {})
+  useEffect(() => {
+    setLiveSizes(splitSizes ?? {})
+  }, [splitSizes])
+  useEffect(() => {
+    if (!shown.includes(focusedShell)) setFocusedShell(shown[0])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shownKey, focusedShell])
+  const liveSizesRef = useRef(liveSizes)
+  liveSizesRef.current = liveSizes
+  const paneRefs = useRef(new Map<number, HTMLDivElement>())
+
+  const stopShell = useCallback((shell: number) => {
+    void api.post(`/api/agent-profiles/${profileId}/projects/${encodeURIComponent(projectId)}/shell/stop${shell > 1 ? `?tab=${shell}` : ''}`).catch(() => undefined)
+  }, [profileId, projectId])
+
+  const handleClosePane = useCallback((shell: number) => {
+    if (shown.length <= 1) return
+    stopShell(shell)
+    onClosePane?.(shell)
+  }, [shown.length, stopShell, onClosePane])
+
   const handleTabAction = useCallback((action: ShellAction) => {
     if (action === 'newTab') onNewTerminal?.()
-  }, [onNewTerminal])
+    if (action === 'split') {
+      const created = onSplitDown?.()
+      if (typeof created === 'number') setFocusedShell(created)
+    }
+  }, [onNewTerminal, onSplitDown])
 
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <CodeShellTerminal
-        projectId={projectId}
-        chatContextTabId={chatContextTabId}
-        tab={tab}
-        active={active}
-        focused={active}
-        split={false}
-        header={
-          <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-1.5 py-0.5 font-medium text-foreground">
-            <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="truncate">{title}</span>
-          </span>
-        }
-        onTabAction={handleTabAction}
-      />
-    </div>
-  )
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>, above: number, below: number) => {
+    const top = paneRefs.current.get(above), bottom = paneRefs.current.get(below)
+    if (!top || !bottom) return
+    event.preventDefault()
+    const handle = event.currentTarget
+    handle.setPointerCapture(event.pointerId)
+    const startY = event.clientY
+    const weights: [number, number] = [liveSizesRef.current[above] ?? 1, liveSizesRef.current[below] ?? 1]
+    const heights: [number, number] = [top.getBoundingClientRect().height, bottom.getBoundingClientRect().height]
+    const move = (moveEvent: PointerEvent) => {
+      const [a, b] = resizeShellPanes(weights, heights, moveEvent.clientY - startY)
+      setLiveSizes(current => ({ ...current, [above]: a, [below]: b }))
+    }
+    const end = () => {
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', end)
+      handle.removeEventListener('pointercancel', end)
+      onResizePanes?.(liveSizesRef.current)
+    }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', end)
+    handle.addEventListener('pointercancel', end)
+  }
+
+  const children: ReactNode[] = []
+  shown.forEach((shell, position) => {
+    if (position > 0) {
+      const above = shown[position - 1]
+      children.push(
+        <div
+          key={`line-${shell}`}
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Drag to resize the terminals"
+          title="Drag to resize"
+          onPointerDown={event => startResize(event, above, shell)}
+          className="h-1 shrink-0 cursor-row-resize bg-border transition-colors hover:bg-primary"
+        />,
+      )
+    }
+    children.push(
+      <div
+        key={shell}
+        ref={element => { if (element) paneRefs.current.set(shell, element); else paneRefs.current.delete(shell) }}
+        className="flex min-h-0 flex-col"
+        style={{ flex: `${liveSizes[shell] ?? 1} 1 0px`, minHeight: split ? SHELL_PANE_MIN_HEIGHT : undefined }}
+        onFocusCapture={() => setFocusedShell(shell)}
+      >
+        <CodeShellTerminal
+          projectId={projectId}
+          chatContextTabId={chatContextTabId}
+          tab={shell}
+          active={active}
+          focused={active && shell === focusedShell}
+          split={split}
+          header={
+            <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-1.5 py-0.5 font-medium text-foreground">
+              <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="truncate">{position === 0 ? title : `Terminal ${shell}`}</span>
+            </span>
+          }
+          onClose={split ? () => handleClosePane(shell) : undefined}
+          onTabAction={handleTabAction}
+        />
+      </div>,
+    )
+  })
+
+  return <div className="flex h-full min-h-0 flex-col">{children}</div>
 }
 
 // One terminal. `active` means its tab is shown; `focused` means it has the keyboard (one of a split). In a split each terminal keeps
