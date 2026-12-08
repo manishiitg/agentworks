@@ -100,7 +100,7 @@ func (api *StreamingAPI) handleCancelCurrentTurn(w http.ResponseWriter, r *http.
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		log.Printf("[SESSION STOP] cancel-turn refused session=%s reason=%v", sessionID, err)
+		log.Printf("[SESSION STOP] cancel-turn refused session=%s reason=%v %s", sessionID, err, api.cancelTurnRefusalDetail(r, sessionID))
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
@@ -971,4 +971,32 @@ func (api *StreamingAPI) clearPendingTurnStop(sessionID string) {
 	api.pendingTurnStopsMu.Lock()
 	delete(api.pendingTurnStops, sessionID)
 	api.pendingTurnStopsMu.Unlock()
+}
+
+// cancelTurnRefusalDetail says which check refused a Stop (a Windows report could not tell a chat missing from the
+// live list from one live under another user, or one with no stored owner): IDs and booleans only.
+func (api *StreamingAPI) cancelTurnRefusalDetail(r *http.Request, sessionID string) string {
+	caller := strings.TrimSpace(GetUserIDFromContext(r.Context()))
+	live, liveUser := false, ""
+	api.activeSessionsMux.RLock()
+	if session, ok := api.activeSessions[sessionID]; ok && session != nil {
+		live, liveUser = true, session.UserID
+	}
+	api.activeSessionsMux.RUnlock()
+	owner, ownerErr := "", ""
+	if api.eventStore != nil {
+		stored, err := api.eventStore.DurableChatOwner(sessionID)
+		owner = strings.TrimSpace(stored)
+		if err != nil {
+			ownerErr = err.Error()
+		}
+	}
+	check := "not_live"
+	switch {
+	case !api.crewSessionCanControl(r, sessionID):
+		check = "not_tab_owner"
+	case live:
+		check = "user_mismatch"
+	}
+	return fmt.Sprintf("check=%s caller=%s live=%t live_user=%s stored_owner=%s owner_error=%q", check, caller, live, liveUser, owner, ownerErr)
 }
