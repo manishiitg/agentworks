@@ -213,7 +213,7 @@ describe('AgentHeaderLine sharing pill', () => {
       await act(async () => { pill.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
       const pop = document.querySelector('[data-testid="header-worker-popover"]') as HTMLElement
       expect(pop).not.toBeNull()
-      expect(pop.textContent).toContain('Tasks from Release planner')
+      expect(pop.textContent).toContain('Questions, plans, and forms go to Release planner')
       await act(async () => { (document.querySelector('[data-testid="header-stop-worker"]') as HTMLElement).click() })
       expect(setWorker).toHaveBeenCalledWith(false)
     } finally {
