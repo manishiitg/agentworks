@@ -4,7 +4,12 @@ import { isSafeReportWorkspacePath } from "../utils/reportWorkspacePath";
 import { followAppLink } from "../utils/appNavigation";
 
 interface ReportPageProps {
-  encodedPath: string;
+  /** /report?path=BASE64: the workspace named in the address. */
+  encodedPath?: string;
+  /** A short link (/d/<code>): the workspace and page the server resolved the code to. The address bar keeps the
+   * short link, so these come as props rather than from the address. */
+  workspace?: string;
+  documentPath?: string;
   ownerUid?: string;
   currentUserId?: string;
 }
@@ -21,13 +26,13 @@ function decodeBase64Utf8(value: string): string | null {
   }
 }
 
-export function ReportPage({ encodedPath, ownerUid }: ReportPageProps) {
-  const decodedPath = decodeBase64Utf8(encodedPath);
+export function ReportPage({ encodedPath, workspace, documentPath: resolvedDocument, ownerUid }: ReportPageProps) {
+  const decodedPath = workspace ?? decodeBase64Utf8(encodedPath ?? "");
   const isValidPath = decodedPath !== null && isSafeReportWorkspacePath(decodedPath);
   const workspacePath = /^Chats\/(?:Work|Code)\/projects\//.test(decodedPath ?? "") && ownerUid && /^[a-zA-Z0-9_-]{1,128}$/.test(ownerUid)
     ? `_users/${ownerUid}/${decodedPath}` : decodedPath;
   // The server checks current Share access for both project origins.
-  const requestedDocument = new URLSearchParams(window.location.search).get("document") || "db/reports/index.html";
+  const requestedDocument = resolvedDocument || new URLSearchParams(window.location.search).get("document") || "db/reports/index.html";
   const documentPath = /^db\/reports\/(?!.*(?:^|\/)\.\.(?:\/|$))[^\\]+\.html$/i.test(requestedDocument)
     ? requestedDocument
     : "db/reports/index.html";
