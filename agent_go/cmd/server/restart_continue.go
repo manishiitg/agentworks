@@ -605,7 +605,7 @@ const restartOpenTaskMessage = "[App restarted] The app restarted while you stil
 // openAgentTasks counts the chat's open AgentBridge requests (the same open and in-progress states the turn-end wake uses).
 // A saved-network request's checkpoint copy only learns it was closed when the server is asked, so each network thread
 // that still looks open is refreshed once from the server first; if that fails the request still counts as open.
-func (api *StreamingAPI) openAgentTasks(userID, session string) int {
+func (api *StreamingAPI) openAgentTasks(userID, session string) []openAgentTask {
 	open, stale := api.countOpenAgentTasks(userID, session)
 	if len(stale) == 0 {
 		return open
@@ -622,14 +622,37 @@ func (api *StreamingAPI) openAgentTasks(userID, session string) int {
 	return open
 }
 
-// countOpenAgentTasks returns the open count and, per saved-network thread, one open request whose state was never
+// openAgentTask names one open request for the restart wake prompt and its log line (#6283).
+type openAgentTask struct{ Inbox, Message string }
+
+// openAgentTaskRefs is "inbox/message" for each open request, for the [AGENT_CONTINUE] line.
+func openAgentTaskRefs(tasks []openAgentTask) string {
+	refs := make([]string, 0, len(tasks))
+	for _, task := range tasks {
+		refs = append(refs, task.Inbox+"/"+task.Message)
+	}
+	return strings.Join(refs, ",")
+}
+
+// restartOpenTaskPrompt is restartOpenTaskMessage naming each open request, so the chat replies in the right thread.
+func restartOpenTaskPrompt(tasks []openAgentTask) string {
+	var b strings.Builder
+	b.WriteString(restartOpenTaskMessage)
+	b.WriteString("\nOpen requests:")
+	for _, task := range tasks {
+		fmt.Fprintf(&b, "\n- inbox_id=%s message=%s", task.Inbox, task.Message)
+	}
+	return b.String()
+}
+
+// countOpenAgentTasks returns the open requests and, per saved-network thread, one open request whose state was never
 // refreshed from the server in this chat's checkpoint.
-func (api *StreamingAPI) countOpenAgentTasks(userID, session string) (int, map[string]agentMessage) {
+func (api *StreamingAPI) countOpenAgentTasks(userID, session string) ([]openAgentTask, map[string]agentMessage) {
 	agentMessageMu.Lock()
 	defer agentMessageMu.Unlock()
 	store, err := readAgentMessageStore(context.Background())
 	if err != nil {
-		return 0, nil
+		return nil, nil
 	}
 	if IsLocalMode() {
 		// Requests from the saved network are kept in the chat's private checkpoint file (network:... threads);
@@ -643,7 +666,8 @@ func (api *StreamingAPI) countOpenAgentTasks(userID, session string) (int, map[s
 			}
 		}
 	}
-	now, open := time.Now().UTC(), 0
+	now := time.Now().UTC()
+	var open []openAgentTask
 	var stale map[string]agentMessage
 	for i := range store.Conversations {
 		c := store.Conversations[i]
@@ -652,7 +676,7 @@ func (api *StreamingAPI) countOpenAgentTasks(userID, session string) (int, map[s
 				continue
 			}
 			if state, _ := agentTaskState(c, m, now); state == "open" || state == "in_progress" {
-				open++
+				open = append(open, openAgentTask{Inbox: c.ID, Message: m.ID})
 				if strings.HasPrefix(c.ID, "network:") {
 					if stale == nil {
 						stale = map[string]agentMessage{}
@@ -676,14 +700,15 @@ func (api *StreamingAPI) taskRestartResume(userID, sessionID string, record rest
 		return "", false
 	}
 	open := api.openAgentTasks(userID, sessionID)
-	if open == 0 {
+	if len(open) == 0 {
 		return "", false
 	}
 	if reason := restartIdleResumeSkip(api, sessionID, record, kept, now); reason != "" {
-		log.Printf("[AGENT_CONTINUE] reason=restart_resume session=%s outcome=skipped:%s open=%d", sessionID, reason, open)
+		log.Printf("[AGENT_CONTINUE] reason=restart_resume session=%s outcome=skipped:%s open=%d tasks=%s", sessionID, reason, len(open), openAgentTaskRefs(open))
 		return "", true
 	}
-	return restartOpenTaskMessage, true
+	log.Printf("[AGENT_CONTINUE] reason=restart_resume session=%s event=open_tasks open=%d tasks=%s", sessionID, len(open), openAgentTaskRefs(open))
+	return restartOpenTaskPrompt(open), true
 }
 
 // restartChatClosed reports whether a Crew chat's session no longer sits in any of its person's tabs. Chats outside
