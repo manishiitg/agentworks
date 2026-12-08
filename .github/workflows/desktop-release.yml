@@ -488,6 +488,16 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build static web UI for Direct Remote Control
+        run: |
+          cd frontend
+          npm ci
+          npm run build
       - name: Download Go dependencies
         run: |
           (cd agent_go && go mod download)
@@ -499,7 +509,7 @@ jobs:
           mkdir -p "$STAGE"
           for arch in amd64 arm64; do
             OUT="$PWD/dist/linux-remote-$arch"
-            GOARCH="$arch" bash scripts/build-linux-remote-bundle.sh --tar "$OUT"
+            GOARCH="$arch" bash scripts/build-linux-remote-bundle.sh --tar --static-dir "$PWD/frontend/dist" "$OUT"
             cp "$OUT/agentworks-linux-remote-$arch.tar.gz" "$STAGE/"
             cp "$OUT/agentworks-linux-remote-$arch.tar.gz.sha256" "$STAGE/"
           done
@@ -528,6 +538,7 @@ jobs:
           for bin in agent-server workspace-server mcpbridge video-studio-landlock-runner; do
             test -x "$TMP_EXTRACT/$bin" || { echo "Missing executable $bin after flat extraction"; exit 1; }
           done
+          test -f "$TMP_EXTRACT/static/index.html" || { echo "Missing static/index.html after extraction"; exit 1; }
           "$TMP_EXTRACT/agent-server" server --help | grep -q -- '--listen-unix'
           "$TMP_EXTRACT/workspace-server" --help >/dev/null
           echo "[LINUX_REMOTE] event=smoke_ok arches=amd64,arm64"

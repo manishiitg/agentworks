@@ -5,20 +5,23 @@
 # any Linux distribution).
 #
 # Usage:
-#   scripts/build-linux-remote-bundle.sh [--tar] [output_dir]
-#   GOARCH=arm64 scripts/build-linux-remote-bundle.sh --tar /path/to/out
+#   scripts/build-linux-remote-bundle.sh [--tar] [--static-dir <dir> | --no-static] [output_dir]
+#   GOARCH=arm64 scripts/build-linux-remote-bundle.sh --tar --static-dir frontend/dist /path/to/out
 #
-# When --tar is passed, also packages a flat tarball at
+# When --tar is passed, also packages an archive at
 #   <output_dir>/agentworks-linux-remote-<arch>.tar.gz
 # plus <output_dir>/agentworks-linux-remote-<arch>.tar.gz.sha256, matching the
 # archive layout extracted by agent_go/cmd/server/ssh_bootstrap.go into
-# ~/.local/share/agentworks/bin.
+# ~/.local/share/agentworks/bin (and static/ into ~/.local/share/agentworks/static
+# when the built frontend is bundled for Direct Remote Control).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 ARCH="${GOARCH:-amd64}"
 CREATE_TAR=false
+STATIC_DIR=""
+INCLUDE_STATIC=auto
 OUT=""
 
 while [[ $# -gt 0 ]]; do
@@ -27,8 +30,22 @@ while [[ $# -gt 0 ]]; do
       CREATE_TAR=true
       shift
       ;;
+    --static-dir)
+      if [[ $# -lt 2 ]]; then
+        echo "Missing argument for --static-dir" >&2
+        exit 1
+      fi
+      STATIC_DIR="$2"
+      INCLUDE_STATIC=yes
+      shift 2
+      ;;
+    --no-static)
+      INCLUDE_STATIC=no
+      STATIC_DIR=""
+      shift
+      ;;
     -h|--help)
-      sed -n '2,15p' "${BASH_SOURCE[0]}"
+      sed -n '2,17p' "${BASH_SOURCE[0]}"
       exit 0
       ;;
     *)
@@ -42,6 +59,14 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$INCLUDE_STATIC" == "auto" && -f "$REPO_ROOT/frontend/dist/index.html" ]]; then
+  STATIC_DIR="$REPO_ROOT/frontend/dist"
+  INCLUDE_STATIC=yes
+elif [[ "$INCLUDE_STATIC" == "yes" && ! -f "$STATIC_DIR/index.html" ]]; then
+  echo "ERROR: --static-dir '$STATIC_DIR' does not contain index.html" >&2
+  exit 1
+fi
 
 OUT="${OUT:-$REPO_ROOT/dist/linux-remote-$ARCH}"
 BIN_DIR="$OUT/bin"
@@ -114,15 +139,41 @@ sha256_file() {
 
 (cd "$BIN_DIR" && sha256_file agent-server workspace-server mcpbridge video-studio-landlock-runner > "$OUT/SHA256SUMS")
 
+if [[ "$INCLUDE_STATIC" == "yes" ]]; then
+  rm -rf "$OUT/static"
+  mkdir -p "$OUT/static"
+  cp -R "$STATIC_DIR"/. "$OUT/static/"
+  echo "Bundled static frontend from: $STATIC_DIR"
+fi
+
 if $CREATE_TAR; then
   TAR_NAME="agentworks-linux-remote-$ARCH.tar.gz"
-  COPYFILE_DISABLE=1 tar -C "$BIN_DIR" -czf "$OUT/$TAR_NAME" agent-server workspace-server mcpbridge video-studio-landlock-runner
-  # Verify flat archive layout (extracts directly into ~/.local/share/agentworks/bin).
-  actual_entries="$(tar -tzf "$OUT/$TAR_NAME" | LC_ALL=C sort)"
-  expected_entries=$'agent-server\nmcpbridge\nvideo-studio-landlock-runner\nworkspace-server'
-  if [[ "$actual_entries" != "$expected_entries" ]]; then
-    echo "ERROR: unexpected tarball entries in $OUT/$TAR_NAME:" >&2
-    echo "$actual_entries" >&2
+  TAR_STAGE="$OUT/.tar-stage"
+  rm -rf "$TAR_STAGE"
+  mkdir -p "$TAR_STAGE"
+  cp "$BIN_DIR/agent-server" "$BIN_DIR/workspace-server" "$BIN_DIR/mcpbridge" "$BIN_DIR/video-studio-landlock-runner" "$TAR_STAGE/"
+  TAR_MEMBERS=(agent-server workspace-server mcpbridge video-studio-landlock-runner)
+  if [[ "$INCLUDE_STATIC" == "yes" ]]; then
+    cp -R "$OUT/static" "$TAR_STAGE/static"
+    TAR_MEMBERS+=(static)
+  fi
+  COPYFILE_DISABLE=1 tar -C "$TAR_STAGE" -czf "$OUT/$TAR_NAME" "${TAR_MEMBERS[@]}"
+  rm -rf "$TAR_STAGE"
+  # Verify archive layout: binaries at root (extracted into ~/.local/share/agentworks/bin)
+  # plus optional static/ directory (extracted into ~/.local/share/agentworks/static).
+  top_entries="$(tar -tzf "$OUT/$TAR_NAME" | awk -F/ '{print $1}' | LC_ALL=C sort -u)"
+  if [[ "$INCLUDE_STATIC" == "yes" ]]; then
+    expected_top=$'agent-server\nmcpbridge\nstatic\nvideo-studio-landlock-runner\nworkspace-server'
+  else
+    expected_top=$'agent-server\nmcpbridge\nvideo-studio-landlock-runner\nworkspace-server'
+  fi
+  if [[ "$top_entries" != "$expected_top" ]]; then
+    echo "ERROR: unexpected top-level tarball entries in $OUT/$TAR_NAME:" >&2
+    echo "$top_entries" >&2
+    exit 1
+  fi
+  if [[ "$INCLUDE_STATIC" == "yes" ]] && ! tar -tzf "$OUT/$TAR_NAME" | grep -qx 'static/index.html'; then
+    echo "ERROR: static/index.html missing from $OUT/$TAR_NAME" >&2
     exit 1
   fi
   (cd "$OUT" && sha256_file "$TAR_NAME" > "$TAR_NAME.sha256")

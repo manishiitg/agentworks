@@ -72,6 +72,8 @@ export interface RemoteControlPhoneQrProps {
   desktopConnectionId?: string
   /** Set when running inside the Mac app for Direct Remote Control (no server). */
   directRemote?: boolean
+  /** When set, route Direct Remote Control QR APIs to this connected SSH machine. */
+  directRemoteConnectionId?: string
   /** Optional callback fired when a phone redeems the one-time QR code. */
   onRedeemed?: () => void
 }
@@ -81,6 +83,7 @@ export function RemoteControlPhoneQr({
   targetProjectId,
   desktopConnectionId,
   directRemote = false,
+  directRemoteConnectionId,
   onRedeemed,
 }: RemoteControlPhoneQrProps) {
   const [mode, setMode] = useState<PhoneQrMode>('signin')
@@ -97,13 +100,13 @@ export function RemoteControlPhoneQr({
   const revokeCode = useCallback((codeId: string | null) => {
     if (!codeId) return
     if (directRemote) {
-      void directRemoteApi.revokeQRCode(codeId).catch(() => {})
+      void directRemoteApi.revokeQRCode(codeId, directRemoteConnectionId).catch(() => {})
     } else if (desktopConnectionId) {
       void desktopRequest<void>(`/${encodeURIComponent(desktopConnectionId)}/phone-login/${encodeURIComponent(codeId)}`, 'DELETE').catch(() => {})
     } else {
       void authApi.revokePhoneLoginCode(codeId).catch(() => {})
     }
-  }, [desktopConnectionId, directRemote])
+  }, [desktopConnectionId, directRemote, directRemoteConnectionId])
 
   const issueCode = useCallback(async () => {
     const seq = ++requestSeqRef.current
@@ -118,7 +121,7 @@ export function RemoteControlPhoneQr({
     const returnTo = phoneReturnDestination(targetProjectId)
     try {
       const response = directRemote
-        ? await directRemoteApi.createQRCode(returnTo)
+        ? await directRemoteApi.createQRCode(returnTo, directRemoteConnectionId)
         : desktopConnectionId
           ? await desktopRequest<PhoneLoginCodeResponse>(
               `/${encodeURIComponent(desktopConnectionId)}/phone-login`,
@@ -146,7 +149,7 @@ export function RemoteControlPhoneQr({
     } finally {
       if (seq === requestSeqRef.current) setLoading(false)
     }
-  }, [desktopConnectionId, directRemote, revokeCode, targetProjectId])
+  }, [desktopConnectionId, directRemote, directRemoteConnectionId, revokeCode, targetProjectId])
 
   // Issue on mount / when switching back to Instant sign-in; revoke on unmount or switch to Link only.
   useEffect(() => {
@@ -199,7 +202,7 @@ export function RemoteControlPhoneQr({
       if (stopped) return
       try {
         const res = directRemote
-          ? await directRemoteApi.getQRCodeStatus(codeId)
+          ? await directRemoteApi.getQRCodeStatus(codeId, directRemoteConnectionId)
           : desktopConnectionId
             ? await desktopRequest<PhoneLoginStatusResponse>(
                 `/${encodeURIComponent(desktopConnectionId)}/phone-login/${encodeURIComponent(codeId)}`,
@@ -225,7 +228,7 @@ export function RemoteControlPhoneQr({
       stopped = true
       window.clearInterval(timer)
     }
-  }, [mode, issued, codeStatus, desktopConnectionId, directRemote, onRedeemed])
+  }, [mode, issued, codeStatus, desktopConnectionId, directRemote, directRemoteConnectionId, onRedeemed])
 
   const copyPlainLink = () => {
     void navigator.clipboard?.writeText(reachLink).then(() => {

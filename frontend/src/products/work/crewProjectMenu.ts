@@ -5,7 +5,7 @@ import { projectChannelSections, projectConnectionSections } from '../../compone
 import { isLocalDeployment } from '../productSurfaceConfig'
 import { isWorkIntegrationTabEnabled } from './workViewGating'
 import { PROJECT_MENU_GROUPS } from '../../components/workspace/projectMenuGroups'
-import { hasDesktopConnections } from '../../stores/useConnectedWorkStore'
+import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { desktopLabels } from '../../utils/desktopPlatform'
 
@@ -17,9 +17,9 @@ export type CrewMenuItem = {
 }
 
 /** One inventory for the Crew menu and panel search. All old feature gates apply. */
-export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, incomingEmail = false, projectId }: {
+export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, incomingEmail = false, projectId, isSSHProject: isSSHProjectOverride }: {
   panels: ProductPanel<WorkWorkspaceView>[]; allowedProducts?: string[] | null; enabledPanels?: Set<string>
-  incomingEmail?: boolean; canShare?: boolean; projectId?: string
+  incomingEmail?: boolean; canShare?: boolean; projectId?: string; isSSHProject?: boolean
 }): CrewMenuItem[] {
   const has = (view: WorkWorkspaceView) => panels.some(item => item.id === view)
   const bots = !enabledPanels || enabledPanels.has('bots')
@@ -39,11 +39,14 @@ export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, i
     // Two rows for every Crew (owner, 11 Nov: the one Share row split): Team, the people who work on it with you, and
     // Online, how everyone else reaches it (Mac online, Online agents); your agents and actions are Team › Agents. Each opens its own page.
     add('mcp', 'Share', 'Team', UsersRound, 'team')
-    // Remote Control turns on reaching a Mac project from your phone; a server project is always on the web,
-    // so the row shows only for a project on this Mac (owner, 25 Nov: "on server i see.. phone why"). A server project
-    // opened in the Mac app shows its panel as on the website, without either row (owner, 27 Nov).
-    const onThisMac = isLocalDeployment() && !remoteProjectConnection(projectId)
-    if (onThisMac) add('mcp', 'Share', 'Remote Control', Globe, 'online')
+    // Remote Control turns on reaching a Mac or SSH machine project from your phone; an online server project is
+    // already on the web, so the row shows for local Mac projects and connected SSH machines (#6369).
+    const remoteConnId = remoteProjectConnection(projectId)
+    const isSSHProject = isSSHProjectOverride ?? Boolean(
+      remoteConnId && useConnectedWorkStore.getState?.()?.connections?.some(entry => entry.id === remoteConnId && entry.kind === 'ssh'),
+    )
+    const onThisMac = isLocalDeployment() && !remoteConnId
+    if (onThisMac || isSSHProject) add('mcp', 'Share', 'Remote Control', Globe, 'online')
     add('mcp', 'Share', 'Artifacts', LayoutDashboard, 'artifacts')
     // The Slack bot row opens Connections → Slack bot on server projects (owner, 14 Nov).
     // Local Mac projects keep Slack as me only (owner, 25 Nov).

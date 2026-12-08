@@ -270,6 +270,12 @@ for f in "$WORK/unpacked"/*; do
   chmod 755 "$f"
   mv -f "$f" "$BASE/bin/$(basename "$f")"
 done
+if [ -d "$WORK/unpacked/static" ] && [ -f "$WORK/unpacked/static/index.html" ]; then
+  rm -rf "$BASE/static.new"
+  mv "$WORK/unpacked/static" "$BASE/static.new"
+  rm -rf "$BASE/static"
+  mv "$BASE/static.new" "$BASE/static"
+fi
 printf '%s\n' "$WANT_VERSION" > "$BASE/VERSION"
 `
 
@@ -316,6 +322,7 @@ AGENTWORKS_SKIP_GLOBAL_BROWSER_CLEANUP=true
 AGENTWORKS_RELATIVE_FRONTEND_URLS=true
 AGENTWORKS_LISTEN_UNIX=$BASE/run/agent.sock
 AGENTWORKS_STATE_DIR=$BASE/state
+STATIC_DIR=$BASE/static
 WORKSPACE_DOCS_DIR=$BASE/workspace-docs
 AUTH_SECRET=$AUTH_SECRET
 WORKSPACE_API_TOKEN=$WORKSPACE_API_TOKEN

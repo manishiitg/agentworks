@@ -1,5 +1,7 @@
 import { encodeSharedAssetPath } from '../../utils/sharedLinks'
 import { useAgentInboxEnabled } from '../../components/integrations/AgentInboxPanel'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { crewProjectMenuItems } from './crewProjectMenu'
 import { findAdmittedCrewMenuItem, navigateCrewMenuItem } from './crewMenuNavigation'
 import { isLocalDeployment } from '../productSurfaceConfig'
@@ -73,7 +75,9 @@ export const WorkWorkspaceToolbar = memo(function WorkWorkspaceToolbar({ project
   const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const inventory = workWorkspacePanels({ profileId: product.profileId, readOnly: Boolean(readOnly), showShell, enabledPanels })
   const admitted = [...inventory.views, ...inventory.ops, ...inventory.setup]
-  const menuItems = crewProjectMenuItems({ panels: admitted, allowedProducts: user?.allowed_products, enabledPanels, incomingEmail, projectId })
+  const remoteConnId = projectId ? remoteProjectConnection(projectId) : undefined
+  const isSSHProject = useConnectedWorkStore(state => Boolean(remoteConnId && state.connections?.some(entry => entry.id === remoteConnId && entry.kind === 'ssh')))
+  const menuItems = crewProjectMenuItems({ panels: admitted, allowedProducts: user?.allowed_products, enabledPanels, incomingEmail, projectId, isSSHProject })
   useRegisterPanelSwitcher('work', [
     ...(!readOnly ? [{ id: 'context', label: 'Project menu' }] : []),
     ...menuItems.map(item => ({ id: item.id, label: item.label, group: item.group })),

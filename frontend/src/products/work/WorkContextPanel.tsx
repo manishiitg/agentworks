@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
-import { Activity, Cloud, Laptop, Layers, MoreHorizontal, Plug, Plus, RefreshCw, Route, Users, Zap } from 'lucide-react'
+import { Activity, Cloud, Laptop, Layers, MoreHorizontal, Plug, Plus, RefreshCw, Route, Terminal, Users, Zap } from 'lucide-react'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
 import { ChatChangesRow } from '../../components/workspace/ChatChangesRow'
@@ -34,6 +34,8 @@ import { WorkContextSubmenu, type WorkContextHiddenSetup, type WorkContextMoreIt
 import { crewTeamTitle, TEAM_SETUP_LINE, WorkContextAccessFooter } from './WorkContextAccessFooter'
 import { WorkContextToolsStrip, type WorkContextToolItem } from './WorkContextToolsStrip'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { TID } from '../../testids'
 
 export function WorkContextPanel({ workspacePath, projectDisplayName, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId }: {
@@ -102,7 +104,9 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const documents = (section('dashboards')?.rows || []).filter(row => !row.artifact).map((row, order) => ({ id: row.id, title: row.label, path: row.path!, order, motion: row.motion, artifact: row.artifact }))
   const browserRow = section('browser')?.rows[0]
   const browser = { connected: browserRow?.connected === true, name: browserRow?.label === 'Browser' ? undefined : browserRow?.label, label: browserRow?.detail || (section('browser')?.error ? 'Unable to check' : 'Checking…') }
-  const menuOptions = { panels, enabledPanels, projectId }
+  const remoteConnId = projectId ? remoteProjectConnection(projectId) : undefined
+  const sshMachine = useConnectedWorkStore(state => remoteConnId ? state.connections?.find(entry => entry.id === remoteConnId && entry.kind === 'ssh') : undefined)
+  const menuOptions = { panels, enabledPanels, projectId, isSSHProject: Boolean(sshMachine) }
   const inventory = crewProjectMenuItems({ ...menuOptions, allowedProducts: user?.allowed_products })
   const byId = new Map(inventory.map(item => [item.id, item]))
   const accessItems = inventory.filter(item => item.group === 'Share' && item.view === 'mcp')
@@ -301,13 +305,14 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const theirs = access?.role === 'member' || access?.role === 'shared'
   const rcOn = computerState === 'mac' || computerState === 'online'
   const rcOffline = computerState === 'mac_off'
+  const rcPrefix = sshMachine ? `Remote Control (${sshMachine.name})` : 'Remote Control'
   const rcHint = !computerState
-    ? 'Remote Control · Checking…'
+    ? `${rcPrefix} · Checking…`
     : rcOn
-      ? 'Remote Control · On — click for QR & phone link'
+      ? `${rcPrefix} · On — click for QR & phone link`
       : rcOffline
-        ? 'Remote Control · Mac offline'
-        : 'Remote Control · Off'
+        ? `${rcPrefix} · Mac offline`
+        : `${rcPrefix} · Off`
 
   const artifactLines = accessTree.filter(line => line.kind === 'dashboard')
   const artifactsCount = artifactLines.reduce((sum, line) => sum + (line.count || 0), 0)
@@ -335,7 +340,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     }] : []),
     ...(remoteItem ? [{
       id: 'remote' as const,
-      icon: theirs ? Users : computerState === 'online' ? Cloud : Laptop,
+      icon: theirs ? Users : computerState === 'online' ? Cloud : sshMachine ? Terminal : Laptop,
       hint: rcHint,
       statusDot: rcOn ? 'on' as const : rcOffline ? 'warn' as const : undefined,
       testId: TID.CONTEXT_REMOTE,
