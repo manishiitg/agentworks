@@ -571,10 +571,18 @@ func (s *session) selectModel(ctx context.Context, model string) error {
 		}
 	}
 	if err != nil {
+		mapped := err
 		if s.outcome != nil {
-			return s.outcome.RPCFailure(label, sessionID, err)
+			mapped = s.outcome.RPCFailure(label, sessionID, err)
 		}
-		return err
+		// With no model list (agy offers none when it cannot reach its service), a refused model says nothing about
+		// the account: report it as a retryable connection failure, not a missing model that is then skipped.
+		if len(setModels) == 0 && len(configModels) == 0 && llmerrors.KindOf(mapped) == llmerrors.KindModelNotFound {
+			log.Printf("[CLI_MODEL_ERROR] provider=%s agent=%s session=%s kind=network reason=no_model_list", s.agent.providerID(), s.agent.ID, sessionID)
+			return &llmerrors.Error{Provider: s.agent.providerID(), Model: label, Kind: llmerrors.KindNetwork,
+				Err: fmt.Errorf("%s listed no models and could not switch to %q; it may be offline or unable to reach its service. Try again.", s.agent.Label, model)}
+		}
+		return mapped
 	}
 	s.mu.Lock()
 	s.model = model
