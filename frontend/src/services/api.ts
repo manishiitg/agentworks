@@ -2608,6 +2608,7 @@ export interface DesktopConnectResponse {
 export interface PhoneLoginCodeResponse {
   code_id: string
   login_url: string
+  short_code?: string
   return_to: string
   expires_at: string
   ttl_seconds: number

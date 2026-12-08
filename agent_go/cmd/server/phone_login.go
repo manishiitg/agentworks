@@ -18,10 +18,12 @@ import (
 )
 
 const (
-	phoneLoginCodeExpiration  = 2 * time.Minute
-	phoneLoginStatusRetention = 3 * time.Minute
-	phoneLoginMaxCodesPerUser = 8
-	phoneLoginMaxTotalCodes   = 10000
+	phoneLoginCodeExpiration    = 2 * time.Minute
+	phoneLoginStatusRetention   = 3 * time.Minute
+	phoneLoginMaxCodesPerUser   = 8
+	phoneLoginMaxTotalCodes     = 10000
+	phoneLoginShortCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // 32 unambiguous chars (excludes 0/O/1/I; 40 bits for 8 chars)
+	phoneLoginShortCodeLength   = 8
 )
 
 type phoneLoginCreateRequest struct {
@@ -31,6 +33,7 @@ type phoneLoginCreateRequest struct {
 type phoneLoginCreateResponse struct {
 	CodeID     string `json:"code_id"`
 	LoginURL   string `json:"login_url"`
+	ShortCode  string `json:"short_code,omitempty"`
 	ReturnTo   string `json:"return_to"`
 	ExpiresAt  string `json:"expires_at"`
 	TTLSeconds int    `json:"ttl_seconds"`
@@ -49,6 +52,7 @@ type phoneLoginExchangeRequest struct {
 type phoneLoginEntry struct {
 	CodeID       string
 	Code         string
+	ShortCode    string
 	User         UserClaims
 	ReturnTo     string
 	CreatedAt    time.Time
@@ -61,25 +65,28 @@ type phoneLoginStatusRecord struct {
 	CodeID    string
 	UserID    string
 	Code      string // cleared once no longer pending
+	ShortCode string // cleared once no longer pending
 	Status    string
 	ExpiresAt time.Time
 	RetainTo  time.Time
 }
 
 type phoneLoginStore struct {
-	mu       sync.Mutex
-	byCode   map[string]*phoneLoginEntry
-	byCodeID map[string]*phoneLoginStatusRecord
-	now      func() time.Time
-	ttl      time.Duration
+	mu          sync.Mutex
+	byCode      map[string]*phoneLoginEntry
+	byShortCode map[string]*phoneLoginEntry
+	byCodeID    map[string]*phoneLoginStatusRecord
+	now         func() time.Time
+	ttl         time.Duration
 }
 
 func newPhoneLoginStore() *phoneLoginStore {
 	return &phoneLoginStore{
-		byCode:   make(map[string]*phoneLoginEntry),
-		byCodeID: make(map[string]*phoneLoginStatusRecord),
-		now:      time.Now,
-		ttl:      phoneLoginCodeExpiration,
+		byCode:      make(map[string]*phoneLoginEntry),
+		byShortCode: make(map[string]*phoneLoginEntry),
+		byCodeID:    make(map[string]*phoneLoginStatusRecord),
+		now:         time.Now,
+		ttl:         phoneLoginCodeExpiration,
 	}
 }
 
@@ -88,6 +95,15 @@ var (
 	phoneLoginLimiter = &loginRateLimiter{
 		failures: map[string]*loginFailures{},
 		limit:    10,
+		window:   10 * time.Minute,
+		lockout:  10 * time.Minute,
+		now:      time.Now,
+	}
+	// Stricter per-IP lockout for manual short-code entry alongside the 40-bit
+	// short-code space and 2-minute TTL.
+	phoneShortCodeLimiter = &loginRateLimiter{
+		failures: map[string]*loginFailures{},
+		limit:    5,
 		window:   10 * time.Minute,
 		lockout:  10 * time.Minute,
 		now:      time.Now,
@@ -113,6 +129,55 @@ func randomPhoneLoginToken(numBytes int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// randomPhoneShortCode generates an 8-character code from a 32-character
+// unambiguous alphabet (excludes 0/O/1/I). Because 32 is a power of two, masking
+// with &31 is uniform with zero modulo bias (40 bits of entropy).
+func randomPhoneShortCode() (string, error) {
+	b := make([]byte, phoneLoginShortCodeLength)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	out := make([]byte, phoneLoginShortCodeLength)
+	for i := range out {
+		out[i] = phoneLoginShortCodeAlphabet[b[i]&31]
+	}
+	return string(out), nil
+}
+
+func formatPhoneShortCode(normalized string) string {
+	if len(normalized) != phoneLoginShortCodeLength {
+		return normalized
+	}
+	return normalized[:4] + "-" + normalized[4:]
+}
+
+// normalizePhoneShortCode strips spaces and hyphens, uppercases ASCII letters,
+// and returns (normalized, true) when the result is a valid 8-character short code.
+func normalizePhoneShortCode(raw string) (string, bool) {
+	var b strings.Builder
+	b.Grow(phoneLoginShortCodeLength)
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if c == ' ' || c == '-' || c == '\t' || c == '\n' || c == '\r' {
+			continue
+		}
+		if c >= 'a' && c <= 'z' {
+			c -= 'a' - 'A'
+		}
+		if !strings.ContainsRune(phoneLoginShortCodeAlphabet, rune(c)) {
+			return "", false
+		}
+		b.WriteByte(c)
+		if b.Len() > phoneLoginShortCodeLength {
+			return "", false
+		}
+	}
+	if b.Len() != phoneLoginShortCodeLength {
+		return "", false
+	}
+	return b.String(), true
+}
+
 func validPhoneLoginCodeID(id string) bool {
 	if len(id) < 8 || len(id) > 64 {
 		return false
@@ -126,26 +191,50 @@ func validPhoneLoginCodeID(id string) bool {
 	return true
 }
 
+func (s *phoneLoginStore) deleteEntryLocked(entry *phoneLoginEntry) {
+	if entry == nil {
+		return
+	}
+	if entry.Code != "" {
+		delete(s.byCode, entry.Code)
+	}
+	if entry.ShortCode != "" {
+		delete(s.byShortCode, entry.ShortCode)
+	}
+}
+
+func (s *phoneLoginStore) clearRecordCodesLocked(rec *phoneLoginStatusRecord) {
+	if rec == nil {
+		return
+	}
+	if rec.Code != "" {
+		delete(s.byCode, rec.Code)
+		rec.Code = ""
+	}
+	if rec.ShortCode != "" {
+		delete(s.byShortCode, rec.ShortCode)
+		rec.ShortCode = ""
+	}
+}
+
 func (s *phoneLoginStore) cleanupLocked(now time.Time) {
-	for code, entry := range s.byCode {
+	for _, entry := range s.byCode {
 		if now.After(entry.ExpiresAt) {
-			delete(s.byCode, code)
+			s.deleteEntryLocked(entry)
 			if statusRec, ok := s.byCodeID[entry.CodeID]; ok && statusRec.Status == "pending" {
 				statusRec.Status = "expired"
 				statusRec.Code = ""
+				statusRec.ShortCode = ""
 			}
 		}
 	}
 	for id, rec := range s.byCodeID {
 		if rec.Status == "pending" && now.After(rec.ExpiresAt) {
-			delete(s.byCode, rec.Code)
+			s.clearRecordCodesLocked(rec)
 			rec.Status = "expired"
-			rec.Code = ""
 		}
 		if now.After(rec.RetainTo) {
-			if rec.Code != "" {
-				delete(s.byCode, rec.Code)
-			}
+			s.clearRecordCodesLocked(rec)
 			delete(s.byCodeID, id)
 		}
 	}
@@ -195,10 +284,11 @@ func (s *phoneLoginStore) createWithOptions(user *UserClaims, returnTo string, d
 		if count < phoneLoginMaxCodesPerUser || oldest == nil {
 			break
 		}
-		delete(s.byCode, oldest.Code)
+		s.deleteEntryLocked(oldest)
 		if rec, ok := s.byCodeID[oldest.CodeID]; ok && rec.Status == "pending" {
 			rec.Status = "revoked"
 			rec.Code = ""
+			rec.ShortCode = ""
 		}
 	}
 
@@ -206,10 +296,26 @@ func (s *phoneLoginStore) createWithOptions(user *UserClaims, returnTo string, d
 		return nil, fmt.Errorf("too many active phone login codes")
 	}
 
+	var shortCode string
+	for attempt := 0; attempt < 5; attempt++ {
+		candidate, genErr := randomPhoneShortCode()
+		if genErr != nil {
+			return nil, genErr
+		}
+		if _, exists := s.byShortCode[candidate]; !exists {
+			shortCode = candidate
+			break
+		}
+	}
+	if shortCode == "" {
+		return nil, fmt.Errorf("could not allocate unique short login code")
+	}
+
 	expiresAt := now.Add(s.ttl)
 	entry := &phoneLoginEntry{
 		CodeID:       codeID,
 		Code:         code,
+		ShortCode:    shortCode,
 		User:         *user,
 		ReturnTo:     returnTo,
 		CreatedAt:    now,
@@ -218,10 +324,12 @@ func (s *phoneLoginStore) createWithOptions(user *UserClaims, returnTo string, d
 		DirectMethod: directMethod,
 	}
 	s.byCode[code] = entry
+	s.byShortCode[shortCode] = entry
 	s.byCodeID[codeID] = &phoneLoginStatusRecord{
 		CodeID:    codeID,
 		UserID:    user.UserID,
 		Code:      code,
+		ShortCode: shortCode,
 		Status:    "pending",
 		ExpiresAt: expiresAt,
 		RetainTo:  expiresAt.Add(phoneLoginStatusRetention),
@@ -229,26 +337,38 @@ func (s *phoneLoginStore) createWithOptions(user *UserClaims, returnTo string, d
 	return entry, nil
 }
 
-// consume atomically removes the code on first touch.
+// consume atomically removes both the QR token and its paired short code on first touch.
 func (s *phoneLoginStore) consume(code string) (*phoneLoginEntry, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.now()
-	entry, ok := s.byCode[code]
-	if !ok {
+	return s.consumeEntryLocked(s.byCode[code])
+}
+
+// consumeShortCode atomically removes both the short code and its paired QR token on first touch.
+func (s *phoneLoginStore) consumeShortCode(shortCode string) (*phoneLoginEntry, string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.consumeEntryLocked(s.byShortCode[shortCode])
+}
+
+func (s *phoneLoginStore) consumeEntryLocked(entry *phoneLoginEntry) (*phoneLoginEntry, string) {
+	if entry == nil {
 		return nil, "missing_or_used"
 	}
-	delete(s.byCode, code)
+	now := s.now()
+	s.deleteEntryLocked(entry)
 	if now.After(entry.ExpiresAt) {
 		if rec, ok := s.byCodeID[entry.CodeID]; ok {
 			rec.Status = "expired"
 			rec.Code = ""
+			rec.ShortCode = ""
 		}
 		return nil, "expired"
 	}
 	if rec, ok := s.byCodeID[entry.CodeID]; ok {
 		rec.Status = "redeemed"
 		rec.Code = ""
+		rec.ShortCode = ""
 		rec.RetainTo = now.Add(phoneLoginStatusRetention)
 	}
 	return entry, ""
@@ -265,10 +385,7 @@ func (s *phoneLoginStore) revoke(userID, codeID string) bool {
 	if rec.Status != "pending" {
 		return false
 	}
-	if rec.Code != "" {
-		delete(s.byCode, rec.Code)
-		rec.Code = ""
-	}
+	s.clearRecordCodesLocked(rec)
 	if now.After(rec.ExpiresAt) {
 		rec.Status = "expired"
 		return false
@@ -287,10 +404,7 @@ func (s *phoneLoginStore) status(userID, codeID string) string {
 		return "expired"
 	}
 	if rec.Status == "pending" && now.After(rec.ExpiresAt) {
-		if rec.Code != "" {
-			delete(s.byCode, rec.Code)
-			rec.Code = ""
-		}
+		s.clearRecordCodesLocked(rec)
 		rec.Status = "expired"
 	}
 	return rec.Status
@@ -371,6 +485,7 @@ func (api *StreamingAPI) handlePhoneLoginCreate(w http.ResponseWriter, r *http.R
 	_ = json.NewEncoder(w).Encode(phoneLoginCreateResponse{
 		CodeID:     entry.CodeID,
 		LoginURL:   loginURL,
+		ShortCode:  formatPhoneShortCode(entry.ShortCode),
 		ReturnTo:   returnTo,
 		ExpiresAt:  entry.ExpiresAt.UTC().Format(time.RFC3339),
 		TTLSeconds: ttlSeconds,
@@ -437,24 +552,55 @@ func (api *StreamingAPI) handlePhoneLoginExchange(w http.ResponseWriter, r *http
 	}
 
 	code := strings.TrimSpace(req.Code)
-	if len(code) < 16 || len(code) > 128 {
-		phoneLoginLimiter.fail(clientIP)
-		log.Printf("[AUTH_PHONE] event=refused op=exchange reason=invalid_code_format")
-		http.Error(w, `{"error":"This QR code expired or was already used."}`, http.StatusUnauthorized)
-		return
-	}
+	shortCode, isShortCode := normalizePhoneShortCode(code)
 
-	entry, failReason := phoneLogins.consume(code)
-	if entry == nil {
-		phoneLoginLimiter.fail(clientIP)
-		log.Printf("[AUTH_PHONE] event=refused op=exchange reason=%s", failReason)
-		http.Error(w, `{"error":"This QR code expired or was already used."}`, http.StatusUnauthorized)
-		return
+	var (
+		entry      *phoneLoginEntry
+		failReason string
+		method     = "qr"
+	)
+	if isShortCode {
+		method = "short_code"
+		if !phoneShortCodeLimiter.allow(clientIP) {
+			log.Printf("[AUTH_PHONE] event=refused op=exchange method=short_code reason=rate_limited")
+			http.Error(w, `{"error":"Too many sign-in attempts. Try again later."}`, http.StatusTooManyRequests)
+			return
+		}
+		entry, failReason = phoneLogins.consumeShortCode(shortCode)
+		if entry == nil {
+			phoneShortCodeLimiter.fail(clientIP)
+			phoneLoginLimiter.fail(clientIP)
+			log.Printf("[AUTH_PHONE] event=refused op=exchange method=short_code reason=%s", failReason)
+			http.Error(w, `{"error":"This sign-in code expired or was already used."}`, http.StatusUnauthorized)
+			return
+		}
+	} else {
+		if len(code) < 16 || len(code) > 128 {
+			if len(code) < 16 {
+				if !phoneShortCodeLimiter.allow(clientIP) {
+					log.Printf("[AUTH_PHONE] event=refused op=exchange method=short_code reason=rate_limited")
+					http.Error(w, `{"error":"Too many sign-in attempts. Try again later."}`, http.StatusTooManyRequests)
+					return
+				}
+				phoneShortCodeLimiter.fail(clientIP)
+			}
+			phoneLoginLimiter.fail(clientIP)
+			log.Printf("[AUTH_PHONE] event=refused op=exchange method=qr reason=invalid_code_format")
+			http.Error(w, `{"error":"This sign-in code expired or was already used."}`, http.StatusUnauthorized)
+			return
+		}
+		entry, failReason = phoneLogins.consume(code)
+		if entry == nil {
+			phoneLoginLimiter.fail(clientIP)
+			log.Printf("[AUTH_PHONE] event=refused op=exchange method=qr reason=%s", failReason)
+			http.Error(w, `{"error":"This QR code expired or was already used."}`, http.StatusUnauthorized)
+			return
+		}
 	}
 
 	user := entry.User
 	if directoryUserIsDisabled(&user) {
-		log.Printf("[AUTH_PHONE] event=refused op=exchange user_id=%q code_id=%s reason=user_disabled", user.UserID, entry.CodeID)
+		log.Printf("[AUTH_PHONE] event=refused op=exchange method=%s user_id=%q code_id=%s reason=user_disabled", method, user.UserID, entry.CodeID)
 		http.Error(w, `{"error":"This account is disabled"}`, http.StatusForbidden)
 		return
 	}
@@ -462,7 +608,7 @@ func (api *StreamingAPI) handlePhoneLoginExchange(w http.ResponseWriter, r *http
 	sessionID := uuid.NewString()
 	token, err := generateSessionJWT(user.UserID, user.Username, user.Email, user.Provider, sessionID)
 	if err != nil {
-		log.Printf("[AUTH_PHONE] event=refused op=exchange user_id=%q code_id=%s reason=token_error err=%v", user.UserID, entry.CodeID, err)
+		log.Printf("[AUTH_PHONE] event=refused op=exchange method=%s user_id=%q code_id=%s reason=token_error err=%v", method, user.UserID, entry.CodeID, err)
 		http.Error(w, `{"error":"Failed to complete sign-in"}`, http.StatusInternalServerError)
 		return
 	}
@@ -475,7 +621,8 @@ func (api *StreamingAPI) handlePhoneLoginExchange(w http.ResponseWriter, r *http
 	}
 
 	phoneLoginLimiter.reset(clientIP)
-	log.Printf("[AUTH_PHONE] event=exchanged user_id=%q code_id=%s return_to=%q", user.UserID, entry.CodeID, entry.ReturnTo)
+	phoneShortCodeLimiter.reset(clientIP)
+	log.Printf("[AUTH_PHONE] event=exchanged method=%s user_id=%q code_id=%s return_to=%q", method, user.UserID, entry.CodeID, entry.ReturnTo)
 	_ = json.NewEncoder(w).Encode(AuthResponse{
 		Token:    token,
 		ReturnTo: entry.ReturnTo,

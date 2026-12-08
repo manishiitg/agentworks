@@ -132,6 +132,7 @@ func (api *StreamingAPI) handleDirectRemoteQRCreate(w http.ResponseWriter, r *ht
 	_ = json.NewEncoder(w).Encode(phoneLoginCreateResponse{
 		CodeID:     entry.CodeID,
 		LoginURL:   loginURL,
+		ShortCode:  formatPhoneShortCode(entry.ShortCode),
 		ReturnTo:   returnTo,
 		ExpiresAt:  entry.ExpiresAt.UTC().Format(time.RFC3339),
 		TTLSeconds: ttlSeconds,

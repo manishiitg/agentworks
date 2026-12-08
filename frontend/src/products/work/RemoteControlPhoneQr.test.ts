@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { extractPhoneLoginCodeFromHash } from '../../pages/PhoneAuthCallback'
 import { productReturnPath } from '../../utils/productRoutes'
 import {
+  PHONE_SHORT_CODE_ALPHABET,
+  formatPhoneShortCodeInput,
+  normalizePhoneShortCode,
+} from '../../utils/phoneShortCode'
+import {
   formatPhoneQrCountdown,
   phoneQrHostLabel,
   phoneReturnDestination,
@@ -36,5 +41,21 @@ describe('Remote Control phone QR sign-in helpers', () => {
 
     expect(phoneQrHostLabel('https://agents.example.com/auth/phone#abc')).toBe('agents.example.com')
     expect(phoneQrHostLabel('not-a-url')).toBe('')
+  })
+
+  it('formats and validates 8-character Mac pairing short codes cleanly', () => {
+    expect(formatPhoneShortCodeInput('k7m9p2w4')).toBe('K7M9-P2W4')
+    expect(formatPhoneShortCodeInput('k7m9-p2w4-extra')).toBe('K7M9-P2W4')
+    expect(formatPhoneShortCodeInput('ab12')).toBe('AB12')
+
+    expect(normalizePhoneShortCode('k7m9-p2w4')).toBe('K7M9P2W4')
+    expect(normalizePhoneShortCode(' k7m9 p2w4 ')).toBe('K7M9P2W4')
+    expect(PHONE_SHORT_CODE_ALPHABET).toHaveLength(32)
+    expect(normalizePhoneShortCode('K7M9-P2W')).toBeNull()
+    expect(normalizePhoneShortCode('K7M9-O2W4')).toBeNull() // O excluded
+    expect(normalizePhoneShortCode('K7M9-02W4')).toBeNull() // 0 excluded
+    expect(normalizePhoneShortCode('K7M9-12W4')).toBeNull() // 1 excluded
+    expect(normalizePhoneShortCode('K7M9-I2W4')).toBeNull() // I excluded
+    expect(normalizePhoneShortCode('K7M9-L2W4')).toBe('K7M9L2W4') // L included in 32-char alphabet
   })
 })

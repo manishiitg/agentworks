@@ -5,11 +5,17 @@ import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from '../components/ui/Card'
 import { Alert, AlertDescription } from '../components/ui/alert'
-import { Loader2, KeyRound, Mail, User, Lock, AlertCircle, Github } from 'lucide-react'
+import { Loader2, KeyRound, Mail, User, Lock, AlertCircle, Github, Smartphone } from 'lucide-react'
 import { authApi, type AuthProvider } from '../services/api'
 import { RunloopMark } from '../components/branding/RunloopLogo'
 import { getRuntimeAppName, runtimeBrandAsset, runtimeLoginNote } from '../runtime-branding'
 import { hasGatewaySSO } from '../products/productSurfaceConfig'
+import {
+  formatPhoneShortCodeInput,
+  isStandaloneWebApp,
+  normalizePhoneShortCode,
+  PHONE_SHORT_CODE_LENGTH,
+} from '../utils/phoneShortCode'
 
 const runtimeAppName =
   getRuntimeAppName(
@@ -96,6 +102,154 @@ function cleanUpLoginUrl() {
   const target = safeRelativeAppPath(next) || productReturnPath(window.location.pathname + window.location.search) || '/'
   window.history.replaceState(null, '', target)
   window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
+function MacCodeSignInSection({
+  defaultExpanded = false,
+  showDivider = false,
+  inlineError = false,
+}: {
+  defaultExpanded?: boolean
+  showDivider?: boolean
+  inlineError?: boolean
+}) {
+  const { exchangePhoneLoginCode, clearError, error } = useAuthStore()
+  const [expanded, setExpanded] = useState(defaultExpanded)
+  const [codeInput, setCodeInput] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [localError, setLocalError] = useState<string | null>(null)
+
+  const rawChars = codeInput.replace(/[\s-]+/g, '')
+  const normalized = normalizePhoneShortCode(codeInput)
+  const hasInvalidAlphabetChar = rawChars.length === PHONE_SHORT_CODE_LENGTH && !normalized
+  const displayedError = localError || (inlineError ? error : null)
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!normalized || busy) return
+    clearError()
+    setLocalError(null)
+    setBusy(true)
+    try {
+      const returnTo = await exchangePhoneLoginCode(normalized)
+      if (returnTo) {
+        window.history.replaceState(null, '', returnTo)
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      } else {
+        cleanUpLoginUrl()
+      }
+    } catch (err) {
+      const message = err instanceof Error && err.message
+        ? err.message
+        : 'This sign-in code expired or was already used.'
+      setLocalError(message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="space-y-3" data-testid="mac-code-signin-section">
+      {showDivider && (
+        <div className="relative">
+          <div className="absolute inset-0 flex items-center">
+            <span className="w-full border-t border-border" />
+          </div>
+          <div className="relative flex justify-center text-xs uppercase">
+            <span className="bg-card px-2 text-muted-foreground">or</span>
+          </div>
+        </div>
+      )}
+
+      {!expanded ? (
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full h-11 gap-2"
+          data-testid="mac-code-signin-toggle"
+          onClick={() => {
+            clearError()
+            setLocalError(null)
+            setExpanded(true)
+          }}
+        >
+          <Smartphone className="h-4 w-4" aria-hidden="true" />
+          Sign in with code from Mac
+        </Button>
+      ) : (
+        <form
+          onSubmit={handleSubmit}
+          data-testid="mac-code-signin-form"
+          className="space-y-3 rounded-lg border border-border bg-muted/30 p-3.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="mac-signin-code" className="text-sm font-medium text-foreground">
+              Code from Mac
+            </label>
+            {!defaultExpanded && (
+              <button
+                type="button"
+                onClick={() => {
+                  setExpanded(false)
+                  setLocalError(null)
+                }}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Open Remote Control → QR for phone on your Mac and enter the 8-character code shown below the QR.
+          </p>
+          {inlineError && displayedError && (
+            <Alert variant="destructive">
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription>{displayedError}</AlertDescription>
+            </Alert>
+          )}
+          <Input
+            id="mac-signin-code"
+            name="mac-signin-code"
+            type="text"
+            inputMode="text"
+            autoComplete="one-time-code"
+            autoCapitalize="characters"
+            autoCorrect="off"
+            spellCheck={false}
+            maxLength={9}
+            value={codeInput}
+            onChange={(e) => {
+              setCodeInput(formatPhoneShortCodeInput(e.target.value))
+              if (localError) setLocalError(null)
+              if (error) clearError()
+            }}
+            placeholder="XXXX-XXXX"
+            className="h-11 text-center font-mono text-base tracking-[0.2em] uppercase"
+          />
+          {hasInvalidAlphabetChar && (
+            <p role="alert" className="text-xs text-destructive">
+              Codes use letters A–Z and digits 2–9 (no 0, 1, I, or O).
+            </p>
+          )}
+          <Button
+            type="submit"
+            className="w-full h-11 text-sm font-medium"
+            disabled={!normalized || busy}
+          >
+            {busy ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Signing in…
+              </>
+            ) : (
+              'Sign in with code'
+            )}
+          </Button>
+        </form>
+      )}
+    </div>
+  )
 }
 
 export function Login() {
@@ -189,8 +343,9 @@ export function Login() {
   }
 
   // No providers configured
+  const standaloneApp = isStandaloneWebApp()
   if (providers.length === 0) {
-    if (isQROnlyMode && !error) {
+    if (isQROnlyMode) {
       return (
         <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background to-muted p-4">
           <Card className="w-full max-w-md">
@@ -200,10 +355,11 @@ export function Login() {
               </div>
               <CardTitle>Sign in from your Mac</CardTitle>
               <CardDescription>
-                Direct login is off on this link. Open Remote Control in {runtimeAppName} on your Mac and scan the one-time QR code with your phone to continue.
+                Open Remote Control → QR for phone in {runtimeAppName} on your Mac, then scan the QR code or enter the 8-character code below.
               </CardDescription>
             </CardHeader>
-            <CardContent className="flex flex-col gap-2">
+            <CardContent className="flex flex-col gap-3">
+              <MacCodeSignInSection defaultExpanded inlineError />
               <Button variant="outline" onClick={() => void checkAuthMode()} disabled={isLoading}>Refresh</Button>
             </CardContent>
           </Card>
@@ -236,6 +392,7 @@ export function Login() {
                 <GoogleIcon /> Continue with Google
               </a>
             )}
+            <MacCodeSignInSection defaultExpanded={standaloneApp} showDivider inlineError />
           </CardContent>
         </Card>
       </div>
@@ -426,6 +583,9 @@ export function Login() {
                 )}
               </Button>
             </form>
+          )}
+          {!creatingAccount && (
+            <MacCodeSignInSection defaultExpanded={standaloneApp} showDivider />
           )}
           {registrationEnabled && isSimpleCredentialProvider && <Button variant="link" className="w-full" onClick={() => { setCreatingAccount(!creatingAccount); setSignupError(null); clearError() }}>
             {creatingAccount ? "Already have an account? Sign in" : "New here? Create an account"}
