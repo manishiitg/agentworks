@@ -25,7 +25,7 @@ export function NewProjectModelChip({ fallbackLabel, connection, machineLabel, o
   // from a connected server only when picked or when it is the only one (#6229).
   const macLogin = accounts.find(account => account.id === `global:${option?.provider}` && !account.via_connection)?.id
   const connectionId = pick.connectionId || macLogin || ownDefaultConnectionId(sources.accounts, option?.provider) || accounts[0]?.id
-  const choices = useWorkModelChoices(sources, { selectedOption: option, selectedConnectionId: connectionId, inUseConnectionId: connectionId, workspacePath: '', accountProduct: 'work', fetchModels: open })
+  const choices = useWorkModelChoices(sources, { selectedOption: option, selectedConnectionId: connectionId, inUseConnectionId: connectionId, workspacePath: '', accountProduct: 'work', connection, fetchModels: open })
   const fallback = choices.defaultForOption(option, connectionId)
   const modelId = pick.modelId || fallback.modelId
   const levels = choices.levelsForModel(modelId)

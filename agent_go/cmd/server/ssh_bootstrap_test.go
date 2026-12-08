@@ -354,38 +354,40 @@ cp "$SRC" "$OUT"
 
 // The Linux bundle is the release matching the Mac app, never "latest": an unversioned build refuses instead of
 // guessing, and a machine on another version is upgraded.
-func TestLinuxRemoteBundlePinsToAppVersion(t *testing.T) {
+func TestLinuxRemoteBundleUsesLatestRelease(t *testing.T) {
+	t.Setenv("AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR", "")
+	t.Setenv("AGENTWORKS_APP_VERSION", "")
 	tar := "agentworks-linux-remote-amd64.tar.gz"
-	for _, tc := range []struct{ version, wantTag string }{
-		{"1.25.177", "v1.25.177"},
-		{"1.25.175-nightly.202612070202", "nightly-1.25.175-nightly.202612070202"},
-		{"", ""},
-		{"dev", ""},
-	} {
-		b, err := linuxRemoteReleaseBundle(tc.version, tar)
-		if tc.wantTag == "" {
-			if err == nil {
-				t.Fatalf("version %q: expected refusal, got %+v", tc.version, b)
-			}
-			continue
-		}
-		if err != nil || b.Version != tc.version || b.TarURL != linuxRemoteReleasesURL+"/download/"+tc.wantTag+"/"+tar || b.SumsURL != linuxRemoteReleasesURL+"/download/"+tc.wantTag+"/SHA256SUMS" {
-			t.Fatalf("version %q: got %+v err=%v", tc.version, b, err)
-		}
+	b, err := linuxRemoteBundleFor("amd64")
+	if err != nil {
+		t.Fatalf("linuxRemoteBundleFor(amd64) returned error: %v", err)
+	}
+	if b.Version != "latest" || b.TarURL != linuxRemoteReleasesURL+"/latest/download/"+tar || b.SumsURL != linuxRemoteReleasesURL+"/latest/download/SHA256SUMS" {
+		t.Fatalf("unexpected latest bundle: %+v", b)
 	}
 	for _, tc := range []struct {
 		installed        bool
 		installedVersion string
+		wantVersion      string
 		want             string
 	}{
-		{false, "", "install"},
-		{true, "", "upgrade"},
-		{true, "1.25.176", "upgrade"},
-		{true, "1.25.177", "keep"},
+		{false, "", "latest", "install"},
+		{true, "", "latest", "keep"},
+		{true, "1.25.178", "latest", "keep"},
+		{true, "latest", "latest", "keep"},
+		{true, "local-111111111111", "local-222222222222", "upgrade"},
+		{true, "local-222222222222", "local-222222222222", "keep"},
 	} {
-		if got := sshInstallAction(tc.installed, tc.installedVersion, "1.25.177"); got != tc.want {
-			t.Fatalf("installed=%t version=%q: got %s want %s", tc.installed, tc.installedVersion, got, tc.want)
+		if got := sshInstallAction(tc.installed, tc.installedVersion, tc.wantVersion); got != tc.want {
+			t.Fatalf("installed=%t version=%q want=%q: got %s want %s", tc.installed, tc.installedVersion, tc.wantVersion, got, tc.want)
 		}
+	}
+}
+
+func TestQueryRuntimeMissingMessage(t *testing.T) {
+	msg := queryRuntimeMissingMessage("muse-cli")
+	if !strings.Contains(msg, "isn't installed on this machine") {
+		t.Fatalf("queryRuntimeMissingMessage = %q, want plain missing-machine message", msg)
 	}
 }
 
