@@ -87,7 +87,7 @@ vi.mock('../ui/MarkdownRenderer', () => ({
 }))
 vi.mock('../../utils/chatIdentity', () => ({ getAccountScopedStorageKey: (base: string) => base }))
 
-import { MobileCompanion } from './MobileCompanion'
+import { MobileCompanion, MobileWorkspaceHeader } from './MobileCompanion'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -418,6 +418,33 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         rowBtn!.click()
       })
       expect(mocks.openAgentTab).toHaveBeenCalledWith('tab-recent')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('renders clean MobileWorkspaceHeader with full project title and Back to chat action (#6438)', async () => {
+    const onBack = vi.fn()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(<MobileWorkspaceHeader projectName="Demo Project" onBack={onBack} />)
+      })
+
+      const header = host.querySelector('[data-testid="mobile-workspace-header"]')
+      expect(header).toBeTruthy()
+      expect(header!.textContent).toContain('Demo Project')
+      expect(header!.textContent).toContain('Project settings')
+
+      const backBtn = host.querySelector('[data-testid="mobile-workspace-back-button"]') as HTMLButtonElement | null
+      expect(backBtn).toBeTruthy()
+      await act(async () => {
+        backBtn!.click()
+      })
+      expect(onBack).toHaveBeenCalledTimes(1)
     } finally {
       await act(async () => root.unmount())
       host.remove()
