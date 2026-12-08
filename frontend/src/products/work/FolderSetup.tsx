@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, Loader2, X } from 'lucide-react'
 import api from '../../services/api'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { RemoteFolderPickerModal } from './RemoteFolderPickerModal'
 
 /** One thing a folder's Claude Code, Codex or Cursor setup can bring in (server: folder_setup_import.go, #6160). */
 export type FolderSetupItem = { id: string; kind: string; name: string; detail?: string; source: string; checked: boolean; note?: string }
@@ -39,7 +42,7 @@ export function useFolderSetupScan(params: { folder?: string; project_id?: strin
   return scan
 }
 
-/** Brings the chosen items into the project; from: another folder on this Mac instead of the project's own (#6205). */
+/** Brings the chosen items into the project; from: another folder on the project's machine instead of its own (#6205). */
 export function importFolderSetup(projectId: string, ids: string[], from?: string, connection?: string): Promise<FolderSetupResult[]> {
   return api.post<{ results: FolderSetupResult[] }>('/api/agent-profiles/work/folder-setup', { project_id: projectId, ids, from }, { connection }).then(({ data }) => data.results || [])
 }
@@ -47,21 +50,29 @@ export function importFolderSetup(projectId: string, ids: string[], from?: strin
 const baseName = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path
 
 /**
- * An existing project's "Bring in this folder's setup": its own folder by default, or another folder on this Mac the
- * person picks (owner, 7 Dec, #6205), e.g. agents and rules kept in a separate repo. Returns whether the project's
- * own folder has anything, an opener, and the sheet to render.
+ * An existing project's "Bring in this folder's setup": its own folder by default, or another folder the person picks
+ * (owner, 7 Dec, #6205), e.g. agents and rules kept in a separate repo. A project on an SSH machine picks that folder
+ * on the machine, where its server scans and imports it (#6293); others pick on this Mac. Returns whether the
+ * project's own folder has anything, an opener, and the sheet to render.
  */
 export function useProjectSetupImport(projectId?: string, folderLabel = 'this folder') {
   const own = useFolderSetupScan(projectId ? { project_id: projectId } : null)
   const [open, setOpen] = useState(false)
   const [from, setFrom] = useState<string>()
   const other = useFolderSetupScan(projectId && from ? { project_id: projectId, from } : null)
+  const connection = remoteProjectConnection(projectId)
+  const machine = useConnectedWorkStore(state => connection ? state.connections.find(entry => entry.id === connection && entry.kind === 'ssh') : undefined)
+  const [browsing, setBrowsing] = useState(false)
   const pick = window.electronAPI?.pickWorkflowFolder
-  const pickOther = pick ? async () => { const folder = await pick().catch(() => null); if (folder) { setFrom(folder); setOpen(true) } } : undefined
+  const pickOther = machine ? async () => { setBrowsing(true) }
+    : pick ? async () => { const folder = await pick().catch(() => null); if (folder) { setFrom(folder); setOpen(true) } } : undefined
   const scan = from ? other : own
-  const sheet = open && projectId && scan ? <FolderSetupSheet key={from || ''} folder={from ? baseName(from) : folderLabel} scan={scan}
+  const picker = browsing && machine ? <RemoteFolderPickerModal connectionId={machine.id} machineName={machine.name} initialPath={from || '~'}
+    onSelect={folder => { setBrowsing(false); setFrom(folder); setOpen(true) }} onClose={() => setBrowsing(false)} /> : null
+  const setupSheet = open && projectId && scan ? <FolderSetupSheet key={from || ''} folder={from ? baseName(from) : folderLabel} scan={scan}
     onOtherFolder={pickOther ? () => void pickOther() : undefined}
     onImport={ids => importFolderSetup(projectId, ids, from)} onClose={() => { setOpen(false); setFrom(undefined) }} /> : null
+  const sheet = picker || setupSheet ? <>{setupSheet}{picker}</> : null
   return { own, hasOwn: Boolean(own && own.items.length > 0), canPickOther: Boolean(pickOther), open: () => { setFrom(undefined); setOpen(true) }, pickOther, sheet }
 }
 

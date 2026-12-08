@@ -400,11 +400,11 @@ func (api *StreamingAPI) handleFolderSetup(w http.ResponseWriter, r *http.Reques
 				folder = from
 			}
 		} else if claims.AccessToken != nil || !filepath.IsAbs(folder) {
-			externalError(w, 400, "bad_request", "Choose a folder on this Mac, or a project you own.")
+			externalError(w, 400, "bad_request", "Choose a folder on this machine, or a project you own.")
 			return
 		}
 		if info, err := os.Stat(folder); err != nil || !info.IsDir() {
-			externalError(w, 404, "not_found", "This folder is not on this Mac any more.")
+			externalError(w, 404, "not_found", "This folder is not on this machine any more.")
 			return
 		}
 		scan, _ := api.scanFolderSetup(folder)
@@ -501,7 +501,7 @@ func otherFolderAllowed(w http.ResponseWriter, claims *UserClaims, area, project
 	if reason == "agent_token" {
 		externalError(w, 403, "forbidden", refusal)
 	} else {
-		externalError(w, 404, "not_found", "This folder is not on this Mac any more.")
+		externalError(w, 404, "not_found", "This folder is not on this machine any more.")
 	}
 	return false
 }
