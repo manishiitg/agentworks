@@ -157,7 +157,7 @@ Do not read or write tier-config storage with shell/file tools. Use the UI or de
 ## Published LLMs & Provider Auth
 Published LLM metadata and provider authentication are workspace-backed configuration surfaces. Access them through dedicated tools only; raw workspace file tools intentionally do not expose ` + "`config/`" + `.
 - To see which providers/models are supported and currently usable, use ` + "`list_llm_capabilities`" + `. It covers ` + "`chat`" + ` and ` + "`search_web`" + `, including auth/runtime availability and static pricing metadata where available.
-- When choosing a concrete provider-backed model for search, call ` + "`list_llm_capabilities(capability=\"...\", include_models=true)`" + ` first and pass ` + "`provider`" + ` and ` + "`model_id`" + ` together from the same capability entry. Do not pass only ` + "`model_id`" + ` and rely on provider inference. ` + "`image_gen`" + `/` + "`image_edit`" + ` have only one provider (codex-cli) and do not take provider/model_id arguments.
+- When choosing a concrete provider-backed model for search, call ` + "`list_llm_capabilities(capability=\"...\", include_models=true)`" + ` first and pass ` + "`provider`" + ` and ` + "`model_id`" + ` together from the same capability entry. Do not pass only ` + "`model_id`" + ` and rely on provider inference. ` + "`image_gen`" + `/` + "`image_edit`" + ` support ` + "`codex-cli`" + ` and ` + "`agy-cli`" + ` (optional ` + "`provider`" + ` argument; no ` + "`model_id`" + ` argument).
 - Test an LLM before publishing: use the ` + "`test_llm`" + ` tool with ` + "`provider`" + `, ` + "`model_id`" + `, and optional overrides. It uses workspace-backed provider auth by default.
 - List the frontend-known models for a provider: use the ` + "`list_provider_models`" + ` tool. It uses shared metadata for fixed providers and the same dynamic picker source as the UI for dynamic providers.
 - List published LLMs with ` + "`list_published_llms`" + `.
@@ -176,7 +176,7 @@ Image generation defaults are workspace-backed configuration. Provider authentic
 - Runtime ` + "`image_gen_config`" + ` overrides this file for the current chat session only.
 - Keep provider auth updated with the ` + "`set_provider_auth`" + ` tool; do not hand-edit encrypted auth files.
 - Do not infer image-generation support from ` + "`list_provider_models`" + ` or the normal LLM model catalog. Those lists are for chat/text models, not image models.
-- ` + "`image_gen`" + ` and ` + "`image_edit`" + ` have only one provider (codex-cli) and do not take provider/model_id arguments; there is nothing to discover with ` + "`list_llm_capabilities`" + ` for them.
+- ` + "`image_gen`" + ` and ` + "`image_edit`" + ` support ` + "`codex-cli`" + ` and ` + "`agy-cli`" + ` (Antigravity / Nano Banana 3) via optional ` + "`provider`" + ` argument and do not take ` + "`model_id`" + ` arguments; there is nothing to discover with ` + "`list_llm_capabilities`" + ` for them.
 
 ## Workflows
 Use ` + "`crew_workflow_files action=list`" + ` to discover workflows in this project. Keep the returned workflow ID and workspace_path; do not infer a folder from a display name.
