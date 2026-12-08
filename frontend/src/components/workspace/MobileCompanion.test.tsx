@@ -139,7 +139,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
     mocks.activeSessionsCache = [
       {
         session_id: 'sess-b',
-        status: 'completed',
+        status: 'failed',
         display_status: 'idle',
         crew_project_id: 'proj-1',
         title: 'Agent B',
@@ -246,7 +246,7 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
     mocks.activeSessionsCache = [
       {
         session_id: 'sess-b',
-        status: 'completed',
+        status: 'failed',
         display_status: 'idle',
         crew_project_id: 'proj-1',
         title: 'Agent B',
@@ -277,6 +277,70 @@ describe('MobileCompanion Needs-you cards (#6387)', () => {
         card!.click()
       })
       expect(mocks.openAgentTab).toHaveBeenCalledWith('tab-b')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('keeps normal completed replies out of Needs you and shows them in Recent agents (3h) (#6428)', async () => {
+    window.history.replaceState({}, '', '/projects/proj-1?agent=agent-a&mobile_tab=needs')
+    const nowIso = new Date(Date.now() - 60_000).toISOString()
+
+    mocks.chatTabs = {
+      'tab-done': {
+        tabId: 'tab-done',
+        name: 'Developer features',
+        sessionId: 'sess-done',
+        isStreaming: false,
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileProjectId: 'proj-1',
+          agentProfileConversationKey: 'proj-1:chat:dev-features',
+        },
+        createdAt: 1,
+        lastAccessedAt: 1,
+      } as ChatTab,
+    }
+    mocks.tabEvents = {
+      'sess-done': [
+        { id: 'u1', type: 'user_message', timestamp: nowIso, data: { data: { content: 'Check PR' } } },
+        { id: 'a1', type: 'unified_completion', timestamp: nowIso, data: { data: { final_result: 'Merged cleanly.' } } },
+      ],
+    }
+    mocks.activeSessionsCache = [
+      {
+        session_id: 'sess-done',
+        status: 'completed',
+        display_status: 'idle',
+        crew_project_id: 'proj-1',
+        title: 'Developer features',
+        last_activity: nowIso,
+      } as ActiveSessionInfo,
+    ]
+
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <MobileCompanion
+            projectId="proj-1"
+            projectName="Demo Project"
+            activeTabId="tab-a"
+            activeSessionId="sess-a"
+            chatOnly={false}
+            chat={<div data-testid="chat-body">Chat</div>}
+          />,
+        )
+      })
+
+      expect(host.querySelector('[data-testid="mobile-need-unread"]')).toBeNull()
+      expect(host.textContent).not.toContain('New reply')
+      const recentSection = host.querySelector('[data-testid="mobile-recent-agents"]')
+      expect(recentSection?.textContent).toContain('Developer features')
+      expect(recentSection?.textContent).toContain('Merged cleanly.')
     } finally {
       await act(async () => root.unmount())
       host.remove()

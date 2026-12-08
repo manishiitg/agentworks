@@ -711,9 +711,10 @@ export function MobileCompanion({
     [unifiedNeeds],
   )
 
-  // Recently finished below Needs you only holds already-read turns so unread replies are never duplicated (#5755).
+  // All non-promoted finished turns (completed/stopped + already-read failures) feed Recent agents (3h),
+  // while unread failures stay in Needs you so nothing is ever duplicated (#6428).
   const recentlyFinished = useMemo(
-    () => allRecentlyFinished.filter(item => !item.unread),
+    () => allRecentlyFinished.filter(item => !(item.unread && item.outcome === 'failed')),
     [allRecentlyFinished],
   )
 
