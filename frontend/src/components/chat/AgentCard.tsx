@@ -479,23 +479,21 @@ function HeaderWorkerBadge({ workerFor, onStop }: { workerFor: string; onStop?: 
     </Menu.Trigger>
     <Menu.Portal>
       <Menu.Content side="bottom" align="start" sideOffset={6} collisionPadding={12} data-testid="header-worker-popover"
-        className="z-[100] w-[min(300px,calc(100vw-24px))] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-lg">
+        className="z-[100] w-[min(272px,calc(100vw-24px))] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-lg">
         <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold">
           <Cog aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} />
           <span className="truncate">Worker for {workerFor}</span>
         </div>
-        <ul className="space-y-1.5 text-xs leading-snug text-muted-foreground">
-          <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Tasks from {workerFor}:</strong> questions, plans &amp; forms go to it — no “Needs you” alerts.</span></li>
-          <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Messages you type:</strong> behave like a normal chat.</span></li>
-          <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Override anytime:</strong> answer any waiting card yourself{onStop ? ', or turn Worker off below' : ''}.</span></li>
-        </ul>
-        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2">
-          <span className="truncate text-[11px] text-muted-foreground">Only affects {workerFor}’s tasks</span>
-          {onStop && <button type="button" disabled={stopping} data-testid="header-stop-worker" onClick={() => void stop()}
+        <p className="text-xs leading-snug text-muted-foreground">
+          Questions, plans, and forms go to <span className="font-medium text-foreground">{workerFor}</span> instead of alerting you. Messages you type work as usual, and command approvals always come to you.
+        </p>
+        {onStop && <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2">
+          <span className="text-[11px] text-muted-foreground">Stays nested · toggle in Mode</span>
+          <button type="button" disabled={stopping} data-testid="header-stop-worker" onClick={() => void stop()}
             className="shrink-0 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
-            Stop being a worker
-          </button>}
-        </div>
+            Turn off
+          </button>
+        </div>}
       </Menu.Content>
     </Menu.Portal>
   </Menu.Root>
