@@ -61,7 +61,7 @@ func (api *StreamingAPI) handleCrewTeamChatBackup(w http.ResponseWriter, r *http
 		state = "offline for " + crewTeamOfflineFor(time.Since(row.OfflineSince))
 	}
 	out := map[string]any{"agent": row.Name, "person": row.Person, "online": row.Online, "lines": []chatHistoryLine{}}
-	chat, err := crewTeamSyncedChatLines(t, a)
+	chat, older, err := crewTeamSyncedChatBackupTail(t, a, crewTeamChatBackupLines)
 	if errors.Is(err, errCrewTeamNoSyncedChat) {
 		out["banner"] = fmt.Sprintf("Nothing from %s's conversation is here yet. %s is %s; ask below and it answers when it is back.", row.Name, where, state)
 		log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=backup_empty online=%t", t.ProjectID, a.ID, viewer, row.Online)
@@ -90,6 +90,9 @@ func (api *StreamingAPI) handleCrewTeamChatBackup(w http.ResponseWriter, r *http
 	lines := chat.lines
 	if len(lines) > crewTeamChatBackupLines {
 		lines = lines[len(lines)-crewTeamChatBackupLines:]
+		older = true
+	}
+	if older {
 		out["older"] = true
 	}
 	shown := make([]chatHistoryLine, len(lines))

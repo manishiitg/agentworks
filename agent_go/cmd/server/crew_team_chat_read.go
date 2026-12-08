@@ -36,6 +36,14 @@ const crewTeamChatReadAction = "history"
 // crewTeamChatReadLimit bounds how much of a very large synced chat is numbered; older bytes are left out and said so.
 const crewTeamChatReadLimit = 100 << 20
 
+// crewTeamChatBackupTailSteps and crewTeamChatDigestTailSteps bound progressive tail reads for one-shot
+// chat-backup and digest paths so large synced transcripts never assemble 100 MiB when the newest turns fit
+// in a few megabytes (#6301).
+var (
+	crewTeamChatBackupTailSteps = []int64{4 << 20, 16 << 20, 64 << 20, crewTeamChatReadLimit}
+	crewTeamChatDigestTailSteps = []int64{2 << 20, 8 << 20, 32 << 20, crewTeamChatReadLimit}
+)
+
 var errCrewTeamNoSyncedChat = errors.New("no synced chat")
 
 type crewTeamChatLines struct {
@@ -165,6 +173,174 @@ func crewTeamSyncedChatLines(t crewTeam, a crewTeamRegisteredAgent) (crewTeamCha
 	return buildCrewTeamChatLines(dir, b, h, key, now, false)
 }
 
+// crewTeamSyncedChatBackupTail reads only the newest maxLines of a synced chat for GET .../chat-backup without
+// assembling 100 MiB or inserting into crewTeamChatLineCache (#6301). If the exact current revision is already
+// warm in crewTeamChatLineCache, it returns the tail from that entry read-only without extending its idle timer.
+func crewTeamSyncedChatBackupTail(t crewTeam, a crewTeamRegisteredAgent, maxLines int) (crewTeamChatLines, bool, error) {
+	if maxLines <= 0 {
+		maxLines = crewTeamChatBackupLines
+	}
+	b, ok := crewOfflineRowBinding(t, a)
+	if !ok {
+		return crewTeamChatLines{}, false, errCrewTeamNoSyncedChat
+	}
+	dir, err := crewOfflineDirectory(t.ProjectID, a.ID)
+	if err != nil {
+		return crewTeamChatLines{}, false, err
+	}
+	h, err := readCrewOfflineHistory(dir, b)
+	if err != nil {
+		return crewTeamChatLines{}, false, err
+	}
+	if h.Revision == 0 || h.Offset <= 0 {
+		return crewTeamChatLines{}, false, errCrewTeamNoSyncedChat
+	}
+	key := t.ProjectID + "\x00" + a.ID
+	if cached, ok := crewTeamChatLineCache.Load(key); ok {
+		if c := cached.(crewTeamChatLines); sameCrewOfflineSource(c.binding, b) && c.revision == h.Revision {
+			lines := c.lines
+			older := c.trimmed
+			if len(lines) > maxLines {
+				lines = lines[len(lines)-maxLines:]
+				older = true
+			}
+			out := c
+			out.lines = lines
+			out.turns = nil
+			return out, older, nil
+		}
+	}
+	started := time.Now()
+	totalBytes := crewOfflineBatchesBytes(h)
+	var (
+		lines         []chatHistoryLine
+		stats         crewOfflineTailStats
+		older         bool
+		dropped       bool
+	)
+	for _, limit := range crewTeamChatBackupTailSteps {
+		history, _, s, rerr := readCrewOfflineTailMessages(dir, b, h, limit)
+		if rerr != nil {
+			return crewTeamChatLines{}, false, rerr
+		}
+		stats = s
+		all := chatHistoryLines(history)
+		dropped = s.dropped
+		if !s.dropped || len(all) >= maxLines || limit >= crewTeamChatReadLimit {
+			if len(all) > maxLines {
+				lines = all[len(all)-maxLines:]
+				older = true
+			} else {
+				lines = all
+				older = s.dropped
+			}
+			break
+		}
+	}
+	for i := range lines {
+		lines[i].Text = redaction.Text(lines[i].Text)
+	}
+	log.Printf("[TEAM_CHAT_READ] project=%s agent=%s event=build mode=backup_tail bytes_assembled=%d total_bytes=%d chunks_read=%d chunks_skipped=%d lines=%d turns=0 ms=%d cached=false",
+		t.ProjectID, a.ID, stats.bytesAssembled, totalBytes, stats.chunksRead, stats.chunksSkipped, len(lines), time.Since(started).Milliseconds())
+	return crewTeamChatLines{
+		binding:  b,
+		revision: h.Revision,
+		lines:    lines,
+		partial:  h.Offset != h.SourceSize,
+		trimmed:  dropped,
+	}, older, nil
+}
+
+// crewTeamSyncedChatDigestWindow reads only the tail chunks needed to cover the digest time window [w.since, w.until]
+// (up to maxTurns), skipping chatHistoryLines/line redaction and bypassing crewTeamChatLineCache (#6301).
+func crewTeamSyncedChatDigestWindow(t crewTeam, a crewTeamRegisteredAgent, w crewTeamChatWindow, maxTurns int) (crewTeamChatLines, error) {
+	if maxTurns <= 0 {
+		maxTurns = crewTeamTurnRangeMax
+	}
+	b, ok := crewOfflineRowBinding(t, a)
+	if !ok {
+		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
+	}
+	dir, err := crewOfflineDirectory(t.ProjectID, a.ID)
+	if err != nil {
+		return crewTeamChatLines{}, err
+	}
+	h, err := readCrewOfflineHistory(dir, b)
+	if err != nil {
+		return crewTeamChatLines{}, err
+	}
+	if h.Revision == 0 || h.Offset <= 0 {
+		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
+	}
+	key := t.ProjectID + "\x00" + a.ID
+	if cached, ok := crewTeamChatLineCache.Load(key); ok {
+		if c := cached.(crewTeamChatLines); sameCrewOfflineSource(c.binding, b) && c.revision == h.Revision {
+			return crewTeamChatLines{
+				binding:  c.binding,
+				revision: c.revision,
+				turns:    c.turns,
+				partial:  c.partial,
+				trimmed:  c.trimmed,
+			}, nil
+		}
+	}
+	started := time.Now()
+	totalBytes := crewOfflineBatchesBytes(h)
+	var (
+		turns   []crewTeamChatTurn
+		stats   crewOfflineTailStats
+		dropped bool
+	)
+	for _, limit := range crewTeamChatDigestTailSteps {
+		history, times, s, rerr := readCrewOfflineTailMessages(dir, b, h, limit)
+		if rerr != nil {
+			return crewTeamChatLines{}, rerr
+		}
+		stats = s
+		dropped = s.dropped
+		turns = crewTeamChatTurns(history, times)
+		if !s.dropped || limit >= crewTeamChatReadLimit {
+			break
+		}
+		if crewTeamDigestTailCoversWindow(turns, w, maxTurns) {
+			break
+		}
+	}
+	log.Printf("[TEAM_CHAT_READ] project=%s agent=%s event=build mode=digest_window bytes_assembled=%d total_bytes=%d chunks_read=%d chunks_skipped=%d lines=0 turns=%d ms=%d cached=false",
+		t.ProjectID, a.ID, stats.bytesAssembled, totalBytes, stats.chunksRead, stats.chunksSkipped, len(turns), time.Since(started).Milliseconds())
+	return crewTeamChatLines{
+		binding:  b,
+		revision: h.Revision,
+		turns:    turns,
+		partial:  h.Offset != h.SourceSize,
+		trimmed:  dropped,
+	}, nil
+}
+
+// crewTeamDigestTailCoversWindow reports whether a tail-assembled turn slice is guaranteed to contain
+// every turn needed for window w (up to maxTurns).
+func crewTeamDigestTailCoversWindow(turns []crewTeamChatTurn, w crewTeamChatWindow, maxTurns int) bool {
+	if w.since.IsZero() {
+		return len(turns) >= maxTurns
+	}
+	inWindow := 0
+	var oldestTimed time.Time
+	for _, turn := range turns {
+		if !turn.at.IsZero() {
+			if oldestTimed.IsZero() || turn.at.Before(oldestTimed) {
+				oldestTimed = turn.at
+			}
+			if w.has(turn) {
+				inWindow++
+			}
+		}
+	}
+	if inWindow >= maxTurns {
+		return true
+	}
+	return !oldestTimed.IsZero() && oldestTimed.Before(w.since)
+}
+
 // crewTeamChatBuilding marks a chat whose newer copy is being numbered in the background, so reads start only one.
 var crewTeamChatBuilding sync.Map
 
@@ -224,29 +400,81 @@ func crewTeamSearchRefreshIfWarm(t crewTeam, a crewTeamRegisteredAgent) {
 	scheduleCrewTeamChatRefresh(t.ProjectID, a.ID, dir, b, h, key, true)
 }
 
-func buildCrewTeamChatLines(dir string, b crewOfflineBinding, h crewOfflineHistory, key string, now time.Time, preserveUsed bool) (crewTeamChatLines, error) {
+type crewOfflineTailStats struct {
+	bytesAssembled int64
+	chunksRead     int
+	chunksSkipped  int
+	dropped        bool
+}
+
+func crewOfflineBatchesBytes(h crewOfflineHistory) int64 {
+	var total int64
+	for _, batch := range h.Batches {
+		for _, c := range batch.Chunks {
+			total += c.Len
+		}
+	}
+	if total == 0 {
+		return h.Offset
+	}
+	return total
+}
+
+// assembleCrewOfflineTail writes only the newest tailBytes of h.Batches to w, skipping whole older chunks
+// without reading or hashing them from disk (#6301).
+func assembleCrewOfflineTail(store string, h crewOfflineHistory, tailBytes int64, w io.Writer) (crewOfflineTailStats, error) {
+	totalBytes := crewOfflineBatchesBytes(h)
+	skip := int64(0)
+	if tailBytes > 0 && totalBytes > tailBytes {
+		skip = totalBytes - tailBytes
+	}
+	out := &crewTeamTailWriter{w: w, skip: skip}
+	var stats crewOfflineTailStats
+	var pos int64
+	for _, batch := range h.Batches {
+		for _, c := range batch.Chunks {
+			nextPos := pos + c.Len
+			if skip > 0 && nextPos <= skip {
+				stats.chunksSkipped++
+				out.seen = nextPos
+				out.cutting = true
+				out.dropped = true
+				pos = nextPos
+				continue
+			}
+			data, err := readChunk(store, c)
+			if err != nil {
+				return stats, err
+			}
+			stats.chunksRead++
+			if _, err = out.Write(data); err != nil {
+				return stats, err
+			}
+			pos = nextPos
+		}
+	}
+	stats.bytesAssembled = out.written
+	stats.dropped = out.dropped
+	return stats, nil
+}
+
+func readCrewOfflineTailMessages(dir string, b crewOfflineBinding, h crewOfflineHistory, tailBytes int64) ([]llmtypes.MessageContent, []time.Time, crewOfflineTailStats, error) {
 	stage, err := os.MkdirTemp(dir, "read-")
 	if err != nil {
-		return crewTeamChatLines{}, err
+		return nil, nil, crewOfflineTailStats{}, err
 	}
 	defer os.RemoveAll(stage)
 	path := filepath.Join(stage, "session.jsonl")
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
-		return crewTeamChatLines{}, err
+		return nil, nil, crewOfflineTailStats{}, err
 	}
-	// A chat over the limit keeps its newest whole rows: skip the older bytes, then the cut row.
-	out := &crewTeamTailWriter{w: file, skip: h.Offset - crewTeamChatReadLimit}
-	for _, batch := range h.Batches {
-		if err = assembleChunked(filepath.Join(dir, "chunks"), batch, out); err != nil {
-			break
-		}
-	}
+	stats, err := assembleCrewOfflineTail(filepath.Join(dir, "chunks"), h, tailBytes, file)
 	if cerr := file.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return crewTeamChatLines{}, err
+		return nil, nil, stats, err
 	}
 	var history []llmtypes.MessageContent
 	var times []time.Time
@@ -259,23 +487,41 @@ func buildCrewTeamChatLines(dir string, b crewOfflineBinding, h crewOfflineHisto
 		history, times, err = readCrewTeamAppJournal(path)
 	}
 	if err != nil {
+		return nil, nil, stats, err
+	}
+	return history, times, stats, nil
+}
+
+func buildCrewTeamChatLines(dir string, b crewOfflineBinding, h crewOfflineHistory, key string, now time.Time, preserveUsed bool) (crewTeamChatLines, error) {
+	project, agentID, _ := strings.Cut(key, "\x00")
+	started := time.Now()
+	totalBytes := crewOfflineBatchesBytes(h)
+	history, times, stats, err := readCrewOfflineTailMessages(dir, b, h, crewTeamChatReadLimit)
+	if err != nil {
 		return crewTeamChatLines{}, err
 	}
 	lines := chatHistoryLines(history)
 	for i := range lines {
 		lines[i].Text = redaction.Text(lines[i].Text)
 	}
+	turns := crewTeamChatTurns(history, times)
 	used := now
+	cached := true
 	if preserveUsed {
 		existing, ok := crewTeamChatLineCache.Load(key)
 		if !ok {
 			// Evicted while rebuilding; do not re-populate an idle entry (#3577, #6035).
-			return crewTeamChatLines{binding: b, revision: h.Revision, lines: lines, turns: crewTeamChatTurns(history, times), partial: h.Offset != h.SourceSize, trimmed: out.dropped, used: now}, nil
+			cached = false
+			log.Printf("[TEAM_CHAT_READ] project=%s agent=%s event=build mode=full bytes_assembled=%d total_bytes=%d chunks_read=%d chunks_skipped=%d lines=%d turns=%d ms=%d cached=%t",
+				project, agentID, stats.bytesAssembled, totalBytes, stats.chunksRead, stats.chunksSkipped, len(lines), len(turns), time.Since(started).Milliseconds(), cached)
+			return crewTeamChatLines{binding: b, revision: h.Revision, lines: lines, turns: turns, partial: h.Offset != h.SourceSize, trimmed: stats.dropped, used: now}, nil
 		}
 		used = existing.(crewTeamChatLines).used
 	}
-	c := crewTeamChatLines{binding: b, revision: h.Revision, lines: lines, turns: crewTeamChatTurns(history, times), partial: h.Offset != h.SourceSize, trimmed: out.dropped, used: used}
+	c := crewTeamChatLines{binding: b, revision: h.Revision, lines: lines, turns: turns, partial: h.Offset != h.SourceSize, trimmed: stats.dropped, used: used}
 	crewTeamChatLineCache.Store(key, c)
+	log.Printf("[TEAM_CHAT_READ] project=%s agent=%s event=build mode=full bytes_assembled=%d total_bytes=%d chunks_read=%d chunks_skipped=%d lines=%d turns=%d ms=%d cached=%t",
+		project, agentID, stats.bytesAssembled, totalBytes, stats.chunksRead, stats.chunksSkipped, len(lines), len(turns), time.Since(started).Milliseconds(), cached)
 	return c, nil
 }
 
@@ -284,6 +530,7 @@ type crewTeamTailWriter struct {
 	w       io.Writer
 	skip    int64
 	seen    int64
+	written int64
 	cutting bool
 	dropped bool
 }
@@ -304,7 +551,9 @@ func (c *crewTeamTailWriter) Write(p []byte) (int, error) {
 		p, c.cutting = p[at+1:], false
 	}
 	if len(p) > 0 {
-		if _, err := c.w.Write(p); err != nil {
+		written, err := c.w.Write(p)
+		c.written += int64(written)
+		if err != nil {
 			return 0, err
 		}
 	}
