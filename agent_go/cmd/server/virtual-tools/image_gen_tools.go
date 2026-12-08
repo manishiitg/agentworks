@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
+	"os/exec"
 	"path"
 	"strings"
 
@@ -15,11 +17,11 @@ import (
 )
 
 var imageProviderModels = map[string][]string{
-	// codex-cli's --model only selects which model orchestrates the tool
-	// call (cost/latency); the native image_gen tool itself is the same
-	// regardless, so there is no meaningfully different "model" to offer
-	// here.
+	// Both CLIs' --model only selects which model orchestrates the call; the
+	// underlying native image generator (Codex image_gen / Antigravity Nano
+	// Banana 3) is fixed per CLI, so there is no separate image model_id to pick.
 	"codex-cli": {"codex-cli"},
+	"agy-cli":   {"agy-cli"},
 }
 
 // ImageGenExecutorConfig holds configuration for the image generation executor
@@ -105,6 +107,8 @@ func defaultImageModelForProvider(provider string) string {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "codex-cli":
 		return "codex-cli"
+	case "agy-cli":
+		return "agy-cli"
 	default:
 		return defaultImageGenModelID
 	}
@@ -135,6 +139,8 @@ func inferImageProviderFromModel(modelID string) string {
 	switch {
 	case modelID == "codex-cli", modelID == "gpt-5.4", modelID == "gpt-5.4-mini", modelID == "gpt-5.3-codex":
 		return "codex-cli"
+	case modelID == "agy-cli", strings.HasPrefix(modelID, "gemini-nano-banana"):
+		return "agy-cli"
 	default:
 		return ""
 	}
@@ -153,7 +159,7 @@ func normalizeImageProviderAndModel(provider, modelID string) (string, string, e
 	modelID = normalizeImageModelAlias(provider, modelID)
 
 	switch provider {
-	case "codex-cli":
+	case "codex-cli", "agy-cli":
 		if !isSupportedImageModel(provider, modelID) {
 			return "", "", fmt.Errorf("unsupported image generation model %q for provider %q. %s", modelID, provider, imageModelsSummaryForProvider(provider))
 		}
@@ -166,14 +172,30 @@ func normalizeImageProviderAndModel(provider, modelID string) (string, string, e
 func hasImageProviderAuth(provider string, apiKeys *llm.ProviderAPIKeys) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "codex-cli":
-		return apiKeys != nil && apiKeys.CodexCLI != nil && strings.TrimSpace(*apiKeys.CodexCLI) != ""
+		if apiKeys != nil && apiKeys.CodexCLI != nil && strings.TrimSpace(*apiKeys.CodexCLI) != "" {
+			return true
+		}
+		if strings.TrimSpace(os.Getenv("CODEX_API_KEY")) != "" {
+			return true
+		}
+		_, err := exec.LookPath("codex")
+		return err == nil
+	case "agy-cli":
+		if apiKeys != nil && apiKeys.AgyCLI != nil && strings.TrimSpace(*apiKeys.AgyCLI) != "" {
+			return true
+		}
+		if strings.TrimSpace(os.Getenv("GEMINI_API_KEY")) != "" {
+			return true
+		}
+		_, err := exec.LookPath("agy")
+		return err == nil
 	default:
 		return false
 	}
 }
 
 func supportedImageProviderSummary() string {
-	return "Supported image provider: codex-cli"
+	return "Supported image providers: codex-cli, agy-cli"
 }
 
 func imageModelsSummaryForProvider(provider string) string {
@@ -184,11 +206,15 @@ func imageModelsSummaryForProvider(provider string) string {
 	return fmt.Sprintf("Supported models for provider %q: %s", provider, strings.Join(models, ", "))
 }
 
-// imageGenerationCostMetadata reports per-image cost. codex-cli is the only
-// generation provider and is token-priced, so there is no fixed per-image
-// cost to report.
-func imageGenerationCostMetadata(_, _ string) (*float64, string) {
-	return nil, "Token-priced via Codex CLI; fixed per-image cost is not available. This is not free."
+// imageGenerationCostMetadata reports per-image cost. Both CLI providers are
+// token-priced, so there is no fixed per-image cost to report.
+func imageGenerationCostMetadata(provider, _ string) (*float64, string) {
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "agy-cli":
+		return nil, "Token-priced via Antigravity CLI (Nano Banana 3); fixed per-image cost is not available. This is not free."
+	default:
+		return nil, "Token-priced via Codex CLI; fixed per-image cost is not available. This is not free."
+	}
 }
 
 func wrapImageGenerationSelectionError(err error) error {
@@ -196,7 +222,7 @@ func wrapImageGenerationSelectionError(err error) error {
 		return nil
 	}
 	return fmt.Errorf(
-		"image generation setup is incomplete: %w. Add workspace provider auth with set_provider_auth(provider=\"codex-cli\", api_key=\"...\"). %s",
+		"image generation setup is incomplete: %w. Sign in with the CLI or add workspace provider auth with set_provider_auth(provider=\"codex-cli\"|\"agy-cli\", api_key=\"...\"). %s",
 		err,
 		supportedImageProviderSummary(),
 	)
@@ -209,10 +235,10 @@ func wrapImageGenerationInitializationError(provider, modelID string, err error)
 
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	switch provider {
-	case "codex-cli":
+	case "codex-cli", "agy-cli":
 		return fmt.Errorf(
-			"image generation could not start for provider %q and model %q: %w. To fix this, set workspace auth with set_provider_auth(provider=\"codex-cli\", api_key=\"...\") or change the workspace image generation defaults to another provider with matching auth. %s",
-			provider, modelID, err,
+			"image generation could not start for provider %q and model %q: %w. To fix this, check your local %s login, set workspace auth with set_provider_auth(provider=%q, api_key=\"...\"), or switch image providers. %s",
+			provider, modelID, err, provider, provider,
 			imageModelsSummaryForProvider(provider),
 		)
 	default:
@@ -352,11 +378,34 @@ func applyImageGenRuntimeOverride(ctx context.Context, cfg ImageGenExecutorConfi
 	return cfg
 }
 
+func applyImageGenArgsOverride(cfg ImageGenExecutorConfig, args map[string]any) ImageGenExecutorConfig {
+	if requestedProvider, _ := args["provider"].(string); strings.TrimSpace(requestedProvider) != "" {
+		requestedProvider = strings.TrimSpace(requestedProvider)
+		if !strings.EqualFold(cfg.Provider, requestedProvider) {
+			cfg.ModelID = ""
+		}
+		cfg.Provider = requestedProvider
+	}
+	return cfg
+}
+
+func applyExplicitImageProviderAPIKey(provider string, apiKeys *llm.ProviderAPIKeys, apiKeyPtr *string) {
+	if apiKeyPtr == nil || apiKeys == nil {
+		return
+	}
+	switch strings.ToLower(strings.TrimSpace(provider)) {
+	case "agy-cli":
+		apiKeys.AgyCLI = apiKeyPtr
+	default:
+		apiKeys.CodexCLI = apiKeyPtr
+	}
+}
+
 // CreateImageGenExecutor returns an executor that calls InitializeImageGenerationModel,
 // then saves the generated images to the caller-provided workspace output path.
 func CreateImageGenExecutor(cfg ImageGenExecutorConfig) func(ctx context.Context, args map[string]any) (string, error) {
 	return func(ctx context.Context, args map[string]any) (string, error) {
-		cfg = applyImageGenRuntimeOverride(ctx, cfg)
+		cfg = applyImageGenArgsOverride(applyImageGenRuntimeOverride(ctx, cfg), args)
 		prompt, _ := args["prompt"].(string)
 		if prompt == "" {
 			return "", fmt.Errorf("prompt is required")
@@ -387,7 +436,7 @@ func CreateImageGenExecutor(cfg ImageGenExecutorConfig) func(ctx context.Context
 			providerAPIKeys = &llm.ProviderAPIKeys{}
 		}
 		if apiKeyPtr != nil {
-			providerAPIKeys.CodexCLI = apiKeyPtr
+			applyExplicitImageProviderAPIKey(provider, providerAPIKeys, apiKeyPtr)
 		}
 
 		imageGenCfg := llm.Config{
@@ -614,6 +663,11 @@ func GetImageEditToolDefinition() llmtypes.Tool {
 						"type":        "string",
 						"description": "Instruction describing how to edit the image. Be explicit — describe the full desired result rather than relative changes.",
 					},
+					"provider": map[string]interface{}{
+						"type":        "string",
+						"description": "Optional image provider override. Defaults to the workspace image-generation default (codex-cli if unset). Use 'agy-cli' for Antigravity CLI (Nano Banana 3) or 'codex-cli' for Codex CLI.",
+						"enum":        []interface{}{"codex-cli", "agy-cli"},
+					},
 					"aspect_ratio": map[string]interface{}{
 						"type":        "string",
 						"description": "Output aspect ratio. Defaults to the input image's ratio.",
@@ -626,7 +680,7 @@ func GetImageEditToolDefinition() llmtypes.Tool {
 					},
 					"quality": map[string]interface{}{
 						"type":        "string",
-						"description": "Optional rendering quality hint (from GPT Image 2.5's own vocabulary). Not a guaranteed structured control — codex-cli has no real quality API parameter, so this is folded into the prompt as a plain-language instruction and honored on a best-effort basis by whatever model actually runs.",
+						"description": "Optional rendering quality hint (from GPT Image 2.5's own vocabulary). Not a guaranteed structured control — codex-cli and agy-cli have no real quality API parameter, so this is folded into the prompt as a plain-language instruction and honored on a best-effort basis by whatever model actually runs.",
 						"enum":        []interface{}{"auto", "low", "medium", "high", "xhigh", "max"},
 					},
 					"size": map[string]interface{}{
@@ -649,7 +703,7 @@ func GetImageEditToolDefinition() llmtypes.Tool {
 // edits it using the image model, and saves the result back to the workspace.
 func CreateImageEditExecutor(cfg ImageGenExecutorConfig) func(ctx context.Context, args map[string]any) (string, error) {
 	return func(ctx context.Context, args map[string]any) (string, error) {
-		cfg = applyImageGenRuntimeOverride(ctx, cfg)
+		cfg = applyImageGenArgsOverride(applyImageGenRuntimeOverride(ctx, cfg), args)
 		imagePath, _ := args["image_path"].(string)
 		normalizedImagePath, err := normalizeRequiredAbsoluteWorkspaceDocumentPath(imagePath, "image_path")
 		if err != nil {
@@ -690,7 +744,7 @@ func CreateImageEditExecutor(cfg ImageGenExecutorConfig) func(ctx context.Contex
 			providerAPIKeys = &llm.ProviderAPIKeys{}
 		}
 		if apiKeyPtr != nil {
-			providerAPIKeys.CodexCLI = apiKeyPtr
+			applyExplicitImageProviderAPIKey(provider, providerAPIKeys, apiKeyPtr)
 		}
 
 		imageGenCfg := llm.Config{

@@ -80,7 +80,7 @@ func runImageGenProvidersTest(cmd *cobra.Command, args []string) error {
 	modelOverrides := parseProviderModelOverrides(viper.GetString("image-gen-providers.models"))
 	providers := parseCSVList(viper.GetString("image-gen-providers.providers"))
 	if len(providers) == 0 {
-		providers = []string{"vertex", "codex-cli"}
+		providers = []string{"vertex", "codex-cli", "agy-cli"}
 	}
 
 	keys, err := loadWorkspaceProviderKeys(context.Background(), workspaceURL)
@@ -228,6 +228,8 @@ func defaultImageGenProviderModel(provider string) string {
 		return "gemini-3.1-flash-image"
 	case "codex-cli":
 		return "codex-cli"
+	case "agy-cli":
+		return "agy-cli"
 	default:
 		return ""
 	}
@@ -238,6 +240,7 @@ func imageGenProviderAPIKey(provider string, keys map[string]string) *string {
 	candidates := map[string][]string{
 		"vertex":    {"vertex"},
 		"codex-cli": {"codex_cli"},
+		"agy-cli":   {"agy_cli"},
 	}[provider]
 	for _, keyName := range candidates {
 		if keys != nil {
@@ -249,6 +252,7 @@ func imageGenProviderAPIKey(provider string, keys map[string]string) *string {
 	envCandidates := map[string][]string{
 		"vertex":    {"VERTEX_API_KEY", "GOOGLE_API_KEY", "GEMINI_API_KEY"},
 		"codex-cli": {"CODEX_API_KEY"},
+		"agy-cli":   {"GEMINI_API_KEY"},
 	}[provider]
 	for _, envName := range envCandidates {
 		if value := strings.TrimSpace(os.Getenv(envName)); value != "" {
@@ -267,6 +271,10 @@ func imageGenProviderSkipReason(provider string, apiKey *string) string {
 	case "codex-cli":
 		if _, err := exec.LookPath("codex"); err != nil {
 			return "codex CLI is not installed or not on PATH"
+		}
+	case "agy-cli":
+		if _, err := exec.LookPath("agy"); err != nil {
+			return "agy CLI is not installed or not on PATH"
 		}
 	default:
 		return "unsupported image_gen provider"
@@ -300,8 +308,8 @@ func init() {
 	imageGenProvidersTestCmd.Flags().String("user-id", "default", "Workspace user ID to use when saving generated images")
 	imageGenProvidersTestCmd.Flags().String("prompt", "", "Prompt to use for image generation")
 	imageGenProvidersTestCmd.Flags().String("aspect-ratio", "1:1", "Aspect ratio to request")
-	imageGenProvidersTestCmd.Flags().String("providers", "", "Comma-separated providers to test (default: vertex,codex-cli)")
-	imageGenProvidersTestCmd.Flags().String("models", "", "Comma-separated provider=model overrides, e.g. vertex=gemini-3.1-flash-image,codex-cli=codex-cli")
+	imageGenProvidersTestCmd.Flags().String("providers", "", "Comma-separated providers to test (default: vertex,codex-cli,agy-cli)")
+	imageGenProvidersTestCmd.Flags().String("models", "", "Comma-separated provider=model overrides, e.g. vertex=gemini-3.1-flash-image,codex-cli=codex-cli,agy-cli=agy-cli")
 	imageGenProvidersTestCmd.Flags().String("output-folder", "", "Workspace-docs-relative folder used to build the absolute output_path for generated test images")
 	imageGenProvidersTestCmd.Flags().String("provider-timeout", "4m", "Timeout per provider")
 	imageGenProvidersTestCmd.Flags().Bool("include-unconfigured", false, "Attempt providers even when auth/runtime preflight is missing")

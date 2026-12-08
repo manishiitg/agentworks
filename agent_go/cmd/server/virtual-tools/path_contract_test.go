@@ -50,20 +50,23 @@ func TestNormalizeRequiredAbsoluteWorkspaceDocumentPathRejectsOutsideWorkspaceDo
 	}
 }
 
-func TestImageGenAndImageEditHaveNoProviderOrModelIDArgs(t *testing.T) {
+func TestImageEditExposesProviderWithoutModelIDArg(t *testing.T) {
 	for _, tool := range []func() llmtypes.Tool{GetImageEditToolDefinition} {
 		encoded, err := json.Marshal(tool())
 		if err != nil {
 			t.Fatalf("marshal tool definition: %v", err)
 		}
 		text := string(encoded)
-		for _, field := range []string{`"provider"`, `"model_id"`} {
-			if strings.Contains(text, field) {
-				t.Fatalf("codex-cli is the only generation provider; tool definition should not expose %s: %s", field, text)
+		for _, want := range []string{`"provider"`, `"codex-cli"`, `"agy-cli"`} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("image_edit tool definition should expose %s: %s", want, text)
 			}
 		}
+		if strings.Contains(text, `"model_id"`) {
+			t.Fatalf("CLI image providers do not expose a separate model_id; tool definition should not expose model_id: %s", text)
+		}
 		if strings.Contains(text, "list_llm_capabilities") {
-			t.Fatalf("nothing to discover with only one provider; tool definition should not mention list_llm_capabilities: %s", text)
+			t.Fatalf("tool definition should not mention list_llm_capabilities: %s", text)
 		}
 	}
 }
