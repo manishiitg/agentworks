@@ -363,3 +363,28 @@ func TestCollectActiveSessionsIncludesOwnerMacRecentlyFinishedTurns(t *testing.T
 		}
 	}
 }
+
+func TestCrewEventsLastLineStripsNextBlockAndCodeFences(t *testing.T) {
+	withNext := `{"events":[
+		{"type":"user_message","data":{"data":{"content":"Fix mobile cards"}}},
+		{"type":"unified_completion","data":{"data":{"final_result":"Merged PR #123 and verified routes.\n\n` + "```" + `next\n{\"summary\":\"Done\",\"question\":\"Deploy now?\",\"options\":[\"Yes\",\"Later\"]}\n` + "```" + `"}}}
+	]}`
+	if got := crewEventsLastLine([]byte(withNext)); got != "Merged PR #123 and verified routes." {
+		t.Fatalf("expected real reply without next fence, got %q", got)
+	}
+
+	withCodeFence := `{"events":[
+		{"type":"llm_generation_end","data":{"data":{"content":"## Updated routing\n- Routed Open chat via openAgentTab\n` + "```" + `ts\nopenAgentTab(id)\n` + "```" + `"}}}
+	]}`
+	if got := crewEventsLastLine([]byte(withCodeFence)); got != "Updated routing Routed Open chat via openAgentTab openAgentTab(id)" {
+		t.Fatalf("expected readable llm_generation_end preview without fences, got %q", got)
+	}
+
+	assistantMsg := `{"events":[
+		{"type":"assistant_message","data":{"content":"Ready for your review."}},
+		{"type":"conversation_end","data":{"content":"` + "```" + `"}}
+	]}`
+	if got := crewEventsLastLine([]byte(assistantMsg)); got != "Ready for your review." {
+		t.Fatalf("expected fallback to earlier readable assistant_message when trailing event is fence-only, got %q", got)
+	}
+}

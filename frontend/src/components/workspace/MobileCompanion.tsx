@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react'
 import { agentApi } from '../../services/api'
-import type { ActiveSessionInfo } from '../../services/api-types'
+import type { ActiveSessionInfo, PollingEvent } from '../../services/api-types'
 import {
   loadNotifySettings,
   notifyDeviceId,
@@ -141,12 +141,20 @@ function ProjectPill({ name, show }: { name?: string; show: boolean }) {
   )
 }
 
+function shouldIgnoreCardOpenClick(target: EventTarget | null, currentTarget: EventTarget): boolean {
+  if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) return true
+  if (!(target instanceof Element)) return false
+  const interactive = target.closest('button, a, input, textarea, select, [role="button"]')
+  return Boolean(interactive && interactive !== currentTarget)
+}
+
 function TurnContextBlock({
   itemId,
   agentName,
   turnContext,
   fallbackSummary,
   skipAssistantIfSameAs,
+  loading = false,
   expandedUser,
   expandedAi,
   onToggleUser,
@@ -157,6 +165,7 @@ function TurnContextBlock({
   turnContext?: TurnContextPreview
   fallbackSummary?: string
   skipAssistantIfSameAs?: string
+  loading?: boolean
   expandedUser: ReadonlySet<string>
   expandedAi: ReadonlySet<string>
   onToggleUser: (id: string) => void
@@ -167,7 +176,14 @@ function TurnContextBlock({
   const assistantMessage =
     skipAssistantIfSameAs && rawAi.toLowerCase() === skipAssistantIfSameAs.trim().toLowerCase() ? '' : rawAi
 
-  if (!userMessage && !assistantMessage) return null
+  if (!userMessage && !assistantMessage) {
+    if (!loading) return null
+    return (
+      <p className="text-xs text-muted-foreground" data-testid="mobile-need-turn-loading">
+        Loading reply…
+      </p>
+    )
+  }
 
   const isLongUser = userMessage.length > 140 || userMessage.includes('\n')
   const isUserOpen = expandedUser.has(itemId)
@@ -189,7 +205,10 @@ function TurnContextBlock({
           {isLongUser && (
             <button
               type="button"
-              onClick={() => onToggleUser(itemId)}
+              onClick={e => {
+                e.stopPropagation()
+                onToggleUser(itemId)
+              }}
               className="text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
             >
               {isUserOpen ? 'Show less' : 'Show full message'}
@@ -220,7 +239,10 @@ function TurnContextBlock({
           {isLongAi && (
             <button
               type="button"
-              onClick={() => onToggleAi(itemId)}
+              onClick={e => {
+                e.stopPropagation()
+                onToggleAi(itemId)
+              }}
               className="text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
             >
               {isAiOpen ? 'Show less' : 'Show full response'}
@@ -292,6 +314,16 @@ export function MobileCompanion({
   const [needError, setNeedError] = useState<Record<string, string>>({})
   const [handled, setHandled] = useState<HandledItem[]>([])
   const [stoppingSessionId, setStoppingSessionId] = useState<string | null>(null)
+  const [previewEventsBySession, setPreviewEventsBySession] = useState<Record<string, PollingEvent[]>>({})
+  const [loadingPreviewSessions, setLoadingPreviewSessions] = useState<ReadonlySet<string>>(() => new Set())
+  const attemptedPreviewKeysRef = useRef<Set<string>>(new Set())
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const toggleExpandedUser = useCallback((id: string) => {
     setExpandedUserMsgs(prev => {
@@ -511,12 +543,25 @@ export function MobileCompanion({
     return names
   }, [projectId, projectName, teamSources, activeSessionsCache])
 
+  // Merge local message-only previews for unopened sessions without mutating ChatArea's tabEvents store (#6387).
+  const effectiveTabEvents = useMemo(() => {
+    const previewIds = Object.keys(previewEventsBySession)
+    if (previewIds.length === 0) return tabEvents
+    const merged: Record<string, PollingEvent[]> = { ...tabEvents }
+    for (const sid of previewIds) {
+      if (!merged[sid] || merged[sid].length === 0) {
+        merged[sid] = previewEventsBySession[sid]
+      }
+    }
+    return merged
+  }, [tabEvents, previewEventsBySession])
+
   // Unified Needs-you inbox: blocking prompts, next-action choices, Team needs, plus unread finished turns (#5755).
   const baseNeeds = useMemo(
     () =>
       collectUnifiedNeeds({
         chatTabs,
-        tabEvents,
+        tabEvents: effectiveTabEvents,
         activeSessions: visibleSessions,
         teamNeeds,
         closedQuestionIds: closedQuestions,
@@ -525,7 +570,7 @@ export function MobileCompanion({
         defaultProjectName: projectName,
         projectNamesById,
       }),
-    [chatTabs, tabEvents, visibleSessions, teamNeeds, closedQuestions, dismissedChoices, projectId, projectName, projectNamesById],
+    [chatTabs, effectiveTabEvents, visibleSessions, teamNeeds, closedQuestions, dismissedChoices, projectId, projectName, projectNamesById],
   )
 
   // Finished turns across all projects (excludes anything already live or in baseNeeds).
@@ -547,7 +592,7 @@ export function MobileCompanion({
     () =>
       collectRecentlyFinished({
         chatTabs,
-        tabEvents,
+        tabEvents: effectiveTabEvents,
         activeSessions: activeSessionsCache,
         excludeSessionIds: excludeRecentSessions,
         seenFinishedAt,
@@ -559,7 +604,7 @@ export function MobileCompanion({
       }),
     [
       chatTabs,
-      tabEvents,
+      effectiveTabEvents,
       activeSessionsCache,
       excludeRecentSessions,
       seenFinishedAt,
@@ -595,6 +640,80 @@ export function MobileCompanion({
     () => (showAllRecent ? recentlyFinished : recentlyFinished.slice(0, MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT)),
     [recentlyFinished, showAllRecent],
   )
+
+  // Lazily fetch the last few durable message events for visible Needs-you / Recently-finished cards
+  // whose tab history isn't loaded yet, so cards show the actual turn reply instead of a placeholder (#6387).
+  const previewTargets = useMemo(() => {
+    if (tab !== 'needs') return []
+    const seen = new Set<string>()
+    const out: Array<{ sessionId: string; key: string; workspacePath?: string }> = []
+    const addCandidate = (sessionId: string | undefined, stamp: string, tabId?: string, session?: ActiveSessionInfo) => {
+      if (!sessionId || seen.has(sessionId) || out.length >= 10) return
+      if (tabEvents[sessionId] && tabEvents[sessionId].length > 0) return
+      const key = `${sessionId}:${stamp}`
+      if (attemptedPreviewKeysRef.current.has(key)) return
+      seen.add(sessionId)
+      const workspacePath =
+        (tabId ? chatTabs[tabId]?.metadata?.agentProfileWorkspace : undefined) || session?.workspace_path
+      out.push({ sessionId, key, workspacePath })
+    }
+    for (const item of unifiedNeeds) {
+      if (item.kind === 'unread') {
+        addCandidate(item.sessionId, String(item.finishedAtMs), item.tabId, item.session)
+      } else if (item.kind === 'waiting') {
+        addCandidate(item.sessionId, item.session.last_activity || 'waiting', item.tabId, item.session)
+      }
+    }
+    for (const item of visibleRecentlyFinished) {
+      addCandidate(item.sessionId, String(item.finishedAtMs), item.tabId, item.session)
+    }
+    return out
+  }, [tab, unifiedNeeds, visibleRecentlyFinished, tabEvents, chatTabs])
+
+  useEffect(() => {
+    if (previewTargets.length === 0) return
+    for (const target of previewTargets) {
+      attemptedPreviewKeysRef.current.add(target.key)
+    }
+    setLoadingPreviewSessions(prev => {
+      const next = new Set(prev)
+      for (const target of previewTargets) next.add(target.sessionId)
+      return next
+    })
+
+    let cursor = 0
+    const worker = async () => {
+      while (mountedRef.current) {
+        const target = previewTargets[cursor++]
+        if (!target) break
+        try {
+          const resp = await agentApi.getSessionEvents(target.sessionId, undefined, {
+            limit: 6,
+            compactView: true,
+            durableChat: true,
+            workspacePath: target.workspacePath,
+          })
+          if (mountedRef.current && Array.isArray(resp.events) && resp.events.length > 0) {
+            setPreviewEventsBySession(prev => ({ ...prev, [target.sessionId]: resp.events }))
+          }
+        } catch {
+          /* ignore offline / unavailable preview */
+        } finally {
+          if (mountedRef.current) {
+            setLoadingPreviewSessions(prev => {
+              if (!prev.has(target.sessionId)) return prev
+              const next = new Set(prev)
+              next.delete(target.sessionId)
+              return next
+            })
+          }
+        }
+      }
+    }
+
+    const workers = Array.from({ length: Math.min(3, previewTargets.length) }, () => worker())
+    void Promise.all(workers)
+  }, [previewTargets])
 
   const markFinishedRead = useCallback((sessionId: string, finishedAtMs: number) => {
     setSeenFinishedAt(prev => {
@@ -1120,10 +1239,25 @@ export function MobileCompanion({
                       ? [...q.options].sort((a, b) => Number(a.label === 'Allow') - Number(b.label === 'Allow'))
                       : q.options
                     const isBusy = busyNeedId === item.id
+                    const openCard = () => void openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })
                     return (
                       <article
                         key={item.id}
-                        className="overflow-hidden rounded-xl border border-amber-400/50 bg-card shadow-sm dark:border-amber-500/40"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Open ${item.agentName} chat`}
+                        onClick={e => {
+                          if (shouldIgnoreCardOpenClick(e.target, e.currentTarget)) return
+                          openCard()
+                        }}
+                        onKeyDown={e => {
+                          if (e.target !== e.currentTarget) return
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            openCard()
+                          }
+                        }}
+                        className="cursor-pointer overflow-hidden rounded-xl border border-amber-400/50 bg-card shadow-sm transition-colors hover:border-amber-400/80 active:bg-muted/30 dark:border-amber-500/40"
                       >
                         <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-2 text-[11px]">
                           <span className="inline-flex items-center gap-1 font-semibold text-amber-800 dark:text-amber-300">
@@ -1142,8 +1276,9 @@ export function MobileCompanion({
                               {item.cli}
                             </span>
                           )}
-                          <div className="ml-auto">
+                          <div className="ml-auto flex items-center gap-1.5">
                             <StepPill stat={item.stepStat} />
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
                           </div>
                         </div>
 
@@ -1181,7 +1316,10 @@ export function MobileCompanion({
                                   key={opt.label}
                                   type="button"
                                   disabled={isBusy}
-                                  onClick={() => void handleAnswerPrompt(item, opt.label)}
+                                  onClick={e => {
+                                    e.stopPropagation()
+                                    void handleAnswerPrompt(item, opt.label)
+                                  }}
                                   className={`min-h-9 rounded-lg px-3.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
                                     primary
                                       ? 'bg-primary text-primary-foreground hover:bg-primary/90'
@@ -1192,13 +1330,6 @@ export function MobileCompanion({
                                 </button>
                               )
                             })}
-                            <button
-                              type="button"
-                              onClick={() => void openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })}
-                              className="ml-auto text-xs font-medium text-muted-foreground hover:text-foreground"
-                            >
-                              Open chat
-                            </button>
                           </div>
                           {needError[item.id] && (
                             <p role="alert" className="mt-2 text-xs text-destructive">
@@ -1211,10 +1342,25 @@ export function MobileCompanion({
                   }
 
                   if (item.kind === 'waiting') {
+                    const openCard = () => void openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })
                     return (
                       <article
                         key={item.id}
-                        className="overflow-hidden rounded-xl border border-amber-400/50 bg-card shadow-sm dark:border-amber-500/40"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Open ${item.agentName} chat`}
+                        onClick={e => {
+                          if (shouldIgnoreCardOpenClick(e.target, e.currentTarget)) return
+                          openCard()
+                        }}
+                        onKeyDown={e => {
+                          if (e.target !== e.currentTarget) return
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            openCard()
+                          }
+                        }}
+                        className="cursor-pointer overflow-hidden rounded-xl border border-amber-400/50 bg-card shadow-sm transition-colors hover:border-amber-400/80 active:bg-muted/30 dark:border-amber-500/40"
                       >
                         <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-2 text-[11px]">
                           <span className="inline-flex items-center gap-1 font-semibold text-amber-800 dark:text-amber-300">
@@ -1224,8 +1370,9 @@ export function MobileCompanion({
                           <span className="text-muted-foreground">·</span>
                           <span className="truncate font-medium text-foreground">{item.agentName}</span>
                           <ProjectPill name={item.projectName} show={showProject} />
-                          <div className="ml-auto">
+                          <div className="ml-auto flex items-center gap-1.5">
                             <StepPill stat={item.stepStat} />
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
                           </div>
                         </div>
 
@@ -1235,6 +1382,7 @@ export function MobileCompanion({
                             agentName={item.agentName}
                             turnContext={item.turnContext}
                             skipAssistantIfSameAs={item.waitingMessage}
+                            loading={loadingPreviewSessions.has(item.sessionId)}
                             expandedUser={expandedUserMsgs}
                             expandedAi={expandedAiReplies}
                             onToggleUser={toggleExpandedUser}
@@ -1249,24 +1397,32 @@ export function MobileCompanion({
                             <p className="text-[12.5px] leading-relaxed text-foreground">{item.waitingMessage}</p>
                           </div>
                         </div>
-
-                        <div className="flex justify-end border-t border-border bg-muted/20 px-3.5 py-2.5">
-                          <button
-                            type="button"
-                            onClick={() => void openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })}
-                            className="min-h-9 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
-                          >
-                            Open chat
-                          </button>
-                        </div>
                       </article>
                     )
                   }
 
                   if (item.kind === 'choice') {
                     const isBusy = busyNeedId === item.id
+                    const openCard = () => void openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })
                     return (
-                      <article key={item.id} className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+                      <article
+                        key={item.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Open ${item.agentName} chat`}
+                        onClick={e => {
+                          if (shouldIgnoreCardOpenClick(e.target, e.currentTarget)) return
+                          openCard()
+                        }}
+                        onKeyDown={e => {
+                          if (e.target !== e.currentTarget) return
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            openCard()
+                          }
+                        }}
+                        className="cursor-pointer overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-colors hover:bg-muted/15 active:bg-muted/30"
+                      >
                         <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-2 text-[11px]">
                           <span className="inline-flex items-center gap-1 font-semibold text-primary">
                             <Sparkles className="h-3.5 w-3.5" />
@@ -1280,7 +1436,8 @@ export function MobileCompanion({
                             <button
                               type="button"
                               aria-label="Dismiss choice"
-                              onClick={() => {
+                              onClick={e => {
+                                e.stopPropagation()
                                 setDismissedChoices(prev => new Set(prev).add(item.eventId))
                                 markFinishedRead(item.sessionId, Date.now())
                               }}
@@ -1312,7 +1469,10 @@ export function MobileCompanion({
                                 key={`${opt.text}-${idx}`}
                                 type="button"
                                 disabled={isBusy}
-                                onClick={() => void handlePickChoice(item, opt.text)}
+                                onClick={e => {
+                                  e.stopPropagation()
+                                  void handlePickChoice(item, opt.text)
+                                }}
                                 className={`min-h-9 rounded-lg px-3 py-1.5 text-left text-xs font-medium disabled:opacity-50 ${
                                   idx === 0
                                     ? 'bg-primary text-primary-foreground hover:bg-primary/90'
@@ -1322,13 +1482,6 @@ export function MobileCompanion({
                                 {opt.text}
                               </button>
                             ))}
-                            <button
-                              type="button"
-                              onClick={() => void openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })}
-                              className="ml-auto text-xs font-medium text-muted-foreground hover:text-foreground"
-                            >
-                              Open chat
-                            </button>
                           </div>
                           {needError[item.id] && (
                             <p role="alert" className="mt-2 text-xs text-destructive">
@@ -1359,11 +1512,26 @@ export function MobileCompanion({
                         ? 'text-muted-foreground'
                         : 'text-emerald-700 dark:text-emerald-300'
                     const statusLabel = isFailed ? "Couldn't finish" : isStopped ? 'Stopped' : 'New reply'
+                    const openCard = () => void handleOpenUnreadInChat(item)
                     return (
                       <article
                         key={item.id}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Open ${item.agentName} chat`}
                         data-testid="mobile-need-unread"
-                        className={`overflow-hidden rounded-xl border bg-card shadow-sm ${borderClass}`}
+                        onClick={e => {
+                          if (shouldIgnoreCardOpenClick(e.target, e.currentTarget)) return
+                          openCard()
+                        }}
+                        onKeyDown={e => {
+                          if (e.target !== e.currentTarget) return
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            openCard()
+                          }
+                        }}
+                        className={`cursor-pointer overflow-hidden rounded-xl border bg-card shadow-sm transition-colors hover:bg-muted/15 active:bg-muted/30 ${borderClass}`}
                       >
                         <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-2 text-[11px]">
                           <span className={`inline-flex items-center gap-1.5 font-semibold ${labelClass}`}>
@@ -1383,6 +1551,7 @@ export function MobileCompanion({
                             <span className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground">
                               {formatRelativeTimeShort(item.finishedAtMs, relativeNow)}
                             </span>
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
                           </div>
                         </div>
 
@@ -1392,6 +1561,7 @@ export function MobileCompanion({
                             agentName={item.agentName}
                             turnContext={item.turnContext}
                             fallbackSummary={item.summary}
+                            loading={loadingPreviewSessions.has(item.sessionId)}
                             expandedUser={expandedUserMsgs}
                             expandedAi={expandedAiReplies}
                             onToggleUser={toggleExpandedUser}
@@ -1399,21 +1569,17 @@ export function MobileCompanion({
                           />
                         </div>
 
-                        <div className="flex items-center gap-2 border-t border-border bg-muted/20 px-3.5 py-2.5">
+                        <div className="flex items-center gap-2 border-t border-border bg-muted/20 px-3.5 py-2">
                           <button
                             type="button"
-                            onClick={() => handleMarkUnreadRead(item)}
-                            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+                            onClick={e => {
+                              e.stopPropagation()
+                              handleMarkUnreadRead(item)
+                            }}
+                            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
                           >
                             <Check className="h-3.5 w-3.5" aria-hidden="true" />
                             Mark read
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleOpenUnreadInChat(item)}
-                            className="ml-auto min-h-9 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
-                          >
-                            Open chat
                           </button>
                         </div>
                       </article>
@@ -1540,7 +1706,11 @@ export function MobileCompanion({
                               {formatRelativeTimeShort(item.finishedAtMs, relativeNow)}
                             </span>
                           </div>
-                          <p className="mt-0.5 truncate text-xs text-muted-foreground">{item.summary}</p>
+                          {(item.summary || item.turnContext.userMessage || loadingPreviewSessions.has(item.sessionId)) && (
+                            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                              {item.summary || item.turnContext.userMessage || 'Loading reply…'}
+                            </p>
+                          )}
                           {showMeta && (
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                               <ProjectPill name={item.projectName} show={Boolean(item.projectName)} />

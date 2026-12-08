@@ -684,11 +684,22 @@ export function extractTurnContext(
 
 function extractEventText(value: unknown, depth = 0): string {
   if (depth > 3) return ''
+  if (Array.isArray(value)) {
+    const parts = value
+      .map(item => (typeof item === 'string' ? item : extractEventText(item, depth + 1)))
+      .map(part => part.trim())
+      .filter(Boolean)
+    return parts.join('\n')
+  }
   const rec = asRecord(value)
   if (!rec) return ''
   for (const key of ['final_result', 'content', 'display_content', 'error', 'message', 'text']) {
     const raw = rec[key]
     if (typeof raw === 'string' && raw.trim()) return raw
+    if (Array.isArray(raw)) {
+      const joined = extractEventText(raw, depth + 1)
+      if (joined) return joined
+    }
   }
   for (const key of ['data', 'result', 'response']) {
     const nested = extractEventText(rec[key], depth + 1)
@@ -720,16 +731,18 @@ export function extractLatestAssistantSummary(
     for (let i = events.length - 1; i >= 0; i--) {
       const event = events[i]
       if (event.type === 'user_message') break
-      if (!event.type || !TERMINAL_EVENT_TYPES.has(event.type)) continue
+      if (!event.type || (!ASSISTANT_REPLY_EVENT_TYPES.has(event.type) && !TERMINAL_EVENT_TYPES.has(event.type))) {
+        continue
+      }
       const summary = cleanOneLineSummary(extractEventText(event.data))
       if (summary) return summary
     }
   }
   const fromSession = cleanOneLineSummary(session?.last_line || '')
   if (fromSession) return fromSession
-  if (outcome === 'failed') return 'Turn stopped with an error. Tap to inspect.'
+  if (outcome === 'failed') return 'Turn stopped with an error.'
   if (outcome === 'stopped') return 'Stopped before finishing.'
-  return 'Finished turn. Tap to open chat.'
+  return ''
 }
 
 export interface CollectRecentlyFinishedInput {
