@@ -721,6 +721,12 @@ type RunMetadataModels struct {
 	TempOverride2  *RunMetadataLLM `json:"temp_override_2,omitempty"`
 }
 
+// RunMetadataFailedStep is the Python step a run failed at (#6485).
+type RunMetadataFailedStep struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // RunMetadata stores lifecycle information for a run folder
 type RunMetadata struct {
 	PythonAsks         map[string]todo_creation_human.PythonAskEvidence `json:"python_asks,omitempty"`
@@ -745,8 +751,17 @@ type RunMetadata struct {
 	DurationMs      *int64                                             `json:"duration_ms,omitempty"`
 	Status          string                                             `json:"status"`                 // canonical execution outcome: "running", "completed", "failed", "canceled"
 	Warnings        []string                                           `json:"warnings,omitempty"`     // non-fatal conditions; never encoded as another status
-	TriggeredBy     string                                             `json:"triggered_by,omitempty"` // "manual", "cron", "workflow_builder"
-	Models          *RunMetadataModels                                 `json:"models,omitempty"`       // LLM config used for this run
+	TriggeredBy     string                                             `json:"triggered_by,omitempty"` // the server trigger: "manual", "cron", "webhook", "chat_tool", "external", ...
+	// #6485: how the run started and why it did not finish, for the Runs page.
+	TriggerLabel  string                 `json:"trigger_label,omitempty"`  // schedule or webhook name
+	TriggerSource string                 `json:"trigger_source,omitempty"` // scheduled runs: "cron", "webhook", "manual"
+	RunKind       string                 `json:"run_kind,omitempty"`
+	ScheduleID    string                 `json:"schedule_id,omitempty"`
+	Error         string                 `json:"error,omitempty"`
+	FailedStep    *RunMetadataFailedStep `json:"failed_step,omitempty"`
+	Stopped       bool                   `json:"stopped,omitempty"`
+	UpdatesTo     string                 `json:"updates_to,omitempty"` // chat session the run's notify() updates went to
+	Models        *RunMetadataModels     `json:"models,omitempty"`     // LLM config used for this run
 }
 
 // RunFolderInfo represents information about a single run folder

@@ -72,6 +72,7 @@ func readAs(t *testing.T, h http.Handler, user, target string) *httptest.Respons
 var workflowReadRoutes = []string{
 	"/api/workspace/state",
 	"/api/workflow/run-folders",
+	"/api/workflow/runs",
 	"/api/workflow/variable-groups",
 	"/api/workflow/logs",
 	"/api/workflow/costs",

@@ -407,6 +407,7 @@ func (s *SchedulerService) startCrewScriptInvocation(ctx context.Context, sctx *
 	opts.ScheduleRunID = invocation.RunID
 	opts.ScheduleID = invocation.ScheduleID
 	opts.TriggerSource = invocation.TriggerSource
+	opts.TriggerLabel = sctx.Schedule.Name
 	opts.ScheduledFor = invocation.ScheduledFor
 	req["query"] = "Script: " + sctx.Schedule.Name
 	if costJob != nil {

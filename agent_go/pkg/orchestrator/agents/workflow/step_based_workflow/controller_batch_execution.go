@@ -48,6 +48,9 @@ func (hcpo *StepBasedWorkflowOrchestrator) runResolvedExecution(ctx context.Cont
 			hcpo.GetLogger().Warn(fmt.Sprintf("persist capacity status: %v", metadataErr))
 		}
 	} else {
+		if err != nil {
+			hcpo.recordRunFailure(ctx, folder, err)
+		}
 		hcpo.finalizeRunMetadata(ctx, folder, status, started, time.Now())
 		hcpo.finishPythonAgentSessions(status)
 	}

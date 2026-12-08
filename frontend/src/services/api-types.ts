@@ -2218,7 +2218,19 @@ export interface RunMetadata {
   completed_at?: string;
   duration_ms?: number;
   status: string; // "running", "completed", "failed", "canceled"
-  triggered_by?: string; // "manual", "cron", "workflow_builder"
+  /** The server's trigger: "cron", "webhook", "interactive", "external", "email", "manual", ... (#6485). */
+  triggered_by?: string;
+  /** The earlier execution this run resumed, when it is a Resume. */
+  resume_of?: string;
+  /** The schedule's or webhook's name, when one started the run. */
+  trigger_label?: string;
+  /** Why the run did not finish, and the Python step it failed at. */
+  error?: string;
+  failed_step?: { id: string; name: string };
+  /** A person stopped the run (its status stays "failed"). */
+  stopped?: boolean;
+  /** The chat session the run's notify() updates went to. */
+  updates_to?: string;
   /** The saved setting (input preset) the run started with; a workflow's tasks are named by their saved settings. */
   input_preset?: string | null;
   models?: RunMetadataModels;

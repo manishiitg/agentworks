@@ -3339,6 +3339,8 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				if directWebhookOptions != nil {
 					controllerOpts = directWebhookOptions
 				}
+				// #6485: the run record says how it started (schedule, webhook, chat, ...).
+				controllerOpts.TriggeredBy = activeExec.TriggeredBy
 				// Resolve saved Crew agent settings and scripts through the run owner.
 				controllerOpts.CrewResources = crewResourcesForRun(r.Context(), api.projectActions)
 				controllerOpts.AgentFunctionTools = api.workflowAgentFunctionToolsForRun(r.Context())
@@ -3352,6 +3354,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 					workflowOrchestrator.SetExecutionOptions(&todo_creation_human.ExecutionOptions{
 						CrewResources:      runner,
 						AgentFunctionTools: api.workflowAgentFunctionToolsForRun(r.Context()),
+						TriggeredBy:        activeExec.TriggeredBy,
 					})
 				}
 			}

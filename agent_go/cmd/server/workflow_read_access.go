@@ -208,6 +208,7 @@ func registerWorkflowReadRoutes(apiRouter *mux.Router, api *StreamingAPI) {
 	}
 	read("/workspace/state", api.handleLoadWorkspaceState)
 	read("/workflow/run-folders", api.handleGetRunFolders)
+	read("/workflow/runs", api.handleListWorkflowRuns)
 	read("/workflow/variable-groups", api.handleGetVariableGroups)
 	read("/workflow/logs", api.handleGetExecutionLogs)
 	read("/workflow/review-data", api.handleGetWorkflowReviewData)
