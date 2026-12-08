@@ -9,7 +9,18 @@ import { useChatDisplayStore } from '../stores/useChatDisplayStore'
 import { useChatStore } from '../stores/useChatStore'
 import { ReplyFileChanges } from './chat/ReplyFileChanges'
 import { MessageLimitTag } from './chat/ContextRing'
-import { EditMessageButton, EditResendEditor, MessageEditContext, type MessageEditActions } from './chat/EditResendMessage'
+import { EditMessageButton, EditResendEditor, MessageEditContext, RewindConfirmEditor, type MessageEditActions } from './chat/EditResendMessage'
+import { quoteIntoComposer } from './chat/ReplyQuote'
+import {
+  MessageContextMenuContext,
+  MessageContextMenuPortal,
+  copyTextToClipboard,
+  markdownToPlainText,
+  selectedTextWithin,
+  shouldBypassMessageContextMenu,
+  type MessageContextMenuEntry,
+  type MessageContextMenuRequest,
+} from './chat/MessageContextMenu'
 import { replyFileChangesByMessage, replyPullRequestsByMessage, replyReviewOutcomeByMessage } from '../utils/replyFileChanges'
 import { ReplyReviewOutcome } from './chat/ReplyReviewOutcome'
 import { ReplyLinkedPullRequests } from './chat/ReplyLinkedPullRequests'
@@ -388,6 +399,7 @@ interface UserMessageTurnActions {
   forkFromMessage?: (eventId: string) => void | Promise<void>
   forkingFromMessage?: boolean
   canSave: boolean
+  quoteTabId?: string
 }
 
 const UserMessageTurnActionsContext = createContext<UserMessageTurnActions | null>(null)
@@ -410,7 +422,11 @@ const TranscriptEvent: React.FC<{
   hideTimestamp?: boolean
   /** The person's latest message: its row shows the message's count against the limit for each message. */
   latestUser?: boolean
-}> = ({ event, itemKey, onSendMessage, onRetryLastMessage, onResendMessage, onFixVisual, compactUserBottom = false, inTurn = false, renderInteraction, assistantLabel, assistantIcon, hideTimestamp = false, latestUser = false }) => {
+  /** Owning user message event ID for this assistant turn, enabling Fork from here on replies. */
+  turnUserEventId?: string
+  /** Owning user message save key for this assistant turn, enabling Save point on replies. */
+  turnSavedKey?: string
+}> = ({ event, itemKey, onSendMessage, onRetryLastMessage, onResendMessage, onFixVisual, compactUserBottom = false, inTurn = false, renderInteraction, assistantLabel, assistantIcon, hideTimestamp = false, latestUser = false, turnUserEventId, turnSavedKey }) => {
   if (event.type === 'product_interaction') {
     const interaction = parseProductInteraction(event)
     return interaction && renderInteraction ? <>{renderInteraction(interaction, event)}</> : null
@@ -461,7 +477,7 @@ const TranscriptEvent: React.FC<{
   const responseContent = assistantResponseText(event)
   if (AGENT_RESPONSE_EVENT_TYPES.has(event.type || '') && responseContent) {
     return <ChatVisualRepairContext.Provider value={onFixVisual}>
-      <AssistantTranscriptMessage event={event} content={responseContent} timestamp={timestamp} framed={!inTurn} label={assistantLabel} icon={assistantIcon} />
+      <AssistantTranscriptMessage event={event} content={responseContent} timestamp={timestamp} framed={!inTurn} label={assistantLabel} icon={assistantIcon} turnUserEventId={turnUserEventId} turnSavedKey={turnSavedKey} />
     </ChatVisualRepairContext.Provider>
   }
 
@@ -550,15 +566,23 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
   const content = getDisplaySafeUserMessageContent(effectiveRaw)
   const messageEdit = useContext(MessageEditContext)
   const turnActions = useContext(UserMessageTurnActionsContext)
+  const openContextMenu = useContext(MessageContextMenuContext)
   // Edit and resend (#3134): only a saved row of the person's own message (never a teammate's Chat together message, #4863).
   const canEdit = Boolean(messageEdit && !isTeamPair && editEventId && typeof editSequence === 'number' && editSequence > 0 && content.trim())
+  const canRewind = Boolean(canEdit && messageEdit?.rewind)
   const canFork = Boolean(!isTeamPair && metadata?.provisional !== true && editEventId && typeof editSequence === 'number' && editSequence > 0 && turnActions?.forkFromMessage)
   const savedKey = stableUserMessageSavedKey(editEventId, metadata, itemKey)
   const canSave = Boolean(turnActions?.canSave && savedKey && metadata?.source !== 'agent_message')
   const isSaved = Boolean(canSave && turnActions?.savedPoints.has(savedKey))
   const [editing, setEditing] = useState(false)
+  const [rewinding, setRewinding] = useState(false)
   const [forkingThis, setForkingThis] = useState(false)
-  const editor = canEdit && editing ? <EditResendEditor eventId={editEventId!} sequence={editSequence!} text={content} onClose={() => setEditing(false)} /> : null
+  const activeInlineAction = editing || rewinding
+  const editor = canEdit && editing
+    ? <EditResendEditor eventId={editEventId!} sequence={editSequence!} text={content} onClose={() => setEditing(false)} />
+    : canRewind && rewinding
+      ? <RewindConfirmEditor eventId={editEventId!} sequence={editSequence!} text={content} onClose={() => setRewinding(false)} />
+      : null
   const handleFork = async () => {
     if (!canFork || !editEventId || !turnActions?.forkFromMessage || turnActions.forkingFromMessage || forkingThis) return
     setForkingThis(true)
@@ -568,11 +592,84 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
       setForkingThis(false)
     }
   }
-  const hoverItems: React.ReactNode[] = []
-  if (canEdit && !editing) {
-    hoverItems.push(<EditMessageButton key="edit" onEdit={() => setEditing(true)} />)
+  const handleContextMenu = (event: React.MouseEvent<HTMLElement>) => {
+    if (!openContextMenu || shouldBypassMessageContextMenu(event)) return
+    const selected = selectedTextWithin(event.currentTarget)
+    const quoteTabId = turnActions?.quoteTabId
+    const hasText = Boolean(content.trim())
+    const items: MessageContextMenuEntry[] = []
+    if (selected) {
+      items.push({ kind: 'item', id: 'copy-selection', label: 'Copy selection', onSelect: () => { void copyTextToClipboard(selected) } })
+      if (quoteTabId) {
+        items.push({ kind: 'item', id: 'quote-selection', label: 'Quote selection', onSelect: () => { quoteIntoComposer(quoteTabId, selected) } })
+      }
+      items.push({ kind: 'separator', id: 'sep-selection' })
+    }
+    if (hasText) {
+      const plain = markdownToPlainText(content) || content
+      items.push({ kind: 'item', id: 'copy', label: 'Copy message', onSelect: () => { void copyTextToClipboard(plain) } })
+      items.push({ kind: 'item', id: 'copy-markdown', label: 'Copy message as Markdown', onSelect: () => { void copyTextToClipboard(content) } })
+    }
+    if (hasText && quoteTabId) {
+      if (items.length > 0) items.push({ kind: 'separator', id: 'sep-quote' })
+      items.push({ kind: 'item', id: 'attach-context', label: 'Attach message as context', onSelect: () => { quoteIntoComposer(quoteTabId, content) } })
+    }
+    const turnItems: MessageContextMenuEntry[] = []
+    if (canEdit && !activeInlineAction) {
+      const blocked = Boolean(messageEdit?.disabledReason)
+      turnItems.push({
+        kind: 'item',
+        id: 'edit',
+        label: 'Edit',
+        description: 'Rewinds to here, then sends your edit',
+        disabled: blocked,
+        title: messageEdit?.disabledReason,
+        onSelect: () => { setRewinding(false); setEditing(true) },
+      })
+    }
+    if (canRewind && !activeInlineAction) {
+      const blocked = Boolean(messageEdit?.disabledReason)
+      turnItems.push({
+        kind: 'item',
+        id: 'rewind',
+        label: 'Rewind to here',
+        description: 'Takes this and what follows out of the conversation',
+        disabled: blocked,
+        title: messageEdit?.disabledReason,
+        onSelect: () => { setEditing(false); setRewinding(true) },
+      })
+    }
+    if (canFork) {
+      turnItems.push({
+        kind: 'item',
+        id: 'fork',
+        label: forkingThis ? 'Forking…' : 'Fork from here',
+        description: 'Starts a new chat, keeps this one',
+        disabled: Boolean(turnActions?.forkingFromMessage || forkingThis),
+        onSelect: handleFork,
+      })
+    }
+    if (canSave) {
+      turnItems.push({
+        kind: 'item',
+        id: 'save-point',
+        label: isSaved ? 'Remove saved point' : 'Save point',
+        onSelect: () => { turnActions?.toggleSavePoint(savedKey) },
+      })
+    }
+    if (turnItems.length > 0) {
+      if (items.length > 0) items.push({ kind: 'separator', id: 'sep-turn' })
+      items.push(...turnItems)
+    }
+    if (items.length === 0) return
+    event.preventDefault()
+    openContextMenu({ x: event.clientX, y: event.clientY, items })
   }
-  if (canFork && !editing) {
+  const hoverItems: React.ReactNode[] = []
+  if (canEdit && !activeInlineAction) {
+    hoverItems.push(<EditMessageButton key="edit" onEdit={() => { setRewinding(false); setEditing(true) }} />)
+  }
+  if (canFork && !activeInlineAction) {
     hoverItems.push(
       <button
         key="fork"
@@ -587,7 +684,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
       </button>,
     )
   }
-  if (canSave && !isSaved && !editing) {
+  if (canSave && !isSaved && !activeInlineAction) {
     hoverItems.push(
       <button
         key="save"
@@ -613,10 +710,10 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
           {node}
         </React.Fragment>
       ))}
-      {isSaved && !editing && <span aria-hidden="true" className="ml-0.5 text-border">·</span>}
+      {isSaved && !activeInlineAction && <span aria-hidden="true" className="ml-0.5 text-border">·</span>}
     </span>
   ) : null
-  const savedBadge = isSaved && !editing ? (
+  const savedBadge = isSaved && !activeInlineAction ? (
     <button
       type="button"
       data-testid={TID.CHAT_MESSAGE_SAVE}
@@ -659,7 +756,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
 
   if (!collapsible) {
     return (
-      <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" className={`group/user-msg ml-auto mt-2 flex max-w-[90%] flex-col items-end text-right md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
+      <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ml-auto mt-2 flex max-w-[90%] flex-col items-end text-right md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
         {pairSender && <div className="mb-0.5 px-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
         {attachments.length > 0 && <UserAttachments paths={attachments} />}
         {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground"><ChatFilePathText text={shown} /></div>}
@@ -684,7 +781,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
   }
 
   return (
-    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" className={`group/user-msg ml-auto mt-4 w-[min(92%,52rem)] rounded-lg border border-border bg-muted/30 px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
+    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" onContextMenu={handleContextMenu} className={`group/user-msg ml-auto mt-4 w-[min(92%,52rem)] rounded-lg border border-border bg-muted/30 px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
       {pairSender && <div className="mb-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
       {attachments.length > 0 && <UserAttachments paths={attachments} />}
       {editor ?? <div data-theme-message-body="" className="whitespace-pre-wrap break-words text-[length:calc(13px*var(--chat-scale,1))] leading-[calc(24px*var(--chat-scale,1))] text-foreground/90"><ChatFilePathText text={shown} /></div>}
@@ -799,7 +896,7 @@ function CompactShells({ item }: { item: BackgroundShellGroup }) {
 // Where an item sits in its agent turn. A turn is everything between two user
 // messages: tool batches, thoughts, replies, presentation and activity rows.
 type TurnDone = { key: string; durationNs: number; at: string }
-type TurnSlot = { widgetScope?: string; agent: boolean; first: boolean; last: boolean; header?: PollingEvent; showTime: boolean; done?: TurnDone }
+type TurnSlot = { widgetScope?: string; agent: boolean; first: boolean; last: boolean; header?: PollingEvent; showTime: boolean; done?: TurnDone; turnUserEventId?: string; turnSavedKey?: string }
 
 // Agent turns share one clock: the first turn, and any turn more than this
 // long after the previous labelled one. User rows always carry their own
@@ -822,6 +919,8 @@ function buildTurnSlots(data: TranscriptRenderItem[]): TurnSlot[] {
   const slots: TurnSlot[] = []
   let inTurn = false
   let userKey = 'initial'
+  let currentTurnUserEventId: string | undefined
+  let currentTurnSavedKey: string | undefined
   let replyIndex = 0
   let lastLabelled = NaN
   const decideTime = (item: TranscriptRenderItem): boolean => {
@@ -836,6 +935,21 @@ function buildTurnSlots(data: TranscriptRenderItem[]): TurnSlot[] {
       inTurn = false
       userKey = item.key
       replyIndex = 0
+      currentTurnUserEventId = undefined
+      currentTurnSavedKey = undefined
+      if (item.kind === 'event' && item.event.type === 'user_message') {
+        const payload = transcriptEventPayload(item.event)
+        const metadata = payload.metadata && typeof payload.metadata === 'object'
+          ? payload.metadata as Record<string, unknown>
+          : undefined
+        const isTeamPair = metadata?.source === 'team_pair'
+        if (!isTeamPair && metadata?.provisional !== true && item.event.id && typeof item.event.sequence === 'number' && item.event.sequence > 0) {
+          currentTurnUserEventId = item.event.id
+        }
+        if (metadata?.source !== 'agent_message') {
+          currentTurnSavedKey = stableUserMessageSavedKey(item.event.id, metadata, item.key) || undefined
+        }
+      }
       // User rows always show their time; still advance the label clock so
       // agent-turn grouping behaves exactly as before.
       decideTime(item)
@@ -849,7 +963,7 @@ function buildTurnSlots(data: TranscriptRenderItem[]): TurnSlot[] {
     const widgetScope = `${userKey}:reply:${replyIndex}`
     if (item.kind === 'event' && isAgentResponseEvent(item.event)) replyIndex++
     const next = data[index + 1]
-    slots.push({ widgetScope, agent: true, first, last: !next || isUserItem(next), showTime: first && decideTime(item) })
+    slots.push({ widgetScope, agent: true, first, last: !next || isUserItem(next), showTime: first && decideTime(item), turnUserEventId: currentTurnUserEventId, turnSavedKey: currentTurnSavedKey })
   })
   // The header carries the turn's reply metadata (turn, duration, time): the
   // turn's first reply, or its first event while there is no reply yet.
@@ -888,15 +1002,83 @@ function buildTurnSlots(data: TranscriptRenderItem[]): TurnSlot[] {
 
 const ASSISTANT_ARTIFACT_KEYS = ['content', 'final_result', 'result'] as const
 
-const AssistantTranscriptMessage: React.FC<{ event: PollingEvent; content: string; timestamp: string; label?: string; icon?: React.ReactNode; framed?: boolean }> = ({ event, content, timestamp, label = 'Agent', icon, framed = true }) => {
+const AssistantTranscriptMessage: React.FC<{ event: PollingEvent; content: string; timestamp: string; label?: string; icon?: React.ReactNode; framed?: boolean; turnUserEventId?: string; turnSavedKey?: string }> = ({ event, content, timestamp, label = 'Agent', icon, framed = true, turnUserEventId, turnSavedKey }) => {
   const artifact = useMemo(() => typeof event.reply_remainder === 'string' ? null : chatArtifactRef(event), [event])
   const nativeBlock = Boolean((transcriptEventPayload(event).metadata as Record<string, unknown> | undefined)?.assistant_block_id)
   const full = useChatArtifactText(artifact, ASSISTANT_ARTIFACT_KEYS)
+  const turnActions = useContext(UserMessageTurnActionsContext)
+  const openContextMenu = useContext(MessageContextMenuContext)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const [forkingThis, setForkingThis] = useState(false)
+  const rawMarkdown = full.text || content
+  const canFork = Boolean(turnUserEventId && turnActions?.forkFromMessage)
+  const canSave = Boolean(turnActions?.canSave && turnSavedKey)
+  const isSaved = Boolean(canSave && turnSavedKey && turnActions?.savedPoints.has(turnSavedKey))
+
+  const handleFork = async () => {
+    if (!canFork || !turnUserEventId || !turnActions?.forkFromMessage || turnActions.forkingFromMessage || forkingThis) return
+    setForkingThis(true)
+    try {
+      await turnActions.forkFromMessage(turnUserEventId)
+    } finally {
+      setForkingThis(false)
+    }
+  }
+
+  const handleContextMenu = (ev: React.MouseEvent<HTMLElement>) => {
+    if (!openContextMenu || shouldBypassMessageContextMenu(ev)) return
+    const selected = selectedTextWithin(ev.currentTarget)
+    const quoteTabId = turnActions?.quoteTabId
+    const plainText = (bodyRef.current?.innerText?.trim() || markdownToPlainText(rawMarkdown) || rawMarkdown).trim()
+    const items: MessageContextMenuEntry[] = []
+    if (selected) {
+      items.push({ kind: 'item', id: 'copy-selection', label: 'Copy selection', onSelect: () => { void copyTextToClipboard(selected) } })
+      if (quoteTabId) {
+        items.push({ kind: 'item', id: 'quote-selection', label: 'Quote selection', onSelect: () => { quoteIntoComposer(quoteTabId, selected) } })
+      }
+      items.push({ kind: 'separator', id: 'sep-selection' })
+    }
+    if (rawMarkdown.trim()) {
+      items.push({ kind: 'item', id: 'copy', label: 'Copy message', onSelect: () => { void copyTextToClipboard(plainText) } })
+      items.push({ kind: 'item', id: 'copy-markdown', label: 'Copy message as Markdown', onSelect: () => { void copyTextToClipboard(rawMarkdown) } })
+    }
+    if (rawMarkdown.trim() && quoteTabId) {
+      if (items.length > 0) items.push({ kind: 'separator', id: 'sep-quote' })
+      items.push({ kind: 'item', id: 'attach-context', label: 'Attach message as context', onSelect: () => { quoteIntoComposer(quoteTabId, plainText) } })
+    }
+    const turnItems: MessageContextMenuEntry[] = []
+    if (canFork) {
+      turnItems.push({
+        kind: 'item',
+        id: 'fork',
+        label: forkingThis ? 'Forking…' : 'Fork from here',
+        description: 'Starts a new chat, keeps this one',
+        disabled: Boolean(turnActions?.forkingFromMessage || forkingThis),
+        onSelect: handleFork,
+      })
+    }
+    if (canSave && turnSavedKey) {
+      turnItems.push({
+        kind: 'item',
+        id: 'save-point',
+        label: isSaved ? 'Remove saved point' : 'Save point',
+        onSelect: () => { turnActions?.toggleSavePoint(turnSavedKey) },
+      })
+    }
+    if (turnItems.length > 0) {
+      if (items.length > 0) items.push({ kind: 'separator', id: 'sep-turn' })
+      items.push(...turnItems)
+    }
+    if (items.length === 0) return
+    ev.preventDefault()
+    openContextMenu({ x: ev.clientX, y: ev.clientY, items })
+  }
+
   return (
-    <article data-testid={TID.CHAT_MESSAGE} data-role="assistant" data-theme-message-role="assistant" className={framed ? `my-4 ${AGENT_BLOCK_CLASS}` : nativeBlock ? NATIVE_PROSE_CLASS : 'py-1'}>
+    <article data-testid={TID.CHAT_MESSAGE} data-role="assistant" data-theme-message-role="assistant" onContextMenu={handleContextMenu} className={framed ? `my-4 ${AGENT_BLOCK_CLASS}` : nativeBlock ? NATIVE_PROSE_CLASS : 'py-1'}>
       {framed && <AssistantTurnHeader event={event} timestamp={timestamp} label={label} icon={icon} />}
-      <div className="[&_li]:!text-[length:calc(14px*var(--chat-scale,1))] [&_p]:!text-[length:calc(14px*var(--chat-scale,1))] [&_li]:!leading-[calc(24px*var(--chat-scale,1))] [&_p]:!leading-[calc(24px*var(--chat-scale,1))]">
-        <ConversationMarkdownRenderer content={full.text || content} framed={false} maxHeight="none" copyableCode />
+      <div ref={bodyRef} className="[&_li]:!text-[length:calc(14px*var(--chat-scale,1))] [&_p]:!text-[length:calc(14px*var(--chat-scale,1))] [&_li]:!leading-[calc(24px*var(--chat-scale,1))] [&_p]:!leading-[calc(24px*var(--chat-scale,1))]">
+        <ConversationMarkdownRenderer content={rawMarkdown} framed={false} maxHeight="none" copyableCode />
       </div>
       {artifact && !full.text && (
         <ShowFullContentButton ref_={artifact} loading={full.loading} error={full.error} onLoad={() => { void full.load() }} label="Show full response" />
@@ -1570,6 +1752,8 @@ interface TerminalEventTranscriptProps {
   /** Fork the chat through a chosen user message and its reply (#5430); only the owner's own writable chat passes it. */
   onForkFromMessage?: (eventId: string) => void | Promise<void>
   forkingFromMessage?: boolean
+  /** Tab ID of the mounted writable composer for "Attach message as context" / "Quote selection". */
+  quoteTabId?: string
 }
 
 const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { readingState: TranscriptReadingState; readingKey?: string }> = ({
@@ -1586,6 +1770,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   onFixVisual,
   onForkFromMessage,
   forkingFromMessage = false,
+  quoteTabId,
   loading = false,
   loadingOlder = false,
   hasOlder = false,
@@ -1831,13 +2016,16 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     if (!turnRailScopeKey || !savedKey) return
     setSavedTurnPoints(current => toggleSavedTurnPoint(turnRailScopeKey, savedKey, current))
   }, [turnRailScopeKey])
+  const [contextMenu, setContextMenu] = useState<MessageContextMenuRequest | null>(null)
+  const closeContextMenu = useCallback(() => setContextMenu(null), [])
   const userMessageTurnActions = useMemo<UserMessageTurnActions>(() => ({
     savedPoints: savedTurnPoints,
     toggleSavePoint: handleToggleSavePoint,
     forkFromMessage: onForkFromMessage,
     forkingFromMessage,
     canSave: Boolean(searchable && turnRailScopeKey),
-  }), [savedTurnPoints, handleToggleSavePoint, onForkFromMessage, forkingFromMessage, searchable, turnRailScopeKey])
+    quoteTabId,
+  }), [savedTurnPoints, handleToggleSavePoint, onForkFromMessage, forkingFromMessage, searchable, turnRailScopeKey, quoteTabId])
   const measureVisibleViewportRange = useCallback((fallback?: VisibleIndexRange) => {
     const scroller = railScrollerRef.current
     if (scroller) {
@@ -2103,6 +2291,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       {/* Virtualized: the tree inherited this from EventHierarchy. A flat list
           that rendered every event would regress long sessions badly. */}
       <UserMessageTurnActionsContext.Provider value={userMessageTurnActions}>
+      <MessageContextMenuContext.Provider value={setContextMenu}>
       <div
         className={`relative flex min-h-0 flex-1 flex-col ${showTurnRail ? 'md:pr-4' : ''}`}
         onMouseMove={showTurnRail ? handleRailZoneMouseMove : undefined}
@@ -2193,6 +2382,8 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
                   assistantIcon={assistantIcon}
                   hideTimestamp={!(slot?.showTime ?? true)}
                   latestUser={item.key === latestUserKey}
+                  turnUserEventId={slot?.turnUserEventId}
+                  turnSavedKey={slot?.turnSavedKey}
                 />
               )
           const match = searchMatch?.key === item.key ? searchMatch.query : null
@@ -2257,7 +2448,9 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         }}
       />
       </div>
+      </MessageContextMenuContext.Provider>
       </UserMessageTurnActionsContext.Provider>
+      <MessageContextMenuPortal menu={contextMenu} onClose={closeContextMenu} />
       {!scroll.following && !isAtTranscriptEnd && (
         <div className="absolute inset-x-0 bottom-3 z-10 flex justify-center pointer-events-none">
           <button type="button" onClick={scroll.jumpToLatest} className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-background px-3 py-1.5 text-xs text-foreground shadow-md hover:bg-muted">

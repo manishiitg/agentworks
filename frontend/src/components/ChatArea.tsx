@@ -3217,6 +3217,27 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   const messageEdit = useMemo<MessageEditActions | undefined>(() => {
     if (!canEditMessages || !editConversationKey || !editSessionId) return undefined
     const tabId = activeTab?.tabId
+    const rewindBeforeEvent = async ({ eventId, sequence, revertFiles }: { eventId: string; sequence: number; revertFiles: boolean }): Promise<boolean> => {
+      const identity = captureChatIdentity()
+      if (revertFiles) {
+        try { await revertFileChanges(fileChangesAfter(transcriptEvents, sequence)) } catch (cause) { throw rewindError(cause, 'Couldn\'t put the files back. Nothing else was changed.') }
+      }
+      if (!isChatIdentityCurrent(identity)) return false
+      try { await rewindChat(editConversationKey, eventId) } catch (cause) { throw rewindError(cause, 'Couldn\'t go back. Nothing was changed.') }
+      if (!isChatIdentityCurrent(identity)) return false
+      // Trim the chat in place rather than clearing and reloading it, so the
+      // earlier messages stay on screen while the rewind completes.
+      const chatStore = useChatStore.getState()
+      if (tabId && chatStore.getTab(tabId)?.sessionId !== editSessionId) return false
+      const kept = eventsBefore(chatStore.tabEvents[editSessionId] ?? [], eventId)
+      if (kept) {
+        chatStore.setTabEvents(editSessionId, kept)
+      } else {
+        chatStore.clearTabEvents(editSessionId)
+        try { await hydrateTabEvents(editSessionId, { workspacePath: editWorkspace }) } catch { /* The next poll fills the chat. */ }
+      }
+      return isChatIdentityCurrent(identity) && !(tabId && useChatStore.getState().getTab(tabId)?.sessionId !== editSessionId)
+    }
     return {
       events: transcriptEvents,
       disabledReason: activeTabBusy ? 'Edit is available when the agent finishes replying. Press Stop to end the reply now.' : undefined,
@@ -3224,26 +3245,12 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
         try { return await previewRewind(editConversationKey, eventId) } catch (cause) { throw rewindError(cause, 'This message cannot be edited right now.') }
       },
       resend: async ({ eventId, sequence, text, revertFiles }) => {
-        const identity = captureChatIdentity()
-        if (revertFiles) {
-          try { await revertFileChanges(fileChangesAfter(transcriptEvents, sequence)) } catch (cause) { throw rewindError(cause, 'Couldn\'t put the files back. Nothing else was changed.') }
-        }
-        if (!isChatIdentityCurrent(identity)) return
-        try { await rewindChat(editConversationKey, eventId) } catch (cause) { throw rewindError(cause, 'Couldn\'t go back. Nothing was changed.') }
-        if (!isChatIdentityCurrent(identity)) return
-        // Trim the chat in place rather than clearing and reloading it, so the
-        // earlier messages stay on screen while the new text goes out.
-        const chatStore = useChatStore.getState()
-        if (tabId && chatStore.getTab(tabId)?.sessionId !== editSessionId) return
-        const kept = eventsBefore(chatStore.tabEvents[editSessionId] ?? [], eventId)
-        if (kept) {
-          chatStore.setTabEvents(editSessionId, kept)
-        } else {
-          chatStore.clearTabEvents(editSessionId)
-          try { await hydrateTabEvents(editSessionId, { workspacePath: editWorkspace }) } catch { /* The next poll fills the chat. */ }
-        }
-        if (!isChatIdentityCurrent(identity) || (tabId && useChatStore.getState().getTab(tabId)?.sessionId !== editSessionId)) return
+        const stillCurrent = await rewindBeforeEvent({ eventId, sequence, revertFiles })
+        if (!stillCurrent) return
         await submitQueryWithQuery(text, undefined, { sourceTabId: tabId })
+      },
+      rewind: async ({ eventId, sequence, revertFiles }) => {
+        await rewindBeforeEvent({ eventId, sequence, revertFiles })
       },
       putInComposer: text => {
         if (tabId) window.dispatchEvent(new CustomEvent<InsertQuoteDetail>(CHAT_INSERT_QUOTE_EVENT, { detail: { tabId, text, plain: true } }))
@@ -3695,6 +3702,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     searchable
                     scrollKey={transcriptReadingKey(activeTab.tabId, activeSessionId)}
                     nextStepsSlot={activeTab.tabId}
+                    quoteTabId={hideInput || !!activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : activeTab.tabId}
                     runtimeActivity={runtimeActivity}
                     hasPinnedBackgroundTask={hasPinnedBackgroundTask}
                     events={transcriptEvents}
@@ -3766,6 +3774,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     searchable
                     scrollKey={transcriptReadingKey(activeTab.tabId, activeSessionId)}
                     nextStepsSlot={activeTab.tabId}
+                    quoteTabId={hideInput || !!activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : activeTab.tabId}
                     runtimeActivity={runtimeActivity}
                     hasPinnedBackgroundTask={hasPinnedBackgroundTask}
                     events={transcriptEvents}
