@@ -491,8 +491,13 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 		go crewTeamTerminalActivityChanged(context.WithoutCancel(r.Context()), *a)
 	}
 	if action := externalArg(args, "action"); a.Attachment != nil && (action == "attach" || action == "label" && agentLabel(*a) != shownBefore) {
-		// A native chat attached under a new name, or renamed: its Team row follows (#6242).
-		go crewTeamTerminalFollowNamed(*a)
+		// A native chat attached under a new name, or renamed: its Team row follows (#6242). Only an attach under
+		// a name the CLI made up is automatic; a typed attach NAME and a label change are the person's.
+		source := "explicit"
+		if action == "attach" && externalArg(args, "name_source") == "auto" {
+			source = "auto"
+		}
+		go crewTeamTerminalFollowNamed(*a, source)
 	}
 	if d := startupDiagnostic; d != nil {
 		log.Printf("[AGENT_STARTUP] id=%s account=%s attachment=%s at=%s version=%s build=%s os=%s arch=%s cause=%s executable_sha256=%s", d.ID, a.UserID, a.Attachment.ID, d.At.Format(time.RFC3339Nano), d.Version, d.Build, d.OS, d.Arch, d.Cause, d.ExecutableSHA256)

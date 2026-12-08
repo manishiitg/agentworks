@@ -416,6 +416,15 @@ func (api *StreamingAPI) externalNamedAgentRegistration(w http.ResponseWriter, r
 		externalCommunicationError(w, 400, "registration_refused", err)
 		return
 	}
+	if externalArg(args, "action") == "register" && externalArg(args, "name_source") == "auto" && externalArg(args, "expected_agent_id") == "" {
+		// A name the CLI made up (automatic reconnect, bare attach) never replaces the one a chat already has: only
+		// agentworks attach NAME renames a chat, so its earlier message threads keep working.
+		session := externalArg(args, "native_session_id")
+		if kept := sessionAgentName(s.Agents, claims.UserID, externalArg(args, "provider"), session); kept != "" && kept != name {
+			log.Printf("[AGENTBRIDGE] event=attach_kept_name account=%s session=%s name=%s proposed=%s source=auto at=server", claims.UserID, session, kept, name)
+			name = kept
+		}
+	}
 	index := -1
 	for i, a := range s.Agents {
 		if a.UserID == claims.UserID && a.Name == name {
@@ -482,6 +491,32 @@ func (api *StreamingAPI) externalNamedAgentRegistration(w http.ResponseWriter, r
 		out["connection_id"] = claims.AccessToken.ID
 	}
 	externalJSON(w, out)
+}
+
+// sessionAgentName is the name a person's native chat (provider + exact session) is attached under now: online
+// first, then the most recently online, as the directory shows it. Empty when no name holds the chat.
+func sessionAgentName(agents []namedMessageAgent, userID, provider, session string) string {
+	if provider == "" || session == "" {
+		return ""
+	}
+	var best *namedMessageAgent
+	for i := range agents {
+		a := &agents[i]
+		if a.UserID != userID || a.Hosted != nil || a.Attachment == nil || a.Attachment.Provider != provider || a.Attachment.SessionID != session || a.Attachment.DeliveryRoute == appAgentDeliveryRoute {
+			continue
+		}
+		if best == nil {
+			best = a
+			continue
+		}
+		if on, bestOn := namedAgentOnline(*a), namedAgentOnline(*best); on && !bestOn || on == bestOn && a.LastOnlineAt.After(best.LastOnlineAt) {
+			best = a
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return best.Name
 }
 
 // Purpose is display metadata; controls and invisible formatting must not

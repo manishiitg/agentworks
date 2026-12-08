@@ -36,6 +36,7 @@ func prepareAttachment(ctx context.Context, root string, o *options, req *agentw
 	req.LabelName = req.AgentName
 	req.AgentName = agentAddressName(req.AgentName)
 	req.ReuseIdentity = req.AgentName == ""
+	req.DefaultName = req.AgentName == "" // a bare attach keeps the chat's name; only attach NAME renames it
 	req.Setup = true
 	if err := ensureLocalBridge(ctx, root, o); err != nil {
 		return err
@@ -1106,7 +1107,7 @@ func discoverLiveAgents(ctx context.Context, root string, o *options, only ...ag
 		if e != nil {
 			continue
 		}
-		found = append(found, liveAgentSession{provider: "claude", session: r.SessionID, host: host, remote: remote, name: names["claude:"+r.SessionID]})
+		found = append(found, liveAgentSession{provider: "claude", session: r.SessionID, host: host, remote: remote, cwd: r.Cwd, name: names["claude:"+r.SessionID]})
 	}
 	// The database is only a candidate catalog. Every candidate must be confirmed
 	// by a running desktop owner supporting untrusted input before it is selectable.

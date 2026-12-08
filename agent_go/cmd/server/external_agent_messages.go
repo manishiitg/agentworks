@@ -589,6 +589,7 @@ func externalAgentMessageDefinition(add func(string, string, bool, bool, map[str
 		"expected_agent_id":      externalString("CLI register identity fence: the saved agent must belong to this same account. Does not select or attach a chat."),
 		"provider":               externalString("CLI register only: observed provider of this chat, used to refuse taking an active conversation's name. Does not attach a chat."),
 		"native_session_id":      externalString("CLI register only: this chat's observed native session, used only for the active-name check. Does not attach or select another chat."),
+		"name_source":            externalString("CLI register only: auto when the CLI chose the name (automatic reconnect or a bare attach); the chat then keeps the name it already has."),
 		"allowed_connection_ids": map[string]any{"type": "array", "maxItems": 32, "uniqueItems": true, "items": externalString("Active connection ID belonging to this account; register only. Defaults to the registering connection. A reconnect with a new connection ID must be explicitly allowed.")},
 		"crew_id":                externalString("Project ID for owner-only state inspection; not a peer target."),
 		"workflow_id":            externalString("Workflow ID for owner-only state inspection; not a peer target."),

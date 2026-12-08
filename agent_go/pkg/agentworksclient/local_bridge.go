@@ -48,6 +48,9 @@ type LocalBridgeRequest struct {
 	WantNotice    bool `json:"want_notice,omitempty"`
 	MuseCurrent   bool `json:"muse_current,omitempty"`
 	ReuseIdentity bool `json:"reuse_identity,omitempty"`
+	// DefaultName: the CLI chose AgentName (automatic reconnect, bare attach), the person did not type it. A chat
+	// that already has a name keeps it; only agentworks attach NAME renames a chat.
+	DefaultName bool `json:"default_name,omitempty"`
 	// SwitchConnection is the person's explicit move of this exact chat to the
 	// connection in ConfigPath. Without it a saved chat keeps its own connection.
 	SwitchConnection bool           `json:"switch_connection,omitempty"`
@@ -1315,6 +1318,10 @@ func (b *localBridge) handle(serverCtx, callCtx context.Context, in LocalBridgeR
 		}
 	}
 	if in.Action == "attach" {
+		if s != nil && in.DefaultName && !in.Also && s.Attachment.AgentName != "" && in.AgentName != s.Attachment.AgentName {
+			log.Printf("[AGENTBRIDGE] event=attach_kept_name session=%s name=%s proposed=%s source=auto at=helper", boundedMuseHint(in.SessionID), s.Attachment.AgentName, in.AgentName)
+			in.AgentName, in.LabelName = s.Attachment.AgentName, s.LabelName
+		}
 		if s != nil && s.Attachment.AgentName == in.AgentName {
 			if in.HostKey != "" && in.HostKey == s.HostKey && observedHookTransport(in.Provider, in.Transport) != "" {
 				s.HookTransport = in.Transport
@@ -1416,13 +1423,23 @@ func (b *localBridge) handle(serverCtx, callCtx context.Context, in LocalBridgeR
 			if in.Purpose != "" {
 				registration["purpose"] = in.Purpose
 			}
-			_, err = client.Call(callCtx, "messages", registration)
+			if in.DefaultName {
+				registration["name_source"] = "auto" // the server keeps the name this chat already has (it decides)
+			}
+			registered, err := client.Call(callCtx, "messages", registration)
 			if err != nil {
 				var apiErr *APIError
 				if errors.As(err, &apiErr) && apiErr.Code == "unknown_tool" {
 					return attachResult{fail: &LocalBridgeReply{Error: "AgentWorks at " + client.baseURL + " does not expose agent messaging. Sign in to an updated server with agentworks --server SERVER login, then retry attach."}}
 				}
 				return fail(err)
+			}
+			var kept struct {
+				Name string `json:"agent_name"`
+			}
+			if in.DefaultName && json.Unmarshal(registered, &kept) == nil && kept.Name != "" && kept.Name != in.AgentName {
+				log.Printf("[AGENTBRIDGE] event=attach_kept_name session=%s name=%s proposed=%s source=auto at=server", boundedMuseHint(in.SessionID), kept.Name, in.AgentName)
+				in.AgentName, in.LabelName, connectionPath = kept.Name, "", "" // a fresh child connection for the kept name
 			}
 			res.connectionPath = connectionPath
 			create := func() error {

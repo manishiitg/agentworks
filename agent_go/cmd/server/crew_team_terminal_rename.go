@@ -12,7 +12,10 @@ import (
 // Code or Codex chat under a new name (agentworks attach NEW-NAME), the row bound to the earlier name moves to the new
 // named agent; when the chat's name people see changes, the row shows it. Same person, same provider and native
 // session only: a row never moves between people or chats, and its sharing choices stay as they were.
-func crewTeamTerminalFollowNamed(named namedMessageAgent) {
+//
+// source is auto when the CLI chose the name (automatic reconnect, bare attach). The server keeps such a chat on the
+// name it already has (sessionAgentName), so an automatic attach that still moves a row is logged with its reason.
+func crewTeamTerminalFollowNamed(named namedMessageAgent, source string) {
 	if named.Hosted != nil || named.Attachment == nil || named.Attachment.SessionID == "" || (named.Attachment.Provider != "claude" && named.Attachment.Provider != "codex") {
 		return
 	}
@@ -78,7 +81,11 @@ func crewTeamTerminalFollowNamed(named namedMessageAgent) {
 		if err != nil {
 			outcome = "failed"
 		}
-		log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s event=renamed from=%q to=%q named_agent=%s rebound=%t outcome=%s", h.project, h.id, session, h.from, name, named.ID, !h.bound, outcome)
+		reason := ""
+		if source == "auto" && !h.bound {
+			reason = " reason=no_current_name_for_chat" // the chat's earlier name no longer holds it (detached or replaced)
+		}
+		log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s event=renamed from=%q to=%q named_agent=%s rebound=%t source=%s outcome=%s%s", h.project, h.id, session, h.from, name, named.ID, !h.bound, source, outcome, reason)
 	}
 }
 
