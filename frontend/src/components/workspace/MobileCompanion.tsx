@@ -5,7 +5,6 @@ import {
   BellOff,
   Check,
   CheckCircle2,
-  ChevronDown,
   ChevronRight,
   CircleHelp,
   Laptop,
@@ -157,9 +156,7 @@ function TurnContextBlock({
   skipAssistantIfSameAs,
   loading = false,
   expandedUser,
-  expandedAi,
   onToggleUser,
-  onToggleAi,
 }: {
   itemId: string
   agentName: string
@@ -168,9 +165,7 @@ function TurnContextBlock({
   skipAssistantIfSameAs?: string
   loading?: boolean
   expandedUser: ReadonlySet<string>
-  expandedAi: ReadonlySet<string>
   onToggleUser: (id: string) => void
-  onToggleAi: (id: string) => void
 }) {
   const userMessage = turnContext?.userMessage?.trim() || ''
   const rawAi = turnContext?.assistantMessage?.trim() || fallbackSummary?.trim() || ''
@@ -188,8 +183,6 @@ function TurnContextBlock({
 
   const isLongUser = userMessage.length > 140 || userMessage.includes('\n')
   const isUserOpen = expandedUser.has(itemId)
-  const isLongAi = assistantMessage.length > 260 || assistantMessage.split('\n').length > 5
-  const isAiOpen = expandedAi.has(itemId)
 
   return (
     <div className="space-y-2.5" data-testid="mobile-need-turn-context">
@@ -221,36 +214,133 @@ function TurnContextBlock({
       {assistantMessage && (
         <div className="space-y-1">
           <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{agentName}</div>
-          <div className="relative">
-            <div className={isLongAi && !isAiOpen ? 'max-h-40 overflow-hidden' : ''}>
-              <MarkdownRenderer
-                content={assistantMessage}
-                compactImages
-                disablePathLinking
-                className="text-[12.5px] leading-relaxed"
-              />
-            </div>
-            {isLongAi && !isAiOpen && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-11 bg-gradient-to-t from-card via-card/90 to-transparent"
-              />
-            )}
-          </div>
-          {isLongAi && (
-            <button
-              type="button"
-              onClick={e => {
-                e.stopPropagation()
-                onToggleAi(itemId)
-              }}
-              className="text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
-            >
-              {isAiOpen ? 'Show less' : 'Show full response'}
-            </button>
-          )}
+          <MarkdownRenderer
+            content={assistantMessage}
+            compactImages
+            disablePathLinking
+            className="text-[12.5px] leading-relaxed"
+          />
         </div>
       )}
+    </div>
+  )
+}
+
+const SWIPE_MARK_READ_THRESHOLD_PX = 72
+const SWIPE_MAX_OFFSET_PX = 132
+
+function SwipeToMarkReadCard({
+  borderClass,
+  ariaLabel,
+  onOpen,
+  onMarkRead,
+  children,
+}: {
+  borderClass: string
+  ariaLabel: string
+  onOpen: () => void
+  onMarkRead: () => void
+  children: ReactNode
+}) {
+  const [offsetX, setOffsetX] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  const touchRef = useRef<{
+    startX: number
+    startY: number
+    offsetX: number
+    lock: 'h' | 'v' | null
+    swiped: boolean
+  } | null>(null)
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    const touch = e.touches[0]
+    if (!touch) return
+    touchRef.current = { startX: touch.clientX, startY: touch.clientY, offsetX: 0, lock: null, swiped: false }
+  }
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    const state = touchRef.current
+    const touch = e.touches[0]
+    if (!state || !touch) return
+    const dx = touch.clientX - state.startX
+    const dy = touch.clientY - state.startY
+    if (state.lock === null) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return
+      state.lock = Math.abs(dx) > Math.abs(dy) * 1.3 && dx < 0 ? 'h' : 'v'
+      if (state.lock === 'h') {
+        state.swiped = true
+        setDragging(true)
+      }
+    }
+    if (state.lock === 'h') {
+      const next = Math.max(-SWIPE_MAX_OFFSET_PX, Math.min(0, dx))
+      state.offsetX = next
+      setOffsetX(next)
+    }
+  }
+
+  const finishSwipe = () => {
+    const state = touchRef.current
+    const finalOffset = state?.offsetX ?? 0
+    setDragging(false)
+    if (state?.lock === 'h' && finalOffset <= -SWIPE_MARK_READ_THRESHOLD_PX) {
+      setOffsetX(0)
+      touchRef.current = { startX: 0, startY: 0, offsetX: 0, lock: null, swiped: true }
+      onMarkRead()
+      return
+    }
+    setOffsetX(0)
+    if (state) {
+      touchRef.current = state.swiped ? { startX: 0, startY: 0, offsetX: 0, lock: null, swiped: true } : null
+    }
+  }
+
+  const readyToMark = offsetX <= -SWIPE_MARK_READ_THRESHOLD_PX
+
+  return (
+    <div className="relative overflow-hidden rounded-xl" data-testid="mobile-need-unread-swipe">
+      <div
+        aria-hidden="true"
+        className={`absolute inset-0 flex items-center justify-end gap-1.5 rounded-xl px-4 text-xs font-semibold transition-colors ${
+          readyToMark
+            ? 'bg-emerald-500/25 text-emerald-700 dark:text-emerald-300'
+            : 'bg-emerald-500/12 text-emerald-700/80 dark:text-emerald-300/80'
+        }`}
+      >
+        <Check className="h-4 w-4 shrink-0" />
+        <span>Mark read</span>
+      </div>
+      <article
+        role="button"
+        tabIndex={0}
+        aria-label={ariaLabel}
+        data-testid="mobile-need-unread"
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={finishSwipe}
+        onTouchCancel={finishSwipe}
+        onClick={e => {
+          if (touchRef.current?.swiped) {
+            touchRef.current = null
+            return
+          }
+          if (shouldIgnoreCardOpenClick(e.target, e.currentTarget)) return
+          onOpen()
+        }}
+        onKeyDown={e => {
+          if (e.target !== e.currentTarget) return
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            onOpen()
+          }
+        }}
+        style={{ transform: offsetX ? `translateX(${offsetX}px)` : undefined }}
+        className={`relative touch-pan-y cursor-pointer overflow-hidden rounded-xl border bg-card shadow-sm hover:bg-muted/15 active:bg-muted/30 ${
+          dragging ? '' : 'transition-transform duration-150 ease-out'
+        } ${borderClass}`}
+      >
+        {children}
+      </article>
     </div>
   )
 }
@@ -310,7 +400,6 @@ export function MobileCompanion({
   const [closedQuestions, setClosedQuestions] = useState<ReadonlySet<string>>(() => new Set())
   const [dismissedChoices, setDismissedChoices] = useState<ReadonlySet<string>>(() => new Set())
   const [expandedUserMsgs, setExpandedUserMsgs] = useState<ReadonlySet<string>>(() => new Set())
-  const [expandedAiReplies, setExpandedAiReplies] = useState<ReadonlySet<string>>(() => new Set())
   const [busyNeedId, setBusyNeedId] = useState<string | null>(null)
   const [needError, setNeedError] = useState<Record<string, string>>({})
   const [handled, setHandled] = useState<HandledItem[]>([])
@@ -328,15 +417,6 @@ export function MobileCompanion({
 
   const toggleExpandedUser = useCallback((id: string) => {
     setExpandedUserMsgs(prev => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-  }, [])
-
-  const toggleExpandedAi = useCallback((id: string) => {
-    setExpandedAiReplies(prev => {
       const next = new Set(prev)
       if (next.has(id)) next.delete(id)
       else next.add(id)
@@ -1114,12 +1194,10 @@ export function MobileCompanion({
       <header className="z-30 flex shrink-0 items-center gap-1.5 border-b border-border bg-background/95 px-2.5 py-2 backdrop-blur-sm">
         <div ref={registerLeading} data-product-navigation-leading-slot className="contents empty:hidden" />
 
-        {/* Quick agent switcher */}
-        <button
-          type="button"
-          onClick={() => setSwitcherOpen(true)}
-          data-testid="mobile-agent-switcher-trigger"
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-muted/70 active:bg-muted"
+        {/* Current agent & project identity (sidebar button opens the full agent list) */}
+        <div
+          data-testid="mobile-header-identity"
+          className="flex min-w-0 flex-1 items-center gap-2 px-1.5 py-1 text-left"
         >
           <span
             aria-hidden="true"
@@ -1147,8 +1225,7 @@ export function MobileCompanion({
               )}
             </span>
           </span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        </button>
+        </div>
 
         {/* Phone alerts bell */}
         <button
@@ -1333,9 +1410,7 @@ export function MobileCompanion({
                             turnContext={item.turnContext}
                             skipAssistantIfSameAs={q.question}
                             expandedUser={expandedUserMsgs}
-                            expandedAi={expandedAiReplies}
                             onToggleUser={toggleExpandedUser}
-                            onToggleAi={toggleExpandedAi}
                           />
 
                           <p
@@ -1428,9 +1503,7 @@ export function MobileCompanion({
                             skipAssistantIfSameAs={item.waitingMessage}
                             loading={loadingPreviewSessions.has(item.sessionId)}
                             expandedUser={expandedUserMsgs}
-                            expandedAi={expandedAiReplies}
                             onToggleUser={toggleExpandedUser}
-                            onToggleAi={toggleExpandedAi}
                           />
                           <div className="space-y-0.5">
                             {(item.turnContext.userMessage || item.turnContext.assistantMessage) && (
@@ -1499,9 +1572,7 @@ export function MobileCompanion({
                             turnContext={item.turnContext}
                             fallbackSummary={item.steps.summary}
                             expandedUser={expandedUserMsgs}
-                            expandedAi={expandedAiReplies}
                             onToggleUser={toggleExpandedUser}
-                            onToggleAi={toggleExpandedAi}
                           />
                         </div>
 
@@ -1558,24 +1629,12 @@ export function MobileCompanion({
                     const statusLabel = isFailed ? "Couldn't finish" : isStopped ? 'Stopped' : 'New reply'
                     const openCard = () => void handleOpenUnreadInChat(item)
                     return (
-                      <article
+                      <SwipeToMarkReadCard
                         key={item.id}
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`Open ${item.agentName} chat`}
-                        data-testid="mobile-need-unread"
-                        onClick={e => {
-                          if (shouldIgnoreCardOpenClick(e.target, e.currentTarget)) return
-                          openCard()
-                        }}
-                        onKeyDown={e => {
-                          if (e.target !== e.currentTarget) return
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault()
-                            openCard()
-                          }
-                        }}
-                        className={`cursor-pointer overflow-hidden rounded-xl border bg-card shadow-sm transition-colors hover:bg-muted/15 active:bg-muted/30 ${borderClass}`}
+                        borderClass={borderClass}
+                        ariaLabel={`Open ${item.agentName} chat`}
+                        onOpen={openCard}
+                        onMarkRead={() => handleMarkUnreadRead(item)}
                       >
                         <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-2 text-[11px]">
                           <span className={`inline-flex items-center gap-1.5 font-semibold ${labelClass}`}>
@@ -1607,26 +1666,10 @@ export function MobileCompanion({
                             fallbackSummary={item.summary}
                             loading={loadingPreviewSessions.has(item.sessionId)}
                             expandedUser={expandedUserMsgs}
-                            expandedAi={expandedAiReplies}
                             onToggleUser={toggleExpandedUser}
-                            onToggleAi={toggleExpandedAi}
                           />
                         </div>
-
-                        <div className="flex items-center gap-2 border-t border-border bg-muted/20 px-3.5 py-2">
-                          <button
-                            type="button"
-                            onClick={e => {
-                              e.stopPropagation()
-                              handleMarkUnreadRead(item)
-                            }}
-                            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
-                          >
-                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                            Mark read
-                          </button>
-                        </div>
-                      </article>
+                      </SwipeToMarkReadCard>
                     )
                   }
 

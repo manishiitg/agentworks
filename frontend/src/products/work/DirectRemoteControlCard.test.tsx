@@ -305,6 +305,44 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
     }
   })
 
+  it('keeps a server-bound project on Via server even when the machine-wide Direct Remote tunnel is on (#6424)', async () => {
+    vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue({
+      ...baseStatus,
+      status: 'on',
+      url: 'https://other-project-tunnel.trycloudflare.com',
+      host: 'other-project-tunnel.trycloudflare.com',
+    })
+
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(
+        <DirectRemoteControlCard
+          projectId="proj-server"
+          connections={[{ id: 'srv-1', host: 'agents.example.com' }]}
+          serverBinding={{
+            connectionId: 'srv-1',
+            peerServer: 'https://agents.example.com',
+            peerProjectId: 'peer-proj-1',
+            host: 'agents.example.com',
+            name: 'Server',
+          }}
+          serverOnline
+          onServerConnected={vi.fn()}
+        />,
+      ))
+
+      const viaServerBtn = findButtonByText(host, 'Via server')
+      expect(viaServerBtn.getAttribute('aria-pressed')).toBe('true')
+      const qr = host.querySelector('[data-testid="mock-phone-qr"]')
+      expect(qr?.getAttribute('data-direct')).toBe('false')
+      expect(qr?.textContent).toContain('https://agents.example.com/projects/peer-proj-1')
+      expect(qr?.textContent).not.toContain('other-project-tunnel.trycloudflare.com')
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
   it('respects explicit empty apiBaseUrl from tunnel runtime-config even in DEV mode', () => {
     const win = window as Window & { __APP_RUNTIME_CONFIG__?: { apiBaseUrl?: string } }
     const prev = win.__APP_RUNTIME_CONFIG__
