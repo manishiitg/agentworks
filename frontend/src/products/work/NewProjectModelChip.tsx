@@ -19,7 +19,17 @@ export function NewProjectModelChip({ fallbackLabel, connection, machineLabel, o
   const [pick, setPick] = useState<{ optionId?: string; connectionId?: string; modelId?: string; effort?: string }>({})
   useEffect(() => { setPick({}) }, [connection])
   const sources = useWorkModelSources({ profileId: 'work', accountProduct: 'work', workspacePath: '', connection })
-  const option = sources.options.find(item => item.id === pick.optionId) || sources.options.find(item => item.default) || sources.options[0]
+  // When targeting a connected server / SSH machine, prefer a CLI that is actually installed and configured there
+  // instead of defaulting to a missing CLI (e.g. Muse on a machine that only has Codex/Antigravity).
+  const isOptionReady = (item: (typeof sources.options)[number]) => {
+    const entry = sources.providerManifest.find(provider => provider.id === item.provider)
+    if (entry?.runtime_available === false) return false
+    return (sources.accounts || []).some(account => account.provider === item.provider && accountUsable(account) && accountConfigured(account))
+  }
+  const option = sources.options.find(item => item.id === pick.optionId)
+    || (connection ? sources.options.find(item => item.default && isOptionReady(item)) || sources.options.find(isOptionReady) : undefined)
+    || sources.options.find(item => item.default)
+    || sources.options[0]
   const accounts = (sources.accounts || []).filter(account => account.provider === option?.provider && accountUsable(account) && accountConfigured(account))
   // This Mac's own login first (global:<provider>, what the server runs when no login is named); a company login synced
   // from a connected server only when picked or when it is the only one (#6229).
