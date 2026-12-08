@@ -395,14 +395,19 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 	if err != nil {
 		return out, projectVaultInventory{}, err
 	}
+	apps = api.macServerCompanyApps(ctx, person, workspace, apps)
 	pref := loadCompanyAppsView(ctx, person)
 	out.Collapsed = pref.Collapsed
 	if len(apps) == 0 {
 		return out, projectVaultInventory{}, nil
 	}
-	inventory, err := api.projectVaultInventory(ctx, person, workspace)
-	if err != nil {
-		return out, inventory, err
+	// Without a project (a Mac asking for its signed-in server's list) only the names and readiness are answered.
+	var inventory projectVaultInventory
+	if strings.TrimSpace(workspace) != "" {
+		inventory, err = api.projectVaultInventory(ctx, person, workspace)
+		if err != nil {
+			return out, inventory, err
+		}
 	}
 	catalog, _ := api.loadCompanyAppCatalog()
 	for _, app := range apps {
@@ -447,14 +452,42 @@ func companyAppState(inventory projectVaultInventory, name string) (string, stri
 	return state, id
 }
 
-// GET /api/company-apps?workspace_path=...: the company's apps as the signed-in person sees them in that project.
+// companyAppsWorkspace is the project a request means: its workspace_path, else (on the server, for a Mac project
+// paired with a server project) the project with crew_id. Neither means no project: the list answers names only.
+func companyAppsWorkspace(workspace, crewID string) (string, error) {
+	workspace, crewID = strings.TrimSpace(workspace), strings.TrimSpace(crewID)
+	if workspace != "" || crewID == "" || IsLocalMode() {
+		return workspace, nil
+	}
+	if root := crewProjectRootByID(crewID); root != "" {
+		return root, nil
+	}
+	return "", errors.New("that project was not found on this server")
+}
+
+// GET /api/company-apps?workspace_path=... (or crew_id=...): the company's apps as the signed-in person sees them in that project.
 func (api *StreamingAPI) handlePersonCompanyApps(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || claims.UserID == "" {
 		writeUsersError(w, http.StatusUnauthorized, "sign in first")
 		return
 	}
-	view, _, err := api.personCompanyApps(r.Context(), claims.UserID, r.URL.Query().Get("workspace_path"))
+	workspace, err := companyAppsWorkspace(r.URL.Query().Get("workspace_path"), r.URL.Query().Get("crew_id"))
+	if err != nil {
+		log.Printf("[COMPANY_APPS] event=list_refused person=%s crew=%q reason=unknown_project", logUsernameForUserID(claims.UserID), r.URL.Query().Get("crew_id"))
+		writeUsersError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if view, handled, result := api.pairedCompanyApps(r.Context(), claims.UserID, workspace); handled {
+		if result != "ok" {
+			writeUsersError(w, http.StatusBadGateway, "Your company server could not be reached")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeUsersJSON(w, http.StatusOK, view)
+		return
+	}
+	view, _, err := api.personCompanyApps(r.Context(), claims.UserID, workspace)
 	if err != nil {
 		log.Printf("[COMPANY_APPS] event=list_refused person=%s reason=%q", logUsernameForUserID(claims.UserID), err.Error())
 		writeUsersError(w, http.StatusForbidden, err.Error())
@@ -508,6 +541,7 @@ func (api *StreamingAPI) handleConnectCompanyApp(w http.ResponseWriter, r *http.
 	}
 	var body struct {
 		WorkspacePath string `json:"workspace_path"`
+		CrewID        string `json:"crew_id"`
 		Name          string `json:"name"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil || strings.TrimSpace(body.Name) == "" {
@@ -517,8 +551,21 @@ func (api *StreamingAPI) handleConnectCompanyApp(w http.ResponseWriter, r *http.
 	person := claims.UserID
 	who := logUsernameForUserID(person)
 	refuse := func(status int, reason, message string) {
-		log.Printf("[COMPANY_APPS] event=connect_refused name=%q person=%s workspace=%q reason=%s", body.Name, who, body.WorkspacePath, reason)
+		log.Printf("[COMPANY_APPS] event=connect_refused name=%q person=%s workspace=%q crew=%q reason=%s", body.Name, who, body.WorkspacePath, body.CrewID, reason)
 		writeUsersError(w, status, message)
+	}
+	workspace, err := companyAppsWorkspace(body.WorkspacePath, body.CrewID)
+	if err != nil {
+		refuse(http.StatusNotFound, "unknown_project", err.Error())
+		return
+	}
+	if strings.TrimSpace(workspace) == "" {
+		refuse(http.StatusBadRequest, "no_project", "Open a project first, then connect the app there.")
+		return
+	}
+	body.WorkspacePath = workspace
+	if api.forwardCompanyAppConnect(w, r.Context(), person, workspace, body.Name) {
+		return
 	}
 	view, inventory, err := api.personCompanyApps(r.Context(), person, body.WorkspacePath)
 	if err != nil {
