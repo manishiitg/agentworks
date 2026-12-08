@@ -2292,6 +2292,11 @@ else
     ensure_tmux_for_claude_code
 
     ensure_dev_agent_browser || { echo "❌ agent-browser installation failed"; exit 1; }
+
+    # Keep the agentworks command that Claude Code and Codex chats use on this checkout and set up their hooks, like
+    # the packaged Mac app (#6291). Runs beside startup; a failure only prints a warning.
+    dev_log_init
+    bash "$SCRIPT_DIR/../scripts/dev-install-cli.sh" "${DEV_STARTUP_LOG:-/dev/null}" </dev/null &
 fi
 dev_phase setup_and_dependencies
 
