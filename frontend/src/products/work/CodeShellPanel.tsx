@@ -3,6 +3,7 @@ import { captureChatContextDestination, isChatContextDestinationCurrent, request
 import { WorkspacePanelActions } from '../../components/workspace/WorkspacePanelHeaderSlots'
 import { useProjectProduct } from './projectProduct'
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
@@ -10,7 +11,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
-import { ChevronDown, ChevronUp, ClipboardPaste, Copy, Eraser, Loader2, Maximize2, Minimize2, Minus, MoreHorizontal, Palette, Plus, Power, RefreshCw, Rows2, Search, Terminal as TerminalIcon, MessageSquarePlus, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, ClipboardPaste, Columns2, Copy, Eraser, Loader2, Maximize2, Minimize2, Minus, MoreHorizontal, Palette, PanelRight, Plus, Power, RefreshCw, Rows2, Search, Terminal as TerminalIcon, MessageSquarePlus, X } from 'lucide-react'
 import { APP_VERSION } from '../../version'
 import api, { getAuthToken, projectApiBase } from '../../services/api'
 import { useTheme } from '../../hooks/useTheme'
@@ -19,6 +20,7 @@ import { RAW_XTERM_FONT_FAMILY, RAW_XTERM_FONT_SIZE, RAW_XTERM_THEMES, SHELL_THE
 import {
   SHELL_FONT_SIZE_KEY,
   SHELL_PANE_MIN_HEIGHT,
+  SHELL_PANE_MIN_WIDTH,
   SHELL_RECONNECT_ATTEMPTS,
   addShellTab,
   clampShellFontSize,
@@ -38,6 +40,7 @@ import {
   shellReconnectDelayMs,
   shellStreamUrl,
 } from './codeShellPanelHelpers'
+import { collectLayoutShells, type SidebarTerminalPage, type TerminalSplitDirection, type TerminalSplitNode } from './sidebarToolTabs'
 
 type ShellState = 'connecting' | 'connected' | 'reconnecting' | 'closed' | 'stopped'
 
@@ -179,141 +182,267 @@ export function CodeShellPanel({ projectId, chatContextTabId }: { projectId: str
   return <div className="flex h-full min-h-0 flex-col">{children}</div>
 }
 
-/** Pinned left-menu Terminal host (#6512): reuses the same live xterm/PTY terminals and supports Split down + drag resize without the right-pane tab strip. */
+/** Pinned left-menu Terminal host (#6512): internal tabs + recursive horizontal/vertical splits with single-bar mode when unsplit. */
 export function PinnedCodeShellTerminal({
   projectId,
   chatContextTabId,
   tab,
-  panes,
-  splitSizes,
+  pages,
+  activePageId,
+  layout,
+  focusedShell,
   title,
   active = true,
+  statusPortal,
+  actionsPortal,
+  onFocusPane,
   onNewTerminal,
-  onSplitDown,
+  onSplitPane,
   onClosePane,
-  onResizePanes,
+  onResizeSplit,
+  onMoveToRightPane,
 }: {
   projectId: string
   chatContextTabId?: string
   tab: number
-  panes?: number[]
-  splitSizes?: Record<number, number>
+  pages?: SidebarTerminalPage[]
+  activePageId?: string
+  layout?: TerminalSplitNode
+  focusedShell?: number
   title: string
   active?: boolean
+  statusPortal?: HTMLElement | null
+  actionsPortal?: HTMLElement | null
+  onFocusPane?: (shell: number) => void
   onNewTerminal?: () => void
-  onSplitDown?: () => number | null
+  onSplitPane?: (direction: TerminalSplitDirection, targetShell: number) => number | null
   onClosePane?: (shell: number) => void
-  onResizePanes?: (sizes: Record<number, number>) => void
+  onResizeSplit?: (splitId: string, sizes: number[]) => void
+  onMoveToRightPane?: () => void
 }) {
   const { profileId } = useProjectProduct()
-  const shown = panes && panes.length > 0 ? panes : [tab]
-  const shownKey = shown.join(',')
-  const split = shown.length > 1
-  const [focusedShell, setFocusedShell] = useState(shown[0])
-  const [liveSizes, setLiveSizes] = useState<Record<number, number>>(() => splitSizes ?? {})
-  useEffect(() => {
-    setLiveSizes(splitSizes ?? {})
-  }, [splitSizes])
-  useEffect(() => {
-    if (!shown.includes(focusedShell)) setFocusedShell(shown[0])
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shownKey, focusedShell])
-  const liveSizesRef = useRef(liveSizes)
-  liveSizesRef.current = liveSizes
-  const paneRefs = useRef(new Map<number, HTMLDivElement>())
+  const resolvedPages: SidebarTerminalPage[] = pages && pages.length > 0
+    ? pages
+    : [{ id: 'default', title, layout: layout ?? { type: 'pane', shell: tab } }]
+  const shownPage = (activePageId ? resolvedPages.find(p => p.id === activePageId) : undefined) ?? resolvedPages[0]
+  const [liveSplitSizes, setLiveSplitSizes] = useState<Record<string, number[]>>({})
+  const liveSplitSizesRef = useRef(liveSplitSizes)
+  liveSplitSizesRef.current = liveSplitSizes
+  const branchRefs = useRef(new Map<string, HTMLDivElement>())
 
   const stopShell = useCallback((shell: number) => {
     void api.post(`/api/agent-profiles/${profileId}/projects/${encodeURIComponent(projectId)}/shell/stop${shell > 1 ? `?tab=${shell}` : ''}`).catch(() => undefined)
   }, [profileId, projectId])
 
-  const handleClosePane = useCallback((shell: number) => {
-    if (shown.length <= 1) return
-    stopShell(shell)
-    onClosePane?.(shell)
-  }, [shown.length, stopShell, onClosePane])
-
-  const handleTabAction = useCallback((action: ShellAction) => {
+  const handleTabActionForPane = useCallback((paneShell: number, action: ShellAction) => {
     if (action === 'newTab') onNewTerminal?.()
     if (action === 'split') {
-      const created = onSplitDown?.()
-      if (typeof created === 'number') setFocusedShell(created)
+      const created = onSplitPane?.('vertical', paneShell)
+      if (typeof created === 'number') onFocusPane?.(created)
     }
-  }, [onNewTerminal, onSplitDown])
+    if (action === 'splitRight') {
+      const created = onSplitPane?.('horizontal', paneShell)
+      if (typeof created === 'number') onFocusPane?.(created)
+    }
+  }, [onNewTerminal, onSplitPane, onFocusPane])
 
-  const startResize = (event: ReactPointerEvent<HTMLDivElement>, above: number, below: number) => {
-    const top = paneRefs.current.get(above), bottom = paneRefs.current.get(below)
-    if (!top || !bottom) return
+  const startResize = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    node: Extract<TerminalSplitNode, { type: 'split' }>,
+    indexA: number,
+    indexB: number,
+  ) => {
+    const keyA = `${node.id}:${indexA}`
+    const keyB = `${node.id}:${indexB}`
+    const elA = branchRefs.current.get(keyA)
+    const elB = branchRefs.current.get(keyB)
+    if (!elA || !elB) return
     event.preventDefault()
     const handle = event.currentTarget
     handle.setPointerCapture(event.pointerId)
-    const startY = event.clientY
-    const weights: [number, number] = [liveSizesRef.current[above] ?? 1, liveSizesRef.current[below] ?? 1]
-    const heights: [number, number] = [top.getBoundingClientRect().height, bottom.getBoundingClientRect().height]
+    const horizontal = node.direction === 'horizontal'
+    const startPos = horizontal ? event.clientX : event.clientY
+    const currentSizes = liveSplitSizesRef.current[node.id] ?? (node.sizes && node.sizes.length === node.children.length ? node.sizes : node.children.map(() => 1))
+    const baseSizes = [...currentSizes]
+    const weights: [number, number] = [baseSizes[indexA] ?? 1, baseSizes[indexB] ?? 1]
+    const rectA = elA.getBoundingClientRect()
+    const rectB = elB.getBoundingClientRect()
+    const spans: [number, number] = horizontal ? [rectA.width, rectB.width] : [rectA.height, rectB.height]
+    const minSpan = horizontal ? SHELL_PANE_MIN_WIDTH : SHELL_PANE_MIN_HEIGHT
     const move = (moveEvent: PointerEvent) => {
-      const [a, b] = resizeShellPanes(weights, heights, moveEvent.clientY - startY)
-      setLiveSizes(current => ({ ...current, [above]: a, [below]: b }))
+      const delta = (horizontal ? moveEvent.clientX : moveEvent.clientY) - startPos
+      const [a, b] = resizeShellPanes(weights, spans, delta, minSpan)
+      const next = [...baseSizes]
+      next[indexA] = a
+      next[indexB] = b
+      setLiveSplitSizes(prev => ({ ...prev, [node.id]: next }))
     }
     const end = () => {
       handle.removeEventListener('pointermove', move)
       handle.removeEventListener('pointerup', end)
       handle.removeEventListener('pointercancel', end)
-      onResizePanes?.(liveSizesRef.current)
+      const finalSizes = liveSplitSizesRef.current[node.id]
+      if (finalSizes) {
+        onResizeSplit?.(node.id, finalSizes)
+        setLiveSplitSizes(prev => {
+          const rest = { ...prev }
+          delete rest[node.id]
+          return rest
+        })
+      }
     }
     handle.addEventListener('pointermove', move)
     handle.addEventListener('pointerup', end)
     handle.addEventListener('pointercancel', end)
   }
 
-  const children: ReactNode[] = []
-  shown.forEach((shell, position) => {
-    if (position > 0) {
-      const above = shown[position - 1]
-      children.push(
+  const renderPage = (page: SidebarTerminalPage) => {
+    const isPageVisible = active && page.id === shownPage.id
+    const pageShells = collectLayoutShells(page.layout)
+    const pageSplit = page.layout.type === 'split'
+    const firstShell = pageShells[0] ?? tab
+    const activeFocused = focusedShell && pageShells.includes(focusedShell) ? focusedShell : firstShell
+    const handleClosePane = (shell: number) => {
+      if (pageShells.length <= 1) return
+      stopShell(shell)
+      onClosePane?.(shell)
+    }
+
+    const renderNode = (node: TerminalSplitNode): ReactNode => {
+      if (node.type === 'pane') {
+        const shell = node.shell
+        return (
+          <div
+            key={`pane-${shell}`}
+            className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+            onFocusCapture={() => onFocusPane?.(shell)}
+          >
+            <CodeShellTerminal
+              projectId={projectId}
+              chatContextTabId={chatContextTabId}
+              tab={shell}
+              active={isPageVisible}
+              focused={isPageVisible && shell === activeFocused}
+              split={pageSplit}
+              allowSplitRight
+              hideBar={!pageSplit}
+              compactPaneBar={pageSplit}
+              statusPortal={isPageVisible && !pageSplit ? statusPortal : null}
+              actionsPortal={isPageVisible && !pageSplit ? actionsPortal : null}
+              onMoveToRightPane={isPageVisible && !pageSplit ? onMoveToRightPane : undefined}
+              header={
+                <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-1 py-0.5 font-medium text-foreground">
+                  <span className="truncate">{shell === firstShell && resolvedPages.length === 1 ? title : `Terminal ${shell}`}</span>
+                </span>
+              }
+              onClose={pageSplit ? () => handleClosePane(shell) : undefined}
+              onTabAction={action => handleTabActionForPane(shell, action)}
+            />
+          </div>
+        )
+      }
+
+      const horizontal = node.direction === 'horizontal'
+      const weights = liveSplitSizes[node.id] ?? (node.sizes && node.sizes.length === node.children.length ? node.sizes : node.children.map(() => 1))
+      const items: ReactNode[] = []
+      node.children.forEach((child, index) => {
+        if (index > 0) {
+          items.push(
+            <div
+              key={`sep-${node.id}-${index}`}
+              role="separator"
+              aria-orientation={horizontal ? 'vertical' : 'horizontal'}
+              aria-label="Drag to resize the terminals"
+              title="Drag to resize"
+              onPointerDown={event => startResize(event, node, index - 1, index)}
+              className={
+                horizontal
+                  ? 'w-1 shrink-0 cursor-col-resize bg-border transition-colors hover:bg-primary'
+                  : 'h-1 shrink-0 cursor-row-resize bg-border transition-colors hover:bg-primary'
+              }
+            />,
+          )
+        }
+        const branchKey = `${node.id}:${index}`
+        const childKey = child.type === 'pane' ? `shell-${child.shell}` : `split-${child.id}`
+        items.push(
+          <div
+            key={childKey}
+            ref={element => {
+              if (element) branchRefs.current.set(branchKey, element)
+              else branchRefs.current.delete(branchKey)
+            }}
+            className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+            style={{
+              flex: `${weights[index] ?? 1} 1 0px`,
+              minWidth: horizontal ? SHELL_PANE_MIN_WIDTH : undefined,
+              minHeight: !horizontal ? SHELL_PANE_MIN_HEIGHT : undefined,
+            }}
+          >
+            {renderNode(child)}
+          </div>,
+        )
+      })
+
+      return (
         <div
-          key={`line-${shell}`}
-          role="separator"
-          aria-orientation="horizontal"
-          aria-label="Drag to resize the terminals"
-          title="Drag to resize"
-          onPointerDown={event => startResize(event, above, shell)}
-          className="h-1 shrink-0 cursor-row-resize bg-border transition-colors hover:bg-primary"
-        />,
+          key={`group-${node.id}`}
+          data-testid={`pinned-terminal-split-${node.direction}`}
+          className={`flex h-full min-h-0 min-w-0 flex-1 overflow-hidden ${horizontal ? 'flex-row' : 'flex-col'}`}
+        >
+          {items}
+        </div>
       )
     }
-    children.push(
-      <div
-        key={shell}
-        ref={element => { if (element) paneRefs.current.set(shell, element); else paneRefs.current.delete(shell) }}
-        className="flex min-h-0 flex-col"
-        style={{ flex: `${liveSizes[shell] ?? 1} 1 0px`, minHeight: split ? SHELL_PANE_MIN_HEIGHT : undefined }}
-        onFocusCapture={() => setFocusedShell(shell)}
-      >
-        <CodeShellTerminal
-          projectId={projectId}
-          chatContextTabId={chatContextTabId}
-          tab={shell}
-          active={active}
-          focused={active && shell === focusedShell}
-          split={split}
-          header={
-            <span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-1.5 py-0.5 font-medium text-foreground">
-              <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span className="truncate">{position === 0 ? title : `Terminal ${shell}`}</span>
-            </span>
-          }
-          onClose={split ? () => handleClosePane(shell) : undefined}
-          onTabAction={handleTabAction}
-        />
-      </div>,
-    )
-  })
 
-  return <div className="flex h-full min-h-0 flex-col">{children}</div>
+    return (
+      <div
+        key={page.id}
+        className={isPageVisible ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden' : 'hidden'}
+      >
+        {renderNode(page.layout)}
+      </div>
+    )
+  }
+
+  return <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">{resolvedPages.map(renderPage)}</div>
 }
 
 // One terminal. `active` means its tab is shown; `focused` means it has the keyboard (one of a split). In a split each terminal keeps
 // its actions on its own bar, with ✕ to close just that one.
-function CodeShellTerminal({ projectId, chatContextTabId, tab, active, focused, split, header, onClose, onTabAction }: { projectId: string; chatContextTabId?: string; tab: number; active: boolean; focused: boolean; split: boolean; header: ReactNode; onClose?: () => void; onTabAction: (action: ShellAction) => void }) {
+function CodeShellTerminal({
+  projectId,
+  chatContextTabId,
+  tab,
+  active,
+  focused,
+  split,
+  header,
+  onClose,
+  onTabAction,
+  allowSplitRight = false,
+  hideBar = false,
+  compactPaneBar = false,
+  statusPortal = null,
+  actionsPortal = null,
+  onMoveToRightPane,
+}: {
+  projectId: string
+  chatContextTabId?: string
+  tab: number
+  active: boolean
+  focused: boolean
+  split: boolean
+  header: ReactNode
+  onClose?: () => void
+  onTabAction: (action: ShellAction) => void
+  allowSplitRight?: boolean
+  hideBar?: boolean
+  compactPaneBar?: boolean
+  statusPortal?: HTMLElement | null
+  actionsPortal?: HTMLElement | null
+  onMoveToRightPane?: () => void
+}) {
   const { profileId } = useProjectProduct()
   const { theme } = useTheme()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -636,72 +765,143 @@ function CodeShellTerminal({ projectId, chatContextTabId, tab, active, focused, 
   const dot = state === 'connected' ? 'bg-emerald-500' : state === 'connecting' || state === 'reconnecting' ? 'bg-amber-500' : 'bg-muted-foreground/60'
   const themeBackground = shellTheme(colourScheme, RAW_XTERM_THEMES[theme]).background
 
-  return (
-    <div className={`${active ? 'flex' : 'hidden'} min-h-0 flex-col bg-background ${expanded ? 'fixed inset-0 z-50' : 'h-full'}`} data-testid="code-shell-panel" data-tab={tab}>
-      {/* One header: the terminals' tabs (or, lower in a split, this terminal's name), this one's state, then its actions. */}
-      <div className={`flex items-center gap-1.5 border-b border-border px-2 py-1 text-xs text-muted-foreground ${split && focused ? 'shadow-[inset_0_2px_0_hsl(var(--primary))]' : ''}`}>
-        {header}
-        <span className="ml-1 flex shrink-0 items-center gap-1.5" aria-live="polite" title={`${statusLabel} · runs in this Code’s folder`}>
-          <span className={`h-1.5 w-1.5 rounded-full ${dot}`} aria-hidden />
-          {state === 'connecting' || state === 'reconnecting' ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : null}
-          {/* Connected is the dot alone; anything else is said in words. */}
-          <span className={state === 'connected' ? 'sr-only' : ''}>{statusLabel}</span>
-        </span>
-        <span className="flex-1" />
-        {contextPreview && <div role="dialog" aria-label="Add terminal selection to chat" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); contextRequest.current?.abort(); setContextPreview(undefined) } }} className="absolute inset-x-4 top-12 z-50 mx-auto max-w-lg rounded-xl border border-border bg-background p-4 text-foreground shadow-xl">
-          <h3 className="text-sm font-medium">Terminal selection</h3>
-          <p className="my-2 break-all font-mono text-xs text-muted-foreground">{contextPreview.selection.command}</p>
-          <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-3 text-xs">{contextPreview.selection.text}</pre>
-          {contextError && <p role="alert" className="mt-2 text-xs text-destructive">{contextError}</p>}
-          <div className="mt-3 flex justify-end gap-2"><button type="button" onClick={() => { contextRequest.current?.abort(); setContextPreview(undefined); setAddingContext(false) }} className="rounded px-3 py-1.5 text-xs hover:bg-muted">Cancel</button><button type="button" disabled={addingContext} onClick={() => void addContext()} className="rounded bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-40">{addingContext ? 'Adding…' : 'Add to chat'}</button></div>
-        </div>}
-        {/* In a split every terminal keeps its actions on its own bar, so they never jump between bars as the keyboard moves. */}
-        <WorkspacePanelActions local={expanded || !active || split}>
-        <button type="button" className={toolbarButton} title={`Split down (${shellShortcutLabel('split', IS_MAC)})`} aria-label="Split down" onClick={() => runAction('split')} data-testid="code-shell-split"><Rows2 className="h-3.5 w-3.5" /></button>
-        <button type="button" className={toolbarButton} title={`Search (${shellShortcutLabel('search', IS_MAC)})`} aria-label="Search the terminal" onClick={() => runAction('search')}><Search className="h-3.5 w-3.5" /></button>
-        <div ref={menuRef} className="relative">
-          <button type="button" className={toolbarButton} title="Terminal menu" aria-label="Terminal menu" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)} data-testid="code-shell-menu">
-            <MoreHorizontal className="h-3.5 w-3.5" />
+  const statusIndicator = (
+    <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" aria-live="polite" title={`${statusLabel} · runs in this project’s folder`}>
+      <span className={`h-1.5 w-1.5 rounded-full ${dot}`} aria-hidden />
+      {state === 'connecting' || state === 'reconnecting' ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : null}
+      {/* Connected is the dot alone; anything else is said in words. */}
+      <span className={state === 'connected' ? 'sr-only' : ''}>{statusLabel}</span>
+      {(state === 'closed' || state === 'stopped') && hideBar && (
+        <button type="button" onClick={() => setGeneration(value => value + 1)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs text-foreground hover:bg-muted">
+          <RefreshCw className="h-3 w-3" /> {state === 'stopped' ? 'Start' : 'Reconnect'}
+        </button>
+      )}
+    </span>
+  )
+
+  const menuDropdown = (
+    <div ref={menuRef} className="relative">
+      <button type="button" className={toolbarButton} title="Terminal menu" aria-label="Terminal menu" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)} data-testid="code-shell-menu">
+        <MoreHorizontal className="h-3.5 w-3.5" />
+      </button>
+      {menuOpen && (
+        <div role="menu" aria-label="Terminal" className="absolute right-0 top-[calc(100%+4px)] z-50 w-64 rounded-lg border border-border bg-popover p-1 shadow-xl">
+          {chatContextTabId && <button type="button" role="menuitem" disabled={!selectedContext || !active || state !== 'connected'} onClick={previewContext} title="Select output from the most recent completed command. Repainted history has no reliable command label." className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted disabled:opacity-40"><MessageSquarePlus className="h-3.5 w-3.5" /> Add to chat</button>}
+          {menuItem('Copy selection', 'copy', <Copy className="h-3.5 w-3.5" />)}
+          {menuItem('Paste', 'paste', <ClipboardPaste className="h-3.5 w-3.5" />)}
+          {menuItem('Clear screen', 'clear', <Eraser className="h-3.5 w-3.5" />)}
+          {menuItem('Search', 'search', <Search className="h-3.5 w-3.5" />)}
+          <div className="my-1 h-px bg-border" />
+          {menuItem('Larger text', 'larger', <Plus className="h-3.5 w-3.5" />, fontSize >= 22)}
+          {menuItem('Smaller text', 'smaller', <Minus className="h-3.5 w-3.5" />, fontSize <= 10)}
+          <button type="button" role="menuitem" onClick={() => { switchColourScheme(); setMenuOpen(false) }}
+            className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted">
+            <span className="text-muted-foreground"><Palette className="h-3.5 w-3.5" /></span>
+            <span className="flex-1">Colours: {SHELL_THEME_LABELS[colourScheme]}</span>
+            <span className="text-[10px] text-muted-foreground">→ {SHELL_THEME_LABELS[nextShellTheme(colourScheme)]}</span>
           </button>
-          {menuOpen && (
-            <div role="menu" aria-label="Terminal" className="absolute right-0 top-[calc(100%+4px)] z-50 w-64 rounded-lg border border-border bg-popover p-1 shadow-xl">
-              {chatContextTabId && <button type="button" role="menuitem" disabled={!selectedContext || !active || state !== 'connected'} onClick={previewContext} title="Select output from the most recent completed command. Repainted history has no reliable command label." className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted disabled:opacity-40"><MessageSquarePlus className="h-3.5 w-3.5" /> Add to chat</button>}
-              {menuItem('Copy selection', 'copy', <Copy className="h-3.5 w-3.5" />)}
-              {menuItem('Paste', 'paste', <ClipboardPaste className="h-3.5 w-3.5" />)}
-              {menuItem('Clear screen', 'clear', <Eraser className="h-3.5 w-3.5" />)}
-              {menuItem('Search', 'search', <Search className="h-3.5 w-3.5" />)}
+          {menuItem(expanded ? 'Exit full screen' : 'Full screen', 'fullscreen', expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />)}
+          <div className="my-1 h-px bg-border" />
+          {allowSplitRight && menuItem('Split right', 'splitRight', <Columns2 className="h-3.5 w-3.5" />)}
+          {menuItem('Split down', 'split', <Rows2 className="h-3.5 w-3.5" />)}
+          {menuItem('New terminal', 'newTab', <TerminalIcon className="h-3.5 w-3.5" />)}
+          {(hideBar || compactPaneBar) && (
+            <>
               <div className="my-1 h-px bg-border" />
-              {menuItem('Larger text', 'larger', <Plus className="h-3.5 w-3.5" />, fontSize >= 22)}
-              {menuItem('Smaller text', 'smaller', <Minus className="h-3.5 w-3.5" />, fontSize <= 10)}
-              <button type="button" role="menuitem" onClick={() => { switchColourScheme(); setMenuOpen(false) }}
-                className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted">
-                <span className="text-muted-foreground"><Palette className="h-3.5 w-3.5" /></span>
-                <span className="flex-1">Colours: {SHELL_THEME_LABELS[colourScheme]}</span>
-                <span className="text-[10px] text-muted-foreground">→ {SHELL_THEME_LABELS[nextShellTheme(colourScheme)]}</span>
-              </button>
-              {menuItem(expanded ? 'Exit full screen' : 'Full screen', 'fullscreen', expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />)}
-              <div className="my-1 h-px bg-border" />
-              {menuItem('Split down', 'split', <Rows2 className="h-3.5 w-3.5" />)}
-              {menuItem('New terminal', 'newTab', <TerminalIcon className="h-3.5 w-3.5" />)}
-              <p className="px-2 pb-1 pt-0.5 text-[10px] text-muted-foreground">Switch terminals: {shellShortcutLabel('tab1', IS_MAC)}…{shellShortcutLabel('tab3', IS_MAC).slice(-1)} · text size {fontSize}</p>
-            </div>
+              {state === 'closed' || state === 'stopped' ? (
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); setGeneration(value => value + 1) }}
+                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted">
+                  <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="flex-1">{state === 'stopped' ? 'Start terminal' : 'Reconnect'}</span>
+                </button>
+              ) : (
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); void stop() }}
+                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted">
+                  <Power className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="flex-1">Stop terminal</span>
+                </button>
+              )}
+              {onMoveToRightPane && (
+                <button type="button" role="menuitem" onClick={() => { setMenuOpen(false); onMoveToRightPane() }}
+                  className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted">
+                  <PanelRight className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span className="flex-1">Move to right pane</span>
+                </button>
+              )}
+            </>
           )}
+          <p className="px-2 pb-1 pt-0.5 text-[10px] text-muted-foreground">Text size {fontSize}</p>
         </div>
-        <span className="mx-0.5 h-4 w-px bg-border" aria-hidden />
-        {state === 'closed' || state === 'stopped' ? (
-          <button type="button" onClick={() => setGeneration(value => value + 1)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground">
-            <RefreshCw className="h-3 w-3" /> {state === 'stopped' ? 'Start' : 'Reconnect'}
-          </button>
-        ) : (
-          <button type="button" onClick={() => { void stop() }} title="Stop the terminal and everything it started" className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground">
-            <Power className="h-3 w-3" /> Stop
-          </button>
-        )}
-        {onClose && (
-          <button type="button" className={toolbarButton} onClick={onClose} title={`Close Terminal ${tab} (stops it)`} aria-label={`Close Terminal ${tab}`} data-testid={`code-shell-close-${tab}`}><X className="h-3.5 w-3.5" /></button>
-        )}
-        </WorkspacePanelActions>
-      </div>
+      )}
+    </div>
+  )
+
+  return (
+    <div className={`${active ? 'flex' : 'hidden'} min-h-0 min-w-0 flex-col overflow-hidden bg-background ${expanded ? 'fixed inset-0 z-50' : 'h-full'}`} data-testid="code-shell-panel" data-tab={tab}>
+      {hideBar && statusPortal && createPortal(statusIndicator, statusPortal)}
+      {hideBar && actionsPortal && createPortal(
+        <div className="inline-flex items-center gap-0.5">
+          <button type="button" className={toolbarButton} title={`Search (${shellShortcutLabel('search', IS_MAC)})`} aria-label="Search the terminal" onClick={() => runAction('search')}><Search className="h-3.5 w-3.5" /></button>
+          {menuDropdown}
+        </div>,
+        actionsPortal,
+      )}
+      {contextPreview && <div role="dialog" aria-label="Add terminal selection to chat" onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); contextRequest.current?.abort(); setContextPreview(undefined) } }} className="absolute inset-x-4 top-12 z-50 mx-auto max-w-lg rounded-xl border border-border bg-background p-4 text-foreground shadow-xl">
+        <h3 className="text-sm font-medium">Terminal selection</h3>
+        <p className="my-2 break-all font-mono text-xs text-muted-foreground">{contextPreview.selection.command}</p>
+        <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-3 text-xs">{contextPreview.selection.text}</pre>
+        {contextError && <p role="alert" className="mt-2 text-xs text-destructive">{contextError}</p>}
+        <div className="mt-3 flex justify-end gap-2"><button type="button" onClick={() => { contextRequest.current?.abort(); setContextPreview(undefined); setAddingContext(false) }} className="rounded px-3 py-1.5 text-xs hover:bg-muted">Cancel</button><button type="button" disabled={addingContext} onClick={() => void addContext()} className="rounded bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-40">{addingContext ? 'Adding…' : 'Add to chat'}</button></div>
+      </div>}
+      {!hideBar && (
+        /* One header: the terminals' tabs (or, in a split, this terminal's name), this one's state, then its actions. */
+        <div className={`flex min-w-0 items-center gap-1.5 border-b border-border px-2 py-1 text-xs text-muted-foreground ${split && focused ? 'shadow-[inset_0_2px_0_hsl(var(--primary))]' : ''}`}>
+          {compactPaneBar ? (
+            <>
+              {statusIndicator}
+              {header}
+            </>
+          ) : (
+            <>
+              {header}
+              <span className="ml-1">{statusIndicator}</span>
+            </>
+          )}
+          <span className="flex-1" />
+          {/* In a split every terminal keeps its actions on its own bar, so they never jump between bars as the keyboard moves. */}
+          <WorkspacePanelActions local={expanded || !active || split}>
+            {allowSplitRight && (
+              <button type="button" className={toolbarButton} title={`Split right (${shellShortcutLabel('splitRight', IS_MAC)})`} aria-label="Split right" onClick={() => runAction('splitRight')} data-testid="code-shell-split-right"><Columns2 className="h-3.5 w-3.5" /></button>
+            )}
+            <button type="button" className={toolbarButton} title={`Split down (${shellShortcutLabel('split', IS_MAC)})`} aria-label="Split down" onClick={() => runAction('split')} data-testid="code-shell-split"><Rows2 className="h-3.5 w-3.5" /></button>
+            {!compactPaneBar && (
+              <button type="button" className={toolbarButton} title={`Search (${shellShortcutLabel('search', IS_MAC)})`} aria-label="Search the terminal" onClick={() => runAction('search')}><Search className="h-3.5 w-3.5" /></button>
+            )}
+            {menuDropdown}
+            {!compactPaneBar ? (
+              <>
+                <span className="mx-0.5 h-4 w-px bg-border" aria-hidden />
+                {state === 'closed' || state === 'stopped' ? (
+                  <button type="button" onClick={() => setGeneration(value => value + 1)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground">
+                    <RefreshCw className="h-3 w-3" /> {state === 'stopped' ? 'Start' : 'Reconnect'}
+                  </button>
+                ) : (
+                  <button type="button" onClick={() => { void stop() }} title="Stop the terminal and everything it started" className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground">
+                    <Power className="h-3 w-3" /> Stop
+                  </button>
+                )}
+              </>
+            ) : (state === 'closed' || state === 'stopped') ? (
+              <button type="button" onClick={() => setGeneration(value => value + 1)} className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground">
+                <RefreshCw className="h-3 w-3" /> {state === 'stopped' ? 'Start' : 'Reconnect'}
+              </button>
+            ) : null}
+            {onClose && (
+              <button type="button" className={toolbarButton} onClick={onClose} title={`Close Terminal ${tab} (stops it)`} aria-label={`Close Terminal ${tab}`} data-testid={`code-shell-close-${tab}`}><X className="h-3.5 w-3.5" /></button>
+            )}
+          </WorkspacePanelActions>
+        </div>
+      )}
       {searchOpen && (
         <div className="flex items-center gap-1.5 border-b border-border bg-muted/40 px-3 py-1" role="search">
           <Search className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
@@ -722,7 +922,7 @@ function CodeShellTerminal({ projectId, chatContextTabId, tab, active, focused, 
           <button type="button" className={toolbarButton} title="Close (Esc)" aria-label="Close search" onClick={closeSearch}><X className="h-3.5 w-3.5" /></button>
         </div>
       )}
-      <div data-theme-surface="terminal" ref={hostRef} className="min-h-0 flex-1 p-1.5" style={{ backgroundColor: themeBackground }} data-testid="code-shell" />
+      <div data-theme-surface="terminal" ref={hostRef} className="min-h-0 min-w-0 flex-1 p-1.5" style={{ backgroundColor: themeBackground }} data-testid="code-shell" />
     </div>
   )
 }

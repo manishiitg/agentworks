@@ -1,12 +1,16 @@
-import { Suspense, lazy, useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { ExternalLink, Globe, Loader2, Maximize2, Monitor, PanelRight, RefreshCw, Smartphone, Terminal as TerminalIcon, X } from 'lucide-react'
+import { create } from 'zustand'
+import { Columns2, ExternalLink, Globe, Loader2, Maximize2, Monitor, MoreHorizontal, PanelRight, Plus, RefreshCw, Rows2, Smartphone, Terminal as TerminalIcon, X } from 'lucide-react'
 import api from '../../services/api'
 import { isLocalPreviewWorkspace } from '../../components/workspace/previewEnvironment'
 import {
+  activeTerminalPage,
   defaultPreviewTitle,
   isLoopbackHost,
   parseSidebarPreviewInput,
+  terminalTabLayout,
+  terminalTabPages,
   terminalTabPanes,
   useSidebarToolTabsStore,
   type SidebarPreviewMode,
@@ -14,6 +18,20 @@ import {
   type SidebarPreviewViewport,
   type SidebarToolTab,
 } from './sidebarToolTabs'
+
+type PinnedTerminalHeaderSlotsState = {
+  statusEl: HTMLSpanElement | null
+  actionsEl: HTMLSpanElement | null
+  setStatusEl: (el: HTMLSpanElement | null) => void
+  setActionsEl: (el: HTMLSpanElement | null) => void
+}
+
+const usePinnedTerminalHeaderSlots = create<PinnedTerminalHeaderSlotsState>(set => ({
+  statusEl: null,
+  actionsEl: null,
+  setStatusEl: statusEl => set({ statusEl }),
+  setActionsEl: actionsEl => set({ actionsEl }),
+}))
 
 const LazyPinnedCodeShellTerminal = lazy(() =>
   import('./CodeShellPanel').then(module => ({ default: module.PinnedCodeShellTerminal })),
@@ -54,44 +72,196 @@ function liveViewportSize(vp: SidebarPreviewViewport): { width: number; height: 
 /** Header shown in the main canvas top bar when a pinned left-menu Terminal or Browser Preview tab is active (#6512). */
 export function SidebarToolTabHeader({
   tab,
+  showShell = true,
   onMoveToRightPane,
   onClose,
 }: {
   tab: SidebarToolTab
+  showShell?: boolean
   onMoveToRightPane?: () => void
   onClose: () => void
 }) {
   const isTerminal = tab.kind === 'terminal'
-  const badge = isTerminal ? 'Terminal' : tab.mode === 'localhost' ? 'Localhost' : 'Live Browser'
+  const pages = isTerminal ? terminalTabPages(tab) : []
+  const currentPage = isTerminal ? activeTerminalPage(tab) : null
+  const isSplit = isTerminal && terminalTabPanes(tab).length > 1
+  const splitTerminalTab = useSidebarToolTabsStore(state => state.splitTerminalTab)
+  const addTerminalPage = useSidebarToolTabsStore(state => state.addTerminalPage)
+  const selectTerminalPage = useSidebarToolTabsStore(state => state.selectTerminalPage)
+  const closeTerminalPage = useSidebarToolTabsStore(state => state.closeTerminalPage)
+  const setStatusEl = usePinnedTerminalHeaderSlots(state => state.setStatusEl)
+  const setActionsEl = usePinnedTerminalHeaderSlots(state => state.setActionsEl)
+  const [overflowOpen, setOverflowOpen] = useState(false)
+  const overflowRef = useRef<HTMLDivElement | null>(null)
+
+  const handleClosePage = (pageId: string) => {
+    if (!isTerminal) return
+    const closedShells = closeTerminalPage(tab.projectId, tab.id, pageId)
+    for (const shell of closedShells) {
+      void api.post(`/api/agent-profiles/work/projects/${encodeURIComponent(tab.projectId)}/shell/stop${shell > 1 ? `?tab=${shell}` : ''}`).catch(() => undefined)
+    }
+  }
+
+  useEffect(() => {
+    if (!overflowOpen) return
+    const onOutside = (event: MouseEvent) => {
+      if (!overflowRef.current?.contains(event.target as Node)) setOverflowOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOverflowOpen(false)
+    }
+    document.addEventListener('mousedown', onOutside)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onOutside)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [overflowOpen])
+
+  const headerBtn =
+    'inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
   return (
     <div
       data-testid="sidebar-tool-tab-header"
-      className="flex min-w-0 flex-1 items-center gap-2 pr-2"
+      className="flex min-w-0 flex-1 items-center gap-2 pr-1"
     >
-      <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
-        {isTerminal ? (
-          <TerminalIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        ) : (
-          <Globe className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        )}
-        <span className="truncate">{tab.title}</span>
-      </span>
-      <span className="shrink-0 rounded-full border border-border bg-muted px-2 py-0.5 text-[10.5px] font-medium text-muted-foreground">
-        {badge}
-      </span>
+      {isTerminal && showShell && pages.length > 1 ? (
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto" role="tablist" aria-label="Terminals">
+          {pages.map(page => {
+            const selected = page.id === currentPage?.id
+            return (
+              <div
+                key={page.id}
+                className={`inline-flex h-7 shrink-0 items-center rounded-md border text-xs ${selected ? 'border-border bg-muted font-medium text-foreground' : 'border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground'}`}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  data-testid={`sidebar-terminal-page-${page.id}`}
+                  onClick={() => selectTerminalPage(tab.projectId, tab.id, page.id)}
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap px-2 py-1"
+                >
+                  <TerminalIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span>{page.title}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleClosePage(page.id)}
+                  title={`Close ${page.title}`}
+                  aria-label={`Close ${page.title}`}
+                  className="mr-1 inline-flex h-4 w-4 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-foreground"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
+            )
+          })}
+          <button
+            type="button"
+            data-testid="sidebar-terminal-new"
+            onClick={() => addTerminalPage(tab.projectId, tab.id)}
+            title="New terminal tab"
+            aria-label="New terminal tab"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      ) : (
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
+          {isTerminal ? (
+            <TerminalIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          ) : (
+            <Globe className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          )}
+          <span className="truncate">{tab.title}</span>
+        </span>
+      )}
+      {isTerminal && showShell && !isSplit && (
+        <span ref={setStatusEl} className="inline-flex shrink-0 items-center" />
+      )}
       <div className="ml-auto flex shrink-0 items-center gap-1">
-        {onMoveToRightPane && (
+        {isTerminal && showShell ? (
+          <>
+            <button
+              type="button"
+              data-testid="sidebar-terminal-split-right"
+              onClick={() => splitTerminalTab(tab.projectId, tab.id, 'horizontal')}
+              title="Split side by side"
+              className={headerBtn}
+            >
+              <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Split right</span>
+            </button>
+            <button
+              type="button"
+              data-testid="sidebar-terminal-split-down"
+              onClick={() => splitTerminalTab(tab.projectId, tab.id, 'vertical')}
+              title="Split top and bottom"
+              className={headerBtn}
+            >
+              <Rows2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Split down</span>
+            </button>
+            {pages.length <= 1 && (
+              <button
+                type="button"
+                data-testid="sidebar-terminal-new"
+                onClick={() => addTerminalPage(tab.projectId, tab.id)}
+                title="New terminal tab"
+                className={headerBtn}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden md:inline">New</span>
+              </button>
+            )}
+            {!isSplit ? (
+              <span ref={setActionsEl} className="inline-flex shrink-0 items-center" />
+            ) : onMoveToRightPane ? (
+              <div ref={overflowRef} className="relative">
+                <button
+                  type="button"
+                  data-testid="sidebar-tool-tab-overflow"
+                  onClick={() => setOverflowOpen(open => !open)}
+                  title="More actions"
+                  aria-label="More actions"
+                  aria-haspopup="menu"
+                  aria-expanded={overflowOpen}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+                </button>
+                {overflowOpen && (
+                  <div role="menu" className="absolute right-0 top-[calc(100%+4px)] z-50 w-48 rounded-lg border border-border bg-popover p-1 shadow-xl">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="sidebar-tool-tab-move-right"
+                      onClick={() => { setOverflowOpen(false); onMoveToRightPane() }}
+                      className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted"
+                    >
+                      <PanelRight className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                      <span>Move to right pane</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </>
+        ) : onMoveToRightPane ? (
           <button
             type="button"
             data-testid="sidebar-tool-tab-move-right"
             onClick={onMoveToRightPane}
             title="Move back to right pane"
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label="Move back to right pane"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <PanelRight className="h-3.5 w-3.5" aria-hidden="true" />
-            <span className="hidden sm:inline">Move to right pane</span>
+            <PanelRight className="h-4 w-4" aria-hidden="true" />
           </button>
-        )}
+        ) : null}
         <button
           type="button"
           data-testid="sidebar-tool-tab-close"
@@ -449,6 +619,7 @@ export function SidebarToolTabCanvas({
   showShell,
   onEnableDeveloperTools,
   onOpenBrowserSettings,
+  onMoveToRightPane,
 }: {
   tab: SidebarToolTab
   workspacePath: string
@@ -456,12 +627,17 @@ export function SidebarToolTabCanvas({
   showShell: boolean
   onEnableDeveloperTools?: () => Promise<unknown>
   onOpenBrowserSettings?: () => void
+  onMoveToRightPane?: () => void
 }) {
   const [enablingDev, setEnablingDev] = useState(false)
-  const addTerminalTab = useSidebarToolTabsStore(state => state.addTerminalTab)
+  const addTerminalPage = useSidebarToolTabsStore(state => state.addTerminalPage)
   const splitTerminalTab = useSidebarToolTabsStore(state => state.splitTerminalTab)
   const closeTerminalSplitPane = useSidebarToolTabsStore(state => state.closeTerminalSplitPane)
-  const resizeTerminalSplitPanes = useSidebarToolTabsStore(state => state.resizeTerminalSplitPanes)
+  const resizeTerminalSplit = useSidebarToolTabsStore(state => state.resizeTerminalSplit)
+  const setFocusedTerminalPane = useSidebarToolTabsStore(state => state.setFocusedTerminalPane)
+  const focusedShell = useSidebarToolTabsStore(state => state.focusedShellByTab[tab.id])
+  const statusPortal = usePinnedTerminalHeaderSlots(state => state.statusEl)
+  const actionsPortal = usePinnedTerminalHeaderSlots(state => state.actionsEl)
 
   if (tab.kind === 'terminal') {
     if (!showShell) {
@@ -489,22 +665,30 @@ export function SidebarToolTabCanvas({
         </div>
       )
     }
+    const pages = terminalTabPages(tab)
+    const activePage = activeTerminalPage(tab)
     return (
       <Suspense fallback={<div className="grid h-full place-items-center text-sm text-muted-foreground">Loading terminal…</div>}>
-        <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="sidebar-terminal-canvas">
+        <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden" data-testid="sidebar-terminal-canvas">
           <LazyPinnedCodeShellTerminal
             key={`${tab.projectId}:${tab.id}`}
             projectId={tab.projectId}
             chatContextTabId={chatTabId}
             tab={tab.shellTab}
-            panes={terminalTabPanes(tab)}
-            splitSizes={tab.splitSizes}
+            pages={pages}
+            activePageId={activePage.id}
+            layout={terminalTabLayout(tab)}
+            focusedShell={focusedShell}
             title={tab.title}
             active
-            onNewTerminal={() => addTerminalTab(tab.projectId)}
-            onSplitDown={() => splitTerminalTab(tab.projectId, tab.id)}
+            statusPortal={statusPortal}
+            actionsPortal={actionsPortal}
+            onFocusPane={shell => setFocusedTerminalPane(tab.id, shell)}
+            onNewTerminal={() => addTerminalPage(tab.projectId, tab.id)}
+            onSplitPane={(direction, targetShell) => splitTerminalTab(tab.projectId, tab.id, direction, targetShell)}
             onClosePane={shell => closeTerminalSplitPane(tab.projectId, tab.id, shell)}
-            onResizePanes={sizes => resizeTerminalSplitPanes(tab.projectId, tab.id, sizes)}
+            onResizeSplit={(splitId, sizes) => resizeTerminalSplit(tab.projectId, tab.id, splitId, sizes)}
+            onMoveToRightPane={onMoveToRightPane}
           />
         </div>
       </Suspense>
