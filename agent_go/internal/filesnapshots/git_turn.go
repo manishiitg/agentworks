@@ -122,7 +122,23 @@ func (s Store) captureTurnFiles(ctx context.Context, ref, boundary string, loose
 // further on are found (before #3878 they were skipped), and counts the rest
 // for the Git row. That verdict and its checkouts are then reused until the
 // project's layout changes (file_limit.go), so later replies skip the walk.
+func (s Store) settleWatch(stats *CaptureStats) bool {
+	if s.Watch == nil {
+		return false
+	}
+	started := time.Now()
+	s.Watch.Settle()
+	if stats != nil {
+		stats.SettleMS += time.Since(started).Milliseconds()
+	}
+	return true
+}
+
 func (s Store) turnPaths(ctx context.Context, stats *CaptureStats) (dirs, loose []string, err error) {
+	return s.turnPathsWithSettled(ctx, stats, false)
+}
+
+func (s Store) turnPathsWithSettled(ctx context.Context, stats *CaptureStats, settled bool) (dirs, loose []string, err error) {
 	if cached, ok := s.cachedOverLimit(ctx); ok {
 		stats.Deferred = "loose_file_limit"
 		stats.LimitReused = true
@@ -134,7 +150,9 @@ func (s Store) turnPaths(ctx context.Context, stats *CaptureStats) (dirs, loose 
 		ignoreSig  string
 	)
 	if lw, ok := s.Watch.(LooseWatch); ok {
-		s.Watch.Settle()
+		if !settled {
+			s.settleWatch(stats)
+		}
 		looseToken, looseOK = lw.LooseToken()
 		if looseOK {
 			ignoreSig = s.ignoreSignature()
@@ -402,6 +420,10 @@ func (s Store) turnCandidatePaths(ctx context.Context, dir, head string) ([]stri
 // (a broken .git folder, an index the server account cannot open) is skipped
 // and named in the log, so one bad checkout never fails the whole reply.
 func (s Store) turnRepos(ctx context.Context, dirs []string, stats *CaptureStats) (map[string]gitTurnRepo, map[string]bool, error) {
+	return s.turnReposWithSettled(ctx, dirs, stats, false)
+}
+
+func (s Store) turnReposWithSettled(ctx context.Context, dirs []string, stats *CaptureStats, settled bool) (map[string]gitTurnRepo, map[string]bool, error) {
 	// Leave the other half of the boundary for importing and publishing healthy
 	// files. One slow checkout must not consume the entire capture deadline.
 	budget := 30 * time.Second
@@ -426,7 +448,7 @@ func (s Store) turnRepos(ctx context.Context, dirs []string, stats *CaptureStats
 		}
 		results[i].root = filepath.ToSlash(rel)
 	}
-	plans, reusedRepos := s.planRepos(dirs)
+	plans, reusedRepos := s.planRepos(dirs, settled, stats)
 	var reused atomic.Int64
 	_ = parallel(len(dirs), func(i int) error {
 		started := time.Now()
@@ -583,11 +605,12 @@ func (s Store) BeginGitTurn(ctx context.Context, execution string) (Record, erro
 	// private store, which is written below.
 	r := Record{ID: ID(execution), ExecutionID: execution, StartedAt: time.Now().UTC(), Status: "capturing", BeforeHeads: map[string]string{}}
 	discoveryStarted := time.Now()
-	dirs, loose, err := s.turnPaths(ctx, &r.BeforeCapture)
+	settled := s.settleWatch(&r.BeforeCapture)
+	dirs, loose, err := s.turnPathsWithSettled(ctx, &r.BeforeCapture, settled)
 	if err != nil {
 		return r, err
 	}
-	r.GitTurn, _, err = s.turnRepos(ctx, dirs, &r.BeforeCapture)
+	r.GitTurn, _, err = s.turnReposWithSettled(ctx, dirs, &r.BeforeCapture, settled)
 	r.BeforeCapture.DiscoveryMS = time.Since(discoveryStarted).Milliseconds()
 	if err != nil {
 		return r, err
@@ -642,11 +665,12 @@ func (s Store) FinishGitTurn(ctx context.Context, execution string) (Record, err
 	// Discovery reads only the project; see BeginGitTurn.
 	var stats CaptureStats
 	discoveryStarted := time.Now()
-	dirs, loose, err := s.turnPaths(ctx, &stats)
+	settled := s.settleWatch(&stats)
+	dirs, loose, err := s.turnPathsWithSettled(ctx, &stats, settled)
 	if err != nil {
 		return Record{}, err
 	}
-	repos, unreadable, err := s.turnRepos(ctx, dirs, &stats)
+	repos, unreadable, err := s.turnReposWithSettled(ctx, dirs, &stats, settled)
 	stats.DiscoveryMS = time.Since(discoveryStarted).Milliseconds()
 	gateStarted := time.Now()
 	unlock, lockErr := s.lock(ctx)

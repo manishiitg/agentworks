@@ -633,11 +633,13 @@ func (h chatFileReview) replyFileDecisions(ctx context.Context, store filesnapsh
 	return out
 }
 
+var replyDecisionFlight singleflight.Group
+
 // decideReplies decides each reply not settled yet, caching the settled ones.
 func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string, own map[string]bool, saved map[string]replyAttribution) map[string]replyAttribution {
 	started := time.Now()
 	out := map[string]replyAttribution{}
-	cached, decided, failed, pending, compares, stale := 0, 0, 0, 0, 0, 0
+	cached, decided, failed, pending, compares, stale, shared := 0, 0, 0, 0, 0, 0, 0
 	failedReason := ""
 	var toCompute []string
 	for _, id := range ids {
@@ -658,19 +660,30 @@ func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string,
 	if len(toCompute) > 0 {
 		times, listErr := store.TurnTimes()
 		type computedResult struct {
-			id  string
-			a   replyAttribution
-			err error
+			id     string
+			a      replyAttribution
+			err    error
+			shared bool
+		}
+		runOne := func(replyID string) computedResult {
+			if listErr != nil {
+				return computedResult{id: replyID, err: listErr}
+			}
+			sfKey := store.Root + "\x00" + replyID
+			val, err, wasShared := replyDecisionFlight.Do(sfKey, func() (any, error) {
+				// Use WithoutCancel so a single caller aborting does not poison
+				// concurrent waiters sharing this in-flight attribution read (#6317).
+				return decideReplyFilesIn(context.WithoutCancel(ctx), store, times, replyID, own, saved[replyID].Edited)
+			})
+			if err != nil {
+				return computedResult{id: replyID, err: err, shared: wasShared}
+			}
+			return computedResult{id: replyID, a: val.(replyAttribution), shared: wasShared}
 		}
 		results := make([]computedResult, len(toCompute))
 		if listErr != nil || len(toCompute) == 1 {
 			for i, id := range toCompute {
-				if listErr != nil {
-					results[i] = computedResult{id: id, err: listErr}
-					continue
-				}
-				a, err := decideReplyFilesIn(ctx, store, times, id, own, saved[id].Edited)
-				results[i] = computedResult{id: id, a: a, err: err}
+				results[i] = runOne(id)
 			}
 		} else {
 			workers := cap(replyCompares.slots)
@@ -685,13 +698,15 @@ func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string,
 					defer wg.Done()
 					sem <- struct{}{}
 					defer func() { <-sem }()
-					a, err := decideReplyFilesIn(ctx, store, times, replyID, own, saved[replyID].Edited)
-					results[idx] = computedResult{id: replyID, a: a, err: err}
+					results[idx] = runOne(replyID)
 				}(i, id)
 			}
 			wg.Wait()
 		}
 		for _, res := range results {
+			if res.shared {
+				shared++
+			}
 			if res.err != nil {
 				// Undecided: Revert leaves this reply's files alone (see replyWriteGuard).
 				out[res.id] = replyAttribution{Rule: replyAttributionUnknown}
@@ -714,7 +729,7 @@ func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string,
 		}
 		flushPersistedReplyAttributionCache(store)
 	}
-	log.Printf("[FILE_SNAPSHOT] phase=attribution_read replies=%d cached=%d decided=%d pending=%d failed=%d failed_reason=%q git_compares=%d stale_capturing=%d elapsed_ms=%d", len(ids), cached, decided, pending, failed, failedReason, compares, stale, time.Since(started).Milliseconds())
+	log.Printf("[FILE_SNAPSHOT] phase=attribution_read replies=%d cached=%d decided=%d shared=%d pending=%d failed=%d failed_reason=%q git_compares=%d stale_capturing=%d elapsed_ms=%d", len(ids), cached, decided, shared, pending, failed, failedReason, compares, stale, time.Since(started).Milliseconds())
 	return out
 }
 

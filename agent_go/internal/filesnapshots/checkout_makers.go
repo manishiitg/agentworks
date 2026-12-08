@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 // CheckoutMakers finds which saved reply made a checkout (a worktree or
@@ -135,12 +137,28 @@ func buildCheckoutMakers(byFile map[string]cachedMakerFile) CheckoutMakers {
 	return out
 }
 
+var makersFlight singleflight.Group
+
 // CheckoutMakers maintains a per-turn-file index of saved replies so saving or
 // pruning one turn reads only the changed file instead of rescanning the whole
-// turns directory.
+// turns directory. Concurrent callers for the same store share one in-flight
+// refresh via singleflight (#6317).
 func (s Store) CheckoutMakers() (CheckoutMakers, error) {
-	started := time.Now()
 	dir := filepath.Join(s.dir(), "turns")
+	val, err, shared := makersFlight.Do(dir, func() (any, error) {
+		return s.computeCheckoutMakers(dir)
+	})
+	if err != nil {
+		return CheckoutMakers{}, err
+	}
+	if shared {
+		log.Printf("[FILE_SNAPSHOT] event=checkout_makers shared=true dir=%q", filepath.Base(s.dir()))
+	}
+	return val.(CheckoutMakers), nil
+}
+
+func (s Store) computeCheckoutMakers(dir string) (CheckoutMakers, error) {
+	started := time.Now()
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
 		makersCache.Lock()

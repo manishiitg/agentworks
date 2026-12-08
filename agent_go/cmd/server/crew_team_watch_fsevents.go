@@ -31,6 +31,7 @@ type crewTeamTreeWatcher struct {
 
 	streamMu sync.Mutex // Flush and Stop never overlap
 	stopping bool
+	barrier  settleBarrier
 
 	dropLogAt time.Time // only the event loop touches it
 }
@@ -158,17 +159,19 @@ func (t *crewTeamTreeWatcher) Close() error {
 // settle delivers the events FSEvents still holds back (its latency) and returns once they are noted, so a reply's
 // capture sees an edit made just before it. Never called with the watch's lock held: noting takes it.
 func (t *crewTeamTreeWatcher) settle() {
-	t.streamMu.Lock()
-	if t.stopping {
+	t.barrier.settle(func() {
+		t.streamMu.Lock()
+		if t.stopping {
+			t.streamMu.Unlock()
+			return
+		}
+		t.es.Flush(true) // returns once every pending batch was handed to the loop
 		t.streamMu.Unlock()
-		return
-	}
-	t.es.Flush(true) // returns once every pending batch was handed to the loop
-	t.streamMu.Unlock()
-	ack := make(chan struct{})
-	select {
-	case t.settled <- ack:
-		<-ack
-	case <-t.done:
-	}
+		ack := make(chan struct{})
+		select {
+		case t.settled <- ack:
+			<-ack
+		case <-t.done:
+		}
+	})
 }
