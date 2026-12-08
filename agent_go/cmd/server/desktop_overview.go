@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -143,7 +144,15 @@ func friendlyServerName(name, server string) string {
 		if host == "" {
 			host = strings.TrimPrefix(strings.TrimPrefix(server, "https://"), "http://")
 		}
-		labels := strings.Split(strings.Split(host, "/")[0], ".")
+		hostPort := strings.Split(host, "/")[0]
+		bareHost := hostPort
+		if h, _, err := net.SplitHostPort(hostPort); err == nil {
+			bareHost = h
+		}
+		if net.ParseIP(bareHost) != nil {
+			return bareHost
+		}
+		labels := strings.Split(bareHost, ".")
 		for _, label := range labels {
 			switch strings.ToLower(label) {
 			case "agents", "video", "www", "app", "ai":

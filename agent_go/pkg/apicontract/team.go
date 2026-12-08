@@ -466,9 +466,10 @@ type TeamMonitorWork struct {
 type TeamLiveAgent struct {
 	Purpose  string   `json:"purpose,omitempty"`
 	Examples []string `json:"examples,omitempty"`
-	You      bool     `json:"you,omitempty"`
-	Device   string   `json:"device,omitempty"`
-	MacName  string   `json:"mac_name,omitempty"`
+	You         bool     `json:"you,omitempty"`
+	Device      string   `json:"device,omitempty"`
+	MacName     string   `json:"mac_name,omitempty"`
+	MachineKind string   `json:"machine_kind,omitempty"`
 	UserAvatarFields
 	CLI           string              `json:"cli,omitempty"`
 	Engine        string              `json:"engine,omitempty"`
@@ -500,9 +501,10 @@ type TeamLiveAgent struct {
 
 // TeamLivePerson is one admitted person row inside TeamLiveView.
 type TeamLivePerson struct {
-	You     bool   `json:"you,omitempty"`
-	Device  string `json:"device,omitempty"`
-	MacName string `json:"mac_name,omitempty"`
+	You         bool   `json:"you,omitempty"`
+	Device      string `json:"device,omitempty"`
+	MacName     string `json:"mac_name,omitempty"`
+	MachineKind string `json:"machine_kind,omitempty"`
 	UserAvatarFields
 	UserID string `json:"user_id"`
 	Name   string `json:"name"`
@@ -589,10 +591,12 @@ type TeamFolder struct {
 
 // TeamPerson is one person entry in the Team settings record.
 type TeamPerson struct {
-	UserID  string `json:"user_id"`
-	Invited bool   `json:"invited,omitempty"`
-	Where   string `json:"where,omitempty"`
-	MacPair string `json:"mac_pair,omitempty"`
+	UserID      string `json:"user_id"`
+	Invited     bool   `json:"invited,omitempty"`
+	Where       string `json:"where,omitempty"`
+	MacPair     string `json:"mac_pair,omitempty"`
+	MachineKind string `json:"machine_kind,omitempty"`
+	MachineName string `json:"machine_name,omitempty"`
 }
 
 // TeamServerData describes the Team's server-hosted shared folder storage summary.
@@ -620,6 +624,8 @@ type Team struct {
 	CanManage       bool                `json:"can_manage"`
 	FolderAccess    bool                `json:"folder_access"`
 	Where           SidebarProjectWhere `json:"where,omitempty"`
+	MachineKind     string              `json:"machine_kind,omitempty"`
+	MachineName     string              `json:"machine_name,omitempty"`
 	ChangeOnMac     string              `json:"change_on_mac,omitempty"`
 }
 
@@ -647,6 +653,8 @@ type TeamReachableAgent struct {
 	OnlineProject string    `json:"online_project,omitempty"`
 	Person        string    `json:"person,omitempty"`
 	Place         string    `json:"place,omitempty"`
+	MachineKind   string    `json:"machine_kind,omitempty"`
+	MachineName   string    `json:"machine_name,omitempty"`
 	Online        bool      `json:"online"`
 	Activity      string    `json:"activity,omitempty"`
 	ChatShare     string    `json:"chat_share,omitempty"`
@@ -684,9 +692,11 @@ type TeamOnlineProject struct {
 
 // TeamTabPresence describes whether a teammate's Mac is online.
 type TeamTabPresence struct {
-	Online bool                `json:"online"`
-	Line   string              `json:"line"`
-	Tone   TeamTabPresenceTone `json:"tone"`
+	Online      bool                `json:"online"`
+	Line        string              `json:"line"`
+	Tone        TeamTabPresenceTone `json:"tone"`
+	MachineKind string              `json:"machine_kind,omitempty"`
+	MachineName string              `json:"machine_name,omitempty"`
 }
 
 // TeamTabPerson is one person row in TeamTabView.
@@ -764,6 +774,8 @@ type TeamTabAgent struct {
 	Mine            bool                   `json:"mine"`
 	OnlineProject   string                 `json:"online_project,omitempty"`
 	Place           SidebarProjectLocation `json:"place"`
+	MachineKind     string                 `json:"machine_kind,omitempty"`
+	MachineName     string                 `json:"machine_name,omitempty"`
 	StatusLabel     string                 `json:"status_label,omitempty"`
 	PlaceLabel      string                 `json:"place_label,omitempty"`
 	PlaceTone       TeamTabPlaceTone       `json:"place_tone,omitempty"`

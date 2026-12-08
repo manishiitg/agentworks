@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -62,7 +63,7 @@ func crewTeamDefaultJoinFolder(name string) (string, error) {
 // untouched and never uploaded. If the shared folders are not known yet, require a new or empty folder.
 func crewTeamJoinFolderOK(folder string, shared *crewTeamFolder) (string, error) {
 	if !filepath.IsAbs(folder) {
-		return "", fmt.Errorf("choose a folder on this Mac")
+		return "", fmt.Errorf("choose a folder on %s", machineDisplayLabel(currentMachineKind(), desktopMacDisplayName()))
 	}
 	folder = filepath.Clean(folder)
 	if state, err := crewroot.StateRoot(); err == nil {
@@ -161,12 +162,19 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 			externalError(w, 409, "folder_unavailable", err.Error())
 			return
 		}
-		externalJSON(w, map[string]any{"folder": folder})
+		reply := map[string]any{"folder": folder}
+		if c, cErr := desktopConnectionFor(claims.UserID, connectionID); cErr == nil {
+			if moveNotice := crewTeamJoinMoveNotice(r.Context(), claims.UserID, c, project, r.URL.Query().Get("name")); moveNotice != "" {
+				reply["move_notice"] = moveNotice
+			}
+		}
+		externalJSON(w, reply)
 		return
 	}
 	var input crewTeamJoinChoice
+	machineLabel := machineDisplayLabel(currentMachineKind(), desktopMacDisplayName())
 	if json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&input) != nil {
-		externalError(w, 400, "invalid_request", "Choose where the team's folder goes on this Mac.")
+		externalError(w, 400, "invalid_request", "Choose where the team's folder goes on "+machineLabel+".")
 		return
 	}
 	c, err := desktopConnectionFor(claims.UserID, connectionID)
@@ -177,8 +185,8 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 	// A place is required (owner, 7 Dec): New folder, a chosen folder, or one of the person's projects.
 	input.Folder = strings.TrimSpace(input.Folder)
 	if !input.New && input.Folder == "" && input.LocalProject == "" {
-		log.Printf("[TEAM_JOIN] request_id=%s project=%s event=join_refused reason=folder_required", crewTeamJoinRequestID(r.Context()), project)
-		externalError(w, 400, "folder_required", "Choose where the Team lives on this Mac: New folder, or Choose a folder.")
+		log.Printf("[TEAM_JOIN] request_id=%s project=%s event=join_refused place=mac machine_kind=%s reason=folder_required", crewTeamJoinRequestID(r.Context()), project, currentMachineKind())
+		externalError(w, 400, "folder_required", "Choose where the Team lives on "+machineLabel+": New folder, or Choose a folder.")
 		return
 	}
 	if input.New {
@@ -197,7 +205,7 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 		}
 		if err == nil {
 			if copy := crewTeamMemberCopy(project); copy != "" && copy != input.LocalProject {
-				err = fmt.Errorf("This Team already has a project on this Mac. Open that project instead")
+				err = fmt.Errorf("This Team already has a project on %s. Open that project instead", machineLabel)
 			}
 		}
 		if err != nil {
@@ -283,10 +291,10 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	local, err := api.addCrewTeamToMacChosen(r.Context(), claims, c, project, team, folder, target)
+	local, moveNotice, err := api.addCrewTeamToMacChosenWithNotice(r.Context(), claims, c, project, team, folder, target)
 	if err != nil {
-		log.Printf("[CREW_TEAM_LOCAL] project=%s event=member_copy_failed reason=%q", project, err)
-		externalError(w, 409, "mac_copy_failed", "Joined the team, but its project could not be set up on this Mac: "+err.Error())
+		log.Printf("[CREW_TEAM_LOCAL] project=%s event=member_copy_failed place=mac machine_kind=%s reason=%q", project, currentMachineKind(), err)
+		externalError(w, 409, "mac_copy_failed", "Joined the team, but its project could not be set up on "+machineLabel+": "+err.Error())
 		return
 	}
 	out["project_id"], out["where"] = local, "mac"
@@ -294,10 +302,37 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 	if target != nil {
 		out["notice"] = crewTeamLinkedNotice(target.Name, team.Name, len(target.agents), backup)
 	}
-	log.Printf("[TEAM_JOIN] request_id=%s project=%s local_project=%s event=paired", crewTeamJoinRequestID(r.Context()), project, local)
-	log.Printf("[CREW_TEAM_LOCAL] project=%s event=joined_on_mac folder_set=%t", project, out["folder"] != nil)
+	if moveNotice != "" {
+		out["move_notice"] = moveNotice
+	}
+	log.Printf("[TEAM_JOIN] request_id=%s project=%s local_project=%s event=paired place=mac machine_kind=%s", crewTeamJoinRequestID(r.Context()), project, local, currentMachineKind())
+	log.Printf("[CREW_TEAM_LOCAL] project=%s event=joined_on_mac folder_set=%t place=mac machine_kind=%s", project, out["folder"] != nil, currentMachineKind())
 	go api.crewTeamJoinSetup(r.Context(), claims, c, project, team.Name, local, false)
 	externalJSON(w, out)
+}
+
+func crewTeamJoinMoveNotice(ctx context.Context, user string, c desktopConnection, project, fallbackTeamName string) string {
+	var team crewTeam
+	if err := crewTeamRemoteJSON(ctx, user, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(project), nil, &team); err != nil {
+		return ""
+	}
+	if team.Where != "mac" {
+		return ""
+	}
+	if local := crewTeamMemberCopy(project); local != "" {
+		if b, err := crewroot.ReadSync(local); err == nil && b != nil && b.Editing == "local" {
+			return ""
+		}
+	}
+	prevMachine := sanitizeMachineName(team.MachineName)
+	if prevMachine == "" {
+		if isLinuxMachineKind(team.MachineKind) {
+			prevMachine = "your other machine"
+		} else {
+			prevMachine = "your Mac"
+		}
+	}
+	return crewTeamMoveNotice(firstNonEmptyTrimmed(team.Name, fallbackTeamName), desktopMacDisplayName(), prevMachine)
 }
 
 // Both the screen and the chat submit the same choice to the join handler: where the shared folder goes.
@@ -310,7 +345,7 @@ type crewTeamJoinChoice struct {
 }
 
 func crewTeamLinkedNotice(project, team string, agents int, backup string) string {
-	line := fmt.Sprintf("%s is now in the Team %s. The Team's shared folders sync into it; your other files stay on this Mac.", project, team)
+	line := fmt.Sprintf("%s is now in the Team %s. The Team's shared folders sync into it; your other files stay on %s.", project, team, machineDisplayLabel(currentMachineKind(), desktopMacDisplayName()))
 	if agents > 0 {
 		line += fmt.Sprintf(" Your %d existing agents stay Only me until you share them.", agents)
 	}

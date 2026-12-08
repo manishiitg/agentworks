@@ -17,11 +17,13 @@ type crewAccessTab struct {
 // crewAccessMacCard is the Mac online tab's "This Mac" card (owner, 6 Nov mockup): one status line and one plain
 // sentence, the same on the Mac app and the website.
 type crewAccessMacCard struct {
-	Online bool              `json:"online"`
-	Status string            `json:"status"` // "Online · MacBook Air", "Offline · MacBook Air"
-	Line   string            `json:"line"`
-	Kept   string            `json:"kept"`  // what the server keeps for this Crew, and nothing else
-	Reach  []crewAccessReach `json:"reach"` // who can reach this Crew, and which switch decides it
+	Online      bool              `json:"online"`
+	Status      string            `json:"status"` // "Online · MacBook Air", "Offline · MacBook Air", "Online · devbox"
+	Line        string            `json:"line"`
+	Kept        string            `json:"kept"`  // what the server keeps for this Crew, and nothing else
+	Reach       []crewAccessReach `json:"reach"` // who can reach this Crew, and which switch decides it
+	MachineKind string            `json:"machine_kind,omitempty"`
+	MachineName string            `json:"machine_name,omitempty"`
 }
 
 type crewAccessReach struct {
@@ -33,22 +35,41 @@ type crewAccessReach struct {
 // adds the server copy of its shared folder and the chats In team agents answer while the Mac is off (owner, 11 Nov
 // approved mockup docs/design/agentbridge-panel-mock-20261111.html).
 func crewAccessMacCardFor(online bool, status, line string, teamOn bool) *crewAccessMacCard {
+	return crewAccessMachineCardFor(online, status, line, teamOn, "", "")
+}
+
+func crewAccessMachineCardFor(online bool, status, line string, teamOn bool, kind, machineName string) *crewAccessMacCard {
+	isLinux := isLinuxMachineKind(kind)
+	thisMachine := "this Mac"
+	yourMachine := "your Mac"
+	if isLinux {
+		thisMachine = machineDisplayLabel(kind, machineName)
+		yourMachine = thisMachine
+	}
 	kept := "Only messages between agents are kept on the server, so replies can find their way back."
 	team := "No Team yet. Add people under Team."
 	if teamOn {
-		kept = "The server keeps messages between agents, the folder you share with your Team, and Team chats answered while this Mac is off."
-		team = "Only agents you share with the team. Through your Mac while it is on; from the server's copy of the shared folder when it is off."
+		kept = "The server keeps messages between agents, the folder you share with your Team, and Team chats answered while " + thisMachine + " is off."
+		team = "Only agents you share with the team. Through " + yourMachine + " while it is on; from the server's copy of the shared folder when it is off."
 	}
-	return &crewAccessMacCard{Online: online, Status: status, Line: line, Kept: kept, Reach: []crewAccessReach{
+	return &crewAccessMacCard{Online: online, Status: status, Line: line, Kept: kept, MachineKind: normalizeMachineKind(kind), MachineName: sanitizeMachineName(machineName), Reach: []crewAccessReach{
 		{Who: "You, from your other agents", How: "Always, on your network. Nothing to turn on."},
-		{Who: "You, from the website or phone", How: "When Remote Control is on and this Mac is on."},
+		{Who: "You, from the website or phone", How: "When Remote Control is on and " + thisMachine + " is on."},
 		{Who: "Your Team", How: team},
 		{Who: "Other people's agents", How: "Only agents you open to others on the server (ask this project's chat). They answer as you, by your rules."},
 	}}
 }
 
 func crewAccessMacOnline(mac string, teamOn bool) *crewAccessMacCard {
-	return crewAccessMacCardFor(true, "Online · "+mac, "Your files and chats are saved only on this Mac, never on the server. Your Mac does the work; use this project from the website and phone while it is on.", teamOn)
+	return crewAccessMachineOnline(mac, "", teamOn)
+}
+
+func crewAccessMachineOnline(machine, kind string, teamOn bool) *crewAccessMacCard {
+	if isLinuxMachineKind(kind) {
+		label := machineDisplayLabel(kind, machine)
+		return crewAccessMachineCardFor(true, "Online · "+label, "Your files and chats are saved only on "+label+", never on the server. "+label+" does the work; use this project from the website and phone while it is on.", teamOn, kind, label)
+	}
+	return crewAccessMachineCardFor(true, "Online · "+machine, "Your files and chats are saved only on this Mac, never on the server. Your Mac does the work; use this project from the website and phone while it is on.", teamOn, kind, machine)
 }
 
 var crewAccessMacTabs = func() []crewAccessTab {
@@ -84,15 +105,29 @@ func crewAccessPage(out *crewSyncReply) {
 		if teamOn {
 			out.AccessMacLocked = crewTeamOnlineLine
 		}
+		kind := normalizeMachineKind(out.MachineKind)
+		if kind == "" && b != nil {
+			kind = normalizeMachineKind(b.MachineKind)
+		}
+		if kind == "" {
+			kind = currentMachineKind()
+		}
 		name := "this Mac"
+		if isLinuxMachineKind(kind) {
+			name = machineDisplayLabel(kind, firstNonEmptyTrimmed(out.MachineName, desktopMacDisplayName()))
+		}
 		if b != nil && b.MacName != "" {
 			name = b.MacName
 		}
 		switch {
 		case b == nil:
-			out.AccessMac = crewAccessMacCardFor(false, "Only on "+name, "Your files and chats are saved only on this Mac, never on the server. Turn on to use this project from the website and your phone.", teamOn)
+			onlyLine := "Your files and chats are saved only on this Mac, never on the server. Turn on to use this project from the website and your phone."
+			if isLinuxMachineKind(kind) {
+				onlyLine = "Your files and chats are saved only on " + name + ", never on the server. Turn on to use this project from the website and your phone."
+			}
+			out.AccessMac = crewAccessMachineCardFor(false, "Only on "+name, onlyLine, teamOn, kind, name)
 		case b.Editing == "local":
-			out.AccessMac = crewAccessMacOnline(name, teamOn)
+			out.AccessMac = crewAccessMachineOnline(name, kind, teamOn)
 		}
 	case out.AccessView == "summary":
 		// one line (access_summary)
@@ -101,8 +136,17 @@ func crewAccessPage(out *crewSyncReply) {
 	case out.AccessView == "team":
 		// The website copy of the owner's Mac Crew: the Mac's page, its Mac-only rows as text.
 		out.AccessTabs = crewAccessMacTabs
+		kind := normalizeMachineKind(out.MachineKind)
+		if kind == "" && b != nil {
+			kind = normalizeMachineKind(b.MachineKind)
+		}
 		mac := "your Mac"
-		if b != nil && b.MacName != "" {
+		if isLinuxMachineKind(kind) {
+			mac = "your machine"
+		}
+		if out.MachineName != "" {
+			mac = out.MachineName
+		} else if b != nil && b.MacName != "" {
 			mac = b.MacName
 		}
 		teamOn := crewTeamRecordOn(out.ProjectID)
@@ -110,16 +154,19 @@ func crewAccessPage(out *crewSyncReply) {
 			out.AccessMacLocked = crewTeamOnlineLine
 		}
 		if out.Place == "mac" {
-			out.AccessMac = crewAccessMacOnline(mac, teamOn)
+			out.AccessMac = crewAccessMachineOnline(mac, kind, teamOn)
 		} else {
 			line := "It comes back when the Mac app opens."
+			if isLinuxMachineKind(kind) {
+				line = "It comes back when " + mac + " is online."
+			}
 			if seen := crewMacOffSince(out.ProjectID); !seen.IsZero() {
 				line = "Last seen " + crewAccessAgo(seen) + ". " + line
 			}
 			if teamOn {
 				line += " Meanwhile shared agents answer from the server."
 			}
-			out.AccessMac = crewAccessMacCardFor(false, "Offline · "+mac, line, teamOn)
+			out.AccessMac = crewAccessMachineCardFor(false, "Offline · "+mac, line, teamOn, kind, mac)
 		}
 	default:
 		// A Crew that lives on this server: its Co-owners and Artifacts tabs and laptop access for its owner.

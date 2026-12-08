@@ -50,7 +50,7 @@ export function ShareCrew({ projectId, onBack, goOnline }: { projectId: string; 
     load()
     window.addEventListener('agentworks:team-updated', load)
     return () => { active = false; clearTimeout(timer); window.removeEventListener('agentworks:team-updated', load) }
-  }, [target?.project, target?.connection]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [target?.project, target?.connection, target?.sshConnection]) // eslint-disable-line react-hooks/exhaustive-deps
   // The Mac app's own Crew before Mac online pairs it has no server copy yet: its Team switch.
   if (state.unbound) return <TeamTab projectId={projectId} goOnline={goOnline} onBack={onBack} />
   if (!page || !target) return error ? <p role="alert" className="p-4 text-xs text-muted-foreground">{error}</p> : <p role="status" className="p-4 text-sm text-muted-foreground">{teamSettlingServer(projectId) ? `Putting this project online on ${teamSettlingServer(projectId)}…` : 'Loading…'}</p>
@@ -198,7 +198,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const [setupFor, setSetupFor] = useState('')
   const [open, setOpen] = useState(false)
   // An online project's agent is shared in the Team the project is in: its changes go there, by that Team's key.
-  const where = { project: agent.team || target.project, connection: target.connection }
+  const where: TeamTarget = { project: agent.team || target.project, connection: target.connection, ...(target.sshConnection ? { sshConnection: target.sshConnection } : {}) }
   const key = agent.team_key || agent.key
   const run = async (key: string, save: () => Promise<unknown>) => {
     setPending(key); setError('')

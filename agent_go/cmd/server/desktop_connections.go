@@ -105,6 +105,10 @@ type desktopSignIn struct {
 	Expires      time.Time
 	ConnectionID string
 	Error        string
+	Server       string
+	Verifier     string
+	Relay        bool
+	Used         bool
 }
 
 // Query credentials are already verified by AuthMiddleware. Only the streams a server project opens in place, its
@@ -123,13 +127,34 @@ func desktopProjectStreamUpgrade(r *http.Request) bool {
 }
 
 func desktopConnectionGate(w http.ResponseWriter, r *http.Request) bool {
+	u := GetUserFromContext(r.Context())
+	// Personal single-user Linux SSH backend over its private 0600 Unix domain socket
+	// (0700 dir + SO_PEERCRED UID check). Still requires an interactive session JWT
+	// (never PAT/MCP) and refuses cross-origin browser requests; TCP loopback stays gated below.
+	if IsLocalMode() && !IsMultiUserMode() && isUnixSocketRequest(r) {
+		if u == nil || u.AccessToken != nil || (r.Header.Get("Authorization") == "" && !(desktopProjectStreamUpgrade(r) && r.URL.Query().Get("token") != "")) {
+			logOnChange("desktop_gate_unix|"+r.URL.Path, "[CREW_CONNECTION] event=gate_refused path=%s reason=missing_unix_session", r.URL.Path)
+			http.Error(w, `{"error":"Open this connection in the AgentWorks app."}`, http.StatusForbidden)
+			return false
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			logOnChange("desktop_gate_unix|"+r.URL.Path, "[CREW_CONNECTION] event=gate_refused path=%s reason=unix_origin_disallowed", r.URL.Path)
+			http.Error(w, `{"error":"Use the app window."}`, http.StatusForbidden)
+			return false
+		}
+		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+			logOnChange("desktop_gate_unix|"+r.URL.Path, "[CREW_CONNECTION] event=gate_refused path=%s reason=unix_fetch_site_mismatch", r.URL.Path)
+			http.Error(w, `{"error":"Use the app window."}`, http.StatusForbidden)
+			return false
+		}
+		return true
+	}
 	secret, host := desktopBootstrapSecret, desktopBootstrapHost
 	appOrigin := desktopStartup.AppOrigin
 	if len(desktopSocketKey) != 0 {
 		appOrigin = r.Header.Get("Origin")
 		secret = desktopSocketProof(appOrigin)
 	}
-	u := GetUserFromContext(r.Context())
 	// Single-user JWTs alone aren't a desktop proof: localhost login issues them
 	// without a password. Never admit PAT/MCP callers to these saved web sessions.
 	if secret == "" || host == "" || r.Host != host || u == nil || u.AccessToken != nil || (r.Header.Get("Authorization") == "" && !(desktopProjectStreamUpgrade(r) && r.URL.Query().Get("token") != "")) ||
@@ -401,6 +426,7 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 		"connections":  records,
 		"device_id":    desktopMachineID(),
 		"machine_name": desktopMachineDisplayName(),
+		"machine_kind": currentMachineKind(),
 	})
 }
 
@@ -423,7 +449,8 @@ func desktopHTTPClient() *http.Client {
 }
 func (api *StreamingAPI) beginDesktopSignIn(w http.ResponseWriter, r *http.Request, owner string) {
 	var input struct {
-		Server string `json:"server"`
+		Server       string `json:"server"`
+		CallbackMode string `json:"callback_mode,omitempty"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&input) != nil {
 		http.Error(w, `{"error":"Enter the server address."}`, 400)
@@ -446,13 +473,31 @@ func (api *StreamingAPI) beginDesktopSignIn(w http.ResponseWriter, r *http.Reque
 	}
 	hash := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(hash[:])
+	if input.CallbackMode == "relay" {
+		if !isUnixSocketRequest(r) {
+			http.Error(w, `{"error":"Relayed sign-in requires the machine's private socket."}`, http.StatusForbidden)
+			return
+		}
+		pending := &desktopSignIn{Owner: owner, Expires: time.Now().Add(5 * time.Minute), Server: server.String(), Verifier: verifier, Relay: true}
+		desktopSignIns.Lock()
+		for key, p := range desktopSignIns.pending {
+			if time.Now().After(p.Expires) {
+				delete(desktopSignIns.pending, key)
+			}
+		}
+		desktopSignIns.pending[state] = pending
+		desktopSignIns.Unlock()
+		log.Printf("[CREW_CONNECTION] event=sign_in_started server=%s machine_kind=%s via=ssh_relay", server.Host, currentMachineKind())
+		desktopJSON(w, map[string]string{"state": state, "challenge": challenge, "server": server.String()})
+		return
+	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		http.Error(w, "Cannot start sign-in", 500)
 		return
 	}
 	callback := "http://" + listener.Addr().String() + "/connected"
-	pending := &desktopSignIn{Owner: owner, Expires: time.Now().Add(5 * time.Minute)}
+	pending := &desktopSignIn{Owner: owner, Expires: time.Now().Add(5 * time.Minute), Server: server.String(), Verifier: verifier}
 	desktopSignIns.Lock()
 	for key, p := range desktopSignIns.pending {
 		if time.Now().After(p.Expires) {
@@ -474,69 +519,10 @@ func (api *StreamingAPI) beginDesktopSignIn(w http.ResponseWriter, r *http.Reque
 		once.Do(func() {
 			used = false
 			defer func() { go callbackServer.Shutdown(context.Background()) }()
-			body, _ := json.Marshal(map[string]string{"code": req.URL.Query().Get("code"), "verifier": verifier})
-			response, e := desktopHTTPClient().Post(server.String()+"/api/auth/desktop/exchange", "application/json", bytes.NewReader(body))
-			var auth DesktopConnectExchangeResponse
-			if e == nil {
-				defer response.Body.Close()
-				if response.StatusCode != 200 {
-					e = fmt.Errorf("exchange refused")
-				} else {
-					e = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&auth)
-				}
-			}
-			if e == nil && (auth.Token == "" || auth.User.ID == "") {
-				e = fmt.Errorf("missing account")
-			}
-			id := ""
-			if e == nil {
-				digest := sha256.Sum256([]byte(owner + "\x00" + server.String() + "\x00" + auth.User.ID))
-				id = hex.EncodeToString(digest[:16])
-				nameRunes := []rune(strings.Map(func(r rune) rune {
-					if unicode.IsControl(r) {
-						return -1
-					}
-					return r
-				}, auth.ServerName))
-				if len(nameRunes) > 80 {
-					nameRunes = nameRunes[:80]
-				}
-				name := strings.TrimSpace(string(nameRunes))
-				if name == "" {
-					name = server.Hostname()
-				}
-				c := desktopConnection{ID: id, Name: name, Server: server.String(), User: auth.User, Token: auth.Token}
-				desktopConnectionsMu.Lock()
-				records, readErr := readDesktopConnections(owner)
-				e = readErr
-				if e == nil {
-					next := make([]desktopConnection, 0, len(records)+1)
-					for _, old := range records {
-						if old.ID != id {
-							next = append(next, old)
-						}
-					}
-					e = writeDesktopConnections(owner, append(next, c))
-				}
-				desktopConnectionsMu.Unlock()
-				if e == nil {
-					invalidateDesktopProxyCache(owner, id)
-				}
-			}
-			desktopSignIns.Lock()
-			if e != nil {
-				pending.Error = "Sign-in could not finish. Return to the app and try again."
-			} else {
-				pending.ConnectionID = id
-			}
-			desktopSignIns.Unlock()
-			if e != nil {
-				log.Printf("[CREW_CONNECTION] event=sign_in_failed server=%s err=%v", server.Host, e)
+			if _, e := api.completeDesktopSignInExchange(owner, server, verifier, req.URL.Query().Get("code"), pending, "local"); e != nil {
 				http.Error(out, "Sign-in could not finish. Return to the app and try again.", 400)
 				return
 			}
-			log.Printf("[CREW_CONNECTION] event=sign_in_complete connection=%s server=%s user=%s", id, server.Host, auth.User.ID)
-			go api.syncDesktopCLILogin(context.Background(), "sign_in", id)
 			out.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = io.WriteString(out, "Connected. You can close this tab and return to AgentWorks.")
 		})
@@ -548,6 +534,117 @@ func (api *StreamingAPI) beginDesktopSignIn(w http.ResponseWriter, r *http.Reque
 	time.AfterFunc(5*time.Minute, func() { _ = callbackServer.Close() })
 	query := url.Values{"state": {state}, "callback": {callback}, "challenge": {challenge}}
 	desktopJSON(w, map[string]string{"state": state, "url": server.String() + "/desktop/connect?" + query.Encode()})
+}
+
+func (api *StreamingAPI) completeDesktopSignInExchange(owner string, server *url.URL, verifier, code string, pending *desktopSignIn, via string) (string, error) {
+	body, _ := json.Marshal(map[string]string{"code": code, "verifier": verifier})
+	response, e := desktopHTTPClient().Post(server.String()+"/api/auth/desktop/exchange", "application/json", bytes.NewReader(body))
+	var auth DesktopConnectExchangeResponse
+	if e == nil {
+		defer response.Body.Close()
+		if response.StatusCode != 200 {
+			e = fmt.Errorf("exchange refused")
+		} else {
+			e = json.NewDecoder(io.LimitReader(response.Body, 1<<20)).Decode(&auth)
+		}
+	}
+	if e == nil && (auth.Token == "" || auth.User.ID == "") {
+		e = fmt.Errorf("missing account")
+	}
+	id := ""
+	if e == nil {
+		digest := sha256.Sum256([]byte(owner + "\x00" + server.String() + "\x00" + auth.User.ID))
+		id = hex.EncodeToString(digest[:16])
+		nameRunes := []rune(strings.Map(func(r rune) rune {
+			if unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, auth.ServerName))
+		if len(nameRunes) > 80 {
+			nameRunes = nameRunes[:80]
+		}
+		name := strings.TrimSpace(string(nameRunes))
+		if name == "" {
+			name = server.Hostname()
+		}
+		c := desktopConnection{ID: id, Name: name, Server: server.String(), User: auth.User, Token: auth.Token}
+		desktopConnectionsMu.Lock()
+		records, readErr := readDesktopConnections(owner)
+		e = readErr
+		if e == nil {
+			next := make([]desktopConnection, 0, len(records)+1)
+			for _, old := range records {
+				if old.ID != id {
+					next = append(next, old)
+				}
+			}
+			e = writeDesktopConnections(owner, append(next, c))
+		}
+		desktopConnectionsMu.Unlock()
+		if e == nil {
+			invalidateDesktopProxyCache(owner, id)
+		}
+	}
+	desktopSignIns.Lock()
+	if e != nil {
+		pending.Error = "Sign-in could not finish. Return to the app and try again."
+	} else {
+		pending.ConnectionID = id
+	}
+	desktopSignIns.Unlock()
+	if e != nil {
+		log.Printf("[CREW_CONNECTION] event=sign_in_failed server=%s machine_kind=%s via=%s err=%v", server.Host, currentMachineKind(), via, e)
+		return "", e
+	}
+	log.Printf("[CREW_CONNECTION] event=sign_in_complete connection=%s server=%s user=%s machine_kind=%s via=%s", id, server.Host, auth.User.ID, currentMachineKind(), via)
+	go api.syncDesktopCLILogin(context.Background(), "sign_in", id)
+	return id, nil
+}
+
+func (api *StreamingAPI) handleDesktopSignInComplete(w http.ResponseWriter, r *http.Request) {
+	if !desktopConnectionGate(w, r) {
+		return
+	}
+	if !isUnixSocketRequest(r) {
+		http.Error(w, `{"error":"Relayed sign-in completion requires the machine's private socket."}`, http.StatusForbidden)
+		return
+	}
+	owner := GetUserFromContext(r.Context()).UserID
+	state := mux.Vars(r)["state"]
+	var input struct {
+		Code string `json:"code"`
+	}
+	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&input) != nil || strings.TrimSpace(input.Code) == "" {
+		http.Error(w, `{"error":"Sign-in code is required."}`, http.StatusBadRequest)
+		return
+	}
+	desktopSignIns.Lock()
+	p := desktopSignIns.pending[state]
+	if p == nil || !p.Relay || p.Owner != owner || time.Now().After(p.Expires) {
+		desktopSignIns.Unlock()
+		http.Error(w, `{"error":"Sign-in expired. Try connecting again."}`, http.StatusGone)
+		return
+	}
+	if p.Used {
+		desktopSignIns.Unlock()
+		http.Error(w, `{"error":"This sign-in has already been used."}`, http.StatusBadRequest)
+		return
+	}
+	p.Used = true
+	serverRaw, verifier := p.Server, p.Verifier
+	desktopSignIns.Unlock()
+	serverURL, err := desktopServerURL(serverRaw)
+	if err != nil {
+		http.Error(w, `{"error":"Invalid server address."}`, http.StatusBadRequest)
+		return
+	}
+	id, err := api.completeDesktopSignInExchange(owner, serverURL, verifier, strings.TrimSpace(input.Code), p, "ssh_relay")
+	if err != nil {
+		http.Error(w, `{"error":"Sign-in could not finish. Return to the app and try again."}`, http.StatusBadRequest)
+		return
+	}
+	desktopJSON(w, map[string]string{"connection_id": id, "message": "Connected. You can close this tab and return to AgentWorks."})
 }
 func (api *StreamingAPI) handleDesktopSignInStatus(w http.ResponseWriter, r *http.Request) {
 	if !desktopConnectionGate(w, r) {
@@ -725,8 +822,15 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			return
 		}
 	}
+	// Never hop SSH -> SSH from an incoming Unix-socket request.
+	if isUnixSocketRequest(r) && c.Kind == desktopConnectionKindSSH {
+		log.Printf("[CREW_CONNECTION] event=proxy_refused connection=%s path=%q reason=nested_ssh_disallowed", c.ID, path)
+		http.Error(w, "Invalid server path", 400)
+		return
+	}
 	streamUpgrade := desktopProjectStreamUpgrade(r)
-	if strings.HasPrefix(path, "/api/connections") || strings.HasPrefix(path, "/api/desktop-connections") || (r.URL.Query().Has("token") && !streamUpgrade) {
+	isNestedDesktopPath := strings.HasPrefix(path, "/api/connections") || strings.HasPrefix(path, "/api/desktop-connections")
+	if (isNestedDesktopPath && !(c.Kind == desktopConnectionKindSSH && sshAllowedDesktopProxyPath(path))) || (r.URL.Query().Has("token") && !streamUpgrade) {
 		log.Printf("[CREW_CONNECTION] event=proxy_refused connection=%s path=%q reason=disallowed_path", c.ID, path)
 		http.Error(w, "Invalid server path", 400)
 		return

@@ -125,8 +125,9 @@ func (api *StreamingAPI) previewCrewTeamJoinFolder(w http.ResponseWriter, r *htt
 		log.Printf("[TEAM_JOIN] project=%s event=folder_preview_refused reason=%s", project, reason)
 		externalError(w, 400, code, message)
 	}
+	machineLabel := machineDisplayLabel(currentMachineKind(), desktopMacDisplayName())
 	if !filepath.IsAbs(folder) {
-		refuse("invalid_folder", "not_absolute", "Choose a folder on this Mac.")
+		refuse("invalid_folder", "not_absolute", "Choose a folder on "+machineLabel+".")
 		return
 	}
 	c, err := desktopConnectionFor(claims.UserID, connectionID)
@@ -135,6 +136,7 @@ func (api *StreamingAPI) previewCrewTeamJoinFolder(w http.ResponseWriter, r *htt
 		return
 	}
 	shared := crewTeamJoinShared(r, claims.UserID, c, project)
+	moveNotice := crewTeamJoinMoveNotice(r.Context(), claims.UserID, c, project, team)
 	if local := api.crewTeamJoinProjectAt(r.Context(), claims, folder); local != "" {
 		target, err := api.crewTeamJoinTarget(r.Context(), claims, local)
 		if err == nil && !target.CanJoin {
@@ -142,7 +144,7 @@ func (api *StreamingAPI) previewCrewTeamJoinFolder(w http.ResponseWriter, r *htt
 		}
 		if err == nil {
 			if copy := crewTeamMemberCopy(project); copy != "" && copy != local {
-				err = fmt.Errorf("This Team already has a project on this Mac. Open that project instead")
+				err = fmt.Errorf("This Team already has a project on %s. Open that project instead", machineLabel)
 			}
 		}
 		if err == nil && shared != nil {
@@ -154,15 +156,19 @@ func (api *StreamingAPI) previewCrewTeamJoinFolder(w http.ResponseWriter, r *htt
 			refuse("invalid_project", "project_cannot_join", strings.TrimSuffix(err.Error(), ".")+".")
 			return
 		}
-		confirm := fmt.Sprintf("%s joins the Team %s. The Team's shared folders sync into it; your other files stay on this Mac.", target.Name, team)
+		confirm := fmt.Sprintf("%s joins the Team %s. The Team's shared folders sync into it; your other files stay on %s.", target.Name, team, machineLabel)
 		if target.AgentCount > 0 {
 			confirm += fmt.Sprintf(" Your %d agents stay Only me until you share them.", target.AgentCount)
 		}
 		if strings.TrimSpace(target.chatInstructions) != "" {
 			confirm += " The Team's chat instructions replace this project's; yours are kept in a backup file."
 		}
-		log.Printf("[TEAM_JOIN] project=%s local_project=%s event=folder_preview kind=link agents=%d", project, local, target.AgentCount)
-		externalJSON(w, map[string]any{"kind": "link", "folder": target.Folder, "project_id": local, "name": target.Name, "confirm": confirm, "use": "Join with this project"})
+		log.Printf("[TEAM_JOIN] project=%s local_project=%s event=folder_preview kind=link agents=%d place=mac machine_kind=%s", project, local, target.AgentCount, currentMachineKind())
+		reply := map[string]any{"kind": "link", "folder": target.Folder, "project_id": local, "name": target.Name, "confirm": confirm, "use": "Join with this project"}
+		if moveNotice != "" {
+			reply["move_notice"] = moveNotice
+		}
+		externalJSON(w, reply)
 		return
 	}
 	// Only check a folder that exists: the preview must not make one.
@@ -172,8 +178,12 @@ func (api *StreamingAPI) previewCrewTeamJoinFolder(w http.ResponseWriter, r *htt
 			return
 		}
 	}
-	log.Printf("[TEAM_JOIN] project=%s event=folder_preview kind=new", project)
-	externalJSON(w, map[string]any{"kind": "new", "folder": filepath.Clean(folder), "confirm": fmt.Sprintf("The Team's project %s is made in this folder. Files already there stay as they are.", team), "use": "Join here"})
+	log.Printf("[TEAM_JOIN] project=%s event=folder_preview kind=new place=mac machine_kind=%s", project, currentMachineKind())
+	reply := map[string]any{"kind": "new", "folder": filepath.Clean(folder), "confirm": fmt.Sprintf("The Team's project %s is made in this folder. Files already there stay as they are.", team), "use": "Join here"}
+	if moveNotice != "" {
+		reply["move_notice"] = moveNotice
+	}
+	externalJSON(w, reply)
 }
 
 // backupCrewTeamJoinInstructions keeps the linked project's own chat instructions as a file in its folder: the Team's

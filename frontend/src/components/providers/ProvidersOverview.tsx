@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { openOnServerWebsite } from '../../utils/openOnServerWebsite'
 import { Loader2, Plus, Server } from 'lucide-react'
-import { desktopRequest } from '../../services/desktopConnections'
+import { desktopMachineRequest, desktopRequest, startSSHServerSignIn } from '../../services/desktopConnections'
 import type { ProviderManifestEntry } from '../../services/llm-config-api'
 import { codingProviderName } from '../../utils/codingProviderName'
 import { takePendingServerAddress } from '../workspace/ConnectedServersMenuItem'
@@ -101,45 +101,70 @@ function serversChanged() {
 }
 
 /** Connect a server: its address, then sign in in the browser; the server's card appears when that finishes. */
-export function ConnectServerForm({ onConnected }: { onConnected?: () => void } = {}) {
-  const [server, setServer] = useState(() => takePendingServerAddress())
+export function ConnectServerForm({
+  onConnected,
+  sshConnectionId,
+  machineName,
+  defaultServer,
+  title,
+  description,
+}: {
+  onConnected?: () => void
+  sshConnectionId?: string
+  machineName?: string
+  defaultServer?: string
+  title?: string
+  description?: string
+} = {}) {
+  const [server, setServer] = useState(() => (sshConnectionId ? defaultServer || '' : takePendingServerAddress() || defaultServer || ''))
   const [pending, setPending] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   useEffect(() => {
+    if (sshConnectionId) {
+      if (defaultServer) setServer(current => current || defaultServer)
+      return
+    }
     const prefill = (event: Event) => { const address = (event as CustomEvent<{ server?: string }>).detail?.server; if (address) setServer(address) }
     window.addEventListener('show-servers-page', prefill)
     return () => window.removeEventListener('show-servers-page', prefill)
-  }, [])
+  }, [sshConnectionId, defaultServer])
   useEffect(() => {
     if (!pending) return
     let disposed = false
     let timer: ReturnType<typeof setTimeout>
     const check = async () => {
       try {
-        const data = await desktopRequest<{ connection_id: string; error: string }>(`/sign-in/${pending}`)
+        const data = await desktopMachineRequest<{ connection_id: string; error: string }>(sshConnectionId, `/sign-in/${pending}`)
         if (disposed) return
         if (data.error) throw new Error(data.error)
-        if (data.connection_id) { setPending(null); setServer(''); serversChanged(); onConnected?.(); return }
+        if (data.connection_id) { setPending(null); if (!sshConnectionId) setServer(''); serversChanged(); onConnected?.(); return }
         timer = setTimeout(() => void check(), 1500)
       } catch (checkError) { if (!disposed) { setPending(null); setError((checkError as Error).message) } }
     }
     void check()
     return () => { disposed = true; clearTimeout(timer) }
-  }, [pending, onConnected])
+  }, [pending, onConnected, sshConnectionId])
   const connect = async () => {
     setBusy(true); setError('')
     try {
-      const result = await desktopRequest<{ state: string; url: string }>('', 'POST', { server })
+      const result = sshConnectionId
+        ? await startSSHServerSignIn(sshConnectionId, server)
+        : await desktopRequest<{ state: string; url: string }>('', 'POST', { server })
       setPending(result.state)
-      await window.electronAPI?.openExternal?.(result.url)
+      if (window.electronAPI?.openExternal) await window.electronAPI.openExternal(result.url)
+      else window.open(result.url, '_blank', 'noopener,noreferrer')
     } catch (connectError) { setPending(null); setError((connectError as Error).message) }
     finally { setBusy(false) }
   }
+  const heading = title || (machineName ? `Connect ${machineName} to a server` : 'Connect a server')
+  const subtitle = description || (machineName
+    ? `Sign in as yourself in your browser so ${machineName} connects directly to your Team server.`
+    : 'Paste any link from your server\'s website, then sign in in your browser.')
   return (
     <form noValidate onSubmit={event => { event.preventDefault(); if (server.trim()) void connect() }} className="rounded-xl border border-dashed border-gray-300 p-4 dark:border-gray-700">
-      <p className="flex items-center gap-2 text-sm font-medium text-gray-900 dark:text-gray-100"><Plus className="h-4 w-4" />Connect a server</p>
-      <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">Paste any link from your server's website, then sign in in your browser.</p>
+      <p className="flex items-center gap-2 text-sm font-medium text-foreground"><Plus className="h-4 w-4" />{heading}</p>
+      <p className="mt-1 text-xs text-muted-foreground">{subtitle}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         <input type="url" value={server} onChange={event => setServer(event.target.value)} placeholder="https://agents.example.com" disabled={busy || !!pending} aria-label="Server address"
           className="min-w-64 flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-800" />

@@ -83,6 +83,7 @@ type crewTeamHelpLine = apicontract.TeamHelpLine
 func crewTeamHelp(r crewTeamTabReply) ([]crewTeamHelpLine, string) {
 	owner := r.CanSwitch
 	var mac, mine bool
+	var linuxName string
 	var shared, onlyMe, usable []string
 	ownerName := ""
 	var others []string
@@ -95,7 +96,12 @@ func crewTeamHelp(r crewTeamTabReply) ([]crewTeamHelpLine, string) {
 		}
 	}
 	for _, a := range r.Agents {
-		mac = mac || a.Place == "mac"
+		if a.Place == "mac" {
+			mac = true
+			if isLinuxMachineKind(a.MachineKind) && linuxName == "" {
+				linuxName = machineDisplayLabel(a.MachineKind, a.MachineName)
+			}
+		}
 		mine = mine || a.Mine
 		what := a.Name
 		switch {
@@ -110,7 +116,11 @@ func crewTeamHelp(r crewTeamTabReply) ([]crewTeamHelpLine, string) {
 	lines := []crewTeamHelpLine{}
 	agentText := "One chat in this project with its own job. An agent on the server works and answers even when your computer is off."
 	if mac {
-		agentText += " An agent on your Mac stops when it is off; a shared one still answers your team from the server."
+		if linuxName != "" {
+			agentText += " An agent on " + linuxName + " stops when " + linuxName + " is off; a shared one still answers your team from the server."
+		} else {
+			agentText += " An agent on your Mac stops when it is off; a shared one still answers your team from the server."
+		}
 	}
 	lines = append(lines, crewTeamHelpLine{Title: "What is an agent?", Text: agentText})
 	if owner {
@@ -193,7 +203,7 @@ func (api *StreamingAPI) handleCrewTeamTab(w http.ResponseWriter, r *http.Reques
 			continue
 		}
 		member++
-		if a.StatusLabel == "Mac off" {
+		if isCrewMacOffStatusLabel(a.StatusLabel) {
 			offline++
 		}
 		if !slices.Contains(people, a.OwnerID) {
@@ -230,14 +240,25 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	if out.CanLeave {
 		out.LeaveConfirm = "Leave this Team? You'll lose access to its files and agents."
 	}
+	ownerMachineKind, ownerMachineName := crewMachineForProject(t.ProjectID)
 	if twin {
-		out.Intro = "People work with you here. The shared folder is kept on the server. Your Mac agents run only while your Mac is on."
+		if isLinuxMachineKind(ownerMachineKind) {
+			host := machineDisplayLabel(ownerMachineKind, ownerMachineName)
+			out.Intro = "People work with you here. The shared folder is kept on the server. Your agents on " + host + " run while " + host + " is on."
+		} else {
+			out.Intro = "People work with you here. The shared folder is kept on the server. Your Mac agents run only while your Mac is on."
+		}
 	}
 	setups := crewTabSetupSourceFor(ctx, t, twin)
 	setups.defaultKey = defaultKey
 	lap("setups")
 	if viewer == t.OwnerID && twin {
-		out.AgentsLine = "Your agents work on your Mac. Add an agent to the Team to let teammates ask it."
+		if isLinuxMachineKind(ownerMachineKind) {
+			host := machineDisplayLabel(ownerMachineKind, ownerMachineName)
+			out.AgentsLine = "Your agents work on " + host + ". Add an agent to the Team to let teammates ask it."
+		} else {
+			out.AgentsLine = "Your agents work on your Mac. Add an agent to the Team to let teammates ask it."
+		}
 	}
 	out.NewTeam = crewTeamIsNew(t, viewer)
 	if !t.On {
@@ -329,7 +350,11 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 			if !mine {
 				detail = append(detail, p.Name)
 				if a.Place == "mac" && !p.Owner {
-					detail = append(detail, "On their Mac")
+					if isLinuxMachineKind(a.MachineKind) {
+						detail = append(detail, "On "+machineDisplayLabel(a.MachineKind, a.MachineName))
+					} else {
+						detail = append(detail, "On their Mac")
+					}
 				}
 			}
 			// Always on: where an agent of the owner's Mac answers and where its server copy stands is the row's own
@@ -338,12 +363,12 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 				detail = append(detail, a.StatusLabel)
 			}
 			row := crewTeamTabAgent{UserAvatarFields: avatarFieldsFor(p.UserID, t.ProjectID), ID: a.ID, Kind: t.Agents[a.ID].Kind, Key: a.ID, WatchKey: a.ChatKey, Name: a.Name, Detail: strings.Join(detail, " · "), InTeam: a.InTeam,
-				OwnerID: p.UserID, OwnerName: p.Name, Mine: mine, Place: apicontract.SidebarProjectLocation(a.Place), StatusLabel: a.StatusLabel, PlaceLabel: a.PlaceLabel, PlaceTone: apicontract.TeamTabPlaceTone(a.PlaceTone), Activity: apicontract.TeamActivityStatus(a.Activity), Tab: a.Tab}
+				OwnerID: p.UserID, OwnerName: p.Name, Mine: mine, Place: apicontract.SidebarProjectLocation(a.Place), MachineKind: a.MachineKind, MachineName: a.MachineName, StatusLabel: a.StatusLabel, PlaceLabel: a.PlaceLabel, PlaceTone: apicontract.TeamTabPlaceTone(a.PlaceTone), Activity: apicontract.TeamActivityStatus(a.Activity), Tab: a.Tab}
 			if project, isProject := crewTeamMemberProjectID(p.UserID); isProject {
 				row.OnlineProject, row.OwnerName = project, crewTeamProjectAgentPerson(p.Name, p.UserID)
 			}
 			if mine && !a.InTeam {
-				row.NotSharedLine = crewTeamNotSharedLine(a.Place == "mac")
+				row.NotSharedLine = crewTeamNotSharedLineFor(a.Place == "mac", a.MachineKind, a.MachineName)
 			}
 			// Shared is per person (owner, 5-6 Nov): each person switches their own agents, the default agent too; someone else's
 			// agent just reads Shared.
@@ -460,24 +485,46 @@ func crewTeamPersonPresence(t crewTeam, p crewTeamAgentsPerson, viewer string) *
 	if !crewTeamAgentOnMac(t, p.UserID) {
 		return &crewTeamTabPresence{Line: p.Name + "'s agents work on the server · always available", Tone: "server"}
 	}
+	machineKind, machineName := p.MachineKind, p.MachineName
+	if machineKind == "" && machineName == "" {
+		machineKind, machineName = crewMachineForPerson(t, p.UserID)
+	}
 	if p.MacOn || (p.Owner && IsLocalMode()) {
 		line := p.Name + "'s Mac is on"
+		if isLinuxMachineKind(machineKind) {
+			line = machineDisplayLabel(machineKind, machineName) + " is on"
+		}
 		if p.AppVersion != "" {
 			line += " · AgentWorks " + p.AppVersion // which app each teammate runs (owner, 10 Nov)
 		}
-		return &crewTeamTabPresence{Online: true, Line: line, Tone: "on"}
+		return &crewTeamTabPresence{Online: true, Line: line, Tone: "on", MachineKind: machineKind, MachineName: machineName}
 	}
 	for _, a := range p.Agents {
 		if a.Place == "server" || a.PlaceServer {
-			return &crewTeamTabPresence{Line: p.Name + "'s Mac is off · shared agents answer from the server", Tone: "server"}
+			line := p.Name + "'s Mac is off · shared agents answer from the server"
+			if isLinuxMachineKind(machineKind) {
+				line = machineDisplayLabel(machineKind, machineName) + " is off · shared agents answer from the server"
+			}
+			return &crewTeamTabPresence{Line: line, Tone: "server", MachineKind: machineKind, MachineName: machineName}
 		}
 	}
-	return &crewTeamTabPresence{Line: p.Name + "'s Mac is off · their agents wait for it", Tone: "away"}
+	line := p.Name + "'s Mac is off · their agents wait for it"
+	if isLinuxMachineKind(machineKind) {
+		line = machineDisplayLabel(machineKind, machineName) + " is off · their agents wait for it"
+	}
+	return &crewTeamTabPresence{Line: line, Tone: "away", MachineKind: machineKind, MachineName: machineName}
 }
 
 // crewTeamNotSharedLine is the muted line of the viewer's own agent that is not shared: what turning sharing on gives.
 func crewTeamNotSharedLine(onMac bool) string {
+	return crewTeamNotSharedLineFor(onMac, "", "")
+}
+
+func crewTeamNotSharedLineFor(onMac bool, kind, name string) string {
 	if onMac {
+		if isLinuxMachineKind(kind) {
+			return "Only you can use it. Turn on sharing to let teammates ask it, even while " + machineDisplayLabel(kind, name) + " is off."
+		}
 		return "Only you can use it. Turn on sharing to let teammates ask it, even while your Mac is off."
 	}
 	return "Only you can use it. Turn on sharing to let teammates ask it."

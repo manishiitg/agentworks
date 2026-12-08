@@ -56,9 +56,10 @@ type crewRelayMessage struct {
 }
 
 type crewMacSocket struct {
-	version             string // the Mac app version it said in hello ("" from older apps)
-	app                 string // "Mac app", "Windows app", "Linux app"; "Desktop app" from apps that don't say
-	owner, device, name string
+	version                   string // the Mac app version it said in hello ("" from older apps)
+	app                       string // "Mac app", "Windows app", "Linux app"; "Desktop app" from apps that don't say
+	kind                      string // normalized machine kind ("mac", "linux", "windows")
+	owner, device, name       string
 	claims              *UserClaims
 	send                func(crewRelayMessage) error
 	close               func()
@@ -176,7 +177,7 @@ func (api *StreamingAPI) crewRelayRegister(ctx context.Context, claims *UserClai
 	if hello.Type != "hello" || hello.DeviceID == "" || len(hello.DeviceID) > 128 {
 		return nil, fmt.Errorf("invalid hello")
 	}
-	sock := &crewMacSocket{owner: claims.UserID, device: hello.DeviceID, name: hello.MacName, version: crewMacAppVersion(hello.AppVersion), app: crewDesktopAppName(hello.Platform), claims: claims, send: send, close: closeConn, twins: map[string]string{}, pending: map[string]chan crewChatResult{}, dispatched: map[string]chan struct{}{}, lastSeen: time.Now()}
+	sock := &crewMacSocket{owner: claims.UserID, device: hello.DeviceID, name: hello.MacName, kind: normalizeMachineKind(hello.Platform), version: crewMacAppVersion(hello.AppVersion), app: crewDesktopAppName(hello.Platform), claims: claims, send: send, close: closeConn, twins: map[string]string{}, pending: map[string]chan crewChatResult{}, dispatched: map[string]chan struct{}{}, lastSeen: time.Now()}
 	api.crewRelayOffer(ctx, sock, hello.Crews)
 	key := claims.UserID + "/" + hello.DeviceID
 	crewMacSockets.Lock()
@@ -197,7 +198,7 @@ func (api *StreamingAPI) crewRelayRegister(ctx context.Context, claims *UserClai
 		old.close()
 	}
 	crewDesktopAppSeen(claims.UserID, sock.app)
-	log.Printf("[CREW_RELAY] connect owner=%s device=%s mac=%q app_version=%q app=%q crews=%d", sanitizeUserIDForPath(claims.UserID), hello.DeviceID, sock.name, sock.version, sock.app, len(sock.twins))
+	log.Printf("[CREW_RELAY] connect owner=%s device=%s mac=%q machine_kind=%s app_version=%q app=%q crews=%d", sanitizeUserIDForPath(claims.UserID), hello.DeviceID, sock.name, firstNonEmptyTrimmed(sock.kind, "unknown"), sock.version, sock.app, len(sock.twins))
 	sock.mu.Lock()
 	for project := range sock.twins {
 		clearCrewMacTabsBackoff(sock.owner, project)
@@ -237,10 +238,16 @@ func (api *StreamingAPI) crewRelayOffer(ctx context.Context, sock *crewMacSocket
 		}
 		twins[crew.Project] = crew.Pair
 		// A pair made before Macs were named learns its Mac from the Mac that offers it, so lists group it there.
-		if b, e := crewroot.ReadSync(crew.Project); e == nil && b != nil && b.MacID == "" && sock.device != "" && ownerOfCrewProjectID(crew.Project) == sock.owner {
-			b.MacID, b.MacName = sock.device, sock.name
+		if b, e := crewroot.ReadSync(crew.Project); e == nil && b != nil && ownerOfCrewProjectID(crew.Project) == sock.owner &&
+			((b.MacID == "" && sock.device != "") || (b.MachineKind == "" && sock.kind != "")) {
+			if b.MacID == "" && sock.device != "" {
+				b.MacID, b.MacName = sock.device, sock.name
+			}
+			if b.MachineKind == "" && sock.kind != "" {
+				b.MachineKind = sock.kind
+			}
 			if e = crewroot.WriteSync(crew.Project, *b); e == nil {
-				log.Printf("[CREW_RELAY] named mac owner=%s device=%s project=%s", sock.owner, sock.device, crew.Project)
+				log.Printf("[CREW_RELAY] named mac owner=%s device=%s project=%s machine_kind=%s", sock.owner, sock.device, crew.Project, firstNonEmptyTrimmed(b.MachineKind, "unknown"))
 			}
 		}
 	}

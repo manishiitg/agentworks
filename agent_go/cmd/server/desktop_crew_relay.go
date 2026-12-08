@@ -44,8 +44,9 @@ func (api *StreamingAPI) createDesktopCrewRelayTwin(ctx context.Context, owner s
 	}
 	pair := uuid.NewString()
 	macName := desktopMacDisplayName()
+	machineKind := currentMachineKind()
 	previous := readCrewTeamState(roots.ID).PreviousProject
-	remote, err := desktopCrewSyncCall(ctx, owner, &connection, "new", crewSyncRequest{Action: "create", SplitFiles: roots.SeparateFiles(), PairID: pair, SourceID: roots.ID, Name: name, MacName: macName, MacID: desktopRelayDeviceID(connection.ID), PreviousProjectID: previous})
+	remote, err := desktopCrewSyncCall(ctx, owner, &connection, "new", crewSyncRequest{Action: "create", SplitFiles: roots.SeparateFiles(), PairID: pair, SourceID: roots.ID, Name: name, MacName: macName, MacID: desktopRelayDeviceID(connection.ID), MachineKind: machineKind, PreviousProjectID: previous})
 	if err != nil {
 		return err
 	}
@@ -53,13 +54,13 @@ func (api *StreamingAPI) createDesktopCrewRelayTwin(ctx context.Context, owner s
 		return fmt.Errorf("the server did not create an empty twin; update the server")
 	}
 	pair = remote.Binding.PairID // an existing twin keeps its pair
-	if err = crewroot.WriteSync(roots.ID, crewroot.SyncBinding{Mode: "relay", SplitFiles: roots.SeparateFiles(), PairID: pair, Side: "local", Editing: "local", ConnectionID: connection.ID, PeerProjectID: remote.ProjectID, PeerServer: connection.Server, MacName: macName}); err != nil {
+	if err = crewroot.WriteSync(roots.ID, crewroot.SyncBinding{Mode: "relay", SplitFiles: roots.SeparateFiles(), PairID: pair, Side: "local", Editing: "local", ConnectionID: connection.ID, PeerProjectID: remote.ProjectID, PeerServer: connection.Server, MacName: macName, MachineKind: machineKind}); err != nil {
 		return err
 	}
 	if previous != "" {
 		_ = writeCrewTeamState(roots.ID, func(s *crewTeamLocalState) { s.PreviousProject = "" })
 	}
-	log.Printf("[CREW_RELAY] twin project=%s server_project=%s server=%s previous_project=%s", roots.ID, remote.ProjectID, connection.Server, previous)
+	log.Printf("[CREW_RELAY] twin project=%s server_project=%s server=%s previous_project=%s place=mac machine_kind=%s", roots.ID, remote.ProjectID, connection.Server, previous, machineKind)
 	return nil
 }
 

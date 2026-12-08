@@ -319,6 +319,9 @@ func (api *StreamingAPI) startCrewTeamSync() context.CancelFunc {
 			}
 			if e == nil {
 				for _, c := range connections {
+					if c.Kind == desktopConnectionKindSSH {
+						continue
+					}
 					_, live := desktopRelayLive.Load(c.ID)
 					checkDue := time.Since(checked[c.ID]) >= crewTeamCheckAfter(live)
 					if live && !woken && !checkDue {

@@ -59,9 +59,11 @@ func (api *StreamingAPI) handleCrewTeamWhere(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var in struct {
-		Where  string `json:"where"`
-		Pair   string `json:"pair,omitempty"`
-		JoinID string `json:"join_id,omitempty"`
+		Where       string `json:"where"`
+		Pair        string `json:"pair,omitempty"`
+		JoinID      string `json:"join_id,omitempty"`
+		MachineName string `json:"machine_name,omitempty"`
+		MachineKind string `json:"machine_kind,omitempty"`
 		// OnlyMe: a linked project's existing agents, saved Only me (#5277).
 		OnlyMe []crewTeamJoinAgent `json:"only_me,omitempty"`
 	}
@@ -107,23 +109,43 @@ func (api *StreamingAPI) handleCrewTeamWhere(w http.ResponseWriter, r *http.Requ
 			seen[a.Tab] = true
 		}
 	}
+	previousMachine, moveNotice := "", ""
+	machineKind := normalizeMachineKind(in.MachineKind)
+	machineName := sanitizeMachineName(in.MachineName)
 	switch in.Where {
 	case "mac":
+		prevName := sanitizeMachineName(person.MachineName)
+		prevKind := normalizeMachineKind(person.MachineKind)
 		person.Where = "mac"
-		// One working copy: the Mac that already holds it keeps its pair; any other Mac (or a new copy) gets a new
-		// one, and the previous Mac is no longer admitted for this Crew.
+		// One working copy: the machine that already holds it keeps its pair; any other machine (or a new copy) gets a new
+		// one, and the previous machine is no longer admitted for this Crew.
 		if in.Pair == "" || in.Pair != person.MacPair {
 			if previous := person.MacPair; previous != "" {
+				if prevName == "" {
+					if isLinuxMachineKind(prevKind) {
+						prevName = "your other machine"
+					} else {
+						prevName = "your Mac"
+					}
+				}
+				previousMachine = prevName
+				moveNotice = crewTeamMoveNotice(t.Name, firstNonEmptyTrimmed(machineName, "this machine"), prevName)
 				dropCrewMacPair(claims.UserID, project, previous)
-				log.Printf("[CREW_TEAM] project=%s actor=%s event=where_replaced previous_mac_refused=true", project, logUsernameForUserID(claims.UserID))
+				log.Printf("[CREW_TEAM] project=%s actor=%s event=where_replaced place=mac machine_kind=%s previous_machine=%q new_machine=%q previous_mac_refused=true", project, logUsernameForUserID(claims.UserID), firstNonEmptyTrimmed(machineKind, "mac"), prevName, machineName)
 			}
 			person.MacPair = uuid.NewString()
+		}
+		if machineName != "" {
+			person.MachineName = machineName
+		}
+		if machineKind != "" {
+			person.MachineKind = machineKind
 		}
 	default:
 		if person.MacPair != "" {
 			dropCrewMacPair(claims.UserID, project, person.MacPair)
 		}
-		person.Where, person.MacPair = "", ""
+		person.Where, person.MacPair, person.MachineName, person.MachineKind = "", "", "", ""
 	}
 	t.Revision++
 	saved := []crewTeamRegisteredAgent{}
@@ -148,12 +170,19 @@ func (api *StreamingAPI) handleCrewTeamWhere(w http.ResponseWriter, r *http.Requ
 	for _, a := range saved {
 		log.Printf("[TEAM_AGENT_DEFAULT] project=%s actor=%s agent=%s tab=%s outcome=saved in_team=false rule=%s reason=linked_existing_project", project, claims.UserID, a.ID, a.Tab, a.Rule.ChatShare)
 	}
-	log.Printf("[CREW_TEAM] project=%s actor=%s event=where where=%s revision=%d", project, logUsernameForUserID(claims.UserID), in.Where, t.Revision)
+	log.Printf("[CREW_TEAM] project=%s actor=%s event=where where=%s place=%s machine_kind=%s revision=%d", project, logUsernameForUserID(claims.UserID), in.Where, in.Where, firstNonEmptyTrimmed(machineKind, "none"), t.Revision)
 	if in.Where == "mac" {
-		// Their server copy goes now: their agents here work on their Mac, with its copy (crew_team_server_copy.go).
+		// Their server copy goes now: their agents here work on their machine, with its copy (crew_team_server_copy.go).
 		go api.removeStaleCrewTeamServerCopies(context.WithoutCancel(r.Context()))
 	}
-	externalJSON(w, map[string]any{"where": in.Where, "pair": person.MacPair, "team": t.viewLocked(claims.UserID)})
+	reply := map[string]any{"where": in.Where, "pair": person.MacPair, "team": t.viewLocked(claims.UserID)}
+	if previousMachine != "" {
+		reply["previous_machine"] = previousMachine
+	}
+	if moveNotice != "" {
+		reply["move_notice"] = moveNotice
+	}
+	externalJSON(w, reply)
 }
 
 // crewRelayReadKey marks a relay request that only reads a Mac chat (its events, status or queue).
@@ -213,12 +242,18 @@ func crewLocalCrewPairedWith(project string, keep func(string) bool) string {
 // team's folder (only their default agent to start; the Crew's own setup reaches it through the team folder), paired to the
 // online copy as the member, and the server records that their agents here work on this Mac.
 func (api *StreamingAPI) addCrewTeamToMac(ctx context.Context, claims *UserClaims, c desktopConnection, project string, team crewTeam, folder string) (string, error) {
-	return api.addCrewTeamToMacChosen(ctx, claims, c, project, team, folder, nil)
+	local, _, err := api.addCrewTeamToMacChosenWithNotice(ctx, claims, c, project, team, folder, nil)
+	return local, err
 }
 
 // addCrewTeamToMacChosen with a target links that project of the person's instead (#5277); its existing agents are
 // saved Only me on the Team.
 func (api *StreamingAPI) addCrewTeamToMacChosen(ctx context.Context, claims *UserClaims, c desktopConnection, project string, team crewTeam, folder string, target *crewTeamJoinTarget) (string, error) {
+	local, _, err := api.addCrewTeamToMacChosenWithNotice(ctx, claims, c, project, team, folder, target)
+	return local, err
+}
+
+func (api *StreamingAPI) addCrewTeamToMacChosenWithNotice(ctx context.Context, claims *UserClaims, c desktopConnection, project string, team crewTeam, folder string, target *crewTeamJoinTarget) (string, string, error) {
 	local := crewTeamMemberCopy(project)
 	var onlyMe []crewTeamJoinAgent
 	if target != nil {
@@ -234,24 +269,27 @@ func (api *StreamingAPI) addCrewTeamToMacChosen(ctx context.Context, claims *Use
 			pair = b.PairID
 		}
 	}
+	machineName := desktopMacDisplayName()
+	machineKind := currentMachineKind()
 	var where struct {
-		Pair string `json:"pair"`
+		Pair       string `json:"pair"`
+		MoveNotice string `json:"move_notice,omitempty"`
 	}
-	if err := crewTeamRemoteJSON(ctx, claims.UserID, c, http.MethodPost, "/api/crew-teams/"+url.PathEscape(project)+"/where", map[string]any{"where": "mac", "pair": pair, "only_me": onlyMe, "join_id": crewTeamJoinRequestID(ctx)}, &where); err != nil {
-		return "", err
+	if err := crewTeamRemoteJSON(ctx, claims.UserID, c, http.MethodPost, "/api/crew-teams/"+url.PathEscape(project)+"/where", map[string]any{"where": "mac", "pair": pair, "machine_name": machineName, "machine_kind": machineKind, "only_me": onlyMe, "join_id": crewTeamJoinRequestID(ctx)}, &where); err != nil {
+		return "", "", err
 	}
 	if where.Pair == "" {
-		return "", fmt.Errorf("the server did not pair this Mac; update the server")
+		return "", "", fmt.Errorf("the server did not pair %s; update the server", machineDisplayLabel(machineKind, machineName))
 	}
 	if local == "" {
 		if folder == "" {
 			var err error
 			if folder, err = crewTeamDefaultJoinFolder(team.Name); err != nil {
-				return "", err
+				return "", "", err
 			}
 		}
 		if err := os.MkdirAll(folder, 0o700); err != nil {
-			return "", err
+			return "", "", err
 		}
 		name := []rune(firstNonEmptyTrimmed(team.Name, "Team"))
 		if len(name) > 60 {
@@ -259,11 +297,11 @@ func (api *StreamingAPI) addCrewTeamToMacChosen(ctx context.Context, claims *Use
 		}
 		id, err := api.createCrewFromSpec(ctx, claims, crewSpec{Name: string(name), RootPath: folder}, false)
 		if err != nil {
-			// The server already recorded this Mac; without a copy here the member's agents would vanish from the
+			// The server already recorded this machine; without a copy here the member's agents would vanish from the
 			// Team, so their agents go back to the website until a copy exists.
 			_ = crewTeamRemoteJSON(ctx, claims.UserID, c, http.MethodPost, "/api/crew-teams/"+url.PathEscape(project)+"/where", map[string]string{"where": "web"}, nil)
-			log.Printf("[CREW_TEAM_LOCAL] online_project=%s event=member_copy_failed where_reset=web", project)
-			return "", err
+			log.Printf("[CREW_TEAM_LOCAL] online_project=%s event=member_copy_failed where_reset=web place=mac machine_kind=%s", project, machineKind)
+			return "", "", err
 		}
 		local = id
 	}
@@ -273,15 +311,15 @@ func (api *StreamingAPI) addCrewTeamToMacChosen(ctx context.Context, claims *Use
 		}
 		s.MemberOf, s.SharedBy, s.SharedFrom = project, strings.SplitN(team.OwnerName, "@", 2)[0], crewTeamNetworkName(c)
 	}); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := crewroot.WriteSync(local, crewroot.SyncBinding{Mode: "relay", PairID: where.Pair, Side: "local", Editing: "local", ConnectionID: c.ID,
-		PeerProjectID: project, PeerServer: c.Server, MacName: desktopMacDisplayName()}); err != nil {
-		return "", err
+		PeerProjectID: project, PeerServer: c.Server, MacName: machineName, MachineKind: machineKind}); err != nil {
+		return "", "", err
 	}
-	log.Printf("[CREW_TEAM_LOCAL] project=%s event=member_copy_on_mac online_project=%s", local, project)
+	log.Printf("[CREW_TEAM_LOCAL] project=%s event=member_copy_on_mac online_project=%s place=mac machine_kind=%s", local, project, machineKind)
 	publishCrewPanelChanged(local)
-	return local, nil
+	return local, where.MoveNotice, nil
 }
 
 // crewTeamOrphanCopyAt is a member copy on this Mac in this folder whose own Team is gone (deleted, or the person left

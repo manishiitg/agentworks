@@ -30,8 +30,10 @@ type crewTeamAgent struct {
 	Name          string   `json:"name"`
 	Purpose       string   `json:"purpose,omitempty"`
 	Examples      []string `json:"examples,omitempty"`
-	// Place is where it runs: "mac" (its maker's Mac) or "server" (published).
+	// Place is where it runs: "mac" (its maker's own machine) or "server" (published).
 	Place       string `json:"place"`
+	MachineKind string `json:"machine_kind,omitempty"`
+	MachineName string `json:"machine_name,omitempty"`
 	ChatKey     string `json:"chat_key"`
 	StatusLabel string `json:"status_label,omitempty"`
 	// PlaceLabel is where an agent of the owner's Mac answers now and where its server copy stands (Always on,
@@ -109,7 +111,9 @@ type crewTeamAgentsPerson struct {
 	Name   string `json:"name"`
 	You    bool   `json:"you,omitempty"`
 	Owner  bool   `json:"owner,omitempty"`
-	MacOn  bool   `json:"mac_on"`
+	MacOn       bool   `json:"mac_on"`
+	MachineKind string `json:"machine_kind,omitempty"`
+	MachineName string `json:"machine_name,omitempty"`
 	// AppVersion is the Mac app version their connected Mac reported ("" when off or from an older app).
 	AppVersion string `json:"app_version,omitempty"`
 	// Active is the people dot, ActiveLabel its words ("Active now · website", "Mac app connected", "Last seen 2 h ago · Windows app").
@@ -142,6 +146,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	// addresses it by project. Return the actual tab identity to the browser.
 	if b, err := crewroot.ReadSync(t.ProjectID); err == nil && b != nil && b.Mode == "relay" && b.Side == "server" {
 		owner.MacOn, owner.AppVersion = crewMacSocketOnline(t.OwnerID, t.ProjectID, b.PairID)
+		owner.MachineKind, owner.MachineName = crewMachineForProject(t.ProjectID)
 	}
 	if !onMac {
 		// A Crew that lives on the server (owner, 5 Nov): its owner's agents are server tabs, In team unless Only me.
@@ -189,16 +194,16 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		if agent.Tab == macDefaultTab {
 			name = defaultAgentName(agent.Name, false)
 		}
-		row := crewTeamAgent{lastMessage: ownerPreviews[agent.Tab], WorkContext: ownerWorkContexts[agent.Tab], workFiles: ownerWorkFiles[agent.Tab], Tab: agent.Tab, Name: name, Purpose: agent.Purpose, Examples: agent.Examples, Place: place, ChatKey: macSharedAgentChatKey(t.ProjectID, agent.Tab), InTeam: t.agentInTeam(t.OwnerID, agent.Tab), forkedFrom: ownerForkedFrom[agent.Tab], worker: ownerWorkers[agent.Tab]}
+		row := crewTeamAgent{lastMessage: ownerPreviews[agent.Tab], WorkContext: ownerWorkContexts[agent.Tab], workFiles: ownerWorkFiles[agent.Tab], Tab: agent.Tab, Name: name, Purpose: agent.Purpose, Examples: agent.Examples, Place: place, MachineKind: owner.MachineKind, MachineName: owner.MachineName, ChatKey: macSharedAgentChatKey(t.ProjectID, agent.Tab), InTeam: t.agentInTeam(t.OwnerID, agent.Tab), forkedFrom: ownerForkedFrom[agent.Tab], worker: ownerWorkers[agent.Tab]}
 		if agent.Tab == macDefaultTab {
 			row.ChatKey = defaultKey
 		}
 		if place == "mac" {
-			// A Mac agent is available only while its Mac is connected.
-			row.PlaceLabel, row.PlaceTone = crewMacPlaceLabel(owner.MacOn, caller == t.OwnerID)
+			// A machine agent is available only while its machine is connected.
+			row.PlaceLabel, row.PlaceTone = crewMacPlaceLabelFor(owner.MacOn, caller == t.OwnerID, owner.MachineKind, owner.MachineName)
 			row.PlaceServer = row.PlaceTone == "server"
 			if !owner.MacOn && !row.PlaceServer {
-				row.StatusLabel = "Mac off"
+				row.StatusLabel = crewMacOffStatusLabel(owner.MachineKind, owner.MachineName)
 			}
 		}
 		if place == "mac" {
@@ -221,20 +226,21 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		// Mac on only from their Mac's own connection: the server copy's sync is not the person being there.
 		person := crewTeamAgentsPerson{UserID: p.UserID, Name: labels[p.UserID], You: p.UserID == caller}
 		if pair, onMac := t.memberMac(p.UserID); onMac {
-			// Their agents here work on their Mac (crew_team_where.go): listed from it, marked when it is off.
+			// Their agents here work on their machine (crew_team_where.go): listed from it, marked when it is off.
 			person.MacOn, person.AppVersion = crewMacSocketOnline(p.UserID, t.ProjectID, pair)
+			person.MachineKind, person.MachineName = crewMachineForPerson(t, p.UserID)
 			person.Agents = []crewTeamAgent{}
 			for _, tab := range crewMacTabsForTeam(ctx, p.UserID, t, caller) {
 				name := firstNonEmptyTrimmed(tab.Name, "Agent")
 				if tab.Tab == macDefaultTab {
 					name = defaultAgentName(tab.Name, false)
 				}
-				row := crewTeamAgent{initialInTeam: tab.InitialInTeam, lastMessage: tab.crewTeamMessagePreview, WorkContext: tab.WorkContext, workFiles: tab.WorkFiles, Tab: tab.Tab, Name: name, Purpose: tab.Purpose, Examples: tab.Examples, Place: "mac", ChatKey: crewMacTabRow(t.ProjectID, tab).ConversationKey, InTeam: !tab.OnlyMe, forkedFrom: tab.ForkedFrom, worker: tab.Worker}
-				// The same chip as the owner's Mac agents (owner, 6 Nov: Team members are equal).
-				row.PlaceLabel, row.PlaceTone = crewMacPlaceLabel(person.MacOn, caller == p.UserID)
+				row := crewTeamAgent{initialInTeam: tab.InitialInTeam, lastMessage: tab.crewTeamMessagePreview, WorkContext: tab.WorkContext, workFiles: tab.WorkFiles, Tab: tab.Tab, Name: name, Purpose: tab.Purpose, Examples: tab.Examples, Place: "mac", MachineKind: person.MachineKind, MachineName: person.MachineName, ChatKey: crewMacTabRow(t.ProjectID, tab).ConversationKey, InTeam: !tab.OnlyMe, forkedFrom: tab.ForkedFrom, worker: tab.Worker}
+				// The same chip as the owner's machine agents (owner, 6 Nov: Team members are equal).
+				row.PlaceLabel, row.PlaceTone = crewMacPlaceLabelFor(person.MacOn, caller == p.UserID, person.MachineKind, person.MachineName)
 				row.PlaceServer = row.PlaceTone == "server"
 				if !person.MacOn && !row.PlaceServer {
-					row.StatusLabel = "Mac off"
+					row.StatusLabel = crewMacOffStatusLabel(person.MachineKind, person.MachineName)
 				} else if activity, since := crewMacConversationActivitySince(p.UserID, t.ProjectID, tab.ConversationID); person.MacOn && activity != "" {
 					row.Activity, row.waitingSince = activity, since
 					if activity == "waiting" {
@@ -459,6 +465,17 @@ const crewServerAgentPlaceLabel = "Runs on the server, always available"
 
 // crewMacPlaceLabel never claims a server copy is answering for a Mac agent.
 func crewMacPlaceLabel(on, yours bool) (string, string) {
+	return crewMacPlaceLabelFor(on, yours, "", "")
+}
+
+func crewMacPlaceLabelFor(on, yours bool, kind, name string) (string, string) {
+	if isLinuxMachineKind(kind) {
+		label := machineDisplayLabel(kind, name)
+		if on {
+			return "On " + label, "ok"
+		}
+		return label + " off", ""
+	}
 	if on {
 		if yours {
 			return "On your Mac", "ok"
@@ -466,6 +483,17 @@ func crewMacPlaceLabel(on, yours bool) (string, string) {
 		return "On their Mac", "ok"
 	}
 	return "Mac off", ""
+}
+
+func crewMacOffStatusLabel(kind, name string) string {
+	if isLinuxMachineKind(kind) {
+		return machineDisplayLabel(kind, name) + " off"
+	}
+	return "Mac off"
+}
+
+func isCrewMacOffStatusLabel(label string) bool {
+	return label == "Mac off" || strings.HasSuffix(label, " off")
 }
 
 // crewTeamPresenceLast is each Team agent's last projected activity, so [TEAM_PRESENCE] logs transitions only (the
@@ -477,7 +505,7 @@ var crewTeamPresenceLast sync.Map
 func crewTeamPresenceNote(project, person string, mine bool, a crewTeamAgent) {
 	source := "server_turn"
 	switch {
-	case a.StatusLabel == "Mac off" || a.StatusLabel == "Offline":
+	case isCrewMacOffStatusLabel(a.StatusLabel) || a.StatusLabel == "Offline":
 		source = "mac_off"
 	case strings.HasPrefix(a.PlaceLabel, "Mac · "): // a joined terminal's state (crewTeamTerminalState)
 		source = "terminal_hook"
@@ -528,7 +556,7 @@ func crewTeamPresenceNote(project, person string, mine bool, a crewTeamAgent) {
 			}
 		}
 	}
-	log.Printf("[TEAM_PRESENCE] project=%s person=%s agent=%s activity=%s source=%s maker_view=%t", project, logUsernameForUserID(person), agentID, activity, source, mine)
+	log.Printf("[TEAM_PRESENCE] project=%s person=%s agent=%s activity=%s source=%s maker_view=%t place=%s machine_kind=%s", project, logUsernameForUserID(person), agentID, activity, source, mine, firstNonEmptyTrimmed(a.Place, "server"), firstNonEmptyTrimmed(a.MachineKind, "none"))
 }
 
 // crewTeamAgentLastWorked is a Mac agent's latest work: the live stream's time, or its last message as the Mac reports it.

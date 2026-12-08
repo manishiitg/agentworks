@@ -165,7 +165,9 @@ type crewTeam struct {
 	CanManage    bool   `json:"can_manage"`
 	FolderAccess bool   `json:"folder_access"`
 	// Where the caller's own agents in this Crew work, for a member: "mac" or "web" (crew_team_where.go; never saved).
-	Where string `json:"where,omitempty"`
+	Where       string `json:"where,omitempty"`
+	MachineKind string `json:"machine_kind,omitempty"`
+	MachineName string `json:"machine_name,omitempty"`
 	// ChangeOnMac is the screen's line when the viewer is the owner of a Mac Crew reaching it through the server: all of
 	// Share is read only for them (crew_owner_on_mac.go; never saved).
 	ChangeOnMac string `json:"change_on_mac,omitempty"`
@@ -443,11 +445,15 @@ func (t crewTeam) viewLedger(user string, writerLocked bool) crewTeam {
 	t.CanManage = crewTeamCanManage(t, user)
 	t = t.withProjectNames()
 	t.Where = ""
+	t.MachineKind, t.MachineName = "", ""
 	if t.member(user) && user != t.OwnerID {
 		t.Where = "web"
 		if _, onMac := t.memberMac(user); onMac {
 			t.Where = "mac"
+			t.MachineKind, t.MachineName = crewMachineForPerson(t, user)
 		}
+	} else if user == t.OwnerID && crewRelayTwin(t.ProjectID) {
+		t.MachineKind, t.MachineName = crewMachineForProject(t.ProjectID)
 	}
 	t.FolderAccess = t.edits(user)
 	t.OwnerName = shareOwnerLabel(t.OwnerID)

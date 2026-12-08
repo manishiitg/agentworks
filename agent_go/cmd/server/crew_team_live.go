@@ -151,7 +151,7 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 	for _, person := range people {
 		own := person.UserID == viewer
 		onMac := crewTeamAgentOnMac(t, person.UserID)
-		face := crewTeamLivePerson{UserAvatarFields: avatarFieldsFor(person.UserID, project), UserID: person.UserID, Name: person.Name, Online: person.Active, Line: person.ActiveLabel, You: own}
+		face := crewTeamLivePerson{UserAvatarFields: avatarFieldsFor(person.UserID, project), UserID: person.UserID, Name: person.Name, Online: person.Active, Line: person.ActiveLabel, You: own, MachineKind: person.MachineKind}
 		if own {
 			face.Name = "You"
 			pair, _ := t.memberMac(viewer)
@@ -159,6 +159,9 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 				if b, e := crewroot.ReadSync(project); e == nil && b != nil && b.Side == "server" {
 					pair = b.PairID
 					face.Device, face.MacName = b.MacID, b.MacName
+					if face.MachineKind == "" {
+						face.MachineKind = b.MachineKind
+					}
 				}
 			}
 			face.Device, face.MacName = crewMacDisplayIdentity(viewer, project, pair, face.Device, face.MacName)
@@ -181,7 +184,7 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 			if !ownRows && !pairedForViewer && (!agent.InTeam || !reach[agent.ID]) {
 				continue
 			}
-			row := crewTeamLiveAgent{Purpose: agent.Purpose, Examples: agent.Examples, You: ownRows, Device: face.Device, MacName: face.MacName, CLI: labels[agent.ID].CLI, Engine: labels[agent.ID].Engine, UserAvatarFields: avatarFieldsFor(person.UserID, project), Private: post.Private, ID: agent.ID, OwnerID: person.UserID, Tab: agent.Tab, ChatKey: agent.ChatKey, Name: agent.Name, Person: face.Name, Activity: agent.Activity}
+			row := crewTeamLiveAgent{Purpose: agent.Purpose, Examples: agent.Examples, You: ownRows, Device: face.Device, MacName: firstNonEmptyTrimmed(face.MacName, agent.MachineName), MachineKind: firstNonEmptyTrimmed(agent.MachineKind, face.MachineKind), CLI: labels[agent.ID].CLI, Engine: labels[agent.ID].Engine, UserAvatarFields: avatarFieldsFor(person.UserID, project), Private: post.Private, ID: agent.ID, OwnerID: person.UserID, Tab: agent.Tab, ChatKey: agent.ChatKey, Name: agent.Name, Person: face.Name, Activity: agent.Activity}
 			if row.ID == "" {
 				row.ID = row.ChatKey
 			}

@@ -3,7 +3,7 @@ import { ProjectTasksPage } from './ProjectTasksPage'
 import { ShareDashboardButton } from '../../components/workflow/ShareDashboardButton'
 import { ArrowLeft, CheckCircle2, ChevronDown, CircleDashed, Cloud, Folder, Laptop, Lock, Terminal, TriangleAlert, Users, type LucideIcon, type LucideProps } from 'lucide-react'
 import api from '../../services/api'
-import { desktopRequest } from '../../services/desktopConnections'
+import { desktopMachineRequest, type DesktopConnection } from '../../services/desktopConnections'
 import { useChatStore } from '../../stores/useChatStore'
 import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { laptopSettingsEndpoint } from '../../components/workspace/laptopAccess'
@@ -32,8 +32,8 @@ type Binding = { connection_id?: string; peer_server?: string; peer_project_id: 
  * controls ("mac") or shows the Mac-only rows as text, those rows' text, and the extra sections. */
 type AccessTab = { id: CrewAccessSection; label: string; detail?: string; group?: 'team' | 'online' }
 // The Mac online tab's This Mac card, worded by the server (crew_access_page.go crewAccessMacCard).
-type MacCard = { online: boolean; status: string; line: string; kept?: string; reach?: { who: string; how: string }[] }
-type SyncStatus = { place?: CloudState; message?: string; binding: Binding | null; shared_agents?: number
+type MacCard = { online: boolean; status: string; line: string; kept?: string; reach?: { who: string; how: string }[]; machine_kind?: string; machine_name?: string }
+type SyncStatus = { place?: CloudState; machine_kind?: string; machine_name?: string; message?: string; binding: Binding | null; shared_agents?: number
   access_view?: string; access_summary?: string; access_here?: 'mac'; access_tabs?: AccessTab[]; access_mac?: MacCard; access_mac_locked?: string; access_laptop?: boolean; access_co_owners?: boolean
  }
 type LaptopSettings = { device_id: string; folders: { id: string; path: string; access: 'read' | 'write' }[]; commands: boolean }
@@ -185,12 +185,12 @@ export function useCrewLivesOnMac(projectId?: string): boolean {
   return (place === 'mac' || place === 'mac_off') && !(crewCloudMode() && getRawActiveWorkspaceId() === 'local')
 }
 
-/** The Access row icon: a laptop while it lives on a Mac, a cloud online, people for someone else's Crew, with a dot:
- * green reachable now, grey Mac off. */
-export function cloudStateIcon(state?: CloudState, theirs = false): LucideIcon {
-  const Icon = theirs ? Users : state === 'online' ? Cloud : Laptop
+/** The Access row icon: a terminal for a Linux machine, a laptop for a Mac, a cloud online, people for someone else's Crew, with a dot:
+ * green reachable now, grey machine off. */
+export function cloudStateIcon(state?: CloudState, theirs = false, machineKind?: string): LucideIcon {
+  const Icon = theirs ? Users : state === 'online' ? Cloud : machineKind === 'linux' ? Terminal : Laptop
   const dot = !state || state === 'offline' ? '' : state === 'mac_off' ? 'bg-muted-foreground' : 'bg-emerald-500'
-  const key = `${theirs}:${state}`
+  const key = `${theirs}:${state}:${machineKind || ''}`
   let Marked = tintedIcons.get(key)
   if (!Marked) {
     Marked = forwardRef<SVGSVGElement, LucideProps>(({ className, ...props }, ref) => <span className="relative inline-flex shrink-0"><Icon ref={ref} {...props} className={className} />{dot && <span aria-hidden="true" className={`absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-background ${dot}`} />}</span>) as unknown as LucideIcon
@@ -245,12 +245,36 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   const allConnections = useConnectedWorkStore(state => state.connections)
   const sshConnectionId = remoteProjectConnection(projectId)
   const sshMachine = sshConnectionId ? allConnections.find(item => item.id === sshConnectionId && item.kind === 'ssh') : undefined
-  const connections = allConnections.filter(item => item.id !== 'local' && item.kind !== 'ssh')
+  const macServerConnections = allConnections.filter(item => item.id !== 'local' && item.kind !== 'ssh')
+  const [sshServerConnections, setSSHServerConnections] = useState<DesktopConnection[]>([])
+  const [sshConnectionsLoaded, setSSHConnectionsLoaded] = useState(!sshMachine)
   const [status, setStatus] = useState<SyncStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [reaching, setReaching] = useState(false)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
+  useEffect(() => {
+    if (!sshMachine) {
+      setSSHServerConnections([])
+      setSSHConnectionsLoaded(true)
+      return
+    }
+    let active = true
+    setSSHConnectionsLoaded(false)
+    void desktopMachineRequest<{ connections?: DesktopConnection[] }>(sshMachine.id, '')
+      .then(data => {
+        if (!active) return
+        setSSHServerConnections((data.connections || []).filter(item => item.id !== 'local' && item.kind !== 'ssh'))
+        setSSHConnectionsLoaded(true)
+      })
+      .catch(() => {
+        if (!active) return
+        setSSHServerConnections([])
+        setSSHConnectionsLoaded(true)
+      })
+    return () => { active = false }
+  }, [sshMachine?.id, reload]) // eslint-disable-line react-hooks/exhaustive-deps
+  const connections = sshMachine ? sshServerConnections : macServerConnections
   // Show the phone sign-in QR directly when Remote Control is on (#5764); Hide QR unmounts and revokes the code.
   const [open, setOpen] = useState<'' | 'code'>('code')
   useEffect(() => {
@@ -286,7 +310,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   const run = async (action: 'relay' | 'offline', via = target) => {
     setBusy(true); setError('')
     try {
-      await desktopRequest<{ message?: string }>(`/${encodeURIComponent(via)}/crew-sync/${encodeURIComponent(projectId)}`, 'POST', { action })
+      await desktopMachineRequest<{ message?: string }>(sshMachine?.id, `/${encodeURIComponent(via)}/crew-sync/${encodeURIComponent(projectId)}`, 'POST', { action })
       teamChanged(projectId)
       return true
     }
@@ -330,7 +354,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     onFullScreen?.(fullWidth)
     return () => onFullScreen?.(false)
   }, [fullWidth, onFullScreen])
-  const needsServer = here && !connections.length && !online
+  const needsServer = here && (!sshMachine || sshConnectionsLoaded) && !connections.length && !online
   // Old tab links and saved choices resolve to this standalone page, not Online.
   // Tasks open in the side pane next to the chat (owner, 6 Dec); only the Team page takes the full screen.
   if (section === 'tasks') return <ProjectTasksPage projectId={projectId} workspacePath={workspacePath} onBack={onBack}/>
@@ -379,8 +403,8 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
           projectId={projectId}
           directConnectionId={sshMachine?.id}
           machineName={sshMachine?.name}
-          connections={sshMachine ? [] : connections.map(item => ({ id: item.id, name: item.name, host: networkName(item.id) }))}
-          serverBinding={sshMachine ? null : binding ? {
+          connections={connections.map(item => ({ id: item.id, name: item.name, host: networkName(item.id) }))}
+          serverBinding={binding ? {
             connectionId: binding.connection_id,
             peerServer: binding.peer_server,
             peerProjectId: binding.peer_project_id,
@@ -403,17 +427,25 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
       </section>
     )}
     {here && online && shown === 'mac' && <MacDataLine>{`This project now runs on ${network}.`}</MacDataLine>}
-    {needsServer && shown !== 'mac' && <SignInToServer onConnected={() => setReload(value => value + 1)} />}
-    {/* Website / non-Mac view of a Mac project: simplified card with collapsed Details and QR shown directly when reachable. */}
-    {!here && shown === 'mac' && <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">
-      <section aria-label={desktopLabels().ThisComputer} className={teamCard}>
-        <div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">{desktopLabels().ThisComputer}</h3><AskButton projectId={projectId} card="mac" /></div>
+    {needsServer && shown !== 'mac' && <SignInToServer
+      sshConnectionId={sshMachine?.id}
+      machineName={sshMachine?.name}
+      defaultServer={sshMachine ? macServerConnections[0]?.server : undefined}
+      onConnected={() => setReload(value => value + 1)}
+    />}
+    {/* Website / non-Mac view of a machine project: simplified card with collapsed Details and QR shown directly when reachable. */}
+    {!here && shown === 'mac' && (() => {
+      const cardIsLinux = status.access_mac?.machine_kind === 'linux' || status.machine_kind === 'linux'
+      const cardHeading = cardIsLinux ? (status.access_mac?.machine_name || status.machine_name || 'Linux machine') : desktopLabels().ThisComputer
+      return <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">
+      <section aria-label={cardHeading} className={teamCard}>
+        <div className="flex items-center gap-2">{cardIsLinux && <Terminal aria-hidden="true" className="h-4 w-4 text-muted-foreground" />}<h3 className="flex-1 font-semibold">{cardHeading}</h3><AskButton projectId={projectId} card="mac" /></div>
         <div className="flex items-center gap-2.5">
           <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${status.access_mac?.online ? 'bg-emerald-500 ring-2 ring-emerald-500/20' : 'bg-muted-foreground/60'}`} />
           <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{status.access_mac?.status}</span>
           {status.access_mac_locked
             ? <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground"><Lock aria-hidden="true" className="h-3 w-3" />{status.access_mac_locked}</span>
-            : <span title="Turn this off in the Mac app."><Switch aria-label="Remote Control" checked disabled /></span>}
+            : <span title={cardIsLinux ? `Turn this off on ${cardHeading}.` : 'Turn this off in the Mac app.'}><Switch aria-label="Remote Control" checked disabled /></span>}
         </div>
         {status.access_mac?.line && <p className="text-[12.5px] text-muted-foreground">{status.access_mac.line}</p>}
         {reachLink && (
@@ -459,14 +491,15 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
           </details>
         )}
       </section>
-    </section>}
+    </section>
+    })()}
     {/* Team (owner, 11 Nov: its own menu row and page): the server's /share reply's team option. The Mac app's own Crew
         turns the Team on through the Mac while Mac online is off. */}
     {!(here && needsServer) && shown === 'team' && <section role="tabpanel" id={`crew-access-panel-${projectId}-team`} aria-labelledby={`crew-access-${projectId}-team`} className={flushTeamPage ? '' : 'space-y-3'}>
       {/* A Crew on the server has co-owners instead of a Team (owner, 21 Nov): the Access panel with Shared with and Co-owners. */}
       {status.access_co_owners && workspacePath
         ? <ShareDashboardButton workspacePath={workspacePath} variant="panel" coOwnersOnly />
-        : <ShareCrew projectId={projectId} onBack={tabs.length > 1 ? undefined : onBack} goOnline={here ? { servers: connections.map(item => ({ id: item.id, name: item.name || networkName(item.id) })), go: via => run('relay', via), signIn: () => { setSection('mac') } } : undefined} />}
+        : <ShareCrew projectId={projectId} onBack={tabs.length > 1 ? undefined : onBack} goOnline={here ? { servers: connections.map(item => ({ id: item.id, name: item.name || networkName(item.id) })), go: via => run('relay', via), signIn: () => { setSection('mac') }, machineName: sshMachine?.name, sshConnectionId: sshMachine?.id, onJoined: () => { void useConnectedWorkStore.getState().refresh(true); setReload(value => value + 1) } } : undefined} />}
     </section>}
     {status.access_laptop && <div className={flushTeamPage ? 'px-4 pb-4' : undefined}><LaptopCard sessionId={sessionId} /></div>}
     {error && <p role="alert" className={`text-xs text-amber-600 ${flushTeamPage ? 'px-4 pb-4' : ''}`}>{error}</p>}
@@ -478,12 +511,32 @@ function MacDataLine({ children }: { children: ReactNode }) {
   return <p className="px-1 text-[13px] text-muted-foreground">{children}</p>
 }
 
-/** The Access page before this Mac has a server: why, then the same connect form as Servers. */
-function SignInToServer({ onConnected, line }: { onConnected: () => void; line?: string }) {
-  const description = line ?? `Sign in to your company's AgentWorks server to use this project from your phone and the web and work with a team. Your files stay on ${desktopLabels().thisComputer}.`
-  return <section aria-label="Sign in to a server" className="space-y-3 rounded-xl border border-border p-4">
+/** The Access page before this machine has a server: why, then the same connect form as Servers. */
+function SignInToServer({
+  onConnected,
+  line,
+  sshConnectionId,
+  machineName,
+  defaultServer,
+}: {
+  onConnected: () => void
+  line?: string
+  sshConnectionId?: string
+  machineName?: string
+  defaultServer?: string
+}) {
+  const targetName = machineName || desktopLabels().thisComputer
+  const description = line ?? (machineName
+    ? `Sign in to your company's AgentWorks server so ${machineName} can work with a team and stay online even when your Mac is off. Your files stay on ${machineName}.`
+    : `Sign in to your company's AgentWorks server to use this project from your phone and the web and work with a team. Your files stay on ${targetName}.`)
+  return <section aria-label={machineName ? `Connect ${machineName} to a server` : 'Sign in to a server'} className="space-y-3 rounded-xl border border-border p-4">
     <p className="text-[13px] text-muted-foreground">{description}</p>
-    <ConnectServerForm onConnected={onConnected} />
+    <ConnectServerForm
+      onConnected={onConnected}
+      sshConnectionId={sshConnectionId}
+      machineName={machineName}
+      defaultServer={defaultServer}
+    />
   </section>
 }
 
