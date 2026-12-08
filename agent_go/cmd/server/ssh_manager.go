@@ -595,6 +595,9 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 				entry.markReady(localSock, token)
 				clearDesktopProxyUnreachable(entry.id)
 				log.Printf("[SSH_TUNNEL] event=tunnel_ready connection=%s target=%s transport=unix_0600", entry.id, entry.cfg.Target)
+				if token != "" {
+					go pushCompanySetupToSSH(entry.owner, entry.id, entry.cfg)
+				}
 
 				// Wait for process exit, context cancellation, or a manual reconnect nudge after sleep.
 				select {
