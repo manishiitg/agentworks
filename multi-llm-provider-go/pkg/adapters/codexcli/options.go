@@ -103,16 +103,21 @@ var codexBridgeOnlyDisabledFeatures = []string{
 }
 
 // codexNativeEnabledFeatures are re-enabled for AgentWorks' "Native agent
-// tools" (Full CLI) mode: the shell and native subagents. Everything else in
-// the bridge-only list (browser/computer use, apps, plugins, hooks, image
-// generation, dependency installs, tool search) stays off. The caller picks
-// the sandbox (workspace-write inside AgentWorks' own confinement).
+// tools" (Full CLI) mode: native subagents, native image generation (persisted
+// into the turn's CodingAgentGeneratedImagesTarget), and the shell when the
+// nativeshell escape hatch is on. Everything else in the bridge-only list
+// (browser/computer use, apps, plugins, hooks, dependency installs, tool
+// search) stays off. The caller picks the sandbox (workspace-write inside
+// AgentWorks' own confinement).
 //
 // shell_tool and unified_exec (the command-running tools) are re-enabled only
 // when the nativeshell escape hatch is on (PLAT-491): by default the CLI's
 // built-in shell stays off in Full mode and shell work goes through the bridge.
 func codexNativeEnabledFeatures() map[string]bool {
-	enabled := map[string]bool{"multi_agent": true}
+	enabled := map[string]bool{
+		"multi_agent":      true,
+		"image_generation": true,
+	}
 	if nativeshell.Enabled() {
 		enabled["shell_tool"] = true
 		enabled["unified_exec"] = true
@@ -120,8 +125,8 @@ func codexNativeEnabledFeatures() map[string]bool {
 	return enabled
 }
 
-// CodexNativeDisabledFeatures is codexBridgeOnlyDisabledFeatures minus the
-// shell and multi_agent.
+// CodexNativeDisabledFeatures is codexBridgeOnlyDisabledFeatures minus
+// multi_agent, image_generation, and (when enabled) the shell.
 func CodexNativeDisabledFeatures() []string {
 	enabled := codexNativeEnabledFeatures()
 	out := make([]string, 0, len(codexBridgeOnlyDisabledFeatures))
@@ -133,8 +138,8 @@ func CodexNativeDisabledFeatures() []string {
 	return out
 }
 
-// WithNativeTools disables every Codex native feature except subagents (and
-// the shell when nativeshell.Enabled()).
+// WithNativeTools disables every Codex native feature except subagents,
+// image_generation (and the shell when nativeshell.Enabled()).
 func WithNativeTools() llmtypes.CallOption {
 	return WithDisableFeatures(strings.Join(CodexNativeDisabledFeatures(), ","))
 }

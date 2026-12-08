@@ -249,12 +249,12 @@ func TestCodexNativeToolsShellFeaturesFollowSwitch(t *testing.T) {
 	}
 	t.Setenv(nativeshell.EnvVar, "off")
 	off := CodexNativeDisabledFeatures()
-	if !has(off, "shell_tool") || !has(off, "unified_exec") || has(off, "multi_agent") {
+	if !has(off, "shell_tool") || !has(off, "unified_exec") || has(off, "multi_agent") || has(off, "image_generation") {
 		t.Fatalf("default: %v", off)
 	}
 	t.Setenv(nativeshell.EnvVar, "on")
 	on := CodexNativeDisabledFeatures()
-	if has(on, "shell_tool") || has(on, "unified_exec") {
+	if has(on, "shell_tool") || has(on, "unified_exec") || has(on, "image_generation") {
 		t.Fatalf("escape hatch on: %v", on)
 	}
 }

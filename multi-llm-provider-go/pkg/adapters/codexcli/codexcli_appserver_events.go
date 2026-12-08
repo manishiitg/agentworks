@@ -20,6 +20,7 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 	var questions nativeinput.Requests
 	defer questions.Close()
 	var fileChanges codexFileChanges
+	imagePromoter := newCodexGeneratedImagePromoter(ctx, s.owner, thread, turn)
 	completed := false
 	defer func() {
 		if err != nil || !completed || response == nil {
@@ -308,6 +309,7 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 					carried = joined()
 					compact = nil
 					turn, followupC, finishedResponse, final = next, nil, nil, ""
+					imagePromoter.resetForNextTurn(next)
 					waitingForGoal = false
 					s.mu.Lock()
 					if s.turnID != next {
@@ -344,7 +346,9 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 					emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeCodingAgentPlan, CodingAgentPlan: plan, Metadata: metadata})
 				}
 			case "item/agentMessage/delta":
-				emitContent(event.ItemID, event.Delta, metadata)
+				if filtered := imagePromoter.filterStreamChunk(event.ItemID, event.Delta); filtered != "" {
+					emitContent(event.ItemID, filtered, metadata)
+				}
 			case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
 				emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeReasoning, Content: event.Delta, Metadata: metadata})
 			case "thread/tokenUsage/updated":
@@ -433,8 +437,12 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 					}
 				}
 				if item.Type == "agentMessage" && msg.Method == "item/completed" {
+					if leftover := imagePromoter.flushStream(item.ID); leftover != "" {
+						emitContent(item.ID, leftover, metadata)
+					}
+					rewrittenText := imagePromoter.rewriteText(item.Text)
 					if item.Phase == "final_answer" || item.Phase == "" {
-						final = item.Text
+						final = rewrittenText
 					}
 					// An async question is shown as its card the moment Codex asks, not only after the turn ends;
 					// its text is the same question, so it is not repeated as a reply.
@@ -447,12 +455,12 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 						})
 					}
 					if !streamed[item.ID] && !card {
-						emitContent(item.ID, item.Text, metadata)
+						emitContent(item.ID, rewrittenText, metadata)
 					}
 					id := blockID(item.ID)
 					if id != "" && !blocksCompleted[id] {
 						blocksCompleted[id] = true
-						emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeAssistantBlock, Content: item.Text, Metadata: map[string]any{llmtypes.AssistantBlockIDMetadataKey: id, llmtypes.AssistantBlockPhaseMetadataKey: "end"}})
+						emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeAssistantBlock, Content: rewrittenText, Metadata: map[string]any{llmtypes.AssistantBlockIDMetadataKey: id, llmtypes.AssistantBlockPhaseMetadataKey: "end"}})
 					}
 				}
 				if item.Type == "userMessage" && !seenUserItems[item.ID] {
@@ -480,8 +488,16 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 					}
 					s.mu.Unlock()
 				}
+				var promotedImage *codexPromotedImage
+				if item.Type == "imageGeneration" && msg.Method == "item/completed" {
+					promotedImage, _ = imagePromoter.handleCompletedItem(event.Item)
+				}
 				tool := codexAppToolItem(event.Item)
 				if tool != nil {
+					if promotedImage != nil && tool.Type == "image_generation" {
+						tool.WorkspacePath = promotedImage.workspacePath
+						tool.SavedPath = promotedImage.savedAbsPath
+					}
 					kind := llmtypes.StreamChunkTypeToolCallStart
 					duration := time.Duration(0)
 					if msg.Method == "item/started" {
@@ -517,6 +533,23 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 				s.mu.Unlock()
 				// Commands still running now outlived their turn (#3131).
 				s.commandTracker().detachTurn(turn)
+				if event.Turn.Status == "completed" {
+					final = imagePromoter.finalizeTurn(final, carried, func(extra string) {
+						if extra == "" {
+							return
+						}
+						imgID := "generated_images:" + turn
+						emitContent(imgID, extra, metadata)
+						if id := blockID(imgID); id != "" && !blocksCompleted[id] {
+							blocksCompleted[id] = true
+							emit(llmtypes.StreamChunk{
+								Type:     llmtypes.StreamChunkTypeAssistantBlock,
+								Content:  strings.TrimLeft(extra, "\n"),
+								Metadata: map[string]any{llmtypes.AssistantBlockIDMetadataKey: id, llmtypes.AssistantBlockPhaseMetadataKey: "end"},
+							})
+						}
+					})
+				}
 				if event.Turn.Status == "completed" && codexGoalActive(s) {
 					finishedResponse = codexAppResponse(s, joined(), usage)
 					followup := time.NewTimer(codexGoalFollowupWait)
@@ -591,13 +624,17 @@ func codexAppToolItem(raw json.RawMessage) *codexExecItem {
 			fields["status"], _ = json.Marshal("completed")
 		}
 	}
-	types := map[string]string{"commandExecution": "command_execution", "mcpToolCall": "mcp_tool_call", "webSearch": "web_search", "fileChange": "file_change", "collabAgentToolCall": "collab_tool_call"}
+	types := map[string]string{"commandExecution": "command_execution", "mcpToolCall": "mcp_tool_call", "webSearch": "web_search", "fileChange": "file_change", "collabAgentToolCall": "collab_tool_call", "imageGeneration": "image_generation"}
 	converted, ok := types[kind]
 	if !ok {
 		return nil
 	}
+	if kind == "imageGeneration" {
+		// Never stream raw base64 image bytes in ToolResult chunks.
+		delete(fields, "result")
+	}
 	fields["type"], _ = json.Marshal(converted)
-	for camel, snake := range map[string]string{"aggregatedOutput": "aggregated_output", "exitCode": "exit_code", "receiverThreadIds": "receiver_thread_ids", "senderThreadId": "sender_thread_id", "agentsStates": "agents_states"} {
+	for camel, snake := range map[string]string{"aggregatedOutput": "aggregated_output", "exitCode": "exit_code", "receiverThreadIds": "receiver_thread_ids", "senderThreadId": "sender_thread_id", "agentsStates": "agents_states", "revisedPrompt": "revised_prompt", "savedPath": "saved_path"} {
 		if v, ok := fields[camel]; ok {
 			fields[snake] = v
 		}
