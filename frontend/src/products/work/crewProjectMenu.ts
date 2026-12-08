@@ -27,13 +27,19 @@ export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, i
   const add = (view: WorkWorkspaceView, group: CrewMenuGroup, label: string, icon: LucideIcon, target?: string, subgroup?: string) => {
     if (has(view)) items.push({ id: target ? `${view}:${target}` : view, view, group, label, icon, target, subgroup })
   }
+  const remoteConnId = remoteProjectConnection(projectId)
+  const isSSHProject = isSSHProjectOverride ?? Boolean(
+    remoteConnId && useConnectedWorkStore.getState?.()?.connections?.some(entry => entry.id === remoteConnId && entry.kind === 'ssh'),
+  )
   add('dashboard', 'Build', 'Artifacts', LayoutDashboard)
   add('workflow', 'Build', 'Workflow', Route)
   add('schedules', 'Build', 'Automations', Zap)
   if (!enabledPanels || enabledPanels.has('skills')) add('memory', 'Integrations', 'Skills', Sparkles, 'skills')
   add('files', 'Build', 'Files', Files)
   add('database', 'Build', 'Database', Database)
-  add('browser', 'Use', 'Browser', panels.find(item => item.id === 'browser')?.icon || Laptop)
+  // A project on an SSH machine runs there: it has no browser of its own, can't reach this Mac's
+  // folders, and computer use would drive the machine, not this Mac (#6394), so those rows are left out.
+  if (!isSSHProject) add('browser', 'Use', 'Browser', panels.find(item => item.id === 'browser')?.icon || Laptop)
   add('history', 'Use', 'Chat history', MessageSquareText)
   if (has('mcp')) {
     // Two rows for every Crew (owner, 11 Nov: the one Share row split): Team, the people who work on it with you, and
@@ -41,10 +47,6 @@ export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, i
     add('mcp', 'Share', 'Team', UsersRound, 'team')
     // Remote Control turns on reaching a Mac or SSH machine project from your phone; an online server project is
     // already on the web, so the row shows for local Mac projects and connected SSH machines (#6369).
-    const remoteConnId = remoteProjectConnection(projectId)
-    const isSSHProject = isSSHProjectOverride ?? Boolean(
-      remoteConnId && useConnectedWorkStore.getState?.()?.connections?.some(entry => entry.id === remoteConnId && entry.kind === 'ssh'),
-    )
     const onThisMac = isLocalDeployment() && !remoteConnId
     if (onThisMac || isSSHProject) add('mcp', 'Share', 'Remote Control', Globe, 'online')
     add('mcp', 'Share', 'Artifacts', LayoutDashboard, 'artifacts')
@@ -58,10 +60,10 @@ export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, i
       if (item.id === 'mcp:folders' && isLocalDeployment()) continue
       add('mcp', 'Integrations', item.id === 'mcp:folders' ? 'Folders' : item.label, item.icon, item.id.slice(4), item.subgroup)
     }
-    if (hasDesktopConnections() || isLocalDeployment()) add('mcp', 'Integrations', `Folders on ${desktopLabels().thisComputer}`, Folder, 'mac-folders')
+    if (!isSSHProject && (hasDesktopConnections() || isLocalDeployment())) add('mcp', 'Integrations', `Folders on ${desktopLabels().thisComputer}`, Folder, 'mac-folders')
     add('mcp', 'Integrations', 'Linked projects', Link2, 'linked-projects')
     if (isWorkIntegrationTabEnabled('secrets', enabledPanels)) add('mcp', 'Integrations', 'GitHub', Github, 'github')
-    if (isLocalDeployment()) add('mcp', 'Integrations', 'Computer use', MonitorCog, 'computer-use')
+    if (isLocalDeployment() && !isSSHProject) add('mcp', 'Integrations', 'Computer use', MonitorCog, 'computer-use')
     if (!enabledPanels || enabledPanels.has('bots')) add('mcp', 'Integrations', 'My Slack account', MessageSquareText, 'slack-account')
   }
   add('identity', 'Setup', 'Instructions & identity', Settings, 'general')
