@@ -2612,7 +2612,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       setTimeout(() => textareaRef.current?.setSelectionRange(replacement.caret, replacement.caret), 0)
     }
 
-    setTimeout(() => textareaRef.current?.focus(), 0)
+    if (cmd?.command !== 'btw' || beforeSlash.trim()) {
+      setTimeout(() => textareaRef.current?.focus(), 0)
+    }
   }, [ tabSessionId, inputText, activeTabId, addToast, clearInputState, writeComposerText, applyWorkflowCommandRequirements, buildCommandContext, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, closeComposerPickers, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativeSkillCatalog.catalog.skills, setTabConfig])
 
   // Command management callbacks

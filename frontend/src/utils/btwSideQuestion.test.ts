@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
+const mockState = vi.hoisted(() => ({ chatTabs: {} as Record<string, unknown>, addToast: vi.fn() }))
 vi.mock('../services/api', () => ({ default: {}, agentApi: {} }))
-vi.mock('../stores/useChatStore', () => ({ useChatStore: { getState: () => ({ chatTabs: {}, addToast: () => {} }) } }))
+vi.mock('../stores/useChatStore', () => ({ useChatStore: { getState: () => mockState } }))
 vi.mock('./forkChatTab', () => ({ forkChatTab: async () => true }))
-import { btwChatNote, btwView, mergeBtwItems, showBtwHistory, useBtwStore, type BtwItem, type ServerBtwItem } from './btwSideQuestion'
+import { btwChatNote, btwView, mergeBtwItems, openBtwCompose, showBtwHistory, useBtwStore, type BtwItem, type ServerBtwItem } from './btwSideQuestion'
 
 describe('/btw side questions', () => {
   // #5351: the panel stayed on "Answering…" after the copy finished, and a reload lost the question. The server now
@@ -26,5 +27,20 @@ describe('/btw side questions', () => {
     useBtwStore.setState({ byTab: { 'tab-a': { items: [{ id: 'x', question: 'q', status: 'done', answer: 'a', at: 1 }], open: null } } })
     expect(showBtwHistory('tab-a')).toBe(true)
     expect(btwView(useBtwStore.getState().byTab['tab-a'])?.kind).toBe('history')
+  })
+
+  it('opens the quick compose view only for a started writable project chat', () => {
+    mockState.addToast.mockReset()
+    mockState.chatTabs = {
+      unstarted: { sessionId: '', metadata: { agentProfileId: 'work', agentProfileConversationKey: 'k1' } },
+      readonly: { sessionId: 's2', metadata: { agentProfileId: 'work', agentProfileConversationKey: 'k2', isViewOnly: true } },
+      ready: { sessionId: 's3', metadata: { agentProfileId: 'work', agentProfileConversationKey: 'k3' } },
+    }
+    expect(openBtwCompose('unstarted')).toBe(false)
+    expect(mockState.addToast).toHaveBeenCalledWith('Send a message first to start this chat.', 'info')
+    expect(openBtwCompose('readonly')).toBe(false)
+    expect(mockState.addToast).toHaveBeenCalledWith('Open one of your own project chats to ask a side question.', 'info')
+    expect(openBtwCompose('ready')).toBe(true)
+    expect(btwView(useBtwStore.getState().byTab.ready)).toEqual({ kind: 'compose', items: [] })
   })
 })

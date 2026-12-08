@@ -23,12 +23,13 @@ export interface BtwItem {
   name?: string
 }
 export interface BtwTab { items: BtwItem[]; open: string | null }
-type BtwView = { kind: 'item'; item: BtwItem } | { kind: 'history'; items: BtwItem[] } | null
+export type BtwView = { kind: 'item'; item: BtwItem } | { kind: 'history'; items: BtwItem[] } | { kind: 'compose'; items: BtwItem[] } | null
 
 export const useBtwStore = create<{ byTab: Record<string, BtwTab> }>(() => ({ byTab: {} }))
 
 const EMPTY: BtwTab = { items: [], open: null }
 const HISTORY = 'history'
+const COMPOSE = 'compose'
 const MAX_KEPT = 20
 
 function updateTab(tabId: string, change: (tab: BtwTab) => BtwTab) {
@@ -41,6 +42,7 @@ function updateItem(tabId: string, id: string, change: Partial<BtwItem>) {
 export function btwView(tab: BtwTab | undefined): BtwView {
   if (!tab?.open) return null
   if (tab.open === HISTORY) return { kind: 'history', items: tab.items }
+  if (tab.open === COMPOSE) return { kind: 'compose', items: tab.items }
   const item = tab.items.find(entry => entry.id === tab.open)
   return item ? { kind: 'item', item } : null
 }
@@ -57,6 +59,17 @@ export function showBtwHistory(tabId: string): boolean {
   const tab = useBtwStore.getState().byTab[tabId]
   if (!tab?.items.length) return false
   updateTab(tabId, current => ({ ...current, open: HISTORY }))
+  return true
+}
+/** Opens the quick side-question input above the composer (Cmd+; / Ctrl+; or /btw alone). */
+export function openBtwCompose(tabId: string): boolean {
+  const tab = useChatStore.getState().chatTabs[tabId]
+  const reason = !tab?.sessionId ? 'Send a message first to start this chat.' : btwUnavailableReason(tabId)
+  if (reason) {
+    useChatStore.getState().addToast(reason, 'info')
+    return false
+  }
+  updateTab(tabId, current => ({ ...current, open: COMPOSE }))
   return true
 }
 

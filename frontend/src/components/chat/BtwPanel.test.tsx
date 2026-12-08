@@ -1,11 +1,40 @@
 // @vitest-environment happy-dom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { BtwPanel } from './BtwPanel'
+import { useChatStore } from '../../stores/useChatStore'
 import { useBtwStore } from '../../utils/btwSideQuestion'
+import api from '../../services/api'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+function setReadyTab(tabId = 'tab') {
+  useChatStore.setState({
+    activeTabId: tabId,
+    chatTabs: {
+      [tabId]: {
+        tabId,
+        sessionId: 'sess-1',
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileConversationKey: 'conv-key-1',
+          agentProfileTabCanWrite: true,
+        },
+      } as never,
+    },
+  })
+}
+
+beforeEach(() => {
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { items: [] } } as never)
+  useBtwStore.setState({ byTab: {} })
+  useChatStore.setState({ activeTabId: null, chatTabs: {} })
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 // One Esc in the message box stopped the main chat's turn and left the /btw panel open: the panel must take it first.
 it('Esc closes the /btw panel before the message box sees it', async () => {
@@ -23,6 +52,98 @@ it('Esc closes the /btw panel before the message box sees it', async () => {
   // The panel is closed, so the next Esc reaches the message box (and stops the turn there).
   await act(async () => { composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
   expect(composerEsc).toHaveBeenCalledTimes(1)
+  await act(async () => root.unmount())
+  host.remove()
+})
+
+it('Cmd+; opens quick input, focuses it without touching the main composer draft, submits via /btw fork, and toggles closed', async () => {
+  setReadyTab('tab')
+  const postSpy = vi.spyOn(api, 'post').mockResolvedValue({
+    data: { conversation_key: 'conv-key-1::btw-1', session_id: 'btw-sess-1', name: 'btw: quick check' },
+  } as never)
+
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => root.render(<><BtwPanel tabId="tab" onAddToChat={async () => true} /><textarea data-testid="composer" defaultValue="unsent main draft" /></>))
+
+  const composer = host.querySelector('[data-testid="composer"]') as HTMLTextAreaElement
+  composer.focus()
+
+  // Cmd+; opens quick input and focuses it without altering main composer draft.
+  await act(async () => {
+    composer.dispatchEvent(new KeyboardEvent('keydown', { key: ';', metaKey: true, bubbles: true }))
+  })
+  const input = host.querySelector('[data-testid="btw-input"]') as HTMLInputElement
+  expect(input).not.toBeNull()
+  expect(document.activeElement).toBe(input)
+  expect(composer.value).toBe('unsent main draft')
+
+  // Pressing Cmd+; while focused toggles it closed.
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: ';', metaKey: true, bubbles: true }))
+  })
+  expect(host.querySelector('[data-testid="btw-compose"]')).toBeNull()
+
+  // Reopen with Ctrl+;, submit a question, and verify fork API is called while main draft stays untouched.
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: ';', ctrlKey: true, bubbles: true }))
+  })
+  const inputAgain = host.querySelector('[data-testid="btw-input"]') as HTMLInputElement
+  expect(inputAgain).not.toBeNull()
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  await act(async () => {
+    setter?.call(inputAgain, 'is this safe?')
+    inputAgain.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const form = inputAgain.closest('form') as HTMLFormElement
+  await act(async () => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  expect(postSpy).toHaveBeenCalledWith('/api/agent-profiles/work/conversation/fork', {
+    conversation_key: 'conv-key-1',
+    side_question: 'is this safe?',
+  })
+  expect(composer.value).toBe('unsent main draft')
+
+  await act(async () => root.unmount())
+  host.remove()
+})
+
+it('ignores Cmd+; inside dialogs and supports Ask another from an answered side question', async () => {
+  setReadyTab('tab')
+  useBtwStore.setState({
+    byTab: {
+      tab: {
+        items: [{ id: 'q1', question: 'First?', status: 'done', answer: 'Yes.', at: Date.now() }],
+        open: 'q1',
+      },
+    },
+  })
+
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => root.render(
+    <>
+      <BtwPanel tabId="tab" onAddToChat={async () => true} />
+      <div role="dialog"><input data-testid="dialog-input" /></div>
+    </>,
+  ))
+
+  const dialogInput = host.querySelector('[data-testid="dialog-input"]') as HTMLInputElement
+  await act(async () => {
+    dialogInput.dispatchEvent(new KeyboardEvent('keydown', { key: ';', metaKey: true, bubbles: true }))
+  })
+  expect(host.querySelector('[data-testid="btw-compose"]')).toBeNull()
+  expect(host.querySelector('[data-testid="btw-panel"]')).not.toBeNull()
+
+  const askAnother = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent === 'Ask another')
+  expect(askAnother).not.toBeUndefined()
+  await act(async () => { askAnother?.click() })
+  expect(host.querySelector('[data-testid="btw-compose"]')).not.toBeNull()
+  expect(host.textContent).toContain('First?')
+
   await act(async () => root.unmount())
   host.remove()
 })

@@ -50,7 +50,7 @@ export function ComposerSendKeys({ busy, separated = true }: { busy: boolean; se
     ['@', 'add a file'],
     [mac ? '⌘← →' : 'Ctrl+← →', 'switch agent'],
     [mac ? '⌘K' : 'Ctrl+K', 'search everything'],
-    ...(limit ? [[mac ? '⌥↵' : 'Alt+↵', 'send with a limit'] as [string, string]] : []),
+    ...(limit ? [[mac ? '⌘;' : 'Ctrl+;', 'side question (/btw)'] as [string, string], [mac ? '⌥↵' : 'Alt+↵', 'send with a limit'] as [string, string]] : []),
   ]
   return <p data-testid="composer-send-keys" className={`flex flex-wrap gap-x-3 gap-y-1 px-2.5 text-xs text-muted-foreground max-md:hidden ${separated ? 'mt-1.5 border-t border-border pb-0.5 pt-2' : 'pb-2'}`}>
     {keys.map(([key, label]) => <span key={key} className="whitespace-nowrap"><kbd className="font-mono text-foreground/80">{key}</kbd> {label}</span>)}

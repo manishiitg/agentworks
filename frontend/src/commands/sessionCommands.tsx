@@ -1,6 +1,6 @@
 import { Gauge, GitFork, Layers, ListChecks, MessageCircleQuestion, Sparkles } from 'lucide-react'
 import { forkChatTab } from '../utils/forkChatTab'
-import { askBtw, btwUnavailableReason, showBtwHistory } from '../utils/btwSideQuestion'
+import { askBtw, btwUnavailableReason, openBtwCompose } from '../utils/btwSideQuestion'
 import { openLimitsPanel } from '../utils/chatLimitsPanel'
 import { openReviewPicker, reviewUnavailableReason } from '../utils/secondOpinionReview'
 import { useChatStore } from '../stores/useChatStore'
@@ -46,9 +46,8 @@ export const sessionCommands: CommandDefinition[] = [{
       void askBtw(ctx.activeTabId, question)
       return
     }
-    // /btw alone lists earlier side questions and leaves "/btw " in the box to type the next one.
-    showBtwHistory(ctx.activeTabId)
-    ctx.setInputText('/btw ')
+    // /btw alone opens the quick side-question input (with earlier side questions below if any).
+    openBtwCompose(ctx.activeTabId)
   },
 }, {
   // Plan first (#5584): listed only where the chat's program has plan mode. "/plan <task>" never reaches here; it is
