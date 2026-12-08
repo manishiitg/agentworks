@@ -2275,7 +2275,7 @@ app.whenReady().then(async () => {
 
   // Packaged installs/updates install/overwrite the bundled CLI on all OSes
   // without blocking app startup; macOS also prepares Claude/Codex hooks.
-  // Source development never modifies the person's CLI or provider configuration.
+  // Source development leaves this to ./run_agentworks (scripts/dev-install-cli.sh).
   if (app.isPackaged) {
     try {
       const {

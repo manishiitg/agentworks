@@ -129,7 +129,7 @@ git checkout main
 ./run_agentworks
 ```
 
-`./run_agentworks` starts the agent API, workspace API, frontend, and Electron shell. No `.env` is needed for a local run; the launcher creates `agent_go/.env` with a persistent `AUTH_SECRET`. Don't copy `agent_go/env.example` for local use, since it is for managed deployments. An explicit `MULTI_USER_MODE` in your environment or `agent_go/.env` is preserved; otherwise it defaults to `false`. This is a local development launcher, not a hosted-server setup; use the [rootless deployment guide](deploy/README.md) for a Linux server.
+`./run_agentworks` starts the agent API, workspace API, frontend, and Electron shell. Like the packaged Mac app, it also keeps the `agentworks` command at `~/.local/bin/agentworks` on your checkout's commit (rebuilt only when the commit changes) and sets up the Claude Code and Codex hooks; it leaves alone any other `agentworks` you installed, and a failed build never stops the app. No `.env` is needed for a local run; the launcher creates `agent_go/.env` with a persistent `AUTH_SECRET`. Don't copy `agent_go/env.example` for local use, since it is for managed deployments. An explicit `MULTI_USER_MODE` in your environment or `agent_go/.env` is preserved; otherwise it defaults to `false`. This is a local development launcher, not a hosted-server setup; use the [rootless deployment guide](deploy/README.md) for a Linux server.
 
 | Service | Default URL |
 | --- | --- |
