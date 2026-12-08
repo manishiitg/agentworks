@@ -79,6 +79,15 @@ func TestDesktopAppRecipientRequiresCurrentOwnedConversation(t *testing.T) {
 	if _, err := desktopAppAgentRecipient(ctx, "owner", replacement); err == nil {
 		t.Fatal("deleted recipient admitted")
 	}
+	// #6283: a request asked by a removed app chat can never be answered, so it must not wake its recipient on restart.
+	removed := hostedBridgeBinding{Profile: crewProfileID, Project: record.ResourceID, Chat: record.ConversationKey}
+	open := withoutRemovedAskers(ctx, "session-recipient", []openAgentTask{
+		{Inbox: "inbox-a", Message: "msg-removed", Asker: agentMessageEndpoint{UserID: "owner", Hosted: &removed}},
+		{Inbox: "inbox-b", Message: "msg-kept", Asker: agentMessageEndpoint{UserID: "owner"}},
+	})
+	if len(open) != 1 || open[0].Message != "msg-kept" {
+		t.Fatalf("removed asker still wakes the chat: %+v", open)
+	}
 	after, err := store.loadDocument(ctx, path)
 	if err != nil || len(after.Entries) != 0 {
 		t.Fatalf("recipient lookup recreated a chat: %v", err)
