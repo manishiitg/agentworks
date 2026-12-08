@@ -84,11 +84,12 @@ type session struct {
 	// carries the chat's recovered context ahead of the person's message (T3 Code #44172).
 	lostResume string
 	// commands are the slash commands the agent advertised for its session (available_commands_update).
-	commands      []string
-	commandsKnown bool
-	caps          agentCapabilities
-	authMethods   []string
-	outcome       Outcome
+	commands           []string
+	commandsKnown      bool
+	caps               agentCapabilities
+	authMethods        []string
+	outcome            Outcome
+	generatedImageRoot string
 	// steersWithPrompt: this agent's release takes a prompt sent mid-turn as a message into the running turn.
 	steersWithPrompt bool
 	// planning: this turn runs in plan mode, so the agent's changing tools are refused until the plan is approved.

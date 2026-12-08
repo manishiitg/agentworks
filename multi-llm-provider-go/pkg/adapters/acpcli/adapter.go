@@ -257,6 +257,7 @@ func launch(ctx context.Context, agent Agent, opts *llmtypes.CallOptions, owner,
 		s.questionPrefix = spec.QuestionIDPrefix
 		s.preApproved = spec.PreApproved
 		s.outcome = spec.Outcome
+		s.generatedImageRoot = spec.GeneratedImageRoot
 		if spec.NoSessionMCP {
 			servers = []mcpServer{}
 		}
