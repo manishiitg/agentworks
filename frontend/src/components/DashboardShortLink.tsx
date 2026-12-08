@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
 import api from '../services/api'
+import { useMobileViewport } from '../hooks/useMobileViewport'
+import { openAppPage } from '../utils/appNavigation'
 import { ReportPage } from '../pages/ReportPage'
 
 type Resolved = { root: string; document_path: string }
@@ -9,6 +12,7 @@ type Resolved = { root: string; document_path: string }
  * app's normal report page. The address bar stays on /d/<code>, so what people
  * copy from it is the same share link. */
 export function DashboardShortLink({ code }: { code: string }) {
+  const phone = useMobileViewport()
   const [resolved, setResolved] = useState<Resolved | null>(null)
   const [removed, setRemoved] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -35,7 +39,26 @@ export function DashboardShortLink({ code }: { code: string }) {
     return () => { cancelled = true }
   }, [code])
   if (resolved) return <ReportPage workspace={resolved.root} documentPath={resolved.document_path} />
-  return failed
-    ? <div role="alert" className="grid min-h-screen place-items-center p-6 text-center text-sm">{removed ? 'This dashboard was removed. Ask the person who shared it.' : 'This link does not open a dashboard you can use. It may have been removed, or you may need access.'}</div>
-    : <div role="status" className="grid min-h-screen place-items-center text-sm">Opening dashboard…</div>
+  const goBackMobile = () => {
+    if (window.history.length > 1) {
+      window.history.back()
+      return
+    }
+    openAppPage('/')
+  }
+  return (
+    <div className="flex min-h-[100dvh] flex-col bg-background text-foreground">
+      {phone && (
+        <nav aria-label="Dashboard navigation" className="flex min-h-11 shrink-0 items-center border-b border-border bg-card/95 px-3 pt-[env(safe-area-inset-top)]">
+          <button type="button" data-testid="mobile-report-back" onClick={goBackMobile} className="inline-flex min-h-9 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Back
+          </button>
+        </nav>
+      )}
+      {failed
+        ? <div role="alert" className="grid flex-1 place-items-center p-6 text-center text-sm">{removed ? 'This dashboard was removed. Ask the person who shared it.' : 'This link does not open a dashboard you can use. It may have been removed, or you may need access.'}</div>
+        : <div role="status" className="grid flex-1 place-items-center text-sm">Opening dashboard…</div>}
+    </div>
+  )
 }
