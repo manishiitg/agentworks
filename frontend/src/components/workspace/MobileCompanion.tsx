@@ -35,7 +35,7 @@ import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { useCrewAgentsStore } from '../chat/AgentCard'
 import { useProductNavigationToolbarStore } from '../../stores/useProductNavigationToolbarStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
-import { activateTab } from '../../utils/activateTab'
+import { openAgentTab } from '../../utils/openAgentTab'
 import { isProductProjectSession, isVisibleActivitySession } from '../../utils/activitySessions'
 import { isWorkProductSession, openGlobalActivitySession, openGlobalTab } from '../../utils/globalProductNavigation'
 import { runtimeNeedsUserInput, sessionRuntimeStatus } from '../../utils/runtimeActivity'
@@ -56,7 +56,6 @@ import {
   MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT,
   mobileCompanionTabFromSearch,
   mobileSessionProjectId,
-  mobileTabProjectId,
   promoteUnreadNeeds,
   type MobileCompanionTab,
   type RecentlyFinishedItem,
@@ -329,14 +328,23 @@ export function MobileCompanion({
     }
   }, [])
 
-  // Sync URL ?mobile_tab= changes (e.g. tapping a Web Push notification while app is open).
+  // Sync URL ?mobile_tab= changes (e.g. tapping a Web Push notification while app is open)
+  // and switch to Chat whenever an agent chat is explicitly opened from any drawer or tray.
   useEffect(() => {
     const syncFromUrl = () => {
       const requested = mobileCompanionTabFromSearch(window.location.search)
       if (requested) setTab(requested)
     }
+    const onOpenAgentChat = () => {
+      setTab('chat')
+      setSwitcherOpen(false)
+    }
     window.addEventListener('popstate', syncFromUrl)
-    return () => window.removeEventListener('popstate', syncFromUrl)
+    window.addEventListener('agentworks:open-agent-chat', onOpenAgentChat)
+    return () => {
+      window.removeEventListener('popstate', syncFromUrl)
+      window.removeEventListener('agentworks:open-agent-chat', onOpenAgentChat)
+    }
   }, [])
 
   // Store subscriptions.
@@ -761,33 +769,49 @@ export function MobileCompanion({
   const currentAgentName = currentTab?.name?.trim() || agentRoster.find(a => a.isCurrent)?.name || 'Chat'
   const currentAgentStatus = agentRoster.find(a => a.isCurrent)?.status || (currentTab?.isStreaming ? 'running' : 'idle')
 
-  // Open a tab or session in Chat view (switches projects automatically when needed).
+  // Open a tab or session in Chat view (routes through openAgentTab so ?agent= updates before activation
+  // and WorkSurface never snaps back to the previously opened chat).
   const openAgentInChat = useCallback(
-    async (opts: { tabId?: string; session?: ActiveSessionInfo }) => {
-      if (opts.tabId && chatTabs[opts.tabId]) {
-        const targetProjectId = mobileTabProjectId(chatTabs[opts.tabId])
-        if (targetProjectId && targetProjectId !== projectId) {
-          openGlobalTab(opts.tabId)
+    async (opts: { tabId?: string; sessionId?: string; session?: ActiveSessionInfo }) => {
+      const liveTabs = useChatStore.getState().chatTabs
+      const targetSessionId = opts.sessionId || opts.session?.session_id
+      const directTab = opts.tabId ? liveTabs[opts.tabId] : undefined
+      const matchedTab =
+        directTab ||
+        (targetSessionId
+          ? Object.values(liveTabs).find(t => t.sessionId === targetSessionId && !t.metadata?.isViewOnly) ||
+            Object.values(liveTabs).find(t => t.sessionId === targetSessionId)
+          : undefined)
+      if (matchedTab) {
+        if (matchedTab.metadata?.agentProfileId === 'work') {
+          openAgentTab(matchedTab.tabId)
         } else {
-          activateTab(opts.tabId)
+          openGlobalTab(matchedTab.tabId)
         }
         setTab('chat')
         setSwitcherOpen(false)
         return
       }
-      if (opts.session) {
-        await openGlobalActivitySession(opts.session)
+      const session =
+        opts.session ||
+        (targetSessionId ? activeSessionsCache.find(s => s.session_id === targetSessionId) : undefined)
+      if (session) {
+        await openGlobalActivitySession(session)
         setTab('chat')
         setSwitcherOpen(false)
+        return
       }
+      console.info(
+        `[MOBILE] event=open_chat_skipped reason=no_tab_or_session tab=${opts.tabId || 'none'} session=${targetSessionId || 'none'}`,
+      )
     },
-    [chatTabs, projectId],
+    [activeSessionsCache],
   )
 
   const handleOpenRecentFinished = useCallback(
     async (item: RecentlyFinishedItem) => {
       markFinishedRead(item.sessionId, item.finishedAtMs)
-      await openAgentInChat({ tabId: item.tabId, session: item.session })
+      await openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })
     },
     [markFinishedRead, openAgentInChat],
   )
@@ -839,12 +863,7 @@ export function MobileCompanion({
     try {
       setDismissedChoices(prev => new Set(prev).add(item.eventId))
       markFinishedRead(item.sessionId, Date.now())
-      if (item.projectId && item.projectId !== projectId) {
-        openGlobalTab(item.tabId)
-      } else {
-        activateTab(item.tabId)
-      }
-      setTab('chat')
+      await openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })
       await sendWorkspacePaneMessageToChat({ tabId: item.tabId, message: optionText })
       setHandled(prev => [
         {
@@ -907,7 +926,7 @@ export function MobileCompanion({
   const handleOpenUnreadInChat = useCallback(
     async (item: Extract<UnifiedNeedItem, { kind: 'unread' }>) => {
       markFinishedRead(item.sessionId, item.finishedAtMs)
-      await openAgentInChat({ tabId: item.tabId, session: item.session })
+      await openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })
     },
     [markFinishedRead, openAgentInChat],
   )
@@ -1175,7 +1194,7 @@ export function MobileCompanion({
                             })}
                             <button
                               type="button"
-                              onClick={() => void openAgentInChat({ tabId: item.tabId })}
+                              onClick={() => void openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })}
                               className="ml-auto text-xs font-medium text-muted-foreground hover:text-foreground"
                             >
                               Open chat
@@ -1234,7 +1253,7 @@ export function MobileCompanion({
                         <div className="flex justify-end border-t border-border bg-muted/20 px-3.5 py-2.5">
                           <button
                             type="button"
-                            onClick={() => void openAgentInChat({ tabId: item.tabId, session: item.session })}
+                            onClick={() => void openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })}
                             className="min-h-9 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
                           >
                             Open chat
@@ -1305,7 +1324,7 @@ export function MobileCompanion({
                             ))}
                             <button
                               type="button"
-                              onClick={() => void openAgentInChat({ tabId: item.tabId })}
+                              onClick={() => void openAgentInChat({ tabId: item.tabId, sessionId: item.sessionId, session: item.session })}
                               className="ml-auto text-xs font-medium text-muted-foreground hover:text-foreground"
                             >
                               Open chat
@@ -1432,7 +1451,7 @@ export function MobileCompanion({
                     <div key={row.key} className="flex items-center gap-2.5 px-3 py-2.5">
                       <button
                         type="button"
-                        onClick={() => void openAgentInChat({ tabId: row.tab?.tabId, session: row.session })}
+                        onClick={() => void openAgentInChat({ tabId: row.tab?.tabId, sessionId: row.tab?.sessionId || row.session?.session_id, session: row.session })}
                         className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                       >
                         <span
@@ -1652,7 +1671,7 @@ export function MobileCompanion({
               <button
                 key={row.key}
                 type="button"
-                onClick={() => void openAgentInChat({ tabId: row.tab?.tabId, session: row.session })}
+                onClick={() => void openAgentInChat({ tabId: row.tab?.tabId, sessionId: row.tab?.sessionId || row.session?.session_id, session: row.session })}
                 className={`flex w-full items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-muted/60 ${
                   row.isCurrent ? 'bg-primary/5' : ''
                 }`}

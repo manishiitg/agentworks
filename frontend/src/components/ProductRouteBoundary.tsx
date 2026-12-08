@@ -19,6 +19,7 @@ import { installWorkspaceStateFlush, queueWorkspaceState } from '../hooks/useWor
 import { restoreWorkspaceChat } from '../utils/restoreWorkspaceChat'
 import { workConversationKey } from '../utils/workConversationKey'
 import { hasQueuedTeammateAgent, retargetQueuedTeammateAgent } from '../products/work/queuedTeammateAgent'
+import { hasQueuedWorkSession } from '../products/work/queuedWorkSession'
 import { unregisterRemoteProject } from '../utils/remoteSessions'
 const ChatMessagePage = lazy(() => import('./chat/ChatMessagePage').then(module => ({ default: module.ChatMessagePage })))
 
@@ -175,7 +176,7 @@ export function ProductRouteBoundary({ children, account, allowedProducts }: { c
         if (controller.signal.aborted) return
         activate()
         markViewSwitchAdmitted()
-        if (saved && !destination.agent && !hasQueuedTeammateAgent(destination.id)) {
+        if (saved && !destination.agent && !hasQueuedTeammateAgent(destination.id) && !hasQueuedWorkSession(destination.id)) {
           await restoreWorkspaceChat(saved, controller.signal).catch(() => {
             if (!controller.signal.aborted) useWorkspaceReturnStore.setState({ note: 'Your workspace opened, but its saved chat could not be restored.' })
           })

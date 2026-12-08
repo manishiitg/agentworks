@@ -55,6 +55,7 @@ export type UnifiedNeedItem =
       prompt: CodingAgentQuestionPrompt
       stepStat: StepUsageBadge | null
       turnContext: TurnContextPreview
+      session?: ActiveSessionInfo
     }
   | {
       id: string
@@ -83,6 +84,7 @@ export type UnifiedNeedItem =
       steps: NextSteps
       stepStat: StepUsageBadge | null
       turnContext: TurnContextPreview
+      session?: ActiveSessionInfo
     }
   | {
       id: string
@@ -485,6 +487,7 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
           prompt: pending,
           stepStat,
           turnContext: extractTurnContext(events, session),
+          session,
         })
         continue
       }
@@ -508,6 +511,7 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
           steps,
           stepStat,
           turnContext: extractTurnContext(events, session, nextEvent.id),
+          session,
         })
       }
     }
