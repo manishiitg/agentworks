@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { Loader2, X } from 'lucide-react'
 import { MarkdownRenderer } from '../ui/MarkdownRenderer'
 import { useChatStore } from '../../stores/useChatStore'
-import { btwChatNote, dismissBtw, keepBtwAsTab, openBtwItem, syncBtw, useBtwStore, useBtwView, type BtwItem } from '../../utils/btwSideQuestion'
+import { askBtw, btwChatNote, btwView, dismissBtw, keepBtwAsTab, openBtwCompose, openBtwItem, syncBtw, useBtwStore, useBtwView, type BtwItem } from '../../utils/btwSideQuestion'
 
 const POLL_MS = 1500
+const isMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
 
 // The /btw side-question panel above the message box (approved mockup, 27 Nov). It follows the hidden copy that
 // answers the question; the chat underneath keeps working and never sees it.
@@ -12,6 +13,7 @@ export const BtwPanel: React.FC<{ tabId: string; onAddToChat: (text: string) => 
   const view = useBtwView(tabId)
   const sourceKey = useChatStore(state => state.chatTabs[tabId]?.metadata?.agentProfileConversationKey)
   const answering = useBtwStore(state => (state.byTab[tabId]?.items ?? []).some(item => item.status === 'answering'))
+  const composeInputRef = useRef<HTMLInputElement | null>(null)
 
   // After a reload the side questions come back from the server; one still being answered opens again.
   useEffect(() => {
@@ -43,6 +45,32 @@ export const BtwPanel: React.FC<{ tabId: string; onAddToChat: (text: string) => 
     return () => { stopped = true; if (timer) clearTimeout(timer) }
   }, [tabId, answering])
 
+  // Cmd+; / Ctrl+; opens or toggles the quick side-question input without disturbing any main composer draft.
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return
+      if (!(event.metaKey || event.ctrlKey) || event.key !== ';') return
+      if ((event.target as HTMLElement | null)?.closest?.('[role="dialog"], [role="alertdialog"]')) return
+      const active = useChatStore.getState().activeTabId
+      if (active && active !== tabId) return
+      event.preventDefault()
+      event.stopPropagation()
+      const current = btwView(useBtwStore.getState().byTab[tabId])
+      if (current?.kind === 'compose') {
+        const input = composeInputRef.current
+        if (input && document.activeElement !== input) {
+          input.focus()
+          return
+        }
+        openBtwItem(tabId, null)
+        return
+      }
+      openBtwCompose(tabId)
+    }
+    window.addEventListener('keydown', onShortcut, true)
+    return () => window.removeEventListener('keydown', onShortcut, true)
+  }, [tabId])
+
   useEffect(() => {
     if (!view) return
     // Esc closes this panel first, before the message box sees it: the message box's Esc stops the main chat's turn,
@@ -61,6 +89,9 @@ export const BtwPanel: React.FC<{ tabId: string; onAddToChat: (text: string) => 
   }, [tabId, view])
 
   if (!view) return null
+  if (view.kind === 'compose') {
+    return <BtwCompose tabId={tabId} items={view.items} inputRef={composeInputRef} />
+  }
   if (view.kind === 'history') {
     return (
       <div data-testid="btw-history" className="mb-2 max-h-[45vh] overflow-y-auto rounded-xl border border-blue-200 bg-blue-50/60 text-sm dark:border-blue-900 dark:bg-blue-950/30">
@@ -78,6 +109,71 @@ export const BtwPanel: React.FC<{ tabId: string; onAddToChat: (text: string) => 
     )
   }
   return <BtwAnswer tabId={tabId} item={view.item} onAddToChat={onAddToChat} />
+}
+
+const BtwCompose: React.FC<{
+  tabId: string
+  items: BtwItem[]
+  inputRef: React.MutableRefObject<HTMLInputElement | null>
+}> = ({ tabId, items, inputRef }) => {
+  const [draft, setDraft] = useState('')
+  const shortcut = isMac() ? '⌘;' : 'Ctrl+;'
+
+  useEffect(() => {
+    inputRef.current?.focus()
+  }, [inputRef])
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault()
+    const text = draft.trim()
+    if (!text) return
+    setDraft('')
+    void askBtw(tabId, text)
+  }
+
+  return (
+    <div data-testid="btw-compose" className="mb-2 flex max-h-[45vh] flex-col rounded-xl border border-blue-200 bg-blue-50/60 shadow-sm dark:border-blue-900 dark:bg-blue-950/30">
+      <div className="flex shrink-0 items-center gap-2 px-3 pb-1 pt-2 text-xs text-blue-700 dark:text-blue-300">
+        <span className="font-semibold">By the way</span>
+        <span className="text-muted-foreground">· side question · doesn&apos;t interrupt the chat</span>
+        <button type="button" aria-label="Close side question" title="Close (Esc)" className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-muted" onClick={() => openBtwItem(tabId, null)}><X className="h-3.5 w-3.5" /></button>
+      </div>
+      <form onSubmit={submit} className="flex shrink-0 items-center gap-1.5 px-3 pb-2 pt-1">
+        <input
+          ref={inputRef}
+          data-testid="btw-input"
+          type="text"
+          value={draft}
+          onChange={event => setDraft(event.target.value)}
+          placeholder="Ask a quick side question…"
+          aria-label="Ask a side question"
+          className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <button
+          type="submit"
+          data-testid="btw-submit"
+          disabled={!draft.trim()}
+          className="shrink-0 rounded-md border border-blue-200 bg-background px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-muted disabled:opacity-50 dark:border-blue-900 dark:text-blue-300"
+        >
+          Ask
+        </button>
+      </form>
+      <div className="flex shrink-0 items-center px-3 pb-2 text-[11px] text-muted-foreground">
+        <span>Enter to ask · Esc to close</span>
+        <span className="ml-auto font-mono">{shortcut}</span>
+      </div>
+      {items.length > 0 && (
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain border-t border-blue-100 dark:border-blue-900">
+          {items.map(item => (
+            <button key={item.id} type="button" onClick={() => openBtwItem(tabId, item.id)} className="flex w-full gap-2 border-b border-blue-100 px-3 py-1.5 text-left text-[13px] last:border-b-0 hover:bg-blue-100/60 dark:border-blue-900 dark:hover:bg-blue-900/30">
+              <span className="min-w-0 flex-1 truncate">{item.question}</span>
+              <span className="shrink-0 text-[11px] text-muted-foreground">{timeLabel(item.at)}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }
 
 const BtwAnswer: React.FC<{ tabId: string; item: BtwItem; onAddToChat: (text: string) => Promise<boolean> }> = ({ tabId, item, onAddToChat }) => {
@@ -104,6 +200,7 @@ const BtwAnswer: React.FC<{ tabId: string; item: BtwItem; onAddToChat: (text: st
           {done && item.conversationKey && <button type="button" disabled={keeping} aria-busy={keeping} className="rounded-md border border-blue-200 bg-background px-2.5 py-0.5 text-xs text-blue-700 hover:bg-muted disabled:opacity-60 dark:border-blue-900 dark:text-blue-300"
             onClick={async () => { setKeeping(true); try { await keepBtwAsTab(tabId, item.id) } finally { setKeeping(false) } }}>{keeping ? 'Opening…' : 'Open as tab'}</button>}
           {done && <button type="button" className="rounded-md border border-border bg-background px-2.5 py-0.5 text-xs hover:bg-muted" onClick={async () => { if (await onAddToChat(btwChatNote(item))) dismissBtw(tabId, item.id) }}>Add to chat</button>}
+          <button type="button" className="rounded-md border border-border bg-background px-2.5 py-0.5 text-xs hover:bg-muted" onClick={() => openBtwCompose(tabId)}>Ask another</button>
           <span className="ml-auto text-[11px] text-muted-foreground">Esc to dismiss</span>
         </div>
       )}
