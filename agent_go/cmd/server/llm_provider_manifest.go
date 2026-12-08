@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os/exec"
 	"path/filepath"
@@ -184,10 +185,18 @@ type codingCLIVersion struct {
 // probeCodingCLIVersions probes installed versions for coding providers in
 // parallel. "unknown" means the probe failed (missing binary, timeout);
 // the page shows RuntimeAvailable=false alongside it.
+// cliVersionWaitBudget is how long the provider list waits for --version
+// probes. The version only drives "update available", so a slow probe (a
+// small box busy self-updating CLIs right after start) must not hold the
+// list: it finishes in the background and fills the cache for the next load.
+var cliVersionWaitBudget = 2 * time.Second
+
 func probeCodingCLIVersions(ctx context.Context, providers []string) map[string]codingCLIVersion {
 	out := make(map[string]codingCLIVersion, len(providers))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
+	// Probes outlive the request when they run past the wait budget.
+	bg := context.WithoutCancel(ctx)
 	for _, provider := range providers {
 		contract, ok := llm.GetCodingAgentProviderContract(llm.Provider(provider), "")
 		if !ok {
@@ -196,9 +205,13 @@ func probeCodingCLIVersions(ctx context.Context, providers []string) map[string]
 		wg.Add(1)
 		go func(provider, floor, binary string) {
 			defer wg.Done()
-			probeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			started := time.Now()
+			probeCtx, cancel := context.WithTimeout(bg, 15*time.Second)
 			defer cancel()
 			version, err := cachedCodingCLIVersion(probeCtx, provider, binary)
+			if took := time.Since(started); took > cliVersionWaitBudget {
+				log.Printf("[CLI_VERSION] event=probe_slow provider=%s duration_ms=%d ok=%t", provider, took.Milliseconds(), err == nil)
+			}
 			result := codingCLIVersion{floor: floor, status: "unknown"}
 			if err == nil {
 				result.installed = version
@@ -209,8 +222,19 @@ func probeCodingCLIVersions(ctx context.Context, providers []string) map[string]
 			mu.Unlock()
 		}(provider, contract.MinCLIVersion, contract.RuntimeBinary)
 	}
-	wg.Wait()
-	return out
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(cliVersionWaitBudget):
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	snapshot := make(map[string]codingCLIVersion, len(out))
+	for provider, result := range out {
+		snapshot[provider] = result
+	}
+	return snapshot
 }
 
 // cliUpdateStatus maps an installed version against the certified floor.
