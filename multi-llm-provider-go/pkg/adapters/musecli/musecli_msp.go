@@ -99,6 +99,11 @@ type museMSPSession struct {
 	steered map[string]time.Time
 	// steers: what the running turn was given; see museMSPMissedSteers.
 	steers []*museMSPSteer
+	// starting: a turn/start is waiting for its reply, so there is no turn id
+	// yet; stopPending: Stop came in then, and the turn is interrupted as soon
+	// as it starts.
+	starting    bool
+	stopPending bool
 }
 
 func (s *museMSPSession) steerReceipt(message string) (MuseDurableAck, error) {
@@ -747,10 +752,16 @@ func (a *MuseCLIAdapter) runMuseMSPTurns(ctx context.Context, s *museMSPSession,
 		if prepErr != nil {
 			return nil, prepErr
 		}
+		s.mu.Lock()
+		s.starting, s.stopPending = true, false
+		s.mu.Unlock()
 		err := s.rpc.call(ctx, "turn/start", nativeParams, &started)
 		finishMuseImageDelivery(owner, nativeParams, err)
 		closeImages()
 		if err != nil {
+			s.mu.Lock()
+			s.starting, s.stopPending = false, false
+			s.mu.Unlock()
 			CloseMuseMSPSession(owner)
 			return nil, err
 		}
@@ -758,13 +769,17 @@ func (a *MuseCLIAdapter) runMuseMSPTurns(ctx context.Context, s *museMSPSession,
 		s.turnID = started.TurnID
 		s.lastForegroundTurnID = started.TurnID
 		delete(s.wake, started.TurnID)
+		stopNow := s.stopPending
+		s.starting, s.stopPending = false, false
 		s.mu.Unlock()
+		if stopNow {
+			// Stop was pressed while the turn was starting.
+			museMSPInterrupt(s, started.TurnID, "stop_while_starting")
+		}
 		if command := s.goalCommand; command != nil {
 			s.goalCommand = nil
 			if err := museMSPGoalCall(ctx, s, command.Action, strings.TrimSpace(command.Objective)); err != nil {
-				interruptCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-				_ = s.rpc.call(interruptCtx, "turn/interrupt", map[string]any{"commandId": museCommandID(), "sessionId": s.sessionID, "turnId": started.TurnID}, nil)
-				cancel()
+				museMSPInterrupt(s, started.TurnID, "goal_call_failed")
 				s.mu.Lock()
 				s.turnID = ""
 				s.mu.Unlock()
@@ -784,9 +799,7 @@ func (a *MuseCLIAdapter) runMuseMSPTurns(ctx context.Context, s *museMSPSession,
 		}
 		s.mu.Unlock()
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			interruptCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			_ = s.rpc.call(interruptCtx, "turn/interrupt", map[string]any{"commandId": museCommandID(), "sessionId": s.sessionID, "turnId": started.TurnID}, nil)
-			cancel()
+			museMSPInterrupt(s, started.TurnID, "turn_canceled")
 		}
 		if err != nil {
 			s.clearSteers()
@@ -812,9 +825,7 @@ func (a *MuseCLIAdapter) runMuseMSPTurns(ctx context.Context, s *museMSPSession,
 				s.mu.Unlock()
 				if goalErr != nil {
 					if errors.Is(goalErr, context.Canceled) || errors.Is(goalErr, context.DeadlineExceeded) {
-						interruptCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-						_ = s.rpc.call(interruptCtx, "turn/interrupt", map[string]any{"commandId": museCommandID(), "sessionId": s.sessionID, "turnId": next}, nil)
-						cancel()
+						museMSPInterrupt(s, next, "goal_turn_canceled")
 					}
 					return goalResponse, goalErr
 				}

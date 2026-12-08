@@ -545,12 +545,40 @@ func InterruptMuseMSP(ctx context.Context, owner string) error {
 		return fmt.Errorf("no Muse serve session for %s", owner)
 	}
 	s.mu.Lock()
-	turnID, sessionID := s.turnID, s.sessionID
+	turnID, sessionID, starting := s.turnID, s.sessionID, s.starting
+	if turnID == "" && starting {
+		s.stopPending = true
+	}
 	s.mu.Unlock()
 	if turnID == "" {
+		reason := "no_turn"
+		if starting {
+			reason = "held_until_started"
+		}
+		log.Printf("[MUSE_MSP] event=interrupt owner=%s native=%s turn= reason=stop result=skipped why=%s", owner, sessionID, reason)
 		return nil
 	}
-	return s.rpc.call(ctx, "turn/interrupt", map[string]any{"commandId": museCommandID(), "sessionId": sessionID, "turnId": turnID}, nil)
+	err := s.rpc.call(ctx, "turn/interrupt", map[string]any{"commandId": museCommandID(), "sessionId": sessionID, "turnId": turnID}, nil)
+	museMSPLogInterrupt(owner, sessionID, turnID, "stop", err)
+	return err
+}
+
+// museMSPInterrupt stops one turn after its Go caller gave up on it, and logs
+// the result (it was silent, so a Stop that did not stop could not be told
+// from one that did).
+func museMSPInterrupt(s *museMSPSession, turnID, reason string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	err := s.rpc.call(ctx, "turn/interrupt", map[string]any{"commandId": museCommandID(), "sessionId": s.sessionID, "turnId": turnID}, nil)
+	museMSPLogInterrupt(s.owner, s.sessionID, turnID, reason, err)
+}
+
+func museMSPLogInterrupt(owner, sessionID, turnID, reason string, err error) {
+	result := "sent"
+	if err != nil {
+		result = "failed error=" + err.Error()
+	}
+	log.Printf("[MUSE_MSP] event=interrupt owner=%s native=%s turn=%s reason=%s result=%s", owner, sessionID, turnID, reason, result)
 }
 
 // MuseMSPSessionActive reports whether a chat runs on `muse serve` now.
