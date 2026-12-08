@@ -70,6 +70,53 @@ func TestBlockedFileInsideAWritableFolderIsHiddenNotAFallback(t *testing.T) {
 	}
 }
 
+// Regression test for #6357: when HiddenPaths contains both a directory (e.g.
+// .agentworks/db) and a file inside it (.agentworks/db/db.sqlite), hiding the
+// directory with a 0000 placeholder used to make Lstat on the child return
+// EACCES and abort the sandbox launcher.
+func TestNestedBlockedDirectoryAndChildIsHiddenWithoutEACCES(t *testing.T) {
+	if _, err := landlockRunnerPath(); err != nil || !landlockNamespacesAvailable() {
+		t.Skip("needs the Landlock launcher with its namespaces (AGENTWORKS_LANDLOCK_RUNNER)")
+	}
+	project := t.TempDir()
+	dbDir := filepath.Join(project, ".agentworks", "db")
+	db := filepath.Join(dbDir, "db.sqlite")
+	if err := os.MkdirAll(dbDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(db, []byte("SECRET-DB-CONTENT"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	iso := &Isolator{
+		ReadPaths:    []string{project},
+		WritePaths:   []string{project},
+		BlockedPaths: []string{db, dbDir},
+		WorkDir:      project,
+		BaseDir:      project,
+	}
+	script := fmt.Sprintf(`cat %q 2>&1; echo; echo ok > %q && echo WROTE_PROJECT`, db, filepath.Join(project, "ok.txt"))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd, cleanup, err := iso.ExecuteIsolated(ctx, "sh", []string{"-c", script})
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if err != nil {
+		t.Fatalf("ExecuteIsolated: %v", err)
+	}
+	out, _ := cmd.CombinedOutput()
+	got := string(out)
+	if strings.Contains(got, "SANDBOX_UNAVAILABLE") {
+		t.Fatalf("launcher failed on nested hidden paths: %s", got)
+	}
+	if strings.Contains(got, "SECRET-DB-CONTENT") {
+		t.Errorf("blocked nested file was readable: %s", got)
+	}
+	if !strings.Contains(got, "WROTE_PROJECT") {
+		t.Errorf("the rest of the project must stay writable: %s", got)
+	}
+}
+
 // A blocked path that contains a granted one cannot be expressed: it is refused, never run under a weaker sandbox.
 func TestBlockedPathContainingAGrantIsRefused(t *testing.T) {
 	root := t.TempDir()

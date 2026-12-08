@@ -352,7 +352,28 @@ func userManagerSockets() []string {
 // the private /tmp and unlinked once mounted, so nothing the command can reach refers to them. A path that vanished
 // since the policy was built is skipped, like a read-only overlay.
 func applyHiddenPaths(paths []string) error {
-	for i, path := range paths {
+	// Sort cleaned paths so parent directories precede descendants, and skip any
+	// path already underneath a directory we just hid with a 0000 placeholder:
+	// calling Lstat on a child inside a 0000 mount fails with EACCES (#6357).
+	ordered := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if cleaned := filepath.Clean(path); cleaned != "" && cleaned != "." {
+			ordered = append(ordered, cleaned)
+		}
+	}
+	sort.Strings(ordered)
+	var hiddenDirs []string
+	for i, path := range ordered {
+		covered := false
+		for _, dir := range hiddenDirs {
+			if path == dir || strings.HasPrefix(path, dir+string(filepath.Separator)) {
+				covered = true
+				break
+			}
+		}
+		if covered {
+			continue
+		}
 		var st unix.Stat_t
 		if err := unix.Lstat(path, &st); err != nil {
 			if errors.Is(err, unix.ENOENT) {
@@ -361,7 +382,8 @@ func applyHiddenPaths(paths []string) error {
 			return fmt.Errorf("hide %s: %w", path, err)
 		}
 		source := filepath.Join("/tmp", fmt.Sprintf(".agentworks-hidden-%d", i))
-		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		isDir := st.Mode&unix.S_IFMT == unix.S_IFDIR
+		if isDir {
 			if err := os.Mkdir(source, 0o000); err != nil {
 				return fmt.Errorf("hide %s: %w", path, err)
 			}
@@ -383,8 +405,9 @@ func applyHiddenPaths(paths []string) error {
 		if err := unix.Mount("", path, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY|keep, ""); err != nil {
 			return fmt.Errorf("hide %s read-only: %w", path, err)
 		}
-		if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+		if isDir {
 			_ = os.Remove(source)
+			hiddenDirs = append(hiddenDirs, path)
 		} else {
 			_ = unix.Unlink(source)
 		}

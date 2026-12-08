@@ -3,6 +3,7 @@ package clisandbox
 import (
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -128,6 +129,18 @@ func mountedBlocks(read, write, blockedRead, blockedWrite []string) (hidden, rea
 			splitRead = append(splitRead, path)
 		}
 	}
+	// Collapse descendants already covered by an ancestor hidden directory: hiding a
+	// directory with a 0000 placeholder already hides every file inside it, and
+	// trying to Lstat a child after hiding its parent fails with EACCES (#6357).
+	sort.Strings(hidden)
+	collapsedHidden := hidden[:0:0]
+	for _, path := range hidden {
+		if !inside(path, collapsedHidden) {
+			collapsedHidden = append(collapsedHidden, path)
+		}
+	}
+	hidden = collapsedHidden
+
 	for _, path := range blockedWrite {
 		if present(path) && inside(path, write) {
 			readOnly = append(readOnly, path)
@@ -135,6 +148,14 @@ func mountedBlocks(read, write, blockedRead, blockedWrite []string) (hidden, rea
 			splitWrite = append(splitWrite, path)
 		}
 	}
+	sort.Strings(readOnly)
+	collapsedReadOnly := readOnly[:0:0]
+	for _, path := range readOnly {
+		if !inside(path, hidden) && !inside(path, collapsedReadOnly) {
+			collapsedReadOnly = append(collapsedReadOnly, path)
+		}
+	}
+	readOnly = collapsedReadOnly
 	// A missing path inside a mounted one needs nothing more: nothing can be
 	// created under a read-only or hidden mount (a Crew's settings/ covers its
 	// records that do not exist yet).

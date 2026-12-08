@@ -62,3 +62,39 @@ func TestSplitAroundBlocked(t *testing.T) {
 		}
 	}
 }
+
+func TestMountedBlocksCollapsesNestedPaths(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbDir := filepath.Join(root, ".agentworks", "db")
+	dbFile := filepath.Join(dbDir, "db.sqlite")
+	settingsDir := filepath.Join(root, ".agentworks", "settings")
+	schedFile := filepath.Join(settingsDir, "schedules.json")
+	for _, dir := range []string{dbDir, settingsDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{dbFile, schedFile} {
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hidden, readOnly, splitRead, splitWrite := mountedBlocks(
+		[]string{root},
+		[]string{root},
+		[]string{dbFile, dbDir},
+		[]string{schedFile, settingsDir, dbFile},
+	)
+	if len(hidden) != 1 || hidden[0] != dbDir {
+		t.Fatalf("hidden = %v, want [%s]", hidden, dbDir)
+	}
+	if len(readOnly) != 1 || readOnly[0] != settingsDir {
+		t.Fatalf("readOnly = %v, want [%s]", readOnly, settingsDir)
+	}
+	if len(splitRead) != 0 || len(splitWrite) != 0 {
+		t.Fatalf("expected no remaining splits, got splitRead=%v splitWrite=%v", splitRead, splitWrite)
+	}
+}
