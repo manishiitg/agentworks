@@ -226,7 +226,9 @@ func TestStoredAppCanBeRemovedAfterItsProviderLeavesTheCatalog(t *testing.T) {
 	if err := writeMCPApp("google", mcpApp{ClientID: "id", ClientSecret: "s"}); err != nil {
 		t.Fatal(err)
 	}
-	if rec := personalRoute(api, (*StreamingAPI).handlePutMCPApp, http.MethodPut, "/x", `{"client_id":"a","client_secret":"b"}`, "owner", map[string]string{"key": "google"}); rec.Code != http.StatusNotFound {
+	// Slack is needed only by its catalog server; the Google app is always settable because people's own Google
+	// accounts sign in through it (#6306).
+	if rec := personalRoute(api, (*StreamingAPI).handlePutMCPApp, http.MethodPut, "/x", `{"client_id":"a","client_secret":"b"}`, "owner", map[string]string{"key": "slack"}); rec.Code != http.StatusNotFound {
 		t.Fatalf("setting an app nobody needs = %d", rec.Code)
 	}
 	if rec := personalRoute(api, (*StreamingAPI).handlePutMCPApp, http.MethodDelete, "/x", "", "owner", map[string]string{"key": "google"}); rec.Code != http.StatusOK {
@@ -237,6 +239,56 @@ func TestStoredAppCanBeRemovedAfterItsProviderLeavesTheCatalog(t *testing.T) {
 	}
 	if rec := personalRoute(api, (*StreamingAPI).handlePutMCPApp, http.MethodDelete, "/x", "", "owner", map[string]string{"key": "../evil"}); rec.Code == http.StatusOK {
 		t.Fatal("an invalid key was accepted")
+	}
+}
+
+// Company › Sign-in apps (#6306): the Google app is listed and settable with no Google server in the catalog,
+// because people's own Google accounts sign in through it, and an app the operator stored during deployment
+// says so until a person saves it.
+func TestCompanySignInAppsListGoogleWithoutCatalogAndMarkDeploy(t *testing.T) {
+	withMCPAppFocus(t, "google", "slack")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	api, _ := newCodePrivacyFixture(t)
+	withMCPConnectionsRoot(t)
+	catalogPath := filepath.Join(t.TempDir(), "mcp.json")
+	if err := os.WriteFile(catalogPath, []byte(`{"mcpServers":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	api.mcpConfigPath = catalogPath
+	api.logger = loggerv2.NewNoop()
+	list := func() []mcpAppGroup {
+		t.Helper()
+		rec := personalRoute(api, (*StreamingAPI).handleListMCPApps, http.MethodGet, "/x", "", "owner", nil)
+		var out struct {
+			Apps []mcpAppGroup `json:"apps"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
+			t.Fatalf("list = %d %s", rec.Code, rec.Body.String())
+		}
+		return out.Apps
+	}
+	if apps := list(); len(apps) != 1 || apps[0].Key != "google" || apps[0].Configured || apps[0].SetDuringDeploy {
+		t.Fatalf("apps = %+v", apps)
+	}
+	// Readiness elsewhere still follows the catalog: no Google server, nothing changes there.
+	if !api.signInAppReady("google") {
+		t.Fatal("signInAppReady changed for a catalog with no Google server")
+	}
+	if err := writeMCPApp("google", mcpApp{ClientID: "deploy.apps.googleusercontent.com", ClientSecret: "s", UpdatedBy: mcpAppOperator}); err != nil {
+		t.Fatal(err)
+	}
+	if apps := list(); !apps[0].Configured || !apps[0].SetDuringDeploy || apps[0].ClientID != "deploy.apps.googleusercontent.com" {
+		t.Fatalf("deploy-set app = %+v", apps[0])
+	}
+	rec := personalRoute(api, (*StreamingAPI).handlePutMCPApp, http.MethodPut, "/x", `{"client_id":"admin.apps.googleusercontent.com","client_secret":"t"}`, "owner", map[string]string{"key": "google"})
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"t"`) {
+		t.Fatalf("save = %d %s", rec.Code, rec.Body.String())
+	}
+	if apps := list(); !apps[0].Configured || apps[0].SetDuringDeploy || apps[0].ClientID != "admin.apps.googleusercontent.com" {
+		t.Fatalf("admin-saved app = %+v", apps[0])
+	}
+	if rec := personalRoute(api, (*StreamingAPI).handlePutMCPApp, http.MethodPut, "/x", `{"client_id":"a","client_secret":"b"}`, "owner", map[string]string{"key": "slack"}); rec.Code != http.StatusNotFound {
+		t.Fatalf("slack with no Slack server = %d", rec.Code)
 	}
 }
 

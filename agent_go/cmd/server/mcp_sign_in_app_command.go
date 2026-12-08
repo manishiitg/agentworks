@@ -42,7 +42,7 @@ Needs AUTH_SECRET and HOME (the tokens root) from the environment, like the serv
 				return fmt.Errorf("read the MCP catalog: %w", err)
 			}
 			known := []string{}
-			for _, group := range mcpAppGroupsFor(catalog.MCPServers) {
+			for _, group := range withGoogleAccountsApp(mcpAppGroupsFor(catalog.MCPServers)) {
 				if group.Key == key {
 					known = nil
 					break
@@ -64,7 +64,7 @@ Needs AUTH_SECRET and HOME (the tokens root) from the environment, like the serv
 		if err := ValidateConfiguredAuthSecret(); err != nil {
 			return err
 		}
-		app.UpdatedAt, app.UpdatedBy = time.Now().UTC().Format(time.RFC3339), "operator"
+		app.UpdatedAt, app.UpdatedBy = time.Now().UTC().Format(time.RFC3339), mcpAppOperator
 		if err := writeMCPApp(key, *app); err != nil {
 			return err
 		}

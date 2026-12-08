@@ -532,7 +532,7 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 		return "", errors.New("Vault management requires an administrator account")
 	}
 	if operation == "sign_in_apps" {
-		data, _ := json.Marshal(map[string]any{"apps": api.mcpAppGroups(), "redirect_uri": api.mcpToolOAuthRedirect(ctx, userID)})
+		data, _ := json.Marshal(map[string]any{"apps": api.adminSignInApps(), "redirect_uri": api.mcpToolOAuthRedirect(ctx, userID)})
 		return string(data), nil
 	}
 	if operation == "configure_sign_in_app" {
@@ -548,12 +548,13 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 		}
 		key := strings.ToLower(strings.TrimSpace(in.Key))
 		known := false
-		for _, group := range api.mcpAppGroups() {
+		for _, group := range api.adminSignInApps() {
 			if group.Key == key {
 				known = true
 			}
 		}
 		if !known || !mcpAppKeyPattern.MatchString(key) {
+			log.Printf("[SIGN_IN_APPS] event=refused key=%q actor=%s via=chat reason=unknown_provider", key, userID)
 			return "", errors.New("use an app key from sign_in_apps")
 		}
 		if in.Remove {
@@ -564,6 +565,7 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 			if err = os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return "", err
 			}
+			log.Printf("[SIGN_IN_APPS] event=removed key=%s actor=%s via=chat", key, userID)
 			return "Removed the shared sign-in app registration.", nil
 		}
 		if strings.TrimSpace(in.ClientID) == "" || len(in.ClientID) > 300 || strings.ContainsAny(in.ClientID, " \r\n\t") || len(in.ClientSecret) > 8192 {
@@ -572,6 +574,7 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 		if err := writeMCPApp(key, mcpApp{ProjectID: in.ProjectID, ClientID: strings.TrimSpace(in.ClientID), ClientSecret: in.ClientSecret, UpdatedAt: time.Now().UTC().Format(time.RFC3339), UpdatedBy: userID}); err != nil {
 			return "", err
 		}
+		log.Printf("[SIGN_IN_APPS] event=saved key=%s actor=%s via=chat", key, userID)
 		return "Stored the shared sign-in app encrypted. Existing accounts and grants are retained; credential values are never returned.", nil
 	}
 	if operation == "connect_server" {

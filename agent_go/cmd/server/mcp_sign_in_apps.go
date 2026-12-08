@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -187,6 +188,9 @@ type mcpAppGroup struct {
 	// Required: the provider has no dynamic registration, so people cannot
 	// connect without an app (their own or this one).
 	Required bool `json:"required"`
+	// SetDuringDeploy: the operator stored it with `set-mcp-app` (no person
+	// saved it), shown as "Set during deployment" on Company › Sign-in apps.
+	SetDuringDeploy bool `json:"set_during_deploy,omitempty"`
 }
 
 // mcpAppGroups lists the providers of the catalog's remote sign-in servers
@@ -247,23 +251,56 @@ func mcpAppGroupsFor(servers map[string]mcpclient.MCPServerConfig) []mcpAppGroup
 		}
 	}
 	out := make([]mcpAppGroup, 0, len(byKey))
-	for key, group := range byKey {
+	for _, group := range byKey {
 		sort.Strings(group.Servers)
 		sort.Strings(group.Scopes)
-		if app, err := readMCPApp(key); err == nil && app != nil {
-			group.Configured, group.ClientID, group.UpdatedAt = true, app.ClientID, app.UpdatedAt
-		}
+		fillMCPAppGroupState(group)
 		out = append(out, *group)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
 	return out
 }
 
+// fillMCPAppGroupState marks whether the deployment has stored this provider's app, and by whom.
+func fillMCPAppGroupState(group *mcpAppGroup) {
+	if app, err := readMCPApp(group.Key); err == nil && app != nil {
+		group.Configured, group.ClientID, group.UpdatedAt = true, app.ClientID, app.UpdatedAt
+		group.SetDuringDeploy = app.UpdatedBy == mcpAppOperator
+	}
+}
+
+// mcpAppOperator is UpdatedBy for an app the operator stored from the server shell (set-mcp-app).
+const mcpAppOperator = "operator"
+
+// adminSignInApps is the list Company › Sign-in apps and the sign-in app tools show an administrator (#6306): the
+// catalog's apps, plus the Google app even when no Google server is in the catalog, because people's own Google
+// accounts (Gmail, Drive, Calendar, Docs, Sheets, Slides through gog) sign in through it (gmail_google_app_routes.go).
+// It is only this list: whether Google sign-in is ready elsewhere (signInAppReady) still follows the catalog.
+func (api *StreamingAPI) adminSignInApps() []mcpAppGroup {
+	return withGoogleAccountsApp(api.mcpAppGroups())
+}
+
+func withGoogleAccountsApp(groups []mcpAppGroup) []mcpAppGroup {
+	if !mcpAppFocusKeys["google"] {
+		return groups
+	}
+	for _, group := range groups {
+		if group.Key == "google" {
+			return groups
+		}
+	}
+	google := mcpAppGroup{Key: "google", Label: mcpAppLabels["google"], Required: true, Servers: []string{}}
+	fillMCPAppGroupState(&google)
+	groups = append(groups, google)
+	sort.Slice(groups, func(i, j int) bool { return groups[i].Label < groups[j].Label })
+	return groups
+}
+
 // GET /api/admin/mcp-apps: the providers that need a sign-in app, whether one
 // is set up, and the callback URL to register on it. Never the secret.
 func (api *StreamingAPI) handleListMCPApps(w http.ResponseWriter, r *http.Request) {
 	writeAgentProfileJSON(w, http.StatusOK, map[string]interface{}{
-		"apps":         api.mcpAppGroups(),
+		"apps":         api.adminSignInApps(),
 		"redirect_uri": deriveOAuthRedirectURI(r),
 	})
 }
@@ -271,8 +308,13 @@ func (api *StreamingAPI) handleListMCPApps(w http.ResponseWriter, r *http.Reques
 // PUT /api/admin/mcp-apps/{key} {client_id, client_secret}; DELETE removes it.
 func (api *StreamingAPI) handlePutMCPApp(w http.ResponseWriter, r *http.Request) {
 	key := strings.ToLower(strings.TrimSpace(mux.Vars(r)["key"]))
+	actor := sanitizeUserIDForPath(strings.TrimSpace(GetUserIDFromContext(r.Context())))
+	refuse := func(status int, reason, message string) {
+		log.Printf("[SIGN_IN_APPS] event=refused key=%q actor=%s method=%s reason=%s", key, actor, r.Method, reason)
+		writeAgentProfileError(w, status, message)
+	}
 	known := false
-	for _, group := range api.mcpAppGroups() {
+	for _, group := range api.adminSignInApps() {
 		if group.Key == key {
 			known = true
 		}
@@ -280,20 +322,22 @@ func (api *StreamingAPI) handlePutMCPApp(w http.ResponseWriter, r *http.Request)
 	// Removing is allowed for any valid key, so a stored app can always be
 	// cleared even after its provider leaves the catalog.
 	if !known && r.Method != http.MethodDelete {
-		writeAgentProfileError(w, http.StatusNotFound, "no sign-in app is needed for that provider")
+		refuse(http.StatusNotFound, "unknown_provider", "no sign-in app is needed for that provider")
 		return
 	}
+	previous, _ := readMCPApp(key)
 	if r.Method == http.MethodDelete {
 		path, err := mcpAppFile(key)
 		if err != nil {
-			writeAgentProfileError(w, http.StatusBadRequest, err.Error())
+			refuse(http.StatusBadRequest, "invalid_key", err.Error())
 			return
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			writeAgentProfileError(w, http.StatusInternalServerError, err.Error())
+			refuse(http.StatusInternalServerError, "remove_failed", err.Error())
 			return
 		}
 		api.closePersonalConnectionsForApp(key)
+		log.Printf("[SIGN_IN_APPS] event=removed key=%s actor=%s existed=%t", key, actor, previous != nil)
 		writeAgentProfileJSON(w, http.StatusOK, map[string]interface{}{"removed": key})
 		return
 	}
@@ -303,25 +347,27 @@ func (api *StreamingAPI) handlePutMCPApp(w http.ResponseWriter, r *http.Request)
 		ClientSecret string `json:"client_secret"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&body); err != nil {
-		writeAgentProfileError(w, http.StatusBadRequest, "invalid request")
+		refuse(http.StatusBadRequest, "bad_request", "invalid request")
 		return
 	}
 	app := mcpApp{ProjectID: strings.TrimSpace(body.ProjectID), ClientID: strings.TrimSpace(body.ClientID), ClientSecret: strings.TrimSpace(body.ClientSecret),
-		UpdatedAt: time.Now().UTC().Format(time.RFC3339), UpdatedBy: sanitizeUserIDForPath(strings.TrimSpace(GetUserIDFromContext(r.Context())))}
+		UpdatedAt: time.Now().UTC().Format(time.RFC3339), UpdatedBy: actor}
 	if app.ClientID == "" || len(app.ClientID) > 300 || strings.ContainsAny(app.ClientID, " \r\n\t") {
-		writeAgentProfileError(w, http.StatusBadRequest, "enter the app's client ID")
+		refuse(http.StatusBadRequest, "invalid_client_id", "enter the app's client ID")
 		return
 	}
 	if app.ClientSecret == "" || len(app.ClientSecret) > 300 {
-		writeAgentProfileError(w, http.StatusBadRequest, "enter the app's client secret")
+		refuse(http.StatusBadRequest, "invalid_client_secret", "enter the app's client secret")
 		return
 	}
 	if err := writeMCPApp(key, app); err != nil {
-		writeAgentProfileError(w, http.StatusInternalServerError, err.Error())
+		refuse(http.StatusInternalServerError, "write_failed", err.Error())
 		return
 	}
 	// A rotated app reaches everyone: pooled connections reconnect with it.
 	api.closePersonalConnectionsForApp(key)
+	// client_changed: a different app (not a rotated secret) signs Google connections out at their next use.
+	log.Printf("[SIGN_IN_APPS] event=saved key=%s actor=%s had_app=%t client_changed=%t", key, actor, previous != nil, previous != nil && previous.ClientID != app.ClientID)
 	writeAgentProfileJSON(w, http.StatusOK, map[string]interface{}{"saved": key, "client_id": app.ClientID})
 }
 

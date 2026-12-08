@@ -23,7 +23,7 @@ func externalSignInAppsDefinition(add func(string, string, bool, bool, map[strin
 
 func (api *StreamingAPI) externalSignInAppsCall(w http.ResponseWriter, r *http.Request, args map[string]any) {
 	if !externalUsersAllowed(GetUserFromContext(r.Context())) {
-		externalError(w, http.StatusForbidden, "forbidden", "An administrator must set up sign-in apps in Settings or through an administrator connection.")
+		externalError(w, http.StatusForbidden, "forbidden", "An administrator must set up sign-in apps in Company › Sign-in apps or through an administrator connection.")
 		return
 	}
 	request := r.Clone(r.Context())

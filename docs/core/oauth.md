@@ -302,9 +302,13 @@ login is used and where it is stored:
 | **Place** ([personal_mcp_attach.md](../design/personal_mcp_attach.md)) | someone who can edit a workflow or Crew | everyone who uses that workflow or Crew, Slack channels included | the personal store under a (person, place) id, sealed |
 
 **Sign-in apps.** Providers without dynamic client registration (Google,
-GitHub, Slack, Asana, Box, ...) need an OAuth app. An admin sets one per
-provider under **Sign-in apps**, or with `server set-mcp-app --key <k> <
-client_secret.json`, run as the service user and never as root. Personal and
+GitHub, Slack, Asana, Box, ...) need an OAuth app. An admin sets the Google
+and Slack apps in **Company › Sign-in apps** (admins only; Google takes the
+downloaded client file, #6306), from chat with the `sign_in_apps` tool, or
+with `server set-mcp-app --key <k> < client_secret.json`, run as the service
+user and never as root (shown as "Set during deployment"). The Google app is
+always listed there, since people's own Google accounts (gog) sign in through
+it even with no Google server in the catalog. Personal and
 place connections then sign in with one click. The app's redirect URI must
 include `<public URL>/api/oauth/callback`. Google's `human-feedback` callback
 is for the Gmail bot channel, not MCP. The app is stored sealed at
