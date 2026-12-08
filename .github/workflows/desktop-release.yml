@@ -502,6 +502,7 @@ jobs:
         run: |
           (cd agent_go && go mod download)
           (cd workspace && go mod download)
+          (cd mcp-gateway && go mod download)
       - name: Build static Linux remote SSH bundles (amd64 & arm64)
         run: |
           set -euo pipefail

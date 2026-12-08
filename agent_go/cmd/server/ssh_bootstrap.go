@@ -346,6 +346,7 @@ export WORKSPACE_API_URL="http://127.0.0.1:$WP_PORT"
 cleanup() {
   [ -n "${AGENT_PID:-}" ] && kill "$AGENT_PID" 2>/dev/null || true
   [ -n "${WP_PID:-}" ] && kill "$WP_PID" 2>/dev/null || true
+  [ -n "${VAULT_PID:-}" ] && kill "$VAULT_PID" 2>/dev/null || true
 }
 trap cleanup INT TERM EXIT
 
@@ -364,6 +365,47 @@ while [ "$i" -lt 50 ]; do
   sleep 0.1
   i=$((i + 1))
 done
+
+# Vault (MCP servers, apps, project secrets) runs beside the agent, as on a Mac.
+# The agent still starts if Vault can't; vault.log says why.
+VAULT_PORT="${VAULT_PORT:-18082}"
+if [ -x "$BASE/bin/agentworks-vault" ]; then
+  VAULT_DIR="$BASE/state/vault"
+  mkdir -p "$VAULT_DIR"
+  chmod 700 "$VAULT_DIR"
+  VAULT_TOKEN_FILE="$VAULT_DIR/service-token"
+  if [ ! -s "$VAULT_TOKEN_FILE" ]; then
+    (umask 077; od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$VAULT_TOKEN_FILE")
+  fi
+  chmod 600 "$VAULT_TOKEN_FILE"
+  mkdir -p "$WORKSPACE_DOCS_DIR/_users/default/Chats/CapLayer"
+  env GATEWAY_PORT="$VAULT_PORT" GATEWAY_BIND=127.0.0.1 GATEWAY_PUBLIC_URL="http://127.0.0.1:$VAULT_PORT" \
+    GATEWAY_AUTH_MODE=platform GATEWAY_PRODUCT_URL="http://127.0.0.1:$AG_PORT" GATEWAY_STATE_DIR="$VAULT_DIR" \
+    GATEWAY_HUMAN_TOKEN_FILE="$VAULT_TOKEN_FILE" GATEWAY_WORKSPACE_DIR="$WORKSPACE_DOCS_DIR/_users/default/Chats/CapLayer" \
+    VAULT_AUDIT_PROVIDER=sqlite GATEWAY_ALLOW_LOCAL_COMMANDS=1 \
+    "$BASE/bin/agentworks-vault" >>"$BASE/logs/vault.log" 2>&1 &
+  VAULT_PID=$!
+  VAULT_READY=0
+  i=0
+  while [ "$i" -lt 300 ]; do
+    [ -d "/proc/$VAULT_PID" ] || break
+    if command -v curl >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:$VAULT_PORT/healthz" >/dev/null 2>&1; then
+      VAULT_READY=1
+      break
+    fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if [ "$VAULT_READY" = 1 ]; then
+    export AGENTWORKS_LOCAL_SERVER_PRODUCTS=1
+    export AGENTWORKS_ENABLED_PRODUCT_SURFACES=agentworks,work,mcp-gateway
+    export CAPLAYER_SERVICE_URL="http://127.0.0.1:$VAULT_PORT"
+    export CAPLAYER_SERVICE_TOKEN_FILE="$VAULT_TOKEN_FILE"
+    echo "[VAULT] event=ready port=$VAULT_PORT" >>"$BASE/logs/vault.log"
+  else
+    echo "[VAULT] event=start_failed reason=not_healthy port=$VAULT_PORT" >>"$BASE/logs/vault.log"
+  fi
+fi
 
 "$BASE/bin/agent-server" server --host 127.0.0.1 --port "$AG_PORT" --listen-unix "$AGENTWORKS_LISTEN_UNIX" >>"$BASE/logs/agent.log" 2>&1 &
 AGENT_PID=$!

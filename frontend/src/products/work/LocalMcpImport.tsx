@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Loader2, X } from 'lucide-react'
 import api from '../../services/api'
 import ModalPortal from '../../components/ui/ModalPortal'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 
 /** One MCP server found in the person's own Claude, Codex, Cursor, agy or Claude Desktop settings (names only). */
 export type LocalMcpServer = {
@@ -33,6 +35,10 @@ export function LocalMcpImport({ servers, scope, onImported }: { servers: LocalM
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [results, setResults] = useState<Record<string, ImportResult>>({})
+  // A project on an SSH machine imports that machine's settings, and its servers run there.
+  const remoteConnId = scope.projectId ? remoteProjectConnection(scope.projectId) : undefined
+  const machine = useConnectedWorkStore(state => remoteConnId ? state.connections?.find(entry => entry.id === remoteConnId && entry.kind === 'ssh')?.name : undefined)
+  const where = machine ? `on ${machine}` : 'on this Mac'
   const run = async () => {
     if (!picked.size || busy) return
     setBusy(true); setError('')
@@ -55,7 +61,7 @@ export function LocalMcpImport({ servers, scope, onImported }: { servers: LocalM
           <input type="checkbox" aria-label={`Import ${server.name}`} className="mt-1" disabled={!server.importable || busy || !!done}
             checked={picked.has(server.id)} onChange={event => setPicked(current => { const next = new Set(current); if (event.target.checked) next.add(server.id); else next.delete(server.id); return next })} />
           <div className="min-w-0 flex-1 text-sm">
-            <p className="font-medium">{server.name} <span className="font-normal text-muted-foreground">· {server.kind === 'command' ? `runs ${server.program} on this Mac` : server.program}</span></p>
+            <p className="font-medium">{server.name} <span className="font-normal text-muted-foreground">· {server.kind === 'command' ? `runs ${server.program} ${where}` : server.program}</span></p>
             <p className="text-xs text-muted-foreground">From {server.sources.join(', ')}{server.scope === 'project' ? ' · this folder' : ''}{server.in_vault ? ' · already in your Vault' : ''}</p>
             {!!server.keys?.length && <p className="text-xs text-muted-foreground">Keys {server.keys.join(', ')} move into your Vault, encrypted.</p>}
             {server.note && <p className="text-xs text-amber-600 dark:text-amber-400">{server.note}</p>}
@@ -66,7 +72,7 @@ export function LocalMcpImport({ servers, scope, onImported }: { servers: LocalM
     </ul>
     {error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}
     <div className="mt-3 flex items-center justify-between gap-3">
-      <p className="text-xs text-muted-foreground">{busy ? 'Connecting… a server that runs a program on this Mac can take a minute to start the first time.' : 'They are added to your Vault and selected for this project.'}</p>
+      <p className="text-xs text-muted-foreground">{busy ? `Connecting… a server that runs a program ${where} can take a minute to start the first time.` : 'They are added to your Vault and selected for this project.'}</p>
       <button type="button" disabled={!picked.size || busy} onClick={() => void run()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50">
         {busy && <Loader2 className="h-4 w-4 animate-spin" />}Import {picked.size || ''}
       </button>
