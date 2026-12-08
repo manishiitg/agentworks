@@ -161,7 +161,8 @@ if $CREATE_TAR; then
   rm -rf "$TAR_STAGE"
   # Verify archive layout: binaries at root (extracted into ~/.local/share/agentworks/bin)
   # plus optional static/ directory (extracted into ~/.local/share/agentworks/static).
-  top_entries="$(tar -tzf "$OUT/$TAR_NAME" | awk -F/ '{print $1}' | LC_ALL=C sort -u)"
+  tar_list="$(tar -tzf "$OUT/$TAR_NAME")"
+  top_entries="$(awk -F/ '{print $1}' <<<"$tar_list" | LC_ALL=C sort -u)"
   if [[ "$INCLUDE_STATIC" == "yes" ]]; then
     expected_top=$'agent-server\nmcpbridge\nstatic\nvideo-studio-landlock-runner\nworkspace-server'
   else
@@ -172,7 +173,7 @@ if $CREATE_TAR; then
     echo "$top_entries" >&2
     exit 1
   fi
-  if [[ "$INCLUDE_STATIC" == "yes" ]] && ! tar -tzf "$OUT/$TAR_NAME" | grep -qx 'static/index.html'; then
+  if [[ "$INCLUDE_STATIC" == "yes" ]] && ! grep -qx 'static/index.html' <<<"$tar_list"; then
     echo "ERROR: static/index.html missing from $OUT/$TAR_NAME" >&2
     exit 1
   fi
