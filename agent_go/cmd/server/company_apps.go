@@ -340,6 +340,9 @@ func (api *StreamingAPI) handlePutCompanyApp(w http.ResponseWriter, r *http.Requ
 type companyAppsView struct {
 	Hidden    []string `json:"hidden,omitempty"`
 	Collapsed bool     `json:"collapsed,omitempty"`
+	// PanelHidden hides the "Company apps" row on the project panel (owner, 8 Dec: A + B); Connections still lists
+	// the apps and the plug button still shows its dot.
+	PanelHidden bool `json:"panel_hidden,omitempty"`
 }
 
 var companyAppsViewMu sync.Mutex
@@ -381,11 +384,30 @@ type personCompanyApp struct {
 	State        string `json:"state"`
 	ConnectionID string `json:"connection_id,omitempty"`
 	Hidden       bool   `json:"hidden,omitempty"`
+	// NeedsYou: one click from the person makes the app work here (Connect, Sign in again, Use here), and they have
+	// not hidden it. The project panel lists these and the plug button counts them.
+	NeedsYou bool `json:"needs_you,omitempty"`
 }
 
 type personCompanyAppsView struct {
-	Apps      []personCompanyApp `json:"apps"`
-	Collapsed bool               `json:"collapsed"`
+	Apps        []personCompanyApp `json:"apps"`
+	Collapsed   bool               `json:"collapsed"`
+	PanelHidden bool               `json:"panel_hidden"`
+	ToConnect   int                `json:"to_connect"`
+}
+
+// withPrefs applies a person's minimize choices and decides which apps need them.
+func (v personCompanyAppsView) withPrefs(pref companyAppsView) personCompanyAppsView {
+	v.Collapsed, v.PanelHidden, v.ToConnect = pref.Collapsed, pref.PanelHidden, 0
+	for i := range v.Apps {
+		app := &v.Apps[i]
+		app.Hidden = slices.ContainsFunc(pref.Hidden, func(name string) bool { return strings.EqualFold(name, app.Name) })
+		app.NeedsYou = !app.Hidden && (app.State == "connect" || app.State == "sign_in_again" || app.State == "use_here")
+		if app.NeedsYou {
+			v.ToConnect++
+		}
+	}
+	return v
 }
 
 // personCompanyApps decides each company app's state for the person in one project, from their Vault inventory.
@@ -397,9 +419,8 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 	}
 	apps = api.macServerCompanyApps(ctx, person, workspace, apps)
 	pref := loadCompanyAppsView(ctx, person)
-	out.Collapsed = pref.Collapsed
 	if len(apps) == 0 {
-		return out, projectVaultInventory{}, nil
+		return out.withPrefs(pref), projectVaultInventory{}, nil
 	}
 	// Without a project (a Mac asking for its signed-in server's list) only the names and readiness are answered.
 	var inventory projectVaultInventory
@@ -411,7 +432,7 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 	}
 	catalog, _ := api.loadCompanyAppCatalog()
 	for _, app := range apps {
-		row := personCompanyApp{Name: app.Name, Hidden: slices.ContainsFunc(pref.Hidden, func(name string) bool { return strings.EqualFold(name, app.Name) })}
+		row := personCompanyApp{Name: app.Name}
 		row.State, row.ConnectionID = companyAppState(inventory, app.Name)
 		if row.State == "connect" {
 			if info, ok := catalog.info(app.Name); ok && !info.ready() {
@@ -420,7 +441,7 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 		}
 		out.Apps = append(out.Apps, row)
 	}
-	return out, inventory, nil
+	return out.withPrefs(pref), inventory, nil
 }
 
 // companyAppState picks the best of the person's matching Vault connections: used here and working, used here but
@@ -483,11 +504,15 @@ func (api *StreamingAPI) handlePersonCompanyApps(w http.ResponseWriter, r *http.
 			writeUsersError(w, http.StatusBadGateway, "Your company server could not be reached")
 			return
 		}
+		logCompanyAppsShown(claims.UserID, workspace, "paired_server", view)
 		w.Header().Set("Cache-Control", "no-store")
 		writeUsersJSON(w, http.StatusOK, view)
 		return
 	}
 	view, _, err := api.personCompanyApps(r.Context(), claims.UserID, workspace)
+	if err == nil {
+		logCompanyAppsShown(claims.UserID, workspace, "local", view)
+	}
 	if err != nil {
 		log.Printf("[COMPANY_APPS] event=list_refused person=%s reason=%q", logUsernameForUserID(claims.UserID), err.Error())
 		writeUsersError(w, http.StatusForbidden, err.Error())
@@ -495,6 +520,12 @@ func (api *StreamingAPI) handlePersonCompanyApps(w http.ResponseWriter, r *http.
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeUsersJSON(w, http.StatusOK, view)
+}
+
+// logCompanyAppsShown records, when it changes, what the person's project panel and Connections show: how many company
+// apps, how many need them (the plug button's dot), and whether they hid the panel row.
+func logCompanyAppsShown(person, workspace, source string, view personCompanyAppsView) {
+	logOnChange("company_apps_shown|"+person+"|"+workspace, "[COMPANY_APPS] event=shown person=%s workspace=%q source=%s apps=%d to_connect=%d panel_row=%t", logUsernameForUserID(person), workspace, source, len(view.Apps), view.ToConnect, view.ToConnect > 0 && !view.PanelHidden)
 }
 
 // POST /api/company-apps/view {name?, hidden?, collapsed?}: the person's own minimize choices.
@@ -505,28 +536,32 @@ func (api *StreamingAPI) handleCompanyAppsView(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var body struct {
-		Name      string `json:"name"`
-		Hidden    *bool  `json:"hidden"`
-		Collapsed *bool  `json:"collapsed"`
+		Name        string `json:"name"`
+		Hidden      *bool  `json:"hidden"`
+		Collapsed   *bool  `json:"collapsed"`
+		PanelHidden *bool  `json:"panel_hidden"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
 		writeUsersError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
 	name := strings.TrimSpace(body.Name)
-	if !(body.Hidden != nil && name != "" && len(name) <= 200) && body.Collapsed == nil {
+	if !(body.Hidden != nil && name != "" && len(name) <= 200) && body.Collapsed == nil && body.PanelHidden == nil {
 		writeUsersError(w, http.StatusBadRequest, "invalid request")
 		return
 	}
 	companyAppsViewMu.Lock()
 	defer companyAppsViewMu.Unlock()
 	view := loadCompanyAppsView(r.Context(), claims.UserID).changed(name, body.Hidden, body.Collapsed)
+	if body.PanelHidden != nil {
+		view.PanelHidden = *body.PanelHidden
+	}
 	raw, _ := json.Marshal(view)
 	if err := writeRawFileToWorkspace(r.Context(), companyAppsViewPath(claims.UserID), string(raw)); err != nil {
 		writeUsersError(w, http.StatusInternalServerError, "could not save")
 		return
 	}
-	log.Printf("[COMPANY_APPS] event=view_saved person=%s hidden=%d collapsed=%t", logUsernameForUserID(claims.UserID), len(view.Hidden), view.Collapsed)
+	log.Printf("[COMPANY_APPS] event=view_saved person=%s hidden=%d collapsed=%t panel_hidden=%t", logUsernameForUserID(claims.UserID), len(view.Hidden), view.Collapsed, view.PanelHidden)
 	writeUsersJSON(w, http.StatusOK, view)
 }
 

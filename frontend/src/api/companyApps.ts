@@ -7,8 +7,9 @@ export type AdminCompanyApps = { apps: AdminCompanyApp[]; catalog: AdminCatalogA
 
 /** One company app as the signed-in person sees it in a project. The server decides the state. */
 export type CompanyAppState = 'connected' | 'use_here' | 'sign_in_again' | 'connect' | 'waiting_for_admin'
-export type PersonCompanyApp = { name: string; state: CompanyAppState; connection_id?: string; hidden?: boolean }
-export type PersonCompanyApps = { apps: PersonCompanyApp[]; collapsed: boolean }
+export type PersonCompanyApp = { name: string; state: CompanyAppState; connection_id?: string; hidden?: boolean; needs_you?: boolean }
+/** to_connect: apps that need one click from the person (the plug button's dot); panel_hidden: they hid the panel row. */
+export type PersonCompanyApps = { apps: PersonCompanyApp[]; collapsed: boolean; panel_hidden?: boolean; to_connect?: number }
 export type CompanyAppConnectResult = { name: string; connected?: boolean; auth_url?: string; connection_id?: string; message?: string; setup?: { message?: string; redirect_uri?: string } }
 
 export const companyAppsApi = {
@@ -17,7 +18,7 @@ export const companyAppsApi = {
   remove: async (name: string) => { await api.delete(`/api/admin/company-apps/${encodeURIComponent(name)}`) },
   saveApp: async (key: string, clientID: string, clientSecret: string) => { await api.put(`/api/admin/mcp-apps/${encodeURIComponent(key)}`, { client_id: clientID, client_secret: clientSecret }) },
   mine: async (workspacePath: string): Promise<PersonCompanyApps> => (await api.get<PersonCompanyApps>('/api/company-apps', { params: { workspace_path: workspacePath } })).data,
-  view: async (change: { name?: string; hidden?: boolean; collapsed?: boolean }) => { await api.post('/api/company-apps/view', change) },
+  view: async (change: { name?: string; hidden?: boolean; collapsed?: boolean; panel_hidden?: boolean }) => { await api.post('/api/company-apps/view', change) },
   connect: async (workspacePath: string, name: string): Promise<CompanyAppConnectResult> => (await api.post<CompanyAppConnectResult>('/api/company-apps/connect', { workspace_path: workspacePath, name })).data,
 }
 

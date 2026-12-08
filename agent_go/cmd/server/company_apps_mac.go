@@ -117,15 +117,6 @@ func (s companyAppsServer) fetchList(ctx context.Context, person string) (person
 	return view, "ok"
 }
 
-// withLocalView applies the person's Mac minimize choices to a server answer.
-func (v personCompanyAppsView) withLocalView(pref companyAppsView) personCompanyAppsView {
-	v.Collapsed = pref.Collapsed
-	for i := range v.Apps {
-		v.Apps[i].Hidden = slices.ContainsFunc(pref.Hidden, func(name string) bool { return strings.EqualFold(name, v.Apps[i].Name) })
-	}
-	return v
-}
-
 // pairedCompanyApps answers the list for a paired Mac project from its server. handled is false when the project is
 // not paired, so the caller answers from the Mac.
 func (api *StreamingAPI) pairedCompanyApps(ctx context.Context, person, workspace string) (personCompanyAppsView, bool, string) {
@@ -139,7 +130,7 @@ func (api *StreamingAPI) pairedCompanyApps(ctx context.Context, person, workspac
 	if result != "ok" {
 		return personCompanyAppsView{}, true, result
 	}
-	return view.withLocalView(loadCompanyAppsView(ctx, person)), true, "ok"
+	return view.withPrefs(loadCompanyAppsView(ctx, person)), true, "ok"
 }
 
 // macServerCompanyApps adds, for an unlinked Mac project, the apps of the server this Mac is signed in to. The Mac's
