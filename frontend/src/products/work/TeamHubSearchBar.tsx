@@ -52,10 +52,14 @@ export function TeamHubSearchBar({
   target,
   onOpenCatchUp,
   onAskInChat,
+  bare = false,
 }: {
   target: TeamTarget
-  onOpenCatchUp: () => void
+  /** Absent when the page shows its own Catch me up button (Team › Catch up hero). */
+  onOpenCatchUp?: () => void
   onAskInChat: (prompt: string) => void
+  /** Inside the Catch up hero: no frame of its own, and the box reads as a second way to ask. */
+  bare?: boolean
 }) {
   const [searchInput, setSearchInput] = useState('')
   const [searching, setSearching] = useState(false)
@@ -109,7 +113,7 @@ export function TeamHubSearchBar({
   }
 
   return (
-    <div className="space-y-2 rounded-xl border border-border bg-muted/20 p-3">
+    <div className={bare ? 'space-y-2' : 'space-y-2 rounded-xl border border-border bg-muted/20 p-3'}>
       <form
         className="flex flex-wrap items-center gap-2"
         onSubmit={e => {
@@ -124,7 +128,7 @@ export function TeamHubSearchBar({
           <input
             type="text"
             aria-label="Search Team digests and synced chats"
-            placeholder="Search digests and synced chats…"
+            placeholder={bare ? 'Or ask anything about the Team…' : 'Search digests and synced chats…'}
             value={searchInput}
             onChange={e => setSearchInput(e.target.value)}
             className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
@@ -138,14 +142,14 @@ export function TeamHubSearchBar({
           {searching ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
           Search
         </button>
-        <button
+        {onOpenCatchUp && <button
           type="button"
           onClick={onOpenCatchUp}
           className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
         >
           <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
           Catch me up
-        </button>
+        </button>}
       </form>
 
       <div className="flex flex-wrap items-center gap-1.5">

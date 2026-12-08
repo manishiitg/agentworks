@@ -106,7 +106,10 @@ export function TeamCatchUpModal({
   onOpenWriterChat,
   onMarkMoved,
   currentWriter,
+  inline = false,
 }: {
+  /** Team › Catch up shows the card in the page, under its hero, instead of floating (owner, 9 Dec). */
+  inline?: boolean
   /** The address of the viewer's own shared agent whose chat is open: the default writer (owner, 1 Dec). */
   currentWriter?: string
   target: TeamTarget
@@ -292,7 +295,7 @@ export function TeamCatchUpModal({
 
   // Initial load (and auto-start if opened for a specific teammate or autoRun).
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !inline) onClose() }
     window.addEventListener('keydown', onKey)
     void (async () => {
       if ((autoRun || (initialUsers && initialUsers.length > 0)) && !initialAutoStartedRef.current) {
@@ -381,10 +384,12 @@ export function TeamCatchUpModal({
 
   return (
     <div
-      role="dialog"
-      aria-modal="false"
+      role={inline ? 'region' : 'dialog'}
+      aria-modal={inline ? undefined : 'false'}
       aria-label="Catch me up"
-      className="fixed bottom-4 right-4 z-50 flex max-h-[82vh] w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-2xl"
+      className={inline
+        ? 'flex w-full flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground'
+        : 'fixed bottom-4 right-4 z-50 flex max-h-[82vh] w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-2xl'}
     >
       {/* Header */}
       <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3.5 py-2.5">
