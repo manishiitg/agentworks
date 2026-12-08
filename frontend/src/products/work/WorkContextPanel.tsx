@@ -38,6 +38,8 @@ import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { TID } from '../../testids'
+import { useCompanyApps } from '../../components/integrations/useCompanyApps'
+import { CompanyAppsPanelRow } from '../../components/integrations/CompanyAppsPanelRow'
 
 export function WorkContextPanel({ workspacePath, projectDisplayName, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId }: {
   workspacePath: string
@@ -172,6 +174,10 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   ]
 
   const macElsewhere = data?.mac_elsewhere === true
+  // Company apps (#6340, owner's pick A + B): the panel lists the ones that need this person, the plug button counts them.
+  const companyAppsOn = panelVisible && !macElsewhere && byId.has('mcp:connected')
+  const companyApps = useCompanyApps(workspacePath, companyAppsOn)
+  const companyToConnect = companyAppsOn ? companyApps.data?.to_connect ?? 0 : 0
   const hasChangesRow = Boolean(!macElsewhere && reviewSessionId && allowed('files'))
   const moreOrder: Array<{ id: string; label?: string; detail?: string; skip?: boolean }> = [
     { id: 'database', skip: macElsewhere },
@@ -281,7 +287,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const connectionsUnavailable = !!section('connections')?.error
   const browserConnected = byId.has('browser') && browser.connected
   const connectedCount = (browserConnected ? 1 : 0) + connectedAccounts.length + (byId.has('mcp:connected') && !connectionsLoading && !connectionsUnavailable ? connectedMcps.length : 0)
-  const hasConnectionAttention = connectionsUnavailable || admittedApps.some(item => item.attention)
+  const hasConnectionAttention = connectionsUnavailable || admittedApps.some(item => item.attention) || companyToConnect > 0
   const namedConnected = [
     ...(browserConnected ? ['Browser'] : []),
     ...connectedAccounts.map(item => item.destination === 'mcp:slack-bot' ? 'Slack bot' : item.label),
@@ -297,6 +303,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       : connectionSummaryParts.length > 0
         ? `Connections · ${connectionSummaryParts.join(' · ')}`
         : 'Connections · Set up apps & MCPs'
+  const connectionsTip = companyToConnect > 0 ? `${connectionsHint} · ${companyToConnect} company app${companyToConnect === 1 ? '' : 's'} to connect` : connectionsHint
 
   const automationsHint = automationCount > 0
     ? `Automations · ${automationChips.map(chip => `${chip.count} ${chip.label.toLowerCase()}`).join(' · ')}`
@@ -327,7 +334,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     ...(canShowConnections ? [{
       id: 'connections' as const,
       icon: Plug,
-      hint: connectionsHint,
+      hint: connectionsTip,
       count: connectedCount,
       statusDot: hasConnectionAttention ? 'warn' as const : undefined,
       testId: TID.CONTEXT_CONNECTIONS,
@@ -410,6 +417,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       {changes}
       {/* Project activity sits right under Git (owner, 21 Nov, #3476). */}
       <ProjectActivityRows key={`${scope}:activity`} section={section('activity')} projectId={projectId} onAgent={activityAgent} onWatchers={() => openAutomation('conditions')} onOpenTask={id => openProjectTasksItem(projectId, id)} onOpenTasks={() => openCrewAccess(projectId, '', 'tasks')} tasksStorageKey={getAccountScopedStorageKey(`agentworks.task-groups-folded:${projectId || workspacePath}`, user?.id ?? null)} hidden={activityHidden} onHide={() => { hideActivity(); addToast('Project activity hidden. Set it up any time from Connections.', 'info') }}/>
+      {companyAppsOn && <CompanyAppsPanelRow companyApps={companyApps} onOpenConnections={() => showMenu('integrations')} onHidden={() => addToast('Company apps hidden here. They stay in Connections.', 'info')}/>}
       {/* Run mode keeps its dashboard menu; builder mode uses the Artifacts icon in WorkContextToolsStrip (#5754). */}
       {byId.has('dashboard') && accessItems.length === 0 && <WorkspaceDashboardMenu key={`${scope}:dashboards`} documents={documents} createTarget={dashboardChatTarget} onSelect={path => { const dashboard = byId.get('dashboard'); if (dashboard) open({ ...dashboard, reportPath: path }) }}/>}
     </>}

@@ -38,8 +38,8 @@ func TestCompanyAppsMacAsksTheCompanyServer(t *testing.T) {
 	if result != "ok" || len(view.Apps) != 2 || view.Apps[0].Name != "Notion" || view.Apps[1].State != "connected" {
 		t.Fatalf("paired list = %s %+v", result, view)
 	}
-	view = view.withLocalView(companyAppsView{Hidden: []string{"jam"}})
-	if view.Collapsed || view.Apps[0].Hidden || !view.Apps[1].Hidden {
+	view = view.withPrefs(companyAppsView{Hidden: []string{"jam"}, PanelHidden: true})
+	if view.Collapsed || !view.PanelHidden || view.Apps[0].Hidden || !view.Apps[1].Hidden || !view.Apps[0].NeedsYou || view.ToConnect != 1 {
 		t.Fatalf("the Mac's own minimize choices were not applied: %+v", view)
 	}
 
@@ -67,7 +67,7 @@ func TestCompanyAppsMacAsksTheCompanyServer(t *testing.T) {
 	}
 }
 
-// The server answers a list without a project with names and readiness only (what an unlinked Mac project asks for),
+// The server answers a list without a project with names and readiness only (and how many need the person) (what an unlinked Mac project asks for),
 // finds a paired Mac project's server project by its id, and refuses a Connect without a project.
 func TestCompanyAppsListWithoutProjectAndByProjectID(t *testing.T) {
 	api := companyAppsFixture(t)
@@ -85,8 +85,17 @@ func TestCompanyAppsListWithoutProjectAndByProjectID(t *testing.T) {
 	for _, app := range view.Apps {
 		states[app.Name] = app.State
 	}
-	if len(states) != 2 || states["Linear"] != "connect" || states["Asana"] != "waiting_for_admin" {
-		t.Fatalf("states = %v", states)
+	if len(states) != 2 || states["Linear"] != "connect" || states["Asana"] != "waiting_for_admin" || view.ToConnect != 1 || view.PanelHidden {
+		t.Fatalf("states = %v, to_connect = %d, panel_hidden = %t", states, view.ToConnect, view.PanelHidden)
+	}
+	// Hiding the project panel's row is the person's own choice; the plug button keeps counting (A + B, 8 Dec).
+	if rec := personalRoute(api, (*StreamingAPI).handleCompanyAppsView, http.MethodPost, "/x", `{"panel_hidden":true}`, "owner", nil); rec.Code != http.StatusOK {
+		t.Fatalf("hide the panel row = %d %s", rec.Code, rec.Body.String())
+	}
+	rec = personalRoute(api, (*StreamingAPI).handlePersonCompanyApps, http.MethodGet, "/x", "", "owner", nil)
+	view = personCompanyAppsView{}
+	if json.Unmarshal(rec.Body.Bytes(), &view) != nil || !view.PanelHidden || view.ToConnect != 1 {
+		t.Fatalf("after hiding the panel row = %s", rec.Body.String())
 	}
 	if rec := personalRoute(api, (*StreamingAPI).handlePersonCompanyApps, http.MethodGet, "/x?crew_id=no-such-project", "", "owner", nil); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown project id = %d %s", rec.Code, rec.Body.String())
