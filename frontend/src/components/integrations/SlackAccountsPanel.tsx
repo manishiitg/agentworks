@@ -6,6 +6,7 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { Button } from '../ui/Button'
 import { SlackConnectForm, type SlackConnectPayload } from './SlackConnectForm'
 import { SlackSignInSetup } from './SlackSignInSetup'
+import { SignInLinkRow } from './SignInLinkRow'
 import { slackErrorText } from '../workflow/bots/SlackSlugsSection'
 
 type SlackAccount = { id: string; owner: string; label: string; team_name?: string; team_domain?: string; user_name?: string; mine: boolean; selected: boolean; connected: boolean; can_add: boolean; can_detach: boolean; can_manage: boolean; can_reconnect: boolean; problem?: string }
@@ -61,7 +62,7 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', em
   {!!savedBotNames.length && <p className="rounded-md bg-muted/30 p-3 text-xs text-muted-foreground"><b className="text-foreground">Saved bots available: {savedBotNames.join(', ')}.</b> Connect your personal account here to send messages as you. You can reuse the same Slack app for sign-in.</p>}
   {error && <p role="alert" className="text-sm text-destructive">{error} <button className="underline" onClick={() => void refresh()}>Retry</button></p>}
   {notice && <p role="status" className="text-sm">{notice}</p>}
-  {authURL && <a href={authURL} target="_blank" rel="noreferrer" className="inline-flex text-sm text-primary underline">Continue sign-in in Slack</a>}
+  {authURL && <SignInLinkRow url={authURL} label="Continue sign-in in Slack" onCopyError={setError} />}
   {!saved && !error && <p role="status" className="text-sm text-muted-foreground">Loading accounts…</p>}
   {saved && scoped && <>
    {!accounts.length && !addOpen && <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4"><div><p className="text-sm font-medium">No Slack workspace connected</p><p className="mt-1 text-xs text-muted-foreground">Connect a Slack workspace, then choose to use it in this {noun}.</p></div>{saved.can_connect && <Button size="sm" variant="outline" disabled={busy} onClick={() => setAddOpen(true)}><Plus className="mr-1.5 h-4 w-4"/>Connect my Slack</Button>}</div>}

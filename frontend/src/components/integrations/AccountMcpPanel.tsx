@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Loader2, Plus, X } from 'lucide-react'
 import { McpConnectionsPanel } from './McpConnectionsPanel'
+import { SignInLinkRow } from './SignInLinkRow'
 import { useVaultMcpConnections } from './useVaultMcpConnections'
 import { vaultConnectionsApi, type VaultCatalogApp, type VaultConnectionResult, type VaultConnectionRow } from '../../api/vaultConnections'
 import { Button } from '../ui/Button'
@@ -72,7 +73,7 @@ export default function AccountMcpPanel() {
   return <>
       {busy && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />{activity}</p>}
       {message && <div role="status" className="space-y-2 rounded-md border border-border p-3 text-sm"><p>{message}</p>
-        {authUrl && <><a href={authUrl} target="_blank" rel="noopener noreferrer" className="inline-block underline">Continue sign-in</a><p className="text-xs text-muted-foreground">If no sign-in page opened, use this link. Return here after approving access; tools are checked automatically.</p></>}
+        {authUrl && <><SignInLinkRow url={authUrl} label="Continue sign-in" onCopyError={setError} /><p className="text-xs text-muted-foreground">If no sign-in page opened, use this link. Return here after approving access; tools are checked automatically.</p></>}
         {result?.setup && <div className="space-y-2"><p>This service needs OAuth app details before sign-in can start.</p>{result.setup.redirect_uri && <p className="break-all text-xs text-muted-foreground">Register callback: {result.setup.redirect_uri}</p>}<Button size="sm" variant="outline" disabled={busy} onClick={() => { const saved = vault.items.find(item => item.id === result.connection_id); if (saved) setTarget({ server: saved, appSetup: true }); else setError('Refresh connections, then use Edit connection to enter the OAuth app details.') }}>Enter app details</Button></div>}
       </div>}
     <McpConnectionsPanel density="directory" view={view} onViewChange={setView} selectedServerId={selectedServerId}
