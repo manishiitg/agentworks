@@ -914,4 +914,51 @@ func TestDirectRemoteQuickTunnelReadinessWait(t *testing.T) {
 			t.Fatalf("log line must not include hostnames or IPs: %q", lines[0])
 		}
 	})
+
+	t.Run("process_exited_during_register_logs_not_ready", func(t *testing.T) {
+		router, mgr, localToken := setupDirectRemoteTestRouter(t)
+
+		fakeBin := filepath.Join(t.TempDir(), "cloudflared")
+		script := "#!/bin/sh\necho 'INF |  https://fake-exit-test.trycloudflare.com                 |' >&2\nexit 1\n"
+		if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+			t.Fatalf("write fake cloudflared: %v", err)
+		}
+		t.Setenv("AGENTWORKS_CLOUDFLARED_BIN", fakeBin)
+		mgr.resolveQuickHost = func(context.Context, string) error {
+			t.Errorf("DNS resolver must not be called when cloudflared exits during register")
+			return nil
+		}
+
+		var logBuf syncLogBuffer
+		prevOut := log.Writer()
+		log.SetOutput(&logBuf)
+		defer log.SetOutput(prevOut)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/direct-remote/start", strings.NewReader(`{"method":"instant"}`))
+		req.Header.Set("Authorization", "Bearer "+localToken)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("start returned %d: %s", rec.Code, rec.Body.String())
+		}
+
+		var snap directRemoteStatusResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
+			t.Fatalf("decode start response: %v", err)
+		}
+		if snap.Status != directRemoteStatusError || snap.URL != "" || snap.Error == "" {
+			t.Fatalf("expected status=error with empty URL after process exit, got %+v", snap)
+		}
+		if _, _, active := mgr.ActiveURL(); active {
+			t.Fatalf("expected no active URL after process exit")
+		}
+
+		lines := remoteTunnelLogLines(logBuf.String())
+		if len(lines) != 1 || !strings.Contains(lines[0], "event=not_ready reason=process_exited phase=register wait_ms=") {
+			t.Fatalf("expected [REMOTE_TUNNEL] process_exited log line, got %q", lines)
+		}
+		if strings.Contains(lines[0], "trycloudflare") || strings.Contains(lines[0], "fake-exit-test") {
+			t.Fatalf("log line must not include hostnames or IPs: %q", lines[0])
+		}
+	})
 }

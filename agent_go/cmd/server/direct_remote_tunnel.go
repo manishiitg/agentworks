@@ -924,6 +924,21 @@ func (m *directRemoteManager) launchCloudflareQuickTunnel(ctx context.Context, g
 	stopWatch := context.AfterFunc(runCtx, opCancel)
 	defer stopWatch()
 
+	onProcessExit := func(phase string, waitErr error) error {
+		cancel()
+		if ctx.Err() != nil || runCtx.Err() != nil {
+			return fmt.Errorf("canceled")
+		}
+		log.Printf("[REMOTE_TUNNEL] event=not_ready reason=process_exited phase=%s wait_ms=%d", phase, time.Since(startTime).Milliseconds())
+		if waitErr != nil {
+			return fmt.Errorf("Couldn't open a secure link right now. Check your internet connection, then try again.")
+		}
+		if phase == "register" {
+			return fmt.Errorf("cloudflared stopped before assigning a link")
+		}
+		return fmt.Errorf("cloudflared stopped before the link became ready")
+	}
+
 	// Phase 1: wait until cloudflared assigns the *.trycloudflare.com URL AND
 	// reports a registered tunnel connection at Cloudflare's edge.
 	regCtx, regCancel := context.WithTimeout(opCtx, registerTimeout)
@@ -946,11 +961,7 @@ func (m *directRemoteManager) launchCloudflareQuickTunnel(ctx context.Context, g
 		case <-curRegCh:
 			registered = true
 		case waitErr := <-exitCh:
-			cancel()
-			if waitErr != nil {
-				return "", fmt.Errorf("Couldn't open a secure link right now. Check your internet connection, then try again.")
-			}
-			return "", fmt.Errorf("cloudflared stopped before assigning a link")
+			return "", onProcessExit("register", waitErr)
 		case <-regCtx.Done():
 			cancel()
 			_ = cmd.Process.Kill()
@@ -968,7 +979,7 @@ func (m *directRemoteManager) launchCloudflareQuickTunnel(ctx context.Context, g
 	if host == "" {
 		cancel()
 		_ = cmd.Process.Kill()
-		log.Printf("[REMOTE_TUNNEL] event=not_ready reason=dns_timeout wait_ms=%d dns_attempts=0", time.Since(startTime).Milliseconds())
+		log.Printf("[REMOTE_TUNNEL] event=not_ready reason=invalid_url wait_ms=%d dns_attempts=0", time.Since(startTime).Milliseconds())
 		return "", fmt.Errorf("Cloudflare returned an invalid link. Try again.")
 	}
 	resolver := m.resolveQuickHost
@@ -983,11 +994,7 @@ func (m *directRemoteManager) launchCloudflareQuickTunnel(ctx context.Context, g
 	for {
 		select {
 		case waitErr := <-exitCh:
-			cancel()
-			if waitErr != nil {
-				return "", fmt.Errorf("Couldn't open a secure link right now. Check your internet connection, then try again.")
-			}
-			return "", fmt.Errorf("cloudflared stopped before the link became ready")
+			return "", onProcessExit("dns", waitErr)
 		case <-dnsCtx.Done():
 			cancel()
 			_ = cmd.Process.Kill()
@@ -1003,11 +1010,7 @@ func (m *directRemoteManager) launchCloudflareQuickTunnel(ctx context.Context, g
 		if err := resolver(dnsCtx, host); err == nil {
 			select {
 			case waitErr := <-exitCh:
-				cancel()
-				if waitErr != nil {
-					return "", fmt.Errorf("Couldn't open a secure link right now. Check your internet connection, then try again.")
-				}
-				return "", fmt.Errorf("cloudflared stopped before the link became ready")
+				return "", onProcessExit("dns", waitErr)
 			default:
 			}
 			log.Printf("[REMOTE_TUNNEL] event=ready wait_ms=%d dns_attempts=%d", time.Since(startTime).Milliseconds(), dnsAttempts)
@@ -1022,11 +1025,7 @@ func (m *directRemoteManager) launchCloudflareQuickTunnel(ctx context.Context, g
 		select {
 		case waitErr := <-exitCh:
 			timer.Stop()
-			cancel()
-			if waitErr != nil {
-				return "", fmt.Errorf("Couldn't open a secure link right now. Check your internet connection, then try again.")
-			}
-			return "", fmt.Errorf("cloudflared stopped before the link became ready")
+			return "", onProcessExit("dns", waitErr)
 		case <-dnsCtx.Done():
 			timer.Stop()
 			cancel()
