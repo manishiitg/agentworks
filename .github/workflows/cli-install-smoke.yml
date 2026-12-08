@@ -91,7 +91,10 @@ defaults:
 jobs:
   mac:
     name: CLI install smoke (${{ matrix.label }})
-    if: ${{ github.event_name != 'workflow_call' || inputs.run_mac }}
+    # Inside workflow_call, github.event_name is the caller's trigger (e.g.
+    # workflow_dispatch), not 'workflow_call'; format() avoids null==false coercion
+    # on direct push/PR triggers while respecting run_mac: false from callers.
+    if: ${{ format('{0}', inputs.run_mac) != 'false' }}
     runs-on: macos-15
     timeout-minutes: 25
     env:
@@ -224,7 +227,7 @@ jobs:
 
   linux:
     name: CLI install smoke (Ubuntu no-node)
-    if: ${{ github.event_name != 'workflow_call' || inputs.run_linux }}
+    if: ${{ format('{0}', inputs.run_linux) != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -299,7 +302,7 @@ jobs:
 
   windows:
     name: CLI install smoke (Windows clean)
-    if: ${{ github.event_name != 'workflow_call' || inputs.run_windows }}
+    if: ${{ format('{0}', inputs.run_windows) != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 25
     env:
