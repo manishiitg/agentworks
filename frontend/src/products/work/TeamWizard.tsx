@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
-import { finishTeamWizard, teamFailure, teamWizard, type CrewPeopleLevelKey, type TeamTarget, type TeamWizardView } from './teamApi'
+import { finishTeamWizard, teamFailure, teamWizard, type TeamTarget, type TeamWizardView } from './teamApi'
 
 // Who and Agents. The Team's folder is not a step (owner, 7 Dec): the server's default team/ folder is shared
 // without asking, and people add their own folders later from the Team's Sync tab.
@@ -28,35 +28,31 @@ export function TeamWizard({ target, onNo, offset = 0 }: { target: TeamTarget; o
   const [options, setOptions] = useState<TeamWizardView>()
   const [error, setError] = useState('')
   const [step, setStep] = useState(1)
-  const [picked, setPicked] = useState<Record<string, CrewPeopleLevelKey>>({})
+  const [picked, setPicked] = useState<string[]>([])
   const [agents, setAgents] = useState<string[]>([])
   const [saving, setSaving] = useState(false)
-  const [needsDashboard, setNeedsDashboard] = useState(false)
   useEffect(() => {
     let active = true
     void teamWizard(target).then(data => { if (active) { setOptions(data); setAgents(data.agents.filter(agent => agent.in_team).map(agent => agent.key)) } }).catch(e => { if (active) setError(teamFailure(e).message) })
     return () => { active = false }
   }, [target.project, target.connection]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!options) return error ? <p role="alert" className="text-xs text-destructive">{error}</p> : <p role="status" className="text-sm text-muted-foreground">Loading Team…</p>
-  const available = options.levels.filter(level => level.available)
-  const firstLevel = available.find(level => level.key === options.default_level)?.key || available[0]?.key
-  const finish = async (createDashboard = false) => {
+  const finish = async () => {
     setSaving(true); setError('')
     try {
       await finishTeamWizard(target, {
-        create_dashboard: createDashboard,
-        people: Object.entries(picked).map(([user_id, level]) => ({ user_id, level })), folder: options.folders.default,
+        people: picked, folder: options.folders.default,
         agents: options.agents.filter(agent => agents.includes(agent.key)).map(agent => agent.key),
       })
     } catch (e) {
       const failure = teamFailure(e)
-      setNeedsDashboard(failure.code === 'dashboard_needed'); setError(failure.message); setSaving(false)
+      setError(failure.message); setSaving(false)
     }
   }
   const next = () => setStep(step + 1)
   const total = STEPS + offset
   const heading = ['Who is in the Team?', 'Which agents can the Team ask?'][step - 1]
-  const sub = ['Pick people. You can add more later.', 'New agents start in the Team. Your saved choices stay the same. Untick any you want to keep to yourself.'][step - 1]
+  const sub = ['Pick people. They are invited and join when they accept. You can add more later.', 'New agents start in the Team. Your saved choices stay the same. Untick any you want to keep to yourself.'][step - 1]
   return <section aria-label="Set up the Team" className="rounded-xl border border-border text-sm">
     <div className="flex items-center gap-2.5 border-b border-border px-4 py-3">
       <div className="flex flex-1 gap-1" aria-hidden="true">{Array.from({ length: total }, (_, i) => <i key={i} className={`h-1 flex-1 rounded ${i < step + offset ? 'bg-primary' : 'bg-border'}`} />)}</div>
@@ -67,15 +63,10 @@ export function TeamWizard({ target, onNo, offset = 0 }: { target: TeamTarget; o
       <p className="pb-1 text-xs text-muted-foreground">{sub}</p>
       {step === 1 && <div className="space-y-2">
         <p className="pt-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">People</p>
-        {options.people.length === 0 && <p className="text-xs text-muted-foreground">There is nobody else on this server to add yet.</p>}
-        {options.people.map(person => {
-          const level = picked[person.user_id]
-          return <Option key={person.user_id} kind="check" on={Boolean(level)} title={person.name} line={person.email}
-            onClick={() => setPicked(current => { const { [person.user_id]: removed, ...rest } = current; return removed || !firstLevel ? rest : { ...rest, [person.user_id]: firstLevel } })}
-            aside={level && <select aria-label={`${person.name}: how they use this project`} value={level} onChange={event => setPicked(current => ({ ...current, [person.user_id]: event.target.value as CrewPeopleLevelKey }))} className="shrink-0 rounded-md border border-border bg-background px-2 py-0.5 text-xs">
-              {options.levels.map(item => <option key={item.key} value={item.key} disabled={!item.available} title={item.why || undefined}>{item.label}</option>)}
-            </select>} />
-        })}
+        {options.people_blocked && <p className="text-xs text-muted-foreground">{options.people_blocked}</p>}
+        {!options.people_blocked && options.people.length === 0 && <p className="text-xs text-muted-foreground">There is nobody else on this server to add yet.</p>}
+        {!options.people_blocked && options.people.map(person => <Option key={person.user_id} kind="check" on={picked.includes(person.user_id)} title={person.name} line={person.email}
+          onClick={() => setPicked(current => current.includes(person.user_id) ? current.filter(id => id !== person.user_id) : [...current, person.user_id])} />)}
       </div>}
       {step === 2 && <div className="space-y-2">
         <p className="text-xs text-muted-foreground">Terminal agents already joined to this project are shared when the Team turns on, unless you chose Only me. Their saved choices stay the same.</p>
@@ -87,10 +78,10 @@ export function TeamWizard({ target, onNo, offset = 0 }: { target: TeamTarget; o
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </div>
     <div className="flex justify-end gap-2 border-t border-border px-4 py-3">
-      <Button size="sm" variant="outline" disabled={saving} onClick={() => { if (step === 1) onNo(); else { setStep(step - 1); setNeedsDashboard(false); setError('') } }}>{step === 1 ? 'Cancel' : 'Back'}</Button>
+      <Button size="sm" variant="outline" disabled={saving} onClick={() => { if (step === 1) onNo(); else { setStep(step - 1); setError('') } }}>{step === 1 ? 'Cancel' : 'Back'}</Button>
       {step < STEPS
         ? <Button size="sm" onClick={next}>Continue</Button>
-        : <Button size="sm" disabled={saving} onClick={() => void finish(needsDashboard)}>{saving && <Loader2 aria-label="Saving" className="animate-spin" />}{needsDashboard ? 'Create dashboard and finish' : 'Turn the Team on'}</Button>}
+        : <Button size="sm" disabled={saving} onClick={() => void finish()}>{saving && <Loader2 aria-label="Saving" className="animate-spin" />}Turn the Team on</Button>}
     </div>
   </section>
 }

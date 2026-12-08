@@ -52,42 +52,17 @@ func (TeamDigestCadence) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Title: "TeamDigestCadence", Type: "string", Enum: values}
 }
 
-// CrewPeopleLevelKey is one of the two member access levels on a Crew's People list.
-type CrewPeopleLevelKey string
-
-const (
-	CrewPeopleLevelWorks      CrewPeopleLevelKey = "works"
-	CrewPeopleLevelDashboards CrewPeopleLevelKey = "dashboards"
-)
-
-func AllCrewPeopleLevelKeys() []CrewPeopleLevelKey {
-	return []CrewPeopleLevelKey{
-		CrewPeopleLevelWorks,
-		CrewPeopleLevelDashboards,
-	}
-}
-
-func (CrewPeopleLevelKey) JSONSchema() *jsonschema.Schema {
-	values := make([]any, 0, len(AllCrewPeopleLevelKeys()))
-	for _, v := range AllCrewPeopleLevelKeys() {
-		values = append(values, string(v))
-	}
-	return &jsonschema.Schema{Title: "CrewPeopleLevelKey", Type: "string", Enum: values}
-}
-
-// CrewPeopleMoveLevel is a target level when adding, moving, or removing a person on a Crew.
+// CrewPeopleMoveLevel is a person's change on a Crew's People list: add them to the Team (works) or take them off (none).
 type CrewPeopleMoveLevel string
 
 const (
-	CrewPeopleMoveWorks      CrewPeopleMoveLevel = "works"
-	CrewPeopleMoveDashboards CrewPeopleMoveLevel = "dashboards"
-	CrewPeopleMoveNone       CrewPeopleMoveLevel = "none"
+	CrewPeopleMoveWorks CrewPeopleMoveLevel = "works"
+	CrewPeopleMoveNone  CrewPeopleMoveLevel = "none"
 )
 
 func AllCrewPeopleMoveLevels() []CrewPeopleMoveLevel {
 	return []CrewPeopleMoveLevel{
 		CrewPeopleMoveWorks,
-		CrewPeopleMoveDashboards,
 		CrewPeopleMoveNone,
 	}
 }
@@ -248,29 +223,29 @@ type TeamAskTeamPostRequest struct {
 // --- Team Digest & Knowledge ---
 
 type TeamDigestConfig struct {
-	Enabled            bool              `json:"enabled"`
-	Cadence            TeamDigestCadence `json:"cadence"`
-	Time               string            `json:"time"`
-	Timezone           string            `json:"timezone"`
-	CronExpression     string            `json:"cron_expression"`
-	RunnerUserID       string            `json:"runner_user_id,omitempty"`
-	RunnerPerson       string            `json:"runner_person,omitempty"`
-	RunnerProject      string            `json:"runner_project,omitempty"`
-	ScheduleMode       string            `json:"schedule_mode,omitempty"` // "online" | "mac"
-	ScheduleJobID      string            `json:"schedule_job_id,omitempty"`
-	LastRunAt          string            `json:"last_run_at,omitempty"`
-	LastRunDate        string            `json:"last_run_date,omitempty"`
-	LastRunStatus      string            `json:"last_run_status,omitempty"`
-	LastRunAgents      int               `json:"last_run_agents,omitempty"`
-	LastRunTurns       int               `json:"last_run_turns,omitempty"`
-	LastRunDurationMs  int64             `json:"last_run_duration_ms,omitempty"`
-	LastRunError       string            `json:"last_run_error,omitempty"`
-	ActiveRunID        string            `json:"active_run_id,omitempty"`
-	ActiveInboxID      string            `json:"active_inbox_id,omitempty"`
-	ActiveMessageID    string            `json:"active_message_id,omitempty"`
-	ActiveWriterName   string            `json:"active_writer_name,omitempty"`
-	UpdatedAt          string            `json:"updated_at,omitempty"`
-	UpdatedBy          string            `json:"updated_by,omitempty"`
+	Enabled           bool              `json:"enabled"`
+	Cadence           TeamDigestCadence `json:"cadence"`
+	Time              string            `json:"time"`
+	Timezone          string            `json:"timezone"`
+	CronExpression    string            `json:"cron_expression"`
+	RunnerUserID      string            `json:"runner_user_id,omitempty"`
+	RunnerPerson      string            `json:"runner_person,omitempty"`
+	RunnerProject     string            `json:"runner_project,omitempty"`
+	ScheduleMode      string            `json:"schedule_mode,omitempty"` // "online" | "mac"
+	ScheduleJobID     string            `json:"schedule_job_id,omitempty"`
+	LastRunAt         string            `json:"last_run_at,omitempty"`
+	LastRunDate       string            `json:"last_run_date,omitempty"`
+	LastRunStatus     string            `json:"last_run_status,omitempty"`
+	LastRunAgents     int               `json:"last_run_agents,omitempty"`
+	LastRunTurns      int               `json:"last_run_turns,omitempty"`
+	LastRunDurationMs int64             `json:"last_run_duration_ms,omitempty"`
+	LastRunError      string            `json:"last_run_error,omitempty"`
+	ActiveRunID       string            `json:"active_run_id,omitempty"`
+	ActiveInboxID     string            `json:"active_inbox_id,omitempty"`
+	ActiveMessageID   string            `json:"active_message_id,omitempty"`
+	ActiveWriterName  string            `json:"active_writer_name,omitempty"`
+	UpdatedAt         string            `json:"updated_at,omitempty"`
+	UpdatedBy         string            `json:"updated_by,omitempty"`
 }
 
 type TeamDigestPlacement struct {
@@ -367,68 +342,53 @@ type TeamDigestView struct {
 
 // --- Crew People ---
 
-type CrewPeopleLevel struct {
-	Key       CrewPeopleLevelKey `json:"key"`
-	Label     string             `json:"label"`
-	Line      string             `json:"line"`
-	Available bool               `json:"available"`
-	Why       string             `json:"why,omitempty"`
+// TeamConfirm is a confirm box the server writes before a Team change (owner, 8 Dec, approved mockup
+// "team-people-simple-mockup"): what happens, what stays, and the button that does it.
+type TeamConfirm struct {
+	Title   string   `json:"title"`
+	Happens []string `json:"happens"`
+	Stays   []string `json:"stays"`
+	Button  string   `json:"button"`
 }
 
+// CrewPeoplePerson is one person on the People list: the owner or a Team member (invited until they accept).
 type CrewPeoplePerson struct {
 	UserAvatarFields
-	UserID     string                `json:"user_id"`
-	Name       string                `json:"name"`
-	Email      string                `json:"email,omitempty"`
-	Level      string                `json:"level" jsonschema:"enum=works,enum=dashboards,enum=owner"`
-	LevelLabel string                `json:"level_label"`
-	Note       string                `json:"note,omitempty"`
-	Invited    bool                  `json:"invited,omitempty"`
-	Owner      bool                  `json:"owner,omitempty"`
-	You        bool                  `json:"you,omitempty"`
-	Moves      []CrewPeopleMoveLevel `json:"moves,omitempty"`
+	UserID  string `json:"user_id"`
+	Name    string `json:"name"`
+	Email   string `json:"email,omitempty"`
+	Note    string `json:"note,omitempty"`
+	Invited bool   `json:"invited,omitempty"`
+	Owner   bool   `json:"owner,omitempty"`
+	You     bool   `json:"you,omitempty"`
+	// Action is the one button on the row ("Remove", or "Cancel invite" while invited); empty when the viewer can't.
+	Action string `json:"action,omitempty"`
 }
 
 type CrewPeopleView struct {
-	Kind            string             `json:"kind" jsonschema:"enum=server,enum=mac_online,enum=mac_never_online"`
-	TeamOn          bool               `json:"team_on"`
-	Intro           string             `json:"intro"`
-	Blocked         string             `json:"blocked,omitempty"`
-	AddEveryone     string             `json:"add_everyone,omitempty"`
-	ChangeOnMac     string             `json:"change_on_mac,omitempty"`
-	CanAdd          bool               `json:"can_add"`
-	CanShare        bool               `json:"can_share"`
-	Owner           CrewPeoplePerson   `json:"owner"`
-	People          []CrewPeoplePerson `json:"people"`
-	DashboardPeople []CrewPeoplePerson `json:"dashboard_people"`
-	MoreDashboards  string             `json:"more_dashboards,omitempty"`
-	Levels          []CrewPeopleLevel  `json:"levels"`
-}
-
-type CrewPeoplePreview struct {
-	Person  string   `json:"person"`
-	From    string   `json:"from"`
-	To      string   `json:"to"`
-	Summary string   `json:"summary"`
-	Gains   []string `json:"gains"`
-	Loses   []string `json:"loses"`
-	Notes   []string `json:"notes"`
+	Kind        string             `json:"kind" jsonschema:"enum=server,enum=mac_online,enum=mac_never_online"`
+	TeamOn      bool               `json:"team_on"`
+	Intro       string             `json:"intro"`
+	Blocked     string             `json:"blocked,omitempty"`
+	ChangeOnMac string             `json:"change_on_mac,omitempty"`
+	CanAdd      bool               `json:"can_add"`
+	Owner       CrewPeoplePerson   `json:"owner"`
+	People      []CrewPeoplePerson `json:"people"`
 }
 
 type CrewPeopleChange struct {
-	Person          string              `json:"person"`
-	Level           CrewPeopleMoveLevel `json:"level"`
-	Confirm         bool                `json:"confirm,omitempty"`
-	CreateDashboard bool                `json:"create_dashboard,omitempty"`
+	Person  string              `json:"person"`
+	Level   CrewPeopleMoveLevel `json:"level"`
+	Confirm bool                `json:"confirm,omitempty"`
 }
 
 type CrewPeopleReply struct {
-	ConfirmNeeded bool               `json:"confirm_needed,omitempty"`
-	Preview       *CrewPeoplePreview `json:"preview,omitempty"`
-	Changed       *bool              `json:"changed,omitempty"`
-	Note          string             `json:"note,omitempty"`
-	View          *CrewPeopleView    `json:"view,omitempty"`
-	Next          string             `json:"next,omitempty"`
+	ConfirmNeeded bool            `json:"confirm_needed,omitempty"`
+	Preview       *TeamConfirm    `json:"preview,omitempty"`
+	Changed       *bool           `json:"changed,omitempty"`
+	Note          string          `json:"note,omitempty"`
+	View          *CrewPeopleView `json:"view,omitempty"`
+	Next          string          `json:"next,omitempty"`
 }
 
 // --- Team Folders, Wizard, Way, & Kit ---
@@ -461,24 +421,19 @@ type TeamWizardFolders struct {
 }
 
 type TeamWizardView struct {
-	NewTeam      bool               `json:"new_team"`
-	People       []TeamWizardPerson `json:"people"`
-	Levels       []CrewPeopleLevel  `json:"levels"`
-	DefaultLevel CrewPeopleLevelKey `json:"default_level"`
-	Folders      TeamWizardFolders  `json:"folders"`
-	Agents       []TeamWizardAgent  `json:"agents"`
+	NewTeam bool               `json:"new_team"`
+	People  []TeamWizardPerson `json:"people"`
+	// PeopleBlocked says why nobody can be invited yet (a Mac project never put online); empty when people can be.
+	PeopleBlocked string            `json:"people_blocked,omitempty"`
+	Folders       TeamWizardFolders `json:"folders"`
+	Agents        []TeamWizardAgent `json:"agents"`
 }
 
-type TeamWizardChoicePerson struct {
-	UserID string             `json:"user_id"`
-	Level  CrewPeopleLevelKey `json:"level"`
-}
-
+// TeamWizardChoice is the wizard's one save: the people invited to the Team (user IDs), its folder and the agents shared.
 type TeamWizardChoice struct {
-	People          []TeamWizardChoicePerson `json:"people"`
-	Folder          string                   `json:"folder"`
-	Agents          []string                 `json:"agents"`
-	CreateDashboard bool                     `json:"create_dashboard,omitempty"`
+	People []string `json:"people"`
+	Folder string   `json:"folder"`
+	Agents []string `json:"agents"`
 }
 
 type TeamWayItem struct {
@@ -676,7 +631,6 @@ type TeamOnlineScheduleRunReply struct {
 type TeamSubdomainsSchema struct {
 	TeamCatchUpPeriod          TeamCatchUpPeriod          `json:"team_catch_up_period"`
 	TeamDigestCadence          TeamDigestCadence          `json:"team_digest_cadence"`
-	CrewPeopleLevelKey         CrewPeopleLevelKey         `json:"crew_people_level_key"`
 	CrewPeopleMoveLevel        CrewPeopleMoveLevel        `json:"crew_people_move_level"`
 	TeamCatchUpOwnAgent        TeamCatchUpOwnAgent        `json:"team_catch_up_own_agent"`
 	TeamCatchUpReadAgent       TeamCatchUpReadAgent       `json:"team_catch_up_read_agent"`
@@ -693,10 +647,9 @@ type TeamSubdomainsSchema struct {
 	TeamDigestEntry            TeamDigestEntry            `json:"team_digest_entry"`
 	TeamDigestInstructionsFile TeamDigestInstructionsFile `json:"team_digest_instructions_file"`
 	TeamDigestView             TeamDigestView             `json:"team_digest_view"`
-	CrewPeopleLevel            CrewPeopleLevel            `json:"crew_people_level"`
 	CrewPeoplePerson           CrewPeoplePerson           `json:"crew_people_person"`
 	CrewPeopleView             CrewPeopleView             `json:"crew_people_view"`
-	CrewPeoplePreview          CrewPeoplePreview          `json:"crew_people_preview"`
+	TeamConfirm                TeamConfirm                `json:"team_confirm"`
 	CrewPeopleChange           CrewPeopleChange           `json:"crew_people_change"`
 	CrewPeopleReply            CrewPeopleReply            `json:"crew_people_reply"`
 	TeamFolderListing          TeamFolderListing          `json:"team_folder_listing"`
@@ -704,7 +657,6 @@ type TeamSubdomainsSchema struct {
 	TeamWizardAgent            TeamWizardAgent            `json:"team_wizard_agent"`
 	TeamWizardFolders          TeamWizardFolders          `json:"team_wizard_folders"`
 	TeamWizardView             TeamWizardView             `json:"team_wizard_view"`
-	TeamWizardChoicePerson     TeamWizardChoicePerson     `json:"team_wizard_choice_person"`
 	TeamWizardChoice           TeamWizardChoice           `json:"team_wizard_choice"`
 	TeamWayItem                TeamWayItem                `json:"team_way_item"`
 	TeamWayView                TeamWayView                `json:"team_way_view"`

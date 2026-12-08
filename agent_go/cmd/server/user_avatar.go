@@ -295,14 +295,7 @@ func (api *StreamingAPI) canReadUserAvatar(r *http.Request, subject, crew string
 	if v.Owner.UserID == subject {
 		return true
 	}
-	for _, group := range [][]crewPeoplePerson{v.People, v.DashboardPeople} {
-		for _, p := range group {
-			if p.UserID == subject {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(v.People, func(p crewPeoplePerson) bool { return p.UserID == subject })
 }
 func (api *StreamingAPI) handleUserAvatarImage(w http.ResponseWriter, r *http.Request) {
 	user := mux.Vars(r)["user"]

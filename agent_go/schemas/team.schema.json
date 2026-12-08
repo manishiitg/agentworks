@@ -983,6 +983,36 @@
       ],
       "type": "object"
     },
+    "TeamConfirm": {
+      "additionalProperties": false,
+      "properties": {
+        "button": {
+          "type": "string"
+        },
+        "happens": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stays": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "happens",
+        "stays",
+        "button"
+      ],
+      "type": "object"
+    },
     "TeamFeedItem": {
       "additionalProperties": false,
       "properties": {
@@ -2912,7 +2942,7 @@
           "type": "string"
         },
         "leave_confirm": {
-          "type": "string"
+          "$ref": "#/$defs/TeamConfirm"
         },
         "live": {
           "$ref": "#/$defs/TeamLiveView"
@@ -2946,6 +2976,9 @@
         },
         "shared_in": {
           "type": "string"
+        },
+        "stop_confirm": {
+          "$ref": "#/$defs/TeamConfirm"
         },
         "sync": {
           "$ref": "#/$defs/TeamTabSync"

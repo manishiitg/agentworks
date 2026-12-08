@@ -47,8 +47,10 @@ type crewTeamTabReply struct {
 	// #5242), and Always on for the owner of a Mac Crew.
 	AgentsLine string `json:"agents_line,omitempty"`
 	CanLeave   bool   `json:"can_leave"`
-	// LeaveConfirm is the line shown in place after Leave this Team is clicked, before the leave is sent.
-	LeaveConfirm string `json:"leave_confirm,omitempty"`
+	// LeaveConfirm and StopConfirm are the boxes shown after Leave this Team (a member) or Stop this Team (the owner,
+	// while the Team is on) is clicked, before anything is sent: what happens and what stays (owner, 8 Dec).
+	LeaveConfirm *crewTeamConfirm `json:"leave_confirm,omitempty"`
+	StopConfirm  *crewTeamConfirm `json:"stop_confirm,omitempty"`
 	// Only the main owner may stop sharing a folder; the last folder stays shared.
 	// CanAddFolder: the viewer adds a folder to share, anyone in the Team, picked from the Crew's folders (GET
 	// /folders, crew_team_folders.go) or by name while a Mac Crew's Mac is off; a missing one is made.
@@ -238,7 +240,10 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 		CanLeave: viewer != t.OwnerID && t.member(viewer), Intro: "People work with you here. Everything is kept on the server.",
 		AgentsLine: crewTeamAgentsLine}
 	if out.CanLeave {
-		out.LeaveConfirm = "Leave this Team? You'll lose access to its files and agents."
+		out.LeaveConfirm = crewTeamLeaveConfirm(t)
+	}
+	if out.CanSwitch && t.On {
+		out.StopConfirm = crewTeamStopConfirm(t)
 	}
 	ownerMachineKind, ownerMachineName := crewMachineForProject(t.ProjectID)
 	if twin {

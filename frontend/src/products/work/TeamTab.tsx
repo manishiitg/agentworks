@@ -6,14 +6,13 @@ import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import { desktopMachineRequest } from '../../services/desktopConnections'
 import { useChatStore } from '../../stores/useChatStore'
-import { Switch } from '../../components/ui/Switch'
 import { Button } from '../../components/ui/Button'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { openAppPage } from '../../utils/appNavigation'
 import ModalPortal from '../../components/ui/ModalPortal'
-import { answerTeamInvite, changeCrewPerson, crewPeople, saveTeam, switchTeam, teamChanged, teamError, teamFailure, teamFolders, teamRequest, useTeamTab, type CrewPeopleChange, type CrewPeopleLevelKey, type CrewPeoplePerson, type CrewPeoplePreview, type CrewPeopleView, type Team, type TeamFolderListing, type TeamInvite, type TeamJoinPreview, type TeamTabAgent, type TeamTabPerson, type TeamTabView, type TeamTarget } from './teamApi'
+import { answerTeamInvite, changeCrewPerson, crewPeople, saveTeam, switchTeam, teamChanged, teamError, teamFailure, teamFolders, teamRequest, useTeamTab, type CrewPeopleChange, type CrewPeoplePerson, type CrewPeopleView, type TeamConfirm, type Team, type TeamFolderListing, type TeamInvite, type TeamJoinPreview, type TeamTabAgent, type TeamTabPerson, type TeamTabView, type TeamTarget } from './teamApi'
 import { TeamSyncPanel } from './TeamSyncPanel'
-import { openCrewAccess, openCrewFilesFolder, pendingCrewTeamSection, type CrewTeamSection } from './MacSharedAgents'
+import { openCrewFilesFolder, pendingCrewTeamSection, type CrewTeamSection } from './MacSharedAgents'
 import { CrewWhereRow } from './CrewWorksElsewhere'
 import { TeamWizard } from './TeamWizard'
 import { TeamKit } from './TeamKit'
@@ -156,10 +155,9 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
           <section aria-label="People" className={card}>
             <div className="flex items-center gap-2">
               <h3 className="flex-1 font-semibold">People</h3>
-              <span className="text-xs text-muted-foreground">Only you</span>
-              {goOnline && <Switch aria-label="Team" checked={false} onCheckedChange={on => { if (!on) return; if (goOnline.servers.length) setStarting(true); else goOnline.signIn() }} />}
             </div>
-            <p className="text-xs text-muted-foreground">Off: only you. Turn it on to work on this project with people and with your projects on the server.</p>
+            <p className="text-xs text-muted-foreground">Only you work here. Start a Team to work on this project with people and with your projects on the server.</p>
+            {goOnline && <Button size="sm" variant="outline" onClick={() => { if (goOnline.servers.length) setStarting(true); else goOnline.signIn() }}>Start Team</Button>}
             <NeverOnlinePeople projectId={projectId} sshConnection={goOnline?.sshConnectionId} />
           </section>
           {goOnline?.sshConnectionId && goOnline.servers.length > 0 && (
@@ -245,7 +243,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
         )}
         {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'ship' && <TeamReleaseProcess target={target} projectId={projectId} folder={team.folder.folders?.find(item=>!item.file)?.path} view={view} refreshKey={setups.version} />}
-        {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && <LeaveTeam target={target} confirm={view.leave_confirm} />}</>}
+        {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && view.leave_confirm && <LeaveTeam target={target} confirm={view.leave_confirm} />}{view.stop_confirm && <StopTeam view={view} target={target} confirm={view.stop_confirm} />}</>}
         {selected === 'agents' && <section aria-label="Agents" className="space-y-3">{agents}</section>}
         {selected === 'sync' && (() => {
           const sharedFolder = team.folder.folders?.find(item => !item.file)?.path
@@ -526,75 +524,65 @@ function SSHJoinTeamCard({
   </section>
 }
 
-const changeLabel = (to: CrewPeopleChange['level'], from: string) => to === 'none' ? 'Remove' : from === 'none' ? 'Add' : 'Move'
-
-/** The confirm box for one person's change (owner, 6 Nov): the server's summary, what
- * they gain and lose, and its notes. Nothing is saved until the confirm button. needsDashboard is the server's plain
- * refusal when the Crew has no dashboard yet, with the one button that creates the standard one. */
-function PeopleChangeDialog({ ask, saving, error, onCancel, onConfirm }: { ask: { name: string; level: CrewPeopleChange['level']; preview: CrewPeoplePreview; needsDashboard?: string }; saving: boolean; error: string; onCancel: () => void; onConfirm: (createDashboard: boolean) => void }) {
+/** A confirm box the server writes (owner, 8 Dec, approved mockup "team-people-simple-mockup"): its title, what
+ * happens, what stays, and the one button that does it. Nothing is saved until that button. */
+export function TeamConfirmDialog({ confirm, saving, error, onCancel, onConfirm }: { confirm: TeamConfirm; saving: boolean; error: string; onCancel: () => void; onConfirm: () => void }) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => { if (event.key === 'Escape' && !saving) onCancel() }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [saving, onCancel])
-  const { preview } = ask
   const label = 'mb-1.5 mt-3.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground'
   return <ModalPortal>
     <div className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/50 p-4" onClick={() => { if (!saving) onCancel() }}>
-      <div data-theme-surface="dialog" role="dialog" aria-modal="true" aria-label={preview.summary} onClick={event => event.stopPropagation()}
+      <div data-theme-surface="dialog" role="dialog" aria-modal="true" aria-label={confirm.title} onClick={event => event.stopPropagation()}
         style={{ width: '28rem', maxWidth: 'calc(100vw - 2rem)', maxHeight: 'calc(100vh - 2rem)' }}
         className="min-w-0 overflow-y-auto break-words rounded-xl border border-border bg-surface-panel p-5 text-sm shadow-md">
         <div className="flex items-start gap-2">
-          <h3 className="flex-1 text-[15px] font-semibold">{preview.summary}</h3>
+          <h3 className="flex-1 text-[15px] font-semibold">{confirm.title}</h3>
           <button type="button" aria-label="Close" disabled={saving} onClick={onCancel} className="rounded p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
         </div>
-        {preview.gains.length > 0 && <>
-          <p className={label}>They get</p>
-          <ul className="list-disc space-y-1 pl-5 text-[13px]">{preview.gains.map(line => <li key={line}>{line}</li>)}</ul>
+        {confirm.happens.length > 0 && <>
+          <p className={label}>What happens</p>
+          <ul className="list-disc space-y-1 pl-5 text-[13px]">{confirm.happens.map(line => <li key={line}>{line}</li>)}</ul>
         </>}
-        {preview.loses.length > 0 && <>
-          <p className={label}>They lose</p>
-          <ul className="list-disc space-y-1 pl-5 text-[13px]">{preview.loses.map(line => <li key={line}>{line}</li>)}</ul>
+        {confirm.stays.length > 0 && <>
+          <p className={label}>What stays</p>
+          <ul className="list-disc space-y-1 pl-5 text-[13px] text-emerald-700 dark:text-emerald-400">{confirm.stays.map(line => <li key={line}>{line}</li>)}</ul>
         </>}
-        {preview.notes.map(line => <p key={line} className="mt-3.5 rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">{line}</p>)}
-        {ask.needsDashboard && <p role="alert" className="mt-3.5 rounded-lg bg-amber-500/10 px-3 py-2 text-[13px]">{ask.needsDashboard}</p>}
         {error && <p role="alert" className="mt-3.5 text-xs text-destructive">{error}</p>}
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="outline" size="sm" disabled={saving} onClick={onCancel}>Cancel</Button>
-          {ask.needsDashboard
-            ? <Button size="sm" disabled={saving} onClick={() => onConfirm(true)}>{saving && <Loader2 aria-label="Saving" className="animate-spin" />}Create a standard dashboard and add them</Button>
-            : <Button size="sm" disabled={saving} onClick={() => onConfirm(false)}>{saving && <Loader2 aria-label="Saving" className="animate-spin" />}{changeLabel(ask.level, preview.from)}</Button>}
+          <Button size="sm" variant={confirm.button === 'Invite' ? 'default' : 'destructive'} disabled={saving} onClick={onConfirm}>{saving && <Loader2 aria-label="Saving" className="animate-spin" />}{confirm.button}</Button>
         </div>
       </div>
     </div>
   </ModalPortal>
 }
 
-type PeopleAsk = { person: string; name: string; level: CrewPeopleChange['level']; preview: CrewPeoplePreview; needsDashboard?: string }
+type PeopleAsk = { person: string; level: CrewPeopleChange['level']; preview: TeamConfirm }
 
-/** One People change, shared by the Team's People card and the Dashboards tab's list (owner's Team Module Manager,
- * 12 Nov): first the server says what the person gains and loses; only a yes in the box saves it. */
+/** One People change: first the server's box (what happens, what stays); only its button saves it. */
 function usePeopleChange(target: TeamTarget, onApplied: () => void) {
   const [note, setNote] = useState('')
   const [ask, setAsk] = useState<PeopleAsk>()
   const [askError, setAskError] = useState('')
   const saving = useSave()
   const { run } = saving
-  const propose = (person: string, name: string, to: CrewPeopleChange['level']) => run(`change:${person}`, async () => {
+  const propose = (person: string, to: CrewPeopleChange['level']) => run(`change:${person}`, async () => {
     setNote(''); setAskError('')
     const reply = await changeCrewPerson(target, { person, level: to })
-    if (reply.confirm_needed && reply.preview) setAsk({ person, name, level: to, preview: reply.preview })
+    if (reply.confirm_needed && reply.preview) setAsk({ person, level: to, preview: reply.preview })
     else setNote(reply.note || '')
   })
-  const apply = (createDashboard: boolean) => run('confirm', async () => {
+  const apply = () => run('confirm', async () => {
     if (!ask) return
     setAskError('')
     try {
-      const reply = await changeCrewPerson(target, { person: ask.person, level: ask.level, confirm: true, create_dashboard: createDashboard })
+      const reply = await changeCrewPerson(target, { person: ask.person, level: ask.level, confirm: true })
       setAsk(undefined); setNote(reply.note || ''); onApplied()
     } catch (cause) {
-      const failure = teamFailure(cause)
-      if (failure.code === 'dashboard_needed') setAsk({ ...ask, needsDashboard: failure.message }); else setAskError(failure.message)
+      setAskError(teamFailure(cause).message)
     }
   })
   const cancel = () => { setAsk(undefined); setAskError('') }
@@ -636,10 +624,8 @@ function useCompanyDirectory(target: TeamTarget, open: boolean, onError: (messag
   return directory
 }
 
-/** One person: name, note, whether they are active, and how they use this Crew (a choice only where the server offers one). */
-function PersonLine({ connection, person, people, activity, pending, closed, onMove }: { connection?: string; person: CrewPeoplePerson; people: CrewPeopleView; activity?: TeamTabPerson; pending: string; closed: boolean; onMove: (to: CrewPeopleChange['level']) => void }) {
-  const levelOf = (key: CrewPeopleLevelKey) => people.levels.find(item => item.key === key)
-  const options = (person.moves || []).map(move => move === 'none' ? { key: move, label: 'Remove from this project', off: false, why: '' } : { key: move, label: levelOf(move)?.label || move, off: levelOf(move)?.available === false, why: levelOf(move)?.why || '' })
+/** One person: name, note, whether they are active, and the row's one button (Remove or Cancel invite) when the server offers it. */
+function PersonLine({ connection, person, activity, pending, closed, onRemove }: { connection?: string; person: CrewPeoplePerson; activity?: TeamTabPerson; pending: string; closed: boolean; onRemove: () => void }) {
   const saving = pending === `change:${person.user_id}`
   const [photo, setPhoto] = useState(false)
   return <div className={`flex items-center gap-2 py-2 ${saving ? 'opacity-60' : ''}`}>
@@ -654,14 +640,8 @@ function PersonLine({ connection, person, people, activity, pending, closed, onM
     {person.you && <button type="button" onClick={() => setPhoto(true)} className="shrink-0 text-xs text-primary hover:underline">Change photo</button>}
     {photo && <ProfilePhotoDialog connection={connection} onClose={() => setPhoto(false)} />}
     {activity && <span className="flex shrink-0 items-center"><Dot on={activity.active} /></span>}
-    {options.length > 0 && !closed
-      ? <span className="inline-flex shrink-0 items-center gap-1.5"><Saving on={saving}>{null}</Saving>
-        <select aria-label={`${person.name}: how they use this project`} disabled={Boolean(pending)} value={person.level} onChange={event => { const next = event.target.value as CrewPeopleChange['level']; if (next !== person.level) onMove(next) }}
-          className="rounded-md border border-border bg-background px-2 py-0.5 text-xs">
-          <option value={person.level}>{person.level_label}</option>
-          {options.map(option => <option key={option.key} value={option.key} disabled={option.off} title={option.why || undefined}>{option.label}</option>)}
-        </select></span>
-      : !person.owner && <span className="shrink-0 text-xs text-muted-foreground">{person.level_label}</span>}
+    {person.action && !closed && <span className="inline-flex shrink-0 items-center gap-1.5"><Saving on={saving}>{null}</Saving>
+      <Button size="sm" variant="outline" disabled={Boolean(pending)} onClick={onRemove}>{person.action}</Button></span>}
   </div>
 }
 
@@ -681,60 +661,59 @@ function ProfilePhotoDialog({ connection, onClose }: { connection?: string; onCl
   </ModalPortal>
 }
 
-/** The "Add a person" box: find someone in the company (and, where the server offers it, "everyone on this server"), then ask. */
-function AddPerson({ target, pending, known, onPick, everyone }: { target: TeamTarget; pending: string; known: Set<string>; onPick: (id: string, name: string) => void; everyone?: { label: string; onPick: () => void } }) {
+/** The "Add a person" box: find someone in the company, then ask. */
+function AddPerson({ target, pending, known, onPick }: { target: TeamTarget; pending: string; known: Set<string>; onPick: (id: string) => void }) {
   const [adding, setAdding] = useState(false)
   const [search, setSearch] = useState('')
   const [failure, setFailure] = useState('')
   const directory = useCompanyDirectory(target, adding, setFailure)
-  const pick = (id: string, name: string) => { setAdding(false); setSearch(''); onPick(id, name) }
+  const pick = (id: string) => { setAdding(false); setSearch(''); onPick(id) }
   return <>
     <span className="inline-flex items-center gap-2"><button type="button" disabled={Boolean(pending)} onClick={() => setAdding(!adding)} className="rounded-full border border-dashed border-border px-3 py-1 text-xs hover:bg-muted">+ Add a person</button></span>
     {adding && <div className="rounded-xl border border-border bg-popover">
       <input aria-label="Find a person" placeholder="Find a person…" className="w-full border-b border-border bg-transparent px-3 py-2 text-xs" value={search} onChange={e => setSearch(e.target.value)} />
-      {everyone && everyone.label.toLowerCase().includes(search.toLowerCase()) && <button type="button" disabled={Boolean(pending)} onClick={() => { setAdding(false); setSearch(''); everyone.onPick() }} className="block w-full border-b border-border px-3 py-2 text-left text-xs font-medium hover:bg-muted">{everyone.label}</button>}
-      <div className="max-h-48 overflow-auto">{directory.filter(p => !known.has(p.id) && `${p.username} ${p.email || ''}`.toLowerCase().includes(search.toLowerCase())).map(p => <button key={p.id} type="button" disabled={Boolean(pending)} onClick={() => pick(p.id, shortName(p.username))} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-muted"><Avatar {...p} name={p.username} connection={target.connection} />{shortName(p.username)}</button>)}</div>
+      <div className="max-h-48 overflow-auto">{directory.filter(p => !known.has(p.id) && `${p.username} ${p.email || ''}`.toLowerCase().includes(search.toLowerCase())).map(p => <button key={p.id} type="button" disabled={Boolean(pending)} onClick={() => pick(p.id)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs hover:bg-muted"><Avatar {...p} name={p.username} connection={target.connection} />{shortName(p.username)}</button>)}</div>
       {failure && <p role="alert" className="px-3 py-2 text-xs text-destructive">{failure}</p>}
     </div>}
   </>
 }
 
-/** The People card (owner, 6 Nov, approved mockup): the Team switch and the Team's members, as the server's /people
- * writes them (Works with me is the Team). People who only open the dashboards are not listed here: one line says how many,
- * and opens Online > Dashboards, where they are listed (owner's Team Module Manager, 12 Nov). Adding someone or moving
- * them always asks first with what they gain or lose; the server keeps both records and every line. */
+/** The People card (owner, 8 Dec, approved mockup "team-people-simple-mockup"): the Team's people as the server's
+ * /people writes them, each with one button (Remove or Cancel invite), and Add a person. Every change first shows the
+ * server's box of what happens and what stays. Stopping or leaving the Team is its own button at the end of the page.
+ * While the Team is stopped the owner gets Start Team here. */
 function PeopleCard({ view, target, projectId }: { view: TeamTabView; target: TeamTarget; projectId: string }) {
   const { team } = view
   const change = usePeopleChange(target, () => undefined)
   const { pending, error, setError, run, note, setNote, ask, askError, propose, apply, cancel } = change
   const people = usePeopleView(target, setError)
-  const turn = (on: boolean) => run('team', async () => {
+  const start = () => run('team', async () => {
     setNote('')
     // The owner's own Mac app switches through its Mac, which applies the record at once.
-    // The default team/ folder it may make is not mentioned (owner, 7 Dec): it keeps working, people aren't shown it here.
-    await switchTeam(target, on, Boolean(view.can_switch && target.localProject))
+    await switchTeam(target, true, Boolean(view.can_switch && target.localProject))
   })
   const everyone = people ? [people.owner, ...people.people] : []
-  const known = new Set([...everyone, ...(people?.dashboard_people || [])].map(person => person.user_id))
+  const known = new Set(everyone.map(person => person.user_id))
   const live = (id: string) => view.people.find(person => person.user_id === id)
   const closed = Boolean(people?.blocked)
   return <section aria-label="People" className={card}>
     <div className="flex items-center gap-2">
       <h3 className="flex-1 font-semibold">People</h3>
       <AskButton projectId={projectId} card="team" />
-      {view.can_switch && <><Saving on={pending === 'team'}>{null}</Saving><Switch aria-label="Team" disabled={Boolean(pending)} checked={team.on} onCheckedChange={on => void turn(on)} /></>}
     </div>
     {note && <p className="text-xs text-muted-foreground">{note}</p>}
-    {!team.on && <p className="text-xs text-muted-foreground">Off: only you. Turn it on to work on this project with people.</p>}
+    {!team.on && <div className="space-y-2">
+      <p className="text-xs text-muted-foreground">The Team is stopped. Only you work here.</p>
+      {view.can_switch && <Button size="sm" variant="outline" disabled={Boolean(pending)} onClick={() => void start()}><Saving on={pending === 'team'}>{null}</Saving>Start Team</Button>}
+    </div>}
     {people && <>
       {people.intro && <p className="text-xs text-muted-foreground">{people.intro}</p>}
       {people.blocked && <p className="text-xs text-muted-foreground">{people.blocked}</p>}
-      <div className={`divide-y divide-border ${closed ? 'opacity-60' : ''}`}>{everyone.map(person => <PersonLine connection={target.connection} key={person.user_id} person={person} people={people} activity={live(person.user_id)} pending={pending} closed={closed} onMove={to => void propose(person.user_id, person.name, to)} />)}</div>
-      {people.more_dashboards && <button type="button" onClick={() => openCrewAccess(projectId, useChatStore.getState().activeTabId || '', 'dashboards')} className="text-xs text-primary hover:underline">{people.more_dashboards}</button>}
-      {people.can_add && !closed && <AddPerson target={target} pending={pending} known={known} onPick={(id, name) => void propose(id, name, 'works')} />}
+      <div className={`divide-y divide-border ${closed ? 'opacity-60' : ''}`}>{everyone.map(person => <PersonLine connection={target.connection} key={person.user_id} person={person} activity={live(person.user_id)} pending={pending} closed={closed} onRemove={() => void propose(person.user_id, 'none')} />)}</div>
+      {people.can_add && !closed && <AddPerson target={target} pending={pending} known={known} onPick={id => void propose(id, 'works')} />}
     </>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    {ask && <PeopleChangeDialog ask={ask} saving={pending === 'confirm'} error={askError} onCancel={cancel} onConfirm={createDashboard => void apply(createDashboard)} />}
+    {ask && <TeamConfirmDialog confirm={ask.preview} saving={pending === 'confirm'} error={askError} onCancel={cancel} onConfirm={() => void apply()} />}
   </section>
 }
 
@@ -843,25 +822,33 @@ export function AgentDetails({ agent }: { agent: TeamTabAgent }) {
   </div>
 }
 
-/** The one Leave control, a full-width button at the end of the Team page (shown when the server says the viewer may leave). */
-export function LeaveTeam({ target, confirm }: { target: TeamTarget; confirm?: string }) {
+/** The one Leave control, a full-width button at the end of the Team page (shown when the server says the viewer may
+ * leave). It opens the server's box of what happens and what stays; Leave in the box sends the request. */
+export function LeaveTeam({ target, confirm }: { target: TeamTarget; confirm: TeamConfirm }) {
   const { pending, error, run } = useSave()
-  // The first click only asks, in place; Leave sends the request.
   const [asking, setAsking] = useState(false)
   const leave = () => run('leave', async () => {
     await teamRequest({ project: target.project, connection: target.connection }, '/leave', 'POST', {})
     openAppPage('/projects')
   })
   return <div className="space-y-1">
-    {asking
-      ? <div className="space-y-2 rounded-xl border border-border px-4 py-3 text-sm">
-          <p>{confirm || "Leave this Team? You'll lose access to its files and agents."}</p>
-          <div className="flex gap-2">
-            <Button variant="destructive" disabled={Boolean(pending)} onClick={() => void leave()}><Saving on={pending === 'leave'}>{null}</Saving>Leave</Button>
-            <Button variant="outline" disabled={Boolean(pending)} onClick={() => setAsking(false)}>Cancel</Button>
-          </div>
-        </div>
-      : <Button variant="outline" className="w-full py-3 text-[15px] font-semibold" onClick={() => setAsking(true)}>Leave this Team</Button>}
-    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    <Button variant="outline" className="w-full py-3 text-[15px] font-semibold" onClick={() => setAsking(true)}>Leave this Team…</Button>
+    {asking && <TeamConfirmDialog confirm={confirm} saving={pending === 'leave'} error={error} onCancel={() => setAsking(false)} onConfirm={() => void leave()} />}
+  </div>
+}
+
+/** The owner's Stop control (owner, 8 Dec), in place of the old on/off switch: a full-width button at the end of the
+ * Team page that opens the server's box first. The people list is kept, so Start Team brings them back. */
+function StopTeam({ view, target, confirm }: { view: TeamTabView; target: TeamTarget; confirm: TeamConfirm }) {
+  const { pending, error, run } = useSave()
+  const [asking, setAsking] = useState(false)
+  const stop = () => run('stop', async () => {
+    // The owner's own Mac app switches through its Mac, which applies the record at once.
+    await switchTeam(target, false, Boolean(view.can_switch && target.localProject))
+    setAsking(false)
+  })
+  return <div className="space-y-1">
+    <Button variant="outline" className="w-full py-3 text-[15px] font-semibold" onClick={() => setAsking(true)}>Stop this Team…</Button>
+    {asking && <TeamConfirmDialog confirm={confirm} saving={pending === 'stop'} error={error} onCancel={() => setAsking(false)} onConfirm={() => void stop()} />}
   </div>
 }

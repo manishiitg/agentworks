@@ -29,8 +29,8 @@ Read `panel-access` and its Sharing and Team references before changing access.
 On the server, sharing is three things: People who work in the project (`crew_owners`),
 bots, its agents others use without joining with the functions the maker ticks (`bots`),
 and the dashboard, shared with one choice: Team, Specific people, Whole company or Anyone with the link (`share_dashboard`). On a Mac, Share separates the
-Team, sharing agents, Slack and dashboards; people have the **Works with me** or
-**Dashboards only** level. Agent Ask,
+Team, sharing agents, Slack and dashboards; People is the Team (invited until they
+accept); a person who should only see the dashboards gets the dashboard's own Share. Agent Ask,
 change permission and chat visibility are separate settings; Actions form one
 Project-wide list. Discover the current tools, inspect saved state, preserve omitted
 people/settings and read back the result. An invitation is not an accepted Team

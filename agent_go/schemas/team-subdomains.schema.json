@@ -6,9 +6,6 @@
         "confirm": {
           "type": "boolean"
         },
-        "create_dashboard": {
-          "type": "boolean"
-        },
         "level": {
           "$ref": "#/$defs/CrewPeopleMoveLevel"
         },
@@ -22,45 +19,9 @@
       ],
       "type": "object"
     },
-    "CrewPeopleLevel": {
-      "additionalProperties": false,
-      "properties": {
-        "available": {
-          "type": "boolean"
-        },
-        "key": {
-          "$ref": "#/$defs/CrewPeopleLevelKey"
-        },
-        "label": {
-          "type": "string"
-        },
-        "line": {
-          "type": "string"
-        },
-        "why": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "key",
-        "label",
-        "line",
-        "available"
-      ],
-      "type": "object"
-    },
-    "CrewPeopleLevelKey": {
-      "enum": [
-        "works",
-        "dashboards"
-      ],
-      "title": "CrewPeopleLevelKey",
-      "type": "string"
-    },
     "CrewPeopleMoveLevel": {
       "enum": [
         "works",
-        "dashboards",
         "none"
       ],
       "title": "CrewPeopleMoveLevel",
@@ -69,6 +30,9 @@
     "CrewPeoplePerson": {
       "additionalProperties": false,
       "properties": {
+        "action": {
+          "type": "string"
+        },
         "avatar_color": {
           "type": "string"
         },
@@ -83,23 +47,6 @@
         },
         "invited": {
           "type": "boolean"
-        },
-        "level": {
-          "enum": [
-            "works",
-            "dashboards",
-            "owner"
-          ],
-          "type": "string"
-        },
-        "level_label": {
-          "type": "string"
-        },
-        "moves": {
-          "items": {
-            "$ref": "#/$defs/CrewPeopleMoveLevel"
-          },
-          "type": "array"
         },
         "name": {
           "type": "string"
@@ -119,54 +66,7 @@
       },
       "required": [
         "user_id",
-        "name",
-        "level",
-        "level_label"
-      ],
-      "type": "object"
-    },
-    "CrewPeoplePreview": {
-      "additionalProperties": false,
-      "properties": {
-        "from": {
-          "type": "string"
-        },
-        "gains": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "loses": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "notes": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "person": {
-          "type": "string"
-        },
-        "summary": {
-          "type": "string"
-        },
-        "to": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "person",
-        "from",
-        "to",
-        "summary",
-        "gains",
-        "loses",
-        "notes"
+        "name"
       ],
       "type": "object"
     },
@@ -186,7 +86,7 @@
           "type": "string"
         },
         "preview": {
-          "$ref": "#/$defs/CrewPeoplePreview"
+          "$ref": "#/$defs/TeamConfirm"
         },
         "view": {
           "$ref": "#/$defs/CrewPeopleView"
@@ -197,26 +97,14 @@
     "CrewPeopleView": {
       "additionalProperties": false,
       "properties": {
-        "add_everyone": {
-          "type": "string"
-        },
         "blocked": {
           "type": "string"
         },
         "can_add": {
           "type": "boolean"
         },
-        "can_share": {
-          "type": "boolean"
-        },
         "change_on_mac": {
           "type": "string"
-        },
-        "dashboard_people": {
-          "items": {
-            "$ref": "#/$defs/CrewPeoplePerson"
-          },
-          "type": "array"
         },
         "intro": {
           "type": "string"
@@ -227,15 +115,6 @@
             "mac_online",
             "mac_never_online"
           ],
-          "type": "string"
-        },
-        "levels": {
-          "items": {
-            "$ref": "#/$defs/CrewPeopleLevel"
-          },
-          "type": "array"
-        },
-        "more_dashboards": {
           "type": "string"
         },
         "owner": {
@@ -256,11 +135,8 @@
         "team_on",
         "intro",
         "can_add",
-        "can_share",
         "owner",
-        "people",
-        "dashboard_people",
-        "levels"
+        "people"
       ],
       "type": "object"
     },
@@ -758,6 +634,36 @@
         "generated_at",
         "new_agents_count",
         "roster"
+      ],
+      "type": "object"
+    },
+    "TeamConfirm": {
+      "additionalProperties": false,
+      "properties": {
+        "button": {
+          "type": "string"
+        },
+        "happens": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stays": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "happens",
+        "stays",
+        "button"
       ],
       "type": "object"
     },
@@ -1944,15 +1850,12 @@
           },
           "type": "array"
         },
-        "create_dashboard": {
-          "type": "boolean"
-        },
         "folder": {
           "type": "string"
         },
         "people": {
           "items": {
-            "$ref": "#/$defs/TeamWizardChoicePerson"
+            "type": "string"
           },
           "type": "array"
         }
@@ -1961,22 +1864,6 @@
         "people",
         "folder",
         "agents"
-      ],
-      "type": "object"
-    },
-    "TeamWizardChoicePerson": {
-      "additionalProperties": false,
-      "properties": {
-        "level": {
-          "$ref": "#/$defs/CrewPeopleLevelKey"
-        },
-        "user_id": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "user_id",
-        "level"
       ],
       "type": "object"
     },
@@ -2030,17 +1917,8 @@
           },
           "type": "array"
         },
-        "default_level": {
-          "$ref": "#/$defs/CrewPeopleLevelKey"
-        },
         "folders": {
           "$ref": "#/$defs/TeamWizardFolders"
-        },
-        "levels": {
-          "items": {
-            "$ref": "#/$defs/CrewPeopleLevel"
-          },
-          "type": "array"
         },
         "new_team": {
           "type": "boolean"
@@ -2050,13 +1928,14 @@
             "$ref": "#/$defs/TeamWizardPerson"
           },
           "type": "array"
+        },
+        "people_blocked": {
+          "type": "string"
         }
       },
       "required": [
         "new_team",
         "people",
-        "levels",
-        "default_level",
         "folders",
         "agents"
       ],
@@ -2069,20 +1948,11 @@
     "crew_people_change": {
       "$ref": "#/$defs/CrewPeopleChange"
     },
-    "crew_people_level": {
-      "$ref": "#/$defs/CrewPeopleLevel"
-    },
-    "crew_people_level_key": {
-      "$ref": "#/$defs/CrewPeopleLevelKey"
-    },
     "crew_people_move_level": {
       "$ref": "#/$defs/CrewPeopleMoveLevel"
     },
     "crew_people_person": {
       "$ref": "#/$defs/CrewPeoplePerson"
-    },
-    "crew_people_preview": {
-      "$ref": "#/$defs/CrewPeoplePreview"
     },
     "crew_people_reply": {
       "$ref": "#/$defs/CrewPeopleReply"
@@ -2119,6 +1989,9 @@
     },
     "team_catch_up_view": {
       "$ref": "#/$defs/TeamCatchUpView"
+    },
+    "team_confirm": {
+      "$ref": "#/$defs/TeamConfirm"
     },
     "team_digest_cadence": {
       "$ref": "#/$defs/TeamDigestCadence"
@@ -2198,9 +2071,6 @@
     "team_wizard_choice": {
       "$ref": "#/$defs/TeamWizardChoice"
     },
-    "team_wizard_choice_person": {
-      "$ref": "#/$defs/TeamWizardChoicePerson"
-    },
     "team_wizard_folders": {
       "$ref": "#/$defs/TeamWizardFolders"
     },
@@ -2214,7 +2084,6 @@
   "required": [
     "team_catch_up_period",
     "team_digest_cadence",
-    "crew_people_level_key",
     "crew_people_move_level",
     "team_catch_up_own_agent",
     "team_catch_up_read_agent",
@@ -2231,10 +2100,9 @@
     "team_digest_entry",
     "team_digest_instructions_file",
     "team_digest_view",
-    "crew_people_level",
     "crew_people_person",
     "crew_people_view",
-    "crew_people_preview",
+    "team_confirm",
     "crew_people_change",
     "crew_people_reply",
     "team_folder_listing",
@@ -2242,7 +2110,6 @@
     "team_wizard_agent",
     "team_wizard_folders",
     "team_wizard_view",
-    "team_wizard_choice_person",
     "team_wizard_choice",
     "team_way_item",
     "team_way_view",

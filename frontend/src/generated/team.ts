@@ -806,7 +806,7 @@ export interface TeamTabView {
   help: TeamHelpLine[];
   help_ask?: string;
   intro: string;
-  leave_confirm?: string;
+  leave_confirm?: TeamConfirm;
   live: TeamLiveView;
   new_team?: boolean;
   online_projects?: TeamOnlineProject[];
@@ -814,8 +814,15 @@ export interface TeamTabView {
   people: TeamTabPerson[];
   reachable: TeamPanelReachableAgent[];
   shared_in?: string;
+  stop_confirm?: TeamConfirm;
   sync?: TeamTabSync;
   team: Team;
+}
+export interface TeamConfirm {
+  button: string;
+  happens: string[];
+  stays: string[];
+  title: string;
 }
 export interface Team {
   can_manage: boolean;

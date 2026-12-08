@@ -25,9 +25,10 @@ Sharing is three separate things; the right menu shows them as **People**, **Bot
 
 The project menu has two rows:
 
-- **Team:** the people who work on this project with you. People lists **Works with
-  me** and **Dashboards only**, then the Team's agents and the shared folder.
-  Read the Team procedure before invitations, level or folder changes.
+- **Team:** the people who work on this project with you. People lists the Team
+  (invited until they accept), then the Team's agents and the shared folder.
+  Someone who should only see the dashboards gets the dashboard's own Share
+  (Specific people). Read the Team procedure before invitations or folder changes.
 - **Online:** how everyone else reaches the project, in tabs: **Phone** (with
   AgentBridge) on a Mac project, **Share agents**, **Slack** and **Dashboards**.
 
