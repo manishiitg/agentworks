@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
-import { Activity, Cloud, Laptop, Layers, MoreHorizontal, Plug, Plus, RefreshCw, Route, Terminal, Users, Zap } from 'lucide-react'
+import { Activity, Cloud, Laptop, Layers, MoreHorizontal, Plug, Plus, RefreshCw, Route, Server, Terminal, Users, Zap } from 'lucide-react'
+import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
 import { ChatChangesRow } from '../../components/workspace/ChatChangesRow'
@@ -165,6 +166,9 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const hiddenSetups: WorkContextHiddenSetup[] = [
     ...(activityHidden && activityAgent && section('activity')?.rows.length === 0 ? [{ id: 'activity', icon: Activity, title: 'Project activity', line: projectActivityLine, action: 'Set up', onClick: () => activityAgent(projectActivitySetupMessage) }] : []),
     ...(teamHidden && noTeamYet && teamItem && !access?.co_owners ? [{ id: 'team', icon: teamItem.icon, title: crewTeamTitle(accessTree, teamItem), line: TEAM_SETUP_LINE, action: 'Start a Team', onClick: () => open(teamItem) }] : []),
+    // Link this Mac to a company server without starting a Team (owner, 8 Dec): opens the Servers page. Only the Mac
+    // app's own window manages servers.
+    ...(window.electronAPI?.getDesktopConnection?.() === 'local' ? [{ id: 'server', icon: Server, title: 'Server', line: 'Link this Mac to your company server, no Team needed', action: 'Connect', onClick: () => openConnectedServers() }] : []),
   ]
 
   const macElsewhere = data?.mac_elsewhere === true
