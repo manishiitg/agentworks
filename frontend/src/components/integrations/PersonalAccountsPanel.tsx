@@ -7,6 +7,7 @@ import { Button } from '../ui/Button'
 import ConnectionIcon from '../connectors/ConnectionIcon'
 import { GoogleAccountConnect } from '../../products/work/GoogleAccountConnect'
 import { SlackConnectForm, type SlackConnectPayload } from './SlackConnectForm'
+import { SignInLinkRow } from './SignInLinkRow'
 import { changeGoogleAccountAccess, googleAccessSummary, googleAccessLevels, googleAccessShortLabel, googleGrantedAccess, googleAccessLabel, GOOGLE_ACCESS_SERVICES } from '../../products/work/googleAccountAccess'
 
 type Provider = 'google' | 'slack'
@@ -186,7 +187,7 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
     {central && provider === 'slack' && <p className="text-xs text-muted-foreground">Connect as many personal Slack workspaces as you need, and choose one per Project under Integrations → Slack. Your personal Slack workspaces are only used on your own turns (your chats, schedules, Watchers, and own-agent messages).</p>}
     {error && <div role="alert" className="text-xs text-destructive">{error} <Button variant="ghost" size="xs" onClick={() => void refresh()}>Retry</Button></div>}
     {message && <p role="status" className="text-xs">{message}</p>}
-    {authURL && <a href={authURL} target="_blank" rel="noreferrer" className="inline-flex text-xs text-primary underline">Continue sign-in in Slack</a>}
+    {authURL && <SignInLinkRow url={authURL} label="Continue sign-in in Slack" size="xs" onCopyError={setError} />}
     {!data && !error && <p role="status" className="text-xs text-muted-foreground">Loading accounts…</p>}
     {!central && provider === 'google' && data?.in_use && <p role="status" className="text-xs">This project uses the Google account <strong>{data.in_use.email}</strong>{data.in_use.company_default ? ' (the company default account)' : ''} for its Google apps.</p>}
     {data?.accounts.length === 0 && !compact && <p className="text-xs text-muted-foreground">{central ? `No ${label} account saved yet.` : `No saved ${label} account available. Use Connect or manage accounts below.`}</p>}
