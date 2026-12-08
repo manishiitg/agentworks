@@ -383,9 +383,10 @@ func TestTeamCatchUpDeepServerFlow(t *testing.T) {
 		t.Fatalf("nothing_new must spend zero agent turns, queueCalls changed %d -> %d", callsBefore, queueCalls.Load())
 	}
 
-	// 4. Explicit writer choice persists PreferredWriter and is used on subsequent runs (last_chosen).
+	// 4. Explicit writer choice persists PreferredWriter and is used on subsequent runs (last_chosen). It is saved by
+	// the agent's Team row ID, so renaming the agent (a new address) keeps the choice; the card shows its address.
 	_, _ = updateCrewTeamCatchUpViewer(project, "owner", func(st *crewTeamCatchUpViewerState) bool {
-		st.PreferredWriter = "agent:owner/busy"
+		st.PreferredWriter = "own-busy"
 		return true
 	})
 	blockReply = make(chan struct{}) // pause reply to test writing + cancel
@@ -394,6 +395,9 @@ func TestTeamCatchUpDeepServerFlow(t *testing.T) {
 	writingView := api.buildCrewTeamCatchUpView(ctx, team, people, "owner", false)
 	if writingView.Run == nil || writingView.Run.Status != "writing" || writingView.Run.WriterID != "own-busy" || writingView.Run.WriterReason != "last_chosen" {
 		t.Fatalf("expected writing with last_chosen own-busy, got %+v", writingView.Run)
+	}
+	if writingView.PreferredWriter != "agent:owner/busy" {
+		t.Fatalf("the saved writer must show as its current address, got %q", writingView.PreferredWriter)
 	}
 	api.crewTeamCatchUpCancelActive(ctx, ownerClaims, project)
 	cancelledView := api.buildCrewTeamCatchUpView(ctx, team, people, "owner", false)

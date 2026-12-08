@@ -8,7 +8,6 @@ import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
 import { TeamCatchUpModal } from './TeamCatchUp'
 import { TeamHubSearchBar } from './TeamHubSearchBar'
 import { TeamHubSummaryCard } from './TeamHubSummaryCard'
-import { TeamHubSidebar } from './TeamHubSidebar'
 import './TeamHubToday.css'
 import {
   teamFailure,
@@ -20,9 +19,8 @@ import {
 } from './teamApi'
 
 /**
- * Expanded Team Hub › Today (#5666, #5703, #6041):
- * Coordinates Team search, Daily digest summary on the left, and Online agents,
- * Online schedules, and Shared Team files on the right.
+ * Team › Catch up (was Today; #5666, #5703, #6041; owner 8 Dec, `team-tabs-naming-mockup` v2): Team search, Catch me
+ * up and the daily digest. Always-on agents and their schedules have their own tab (TeamAlwaysOnAgents).
  */
 export function TeamHubToday({
   target,
@@ -103,14 +101,13 @@ export function TeamHubToday({
     }
   }, [projectId])
 
-  const sharedFolder = view.team.folder.folders?.find(item => !item.file)?.path
   const catchUpMembers = useMemo(
     () => view.people.filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you })),
     [view.people],
   )
 
   return (
-    <section aria-label="Team Today" className="team-hub-today space-y-4">
+    <section aria-label="Catch up" className="team-hub-today space-y-4">
       {refusalNote && (
         <div role="status" className="flex items-start justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
           <span>{refusalNote}</span>
@@ -126,8 +123,7 @@ export function TeamHubToday({
         onAskInChat={askInProjectChat}
       />
 
-      <div className="team-hub-grid">
-        <div className="min-w-0 space-y-4">
+      <div className="min-w-0 space-y-4">
           <TeamHubSummaryCard
             target={target}
             projectId={projectId}
@@ -143,17 +139,6 @@ export function TeamHubToday({
             onReload={loadDigest}
             onAskInChat={askInProjectChat}
           />
-        </div>
-
-        <TeamHubSidebar
-          target={target}
-          projectId={projectId}
-          view={view}
-          sharedFolder={sharedFolder}
-          syncLine={view.sync?.line}
-          onSelectTab={onSelectTab}
-          onRefusalNote={setRefusalNote}
-        />
       </div>
 
       {catchUpOpen && (

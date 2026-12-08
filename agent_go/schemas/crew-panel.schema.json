@@ -380,6 +380,9 @@
         "done_count": {
           "type": "integer"
         },
+        "done_day": {
+          "type": "integer"
+        },
         "fetched_at": {
           "type": "integer"
         },

@@ -127,10 +127,10 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
  return <section data-testid={TID.TEAM_PANEL} data-view={view} aria-label={view==='live'?'Team live panel':titles[view]} className={`min-w-0 ${view==='live'?'space-y-2.5 text-[11px]':'space-y-2 text-sm'}`}>
   {view!=='live'&&<header className="sticky top-0 z-10 space-y-2 bg-surface-panel pb-2"><button type="button" onClick={()=>onNavigate('live')} className="flex items-center gap-1 text-xs text-primary"><ArrowLeft aria-hidden="true" className="h-3 w-3"/>Team</button><h2 className="text-sm font-semibold">{titles[view]}</h2></header>}
   {view==='live'&&<>
-   {selected?<section aria-label={`${selected.name}'s agents`} className="space-y-0.5">
-    <div className="flex items-center gap-1.5 border-t border-border/60 px-1.5 pt-2 pb-1" title={selectedProject?`${selectedProject.name} · ${selectedProject.line}`:selected.name}>
+   {selected?<section aria-label={selectedProject?`Always-on agents in ${selectedProject.name}`:`${selected.name}'s agents`} className="space-y-0.5">
+    <div className="flex items-center gap-1.5 border-t border-border/60 px-1.5 pt-2 pb-1" title={selectedProject?`Always-on agents in ${selectedProject.name} · ${selectedProject.line}`:selected.name}>
      {selectedProject?globeBadge:<Avatar {...selectedUser!} name={selectedUser!.name} connection={avatarConnection} className="h-4 w-4 shrink-0 aspect-square leading-none text-[8px]"/>}
-     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{selected.name}</span>
+     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{selectedProject?`Always-on agents · ${selectedProject.name}`:selected.name}</span>
      {selectedUser&&onCatchUp&&<button type="button" onClick={()=>onCatchUp([selectedUser.user_id])} title={`Catch me up on ${selectedUser.name}'s work`} aria-label={`Catch me up on ${selectedUser.name}`} className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:bg-muted hover:text-primary"><Sparkles aria-hidden="true" className="h-3 w-3"/><span>Catch up</span></button>}
      {selectedProject&&onOpenProject&&<button type="button" onClick={()=>onOpenProject(selectedProject.id)} className="shrink-0 text-[11px] font-medium text-primary hover:underline">Open ↗</button>}
      <button type="button" aria-label="Back to working agents" onClick={()=>onPersonSelect?.(undefined)} className="rounded p-0.5 text-muted-foreground hover:bg-background/40 hover:text-foreground"><X className="h-3.5 w-3.5"/></button>
@@ -138,7 +138,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
     {personalWorking.map(row=>compactAgent(row))}
     {personalWorking.length>0&&personalIdle.length>0&&<p className="px-1.5 pt-1.5 text-[10.5px] font-medium text-muted-foreground/80">Idle</p>}
     {personalIdle.map(row=>compactAgent(row))}
-    {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No agents shared with this Team yet.':`${selectedUser!.name} hasn't added an agent to this Team yet.`}</p>}
+    {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No always-on agents shared with this Team yet.':`${selectedUser!.name} hasn't added an agent to this Team yet.`}</p>}
    </section>:<>
     {summary}
     {workingGroups.length>0?<section aria-label="Working now" className="space-y-2">

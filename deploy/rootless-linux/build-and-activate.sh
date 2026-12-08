@@ -134,24 +134,93 @@ if [[ -d "$PRODUCT_DIR/brand" ]]; then
   install -d -m 0755 "$BUILD_DIR/frontend/brand"
   install -m 0644 "$PRODUCT_DIR"/brand/* "$BUILD_DIR/frontend/brand/"
 fi
-# The page title and favicon in index.html follow runtime-config.js too, so the
-# tab, link previews and the first paint carry the deployment's name and icon
-# before any script runs (the app applies the same values at start).
-python3 - "$BUILD_DIR/frontend/index.html" "$PRODUCT_DIR/runtime-config.js" <<'PY'
-import html, re, sys
-index_path, config_path = sys.argv[1:3]
+# The page title, favicon, iOS Home Screen icon/title and PWA manifest follow
+# runtime-config.js and brand/ too, so tabs, link previews, and mobile "Add to
+# Home Screen" carry the deployment's name and icon before any script runs (#6496).
+python3 - "$BUILD_DIR/frontend" "$PRODUCT_DIR/runtime-config.js" <<'PY'
+import html, json, os, re, shutil, sys
+frontend_dir, config_path = sys.argv[1:3]
+index_path = os.path.join(frontend_dir, "index.html")
 config = open(config_path).read()
 def setting(key):
     match = re.search(r'^\s*' + key + r':\s*"([^"]*)"', config, re.M)
     return match.group(1).strip() if match else ""
-name, favicon = setting("appName"), setting("faviconUrl")
+def safe_path(val):
+    return val if val.startswith("/") and not val.startswith("//") and "\n" not in val else ""
+def exists_under_frontend(web_path):
+    if not web_path:
+        return False
+    return os.path.isfile(os.path.join(frontend_dir, web_path.lstrip("/")))
+name = setting("appName")
+favicon = safe_path(setting("faviconUrl"))
+mark = safe_path(setting("markUrl"))
+explicit_touch = safe_path(setting("appleTouchIconUrl"))
+# iOS Safari requires a raster PNG for apple-touch-icon (SVG is ignored).
+touch_icon = ""
+for candidate in (explicit_touch, "/brand/apple-touch-icon.png"):
+    if candidate and exists_under_frontend(candidate):
+        touch_icon = candidate
+        break
+if not touch_icon:
+    for candidate in (favicon, mark):
+        if candidate.lower().endswith(".png") and exists_under_frontend(candidate):
+            touch_icon = candidate
+            break
+if touch_icon:
+    src = os.path.join(frontend_dir, touch_icon.lstrip("/"))
+    dst = os.path.join(frontend_dir, "apple-touch-icon.png")
+    if os.path.abspath(src) != os.path.abspath(dst):
+        shutil.copyfile(src, dst)
 page = open(index_path).read()
 if name and "\n" not in name:
+    escaped_name = html.escape(name, quote=True)
     page = re.sub(r"<title>[^<]*</title>", "<title>" + html.escape(name) + "</title>", page, count=1)
-if favicon.startswith("/") and not favicon.startswith("//"):
+    page = re.sub(
+        r'<meta name="apple-mobile-web-app-title"[^>]*/>',
+        '<meta name="apple-mobile-web-app-title" content="' + escaped_name + '" />',
+        page,
+        count=1,
+    )
+if favicon:
     kind = "image/svg+xml" if favicon.lower().endswith(".svg") else "image/x-icon" if favicon.lower().endswith(".ico") else "image/png"
-    page = re.sub(r'<link rel="icon"[^>]*/>', '<link rel="icon" type="' + kind + '" href="' + html.escape(favicon) + '" />', page, count=1)
+    page = re.sub(r'<link rel="icon"[^>]*/>', '<link rel="icon" type="' + kind + '" href="' + html.escape(favicon, quote=True) + '" />', page, count=1)
+if touch_icon:
+    page = re.sub(
+        r'<link rel="apple-touch-icon"[^>]*/>',
+        '<link rel="apple-touch-icon" href="' + html.escape(touch_icon, quote=True) + '" />',
+        page,
+        count=1,
+    )
 open(index_path, "w").write(page)
+
+# Keep manifest.json and manifest.webmanifest aligned with deployment branding.
+brand_icons = []
+if exists_under_frontend("/brand/icon-192.png"):
+    brand_icons.append({"src": "/brand/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"})
+if exists_under_frontend("/brand/icon-512.png"):
+    brand_icons.append({"src": "/brand/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"})
+if touch_icon and not any(item["src"] == touch_icon for item in brand_icons):
+    brand_icons.append({"src": touch_icon, "sizes": "180x180", "type": "image/png", "purpose": "any"})
+if favicon.lower().endswith(".svg") and exists_under_frontend(favicon):
+    brand_icons.append({"src": favicon, "sizes": "any", "type": "image/svg+xml"})
+for manifest_name in ("manifest.json", "manifest.webmanifest"):
+    manifest_path = os.path.join(frontend_dir, manifest_name)
+    if not os.path.isfile(manifest_path):
+        continue
+    try:
+        manifest = json.loads(open(manifest_path).read())
+    except Exception:
+        continue
+    changed = False
+    if name and "\n" not in name:
+        manifest["name"] = name
+        manifest["short_name"] = name
+        changed = True
+    if brand_icons:
+        manifest["icons"] = brand_icons
+        changed = True
+    if changed:
+        open(manifest_path, "w").write(json.dumps(manifest, indent=2) + "\n")
 PY
 # One shared MCP catalog for every deployment; a product may add an
 # mcp-servers.override.json with only what it does differently.

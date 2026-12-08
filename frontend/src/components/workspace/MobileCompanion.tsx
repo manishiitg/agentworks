@@ -12,7 +12,6 @@ import {
   MessageSquare,
   Settings,
   ShieldQuestion,
-  Sparkles,
   Square,
   X,
 } from 'lucide-react'
@@ -51,7 +50,6 @@ import {
   collectRecentAgents,
   collectRecentlyFinished,
   collectUnifiedNeeds,
-  extractLastStepStats,
   formatRelativeTimeShort,
   isMacRelayedSessionId,
   MOBILE_RECENT_AGENTS_INITIAL_LIMIT,
@@ -60,7 +58,6 @@ import {
   promoteUnreadNeeds,
   type MobileCompanionTab,
   type RecentAgentItem,
-  type StepUsageBadge,
   type TeamNeedSource,
   type TurnContextPreview,
   type UnifiedNeedItem,
@@ -116,21 +113,6 @@ interface MobileCompanionProps {
   chatOnly: boolean
   onOpenWorkspace?: () => void
   chat: ReactNode
-}
-
-function StepPill({ stat, compact = false }: { stat: StepUsageBadge | null; compact?: boolean }) {
-  if (!stat) return null
-  return (
-    <span
-      className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 font-mono text-[10.5px] leading-tight ${
-        stat.heavy
-          ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
-          : 'bg-muted text-muted-foreground'
-      }`}
-    >
-      {compact ? stat.shortLabel : stat.label}
-    </span>
-  )
 }
 
 function ProjectPill({ name, show }: { name?: string; show: boolean }) {
@@ -765,7 +747,6 @@ export function MobileCompanion({
         project: string
         status: 'needs' | 'running' | 'idle'
         subtitle: string
-        stepStat: StepUsageBadge | null
         isCurrent: boolean
         order: number
       }
@@ -787,7 +768,6 @@ export function MobileCompanion({
       const matchingTab = chatTabsBySession.get(session.session_id)
       const needs = needSessions.has(session.session_id) || runtimeNeedsUserInput(session)
       const running = Boolean(matchingTab?.isStreaming) || sessionRuntimeStatus(session) === 'busy'
-      const events = tabEvents[session.session_id]
       const sessionProjectId = mobileSessionProjectId(session, matchingTab)
       bySession.set(session.session_id, {
         key: session.session_id,
@@ -809,7 +789,6 @@ export function MobileCompanion({
             : session.git_branch
               ? `Branch: ${session.git_branch}`
               : 'Ready',
-        stepStat: extractLastStepStats(events, session),
         isCurrent: Boolean(matchingTab && matchingTab.tabId === activeTabId) || session.session_id === activeSessionId,
         order: -1,
       })
@@ -863,7 +842,6 @@ export function MobileCompanion({
           : running
             ? liveHint?.line || 'Working…'
             : 'Ready',
-        stepStat: extractLastStepStats(tabEvents[sessionId], null),
         isCurrent: t.tabId === activeTabId,
         order: entry.order,
       })
@@ -876,7 +854,6 @@ export function MobileCompanion({
   }, [
     visibleSessions,
     chatTabs,
-    tabEvents,
     baseNeeds,
     projectName,
     projectId,
@@ -1400,7 +1377,6 @@ export function MobileCompanion({
                             </span>
                           )}
                           <div className="ml-auto flex items-center gap-1.5">
-                            <StepPill stat={item.stepStat} />
                             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
                           </div>
                         </div>
@@ -1492,7 +1468,6 @@ export function MobileCompanion({
                           <span className="truncate font-medium text-foreground">{item.agentName}</span>
                           <ProjectPill name={item.projectName} show={showProject} />
                           <div className="ml-auto flex items-center gap-1.5">
-                            <StepPill stat={item.stepStat} />
                             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-hidden="true" />
                           </div>
                         </div>
@@ -1542,16 +1517,10 @@ export function MobileCompanion({
                         }}
                         className="cursor-pointer overflow-hidden rounded-xl border border-border bg-card shadow-sm transition-colors hover:bg-muted/15 active:bg-muted/30"
                       >
-                        <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-2 text-[11px]">
-                          <span className="inline-flex items-center gap-1 font-semibold text-primary">
-                            <Sparkles className="h-3.5 w-3.5" />
-                            Next step
-                          </span>
-                          <span className="text-muted-foreground">·</span>
-                          <span className="truncate font-medium text-foreground">{item.agentName}</span>
+                        <div className="flex items-center gap-1.5 px-3.5 pt-3 pb-2 text-[12px]">
+                          <span className="truncate font-semibold text-foreground">{item.agentName}</span>
                           <ProjectPill name={item.projectName} show={showProject} />
                           <div className="ml-auto flex items-center gap-1.5">
-                            <StepPill stat={item.stepStat} />
                             <button
                               type="button"
                               aria-label="Dismiss choice"
@@ -1652,7 +1621,6 @@ export function MobileCompanion({
                             </span>
                           )}
                           <div className="ml-auto flex items-center gap-1.5">
-                            <StepPill stat={item.stepStat} compact />
                             <span className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground">
                               {formatRelativeTimeShort(item.finishedAtMs, relativeNow)}
                             </span>
@@ -1725,7 +1693,6 @@ export function MobileCompanion({
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                             <span className="truncate">{row.subtitle}</span>
-                            <StepPill stat={row.stepStat} compact />
                           </div>
                         </div>
                       </button>
@@ -1977,7 +1944,6 @@ export function MobileCompanion({
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2">
                     <span className="truncate text-sm font-semibold text-foreground">{row.name}</span>
-                    <StepPill stat={row.stepStat} compact />
                   </div>
                   <p className="truncate text-xs text-muted-foreground">
                     {row.project} · {row.subtitle}

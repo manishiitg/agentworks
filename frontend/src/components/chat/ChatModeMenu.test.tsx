@@ -250,3 +250,34 @@ it('keeps the Mode menu openable and shows a quick Exit button when Plan is acti
   await act(async () => { exit.click() })
   expect(toggle).toHaveBeenCalledTimes(1)
 })
+
+it('renders inside a full-width bottom sheet dialog on phone viewports', async () => {
+  const originalMatchMedia = window.matchMedia
+  window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+    matches: query === '(max-width: 767px)',
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }))
+  try {
+    view = codexView('project')
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => root!.render(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />))
+    const trigger = host.querySelector('[data-testid="composer-mode-chip"]') as HTMLButtonElement
+    await act(async () => { trigger.click() })
+    const dialog = document.querySelector('[role="dialog"][aria-modal="true"]')
+    expect(dialog).not.toBeNull()
+    expect(dialog?.querySelector('[data-testid="chat-mode-menu"]')).not.toBeNull()
+    const closeBtn = dialog?.querySelector('button[aria-label="Close"]') as HTMLButtonElement
+    await act(async () => { closeBtn.click() })
+    expect(document.querySelector('[data-testid="chat-mode-menu"]')).toBeNull()
+  } finally {
+    window.matchMedia = originalMatchMedia
+  }
+})
