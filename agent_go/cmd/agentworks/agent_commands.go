@@ -102,7 +102,7 @@ func (o *options) takeReconnect(req *agentworksclient.LocalBridgeRequest, r auto
 	if login != "" {
 		o.reconnectNote += " on " + login
 	}
-	o.reconnectNote += ". Type /agentworks attach NEW-NAME for a new agent."
+	o.reconnectNote += ". Type /agentworks attach NEW-NAME to rename it."
 }
 
 // bridgeAttach sends the attach. When a bare attach lost a race for the earlier

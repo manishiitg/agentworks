@@ -8,10 +8,11 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// crewTeamTerminalFollowNamed keeps one Team row per native chat (#6242). When the person attaches the same Claude
-// Code or Codex chat under a new name (agentworks attach NEW-NAME), the row bound to the earlier name moves to the new
-// named agent; when the chat's name people see changes, the row shows it. Same person, same provider and native
-// session only: a row never moves between people or chats, and its sharing choices stay as they were.
+// crewTeamTerminalFollowNamed keeps one Team row per native chat (#6242). agentworks attach NEW-NAME renames the
+// chat's named agent in place (owner, 8 Dec), so its row stays bound and only shows the new name. A row moves to
+// another named agent only when the chat comes back as a new one (after agentworks detach removed the old agent).
+// Same person, same provider and native session only: a row never moves between people or chats, and its sharing
+// choices stay as they were.
 //
 // source is auto when the CLI chose the name (automatic reconnect, bare attach). The server keeps such a chat on the
 // name it already has (sessionAgentName), so an automatic attach that still moves a row is logged with its reason.
@@ -89,9 +90,9 @@ func crewTeamTerminalFollowNamed(named namedMessageAgent, source string) {
 	}
 }
 
-// supersededSessionAgents are a person's earlier names for a native chat that now runs under another name (#6242):
-// attaching a chat as NEW-NAME leaves the earlier name's record pointing at the same chat. The directory lists the
-// chat once, under its current name (online first, then the most recently online). Display only; no access changes.
+// supersededSessionAgents are a person's earlier records for a native chat that now runs under another one (#6242):
+// renames before 8 Dec made a new record per name, and those older records still point at the same chat. The
+// directory lists the chat once, under its current name (online first, then the most recently online). Display only.
 func supersededSessionAgents(agents []namedMessageAgent, userID string) map[string]bool {
 	current := map[string]namedMessageAgent{}
 	out := map[string]bool{}
