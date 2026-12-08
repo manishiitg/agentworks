@@ -2306,13 +2306,30 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// so a stale target surfaces as "no live target" below and starts a
 	// normal new turn instead of hanging behind one.
 	retainedDeliveryEligible := preferRetainedDelivery && retainedProfileCompatible
+	hasRetainedTarget := retainedDeliveryEligible && api.hasRetainedLiveTargetCandidate(sessionID)
+	retainedSecretFP := ""
+	canReuseRetainedSecrets := false
+	reuseHasRemote := false
+	var reuseAgeMS int64
+	retainedRefreshReason := ""
+	var retainedSecretsMutVer uint64
+	var retainedSecretsHasRemote bool
+	if hasRetainedTarget && !otherRoleTurn {
+		retainedSecretFP, _ = api.turnSecretSelectionFingerprint(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly)
+		canReuseRetainedSecrets, reuseHasRemote, reuseAgeMS, retainedRefreshReason = canReuseSessionRetainedSecrets(sessionID, retainedSecretFP, time.Now())
+		if !canReuseRetainedSecrets {
+			retainedSecretsMutVer = currentSecretMutationVersion()
+		}
+	}
 	retainedPrep := runRetainedPolicyAndSecretsPrep(
-		retainedDeliveryEligible && !otherRoleTurn,
+		hasRetainedTarget && !otherRoleTurn && !canReuseRetainedSecrets,
 		func() (bool, bool, error) {
 			return api.prepareWorkflowRetainedDeliveryWithProfile(r.Context(), sessionID, req, resolvedProfile, retainedDeliveryEligible)
 		},
 		func() map[string]string {
-			return api.turnSelectedSecretEnv(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly, nil)
+			env, hasRemote := api.turnSelectedSecretEnvWithMeta(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly, nil)
+			retainedSecretsHasRemote = hasRemote
+			return env
 		},
 	)
 	retainedWorkflowCompatible, runtimeChanged, policyErr := retainedPrep.compatible, retainedPrep.runtimeChanged, retainedPrep.policyErr
@@ -2356,16 +2373,32 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		// The turn this input starts is paid by the chat's owner; its usage rows name who sent it.
 		costobserver.SetRetainedInputSource(sessionID, req.TriggeredBy, req.TriggeredByLabel)
 		if !otherRoleTurn {
-			// Refresh this turn's selected SECRET_* keys so retained coding CLIs
-			// see newly selected/saved keys (and Run/Ask turns see none) in
-			// shell and browser secret typing without a relaunch.
-			turnSecrets := retainedPrep.turnSecrets
-			if !retainedPrep.secretsReady {
-				retainedSecretsStart := time.Now()
-				turnSecrets = api.turnSelectedSecretEnv(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly, nil)
-				qRetainedSecretsMS = time.Since(retainedSecretsStart).Milliseconds()
+			switch {
+			case !hasRetainedTarget:
+				// No live retained target exists: tryDeliverQueryAsLiveInput will fall through to a
+				// fresh turn that resolves secrets once without paying remote Vault lookups here (#6305).
+				log.Printf("[RETAINED_SECRETS] session=%s action=skipped reason=no_live_target", sessionID)
+			case canReuseRetainedSecrets:
+				// Selection, local secrets, and connections are unchanged (and any held remote
+				// secret is within the 30s #5996 TTL), so keep the live session's applied SECRET_* env.
+				log.Printf("[RETAINED_SECRETS] session=%s action=reused reason=unchanged has_remote=%t age_ms=%d", sessionID, reuseHasRemote, reuseAgeMS)
+			default:
+				// Refresh this turn's selected SECRET_* keys so retained coding CLIs
+				// see newly selected/saved keys (and Run/Ask turns see none) in
+				// shell and browser secret typing without a relaunch.
+				turnSecrets := retainedPrep.turnSecrets
+				hasRemote := retainedSecretsHasRemote
+				if !retainedPrep.secretsReady {
+					retainedSecretsMutVer = currentSecretMutationVersion()
+					retainedSecretsStart := time.Now()
+					turnSecrets, hasRemote = api.turnSelectedSecretEnvWithMeta(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly, nil)
+					qRetainedSecretsMS = time.Since(retainedSecretsStart).Milliseconds()
+				}
+				virtualtools.ReplaceSessionShellSecrets(sessionID, turnSecrets)
+				recordSessionRetainedSecretState(sessionID, retainedSecretFP, retainedSecretsMutVer, hasRemote, time.Now())
+				log.Printf("[RETAINED_SECRETS] session=%s action=refreshed reason=%s vars=%d has_remote=%t ms=%d",
+					sessionID, firstNonEmptyTrimmed(retainedRefreshReason, "refresh"), len(turnSecrets), hasRemote, qRetainedSecretsMS)
 			}
-			virtualtools.ReplaceSessionShellSecrets(sessionID, turnSecrets)
 		}
 	}
 	r = r.WithContext(context.WithValue(r.Context(), retainedQueueInputKey{}, retainedQueueInput{Request: req}))
@@ -4427,7 +4460,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			// (workflow_phase), so it picks up secrets selected in earlier turns;
 			// multi-agent chat without a selection yields an empty map (no-op).
 			endSpeedSpan6306 := events.TurnSpeedSpan(sessionID, "secrets")
-			chatAgentSecretEnv := api.turnSelectedSecretEnv(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly, serverVaultRound)
+			chatSecretsFP, _ := api.turnSecretSelectionFingerprint(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly)
+			chatSecretsMutVer := currentSecretMutationVersion()
+			chatAgentSecretEnv, chatSecretsHasRemote := api.turnSelectedSecretEnvWithMeta(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly, serverVaultRound)
 			endSpeedSpan6306()
 			workspaceRegistry := virtualtools.CreateWorkspaceToolRegistry(virtualtools.WorkspaceToolRegistryConfig{
 				WorkspaceAPIURL:      getWorkspaceAPIURL(),
@@ -4449,6 +4484,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			// before live mutation support was deployed become usable without a
 			// new chat.
 			virtualtools.ReplaceSessionShellSecrets(sessionID, chatAgentSecretEnv)
+			recordSessionRetainedSecretState(sessionID, chatSecretsFP, chatSecretsMutVer, chatSecretsHasRemote, time.Now())
 			toolCategories := workspaceRegistry.Categories
 			logfWithContext(queryLogCtx, "[USER_ID_DEBUGGING] Main agent workspace executors: created with explicit userID=%q sessionID=%q", currentUserID, sessionID)
 

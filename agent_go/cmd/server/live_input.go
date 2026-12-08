@@ -170,6 +170,30 @@ func (api *StreamingAPI) recoverUnsentLiveInput(sessionID string, err error, rec
 	*recovered = append(*recovered, deliveryErr.UnsentMessages...)
 }
 
+// hasRetainedLiveTargetCandidate reports cheaply (pure in-memory, zero I/O)
+// whether sessionID currently has any live retained coding-agent target that
+// tryDeliverQueryAsLiveInput could steer into (#6305). When false, stage=retained
+// skips turnSelectedSecretEnv so fresh turns do not pay remote Vault round-trips
+// twice before launching.
+func (api *StreamingAPI) hasRetainedLiveTargetCandidate(sessionID string) bool {
+	if api == nil || strings.TrimSpace(sessionID) == "" {
+		return false
+	}
+	if api.internalLiveInputDeliver != nil {
+		return true
+	}
+	if _, ok := mcpagent.LookupSession(sessionID); ok {
+		return true
+	}
+	if _, live := api.liveMainCodingTmuxSnapshot(sessionID); live {
+		return true
+	}
+	api.runningAgentsMux.RLock()
+	runningAgent := api.runningAgents[sessionID]
+	api.runningAgentsMux.RUnlock()
+	return agentSupportsLiveInputDelivery(runningAgent)
+}
+
 // tryDeliverQueryAsLiveInput is the single-entry retained-CLI path for
 // tmux-transport coding-agent input (see handleQuery). When the session still
 // has a retained coding-agent object that supports native live input, it sends

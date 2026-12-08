@@ -48,6 +48,9 @@ func vaultSecretAdminCall(ctx context.Context, actor, method, path string, body 
 	case err != nil || status < 200 || status >= 300:
 		return nil, errors.New("could not persist Vault secret permissions")
 	}
+	if method != http.MethodGet && method != http.MethodHead {
+		markSecretStateChanged()
+	}
 	return out, nil
 }
 

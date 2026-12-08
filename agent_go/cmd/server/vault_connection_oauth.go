@@ -75,6 +75,9 @@ func vaultServiceRequestAs(ctx context.Context, actor string, platformUser bool,
 		}
 		return nil, fmt.Errorf("Vault operation failed (%d)", status)
 	}
+	if call.Changes {
+		markSecretStateChanged()
+	}
 	return body, nil
 }
 func vaultSavedConnection(ctx context.Context, id string) (vaultOAuthConnection, error) {
