@@ -6322,7 +6322,8 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				api.rememberRestoredConversationPersistTarget(sessionID, *resolvedTarget)
 			}
 		} else {
-			resolvedTarget, resolvedTargetOK, resolvedTargetErr = api.resolveRestoredCodingConversationPersistTarget(
+			resolveStarted := time.Now()
+			resolvedTarget, resolvedTargetOK, resolvedTargetErr = api.resolveRestoredCodingConversationPersistTargetHeader(
 				currentUserID,
 				sessionID,
 				req.RestoredConversationPath,
@@ -6331,6 +6332,37 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				finalProvider,
 				newWorkshopMode,
 			)
+			if resolvedTargetErr == nil && resolvedTargetOK && resolvedTarget != nil {
+				// Avoid reading and full-decoding .history.jsonl when the live session is
+				// already tail-appendable onto this exact file (#6303). Merging full disk
+				// history into a windowed (Base > 0) session also forced prefix_mismatch
+				// fallbacks and full-file rewrites.
+				willMoveWorkPath := false
+				if workConvPath, isWork := workProjectChatHistoryConversationPath(currentUserID, runtimeWorkspacePath, resolvedTarget.SessionID, time.Now()); isWork {
+					if !sameProjectConversationFile(resolvedTarget.ConversationPath, workConvPath) {
+						willMoveWorkPath = true
+					}
+				}
+				tailReason := "work_path_move"
+				if !willMoveWorkPath {
+					_, _, _, tailReason, _, _ = api.persistableChatTailWithReason(currentUserID, sessionID, resolvedTarget.SessionID, resolvedTarget.ConversationPath, persistedHistory)
+				}
+				if tailReason == "" {
+					logfWithContext(queryLogCtx, "[CHAT_PERSIST_TARGET] event=resolve mode=header_tail session=%s persisted_session=%s path=%s messages=%d ms=%d",
+						sessionID, resolvedTarget.SessionID, resolvedTarget.ConversationPath, len(persistedHistory), time.Since(resolveStarted).Milliseconds())
+				} else {
+					fullTarget, fullOK, fullErr := readRestoredChatHistoryPersistTargetFromPath(currentUserID, resolvedTarget.ConversationPath)
+					if fullErr != nil {
+						resolvedTargetErr = fullErr
+					} else if fullOK && fullTarget != nil {
+						resolvedTarget = fullTarget
+						logfWithContext(queryLogCtx, "[CHAT_PERSIST_TARGET] event=resolve mode=full_merge reason=%s session=%s persisted_session=%s path=%s disk_messages=%d ms=%d",
+							tailReason, sessionID, resolvedTarget.SessionID, resolvedTarget.ConversationPath, len(resolvedTarget.History), time.Since(resolveStarted).Milliseconds())
+					} else {
+						resolvedTarget, resolvedTargetOK = nil, false
+					}
+				}
+			}
 		}
 		if resolvedTargetErr != nil {
 			logfWithContext(queryLogCtx, "[CHAT_HISTORY] Failed to resolve restored coding-agent persistence target: %v", resolvedTargetErr)
@@ -6338,11 +6370,13 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			restoredPersistTarget = resolvedTarget
 			persistSessionID = resolvedTarget.SessionID
 			persistConversationPath = resolvedTarget.ConversationPath
-			// Also deliberately unbounded — and the merge makes it sharper: this
-			// combines the restored conversation with the current turn, so a
-			// bound here would trim the very history the user just reopened,
-			// permanently, on the first message they send into it.
-			persistedHistoryForDisk = mergeRestoredChatHistory(resolvedTarget.History, persistedHistory)
+			if len(resolvedTarget.History) > 0 {
+				// Also deliberately unbounded — and the merge makes it sharper: this
+				// combines the restored conversation with the current turn, so a
+				// bound here would trim the very history the user just reopened,
+				// permanently, on the first message they send into it.
+				persistedHistoryForDisk = mergeRestoredChatHistory(resolvedTarget.History, persistedHistory)
+			}
 			logfWithContext(queryLogCtx, "[CHAT_HISTORY] Continuing restored coding-agent conversation current_session=%s persisted_session=%s path=%s merged_messages=%d",
 				sessionID, persistSessionID, persistConversationPath, len(persistedHistoryForDisk))
 		}
