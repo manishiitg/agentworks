@@ -17,6 +17,7 @@ import { openCrewFilesFolder, pendingCrewTeamSection, type CrewTeamSection } fro
 import { CrewWhereRow } from './CrewWorksElsewhere'
 import { TeamWizard } from './TeamWizard'
 import { TeamKit } from './TeamKit'
+import { TeamReleaseProcess } from './TeamReleaseProcess'
 import { TeamAlwaysOnAgents } from './TeamAlwaysOnAgents'
 import { TeamHubToday } from './TeamHubToday'
 import { TeamHubLiveBoard } from './TeamHubLiveBoard'
@@ -180,10 +181,11 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   const requested = team.on && section?.project === projectId ? section.tab : team.on ? 'today' : 'people'
   // Team tabs (owner, 8 Dec, approved `team-tabs-naming-mockup` v2): what a Team uses every day as three tabs (Catch up,
   // Always-on agents, Get set up); Live as a "● N working" pill and People, Agents and Files as small links on the right,
-  // opened when something needs changing. Release process left the Team as Deploys in the project menu.
+  // opened when something needs changing. Deploys (was Release process) is a side link here too: it is the Team's way of
+  // shipping, so it lives in Team only (owner, 9 Dec), not in the project menu.
   const tabs: CrewTeamSection[] = ['today', 'online', 'setups']
-  const sideLinks: CrewTeamSection[] = ['people', 'agents', 'sync']
-  const tabLabel: Record<CrewTeamSection, string> = { today: 'Catch up', online: 'Always-on agents', setups: 'Get set up', live: 'Live', people: 'People', agents: 'Agents', sync: 'Files' }
+  const sideLinks: CrewTeamSection[] = ['people', 'agents', 'sync', 'deploys']
+  const tabLabel: Record<CrewTeamSection, string> = { today: 'Catch up', online: 'Always-on agents', setups: 'Get set up', live: 'Live', people: 'People', agents: 'Agents', sync: 'Files', deploys: 'Deploys' }
   const liveWorkingCount = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
   const selected = requested
   if (team.on) wentOnline.delete(projectId)
@@ -247,6 +249,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
             />
           </div>
         )}
+        {selected === 'deploys' && <TeamReleaseProcess target={target} projectId={projectId} folder={team.folder.folders?.find(item=>!item.file)?.path} view={view} refreshKey={setups.version} />}
         {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'online' && liveRefusalNote && <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">{liveRefusalNote}</p>}
         {selected === 'online' && <TeamAlwaysOnAgents target={target} projectId={projectId} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} onRefusalNote={setLiveRefusalNote} />}

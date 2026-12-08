@@ -1,7 +1,6 @@
 import { forwardRef, useEffect, useState, type ReactNode } from 'react'
 import { PROJECT_PAGE_BODY, PROJECT_PAGE_HEADER, ProjectBackButton, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { ProjectTasksPage } from './ProjectTasksPage'
-import { ProjectDeploysPage } from './TeamReleaseProcess'
 import { ShareDashboardButton } from '../../components/workflow/ShareDashboardButton'
 import { CheckCircle2, ChevronDown, CircleDashed, Cloud, Folder, Laptop, Lock, Terminal, TriangleAlert, Users, type LucideIcon, type LucideProps } from 'lucide-react'
 import api from '../../services/api'
@@ -240,7 +239,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   useEffect(() => {
     setSectionState(readSavedSection())
   }, [projectId, tabKey]) // eslint-disable-line react-hooks/exhaustive-deps
-  const setSection = (next: CrewAccessSection) => { next = crewAccessDestination(next); setSectionState(next); if (next !== 'team' && next !== 'artifacts' && next !== 'tasks' && next !== 'deploys' && next !== 'autopilot') try { window.localStorage.setItem(tabKey, next) } catch { /* storage unavailable */ } }
+  const setSection = (next: CrewAccessSection) => { next = crewAccessDestination(next); setSectionState(next); if (next !== 'team' && next !== 'artifacts' && next !== 'tasks' && next !== 'autopilot') try { window.localStorage.setItem(tabKey, next) } catch { /* storage unavailable */ } }
   useEffect(() => {
     const openTeam = (event: Event) => { const detail = (event as CustomEvent<{ projectId: string; section?: CrewAccessSection }>).detail; if (detail?.projectId === projectId) setSection(detail.section || 'team') }
     window.addEventListener('agentworks:open-crew-access', openTeam)
@@ -363,7 +362,6 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   // Tasks open in the side pane next to the chat (owner, 6 Dec); only the Team page takes the full screen.
   if (section === 'tasks' || section === 'autopilot') return <ProjectTasksPage wide={section === 'autopilot'} projectId={projectId} workspacePath={workspacePath} onBack={onBack}/>
   // Deploys: the Team's way of shipping, opened from the project menu (owner, 8 Dec; was Team › Release process).
-  if (section === 'deploys') return <ProjectDeploysPage projectId={projectId} onBack={onBack}/>
   if (section === 'artifacts') return <section aria-label="Artifacts page" className="text-sm">
     {/* A server project's dashboard Share: Team, Specific people, Whole company or Anyone with the link (#6416). */}
     <ProjectPageHeader title="Artifacts" onBack={onBack} actions={status?.access_co_owners && workspacePath ? <ShareDashboardButton workspacePath={workspacePath} label="Share dashboard" /> : undefined}/>
