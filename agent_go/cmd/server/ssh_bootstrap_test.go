@@ -403,3 +403,13 @@ func TestSSHRemoteCommandKeepsEveryArgument(t *testing.T) {
 		t.Fatalf("got %q", out)
 	}
 }
+
+func TestSSHBootstrapInstallsStaticDirForDirectRemote(t *testing.T) {
+	if !strings.Contains(sshNormalInstallScript, `$WORK/unpacked/static/index.html`) ||
+		!strings.Contains(sshNormalInstallScript, `mv "$BASE/static.new" "$BASE/static"`) {
+		t.Fatalf("sshNormalInstallScript must atomically install bundled static/ assets when present")
+	}
+	if !strings.Contains(sshNormalConfigureAndStartScript, `STATIC_DIR=$BASE/static`) {
+		t.Fatalf("sshNormalConfigureAndStartScript must set STATIC_DIR=$BASE/static in env")
+	}
+}

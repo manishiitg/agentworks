@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Cloud, Laptop, Lock } from 'lucide-react'
+import { Cloud, Laptop, Lock, Terminal } from 'lucide-react'
 import {
   directRemoteApi,
   type DirectRemoteMethod,
@@ -47,6 +47,10 @@ function extractErrorMessage(cause: unknown, fallback: string): string {
 
 export interface DirectRemoteControlCardProps {
   projectId: string
+  /** When set (a connected Linux SSH machine), run Direct Remote Control on that machine instead of this Mac. */
+  directConnectionId?: string
+  /** Display name of the SSH machine when directConnectionId is set. */
+  machineName?: string
   onServerConnected: () => void
   /** Connected servers available on this computer (optional; empty means no server signed in). */
   connections?: RemoteServerOption[]
@@ -76,6 +80,8 @@ type ConnectionMode = 'local' | 'server'
  */
 export function DirectRemoteControlCard({
   projectId,
+  directConnectionId,
+  machineName,
   onServerConnected,
   connections = [],
   serverBinding = null,
@@ -92,12 +98,13 @@ export function DirectRemoteControlCard({
   onOpenTeam,
 }: DirectRemoteControlCardProps) {
   const labels = desktopLabels()
-  const hasServers = connections.length > 0
-  const isServerOn = Boolean(serverBinding)
+  const isSSHMachine = Boolean(directConnectionId)
+  const hasServers = !isSSHMachine && connections.length > 0
+  const isServerOn = !isSSHMachine && Boolean(serverBinding)
 
   const [remote, setRemote] = useState<DirectRemoteStatusResponse | null>(null)
   const [mode, setMode] = useState<ConnectionMode>(() =>
-    serverLocked || isServerOn || hasServers ? 'server' : 'local',
+    !isSSHMachine && (serverLocked || isServerOn || hasServers) ? 'server' : 'local',
   )
   const [userPickedMode, setUserPickedMode] = useState(false)
   const [selectedServerId, setSelectedServerId] = useState<string>(
@@ -121,6 +128,10 @@ export function DirectRemoteControlCard({
   }, [connections, selectedServerId, serverBinding?.connectionId])
 
   useEffect(() => {
+    if (isSSHMachine) {
+      setMode('local')
+      return
+    }
     if (serverLocked) {
       setMode('server')
       return
@@ -134,11 +145,11 @@ export function DirectRemoteControlCard({
     } else {
       setMode('local')
     }
-  }, [hasServers, isServerOn, remote?.status, serverLocked, userPickedMode])
+  }, [hasServers, isSSHMachine, isServerOn, remote?.status, serverLocked, userPickedMode])
 
   const refreshStatus = useCallback(async () => {
     try {
-      const data = await directRemoteApi.getStatus()
+      const data = await directRemoteApi.getStatus(directConnectionId)
       setRemote(data)
       setSelectedMethod(prev => (data.status === 'on' || prev === 'instant' ? data.method : prev))
       if (data.domain_url) {
@@ -147,14 +158,15 @@ export function DirectRemoteControlCard({
     } catch {
       // Keep last known state on transient poll errors.
     }
-  }, [])
+  }, [directConnectionId])
 
-  // Fetch initial direct-remote status once on mount.
+  // Fetch initial direct-remote status once on mount (or when switching target machine).
   useEffect(() => {
     let active = true
+    setRemote(null)
     const load = async () => {
       try {
-        const data = await directRemoteApi.getStatus()
+        const data = await directRemoteApi.getStatus(directConnectionId)
         if (!active) return
         setRemote(data)
         setSelectedMethod(data.method || 'instant')
@@ -165,7 +177,7 @@ export function DirectRemoteControlCard({
     }
     void load()
     return () => { active = false }
-  }, [])
+  }, [directConnectionId])
 
   // Poll status every 5s only while the direct tunnel is installing, starting, or on (#5808).
   const shouldPollStatus = remote?.status === 'starting' || remote?.status === 'installing' || remote?.status === 'on'
@@ -187,7 +199,7 @@ export function DirectRemoteControlCard({
       : {
           status: method === 'tailscale' ? 'starting' : 'installing',
           method,
-          mac_name: labels.thisComputer,
+          mac_name: machineName || labels.thisComputer,
           helper_installed: false,
           tailscale_available: false,
           has_domain_token: false,
@@ -199,7 +211,7 @@ export function DirectRemoteControlCard({
         domain_url: method === 'domain' ? (opts?.domainUrl ?? domainUrl).trim() : undefined,
         domain_token: method === 'domain' && (opts?.domainToken ?? domainToken).trim() ? (opts?.domainToken ?? domainToken).trim() : undefined,
         auto_install: true,
-      })
+      }, directConnectionId)
       setRemote(res)
       setSelectedMethod(res.method || method)
       if (res.status === 'on') {
@@ -219,7 +231,7 @@ export function DirectRemoteControlCard({
     setBusy(true)
     setLocalError('')
     try {
-      const res = await directRemoteApi.stop()
+      const res = await directRemoteApi.stop(directConnectionId)
       setRemote(res)
       notifyDirectRemoteChanged()
     } catch (cause) {
@@ -246,7 +258,7 @@ export function DirectRemoteControlCard({
     setLocalError('')
     try {
       if (remote?.status === 'on' || remote?.status === 'starting') {
-        const stopped = await directRemoteApi.stop()
+        const stopped = await directRemoteApi.stop(directConnectionId)
         setRemote(stopped)
         notifyDirectRemoteChanged()
       }
@@ -263,8 +275,8 @@ export function DirectRemoteControlCard({
     setBusy(true)
     try {
       const res = sessionId
-        ? await directRemoteApi.revokeDevice(sessionId)
-        : await directRemoteApi.revokeAllDevices()
+        ? await directRemoteApi.revokeDevice(sessionId, directConnectionId)
+        : await directRemoteApi.revokeAllDevices(directConnectionId)
       setRemote(res)
     } catch (cause) {
       setLocalError(extractErrorMessage(cause, 'Could not sign out device.'))
@@ -279,9 +291,11 @@ export function DirectRemoteControlCard({
   const isDirectRefused = directStatus === 'refused'
   const activeDirectMethod: DirectRemoteMethod = isDirectOn && remote ? remote.method : selectedMethod
   const devices = remote?.devices || []
-  const macName = remote?.mac_name || labels.thisComputer
+  const macName = machineName || remote?.mac_name || labels.thisComputer
+  const hostTitle = isSSHMachine ? (machineName || remote?.mac_name || 'SSH machine') : labels.ThisComputer
+  const hostNoun = isSSHMachine ? macName : labels.thisComputer
 
-  const isLocalMode = !serverLocked && mode === 'local'
+  const isLocalMode = isSSHMachine || (!serverLocked && mode === 'local')
   const activeServer = connections.find(c => c.id === selectedServerId) || connections[0]
   const activeServerLabel = serverBinding?.host || serverBinding?.name || activeServer?.host || activeServer?.name || 'your server'
 
@@ -318,15 +332,17 @@ export function DirectRemoteControlCard({
   }
 
   let subtitle = isLocalMode
-    ? `No server needed. Opens a QR-only link while ${labels.thisComputer} is awake.`
+    ? (isSSHMachine
+        ? `Runs directly on ${macName}. Opens a QR-only link — works from your phone even when ${labels.thisComputer} is off.`
+        : `No server needed. Opens a QR-only link while ${labels.thisComputer} is awake.`)
     : `Uses your server so this project stays reachable from your phone.`
-  if (serverLocked) {
+  if (serverLocked && !isSSHMachine) {
     subtitle = `Team is on — stays connected through your Team server.`
   } else if (isStarting) {
     subtitle = isLocalMode
       ? (directStatus === 'installing'
-          ? 'Downloading Cloudflare’s free helper once and verifying integrity…'
-          : `Opening a private link to ${labels.thisComputer} (2–3s)…`)
+          ? `Downloading Cloudflare’s free helper on ${hostNoun} once and verifying integrity…`
+          : `Opening a private link to ${hostNoun} (2–3s)…`)
       : `Connecting to ${activeServerLabel}…`
   }
 
@@ -369,9 +385,10 @@ export function DirectRemoteControlCard({
   const showPrimaryTurnOn = !anyOn && !isStarting && !showOptions && !(isLocalMode && (directStatus === 'needs_helper' || directStatus === 'error' || isDirectRefused)) && (isLocalMode || hasServers)
 
   return (
-    <section aria-label={labels.ThisComputer} className={teamCard}>
+    <section aria-label={hostTitle} className={teamCard}>
       <div className="flex items-center gap-2">
-        <h3 className="flex-1 font-semibold">{labels.ThisComputer}</h3>
+        {isSSHMachine && <Terminal aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />}
+        <h3 className="flex-1 font-semibold">{hostTitle}</h3>
         <AskButton projectId={projectId} card="mac" />
       </div>
 
@@ -397,7 +414,7 @@ export function DirectRemoteControlCard({
 
       <p className="text-[12.5px] text-muted-foreground">{subtitle}</p>
 
-      {!serverLocked && (
+      {!serverLocked && !isSSHMachine && (
         <div role="group" aria-label="Connection mode" className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-muted/40 p-0.5 text-xs">
           <button
             type="button"
@@ -517,6 +534,7 @@ export function DirectRemoteControlCard({
           reachLink={reachLink}
           reachHost={reachHost}
           isLocalMode={isLocalMode}
+          directConnectionId={directConnectionId}
           serverBinding={serverBinding}
           showQr={showQr}
           onToggleQr={() => setShowQr(v => !v)}
@@ -534,8 +552,9 @@ export function DirectRemoteControlCard({
 
       <RemoteControlDetails
         isLocalMode={isLocalMode}
+        isSSHMachine={isSSHMachine}
         activeDirectMethod={activeDirectMethod}
-        thisComputerLabel={labels.thisComputer}
+        thisComputerLabel={hostNoun}
         serverReach={serverReach}
         serverKept={serverKept}
         hasServerCopies={hasServerCopies}

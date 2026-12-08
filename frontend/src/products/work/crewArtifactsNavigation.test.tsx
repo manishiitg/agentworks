@@ -90,6 +90,9 @@ it('local mode: no Slack bot, keeps My Slack account and Remote Control', () => 
     registerRemoteProject('server-project', 'srv')
     const server = crewProjectMenuItems({ panels, projectId: 'server-project' })
     expect(server.find(item => item.id === 'mcp:online')).toBeUndefined()
+    // An SSH machine project shows Remote Control so the user can turn on Direct Remote Control on the SSH machine (#6369).
+    const ssh = crewProjectMenuItems({ panels, projectId: 'server-project', isSSHProject: true })
+    expect(ssh.find(item => item.id === 'mcp:online')?.group).toBe('Share')
     unregisterRemoteProject('server-project')
   } finally {
     runtimeWindow.__APP_RUNTIME_CONFIG__ = previous

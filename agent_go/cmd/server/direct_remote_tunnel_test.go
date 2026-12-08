@@ -690,3 +690,23 @@ func TestDirectRemoteAutoStartSkippedWhenDisabledOrPolicyBlocked(t *testing.T) {
 		t.Fatalf("expected status=refused under workspace policy, got %q", got)
 	}
 }
+
+func TestDirectRemoteHeadlessRequiresStaticFrontend(t *testing.T) {
+	_, mgr, _ := setupDirectRemoteTestRouter(t)
+	t.Setenv("AGENTWORKS_LISTEN_UNIX", filepath.Join(t.TempDir(), "agent.sock"))
+	t.Setenv("AGENTWORKS_CLI_BROWSER_URL", "")
+	emptyStatic := t.TempDir()
+	t.Setenv("STATIC_DIR", emptyStatic)
+
+	autoInstall := false
+	snap, code := mgr.Start(context.Background(), directRemoteStartRequest{
+		Method:      directRemoteMethodInstant,
+		AutoInstall: &autoInstall,
+	})
+	if code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict when headless SSH host lacks static/index.html, got %d (%+v)", code, snap)
+	}
+	if !strings.Contains(snap.Error, "Web UI assets") {
+		t.Fatalf("expected clear missing static UI error, got %q", snap.Error)
+	}
+}

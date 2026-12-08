@@ -2661,48 +2661,61 @@ export interface DirectRemoteStartInput {
 }
 
 export const directRemoteApi = {
-  getStatus: async (): Promise<DirectRemoteStatusResponse> => {
-    const response = await api.get('/api/direct-remote/status', { skipSessionContext: true })
+  getStatus: async (connection?: string): Promise<DirectRemoteStatusResponse> => {
+    const response = await api.get('/api/direct-remote/status', {
+      skipSessionContext: true,
+      ...(connection ? { connection } : {}),
+    })
     return response.data
   },
-  start: async (input: DirectRemoteStartInput = {}): Promise<DirectRemoteStatusResponse> => {
+  start: async (input: DirectRemoteStartInput = {}, connection?: string): Promise<DirectRemoteStatusResponse> => {
     const response = await api.post('/api/direct-remote/start', input, {
       skipSessionContext: true,
       timeout: 120000,
+      ...(connection ? { connection } : {}),
     })
     return response.data
   },
-  stop: async (): Promise<DirectRemoteStatusResponse> => {
-    const response = await api.post('/api/direct-remote/stop', undefined, { skipSessionContext: true })
+  stop: async (connection?: string): Promise<DirectRemoteStatusResponse> => {
+    const response = await api.post('/api/direct-remote/stop', undefined, {
+      skipSessionContext: true,
+      ...(connection ? { connection } : {}),
+    })
     return response.data
   },
-  createQRCode: async (returnTo?: string): Promise<PhoneLoginCodeResponse> => {
+  createQRCode: async (returnTo?: string, connection?: string): Promise<PhoneLoginCodeResponse> => {
     const response = await api.post(
       '/api/direct-remote/qr',
       returnTo ? { return_to: returnTo } : {},
-      { skipSessionContext: true },
+      { skipSessionContext: true, ...(connection ? { connection } : {}) },
     )
     return response.data
   },
-  getQRCodeStatus: async (codeId: string): Promise<PhoneLoginStatusResponse> => {
+  getQRCodeStatus: async (codeId: string, connection?: string): Promise<PhoneLoginStatusResponse> => {
     const response = await api.get(`/api/direct-remote/qr/${encodeURIComponent(codeId)}`, {
       skipSessionContext: true,
+      ...(connection ? { connection } : {}),
     })
     return response.data
   },
-  revokeQRCode: async (codeId: string): Promise<void> => {
+  revokeQRCode: async (codeId: string, connection?: string): Promise<void> => {
     await api.delete(`/api/direct-remote/qr/${encodeURIComponent(codeId)}`, {
       skipSessionContext: true,
+      ...(connection ? { connection } : {}),
     })
   },
-  revokeDevice: async (sessionId: string): Promise<DirectRemoteStatusResponse> => {
+  revokeDevice: async (sessionId: string, connection?: string): Promise<DirectRemoteStatusResponse> => {
     const response = await api.delete(`/api/direct-remote/devices/${encodeURIComponent(sessionId)}`, {
       skipSessionContext: true,
+      ...(connection ? { connection } : {}),
     })
     return response.data
   },
-  revokeAllDevices: async (): Promise<DirectRemoteStatusResponse> => {
-    const response = await api.delete('/api/direct-remote/devices', { skipSessionContext: true })
+  revokeAllDevices: async (connection?: string): Promise<DirectRemoteStatusResponse> => {
+    const response = await api.delete('/api/direct-remote/devices', {
+      skipSessionContext: true,
+      ...(connection ? { connection } : {}),
+    })
     return response.data
   },
 }

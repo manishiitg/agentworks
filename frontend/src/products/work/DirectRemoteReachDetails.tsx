@@ -9,6 +9,7 @@ interface RemoteControlQrSectionProps {
   reachLink: string
   reachHost: string
   isLocalMode: boolean
+  directConnectionId?: string
   serverBinding: RemoteServerBinding | null
   showQr: boolean
   onToggleQr: () => void
@@ -20,6 +21,7 @@ export function RemoteControlQrSection({
   reachLink,
   reachHost,
   isLocalMode,
+  directConnectionId,
   serverBinding,
   showQr,
   onToggleQr,
@@ -61,6 +63,7 @@ export function RemoteControlQrSection({
             targetProjectId={!isLocalMode && serverBinding?.peerProjectId ? serverBinding.peerProjectId : projectId}
             desktopConnectionId={!isLocalMode ? serverBinding?.connectionId : undefined}
             directRemote={isLocalMode}
+            directRemoteConnectionId={isLocalMode ? directConnectionId : undefined}
             onRedeemed={isLocalMode ? onDirectRedeemed : undefined}
           />
         </div>
@@ -71,6 +74,7 @@ export function RemoteControlQrSection({
 
 interface RemoteControlDetailsProps {
   isLocalMode: boolean
+  isSSHMachine?: boolean
   activeDirectMethod: DirectRemoteMethod
   thisComputerLabel: string
   serverReach?: { who: string; how: string }[]
@@ -81,6 +85,7 @@ interface RemoteControlDetailsProps {
 
 export function RemoteControlDetails({
   isLocalMode,
+  isSSHMachine = false,
   activeDirectMethod,
   thisComputerLabel,
   serverReach,
@@ -101,8 +106,8 @@ export function RemoteControlDetails({
               <dt className="font-medium text-foreground">You, from phone</dt>
               <dd className="text-muted-foreground">
                 {activeDirectMethod === 'tailscale'
-                  ? `From any device on your Tailscale network while ${thisComputerLabel} is awake.`
-                  : `Scan a one-time QR code while ${thisComputerLabel} is awake.`}
+                  ? `From any device on your Tailscale network while ${thisComputerLabel} is ${isSSHMachine ? 'running (even when your laptop is off)' : 'awake'}.`
+                  : `Scan a one-time QR code while ${thisComputerLabel} is ${isSSHMachine ? 'running (works even when your laptop is off)' : 'awake'}.`}
               </dd>
             </div>
             <div className="grid grid-cols-[38%_1fr] gap-2 py-1.5">

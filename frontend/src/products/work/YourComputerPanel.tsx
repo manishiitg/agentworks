@@ -23,6 +23,7 @@ import { teamChanged, useTeamTab } from './teamApi'
 import { hasPendingCrewAccess, pendingCrewAccessSection, crewAccessDestination, type CrewAccessSection } from './MacSharedAgents'
 import type { CrewAccessLine, CrewAsk, CrewCloudState } from '../../generated/crew-panel'
 import { desktopLabels } from '../../utils/desktopPlatform'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
 
 type Binding = { connection_id?: string; peer_server?: string; peer_project_id: string; updated_at?: string; editing: 'local' | 'server'; pending_action?: 'update' }
 // What of this Crew the server keeps (owner, 4 Nov "Where your data is"): the server lists it by name, e.g. an agent's
@@ -241,7 +242,10 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     window.addEventListener('agentworks:open-crew-access', openTeam)
     return () => window.removeEventListener('agentworks:open-crew-access', openTeam)
   }, [projectId])
-  const connections = useConnectedWorkStore(state => state.connections).filter(item => item.id !== 'local')
+  const allConnections = useConnectedWorkStore(state => state.connections)
+  const sshConnectionId = remoteProjectConnection(projectId)
+  const sshMachine = sshConnectionId ? allConnections.find(item => item.id === sshConnectionId && item.kind === 'ssh') : undefined
+  const connections = allConnections.filter(item => item.id !== 'local' && item.kind !== 'ssh')
   const [status, setStatus] = useState<SyncStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [reaching, setReaching] = useState(false)
@@ -372,8 +376,10 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
       <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">
         <DirectRemoteControlCard
           projectId={projectId}
-          connections={connections.map(item => ({ id: item.id, name: item.name, host: networkName(item.id) }))}
-          serverBinding={binding ? {
+          directConnectionId={sshMachine?.id}
+          machineName={sshMachine?.name}
+          connections={sshMachine ? [] : connections.map(item => ({ id: item.id, name: item.name, host: networkName(item.id) }))}
+          serverBinding={sshMachine ? null : binding ? {
             connectionId: binding.connection_id,
             peerServer: binding.peer_server,
             peerProjectId: binding.peer_project_id,

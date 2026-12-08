@@ -156,7 +156,7 @@ const directTunnelPhoneExchangeHTML = `<!doctype html>
 (async function(){
   var box = document.getElementById('box');
   function fail(msg){
-    box.innerHTML = '<p class="err">QR code couldn\u2019t sign you in</p><p>' + String(msg || 'This QR code expired or was already used.').replace(/[<>&]/g, '') + '</p><p style="margin-top:12px">Open Remote Control \u2192 QR for phone on your Mac to scan a fresh code.</p>';
+    box.innerHTML = '<p class="err">QR code couldn\u2019t sign you in</p><p>' + String(msg || 'This QR code expired or was already used.').replace(/[<>&]/g, '') + '</p><p style="margin-top:12px">Open Remote Control \u2192 QR for phone in AgentWorks to scan a fresh code.</p>';
   }
   try {
     var raw = (location.hash || '').replace(/^#/, '').trim();
@@ -181,7 +181,7 @@ const directTunnelPhoneExchangeHTML = `<!doctype html>
     box.innerHTML = '<div class="spin" aria-hidden="true"></div><h1>Signed in</h1><p>Opening your project…</p>';
     location.replace(target);
   } catch (e) {
-    fail('Could not reach your Mac. Check that Remote Control is still on.');
+    fail('Could not reach AgentWorks. Check that Remote Control is still on.');
   }
 })();
 </script>

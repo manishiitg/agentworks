@@ -625,6 +625,22 @@ func (m *directRemoteManager) Start(ctx context.Context, req directRemoteStartRe
 		}
 	}
 
+	// On headless Unix-socket SSH hosts (no local dev frontend server), Direct Remote
+	// Control requires the bundled static frontend so phones can load the web UI.
+	if strings.TrimSpace(os.Getenv("AGENTWORKS_LISTEN_UNIX")) != "" && strings.TrimSpace(os.Getenv("AGENTWORKS_CLI_BROWSER_URL")) == "" {
+		staticDir := staticFrontendDir()
+		if _, err := os.Stat(filepath.Join(staticDir, "index.html")); err != nil {
+			m.mu.Unlock()
+			log.Printf("[DIRECT_TUNNEL] event=start_refused method=%s reason=static_frontend_missing static_dir=%s", method, staticDir)
+			return directRemoteStatusResponse{
+				Status:  directRemoteStatusError,
+				Method:  method,
+				Error:   "Web UI assets are not installed on this machine yet. Update AgentWorks on the machine to enable Remote Control.",
+				Devices: []directRemoteDevice{},
+			}, http.StatusConflict
+		}
+	}
+
 	// Cleanly stop any prior tunnel before starting/switching methods.
 	m.stopResourcesLocked()
 	m.method = method
