@@ -96,6 +96,7 @@ func (api *StreamingAPI) storeManagedGlobalSecret(ctx context.Context, name, val
 		return errors.New("Could not persist global secret")
 	}
 	managedGlobals[name] = value
+	markSecretStateChanged()
 	return nil
 }
 
@@ -110,6 +111,7 @@ func (api *StreamingAPI) removeManagedGlobalSecretValue(ctx context.Context, nam
 		return errors.New("Could not delete global secret")
 	}
 	delete(managedGlobals, name)
+	markSecretStateChanged()
 	return nil
 }
 
@@ -133,6 +135,7 @@ func (api *StreamingAPI) deleteManagedGlobalSecret(ctx context.Context, userID, 
 		return errors.New("Could not delete global secret")
 	}
 	delete(managedGlobals, name)
+	markSecretStateChanged()
 	return nil
 }
 

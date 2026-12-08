@@ -233,6 +233,7 @@ func updateProductSelectedGlobalSecrets(ctx context.Context, profileID, workspac
 		}
 		sort.Strings(canonical)
 		capabilities["selected_global_secret_names"] = canonical
+		markSecretStateChanged()
 		return true, nil
 	})
 }

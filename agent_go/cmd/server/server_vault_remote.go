@@ -62,10 +62,21 @@ func parseServerVaultName(name string) (conn8, id string, ok bool) {
 }
 
 func logServerVault(user string, c desktopConnection, kind, name, result string, started time.Time) {
-	log.Printf("[VAULT_REMOTE] user=%s conn=%s %s=%s result=%s ms=%d", user, serverVaultConnShort(c.ID), kind, name, result, time.Since(started).Milliseconds())
+	connShort := serverVaultConnShort(c.ID)
+	key := "vault_remote|" + user + "|" + connShort + "|" + kind + "|" + name
+	if result == "ok" {
+		// Clear any prior failure state so a future refusal/outage logs immediately.
+		logOnChangeLast.Delete(key)
+		log.Printf("[VAULT_REMOTE] user=%s conn=%s %s=%s result=%s ms=%d", user, connShort, kind, name, result, time.Since(started).Milliseconds())
+		return
+	}
+	logOnChange(key, "[VAULT_REMOTE] user=%s conn=%s %s=%s result=%s", user, connShort, kind, name, result)
 }
 
-var serverVaultRequestTimeout = 4 * time.Second
+var (
+	serverVaultRequestTimeout       = 4 * time.Second
+	serverVaultHalfOpenProbeTimeout = time.Second
+)
 
 // serverVaultGet is one GET to the server's /api/vault/me routes with the saved sign-in (renewed when the server says
 // so). result is ok, sign_in (the sign-in expired), unreachable or refused.
@@ -77,6 +88,13 @@ func serverVaultGet(ctx context.Context, owner string, c desktopConnection, rout
 		}
 		if releaseProbe != nil {
 			defer releaseProbe()
+			// Half-open recovery probe after a prior outage: cap wait so interactive
+			// callers do not burn a full 4s timeout probing a still-dead server (#6305).
+			if serverVaultHalfOpenProbeTimeout > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, serverVaultHalfOpenProbeTimeout)
+				defer cancel()
+			}
 		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(c.Server, "/")+route, nil)
@@ -253,7 +271,7 @@ func (api *StreamingAPI) withServerVaultInventory(ctx context.Context, lender, s
 	}
 	p, paired, err := pairedServerCrewFor(lender, root)
 	if err != nil {
-		log.Printf("[VAULT_REMOTE] user=%s conn= tool=list result=sign_in ms=0", lender)
+		logOnChange("vault_remote|"+lender+"||tool|list", "[VAULT_REMOTE] user=%s conn= tool=list result=sign_in", lender)
 		return ctx, nil
 	}
 	if !paired {
@@ -666,6 +684,7 @@ func resetServerVaultSecretCache() {
 // company keys for one owner (called on desktop connection edits/sign-out or
 // local secret mutations).
 func invalidateServerVaultCachesForOwner(owner string) {
+	markSecretStateChanged()
 	owner = strings.TrimSpace(owner)
 	if owner == "" {
 		return
@@ -708,7 +727,7 @@ func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, fol
 	misses, _ := ctx.Value(serverVaultSecretMissKey{}).(serverVaultSecretMisses)
 	if err != nil {
 		for _, name := range missing {
-			log.Printf("[VAULT_REMOTE] user=%s conn= secret=%s result=sign_in ms=0", owner, name)
+			logOnChange("vault_remote|"+owner+"||secret|"+name, "[VAULT_REMOTE] user=%s conn= secret=%s result=sign_in", owner, name)
 			if misses != nil {
 				misses[vaultSecretShortName(name)] = name + " may be in your Vault on your company's server. Sign in to it again from Settings, then try again."
 			}

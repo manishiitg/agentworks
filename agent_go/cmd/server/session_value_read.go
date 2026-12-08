@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -161,20 +163,12 @@ func secretsTurnDisabled(profile *resolvedAgentProfile) bool {
 	return profile != nil && profile.Definition.Runtime.Capabilities.Secrets == agentprofiles.CapabilityDisabled
 }
 
-// turnSelectedSecretEnv returns this turn's SECRET_* environment map under the
-// same selection and access rules used for shell execution (empty on Run/Ask
-// turns or when the profile disables secrets).
-func (api *StreamingAPI) turnSelectedSecretEnv(
+func (api *StreamingAPI) resolveTurnSecretSelection(
 	ctx context.Context,
-	sessionID, currentUserID string,
+	sessionID string,
 	req QueryRequest,
 	resolvedProfile *resolvedAgentProfile,
-	crewAskOnly bool,
-	serverVaultRound context.Context,
-) map[string]string {
-	if crewAskOnly || secretsTurnDisabled(resolvedProfile) {
-		return map[string]string{}
-	}
+) *[]string {
 	selection := req.SelectedGlobalSecrets
 	if selection == nil && resolvedProfile == nil {
 		folder := strings.TrimSpace(req.SelectedFolder)
@@ -189,17 +183,92 @@ func (api *StreamingAPI) turnSelectedSecretEnv(
 			}
 		}
 	}
+	return selection
+}
+
+// turnSecretSelectionFingerprint builds a stable, network-free key describing
+// every input that determines a turn's SECRET_* environment (#6305).
+func (api *StreamingAPI) turnSecretSelectionFingerprint(
+	ctx context.Context,
+	sessionID, currentUserID string,
+	req QueryRequest,
+	resolvedProfile *resolvedAgentProfile,
+	crewAskOnly bool,
+) (string, *[]string) {
+	disabled := crewAskOnly || secretsTurnDisabled(resolvedProfile)
+	if disabled {
+		return "disabled:" + strconv.FormatBool(crewAskOnly) + ":" + strconv.FormatBool(secretsTurnDisabled(resolvedProfile)), nil
+	}
+	selection := api.resolveTurnSecretSelection(ctx, sessionID, req, resolvedProfile)
+	owner := api.turnSecretsOwner(sessionID, currentUserID, req.SelectedFolder)
+	ownVault := personOwnVaultTurn(ctx, req, sessionID, crewAskOnly)
+	var b strings.Builder
+	b.WriteString("owner=")
+	b.WriteString(owner)
+	b.WriteString("|user=")
+	b.WriteString(currentUserID)
+	b.WriteString("|folder=")
+	b.WriteString(strings.TrimSpace(req.SelectedFolder))
+	b.WriteString("|own=")
+	b.WriteString(strconv.FormatBool(ownVault))
+	b.WriteString("|sel=")
+	if selection == nil {
+		b.WriteString("<nil>")
+	} else {
+		names := make([]string, 0, len(*selection))
+		for _, n := range *selection {
+			if trimmed := strings.TrimSpace(n); trimmed != "" {
+				names = append(names, trimmed)
+			}
+		}
+		sort.Strings(names)
+		b.WriteString(strings.Join(names, ","))
+	}
+	return b.String(), selection
+}
+
+// turnSelectedSecretEnv returns this turn's SECRET_* environment map under the
+// same selection and access rules used for shell execution (empty on Run/Ask
+// turns or when the profile disables secrets).
+func (api *StreamingAPI) turnSelectedSecretEnv(
+	ctx context.Context,
+	sessionID, currentUserID string,
+	req QueryRequest,
+	resolvedProfile *resolvedAgentProfile,
+	crewAskOnly bool,
+	serverVaultRound context.Context,
+) map[string]string {
+	out, _ := api.turnSelectedSecretEnvWithMeta(ctx, sessionID, currentUserID, req, resolvedProfile, crewAskOnly, serverVaultRound)
+	return out
+}
+
+// turnSelectedSecretEnvWithMeta resolves this turn's SECRET_* env map and
+// reports whether any secret value came from the remote company server Vault.
+func (api *StreamingAPI) turnSelectedSecretEnvWithMeta(
+	ctx context.Context,
+	sessionID, currentUserID string,
+	req QueryRequest,
+	resolvedProfile *resolvedAgentProfile,
+	crewAskOnly bool,
+	serverVaultRound context.Context,
+) (map[string]string, bool) {
+	if crewAskOnly || secretsTurnDisabled(resolvedProfile) {
+		return map[string]string{}, false
+	}
+	selection := api.resolveTurnSecretSelection(ctx, sessionID, req, resolvedProfile)
 	if serverVaultRound == nil {
 		serverVaultRound = withServerVaultSecretRound(context.Background())
 	}
 	secrets := api.mergeGlobalSecretsFor(context.Background(), api.turnSecretsOwner(sessionID, currentUserID, req.SelectedFolder), selection)
 	secrets = api.withOwnChatKeys(context.Background(), currentUserID, req.SelectedFolder, personOwnVaultTurn(ctx, req, sessionID, crewAskOnly), secrets)
+	localCount := len(secrets)
 	secrets = api.addServerVaultSecrets(serverVaultRound, currentUserID, req.SelectedFolder, secrets, selection)
+	hasRemote := len(secrets) > localCount
 	out := make(map[string]string, len(secrets))
 	for _, s := range secrets {
 		out["SECRET_"+s.Name] = s.Value
 	}
-	return out
+	return out, hasRemote
 }
 
 // secretReadFile is where a chat's CLI shell finds what `mcpbridge secret NAME` needs: <its private HOME>/.agentworks/
