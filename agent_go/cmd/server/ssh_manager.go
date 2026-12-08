@@ -687,8 +687,11 @@ func summarizeSSHStderr(stderr string, err error) string {
 	case strings.Contains(lower, "forwarding failed") || strings.Contains(lower, "connect_to") || strings.Contains(lower, "open failed"):
 		return "SSH connected, but AgentWorks is not listening on its Unix socket yet."
 	}
-	for _, line := range strings.Split(stderr, "\n") {
-		trimmed := strings.TrimSpace(line)
+	// The last line is the reason: setup scripts print progress first (systemctl's "Created symlink …") and their
+	// error last, and ssh prints its own complaint after any banner.
+	lines := strings.Split(stderr, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		trimmed := strings.TrimSpace(lines[i])
 		if trimmed != "" && !strings.HasPrefix(trimmed, "Warning:") {
 			if len(trimmed) > 180 {
 				trimmed = trimmed[:180]

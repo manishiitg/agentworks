@@ -445,17 +445,18 @@ SERVICE_MGR="$WANT_MGR"
 SURVIVES_REBOOT=0
 [ "$SERVICE_MGR" = "systemd" ] && SURVIVES_REBOOT=1
 
+# A first start on a busy machine can take well over 15 seconds before the socket opens.
 i=0
-while [ "$i" -lt 150 ]; do
+while [ "$i" -lt 600 ]; do
   if [ -S "$SOCK" ]; then
-    printf 'SERVICE_MGR=%s\nREMOTE_SOCK=%s\nSURVIVES_REBOOT=%s\n' "$SERVICE_MGR" "$SOCK" "$SURVIVES_REBOOT"
+    printf 'SERVICE_MGR=%s\nREMOTE_SOCK=%s\nSURVIVES_REBOOT=%s\nSOCK_WAIT_DS=%s\n' "$SERVICE_MGR" "$SOCK" "$SURVIVES_REBOOT" "$i"
     exit 0
   fi
   sleep 0.1
   i=$((i + 1))
 done
 
-echo "AgentWorks did not create its Unix socket within 15 seconds. Check ~/.local/share/agentworks/logs/agent.log." >&2
+echo "AgentWorks did not start within 60 seconds. Check ~/.local/share/agentworks/logs/agent.log on the machine." >&2
 exit 1
 `
 
@@ -1317,6 +1318,7 @@ type linuxRemoteService struct {
 	Manager        string // "systemd" or "tmux"
 	Sock           string
 	SurvivesReboot bool
+	SockWaitMs     int // how long the machine took to open its socket after the service started
 }
 
 // startLinuxRemoteService writes the machine's env and start script and makes sure the service runs; restart starts
@@ -1343,6 +1345,10 @@ func startLinuxRemoteService(ctx context.Context, ep sshEndpoint, restart bool) 
 			svc.Sock = v
 		case "SURVIVES_REBOOT":
 			svc.SurvivesReboot = v == "1"
+		case "SOCK_WAIT_DS":
+			if ds, err := strconv.Atoi(v); err == nil {
+				svc.SockWaitMs = ds * 100
+			}
 		}
 	}
 	return svc, nil
@@ -1515,7 +1521,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	if remoteSock == "" {
 		remoteSock = strings.TrimRight(probe.Home, "/") + "/" + defaultRemoteSSHSockRel
 	}
-	log.Printf("[SSH_BOOTSTRAP] event=service_ready job=%s target=%s service=%s survives_reboot=%t restarted=%t", job.ID, finalTarget, serviceMgr, svc.SurvivesReboot, action != "keep")
+	log.Printf("[SSH_BOOTSTRAP] event=service_ready job=%s target=%s service=%s survives_reboot=%t restarted=%t sock_wait_ms=%d", job.ID, finalTarget, serviceMgr, svc.SurvivesReboot, action != "keep", svc.SockWaitMs)
 	if svc.SurvivesReboot {
 		job.setStep("service", "done", "Running via systemd (keeps running when this Mac sleeps and after the machine restarts)")
 	} else {

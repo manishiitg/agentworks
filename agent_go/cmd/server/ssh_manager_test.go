@@ -115,6 +115,8 @@ func TestSummarizeSSHStderr(t *testing.T) {
 		{"Permission denied (publickey,password).", "SSH authentication was refused"},
 		{"ssh: Could not resolve hostname nope.example: nodename", "Could not resolve"},
 		{"channel 2: open failed: connect failed: No such file or directory", "not listening on its Unix socket"},
+		// Live setup failure: systemctl's progress line came first and was shown instead of the reason.
+		{"Created symlink /home/u/.config/systemd/user/default.target.wants/x.service → /home/u/x.service.\nAgentWorks did not start within 60 seconds.", "did not start within 60 seconds"},
 	}
 	for _, tc := range cases {
 		got := summarizeSSHStderr(tc.stderr, nil)
