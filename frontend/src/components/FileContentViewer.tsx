@@ -21,9 +21,7 @@ import LazyModalFallback from './ui/LazyModalFallback'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
 import { useChatStore } from '../stores/useChatStore'
 import { prepareDomForPdfExport } from '../utils/pdfExport'
-import { convertToSlackMarkdown } from '../utils/slackMarkdown'
 import { isDiffFilePath, looksLikeDiffContent } from '../utils/diff'
-import { copyToClipboard } from '../utils/textUtils'
 import { canRevealInFinder, revealInFinder, revealLabel, revealRelPath } from '../utils/revealInFinder'
 import { workspaceApi, agentApi } from '../services/api'
 import { openWorkspaceFile, isViewableBinaryFile, reloadOpenFile } from '../utils/openWorkspaceFile'
@@ -45,19 +43,6 @@ const FileSurfaceFallback = () => (
 
 const ICON_BUTTON_CLASS =
   'flex items-center p-1.5 text-muted-foreground hover:text-foreground hover:bg-muted rounded-md transition-colors'
-
-const CopyIcon = () => (
-  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-    <rect x="9" y="9" width="13" height="13" rx="2" ry="2" strokeWidth={2} />
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
-  </svg>
-)
-
-const SlackIcon = () => (
-  <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-    <path d="M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zm1.271 0a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313zM8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zm0 1.271a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312zM18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zm-1.27 0a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.163 0a2.528 2.528 0 0 1 2.523 2.522v6.312zM15.163 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.163 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zm0-1.27a2.527 2.527 0 0 1-2.52-2.523 2.527 2.527 0 0 1 2.52-2.52h6.315A2.528 2.528 0 0 1 24 15.163a2.528 2.528 0 0 1-2.522 2.523h-6.315z"/>
-  </svg>
-)
 
 const PdfIcon = () => (
   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -172,8 +157,6 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
   const addToast = useChatStore(state => state.addToast)
   const [isExportingPdf, setIsExportingPdf] = useState(false)
   const [showPushToGistDialog, setShowPushToGistDialog] = useState(false)
-  const [contentCopied, setContentCopied] = useState(false)
-  const [slackCopied, setSlackCopied] = useState(false)
   const [failedImagePath, setFailedImagePath] = useState<string | null>(null)
   // An edit is the file's draft in the workspace store: it stays while the person opens other files, closes the tab,
   // changes project or reloads, and the file reopens in Edit with it until it is saved or cancelled.
@@ -317,23 +300,6 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
     }
   }, [selectedFile, addToast])
 
-  const copyContent = useCallback(async () => {
-    if (!fileContent) return
-    if (await copyToClipboard(fileContent)) {
-      setContentCopied(true)
-      setTimeout(() => setContentCopied(false), 2000)
-    }
-  }, [fileContent])
-
-  const copyAsSlack = useCallback(async () => {
-    if (!fileContent) return
-    const slack = convertToSlackMarkdown(fileContent)
-    if (await copyToClipboard(slack)) {
-      setSlackCopied(true)
-      setTimeout(() => setSlackCopied(false), 2000)
-    }
-  }, [fileContent])
-
   const startEdit = useCallback(async () => {
     if (!selectedFile?.path) return
     const path = selectedFile.path
@@ -385,8 +351,6 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
   // Frequent actions stay visible as icons (Edit, Find, Open in editor, Download); the rest live in ⋯ (owner, 20 Nov).
   const paneActions: PaneAction[] = [
     ...(editor.available ? [{ key: 'editor-choose', label: 'Choose editor…', icon: <SquareArrowOutUpRight className="w-4 h-4" />, onSelect: editor.choose }] : []),
-    { key: 'copy', label: contentCopied ? 'Copied!' : 'Copy content', icon: <CopyIcon />, onSelect: () => { void copyContent() } },
-    { key: 'slack', label: slackCopied ? 'Copied!' : 'Copy as Slack format', icon: <SlackIcon />, onSelect: () => { void copyAsSlack() } },
     // Any project file, not only files in a git checkout (owner, 2 Dec).
     ...(revealFilePath !== null && gitWorkspacePath ? [{ key: 'reveal', label: revealLabel(), icon: <FolderOpen className="w-4 h-4" />, onSelect: () => { void revealInFinder(gitWorkspacePath, revealFilePath).catch((cause: unknown) => addToast(cause instanceof Error ? cause.message : 'This folder could not be opened.', 'error')) } }] : []),
     ...(gitFile ? [
