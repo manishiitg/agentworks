@@ -875,6 +875,11 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       useChatStore.getState().addToast('Could not stop this agent. Try closing it again.', 'error')
     }).finally(() => { void syncRef.current() })
   }
+  const discardEmptyProjectTab = (closingTabId: string) => {
+    void closeWorkspaceChatTab(closingTabId, canonicalTabId, { silentIfEmpty: true }).catch(() => {
+      useChatStore.getState().addToast('Could not stop this agent. Try closing it again.', 'error')
+    }).finally(() => { void syncRef.current() })
+  }
   const renameSideChat = async (tab: ChatTab, name: string) => {
     const title = name.trim()
     if (!title || !tab.sessionId) return false
@@ -1190,7 +1195,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     allowSideChats={allowSideChats} opening={opening} surface="work" onOpenIdentity={onOpenIdentity}
     onImportLocalChat={localImportProject === projectId || otherChatsProject === projectId ? () => setImportLocalChat(true) : undefined} canImportMcp={mcpImportProject === projectId} checkingLocalImport={localImportProject === null} projectActionReady={projectActionReady} projectActivity={projectActivity}
     onDiscoverSkills={allowSideChats ? () => setDiscoverSkills(true) : undefined}
-    onSelectTab={selectTab} onCloseTab={closeProjectTab} onRename={renameSideChat} onOpen={openSideChat}
+    onSelectTab={selectTab} onCloseTab={closeProjectTab} onDiscardEmptyTab={discardEmptyProjectTab} onRename={renameSideChat} onOpen={openSideChat}
     onReopen={async chat => {
       // The list pass opens a tab for every agent the server lists; then switch to this one.
       await syncRef.current()
