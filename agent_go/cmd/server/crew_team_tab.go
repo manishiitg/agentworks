@@ -633,7 +633,7 @@ func crewTeamSizeLabel(n int64) string {
 	}
 }
 
-// crewTeamSyncWord is the Team files row's one word for a copy (the full line stays for Team › Sync and the tooltip).
+// crewTeamSyncWord is the Team files row's one word for a copy (the full line stays for Team › Files and the tooltip).
 func crewTeamSyncWord(b crewTeamLocal, problem, attention bool, p *crewTeamRound) string {
 	switch {
 	case p != nil:

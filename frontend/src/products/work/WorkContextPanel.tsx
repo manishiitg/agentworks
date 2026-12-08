@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
-import { Activity, Cloud, Laptop, Layers, MoreHorizontal, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
+import { Activity, Cloud, Laptop, Layers, MoreHorizontal, Plug, Plus, RefreshCw, Rocket, Route, Server, Users, Zap } from 'lucide-react'
 import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
@@ -340,6 +340,14 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       count: automationCount,
       testId: TID.CONTEXT_AUTOMATIONS,
       onClick: () => (byId.has('schedules') ? openAutomation('schedules') : openID('workflow')),
+    }] : []),
+    // Deploys (owner, 8 Dec; was Team › Release process): the Team's way of shipping, for a project with a Team.
+    ...(!macElsewhere && teamState.view?.team.on ? [{
+      id: 'deploys' as const,
+      icon: Rocket,
+      hint: 'Deploys · How changes reach people',
+      testId: TID.CONTEXT_DEPLOYS,
+      onClick: () => openCrewAccess(projectId, '', 'deploys'),
     }] : []),
     ...(remoteItem ? [{
       id: 'remote' as const,

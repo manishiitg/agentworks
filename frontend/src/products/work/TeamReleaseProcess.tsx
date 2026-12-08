@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
 import { CheckCircle2, FlaskConical, Hammer, Hand, Link2, Lock, MessageSquare, Palette, Rocket, ShieldCheck, TrafficCone, type LucideIcon } from 'lucide-react'
 import { shortAgo } from '../../components/chat/AgentIcon'
 import { useChatStore } from '../../stores/useChatStore'
 import { fillLastAgentDraft, sendToOpenChat } from '../../utils/agentPurposeDraft'
-import { teamRequest, type TeamTabView, type TeamTarget } from './teamApi'
+import { teamRequest, useTeamTab, type TeamTabView, type TeamTarget } from './teamApi'
+import { useTeamSetupsList } from './useTeamSetupsList'
 
-/** Release process (owner, 7 Dec, #6084; approved `team-how-we-ship-mockup` v2): the Team's formal way of shipping, for
+/** Deploys (owner, 7 Dec, #6084, approved `team-how-we-ship-mockup` v2; moved out of the Team tabs into the project
+ * menu and renamed from Release process on 8 Dec, `team-tabs-naming-mockup` v2): the Team's formal way of shipping, for
  * everyone. Two kinds of plain Team files in the shared folder, nothing new on the server: release-process.json (stages,
  * required checks, servers), written and kept current by any teammate's agent from TEAM_INSTRUCTIONS.md, and
  * releases/<server>.json, written by the deploy agent after each deploy. Who changed the page and when come from the
@@ -82,13 +85,13 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
   const header = (setUp: boolean) => <div className="flex flex-wrap items-start gap-3.5 border-b border-border pb-4">
     <span aria-hidden="true" className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border ${setUp ? 'border-primary/40 bg-primary/15 text-primary' : 'border-border bg-muted text-muted-foreground'}`}><ShieldCheck className="h-5 w-5" /></span>
     <div className="min-w-0 flex-1">
-      <h3 className="flex flex-wrap items-center gap-2 text-lg font-semibold tracking-tight">Release process
+      <h3 className="flex flex-wrap items-center gap-2 text-lg font-semibold tracking-tight">Deploys
         {setUp ? <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400">Applies to everyone in {view.team.name || 'this Team'}</span>
           : <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[10.5px] font-semibold text-muted-foreground">Not set up</span>}
       </h3>
       <p className="text-xs text-muted-foreground">{setUp
         ? [process?.version && `v${process.version}`, files.meta?.modified_at && `updated ${shortAgo(files.meta.modified_at)}${files.meta.author ? ` by ${files.meta.author}` : ''}`, 'kept current by your agents from the Team rules'].filter(Boolean).join(' · ')
-        : 'Write down how changes reach people, so everyone ships the same safe way. Anyone in the Team can set it up.'}</p>
+        : 'How changes reach people. Anyone in the Team can set it up.'}</p>
     </div>
     {setUp && <div className="flex shrink-0 flex-wrap gap-1.5">
       <button type="button" onClick={() => ask(`Update our Team's release process at ${path} so it matches TEAM_INSTRUCTIONS.md now. Keep the same JSON format, add 1 to "version", and tell me what changed.`, 'Asked your agent to update the release process.')} className="rounded-lg border border-border px-2.5 py-1.5 text-xs hover:bg-muted">Ask my agent to update</button>
@@ -102,7 +105,7 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
       { done: Boolean(deployAgent), title: 'Deploy agent', text: deployAgent ? `${deployAgent} is always on.` : 'An always-on agent that checks changes, deploys them and reports server status.', button: 'Set up with my agent', prompt: `Help me set up an always-on online agent in this Team that checks teammates' changes against TEAM_INSTRUCTIONS.md, deploys them, asks the right person before anything needs a go, and after each deploy saves ${statusDir}/<server id>.json in the Team's shared folder as ${STATUS_FORMAT}.`, asked: 'Asked your agent to help set up a deploy agent.' },
       { done: false, title: 'Publish the release process', text: files.text ? 'The saved page could not be read. Your agent rewrites it in the right format.' : 'Your agent turns the rules into the pipeline, checks and servers.', button: 'Write with my agent', prompt: writePrompt(path, statusDir), asked: 'Asked your agent to write the release process.', primary: true },
     ]
-    return <section aria-label="Release process" className="space-y-4 text-sm">
+    return <section aria-label="Deploys" className="space-y-4 text-sm">
       {header(false)}
       <ol className="rounded-xl border border-dashed border-border px-4">{rows.map((row, index) => <li key={row.title} className="flex items-center gap-3 border-t border-border py-3 first:border-t-0">
         <span aria-hidden="true" className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold ${row.done ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-primary/15 text-primary'}`}>{row.done ? '✓' : index + 1}</span>
@@ -116,7 +119,7 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
   const checks = process.checks ?? []
   const servers = process.servers ?? []
   const sectionTitle = (title: string) => <h4 className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{title}<span className="h-px flex-1 bg-border" /></h4>
-  return <section aria-label="Release process" className="space-y-5 text-sm">
+  return <section aria-label="Deploys" className="space-y-5 text-sm">
     {header(true)}
     {line && <p role="status" className="text-xs text-muted-foreground">{line}</p>}
     {stages.length > 0 && <div className="space-y-2.5">
@@ -169,5 +172,27 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
       })}</div>
       <p className="text-[11px] text-muted-foreground">Status comes from the deploy agent's report after each deploy.</p>
     </div>}
+  </section>
+}
+
+/** The Deploys page in the project menu (owner, 8 Dec): the same page for anyone in the project's Team, read from the
+ * Team's shared folder. A project without a Team has nothing to deploy from here and says how to start one. */
+export function ProjectDeploysPage({ projectId, onBack }: { projectId: string; onBack?: () => void }) {
+  const { view, target, error } = useTeamTab(projectId)
+  const on = Boolean(view?.team.on)
+  const setups = useTeamSetupsList(target, projectId, on && !error)
+  const folder = view?.team.folder.folders?.find(item => !item.file)?.path
+  return <section aria-label="Deploys page" className="text-sm">
+    <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
+      {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>}
+      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Deploys</h2>
+    </div>
+    <div className="mx-auto max-w-6xl p-4">
+      {view && target && on
+        ? <TeamReleaseProcess target={target} projectId={projectId} folder={folder} view={view} refreshKey={setups.version} />
+        : error ? <p role="alert" className="text-xs text-muted-foreground">{error}</p>
+        : view ? <p className="text-xs text-muted-foreground">Deploys are written down by the project's Team. Start a Team on the Team page first.</p>
+        : <p role="status" className="text-xs text-muted-foreground">Loading…</p>}
+    </div>
   </section>
 }

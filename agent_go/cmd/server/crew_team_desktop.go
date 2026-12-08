@@ -415,7 +415,7 @@ func crewTeamPreviousLocalFolders(dir string, current crewTeamLocal) []string {
 	return out
 }
 
-// crewTeamMacCopyLine is this Mac's copy's one sync line, shown by the Team panel, Team › Sync and team_sync sync:
+// crewTeamMacCopyLine is this Mac's copy's one sync line, shown by the Team panel, Team › Files and team_sync sync:
 // a round in progress, else the copy's state with any open clash by file. attention is amber, problem red.
 func crewTeamMacCopyLine(ctx context.Context, owner string, c desktopConnection, project string, t crewTeam, dir string, b crewTeamLocal, reachable bool) (string, bool, bool, *crewTeamRound) {
 	return crewTeamMacCopyLineWithClashes(ctx, owner, c, project, t, dir, b, reachable, nil, false)
