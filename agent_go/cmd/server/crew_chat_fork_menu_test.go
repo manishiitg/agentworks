@@ -73,9 +73,13 @@ func TestProjectBoundForkKeepsHistoryWithoutPersonalMenuDependency(t *testing.T)
 	}
 	var fork struct {
 		ConversationKey string `json:"conversation_key"`
+		Worker          bool   `json:"worker"`
 	}
 	if err := json.Unmarshal(body, &fork); err != nil {
 		t.Fatal(err)
+	}
+	if !fork.Worker {
+		t.Fatalf("fork response omitted worker=true: %s", string(body))
 	}
 	// Both external and native sessions still expose the admitted fork and source.
 	rows := f.api.crewChats(request, "owner", "team", parent.WorkspacePath)
@@ -138,9 +142,13 @@ func TestProjectBoundForkKeepsHistoryWithoutPersonalMenuDependency(t *testing.T)
 	}
 	var keptFork struct {
 		ConversationKey string `json:"conversation_key"`
+		Worker          bool   `json:"worker"`
 	}
 	if err := json.Unmarshal(keptBody, &keptFork); err != nil {
 		t.Fatal(err)
+	}
+	if keptFork.Worker {
+		t.Fatalf("btw open-as-tab fork response had worker=true: %s", string(keptBody))
 	}
 	if identity, err := defaultProductConversationRegistryStore().agentIdentity(ctx, "owner", "work", keptFork.ConversationKey); err != nil || identity.ForkedFrom != parent.ConversationKey || identity.workerOn() {
 		t.Fatalf("btw open-as-tab fork should stay non-worker under parent: %+v %v", identity, err)

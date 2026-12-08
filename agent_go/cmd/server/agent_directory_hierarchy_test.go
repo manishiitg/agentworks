@@ -22,7 +22,7 @@ func TestAgentDirectoryExposesParentChildrenGroupAndKeepsPersonalBoundary(t *tes
 	childBKey := "proj:chat:beta"
 	hiddenKey := "proj:chat:hidden"
 
-	workerTrue := true
+	workerTrue, workerFalse := true, false
 	preferences := productConversationRegistryDocument{
 		AgentGroups: map[string]map[string]string{
 			"work/proj": {parentKey: "Platform"},
@@ -30,7 +30,7 @@ func TestAgentDirectoryExposesParentChildrenGroupAndKeepsPersonalBoundary(t *tes
 		Agents: map[string]ProductAgentIdentity{
 			"work/" + parentKey: {Name: "Supervisor"},
 			"work/" + childAKey: {Name: "Child Alpha", ForkedFrom: parentKey, Worker: &workerTrue},
-			"work/" + childBKey: {Name: "Child Beta", ForkedFrom: parentKey},
+			"work/" + childBKey: {Name: "Child Beta", ForkedFrom: parentKey, Worker: &workerFalse},
 			"work/" + hiddenKey: {Name: "Hidden Child", ForkedFrom: parentKey, Worker: &workerTrue, Unpinned: true},
 		},
 		Entries: map[string]ProductConversationRecord{
@@ -196,11 +196,13 @@ func TestListProjectChatsExposesParentChildrenGroupAndExcludesHiddenChildren(t *
 	if _, err := store.editAgentGroups(ctx, "owner", "work", "beta", agentGroupEdit{Op: "new", Key: parentKey, Name: "Engineering"}); err != nil {
 		t.Fatal(err)
 	}
-	workerOn := true
+	workerOn, workerOff := true, false
 	for _, child := range []string{childAKey, childBKey, hiddenKey} {
 		change := chatContextChange{ForkedFrom: &parentKey}
 		if child == childAKey || child == hiddenKey {
 			change.Worker = &workerOn
+		} else {
+			change.Worker = &workerOff
 		}
 		if _, err := store.setChatContextOptions(ctx, "owner", "work", child, change, "owner"); err != nil {
 			t.Fatal(err)

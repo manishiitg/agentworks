@@ -65,6 +65,8 @@ func (api *StreamingAPI) setForkParent(ctx context.Context, userID, profileID, p
 			up = strings.TrimSpace(identity.ForkedFrom)
 		}
 	}
+	wasWorker := tab.Identity.workerOn()
+	oldParent := strings.TrimSpace(tab.Identity.ForkedFrom)
 	change := chatContextChange{ForkedFrom: &parent}
 	if parent == "" {
 		// Out from under every chat it is no longer anyone's worker, so a later move back never makes it one unasked.
@@ -73,12 +75,14 @@ func (api *StreamingAPI) setForkParent(ctx context.Context, userID, profileID, p
 	} else if makeWorker {
 		on := true
 		change.Worker = &on
+	} else if !wasWorker {
+		// Top-level chats have Worker==nil; keep them non-worker when moved under a parent with Make worker unchecked.
+		off := false
+		change.Worker = &off
 	}
 	if _, err := store.setChatContextOptions(ctx, userID, profileID, key, change, userID); err != nil {
 		return http.StatusUnprocessableEntity, err.Error()
 	}
-	wasWorker := tab.Identity.workerOn()
-	oldParent := strings.TrimSpace(tab.Identity.ForkedFrom)
 	workerAfter := parent != "" && (wasWorker || makeWorker)
 	log.Printf("[CHAT_FORK] person=%s fork=%s parent=%q make_worker=%t worker_after=%t step=%s", userID, key, parent, makeWorker, workerAfter, map[bool]string{true: "move_out", false: "put_back"}[parent == ""])
 	// A worker moved to another chat stays a worker, now for that chat (#5592); moved out, it stops being one;

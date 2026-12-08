@@ -271,10 +271,8 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	change := chatContextChange{ForkNote: &forkNote}
 	if !crossProject {
 		change.ForkedFrom = &parent
-		if defaultWorker {
-			on := true
-			change.Worker = &on
-		}
+		on := defaultWorker
+		change.Worker = &on
 	}
 	if reviewReq == nil && source.Identity.ClaudeTerminal && query.Provider == "claude-code" {
 		terminal := true
@@ -411,7 +409,7 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	if crossProject {
 		forkedFromResp = ""
 	}
-	resp := map[string]any{"chat_id": strings.TrimPrefix(key, project+codeChatSideMarker), "project_id": project, "project_name": destProjectName, "conversation_key": key, "conversation_id": destination.ConversationID, "session_id": destination.SessionID, "name": name, "engine": choice.Engine, "provider": query.Provider, "model_id": query.ModelID, "connection_id": query.ConnectionID, "reasoning_effort": choice.ReasoningEffort, "native_resume": runtime != nil, "forked_from": forkedFromResp, "cross_project": crossProject, "next": note}
+	resp := map[string]any{"chat_id": strings.TrimPrefix(key, project+codeChatSideMarker), "project_id": project, "project_name": destProjectName, "conversation_key": key, "conversation_id": destination.ConversationID, "session_id": destination.SessionID, "name": name, "engine": choice.Engine, "provider": query.Provider, "model_id": query.ModelID, "connection_id": query.ConnectionID, "reasoning_effort": choice.ReasoningEffort, "native_resume": runtime != nil, "forked_from": forkedFromResp, "worker": defaultWorker && !crossProject, "cross_project": crossProject, "next": note}
 	if upToEventID != "" {
 		resp["up_to_event_id"] = upToEventID
 		resp["truncated"] = cutPoint.truncated

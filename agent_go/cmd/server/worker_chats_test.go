@@ -31,9 +31,10 @@ func TestWorkerTurnOnlyFromParent(t *testing.T) {
 		{"another chat's message", delivered("chat-other", "owner"), tab("chat-parent", &on), false},
 		{"another person's chat with the same key", delivered("chat-parent", "teammate"), tab("chat-parent", &on), false},
 		{"worker turned off", delivered("chat-parent", "owner"), tab("chat-parent", &off), false},
-		// A fork the person made, or any chat from before workers, is its own agent (owner, 4 Dec).
-		{"never made a worker", delivered("chat-parent", "owner"), tab("chat-parent", nil), false},
+		// Existing sub-chats with Worker unset (nil) default to worker ON (owner, 8 Dec); explicit false turns it off.
+		{"legacy sub-chat nil worker defaults ON", delivered("chat-parent", "owner"), tab("chat-parent", nil), true},
 		{"no parent", delivered("chat-parent", "owner"), tab("", &on), false},
+		{"no parent nil worker", delivered("chat-parent", "owner"), tab("", nil), false},
 	}
 	for _, c := range cases {
 		w, ok := workerTurnFor(c.ctx, "owner", "session", c.tab)
