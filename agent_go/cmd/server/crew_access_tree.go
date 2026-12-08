@@ -49,7 +49,7 @@ type crewAccessFacts struct {
 	CoOwners []string
 	// InTeams: the Teams this online project is in (#3664), named on its People row.
 	InTeams []crewProjectInTeam
-	// Users and Dashboard (a server Crew, #4545): how many Users work in it, and its dashboard's general access as the
+	// Users and Dashboard (a server Crew, #4545): how many Users work in it, and its dashboard's Share choice as the
 	// menu says it ("" hides the Dashboard line).
 	Users     int
 	Dashboard string
@@ -298,7 +298,7 @@ func (api *StreamingAPI) crewAccessTreeFor(ctx context.Context, claims *UserClai
 					f.Users = len(rec.Users)
 				}
 				// The Dashboard row is how the project's dashboards are shared; a project with no published dashboard has
-				// nothing to share, so a new project shows no "Dashboard · Restricted" row (#6107).
+				// nothing to share, so a new project shows no "Dashboard · Team" row (#6107).
 				published := hasPublishedDashboard(ctx, root)
 				if published {
 					f.Dashboard = crewAccessDashboardDetail(ctx, claims, project, root)
@@ -530,18 +530,27 @@ func crewAccessPeopleDetail(f crewAccessFacts) string {
 	return strings.Join(parts, " · ")
 }
 
-// crewAccessDashboardDetail is the dashboard's general access, worded like a Drive file's (#4545).
+// crewAccessDashboardDetail is the dashboard's Share choice in the Share window's words (#6416): Team, Team + 3 people or
+// Whole company, plus the pages its main owner made public.
 func crewAccessDashboardDetail(ctx context.Context, claims *UserClaims, project, root string) string {
-	detail := "Restricted"
+	access, people := dashboardAccessTeam, 0
 	if crewDashboardOpenToCompany(root) {
-		detail = "Anyone at the company with the link"
+		access = dashboardAccessCompany
 	} else if rec, ok := crewOwnerRecordAt(root); ok && len(rec.RunPeople) > 0 {
-		detail = fmt.Sprintf("Restricted · %d %s added", len(rec.RunPeople), plural(len(rec.RunPeople), "person", "people"))
+		access, people = dashboardAccessPeople, len(rec.RunPeople)
 	}
-	for _, view := range dashboardPublicShareViews(ctx, claims, dashboardTarget{Kind: "crew", ID: project, Root: root}) {
-		if view.On {
-			return detail + " · public link on"
+	detail := dashboardShareSummary(access, people)
+	if !dashboardPublicMainOwner(ctx, claims, dashboardTarget{Kind: "crew", ID: project, Root: root}) {
+		return detail
+	}
+	public := 0
+	for _, record := range dashboardPublicRecords(root) {
+		if !record.Removed {
+			public++
 		}
+	}
+	if public > 0 {
+		detail += fmt.Sprintf(" · Anyone with the link (%d %s)", public, plural(public, "page", "pages"))
 	}
 	return detail
 }

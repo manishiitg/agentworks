@@ -14,8 +14,9 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
-// PLAT-856-509 (owner, 6 Nov; reviewer's header list): a public link serves a frozen copy to anyone with no claims, only
-// the Crew's main owner controls it, Off stops it at once, Update keeps the code, and a secret value never goes public.
+// PLAT-856-509 (owner, 6 Nov; reviewer's header list) and #6416: Share's "Anyone with the link" serves a frozen copy to
+// anyone with no claims, only the Crew's main owner chooses it, another choice stops it at once, choosing it again
+// refreshes under the same code, and a secret value never goes public.
 // Everything runs through the real handlers; only the headless browser's render is replaced.
 func TestDashboardPublicLinkFrozenCopy(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
@@ -67,18 +68,21 @@ func TestDashboardPublicLinkFrozenCopy(t *testing.T) {
 	}
 	t.Cleanup(func() { dashboardStaticBrowserCapture = realCapture })
 
-	change := func(user, mode string) *httptest.ResponseRecorder {
+	// Share's fourth choice (#6416): public makes or refreshes the page's copy; any other choice turns it off.
+	change := func(user, access string) *httptest.ResponseRecorder {
 		t.Helper()
-		body, _ := json.Marshal(map[string]string{"dashboard_id": "sales", "action": "public_link", "mode": mode})
+		body, _ := json.Marshal(map[string]string{"workspace": externalCommandCrewRoot, "action": "share", "access": access, "dashboard_id": "sales"})
 		w := httptest.NewRecorder()
-		f.api.handleCrewTeamDashboardAction(w, adminRequest(http.MethodPost, "/api/crew-teams/team/dashboards/action", string(body), &UserClaims{UserID: user, Username: user}, map[string]string{"project": "team"}))
+		f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", string(body), &UserClaims{UserID: user, Username: user}, nil))
 		return w
 	}
-	direct := func(user string) *httptest.ResponseRecorder {
+	linkOf := func(w *httptest.ResponseRecorder) (runShareState, string) {
 		t.Helper()
-		w := httptest.NewRecorder()
-		f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", `{"workspace":"`+externalCommandCrewRoot+`","action":"public_link","mode":"on","dashboard_id":"sales"}`, &UserClaims{UserID: user, Username: user}, nil))
-		return w
+		var state runShareState
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &state) != nil || state.PublicLink == nil {
+			t.Fatalf("share reply: %d %s", w.Code, w.Body.String())
+		}
+		return state, state.PublicLink.URL
 	}
 	// The public route, behind the real auth middleware, with no credential of any kind.
 	public := mux.NewRouter()
@@ -92,25 +96,21 @@ func TestDashboardPublicLinkFrozenCopy(t *testing.T) {
 	}
 
 	// A Team member builds in this Crew, so this refusal is the main-owner rule itself, not missing access.
-	if w := direct("member"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "Only this project's owner") {
+	if w := change("member", "public"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "Only this project's owner") {
 		t.Fatalf("Team member: %d %s", w.Code, w.Body.String())
 	}
-	if w := change("member", "on"); w.Code == http.StatusOK {
-		t.Fatalf("a Team member turned it on: %s", w.Body.String())
-	}
-	if w := direct("outsider"); w.Code == http.StatusOK {
+	if w := change("outsider", "public"); w.Code == http.StatusOK {
 		t.Fatalf("another person turned it on: %s", w.Body.String())
 	}
 	if len(dashboardPublicRecords(externalCommandCrewRoot)) != 0 {
 		t.Fatal("a refused person made a public link")
 	}
 
-	on := change("owner", "on")
-	var link dashboardPublicView
-	if on.Code != http.StatusOK || json.Unmarshal(on.Body.Bytes(), &link) != nil || !link.On || !strings.HasPrefix(link.URL, "https://app.example.com/p/") {
-		t.Fatalf("owner on: %d %s", on.Code, on.Body.String())
+	state, url := linkOf(change("owner", "public"))
+	if state.Access != dashboardAccessPublic || state.DashboardID != "sales" || !state.PublicLink.On || !strings.HasPrefix(url, "https://app.example.com/p/") || len(state.PublicPages) != 1 {
+		t.Fatalf("owner public: %+v", state)
 	}
-	code := strings.TrimPrefix(link.URL, "https://app.example.com/p/")
+	code := strings.TrimPrefix(url, "https://app.example.com/p/")
 	if len(code) != 22 || !validDashboardPublicCode(code) { // the gateway admits exactly this shape
 		t.Fatalf("code shape: %q", code)
 	}
@@ -143,22 +143,21 @@ func TestDashboardPublicLinkFrozenCopy(t *testing.T) {
 		t.Fatal("a private file or an unknown code answered")
 	}
 
-	// Frozen: new data shows only after Update, under the same code. Turning on again changes nothing.
+	// Frozen: new data shows only when public is chosen again, under the same code.
 	shown = "total-84"
-	if w := change("owner", "on"); w.Code != 200 || !strings.Contains(open("/p/"+code).Body.String(), "total-42") {
-		t.Fatalf("on again moved the copy: %d", w.Code)
+	if body := open("/p/" + code).Body.String(); !strings.Contains(body, "total-42") {
+		t.Fatal("the copy moved without the owner")
 	}
-	var updated dashboardPublicView
-	if w := change("owner", "update"); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &updated) != nil || updated.URL != link.URL {
-		t.Fatalf("update: %d %s", w.Code, w.Body.String())
+	if _, again := linkOf(change("owner", "public")); again != url {
+		t.Fatalf("refresh changed the link: %s", again)
 	}
 	if body := open("/p/" + code).Body.String(); !strings.Contains(body, "total-84") {
-		t.Fatal("update did not replace the copy")
+		t.Fatal("choosing public again did not refresh the copy")
 	}
 
 	// A selected secret that reached the page's data stops the update, and the last good copy stays.
 	shown = "token " + secretValue
-	if w := change("owner", "update"); w.Code != 422 || strings.Contains(w.Body.String(), secretValue) {
+	if w := change("owner", "public"); w.Code != 422 || strings.Contains(w.Body.String(), secretValue) {
 		t.Fatalf("secret in page: %d %s", w.Code, w.Body.String())
 	}
 	if body := open("/p/" + code).Body.String(); strings.Contains(body, secretValue) || !strings.Contains(body, "total-84") {
@@ -168,7 +167,7 @@ func TestDashboardPublicLinkFrozenCopy(t *testing.T) {
 	// Fails closed: secrets that can't be read clear nothing, and the last good copy stays.
 	shown = "total-99"
 	f.write(t, externalCommandCrewSettings+"/workflow.json", `{"id":"team","label":"Test Team","created_by":"owner","capabilities":{"selected_global_secret_names":["CREW_TOKEN","NOT_GRANTED"]}}`)
-	if w := change("owner", "update"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "secrets_unavailable") {
+	if w := change("owner", "public"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "secrets_unavailable") {
 		t.Fatalf("unreadable secrets: %d %s", w.Code, w.Body.String())
 	}
 	if body := open("/p/" + code).Body.String(); strings.Contains(body, "total-99") || !strings.Contains(body, "total-84") {
@@ -176,21 +175,17 @@ func TestDashboardPublicLinkFrozenCopy(t *testing.T) {
 	}
 	f.write(t, externalCommandCrewSettings+"/workflow.json", `{"id":"team","label":"Test Team","created_by":"owner","capabilities":{"selected_global_secret_names":["CREW_TOKEN"]}}`)
 
-	if w := change("owner", "off"); w.Code != 200 {
-		t.Fatalf("off: %d %s", w.Code, w.Body.String())
+	// Choosing another access ends the public copy at once: one choice at a time.
+	if w := change("owner", "company"); w.Code != 200 || !strings.Contains(w.Body.String(), `"access":"company"`) {
+		t.Fatalf("company: %d %s", w.Code, w.Body.String())
 	}
-	if open("/p/"+code).Code != 404 || open("/p/"+code+"/dashboard.css").Code != 404 {
-		t.Fatal("the link kept working after Off")
-	}
-	if w := change("owner", "update"); w.Code != http.StatusConflict {
-		t.Fatalf("update after off: %d", w.Code)
+	if open("/p/"+code).Code != 404 || open("/p/"+code+"/dashboard.css").Code != 404 || !crewDashboardOpenToCompany(externalCommandCrewRoot) {
+		t.Fatal("the link kept working after another choice")
 	}
 
 	// A deleted Crew: the first request, even for a runtime file, removes the copy from disk.
-	if w := change("owner", "on"); w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &link) != nil {
-		t.Fatalf("on again: %d %s", w.Code, w.Body.String())
-	}
-	code = strings.TrimPrefix(link.URL, "https://app.example.com/p/")
+	_, url = linkOf(change("owner", "public"))
+	code = strings.TrimPrefix(url, "https://app.example.com/p/")
 	if open("/p/"+code+"/dashboard.css").Code != 200 {
 		t.Fatal("runtime of a live link")
 	}

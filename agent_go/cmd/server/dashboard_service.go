@@ -74,7 +74,7 @@ func dashboardMutation(action string) bool {
 
 // dashboardExportAction renders the dashboard in the server's browser with the caller's data.
 func dashboardExportAction(action string) bool {
-	return action == "export_motion" || action == "export_static" || action == dashboardPublicAction
+	return action == "export_motion" || action == "export_static"
 }
 
 // Dashboard drafts follow website project roles and existing product authoring
@@ -475,20 +475,11 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		externalError(w, 400, "invalid_arguments", "invalid dashboard request")
 		return
 	}
-	// The chat share tool speaks general access like share_dashboard (#4545); the screen sends the stored mode.
-	if args.Action == "share" && args.Access != "" {
-		mode, ok := dashboardShareMode(args.Access)
-		if !ok {
-			externalError(w, 400, "invalid_arguments", dashboardShareAccessHint)
-			return
-		}
-		args.Mode = mode
-	}
 	claims := GetUserFromContext(r.Context())
 	w.Header().Set("Cache-Control", "no-store")
 	if !dashboardScopeAllowed(claims, args.Action) {
 		if args.Action == "share" {
-			logDashboardShareRefusal(claims, dashboardTarget{Root: args.Workspace}, args.Mode, "scope", dashboardFailure(403, "dashboard access and project authoring consent required"), nil)
+			logDashboardShareRefusal(claims, dashboardTarget{Root: args.Workspace}, args.Access, "scope", dashboardFailure(403, "dashboard access and project authoring consent required"), nil)
 		}
 		externalError(w, 403, "insufficient_scope", "dashboard access or explicit dashboard consent required; preview and exports additionally require runs:execute")
 		return
@@ -507,7 +498,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 	}
 	if err != nil {
 		if args.Action == "share" {
-			logDashboardShareRefusal(claims, dashboardTarget{Root: args.Workspace}, args.Mode, "target", err, nil)
+			logDashboardShareRefusal(claims, dashboardTarget{Root: args.Workspace}, args.Access, "target", err, nil)
 		}
 		dashboardError(w, err)
 		return
@@ -521,11 +512,11 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if dashboardShareAction(args.Action) {
-		api.handleDashboardShare(w, r, claims, target, args.Action, args.Mode, args.Emails, args.CreateDashboard, args.crewAgentShareChange)
-		return
-	}
-	if args.Action == dashboardPublicAction {
-		api.handleDashboardPublicLink(w, r, claims, target, args.Mode, args.ID)
+		page := args.ID
+		if page == "" {
+			page = args.Document
+		}
+		api.handleDashboardShare(w, r, claims, target, args.Action, dashboardShareRequest{Access: args.Access, Page: page, Emails: args.Emails, CreateDashboard: args.CreateDashboard, Changes: []crewAgentShareChange{args.crewAgentShareChange}})
 		return
 	}
 	if args.Action == dashboardTeamAction {

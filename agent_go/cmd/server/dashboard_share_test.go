@@ -26,13 +26,12 @@ func TestDashboardShareCreatesAndPublishesStandardDashboard(t *testing.T) {
 			withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["agentworks"]},{"id":"reader","username":"reader","email":"reader@example.com","products":["agentworks"]}]}`)
 			raw, _ := json.Marshal(WorkflowManifest{ID: "invoices", Label: "Invoices", CreatedBy: "owner", Access: &WorkflowAccess{Owners: []string{"owner"}}})
 			f.write(t, "Workflow/invoices/workflow.json", string(raw))
-			args := map[string]any{"mode": mode, "emails": []string{"reader@example.com"}}
+			args := map[string]any{"access": dashboardAccessOf(mode), "emails": []string{"reader@example.com"}}
 			claims := &UserClaims{UserID: "owner", Username: "owner"}
 			var w *httptest.ResponseRecorder
 			if mode == runSharePeople {
-				// MCP speaks general access (#4545): restricted with the people added.
-				delete(args, "mode")
-				args["action"], args["access"] = "set", "restricted"
+				// MCP and the screen speak the same four choices (#6416): people with the people added.
+				args["action"] = "set"
 				args["workflow_id"] = "invoices"
 				w = f.call(t, "owner", "share", args)
 			} else {
@@ -90,13 +89,13 @@ func TestShareMCPKeepsExistingPermissions(t *testing.T) {
 		if user == "owner" {
 			token = readToken
 		}
-		call("share", user, token, map[string]any{"action": "set", "workflow_id": "invoices", "access": "restricted"}, 403)
+		call("share", user, token, map[string]any{"action": "set", "workflow_id": "invoices", "access": "team"}, 403)
 	}
-	call("share", "owner", writerToken, map[string]any{"action": "set", "workflow_id": "invoices", "flow_id": "invoices", "access": "restricted"}, 400)
-	call("share", "owner", writerToken, map[string]any{"action": "set", "workflow_id": "invoices", "access": "restricted", "emails": []string{"reader@example.com"}}, 200)
-	call("share", "owner", writerToken, map[string]any{"action": "set", "workflow_id": "invoices", "access": "restricted"}, 200)
+	call("share", "owner", writerToken, map[string]any{"action": "set", "workflow_id": "invoices", "flow_id": "invoices", "access": "team"}, 400)
+	call("share", "owner", writerToken, map[string]any{"action": "set", "workflow_id": "invoices", "access": "people", "emails": []string{"reader@example.com"}}, 200)
+	call("share", "owner", writerToken, map[string]any{"action": "set", "workflow_id": "invoices", "access": "team"}, 200)
 	state := call("share", "owner", readToken, map[string]any{"action": "get", "workflow_id": "invoices"}, 200)
-	if state["mode"] != "private" {
+	if state["mode"] != "private" || state["access"] != "team" {
 		t.Fatalf("Share did not save audience: %+v", state)
 	}
 	call("share", "reader", readToken, map[string]any{"action": "get", "workflow_id": "invoices"}, 404)
@@ -124,7 +123,7 @@ func TestDashboardShareResumesStandardDraftButNeverPublishesAuthoredDraft(t *tes
 			log.SetOutput(&logs)
 			t.Cleanup(func() { log.SetOutput(previous) })
 			w := httptest.NewRecorder()
-			f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", `{"action":"share","workspace":"Workflow/invoices","mode":"everyone"}`, &UserClaims{UserID: "owner", Username: "owner"}, nil))
+			f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", `{"action":"share","workspace":"Workflow/invoices","access":"company"}`, &UserClaims{UserID: "owner", Username: "owner"}, nil))
 			want := http.StatusOK
 			if authored {
 				want = http.StatusConflict
@@ -138,7 +137,7 @@ func TestDashboardShareResumesStandardDraftButNeverPublishesAuthoredDraft(t *tes
 				if current.Dashboard.Published != "" || current.Dashboard.Revision != created.Dashboard.Revision || current.Snapshot.Files["index.html"] != page {
 					t.Fatal("sharing changed or published the owner's unfinished dashboard")
 				}
-				for _, part := range []string{`[RUN_SHARE] refused`, `target="invoices"`, `mode="everyone"`, `stage="dashboard"`, `status=409`, `reason="dashboard is not published"`} {
+				for _, part := range []string{`[DASHBOARD_SHARE] event=refused`, `target="invoices"`, `access="company"`, `stage="dashboard"`, `status=409`, `reason="dashboard is not published"`} {
 					if !strings.Contains(logs.String(), part) {
 						t.Fatalf("refusal missing %s: %s", part, logs.String())
 					}
@@ -243,7 +242,7 @@ func TestDashboardShareRequiresMainOwnerNotCoOwner(t *testing.T) {
 	// owner gate, not fail because the member lacks project authoring access.
 	call := func(user string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", `{"action":"share","workspace":"`+externalCommandCrewRoot+`","mode":"everyone"}`, &UserClaims{UserID: user, Username: user}, nil))
+		f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", `{"action":"share","workspace":"`+externalCommandCrewRoot+`","access":"company"}`, &UserClaims{UserID: user, Username: user}, nil))
 		return w
 	}
 	w := call("member")

@@ -19,17 +19,17 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
+	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
 // A public link (owner, 6 Nov, decisions log, PLAT-856-509) is a frozen copy of one published dashboard or artifact that
 // anyone with the link opens without signing in: dashboardStaticFiles' page and runtime, kept in app-private state under
-// a random code. It has no Ask, no function buttons and no live API; it changes only when the owner updates it, and
-// turning it off deletes the copy. The page is served into an opaque sandbox origin, so its scripts cannot reach a
+// a random code. It has no Ask, no function buttons and no live API. It is Share's fourth choice, "Anyone with the link"
+// (#6416): choosing it makes or refreshes the copy, and choosing any other access deletes it. The page is served into an opaque sandbox origin, so its scripts cannot reach a
 // viewer's session or storage on this site.
 
 const (
-	dashboardPublicAction = "public_link"
-	dashboardPublicState  = "dashboard-public-links"
+	dashboardPublicState = "dashboard-public-links"
 	// One asset may be 20 MB in a static export. 25 MB holds that with the 1.7 MB runtime, is about what a phone can
 	// still parse from one embedded snapshot, and bounds what an unauthenticated visitor can pull per open; the 64 MB
 	// export limit is for files a Builder deploys to a host of their own.
@@ -206,41 +206,6 @@ func dashboardPublicMainOwner(ctx context.Context, claims *UserClaims, target da
 
 func dashboardPublicMacCrewBlocked(id string) bool { return IsLocalMode() || crewRelayTwin(id) }
 
-// dashboardPublicViews lists a project's published dashboards with their public links.
-func dashboardPublicViews(ctx context.Context, target dashboardTarget) ([]dashboardPublicView, error) {
-	listed, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "list"})
-	if err != nil {
-		return nil, err
-	}
-	records := dashboardPublicRecords(target.Root)
-	views := []dashboardPublicView{}
-	for _, d := range listed.Dashboards {
-		if !d.Managed || d.Published == "" {
-			continue
-		}
-		var record *dashboardPublicRecord
-		if found, ok := records[d.ID]; ok {
-			record = &found
-		}
-		views = append(views, dashboardPublicViewOf(d.ID, d.Title, d.Artifact, record))
-	}
-	return views, nil
-}
-
-// dashboardPublicShareViews feeds the one dashboard Share window (#4545): its "Anyone with the link, no sign-in" section,
-// for the project's main owner only.
-func dashboardPublicShareViews(ctx context.Context, claims *UserClaims, target dashboardTarget) []dashboardPublicView {
-	if target.Kind != "crew" || dashboardPublicMacCrewBlocked(target.ID) || !dashboardPublicMainOwner(ctx, claims, target) {
-		return nil
-	}
-	views, err := dashboardPublicViews(ctx, target)
-	if err != nil {
-		log.Printf("[DASHBOARD_PUBLIC] list failed project=%s: %v", target.ID, err)
-		return nil
-	}
-	return views
-}
-
 // dashboardPublicSecretIn names a secret value or sign-in token held in the page, if any. A dashboard's data can carry
 // one in from a file or a database row; the secrets looked for are the ones this Crew's scripts receive. ok is false
 // when those can't be read (crewSelectedSecretEnv answers nil; a Crew that selects none gets an empty map): the page
@@ -275,146 +240,148 @@ func (api *StreamingAPI) dashboardPublicSecretIn(ctx context.Context, target das
 	return "", true
 }
 
-func (api *StreamingAPI) handleDashboardPublicLink(w http.ResponseWriter, r *http.Request, claims *UserClaims, target dashboardTarget, mode, id string) {
-	ctx := r.Context()
+func dashboardPublicFailure(status int, code, message string) error {
+	return &wf.FileError{Status: status, Code: code, Message: message}
+}
+
+// dashboardSharePages lists the project's published pages and picks the one a share speaks about: page (a dashboard_id
+// or its document path), else the main page, else the first. chosen is nil when a named page is not published.
+func dashboardSharePages(ctx context.Context, root, page string) (chosen *dashboards.Dashboard, published []dashboards.Dashboard) {
+	page = strings.TrimSpace(page)
+	if rest, ok := strings.CutPrefix(page, dashboards.Prefix); ok {
+		page, _, _ = strings.Cut(rest, "/")
+	}
+	listed, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "list"})
+	if err != nil {
+		return nil, nil
+	}
+	for _, d := range listed.Dashboards {
+		if d.Managed && d.Published != "" {
+			published = append(published, d)
+		}
+	}
+	for i := range published {
+		if page != "" && published[i].ID == page || page == "" && published[i].ID == defaultDashboardID {
+			return &published[i], published
+		}
+	}
+	if page == "" && len(published) > 0 {
+		return &published[0], published
+	}
+	return nil, published
+}
+
+// shareDashboardPublic is Share's "Anyone with the link" for one page: it makes the page's frozen copy, or refreshes it
+// when it is on. The signed-in audience stays as it is. Only the project's main owner, on a project on the server.
+func (api *StreamingAPI) shareDashboardPublic(ctx context.Context, claims *UserClaims, target dashboardTarget, page string) (string, error) {
+	switch {
+	case target.Kind != "crew":
+		return "", dashboardPublicFailure(409, "crew_only", "Anyone with the link is for projects for now. Choose team, people or company.")
+	case dashboardPublicMacCrewBlocked(target.ID):
+		return "", dashboardPublicFailure(409, "mac_crew", dashboardPublicMacCrew)
+	case !dashboardPublicMainOwner(ctx, claims, target):
+		return "", dashboardPublicFailure(403, "forbidden", "Only this project's owner can make a page public.")
+	case claims.AccessToken != nil && !claims.AccessToken.Allows("runs:execute"):
+		return "", dashboardPublicFailure(403, "insufficient_scope", "Making a public copy renders the page with your data, so this connection needs runs:execute consent.")
+	}
+	if refusal := crewSetupLockRefusalFor(target.Root, claims.UserID, "share"); refusal != "" {
+		return "", dashboardFailure(http.StatusForbidden, refusal)
+	}
+	chosen, _ := dashboardSharePages(ctx, target.Root, page)
+	if chosen == nil {
+		return "", dashboardPublicFailure(409, "no_published_page", "Name a published page (dashboard_id) to make public, or publish it first.")
+	}
+	return chosen.ID, api.saveDashboardPublicCopy(ctx, claims, target, chosen.ID)
+}
+
+// endDashboardPublicCopy deletes the page's public copy when the owner chose another access for it.
+func endDashboardPublicCopy(ctx context.Context, claims *UserClaims, target dashboardTarget, page, access string) error {
 	if target.Kind != "crew" {
-		externalError(w, 409, "crew_only", "Public links are for projects for now.")
-		return
+		return nil
 	}
-	if !dashboardPublicMainOwner(ctx, claims, target) || !dashboardAuthoringAllowed(claims, &target) {
-		log.Printf("[DASHBOARD_PUBLIC] refused action=%q actor=%s project=%s dashboard=%q reason=not_owner", mode, sanitizeUserIDForPath(claims.UserID), target.ID, id)
-		externalError(w, 403, "forbidden", "Only this project's owner can change its public links.")
-		return
+	chosen, _ := dashboardSharePages(ctx, target.Root, page)
+	if chosen == nil {
+		return nil
 	}
-	if dashboardPublicMacCrewBlocked(target.ID) {
-		externalError(w, 409, "mac_crew", dashboardPublicMacCrew)
-		return
+	dashboardPublicMu.Lock()
+	defer dashboardPublicMu.Unlock()
+	record, found := dashboardPublicRecords(target.Root)[chosen.ID]
+	if !found {
+		return nil
 	}
-	switch mode {
-	case "status":
-		views, err := dashboardPublicViews(ctx, target)
-		if err != nil {
-			dashboardError(w, err)
-			return
-		}
-		externalJSON(w, map[string]any{"links": views})
-	case "on", "update":
-		api.saveDashboardPublicLink(w, r, claims, target, mode, id)
-	case "off":
-		if id == "" {
-			externalError(w, 400, "invalid_arguments", "Choose the dashboard by its dashboard_id.")
-			return
-		}
-		dashboardPublicMu.Lock()
-		defer dashboardPublicMu.Unlock()
-		record, found := dashboardPublicRecords(target.Root)[id]
-		if found {
-			dir, err := dashboardPublicDir()
-			if err == nil {
-				err = os.RemoveAll(filepath.Join(dir, record.Code))
-			}
-			if err != nil {
-				log.Printf("[DASHBOARD_PUBLIC] off failed project=%s dashboard=%s: %v", target.ID, id, err)
-				externalError(w, 500, "public_link_failed", "The public link could not be turned off. Try again.")
-				return
-			}
-			log.Printf("[DASHBOARD_PUBLIC] action=off actor=%s project=%s dashboard=%s bytes=%d", sanitizeUserIDForPath(claims.UserID), target.ID, id, record.Bytes)
-		}
-		externalJSON(w, dashboardPublicViewOf(id, target.dashboardTitle(ctx, id), false, nil))
-	default:
-		externalError(w, 400, "invalid_arguments", "Use mode on, update, off or status.")
+	dir, err := dashboardPublicDir()
+	if err == nil {
+		err = os.RemoveAll(filepath.Join(dir, record.Code))
 	}
+	if err != nil {
+		log.Printf("[DASHBOARD_PUBLIC] event=off_failed project=%s dashboard=%s reason=%q", target.ID, chosen.ID, err)
+		return dashboardPublicFailure(500, "public_link_failed", "The access changed, but the public link could not be turned off. Choose it again to retry.")
+	}
+	log.Printf("[DASHBOARD_PUBLIC] event=off actor=%s project=%s dashboard=%s access=%s bytes=%d", sanitizeUserIDForPath(claims.UserID), target.ID, chosen.ID, access, record.Bytes)
+	return nil
 }
 
-func (target dashboardTarget) dashboardTitle(ctx context.Context, id string) string {
-	result, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "get", ID: id})
-	if err != nil || result.Dashboard == nil {
-		return id
-	}
-	return result.Dashboard.Title
-}
-
-func (api *StreamingAPI) saveDashboardPublicLink(w http.ResponseWriter, r *http.Request, claims *UserClaims, target dashboardTarget, mode, id string) {
-	if id == "" {
-		externalError(w, 400, "invalid_arguments", "Choose the dashboard by its dashboard_id.")
-		return
-	}
+// saveDashboardPublicCopy freezes the page's current published version under its public code, a new code the first time.
+func (api *StreamingAPI) saveDashboardPublicCopy(ctx context.Context, claims *UserClaims, target dashboardTarget, id string) error {
 	actor := sanitizeUserIDForPath(claims.UserID)
 	current, found := dashboardPublicRecords(target.Root)[id]
-	// Turning on a link that is on changes nothing: the copy moves only on Update.
-	if mode == "on" && found {
-		externalJSON(w, dashboardPublicViewOf(id, target.dashboardTitle(r.Context(), id), false, &current))
-		return
-	}
-	if mode == "update" && !found {
-		externalError(w, 409, "public_link_off", "Turn the public link on first.")
-		return
-	}
+	event := map[bool]string{false: "on", true: "update"}[found]
 	if publicBaseURL() == "" {
-		externalError(w, 503, "public_url_missing", "This server has no public address yet, so it can't make a public link.")
-		return
+		return dashboardPublicFailure(503, "public_url_missing", "This server has no public address yet, so it can't make a public link.")
 	}
 	now := time.Now()
-	options, files, err := api.dashboardStaticFiles(r.Context(), claims, target, dashboardExportOptions{Dashboard: id, Theme: "light"}, dashboardStaticPage{Footer: "As of " + dashboardPublicDate(now) + " · Made with AgentWorks"})
+	options, files, err := api.dashboardStaticFiles(ctx, claims, target, dashboardExportOptions{Dashboard: id, Theme: "light"}, dashboardStaticPage{Footer: "As of " + dashboardPublicDate(now) + " · Made with AgentWorks"})
 	if err != nil {
-		dashboardError(w, err)
-		return
+		return err
 	}
-	secret, checked := api.dashboardPublicSecretIn(r.Context(), target, claims.UserID, files["index.html"])
+	secret, checked := api.dashboardPublicSecretIn(ctx, target, claims.UserID, files["index.html"])
 	if !checked {
-		log.Printf("[DASHBOARD_PUBLIC] refused action=%s actor=%s project=%s dashboard=%s reason=secrets_unavailable", mode, actor, target.ID, id)
-		externalError(w, 409, "secrets_unavailable", "This project's secrets can't be checked right now, so nothing was made public. Check the secrets this project uses, then try again.")
-		return
+		log.Printf("[DASHBOARD_PUBLIC] refused action=%s actor=%s project=%s dashboard=%s reason=secrets_unavailable", event, actor, target.ID, id)
+		return dashboardPublicFailure(409, "secrets_unavailable", "This project's secrets can't be checked right now, so nothing was made public. Check the secrets this project uses, then try again.")
 	}
 	if secret != "" {
-		log.Printf("[DASHBOARD_PUBLIC] refused action=%s actor=%s project=%s dashboard=%s reason=secret_in_page", mode, actor, target.ID, id)
-		externalError(w, 422, "secret_in_page", "This page holds the value of "+secret+", so it can't be made public. Take that value off the page, publish it again and retry.")
-		return
+		log.Printf("[DASHBOARD_PUBLIC] refused action=%s actor=%s project=%s dashboard=%s reason=secret_in_page", event, actor, target.ID, id)
+		return dashboardPublicFailure(422, "secret_in_page", "This page holds the value of "+secret+", so it can't be made public. Take that value off the page, publish it again and retry.")
 	}
 	size := 0
 	for _, content := range files {
 		size += len(content)
 	}
 	if size > dashboardPublicMaxBytes {
-		log.Printf("[DASHBOARD_PUBLIC] refused action=%s actor=%s project=%s dashboard=%s bytes=%d reason=too_large", mode, actor, target.ID, id, size)
-		externalError(w, 422, "too_large", fmt.Sprintf("This page is %d MB, over the %d MB limit for a public link. Use fewer or smaller images, then try again.", size>>20, dashboardPublicMaxBytes>>20))
-		return
+		log.Printf("[DASHBOARD_PUBLIC] refused action=%s actor=%s project=%s dashboard=%s bytes=%d reason=too_large", event, actor, target.ID, id, size)
+		return dashboardPublicFailure(422, "too_large", fmt.Sprintf("This page is %d MB, over the %d MB limit for a public link. Use fewer or smaller images, then try again.", size>>20, dashboardPublicMaxBytes>>20))
 	}
 	dashboardPublicMu.Lock()
 	defer dashboardPublicMu.Unlock()
 	// A deleted definition cannot acquire a new frozen copy after capture.
-	if _, err := dashboardWorkspaceRequest(r.Context(), dashboards.Request{Root: target.Root, Action: "get", ID: id}); err != nil {
-		dashboardError(w, err)
-		return
+	if _, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "get", ID: id}); err != nil {
+		return err
 	}
-	// The capture took a while: read the link again, so an Off in between wins and two Ons share one code.
-	current, found = dashboardPublicRecords(target.Root)[id]
-	if mode == "update" && !found {
-		externalError(w, 409, "public_link_off", "This public link was turned off.")
-		return
+	// The capture took a while: read the link again, so an Off in between wins and two choices share one code.
+	latest, stillOn := dashboardPublicRecords(target.Root)[id]
+	if found && !stillOn {
+		return dashboardPublicFailure(409, "public_link_off", "This public link was turned off meanwhile. Choose Anyone with the link again to make a new one.")
 	}
+	current, found = latest, stillOn
 	record := dashboardPublicRecord{Code: current.Code, ProjectID: target.ID, Root: target.Root, Dashboard: id, Revision: options.Revision, Actor: actor, CreatedAt: current.CreatedAt, UpdatedAt: now, Bytes: size}
 	if !found {
 		if record.Code, err = newDashboardPublicCode(); err != nil {
-			dashboardError(w, err)
-			return
+			return err
 		}
 		record.CreatedAt = now
 	}
 	// The runtime sits beside the page; the page's address has no folder, so name it in full.
 	const relative = `<script src="./report-preview.js"></script>`
 	if !strings.Contains(files["index.html"], relative) {
-		externalError(w, 422, "export_failed", "The dashboard could not be frozen into a public page.")
-		return
+		return dashboardPublicFailure(422, "export_failed", "The dashboard could not be frozen into a public page.")
 	}
 	files["index.html"] = strings.ReplaceAll(files["index.html"], relative, `<script src="/p/`+record.Code+`/report-preview.js"></script>`)
 	if err := saveDashboardPublicPage(record, files); err != nil {
 		log.Printf("[DASHBOARD_PUBLIC] save failed project=%s dashboard=%s: %v", target.ID, id, err)
-		externalError(w, 500, "public_link_failed", "The public page could not be saved. Try again.")
-		return
+		return dashboardPublicFailure(500, "public_link_failed", "The public page could not be saved. Try again.")
 	}
-	log.Printf("[DASHBOARD_PUBLIC] action=%s actor=%s project=%s dashboard=%s bytes=%d", mode, actor, target.ID, id, size)
-	externalJSON(w, dashboardPublicViewOf(id, options.Title, false, &record))
+	log.Printf("[DASHBOARD_PUBLIC] action=%s actor=%s project=%s dashboard=%s bytes=%d", event, actor, target.ID, id, size)
+	return nil
 }
 
 func (api *StreamingAPI) registerDashboardPublicRoutes(router *mux.Router) {

@@ -45,7 +45,7 @@ func TestCrewDashboardCreationRequiresShareConfirmation(t *testing.T) {
 		t.Fatalf("missing creation choice: %+v", state)
 	}
 	w = httptest.NewRecorder()
-	f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", `{"workspace":"`+root+`","action":"share","mode":"everyone"}`, owner, nil))
+	f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", `{"workspace":"`+root+`","action":"share","access":"company"}`, owner, nil))
 	if state := externalTestBody(t, w, 409); state["dashboard_required"] != true {
 		t.Fatalf("missing creation refusal: %+v", state)
 	}

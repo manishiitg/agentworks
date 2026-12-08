@@ -183,9 +183,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		// crewDashboardsTabFor never uses row.PublicLink, so pass canShare=false
-		// to avoid scanning dashboardPublicDir() on every tab/sidebar read.
-		rows, rowsStatus, rowsErrCode, rowsErrMsg = api.fetchCrewTeamDashboardRows(r, t, root, false)
+		rows, rowsStatus, rowsErrCode, rowsErrMsg = api.fetchCrewTeamDashboardRows(r, t, root)
 	}()
 	if readShared {
 		wg.Add(2)
@@ -345,7 +343,7 @@ func (api *StreamingAPI) crewTeamProjectDashboards(r *http.Request, t crewTeam, 
 			logOnChange("team_project_dashboards|"+t.ProjectID+"|"+p.ProjectID+"|"+user, "[CREW_DASHBOARDS] project=%s event=team_project_skipped member=%s reason=%q", t.ProjectID, p.ProjectID, reason)
 			continue
 		}
-		rows, status, code, _ := api.fetchCrewTeamDashboardRows(r, crewTeam{ProjectID: p.ProjectID}, root, false)
+		rows, status, code, _ := api.fetchCrewTeamDashboardRows(r, crewTeam{ProjectID: p.ProjectID}, root)
 		if status != 0 || code != "" {
 			skipped++
 			logOnChange("team_project_dashboards|"+t.ProjectID+"|"+p.ProjectID+"|"+user, "[CREW_DASHBOARDS] project=%s event=team_project_skipped member=%s status=%d reason=%q", t.ProjectID, p.ProjectID, status, code)

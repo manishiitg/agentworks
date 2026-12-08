@@ -255,12 +255,12 @@ func TestCrewDashboardChatCannotRetargetSharing(t *testing.T) {
 		}
 	}
 	ctx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"})
-	if _, err := tool.exec(ctx, map[string]any{"action": "set", "access": "restricted", "workspace": "Crew/unrelated"}); err == nil {
+	if _, err := tool.exec(ctx, map[string]any{"action": "set", "access": "team", "workspace": "Crew/unrelated"}); err == nil {
 		t.Fatal("bound sharing accepted a foreign selector")
 	}
-	out, err := tool.exec(ctx, map[string]any{"access": "restricted", "action": "set"})
+	out, err := tool.exec(ctx, map[string]any{"access": "team", "action": "set"})
 	var body map[string]any
-	if err != nil || json.Unmarshal([]byte(out), &body) != nil || body["access"] != "restricted" {
+	if err != nil || json.Unmarshal([]byte(out), &body) != nil || body["access"] != "team" {
 		t.Fatalf("bound share did not run its canonical service: %s %v", out, err)
 	}
 	if _, err := tool.exec(ctx, map[string]any{"action": "get"}); err != nil {

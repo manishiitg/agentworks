@@ -335,7 +335,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   // Tasks open in the side pane next to the chat (owner, 6 Dec); only the Team page takes the full screen.
   if (section === 'tasks') return <ProjectTasksPage projectId={projectId} workspacePath={workspacePath} onBack={onBack}/>
   if (section === 'artifacts') return <section aria-label="Artifacts page" className="text-sm">
-    {/* A server project's dashboard is shared by link like a Drive file (#4545): people added plus general access. */}
+    {/* A server project's dashboard Share: Team, Specific people, Whole company or Anyone with the link (#6416). */}
     <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
       {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>}
       <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Artifacts</h2>

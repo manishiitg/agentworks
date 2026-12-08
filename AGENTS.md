@@ -110,9 +110,10 @@ fast, not for privacy between colleagues.
    instructions, runs and logs); secret values and private logs stay excluded.
 2. Sharing is three separate things. People (co-owners, Users, Teams) work in
    a project. Bots are its agents others use without joining it, each in their
-   own private chat. A dashboard is shared like a Drive file: people you add,
-   plus general access (Restricted / Anyone at the company with the link /
-   Anyone with the link for a public copy). Someone with only the dashboard
+   own private chat. A dashboard's Share is one choice of four: Team (only
+   the people who work in the project), Specific people (the Team plus people
+   picked from the company), Whole company (anyone at the company with the
+   link) or Anyone with the link (a public frozen copy of one page). Someone with only the dashboard
    opens its pages and their data, never the project, its chats, agents or
    files, and gets no Ask or function buttons; to let people ask or use a
    project without joining, share an agent as a bot. Code and Relays have one owner. A Crew has
