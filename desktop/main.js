@@ -555,6 +555,16 @@ ipcMain.handle('pick-docs-dir', async () => {
   if (result.canceled || !result.filePaths[0]) return null;
   return result.filePaths[0];
 });
+// Connect SSH machine (#6304): choose a private key file. Only its path goes back to the app; the key is never read here.
+ipcMain.handle('pick-ssh-key-file', async () => {
+  const result = await dialog.showOpenDialog(mainWindow || undefined, {
+    title: 'Choose your SSH key file',
+    defaultPath: path.join(require('os').homedir(), '.ssh'),
+    properties: ['openFile', 'showHiddenFiles'],
+  });
+  if (result.canceled || !result.filePaths[0]) return null;
+  return result.filePaths[0];
+});
 ipcMain.handle('pick-workflow-folder', async () => {
   const result = await dialog.showOpenDialog(mainWindow || undefined, {
     title: 'Attach a folder to this workflow',

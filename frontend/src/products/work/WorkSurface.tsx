@@ -1422,6 +1422,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       sshTarget: connection.ssh?.target,
       sshUser: connection.ssh?.remote_user,
       sshState: connection.ssh_state,
+      sshError: connection.ssh_error,
+      sshKeyFile: connection.ssh?.identity_file,
     }))
     : [], [startCanChooseFolder, connections, inventory])
   useEffect(() => { if (createOpen && startCanChooseFolder) void useConnectedWorkStore.getState().refresh() }, [createOpen, startCanChooseFolder])
