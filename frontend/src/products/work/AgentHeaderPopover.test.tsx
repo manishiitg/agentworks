@@ -103,7 +103,7 @@ it('shows compact metadata and opens automation details without sending a turn',
 // #2792: teammate discovery stays above the potentially long own sharing-card list.
 it('lists teammates before own agents in the actual sharing page',async()=>{
  const host=document.createElement('div'),root=createRoot(host)
- vi.mocked(crewSharePage).mockResolvedValue({options:[{key:'team',title:'Team',on:true}],actions_group:{hidden:true,rows:[]},agents:[agent],shared_with_you:[{name:'Colleague',items:[{name:'Shared helper',key:'peer',owner_id:'colleague',line:'Shared',purpose:'Reviews pull requests',can:'Answers'}]}],who_can_use:'Team members'} as any)
+ vi.mocked(crewSharePage).mockResolvedValue({options:[{key:'team',title:'Team',on:true}],agents:[agent],shared_with_you:[{name:'Colleague',items:[{name:'Shared helper',key:'peer',owner_id:'colleague',line:'Shared',purpose:'Reviews pull requests',can:'Answers'}]}]} as any)
  try {
   await act(async()=>{root.render(<ShareCrew projectId="crew"/>);await Promise.resolve();await Promise.resolve()})
   expect(host.textContent).toContain("Teammates' agents")

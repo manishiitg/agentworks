@@ -640,6 +640,9 @@
         "mac_name": {
           "type": "string"
         },
+        "machine_kind": {
+          "type": "string"
+        },
         "name": {
           "type": "string"
         },
@@ -738,6 +741,9 @@
           "type": "string"
         },
         "mac_name": {
+          "type": "string"
+        },
+        "machine_kind": {
           "type": "string"
         },
         "name": {

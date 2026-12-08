@@ -464,8 +464,8 @@ type TeamMonitorWork struct {
 
 // TeamLiveAgent is one admitted agent row inside TeamLiveView.
 type TeamLiveAgent struct {
-	Purpose  string   `json:"purpose,omitempty"`
-	Examples []string `json:"examples,omitempty"`
+	Purpose     string   `json:"purpose,omitempty"`
+	Examples    []string `json:"examples,omitempty"`
 	You         bool     `json:"you,omitempty"`
 	Device      string   `json:"device,omitempty"`
 	MacName     string   `json:"mac_name,omitempty"`
@@ -970,18 +970,6 @@ type CrewShareAsk struct {
 	CopyLine     string                     `json:"copy_line,omitempty"`
 }
 
-type CrewShareAction struct {
-	Name      string   `json:"name"`
-	Title     string   `json:"title"`
-	Line      string   `json:"line,omitempty"`
-	Inputs    []string `json:"inputs"`
-	On        bool     `json:"on"`
-	CanChange bool     `json:"can_change"`
-	Fixed     string   `json:"fixed,omitempty"`
-	Starts    string   `json:"starts"`
-	Who       string   `json:"who"`
-}
-
 type CrewShareAgent struct {
 	Key      string          `json:"key"`
 	Name     string          `json:"name"`
@@ -993,15 +981,6 @@ type CrewShareAgent struct {
 	TeamName string          `json:"team_name,omitempty"`
 	Row      *TeamTabAgent   `json:"row,omitempty"`
 	Members  []TeamTabPerson `json:"members,omitempty"`
-}
-
-type CrewShareActionsGroup struct {
-	Hidden    bool              `json:"hidden,omitempty"`
-	Title     string            `json:"title"`
-	Line      string            `json:"line"`
-	Rows      []CrewShareAction `json:"rows"`
-	SetupAsk  string            `json:"setup_ask,omitempty"`
-	WizardFor string            `json:"wizard_for,omitempty"`
 }
 
 type CrewShareSlackRule struct {
@@ -1040,15 +1019,12 @@ type CrewShareShared struct {
 }
 
 type CrewSharePage struct {
-	Options        []CrewShareOption     `json:"options"`
-	Agents         []CrewShareAgent      `json:"agents"`
-	AgentsIntro    string                `json:"agents_intro"`
-	AgentsEmpty    string                `json:"agents_empty,omitempty"`
-	AgentsSetupAsk string                `json:"agents_setup_ask,omitempty"`
-	WhoCanUse      string                `json:"who_can_use"`
-	ActionsGroup   CrewShareActionsGroup `json:"actions_group"`
-	SharedWithYou  []CrewShareShared     `json:"shared_with_you"`
-	Slack          *CrewShareSlack       `json:"slack,omitempty"`
+	Options        []CrewShareOption `json:"options"`
+	Agents         []CrewShareAgent  `json:"agents"`
+	AgentsEmpty    string            `json:"agents_empty,omitempty"`
+	AgentsSetupAsk string            `json:"agents_setup_ask,omitempty"`
+	SharedWithYou  []CrewShareShared `json:"shared_with_you"`
+	Slack          *CrewShareSlack   `json:"slack,omitempty"`
 }
 
 // --- Chat presence & Pair queue ---
@@ -1135,9 +1111,7 @@ type TeamSchema struct {
 	CrewShareChatOption      CrewShareChatOption      `json:"crew_share_chat_option"`
 	CrewShareChatLevelOption CrewShareChatLevelOption `json:"crew_share_chat_level_option"`
 	CrewShareAsk             CrewShareAsk             `json:"crew_share_ask"`
-	CrewShareAction          CrewShareAction          `json:"crew_share_action"`
 	CrewShareAgent           CrewShareAgent           `json:"crew_share_agent"`
-	CrewShareActionsGroup    CrewShareActionsGroup    `json:"crew_share_actions_group"`
 	CrewShareSlackRule       CrewShareSlackRule       `json:"crew_share_slack_rule"`
 	CrewShareSlack           CrewShareSlack           `json:"crew_share_slack"`
 	CrewShareSharedEntry     CrewShareSharedEntry     `json:"crew_share_shared_entry"`
