@@ -93,6 +93,7 @@ export function RemoteControlPhoneQr({
   const [remainingMs, setRemainingMs] = useState(0)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
+  const [shortCodeCopied, setShortCodeCopied] = useState(false)
 
   const activeCodeIdRef = useRef<string | null>(null)
   const requestSeqRef = useRef(0)
@@ -237,6 +238,14 @@ export function RemoteControlPhoneQr({
     }).catch(() => {})
   }
 
+  const copyShortCode = () => {
+    if (!issued?.short_code) return
+    void navigator.clipboard?.writeText(issued.short_code).then(() => {
+      setShortCodeCopied(true)
+      window.setTimeout(() => setShortCodeCopied(false), 1800)
+    }).catch(() => {})
+  }
+
   const host = phoneQrHostLabel(issued?.login_url || reachLink)
   const lowTime = remainingMs > 0 && remainingMs <= 30_000
 
@@ -341,6 +350,36 @@ export function RemoteControlPhoneQr({
             value={issued.login_url}
             alt="One-time sign-in QR code for your phone"
           />
+          {issued.short_code && (
+            <div
+              data-testid="phone-short-code-box"
+              className="w-full max-w-[236px] rounded-lg border border-border bg-background px-3 py-2 text-center"
+            >
+              <p className="text-[10.5px] text-muted-foreground">
+                Or enter code in Home Screen app
+              </p>
+              <div className="mt-1 flex items-center justify-center gap-1.5">
+                <span
+                  data-testid="phone-short-code-value"
+                  className="select-all font-mono text-base font-semibold tracking-[0.16em] text-foreground"
+                >
+                  {issued.short_code}
+                </span>
+                <button
+                  type="button"
+                  onClick={copyShortCode}
+                  aria-label={shortCodeCopied ? 'Code copied' : 'Copy sign-in code'}
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  {shortCodeCopied ? (
+                    <Check aria-hidden="true" className="h-3.5 w-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy aria-hidden="true" className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-center gap-1.5 text-[11px]">
             <span
               className={`inline-flex items-center rounded-full px-2 py-0.5 font-mono font-medium ${

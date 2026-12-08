@@ -20,6 +20,7 @@ func resetPhoneLoginTestState(t *testing.T, clock *time.Time) {
 	t.Helper()
 	origStore := phoneLogins
 	origLimiter := phoneLoginLimiter
+	origShortLimiter := phoneShortCodeLimiter
 	store := newPhoneLoginStore()
 	if clock != nil {
 		store.now = func() time.Time { return *clock }
@@ -32,9 +33,17 @@ func resetPhoneLoginTestState(t *testing.T, clock *time.Time) {
 		lockout:  10 * time.Minute,
 		now:      time.Now,
 	}
+	phoneShortCodeLimiter = &loginRateLimiter{
+		failures: map[string]*loginFailures{},
+		limit:    5,
+		window:   10 * time.Minute,
+		lockout:  10 * time.Minute,
+		now:      time.Now,
+	}
 	t.Cleanup(func() {
 		phoneLogins = origStore
 		phoneLoginLimiter = origLimiter
+		phoneShortCodeLimiter = origShortLimiter
 	})
 }
 
@@ -76,6 +85,12 @@ func TestPhoneLoginLifecycleSingleUseAndStatus(t *testing.T) {
 	}
 	if created.CodeID == "" || created.TTLSeconds != 120 {
 		t.Fatalf("unexpected create response: %+v", created)
+	}
+	if len(created.ShortCode) != 9 || created.ShortCode[4] != '-' {
+		t.Fatalf("short_code = %q, want XXXX-XXXX", created.ShortCode)
+	}
+	if _, ok := normalizePhoneShortCode(created.ShortCode); !ok {
+		t.Fatalf("short_code %q failed normalization", created.ShortCode)
 	}
 	if created.ReturnTo != "/projects/crew-1?mobile_tab=needs" {
 		t.Fatalf("return_to = %q, want /projects/crew-1?mobile_tab=needs", created.ReturnTo)
@@ -408,5 +423,150 @@ func TestDesktopPhoneLoginProxyForwardsWithSavedToken(t *testing.T) {
 	api.handleDesktopPhoneLogin(badRec, badReq)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid code_id status = %d, want 400", badRec.Code)
+	}
+}
+
+func TestPhoneLoginShortCodeExchangeMutualInvalidationAndRateLimit(t *testing.T) {
+	t.Setenv("MULTI_USER_MODE", "true")
+	t.Setenv("AUTH_SECRET", "test-auth-secret-with-enough-entropy")
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	now := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	resetPhoneLoginTestState(t, &now)
+
+	api := &StreamingAPI{}
+	router := mux.NewRouter()
+	router.HandleFunc("/api/auth/phone/code", api.handlePhoneLoginCreate).Methods("POST")
+	router.HandleFunc("/api/auth/phone/code/{code_id}", api.handlePhoneLoginCode).Methods("GET", "DELETE")
+	router.HandleFunc("/api/auth/phone/exchange", api.handlePhoneLoginExchange).Methods("POST")
+	handler := AuthMiddleware(router)
+
+	aliceToken, err := GenerateJWTWithProvider("alice-short", "alice", "alice@example.com", "simple")
+	if err != nil {
+		t.Fatalf("GenerateJWTWithProvider: %v", err)
+	}
+
+	mint := func(returnTo string) phoneLoginCreateResponse {
+		body, _ := json.Marshal(phoneLoginCreateRequest{ReturnTo: returnTo})
+		req := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/auth/phone/code", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+aliceToken)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("mint failed: %d %s", rec.Code, rec.Body.String())
+		}
+		var out phoneLoginCreateResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode mint: %v", err)
+		}
+		return out
+	}
+
+	// 1) Redeem using lowercase + space-separated short code -> valid JWT and invalidates QR token.
+	first := mint("/projects/crew-9?mobile_tab=needs")
+	firstQRSecret := strings.SplitN(first.LoginURL, "/auth/phone#", 2)[1]
+	spacedLower := " " + strings.ToLower(strings.ReplaceAll(first.ShortCode, "-", " ")) + " "
+	exchBody, _ := json.Marshal(phoneLoginExchangeRequest{Code: spacedLower})
+	exchReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/auth/phone/exchange", bytes.NewReader(exchBody))
+	exchReq.RemoteAddr = "203.0.113.50:4000"
+	exchRec := httptest.NewRecorder()
+	handler.ServeHTTP(exchRec, exchReq)
+	if exchRec.Code != http.StatusOK {
+		t.Fatalf("short code exchange status = %d, body = %s", exchRec.Code, exchRec.Body.String())
+	}
+	var authResp AuthResponse
+	if err := json.Unmarshal(exchRec.Body.Bytes(), &authResp); err != nil {
+		t.Fatalf("decode short code exchange: %v", err)
+	}
+	if authResp.Token == "" || authResp.User.ID != "alice-short" || authResp.ReturnTo != "/projects/crew-9?mobile_tab=needs" {
+		t.Fatalf("unexpected short code auth response: %+v", authResp)
+	}
+	if got := phoneLogins.status("alice-short", first.CodeID); got != "redeemed" {
+		t.Fatalf("status after short code exchange = %q, want redeemed", got)
+	}
+
+	// Paired QR secret must now be rejected.
+	qrReplayBody, _ := json.Marshal(phoneLoginExchangeRequest{Code: firstQRSecret})
+	qrReplayReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/auth/phone/exchange", bytes.NewReader(qrReplayBody))
+	qrReplayReq.RemoteAddr = "203.0.113.51:4001"
+	qrReplayRec := httptest.NewRecorder()
+	handler.ServeHTTP(qrReplayRec, qrReplayReq)
+	if qrReplayRec.Code != http.StatusUnauthorized {
+		t.Fatalf("QR replay after short code status = %d, want 401", qrReplayRec.Code)
+	}
+
+	// 2) Redeem QR token -> paired short code must now be rejected.
+	second := mint("/")
+	secondQRSecret := strings.SplitN(second.LoginURL, "/auth/phone#", 2)[1]
+	qrBody, _ := json.Marshal(phoneLoginExchangeRequest{Code: secondQRSecret})
+	qrReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/auth/phone/exchange", bytes.NewReader(qrBody))
+	qrReq.RemoteAddr = "203.0.113.52:4002"
+	qrRec := httptest.NewRecorder()
+	handler.ServeHTTP(qrRec, qrReq)
+	if qrRec.Code != http.StatusOK {
+		t.Fatalf("QR exchange status = %d, want 200", qrRec.Code)
+	}
+	shortReplayBody, _ := json.Marshal(phoneLoginExchangeRequest{Code: second.ShortCode})
+	shortReplayReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/auth/phone/exchange", bytes.NewReader(shortReplayBody))
+	shortReplayReq.RemoteAddr = "203.0.113.53:4003"
+	shortReplayRec := httptest.NewRecorder()
+	handler.ServeHTTP(shortReplayRec, shortReplayReq)
+	if shortReplayRec.Code != http.StatusUnauthorized {
+		t.Fatalf("short code replay after QR status = %d, want 401", shortReplayRec.Code)
+	}
+
+	// 3) Revocation removes the short code as well.
+	revoked := mint("/")
+	if !phoneLogins.revoke("alice-short", revoked.CodeID) {
+		t.Fatalf("expected revoke to succeed")
+	}
+	if entry, _ := phoneLogins.consumeShortCode(strings.ReplaceAll(revoked.ShortCode, "-", "")); entry != nil {
+		t.Fatalf("revoked short code was still redeemable")
+	}
+
+	// 4) Per-user cap eviction removes the oldest short code too.
+	var oldestShort string
+	for i := 0; i < phoneLoginMaxCodesPerUser+1; i++ {
+		now = now.Add(time.Second)
+		entry, err := phoneLogins.create(&UserClaims{UserID: "cap-short-user", Username: "cap"}, "/")
+		if err != nil {
+			t.Fatalf("create %d: %v", i, err)
+		}
+		if i == 0 {
+			oldestShort = entry.ShortCode
+		}
+	}
+	if entry, _ := phoneLogins.consumeShortCode(oldestShort); entry != nil {
+		t.Fatalf("oldest short code should have been evicted once per-user cap was exceeded")
+	}
+
+	// 5) Expiry removes the short code.
+	expiring := mint("/")
+	now = now.Add(phoneLoginCodeExpiration + time.Second)
+	expBody, _ := json.Marshal(phoneLoginExchangeRequest{Code: expiring.ShortCode})
+	expReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/auth/phone/exchange", bytes.NewReader(expBody))
+	expReq.RemoteAddr = "203.0.113.54:4004"
+	expRec := httptest.NewRecorder()
+	handler.ServeHTTP(expRec, expReq)
+	if expRec.Code != http.StatusUnauthorized {
+		t.Fatalf("expired short code status = %d, want 401", expRec.Code)
+	}
+
+	// 6) Stricter short-code rate limit locks out after 5 bad guesses from one IP.
+	for i := 0; i < 5; i++ {
+		badReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/auth/phone/exchange", strings.NewReader(`{"code":"ABCD-EFGH"}`))
+		badReq.RemoteAddr = "198.51.100.88:5000"
+		badRec := httptest.NewRecorder()
+		api.handlePhoneLoginExchange(badRec, badReq)
+		if badRec.Code != http.StatusUnauthorized {
+			t.Fatalf("short-code attempt %d status = %d, want 401", i+1, badRec.Code)
+		}
+	}
+	lockedReq := httptest.NewRequest(http.MethodPost, "https://app.example.com/api/auth/phone/exchange", strings.NewReader(`{"code":"ABCD-EFGH"}`))
+	lockedReq.RemoteAddr = "198.51.100.88:5001"
+	lockedRec := httptest.NewRecorder()
+	api.handlePhoneLoginExchange(lockedRec, lockedReq)
+	if lockedRec.Code != http.StatusTooManyRequests {
+		t.Fatalf("6th short-code attempt status = %d, want 429", lockedRec.Code)
 	}
 }
