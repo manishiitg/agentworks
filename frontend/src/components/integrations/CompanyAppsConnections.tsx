@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, Minus } from 'lucide-react'
 import { companyAppsApi, safeSignInURL, type PersonCompanyApp, type PersonCompanyApps } from '../../api/companyApps'
 import { errorText } from '../../products/work/company/signInApps'
+import ConnectionIcon from '../connectors/ConnectionIcon'
+import { brandSlugFor } from '../connectors/brandSlug'
 
 /**
  * "Your company's apps" in a project's Connections list (#6340): the apps an administrator picked, each with a
@@ -85,7 +87,7 @@ export function CompanyAppsConnections({ workspacePath }: { workspacePath: strin
     else right = <button type="button" className="font-medium text-primary" onClick={() => void connect(app)}>
       {app.state === 'sign_in_again' ? 'Sign in again' : app.state === 'use_here' ? 'Use here' : 'Connect'}</button>
     return <div key={app.name} data-testid={`company-app-row-${app.name}`} className={`group/company flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${isHidden ? 'opacity-70' : ''}`}>
-      <span aria-hidden="true" className="grid h-5 w-5 shrink-0 place-items-center rounded bg-muted text-[10px] font-semibold">{app.name.slice(0, 1).toUpperCase()}</span>
+      <span aria-hidden="true" className="shrink-0"><ConnectionIcon icon={brandSlugFor(app.name)} name={app.name} size="xs" /></span>
       <span className="min-w-0 flex-1 truncate">{app.name}</span>
       <span className="shrink-0 text-xs">{right}</span>
       {!isHidden && <button type="button" title="Hide for me" aria-label={`Hide ${app.name} for me`} onClick={() => void saveView({ name: app.name, hidden: true })}

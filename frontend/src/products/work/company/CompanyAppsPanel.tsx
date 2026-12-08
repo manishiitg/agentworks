@@ -4,6 +4,8 @@ import { Button } from '../../../components/ui/Button'
 import { Input } from '../../../components/ui/Input'
 import { SecretField } from '../../../components/ui/SecretField'
 import ConfirmationDialog from '../../../components/ui/ConfirmationDialog'
+import ConnectionIcon from '../../../components/connectors/ConnectionIcon'
+import { brandSlugFor } from '../../../components/connectors/brandSlug'
 import { companyAppsApi, type AdminCompanyApp, type AdminCompanyApps } from '../../../api/companyApps'
 import { errorText } from './signInApps'
 
@@ -94,8 +96,9 @@ export function CompanyAppsPanel() {
   </section>
 }
 
+/** The app's logo, the same one the rest of the app shows (a tinted initial when it has none). */
 function AppMark({ name }: { name: string }) {
-  return <span aria-hidden="true" className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-muted text-xs font-semibold text-foreground">{name.slice(0, 1).toUpperCase()}</span>
+  return <span aria-hidden="true" className="shrink-0"><ConnectionIcon icon={brandSlugFor(name)} name={name} size="sm" /></span>
 }
 
 function CompanyAppRow({ app, open, redirectURI, busy, onOpen, onCancel, onRemove, onSaved }: {
