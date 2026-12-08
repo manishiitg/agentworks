@@ -481,7 +481,7 @@ func pluginCommand(o *options) *cobra.Command {
 			}
 			return own.session, nil
 		})
-		return server.NewStdioServer(bridge).Listen(ctx, o.stdin, o.stdout)
+		return serveMCPStdio(ctx, bridge, o, dir, provider)
 	}})
 	return root
 }
