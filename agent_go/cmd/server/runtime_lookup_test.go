@@ -1,7 +1,9 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -204,5 +206,49 @@ func TestRuntimeMissingMessageNamesCursorCLI(t *testing.T) {
 	}
 	if got := runtimeMissingMessage("unknown-cli", "Unknown", true); !strings.Contains(got, "native Windows installer") {
 		t.Fatalf("windows unknown: %q", got)
+	}
+}
+
+// #6274: GET /api/llm-config/providers exposes runtime_search_dirs only on
+// local single-user installs, never on hosted or multi-user servers.
+func TestProviderManifestRuntimeSearchDirsLocalOnly(t *testing.T) {
+	env := newProviderAccountsEnv(t, "")
+	old := runtimeFallbackDirs
+	runtimeFallbackDirs = func() []string { return []string{"/opt/example/bin"} }
+	t.Cleanup(func() { runtimeFallbackDirs = old })
+
+	fetch := func() map[string]interface{} {
+		t.Helper()
+		w := env.do(t, env.api.handleGetProviderManifest, http.MethodGet, "/api/llm-config/providers", "alice", nil, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("GET /api/llm-config/providers HTTP %d: %s", w.Code, w.Body.String())
+		}
+		var out map[string]interface{}
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("decode manifest: %v", err)
+		}
+		return out
+	}
+
+	// Local single-user install includes runtime_search_dirs.
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "")
+	localResp := fetch()
+	dirs, ok := localResp["runtime_search_dirs"].([]interface{})
+	if !ok || len(dirs) != 1 || dirs[0] != "/opt/example/bin" {
+		t.Fatalf("local manifest runtime_search_dirs = %#v, want [\"/opt/example/bin\"]", localResp["runtime_search_dirs"])
+	}
+
+	// Hosted server omits runtime_search_dirs.
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	if resp := fetch(); resp["runtime_search_dirs"] != nil {
+		t.Fatalf("hosted server leaked runtime_search_dirs: %#v", resp["runtime_search_dirs"])
+	}
+
+	// Multi-user server omits runtime_search_dirs.
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "true")
+	if resp := fetch(); resp["runtime_search_dirs"] != nil {
+		t.Fatalf("multi-user server leaked runtime_search_dirs: %#v", resp["runtime_search_dirs"])
 	}
 }

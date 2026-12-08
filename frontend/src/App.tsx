@@ -13,6 +13,7 @@ import { useProjectDashboardPage } from './products/work/projectDashboardOpen'
 import { DashboardsPageContext } from './contexts/DashboardsPageContext'
 import { ThemeProvider } from "./contexts/ThemeContext.tsx";
 import { NativeSetupNotice } from "./components/NativeSetupNotice";
+import { LinuxSandboxBanner } from "./components/LinuxSandboxBanner";
 import { UpdateProgressToast } from "./components/UpdateProgressToast";
 import { GlobalHumanFeedbackPrompt } from "./components/GlobalHumanFeedbackPrompt";
 import { AuthWrapper } from "./components/AuthWrapper";
@@ -705,7 +706,7 @@ function App() {
     window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`)
   }, [setProductSurface])
 
-  return <QueryClientProvider client={queryClient}><ThemeProvider><AuthWrapper><AppWorkspace /></AuthWrapper></ThemeProvider></QueryClientProvider>
+  return <QueryClientProvider client={queryClient}><ThemeProvider><AuthWrapper><div className="flex h-full min-h-0 flex-col"><LinuxSandboxBanner /><div className="min-h-0 flex-1"><AppWorkspace /></div></div></AuthWrapper></ThemeProvider></QueryClientProvider>
 }
 
 export default App;

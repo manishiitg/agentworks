@@ -367,6 +367,7 @@ jobs:
       - name: Test desktop helpers and Linux Go parity suites
         run: |
           node --test desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js desktop/lib/localProducts.test.js desktop/lib/editorOpen.test.js desktop/lib/tray.test.js desktop/lib/updateInstaller.test.js desktop/lib/nativeAutoSetup.test.js scripts/smoke-cli-install.test.mjs
+          node --test desktop/lib/linuxDebScripts.test.js
           (cd multi-llm-provider-go && node --test pkg/adapters/claudecode/claude_sdk_bridge.test.cjs)
           (cd multi-llm-provider-go && AGENTWORKS_LANDLOCK_RUNNER="$PWD/../desktop/resources/linux/bin/video-studio-landlock-runner" go test -v ./internal/clisandbox -run "^(TestConfinedLaunchWrapsShellsWithoutTheLogin|TestConfinedLaunchSkipsShellWrapWhenUsernsRestricted|TestConfinedLaunchKeepsShellWrapOnServerAndOnProbeTimeout|TestLandlockConfinementRunsWithoutShellWrapUnderRealLauncher|TestAgyRequestsPrivateTerminalsWithoutGrantingHostPTYs)$")
           (cd workspace && AGENTWORKS_LANDLOCK_RUNNER="$PWD/../desktop/resources/linux/bin/video-studio-landlock-runner" go test -v ./security -run "^TestWrappedShellsCannotReachTheCLIsLogins$")
@@ -375,7 +376,7 @@ jobs:
           (cd agent_go && go test -v ./internal/noderuntime -run "^(TestInstallChecksPublishedChecksumAndActivates|TestInstallWindowsZipChecksChecksumAndActivates|TestFetchRefusesNonHTTPS|TestExtractZipRefusesPathTraversal)$")
           (cd agent_go && AGENTWORKS_SMOKE_LIVE_NODE=1 go test -v ./internal/noderuntime -run "^TestLiveNodeDownloadSmoke$")
           (cd agent_go && go test -v ./pkg/agentworksclient -run "^TestLocalAppUnixSocketPathAndValidation$")
-          (cd agent_go && go test -v -tags novoice ./cmd/server -run "^(TestRuntime|TestWorkspaceEditor|TestLocalDesktopImportSplitPreservesConfinement|TestLocalAgentSocket|TestStartLocalAgentSocket|TestLocalBootstrapNativeRoundTripWithoutServerLogin)")
+          (cd agent_go && go test -v -tags novoice ./cmd/server -run "^(TestRuntime|TestWorkspaceEditor|TestLocalDesktopImportSplitPreservesConfinement|TestLinuxReducedSandboxCapabilitiesAndLogging|TestProviderManifestRuntimeSearchDirsLocalOnly|TestLocalAgentSocket|TestStartLocalAgentSocket|TestLocalBootstrapNativeRoundTripWithoutServerLogin)")
       - name: Package Linux AppImage and deb
         run: |
           cd desktop
@@ -395,20 +396,40 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y xvfb dbus "./$DEB"
           test -x /opt/AgentWorks/agentworks
+          if [ -d /sys/kernel/security/apparmor ] && [ -f /etc/apparmor.d/abi/4.0 ]; then
+            test -f /etc/apparmor.d/agentworks-landlock-runner
+            echo "[SMOKE] deb_apparmor_postinst ok profile=/etc/apparmor.d/agentworks-landlock-runner"
+          fi
           dbus-run-session -- xvfb-run -a node scripts/smoke-desktop-install.mjs \
             --exe /opt/AgentWorks/agentworks \
+            --expect-shell-wrap ok \
             --extra-arg=--no-sandbox \
             --extra-arg=--disable-gpu \
             --extra-arg=--disable-dev-shm-usage
+          DEB_PKG="$(dpkg-deb -f "$DEB" Package)"
+          sudo apt-get remove -y "$DEB_PKG"
+          test ! -e /etc/apparmor.d/agentworks-landlock-runner
+          echo "[SMOKE] deb_apparmor_postrm ok pkg=$DEB_PKG"
           chmod +x "$APPIMAGE"
           APPIMAGE_ABS="$(realpath "$APPIMAGE")"
           TMP_AI="$(mktemp -d)"
+          trap 'rm -rf "$TMP_AI"' EXIT
           (cd "$TMP_AI" && "$APPIMAGE_ABS" --appimage-extract >/dev/null)
           for f in agentworks resources/agent-server resources/workspace-server resources/agentworks-vault resources/bin/video-studio-landlock-runner resources/bin/agentworks resources/bin/mcpbridge resources/icons/icon.png resources/static/index.html; do
             test -e "$TMP_AI/squashfs-root/$f" || { echo "Missing in AppImage: $f"; exit 1; }
           done
+          APPIMAGE_EXPECT="skipped"
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != "1" ]; then
+            APPIMAGE_EXPECT="ok"
+          fi
+          APPIMAGE="$APPIMAGE_ABS" dbus-run-session -- xvfb-run -a node scripts/smoke-desktop-install.mjs \
+            --exe "$TMP_AI/squashfs-root/agentworks" \
+            --expect-shell-wrap "$APPIMAGE_EXPECT" \
+            --extra-arg=--no-sandbox \
+            --extra-arg=--disable-gpu \
+            --extra-arg=--disable-dev-shm-usage
           rm -rf "$TMP_AI"
-          echo "[SMOKE] appimage_extract ok asset=$(basename "$APPIMAGE")"
+          echo "[SMOKE] appimage_extract ok asset=$(basename "$APPIMAGE") shell_wrap=$APPIMAGE_EXPECT"
       - name: Smoke-test Linux AppImage in-app update (N -> N+1, tampered SHA-256 refusal, relaunch)
         run: |
           set -euo pipefail

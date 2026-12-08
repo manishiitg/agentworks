@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/noderuntime"
 	agent "github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentwrapper"
@@ -238,3 +239,58 @@ func cliConfinementHost() clisecurity.Host {
 }
 
 func cliHomeName(provider string) string { return clisecurity.HomeName(provider) }
+
+const linuxDebReleasesURL = "https://github.com/manishiitg/agentworks/releases"
+
+// linuxSandboxStatus describes a reduced Linux desktop sandbox (AppImage or
+// non-.deb install on Ubuntu 23.10+/24.04 where AppArmor blocks unprivileged
+// user namespaces, so ShellWrap / private /tmp / hidden user-manager sockets
+// are skipped). Returned via GET /api/capabilities only on personal Linux
+// desktops when reduced; omitted on .deb with AppArmor, Mac, Windows, and
+// hosted/multi-user servers (#6274).
+type linuxSandboxStatus struct {
+	Reduced     bool   `json:"reduced"`
+	Reason      string `json:"reason,omitempty"`
+	PackageKind string `json:"package_kind,omitempty"`
+	FixURL      string `json:"fix_url,omitempty"`
+}
+
+var reducedSandboxWarningLogged sync.Map
+
+func linuxDesktopPackageKind(runner string) string {
+	if strings.TrimSpace(os.Getenv("APPIMAGE")) != "" {
+		return "appimage"
+	}
+	if strings.HasPrefix(filepath.Clean(strings.TrimSpace(runner)), "/opt/") {
+		return "deb"
+	}
+	return "other"
+}
+
+func cliLinuxSandboxStatus() *linuxSandboxStatus {
+	if !cliPersonalLinux() {
+		return nil
+	}
+	runner, ok := cliLandlockRunner()
+	if !ok {
+		return nil
+	}
+	shellWrapOK, reason := cliLandlockShellWrapAvailable(runner)
+	if shellWrapOK || reason == "probe_timeout" {
+		return nil
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "userns_restricted"
+	}
+	pkg := linuxDesktopPackageKind(runner)
+	key := runner + "\x00" + reason + "\x00" + pkg
+	if _, seen := reducedSandboxWarningLogged.LoadOrStore(key, true); !seen {
+		log.Printf("[SANDBOX] event=reduced_sandbox_warning reason=%s package=%s runner=%s", reason, pkg, runner)
+	}
+	return &linuxSandboxStatus{
+		Reduced:     true,
+		Reason:      reason,
+		PackageKind: pkg,
+		FixURL:      linuxDebReleasesURL,
+	}
+}

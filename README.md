@@ -86,8 +86,8 @@ Windows and Linux desktop builds currently ship on **`nightly-*`** and **`*-prev
 
 - **Windows (x64):** Download `AgentWorks-Setup-<version>-x64.exe` from the latest nightly or `windows-preview-*` release and run the installer. Builds are not yet code-signed, so Windows SmartScreen will prompt on first run (**More info → Run anyway**). On launch, the app installs the bundled `agentworks` CLI to `%LOCALAPPDATA%\agentworks` and adds it to your user `PATH`.
 - **Linux (x64):** Download from the latest nightly or `linux-preview-*` release:
-  - **Ubuntu / Debian** (recommended on Ubuntu 24.04+): `sudo apt install ./AgentWorks-<version>-linux-amd64.deb`
-  - **AppImage:** `chmod +x AgentWorks-<version>-linux-x86_64.AppImage && ./AgentWorks-<version>-linux-x86_64.AppImage` (add `--no-sandbox` if Ubuntu 24.04+ AppArmor restricts unprivileged user namespaces)
+  - **Ubuntu / Debian** (recommended on Ubuntu 24.04+): `sudo apt install ./AgentWorks-<version>-linux-amd64.deb` — installs an AppArmor rule for the bundled Landlock launcher so full ShellWrap / private `/tmp` isolation works on Ubuntu 24.04+.
+  - **AppImage:** `chmod +x AgentWorks-<version>-linux-x86_64.AppImage && ./AgentWorks-<version>-linux-x86_64.AppImage` (add `--no-sandbox` if Ubuntu 24.04+ AppArmor restricts unprivileged user namespaces; runs in reduced-sandbox mode there — switch to the `.deb` for full isolation)
   - On launch, the app installs the bundled `agentworks` CLI to `~/.local/bin/agentworks`.
 
 **Updates & local CLI:** On Windows and Linux, enable **File → Get Nightly Builds** and use **Check for Updates** for SHA-256-verified in-app updates. Across macOS, Windows, and Linux, the installed `agentworks` CLI connects automatically to the running desktop app over a local user-private socket or named pipe so `agentworks attach` works without a separate login.

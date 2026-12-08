@@ -222,7 +222,7 @@ function verifyTray(userDataDir, combinedOutput) {
   console.log(`[SMOKE] tray ok log="${expected}"`);
 }
 
-function verifyClaudeSDKBridgeLoad(exePath, userDataDir) {
+function verifyClaudeSDKBridgeLoad(exePath, userDataDir, { expectShellWrap = '' } = {}) {
   const resourcesDir = path.join(path.dirname(exePath), 'resources');
   const agentBin = path.join(resourcesDir, process.platform === 'win32' ? 'agent-server.exe' : 'agent-server');
   const agentBytes = fs.readFileSync(agentBin);
@@ -349,6 +349,19 @@ function verifyClaudeSDKBridgeLoad(exePath, userDataDir) {
       assert.equal(bare.status, 0, `Bare Landlock launcher failed (status=${bare.status}): ${bare.stderr}`);
 
       const useShellWrap = wrapped.status === 0;
+      if (expectShellWrap === 'ok') {
+        assert.equal(
+          wrapped.status,
+          0,
+          `Expected shell_wrap=ok for ${runner}, got status=${wrapped.status} stderr=${wrappedStderr}`,
+        );
+      } else if (expectShellWrap === 'skipped') {
+        assert.notEqual(
+          wrapped.status,
+          0,
+          `Expected shell_wrap=skipped (userns_restricted) for ${runner}, but ShellWrap succeeded`,
+        );
+      }
       const confinedPolicy = {
         read_paths: [probeDir],
         write_paths: [probeDir],
@@ -366,6 +379,33 @@ function verifyClaudeSDKBridgeLoad(exePath, userDataDir) {
         };
       } else {
         console.log(`[SANDBOX] event=shell_wrap_skipped reason=userns_restricted runner=${runner}`);
+      }
+
+      if (useShellWrap) {
+        // Escape probe (#6274): with ShellWrap active, private /tmp hides host
+        // /tmp sockets (such as tmux) and user-manager sockets under
+        // /run/user/<uid> are hidden so `systemd-run --user /bin/true` must fail.
+        const hostTmpCanary = path.join('/tmp', `aw-host-tmp-canary-${process.pid}-${Date.now()}`);
+        fs.writeFileSync(hostTmpCanary, 'host-only\n', { mode: 0o600 });
+        try {
+          const escapeRun = runProbe(confinedPolicy, ['/bin/sh', '-c', 'systemd-run --user /bin/true']);
+          assert.notEqual(
+            escapeRun.status,
+            0,
+            `Escape probe FAILED: confined systemd-run --user /bin/true succeeded (stdout=${escapeRun.stdout} stderr=${escapeRun.stderr})`,
+          );
+          const tmpIsoRun = runProbe(confinedPolicy, ['/bin/sh', '-c', `test ! -e ${JSON.stringify(hostTmpCanary)}`]);
+          assert.equal(
+            tmpIsoRun.status,
+            0,
+            `Private /tmp probe FAILED: host canary ${hostTmpCanary} remained visible inside confined command (status=${tmpIsoRun.status} stderr=${tmpIsoRun.stderr})`,
+          );
+          console.log(
+            `[SMOKE] landlock_escape_probe ok systemd_run_exit=${escapeRun.status} host_tmp_hidden=true`,
+          );
+        } finally {
+          try { fs.unlinkSync(hostTmpCanary); } catch {}
+        }
       }
 
       const bridgeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-sdk-'));
@@ -459,8 +499,55 @@ function verifyClaudeSDKBridgeLoad(exePath, userDataDir) {
   }
 }
 
+async function verifyLinuxSandboxCapabilities(agentPort, userDataDir, combinedOutput, { expectShellWrap = '' } = {}) {
+  if (process.platform !== 'linux' || !expectShellWrap) return;
+  const res = await httpRequest(`http://127.0.0.1:${agentPort}/api/capabilities`, { timeoutMs: 15000 });
+  assert.equal(res.status, 200, `GET /api/capabilities returned HTTP ${res.status}: ${res.body}`);
+  const caps = JSON.parse(res.body);
+  if (expectShellWrap === 'ok') {
+    assert.ok(
+      !caps.linux_sandbox?.reduced,
+      `Expected no reduced-sandbox warning on .deb install, got linux_sandbox=${JSON.stringify(caps.linux_sandbox)}`,
+    );
+    console.log('[SMOKE] linux_sandbox_capabilities ok reduced=false');
+  } else if (expectShellWrap === 'skipped') {
+    assert.equal(
+      caps.linux_sandbox?.reduced,
+      true,
+      `Expected linux_sandbox.reduced=true on AppImage, got ${JSON.stringify(caps.linux_sandbox)}`,
+    );
+    assert.equal(
+      caps.linux_sandbox?.reason,
+      'userns_restricted',
+      `Expected linux_sandbox.reason=userns_restricted, got ${JSON.stringify(caps.linux_sandbox)}`,
+    );
+    assert.equal(
+      caps.linux_sandbox?.package_kind,
+      'appimage',
+      `Expected linux_sandbox.package_kind=appimage, got ${JSON.stringify(caps.linux_sandbox)}`,
+    );
+    assert.ok(
+      typeof caps.linux_sandbox?.fix_url === 'string' && caps.linux_sandbox.fix_url.startsWith('https://'),
+      `Expected linux_sandbox.fix_url, got ${JSON.stringify(caps.linux_sandbox)}`,
+    );
+    const agentLog = readTail(path.join(userDataDir, 'logs', 'agent.log'), 64000);
+    const combined = `${agentLog}\n${combinedOutput}`;
+    const wantLog = '[SANDBOX] event=reduced_sandbox_warning reason=userns_restricted package=appimage';
+    assert.ok(
+      combined.includes(wantLog),
+      `Expected reduced-sandbox warning log "${wantLog}" not found in agent.log / output`,
+    );
+    console.log(`[SMOKE] linux_sandbox_capabilities ok reduced=true reason=${caps.linux_sandbox.reason} package=${caps.linux_sandbox.package_kind}`);
+  }
+}
+
 async function main() {
-  const args = parseArgs(process.argv.slice(2));
+  const args = parseArgs(process.argv.slice(2), {
+    stringFlags: { '--expect-shell-wrap': 'expectShellWrap' },
+  });
+  if (args.expectShellWrap && args.expectShellWrap !== 'ok' && args.expectShellWrap !== 'skipped') {
+    throw new Error(`Invalid --expect-shell-wrap value: ${args.expectShellWrap} (want "ok" or "skipped")`);
+  }
   verifyInstalledResources(args.exe);
 
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aw-smoke-'));
@@ -540,7 +627,8 @@ async function main() {
     verifyVaultStateAndACLs(userDataDir);
     await verifyOpenInEditor(agentPort, repoDir);
     verifyInstalledCLIAndLocalTransport(args.exe, cliTarget, stubContent);
-    verifyClaudeSDKBridgeLoad(args.exe, userDataDir);
+    verifyClaudeSDKBridgeLoad(args.exe, userDataDir, { expectShellWrap: args.expectShellWrap });
+    await verifyLinuxSandboxCapabilities(agentPort, userDataDir, combinedOutput, { expectShellWrap: args.expectShellWrap });
     verifyTray(userDataDir, combinedOutput);
     console.log(`[SMOKE] ALL CHECKS PASSED platform=${process.platform}`);
   } catch (err) {
