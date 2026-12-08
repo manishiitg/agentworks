@@ -5,7 +5,6 @@ import (
 	"log"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -488,18 +487,48 @@ func crewTeamPresenceNote(project, person string, mine bool, a crewTeamAgent) {
 	if a.Activity == "waiting" && strings.HasPrefix(a.StatusLabel, "Waiting for") {
 		source = "team_message"
 	}
-	// The maker keeps seeing their own old wait (crewTeamLiveActivity), so their view is tracked apart.
-	key := project + "\x00" + firstNonEmptyTrimmed(a.ID, a.ChatKey) + "\x00" + strconv.FormatBool(mine)
+	agentID := firstNonEmptyTrimmed(a.ID, a.ChatKey)
+	sharedKey := project + "\x00" + agentID
+	makerKey := sharedKey + "\x00maker"
 	// Idle is one state whatever its source: a Mac flapping between off and on kept re-logging idle/mac_off and
 	// idle/mac_relay for every agent (log check 7 Dec). Working and waiting still log their source.
-	state := firstNonEmptyTrimmed(a.Activity, "idle")
+	activity := firstNonEmptyTrimmed(a.Activity, "idle")
+	state := activity
 	if state != "idle" {
 		state += "/" + source
 	}
-	if last, ok := crewTeamPresenceLast.Swap(key, state); ok && last == state {
-		return
+	if !mine {
+		if last, ok := crewTeamPresenceLast.Swap(sharedKey, state); ok && last == state {
+			return
+		}
+		if mLast, ok := crewTeamPresenceLast.Load(makerKey); ok && mLast == state {
+			crewTeamPresenceLast.Delete(makerKey)
+		}
+	} else {
+		// Log maker_view=true separately only when the maker's view actually differs from
+		// the shared view (e.g. an old wait only the maker sees), avoiding 2x log volume
+		// when both views agree (#6320).
+		if sLast, ok := crewTeamPresenceLast.Load(sharedKey); ok {
+			if sLast == state {
+				crewTeamPresenceLast.Delete(makerKey)
+				return
+			}
+			if mLast, ok := crewTeamPresenceLast.Swap(makerKey, state); ok && mLast == state {
+				return
+			}
+		} else {
+			if _, loaded := crewTeamPresenceLast.LoadOrStore(sharedKey, state); loaded {
+				// Another goroutine populated sharedKey concurrently; re-check once.
+				if cur, ok := crewTeamPresenceLast.Load(sharedKey); ok && cur == state {
+					return
+				}
+				if mLast, ok := crewTeamPresenceLast.Swap(makerKey, state); ok && mLast == state {
+					return
+				}
+			}
+		}
 	}
-	log.Printf("[TEAM_PRESENCE] project=%s person=%s agent=%s activity=%s source=%s maker_view=%t", project, logUsernameForUserID(person), firstNonEmptyTrimmed(a.ID, a.ChatKey), firstNonEmptyTrimmed(a.Activity, "idle"), source, mine)
+	log.Printf("[TEAM_PRESENCE] project=%s person=%s agent=%s activity=%s source=%s maker_view=%t", project, logUsernameForUserID(person), agentID, activity, source, mine)
 }
 
 // crewTeamAgentLastWorked is a Mac agent's latest work: the live stream's time, or its last message as the Mac reports it.
