@@ -5,19 +5,11 @@ import { copyToClipboard } from '../../utils/textUtils'
 import { openCrewFilesFolder } from './MacSharedAgents'
 import { TeamDigestScheduleEditor, formatDigestCadenceLabel } from './TeamDigestKit'
 import { TeamDigestBriefing, hasStructuredBriefing } from './TeamDigestBriefing'
+import { formatDigestDateLabel } from './teamDigestDates'
 import { teamFailure, teamRequest, type TeamDigestView, type TeamTabPerson, type TeamTarget } from './teamApi'
 
 const DIGEST_INSTRUCTIONS_PATH = 'team/DIGEST.md'
 const DIGEST_INSTRUCTIONS_STARTER = `# Team Digest Instructions\n\n## Focus\n- Highlight customer-facing blockers, deploys, and PRs waiting on review.\n`
-
-function formatDateButton(isoDate: string): string {
-  const now = new Date()
-  const today = now.toISOString().slice(0, 10)
-  const yesterday = new Date(now.getTime() - 86400000).toISOString().slice(0, 10)
-  if (isoDate === today) return 'Today'
-  if (isoDate === yesterday) return 'Yesterday'
-  return isoDate
-}
 
 export function TeamHubSummaryCard({
   target,
@@ -146,7 +138,7 @@ export function TeamHubSummaryCard({
                   onClick={() => onSelectDate(entry.date)}
                   className={`px-2 py-1 text-[11px] ${active ? 'bg-primary font-medium text-primary-foreground' : 'text-muted-foreground hover:text-foreground'}`}
                 >
-                  {formatDateButton(entry.date)}
+                  {formatDigestDateLabel(entry.date)}
                 </button>
               )
             })}

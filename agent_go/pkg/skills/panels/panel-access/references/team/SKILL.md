@@ -34,7 +34,7 @@ and ask before creating one. Do not create it as a side effect of listing.
 
 ## Words people use
 
-- **Team page layout** (owner, 8 Dec): three daily tabs, **Catch up** (digest, Catch me up, search), **Always-on agents** (the Team's 24/7 server agents and their schedules) and **Get set up**; Live is the "● N working" pill; People, Agents and Files (shared folders and sync) are small links on the right.
+- **Team page layout** (owner, 8 Dec): three daily tabs, **Catch up** (opens with nothing prefilled: Catch me up runs a live catch-up on click, plus search; stored daily summaries sit behind a "Past summaries" line, owner 9 Dec), **Always-on agents** (the Team's 24/7 server agents and their schedules) and **Get set up**; Live is the "● N working" pill; People, Agents and Files (shared folders and sync) are small links on the right.
 - **Get set up** (Team → Get set up; formerly Kit and Team Todos): everything an agent needs to
   work the Team's way, grouped by what the person has to do: **Your agent sets
   up** (setup steps, such as "Connect your agent chat", and the MCP tools,
