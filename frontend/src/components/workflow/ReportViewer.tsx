@@ -8,11 +8,6 @@ import { DashboardEmptyState } from './DashboardEmptyState'
 import api, { agentApi, getApiBaseUrl } from '../../services/api'
 import { useReportFilePreviewStore } from '../../stores/useReportFilePreviewStore'
 import { useWorkspaceViewTargetStore } from '../../stores/useWorkspaceViewTargetStore'
-import {
-  REPORT_PREVIEW_PREFERENCE_CHANGED_EVENT,
-  readReportPreviewPreference,
-  type ReportPreviewDevice,
-} from '../../utils/reportPreviewPreference'
 import ModalPortal from '../ui/ModalPortal'
 import { FilePreviewModal } from './reportWidgets/FilePreviewModal'
 import { HtmlReportFrame } from './reportWidgets/HtmlWidgetFrame'
@@ -27,7 +22,6 @@ import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { loadReportDocumentCatalog, selectReportDocument, useSelectedReportDocument, type ReportDocumentCatalog } from './reportDocuments'
 import { reportDocumentLabel } from './reportDocumentLabels'
 import { WorkspaceViewHeader } from './WorkspaceViewHeader'
-import { DashboardLayoutActions } from './DashboardLayoutControls'
 import { ShareDashboardButton } from './ShareDashboardButton'
 
 function debugReportView(event: string, detail?: Record<string, unknown>) {
@@ -247,7 +241,6 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   const reportFocus = useMemo(() => viewTarget?.view === 'report'
     ? { value: viewTarget.target, token: viewTarget.token }
     : undefined, [viewTarget])
-  const [previewPreference, setPreviewPreference] = useState<ReportPreviewDevice>(() => readReportPreviewPreference(workspacePath))
   const dataApi = useReportDataApi(workspacePath)
   const selectedDocumentPath = useSelectedReportDocument(workspacePath, documentPath)
 
@@ -257,15 +250,9 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   // burst). No polling: without the live feed, manual refresh remains.
   useLiveRefetch(refresh, { kinds: ['report'], workflow: workspacePath, fallbackMs: 0, safetyMs: 0, minIntervalMs: 2_000 })
   useEffect(() => {
-    const sync = () => setPreviewPreference(readReportPreviewPreference(workspacePath))
-    window.addEventListener(REPORT_PREVIEW_PREFERENCE_CHANGED_EVENT, sync)
     window.addEventListener(WORKFLOW_REPORT_REFRESH_EVENT, refresh)
-    return () => {
-      window.removeEventListener(REPORT_PREVIEW_PREFERENCE_CHANGED_EVENT, sync)
-      window.removeEventListener(WORKFLOW_REPORT_REFRESH_EVENT, refresh)
-    }
-  }, [refresh, workspacePath])
-  useEffect(() => setPreviewPreference(readReportPreviewPreference(workspacePath)), [workspacePath])
+    return () => window.removeEventListener(WORKFLOW_REPORT_REFRESH_EVENT, refresh)
+  }, [refresh])
   useEffect(() => {
     debugReportView('report loading', { workspacePath, refreshNonce })
     let cancelled = false
@@ -315,22 +302,21 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
         {others.length > 0 && <optgroup label="Other dashboards">{others.map(other => <option key={other.workspace_path} value={otherWorkspacePrefix + other.workspace_path}>{other.name}</option>)}</optgroup>}
       </select>
     : dashboardTitle
-  const previewMode = focusTier || previewPreference
-  const shellClass = previewMode === 'mobile' ? 'mx-auto w-full max-w-[480px] p-1.5' : 'w-full max-w-full'
+  const shellClass = focusTier === 'mobile' ? 'mx-auto w-full max-w-[480px] p-1.5' : 'w-full max-w-full'
   const runtime = useMemo(() => ({ data: dataApi }), [dataApi])
 
   return (
     <ReportEmbedProvider value={runtime}>
       <div className="relative flex h-full w-full flex-col overflow-hidden bg-background text-foreground">
         {!hideToolbar && <WorkspaceViewHeader icon={LayoutDashboard} title={title} actions={<>
-          {/* Share is the main action on a page people pass around (PLAT-750): the link and who can open it. */}
-          {report && !publishedView && <ShareDashboardButton workspacePath={workspacePath} documentPath={report.path} />}
+          {/* Share is the main action on a page people pass around (PLAT-750), full width too (owner, 8 Dec); the server
+              shows it only to whoever may change who opens it. */}
+          {report && <ShareDashboardButton workspacePath={workspacePath} documentPath={report.path} />}
           {headerActions}
           <button type="button" onClick={refresh} aria-label="Refresh dashboard" title="Refresh dashboard" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
           {onClose && <button type="button" onClick={onClose} aria-label="Close dashboard" className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-lg text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground">×</button>}
-          <DashboardLayoutActions />
         </>} />}
         <div
           tabIndex={0}
