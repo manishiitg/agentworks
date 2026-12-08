@@ -249,7 +249,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=tab_create tab=%s conversation=%s request=%s", project, call.Tab, conversation.ConversationID, call.ID)
 		}
 	}
-	pairOp := call.Operation == "pair_send" || call.Operation == "pair_queue" || call.Operation == "pair_cancel_queued" || call.Operation == "pair_answer" || call.Operation == "pair_stop"
+	pairOp := call.Operation == "pair_send" || call.Operation == "pair_queue" || call.Operation == "pair_cancel_queued" || call.Operation == "pair_answer" || call.Operation == "pair_stop" || call.Operation == "pair_skills"
 	if call.Operation != "resolve" && !(pairOp && call.ConversationID == "") && call.ConversationID != conversation.ConversationID {
 		return fail(409, "The main chat changed on your Mac. Reopen this project to continue it.")
 	}
@@ -259,9 +259,10 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 		}
 		// Anyone pairing may answer the chat's question cards and stop its turn (owner, 7 Dec): the server admitted
 		// the caller as pairing; here they run as this chat's own answer and Stop.
-		if call.Operation == "pair_answer" || call.Operation == "pair_stop" {
+		// A pairing teammate's ! picker lists this chat's own skills (#6275): the same catalog the owner's picker reads.
+		if call.Operation == "pair_answer" || call.Operation == "pair_stop" || call.Operation == "pair_skills" {
 			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=%s sender=%s session=%s", project, call.Operation, call.Caller, conversation.SessionID)
-			call.Operation = map[string]string{"pair_answer": "answer", "pair_stop": "cancel"}[call.Operation]
+			call.Operation = map[string]string{"pair_answer": "answer", "pair_stop": "cancel", "pair_skills": "skills"}[call.Operation]
 		}
 		switch call.Operation {
 		case "pair_queue":
@@ -276,7 +277,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			return crewChatResult{ID: call.ID, Status: http.StatusOK, Body: data}
 		case "pair_send":
 			msg := strings.TrimSpace(call.Message)
-			if msg == "" && len(call.PairAttachments) == 0 {
+			if msg == "" && len(call.PairAttachments) == 0 && call.RequestedSkillID == "" {
 				return fail(400, "Write a message or attach a file first.")
 			}
 			deliveryMode := strings.TrimSpace(call.DeliveryMode)
@@ -292,9 +293,13 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			attribution := crewPairAttribution(call.Caller, senderName, msg, submissionID)
 			ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, attribution)
 			body, _ := json.Marshal(AgentProfileChatRequest{
-				Message:         crewPairPromptWithAttachments(senderName, msg, attachmentPaths),
-				DeliveryMode:    apicontract.ChatDeliveryMode(deliveryMode),
-				ConversationKey: conversation.ConversationKey,
+				Message:              crewPairPromptWithAttachments(senderName, msg, attachmentPaths),
+				DeliveryMode:         apicontract.ChatDeliveryMode(deliveryMode),
+				ConversationKey:      conversation.ConversationKey,
+				RequestedSkillID:     call.RequestedSkillID,
+				WorkflowContextPaths: crewPairRefPaths(call.WorkflowContextRefs),
+				WorkflowContextRefs:  call.WorkflowContextRefs,
+				AgentContextRefs:     call.AgentContextRefs,
 			})
 			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/api/agent-profiles/work/query", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
@@ -311,7 +316,11 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			if !json.Valid(data) {
 				data, _ = json.Marshal(map[string]string{"error": string(data)})
 			}
-			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=pair_send sender=%s session=%s attachments=%d status=%d", project, call.Caller, conversation.SessionID, len(attachmentPaths), status)
+			skills := 0
+			if call.RequestedSkillID != "" {
+				skills = 1
+			}
+			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=pair_send sender=%s session=%s attachments=%d refs=%d skills=%d status=%d", project, call.Caller, conversation.SessionID, len(attachmentPaths), len(call.WorkflowContextRefs)+len(call.AgentContextRefs), skills, status)
 			return crewChatResult{ID: call.ID, Status: status, Body: data}
 		}
 	}
@@ -333,6 +342,9 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 		}
 		body, _ = json.Marshal(AgentProfileChatRequest{Message: call.Message, DeliveryMode: apicontract.ChatDeliveryMode(call.DeliveryMode), RequestedSkillID: call.RequestedSkillID, PlanMode: call.PlanMode, PendingAttachments: call.PendingAttachments, ConversationKey: conversation.ConversationKey})
 		method, path, handler = http.MethodPost, "/api/agent-profiles/work/query", api.handleAgentProfileChatQuery
+	case "skills":
+		query.Set("session_id", conversation.SessionID)
+		path, handler = "/api/skills/invocation", api.ownNativeSkillRoute(false, api.nativeSkillCatalogHandler)
 	case "events":
 		path += "/events"
 		handler = api.handleGetSessionEvents

@@ -219,7 +219,8 @@ func crewPairMacSocket(t crewTeam, project, ownerID string) *crewMacSocket {
 }
 
 // handleCrewTeamPairSend is POST /api/crew-teams/{project}/pair-send.
-// Accepts {agent_id, message, submission_id, delivery_mode, attachments} ONLY — never model, mode, approval or setting overrides.
+// Accepts {agent_id, message, submission_id, delivery_mode, attachments} plus # tags and one ! skill that both the
+// owner and the teammate can reach (crew_team_pair_refs.go) — never model, mode, approval or setting overrides.
 func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.Request) {
 	if IsLocalMode() {
 		externalError(w, http.StatusConflict, "server_only", "Pair runs through your company server.")
@@ -232,6 +233,10 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 		SubmissionID string               `json:"submission_id,omitempty"`
 		DeliveryMode string               `json:"delivery_mode,omitempty"`
 		Attachments  []crewPairAttachment `json:"attachments,omitempty"`
+		// # tags and one ! skill, each checked against both the chat's owner and the teammate before the turn.
+		WorkflowContextRefs []workflowContextRef `json:"workflow_context_refs,omitempty"`
+		AgentContextRefs    []agentContextRef    `json:"agent_context_refs,omitempty"`
+		RequestedSkillID    string               `json:"requested_skill_id,omitempty"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(r.Body, crewPairMaxRequestBytes))
 	decoder.DisallowUnknownFields()
@@ -245,7 +250,8 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 		return
 	}
 	msg := strings.TrimSpace(in.Message)
-	if msg == "" && len(in.Attachments) == 0 {
+	skillID := strings.TrimSpace(in.RequestedSkillID)
+	if msg == "" && len(in.Attachments) == 0 && skillID == "" {
 		externalError(w, http.StatusBadRequest, "empty_message", "Write a message or attach a file first.")
 		return
 	}
@@ -264,6 +270,10 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	}
 	if crewPairChatOwnerOnlySlash(msg) {
 		externalError(w, http.StatusForbidden, "owner_only_action", "Only "+admitted.ownerName+" can run that command or change settings in this chat. Send a normal message or ask "+admitted.ownerName+" here.")
+		return
+	}
+	refs, agentRefs, ok := api.crewPairRefsFromRequest(w, r, project, admitted, in.WorkflowContextRefs, in.AgentContextRefs, skillID)
+	if !ok {
 		return
 	}
 	submissionID := strings.TrimSpace(in.SubmissionID)
@@ -286,15 +296,18 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 		ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
 		defer cancel()
 		res, _, err := sock.command(ctx, project, crewChatCall{
-			ID:              uuid.NewString(),
-			Operation:       "pair_send",
-			Tab:             tab,
-			Message:         msg,
-			DeliveryMode:    deliveryMode,
-			PairAttachments: in.Attachments,
-			SubmissionID:    submissionID,
-			Caller:          admitted.senderID,
-			SenderName:      admitted.senderName,
+			ID:                  uuid.NewString(),
+			Operation:           "pair_send",
+			Tab:                 tab,
+			Message:             msg,
+			DeliveryMode:        deliveryMode,
+			PairAttachments:     in.Attachments,
+			SubmissionID:        submissionID,
+			Caller:              admitted.senderID,
+			SenderName:          admitted.senderName,
+			RequestedSkillID:    skillID,
+			WorkflowContextRefs: refs,
+			AgentContextRefs:    agentRefs,
 		})
 		if err != nil {
 			externalError(w, http.StatusGatewayTimeout, "mac_timeout", admitted.ownerName+"'s Mac did not respond. Check the chat before sending again.")
@@ -305,14 +318,9 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	}
 
 	// Online (server) project: dispatch against the owner's existing conversation record, stamped with verified sender.
-	doc, err := defaultProductConversationRegistryStore().loadDocument(r.Context(), productConversationRegistryPath(admitted.ownerID))
-	if err != nil {
-		externalError(w, http.StatusConflict, "chat_unavailable", "This chat is unavailable right now.")
-		return
-	}
-	rec, ok := doc.Entries[productConversationRegistryEntryKey(crewProfileID, admitted.agent.ChatKey)]
-	if !ok || strings.TrimSpace(rec.SessionID) == "" {
-		externalError(w, http.StatusConflict, "chat_not_started", "Ask "+admitted.ownerName+" to open this chat first.")
+	rec, recStatus, recCode, recReason := crewPairOnlineRecord(r.Context(), admitted)
+	if recStatus != 0 {
+		externalError(w, recStatus, recCode, recReason)
 		return
 	}
 	ownerClaims := &UserClaims{UserID: admitted.ownerID, Username: admitted.ownerID}
@@ -324,9 +332,13 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	}
 	attribution := crewPairAttribution(admitted.senderID, admitted.senderName, msg, submissionID)
 	payload, _ := json.Marshal(AgentProfileChatRequest{
-		Message:         crewPairPromptWithAttachments(admitted.senderName, msg, attachmentPaths),
-		DeliveryMode:    apicontract.ChatDeliveryMode(deliveryMode),
-		ConversationKey: admitted.agent.ChatKey,
+		Message:              crewPairPromptWithAttachments(admitted.senderName, msg, attachmentPaths),
+		DeliveryMode:         apicontract.ChatDeliveryMode(deliveryMode),
+		ConversationKey:      admitted.agent.ChatKey,
+		RequestedSkillID:     skillID,
+		WorkflowContextPaths: crewPairRefPaths(refs),
+		WorkflowContextRefs:  refs,
+		AgentContextRefs:     agentRefs,
 	})
 	ctx := context.WithValue(r.Context(), UserContextKey, ownerClaims)
 	ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, attribution)

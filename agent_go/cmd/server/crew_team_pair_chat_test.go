@@ -757,3 +757,43 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 		t.Fatal("the online chat has two presence rooms")
 	}
 }
+
+// Protects #6275: a # tag in a Pair send must be reachable by BOTH the chat's owner (the turn runs as them) and the
+// teammate who typed it. A project only the teammate can open, or only the owner can open, is refused with its reason;
+// a project shared with both is kept.
+func TestCrewTeamPairRefsNeedBothOwnerAndTeammate(t *testing.T) {
+	t.Setenv("MULTI_USER_MODE", "true")
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","products":["work"]},{"id":"mate","username":"mate","products":["work"]}]}`)
+	ownerOnly := registerTestCrew(t, "owner-private", "owner", false)
+	mateOnly := registerTestCrew(t, "mate-private", "mate", false)
+	both := registerTestCrew(t, "mate-shared", "mate", true)
+	shareCrewBotForTest(t, both, "owner")
+	workspace := &mockWorkspaceAPI{files: map[string]string{
+		ownerOnly + "/product.json": `{"schema_version":1,"product":"work","id":"crew-owner-private","title":"Owner private"}`,
+		mateOnly + "/product.json":  `{"schema_version":1,"product":"work","id":"crew-mate-private","title":"Mate private"}`,
+		both + "/product.json":      `{"schema_version":1,"product":"work","id":"crew-mate-shared","title":"Shared"}`,
+	}}
+	host := httptest.NewServer(workspace)
+	defer host.Close()
+	t.Setenv("WORKSPACE_API_URL", host.URL)
+
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	mate := &UserClaims{UserID: "mate", Username: "mate", Provider: "web"}
+	refs := []workflowContextRef{{Path: ownerOnly, Label: "Owner private"}, {Path: mateOnly, Label: "Mate private"}, {Path: both, Label: "Shared"}}
+	kept, _, refused := (&StreamingAPI{}).checkCrewPairRefs(context.Background(), owner, mate, "", refs, nil)
+	if len(kept) != 1 || kept[0].Path != both {
+		t.Fatalf("only the project both people can open may be kept, got %+v", kept)
+	}
+	reasons := map[string]string{}
+	for _, item := range refused {
+		reasons[item.Ref] = item.Reason
+	}
+	if reasons[ownerOnly] != "teammate_no_access" || reasons[mateOnly] != "owner_no_access" || len(refused) != 2 {
+		t.Fatalf("each one-sided tag must be refused with whose access is missing, got %+v", refused)
+	}
+	if line := crewPairRefusalLine("Owner", refused); !strings.Contains(line, "#project:Owner private") || !strings.Contains(line, "#project:Mate private") {
+		t.Fatalf("the refusal must name each refused tag, got %q", line)
+	}
+}

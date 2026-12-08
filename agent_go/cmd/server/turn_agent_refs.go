@@ -81,15 +81,7 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 			if !projectAccessDenied[refProjectID] {
 				projIndex, loaded := projectIndexes[refProjectID]
 				if !loaded {
-					root := crewProjectRootByID(refProjectID)
-					allowed := root != "" && crewProjectOwnedByCaller(claims.UserID, root)
-					if root != "" && !allowed && !IsLocalMode() {
-						if crewRef, resolved := resolveCrewPath(ctx, claims.UserID, root); resolved && crewAccessFor(claims, crewRef) != crewAccessNone {
-							allowed = true
-						} else if team, teamErr := readCrewTeam(refProjectID); teamErr == nil && crewTeamAgentsVisible(team, claims.UserID) {
-							allowed = true
-						}
-					}
+					root, allowed := turnRefProjectRoot(ctx, claims, refProjectID)
 					if !allowed {
 						projectAccessDenied[refProjectID] = true
 						log.Printf("[AGENT_REF] event=refused project=%s target_project=%s user=%s target=%s reason=project_no_access", projectID, refProjectID, sanitizeUserIDForPath(claims.UserID), requested)
@@ -202,6 +194,28 @@ func (api *StreamingAPI) updateLiveTurnReachRefs(sessionID string, req QueryRequ
 		}
 		api.lastQueryMu.Unlock()
 	}
+}
+
+// turnRefProjectRoot is the root of the project a # project -> agent drill-down names, when the person may browse its
+// agents: they own it, it is shared with them, or they are in its Team.
+func turnRefProjectRoot(ctx context.Context, claims *UserClaims, projectID string) (string, bool) {
+	root := crewProjectRootByID(projectID)
+	if root == "" || claims == nil {
+		return root, false
+	}
+	if crewProjectOwnedByCaller(claims.UserID, root) {
+		return root, true
+	}
+	if IsLocalMode() {
+		return root, false
+	}
+	if crewRef, resolved := resolveCrewPath(ctx, claims.UserID, root); resolved && crewAccessFor(claims, crewRef) != crewAccessNone {
+		return root, true
+	}
+	if team, teamErr := readCrewTeam(projectID); teamErr == nil && crewTeamAgentsVisible(team, claims.UserID) {
+		return root, true
+	}
+	return root, false
 }
 
 func indexReachableAgentDirectoryRows(directory map[string]interface{}) map[string]map[string]interface{} {

@@ -12,6 +12,9 @@ import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useCo
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
+import type { AgentContextRef, WorkflowContextRef } from '../../utils/referenceTags'
+import type { NativeSkillCatalog } from '../../api/skills'
+import type { CrewReferenceSourceData } from '../../components/CrewReferencePicker'
 import type {
   ChatPresencePayload,
   ChatPresencePerson,
@@ -697,15 +700,24 @@ export async function crewPairRequest(
 export function crewChatPresence(target: TeamTarget, agentId: string): Promise<ChatPresencePayload> {
   return teamRequest<ChatPresencePayload>({ project: target.project, connection: target.connection }, `/chat-presence?agent_id=${encodeURIComponent(agentId)}`)
 }
+/** # tags and one ! skill on a Pair send (#6275); the server checks each against both the chat's owner and you. */
+export type PairSendRefs = { workflow_context_refs?: WorkflowContextRef[]; agent_context_refs?: AgentContextRef[]; requested_skill_id?: string }
 /** Send a message (and optional attachments) directly into a teammate's Chat together session (#4863). */
-export function crewPairSend(target: TeamTarget, agentId: string, message: string, submissionId?: string, attachments?: PairAttachment[], deliveryMode?: 'steer' | 'queue'): Promise<unknown> {
+export function crewPairSend(target: TeamTarget, agentId: string, message: string, submissionId?: string, attachments?: PairAttachment[], deliveryMode?: 'steer' | 'queue', refs?: PairSendRefs): Promise<unknown> {
   return teamRequest<unknown>({ project: target.project, connection: target.connection }, '/pair-send', 'POST', {
     agent_id: agentId,
     message,
     ...(submissionId ? { submission_id: submissionId } : {}),
     ...(deliveryMode ? { delivery_mode: deliveryMode } : {}),
     ...(attachments?.length ? { attachments } : {}),
+    ...(refs?.workflow_context_refs?.length ? { workflow_context_refs: refs.workflow_context_refs } : {}),
+    ...(refs?.agent_context_refs?.length ? { agent_context_refs: refs.agent_context_refs } : {}),
+    ...(refs?.requested_skill_id ? { requested_skill_id: refs.requested_skill_id } : {}),
   })
+}
+/** What a pairing teammate's # and ! pickers offer in this chat: only what both the owner and you can reach (#6275). */
+export function crewPairRefs(target: TeamTarget, agentId: string): Promise<CrewReferenceSourceData & { skills: NativeSkillCatalog }> {
+  return teamRequest<CrewReferenceSourceData & { skills: NativeSkillCatalog }>({ project: target.project, connection: target.connection }, `/pair-refs?agent_id=${encodeURIComponent(agentId)}`)
 }
 /** Anyone pairing may answer the chat's question and approval cards and stop its running turn (owner, 7 Dec). */
 export function crewPairAction(target: TeamTarget, agentId: string, action: 'answer' | 'stop', answer?: unknown): Promise<unknown> {
