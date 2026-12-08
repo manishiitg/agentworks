@@ -581,6 +581,7 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 		var stderrBuf bytes.Buffer
 		cmd.Stderr = &limitedBuffer{buf: &stderrBuf, max: 4096}
 
+		connectStart := time.Now()
 		if startErr := cmd.Start(); startErr != nil {
 			entry.setState("reconnecting", fmt.Sprintf("Could not start SSH tunnel: %v", startErr), "")
 			log.Printf("[SSH_TUNNEL] event=exec_failed connection=%s target=%s err=%v", entry.id, entry.cfg.Target, startErr)
@@ -599,6 +600,7 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 			waitCtx, waitCancel := context.WithTimeout(ctx, 12*time.Second)
 			readyErr := waitForUnixSocket(waitCtx, localSock, procDone)
 			waitCancel()
+			socketWaitMs := time.Since(connectStart).Milliseconds()
 
 			if readyErr == nil {
 				// Enforce owner-only 0600 permissions on the Mac tunnel socket inside the 0700 dir.
@@ -606,9 +608,11 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 					log.Printf("[SSH_TUNNEL] event=socket_chmod_failed connection=%s err=%v", entry.id, chmodErr)
 				}
 				// Mint an in-memory session JWT over the private Unix socket so no remote token is persisted on disk.
+				loginStart := time.Now()
 				loginCtx, loginCancel := context.WithTimeout(ctx, 10*time.Second)
 				token, _, loginErr := loginOverSSHUnixSocket(loginCtx, localSock)
 				loginCancel()
+				loginMs := time.Since(loginStart).Milliseconds()
 				if loginErr != nil {
 					log.Printf("[SSH_TUNNEL] event=tunnel_login_warn connection=%s target=%s err=%v", entry.id, entry.cfg.Target, loginErr)
 				}
@@ -616,7 +620,7 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 				backoff = 2 * time.Second
 				entry.markReady(localSock, token)
 				clearDesktopProxyUnreachable(entry.id)
-				log.Printf("[SSH_TUNNEL] event=tunnel_ready connection=%s target=%s transport=unix_0600", entry.id, entry.cfg.Target)
+				log.Printf("[SSH_TUNNEL] event=tunnel_ready connection=%s target=%s transport=unix_0600 ms=%d socket_wait_ms=%d login_ms=%d", entry.id, entry.cfg.Target, time.Since(connectStart).Milliseconds(), socketWaitMs, loginMs)
 				if token != "" {
 					go pushCompanySetupToSSH(entry.owner, entry.id, entry.cfg)
 				}
@@ -656,7 +660,7 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 				_ = os.Remove(localSock)
 				msg := summarizeSSHStderr(stderrBuf.String(), readyErr)
 				entry.setState("reconnecting", msg, "")
-				log.Printf("[SSH_TUNNEL] event=tunnel_connect_failed connection=%s target=%s backoff=%s reason=%q", entry.id, entry.cfg.Target, backoff, msg)
+				log.Printf("[SSH_TUNNEL] event=tunnel_connect_failed connection=%s target=%s ms=%d backoff=%s reason=%q", entry.id, entry.cfg.Target, time.Since(connectStart).Milliseconds(), backoff, msg)
 			}
 		}
 
