@@ -1,6 +1,7 @@
 import { useWorkflowRunNavigation } from './workflowRunNavigation'
+import { PROJECT_PAGE_BODY, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, FileCode2, Plus, Zap } from 'lucide-react'
+import { FileCode2, Plus, Zap } from 'lucide-react'
 import { isAxiosError } from 'axios'
 import api, { agentApi } from '../../services/api'
 import { useWorkflowManifestStore } from '../../stores/useWorkflowManifestStore'
@@ -97,12 +98,8 @@ export function CrewExecutablesPanel({ projectId, chatTabId, onBack }: { project
     const inRun = section === 'runs' && (runs.run !== null || runs.costs)
     const back = inRun ? () => setRuns(runs.detail ? { ...runs, detail: null } : noRunsView) : () => { setSelectedId(null); setSection('steps'); onBack?.() }
     return <div>
-      <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
-        <button type="button" aria-label="Back" title="Back" onClick={back} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft className="h-4 w-4" aria-hidden="true" /></button>
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{item.manifest.label}</h2>
-        {newWorkflow}
-      </div>
-      <div className="mx-auto w-full max-w-4xl space-y-4 p-4">
+      <ProjectPageHeader title={item.manifest.label} onBack={back} backLabel="Back" actions={newWorkflow}/>
+      <div className={PROJECT_PAGE_BODY}>
         <CrewWorkflowHeader key={item.id} name={item.manifest.label} description={item.manifest.description} onEdit={() => void ask(editRequest(item))} onDelete={() => deleteWorkflow(item)} />
         <StepsRunsSwitch section={section} onChange={next => { setRuns(noRunsView); setSection(next) }} />
         <CrewExecutableEditor key={`${item.id}:${runs.run ?? ''}`} item={item} chatTabId={chatTabId} section={section} runs={runs} onRuns={setRuns} onBack={back} onOpenRun={folder => { setSection('runs'); setRuns({ run: folder, costs: false, detail: null }) }} />
@@ -111,12 +108,8 @@ export function CrewExecutablesPanel({ projectId, chatTabId, onBack }: { project
   }
   const lead = <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted"><FileCode2 className="h-4 w-4" aria-hidden="true" /></span>
   return <div>
-    {onBack && <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
-      <button type="button" aria-label="Back to the project menu" title="Back" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft className="h-4 w-4" aria-hidden="true" /></button>
-      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Workflows</h2>
-      {newWorkflow}
-    </div>}
-    <div className="mx-auto w-full max-w-4xl space-y-4 p-4">
+    {onBack && <ProjectPageHeader title="Workflows" onBack={onBack} backLabel="Back to the project menu" actions={newWorkflow}/>}
+    <div className={PROJECT_PAGE_BODY}>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {!loaded && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
       {loaded && items.length > 0 && <PageCard testId="crew-workflow-overview" title="Workflows" action={onBack ? undefined : newWorkflow}

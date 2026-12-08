@@ -1,8 +1,9 @@
 import { forwardRef, useEffect, useState, type ReactNode } from 'react'
+import { PROJECT_PAGE_BODY, PROJECT_PAGE_HEADER, ProjectBackButton, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { ProjectTasksPage } from './ProjectTasksPage'
 import { ProjectDeploysPage } from './TeamReleaseProcess'
 import { ShareDashboardButton } from '../../components/workflow/ShareDashboardButton'
-import { ArrowLeft, CheckCircle2, ChevronDown, CircleDashed, Cloud, Folder, Laptop, Lock, Terminal, TriangleAlert, Users, type LucideIcon, type LucideProps } from 'lucide-react'
+import { CheckCircle2, ChevronDown, CircleDashed, Cloud, Folder, Laptop, Lock, Terminal, TriangleAlert, Users, type LucideIcon, type LucideProps } from 'lucide-react'
 import api from '../../services/api'
 import { desktopMachineRequest, type DesktopConnection } from '../../services/desktopConnections'
 import { useChatStore } from '../../stores/useChatStore'
@@ -365,12 +366,8 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   if (section === 'deploys') return <ProjectDeploysPage projectId={projectId} onBack={onBack}/>
   if (section === 'artifacts') return <section aria-label="Artifacts page" className="text-sm">
     {/* A server project's dashboard Share: Team, Specific people, Whole company or Anyone with the link (#6416). */}
-    <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
-      {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>}
-      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Artifacts</h2>
-      {status?.access_co_owners && workspacePath && <span className="ml-auto shrink-0"><ShareDashboardButton workspacePath={workspacePath} label="Share dashboard" /></span>}
-    </div>
-    <div className="space-y-3 p-4">
+    <ProjectPageHeader title="Artifacts" onBack={onBack} actions={status?.access_co_owners && workspacePath ? <ShareDashboardButton workspacePath={workspacePath} label="Share dashboard" /> : undefined}/>
+    <div className={PROJECT_PAGE_BODY}>
       <CrewDashboardsTab projectId={projectId} />
     </div>
   </section>
@@ -385,8 +382,8 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   // Team on while Mac online is off (the Mac app's own Crew): the Mac turns both on (the server decides, owner 5 Nov).
   return <div className="text-sm">
     {/* Unified borderless h-10 right-panel header (#5602): ← on left + flat underline tabs or plain title. */}
-    {showHeader && <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
-      {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>}
+    {showHeader && <div className={PROJECT_PAGE_HEADER}>
+      {onBack && <ProjectBackButton onClick={onBack}/>}
       {tabs.length > 1 ? <div role="tablist" aria-label={page === 'team' ? 'Team' : 'Online'} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
         {tabs.map((item, index) => <button key={item.id} type="button" role="tab" id={`crew-access-${projectId}-${item.id}`} aria-controls={`crew-access-panel-${projectId}-${item.id}`} aria-selected={shown === item.id} tabIndex={shown === item.id ? 0 : -1} title={item.detail}
           onClick={() => setSection(item.id)} onKeyDown={event => {
