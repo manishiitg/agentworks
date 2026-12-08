@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { useQueuedMessageControlsStore } from '../../stores/useQueuedMessageControlsStore'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
-import type { UsageLimitFallbackAccount } from '../../../shared/session/types'
+import type { UsageLimitFallbackAccount, UsageLimitRecoveryStatus } from '../../../shared/session/types'
 import { TID } from '../../testids'
 
 /** Same current-chat queue projection/actions as the composer; no extra timer. */
@@ -13,16 +13,36 @@ export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: st
   const [switchedTo, setSwitchedTo] = useState<string | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const [error, setError] = useState('')
+  const [loadedFallbacks, setLoadedFallbacks] = useState<UsageLimitRecoveryStatus | null>(null)
   const fetchedFallbacksRef = useRef<string | null>(null)
+  const mountedKeyRef = useRef('')
+  const currentKey = `${sessionId}:${eventId}`
+
+  useEffect(() => {
+    mountedKeyRef.current = currentKey
+    setLoadedFallbacks(null)
+    fetchedFallbacksRef.current = null
+    return () => { mountedKeyRef.current = '' }
+  }, [currentKey])
 
   const recovery = controls?.recovery
-  // When a quota error had no reset time (state === 'not_scheduled'), fetch fallback accounts once on mount.
+  const hasSwitchInfo = recovery?.can_switch !== undefined || loadedFallbacks?.can_switch !== undefined
+  // When a quota error had no reset time (state === 'not_scheduled'), fetch fallback accounts once on mount
+  // and keep them locally so routine queue polls (which omit fallbacks=1) never hide the switcher.
   useEffect(() => {
-    if (!controls?.loadFallbacks || recovery?.state !== 'not_scheduled' || recovery.can_switch !== undefined) return
-    if (fetchedFallbacksRef.current === eventId) return
-    fetchedFallbacksRef.current = eventId
-    void controls.loadFallbacks().catch(() => undefined)
-  }, [controls, recovery?.state, recovery?.can_switch, eventId])
+    if (!controls?.loadFallbacks || recovery?.state !== 'not_scheduled' || hasSwitchInfo) return
+    if (fetchedFallbacksRef.current === currentKey) return
+    fetchedFallbacksRef.current = currentKey
+    void controls.loadFallbacks()
+      .then(result => {
+        if (mountedKeyRef.current === currentKey && result && result.can_switch !== undefined) {
+          setLoadedFallbacks(result)
+        }
+      })
+      .catch(() => {
+        if (fetchedFallbacksRef.current === currentKey) fetchedFallbacksRef.current = null
+      })
+  }, [controls, recovery?.state, hasSwitchInfo, currentKey])
 
   if (!controls) return null // Inspectors do not host the current-chat queue.
   if (recovery?.event_id && recovery.event_id !== eventId) return null
@@ -37,10 +57,11 @@ export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: st
       : recovery?.state === 'not_scheduled' ? 'No automatic continuation is scheduled.'
       : 'Automatic continuation status is unavailable.'
 
-  const fallbacks = recovery?.fallback_accounts ?? []
+  const effectiveCanSwitch = recovery?.can_switch !== undefined ? recovery.can_switch : loadedFallbacks?.can_switch
+  const fallbacks = (recovery?.can_switch !== undefined ? recovery.fallback_accounts : loadedFallbacks?.fallback_accounts) ?? []
   const primary = fallbacks[0]
   const others = fallbacks.slice(1)
-  const showSwitchSection = !switchedTo && recovery?.state !== 'started' && recovery?.can_switch !== undefined
+  const showSwitchSection = !switchedTo && recovery?.state !== 'started' && effectiveCanSwitch !== undefined
 
   const handleSwitch = async (account: UsageLimitFallbackAccount) => {
     if (!controls.switchAndContinue || switching) return
@@ -67,7 +88,7 @@ export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: st
       }}>{busy ? 'Cancelling…' : 'Cancel auto-resume'}</button>}
     </div>
 
-    {showSwitchSection && recovery?.can_switch && controls.switchAndContinue && (
+    {showSwitchSection && effectiveCanSwitch && controls.switchAndContinue && (
       <div className="flex flex-wrap items-center gap-2 border-t border-destructive/20 pt-2">
         {primary ? <>
           <button
@@ -124,7 +145,7 @@ export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: st
       </div>
     )}
 
-    {showSwitchSection && recovery?.can_switch === false && recovery?.state === 'scheduled' && (
+    {showSwitchSection && effectiveCanSwitch === false && recovery?.state === 'scheduled' && (
       <div className="border-t border-destructive/20 pt-1.5 text-[11px] text-muted-foreground">
         Only this chat&apos;s owner can switch its account. Wait for the reset or ask the owner to switch accounts.
       </div>

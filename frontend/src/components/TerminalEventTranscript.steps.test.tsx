@@ -260,6 +260,48 @@ it('offers one-click fallback account switching on limit hit and respects can_sw
       await act(async () => root2.unmount())
       useQueuedMessageControlsStore.getState().set('quota-refuse', undefined)
     }
+
+    // Loaded fallback choices on a non-scheduled limit card stay visible after routine queue polls omit fallbacks=1.
+    const root3 = createRoot(host)
+    let fallbackLoads = 0
+    try {
+      const loadFallbacks = async () => {
+        fallbackLoads += 1
+        return {
+          state: 'not_scheduled' as const,
+          can_cancel: false,
+          can_switch: true,
+          fallback_accounts: [
+            { engine: 'agy-cli', provider: 'agy-cli', connection_id: 'agy-personal', display_name: 'Antigravity CLI · personal', same_provider: false, quota_summary: '7d 27% · 5h 13%' },
+            { engine: 'agy-cli', provider: 'agy-cli', connection_id: 'global:agy-cli', display_name: 'Antigravity CLI · This Mac', same_provider: false },
+          ],
+        }
+      }
+      await act(async () => {
+        useQueuedMessageControlsStore.getState().set('quota-poll', {
+          ...base,
+          loadFallbacks,
+          recovery: { state: 'not_scheduled', can_cancel: false },
+        })
+        root3.render(<UsageLimitRecoveryNotice sessionId="quota-poll" eventId="ev-3" />)
+      })
+      expect(fallbackLoads).toBe(1)
+      expect(host.querySelector('[data-testid="limit-recovery-continue"]')?.textContent).toContain('Continue on Antigravity CLI · personal')
+      // Routine queue poll updates recovery without can_switch / fallback_accounts.
+      await act(async () => {
+        useQueuedMessageControlsStore.getState().set('quota-poll', {
+          ...base,
+          loadFallbacks,
+          recovery: { state: 'not_scheduled', can_cancel: false },
+        })
+      })
+      expect(fallbackLoads).toBe(1)
+      expect(host.querySelector('[data-testid="limit-recovery-continue"]')?.textContent).toContain('Continue on Antigravity CLI · personal')
+      expect(host.querySelector('[data-testid="limit-recovery-other"]')).not.toBeNull()
+    } finally {
+      await act(async () => root3.unmount())
+      useQueuedMessageControlsStore.getState().set('quota-poll', undefined)
+    }
   } finally {
     useQueuedMessageControlsStore.getState().set('quota-switch', undefined)
   }
