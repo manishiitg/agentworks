@@ -1,5 +1,5 @@
 import { randomUUID } from '../../utils/randomUUID'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, Loader2, Square, WifiOff } from 'lucide-react'
 import { openAppProduct } from '../../utils/appNavigation'
 import { Button } from '../../components/ui/Button'
@@ -18,7 +18,11 @@ import { useChatStore } from '../../stores/useChatStore'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { createUserMessageEvent, withoutOptimisticUserMessage } from '../../utils/chatSubmitHelpers'
 import { clientMessageEventId } from '../../utils/clientMessageIdentity'
-import { crewPairAction, crewPairCancelQueued, crewPairManage, crewPairQueue, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget, type WorkContext } from './teamApi'
+import { crewPairAction, crewPairCancelQueued, crewPairManage, crewPairQueue, crewPairRefs, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget, type WorkContext } from './teamApi'
+import type { CrewReference, CrewReferencePickerHandle, CrewReferenceSource } from '../../components/CrewReferencePicker'
+import type { NativeSkillCatalog, NativeSkillChoice } from '../../api/skills'
+import { getComposerTrigger, replaceComposerTrigger, type ComposerTrigger } from '../../utils/composerReferences'
+import { agentContextRefs, referenceTag, textMentionsReference, workflowContextRefs, type ReferenceContextItem } from '../../utils/referenceTags'
 import { SUMMARIZE_EVENT, TeammateBoxActions, TeammateComposerActions, useTeammateChatIdentity } from './TeammateChatIdentity'
 import { formatWorkContextSummary } from './WorkContextChip'
 import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
@@ -187,6 +191,11 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
  </section>
 }
 
+// Loaded when first opened, so the pair box stays light until someone types # or !.
+const CrewReferencePicker = lazy(() => import('../../components/CrewReferencePicker'))
+const NativeSkillPicker = lazy(() => import('../../components/skills/NativeSkillPicker'))
+const EMPTY_PAIR_SKILLS: NativeSkillCatalog = { skills: [], provider: '', prepared: false, supported: false, message: '' }
+const noActiveOption = () => {}
 const PAIR_ENDED_CODES = new Set(['pair_ended_private', 'pair_ended_shared', 'chat_not_writable', 'chat_not_shared', 'chat_private', 'agent_not_found'])
 
 /** Optimistic user bubble for Chat together (#5070): shares the exact client_message_id the server stamps on
@@ -262,6 +271,73 @@ function TeamPairComposer({
  }
  const inputRef = useRef<HTMLTextAreaElement>(null)
  const picker = useRef<HTMLInputElement>(null)
+ // # tags and one ! skill like the owner's composer (#6275). The server lists only what both people can reach and
+ // checks every tag again on send; the browser only shows that list and sends what was picked.
+ const [refs, setRefs] = useState<ReferenceContextItem[]>([])
+ const [skill, setSkill] = useState<NativeSkillChoice | null>(null)
+ const [trigger, setTrigger] = useState<ComposerTrigger | null>(null)
+ const [pickerPosition, setPickerPosition] = useState({ bottom: 0, left: 0 })
+ const [refSource, setRefSource] = useState<CrewReferenceSource>({ status: 'loading' })
+ const [skills, setSkills] = useState({ catalog: EMPTY_PAIR_SKILLS, loading: false, error: '' })
+ const [showSkills, setShowSkills] = useState(false)
+ const refPicker = useRef<CrewReferencePickerHandle>(null)
+ const dismissedTriggerRef = useRef('')
+ const refsKey = `${target.project}:${target.connection || ''}:${agentId}`
+ const refsLoadedRef = useRef('')
+ const loadRefs = useCallback((force = false) => {
+  if (!force && refsLoadedRef.current === refsKey) return
+  refsLoadedRef.current = refsKey
+  const identity = captureChatIdentity()
+  setRefSource({ status: 'loading' })
+  setSkills(old => ({ ...old, loading: true, error: '' }))
+  void crewPairRefs(target, agentId).then(res => {
+   if (!isChatIdentityCurrent(identity) || refsLoadedRef.current !== refsKey) return
+   setRefSource({ status: 'ready', data: { projects: res.projects || [], agents: res.agents || [], this_project_id: res.this_project_id } })
+   setSkills({ catalog: res.skills || EMPTY_PAIR_SKILLS, loading: false, error: '' })
+  }).catch(cause => {
+   if (!isChatIdentityCurrent(identity) || refsLoadedRef.current !== refsKey) return
+   refsLoadedRef.current = ''
+   setRefSource({ status: 'error' })
+   setSkills({ catalog: EMPTY_PAIR_SKILLS, loading: false, error: teamFailure(cause).message || 'Could not load the skills you can use here.' })
+  })
+ }, [refsKey, target, agentId])
+ const updateTrigger = (box: HTMLTextAreaElement) => {
+  const next = getComposerTrigger(box.value, box.selectionStart, box.selectionEnd)
+  if (next?.kind === '!') {
+   // ! opens this chat's skills, as in the owner's composer; the typed ! is not part of the message.
+   setDraft(replaceComposerTrigger(box.value, next, '').text)
+   setTrigger(null)
+   setShowSkills(true)
+   loadRefs()
+   return
+  }
+  if (next?.kind !== '#' || `${next.start}:${next.query}` === dismissedTriggerRef.current) {
+   if (next?.kind !== '#') dismissedTriggerRef.current = ''
+   setTrigger(null)
+   return
+  }
+  const rect = box.getBoundingClientRect()
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - Math.min(420, window.innerWidth - 16) - 8))
+  setPickerPosition({ bottom: Math.max(8, Math.min(window.innerHeight - rect.top + 8, window.innerHeight - 80)), left })
+  setTrigger(next)
+  loadRefs()
+ }
+ const closeRefPicker = useCallback(() => {
+  setTrigger(current => { if (current) dismissedTriggerRef.current = `${current.start}:${current.query}`; return null })
+ }, [])
+ const selectRef = (item: CrewReference) => {
+  const box = inputRef.current
+  if (!box || !trigger) return
+  const replacement = replaceComposerTrigger(draft, trigger, referenceTag(item) + ' ')
+  setDraft(replacement.text)
+  setRefs(old => old.some(row => row.presetId === item.presetId) ? old : [...old, {
+   presetId: item.presetId, label: item.label, workspacePath: item.workspacePath,
+   ...(item.target ? { target: item.target } : {}), ...(item.projectId ? { projectId: item.projectId } : {}),
+   ...(item.projectName ? { projectName: item.projectName } : {}), ...(item.agentId ? { agentId: item.agentId } : {}),
+  }])
+  setTrigger(null)
+  setTimeout(() => { if (inputRef.current === box) { box.focus(); box.setSelectionRange(replacement.caret, replacement.caret) } }, 0)
+ }
  const endedRef = useRef(onPairEnded)
  endedRef.current = onPairEnded
  const joinRecordedRef = useRef('')
@@ -324,9 +400,11 @@ function TeamPairComposer({
  const send = async (deliveryMode: 'steer' | 'queue' = 'steer') => {
   const text = draft.trim()
   const pendingFiles = files
-  if (!text && !pendingFiles.length) return
+  const sentRefs = refs.filter(item => textMentionsReference(text, item))
+  const sentSkill = skill
+  if (!text && !pendingFiles.length && !sentSkill) return
   const submissionId = `pair-${randomUUID()}`
-  const displayText = text || pendingFiles.map(file => file.name).join(', ')
+  const displayText = text || pendingFiles.map(file => file.name).join(', ') || (sentSkill ? `Skill: ${sentSkill.name}` : '')
   const store = useChatStore.getState()
   const sessionId = store.chatTabs?.[tabId]?.sessionId || ''
   let optimisticId = ''
@@ -334,6 +412,9 @@ function TeamPairComposer({
   // Clear immediately and paint an optimistic bubble so typing feels instant (#5070).
   setDraft('')
   setFiles([])
+  setRefs([])
+  setSkill(null)
+  setTrigger(null)
   setError('')
   if (pendingFiles.length) setUploadingFiles(n => n + 1)
   if (deliveryMode === 'steer' && sessionId && store.addTabEvents) {
@@ -357,7 +438,10 @@ function TeamPairComposer({
    const attachments = pendingFiles.length
     ? await Promise.all(pendingFiles.map(async file => ({ file_name: file.name, file_base64: await fileBase64(file) })))
     : undefined
-   const res = await crewPairSend(target, agentId, text, submissionId, attachments, deliveryMode) as { delivery_status?: string } | null
+   const pairRefs = { workflow_context_refs: workflowContextRefs(sentRefs), agent_context_refs: agentContextRefs(sentRefs), requested_skill_id: sentSkill?.id }
+   const res = (sentRefs.length || sentSkill
+    ? await crewPairSend(target, agentId, text, submissionId, attachments, deliveryMode, pairRefs)
+    : await crewPairSend(target, agentId, text, submissionId, attachments, deliveryMode)) as { delivery_status?: string } | null
    if (optimisticId && sessionId && res?.delivery_status === 'queued_for_turn') {
     useChatStore.getState().patchTabEvents?.(sessionId, events => withoutOptimisticUserMessage(events, optimisticId))
    }
@@ -371,6 +455,8 @@ function TeamPairComposer({
    }
    if (text) setDraft(current => (current ? current : text))
    if (pendingFiles.length) setFiles(current => (current.length ? current : pendingFiles))
+   if (sentRefs.length) setRefs(current => (current.length ? current : sentRefs))
+   if (sentSkill) setSkill(current => current ?? sentSkill)
    if (!handlePairFailure(cause)) setError(teamFailure(cause).message)
   } finally {
    if (pendingFiles.length) setUploadingFiles(n => Math.max(0, n - 1))
@@ -392,7 +478,7 @@ function TeamPairComposer({
  }
 
  const runtimeLabel = [runtime?.cli || runtime?.engine, runtime?.model_id, runtime?.reasoning_effort].filter(Boolean).join(' · ')
- const canSend = Boolean(draft.trim()) || files.length > 0
+ const canSend = Boolean(draft.trim()) || files.length > 0 || Boolean(skill)
  return <section aria-label={`Message in ${name}`} className="relative shrink-0"
   onDragOver={event => { if (event.dataTransfer?.types?.includes('Files')) { event.preventDefault(); setDragging(true) } }}
   onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }}
@@ -415,6 +501,7 @@ function TeamPairComposer({
     </ModeStrip>
     <ChatComposerForm product className={modeBoxClass('pairing')} onSubmit={event => { event.preventDefault(); void send() }}>
      {files.length > 0 && <ChatComposerAttachmentTiles files={files} onRemove={index => setFiles(old => old.filter((_, at) => at !== index))} />}
+     {skill && <div className="flex px-2 pt-1"><span className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground">Skill: {skill.name}<button type="button" aria-label={`Remove skill ${skill.name}`} onClick={() => setSkill(null)} className="text-muted-foreground hover:text-foreground">×</button></span></div>}
      <ChatComposerTextarea
       product
       data-testid={TID.TEAM_ASK_INPUT}
@@ -422,9 +509,16 @@ function TeamPairComposer({
       className="!min-h-[52px]"
       ref={inputRef}
       value={draft}
-      onChange={event => setDraft(event.target.value)}
+      onChange={event => {
+       const value = event.target.value
+       setDraft(value)
+       setRefs(old => old.filter(item => textMentionsReference(value, item)))
+       updateTrigger(event.target)
+      }}
+      onBlur={() => setTrigger(null)}
       onPaste={event => { const images = getClipboardImageFiles(event.clipboardData); if (images.length) { event.preventDefault(); addFiles(images) } }}
       onKeyDown={event => {
+       if (trigger && refPicker.current?.handleKeyDown(event.nativeEvent)) { event.preventDefault(); return }
        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && working) {
         event.preventDefault()
@@ -453,6 +547,8 @@ function TeamPairComposer({
      </ChatComposerControls>
     </ChatComposerForm>
     <input ref={picker} type="file" multiple className="hidden" onChange={event => { addFiles(Array.from(event.target.files || [])); event.target.value = '' }} />
+    {trigger?.kind === '#' && <Suspense fallback={null}><CrewReferencePicker ref={refPicker} isOpen onClose={closeRefPicker} onSelectCrew={selectRef} listId={`pair-refs-${agentId}`} onActiveOptionChange={noActiveOption} searchQuery={trigger.query} position={pickerPosition} source={refSource} /></Suspense>}
+    {showSkills && <Suspense fallback={null}><NativeSkillPicker catalog={skills.catalog} loading={skills.loading} error={skills.error} refresh={() => loadRefs(true)} close={() => { setShowSkills(false); inputRef.current?.focus() }} choose={choice => { setSkill(choice); setShowSkills(false); inputRef.current?.focus() }} /></Suspense>}
    </ChatComposerArea>
   </ChatComposerBand>
  </section>

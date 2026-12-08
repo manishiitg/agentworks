@@ -44,7 +44,7 @@ export interface CrewReference {
   agentWorks?: boolean
 }
 
-interface DirectoryAgentRow {
+export interface DirectoryAgentRow {
   id?: string
   target?: string
   kind?: string
@@ -305,6 +305,18 @@ function isCtrlNavKey(event: KeyboardEvent): 'down' | 'up' | null {
   return null
 }
 
+/** A list the server already narrowed for this picker: a teammate pairing gets only what both they and the chat's
+ * owner can reach (#6275). The picker shows it as is and never loads its own directory for it. */
+export interface CrewReferenceSourceData {
+  projects: Array<{ id: string; title: string; workspace_path: string; shared?: boolean }>
+  agents: DirectoryAgentRow[]
+  this_project_id?: string
+}
+export interface CrewReferenceSource {
+  status: 'loading' | 'ready' | 'error'
+  data?: CrewReferenceSourceData
+}
+
 export interface CrewReferencePickerHandle {
   handleKeyDown: (event: KeyboardEvent) => boolean
 }
@@ -321,6 +333,7 @@ interface CrewReferencePickerProps {
   excludeWorkspacePath?: string
   projectId?: string
   currentConversationKey?: string
+  source?: CrewReferenceSource
 }
 
 interface CachedProjectSummary {
@@ -802,6 +815,7 @@ export function CrewReferencePicker({
   excludeWorkspacePath,
   projectId,
   currentConversationKey,
+  source,
 }: CrewReferencePickerProps) {
   const rowID = (item: CrewReference) => `${listId}-${encodeURIComponent(referenceRowKey(item))}`
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
@@ -841,7 +855,7 @@ export function CrewReferencePicker({
   // On open: render immediately from the global warm cache / localStorage snapshot (0ms),
   // and only trigger a silent background refresh when stale (or on non-project test contexts).
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen || source) return
     const cached = hydrateGlobalCache(globalScopeKey, storageKey, Boolean(trimmedProjectId))
     const needsAgents = Boolean(trimmedProjectId) && !cached?.hasAgents
     const isStale = !cached || needsAgents || Date.now() - cached.updatedAt >= REFERENCE_OPEN_STALE_MS
@@ -850,13 +864,30 @@ export function CrewReferencePicker({
     } else if (isStale) {
       void refreshGlobalReferences(globalScopeKey, storageKey, true, false)
     }
-  }, [isOpen, globalScopeKey, storageKey, trimmedProjectId])
+  }, [isOpen, globalScopeKey, storageKey, trimmedProjectId, source])
 
   const excludedPath = normalizeWorkspacePath(excludeWorkspacePath || '')
   const { allAgents, allProjects, cacheStatus } = useMemo(() => {
     void cacheVersion
     if (!isOpen) {
       return { allAgents: [] as CrewReference[], allProjects: [] as CrewReference[], cacheStatus: 'loading' as const }
+    }
+    if (source) {
+      if (source.status !== 'ready' || !source.data) {
+        return { allAgents: [] as CrewReference[], allProjects: [] as CrewReference[], cacheStatus: source.status === 'error' ? ('error' as const) : ('loading' as const) }
+      }
+      const projected = projectGlobalCacheForView({
+        scopeKey: 'source',
+        projects: source.data.projects.map(project => ({ id: project.id, title: project.title, workspacePath: project.workspace_path, agentWorks: false, sharedReadOnly: !!project.shared })),
+        rawAgents: source.data.agents,
+        hasProjects: true,
+        hasAgents: true,
+        projectsUpdatedAt: 0,
+        agentsUpdatedAt: 0,
+        updatedAt: 0,
+        lastError: false,
+      }, source.data.this_project_id || trimmedProjectId)
+      return { allAgents: projected.agents, allProjects: projected.projects, cacheStatus: 'ready' as const }
     }
     const entry = hydrateGlobalCache(globalScopeKey, storageKey, Boolean(trimmedProjectId))
     if (!entry || (!entry.hasProjects && !entry.hasAgents)) {
@@ -878,7 +909,7 @@ export function CrewReferencePicker({
       allProjects: agentWorksFirst(visibleProjects, item => !!item.agentWorks),
       cacheStatus: 'ready' as const,
     }
-  }, [isOpen, cacheVersion, globalScopeKey, storageKey, excludedPath, currentConversationKey, trimmedProjectId])
+  }, [isOpen, cacheVersion, globalScopeKey, storageKey, excludedPath, currentConversationKey, trimmedProjectId, source])
 
   const hasAnyAgents = allAgents.length > 0
   const query = searchQuery.toLowerCase().trim()
@@ -918,6 +949,11 @@ export function CrewReferencePicker({
   useEffect(() => {
     if (!isOpen || !effectiveDrillProject || !effectiveDrillProjectId) {
       setDrillState(null)
+      return
+    }
+    // A server-narrowed list already holds every agent it may offer; never widen it with the viewer's own directory.
+    if (source) {
+      setDrillState({ status: 'ready', agents: allAgents.filter(agent => agent.projectId === effectiveDrillProjectId) })
       return
     }
     const cacheKey = `${scopeKey}:${effectiveDrillProjectId}`
@@ -986,7 +1022,7 @@ export function CrewReferencePicker({
     return () => {
       cancelled = true
     }
-  }, [isOpen, scopeKey, effectiveDrillProject, effectiveDrillProjectId])
+  }, [isOpen, scopeKey, effectiveDrillProject, effectiveDrillProjectId, source])
 
   const { groups, flatItems } = useMemo(() => {
     if (effectiveDrillProject) {
