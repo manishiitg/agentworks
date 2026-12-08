@@ -18,7 +18,8 @@ Sharing is three separate things; the right menu shows them as **People**, **Bot
   anyone at the company with the link) or **Anyone with the link** (`public`, a frozen copy of one page, no sign-in;
   the main owner's, per page by `dashboard_id`). Someone with only the dashboard opens its pages and their data,
   never the project, its chats, agents or files, and gets no Ask or function buttons. To let people ask or use the
-  project without joining, share an agent as a bot.
+  project without joining, share an agent as a bot. A project only on a Mac (no online copy and no Team) shares nothing:
+  its link opens on that Mac (`local_only`, refusal `mac_only`); put it online or start a Team to share.
 
 ## A project on a Mac
 

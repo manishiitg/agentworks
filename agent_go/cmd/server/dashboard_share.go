@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
@@ -86,6 +87,9 @@ type runShareState struct {
 	PagesOnly bool `json:"pages_only,omitempty"`
 	// ShareBlocked is the plain reason sharing is unavailable, shown as given.
 	ShareBlocked string `json:"share_blocked,omitempty"`
+	// LocalOnly says the project is only on this Mac (no online copy, no Team): its link stays local and nothing is
+	// shared (owner, 8 Dec). The screen offers Copy link only.
+	LocalOnly bool `json:"local_only,omitempty"`
 	// Note says anything the owner should know about what the share did.
 	Note   string            `json:"note,omitempty"`
 	Agents []sharedCrewAgent `json:"agents,omitempty"`
@@ -158,6 +162,22 @@ func dashboardShareChoices(kind string, public bool) []dashboardShareChoice {
 }
 
 func dashboardShareAction(action string) bool { return action == "share" || action == "share_status" }
+
+const dashboardLocalOnlyBlocked = "This project is only on your Mac, so its pages stay on this Mac: Copy link opens them in your browser here. To share them, put the project online or start a Team."
+
+// dashboardShareLocalOnly: on the Mac app, a project with no online copy (so no Team and no company server) has no
+// one to share with; its link stays local (owner, 8 Dec).
+func dashboardShareLocalOnly(target dashboardTarget) bool {
+	if !IsLocalMode() {
+		return false
+	}
+	if target.Kind == "crew" {
+		if b, err := crewroot.ReadSync(target.ID); err == nil && b != nil && b.ConnectionID != "" {
+			return false
+		}
+	}
+	return true
+}
 
 // resolveShareEmails maps emails to active accounts. An email with no active
 // account is reported back, never dropped silently.
@@ -458,6 +478,7 @@ func (api *StreamingAPI) handleDashboardShare(w http.ResponseWriter, r *http.Req
 	access = strings.ToLower(strings.TrimSpace(access))
 	// A Mac Crew's empty twin is used only by its owner from the phone; sharing needs the Crew on the server (C3, PLAT-856-509).
 	macTwin := crewRelayTwin(target.ID)
+	localOnly := dashboardShareLocalOnly(target)
 	if action == "share" {
 		mode, known := dashboardShareMode(access)
 		// No access with an agent switch keeps who can open it (applyRunShare).
@@ -466,6 +487,10 @@ func (api *StreamingAPI) handleDashboardShare(w http.ResponseWriter, r *http.Req
 		case macTwin:
 			logDashboardShareRefusal(claims, target, access, "mac_crew", dashboardFailure(409, "project lives on a Mac"), nil)
 			externalError(w, 409, "mac_crew", macCrewShareBlocked)
+			return
+		case localOnly:
+			logDashboardShareRefusal(claims, target, access, "mac_only", dashboardFailure(409, "project is only on this Mac"), nil)
+			externalError(w, 409, "mac_only", dashboardLocalOnlyBlocked)
 			return
 		case !known && access != dashboardAccessPublic && !agentOnly:
 			logDashboardShareRefusal(claims, target, access, "access", dashboardFailure(400, "unknown access"), nil)
@@ -515,9 +540,12 @@ func (api *StreamingAPI) handleDashboardShare(w http.ResponseWriter, r *http.Req
 	state.Access = dashboardAccessOf(state.Mode)
 	state.PagesOnly = target.Kind == "crew"
 	state.HasOwners = target.Kind != "crew" || crewLivesOnServer(target.ID)
-	state.CanShare = state.Owner && dashboardAuthoringAllowed(claims, &target) && !macTwin
+	state.CanShare = state.Owner && dashboardAuthoringAllowed(claims, &target) && !macTwin && !localOnly
 	if macTwin {
 		state.ShareBlocked = macCrewShareBlocked
+	}
+	if localOnly {
+		state.LocalOnly, state.ShareBlocked = true, dashboardLocalOnlyBlocked
 	}
 	publicOK := false
 	if target.Kind == "crew" {
@@ -545,11 +573,14 @@ func (api *StreamingAPI) handleDashboardShare(w http.ResponseWriter, r *http.Req
 		}
 	}
 	state.Summary = dashboardShareSummary(state.Access, len(state.People))
+	if localOnly {
+		state.Summary = "Only on this Mac"
+	}
 	if state.CanShare {
 		state.Choices = dashboardShareChoices(target.Kind, publicOK)
 	}
 	// The Share window polls this; log what it shows only when it changes.
-	logOnChange("dashboard_share:"+sanitizeUserIDForPath(claims.UserID)+":"+target.Root+":"+state.DashboardID, "[DASHBOARD_SHARE] event=state user_id=%s kind=%s project=%s dashboard=%s access=%s people=%d public_pages=%d can_share=%t", sanitizeUserIDForPath(claims.UserID), target.Kind, target.ID, state.DashboardID, state.Access, len(state.People), len(state.PublicPages), state.CanShare)
+	logOnChange("dashboard_share:"+sanitizeUserIDForPath(claims.UserID)+":"+target.Root+":"+state.DashboardID, "[DASHBOARD_SHARE] event=state user_id=%s kind=%s project=%s dashboard=%s access=%s people=%d public_pages=%d can_share=%t local_only=%t", sanitizeUserIDForPath(claims.UserID), target.Kind, target.ID, state.DashboardID, state.Access, len(state.People), len(state.PublicPages), state.CanShare, state.LocalOnly)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(state)
 }
