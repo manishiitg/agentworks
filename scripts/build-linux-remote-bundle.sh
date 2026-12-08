@@ -96,12 +96,19 @@ echo "Building static Linux ($ARCH) remote bundle into $OUT ..."
   CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -ldflags "-s -w" -o "$BIN_DIR/video-studio-landlock-runner" ./cmd/landlock-runner
 )
 
+# Vault (MCP servers, apps and project secrets) runs beside the agent on the
+# SSH machine, as it does on every Mac. Its own module, so GOWORK=off.
+(
+  cd "$REPO_ROOT/mcp-gateway"
+  GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -buildvcs=false -ldflags "-s -w" -o "$BIN_DIR/agentworks-vault" ./cmd/server
+)
+
 # Verify ELF architecture and static linkage on Linux.
 # readelf inspects both native and cross-compiled ELF binaries (amd64 & arm64)
 # without requiring foreign dynamic loaders: a static CGO_ENABLED=0 binary has
 # neither a PT_INTERP nor a PT_DYNAMIC segment.
 if command -v readelf >/dev/null 2>&1; then
-  for bin in agent-server workspace-server mcpbridge video-studio-landlock-runner; do
+  for bin in agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault; do
     hdr="$(readelf -h "$BIN_DIR/$bin" 2>&1)"
     if ! grep -Fq "$EXPECTED_ELF_MACHINE" <<<"$hdr"; then
       echo "ERROR: $bin ELF machine does not match $ARCH ($EXPECTED_ELF_MACHINE):" >&2
@@ -116,7 +123,7 @@ if command -v readelf >/dev/null 2>&1; then
     fi
   done
 elif command -v ldd >/dev/null 2>&1 && [[ "$(uname -s)" == "Linux" ]]; then
-  for bin in agent-server workspace-server mcpbridge video-studio-landlock-runner; do
+  for bin in agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault; do
     out="$(ldd "$BIN_DIR/$bin" 2>&1 || true)"
     if ! grep -Eq 'not a dynamic executable|statically linked' <<<"$out"; then
       echo "ERROR: $bin is not statically linked:" >&2
@@ -137,7 +144,7 @@ sha256_file() {
   fi
 }
 
-(cd "$BIN_DIR" && sha256_file agent-server workspace-server mcpbridge video-studio-landlock-runner > "$OUT/SHA256SUMS")
+(cd "$BIN_DIR" && sha256_file agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault > "$OUT/SHA256SUMS")
 
 if [[ "$INCLUDE_STATIC" == "yes" ]]; then
   rm -rf "$OUT/static"
@@ -151,8 +158,8 @@ if $CREATE_TAR; then
   TAR_STAGE="$OUT/.tar-stage"
   rm -rf "$TAR_STAGE"
   mkdir -p "$TAR_STAGE"
-  cp "$BIN_DIR/agent-server" "$BIN_DIR/workspace-server" "$BIN_DIR/mcpbridge" "$BIN_DIR/video-studio-landlock-runner" "$TAR_STAGE/"
-  TAR_MEMBERS=(agent-server workspace-server mcpbridge video-studio-landlock-runner)
+  cp "$BIN_DIR/agent-server" "$BIN_DIR/workspace-server" "$BIN_DIR/mcpbridge" "$BIN_DIR/video-studio-landlock-runner" "$BIN_DIR/agentworks-vault" "$TAR_STAGE/"
+  TAR_MEMBERS=(agent-server workspace-server mcpbridge video-studio-landlock-runner agentworks-vault)
   if [[ "$INCLUDE_STATIC" == "yes" ]]; then
     cp -R "$OUT/static" "$TAR_STAGE/static"
     TAR_MEMBERS+=(static)
@@ -164,9 +171,9 @@ if $CREATE_TAR; then
   tar_list="$(tar -tzf "$OUT/$TAR_NAME")"
   top_entries="$(awk -F/ '{print $1}' <<<"$tar_list" | LC_ALL=C sort -u)"
   if [[ "$INCLUDE_STATIC" == "yes" ]]; then
-    expected_top=$'agent-server\nmcpbridge\nstatic\nvideo-studio-landlock-runner\nworkspace-server'
+    expected_top=$'agent-server\nagentworks-vault\nmcpbridge\nstatic\nvideo-studio-landlock-runner\nworkspace-server'
   else
-    expected_top=$'agent-server\nmcpbridge\nvideo-studio-landlock-runner\nworkspace-server'
+    expected_top=$'agent-server\nagentworks-vault\nmcpbridge\nvideo-studio-landlock-runner\nworkspace-server'
   fi
   if [[ "$top_entries" != "$expected_top" ]]; then
     echo "ERROR: unexpected top-level tarball entries in $OUT/$TAR_NAME:" >&2
