@@ -366,7 +366,9 @@ async function main() {
     pathToClaudeCodeExecutable: executable,
     // Startup failures (terms to accept, a conversation to resume that is gone) end with a result
     // that names the reason instead of stderr alone.
-    cwd: process.cwd(), env: { ...process.env, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1' },
+    cwd: process.cwd(), // An action Auto-review could not check is refused, not run; the reply stands and the host adds a note,
+    // instead of SDK 0.3.337's failed turn and thrown query that would end a kept session.
+    env: { ...process.env, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1', CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR: '1' },
     includePartialMessages: true,
     // A host-authorized later turn may select bypass; current permissionMode still governs every call.
     allowDangerouslySkipPermissions: true,
@@ -521,7 +523,7 @@ async function main() {
           const uuid = randomUUID();
           strayCheck = parked && parkedTurnRunning;
           parked = false; turnActive = true; promptUUID = uuid; promptConsumed = !strayCheck;
-          input.push({ content: sdkUserContent(request), uuid, nextPrompt: request.next_prompt === true, nextPromptTurn, settings: request.runtime_settings }); wake?.(); resolve();
+          input.push({ content: sdkUserContent(request), uuid, person: request.person === true, nextPrompt: request.next_prompt === true, nextPromptTurn, settings: request.runtime_settings }); wake?.(); resolve();
         }
         else if (request.type === 'adopt') {
           keepWarm = request.keep_warm === true;
@@ -549,7 +551,7 @@ async function main() {
               const uuid = randomUUID();
               steering.set(uuid, request.id);
               unsettled.add(uuid);
-              input.push({ content: sdkUserContent(request), uuid, priority: 'now' });
+              input.push({ content: sdkUserContent(request), uuid, priority: 'now', person: request.person === true });
               wake?.();
             }).catch(() => emit({ type: 'sdk_control_result', id: request.id, is_error: true, input_not_sent: true }));
           }
@@ -620,10 +622,11 @@ async function main() {
           emit({type:'sdk_prompt_skipped', sdk_prompt_turn:next.nextPromptTurn, prompt_skip_reason:'unsupported_sdk'});
         }
       }
-      // Native human priority-now delivery lets movable tools step aside while
-      // the running conversation takes the new direction (PLAT-872-47).
+      // Native priority-now delivery lets movable tools step aside while the running conversation takes the new
+      // direction (PLAT-872-47). Only text the person typed is marked human: auto mode reads a human message as the
+      // answer to Claude's question, so agent messages, schedules and bots go unattributed (SDK 0.3.337).
       const message = { type: 'user', message: { role: 'user', content: takeSDKContent(next) }, parent_tool_use_id: null,
-        uuid: next.uuid, priority: next.priority, origin: { kind: 'human' } };
+        uuid: next.uuid, priority: next.priority, ...(next.person ? { origin: { kind: 'human' } } : {}) };
       try { yield message; }
       finally {
         // Agent SDK streamInput writes the message before requesting next().
@@ -718,6 +721,8 @@ async function main() {
       if (event.type === 'result') {
         slowHooks.close();
         if (!event.is_error) { const window = await compactWindowFor(); if (window) event.sdk_compact_window = window; }
+        const unchecked = (event.permission_denials || []).filter(denial => denial?.auto_mode_unchecked);
+        if (unchecked.length) event.sdk_unchecked = { count: unchecked.length, reason: unchecked[0].auto_mode_unchecked };
         for (const uuid of consumed) unsettled.delete(uuid);
         // Native helpers keep their parent turn open to receive their result; a steer can still enter it.
         // A finished answer otherwise ends the person's turn. Background work holds it open only when a steer moved

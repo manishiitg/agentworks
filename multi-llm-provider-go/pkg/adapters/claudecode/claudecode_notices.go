@@ -52,6 +52,28 @@ func (n *claudeNotices) warning(ev claudeStreamEvent) []llmtypes.StreamChunk {
 	return claudeNoticeRow(label, text, map[string]any{"claude_notice_tag": ev.NoticeTag})
 }
 
+type claudeUncheckedActions struct {
+	Count  int    `json:"count"`
+	Reason string `json:"reason"`
+}
+
+// claudeUncheckedActionsNotice tells the person that Auto-review refused actions it could not check (its safety
+// check was off for the session or gave no answer); they were not run, and the reply above is Claude's own.
+func claudeUncheckedActionsNotice(unchecked claudeUncheckedActions) []llmtypes.StreamChunk {
+	if unchecked.Count <= 0 {
+		return nil
+	}
+	label := "Auto-review could not check 1 action, so it was not run"
+	if unchecked.Count > 1 {
+		label = fmt.Sprintf("Auto-review could not check %d actions, so they were not run", unchecked.Count)
+	}
+	detail := "Claude's safety check gave no answer, for example during an outage. Send the message again to retry, or switch the chat to another mode."
+	if unchecked.Reason == "no_check_in_session" {
+		detail = "Claude's safety check does not run for this session. Switch the chat to another mode to let Claude do this."
+	}
+	return claudeNoticeRow(label, detail, map[string]any{"auto_mode_unchecked": unchecked.Count, "auto_mode_unchecked_reason": unchecked.Reason})
+}
+
 // claudePermissionModeNotice tells the person Claude is not in the mode they
 // chose, for example when company settings turn Auto off.
 func claudePermissionModeNotice(wanted, inEffect string) []llmtypes.StreamChunk {

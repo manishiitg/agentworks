@@ -665,7 +665,9 @@ func (api *StreamingAPI) crewMacTeamWatchContext(r *http.Request, project, conve
 	if !paired && (!t.agentInTeam(person, tab) || !t.agentRule(person, tab).chosen(viewer)) {
 		return r, false
 	}
-	log.Printf("[CREW_TEAM] project=%s event=member_watch user=%s of=%s tab=%s paired=%t read=%s", project, logUsernameForUserID(viewer), logUsernameForUserID(person), tab, paired, strings.TrimPrefix(r.URL.Path, "/api/sessions/"))
+	// The teammate view polls these reads; log a watch once per viewer, tab and read, and again when paired changes.
+	read := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
+	logOnChangeEvery("member_watch|"+project+"|"+viewer+"|"+tab+"|"+read, logOnChangeSteady, "[CREW_TEAM] project=%s event=member_watch user=%s of=%s tab=%s paired=%t read=%s", project, logUsernameForUserID(viewer), logUsernameForUserID(person), tab, paired, read)
 	ctx := context.WithValue(r.Context(), crewMacTeamWatchKey{}, crewMacTeamWatch{viewer: claims, project: project, conversation: conversation, person: person, tab: tab, share: t.agentChatShare(r.Context(), person, tab), paired: paired})
 	return r.WithContext(context.WithValue(ctx, UserContextKey, &UserClaims{UserID: person, Username: person})), true
 }

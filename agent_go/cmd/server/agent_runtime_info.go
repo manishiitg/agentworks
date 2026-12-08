@@ -161,7 +161,7 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, calle
 			}
 		}
 	}
-	logOnChange("agent_activity|directory|"+caller+"|"+strconv.Itoa(len(rows))+"|"+firstID, "[AGENT_ACTIVITY] caller=%s action=batch source=directory rows=%d enriched=%d", caller, len(rows), count)
+	logOnChangeEvery("agent_activity|directory|"+caller+"|"+strconv.Itoa(len(rows))+"|"+firstID, logOnChangeSteady, "[AGENT_ACTIVITY] caller=%s action=batch source=directory rows=%d enriched=%d", caller, len(rows), count)
 }
 
 // Runtime facts are public to callers who already see the agent. Project
