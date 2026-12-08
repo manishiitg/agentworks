@@ -8,7 +8,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { ArrowRight, BarChart3, Check, ChevronDown, ChevronRight, Laptop, LogIn, Plus, Server, Settings2, Terminal } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { agentApi } from '../../services/api'
-import { llmConfigService } from '../../services/llm-config-api'
+import { llmConfigService, type ProviderConnection } from '../../services/llm-config-api'
 import { useChatStore } from '../../stores/useChatStore'
 import { workChatModelsQueryKey } from './useWorkChatModels'
 import { useCommandDialogStore } from '../../stores/useCommandDialogStore'
@@ -33,6 +33,91 @@ const chipClass = 'inline-flex max-w-40 items-center gap-0.5 rounded px-1 py-0.5
 const rowClass = menuRowClass
 const labelClass = menuLabelClass
 export const contentClass = 'z-[100] max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))] w-[min(260px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg'
+
+function formatWorkedAgo(iso?: string): string {
+  if (!iso) return ''
+  const ms = Date.now() - Date.parse(iso)
+  if (!Number.isFinite(ms) || ms < 0) return ''
+  const mins = Math.floor(ms / 60000)
+  if (mins < 1) return 'just now'
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `${days}d ago`
+  return ''
+}
+
+function accountStatusMeta(account: ProviderConnection, available: boolean): { dotClass: string; label: string; title: string } | null {
+  if (account.health === 'paused' || account.paused) {
+    return { dotClass: 'bg-muted-foreground/50', label: 'Paused', title: 'This account is paused' }
+  }
+  if (account.health === 'sign_in_needed') {
+    return { dotClass: 'bg-amber-500', label: 'Sign in', title: 'This account needs a new sign-in' }
+  }
+  if (account.health === 'limit_reached') {
+    return { dotClass: 'bg-amber-500', label: 'At limit', title: 'Usage limit reached' }
+  }
+  if (!available || account.health === 'not_configured') {
+    return null
+  }
+  const ago = formatWorkedAgo(account.last_worked_at)
+  if (ago) {
+    return { dotClass: 'bg-emerald-500', label: ago, title: `Last worked ${ago}` }
+  }
+  if (account.health === 'ready' || available) {
+    return { dotClass: 'bg-emerald-500/70', label: '', title: 'Ready' }
+  }
+  return null
+}
+
+function cliStatusMeta(accounts: ProviderConnection[]): { dotClass: string; label: string; title: string } | null {
+  if (accounts.length === 0) return null
+  let hasWorking = false
+  let newestMs = 0
+  let newestIso = ''
+  let problemLabel = ''
+  for (const account of accounts) {
+    const available = accountUsable(account) && accountConfigured(account)
+    if (account.health === 'sign_in_needed') {
+      if (!problemLabel) problemLabel = 'Sign in'
+      continue
+    }
+    if (account.health === 'limit_reached') {
+      if (!problemLabel) problemLabel = 'At limit'
+      continue
+    }
+    if (account.health === 'paused' || account.paused || !available) {
+      continue
+    }
+    hasWorking = true
+    if (account.last_worked_at) {
+      const ts = Date.parse(account.last_worked_at)
+      if (Number.isFinite(ts) && ts > newestMs) {
+        newestMs = ts
+        newestIso = account.last_worked_at
+      }
+    }
+  }
+  if (hasWorking) {
+    const ago = formatWorkedAgo(newestIso)
+    return { dotClass: 'bg-emerald-500', label: ago, title: ago ? `Last worked ${ago}` : 'Ready' }
+  }
+  if (problemLabel) {
+    return { dotClass: 'bg-amber-500', label: problemLabel, title: problemLabel }
+  }
+  return { dotClass: 'bg-muted-foreground/40', label: '', title: 'Not set up' }
+}
+
+function renderStatusHint(status: { dotClass: string; label: string; title: string } | null) {
+  if (!status) return null
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground" title={status.title}>
+      <span className={`h-1.5 w-1.5 rounded-full ${status.dotClass}`} aria-hidden="true" />
+      {status.label && <span>{status.label}</span>}
+    </span>
+  )
+}
 
 export type Choice = { id: string; label: string; isFree?: boolean }
 
@@ -545,10 +630,13 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     <Menu.Sub>
       {subRow('CLI', selectedOption.label || selectedOption.provider || selectedOption.id, TID.MODEL_SETUP_CLI)}
       <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
-        {cliGroups.map(({ option, accounts }) => <Menu.Sub key={option.id}>
+        {cliGroups.map(({ option, accounts }) => {
+          const missing = isProviderMissing(option.provider)
+          const cliStatus = missing ? null : cliStatusMeta(accounts)
+          return <Menu.Sub key={option.id}>
           <Menu.SubTrigger data-testid={TID.CLI_OPTION} data-id={option.provider || option.id} data-selected={option.id === selectedOption.id ? 'true' : undefined} className={rowClass}>
             <span className="min-w-0 flex-1 truncate">{option.label || option.provider || option.id}</span>
-            {isProviderMissing(option.provider) && <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">Not installed</span>}
+            {missing ? <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">Not installed</span> : renderStatusHint(cliStatus)}
             {option.id === selectedOption.id && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           </Menu.SubTrigger>
@@ -557,9 +645,11 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
             {accounts.map(account => {
               const available = accountUsable(account) && accountConfigured(account)
               const current = option.id === selectedOption.id && account.id === currentAccountId
+              const status = accountStatusMeta(account, available)
               return <Menu.Item key={account.id} data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={current ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(option, undefined, account.id)) event.preventDefault() }}>
                 {account.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
                 <span className="min-w-0 flex-1 truncate">{account.via_connection ? account.display_name : sshMachine ? (accountRelation(account) === 'server' ? sshMachine.name : account.display_name) : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
+                {renderStatusHint(status)}
                 {current && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
               </Menu.Item>
             })}
@@ -568,7 +658,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
               ? <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts(option.provider) }}><Plus className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">Add account on {sshMachine.name}</span></Menu.Item>
               : <Menu.Item className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">All models & accounts…</span></Menu.Item>}
           </Menu.SubContent></Menu.Portal>
-        </Menu.Sub>)}
+        </Menu.Sub>})}
         {separator}{sshMachine
           ? <Menu.Item className={rowClass} onSelect={() => { afterClose.current = () => openMachineAccounts() }}><Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">AI accounts on {sshMachine.name}</span></Menu.Item>
           : <Menu.Item className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" /><span className="min-w-0 flex-1 truncate">All models & accounts…</span></Menu.Item>}
@@ -579,10 +669,12 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
         {currentAccounts.map(account => {
           const available = accountUsable(account) && accountConfigured(account)
+          const status = accountStatusMeta(account, available)
           return <Menu.Item key={account.id} data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={account.id === currentAccountId ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(selectedOption, undefined, account.id)) event.preventDefault() }}>
             {account.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
             <span className="min-w-0 flex-1 truncate">{accountChoiceLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
             {accountReach(account) && <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">{accountReach(account)}</span>}
+            {renderStatusHint(status)}
             {account.id === currentAccountId && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
           </Menu.Item>
         })}

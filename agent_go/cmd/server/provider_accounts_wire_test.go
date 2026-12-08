@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	llmproviders "github.com/manishiitg/multi-llm-provider-go"
@@ -79,5 +80,43 @@ func TestProviderAccountsWireContractsMatch(t *testing.T) {
 	}
 	if len(decoded.Providers) != 1 || decoded.Providers[0].Kind != apicontract.ProviderKindLocalCLI || decoded.Providers[0].UpdateStatus != apicontract.CLIUpdateStatusSupported || len(decoded.Providers[0].Models) != 1 || decoded.Providers[0].DefaultTierModels == nil || decoded.Providers[0].DefaultTierModels.High.ModelID != "claude-opus-4-6" || len(decoded.RuntimeSearchDirs) != 1 || decoded.RuntimeSearchDirs[0] != "/usr/local/bin" {
 		t.Fatalf("round-trip mismatch: %+v", decoded)
+	}
+}
+
+// Protects last_worked_at persistence and health derivation for local and synced company accounts (#6410).
+func TestFillProviderAccountHealthAndLastWorked(t *testing.T) {
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
+	accountSignIns.Lock()
+	accountSignIns.loadedFrom = ""
+	accountSignIns.Unlock()
+	t.Cleanup(func() {
+		accountSignIns.Lock()
+		accountSignIns.loadedFrom = ""
+		accountSignIns.Unlock()
+	})
+
+	workedAt := time.Now().UTC().Add(-5 * time.Minute).Truncate(time.Second)
+	accountSignIns.record("claude-code", "global:claude-code", false, "", workedAt)
+	accountSignIns.record("codex-cli", "global:codex-cli", true, "expired", workedAt)
+
+	remoteWorked := time.Now().UTC().Add(-2 * time.Minute).Truncate(time.Second)
+	setSyncedAccountHealth("srv-1", "claude-code", false, "ready", &remoteWorked)
+
+	yes := true
+	views := []providerAccountView{
+		{ProviderConnection: ProviderConnection{ID: "global:claude-code", Provider: "claude-code"}, Configured: &yes},
+		{ProviderConnection: ProviderConnection{ID: "global:codex-cli", Provider: "codex-cli"}, Configured: &yes},
+		{ProviderConnection: ProviderConnection{ID: "mirror-1", Provider: "claude-code", ViaConnection: "srv-1"}, Configured: &yes},
+	}
+	fillProviderAccountHealth(views)
+
+	if views[0].Health != "ready" || views[0].LastWorkedAt == nil || !views[0].LastWorkedAt.Equal(workedAt) {
+		t.Fatalf("local working account: health=%q last_worked_at=%v", views[0].Health, views[0].LastWorkedAt)
+	}
+	if views[1].Health != "sign_in_needed" {
+		t.Fatalf("broken account: health=%q, want sign_in_needed", views[1].Health)
+	}
+	if views[2].Health != "ready" || views[2].LastWorkedAt == nil || !views[2].LastWorkedAt.Equal(remoteWorked) {
+		t.Fatalf("synced company account: health=%q last_worked_at=%v", views[2].Health, views[2].LastWorkedAt)
 	}
 }

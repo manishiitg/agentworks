@@ -230,9 +230,11 @@ export interface ProviderAccountView {
   configured?: boolean;
   default_allowed_models?: string[];
   display_name: string;
+  health?: string;
   id: string;
   identity?: string;
   kind: ProviderAccountKind;
+  last_worked_at?: string;
   own_on_server?: boolean;
   owner_name?: string;
   owner_user_id?: string;

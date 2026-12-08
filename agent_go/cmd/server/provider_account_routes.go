@@ -52,8 +52,10 @@ type providerAccountView struct {
 	Configured *bool `json:"configured,omitempty"`
 	// Identity is who the account is signed in as (an email or plan name
 	// the CLI reports), so people can see whose login a shared account uses.
-	Identity  string `json:"identity,omitempty"`
-	CanManage bool   `json:"can_manage"`
+	Identity     string     `json:"identity,omitempty"`
+	CanManage    bool       `json:"can_manage"`
+	Health       string     `json:"health,omitempty"`
+	LastWorkedAt *time.Time `json:"last_worked_at,omitempty"`
 }
 
 // serverAccountEnvNames lists the installation variables that carry a
@@ -237,7 +239,62 @@ func (api *StreamingAPI) listProviderAccountViews(ctx context.Context, userID st
 		views = append(views, view)
 	}
 	api.fillProviderAccountConfigured(ctx, views, records)
+	fillProviderAccountHealth(views)
 	return views, nil
+}
+
+// fillProviderAccountHealth sets each account's server-decided health state
+// (paused, sign_in_needed, limit_reached, not_configured, ready) and its
+// last_worked_at timestamp from real turns / company-proxy completions.
+func fillProviderAccountHealth(views []providerAccountView) {
+	for i := range views {
+		v := &views[i]
+		localWorked := accountSignIns.lastWorkedAt(v.Provider, v.ID)
+		if v.ViaConnection != "" {
+			if remote, ok := syncedAccountHealthFor(v.ViaConnection, v.Provider, v.OwnOnServer); ok {
+				v.Health = remote.Health
+				if remote.LastWorkedAt != nil {
+					t := *remote.LastWorkedAt
+					v.LastWorkedAt = &t
+				}
+			}
+			if !localWorked.IsZero() && (v.LastWorkedAt == nil || localWorked.After(*v.LastWorkedAt)) {
+				t := localWorked
+				v.LastWorkedAt = &t
+			}
+			if v.Paused {
+				v.Health = "paused"
+			}
+			continue
+		}
+		if !localWorked.IsZero() {
+			t := localWorked
+			v.LastWorkedAt = &t
+		}
+		switch {
+		case v.Paused:
+			v.Health = "paused"
+		case func() bool { _, needed := accountSignIns.get(v.Provider, v.ID); return needed }():
+			v.Health = "sign_in_needed"
+		case func() bool {
+			snap, ok := subscriptionLimits.get(v.Provider, v.ID)
+			if !ok {
+				return false
+			}
+			for _, w := range snap.Windows {
+				if w.UsedPercent >= 100 {
+					return true
+				}
+			}
+			return false
+		}():
+			v.Health = "limit_reached"
+		case v.Configured != nil && !*v.Configured:
+			v.Health = "not_configured"
+		case (v.Configured != nil && *v.Configured) || v.LastWorkedAt != nil:
+			v.Health = "ready"
+		}
+	}
 }
 
 type providerConnectionRequest struct {
