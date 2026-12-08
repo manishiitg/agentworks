@@ -1,20 +1,64 @@
-// "AI on this machine" (#6345): which coding tools an SSH machine has and whether each is signed in, with one click
-// to install Claude Code (or Codex) for the machine's own account and sign it in. The machine's server decides what is
-// installed and signed in (/api/llm-config/providers through the connection) and runs the install and the sign-in.
-import { useCallback, useEffect, useState } from 'react'
-import { CheckCircle2, CircleAlert, Loader2 } from 'lucide-react'
+// "AI accounts on <machine>" (#6345, #6363): shows ONLY the SSH machine's coding CLIs and accounts
+// (machine default login + additional browser logins or API keys kept on that machine — never laptop
+// accounts). Everything runs against the machine's own routes through the SSH tunnel (serverAccounts.ts).
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { CheckCircle2, CircleAlert, KeyRound, Loader2, LogIn, LogOut, Plus, Terminal, Trash2, UserRound, X } from 'lucide-react'
 import GuidedProviderTerminal from '../../components/providers/GuidedProviderTerminal'
+import { accountRelation, accountStatusText } from '../../components/providers/ProviderAccounts'
+import { Segmented } from '../../components/providers/ChoiceChips'
 import { ServerSignIn } from '../../components/providers/ServerAccounts'
-import llmConfigService, { providerApiErrorText, type ProviderSetupSession } from '../../services/llm-config-api'
+import ModalPortal from '../../components/ui/ModalPortal'
+import llmConfigService, {
+  providerApiErrorText,
+  type ProviderAccountStatus,
+  type ProviderConnection,
+  type ProviderSetupSession,
+} from '../../services/llm-config-api'
 import { serverAccounts } from '../../services/serverAccounts'
 import type { DesktopConnection } from '../../services/desktopConnections'
+import { desktopLabels } from '../../utils/desktopPlatform'
 
 /** The tools offered first when a machine has none: Claude Code first, Codex next; any other installable CLI follows. */
 const PRIMARY_INSTALL_CHOICES = [{ id: 'claude-code', label: 'Claude Code' }, { id: 'codex-cli', label: 'Codex' }] as const
 /** Every coding CLI whose own sign-in flow runs inside the app's terminal window (provider_setup.go). */
 const CLI_SIGN_IN = new Set(['claude-code', 'codex-cli', 'cursor-cli', 'pi-cli', 'muse-cli', 'agy-cli'])
+/** CLIs that support isolated per-account browser sign-in in their own private HOME on the SSH machine. */
+const BROWSER_SIGN_IN = new Set(['claude-code', 'codex-cli', 'cursor-cli', 'muse-cli', 'agy-cli'])
+/** CLIs whose logout command the backend supports via /sign-out. */
+const SIGN_OUT_PROVIDERS = new Set(['claude-code', 'codex-cli', 'cursor-cli', 'muse-cli'])
+const PROVIDER_ICONS: Record<string, string> = {
+  'claude-code': 'claude.ico',
+  'codex-cli': 'codex.png',
+  'cursor-cli': 'cursor.svg',
+  'pi-cli': 'pi.svg',
+  'muse-cli': 'muse.ico',
+  'agy-cli': 'antigravity.svg',
+}
 
-export type MachineTool = { id: string; label: string; installed: boolean; signedIn: boolean; canSignIn: boolean; installAvailable: boolean }
+export type MachineTool = {
+  id: string
+  label: string
+  installed: boolean
+  signedIn: boolean
+  canSignIn: boolean
+  installAvailable: boolean
+  version?: string
+}
+
+function keyHelpFor(provider: string): { label: string; hint: string } {
+  switch (provider) {
+    case 'claude-code':
+      return { label: 'Claude token', hint: 'Run "claude setup-token" and paste what it prints. Uses your Claude plan.' }
+    case 'cursor-cli':
+      return { label: 'Cursor API key', hint: 'cursor.com → Settings → API keys. Billed to that Cursor account.' }
+    case 'codex-cli':
+      return { label: 'OpenAI API key', hint: 'platform.openai.com → API keys. Billed per use.' }
+    case 'agy-cli':
+      return { label: 'Gemini API key', hint: 'aistudio.google.com → Get API key.' }
+    default:
+      return { label: 'API key', hint: '' }
+  }
+}
 
 /** Every coding CLI the machine's server knows, in its own order, with what is installed and signed in there. */
 export async function loadMachineTools(serverId: string): Promise<MachineTool[]> {
@@ -30,37 +74,157 @@ export async function loadMachineTools(serverId: string): Promise<MachineTool[]>
       signedIn: entry.runtime_available === true && entry.auth_configured === true,
       canSignIn: CLI_SIGN_IN.has(entry.id),
       installAvailable: entry.install_available === true,
+      version: entry.installed_version || undefined,
     }))
 }
 
-/** True when the machine has at least one coding tool installed and signed in. */
-export const machineReady = (tools: MachineTool[]) => tools.some(tool => tool.signedIn)
+/** True when the machine has at least one coding tool installed and ready (default login or added account). */
+export const machineReady = (tools: MachineTool[], accounts: ProviderConnection[] = []) => tools.some(tool => (
+  tool.signedIn || (
+    tool.installed && accounts.some(record =>
+      record.provider === tool.id && accountRelation(record) === 'own' && record.configured !== false && !record.paused,
+    )
+  )
+))
 
-export function MachineAITools({ server, onReadyChange }: { server: DesktopConnection; onReadyChange?: (ready: boolean) => void }) {
+type SigningInTarget = { provider: string; accountId: string }
+type ConfirmAction = { kind: 'remove' | 'sign_out'; record: ProviderConnection; label: string }
+
+const inputClass = 'mt-1 block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:border-primary'
+const subtleButtonClass = 'inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:pointer-events-none disabled:opacity-50'
+
+export function MachineAITools({
+  server,
+  onReadyChange,
+  onChanged,
+  initialAddProvider,
+  compact = false,
+}: {
+  server: DesktopConnection
+  onReadyChange?: (ready: boolean) => void
+  onChanged?: () => void
+  /** When set, opens the inline "+ Add account" form pre-selected to this provider once tools load. */
+  initialAddProvider?: string
+  /** First-time setup inside ConnectSSHModal: keeps the view compact while still allowing sign-in and install. */
+  compact?: boolean
+}) {
   const [tools, setTools] = useState<MachineTool[] | null>(null)
+  const [accounts, setAccounts] = useState<ProviderConnection[]>([])
+  const [statuses, setStatuses] = useState<Record<string, ProviderAccountStatus>>({})
   const [loadError, setLoadError] = useState('')
+  const [actionError, setActionError] = useState('')
+  const [actionBusy, setActionBusy] = useState(false)
   const [installing, setInstalling] = useState<{ provider: string; session: ProviderSetupSession } | null>(null)
   const [installError, setInstallError] = useState<{ provider: string; text: string } | null>(null)
-  const [signingIn, setSigningIn] = useState('')
-  const api = serverAccounts(server.id)
-  const label = (provider: string) => tools?.find(tool => tool.id === provider)?.label || PRIMARY_INSTALL_CHOICES.find(tool => tool.id === provider)?.label || provider
+  const [signingIn, setSigningIn] = useState<SigningInTarget | null>(null)
+  const [confirming, setConfirming] = useState<ConfirmAction | null>(null)
 
-  const reload = useCallback(async () => {
+  // Inline "+ Add account on <machine>" state.
+  const [adding, setAdding] = useState(false)
+  const [addProvider, setAddProvider] = useState('')
+  const [addHow, setAddHow] = useState<'browser' | 'key'>('browser')
+  const [addName, setAddName] = useState('')
+  const [addCredential, setAddCredential] = useState('')
+  const [addBusy, setAddBusy] = useState(false)
+  const [addError, setAddError] = useState('')
+  const initialAddApplied = useRef(false)
+
+  const onReadyChangeRef = useRef(onReadyChange)
+  onReadyChangeRef.current = onReadyChange
+  const onChangedRef = useRef(onChanged)
+  onChangedRef.current = onChanged
+
+  const api = useMemo(() => serverAccounts(server.id), [server.id])
+  const machine = desktopLabels()
+  const label = (provider: string) => tools?.find(tool => tool.id === provider)?.label
+    || PRIMARY_INSTALL_CHOICES.find(tool => tool.id === provider)?.label
+    || provider
+
+  const reload = useCallback(async (notifyChanged = false) => {
     try {
-      const next = await loadMachineTools(server.id)
-      setTools(next); setLoadError('')
-      onReadyChange?.(machineReady(next))
-      return next
+      const nextTools = await loadMachineTools(server.id)
+      setTools(nextTools)
+      setLoadError('')
+      const shouldLoadAccounts = !compact || nextTools.some(tool => tool.installed && (tool.id !== 'pi-cli' || tool.signedIn))
+      if (!shouldLoadAccounts) {
+        setAccounts([])
+        onReadyChangeRef.current?.(machineReady(nextTools, []))
+        if (notifyChanged) onChangedRef.current?.()
+        return { tools: nextTools, accounts: [] as ProviderConnection[] }
+      }
+      const nextAccounts = await api.listAll().catch(() => [] as ProviderConnection[])
+      setAccounts(nextAccounts)
+      onReadyChangeRef.current?.(machineReady(nextTools, nextAccounts))
+      if (notifyChanged) onChangedRef.current?.()
+      return { tools: nextTools, accounts: nextAccounts }
     } catch {
       setLoadError(`Couldn't check the AI tools on ${server.name}.`)
       return null
     }
-  }, [server.id, server.name, onReadyChange])
+  }, [api, compact, server.id, server.name])
 
-  useEffect(() => { void reload() }, [reload])
+  useEffect(() => { void reload(false) }, [reload])
+
+  // Cheap status check for configured accounts on this machine so signed-in rows show their identity (email/plan).
+  useEffect(() => {
+    if (!tools || compact) return
+    let cancelled = false
+    const installedIds = new Set(tools.filter(tool => tool.installed).map(tool => tool.id))
+    const toCheck = accounts.filter(record =>
+      installedIds.has(record.provider)
+      && record.configured !== false
+      && (accountRelation(record) === 'own' || tools.some(tool => tool.id === record.provider && tool.signedIn)),
+    )
+    for (const record of toCheck) {
+      void api.getStatus(record.id, false).then(status => {
+        if (!cancelled) setStatuses(current => ({ ...current, [record.id]: status }))
+      }).catch(() => undefined)
+    }
+    return () => { cancelled = true }
+  }, [api, tools, accounts, compact])
+
+  // On Linux machines with npx, Pi reports runtime_available=true via npx fallback even when pi was never installed.
+  // Don't show unconfigured Pi as "Installed, not signed in"; show Pi only if already configured or has saved accounts.
+  const shown = useMemo(() => {
+    if (!tools) return []
+    return tools.filter(tool => tool.installed && (
+      tool.id !== 'pi-cli'
+      || tool.signedIn
+      || accounts.some(record => record.provider === 'pi-cli' && accountRelation(record) === 'own')
+    ))
+  }, [tools, accounts])
+
+  // CLIs on this machine where adding another account (browser login or API key/token) is supported.
+  const addableTools = useMemo(() => shown.filter(tool => {
+    const serverRecord = accounts.find(record => record.provider === tool.id && accountRelation(record) === 'server')
+    return serverRecord?.personal_accounts_allowed !== false && tool.id !== 'pi-cli'
+  }), [shown, accounts])
+
+  const openAddForm = useCallback((preferredProvider?: string) => {
+    const target = (preferredProvider && addableTools.find(tool => tool.id === preferredProvider)?.id)
+      || addableTools[0]?.id
+      || ''
+    if (!target) return
+    setAddProvider(target)
+    setAddHow(BROWSER_SIGN_IN.has(target) ? 'browser' : 'key')
+    setAddName('')
+    setAddCredential('')
+    setAddError('')
+    setActionError('')
+    setSigningIn(null)
+    setConfirming(null)
+    setAdding(true)
+  }, [addableTools])
+
+  // If opened via "+ Add account on <machine>" from the chat menu, jump straight to the add form once tools load.
+  useEffect(() => {
+    if (!initialAddProvider || initialAddApplied.current || !tools || addableTools.length === 0) return
+    initialAddApplied.current = true
+    openAddForm(initialAddProvider)
+  }, [initialAddProvider, tools, addableTools, openAddForm])
 
   const install = async (provider: string) => {
-    setInstallError(null); setSigningIn('')
+    setInstallError(null); setSigningIn(null); setAdding(false); setActionError('')
     try {
       let session: ProviderSetupSession
       try { session = await api.startInstall(provider) } catch (error) {
@@ -75,77 +239,510 @@ export function MachineAITools({ server, onReadyChange }: { server: DesktopConne
 
   const installFinished = async (provider: string) => {
     setInstalling(null)
-    const next = await reload()
-    const tool = next?.find(item => item.id === provider)
+    const result = await reload(true)
+    const tool = result?.tools.find(item => item.id === provider)
     if (!tool?.installed) {
       setInstallError({ provider, text: `${label(provider)} didn't install on ${server.name}. The window above shows why; often the machine can't reach the internet. Install it on the machine yourself, then press Check again.` })
       return
     }
-    // Installed: sign it in straight away, in the same place.
-    if (!tool.signedIn) setSigningIn(provider)
+    if (!tool.signedIn) setSigningIn({ provider, accountId: '' })
   }
 
-  if (loadError) return <div className="mt-2 text-xs text-destructive" role="alert">{loadError} <button type="button" className="underline" onClick={() => void reload()}>Check again</button></div>
-  if (!tools) return <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" />Checking the AI tools on {server.name}…</p>
+  const saveNewAccount = async () => {
+    if (!addProvider || addBusy) return
+    if (addHow === 'key' && !addCredential.trim()) {
+      setAddError(`Paste a ${keyHelpFor(addProvider).label.toLowerCase()} first.`)
+      return
+    }
+    setAddBusy(true)
+    setAddError('')
+    try {
+      const displayName = addName.trim() || `${label(addProvider)} (${addHow === 'browser' ? 'account' : 'key'})`
+      const record = await api.add({
+        provider: addProvider,
+        display_name: displayName,
+        ...(addHow === 'browser' ? { auth_method: 'cli_login' } : { credential: addCredential.trim() }),
+      })
+      setAdding(false)
+      setAddName('')
+      setAddCredential('')
+      await reload(true)
+      if (addHow === 'browser') {
+        setSigningIn({ provider: addProvider, accountId: record.id })
+      }
+    } catch (error) {
+      setAddError(providerApiErrorText(error, `Couldn't add the account on ${server.name}.`))
+    } finally {
+      setAddBusy(false)
+    }
+  }
 
-  // On Linux machines with npx, Pi reports runtime_available=true via npx fallback even when pi was never installed.
-  // Don't show unconfigured Pi as "Installed, not signed in"; show Pi only if the user already configured/signed it in.
-  const shown = tools.filter(tool => tool.installed && (tool.id !== 'pi-cli' || tool.signedIn))
+  const runConfirmedAction = async (action: ConfirmAction) => {
+    setActionBusy(true)
+    setActionError('')
+    try {
+      if (action.kind === 'remove') {
+        await api.remove(action.record.id)
+      } else {
+        await api.signOut(action.record.id)
+      }
+      setConfirming(null)
+      setStatuses(current => { const next = { ...current }; delete next[action.record.id]; return next })
+      await reload(true)
+    } catch (error) {
+      setActionError(providerApiErrorText(error, action.kind === 'remove' ? `Couldn't remove ${action.label}.` : `Couldn't sign out ${action.label}.`))
+    } finally {
+      setActionBusy(false)
+    }
+  }
+
+  if (loadError) {
+    return (
+      <div className="mt-2 text-xs text-destructive" role="alert">
+        {loadError} <button type="button" className="underline" onClick={() => void reload(false)}>Check again</button>
+      </div>
+    )
+  }
+  if (!tools) {
+    return (
+      <p className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+        <Loader2 className="h-3 w-3 animate-spin" />Checking the AI accounts on {server.name}…
+      </p>
+    )
+  }
+
   const installable = tools.filter(tool => !tool.installed && tool.installAvailable && tool.id !== 'pi-cli')
   const extraInstallable = installable.filter(tool => tool.id !== 'claude-code' && tool.id !== 'codex-cli')
   const other = installError?.provider === 'claude-code' ? 'codex-cli' : 'claude-code'
-  return <div className="mt-2 space-y-2" data-testid="machine-ai-tools">
-    {shown.length > 0 && <div className="divide-y divide-border rounded-lg border border-border">
-      {shown.map(tool => <div key={tool.id} className="px-3 py-2">
-        <div className="flex items-center gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="text-sm font-medium">{tool.label}</div>
-            <div className={`text-xs ${tool.signedIn ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}`}>{tool.signedIn ? 'Signed in' : tool.canSignIn ? 'Installed, not signed in' : 'Installed. Add its key under Models & accounts.'}</div>
+  const keyHelp = keyHelpFor(addProvider)
+  const addHowOptions = [
+    ...(BROWSER_SIGN_IN.has(addProvider) ? [{ value: 'browser' as const, label: 'Sign in with browser' }] : []),
+    { value: 'key' as const, label: addProvider === 'claude-code' ? 'Paste a token' : 'Paste a key' },
+  ]
+  const totalAccounts = shown.reduce((sum, tool) => {
+    const ownCount = accounts.filter(record => record.provider === tool.id && accountRelation(record) === 'own').length
+    return sum + (tool.signedIn ? 1 : 0) + ownCount
+  }, 0)
+
+  const renderStatus = (recordId: string, configured: boolean, isKey: boolean) => {
+    const status = statuses[recordId]
+    if (status) {
+      const text = accountStatusText(status, isKey)
+      const ok = status.state === 'signed_in'
+      const warn = status.state === 'signed_out' || status.state === 'key_rejected'
+      return (
+        <span className={`inline-flex items-center gap-1.5 text-xs ${ok ? 'text-emerald-600 dark:text-emerald-400' : warn ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}`}>
+          <span className={`h-1.5 w-1.5 rounded-full ${ok ? 'bg-emerald-500' : warn ? 'bg-amber-500' : 'bg-muted-foreground'}`} />
+          {text}
+        </span>
+      )
+    }
+    if (configured) {
+      return (
+        <span className="inline-flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-400">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+          {isKey ? 'Key saved' : 'Signed in'}
+        </span>
+      )
+    }
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs text-amber-700 dark:text-amber-400">
+        <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+        Not signed in
+      </span>
+    )
+  }
+
+  return (
+    <div className="mt-3 space-y-3" data-testid="machine-ai-tools">
+      {!compact && shown.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            {shown.length} {shown.length === 1 ? 'CLI' : 'CLIs'} installed · {totalAccounts} {totalAccounts === 1 ? 'account' : 'accounts'} on {server.name}
+          </p>
+          {addableTools.length > 0 && !adding && (
+            <button
+              type="button"
+              data-testid="machine-add-account-btn"
+              onClick={() => openAddForm()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />Add account
+            </button>
+          )}
+        </div>
+      )}
+
+      {actionError && (
+        <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          {actionError}
+        </p>
+      )}
+
+      {adding && addableTools.length > 0 && (
+        <form
+          data-testid="machine-add-account-form"
+          className="space-y-3 rounded-xl border border-border bg-muted/30 p-3.5"
+          onSubmit={event => { event.preventDefault(); void saveNewAccount() }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">Add account on {server.name}</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">Saved on {server.name} only. Never stored on {machine.thisComputer}.</p>
+            </div>
+            <button type="button" aria-label="Close add account" disabled={addBusy} onClick={() => setAdding(false)} className="rounded p-1 text-muted-foreground hover:bg-muted">
+              <X className="h-4 w-4" />
+            </button>
           </div>
-          {!tool.signedIn && tool.canSignIn && signingIn !== tool.id && <button type="button" onClick={() => setSigningIn(tool.id)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">Sign in</button>}
+
+          {addableTools.length > 1 && (
+            <label className="block text-xs font-medium text-foreground">
+              AI tool on {server.name}
+              <select
+                data-testid="machine-add-account-provider"
+                value={addProvider}
+                disabled={addBusy}
+                onChange={event => {
+                  const next = event.target.value
+                  setAddProvider(next)
+                  setAddHow(BROWSER_SIGN_IN.has(next) ? 'browser' : 'key')
+                  setAddError('')
+                }}
+                className={inputClass}
+              >
+                {addableTools.map(tool => <option key={tool.id} value={tool.id}>{tool.label}</option>)}
+              </select>
+            </label>
+          )}
+
+          {addHowOptions.length > 1 && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-foreground">How</p>
+              <Segmented
+                label="How to add account"
+                value={addHow}
+                options={addHowOptions}
+                onChange={value => { setAddHow(value); setAddError('') }}
+                disabled={addBusy}
+              />
+            </div>
+          )}
+
+          <label className="block text-xs font-medium text-foreground">
+            Account name
+            <input
+              data-testid="machine-add-account-name"
+              maxLength={120}
+              disabled={addBusy}
+              placeholder={`e.g. Work ${label(addProvider)}`}
+              value={addName}
+              onChange={event => setAddName(event.target.value)}
+              className={inputClass}
+            />
+          </label>
+
+          {addHow === 'key' ? (
+            <label className="block text-xs font-medium text-foreground">
+              {keyHelp.label}
+              <input
+                data-testid="machine-add-account-credential"
+                required
+                type="password"
+                autoComplete="new-password"
+                disabled={addBusy}
+                placeholder="Paste it here"
+                value={addCredential}
+                onChange={event => setAddCredential(event.target.value)}
+                className={inputClass}
+              />
+              {keyHelp.hint && <span className="mt-1 block font-normal text-muted-foreground">{keyHelp.hint}</span>}
+            </label>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              After saving, a sign-in window opens right here using a separate login folder on {server.name}, leaving {server.name}'s default login untouched.
+            </p>
+          )}
+
+          {addError && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">{addError}</p>}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="submit"
+              data-testid="machine-add-account-submit"
+              disabled={addBusy}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+            >
+              {addBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {addBusy ? 'Saving…' : addHow === 'browser' ? 'Save & sign in' : 'Save account'}
+            </button>
+            <button
+              type="button"
+              disabled={addBusy}
+              onClick={() => setAdding(false)}
+              className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {shown.length > 0 && (
+        <div className="space-y-2.5">
+          {shown.map(tool => {
+            const defaultRecord = accounts.find(record => record.provider === tool.id && accountRelation(record) === 'server')
+            const ownAccounts = accounts.filter(record => record.provider === tool.id && accountRelation(record) === 'own')
+            const defaultId = defaultRecord?.id || `global:${tool.id}`
+            const canAddForTool = !compact && defaultRecord?.personal_accounts_allowed !== false && tool.id !== 'pi-cli'
+            const isSigningDefault = signingIn?.provider === tool.id && signingIn.accountId === ''
+            const confirmingDefault = confirming?.record.id === defaultId
+
+            return (
+              <section key={tool.id} data-testid={`machine-tool-${tool.id}`} className="overflow-hidden rounded-xl border border-border bg-card">
+                <div className="flex items-center gap-2.5 border-b border-border bg-muted/30 px-3 py-2">
+                  <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-background ring-1 ring-border">
+                    {PROVIDER_ICONS[tool.id]
+                      ? <img src={`/provider-icons/${PROVIDER_ICONS[tool.id]}`} alt="" className="h-4 w-4 rounded object-contain" />
+                      : <Terminal className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <span className="text-sm font-semibold text-foreground">{tool.label}</span>
+                    {tool.version && <span className="ml-2 text-[11px] text-muted-foreground">v{tool.version}</span>}
+                  </div>
+                  {canAddForTool && (
+                    <button
+                      type="button"
+                      onClick={() => openAddForm(tool.id)}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <Plus className="h-3 w-3" aria-hidden="true" />Add
+                    </button>
+                  )}
+                </div>
+
+                <ul className="divide-y divide-border">
+                  {/* Machine default CLI login (e.g. ~/.codex, ~/.claude, ~/.gemini on the SSH host). */}
+                  <li className="px-3 py-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                        <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-medium text-foreground">{server.name} default</span>
+                          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">Machine login</span>
+                        </div>
+                        <div className="mt-0.5">{renderStatus(defaultId, tool.signedIn, false)}</div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {!tool.signedIn && tool.canSignIn && !isSigningDefault && (
+                          <button type="button" onClick={() => { setConfirming(null); setSigningIn({ provider: tool.id, accountId: '' }) }} className={subtleButtonClass}>
+                            <LogIn className="h-3 w-3" aria-hidden="true" />Sign in
+                          </button>
+                        )}
+                        {!compact && tool.signedIn && tool.canSignIn && !isSigningDefault && !confirmingDefault && (
+                          <button type="button" onClick={() => { setConfirming(null); setSigningIn({ provider: tool.id, accountId: '' }) }} className={subtleButtonClass}>
+                            Sign in again
+                          </button>
+                        )}
+                        {!compact && tool.signedIn && SIGN_OUT_PROVIDERS.has(tool.id) && defaultRecord && !confirmingDefault && (
+                          <button
+                            type="button"
+                            disabled={actionBusy}
+                            onClick={() => setConfirming({ kind: 'sign_out', record: defaultRecord, label: `${server.name} default (${tool.label})` })}
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50"
+                          >
+                            <LogOut className="h-3 w-3" aria-hidden="true" />Sign out
+                          </button>
+                        )}
+                        {confirmingDefault && confirming && (
+                          <div className="flex items-center gap-1.5">
+                            <button type="button" disabled={actionBusy} onClick={() => void runConfirmedAction(confirming)} className="rounded-md bg-destructive px-2 py-1 text-xs font-medium text-destructive-foreground hover:opacity-90 disabled:opacity-50">
+                              {actionBusy ? 'Signing out…' : 'Confirm sign out'}
+                            </button>
+                            <button type="button" disabled={actionBusy} onClick={() => setConfirming(null)} className={subtleButtonClass}>Cancel</button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    {isSigningDefault && (
+                      <ServerSignIn server={server} provider={tool.id} accountId="" onDone={() => { setSigningIn(null); void reload(true) }} />
+                    )}
+                  </li>
+
+                  {/* Additional accounts saved on this SSH machine (isolated browser logins or API keys/tokens). */}
+                  {ownAccounts.map(record => {
+                    const isKey = record.auth_method !== 'cli_login'
+                    const isSigningThis = signingIn?.provider === tool.id && signingIn.accountId === record.id
+                    const isConfirmingThis = confirming?.record.id === record.id
+                    const authBadge = record.auth_method === 'cli_login' ? 'Browser login' : record.auth_method === 'oauth_token' ? 'Token' : 'API key'
+
+                    return (
+                      <li key={record.id} data-testid={`machine-account-${record.id}`} className="px-3 py-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                            {isKey ? <KeyRound className="h-3.5 w-3.5" aria-hidden="true" /> : <UserRound className="h-3.5 w-3.5" aria-hidden="true" />}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-sm font-medium text-foreground">{record.display_name}</span>
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">{authBadge}</span>
+                            </div>
+                            <div className="mt-0.5">{renderStatus(record.id, record.configured !== false, isKey)}</div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {!isConfirmingThis && record.auth_method === 'cli_login' && !isSigningThis && (
+                              <button type="button" onClick={() => { setConfirming(null); setSigningIn({ provider: tool.id, accountId: record.id }) }} className={subtleButtonClass}>
+                                <LogIn className="h-3 w-3" aria-hidden="true" />{record.configured === false ? 'Sign in' : 'Sign in again'}
+                              </button>
+                            )}
+                            {!isConfirmingThis && !compact && record.auth_method === 'cli_login' && record.configured !== false && SIGN_OUT_PROVIDERS.has(tool.id) && (
+                              <button
+                                type="button"
+                                disabled={actionBusy}
+                                onClick={() => setConfirming({ kind: 'sign_out', record, label: record.display_name })}
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"
+                              >
+                                <LogOut className="h-3 w-3" aria-hidden="true" />Sign out
+                              </button>
+                            )}
+                            {!isConfirmingThis && !compact && (
+                              <button
+                                type="button"
+                                data-testid={`machine-account-remove-${record.id}`}
+                                disabled={actionBusy}
+                                onClick={() => setConfirming({ kind: 'remove', record, label: record.display_name })}
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-destructive disabled:opacity-50"
+                              >
+                                <Trash2 className="h-3 w-3" aria-hidden="true" />Remove
+                              </button>
+                            )}
+                            {isConfirmingThis && confirming && (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  data-testid={`machine-account-confirm-${record.id}`}
+                                  disabled={actionBusy}
+                                  onClick={() => void runConfirmedAction(confirming)}
+                                  className="rounded-md bg-destructive px-2 py-1 text-xs font-medium text-destructive-foreground hover:opacity-90 disabled:opacity-50"
+                                >
+                                  {actionBusy ? 'Working…' : confirming.kind === 'remove' ? 'Confirm remove' : 'Confirm sign out'}
+                                </button>
+                                <button type="button" disabled={actionBusy} onClick={() => setConfirming(null)} className={subtleButtonClass}>Cancel</button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        {isSigningThis && (
+                          <ServerSignIn server={server} provider={tool.id} accountId={record.id} onDone={() => { setSigningIn(null); void reload(true) }} />
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            )
+          })}
         </div>
-        {signingIn === tool.id && <ServerSignIn server={server} provider={tool.id} accountId="" onDone={() => { setSigningIn(''); void reload() }} />}
-      </div>)}
-    </div>}
+      )}
 
-    {shown.length === 0 && !installing && !installError && <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
-      <div className="text-sm font-medium">Install Claude Code</div>
-      <p className="mt-0.5 text-xs text-muted-foreground">For your account on this machine only. No admin rights needed. Then sign in from this Mac.</p>
-      <div className="mt-2 flex flex-wrap gap-1.5">
-        <button type="button" onClick={() => void install('claude-code')} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground">Install Claude Code</button>
-        <button type="button" onClick={() => void install('codex-cli')} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">Codex instead</button>
-        {extraInstallable.map(tool => (
-          <button key={tool.id} type="button" onClick={() => void install(tool.id)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">{tool.label}</button>
-        ))}
-      </div>
-    </div>}
+      {shown.length === 0 && !installing && !installError && (
+        <div className="rounded-lg border border-border bg-muted/40 px-3 py-2.5">
+          <div className="text-sm font-medium">Install Claude Code</div>
+          <p className="mt-0.5 text-xs text-muted-foreground">For your account on this machine only. No admin rights needed. Then sign in from {machine.thisComputer}.</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            <button type="button" onClick={() => void install('claude-code')} className="rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground">Install Claude Code</button>
+            <button type="button" onClick={() => void install('codex-cli')} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">Codex instead</button>
+            {extraInstallable.map(tool => (
+              <button key={tool.id} type="button" onClick={() => void install(tool.id)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">{tool.label}</button>
+            ))}
+          </div>
+        </div>
+      )}
 
-    {shown.length > 0 && installable.length > 0 && !installing && !installError && <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-      <span className="text-xs text-muted-foreground">Install another:</span>
-      {installable.map(tool => (
-        <button key={tool.id} type="button" onClick={() => void install(tool.id)} className="rounded-lg border border-border px-2 py-0.5 text-xs hover:bg-muted">{tool.label}</button>
-      ))}
-    </div>}
+      {shown.length > 0 && installable.length > 0 && !installing && !installError && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <span className="text-xs text-muted-foreground">Install another CLI on {server.name}:</span>
+          {installable.map(tool => (
+            <button key={tool.id} type="button" onClick={() => void install(tool.id)} className="rounded-lg border border-border px-2 py-0.5 text-xs hover:bg-muted">{tool.label}</button>
+          ))}
+        </div>
+      )}
 
-    {installing && <div>
-      <p className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" />Installing {label(installing.provider)} on {server.name}…</p>
-      <GuidedProviderTerminal session={installing.session} remote={{ streamUrl: api.signInStreamUrl, cancel: api.cancelSignIn }}
-        onFinished={() => void installFinished(installing.provider)} onClose={() => void installFinished(installing.provider)} />
-    </div>}
+      {installing && (
+        <div>
+          <p className="mb-1 flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin" />Installing {label(installing.provider)} on {server.name}…</p>
+          <GuidedProviderTerminal session={installing.session} remote={{ streamUrl: api.signInStreamUrl, cancel: api.cancelSignIn }}
+            onFinished={() => void installFinished(installing.provider)} onClose={() => void installFinished(installing.provider)} />
+        </div>
+      )}
 
-    {installError && !installing && <div className="flex gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5" role="alert">
-      <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium">Couldn't install {label(installError.provider)}</div>
-        <p className="mt-0.5 text-xs text-muted-foreground">{installError.text}</p>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <button type="button" onClick={() => void install(installError.provider)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">Try again</button>
-          <button type="button" onClick={() => { setInstallError(null); void reload() }} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">Check again</button>
-          <button type="button" onClick={() => void install(other)} className="text-xs text-primary underline-offset-2 hover:underline">{label(other)} instead</button>
+      {installError && !installing && (
+        <div className="flex gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2.5" role="alert">
+          <CircleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-medium">Couldn't install {label(installError.provider)}</div>
+            <p className="mt-0.5 text-xs text-muted-foreground">{installError.text}</p>
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+              <button type="button" onClick={() => void install(installError.provider)} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">Try again</button>
+              <button type="button" onClick={() => { setInstallError(null); void reload(false) }} className="rounded-lg border border-border px-2.5 py-1 text-xs hover:bg-muted">Check again</button>
+              <button type="button" onClick={() => void install(other)} className="text-xs text-primary underline-offset-2 hover:underline">{label(other)} instead</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {machineReady(tools, accounts) && (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+          Chats on {server.name} use these accounts only.
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** Modal dialog showing ONLY the SSH machine's AI tools and accounts (never laptop accounts). */
+export function MachineAIAccountsModal({
+  server,
+  initialAddProvider,
+  onClose,
+  onChanged,
+}: {
+  server: DesktopConnection
+  initialAddProvider?: string
+  onClose: () => void
+  onChanged?: () => void
+}) {
+  return (
+    <ModalPortal>
+      <div
+        className="fixed inset-0 z-[70] flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm"
+        onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}
+        onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`AI accounts on ${server.name}`}
+          data-testid="machine-ai-accounts-modal"
+          className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-xl border border-border bg-background p-5 shadow-xl"
+        >
+          <div className="flex items-start gap-2.5">
+            <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-muted/60">
+              <Terminal className="h-4 w-4 text-foreground" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-base font-semibold text-foreground">AI accounts on {server.name}</h2>
+              <p className="text-xs text-muted-foreground">Only accounts on {server.name} are shown here. Projects on this SSH machine never use your laptop's accounts.</p>
+            </div>
+            <button type="button" aria-label="Close" onClick={onClose} className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <MachineAITools server={server} initialAddProvider={initialAddProvider} onChanged={onChanged} />
         </div>
       </div>
-    </div>}
-
-    {machineReady(tools) && <p className="flex items-center gap-1.5 text-xs text-muted-foreground"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />Your chats on {server.name} use these.</p>}
-  </div>
+    </ModalPortal>
+  )
 }

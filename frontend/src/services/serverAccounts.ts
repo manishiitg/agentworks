@@ -29,6 +29,8 @@ function client(serverId: string) {
 export type NewServerAccount = { provider: string; display_name: string; credential?: string; auth_method?: string; sharing?: ProviderAccountSharing }
 
 export const serverAccounts = (serverId: string) => ({
+  listAll: async (): Promise<ProviderConnection[]> =>
+    ((await client(serverId).get('/api/provider-connections')).data?.connections as ProviderConnection[] ?? []),
   list: async (provider: string): Promise<ProviderConnection[]> =>
     ((await client(serverId).get('/api/provider-connections')).data?.connections as ProviderConnection[] ?? []).filter(record => record.provider === provider),
   add: async (account: NewServerAccount): Promise<ProviderConnection> => (await client(serverId).post('/api/provider-connections', account)).data,

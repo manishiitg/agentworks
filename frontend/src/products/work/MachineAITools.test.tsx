@@ -1,0 +1,222 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+const mocks = vi.hoisted(() => ({
+  getProviderManifest: vi.fn(),
+  listAll: vi.fn(),
+  add: vi.fn(),
+  remove: vi.fn(),
+  signOut: vi.fn(),
+  getStatus: vi.fn(),
+  startInstall: vi.fn(),
+  signInProps: [] as Array<{ provider: string; accountId: string }>,
+}))
+
+vi.mock('../../services/llm-config-api', () => ({
+  default: { getProviderManifest: (...args: unknown[]) => mocks.getProviderManifest(...args) },
+  providerApiErrorText: (_err: unknown, fallback: string) => fallback,
+}))
+
+vi.mock('../../services/serverAccounts', () => ({
+  serverAccounts: () => ({
+    listAll: (...args: unknown[]) => mocks.listAll(...args),
+    add: (...args: unknown[]) => mocks.add(...args),
+    remove: (...args: unknown[]) => mocks.remove(...args),
+    signOut: (...args: unknown[]) => mocks.signOut(...args),
+    getStatus: (...args: unknown[]) => mocks.getStatus(...args),
+    startInstall: (...args: unknown[]) => mocks.startInstall(...args),
+    cancelSignIn: vi.fn(),
+    signInStreamUrl: (id: string) => `ws://example.invalid/${id}`,
+  }),
+}))
+
+vi.mock('../../components/providers/ServerAccounts', () => ({
+  ServerSignIn: ({ provider, accountId, onDone }: { provider: string; accountId: string; onDone: () => void }) => {
+    mocks.signInProps.push({ provider, accountId })
+    return (
+      <div data-testid="mock-server-sign-in" data-provider={provider} data-account-id={accountId}>
+        <button type="button" onClick={onDone}>Finish sign-in</button>
+      </div>
+    )
+  },
+}))
+
+vi.mock('../../components/providers/GuidedProviderTerminal', () => ({
+  default: () => <div data-testid="mock-terminal" />,
+}))
+
+import { MachineAITools, machineReady } from './MachineAITools'
+import type { DesktopConnection } from '../../services/desktopConnections'
+
+const devbox: DesktopConnection = {
+  id: '11112222333344441111222233334444',
+  name: 'devbox',
+  server: '',
+  kind: 'ssh',
+}
+
+const flush = async () => {
+  await act(async () => { await Promise.resolve(); await Promise.resolve() })
+}
+
+let root: ReturnType<typeof createRoot> | undefined
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  root = undefined
+  document.body.innerHTML = ''
+})
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.signInProps = []
+  mocks.getStatus.mockResolvedValue({ state: 'signed_in', identity: 'dev@example.com' })
+  mocks.getProviderManifest.mockResolvedValue({
+    provider_order: ['codex-cli', 'agy-cli', 'pi-cli', 'claude-code'],
+    providers: [
+      { id: 'codex-cli', display_name: 'OpenAI Codex CLI', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: true, auth_configured: true, install_available: true, installed_version: '0.1.0' },
+      { id: 'agy-cli', display_name: 'Antigravity CLI', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: true, auth_configured: true, install_available: false },
+      { id: 'pi-cli', display_name: 'Pi CLI', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: true, auth_configured: false, install_available: false },
+      { id: 'claude-code', display_name: 'Claude Code', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: false, auth_configured: false, install_available: true },
+    ],
+  })
+  mocks.listAll.mockResolvedValue([
+    { id: 'global:codex-cli', provider: 'codex-cli', display_name: 'Admin-managed account', scope: 'global', relation: 'server', configured: true, personal_accounts_allowed: true },
+    { id: 'acc-work', provider: 'codex-cli', display_name: 'Work Codex', scope: 'user', relation: 'own', auth_method: 'cli_login', configured: true },
+    { id: 'global:agy-cli', provider: 'agy-cli', display_name: 'Admin-managed account', scope: 'global', relation: 'server', configured: true, personal_accounts_allowed: true },
+  ])
+})
+
+describe('MachineAITools', () => {
+  it('shows only the SSH machine tools and accounts and hides unconfigured Pi', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => { root!.render(<MachineAITools server={devbox} />) })
+    await flush()
+
+    expect(mocks.getProviderManifest).toHaveBeenCalledWith(devbox.id)
+    expect(mocks.listAll).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('[data-testid="machine-tool-codex-cli"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="machine-tool-agy-cli"]')).not.toBeNull()
+    expect(host.querySelector('[data-testid="machine-tool-pi-cli"]')).toBeNull()
+    expect(host.textContent).toContain('devbox default')
+    expect(host.textContent).toContain('Work Codex')
+    expect(host.textContent).toContain('Install another CLI on devbox:')
+    expect(host.textContent).toContain('Claude Code')
+  })
+
+  it('adds a browser-login account on the SSH machine and opens its sign-in terminal', async () => {
+    const onChanged = vi.fn()
+    mocks.add.mockResolvedValue({ id: 'acc-new', provider: 'codex-cli', display_name: 'Personal Codex', scope: 'user', relation: 'own', auth_method: 'cli_login', configured: false })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => { root!.render(<MachineAITools server={devbox} onChanged={onChanged} />) })
+    await flush()
+
+    await act(async () => {
+      (host.querySelector('[data-testid="machine-add-account-btn"]') as HTMLButtonElement).click()
+    })
+    const nameInput = host.querySelector('[data-testid="machine-add-account-name"]') as HTMLInputElement
+    expect(nameInput).not.toBeNull()
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+      setter.call(nameInput, 'Personal Codex')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+
+    // Return the newly created account on reload so ServerSignIn renders under it.
+    mocks.listAll.mockResolvedValueOnce([
+      { id: 'global:codex-cli', provider: 'codex-cli', display_name: 'Admin-managed account', scope: 'global', relation: 'server', configured: true, personal_accounts_allowed: true },
+      { id: 'acc-work', provider: 'codex-cli', display_name: 'Work Codex', scope: 'user', relation: 'own', auth_method: 'cli_login', configured: true },
+      { id: 'acc-new', provider: 'codex-cli', display_name: 'Personal Codex', scope: 'user', relation: 'own', auth_method: 'cli_login', configured: false },
+      { id: 'global:agy-cli', provider: 'agy-cli', display_name: 'Admin-managed account', scope: 'global', relation: 'server', configured: true, personal_accounts_allowed: true },
+    ])
+
+    await act(async () => {
+      (host.querySelector('[data-testid="machine-add-account-submit"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    expect(mocks.add).toHaveBeenCalledWith({
+      provider: 'codex-cli',
+      display_name: 'Personal Codex',
+      auth_method: 'cli_login',
+    })
+    expect(onChanged).toHaveBeenCalled()
+    expect(mocks.signInProps).toContainEqual({ provider: 'codex-cli', accountId: 'acc-new' })
+  })
+
+  it('opens the add form directly for initialAddProvider and saves an API key on the SSH machine', async () => {
+    const onChanged = vi.fn()
+    mocks.add.mockResolvedValue({ id: 'acc-key', provider: 'agy-cli', display_name: 'Gemini Key', scope: 'user', relation: 'own', auth_method: 'api_key', configured: true })
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => { root!.render(<MachineAITools server={devbox} initialAddProvider="agy-cli" onChanged={onChanged} />) })
+    await flush()
+
+    const select = host.querySelector('[data-testid="machine-add-account-provider"]') as HTMLSelectElement
+    expect(select?.value).toBe('agy-cli')
+
+    const pasteKeyBtn = Array.from(host.querySelectorAll('button')).find(btn => btn.textContent?.includes('Paste a key'))!
+    await act(async () => { pasteKeyBtn.click() })
+
+    const nameInput = host.querySelector('[data-testid="machine-add-account-name"]') as HTMLInputElement
+    const credInput = host.querySelector('[data-testid="machine-add-account-credential"]') as HTMLInputElement
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!
+    await act(async () => {
+      setter.call(nameInput, 'Gemini Key')
+      nameInput.dispatchEvent(new Event('input', { bubbles: true }))
+      setter.call(credInput, 'sk-test-123')
+      credInput.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(async () => {
+      (host.querySelector('[data-testid="machine-add-account-submit"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    expect(mocks.add).toHaveBeenCalledWith({
+      provider: 'agy-cli',
+      display_name: 'Gemini Key',
+      credential: 'sk-test-123',
+    })
+    expect(onChanged).toHaveBeenCalled()
+  })
+
+  it('removes an added account on the SSH machine after inline confirmation', async () => {
+    const onChanged = vi.fn()
+    mocks.remove.mockResolvedValue(undefined)
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => { root!.render(<MachineAITools server={devbox} onChanged={onChanged} />) })
+    await flush()
+
+    await act(async () => {
+      (host.querySelector('[data-testid="machine-account-remove-acc-work"]') as HTMLButtonElement).click()
+    })
+    await act(async () => {
+      (host.querySelector('[data-testid="machine-account-confirm-acc-work"]') as HTMLButtonElement).click()
+    })
+    await flush()
+
+    expect(mocks.remove).toHaveBeenCalledWith('acc-work')
+    expect(onChanged).toHaveBeenCalled()
+  })
+
+  it('marks a machine ready when an added account is configured even if the machine default is not', () => {
+    expect(machineReady(
+      [{ id: 'codex-cli', label: 'Codex', installed: true, signedIn: false, canSignIn: true, installAvailable: true }],
+      [{ id: 'acc-1', provider: 'codex-cli', display_name: 'My Key', scope: 'user', relation: 'own', auth_method: 'api_key', configured: true, updated_at: '' }],
+    )).toBe(true)
+    expect(machineReady(
+      [{ id: 'codex-cli', label: 'Codex', installed: true, signedIn: false, canSignIn: true, installAvailable: true }],
+      [],
+    )).toBe(false)
+  })
+})

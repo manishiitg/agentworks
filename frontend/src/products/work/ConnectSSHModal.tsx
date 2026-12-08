@@ -658,7 +658,7 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                       <div className="min-w-0 flex-1">
                         <p className="font-medium text-foreground">AI on this machine</p>
                         {!aiReady && <p className="mt-0.5 text-xs text-muted-foreground">Chats on {connected.name} run there, so they need an AI coding tool installed and signed in on it.</p>}
-                        <MachineAITools server={connected} onReadyChange={setAIReady} />
+                        <MachineAITools server={connected} onReadyChange={setAIReady} compact />
                       </div>
                     </div>
                   )}
