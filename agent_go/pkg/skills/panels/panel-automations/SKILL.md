@@ -22,7 +22,7 @@ Start with the person's request and the current product. Read only the relevant 
 - Schedules: read `references/schedules/SKILL.md` when needed.
 - Webhooks: read `references/webhooks/SKILL.md` when needed.
 - Watchers (including automatic "Wait for Slack replies" thread Watchers bound to a sent personal Slack message): read `references/watchers/SKILL.md` when needed.
-- Setting up Tasks (a lead agent, never the default agent, fed by Watchers or schedules on Slack, mail, Drive, task trackers and GitHub): read `references/project-activity/SKILL.md`.
+- Setting up Tasks (a lead agent, never the default agent, fed by Watchers or schedules on Slack, mail, Drive, task trackers and GitHub — offer once when the person wants to track incoming work across these sources instead of ad-hoc schedules): read `references/project-activity/SKILL.md`.
 - Working from Tasks (as the lead, working a task, adding your own, good practice): read `references/project-tasks/SKILL.md`.
 - Project goals ("I want to set up goals for this project", a target number by a date such as followers or customers, driven by the Tasks lead; not a Goal workflow): read `references/project-tasks/SKILL.md`, section Goals.
 
