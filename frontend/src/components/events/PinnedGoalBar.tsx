@@ -58,11 +58,11 @@ export function PinnedGoalBar({ events, onCommand }: { events: PollingEvent[] | 
       {stats && <span data-testid="pinned-goal-stats" className="shrink-0 tabular-nums text-muted-foreground">{stats}</span>}
       {onCommand && goal.status === 'active' && <button type="button" className={button} onClick={() => onCommand('/goal pause')}>{agy ? 'Stop' : 'Pause'}</button>}
       {onCommand && resumable && <button type="button" className={button} onClick={() => onCommand('/goal resume')}>{agy ? 'Start again' : 'Resume'}</button>}
-      {onCommand && <button type="button" className={button} onClick={() => setClearing(identity)}>Clear</button>}
+      {onCommand && goal.status !== 'active' && <button type="button" className={button} onClick={() => goal.status === 'complete' ? onCommand('/goal clear') : setClearing(identity)}>Clear</button>}
     </div>
     {(goal.status === 'blocked' || (goal.status === 'active' && update?.provider === 'claude-code')) && goal.last_check && <p className="mt-1 line-clamp-2 text-muted-foreground">{goal.status === 'active' ? `Not done yet: ${goal.last_check}` : goal.last_check}</p>}
     {work && goal.status !== 'complete' && <p className="mt-1 truncate text-muted-foreground" title={work}>{work}</p>}
-    <ConfirmationDialog isOpen={Boolean(onCommand) && clearing === identity} onClose={() => setClearing(null)}
+    <ConfirmationDialog isOpen={Boolean(onCommand) && goal.status !== 'active' && goal.status !== 'complete' && clearing === identity} onClose={() => setClearing(null)}
       onConfirm={() => { if (clearing === identity) { setClearing(null); onCommand?.('/goal clear') } }}
       title="Clear this goal?" message={`The agent stops working toward “${preview}”.`}
       confirmText="Clear goal" cancelText="Cancel" type="warning" />
