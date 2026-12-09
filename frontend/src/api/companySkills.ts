@@ -24,6 +24,7 @@ export type CompanySkillSummary = {
   updated_by_name?: string
   access?: CompanySkillAccess
   allowed_users?: string[]
+  allowed_teams?: string[]
 }
 
 export type CompanySkillPackage = CompanySkillSummary & {

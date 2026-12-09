@@ -6,7 +6,6 @@ import { useChatStore } from '../../stores/useChatStore'
 import { changeTeamWay, teamFailure, teamKit, teamRequest, type TeamKitItem, type TeamKitView, type TeamTarget } from './teamApi'
 import { TeamSetups, type TeamSetupList } from './TeamSetups'
 import { TeamCommands } from './TeamCommands'
-import { TeamSkills } from './TeamSkills'
 import { TeamSchedules } from './TeamSchedules'
 import { TeamThemes } from './TeamThemes'
 import { TID } from '../../testids'
@@ -127,7 +126,6 @@ export function TeamKit({ target, projectId, list, refreshKey, folder }: { targe
   const optional: [string, ReactNode][] = [
     ['Themes', <TeamThemes target={target} folder={folder} />],
     ['Schedules', <TeamSchedules target={target} folder={folder} />],
-    ['Shared skills', <TeamSkills target={target} projectId={projectId} folder={folder} />],
     ['Commands', <TeamCommands target={target} folder={folder} />],
   ]
   return <div data-testid={TID.TEAM_KIT} className="space-y-5 text-sm">
