@@ -51,7 +51,30 @@ export type SidebarPreviewTab = {
   group?: string | null
 }
 
-export type SidebarToolTab = SidebarTerminalTab | SidebarPreviewTab
+export const SIDEBAR_PAGE_KINDS = ['autopilot', 'team', 'deploys', 'workflows', 'dashboard', 'file'] as const
+export type SidebarPageKind = typeof SIDEBAR_PAGE_KINDS[number]
+
+export const SIDEBAR_PAGE_DEFAULT_TITLES: Record<SidebarPageKind, string> = {
+  autopilot: 'Autopilot',
+  team: 'Team',
+  deploys: 'Deploys',
+  workflows: 'Workflows',
+  dashboard: 'Dashboard',
+  file: 'File',
+}
+
+export type SidebarPagePin = {
+  id: string
+  projectId: string
+  kind: 'page'
+  page: SidebarPageKind
+  /** Optional target inside the page (workflow ID, dashboard/artifact path, file path, etc.). */
+  ref?: string
+  title: string
+  group?: string | null
+}
+
+export type SidebarToolTab = SidebarTerminalTab | SidebarPreviewTab | SidebarPagePin
 
 export type ActiveSidebarToolTab = {
   projectId: string
@@ -241,6 +264,21 @@ export function resizeLayoutSplit(node: TerminalSplitNode, splitId: string, size
   return changed ? { ...node, children } : node
 }
 
+function normalizePageRef(ref?: string): string | undefined {
+  if (typeof ref !== 'string') return undefined
+  const trimmed = ref.trim()
+  return trimmed ? trimmed : undefined
+}
+
+function isSidebarPageKind(value: unknown): value is SidebarPageKind {
+  return typeof value === 'string' && (SIDEBAR_PAGE_KINDS as readonly string[]).includes(value)
+}
+
+export function matchesPagePin(tab: SidebarToolTab, page: SidebarPageKind, ref?: string): tab is SidebarPagePin {
+  if (tab.kind !== 'page' || tab.page !== page) return false
+  return (tab.ref ?? '') === (normalizePageRef(ref) ?? '')
+}
+
 function normalizeLoadedTab(raw: unknown, projectId: string): SidebarToolTab | null {
   if (!raw || typeof raw !== 'object') return null
   const r = raw as Record<string, unknown>
@@ -326,12 +364,36 @@ function normalizeLoadedTab(raw: unknown, projectId: string): SidebarToolTab | n
     const viewport: SidebarPreviewViewport = r.viewport === 'desktop' || r.viewport === 'mobile' ? r.viewport : 'fit'
     return { id, projectId, kind: 'preview', title, mode, url, viewport, group }
   }
+  if (r.kind === 'page' && isSidebarPageKind(r.page)) {
+    const ref = normalizePageRef(typeof r.ref === 'string' ? r.ref : undefined)
+    return {
+      id,
+      projectId,
+      kind: 'page',
+      page: r.page,
+      ...(ref ? { ref } : {}),
+      title,
+      group,
+    }
+  }
   return null
 }
 
 function consolidateProjectTabs(tabs: SidebarToolTab[]): SidebarToolTab[] {
-  const terminals = tabs.filter((tab): tab is SidebarTerminalTab => tab.kind === 'terminal')
-  if (terminals.length <= 1) return tabs
+  // Dedupe page pins by (page, ref) while preserving first occurrence.
+  const seenPages = new Set<string>()
+  const dedupedPages: SidebarToolTab[] = []
+  for (const tab of tabs) {
+    if (tab.kind === 'page') {
+      const key = `${tab.page}:${tab.ref ?? ''}`
+      if (seenPages.has(key)) continue
+      seenPages.add(key)
+    }
+    dedupedPages.push(tab)
+  }
+
+  const terminals = dedupedPages.filter((tab): tab is SidebarTerminalTab => tab.kind === 'terminal')
+  if (terminals.length <= 1) return dedupedPages
   const first = terminals[0]
   const seenShells = new Set<number>()
   const mergedPages: SidebarTerminalPage[] = []
@@ -359,7 +421,7 @@ function consolidateProjectTabs(tabs: SidebarToolTab[]): SidebarToolTab[] {
   }
   let inserted = false
   const out: SidebarToolTab[] = []
-  for (const tab of tabs) {
+  for (const tab of dedupedPages) {
     if (tab.kind !== 'terminal') {
       out.push(tab)
     } else if (!inserted) {
@@ -493,6 +555,10 @@ type SidebarToolTabsState = {
   selectTerminalPage: (projectId: string, tabId: string, pageId: string) => void
   closeTerminalPage: (projectId: string, tabId: string, pageId: string) => number[]
   addPreviewTab: (projectId: string, opts?: { title?: string; url?: string; mode?: SidebarPreviewMode; viewport?: SidebarPreviewViewport; group?: string | null; open?: boolean }) => SidebarPreviewTab
+  addPagePin: (projectId: string, opts: { page: SidebarPageKind; ref?: string; title?: string; group?: string | null; open?: boolean }) => SidebarPagePin
+  unpinPage: (projectId: string, page: SidebarPageKind, ref?: string) => void
+  isPagePinned: (projectId: string, page: SidebarPageKind, ref?: string) => boolean
+  togglePagePin: (projectId: string, opts: { page: SidebarPageKind; ref?: string; title?: string; group?: string | null; open?: boolean }) => boolean
   openTab: (projectId: string, tabId: string) => void
   closeActive: () => void
   renameTab: (projectId: string, tabId: string, title: string) => void
@@ -723,6 +789,58 @@ export const useSidebarToolTabsStore = create<SidebarToolTabsState>((set, get) =
     return tab
   },
 
+  addPagePin: (projectId, opts) => {
+    get().syncScope()
+    const state = get()
+    const current = state.tabsByProject[projectId] ?? []
+    const ref = normalizePageRef(opts.ref)
+    const existing = current.find(tab => matchesPagePin(tab, opts.page, ref))
+    if (existing) {
+      if (opts.open) get().openTab(projectId, existing.id)
+      return existing
+    }
+    const title = opts.title?.trim() || SIDEBAR_PAGE_DEFAULT_TITLES[opts.page]
+    const tab: SidebarPagePin = {
+      id: `page-${opts.page}-${randomUUID().slice(0, 8)}`,
+      projectId,
+      kind: 'page',
+      page: opts.page,
+      ...(ref ? { ref } : {}),
+      title,
+      group: opts.group ?? null,
+    }
+    const nextMap = { ...state.tabsByProject, [projectId]: [...current, tab] }
+    writePersistedMap(state.scope, nextMap)
+    set({ tabsByProject: nextMap })
+    if (opts.open) get().openTab(projectId, tab.id)
+    return tab
+  },
+
+  unpinPage: (projectId, page, ref) => {
+    get().syncScope()
+    const state = get()
+    const current = state.tabsByProject[projectId]
+    if (!current) return
+    const existing = current.find(tab => matchesPagePin(tab, page, ref))
+    if (!existing) return
+    get().removeTab(projectId, existing.id)
+  },
+
+  isPagePinned: (projectId, page, ref) => {
+    const current = get().tabsByProject[projectId] ?? EMPTY_TABS
+    return current.some(tab => matchesPagePin(tab, page, ref))
+  },
+
+  togglePagePin: (projectId, opts) => {
+    get().syncScope()
+    if (get().isPagePinned(projectId, opts.page, opts.ref)) {
+      get().unpinPage(projectId, opts.page, opts.ref)
+      return false
+    }
+    get().addPagePin(projectId, opts)
+    return true
+  },
+
   openTab: (projectId, tabId) => {
     openAppProduct({ surface: 'work', id: projectId })
     closeTerminalConversation()
@@ -928,6 +1046,26 @@ if (typeof window !== 'undefined') {
 
 export function useProjectSidebarToolTabs(projectId: string | undefined): SidebarToolTab[] {
   return useSidebarToolTabsStore(state => (projectId ? state.tabsByProject[projectId] ?? EMPTY_TABS : EMPTY_TABS))
+}
+
+export function isPagePinned(projectId: string, page: SidebarPageKind, ref?: string): boolean {
+  return useSidebarToolTabsStore.getState().isPagePinned(projectId, page, ref)
+}
+
+export function togglePagePin(
+  projectId: string,
+  opts: { page: SidebarPageKind; ref?: string; title?: string; group?: string | null; open?: boolean },
+): boolean {
+  return useSidebarToolTabsStore.getState().togglePagePin(projectId, opts)
+}
+
+export function useIsPagePinned(projectId: string | undefined, page: SidebarPageKind, ref?: string): boolean {
+  return useSidebarToolTabsStore(state => {
+    if (!projectId) return false
+    const tabs = state.tabsByProject[projectId]
+    if (!tabs) return false
+    return tabs.some(tab => matchesPagePin(tab, page, ref))
+  })
 }
 
 export function shownSidebarToolTab(

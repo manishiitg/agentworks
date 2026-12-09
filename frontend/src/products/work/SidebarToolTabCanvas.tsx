@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
-import { Columns2, ExternalLink, Globe, Loader2, Maximize2, Monitor, MoreHorizontal, PanelRight, Plus, RefreshCw, Rows2, Smartphone, Terminal as TerminalIcon, X } from 'lucide-react'
+import { ArrowLeft, Columns2, ExternalLink, FileText, Globe, LayoutDashboard, ListChecks, Loader2, Maximize2, Monitor, MoreHorizontal, PanelRight, PinOff, Plus, RefreshCw, Rocket, Rows2, Smartphone, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
 import api from '../../services/api'
 import { isLocalPreviewWorkspace } from '../../components/workspace/previewEnvironment'
 import {
@@ -13,11 +13,18 @@ import {
   terminalTabPages,
   terminalTabPanes,
   useSidebarToolTabsStore,
+  type SidebarPageKind,
+  type SidebarPagePin,
   type SidebarPreviewMode,
   type SidebarPreviewTab,
   type SidebarPreviewViewport,
   type SidebarToolTab,
 } from './sidebarToolTabs'
+import {
+  sidebarPageUnavailableReason,
+  useSidebarPageRegistration,
+  type SidebarPageContext,
+} from './sidebarPageRegistry'
 
 type PinnedTerminalHeaderSlotsState = {
   statusEl: HTMLSpanElement | null
@@ -69,19 +76,37 @@ function liveViewportSize(vp: SidebarPreviewViewport): { width: number; height: 
   return undefined
 }
 
-/** Header shown in the main canvas top bar when a pinned left-menu Terminal or Browser Preview tab is active (#6512). */
+function pageHeaderIcon(page: SidebarPageKind) {
+  const cls = 'h-4 w-4 shrink-0 text-muted-foreground'
+  switch (page) {
+    case 'autopilot': return <ListChecks aria-hidden="true" className={cls} />
+    case 'team': return <Users aria-hidden="true" className={cls} />
+    case 'deploys': return <Rocket aria-hidden="true" className={cls} />
+    case 'workflows': return <Workflow aria-hidden="true" className={cls} />
+    case 'dashboard': return <LayoutDashboard aria-hidden="true" className={cls} />
+    case 'file': return <FileText aria-hidden="true" className={cls} />
+  }
+}
+
+/** Header shown in the main canvas top bar when a pinned left-menu Terminal, Browser Preview, or Page tab is active (#6512, #6619). */
 export function SidebarToolTabHeader({
   tab,
   showShell = true,
+  pageContext,
   onMoveToRightPane,
+  onUnpin,
   onClose,
 }: {
   tab: SidebarToolTab
   showShell?: boolean
+  pageContext?: SidebarPageContext
   onMoveToRightPane?: () => void
+  onUnpin?: () => void
   onClose: () => void
 }) {
   const isTerminal = tab.kind === 'terminal'
+  const isPage = tab.kind === 'page'
+  const pageRegistration = useSidebarPageRegistration(isPage ? tab.page : undefined)
   const pages = isTerminal ? terminalTabPages(tab) : []
   const currentPage = isTerminal ? activeTerminalPage(tab) : null
   const isSplit = isTerminal && terminalTabPanes(tab).length > 1
@@ -117,6 +142,47 @@ export function SidebarToolTabHeader({
       document.removeEventListener('keydown', onKey)
     }
   }, [overflowOpen])
+
+  if (isPage) {
+    if (pageRegistration?.renderHeader && pageContext) {
+      return <>{pageRegistration.renderHeader(pageContext)}</>
+    }
+    return (
+      <div
+        data-testid="sidebar-tool-tab-header"
+        className="flex min-w-0 flex-1 items-center gap-1.5 pr-1"
+      >
+        <button
+          type="button"
+          data-testid="sidebar-tool-tab-back"
+          onClick={onClose}
+          title="Back to chat (Esc)"
+          aria-label="Back to chat"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        </button>
+        <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-foreground">
+          {pageHeaderIcon(tab.page)}
+          <span className="truncate">{tab.title}</span>
+        </span>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {onUnpin && (
+            <button
+              type="button"
+              data-testid="sidebar-tool-tab-unpin"
+              onClick={onUnpin}
+              title="Unpin from left menu"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Unpin</span>
+            </button>
+          )}
+        </div>
+      </div>
+    )
+  }
 
   const headerBtn =
     'inline-flex h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
@@ -614,22 +680,130 @@ function SidebarPreviewCanvas({
 }
 
 /** Main-canvas host for a pinned left-menu Terminal or Browser Preview tab (#6512). */
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.isContentEditable) return true
+  const tag = target.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT'
+}
+
+function SidebarPinnedPageCanvas({
+  tab,
+  workspacePath,
+  chatTabId,
+  isShared,
+  developerToolsActive,
+  onBack,
+  onUnpin,
+}: {
+  tab: SidebarPagePin
+  workspacePath: string
+  chatTabId?: string
+  isShared: boolean
+  developerToolsActive: boolean
+  onBack: () => void
+  onUnpin: () => void
+}) {
+  const registration = useSidebarPageRegistration(tab.page)
+  const isLocal = isLocalPreviewWorkspace(workspacePath)
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (isInteractiveTarget(event.target)) return
+      if (document.querySelector('[role="dialog"], [role="menu"]')) return
+      event.preventDefault()
+      onBack()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onBack])
+
+  const unavailableReason = sidebarPageUnavailableReason(registration, {
+    projectId: tab.projectId,
+    workspacePath,
+    isLocal,
+    isShared,
+    developerToolsActive,
+    ref: tab.ref,
+  })
+
+  if (!registration || unavailableReason) {
+    const message = unavailableReason || 'This pinned page is not available in this view right now.'
+    return (
+      <div className="flex h-full min-h-0 flex-1 items-center justify-center p-6" data-testid="sidebar-page-unavailable">
+        <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-left shadow-sm">
+          <h3 className="text-sm font-semibold text-foreground">{tab.title}</h3>
+          <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{message}</p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onBack}
+              className="rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+            >
+              Back to chat
+            </button>
+            <button
+              type="button"
+              data-testid="sidebar-page-unavailable-unpin"
+              onClick={onUnpin}
+              className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+            >
+              <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Unpin</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const ctx: SidebarPageContext = {
+    tab,
+    projectId: tab.projectId,
+    workspacePath,
+    tabId: chatTabId,
+    isLocal,
+    isShared,
+    developerToolsActive,
+    onBack,
+    onUnpin,
+  }
+
+  return (
+    <div
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-auto bg-background"
+      data-testid={`sidebar-page-canvas-${tab.page}`}
+    >
+      {registration.render(ctx)}
+    </div>
+  )
+}
+
 export function SidebarToolTabCanvas({
   tab,
   workspacePath,
   chatTabId,
   showShell,
+  isShared = false,
+  developerToolsActive = true,
   onEnableDeveloperTools,
   onOpenBrowserSettings,
   onMoveToRightPane,
+  onBack,
+  onUnpin,
 }: {
   tab: SidebarToolTab
   workspacePath: string
   chatTabId?: string
   showShell: boolean
+  isShared?: boolean
+  developerToolsActive?: boolean
   onEnableDeveloperTools?: () => Promise<unknown>
   onOpenBrowserSettings?: () => void
   onMoveToRightPane?: () => void
+  onBack?: () => void
+  onUnpin?: () => void
 }) {
   const [enablingDev, setEnablingDev] = useState(false)
   const addTerminalPage = useSidebarToolTabsStore(state => state.addTerminalPage)
@@ -694,6 +868,20 @@ export function SidebarToolTabCanvas({
           />
         </div>
       </Suspense>
+    )
+  }
+
+  if (tab.kind === 'page') {
+    return (
+      <SidebarPinnedPageCanvas
+        tab={tab}
+        workspacePath={workspacePath}
+        chatTabId={chatTabId}
+        isShared={isShared}
+        developerToolsActive={developerToolsActive}
+        onBack={onBack ?? (() => useSidebarToolTabsStore.getState().closeActive())}
+        onUnpin={onUnpin ?? (() => useSidebarToolTabsStore.getState().removeTab(tab.projectId, tab.id))}
+      />
     )
   }
 
