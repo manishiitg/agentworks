@@ -914,7 +914,7 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
         onClose()
         return
       }
-      openProjectInPlace(item.connectionId, { surface: 'work', id: item.projectId })
+      openProjectInPlace(item.connectionId, { surface: 'work', id: item.projectId }, 'quick_switcher')
       onClose()
       return
     }

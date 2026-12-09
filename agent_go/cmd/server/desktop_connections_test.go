@@ -416,7 +416,7 @@ func TestDesktopInventorySkipsOwnOnlineCopy(t *testing.T) {
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.HasSuffix(r.URL.Path, "/api/workspaces") {
-			_, _ = io.WriteString(w, `{"workspaces":[{"id":"`+online+`","name":"My Crew"},{"id":"`+other+`","name":"Other Crew"}]}`)
+			_, _ = io.WriteString(w, `{"workspaces":[{"id":"`+online+`","name":"My Crew","team_live":{"people":[{"user_id":"project:team-online"}]}},{"id":"team-online","name":"My Crew online"},{"id":"`+other+`","name":"Other Crew"}]}`)
 			return
 		}
 		_, _ = io.WriteString(w, `{"workflows":[]}`)
@@ -450,10 +450,14 @@ func TestDesktopInventorySkipsOwnOnlineCopy(t *testing.T) {
 			t.Fatalf("online copy listed alongside own Mac Crew: %s", w.Body.String())
 		}
 	}
+	// #6751: the Team's online project says its chats are in the Mac Crew's list; an unrelated one does not.
 	found := false
 	for _, p := range got.Projects {
 		if p.ID == other {
-			found = true
+			found = p.ListedIn == ""
+		}
+		if p.ID == "team-online" && p.ListedIn != macLocal {
+			t.Fatalf("Team's online project listed_in=%q, want %q", p.ListedIn, macLocal)
 		}
 	}
 	if !found {

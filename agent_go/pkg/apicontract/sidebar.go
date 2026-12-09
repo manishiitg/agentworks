@@ -300,6 +300,9 @@ type DesktopProject struct {
 	Kind          SidebarProjectKind `json:"kind"`
 	Mode          SidebarProjectMode `json:"mode,omitempty"`
 	Role          string             `json:"role,omitempty"`
+	// ListedIn is this computer's project whose list already shows this project's chats (#6751): the left menu
+	// leaves the row out; the Projects page keeps it.
+	ListedIn string `json:"listed_in,omitempty"`
 }
 
 // DesktopInventoryResponse is the response of GET /api/desktop-connections/{id}/inventory.

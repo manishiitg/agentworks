@@ -32,7 +32,7 @@ export function useBots() {
 /** Open your own bot's project in place: a server project on its server (from a Mac, through that server's sign-in). */
 function openBotProject(projectId: string, server?: string) {
   const connection = remoteProjectConnection(projectId) ?? server ?? getRawActiveWorkspaceId()
-  openProjectInPlace(connection, { surface: 'work', id: projectId })
+  openProjectInPlace(connection, { surface: 'work', id: projectId }, 'bots')
 }
 
 /** On a Mac, bots grouped by the server they are on, in the order the servers come; on the website, one group. */

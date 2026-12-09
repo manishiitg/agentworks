@@ -29,6 +29,7 @@ export function collectSidebarMenuProjects<T extends MenuProject>({
   inventory,
   selectedWorkProjectId,
   captureMode = false,
+  includeListedElsewhere = false,
 }: {
   activeConnectionId: string
   activeProjects: readonly T[]
@@ -36,6 +37,8 @@ export function collectSidebarMenuProjects<T extends MenuProject>({
   inventory: Record<string, DesktopInventory>
   selectedWorkProjectId: string | null | undefined
   captureMode?: boolean
+  /** The Projects page keeps a project whose chats another project already lists (listed_in); the menu leaves it out. */
+  includeListedElsewhere?: boolean
 }): Array<T & { connection: DesktopConnection }> {
   // The window's own list also carries a server project opened in place; that network's own list has the same ID, so
   // it is listed there, not here. This Mac's projects are never dropped (a stale in-place note must not hide them).
@@ -55,7 +58,7 @@ export function collectSidebarMenuProjects<T extends MenuProject>({
       .filter(project => {
         if (project.kind !== 'crew') return false
         const open = isOpenSidebarProject(project, activeConnectionId, selectedWorkProjectId)
-        return captureMode ? open : (isSidebarMenuListed(project) || open)
+        return captureMode ? open : (open || (isSidebarMenuListed(project) && (includeListedElsewhere || !project.listed_in)))
       }))
     .sort((a, b) =>
       a.name.localeCompare(b.name)

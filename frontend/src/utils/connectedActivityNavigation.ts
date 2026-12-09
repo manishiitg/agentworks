@@ -10,7 +10,7 @@ export async function openConnectedActivity(connection: string, sessionId: strin
   // A Crew's chat on another server opens in place (#3383): its project, then that chat once its list arrives.
   if (crewProjectId) {
     const identity = captureChatIdentity()
-    openProjectInPlace(connection, { surface: 'work', id: crewProjectId })
+    openProjectInPlace(connection, { surface: 'work', id: crewProjectId }, 'activity')
     try { await selectSessionTab(sessionId, identity) }
     catch (cause) { if (isChatIdentityCurrent(identity)) useChatStore.getState().addToast(cause instanceof Error ? cause.message : 'Could not open this activity. Try again.', 'error') }
     return

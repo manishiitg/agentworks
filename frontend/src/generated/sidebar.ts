@@ -115,6 +115,7 @@ export interface DesktopProject {
   icon?: string;
   id: string;
   kind: SidebarProjectKind;
+  listed_in?: string;
   mode?: SidebarProjectMode;
   name: string;
   owned_by_caller?: boolean;

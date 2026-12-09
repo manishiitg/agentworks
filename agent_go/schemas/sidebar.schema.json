@@ -146,6 +146,9 @@
         "kind": {
           "$ref": "#/$defs/SidebarProjectKind"
         },
+        "listed_in": {
+          "type": "string"
+        },
         "mode": {
           "$ref": "#/$defs/SidebarProjectMode"
         },

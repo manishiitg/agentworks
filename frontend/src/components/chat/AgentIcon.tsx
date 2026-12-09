@@ -1,5 +1,5 @@
 import { LoadingIndicator } from '../ui/LoadingIndicator'
-import { Clock, Cloud, Users } from 'lucide-react'
+import { Clock, Cloud, Server, Users } from 'lucide-react'
 import type { AgentMenuState } from './agentMenuState'
 import type { TeamTabPresence, TeamTabSetup } from '../../products/work/teamApi'
 
@@ -39,7 +39,7 @@ export function AgentPlaceMark({ place, label }: { place?: 'mac' | 'server' | 's
         aria-label={`Runs on ${machine}`}
         className="inline-flex max-w-20 shrink-0 items-center gap-0.5 rounded bg-muted px-1 py-0.5 text-[10px] font-normal leading-none text-muted-foreground"
       >
-        <span aria-hidden="true">⌂</span>
+        <Server aria-hidden="true" className="h-2.5 w-2.5 shrink-0" />
         {label?.trim() && <span className="truncate">{label.trim()}</span>}
       </span>
     )

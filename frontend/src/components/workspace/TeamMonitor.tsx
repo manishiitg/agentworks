@@ -74,7 +74,7 @@ export function openCrewTeam(connectionId: string, crewId: string) {
   useCompanyPageStore.getState().setOpen(false)
   // A Crew on another server opens in place too (#3383, #4331), with its Team panel.
   if (connectionId === getRawActiveWorkspaceId()) openSidebarProject('crew', crewId)
-  else openProjectInPlace(connectionId, { surface: 'work', id: crewId })
+  else openProjectInPlace(connectionId, { surface: 'work', id: crewId }, 'team_monitor')
   openCrewAccess(crewId, '', 'team', 'agents')
 }
 
@@ -181,7 +181,7 @@ export function TeamMonitor() {
   }
   if(watchKey)queueTeammateAgent({projectId:targetProjectId,key:watchKey,owner:row.owner_id})
   if(isLocal)openSidebarProject('crew',targetProjectId)
-  else openProjectInPlace(row.connectionId,{surface:'work',id:targetProjectId})
+  else openProjectInPlace(row.connectionId,{surface:'work',id:targetProjectId},'team_monitor')
  }
  const answerPairReq=async(entry:{key:string;team:MonitorTeam;req:TeamPairRequest},action:'approve'|'approve_everyone'|'decline')=>{
   if(answeringPairReqKeys.has(entry.key))return
