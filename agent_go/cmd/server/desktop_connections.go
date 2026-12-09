@@ -86,9 +86,10 @@ type desktopConnection struct {
 	Kind   string            `json:"kind,omitempty"` // "" / "server" (online) or "ssh" (personal Linux SSH machine)
 	SSH    *desktopSSHConfig `json:"ssh,omitempty"`
 	// Runtime-only tunnel state returned on GET; never persisted in the sealed file.
-	SSHState string   `json:"ssh_state,omitempty"`
-	SSHError string   `json:"ssh_error,omitempty"`
-	User     UserInfo `json:"user"`
+	SSHState string            `json:"ssh_state,omitempty"`
+	SSHError string            `json:"ssh_error,omitempty"`
+	Sandbox  *sshSandboxStatus `json:"sandbox,omitempty"`
+	User     UserInfo          `json:"user"`
 	Token    string   `json:"token,omitempty"` // Only in the encrypted file, never in a response.
 	// DeviceToken connects this Mac to the server as the person's computer (desktop_this_mac.go). Encrypted file only.
 	DeviceToken string `json:"device_token,omitempty"`
@@ -447,6 +448,7 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 			if strings.TrimSpace(records[i].Name) == "" {
 				records[i].Name = sanitizeSSHDisplayName(records[i].SSH.Target, records[i].SSH.Target)
 			}
+			logSSHSandboxState(records[i].ID, records[i].Sandbox)
 			continue
 		}
 		// Every screen names a server the same way, as the Servers page does (owner, 10 Nov: the menu showed two

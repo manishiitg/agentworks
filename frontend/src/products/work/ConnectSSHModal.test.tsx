@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   startSSHAuthSession: vi.fn(),
   startSSHBootstrap: vi.fn(),
   getSSHBootstrapJob: vi.fn(),
+  recheckSSHSandbox: vi.fn(),
 }))
 
 vi.mock('../../services/desktopConnections', () => ({
@@ -25,7 +26,11 @@ vi.mock('../../services/llm-config-api', async importOriginal => ({
   ...(await importOriginal<typeof import('../../services/llm-config-api')>()),
   default: { getProviderManifest: manifest },
 }))
-vi.mock('../../stores/useConnectedWorkStore', () => ({ useConnectedWorkStore: { getState: () => ({ refresh: vi.fn() }) } }))
+vi.mock('../../stores/useConnectedWorkStore', () => {
+  const store = (selector?: (s: { connections: unknown[] }) => unknown) => selector ? selector({ connections: [] }) : { connections: [] }
+  store.getState = () => ({ refresh: vi.fn() })
+  return { useConnectedWorkStore: store }
+})
 vi.mock('../../components/ui/ModalPortal', () => ({ default: ({ children }: { children: unknown }) => children }))
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -142,6 +147,82 @@ describe('Connect SSH machine (#6304)', () => {
       button(host, 'Cursor')
       button(host, 'Antigravity')
       button(host, 'Muse')
+    } finally { await done() }
+  })
+
+  it('shows the sudo note on Step 1 (Pick) only, renders Reduced sandbox with Re-check, and upgrades to Full sandbox (#6557)', async () => {
+    api.listSSHHosts.mockResolvedValue({ hosts: [], ssh_available: true })
+    api.probeSSHHost.mockResolvedValue({ status: 'ready', uid: 1000, user: 'dev', go_arch: 'amd64', service_mgr: 'systemd', is_root: false, socket_exists: false, installed: false })
+    const step = (status: string) => [{ id: 'tunnel', label: 'Open SSH tunnel & connect', status }]
+    const fixCmd = "printf 'abi <abi/4.0>,\\n' | sudo tee /etc/apparmor.d/agentworks-ssh-userns-dev >/dev/null"
+    const connection = {
+      id: 'conn-sb',
+      name: 'devbox',
+      kind: 'ssh',
+      ssh: { target: 'dev@box.example.com' },
+      sandbox: { level: 'reduced', reason: 'no_passwordless_sudo', fix_command: fixCmd },
+    }
+    api.startSSHBootstrap.mockResolvedValue({ job_id: 'job-sb', status: 'running', steps: step('running') })
+    api.getSSHBootstrapJob.mockResolvedValue({ job_id: 'job-sb', status: 'done', steps: step('done'), connection })
+    api.recheckSSHSandbox
+      .mockResolvedValueOnce({ connection_id: 'conn-sb', sandbox: { level: 'reduced', reason: 'no_passwordless_sudo', fix_command: fixCmd } })
+      .mockResolvedValueOnce({ connection_id: 'conn-sb', sandbox: { level: 'full', reason: 'present' } })
+    manifest.mockResolvedValue({ provider_order: ['claude-code'], providers: [{ id: 'claude-code', display_name: 'Claude Code', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: true, auth_configured: true }] })
+
+    const { host, done } = await open()
+    try {
+      // Step 1 (Pick) shows the sudo hint.
+      expect(host.querySelector('[data-testid="ssh-sudo-hint"]')?.textContent).toContain('Better security with sudo')
+      await act(async () => { button(host, 'Check machine').click() })
+      // Step 2 (Review) does NOT repeat the sudo hint (owner decision, 9 Dec).
+      expect(host.querySelector('[data-testid="ssh-sudo-hint"]')).toBeNull()
+
+      await act(async () => { button(host, 'Set up').click() })
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 800)) })
+
+      const card = host.querySelector('[data-testid="ssh-sandbox-step"]')
+      expect(card?.textContent).toContain('Reduced sandbox')
+      expect(card?.textContent).toContain('File limits only')
+      expect(card?.textContent).toContain(fixCmd)
+
+      // First Re-check: still reduced.
+      await act(async () => { button(host, 'Re-check').click() })
+      expect(api.recheckSSHSandbox).toHaveBeenCalledWith('conn-sb')
+      expect(card?.textContent).toContain('Still reduced')
+
+      // Second Re-check: upgraded to full sandbox.
+      await act(async () => { button(host, 'Re-check').click() })
+      expect(card?.textContent).toContain('Full sandbox')
+      expect(card?.textContent).toContain('Commands + files')
+      expect(card?.textContent).not.toContain(fixCmd)
+    } finally { await done() }
+  })
+
+  it('shows Full sandbox after setup when the backend reports level=full (#6557)', async () => {
+    api.listSSHHosts.mockResolvedValue({ hosts: [], ssh_available: true })
+    api.probeSSHHost.mockResolvedValue({ status: 'ready', uid: 1000, user: 'ops', go_arch: 'amd64', service_mgr: 'systemd', is_root: false, socket_exists: false, installed: false })
+    const step = (status: string) => [{ id: 'tunnel', label: 'Open SSH tunnel & connect', status }]
+    const connection = {
+      id: 'conn-full',
+      name: 'gpu-box',
+      kind: 'ssh',
+      ssh: { target: 'ops@gpu.example.com' },
+      sandbox: { level: 'full', reason: 'installed' },
+    }
+    api.startSSHBootstrap.mockResolvedValue({ job_id: 'job-full', status: 'running', steps: step('running') })
+    api.getSSHBootstrapJob.mockResolvedValue({ job_id: 'job-full', status: 'done', steps: step('done'), connection })
+    manifest.mockResolvedValue({ provider_order: ['claude-code'], providers: [{ id: 'claude-code', display_name: 'Claude Code', integration_kind: 'coding_agent', kind: 'local_cli', runtime_available: true, auth_configured: true }] })
+
+    const { host, done } = await open()
+    try {
+      await act(async () => { button(host, 'Check machine').click() })
+      await act(async () => { button(host, 'Set up').click() })
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 800)) })
+
+      const card = host.querySelector('[data-testid="ssh-sandbox-step"]')
+      expect(card?.textContent).toContain('Full sandbox')
+      expect(card?.textContent).toContain('Commands + files')
+      expect(card?.textContent).not.toContain('Re-check')
     } finally { await done() }
   })
 })

@@ -124,6 +124,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/desktop-connections/ssh/trust-host", api.handleSSHTrustHost).Methods("POST")
 	apiRouter.HandleFunc("/desktop-connections/ssh/connections/{id}/key", api.handleSSHConnectionKey).Methods("POST")
 	apiRouter.HandleFunc("/desktop-connections/ssh/connections/{id}/server-sign-in", api.handleSSHServerSignInStart).Methods("POST")
+	apiRouter.HandleFunc("/desktop-connections/ssh/connections/{id}/sandbox-recheck", api.handleSSHSandboxRecheck).Methods("POST")
 	apiRouter.HandleFunc("/desktop-connections/sign-in/{state}", api.handleDesktopSignInStatus).Methods("GET")
 	apiRouter.HandleFunc("/desktop-connections/sign-in/{state}/complete", api.handleDesktopSignInComplete).Methods("POST")
 	apiRouter.HandleFunc("/desktop-connections/{connection}/inventory", api.handleDesktopConnectionInventory).Methods("GET")
