@@ -57,12 +57,12 @@ func TestCompanySkillsHTTPAndExternalTool(t *testing.T) {
 		t.Fatalf("expected 403 for sam GET restricted skill, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// Priya updates access to include sam via PUT /api/company-skills/{slug}/access.
-	aclBody, _ := json.Marshal(map[string]any{"access": "users", "allowed_users": []string{"sam"}})
+	// Priya updates access to include sam by email via PUT /api/company-skills/{slug}/access (resolved to user ID).
+	aclBody, _ := json.Marshal(map[string]any{"access": "users", "allowed_users": []string{"sam@example.com"}})
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodPut, "/api/company-skills/standup-summary/access", bytes.NewReader(aclBody)), "priya"))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("priya update access status=%d body=%s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"sam"`) {
+		t.Fatalf("priya update access by email status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodGet, "/api/company-skills/standup-summary", nil), "sam"))

@@ -1,13 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { CheckCircle2, Copy, FileCode2, FileText, FolderUp, Lock, Search, ShieldAlert, Trash2, Users } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { CheckCircle2, Copy, FileCode2, FileText, Lock, MessageSquare, Search, Trash2 } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Input } from '../../../components/ui/Input'
 import ConfirmationDialog from '../../../components/ui/ConfirmationDialog'
 import {
   companySkillsApi,
-  type CompanyDirectoryUser,
-  type CompanySkillAccess,
-  type CompanySkillFile,
   type CompanySkillPackage,
   type CompanySkillsListResponse,
   type CompanySkillSummary,
@@ -19,6 +16,21 @@ const SCRIPT_EXTENSIONS = new Set([
   '.py', '.sh', '.bash', '.zsh', '.js', '.mjs', '.cjs', '.ts',
   '.rb', '.pl', '.php', '.ps1', '.bat', '.cmd', '.lua', '.go',
 ])
+
+const AGENT_PROMPTS = [
+  {
+    label: 'Publish a skill',
+    prompt: 'Publish my release-notes skill from this project to Company Skills',
+  },
+  {
+    label: 'Assign specific users',
+    prompt: 'Restrict release-notes in Company Skills to teammate@example.com',
+  },
+  {
+    label: 'Push a new version',
+    prompt: 'Update release-notes in Company Skills from this project',
+  },
+]
 
 function isScriptPath(relPath: string): boolean {
   const lower = relPath.toLowerCase()
@@ -46,70 +58,10 @@ function formatUpdatedAt(iso: string): string {
   return new Date(ts).toLocaleDateString()
 }
 
-function normalizeSlug(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = ''
-  const chunk = 0x8000
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk))
-  }
-  return btoa(binary)
-}
-
-function decodeTextIfUTF8(bytes: Uint8Array): string | null {
-  try {
-    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-    for (let i = 0; i < text.length; i++) {
-      const code = text.charCodeAt(i)
-      if (code < 32 && code !== 9 && code !== 10 && code !== 13) return null
-    }
-    return text
-  } catch {
-    return null
-  }
-}
-
-async function readFolderSelection(fileList: FileList): Promise<{ slug: string; files: CompanySkillFile[] }> {
-  const entries = Array.from(fileList)
-  let rootName = ''
-  const raw: Array<{ rel: string; file: File }> = []
-  for (const file of entries) {
-    const webkitRel = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name
-    const parts = webkitRel.replace(/\\/g, '/').split('/').filter(Boolean)
-    if (parts.length > 1) {
-      if (!rootName) rootName = parts[0]
-      const rel = parts.slice(1).join('/')
-      if (rel.split('/').some(seg => seg.startsWith('.'))) continue
-      raw.push({ rel, file })
-    } else if (parts.length === 1 && !parts[0].startsWith('.')) {
-      raw.push({ rel: parts[0], file })
-    }
-  }
-  raw.sort((a, b) => a.rel.localeCompare(b.rel))
-  const files: CompanySkillFile[] = []
-  for (const item of raw) {
-    const buf = new Uint8Array(await item.file.arrayBuffer())
-    const text = decodeTextIfUTF8(buf)
-    if (text !== null) {
-      files.push({ path: item.rel, content: text })
-    } else {
-      files.push({ path: item.rel, content_base64: bytesToBase64(buf) })
-    }
-  }
-  return { slug: normalizeSlug(rootName), files }
-}
-
 /**
- * Company › Skills (#6534): standalone company-wide skill registry, decoupled from Brain knowledge.
- * Any teammate can browse, inspect, copy install sources, and publish instruction-only skill folders;
- * skills containing scripts require an administrator (enforced by the server).
+ * Company › Skills (#6534, #6596, #6626): standalone company skill directory, separate from Brain.
+ * Skills are authored, versioned, and access-controlled from any chat agent (`company_skills`);
+ * this tab lets people browse accessible skills, inspect files, see publisher/access, and copy install sources.
  */
 export function CompanySkillsPanel() {
   const currentUserId = useAuthStore(state => state.user?.id || '')
@@ -118,33 +70,19 @@ export function CompanySkillsPanel() {
   const [query, setQuery] = useState('')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
+  const [showGuide, setShowGuide] = useState(false)
   const [openSlug, setOpenSlug] = useState<string | null>(null)
   const [packages, setPackages] = useState<Record<string, CompanySkillPackage>>({})
-  const [directoryUsers, setDirectoryUsers] = useState<CompanyDirectoryUser[]>([])
-  const [publishAccess, setPublishAccess] = useState<CompanySkillAccess>('company')
-  const [publishAllowedUsers, setPublishAllowedUsers] = useState<string[]>([])
-  const [editingAccessSlug, setEditingAccessSlug] = useState<string | null>(null)
-  const [editAccess, setEditAccess] = useState<CompanySkillAccess>('company')
-  const [editAllowedUsers, setEditAllowedUsers] = useState<string[]>([])
-  const [savingAccess, setSavingAccess] = useState(false)
   const [loadingSlug, setLoadingSlug] = useState<string | null>(null)
   const [selectedFileBySlug, setSelectedFileBySlug] = useState<Record<string, string>>({})
-  const [adding, setAdding] = useState(false)
-  const [addTab, setAddTab] = useState<'folder' | 'write'>('folder')
-  const [folderSlug, setFolderSlug] = useState('')
-  const [folderFiles, setFolderFiles] = useState<CompanySkillFile[]>([])
-  const [writeName, setWriteName] = useState('')
-  const [writeDesc, setWriteDesc] = useState('')
-  const [writeBody, setWriteBody] = useState('# Instructions\n\nDescribe when and how agents should use this skill.\n')
-  const [publishing, setPublishing] = useState(false)
   const [removing, setRemoving] = useState<string | null>(null)
   const [removingBusy, setRemovingBusy] = useState(false)
-  const folderInputRef = useRef<HTMLInputElement>(null)
 
   const load = useCallback(async () => {
+    setLoadError('')
     try {
-      setData(await companySkillsApi.list())
-      setLoadError('')
+      const resp = await companySkillsApi.list()
+      setData(resp)
     } catch (cause) {
       setLoadError(errorText(cause, 'Could not load company skills.'))
     }
@@ -154,21 +92,7 @@ export function CompanySkillsPanel() {
     void load()
   }, [load])
 
-  const ensureDirectoryLoaded = useCallback(async () => {
-    if (directoryUsers.length > 0) return
-    try {
-      const users = await companySkillsApi.listDirectoryUsers()
-      setDirectoryUsers(users)
-    } catch {
-      // Directory lookup is best-effort; fallback shows raw IDs if unavailable.
-    }
-  }, [directoryUsers.length])
-
-  useEffect(() => {
-    if (adding || editingAccessSlug) {
-      void ensureDirectoryLoaded()
-    }
-  }, [adding, editingAccessSlug, ensureDirectoryLoaded])
+  const canPublishScripts = data?.can_publish_scripts === true
 
   const inspectSkill = async (slug: string) => {
     if (openSlug === slug) {
@@ -182,140 +106,20 @@ export function CompanySkillsPanel() {
     try {
       const pkg = await companySkillsApi.get(slug)
       setPackages(prev => ({ ...prev, [slug]: pkg }))
-      setSelectedFileBySlug(prev => ({
-        ...prev,
-        [slug]: pkg.files.find(f => f.path === 'SKILL.md')?.path ?? pkg.files[0]?.path ?? '',
-      }))
+      setSelectedFileBySlug(prev => ({ ...prev, [slug]: pkg.files[0]?.path || 'SKILL.md' }))
     } catch (cause) {
-      setError(errorText(cause, `Could not load ${slug}.`))
+      setError(errorText(cause, `Could not read ${slug}.`))
     } finally {
       setLoadingSlug(null)
     }
   }
 
-  const copyInstall = (slug: string) => {
-    const source = `company:${slug}`
-    if (navigator.clipboard) {
-      void navigator.clipboard.writeText(source).catch(() => {})
-    }
+  const copyText = (text: string, confirmation: string) => {
     setError('')
-    setNotice(`Copied ${source}. Ask any agent: "Install company skill ${source}".`)
-  }
-
-  const onFolderSelected = async (event: ChangeEvent<HTMLInputElement>) => {
-    const list = event.target.files
-    if (!list || list.length === 0) return
-    setError('')
-    try {
-      const parsed = await readFolderSelection(list)
-      setFolderFiles(parsed.files)
-      if (parsed.slug) setFolderSlug(parsed.slug)
-    } catch (cause) {
-      setError(errorText(cause, 'Could not read the selected folder.'))
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).catch(() => undefined)
     }
-    event.target.value = ''
-  }
-
-  const folderHasSkillMD = folderFiles.some(f => f.path === 'SKILL.md')
-  const folderHasScripts = folderFiles.some(f => isScriptPath(f.path))
-  const canPublishScripts = data?.can_publish_scripts === true
-
-  const submitPublish = async () => {
-    setError('')
-    setNotice('')
-    let payload: {
-      slug?: string
-      files: CompanySkillFile[]
-      access: CompanySkillAccess
-      allowed_users?: string[]
-    }
-    if (addTab === 'folder') {
-      if (folderFiles.length === 0) {
-        setError('Choose a skill folder that contains a SKILL.md file.')
-        return
-      }
-      if (!folderHasSkillMD) {
-        setError('The selected folder must include SKILL.md at its top level.')
-        return
-      }
-      payload = {
-        slug: normalizeSlug(folderSlug) || undefined,
-        files: folderFiles,
-        access: publishAccess,
-        allowed_users: publishAccess === 'users' ? publishAllowedUsers : undefined,
-      }
-    } else {
-      const name = writeName.trim()
-      const slug = normalizeSlug(name)
-      if (!slug) {
-        setError('Enter a skill name (letters, digits, or hyphens).')
-        return
-      }
-      const desc = writeDesc.trim()
-      const md = `---\nname: ${slug}\ndescription: ${desc || name}\n---\n\n${writeBody.trim()}\n`
-      payload = {
-        slug,
-        files: [{ path: 'SKILL.md', content: md }],
-        access: publishAccess,
-        allowed_users: publishAccess === 'users' ? publishAllowedUsers : undefined,
-      }
-    }
-
-    setPublishing(true)
-    try {
-      const saved = await companySkillsApi.publish(payload)
-      setAdding(false)
-      setFolderFiles([])
-      setFolderSlug('')
-      setWriteName('')
-      setWriteDesc('')
-      setPublishAccess('company')
-      setPublishAllowedUsers([])
-      setPackages(prev => {
-        const next = { ...prev }
-        delete next[saved.slug]
-        return next
-      })
-      await load()
-      setNotice(
-        saved.access === 'users'
-          ? `Published company:${saved.slug} for ${saved.allowed_users?.length || 0} selected people (+ author & admins).`
-          : `Published company:${saved.slug}. Everyone at the company can now install it into any project.`,
-      )
-    } catch (cause) {
-      setError(errorText(cause, 'Could not publish the company skill.'))
-    } finally {
-      setPublishing(false)
-    }
-  }
-
-  const startEditAccess = (skill: CompanySkillSummary) => {
-    setEditingAccessSlug(skill.slug)
-    setEditAccess(skill.access === 'users' ? 'users' : 'company')
-    setEditAllowedUsers(skill.allowed_users ? [...skill.allowed_users] : [])
-    setError('')
-    setNotice('')
-  }
-
-  const saveAccess = async (slug: string) => {
-    setSavingAccess(true)
-    setError('')
-    setNotice('')
-    try {
-      const updated = await companySkillsApi.updateAccess(slug, editAccess, editAllowedUsers)
-      setEditingAccessSlug(null)
-      setPackages(prev => (prev[slug] ? { ...prev, [slug]: { ...prev[slug], ...updated } } : prev))
-      await load()
-      setNotice(
-        updated.access === 'users'
-          ? `Updated access for ${slug}: visible to ${updated.allowed_users?.length || 0} selected people (+ author & admins).`
-          : `Updated access for ${slug}: visible to everyone at the company.`,
-      )
-    } catch (cause) {
-      setError(errorText(cause, `Could not update access for ${slug}.`))
-    } finally {
-      setSavingAccess(false)
-    }
+    setNotice(confirmation)
   }
 
   const confirmRemove = async () => {
@@ -363,206 +167,69 @@ export function CompanySkillsPanel() {
       )}
       <div className="flex flex-wrap items-center gap-2">
         <h2 className="flex-1 text-base font-semibold">Skills</h2>
-        {data?.can_publish !== false && (
-          <Button
-            size="sm"
-            variant={adding ? 'outline' : 'default'}
-            onClick={() => {
-              setAdding(!adding)
-              setError('')
-            }}
-          >
-            {adding ? 'Done' : 'Add skill'}
-          </Button>
-        )}
+        <Button size="sm" variant={showGuide ? 'outline' : 'default'} onClick={() => setShowGuide(!showGuide)}>
+          <MessageSquare aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
+          {showGuide ? 'Hide instructions' : 'How to publish via chat'}
+        </Button>
       </div>
       <p className="mb-4 mt-1 text-sm text-muted-foreground">
-        Reusable skill folders anyone at the company can install into their projects — separate from Brain notes.
+        Shared skill folders you can install into any project from <strong>Project → Skills → Company</strong> — installed copies auto-update when new versions are published.
       </p>
 
       {loadError && (
         <p role="alert" className="mb-4 text-xs text-destructive">
           {loadError}{' '}
           <button type="button" className="underline" onClick={() => void load()}>
-            Try again
+            Retry
           </button>
         </p>
       )}
       {error && (
-        <p role="alert" className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+        <p role="alert" className="mb-4 text-xs text-destructive">
           {error}
         </p>
       )}
 
-      {adding && (
-        <div className="mb-5 rounded-lg border border-primary/50 bg-card p-4">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">Share a company skill</h3>
-            <div className="inline-flex rounded-md bg-muted p-0.5 text-xs">
-              <button
-                type="button"
-                onClick={() => { setAddTab('folder'); setError('') }}
-                className={`rounded px-2.5 py-1 font-medium ${addTab === 'folder' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}
+      {(showGuide || (data && skills.length === 0)) && (
+        <div
+          data-testid="company-skills-agent-guide"
+          className="mb-5 rounded-lg border border-border bg-card p-4"
+        >
+          <p className="text-sm font-medium">Publish, update, and assign skills from any chat</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Company Skills are managed directly by your agents using the <code className="rounded bg-muted px-1 py-0.5 text-[11px]">company_skills</code> tool. Ask any chat agent in a project where your skill lives:
+          </p>
+          <div className="mt-3 space-y-2">
+            {AGENT_PROMPTS.map(item => (
+              <div
+                key={item.label}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2"
               >
-                Upload folder
-              </button>
-              <button
-                type="button"
-                onClick={() => { setAddTab('write'); setError('') }}
-                className={`rounded px-2.5 py-1 font-medium ${addTab === 'write' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground'}`}
-              >
-                Write SKILL.md
-              </button>
-            </div>
-          </div>
-
-          {addTab === 'folder' ? (
-            <div className="space-y-3">
-              <input
-                ref={folderInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                data-testid="company-skill-folder-input"
-                {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
-                onChange={event => void onFolderSelected(event)}
-              />
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border bg-muted/30 p-4">
-                <div className="min-w-0">
-                  <p className="text-xs font-medium">Select a skill folder (SKILL.md + references/, scripts/, assets/)</p>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    Hidden files (like .DS_Store) are skipped automatically.
-                  </p>
+                <div className="min-w-0 flex-1">
+                  <p className="text-[11px] font-medium text-muted-foreground">{item.label}</p>
+                  <p className="mt-0.5 font-mono text-xs text-foreground">“{item.prompt}”</p>
                 </div>
-                <Button size="sm" variant="outline" onClick={() => folderInputRef.current?.click()}>
-                  <FolderUp aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
-                  Choose folder
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => copyText(item.prompt, `Copied prompt for "${item.label}". Paste it into any project chat.`)}
+                >
+                  <Copy aria-hidden="true" className="mr-1.5 h-3 w-3" />
+                  Copy
                 </Button>
               </div>
-
-              {folderFiles.length > 0 && (
-                <>
-                  <div>
-                    <label htmlFor="company-skill-folder-slug" className="mb-1 block text-[11px] font-medium text-muted-foreground">
-                      Skill slug (optional, defaults to SKILL.md name)
-                    </label>
-                    <Input
-                      id="company-skill-folder-slug"
-                      value={folderSlug}
-                      onChange={event => setFolderSlug(event.target.value)}
-                      placeholder="e.g. release-notes"
-                    />
-                  </div>
-                  <div className="rounded-md border border-border bg-background p-2.5 text-xs">
-                    <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Files ready to publish · {folderFiles.length}
-                    </p>
-                    <ul className="max-h-36 space-y-1 overflow-y-auto font-mono text-[11px]">
-                      {folderFiles.map(file => (
-                        <li key={file.path} className="flex items-center justify-between gap-2">
-                          <span className="truncate">{file.path}</span>
-                          {isScriptPath(file.path) && (
-                            <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-sans text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                              script
-                            </span>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                  {!folderHasSkillMD && (
-                    <p className="text-xs text-destructive">Missing SKILL.md at the top level of the folder.</p>
-                  )}
-                  {folderHasScripts && !canPublishScripts && (
-                    <p className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                      <ShieldAlert aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      <span>
-                        Skills with scripts run in teammates’ workspaces, so only an administrator can publish them. Ask an admin to publish this folder, or remove the script files to share instructions only.
-                      </span>
-                    </p>
-                  )}
-                </>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div>
-                <label htmlFor="company-skill-name" className="mb-1 block text-[11px] font-medium text-muted-foreground">
-                  Skill name
-                </label>
-                <Input
-                  id="company-skill-name"
-                  value={writeName}
-                  onChange={event => setWriteName(event.target.value)}
-                  placeholder="e.g. weekly-digest"
-                />
-              </div>
-              <div>
-                <label htmlFor="company-skill-desc" className="mb-1 block text-[11px] font-medium text-muted-foreground">
-                  Short description
-                </label>
-                <Input
-                  id="company-skill-desc"
-                  value={writeDesc}
-                  onChange={event => setWriteDesc(event.target.value)}
-                  placeholder="What this skill helps an agent do"
-                />
-              </div>
-              <div>
-                <label htmlFor="company-skill-body" className="mb-1 block text-[11px] font-medium text-muted-foreground">
-                  Instructions (SKILL.md body)
-                </label>
-                <textarea
-                  id="company-skill-body"
-                  rows={5}
-                  value={writeBody}
-                  onChange={event => setWriteBody(event.target.value)}
-                  className="w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-xs focus:outline-none focus:ring-2 focus:ring-ring"
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="mt-4 rounded-md border border-border bg-muted/20 p-3">
-            <p className="mb-2 text-[11px] font-medium text-muted-foreground">Who can see &amp; install this skill</p>
-            <AccessControlPicker
-              access={publishAccess}
-              allowedUsers={publishAllowedUsers}
-              directoryUsers={directoryUsers}
-              onChangeAccess={setPublishAccess}
-              onToggleUser={uid =>
-                setPublishAllowedUsers(prev => (prev.includes(uid) ? prev.filter(id => id !== uid) : [...prev, uid]))
-              }
-            />
+            ))}
           </div>
-
-          <div className="mt-4 flex justify-end gap-2">
-            <Button size="sm" variant="outline" onClick={() => setAdding(false)} disabled={publishing}>
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => void submitPublish()}
-              disabled={publishing || (addTab === 'folder' && (!folderHasSkillMD || (folderHasScripts && !canPublishScripts)))}
-            >
-              {publishing ? 'Publishing…' : 'Publish skill'}
-            </Button>
-          </div>
+          <p className="mt-3 text-[11px] text-muted-foreground">
+            Text-only skills can be published by any signed-in teammate (updates and access changes require the original publisher or an admin). Skills containing scripts require an admin.
+          </p>
         </div>
       )}
 
       {!data && !loadError && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
 
-      {data && skills.length === 0 && !adding && (
-        <div className="rounded-lg border border-dashed border-border p-6 text-center">
-          <p className="text-sm font-medium">No company skills yet</p>
-          <p className="mb-3 mt-1 text-xs text-muted-foreground">
-            Upload a skill folder once so every teammate and agent can install it into any project — even when Brain is off.
-          </p>
-          <Button size="sm" onClick={() => setAdding(true)}>
-            Add skill
-          </Button>
-        </div>
+      {data && skills.length === 0 && (
+        <p className="text-xs text-muted-foreground">No company skills have been published yet.</p>
       )}
 
       {data && skills.length > 0 && (
@@ -572,7 +239,7 @@ export function CompanySkillsPanel() {
             <Input
               aria-label="Search company skills"
               className="pl-8"
-              placeholder="Search company skills"
+              placeholder="Search company skills or publishers"
               value={query}
               onChange={event => setQuery(event.target.value)}
             />
@@ -585,7 +252,7 @@ export function CompanySkillsPanel() {
           ) : (
             filtered.map(skill => {
               const ownerId = skill.published_by || skill.updated_by
-              const canManage = canPublishScripts || (!skill.has_scripts && ownerId === effectiveUserId)
+              const canDelete = canPublishScripts || (!skill.has_scripts && ownerId === effectiveUserId)
               return (
                 <CompanySkillRow
                   key={skill.slug}
@@ -594,23 +261,15 @@ export function CompanySkillsPanel() {
                   loading={loadingSlug === skill.slug}
                   pkg={packages[skill.slug]}
                   selectedFile={selectedFileBySlug[skill.slug] || 'SKILL.md'}
-                  canDelete={canManage}
-                  canEditAccess={canManage}
-                  editingAccess={editingAccessSlug === skill.slug}
-                  editAccess={editAccess}
-                  editAllowedUsers={editAllowedUsers}
-                  savingAccess={savingAccess}
-                  directoryUsers={directoryUsers}
-                  onStartEditAccess={() => startEditAccess(skill)}
-                  onCancelEditAccess={() => setEditingAccessSlug(null)}
-                  onChangeEditAccess={setEditAccess}
-                  onToggleEditUser={uid =>
-                    setEditAllowedUsers(prev => (prev.includes(uid) ? prev.filter(id => id !== uid) : [...prev, uid]))
-                  }
-                  onSaveAccess={() => void saveAccess(skill.slug)}
+                  canDelete={canDelete}
                   onInspect={() => void inspectSkill(skill.slug)}
                   onSelectFile={path => setSelectedFileBySlug(prev => ({ ...prev, [skill.slug]: path }))}
-                  onCopyInstall={() => copyInstall(skill.slug)}
+                  onCopyInstall={() =>
+                    copyText(
+                      `company:${skill.slug}`,
+                      `Copied company:${skill.slug} — install from Project → Skills → Company or ask your agent to install it.`,
+                    )
+                  }
                   onRemove={() => setRemoving(skill.slug)}
                 />
               )
@@ -627,82 +286,9 @@ export function CompanySkillsPanel() {
         loadingText="Removing…"
         title={`Remove ${removing ?? ''} from Company Skills?`}
         confirmText="Remove"
-        message="It stops showing in Company Skills. Projects that already installed a copy keep working."
+        message="It stops showing in Company Skills. Projects that already installed a copy keep working, with auto-updates paused."
       />
     </section>
-  )
-}
-
-function AccessControlPicker({
-  access,
-  allowedUsers,
-  directoryUsers,
-  onChangeAccess,
-  onToggleUser,
-}: {
-  access: CompanySkillAccess
-  allowedUsers: string[]
-  directoryUsers: CompanyDirectoryUser[]
-  onChangeAccess: (next: CompanySkillAccess) => void
-  onToggleUser: (userId: string) => void
-}) {
-  return (
-    <div className="space-y-2.5">
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onClick={() => onChangeAccess('company')}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
-            access === 'company'
-              ? 'border-primary bg-primary/10 text-foreground'
-              : 'border-border bg-background text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <Users aria-hidden="true" className="h-3.5 w-3.5" />
-          Everyone at company
-        </button>
-        <button
-          type="button"
-          onClick={() => onChangeAccess('users')}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
-            access === 'users'
-              ? 'border-primary bg-primary/10 text-foreground'
-              : 'border-border bg-background text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <Lock aria-hidden="true" className="h-3.5 w-3.5" />
-          Specific people
-        </button>
-      </div>
-      {access === 'users' && (
-        <div>
-          {directoryUsers.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">No company directory users loaded yet (admins and author always have access).</p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {directoryUsers.map(user => {
-                const selected = allowedUsers.includes(user.id)
-                return (
-                  <button
-                    key={user.id}
-                    type="button"
-                    onClick={() => onToggleUser(user.id)}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                      selected
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'border-border bg-background text-foreground hover:bg-muted'
-                    }`}
-                  >
-                    {selected ? '✓ ' : ''}
-                    {user.username || user.email || user.id}
-                  </button>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
   )
 }
 
@@ -713,17 +299,6 @@ function CompanySkillRow({
   pkg,
   selectedFile,
   canDelete,
-  canEditAccess,
-  editingAccess,
-  editAccess,
-  editAllowedUsers,
-  savingAccess,
-  directoryUsers,
-  onStartEditAccess,
-  onCancelEditAccess,
-  onChangeEditAccess,
-  onToggleEditUser,
-  onSaveAccess,
   onInspect,
   onSelectFile,
   onCopyInstall,
@@ -735,17 +310,6 @@ function CompanySkillRow({
   pkg?: CompanySkillPackage
   selectedFile: string
   canDelete: boolean
-  canEditAccess: boolean
-  editingAccess: boolean
-  editAccess: CompanySkillAccess
-  editAllowedUsers: string[]
-  savingAccess: boolean
-  directoryUsers: CompanyDirectoryUser[]
-  onStartEditAccess: () => void
-  onCancelEditAccess: () => void
-  onChangeEditAccess: (next: CompanySkillAccess) => void
-  onToggleEditUser: (userId: string) => void
-  onSaveAccess: () => void
   onInspect: () => void
   onSelectFile: (path: string) => void
   onCopyInstall: () => void
@@ -814,42 +378,12 @@ function CompanySkillRow({
 
       {open && (
         <div className="border-t border-border bg-muted/20 p-3.5">
-          <div className="mb-3 rounded-md border border-border bg-background p-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs">
-                <span className="font-medium">Access: </span>
-                <span className="text-muted-foreground">
-                  {isRestricted
-                    ? `Specific people (${allowedCount} selected + author & admins)`
-                    : 'Everyone at the company can browse, install, and receive auto-updates.'}
-                </span>
-              </div>
-              {canEditAccess && !editingAccess && (
-                <Button size="sm" variant="outline" onClick={onStartEditAccess}>
-                  Edit access
-                </Button>
-              )}
-            </div>
-            {editingAccess && (
-              <div className="mt-2.5 border-t border-border pt-2.5">
-                <AccessControlPicker
-                  access={editAccess}
-                  allowedUsers={editAllowedUsers}
-                  directoryUsers={directoryUsers}
-                  onChangeAccess={onChangeEditAccess}
-                  onToggleUser={onToggleEditUser}
-                />
-                <div className="mt-2.5 flex justify-end gap-2">
-                  <Button size="sm" variant="outline" onClick={onCancelEditAccess} disabled={savingAccess}>
-                    Cancel
-                  </Button>
-                  <Button size="sm" onClick={onSaveAccess} disabled={savingAccess}>
-                    {savingAccess ? 'Saving…' : 'Save access'}
-                  </Button>
-                </div>
-              </div>
-            )}
-          </div>
+          <p className="mb-3 rounded-md border border-border bg-background px-3 py-2 text-xs text-muted-foreground">
+            <strong className="font-medium text-foreground">Access: </strong>
+            {isRestricted
+              ? `Specific people (${allowedCount} selected + author & admins). Ask any chat agent to update access or push a new version.`
+              : 'Everyone at the company. Ask any chat agent to restrict access or push a new version.'}
+          </p>
           {loading && !pkg ? (
             <p role="status" className="text-xs text-muted-foreground">Loading skill files…</p>
           ) : pkg ? (
