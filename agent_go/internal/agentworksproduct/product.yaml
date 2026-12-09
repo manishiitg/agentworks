@@ -373,6 +373,7 @@ chat:
       - manage_triggers
       - manage_project
       - manage_crew_chats
+      - hand_off
       - query_database
       - manage_messaging
       - manage_condition_triggers

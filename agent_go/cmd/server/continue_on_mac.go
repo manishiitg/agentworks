@@ -75,6 +75,7 @@ type continueToMacPayload struct {
 	Branches          []continueToMacBranch     `json:"branches"`
 	Files             []continueToMacFile       `json:"files"`
 	Messages          []llmtypes.MessageContent `json:"messages,omitempty"`
+	Running           bool                      `json:"running,omitempty"`
 	Stopped           bool                      `json:"stopped,omitempty"`
 	WorktreeNeeded    bool                      `json:"worktree_needed,omitempty"`
 	WrittenFiles      []string                  `json:"written_files,omitempty"`
@@ -229,6 +230,7 @@ func (api *StreamingAPI) handleContinueToMac(w http.ResponseWriter, r *http.Requ
 		Note:              note,
 		Branches:          branches,
 		Files:             files,
+		Running:           api.sessionStartedBy(record.SessionID, claims.UserID),
 		Stopped:           meta != nil && meta.StoppedAt != "",
 	}
 	if r.Method == http.MethodPost {

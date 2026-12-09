@@ -38,7 +38,7 @@ import { ImportedChatNotice, isRecentImportChat } from './chat/ImportedChatNotic
 import { ComposerPendingPrompt } from './chat/ComposerPendingPrompt'
 import { extractLastStepStats } from '../utils/mobileCompanion'
 import { openReviewPicker } from '../utils/secondOpinionReview'
-import { ContinueOnMacCard, ContinueOnlinePlanCard } from './chat/ContinueOnline'
+import { ContinueOnMacCard, ContinueOnlinePlanCard, HandOffCard } from './chat/ContinueOnline'
 import { currentTurnActivity } from '../utils/turnStart'
 import { codingAgentQuestionCards, questionsOfThisTurn, takesTypedAnswer, typedAnswers, withClosedQuestions, type CodingAgentQuestionAnswerHandler } from '../utils/codingAgentQuestions'
 import { StepInspectionTabs } from './chat/StepInspectionTabs'
@@ -3829,7 +3829,12 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       {/* Continue online (#4520 v3): the Mac agent's plan, moved from here. The card belongs to the chat session that
           proposed it; the Mac's backend answers with nothing for every other chat. */}
       {!hideInput && !observingOwnerTab && activeSessionId && activeTab?.metadata?.agentProfileProjectId && activeTab.metadata.agentProfileChatLocation !== 'mac' && (
-        <ContinueOnlinePlanCard key={`${activeTab.tabId}:${activeSessionId}`} project={activeTab.metadata.agentProfileProjectId} chatKey={activeSessionId} tabId={activeTab.tabId} streaming={activeTabIsStreaming} />
+        <>
+          <ContinueOnlinePlanCard key={`${activeTab.tabId}:${activeSessionId}`} project={activeTab.metadata.agentProfileProjectId} chatKey={activeSessionId} tabId={activeTab.tabId} streaming={activeTabIsStreaming} />
+          {!activeTab.metadata.agentProfileOnlineProject && (
+            <HandOffCard key={`handoff:${activeTab.tabId}:${activeSessionId}`} project={activeTab.metadata.agentProfileProjectId} chatKey={activeSessionId} streaming={activeTabIsStreaming} />
+          )}
+        </>
       )}
       {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileProjectId && activeTab.metadata.agentProfileOnlineProject && activeTab.metadata.agentProfileConversationKey && (
         <ContinueOnMacCard

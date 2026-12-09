@@ -216,3 +216,44 @@ func TestContinueOnMacCheckoutAndDirtyWorktree(t *testing.T) {
 		t.Fatalf("written = %v, want only from-online/notes/summary.md", written)
 	}
 }
+
+// Hand off a task (#6721 v4, part 3): requires a git repository with an origin remote (empty folder returns none),
+// detects default branch and dirty count, and persists hand-off records in private storage.
+func TestHandOffDiscoverReposAndStore(t *testing.T) {
+	empty := t.TempDir()
+	if repos := handOffDiscoverRepos(empty); len(repos) != 0 {
+		t.Fatalf("empty folder repos = %+v, want none", repos)
+	}
+	root := t.TempDir()
+	repoDir := filepath.Join(root, "shop-app")
+	if err := os.MkdirAll(repoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) {
+		if _, err := continueOnlineGitErr(repoDir, 30*time.Second, args...); err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+	}
+	git("init", "-q", "-b", "main")
+	git("config", "user.email", "owner@example.com")
+	git("config", "user.name", "Owner")
+	git("remote", "add", "origin", "https://example.com/org/shop-app.git")
+	if err := os.WriteFile(filepath.Join(repoDir, "a.txt"), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git("add", ".")
+	git("commit", "-q", "-m", "init")
+	if err := os.WriteFile(filepath.Join(repoDir, "dirty.txt"), []byte("wip\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repos := handOffDiscoverRepos(root)
+	if len(repos) != 1 || repos[0].Name != "shop-app" || repos[0].DefaultBranch != "main" || repos[0].DirtyCount != 1 {
+		t.Fatalf("repos = %+v, want 1 shop-app on main with 1 dirty file", repos)
+	}
+	priv := t.TempDir()
+	saveHandOffRecords(priv, []handOffRecord{{ID: "h1", Title: "Flaky tests", Status: "working"}})
+	got := loadHandOffRecords(priv)
+	if len(got) != 1 || got[0].ID != "h1" || got[0].Status != "working" {
+		t.Fatalf("loaded handoffs = %+v, want h1", got)
+	}
+}
