@@ -240,6 +240,9 @@
         "last_message_at": {
           "type": "string"
         },
+        "machine_name": {
+          "type": "string"
+        },
         "model_id": {
           "type": "string"
         },
@@ -248,6 +251,9 @@
         },
         "on_your_mac": {
           "type": "boolean"
+        },
+        "online_project": {
+          "$ref": "#/$defs/SidebarOnlineProject"
         },
         "pinned": {
           "type": "boolean"
@@ -374,6 +380,22 @@
           "type": "boolean"
         }
       },
+      "type": "object"
+    },
+    "SidebarOnlineProject": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
       "type": "object"
     },
     "SidebarProfileID": {

@@ -589,7 +589,7 @@ func (api *StreamingAPI) macAgentRows(ctx context.Context, claims *UserClaims, p
 	}
 	// The owner decides which agents to share, the default one included (owner, 3 Nov). A purpose is optional.
 	rows := []macAgentRow{{Tab: macDefaultTab, Name: defaultAgentName(main.Name, false), Examples: main.Examples, Purpose: strings.TrimSpace(main.Purpose)}}
-	for _, tab := range tabs {
+	for _, tab := range append(tabs, api.crewMachineRows(ctx, claims.UserID, project)...) {
 		if _, id, ok := strings.Cut(tab.ConversationKey, codeChatSideMarker); ok {
 			rows = append(rows, macAgentRow{Tab: id, Name: tab.Name, Purpose: tab.Purpose, Examples: tab.Examples})
 		}

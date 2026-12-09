@@ -584,8 +584,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       inTeam: mine && inTeamFor(tab.metadata?.agentProfileConversationKey, isDefault),
       teamShare: mine ? teamShareFor(tab.metadata?.agentProfileConversationKey, isDefault) : undefined,
       shortcut: index < 5 ? index + 1 : undefined, tabId: tab.tabId, name: tabLabel(tab), isDefault,
-      place: tab.metadata?.agentProfileOnlineProject?.kind === 'ssh' ? 'ssh' : tab.metadata?.agentProfileOnlineProject ? 'server' : chat?.chat_location === 'mac' ? 'mac' : undefined,
-      placeLabel: tab.metadata?.agentProfileOnlineProject?.kind === 'ssh' ? tab.metadata.agentProfileOnlineProject.machineName : undefined,
+      place: tab.metadata?.agentProfileOnlineProject?.kind === 'ssh' || chat?.machine_name ? 'ssh' : tab.metadata?.agentProfileOnlineProject ? 'server' : chat?.chat_location === 'mac' ? 'mac' : undefined,
+      placeLabel: tab.metadata?.agentProfileOnlineProject?.kind === 'ssh' ? tab.metadata.agentProfileOnlineProject.machineName : chat?.machine_name,
       ownerId: mine ? undefined : tabOwnerId(tab), owner: mine ? undefined : personName(tabOwnerId(tab)),
       // A teammate's agent with a private chat can be asked, not added to your groups (owner, 28 Nov).
       messageOnly: !mine && teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, false, false)?.chat_share === 'agent' || undefined,

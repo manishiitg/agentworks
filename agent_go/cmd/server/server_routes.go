@@ -107,6 +107,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	log.Printf("[TEAM_ONLINE] event=retired_path_disabled path=member_server_shadow_tabs reason=member_mac_pairs")
 	apiRouter.HandleFunc("/crew-sync-capabilities", handleCrewSyncCapabilities).Methods("GET")
 	apiRouter.HandleFunc("/client-events", handleClientEvent).Methods("POST")
+	apiRouter.HandleFunc("/crew-machine-chat", api.handleCrewMachineChat).Methods("POST")
 	apiRouter.HandleFunc("/crew-sync/{project}", api.handleCrewSync).Methods("GET", "POST")
 	apiRouter.HandleFunc("/work/mac-downloads", api.handleMacDownloadsAccess).Methods("GET", "PUT")
 	loadMacDownloadsAccess()

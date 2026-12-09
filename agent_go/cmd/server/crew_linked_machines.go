@@ -743,6 +743,7 @@ func appendLinkedMachineProjects(ctx context.Context, userID, sourceWorkspace st
 					MachineName:         machineName,
 					RemoteWorkspacePath: p.WorkspacePath,
 					Folder:              p.Folder,
+					TeamTabPrefix:       crewMachineTabPrefix(res.conn.ID, p.ID),
 					CanLinkBack:         true,
 				}
 				if cfg, isSaved := savedSSH[key]; isSaved {
@@ -782,6 +783,7 @@ func appendLinkedMachineProjects(ctx context.Context, userID, sourceWorkspace st
 				MachineOffline:      true,
 				RemoteWorkspacePath: m.Workspace,
 				Folder:              m.Folder,
+				TeamTabPrefix:       crewMachineTabPrefix(m.ConnectionID, m.ProjectID),
 				CanLinkBack:         true,
 				LinkedBack:          m.LinkedBack,
 				AgentMode:           "all",

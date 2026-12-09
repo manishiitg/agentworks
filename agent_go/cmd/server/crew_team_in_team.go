@@ -45,6 +45,9 @@ func (t crewTeam) agentInTeam(person, key string) bool {
 	if _, onMac := t.memberMac(person); onMac {
 		return false
 	}
+	if _, tab, ok := strings.Cut(key, codeChatSideMarker); crewMachineTab(key) || ok && crewMachineTab(tab) {
+		return false // a chat on a linked SSH machine is Only me until shared
+	}
 	if _, project := crewTeamMemberProjectID(person); project {
 		return false // an online project's agent is Only me until shared
 	}

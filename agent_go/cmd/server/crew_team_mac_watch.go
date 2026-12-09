@@ -40,6 +40,7 @@ type crewMacTeamTab struct {
 	Position       int    // sidebar/tab order on the Mac
 	Pinned         *bool  // nil defaults to true (older snapshots); false = archived on the Mac
 	ForkedFrom     string // parent tab id on the Mac ("main" or side tab id)
+	MachineName    string `json:",omitempty"` // the linked SSH machine it runs on, through this Mac
 	Worker         bool   // Worker mode on under ForkedFrom on the Mac (#5823)
 	OnlyMe         bool   // a member's agent they keep to themselves: only they see it
 }
@@ -416,6 +417,7 @@ func readPersonMacTabsNow(ctx context.Context, person, project, pair string, wit
 				Pinned:                 &pinned,
 				ForkedFrom:             parentTab,
 				Worker:                 row.Worker && parentTab != "",
+				MachineName:            crewMacTabName(row.MachineName),
 			})
 		}
 	}
@@ -585,7 +587,7 @@ func crewMacTabRow(project string, tab crewMacTeamTab) AgentProfileSideChat {
 		id = "mac-" + sanitizeUserIDForPath(tab.Person) + "-" + id // one key per person's agent
 	}
 	return AgentProfileSideChat{ConversationKey: project + codeChatSideMarker + id, ConversationID: tab.ConversationID, SessionID: crewChatSessionID(project, tab.ConversationID),
-		ChatLocation: "mac", Name: tab.Name, Pinned: true, TabOwnerID: tab.Person, TabOwnerName: crewOwnerDisplayName(tab.Person)}
+		ChatLocation: "mac", MachineName: tab.MachineName, Name: tab.Name, Pinned: true, TabOwnerID: tab.Person, TabOwnerName: crewOwnerDisplayName(tab.Person)}
 }
 
 // crewMacTeamMember is the caller as a joined member (not the owner) of this Mac Crew's Team, with its owner.
@@ -701,6 +703,11 @@ func (api *StreamingAPI) routeCrewMemberMacTabs(w http.ResponseWriter, r *http.R
 	}
 	for _, row := range crewTeamMacMemberTabs(r.Context(), project, caller) {
 		add(row)
+	}
+	if onMac {
+		for _, row := range api.ownOnlineProjectTabs(r, project, caller) {
+			add(row)
+		}
 	}
 	writeAgentProfileJSON(w, http.StatusOK, out)
 	return true
