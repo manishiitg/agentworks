@@ -131,7 +131,7 @@ export function GoogleSetupGuide({ app, redirectURI }: { app?: SignInApp; redire
       <p>In <b className="text-foreground">Google Auth Platform → Branding</b>, click <b className="text-foreground">Get started</b>, name the app (for example AgentWorks) and pick a support email. Under <b className="text-foreground">Audience</b>, choose <b className="text-foreground">Internal</b>. <Ext href="https://console.cloud.google.com/auth/branding">Open Google Auth Platform</Ext></p>
       <Gotcha><b>Internal</b> lets only your company’s Google Workspace accounts sign in, with no Google review. <b>External</b> needs every person added under <b>Audience → Test users</b> until Google verifies the app, or they see “Access blocked”.</Gotcha>
     </Step>
-    <Step n={4} title={`Add the ${scopes.length} permissions under Data access`}>
+    <Step n={4} title={scopes.length ? `Add the ${scopes.length} permissions under Data access` : 'Add the permissions under Data access'}>
       <p>In <b className="text-foreground">Data access → Add or remove scopes</b>, paste them under <b className="text-foreground">Manually add scopes</b>, click <b className="text-foreground">Add to table</b>, then <b className="text-foreground">Update</b> and <b className="text-foreground">Save</b>.</p>
       <ScopeGroups groups={groupScopes(scopes, GOOGLE_GROUPS, googleShort)} short={googleShort}/>
       {scopes.length > 0 && <CopyBox label="all Google permissions" text={scopes.join(',\n')} shown={`${scopes.length} permissions, full addresses`}/>}
@@ -168,7 +168,7 @@ export function SlackSetupGuide({ app, redirectURI }: { app?: SignInApp; redirec
       <p>In <b className="text-foreground">OAuth &amp; Permissions → Redirect URLs</b>, add:</p>
       <CopyBox label="Slack redirect URL" text={redirectURI}/>
     </Step>
-    <Step n={3} title={`Add the ${scopes.length} User Token Scopes`}>
+    <Step n={3} title={scopes.length ? `Add the ${scopes.length} User Token Scopes` : 'Add the User Token Scopes'}>
       <p>Still in <b className="text-foreground">OAuth &amp; Permissions</b>, add these under <b className="text-foreground">User Token Scopes</b>, not Bot Token Scopes: people act as themselves.</p>
       <ScopeGroups groups={groupScopes(scopes, SLACK_GROUPS)} short={s => s}/>
       {scopes.length > 0 && <CopyBox label="all Slack scopes" text={scopes.join('\n')} shown={`${scopes.length} scopes, one per line`}/>}
