@@ -699,3 +699,39 @@ export function query({ options }) {
   assert.match(result.sdk_failure.stderr_tail, /fatal: cannot start \[redacted\]/);
   assert.equal(raw.includes('secret prompt'), false);
 });
+
+// After an app restart a resumed session closed a killed background task and sent its own empty result before taking
+// the prompt; the bridge took it as the answer and the turn failed with "no text output" (SDK 0.3.339, seen live).
+test('a resumed session result sent before the prompt is not the turn answer; the shadowed canUseTool warning is quiet', { timeout: 5000 }, async t => {
+  const folder = mkdtempSync(join(tmpdir(), 'sdk-resume-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  writeFileSync(join(folder, 'sdk.mjs'), `
+export function query({ prompt }) {
+  process.emitWarning('canUseTool will not be invoked', { code: 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED' });
+  const iterator = (async function* () {
+    yield { type: 'system', subtype: 'task_notification', task_id: 'bg1', status: 'stopped', reason: 'unfinished_at_resume' };
+    yield { type: 'result', subtype: 'success', is_error: false, result: '', num_turns: 0 };
+    const next = await prompt.next();
+    yield { type: 'user', uuid: next.value.uuid, message: next.value.message };
+    yield { type: 'assistant', message: { content: [{ type: 'text', text: 'back' }] } };
+    yield { type: 'result', subtype: 'success', is_error: false, result: 'back', num_turns: 1, user_message_uuids: [next.value.uuid] };
+  })();
+  iterator.close = () => {};
+  return iterator;
+}`);
+  const child = spawn(process.execPath, [join(__dirname, 'claude_sdk_bridge.cjs'), join(folder, 'sdk.mjs'), 'unused'], { stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, AGENTWORKS_CLI_LAUNCH: '' } });
+  t.after(() => child.kill());
+  let raw = '', stderr = '';
+  child.stdout.on('data', value => raw += value);
+  child.stderr.on('data', value => stderr += value);
+  const finished = new Promise(resolve => child.once('exit', resolve));
+  child.stdin.write(JSON.stringify({ type: 'prompt', text: '[App restarted] Continue' }) + '\n');
+  await finished;
+  const results = raw.split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(event => event.type === 'result');
+  assert.equal(results.length, 2);
+  assert.equal(results[0].sdk_parked_turn, true);
+  assert.equal(results[0].sdk_dropped_reason, 'before_prompt');
+  assert.equal(results[1].result, 'back');
+  assert.equal(results[1].sdk_parked_turn, undefined);
+  assert.equal(stderr.includes('CAN_USE_TOOL_SHADOWED'), false);
+});
