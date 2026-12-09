@@ -83,7 +83,7 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
   const header = (setUp: boolean) => <div className="flex flex-wrap items-start gap-3.5 border-b border-border pb-4">
     <span aria-hidden="true" className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border ${setUp ? 'border-primary/40 bg-primary/15 text-primary' : 'border-border bg-muted text-muted-foreground'}`}><ShieldCheck className="h-5 w-5" /></span>
     <div className="min-w-0 flex-1">
-      <h3 className="flex flex-wrap items-center gap-2 text-lg font-semibold tracking-tight">Deploys
+      <h3 className="flex flex-wrap items-center gap-2 text-lg font-semibold tracking-tight">Ship it
         {setUp ? <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400">Applies to everyone in {view.team.name || 'this Team'}</span>
           : <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[10.5px] font-semibold text-muted-foreground">Not set up</span>}
       </h3>
@@ -103,7 +103,7 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
       { done: Boolean(deployAgent), title: 'Deploy agent', text: deployAgent ? `${deployAgent} is always on.` : 'An always-on agent that checks changes, deploys them and reports server status.', button: 'Set up with my agent', prompt: `Help me set up an always-on online agent in this Team that checks teammates' changes against TEAM_INSTRUCTIONS.md, deploys them, asks the right person before anything needs a go, and after each deploy saves ${statusDir}/<server id>.json in the Team's shared folder as ${STATUS_FORMAT}.`, asked: 'Asked your agent to help set up a deploy agent.' },
       { done: false, title: 'Publish the release process', text: files.text ? 'The saved page could not be read. Your agent rewrites it in the right format.' : 'Your agent turns the rules into the pipeline, checks and servers.', button: 'Write with my agent', prompt: writePrompt(path, statusDir), asked: 'Asked your agent to write the release process.', primary: true },
     ]
-    return <section aria-label="Deploys" className="space-y-4 text-sm">
+    return <section aria-label="Ship it" className="space-y-4 text-sm">
       {header(false)}
       <ol className="rounded-xl border border-dashed border-border px-4">{rows.map((row, index) => <li key={row.title} className="flex items-center gap-3 border-t border-border py-3 first:border-t-0">
         <span aria-hidden="true" className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold ${row.done ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-primary/15 text-primary'}`}>{row.done ? '✓' : index + 1}</span>
@@ -117,7 +117,7 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
   const checks = process.checks ?? []
   const servers = process.servers ?? []
   const sectionTitle = (title: string) => <h4 className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{title}<span className="h-px flex-1 bg-border" /></h4>
-  return <section aria-label="Deploys" className="space-y-5 text-sm">
+  return <section aria-label="Ship it" className="space-y-5 text-sm">
     {header(true)}
     {line && <p role="status" className="text-xs text-muted-foreground">{line}</p>}
     {stages.length > 0 && <div className="space-y-2.5">

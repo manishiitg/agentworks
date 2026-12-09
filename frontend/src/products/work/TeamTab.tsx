@@ -183,11 +183,11 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   const requested = team.on && section?.project === projectId ? section.tab : team.on ? 'today' : 'people'
   // Team tabs (owner, 8 Dec, approved `team-tabs-naming-mockup` v2): what a Team uses every day as three tabs (Catch up,
   // Always-on agents, Get set up); Live as a "● N working" pill and People, Agents and Files as small links on the right,
-  // opened when something needs changing. Instructions and Deploys are main tabs (owner, 9 Dec): Deploys (was Release
+  // opened when something needs changing. Instructions and Ship it (was Deploys, renamed 9 Dec) are main tabs (owner, 9 Dec): Deploys (was Release
   // process) lives in Team only, not in the project menu; Team instructions moved out of Get set up into their own tab.
   const tabs: CrewTeamSection[] = ['today', 'online', 'setups', 'instructions', 'deploys']
   const sideLinks: CrewTeamSection[] = ['people', 'agents', 'sync']
-  const tabLabel: Record<CrewTeamSection, string> = { today: 'Catch up', online: 'Always-on agents', setups: 'Get set up', live: 'Live', people: 'People', agents: 'Agents', sync: 'Files', instructions: 'Instructions', deploys: 'Deploys' }
+  const tabLabel: Record<CrewTeamSection, string> = { today: 'Catch up', online: 'Always-on agents', setups: 'Get set up', live: 'Live', people: 'People', agents: 'Agents', sync: 'Files', instructions: 'Instructions', deploys: 'Ship it' }
   const liveWorkingCount = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
   const selected = requested
   if (team.on) wentOnline.delete(projectId)
