@@ -1,5 +1,3 @@
-import { LinkHealthPill } from './LinkHealthNote'
-import type { TeamLinkHealth } from '../../generated/team'
 import { ArrowLeft, Sparkles } from 'lucide-react'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { AskToPairButton } from './PairButton'
@@ -38,7 +36,6 @@ export function useTeammateChatIdentity(tabId?:string|null) {
   // The chat backup (#3577): the agent's ID for its server copy, and whether that copy may be read (Live chat, synced).
   agentId:agent?.id,readable:!!reach?.chat_readable||Boolean(agent?.can_pair_write),project:tab?.metadata?.agentProfileProjectId,
   workContext:reach?.work_context||agent?.work_context,
-  link:reach?.link,
   overlaps:reach?.overlaps||agent?.overlaps,
   teamState:team,
   // Your own In-team agents in this Team, ranked with ready + used + idle + most-recently-active first
@@ -122,7 +119,7 @@ export function TeammateComposerActions({identity}:{identity:TeammateChatIdentit
  return <AskToPairButton compact target={identity.ask.target} agentId={identity.agentId} ownerName={identity.person} request={identity.pairRequest}/>
 }
 
-export function TeammateAgentIdentity({identity,mode}:{identity:{link?:TeamLinkHealth;name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext};mode:TeammateChatMode}) {
+export function TeammateAgentIdentity({identity,mode}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext};mode:TeammateChatMode}) {
  const {name,purpose,person,place,online,working,avatar,connection,workContext}=identity
  const state=working?'Working':online===true?'Online':online===false?'Offline':''
  const whereLabel=place==='the server'?'the server':person
@@ -132,7 +129,7 @@ export function TeammateAgentIdentity({identity,mode}:{identity:{link?:TeamLinkH
    <span className="flex min-w-0 items-center gap-1.5">
     <span className="shrink-0 font-semibold text-foreground">{name}</span>
     <span className="min-w-0 truncate text-xs text-muted-foreground" title={place}>{whereLabel}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}</span>
-    <ModeChip mode={mode}/><LinkHealthPill link={identity.link}/><ModeIntro/>
+    <ModeChip mode={mode}/><ModeIntro/>
    </span>
    {(purpose||workContext)&&<span className="flex min-w-0 items-center gap-1.5">
     {workContext&&<WorkContextChip workContext={workContext} interactive/>}

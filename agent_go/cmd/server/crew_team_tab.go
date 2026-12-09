@@ -29,8 +29,7 @@ type crewTeamTabAgent = apicontract.TeamTabAgent
 type crewTeamTabSync = apicontract.TeamTabSync
 
 type crewTeamTabReply struct {
-	MyLink    *apicontract.TeamLinkHealth `json:"my_link,omitempty"` // the viewer's own Mac connection when it is weak (#6567)
-	Reachable []crewTeamPanelReach        `json:"reachable"`
+	Reachable []crewTeamPanelReach `json:"reachable"`
 	// OnlineProjects are the server projects with this Team in their Users (#4087), for the panel's Team section; their
 	// agents are the Reachable rows whose person_id is the project's ID.
 	OnlineProjects []crewTeamTabOnlineProject `json:"online_projects,omitempty"`
@@ -242,10 +241,6 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 		AgentsLine: crewTeamAgentsLine}
 	if out.CanLeave {
 		out.LeaveConfirm = crewTeamLeaveConfirm(t)
-	}
-	if !IsLocalMode() {
-		// The viewer's own Mac link, for their banner (#6567). On a Mac this view is served through the server.
-		out.MyLink = crewPersonLinkHealth(viewer, "", true)
 	}
 	if out.CanSwitch && t.On {
 		out.StopConfirm = crewTeamStopConfirm(t)
@@ -507,11 +502,7 @@ func crewTeamPersonPresence(t crewTeam, p crewTeamAgentsPerson, viewer string) *
 		if p.AppVersion != "" {
 			line += " · AgentWorks " + p.AppVersion // which app each teammate runs (owner, 10 Nov)
 		}
-		link := crewPersonLinkHealth(p.UserID, p.Name, false)
-		if link != nil {
-			line += " · " + link.Label
-		}
-		return &crewTeamTabPresence{Online: true, Line: line, Tone: "on", MachineKind: machineKind, MachineName: machineName, Link: link}
+		return &crewTeamTabPresence{Online: true, Line: line, Tone: "on", MachineKind: machineKind, MachineName: machineName}
 	}
 	for _, a := range p.Agents {
 		if a.Place == "server" || a.PlaceServer {
