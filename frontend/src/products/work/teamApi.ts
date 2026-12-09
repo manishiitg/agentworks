@@ -855,22 +855,8 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
     const rows = await response.json() as AgentProfileSideChat[]
     for (const row of rows || []) {
       if (!row.session_id || !row.conversation_key) continue
-      if (row.can_write === false) {
-        // Teammates' shared agents in a linked online project open as read-only watch tabs (#5061).
-        // Server Team rows own these as project:<projectID>/<maker> (crewTeamProjectMakerID), so match that owner ID.
-        if (!row.on_your_mac && row.tab_owner_id && row.conversation_key.includes(':chat:')) {
-          registerRemoteSession(row.session_id, binding.connection)
-          out.push({
-            ...row,
-            conversation_key: `${projectId}:team:${row.conversation_key}`,
-            chat_location: undefined,
-            agent_id: undefined,
-            tab_owner_id: `project:${online.project_id}/${row.tab_owner_id}`,
-          })
-        }
-        continue
-      }
-      if (!online.can_make_agents) continue
+      // Teammates' chats there come with the Team's own list (teamSideChats).
+      if (row.can_write === false || !online.can_make_agents) continue
       registerRemoteSession(row.session_id, binding.connection)
       out.push({ ...row, is_default_agent: false, chat_location: undefined, agent_id: undefined, tab_owner_id: `project:${online.project_id}`, tab_owner_name: `${online.name} · online`,
         online_project: { id: online.project_id, name: online.name, connection: binding.connection } })
@@ -909,10 +895,10 @@ export async function teamSideChats(profileId: string, projectId: string, worksp
   }
   teamSideChatsRefusedUntil.delete(backoffKey)
   const rows = await response.json() as AgentProfileSideChat[]
-  // A key with ":team:" already is a teammate's online chat, listed by onlineAgentSideChats here (#6793).
-  return (rows || []).filter(row => row.can_write === false && !row.on_your_mac && row.tab_owner_id && row.session_id && row.conversation_key.includes(':chat:') && !row.conversation_key.includes(':team:')).map(row => {
+  return (rows || []).filter(row => row.can_write === false && !row.on_your_mac && row.tab_owner_id && row.session_id && row.conversation_key.includes(':chat:')).map(row => {
     registerRemoteSession(row.session_id, binding.connection)
-    return { ...row, conversation_key: `${projectId}:team:${row.conversation_key}`, chat_location: undefined, agent_id: undefined }
+    // A teammate's chat in an online project already comes as <team>:team:<its key> (#6793).
+    return { ...row, conversation_key: `${projectId}:team:${row.conversation_key.split(':team:').pop()}`, chat_location: undefined, agent_id: undefined }
   })
 }
 
