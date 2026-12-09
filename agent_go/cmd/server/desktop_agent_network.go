@@ -378,9 +378,13 @@ func (api *StreamingAPI) desktopAgentNetworkMessage(ctx context.Context, owner s
 		api.lastQueryMu.RUnlock()
 		restricted = !known || source.Mode != "builder" || source.Guest != "" || desktopAppTurnRestricted(prior, owner)
 		if restricted && in.History != nil {
+			log.Printf("[AGENTBRIDGE] event=network_send outcome=refused session=%s reason=restricted_turn_history known=%t mode=%s guest=%q shared_sender=%q other_person=%t asked_by=%q",
+				caller.Chat.SessionID, known, source.Mode, source.Guest, prior.SharedAgentSender, prior.AgentMessageFromOtherPerson, prior.AskedBy)
 			return nil, fmt.Errorf("another person's request can't read your teammates' chats; ask in your own chat")
 		}
 		if restricted && strings.HasPrefix(address, "inbox-") && (prior.appAgentReplyTo == "" || prior.appAgentReplyTo != raw) {
+			log.Printf("[AGENTBRIDGE] event=network_send outcome=refused session=%s reason=restricted_turn_inbox_mismatch known=%t mode=%s guest=%q shared_sender=%q other_person=%t asked_by=%q reply_to=%q target=%q",
+				caller.Chat.SessionID, known, source.Mode, source.Guest, prior.SharedAgentSender, prior.AgentMessageFromOtherPerson, prior.AskedBy, prior.appAgentReplyTo, raw)
 			return nil, fmt.Errorf("another person's request may only reply in its admitted AgentBridge conversation")
 		}
 	}
