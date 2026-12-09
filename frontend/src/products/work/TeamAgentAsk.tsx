@@ -1,3 +1,5 @@
+import { LinkHealthBanner } from './LinkHealthNote'
+import type { TeamLinkHealth } from '../../generated/team'
 import { randomUUID } from '../../utils/randomUUID'
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, Loader2, Square, WifiOff } from 'lucide-react'
@@ -248,9 +250,9 @@ function createOptimisticPairUserMessage(
  * (instant optimistic send, attachments, image paste/drop, compact Send button) and lets the teammate cancel only
  * their own unstarted queued messages. Owner controls stay locked/hidden. */
 function TeamPairComposer({
- tabId, sessionId, target, agentId, name, person, place, working, runtime, keepOpen, joined, startedAt, actions, onPairEnded,
+ tabId, sessionId, target, agentId, name, person, place, working, runtime, keepOpen, joined, startedAt, actions, onPairEnded, link,
 }: {
- tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; keepOpen?: boolean; joined?: boolean; startedAt?: string; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
+ link?: TeamLinkHealth; tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; keepOpen?: boolean; joined?: boolean; startedAt?: string; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
 }) {
  const authUser = useAuthStore(s => s.user)
  const viewerLabel = (authUser?.username || authUser?.email || 'You').split('@')[0].trim() || 'You'
@@ -495,7 +497,9 @@ function TeamPairComposer({
   <ChatComposerBand product className="border-t-0 shadow-none">
    <ChatComposerArea product className="px-3">
     {sessionId && <TodoBar key={sessionId} sessionId={sessionId} busy={working} />}
-    {error && <p role="alert" className="mb-1 px-1 text-xs text-destructive">{error}</p>}
+    {/* A weak owner Mac is explained by the banner, not a false "cannot reach this server" (#6567). */}
+    <LinkHealthBanner link={link} className="mb-1.5" />
+    {error && !(link && /cannot reach this server/i.test(error)) && <p role="alert" className="mb-1 px-1 text-xs text-destructive">{error}</p>}
     <ModeStrip mode="pairing" title="You're pairing." actions={actions}>
      What you send goes to {name}, and it acts on it. {person || 'The owner'} and everyone pairing see it. Runs on {place} with {person ? `${person}'s` : 'their'} files · {keepOpen ? 'stays open until stopped' : 'auto-stops after 2 h idle'}.
     </ModeStrip>
@@ -683,7 +687,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
      onEarlier={() => {}}
     />
    )}
-   <TeamPairComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} keepOpen={Boolean(identity.pair?.keep_open)} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at} actions={boxActions}
+   <TeamPairComposer link={identity.link} tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} keepOpen={Boolean(identity.pair?.keep_open)} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at} actions={boxActions}
     onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
      const isPrivate = code === 'pair_ended_private' || !identity.inTeam

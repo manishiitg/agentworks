@@ -1135,6 +1135,45 @@
       ],
       "type": "object"
     },
+    "TeamLinkHealth": {
+      "additionalProperties": false,
+      "properties": {
+        "drops": {
+          "type": "integer"
+        },
+        "kbps": {
+          "type": "integer"
+        },
+        "label": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "reply_seconds": {
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "slow",
+            "dropping"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "label",
+        "title",
+        "line",
+        "drops",
+        "reply_seconds"
+      ],
+      "type": "object"
+    },
     "TeamLiveAgent": {
       "additionalProperties": false,
       "properties": {
@@ -2097,6 +2136,9 @@
         "last_message_at": {
           "type": "string"
         },
+        "link": {
+          "$ref": "#/$defs/TeamLinkHealth"
+        },
         "machine_kind": {
           "type": "string"
         },
@@ -2286,6 +2328,9 @@
         },
         "kind": {
           "type": "string"
+        },
+        "link": {
+          "$ref": "#/$defs/TeamLinkHealth"
         },
         "machine_kind": {
           "type": "string"
@@ -2796,6 +2841,9 @@
         "line": {
           "type": "string"
         },
+        "link": {
+          "$ref": "#/$defs/TeamLinkHealth"
+        },
         "machine_kind": {
           "type": "string"
         },
@@ -2946,6 +2994,9 @@
         },
         "live": {
           "$ref": "#/$defs/TeamLiveView"
+        },
+        "my_link": {
+          "$ref": "#/$defs/TeamLinkHealth"
         },
         "new_team": {
           "type": "boolean"

@@ -244,10 +244,20 @@ export interface TeamTabPerson {
 }
 export interface TeamTabPresence {
   line: string;
+  link?: TeamLinkHealth;
   machine_kind?: string;
   machine_name?: string;
   online: boolean;
   tone: TeamTabPresenceTone;
+}
+export interface TeamLinkHealth {
+  drops: number;
+  kbps?: number;
+  label: string;
+  line: string;
+  reply_seconds: number;
+  state: "slow" | "dropping";
+  title: string;
 }
 export interface TeamTabAgent {
   activity?: TeamActivityStatus;
@@ -693,6 +703,7 @@ export interface TeamPanelReachableAgent {
   kind: string;
   last_message?: string;
   last_message_at?: string;
+  link?: TeamLinkHealth;
   machine_kind?: string;
   machine_name?: string;
   model_id?: string;
@@ -748,6 +759,7 @@ export interface TeamReachableAgent {
   children?: string[];
   examples?: string[];
   kind: string;
+  link?: TeamLinkHealth;
   machine_kind?: string;
   machine_name?: string;
   name: string;
@@ -808,6 +820,7 @@ export interface TeamTabView {
   intro: string;
   leave_confirm?: TeamConfirm;
   live: TeamLiveView;
+  my_link?: TeamLinkHealth;
   new_team?: boolean;
   online_projects?: TeamOnlineProject[];
   pair_requests?: TeamPairRequest[];

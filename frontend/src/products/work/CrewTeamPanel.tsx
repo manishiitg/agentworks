@@ -1,3 +1,4 @@
+import { OwnLinkBanner } from './LinkHealthNote'
 import { useState } from 'react'
 import { openOwnOnlineAgent } from './openOwnOnlineAgent'
 import { openTerminalConversation } from './terminalConversationSelection'
@@ -72,7 +73,7 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
  const openShared=(row:TeamPanelShared)=>{openCrewAccess(projectId,'','team','agents');window.setTimeout(()=>document.getElementById(`team-agent-card-${row.key}`)?.scrollIntoView({block:'center'}),300)}
  const catchUpMembers = (team.view.people||[]).filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you }))
  return <>
-  <TeamPanel connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} summary={target ? <TeamDigestSummary target={target} projectId={projectId} /> : undefined} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
+  <TeamPanel connection={target?.connection} target={target||undefined} onlineProjects={team.view.online_projects} onOpenProject={openProject} onCatchUp={triggerCatchUp} summary={target ? <><OwnLinkBanner link={team.view.my_link} connection={target.connection} sshConnection={target.sshConnection} className="mb-2" /><TeamDigestSummary target={target} projectId={projectId} /></> : undefined} files={(team.view.team.folder_access || (setupsToDo ?? 0) > 0) ? <TeamFilesRow projectId={projectId} target={target||undefined} sync={team.view.sync} enabled={!!team.view.team.folder_access} folder={team.view.team.folder.folders?.find(item=>!item.file)?.path} setupsToDo={setupsToDo}/> : undefined} selectedPerson={selectedPerson} onPersonSelect={onPersonSelect} people={team.view.people} view={panelView} onNavigate={onPanelView} shared={shared} onShared={openShared} scope={scope} agents={rows} onAsk={ask}/>
   {!onCatchUp && catchUp && target && (
    <TeamCatchUpModal
     target={target}

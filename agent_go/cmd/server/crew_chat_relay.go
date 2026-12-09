@@ -23,6 +23,8 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const pairedMacSessionPrefix = "paired-mac-"
@@ -489,13 +491,37 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 			}
 		}
 		started := time.Now()
-		result := api.callCrewMac(r, project, call)
+		var result crewChatResult
 		if operation == "events" {
-			logCrewMacEventsRead(project, generation, query, result, time.Since(started))
+			// A Mac on a weak link gets smaller pages, and screens asking for the same page while one is still on its
+			// way share that one read instead of piling more onto the link (#6567).
+			owner := GetUserIDFromContext(r.Context())
+			if link := crewPersonLinkHealth(owner, "", false); link != nil {
+				if n, err := strconv.Atoi(query.Get("limit")); err != nil || n <= 0 || n > crewLinkSlowEventsLimit {
+					logOnChange("events_capped|"+project+"|"+generation, "[CREW_CHAT_RELAY] event=events_capped project=%s conversation=%s link=%s limit=%q capped=%d", project, generation, link.State, query.Get("limit"), crewLinkSlowEventsLimit)
+					query.Set("limit", strconv.Itoa(crewLinkSlowEventsLimit))
+					call.Query = query
+				}
+			}
+			v, _, shared := crewMacEventsFlight.Do(owner+"|"+project+"|"+generation+"|"+query.Encode(), func() (any, error) {
+				return api.callCrewMac(r, project, call), nil
+			})
+			result = v.(crewChatResult)
+			if !shared {
+				logCrewMacEventsRead(project, generation, query, result, time.Since(started))
+			}
+		} else {
+			result = api.callCrewMac(r, project, call)
 		}
 		writeCrewChatResult(w, result)
 	})
 }
+
+// crewLinkSlowEventsLimit is the page size for a Mac whose link is rated slow or dropping (#6567).
+const crewLinkSlowEventsLimit = 15
+
+// crewMacEventsFlight shares one in-flight history read per Mac chat and page (#6567).
+var crewMacEventsFlight singleflight.Group
 
 func logCrewMacEventsRead(project, conversation string, query url.Values, result crewChatResult, elapsed time.Duration) {
 	since := query.Get("since")

@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gorilla/mux"
 	"github.com/gorilla/websocket"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
@@ -205,6 +206,11 @@ func (api *StreamingAPI) runDesktopCrewRelay(ctx context.Context, connectionID s
 		if ctx.Err() != nil {
 			return
 		}
+		if _, kicked := desktopRelayKicked.LoadAndDelete(connectionID); kicked {
+			wait = time.Second // Reconnect now: come straight back
+		} else {
+			desktopRelayLastDrop.Store(connectionID, fmt0(err)) // told to the server in the next hello (#6567)
+		}
 		log.Printf("[CREW_RELAY] desktop connection=%s drop reason=%q retry_in=%s", connectionID, fmt0(err), wait)
 		select {
 		case <-ctx.Done():
@@ -215,6 +221,30 @@ func (api *StreamingAPI) runDesktopCrewRelay(ctx context.Context, connectionID s
 			wait = 30 * time.Second
 		}
 	}
+}
+
+// desktopRelayLastDrop is the error that ended each connection's previous socket, sent once in the next hello so the
+// server can tell a Mac that cannot reach it at all (#6567).
+var desktopRelayLastDrop sync.Map // connection id -> reason
+
+// desktopRelaySessionStops closes a connection's open socket for Reconnect now; desktopRelayKicked marks that close.
+var desktopRelaySessionStops sync.Map // connection id -> context.CancelFunc
+var desktopRelayKicked sync.Map       // connection id -> true
+
+// handleDesktopRelayReconnect is POST /api/desktop-connections/{connection}/relay/reconnect: the weak-connection
+// banner's Reconnect now. It closes this Mac's socket to that server; the relay loop opens a fresh one in a second.
+func (api *StreamingAPI) handleDesktopRelayReconnect(w http.ResponseWriter, r *http.Request) {
+	if !desktopConnectionGate(w, r) {
+		return
+	}
+	id := mux.Vars(r)["connection"]
+	stop, had := desktopRelaySessionStops.Load(id)
+	if had {
+		desktopRelayKicked.Store(id, true)
+		stop.(context.CancelFunc)()
+	}
+	log.Printf("[CREW_RELAY] desktop connection=%s event=reconnect_requested had_session=%t", id, had)
+	externalJSON(w, map[string]any{"reconnecting": had})
 }
 
 // desktopRelayLive holds the saved connections with an open relay socket now: while it is open that server tells this
@@ -271,6 +301,8 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 	session, stop := context.WithCancel(ctx)
 	defer stop()
 	defer conn.Close()
+	desktopRelaySessionStops.Store(connectionID, stop)
+	defer desktopRelaySessionStops.Delete(connectionID)
 	// Stopping (app quit, last Crew removed) closes the socket now, not after the read timeout.
 	go func() {
 		<-session.Done()
@@ -295,7 +327,9 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 	}
 	crews, pairs := offered()
 	appVersion := desktopRelayAppVersion()
-	if err = send(crewRelayMessage{Type: "hello", DeviceID: desktopRelayDeviceID(connection.ID), MacName: desktopMacDisplayName(), AppVersion: appVersion, Platform: runtime.GOOS, Crews: crews}); err != nil {
+	lastDrop, _ := desktopRelayLastDrop.LoadAndDelete(connectionID)
+	lastDropReason, _ := lastDrop.(string)
+	if err = send(crewRelayMessage{Type: "hello", DeviceID: desktopRelayDeviceID(connection.ID), MacName: desktopMacDisplayName(), AppVersion: appVersion, Platform: runtime.GOOS, Crews: crews, LastDrop: lastDropReason}); err != nil {
 		return err
 	}
 	log.Printf("[CREW_RELAY] desktop connect connection=%s crews=%d machine_kind=%s version=%q", connectionID, len(crews), currentMachineKind(), appVersion)
