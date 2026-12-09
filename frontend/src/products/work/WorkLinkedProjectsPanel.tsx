@@ -30,6 +30,7 @@ export interface CrewLinkedProjectItem {
   machine_name?: string
   machine_offline?: boolean
   remote_workspace_path?: string
+  folder?: string
 }
 
 export interface CrewLinkedProjectsResponse {

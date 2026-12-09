@@ -16,15 +16,16 @@ export interface LinkedSSHProject {
   connectionId: string
   machineName: string
   workspacePath?: string
+  /** Where its files are on the machine, when known. */
+  folder?: string
 }
 
-/** A connected SSH machine New agent can use: its projects linked to this one, and those that could be. */
+/** A connected SSH machine New agent can use, and its folders this project already uses (linked projects there). */
 export interface SSHMachineChoice {
   connectionId: string
   machineName: string
   unreachable?: boolean
   linked: LinkedSSHProject[]
-  available: LinkedSSHProject[]
 }
 
 /**
@@ -53,7 +54,6 @@ export async function listSSHMachineChoices(
       machineName: (conn.name || conn.id).trim(),
       unreachable: machine.unreachable,
       linked: projectsOn(data?.linked_projects, conn),
-      available: projectsOn(data?.available_projects, conn),
     }] : []
   })
 }
@@ -76,26 +76,28 @@ const projectsOn = (items: CrewLinkedProjectItem[] | undefined, conn: { id: stri
     connectionId: conn.id,
     machineName: (item.machine_name || conn.name || conn.id).trim(),
     workspacePath: item.remote_workspace_path || item.workspace_path || undefined,
+    folder: item.folder || undefined,
   }))
 
 /**
- * Links a project on an SSH machine to this Mac project so its chats list here: the one picked, or a new one with
- * this project's name. Uses the existing Linked Projects link, so the server checks access.
+ * Uses a folder on an SSH machine for this Mac project's chats (#6754): a path on it, or 'new' for a folder AgentWorks
+ * makes there. The machine makes the folder's project, or returns the one it already holds; it is linked here unless
+ * it already is, so its chats list in this project.
  */
-export async function linkSSHMachineProject(
+export async function linkSSHMachineFolder(
   projectId: string,
   projectName: string,
   machine: SSHMachineChoice,
-  existingId?: string,
+  folder: 'new' | string,
 ): Promise<LinkedSSHProject> {
-  let target = machine.available.find(item => item.id === existingId)
-  if (!target) {
-    const made = await createWorkSession(projectName, '', CREW_PRODUCT, undefined, undefined, undefined, machine.connectionId)
-    target = { id: made.id, name: made.title, connectionId: machine.connectionId, machineName: machine.machineName, workspacePath: made.workspacePath }
-  }
+  const made = await createWorkSession(projectName, '', CREW_PRODUCT, undefined, folder === 'new' ? undefined : folder, undefined, machine.connectionId, folder === 'new')
+  const linked = machine.linked.find(item => item.id === made.id)
+  console.info('[CREW_PLACE]', { event: 'machine_folder', project: projectId, connection: machine.connectionId, target_project: made.id, folder: linked ? 'already_used' : made.existing ? 'existing_project' : folder === 'new' ? 'new' : 'chosen' })
+  if (linked) return linked
+  const target: LinkedSSHProject = { id: made.id, name: made.title, connectionId: machine.connectionId, machineName: machine.machineName, workspacePath: made.workspacePath, folder: made.folder || (folder === 'new' ? undefined : folder) }
   const { data } = await api.post<CrewLinkedProjectsResponse>(
     `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
-    { workspace_path: `machine:ssh:${machine.connectionId}:${target.id}` },
+    { workspace_path: `machine:ssh:${machine.connectionId}:${target.id}`, folder: target.folder },
     { skipSessionContext: true },
   )
   notifyLinkedProjectsChanged(projectId, data)
@@ -169,6 +171,7 @@ export async function sshAgentSideChats(
             connection: target.connectionId,
             kind: 'ssh',
             machineName: target.machineName,
+            folder: target.folder,
           },
         })
       }

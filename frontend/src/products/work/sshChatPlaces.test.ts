@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import api from '../../services/api'
+import api, { agentApi } from '../../services/api'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { remoteProjectConnection, remoteSessionConnection, unregisterRemoteProject } from '../../utils/remoteSessions'
-import { createSSHChat, linkSSHMachineProject, listSSHMachineChoices, sshAgentSideChats, sshConnectionUnavailableReason } from './sshChatPlaces'
+import { createSSHChat, linkSSHMachineFolder, listSSHMachineChoices, sshAgentSideChats, sshConnectionUnavailableReason } from './sshChatPlaces'
 
 describe('sshChatPlaces (#6730)', () => {
   const runtimeWindow = window as Window & {
@@ -119,8 +119,9 @@ describe('sshChatPlaces (#6730)', () => {
     expect(remoteSessionConnection('ssh-new-sess')).toBe('ssh-box')
   })
 
-  // Real report (9 Dec): New agent left out a connected SSH machine because no project on it was linked yet.
-  it('lists an SSH machine the server offers with nothing linked, and links the project picked on it', async () => {
+  // Real report (9 Dec, #6754): a chat on a machine made its folder without asking. The folder picked is the one used
+  // and linked; one this project already uses there is reused, not linked again.
+  it('uses the folder picked on an SSH machine, and reuses one already linked', async () => {
     runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'local' }
     runtimeWindow.electronAPI = { getDesktopConnection: () => 'local' }
     useConnectedWorkStore.setState({
@@ -129,15 +130,24 @@ describe('sshChatPlaces (#6730)', () => {
         { id: 'ssh-box', name: 'gpu-1', server: '', kind: 'ssh', ssh_state: 'online' },
       ],
     })
-    const row = { id: 'ssh-proj-1', name: 'gpu-app', workspace_path: 'machine:ssh:ssh-box:ssh-proj-1', owner: 'me', access: 'owner', connection_id: 'ssh-box', machine_name: 'gpu-1', remote_workspace_path: 'Crew/gpu-app' }
-    const reply = { project_id: 'mac-proj', workspace_path: 'Crew/mac-proj', can_edit: true }
-    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { ...reply, linked_projects: [], available_projects: [row], ssh_machines: [{ connection_id: 'ssh-box' }] } } as never)
+    const reply = { project_id: 'mac-proj', workspace_path: 'Crew/mac-proj', can_edit: true, linked_projects: [], available_projects: [] }
+    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { ...reply, ssh_machines: [{ connection_id: 'ssh-box' }] } } as never)
     const [machine] = await listSSHMachineChoices('mac-proj', 'local')
-    expect(machine).toMatchObject({ connectionId: 'ssh-box', machineName: 'gpu-1', linked: [], available: [{ id: 'ssh-proj-1' }] })
+    expect(machine).toMatchObject({ connectionId: 'ssh-box', machineName: 'gpu-1', linked: [] })
 
-    const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: { ...reply, linked_projects: [row], available_projects: [] } } as never)
-    const target = await linkSSHMachineProject('mac-proj', 'mac-proj', machine, 'ssh-proj-1')
-    expect(target).toMatchObject({ id: 'ssh-proj-1', connectionId: 'ssh-box' })
-    expect(post.mock.calls[0].slice(0, 2)).toEqual(['/api/crews/mac-proj/linked-projects', { workspace_path: 'machine:ssh:ssh-box:ssh-proj-1' }])
+    const create = vi.spyOn(agentApi, 'createProductProject').mockResolvedValue({
+      id: 'ssh-proj-1', workspace_path: 'Crew/gpu-app', files_path: 'Crew/gpu-app', folder: '/home/dev/code/app',
+      product_manifest: { schema_version: 1, product: 'work', id: 'ssh-proj-1', title: 'mac-proj', session_id: 'work:project:ssh-proj-1', created_at: '2026-12-09T00:00:00Z', updated_at: '2026-12-09T00:00:00Z' },
+      runtime_manifest: { schema_version: 1, id: 'ssh-proj-1', label: 'mac-proj', capabilities: {} },
+    })
+    const post = vi.spyOn(api, 'post').mockResolvedValue({ data: reply } as never)
+    const target = await linkSSHMachineFolder('mac-proj', 'mac-proj', machine, '/home/dev/code/app')
+    expect(create.mock.calls[0][1]).toMatchObject({ root_path: '/home/dev/code/app' })
+    expect(create.mock.calls[0][2]).toBe('ssh-box')
+    expect(target).toMatchObject({ id: 'ssh-proj-1', connectionId: 'ssh-box', folder: '/home/dev/code/app' })
+    expect(post.mock.calls[0].slice(0, 2)).toEqual(['/api/crews/mac-proj/linked-projects', { workspace_path: 'machine:ssh:ssh-box:ssh-proj-1', folder: '/home/dev/code/app' }])
+
+    expect(await linkSSHMachineFolder('mac-proj', 'mac-proj', { ...machine, linked: [target] }, '/home/dev/code/app')).toBe(target)
+    expect(post).toHaveBeenCalledTimes(1)
   })
 })

@@ -271,6 +271,8 @@ export type OnlineProjectRef = {
   connection: string
   kind?: 'online' | 'ssh'
   machineName?: string
+  /** Where its files are on the SSH machine, when known. */
+  folder?: string
 }
 
 /** An open side tab of a Code or Crew project (generated wire SidebarAgent plus client-only online_project overlay). */

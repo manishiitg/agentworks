@@ -14,6 +14,8 @@ export type ProductProject<P extends string = string> = {
   workspacePath: string
   /** Opaque logical file root supplied by the server for a bound local folder. */
   filesPath?: string
+  /** Where its files are on the computer it was made on (local apps and SSH machines). */
+  folder?: string
   /** The Mac connection this project lives on when it is not the window's own server (#3383). */
   connectionId?: string
   /** The Files root's name from the server, when it is not the folder's own (a Team member's copy). */
@@ -239,6 +241,8 @@ export async function loadProductProjects<P extends string>(root: string, produc
 export async function createProductProject<P extends string>(options: {
   root: string
   rootPath?: string
+  /** Make ~/AgentWorks/<title> on that computer for it (#6754). */
+  newFolder?: boolean
   /** The start page's first message: with no title, the server names the project from it (#4439). */
   firstMessage?: string
   product: P
@@ -258,13 +262,13 @@ export async function createProductProject<P extends string>(options: {
   const description = options.description.trim()
   if (options.product === 'work') {
     const created = await agentApi.createProductProject(options.product, {
-      name: title, purpose: description, root_path: options.rootPath, first_message: options.firstMessage,
+      name: title, purpose: description, root_path: options.rootPath, first_message: options.firstMessage, ...(options.newFolder ? { new_folder: true } : {}),
       llm_config: options.llmConfig,
       selected_skills: options.selectedSkills, files: options.initialFiles,
     }, options.connection)
     const project = parseProductProjectManifest(JSON.stringify(created.product_manifest), created.workspace_path, options.product)
     if (!project || project.id !== created.id) throw new Error('The new project could not be opened. Reload your projects to find it.')
-    return { ...applyRuntimeManifest(project, JSON.stringify(created.runtime_manifest)), filesPath: created.files_path, creationWarnings: created.warnings, existing: created.existing, ...(options.connection ? { connectionId: options.connection } : {}) }
+    return { ...applyRuntimeManifest(project, JSON.stringify(created.runtime_manifest)), filesPath: created.files_path, folder: created.folder, creationWarnings: created.warnings, existing: created.existing, ...(options.connection ? { connectionId: options.connection } : {}) }
   }
   // Personal products retain their existing creation path. Projects
   // have already returned through server-owned creation above.

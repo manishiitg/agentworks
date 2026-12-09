@@ -33,6 +33,7 @@ type savedLinkedMachineProject struct {
 	ProjectID    string   `json:"project_id"`
 	ProjectName  string   `json:"project_name,omitempty"`
 	Workspace    string   `json:"workspace_path,omitempty"`
+	Folder       string   `json:"folder,omitempty"` // where its files are on the SSH machine
 	Agents       []string `json:"agents,omitempty"`
 	LinkedBack   bool     `json:"linked_back,omitempty"`
 }
@@ -41,6 +42,7 @@ type linkedMachineSaveMeta struct {
 	MachineName         string
 	ProjectName         string
 	RemoteWorkspacePath string
+	Folder              string
 	SkipLinkBack        bool
 }
 
@@ -50,6 +52,7 @@ type sshRemoteCrewProject struct {
 	WorkspacePath string
 	Icon          string
 	OwnerName     string
+	Folder        string
 }
 
 func validLinkedMachineSegment(s string) bool {
@@ -277,6 +280,7 @@ func fetchSSHConnectionProjects(ctx context.Context, owner string, conn desktopC
 			WorkspacePath string `json:"workspace_path"`
 			Icon          string `json:"icon"`
 			OwnerName     string `json:"owner_name"`
+			Folder        string `json:"folder"`
 		} `json:"workspaces"`
 	}
 	if err := crewTeamRemoteJSON(bounded, owner, conn, http.MethodPost, "/api/workspaces", map[string]any{"action": "list"}, &resp); err != nil {
@@ -294,6 +298,7 @@ func fetchSSHConnectionProjects(ctx context.Context, owner string, conn desktopC
 			WorkspacePath: strings.TrimSpace(w.WorkspacePath),
 			Icon:          strings.TrimSpace(w.Icon),
 			OwnerName:     strings.TrimSpace(w.OwnerName),
+			Folder:        strings.TrimSpace(w.Folder),
 		})
 	}
 	return out, nil
@@ -414,6 +419,7 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 			ProjectID:    matched.ID,
 			ProjectName:  matched.Name,
 			Workspace:    matched.WorkspacePath,
+			Folder:       firstNonEmptyTrimmed(matched.Folder, meta.Folder),
 		}
 		targetItem = crewLinkedProjectItem{
 			ID:                  matched.ID,
@@ -425,6 +431,7 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 			ConnectionID:        conn.ID,
 			MachineName:         machineName,
 			RemoteWorkspacePath: matched.WorkspacePath,
+			Folder:              entry.Folder,
 			CanLinkBack:         true,
 		}
 	case linkedMachineSideDevice:
@@ -480,10 +487,12 @@ func saveLinkedMachineProject(ctx context.Context, userID, sourceProjectID, sour
 		if idx >= 0 {
 			if entry.Side == linkedMachineSideSSH {
 				entry.LinkedBack = existing[idx].LinkedBack
+				entry.Folder = firstNonEmptyTrimmed(entry.Folder, existing[idx].Folder)
 			}
 			if existing[idx].MachineName == entry.MachineName &&
 				existing[idx].ProjectName == entry.ProjectName &&
 				existing[idx].Workspace == entry.Workspace &&
+				existing[idx].Folder == entry.Folder &&
 				existing[idx].LinkedBack == entry.LinkedBack &&
 				sameStringSet(existing[idx].Agents, entry.Agents) {
 				return false, nil
@@ -733,9 +742,11 @@ func appendLinkedMachineProjects(ctx context.Context, userID, sourceWorkspace st
 					ConnectionID:        res.conn.ID,
 					MachineName:         machineName,
 					RemoteWorkspacePath: p.WorkspacePath,
+					Folder:              p.Folder,
 					CanLinkBack:         true,
 				}
 				if cfg, isSaved := savedSSH[key]; isSaved {
+					item.Folder = firstNonEmptyTrimmed(item.Folder, cfg.Folder)
 					seenSavedSSH[key] = true
 					item.LinkedBack = cfg.LinkedBack
 					if len(cfg.Agents) > 0 {
@@ -770,6 +781,7 @@ func appendLinkedMachineProjects(ctx context.Context, userID, sourceWorkspace st
 				MachineName:         machineName,
 				MachineOffline:      true,
 				RemoteWorkspacePath: m.Workspace,
+				Folder:              m.Folder,
 				CanLinkBack:         true,
 				LinkedBack:          m.LinkedBack,
 				AgentMode:           "all",

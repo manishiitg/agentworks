@@ -1404,6 +1404,9 @@
           },
           "type": "array"
         },
+        "folder": {
+          "type": "string"
+        },
         "icon": {
           "type": "string"
         },

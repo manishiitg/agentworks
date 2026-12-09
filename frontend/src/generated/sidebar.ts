@@ -382,6 +382,7 @@ export interface SidebarMessagePreview {
 }
 export interface WorkspaceNavigationItem {
   aliases?: string[];
+  folder?: string;
   icon?: string;
   id: string;
   location?: SidebarProjectLocation;

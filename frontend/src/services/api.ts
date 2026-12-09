@@ -1479,12 +1479,12 @@ export const agentApi = {
     return response.data
   },
 
-  createProductProject: async (profileId: string, spec: { name: string; purpose: string; root_path?: string; first_message?: string; icon?: string; llm_config?: PresetLLMConfig; templates?: readonly { id: string; version: number }[]; selected_skills?: readonly string[]; files?: Readonly<Record<string, string>> }, connection?: string): Promise<{ id: string; workspace_path: string; files_path: string; product_manifest: Record<string, unknown>; runtime_manifest: Record<string, unknown>; warnings?: string[]; existing?: boolean }> => {
+  createProductProject: async (profileId: string, spec: { name: string; purpose: string; root_path?: string; new_folder?: boolean; first_message?: string; icon?: string; llm_config?: PresetLLMConfig; templates?: readonly { id: string; version: number }[]; selected_skills?: readonly string[]; files?: Readonly<Record<string, string>> }, connection?: string): Promise<{ id: string; workspace_path: string; files_path: string; folder?: string; product_manifest: Record<string, unknown>; runtime_manifest: Record<string, unknown>; warnings?: string[]; existing?: boolean }> => {
     const response = await api.post(`/api/agent-profiles/${encodeURIComponent(profileId)}/projects`, spec, { skipSessionContext: true, connection })
     return response.data
   },
 
-  getProjectCreationLocation: async (profileId: string, name: string, connection?: string): Promise<{ folder: string; can_choose_folder: boolean }> => {
+  getProjectCreationLocation: async (profileId: string, name: string, connection?: string): Promise<{ folder: string; new_folder?: string; can_choose_folder: boolean }> => {
     const response = await api.get(`/api/agent-profiles/${encodeURIComponent(profileId)}/projects/location`, { params: { name }, skipSessionContext: true, connection })
     return response.data
   },
