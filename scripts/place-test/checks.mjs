@@ -1,0 +1,302 @@
+// What a person does in a chat, checked in every place. Each check runs in each place in turn, so the app also switches
+// between the places all the time. Throw Skip with the reason when a check does not apply.
+import assert from 'node:assert/strict'
+import { REPLY } from './fake-ai.mjs'
+
+export class Skip extends Error {}
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const seen = (page, id) => page.getByTestId(id).filter({ visible: true }).first()
+
+async function until(what, find, timeout = 30_000) {
+  const end = Date.now() + timeout
+  for (;;) {
+    const found = await find()
+    if (found) return found
+    if (Date.now() > end) throw new Error(`${what} (waited ${timeout / 1000}s)`)
+    await sleep(500)
+  }
+}
+
+const sidebarChats = ({ page, projectId }) => page.locator(`[data-testid="sidebar-agent"][data-project-id="${projectId}"]`)
+const sidebarChat = (context, name) => sidebarChats(context).filter({ hasText: name }).first()
+
+/** Opens this place's chat from the left menu. */
+async function openChat(context, place, name = place.chat) {
+  if (!name) throw new Error('This place has no chat: its first check failed')
+  const row = sidebarChat(context, name)
+  if (await row.getAttribute('data-selected', { timeout: 15_000 }) !== 'true') await row.click()
+  await seen(context.page, 'breadcrumb-agent').filter({ hasText: name }).waitFor()
+}
+
+/** A new chat in this place, chosen in New agent. The machine's folder is picked the first time, then remembered. */
+async function newChat(context, place) {
+  const { page } = context
+  // Only a chat on this computer has New agent in its header.
+  if (!await seen(page, 'agent-new').isVisible()) await sidebarChats(context).filter({ hasNotText: context.machineName }).first().click()
+  const before = await seen(page, 'breadcrumb-agent').getAttribute('data-id')
+  await seen(page, 'agent-new').click()
+  const dialog = page.locator('[data-testid="add-agent-dialog"]')
+  await dialog.waitFor()
+  await dialog.locator(`input[name="new-agent-place"][value="${place.connection ? `ssh:${place.connection}` : 'mac'}"]`).check()
+  if (place.connection && !place.folderChosen) {
+    await dialog.getByTestId('new-project-folder').click()
+    await dialog.getByRole('menuitem', { name: /Choose a folder/ }).click()
+    const picker = page.getByRole('dialog', { name: /Choose a folder on/ })
+    await picker.getByLabel('Remote folder path').fill(place.folder)
+    await picker.getByRole('button', { name: 'Go' }).click()
+    await picker.getByText('Reading folders').waitFor({ state: 'detached' })
+    await picker.getByRole('button', { name: 'Use this folder' }).click()
+    place.folderChosen = true
+  }
+  await dialog.getByTestId('add-agent-create').click()
+  await dialog.waitFor({ state: 'detached', timeout: 60_000 })
+  await until('The new chat did not open', async () => {
+    const id = await seen(page, 'breadcrumb-agent').getAttribute('data-id', { timeout: 1000 }).catch(() => null)
+    return id && id !== before
+  })
+  await seen(page, 'agent-start-name').waitFor()
+}
+
+/** Opens a tab of the code pane: files, terminal or changes. */
+async function openPane(page, tab) {
+  const button = page.locator(`[data-testid="code-pane-tab"][data-id="${tab}"]`).filter({ visible: true }).first()
+  if (!await button.isVisible()) await seen(page, 'context-terminal').click()
+  await button.click()
+  await page.locator(`[data-testid="code-pane-tab"][data-id="${tab}"][aria-selected="true"]`).filter({ visible: true }).first().waitFor()
+}
+
+const backToMenu = async page => {
+  const back = page.getByRole('button', { name: 'Back to the project menu' }).filter({ visible: true }).first()
+  if (await back.isVisible()) await back.click()
+  await seen(page, 'context-usage').or(seen(page, 'context-terminal')).first().waitFor()
+}
+
+const file = (page, name) => page.getByTestId('work-files-panel').filter({ visible: true }).locator(`[data-filepath$="${name}"]`).first()
+
+async function filesAreRight(page, place) {
+  await openPane(page, 'files')
+  await file(page, `only-on-${place.id}.txt`).waitFor()
+  for (const other of place.others) assert.equal(await file(page, `only-on-${other.id}.txt`).count(), 0, `Files lists ${other.label}'s folder`)
+}
+
+/** Makes a file on that place's disk, outside the app, and refreshes Files. */
+async function newFileShows(page, place, name) {
+  place.run(`echo hello > ${place.folder}/${name}`)
+  await page.getByRole('button', { name: 'Refresh files' }).filter({ visible: true }).first().click()
+  await file(page, name).waitFor()
+}
+
+/** Types in Terminal and reads what it did from that place's disk, so the account and folder are the real ones. */
+async function terminalIsRight(page, place, proof) {
+  await openPane(page, 'terminal')
+  const input = page.getByTestId('code-shell-panel').filter({ visible: true }).locator('.xterm-helper-textarea').first()
+  await input.waitFor({ state: 'attached' })
+  const failure = seen(page, 'code-shell-failure')
+  const answer = await until(`Terminal did not run a command in ${place.folder}`, async () => {
+    if (await failure.isVisible()) throw new Error(await failure.innerText())
+    await input.focus()
+    await page.keyboard.type(`(id -un; pwd) > ${proof}\n`)
+    await sleep(3000)
+    try { return place.run(`cat ${place.folder}/${proof}`).trim() } catch { return '' }
+  }, 60_000)
+  assert.deepEqual(answer.split('\n'), [place.user, place.folder], 'Terminal runs as another account or in another folder')
+}
+
+async function send(page, text) {
+  await seen(page, 'chat-input-textarea').fill(text)
+  await seen(page, 'composer-send').click()
+}
+
+const replies = page => seen(page, 'chat-messages').getByText(REPLY)
+
+export const checks = [
+  {
+    name: 'A new chat starts in that place',
+    async run(context, place) {
+      const { page } = context
+      await newChat(context, place)
+      const pill = page.locator('[data-chat-place]').filter({ visible: true })
+      if (place.connection) {
+        await pill.first().waitFor()
+        const text = await pill.first().innerText()
+        assert.ok(text.includes(place.name) && text.includes('place-folder'), `The header says "${text}"`)
+      } else {
+        await sleep(1000)
+        assert.equal(await pill.count(), 0, 'A local chat has no place in its header')
+      }
+      const key = await until('The new chat is not in its place\'s list', () => lastChat(context, place))
+      place.chat = 'New chat'
+      await context.useTestAI(place, key)
+    },
+  },
+  {
+    name: 'Give it a name renames that same chat',
+    async run(context, place) {
+      const { page } = context
+      await openChat(context, place)
+      const before = { id: await seen(page, 'breadcrumb-agent').getAttribute('data-id'), count: await sidebarChats(context).count() }
+      await seen(page, 'agent-start-name').click()
+      const dialog = page.locator('[data-testid="add-agent-dialog"]')
+      await dialog.waitFor()
+      assert.equal(await dialog.locator('input[name="new-agent-place"]').count(), 0, 'It asks where the chat runs')
+      const name = `First name ${place.id}`
+      await dialog.getByTestId('add-agent-name-input').fill(name)
+      await dialog.getByTestId('add-agent-create').click()
+      await seen(page, 'breadcrumb-agent').filter({ hasText: name }).waitFor()
+      place.chat = name
+      await sidebarChat(context, name).waitFor()
+      assert.deepEqual({ id: await seen(page, 'breadcrumb-agent').getAttribute('data-id'), count: await sidebarChats(context).count() }, before, 'A second chat was made')
+    },
+  },
+  {
+    name: 'Renaming it in the header lasts',
+    async run(context, place) {
+      const { page } = context
+      await openChat(context, place)
+      const name = `Renamed ${place.id}`
+      await seen(page, 'breadcrumb-agent').click()
+      await seen(page, 'agent-rename-input').fill(name)
+      const saved = page.waitForResponse(response => response.request().method() === 'PATCH' && response.url().includes('/chat-history/sessions/'))
+      await page.keyboard.press('Enter')
+      await saved // the reload below must not cut the save off
+      await seen(page, 'breadcrumb-agent').filter({ hasText: name }).waitFor()
+      await sidebarChat(context, name).waitFor()
+      place.chat = name
+      await page.reload()
+      await sidebarChat(context, name).waitFor({ timeout: 60_000 })
+      await openChat(context, place)
+    },
+  },
+  {
+    name: 'Files shows that place\'s folder and a new file in it',
+    async run(context, place) {
+      const { page } = context
+      await openChat(context, place)
+      await filesAreRight(page, place)
+      await newFileShows(page, place, `made-outside-${place.id}.txt`)
+    },
+  },
+  {
+    name: 'Terminal runs as that account, in that folder',
+    async run(context, place) {
+      await openChat(context, place)
+      await terminalIsRight(context.page, place, 'terminal-proof.txt')
+    },
+  },
+  {
+    name: 'Files and Terminal are still right after switching chats',
+    async run(context, place) {
+      const { page } = context
+      for (const other of place.others) await openChat(context, other)
+      await sleep(1500)
+      await openChat(context, place)
+      await filesAreRight(page, place)
+      await terminalIsRight(page, place, 'terminal-proof-2.txt')
+    },
+  },
+  {
+    name: 'Files and Terminal are still right after a while in the chat',
+    async run(context, place) {
+      const { page } = context
+      await openChat(context, place)
+      await openPane(page, 'files')
+      // The app reads the list of chats again every 15 seconds; once, that made a machine chat's Files ask this computer.
+      await sleep(35_000)
+      await newFileShows(page, place, `made-later-${place.id}.txt`)
+      await filesAreRight(page, place)
+      await terminalIsRight(page, place, 'terminal-proof-3.txt')
+    },
+  },
+  {
+    name: 'A message gets a reply',
+    async run(context, place) {
+      const { page } = context
+      await openChat(context, place)
+      await send(page, 'Hello there')
+      await replies(page).first().waitFor({ timeout: 180_000 })
+      place.replied = true
+    },
+  },
+  {
+    name: 'A file the agent writes shows in Files by itself',
+    async run(context, place) {
+      const { page } = context
+      if (!place.replied) throw new Skip('it got no reply to the first message')
+      await openChat(context, place)
+      await openPane(page, 'files')
+      const name = `from-agent-${place.id}.txt`
+      await send(page, `Please write the file ${name}`)
+      await until('The agent did not write the file', () => { try { return place.run(`cat ${place.folder}/${name}`) } catch { return '' } }, 120_000)
+      await file(page, name).waitFor({ timeout: 60_000 })
+    },
+  },
+  {
+    name: 'Import and fork list only that place\'s chats',
+    async run(context, place) {
+      const { page } = context
+      const named = place.chat
+      await newChat(context, place)
+      await seen(page, 'agent-start-import').click()
+      const picker = page.getByTestId('local-chat-picker')
+      await picker.getByTestId('local-chat-row').first().waitFor()
+      const titles = await picker.getByTestId('local-chat-row').allInnerTexts()
+      await picker.getByRole('button', { name: 'Close' }).first().click()
+      assert.ok(titles.some(title => title.includes(`Old chat on ${place.id}`)), `Import lists: ${titles.join(' / ')}`)
+      for (const other of place.others) assert.ok(!titles.some(title => title.includes(`Old chat on ${other.id}`)), `Import lists ${other.label}'s chat`)
+      if (!place.replied) throw new Skip('import is right; fork needs a chat that got a reply')
+      await seen(page, 'agent-start-fork').click()
+      const dialog = page.locator('[data-testid="add-agent-dialog"]')
+      await dialog.getByTestId('fork-agent-option').first().waitFor()
+      const forks = await dialog.getByTestId('fork-agent-option').allInnerTexts()
+      await dialog.getByRole('button', { name: 'Close' }).click()
+      assert.ok(forks.some(text => text.includes(named)), `Fork lists: ${forks.join(' / ')}`)
+      for (const other of place.others) if (place.connection) assert.ok(!forks.some(text => text.includes(other.chat)), `Fork lists ${other.label}'s chat`)
+    },
+  },
+  {
+    name: 'The right menu shows how the machine is doing',
+    async run(context, place) {
+      const { page } = context
+      await openChat(context, place)
+      await backToMenu(page)
+      const row = seen(page, 'machine-state-section')
+      if (!place.connection) {
+        await sleep(2000)
+        assert.equal(await row.count(), 0, 'A local chat shows a machine')
+        return
+      }
+      await row.filter({ hasText: /\d+%/ }).waitFor()
+      await row.locator('summary').click()
+      const details = seen(page, 'ssh-machine-health-metrics')
+      await details.waitFor()
+      const text = await details.innerText()
+      for (const word of [/CPU|load/i, /memory|RAM/i, /disk/i]) assert.match(text, word)
+    },
+  },
+  {
+    name: 'Changes opens without an error',
+    async run(context, place) {
+      const { page } = context
+      await openChat(context, place)
+      await openPane(page, 'changes')
+      await sleep(5000)
+      const alerts = await page.getByRole('alert').filter({ visible: true }).allInnerTexts()
+      assert.deepEqual(alerts.filter(Boolean), [], 'Changes shows an error')
+    },
+  },
+  {
+    name: 'The share button is there',
+    async run() { throw new Skip('this test has no Team yet') },
+  },
+]
+
+/** The newest chat this place's own backend lists for the project, once it is saved there. */
+async function lastChat(context, place) {
+  const project = place.connection
+    ? (await place.others[0].api('GET', `/api/crews/${context.projectId}/linked-projects`)).linked_projects?.find(item => item.connection_id === place.connection)?.id
+    : context.projectId
+  if (!project) return undefined
+  const rows = await place.api('GET', `/api/agent-profiles/work/side-chats?project_id=${project}`)
+  return rows?.map(row => row.conversation_key).find(key => key?.includes(':chat:'))
+}

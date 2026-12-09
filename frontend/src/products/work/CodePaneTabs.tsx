@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, Check, Maximize2, Minimize2, MoreHorizontal, Pin } from 'lucide-react'
+import { TID } from '../../testids'
 import type { WorkFilesView } from './useWorkFilesView'
 import type { FileSearchMode } from '../../utils/fileSearchRequest'
 import type { DevPreviewIndicator } from './useDevPreviewJobs'
@@ -70,7 +71,7 @@ export function CodePaneTabs({
   return <div className="flex min-h-10 shrink-0 items-center gap-1 bg-background px-2.5">
     {onClose && <button type="button" onClick={onClose} aria-label="Back to the project menu" title="Back to the project menu" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft className="h-4 w-4" aria-hidden="true" /></button>}
     <div role="tablist" aria-label="Code pane" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
-      {tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={active === tab.id}
+      {tabs.map(tab => <button key={tab.id} type="button" role="tab" data-testid={TID.CODE_PANE_TAB} data-id={tab.id} aria-selected={active === tab.id}
         onClick={() => { if (active !== tab.id) onSelect(tab.id) }}
         className={`relative inline-flex shrink-0 items-center gap-1.5 px-2.5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${active === tab.id ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
         {tab.id === 'preview' && dotClass && <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} aria-hidden="true" />}

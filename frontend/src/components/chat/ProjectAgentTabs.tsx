@@ -1037,7 +1037,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
               <p className="mb-2 px-2 text-xs text-muted-foreground">Choose an agent to copy its conversation into a separate chat. The original stays unchanged.</p>
               <div className="max-h-72 overflow-y-auto">
                 {forkable.length === 0 && <p className="px-3 py-4 text-center text-sm text-muted-foreground">No agents with a conversation to copy yet.</p>}
-                {forkable.map(tab => <button key={tab.tabId} type="button" disabled={forking} onClick={async () => {
+                {forkable.map(tab => <button key={tab.tabId} type="button" data-testid={TID.FORK_AGENT_OPTION} disabled={forking} onClick={async () => {
                   setForking(true)
                   try { await forkChatTab(tab.tabId); replaceEmptyChat(); setAddMode(null); phoneNavigation?.onChange('chat') }
                   finally { setForking(false) }

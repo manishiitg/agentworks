@@ -1,0 +1,123 @@
+# The real desktop app, used like a person would, with a chat on this computer and one on an SSH machine.
+# See scripts/place-test/README.md. Not a gate: it opens one issue when it fails on main.
+name: App test
+on:
+  schedule:
+    - cron: '30 20 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'frontend/src/products/work/**'
+      - 'frontend/src/components/chat/**'
+      - 'frontend/src/components/workspace/**'
+      - 'frontend/src/stores/**'
+      - 'frontend/src/utils/**'
+      - 'agent_go/cmd/server/ssh*'
+      - 'agent_go/cmd/server/crew_*'
+      - 'agent_go/cmd/server/code_shell*'
+      - 'agent_go/cmd/server/desktop_*'
+      - 'workspace/browserconfig/**'
+      - 'workspace/security/**'
+      - 'workspace/handlers/interactive_shell*'
+      - 'scripts/place-test/**'
+      - '.github/workflows/place-test.yml'
+concurrency:
+  group: place-test-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  place-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache-dependency-path: '**/go.sum'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+      # The app's own source, without the version number every commit changes: the same source is not built again.
+      - id: source
+        run: echo "key=$(git ls-files -s frontend agent_go workspace mcpagent multi-llm-provider-go mcp-gateway desktop scripts/build-linux-remote-bundle.sh | grep -v 'frontend/src/version.ts' | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
+      - id: built
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            desktop/dist/linux-unpacked
+            dist/place-test
+          key: place-test-app-${{ steps.source.outputs.key }}
+      - name: Build the app and the machine bundle
+        if: steps.built.outputs.cache-hit != 'true'
+        env:
+          VITE_DEPLOYMENT_MODE: local-full
+        run: |
+          set -euo pipefail
+          (cd frontend && npm ci --no-audit --no-fund && npm run build)
+          rm -rf agent_go/static
+          mkdir -p agent_go/static
+          cp -R frontend/dist/. agent_go/static/
+          OUT="$PWD/desktop/resources/linux"
+          mkdir -p "$OUT/bin"
+          EPOCH="$(node -p 'require("./deploy/cli-release.json").compat_epoch')"
+          (cd agent_go
+            CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -tags novoice -o "$OUT/agent-server" .
+            CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.cliCompatEpoch=$EPOCH" -o "$OUT/bin/agentworks" ./cmd/agentworks
+            CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$OUT/bin/mcpbridge" github.com/manishiitg/mcpagent/cmd/mcpbridge)
+          (cd workspace
+            go build -trimpath -ldflags "-s -w" -o "$OUT/workspace-server" .
+            go build -trimpath -ldflags "-s -w" -o "$OUT/bin/video-studio-landlock-runner" ./cmd/landlock-runner)
+          (cd mcp-gateway && CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$OUT/agentworks-vault" ./cmd/server)
+          GOARCH=amd64 bash scripts/build-linux-remote-bundle.sh --tar --static-dir "$PWD/frontend/dist" "$PWD/dist/linux-remote"
+          mkdir -p dist/place-test
+          cp dist/linux-remote/agentworks-linux-remote-amd64.tar.gz dist/place-test/
+          (cd desktop && npm ci --no-audit --no-fund && npx electron-builder --linux dir --x64 --config.compression=store --publish never)
+      - if: steps.built.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            desktop/dist/linux-unpacked
+            dist/place-test
+          key: ${{ steps.built.outputs.cache-primary-key }}
+      - name: Set up the accounts and the test
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb dbus tmux openssh-server
+          # An app that isn't installed from its package has no AppArmor profile for its sandbox.
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+          bash scripts/place-test/setup-machine.sh
+          cd scripts/place-test && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-audit --no-fund
+      - name: Use the app
+        timeout-minutes: 25
+        env:
+          AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR: ${{ github.workspace }}/dist/place-test
+          # The programs of an ordinary computer, not the runner's tool folder.
+          PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        run: dbus-run-session -- xvfb-run -a -s '-screen 0 1600x1000x24' node scripts/place-test/run.mjs --exe desktop/dist/linux-unpacked/agentworks --out place-test-out
+      - name: Results
+        if: ${{ !cancelled() }}
+        run: cat place-test-out/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: place-test
+          path: place-test-out
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Keep the failing issue up to date
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' && github.event_name != 'workflow_dispatch' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/place-test/report-issue.mjs place-test-out

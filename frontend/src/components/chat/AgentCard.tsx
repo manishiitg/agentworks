@@ -428,7 +428,7 @@ export function AgentHeaderLine({ agent: row, workerFor, crewName, projectId, on
         className="block min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] truncate rounded-sm font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{name}</button>
       : info ? <AgentHoverCard info={info} clickToOpen automationShortcut shareShortcut shortcut={row?.shortcut} actions={row?.actions} sidebarHidden={row?.sidebarHidden}>
         {open => canRename ? <span className="inline-flex min-w-0 items-center gap-0.5">
-          {headerRename !== null ? <input autoFocus aria-label={`Rename ${name}`} value={headerRename} onClick={event => event.stopPropagation()}
+          {headerRename !== null ? <input autoFocus data-testid={TID.AGENT_RENAME_INPUT} aria-label={`Rename ${name}`} value={headerRename} onClick={event => event.stopPropagation()}
             onChange={event => setHeaderRename(event.target.value)}
             onKeyDown={event => {
               if (event.key === 'Escape') { event.stopPropagation(); skipRenameBlur.current = true; setHeaderRename(null) }
