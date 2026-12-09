@@ -81,11 +81,14 @@ func TestBrainReadProjectionKeepsItsSelectedPayloadRules(t *testing.T) {
 		if err := knowledgebase.ValidateToolArguments(tool.Name, invalidSearch); err == nil || !strings.Contains(err.Error(), "folder_path") {
 			t.Fatalf("invalid search did not explain its existing folder scope: %v", err)
 		}
-		if err := validator.Validate(map[string]any{"path": "Shared/Guide.md", "end_line": float64(22)}); err == nil {
-			t.Fatal("read lost its paired line-range rule")
+		if err := validator.Validate(map[string]any{"path": "Shared/Guide.md", "end_line": float64(22)}); err != nil {
+			t.Fatalf("valid single-bound line range refused: %v", err)
 		}
 		if err := validator.Validate(map[string]any{"path": "Shared/Guide.md", "start_line": float64(1), "end_line": float64(22)}); err != nil {
 			t.Fatalf("valid line range refused: %v", err)
+		}
+		if err := validator.Validate(map[string]any{"path": "Shared/Guide.md", "section": "Overview", "end_line": float64(22)}); err == nil {
+			t.Fatal("read lost its section vs line-range exclusivity rule")
 		}
 		return
 	}
