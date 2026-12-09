@@ -709,9 +709,9 @@ export interface ChatState extends StoreActions {
   getActiveTab: () => ChatTab | undefined
   getTabsByMode: (mode: 'multi-agent' | 'workflow') => ChatTab[]
   getTabsByPhaseId: (phaseId: string, presetQueryId?: string) => ChatTab[]  // Find workflow tabs by phaseId (optionally scoped to preset)
-  setTabStreaming: (tabId: string, isStreaming: boolean) => void
-  setTabCompleted: (tabId: string, isCompleted: boolean) => void
-  setTabHasRunningBgAgents: (tabId: string, hasRunningBgAgents: boolean) => void
+  setTabStreaming: (tabId: string, isStreaming: boolean, options?: { silent?: boolean }) => void
+  setTabCompleted: (tabId: string, isCompleted: boolean, options?: { silent?: boolean }) => void
+  setTabHasRunningBgAgents: (tabId: string, hasRunningBgAgents: boolean, options?: { silent?: boolean }) => void
   setTabSyntheticTurn: (tabId: string, isSyntheticTurn: boolean) => void
   setTabCanSteer: (tabId: string, canSteer: boolean) => void
   updateTabSessionId: (tabId: string, sessionId: string) => void
@@ -1020,10 +1020,17 @@ export const reconcileSessionTabStreamingState = (
 
     // A background tab may have no live chat event reader. Recover its unseen reply from the
     // server's completed turn, not from a disappearing session or a stale streaming flag.
-    const completedAt = Date.parse(activeSession?.runtime_state?.completed_at || activeSession?.last_activity || '')
+    // Pure agent-to-agent turns stay silent (no new green dot) while still preserving any older
+    // unread reply recorded in last_notifiable_completed_at (#6732).
+    const silentCompletion = activity?.silentCompletion === true
+    const completedTimestamp = silentCompletion
+      ? activeSession?.runtime_state?.last_notifiable_completed_at || ''
+      : activeSession?.runtime_state?.completed_at || activeSession?.last_activity || ''
+    const completedAt = Date.parse(completedTimestamp)
     const completedUnseen = state.activeTabId !== tabId && activity?.status === 'completed' &&
       !activity.hasRunningBgAgents && Number.isFinite(completedAt) &&
-      completedAt > (tab.lastAccessedAt || 0) && completedAt >= (tab.lastStreamingStartedAt || 0)
+      completedAt > (tab.lastAccessedAt || 0) &&
+      (silentCompletion || completedAt >= (tab.lastStreamingStartedAt || 0))
     if (completedUnseen && !tab.hasUnreadCompletion) {
       if (!nextChatTabs) nextChatTabs = { ...state.chatTabs }
       nextChatTabs[tabId] = { ...tab, hasUnreadCompletion: true }
@@ -1041,7 +1048,7 @@ export const reconcileSessionTabStreamingState = (
       nextChatTabs[tabId] = {
         ...tab,
         isStreaming: activity.isStreaming,
-        hasUnreadCompletion: false,
+        hasUnreadCompletion: silentCompletion ? tab.hasUnreadCompletion : false,
         isCompleted: false,
         lastStreamingStartedAt: activity.isStreaming ? (tab.lastStreamingStartedAt ?? now) : undefined,
         hasRunningBgAgents: activity.hasRunningBgAgents,
@@ -3011,9 +3018,10 @@ export const useChatStore = create<ChatState>()(
         )
       },
       
-      setTabStreaming: (tabId: string, isStreaming: boolean) => {
+      setTabStreaming: (tabId: string, isStreaming: boolean, options?: { silent?: boolean }) => {
         const tab = get().chatTabs[tabId]
         if (!tab || tab.isStreaming === isStreaming) return
+        const silent = options?.silent === true
 
         set((state) => ({
           chatTabs: {
@@ -3021,22 +3029,25 @@ export const useChatStore = create<ChatState>()(
             [tabId]: {
               ...state.chatTabs[tabId],
               isStreaming,
-              hasUnreadCompletion: isStreaming
-                ? false
-                : (!tab.hasRunningBgAgents && state.activeTabId !== tabId
-                    ? true
-                    : tab.hasUnreadCompletion),
+              hasUnreadCompletion: silent
+                ? tab.hasUnreadCompletion
+                : isStreaming
+                  ? false
+                  : (!tab.hasRunningBgAgents && state.activeTabId !== tabId
+                      ? true
+                      : tab.hasUnreadCompletion),
               lastStreamingStartedAt: isStreaming ? Date.now() : undefined,
             }
           }
         }))
       },
 
-      setTabCompleted: (tabId: string, isCompleted: boolean) => {
+      setTabCompleted: (tabId: string, isCompleted: boolean, options?: { silent?: boolean }) => {
         const tab = get().chatTabs[tabId]
         if (!tab) return
         const newStreaming = isCompleted ? false : tab.isStreaming
         if (tab.isCompleted === isCompleted && tab.isStreaming === newStreaming) return
+        const silent = options?.silent === true
 
         set((state) => ({
           chatTabs: {
@@ -3045,20 +3056,23 @@ export const useChatStore = create<ChatState>()(
               ...state.chatTabs[tabId],
               isCompleted,
               isStreaming: newStreaming,
-              hasUnreadCompletion: !isCompleted
-                ? false
-                : (state.activeTabId !== tabId && (tab.isStreaming || tab.hasRunningBgAgents)
-                    ? true
-                    : tab.hasUnreadCompletion),
+              hasUnreadCompletion: silent
+                ? tab.hasUnreadCompletion
+                : !isCompleted
+                  ? false
+                  : (state.activeTabId !== tabId && (tab.isStreaming || tab.hasRunningBgAgents)
+                      ? true
+                      : tab.hasUnreadCompletion),
               lastStreamingStartedAt: newStreaming ? state.chatTabs[tabId].lastStreamingStartedAt : undefined,
             }
           }
         }))
       },
 
-      setTabHasRunningBgAgents: (tabId: string, hasRunningBgAgents: boolean) => {
+      setTabHasRunningBgAgents: (tabId: string, hasRunningBgAgents: boolean, options?: { silent?: boolean }) => {
         const tab = get().chatTabs[tabId]
         if (!tab || tab.hasRunningBgAgents === hasRunningBgAgents) return
+        const silent = options?.silent === true
 
         set((state) => ({
           chatTabs: {
@@ -3066,11 +3080,13 @@ export const useChatStore = create<ChatState>()(
             [tabId]: {
               ...state.chatTabs[tabId],
               hasRunningBgAgents,
-              hasUnreadCompletion: hasRunningBgAgents
-                ? false
-                : (!tab.isStreaming && state.activeTabId !== tabId
-                    ? true
-                    : tab.hasUnreadCompletion),
+              hasUnreadCompletion: silent
+                ? tab.hasUnreadCompletion
+                : hasRunningBgAgents
+                  ? false
+                  : (!tab.isStreaming && state.activeTabId !== tabId
+                      ? true
+                      : tab.hasUnreadCompletion),
             }
           }
         }))

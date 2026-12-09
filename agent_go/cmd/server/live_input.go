@@ -443,7 +443,8 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 			if api.queueIdleRetainedInput(w, r, sessionID, retainedSession.ActiveTurnID() != "") {
 				return true
 			}
-			if retainedSession.ActiveTurnID() == "" {
+			wasIdle := retainedSession.ActiveTurnID() == ""
+			if wasIdle {
 				api.prepareCrewTurnSnapshot(queryID, sessionID, QueryRequest{})
 			}
 			// The capture is bounded on its own; it must not use up the delivery time.
@@ -479,6 +480,7 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 				clearExpectedSender()
 				provider := string(delivery.Provider)
 				noteLiveInputDelivered(sessionID, string(delivery.Provider), message, withSessionMode(sessionModeFromContext(r.Context()), message))
+				api.noteTurnInputOrigin(sessionID, isAgentMessageAttribution(attribution), wasIdle)
 				messageID := api.recordAttributedRetainedLiveInput(attribution, sessionID, message, provider, clientMessageIDFromContext(r.Context()), true, delivery.TurnID, deliveryStartedAt, queryID)
 				w.Header().Set("Content-Type", "application/json")
 				response := QueryResponse{
@@ -512,7 +514,8 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 		if api.conversationTurnHasBacklog(GetUserIDFromContext(r.Context()), sessionID) && api.queueIdleRetainedInput(w, r, sessionID, !retainedCLIAtPrompt(api, sessionID)) {
 			return true
 		}
-		if !api.isSessionBusy(sessionID) {
+		wasIdle := !api.isSessionBusy(sessionID)
+		if wasIdle {
 			api.prepareCrewTurnSnapshot(queryID, sessionID, QueryRequest{})
 		}
 		fallbackCtx, fallbackCancel := context.WithTimeout(r.Context(), liveCodingAgentDeliveryTimeout)
@@ -533,6 +536,7 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 				return true
 			}
 			noteLiveInputDelivered(sessionID, retainedProvider, message, withSessionMode(sessionModeFromContext(r.Context()), message))
+			api.noteTurnInputOrigin(sessionID, isAgentMessageAttribution(attribution), wasIdle)
 			messageID := api.recordAttributedRetainedLiveInput(attribution, sessionID, message, retainedProvider, clientMessageIDFromContext(r.Context()), false, "", time.Time{}, queryID)
 			api.persistLiveInputUserMessage(r.Context(), sessionID, message)
 			w.Header().Set("Content-Type", "application/json")
@@ -615,6 +619,7 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 	// Record the steered user message so it persists in the conversation timeline.
 	// The chat UI dedups this against its optimistic bubble by exact content, so
 	// there is no double message.
+	api.noteTurnInputOrigin(sessionID, isAgentMessageAttribution(attribution), !hasActiveForegroundTurn)
 	if !hasActiveForegroundTurn {
 		api.trackConversationTurnStart(queryID, sessionID, QueryRequest{Query: message, TriggeredBy: "interactive"})
 		api.watchCrewTurnSnapshot(queryID)

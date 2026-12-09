@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -24,6 +25,74 @@ func isScheduledSessionIdentity(sessionID, triggeredBy string) bool {
 		strings.Contains(id, "-schedule-")
 }
 
+// isAgentMessageAttribution reports whether a live/delivered attribution came purely
+// from another agent (never a person typing directly or a mixed person+agent batch).
+func isAgentMessageAttribution(attribution map[string]interface{}) bool {
+	if len(attribution) == 0 {
+		return false
+	}
+	switch src, _ := attribution["source"].(string); src {
+	case "agent_message":
+		return true
+	case "queued_batch":
+		combinedPerson, _ := attribution["combined_person_input"].(bool)
+		return !combinedPerson
+	default:
+		return false
+	}
+}
+
+// isPureAgentMessageTurn reports whether a newly started turn carries only
+// agent-to-agent input (so its clean completion should not trigger the left-menu green dot).
+func isPureAgentMessageTurn(ctx context.Context, req QueryRequest) bool {
+	if ctx != nil {
+		if delivered, _ := ctx.Value(deliveredAgentMessageKey{}).(map[string]interface{}); len(delivered) > 0 {
+			switch src, _ := delivered["source"].(string); src {
+			case "queued_batch":
+				if combinedPerson, _ := delivered["combined_person_input"].(bool); combinedPerson {
+					return false
+				}
+				return strings.TrimSpace(req.AgentMessageInbox) != "" ||
+					strings.TrimSpace(req.AgentMessageID) != "" ||
+					strings.EqualFold(strings.TrimSpace(req.TriggeredBy), "agent_message")
+			case "agent_message":
+				return true
+			}
+		}
+	}
+	return strings.EqualFold(strings.TrimSpace(req.TriggeredBy), "agent_message") ||
+		strings.TrimSpace(req.AgentMessageInbox) != "" ||
+		strings.TrimSpace(req.AgentMessageID) != ""
+}
+
+// noteTurnInputOrigin updates whether the active turn in sessionID has only
+// agent-to-agent input. A new turn sets the flag directly; steering a person
+// message into a running agent-to-agent turn upgrades the turn to user-facing.
+func (api *StreamingAPI) noteTurnInputOrigin(sessionID string, agentOnly, startsNewTurn bool) {
+	if api == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	changed, upgraded := false, false
+	api.activeSessionsMux.Lock()
+	if session := api.activeSessions[sessionID]; session != nil {
+		prev := session.AgentMessageOnlyTurn
+		if startsNewTurn {
+			session.AgentMessageOnlyTurn = agentOnly
+		} else if !agentOnly && session.AgentMessageOnlyTurn {
+			session.AgentMessageOnlyTurn = false
+			upgraded = true
+		}
+		changed = session.AgentMessageOnlyTurn != prev
+	}
+	api.activeSessionsMux.Unlock()
+	if upgraded {
+		log.Printf("[UNREAD] event=turn_upgraded_to_notifiable session=%s reason=person_steered_input", sessionID)
+	}
+	if changed {
+		api.observeRuntimeSnapshot(sessionID)
+	}
+}
+
 // trackActiveSession tracks a new active session
 func (api *StreamingAPI) trackActiveSession(sessionID, agentMode, query, userID, botPlatform, triggeredBy, sessionTitle, parentSessionID, sessionKind string) {
 	if api.eventStore != nil {
@@ -35,7 +104,9 @@ func (api *StreamingAPI) trackActiveSession(sessionID, agentMode, query, userID,
 	api.activeSessionsMux.Lock()
 	defer api.activeSessionsMux.Unlock()
 
+	var lastNotifiableCompletedAt *time.Time
 	if existing := api.activeSessions[sessionID]; existing != nil {
+		lastNotifiableCompletedAt = cloneRuntimeTime(existing.LastNotifiableCompletedAt)
 		if botPlatform == "" {
 			botPlatform = existing.BotPlatform
 		}
@@ -54,19 +125,20 @@ func (api *StreamingAPI) trackActiveSession(sessionID, agentMode, query, userID,
 	}
 
 	api.activeSessions[sessionID] = &ActiveSessionInfo{
-		SessionID:       sessionID,
-		ParentSessionID: strings.TrimSpace(parentSessionID),
-		SessionKind:     strings.TrimSpace(sessionKind),
-		AgentMode:       agentMode,
-		Status:          "running",
-		LastActivity:    time.Now(),
-		LastWorkedAt:    time.Now(),
-		CreatedAt:       time.Now(),
-		Query:           query,
-		Title:           strings.TrimSpace(sessionTitle),
-		UserID:          userID,
-		BotPlatform:     botPlatform,
-		TriggeredBy:     triggeredBy,
+		SessionID:                 sessionID,
+		ParentSessionID:           strings.TrimSpace(parentSessionID),
+		SessionKind:               strings.TrimSpace(sessionKind),
+		AgentMode:                 agentMode,
+		Status:                    "running",
+		LastActivity:              time.Now(),
+		LastWorkedAt:              time.Now(),
+		CreatedAt:                 time.Now(),
+		Query:                     query,
+		Title:                     strings.TrimSpace(sessionTitle),
+		UserID:                    userID,
+		BotPlatform:               botPlatform,
+		TriggeredBy:               triggeredBy,
+		LastNotifiableCompletedAt: lastNotifiableCompletedAt,
 	}
 
 	logfWithContext(
@@ -110,6 +182,14 @@ func (api *StreamingAPI) updateSessionStatusWithReason(sessionID, status, reason
 		session.Status = status
 		session.LastActivity = time.Now()
 		session.LastWorkedAt = session.LastActivity
+		if status == "completed" && changed {
+			if session.AgentMessageOnlyTurn {
+				log.Printf("[UNREAD] event=completion_suppressed session=%s reason=agent_message_only has_prior_notifiable=%t", sessionID, session.LastNotifiableCompletedAt != nil)
+			} else {
+				completedAt := session.LastActivity.UTC()
+				session.LastNotifiableCompletedAt = &completedAt
+			}
+		}
 		if status == "error" {
 			if strings.TrimSpace(reason) == "" {
 				reason = "unspecified"
@@ -217,6 +297,10 @@ func cloneActiveSessionInfo(session *ActiveSessionInfo) *ActiveSessionInfo {
 	if session.WaitingSince != nil {
 		waitingSince := *session.WaitingSince
 		copy.WaitingSince = &waitingSince
+	}
+	if session.LastNotifiableCompletedAt != nil {
+		completedAt := *session.LastNotifiableCompletedAt
+		copy.LastNotifiableCompletedAt = &completedAt
 	}
 	if session.RuntimeState != nil {
 		runtimeState := cloneRuntimeSnapshot(*session.RuntimeState)

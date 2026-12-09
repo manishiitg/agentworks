@@ -328,6 +328,10 @@ func cloneRuntimeSnapshot(snapshot RuntimeSnapshot) RuntimeSnapshot {
 		completedAt := *snapshot.CompletedAt
 		copy.CompletedAt = &completedAt
 	}
+	if snapshot.LastNotifiableCompletedAt != nil {
+		completedAt := *snapshot.LastNotifiableCompletedAt
+		copy.LastNotifiableCompletedAt = &completedAt
+	}
 	for i := range copy.ChildExecutions {
 		if snapshot.ChildExecutions[i].CompletedAt != nil {
 			completedAt := *snapshot.ChildExecutions[i].CompletedAt
@@ -440,6 +444,7 @@ func (api *StreamingAPI) collectRuntimeSnapshot(sessionID string) RuntimeSnapsho
 	snapshot := RuntimeSnapshot{SessionID: strings.TrimSpace(sessionID)}
 	now := time.Now().UTC()
 
+	agentMessageOnlyTurn := false
 	if active, ok := api.getActiveSession(sessionID); ok && active != nil {
 		snapshot.RawSessionStatus = active.Status
 		snapshot.StartedAt = active.CreatedAt
@@ -447,6 +452,8 @@ func (api *StreamingAPI) collectRuntimeSnapshot(sessionID string) RuntimeSnapsho
 		snapshot.WaitingForUser = active.NeedsUserInput
 		snapshot.WaitingMessage = active.WaitingMessage
 		snapshot.ForegroundTurn.Synthetic = active.IsSyntheticTurn
+		snapshot.LastNotifiableCompletedAt = cloneRuntimeTime(active.LastNotifiableCompletedAt)
+		agentMessageOnlyTurn = active.AgentMessageOnlyTurn
 	}
 	if api.eventStore != nil {
 		waiting, source, _, message := api.deriveSessionUserInputState(sessionID)
@@ -532,6 +539,7 @@ func (api *StreamingAPI) collectRuntimeSnapshot(sessionID string) RuntimeSnapsho
 	}
 
 	snapshot.Phase, snapshot.Reason = deriveRuntimePhase(snapshot, now)
+	snapshot.SilentCompletion = agentMessageOnlyTurn && snapshot.Phase != runtimePhaseFailed
 	if runtimePhaseIsTerminal(snapshot.Phase) {
 		completedAt := snapshot.LastProgressAt
 		if completedAt.IsZero() {
