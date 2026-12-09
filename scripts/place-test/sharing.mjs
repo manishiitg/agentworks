@@ -76,6 +76,43 @@ async function openAsBen({ ben: { page, api }, file, log }, place) {
   }
 }
 
+/** Every way to the chat is refused: reading it, and asking it when it is not shared at all. */
+async function allRefused(context, place) {
+  for (const [what, request] of ways(context, place)) await refused(what, request, /: 40[0-9] /)
+  await refused('Asking it', () => ask(context, place, 'Are you there?'), /: 40[0-9] /)
+}
+
+/** Anna's Pair menu, at the message box of the chat. */
+async function openPairMenu(context, place) {
+  await openChat(context, place)
+  await context.page.getByTestId('chat-pair-button').filter({ visible: true }).first().click()
+  const menu = context.page.getByRole('dialog', { name: 'Pair in this chat' })
+  await menu.waitFor()
+  return menu
+}
+
+/** Ben, pairing, writes in the chat itself: it answers on his screen, and Anna sees his message in hers. */
+async function writeAsBen(context, place, message) {
+  const { page } = context.ben
+  const replies = page.getByText(REPLY).filter({ visible: true })
+  const box = page.getByRole('textbox', { name: /^Message in/ }).filter({ visible: true }).first()
+  await box.waitFor({ timeout: 60_000 })
+  const before = await replies.count()
+  await box.fill(message)
+  await box.press('Enter')
+  await until('Ben sees no reply to his message', async () => await replies.count() > before, 120_000)
+    .finally(() => page.screenshot({ path: context.file(`ben-pairing-${place.id}.png`) }))
+  await openChat(context, place)
+  await context.page.getByTestId('chat-messages').filter({ visible: true }).first().getByText(message).first().waitFor()
+}
+
+async function stopPairing(context, place) {
+  const menu = await openPairMenu(context, place)
+  await menu.getByRole('button', { name: 'Stop pairing' }).click()
+  await menu.waitFor({ state: 'detached' })
+  await refused('Writing in it', () => context.ben.api('POST', `/api/crew-teams/${place.team}/pair-send`, { agent_id: place.agentId, message: 'Still here?' }), /pair_ended/)
+}
+
 const needsAddress = place => { if (!place.address) throw new Skip('Ben never got to see this agent') }
 
 export const sharing = [
@@ -121,6 +158,21 @@ export const sharing = [
     },
   },
   {
+    name: 'Pairing: a teammate asks to pair, then works in the chat until Anna stops',
+    async run(context, place) {
+      needsAddress(place)
+      const { page } = context.ben
+      await openAsBen(context, place)
+      await page.getByRole('button', { name: /^Ask anna to pair/i }).filter({ visible: true }).first().click()
+      await page.getByRole('button', { name: 'Send request' }).click()
+      const menu = await openPairMenu(context, place)
+      await menu.getByRole('button', { name: /^Pair with ben/i }).click({ timeout: 60_000 })
+      await writeAsBen(context, place, `Hello, pairing in ${place.id}`)
+      await stopPairing(context, place)
+      await page.getByText(/stopped pairing/).filter({ visible: true }).first().waitFor({ timeout: 60_000 })
+    },
+  },
+  {
     name: 'Summaries only: a teammate sees it, but cannot read it',
     async run(context, place) {
       needsAddress(place)
@@ -130,13 +182,60 @@ export const sharing = [
     },
   },
   {
+    name: 'Private: a teammate sees it, but cannot read it',
+    async run(context, place) {
+      needsAddress(place)
+      await share(context, place, 'private')
+      assert.ok(await bensRow(context, place), 'Ben does not see the agent')
+      for (const [what, request] of ways(context, place)) await refused(what, request, /private|not the chat/)
+    },
+  },
+  {
+    name: 'People I pick: only a picked teammate sees it and can read it',
+    async run(context, place) {
+      needsAddress(place)
+      const { page } = context
+      await share(context, place, 'whole')
+      const menu = await openMenu(context, place)
+      const saved = async act => {
+        const reply = page.waitForResponse(response => response.url().endsWith('/agent-rule'))
+        await act()
+        assert.ok((await reply).ok(), 'The choice was not saved')
+      }
+      await saved(() => menu.getByRole('radio', { name: 'People I pick' }).click())
+      await until('Ben, who was not picked, still sees the agent', async () => !await bensRow(context, place))
+      await allRefused(context, place)
+      const add = menu.getByLabel('Add person')
+      const ben = await add.locator('option').filter({ hasText: /ben/i }).first().getAttribute('value')
+      await saved(() => add.selectOption(ben))
+      await until('Ben, who was picked, does not see the agent', () => bensRow(context, place))
+      await until('Ben, who was picked, cannot read the chat', async () => JSON.stringify(await read(context, place).catch(() => '')).includes(inChat(place)))
+      await saved(() => menu.getByRole('radio', { name: 'Everyone on the team' }).click())
+      await page.keyboard.press('Escape')
+    },
+  },
+  {
     name: 'Only me: a teammate does not see it, and is refused',
     async run(context, place) {
       needsAddress(place)
       await share(context, place, 'only_me')
       await until('Ben still sees the agent', async () => !await bensRow(context, place))
-      for (const [what, request] of ways(context, place)) await refused(what, request, /: 40[0-9] /)
-      await refused('Asking it', () => ask(context, place, 'Are you there?'), /: 40[0-9] /)
+      await allRefused(context, place)
+    },
+  },
+  {
+    name: 'Only me: Anna can still pair with a teammate in it',
+    async run(context, place) {
+      needsAddress(place)
+      const menu = await openPairMenu(context, place)
+      await menu.getByRole('checkbox', { name: /ben/i }).click()
+      await menu.getByRole('button', { name: /^Start pairing with/ }).click()
+      await menu.waitFor({ state: 'detached' })
+      await openAsBen(context, place)
+      await writeAsBen(context, place, `Hello, pairing in private in ${place.id}`)
+      await stopPairing(context, place)
+      await until('Ben still sees the agent', async () => !await bensRow(context, place))
+      await allRefused(context, place)
     },
   },
   {
