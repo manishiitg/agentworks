@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -172,10 +173,17 @@ func crewLinkLogChange(owner, device string) {
 	if state == "" {
 		state = "good"
 	}
-	// Written only when the rating changes; the numbers are the ones that decided it.
-	logOnChange("link_health|"+owner+"/"+device+"|"+state, "[CREW_RELAY] event=link_health owner=%s device=%s state=%s drops_10m=%d reply_ms_p50=%d kbps=%d cant_reach=%t",
+	// Written only when the rating changes (not when only the numbers move); the numbers are the ones that decided it.
+	if prev, ok := crewLinkLoggedState.Load(owner + "/" + device); ok && prev.(string) == state {
+		return
+	}
+	crewLinkLoggedState.Store(owner+"/"+device, state)
+	log.Printf("[CREW_RELAY] event=link_health owner=%s device=%s state=%s drops_10m=%d reply_ms_p50=%d kbps=%d cant_reach=%t",
 		sanitizeUserIDForPath(owner), device, state, r.drops, r.replyMs, r.kbps, r.cantReach)
 }
+
+// crewLinkLoggedState is the last logged rating per owner/device, so event=link_health is written once per change.
+var crewLinkLoggedState sync.Map
 
 // crewPersonLinkHealth is the worst current rating across a person's Macs, worded for a teammate (self=false) or for
 // the person themselves (self=true). Nil when every Mac's link is good.
