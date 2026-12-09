@@ -15,14 +15,14 @@ import (
 )
 
 // Protects #5480 one-call Team search access, privacy, and payload-budget rules:
-// - Non-members are refused with 403 team_forbidden on GET /api/crew-teams/{project}/search.
-// - Whole-chat teammate agents match turns with address, turn number, and owner_guidance.
-// - Summaries-only teammate agents match ONLY asked/reply (never tool outputs), omit address/turn,
-//   carry owner_guidance, and trigger the mandatory top-level privacy_notice.
-// - Private teammate agents are never read (counted only in visibility.private_agents).
-// - Only-me teammate agents are never read, listed in live, or counted in visibility.
-// - Digest sections match person + query cleanly.
-// - Browse mode skips pre-digest turns when a digest exists and enforces the 16 KB response budget.
+//   - Non-members are refused with 403 team_forbidden on GET /api/crew-teams/{project}/search.
+//   - Whole-chat teammate agents match turns with address, turn number, and owner_guidance.
+//   - Summaries-only teammate agents match ONLY asked/reply (never tool outputs), omit address/turn,
+//     carry owner_guidance, and trigger the mandatory top-level privacy_notice.
+//   - Private teammate agents are never read (counted only in visibility.private_agents).
+//   - Only-me teammate agents are never read, listed in live, or counted in visibility.
+//   - Digest sections match person + query cleanly.
+//   - Browse mode skips pre-digest turns when a digest exists and enforces the 16 KB response budget.
 func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
@@ -282,13 +282,13 @@ func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 }
 
 // Protects #5597 cross-team search (GET /api/crew-teams/all/search):
-// - Unauthenticated callers and single-Crew scoped tokens (AllCrews=false) are refused with 403.
-// - Non-member Teams are strictly excluded (never listed in active_teams or quiet_teams, not counted in teams_checked).
-// - Browse mode separates active Teams from quiet Teams (old digests outside 24h do not mark a quiet Team active),
-//   while query mode searches digests across all admitted Teams.
-// - Summaries-only hits trigger top-level privacy_notice and strip turn/address/tools; Private chats stay unread;
-//   teammate Only-me agents stay invisible.
-// - Budget enforcement trims fairly across Teams to stay within crewTeamSearchAllMaxBytes.
+//   - Unauthenticated callers and single-Crew scoped tokens (AllCrews=false) are refused with 403.
+//   - Non-member Teams are strictly excluded (never listed in active_teams or quiet_teams, not counted in teams_checked).
+//   - Browse mode separates active Teams from quiet Teams (old digests outside 24h do not mark a quiet Team active),
+//     while query mode searches digests across all admitted Teams.
+//   - Summaries-only hits trigger top-level privacy_notice and strip turn/address/tools; Private chats stay unread;
+//     teammate Only-me agents stay invisible.
+//   - Budget enforcement trims fairly across Teams to stay within crewTeamSearchAllMaxBytes.
 func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
@@ -605,9 +605,9 @@ func TestCrewTeamSearchServerChatTimestampsAndReadAudit(t *testing.T) {
 	]}`)
 
 	const (
-		project    = "alpha"
-		uiAgentID  = "team-agent-11111111-1111-4111-8111-111111111111"
-		fbAgentID  = "team-agent-22222222-2222-4222-8222-222222222222"
+		project   = "alpha"
+		uiAgentID = "team-agent-11111111-1111-4111-8111-111111111111"
+		fbAgentID = "team-agent-22222222-2222-4222-8222-222222222222"
 	)
 	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner"})
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
@@ -765,6 +765,17 @@ func TestCrewTeamSearchServerChatTimestampsAndReadAudit(t *testing.T) {
 	}
 	if !sawUI || !sawFallback {
 		t.Fatalf("expected hits from both server chats under since=24h, got %+v", reply.Chats)
+	}
+
+	// Regression (#6511): server-fallback chats have no background warmer and must not be
+	// dropped or reported as WarmingAgents when the 600ms synced-chat loadDeadline expires.
+	expiredReply, err := env.api.crewTeamSearchForWithOptions(ctx, team, people, reachRows, live, "u-asha", "", "checkout", false, "24h", "", time.Now().Add(-time.Second))
+	if err != nil {
+		t.Fatalf("server chat search with expired cold-wait deadline failed: %v", err)
+	}
+	if len(expiredReply.Chats) < 2 || expiredReply.Visibility.WarmingAgents != 0 || expiredReply.Truncated {
+		t.Fatalf("expected both server chats with warming=0 truncated=false past synced cold-wait deadline, got chats=%d warming=%d truncated=%t (%+v)",
+			len(expiredReply.Chats), expiredReply.Visibility.WarmingAgents, expiredReply.Truncated, expiredReply.Chats)
 	}
 
 	// Default 24h browse mode must also return recent server chat turns.
