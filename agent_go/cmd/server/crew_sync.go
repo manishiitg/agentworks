@@ -247,7 +247,7 @@ func (api *StreamingAPI) handleCrewSync(w http.ResponseWriter, r *http.Request) 
 		project := mux.Vars(r)["project"]
 		if binding, _, ok := api.resolveExternalWorkspace(r.Context(), claims, project); ok && binding.OwnerID != claims.UserID && crewTeamAccountActive(binding.OwnerID) {
 			w.Header().Set("Cache-Control", "no-store")
-			hasDashboard, err := crewHasPublishedDashboardEntry(r.Context(), binding.Binding.WorkspacePath)
+			hasDashboard, err := crewHasDashboardEntry(r.Context(), binding.Binding.WorkspacePath)
 			if err != nil {
 				log.Printf("[DASHBOARD_DELETE] project=%s event=failed reason=shared_entry_read", project)
 				externalError(w, 503, "dashboard_unavailable", "Could not load this project's dashboard.")

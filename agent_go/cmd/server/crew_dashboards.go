@@ -68,7 +68,7 @@ func (api *StreamingAPI) handleCrewDashboards(w http.ResponseWriter, r *http.Req
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		parentReport, parentErr = crewPublishedDashboardExists(r.Context(), root)
+		parentReport, parentErr = crewDashboardExists(r.Context(), root)
 	}()
 	for i, scriptRoot := range scriptRoots {
 		wg.Add(1)
@@ -76,7 +76,7 @@ func (api *StreamingAPI) handleCrewDashboards(w http.ResponseWriter, r *http.Req
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			exists, err := crewPublishedDashboardExists(r.Context(), bRoot)
+			exists, err := crewDashboardExists(r.Context(), bRoot)
 			if err != nil {
 				errs[idx] = err
 				return
@@ -132,10 +132,10 @@ func (api *StreamingAPI) handleCrewDashboards(w http.ResponseWriter, r *http.Req
 	writeAIJSON(w, map[string]any{"dashboards": dashboards, "default_dashboard_workspace": defaultDashboard})
 }
 
-// Only current managed publications count as a Crew entry point. Retained HTML
+// Only current managed dashboards count as a Crew entry point. Retained HTML
 // and revision files after deletion do not keep a removed dashboard alive.
-func crewPublishedDashboardExists(ctx context.Context, root string) (bool, error) {
-	listed, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "has_published"})
+func crewDashboardExists(ctx context.Context, root string) (bool, error) {
+	listed, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "has_any"})
 	if wf.StatusCode(err) == http.StatusNotFound {
 		// A workflow that has not run yet has no storage folder, so it has no
 		// dashboards. It must not break the whole project's dashboard list.
@@ -144,11 +144,11 @@ func crewPublishedDashboardExists(ctx context.Context, root string) (bool, error
 	if err != nil {
 		return false, err
 	}
-	return listed.HasPublished, nil
+	return listed.HasAny, nil
 }
 
-func crewHasPublishedDashboardEntry(ctx context.Context, root string) (bool, error) {
-	if found, err := crewPublishedDashboardExists(ctx, root); err != nil || found {
+func crewHasDashboardEntry(ctx context.Context, root string) (bool, error) {
+	if found, err := crewDashboardExists(ctx, root); err != nil || found {
 		return found, err
 	}
 	records, err := readCrewExecutables()
@@ -157,7 +157,7 @@ func crewHasPublishedDashboardEntry(ctx context.Context, root string) (bool, err
 	}
 	for _, binding := range records {
 		if binding.CrewRoot == root && binding.Kind == "script" {
-			if found, err := crewPublishedDashboardExists(ctx, binding.Root); err != nil || found {
+			if found, err := crewDashboardExists(ctx, binding.Root); err != nil || found {
 				return found, err
 			}
 		}

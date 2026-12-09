@@ -13,12 +13,12 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 )
 
-var dashboardActions = map[string]string{"upload_dashboard_asset": "upload", "get_dashboard_catalog": "catalog", "export_dashboard_motion": "export_motion", "export_dashboard_static": "export_static", "share_dashboard_with_team": dashboardTeamAction, "list_dashboards": "list", "get_dashboard": "get", "create_dashboard": "create", "update_dashboard": "update", "validate_dashboard": "validate", "preview_dashboard": "preview", "publish_dashboard": "publish", "delete_dashboard": "delete", "undelete_dashboard": "undelete", "restore_dashboard": "restore", "get_dashboard_link": "link", "get_report_link": "link", "get_dashboard_share": "share_status", "share_dashboard": "share"}
+var dashboardActions = map[string]string{"upload_dashboard_asset": "upload", "get_dashboard_catalog": "catalog", "export_dashboard_motion": "export_motion", "export_dashboard_static": "export_static", "share_dashboard_with_team": dashboardTeamAction, "list_dashboards": "list", "get_dashboard": "get", "create_dashboard": "create", "update_dashboard": "update", "validate_dashboard": "validate", "preview_dashboard": "preview", "delete_dashboard": "delete", "undelete_dashboard": "undelete", "restore_dashboard": "restore", "get_dashboard_link": "link", "get_report_link": "link", "get_dashboard_share": "share_status", "share_dashboard": "share"}
 
 func isDashboardTool(name string) bool { return dashboardActions[name] != "" }
 func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]any, ...string)) {
 	add("get_dashboard_catalog", "Read the managed React TSX authoring contract, supported runtime imports, starter source, shared shadcn component props and Recharts imports. Use before authoring. Two formats: TSX (index.tsx) for live dashboards with data, buttons and functions; HTML (index.html) for a quick shareable page such as a decision, a report or a file view. JSON dashboards are not supported. Data, Ask, functions and sharing use the existing project contracts.", false, false, map[string]any{})
-	for _, name := range []string{"upload_dashboard_asset", "list_dashboards", "get_dashboard", "create_dashboard", "update_dashboard", "validate_dashboard", "preview_dashboard", "publish_dashboard", "restore_dashboard", "delete_dashboard", "undelete_dashboard", "get_dashboard_link"} {
+	for _, name := range []string{"upload_dashboard_asset", "list_dashboards", "get_dashboard", "create_dashboard", "update_dashboard", "validate_dashboard", "preview_dashboard", "restore_dashboard", "delete_dashboard", "undelete_dashboard", "get_dashboard_link"} {
 		action := dashboardActions[name]
 		props := map[string]any{
 			"workflow_id":  externalString("Workflow or Flow ID from workflow action=list or the dashboard list. Pass one of workflow_id, crew_id or workspace."),
@@ -35,7 +35,6 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		if action == "list" {
 			props["limit"] = externalInteger(1, 200)
 			props["shared_with_me"] = map[string]any{"type": "boolean", "description": "true lists only dashboards other people shared with you."}
-			props["published_only"] = map[string]any{"type": "boolean", "description": "true lists live dashboards only, matching the Dashboards page. Unpublished drafts are excluded before pagination."}
 			props["offset"] = externalInteger(0, 10000)
 			required = nil
 			props["workspace"] = externalString("Optional project root. Omit (and workflow_id/crew_id) to discover dashboards across accessible projects.")
@@ -43,14 +42,14 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		if action != "list" {
 			props["document_path"] = externalString("HTML page path from the dashboard list, for get/validate/preview/link.")
 			props["dashboard_id"] = externalString("Dashboard slug returned by the dashboard list, or the new slug when creating one.")
-			if action == "create" || action == "update" || action == "publish" || action == "restore" || action == "delete" || action == "undelete" {
+			if action == "create" || action == "update" || action == "restore" || action == "delete" || action == "undelete" {
 				required = append(required, "dashboard_id")
 			}
 		}
 		if action == "create" || action == "update" {
 			props["title"] = externalString("Dashboard title (at most 200 characters).")
-			props["motion"] = map[string]any{"type": "boolean", "description": "true lists this dashboard under Motion dashboards. Use for authored interactive playback; this label does not add animation. Defaults to false on create; omitted on update preserves it. Publish the revision to change the live label."}
-			props["artifact"] = map[string]any{"type": "boolean", "description": "true lists this page under Artifacts: a finished page made in a chat to show or share one idea (a proposal, comparison, plan or mock-up), HTML with its CSS, images and fonts only: no TSX, scripts, report.query/run or loadData (the server refuses them; use a dashboard for data). Defaults to false on create; omitted on update preserves it. Publish the revision to change the live label."}
+			props["motion"] = map[string]any{"type": "boolean", "description": "true lists this dashboard under Motion dashboards. Use for authored interactive playback; this label does not add animation. Defaults to false on create; omitted on update preserves it."}
+			props["artifact"] = map[string]any{"type": "boolean", "description": "true lists this page under Artifacts: a finished page made in a chat to show or share one idea (a proposal, comparison, plan or mock-up), HTML with its CSS, images and fonts only: no TSX, scripts, report.query/run or loadData (the server refuses them; use a dashboard for data). Defaults to false on create; omitted on update preserves it."}
 			props["files"] = map[string]any{"type": "object", "maxProperties": 100, "additionalProperties": map[string]any{"type": "string"}, "description": "File contents by dashboard-relative path. Binary images/fonts use matching base64 data URLs. index.tsx is the React dashboard source; default-export a component and optionally export async loadData(report). Relative TSX/TS/JS/JSON/CSS imports are bundled by the server; see dashboard action=catalog for runtime modules. The server generates index.html/dashboard-app.js/dashboard-app.css. Use shared shadcn components from @agentworks/dashboard and charts from recharts. index.html alone makes a quick shareable HTML page (a decision, a report or a file view). JSON dashboards are not supported. Assets may be HTML/TSX/TS/CSS/JS/JSON/SVG/text/CSV, Python/JS scripts go under scripts/. Use {{dashboard_assets}} and {{dashboard_scripts}} in source to address this exact revision."}
 			if action == "create" {
 				required = append(required, "title", "files")
@@ -59,11 +58,11 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 			}
 		}
 		if dashboardMutation(action) && action != "create" && action != "delete" && action != "undelete" {
-			props["expected_revision"] = externalString("Current draft revision from reading the dashboard; stale edits/publications are refused.")
+			props["expected_revision"] = externalString("Current revision from reading the dashboard; stale edits are refused.")
 			required = append(required, "expected_revision")
 		}
 		if action == "restore" || action == "get" || action == "validate" || action == "preview" {
-			props["revision"] = externalString("Exact immutable revision. Omit for the current draft (authors with current project edit access) or published version (readers).")
+			props["revision"] = externalString("Exact immutable revision from the dashboard's history. Omit for the current dashboard.")
 			if action == "restore" {
 				required = append(required, "revision")
 			}
@@ -76,28 +75,27 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 			"undelete": "Bring back a dashboard or Artifact deleted from this project, as it was (the Artifacts page's Undo). Public and short links made before the delete stay off.",
 			"delete":   "Delete this dashboard definition and disable its public and short links. Keeps its files, run history and project functions. The person asking in chat is approval; no second confirmation is needed.",
 			"upload":   "Upload an attachment to a project using the same route and limits as its chat. The server selects the caller’s upload area. Requires current project access and crews:run or crews:write. Returns a saved path for chat/functions; never edits dashboard source.",
-			"list":     "Discover only accessible published dashboards (drafts for authorized editors), with project identities, document paths and authenticated live URLs. Only managed definitions are listed.",
-			"get":      "Read a dashboard bundle and revision. Draft source requires edit rights and existing authoring consent.",
-			"create":   "Create a managed React TSX dashboard draft from index.tsx (dashboard action=catalog). The server compiles and hosts it in Dashboards; no separate npm app/server. TSX is for live dashboards with data, buttons and functions; HTML (index.html) is for a quick shareable page. JSON dashboards are not supported. Does not publish or select new data sources. Uses existing workflow/Flow/project authoring consent and current project edit access.",
-			"update":   "Update supplied draft files/title and optionally remove files, preserving omitted files. Creates an immutable revision; published viewers keep seeing the published bundle.",
+			"list":     "Discover accessible dashboards, with project identities, document paths and authenticated live URLs. Only managed definitions are listed.",
+			"get":      "Read a dashboard bundle and revision, or an earlier revision from its history.",
+			"create":   "Create a managed React TSX dashboard from index.tsx (dashboard action=catalog). It is live at once: there is no draft or publish step. The server compiles and hosts it in Dashboards; no separate npm app/server. TSX is for live dashboards with data, buttons and functions; HTML (index.html) is for a quick shareable page. JSON dashboards are not supported. The reply's check lists problems to fix with update. Does not select new data sources. Uses existing workflow/Flow/project authoring consent and current project edit access.",
+			"update":   "Update supplied files/title and optionally remove files, preserving omitted files. Creates an immutable revision that everyone who opens the dashboard sees at once; the reply's check lists problems to fix.",
 			"validate": "Validate the exact dashboard revision with the same HTML, SQL schema and referenced-file checks as the app Builder.",
 			"preview":  "Render the exact dashboard revision with the app's real browser runtime; returns state, data/script errors and screenshots. Requires project edit rights, dashboards:read and runs:execute (live scripts may use your allowed selected sources).",
-			"publish":  "Validate and publish the expected immutable draft. Atomically switches the live dashboard pointer without changing its authenticated URL.",
-			"restore":  "Restore a previously published revision, using the current draft revision as a concurrency check.",
-			"link":     "Return a published dashboard's authenticated live URL directly. Recipients need current project access; URLs grant no access and contain no credential.",
+			"restore":  "Go back to an earlier revision from the dashboard's history (validated first), using the current revision as a concurrency check.",
+			"link":     "Return a dashboard's authenticated live URL directly. Recipients need current project access; URLs grant no access and contain no credential.",
 		}
 		add(name, descriptions[action], dashboardMutation(action), false, props, required...)
 	}
-	add("export_dashboard_static", "Export the same published dashboard and current authorized data as a portable static site for Surge, Vercel, Netlify, Cloudflare Pages, GitHub Pages or any file host. Packages the platform React/CSS runtime and captures real report data calls; no SQL extraction, npm app, database or login token is shipped. Returns a folder under publish/exports to deploy in full. Use on every Publish pass to refresh the snapshot. Builder only; existing authoring, dashboards:read, runs:execute and folder grants apply. Ask/functions lead back to the authenticated live dashboard. This exports files only; it does not change sharing or deploy to a host.", true, false, map[string]any{
+	add("export_dashboard_static", "Export the same dashboard and current authorized data as a portable static site for Surge, Vercel, Netlify, Cloudflare Pages, GitHub Pages or any file host. Packages the platform React/CSS runtime and captures real report data calls; no SQL extraction, npm app, database or login token is shipped. Returns a folder under publish/exports to deploy in full. Use on every Publish pass to refresh the snapshot. Builder only; existing authoring, dashboards:read, runs:execute and folder grants apply. Ask/functions lead back to the authenticated live dashboard. This exports files only; it does not change sharing or deploy to a host.", true, false, map[string]any{
 		"workflow_id":    externalString("Goal or Flow ID. Pass exactly one project selector."),
 		"crew_id":        externalString("Project ID."),
 		"workspace":      externalString("Existing project root."),
-		"dashboard_id":   externalString("Published dashboard slug. May be omitted when the project has one published dashboard."),
-		"revision":       externalString("Exact published revision. Omit for the current publication."),
+		"dashboard_id":   externalString("Dashboard slug. May be omitted when the project has one dashboard."),
+		"revision":       externalString("Exact revision from the dashboard's history. Omit for the current dashboard."),
 		"theme":          map[string]any{"type": "string", "enum": []any{"dark", "light"}},
 		"viewport_width": externalInteger(320, 3840),
 	})
-	add("export_dashboard_motion", "Export a published dashboard as an MP4 with its layout, selected theme and frozen data. Native dashboard motion is seeked through its final state; a page without a shared motion clock exports as a still video with a note. A separate explainer is optional via composition_path. Use a unique submission_id to start; retrying returns the original snapshot. Poll with export_id. Builder only; existing authoring and runs:execute consent. Returns the saved video path under db/assets for playback/download. Never runs on page load.", true, false, map[string]any{
+	add("export_dashboard_motion", "Export a dashboard as an MP4 with its layout, selected theme and frozen data. Native dashboard motion is seeked through its final state; a page without a shared motion clock exports as a still video with a note. A separate explainer is optional via composition_path. Use a unique submission_id to start; retrying returns the original snapshot. Poll with export_id. Builder only; existing authoring and runs:execute consent. Returns the saved video path under db/assets for playback/download. Never runs on page load.", true, false, map[string]any{
 		"workflow_id":      externalString("Workflow or Flow ID. Pass exactly one of workflow_id, crew_id or workspace."),
 		"crew_id":          externalString("Project ID."),
 		"workspace":        externalString("Project root, for an owned project."),
@@ -105,19 +103,19 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		"submission_id":    externalString("Stable unique request name for a new export (max 128 characters); reuse only to retry the same composition."),
 		"composition_path": externalString("Folder under motion/ with a standalone HyperFrames index.html, local assets and snapshot.json containing as_of, source and data."),
 		"source_mode":      map[string]any{"type": "string", "enum": []any{"dashboard", "composition"}, "description": "dashboard is the default; composition explicitly exports a separately authored video. Passing composition_path also selects the separate video for compatibility."},
-		"dashboard_id":     externalString("Published dashboard slug to export. May be omitted when the project has one published dashboard."),
-		"revision":         externalString("Exact published revision; defaults to the current publication. Retries retain the original snapshot."),
+		"dashboard_id":     externalString("Dashboard slug to export. May be omitted when the project has one dashboard."),
+		"revision":         externalString("Exact revision; defaults to the current dashboard. Retries retain the original snapshot."),
 		"theme":            map[string]any{"type": "string", "enum": []any{"dark", "light"}, "description": "Theme to capture; pass the person's selected dashboard theme. Defaults to dark."},
 		"viewport_width":   externalInteger(320, 3840),
 		"viewport_height":  externalInteger(180, 3840),
 		"duration_s":       map[string]any{"type": "number", "minimum": 0, "maximum": 600, "description": "Playback seconds. Omit to use the dashboard clock's duration, or one second for a still page."},
 		"fps":              externalInteger(1, 60),
 	})
-	add("share_dashboard_with_team", "Share one published Artifact with this project's Team, or stop sharing it. mode on saves the page as one self-contained HTML file (styles, images and fonts inside) in the Team's shared folder under artifacts/; the folder sync carries it to every teammate, whose Artifacts page lists it under From the Team. Share again after changing the page. mode off removes the Team copy; the page itself stays. Only Artifacts: a dashboard shows live data a copy can't carry. Needs the project's Team to be on. People who build the project only.", true, false, map[string]any{
+	add("share_dashboard_with_team", "Share one Artifact with this project's Team, or stop sharing it. mode on saves the page as one self-contained HTML file (styles, images and fonts inside) in the Team's shared folder under artifacts/; the folder sync carries it to every teammate, whose Artifacts page lists it under From the Team. Share again after changing the page. mode off removes the Team copy; the page itself stays. Only Artifacts: a dashboard shows live data a copy can't carry. Needs the project's Team to be on. People who build the project only.", true, false, map[string]any{
 		"crew_id":      externalString("Project ID from workspace action=list or the dashboard list."),
 		"workspace":    externalString("Existing project root."),
 		"workspace_id": externalString("Stable work:<id> from workspace list/get. Pass exactly one project selector."),
-		"dashboard_id": externalString("Published Artifact slug from the dashboard list."),
+		"dashboard_id": externalString("Artifact slug from the dashboard list."),
 		"mode":         map[string]any{"type": "string", "enum": []any{"on", "off"}},
 	}, "dashboard_id", "mode")
 	shareProps := map[string]any{
@@ -127,16 +125,16 @@ func dashboardToolDefinitions(add func(string, string, bool, bool, map[string]an
 		"workspace":    externalString("Existing project root or stable work:<id> from workspace list/get."),
 		"workspace_id": externalString("Stable work:<id> from workspace list/get. Pass exactly one project selector."),
 	}
-	shareProps["dashboard_id"] = externalString("Page this share is about (a published dashboard or Artifact slug from the dashboard list). Omit for the project's main page. Only public is per page; the other choices cover every page of the project.")
+	shareProps["dashboard_id"] = externalString("Page this share is about (a dashboard or Artifact slug from the dashboard list). Omit for the project's main page. Only public is per page; the other choices cover every page of the project.")
 	add("get_dashboard_share", "Read who can open a dashboard: access (team, people, company or public for this page), the people added, and the pages anyone with the link can open (public_pages). "+runShareAccessDescription, false, false, shareProps)
 	shareSet := map[string]any{}
 	for key, value := range shareProps {
 		shareSet[key] = value
 	}
-	shareSet["create_dashboard"] = map[string]any{"type": "boolean", "description": "Project only: create and publish the standard dashboard if none exists. Set true only after the person agrees to creating it for sharing; otherwise a missing dashboard returns dashboard_required without changing access."}
+	shareSet["create_dashboard"] = map[string]any{"type": "boolean", "description": "Project only: create the standard dashboard if none exists. Set true only after the person agrees to creating it for sharing; otherwise a missing dashboard returns dashboard_required without changing access."}
 	shareSet["access"] = map[string]any{"type": "string", "enum": []any{dashboardAccessTeam, dashboardAccessPeople, dashboardAccessCompany, dashboardAccessPublic}, "description": "The one choice. team: only the people who work in the project (clears people added). people: the Team plus the people in emails. company: anyone at the company with the link, signed in. public: anyone with the link opens a frozen copy of this page (dashboard_id) without signing in; choosing it again refreshes the copy. Choosing team, people or company for a public page turns its public copy off."}
 	shareSet["emails"] = map[string]any{"type": "array", "maxItems": 200, "items": externalString("Email of an account to add."), "description": "With access people: the people added. Replaces the whole list; an empty list leaves only the Team. An email with no account is reported back."}
-	add("share_dashboard", "Set who can open a dashboard, using its owner's existing authoring consent. "+runShareAccessDescription+" Nothing is shared until the owner asks: use their choice; never pick the audience for them. emails REPLACES the whole list: inspect sharing first and keep everyone the owner did not ask to remove; the reply shows the previous list. public is the main owner's alone and only when they ask: everything on the page goes public, including the data behind it (its query results, even columns the page doesn't show), so say that first; it is refused while the page holds a secret value. A project without a published dashboard needs the person to agree to creating one first; inspect needs_dashboard, ask, and set create_dashboard=true only after agreement.", true, false, shareSet, "access")
+	add("share_dashboard", "Set who can open a dashboard, using its owner's existing authoring consent. "+runShareAccessDescription+" Nothing is shared until the owner asks: use their choice; never pick the audience for them. emails REPLACES the whole list: inspect sharing first and keep everyone the owner did not ask to remove; the reply shows the previous list. public is the main owner's alone and only when they ask: everything on the page goes public, including the data behind it (its query results, even columns the page doesn't show), so say that first; it is refused while the page holds a secret value. A project without a dashboard needs the person to agree to creating one first; inspect needs_dashboard, ask, and set create_dashboard=true only after agreement.", true, false, shareSet, "access")
 	// Replace the old Run-assistant proxy with a native read operation. Keep its call shape.
 	add("get_report_link", "Return a live dashboard URL directly, without starting a Run conversation. document_path defaults to db/reports/index.html; supports Goals and Flows. Requires dashboards:read consent.", false, true, map[string]any{"document_path": externalString("HTML document under db/reports/.")})
 }
@@ -270,7 +268,7 @@ func parseDashboardURL(raw, p string) (string, error) {
 	u.RawQuery = q.Encode()
 	return u.String(), nil
 }
-func (api *StreamingAPI) listAccessibleDashboards(w http.ResponseWriter, r *http.Request, limit, offset int, sharedOnly, publishedOnly bool) {
+func (api *StreamingAPI) listAccessibleDashboards(w http.ResponseWriter, r *http.Request, limit, offset int, sharedOnly bool) {
 	claims := GetUserFromContext(r.Context())
 	roots := []string{}
 	discovered, err := DiscoverWorkflowManifests(r.Context())
@@ -318,7 +316,7 @@ func (api *StreamingAPI) listAccessibleDashboards(w http.ResponseWriter, r *http
 			continue
 		}
 		seen[target.Root] = true
-		result, err := dashboardWorkspaceRequest(r.Context(), dashboards.Request{Root: target.Root, Action: "list", Guard: dashboardFileGuard(claims), IncludeDraft: !target.PageOnly && dashboardAuthoringAllowed(claims, &target) && !publishedOnly})
+		result, err := dashboardWorkspaceRequest(r.Context(), dashboards.Request{Root: target.Root, Action: "list", Guard: dashboardFileGuard(claims)})
 		if err != nil {
 			log.Printf("[DASHBOARD_DIRECTORY] user=%s project=%s ok=false reason=list_failed", GetUserIDFromContext(r.Context()), target.ID)
 			failed = append(failed, target.Root)
@@ -330,9 +328,6 @@ func (api *StreamingAPI) listAccessibleDashboards(w http.ResponseWriter, r *http
 			continue
 		}
 		for _, d := range result.Dashboards {
-			if (publishedOnly || target.PageOnly) && d.Managed && d.Published == "" {
-				continue
-			}
 			viewTarget := target
 			viewTarget.Edit = !target.PageOnly && dashboardAuthoringAllowed(claims, &target)
 			row := dashboardDiscoveryRow(viewTarget, d)
@@ -350,7 +345,7 @@ func (api *StreamingAPI) listAccessibleDashboards(w http.ResponseWriter, r *http
 }
 
 func dashboardDiscoveryRow(target dashboardTarget, d dashboards.Dashboard) map[string]any {
-	row := map[string]any{"dashboard_id": d.ID, "title": d.Title, "motion": d.Motion, "artifact": d.Artifact, "workspace": target.Root, "project_id": target.ID, "project_title": target.Title, "product": target.Kind, "document_path": d.DocumentPath, "revision": d.Revision, "published_revision": d.Published, "managed": d.Managed, "can_edit": target.Edit}
+	row := map[string]any{"dashboard_id": d.ID, "title": d.Title, "motion": d.Motion, "artifact": d.Artifact, "workspace": target.Root, "project_id": target.ID, "project_title": target.Title, "product": target.Kind, "document_path": d.DocumentPath, "revision": d.Revision, "managed": d.Managed, "can_edit": target.Edit}
 	if d.UpdatedAt > 0 {
 		row["updated_at"] = d.UpdatedAt
 	}
@@ -360,7 +355,7 @@ func dashboardDiscoveryRow(target dashboardTarget, d dashboards.Dashboard) map[s
 	case "crew":
 		row["crew_id"] = target.ID
 	}
-	if (!d.Managed || d.Published != "") && publicBaseURL() != "" {
+	if publicBaseURL() != "" {
 		raw := sharedAssetPublicURLForUser(publicBaseURL(), "report", target.Root, "")
 		link, err := parseDashboardURL(raw, d.DocumentPath)
 		if err == nil {

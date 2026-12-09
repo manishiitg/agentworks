@@ -31,7 +31,7 @@ type dashboardTarget struct {
 	PageOnly bool
 }
 
-// dashboardPageActions are what a page-only caller may do: open, list and link the published pages.
+// dashboardPageActions are what a page-only caller may do: open, list and link the pages.
 func dashboardPageAction(action string) bool {
 	return action == "get" || action == "list" || action == "link"
 }
@@ -69,7 +69,7 @@ func dashboardFailure(status int, message string) error {
 	return &wf.FileError{Status: status, Message: message}
 }
 func dashboardMutation(action string) bool {
-	return action == "create" || action == "update" || action == "publish" || action == "restore" || action == "delete" || action == "undelete"
+	return action == "create" || action == "update" || action == "restore" || action == "delete" || action == "undelete"
 }
 
 // dashboardExportAction renders the dashboard in the server's browser with the caller's data.
@@ -77,7 +77,7 @@ func dashboardExportAction(action string) bool {
 	return action == "export_motion" || action == "export_static"
 }
 
-// Dashboard drafts follow website project roles and existing product authoring
+// Dashboard editing follows website project roles and existing product authoring
 // consent. A nil target is catalog discovery; dispatch always binds a target.
 func dashboardAuthoringAllowed(claims *UserClaims, target *dashboardTarget) bool {
 	if claims == nil {
@@ -192,6 +192,7 @@ func (api *StreamingAPI) dashboardTarget(ctx context.Context, claims *UserClaims
 	}
 	return dashboardTarget{Root: clean, Kind: kind, ID: manifest.ID, Title: manifest.Label, Edit: (access == WorkflowAccessOwner || access == WorkflowAccessWrite) && userAccessForClaims(claims).CanEdit}, nil
 }
+
 const (
 	dashboardListCacheTTL        = 20 * time.Second
 	dashboardListCacheMaxEntries = 512
@@ -275,15 +276,15 @@ func dashboardWorkspaceRequest(ctx context.Context, req dashboards.Request) (das
 		}
 	}
 	apiURL := getWorkspaceAPIURL()
-	if isMut || (req.Action != "list" && req.Action != "has_published") || req.Guard != nil {
-		if isMut || (req.Action != "get" && req.Action != "resolve" && req.Action != "list" && req.Action != "has_published") {
+	if isMut || (req.Action != "list" && req.Action != "has_any") || req.Guard != nil {
+		if isMut || (req.Action != "get" && req.Action != "resolve" && req.Action != "list" && req.Action != "has_any") {
 			invalidateDashboardListCache(apiURL, req.Root)
 			defer invalidateDashboardListCache(apiURL, req.Root)
 		}
 		return dashboardWorkspaceRequestUncached(ctx, req)
 	}
 	cleanRoot := strings.Trim(path.Clean("/"+strings.TrimSpace(req.Root)), "/")
-	flightKey := apiURL + "\x00" + req.Action + "\x00" + cleanRoot + "\x00" + strconv.FormatBool(req.IncludeDraft)
+	flightKey := apiURL + "\x00" + req.Action + "\x00" + cleanRoot + "\x00" + strconv.FormatBool(req.Edit)
 	now := time.Now()
 	dashboardListCache.mu.RLock()
 	if entry, ok := dashboardListCache.entries[flightKey]; ok && now.Before(entry.expires) {
@@ -385,16 +386,16 @@ func (api *StreamingAPI) resolveDashboardDocument(r *http.Request, root, p strin
 	claims := GetUserFromContext(r.Context())
 	target, err := api.dashboardPageTarget(r.Context(), claims, root)
 	// A preview token was minted after the ordinary target authorization.
-	draft := false
+	edit := false
 	if claims != nil && claims.Scope == reportPreviewScope && claims.ScopeWorkspace == root && claims.PreviewConnectionID == "" {
-		draft = true
+		edit = true
 		target.Root = root
 		err = nil
 	}
 	if err != nil {
 		return "", err
 	}
-	result, err := dashboardWorkspaceRequest(r.Context(), dashboards.Request{Root: target.Root, Action: "resolve", DocumentPath: p, IncludeDraft: draft || dashboardAuthoringAllowed(claims, &target), Guard: dashboardFileGuard(claims)})
+	result, err := dashboardWorkspaceRequest(r.Context(), dashboards.Request{Root: target.Root, Action: "resolve", DocumentPath: p, Edit: edit || dashboardAuthoringAllowed(claims, &target), Guard: dashboardFileGuard(claims)})
 	return result.ResolvedPath, err
 }
 func (api *StreamingAPI) dashboardValidation(ctx context.Context, claims *UserClaims, target dashboardTarget, p string) (string, error) {
@@ -431,42 +432,41 @@ func dashboardError(w http.ResponseWriter, err error) {
 }
 
 // handleDashboards is shared by the browser API and the external MCP adapter.
-// The authenticated transport supplies claims; JSON cannot set roles or draft rights.
+// The authenticated transport supplies claims; JSON cannot set roles or edit rights.
 func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request) {
 	var args struct {
-		ExportID        string            `json:"export_id"`
-		Submission      string            `json:"submission_id"`
-		Composition     string            `json:"composition_path"`
-		SourceMode      string            `json:"source_mode"`
-		ExportWidth     int               `json:"viewport_width"`
-		ExportHeight    int               `json:"viewport_height"`
-		Duration        float64           `json:"duration_s"`
-		FPS             int               `json:"fps"`
-		Workspace       string            `json:"workspace"`
-		Action          string            `json:"action"`
-		FileName        string            `json:"file_name"`
-		ContentBase64   string            `json:"content_base64"`
-		ID              string            `json:"dashboard_id"`
-		Title           string            `json:"title"`
-		Motion          *bool             `json:"motion"`
-		Artifact        *bool             `json:"artifact"`
-		Files           map[string]string `json:"files"`
-		Remove          []string          `json:"remove"`
-		Expected        string            `json:"expected_revision"`
-		Revision        string            `json:"revision"`
-		Document        string            `json:"document_path"`
-		Theme           string            `json:"theme"`
-		Width           string            `json:"width"`
-		Limit           int               `json:"limit"`
-		Offset          int               `json:"offset"`
-		Mode            string            `json:"mode"`
-		Access          string            `json:"access"`
-		CreateDashboard bool              `json:"create_dashboard"`
-		SharedWithMe          bool     `json:"shared_with_me"`
-		PublishedOnly         bool     `json:"published_only"`
-		SkipQuestionResources bool     `json:"skip_question_resources"`
-		Emails                []string `json:"emails"`
-		LockedPaths     []string          `json:"locked_paths"`
+		ExportID              string            `json:"export_id"`
+		Submission            string            `json:"submission_id"`
+		Composition           string            `json:"composition_path"`
+		SourceMode            string            `json:"source_mode"`
+		ExportWidth           int               `json:"viewport_width"`
+		ExportHeight          int               `json:"viewport_height"`
+		Duration              float64           `json:"duration_s"`
+		FPS                   int               `json:"fps"`
+		Workspace             string            `json:"workspace"`
+		Action                string            `json:"action"`
+		FileName              string            `json:"file_name"`
+		ContentBase64         string            `json:"content_base64"`
+		ID                    string            `json:"dashboard_id"`
+		Title                 string            `json:"title"`
+		Motion                *bool             `json:"motion"`
+		Artifact              *bool             `json:"artifact"`
+		Files                 map[string]string `json:"files"`
+		Remove                []string          `json:"remove"`
+		Expected              string            `json:"expected_revision"`
+		Revision              string            `json:"revision"`
+		Document              string            `json:"document_path"`
+		Theme                 string            `json:"theme"`
+		Width                 string            `json:"width"`
+		Limit                 int               `json:"limit"`
+		Offset                int               `json:"offset"`
+		Mode                  string            `json:"mode"`
+		Access                string            `json:"access"`
+		CreateDashboard       bool              `json:"create_dashboard"`
+		SharedWithMe          bool              `json:"shared_with_me"`
+		SkipQuestionResources bool              `json:"skip_question_resources"`
+		Emails                []string          `json:"emails"`
+		LockedPaths           []string          `json:"locked_paths"`
 		crewAgentShareChange
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20))
@@ -489,7 +489,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if args.Action == "list" && args.Workspace == "" {
-		api.listAccessibleDashboards(w, r, args.Limit, args.Offset, args.SharedWithMe, args.PublishedOnly)
+		api.listAccessibleDashboards(w, r, args.Limit, args.Offset, args.SharedWithMe)
 		return
 	}
 	target, err := api.dashboardTarget(r.Context(), claims, args.Workspace)
@@ -544,8 +544,8 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	includeDraft := dashboardAuthoringAllowed(claims, &target)
-	if (dashboardMutation(args.Action) || args.Action == "preview") && !includeDraft {
+	canEdit := dashboardAuthoringAllowed(claims, &target)
+	if (dashboardMutation(args.Action) || args.Action == "preview") && !canEdit {
 		externalError(w, 403, "insufficient_scope", "Dashboard editing requires existing authoring consent for this project and its current owner/editor role.")
 		return
 	}
@@ -564,10 +564,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 			args.Revision = parts[1]
 		}
 	}
-	req := dashboards.Request{Root: target.Root, Action: args.Action, ID: args.ID, Title: args.Title, Motion: args.Motion, Artifact: args.Artifact, Files: args.Files, Remove: args.Remove, ExpectedRevision: args.Expected, Revision: args.Revision, DocumentPath: args.Document, IncludeDraft: includeDraft}
-	if args.Action == "list" && args.PublishedOnly {
-		req.IncludeDraft = false
-	}
+	req := dashboards.Request{Root: target.Root, Action: args.Action, ID: args.ID, Title: args.Title, Motion: args.Motion, Artifact: args.Artifact, Files: args.Files, Remove: args.Remove, ExpectedRevision: args.Expected, Revision: args.Revision, DocumentPath: args.Document, Edit: canEdit}
 	if claims.AccessToken != nil {
 		req.Guard = claims.AccessToken.FileGuard
 	}
@@ -594,18 +591,15 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
-	if args.Action == "publish" || args.Action == "restore" {
+	if args.Action == "restore" {
 		check := req
 		check.Action = "get"
-		if args.Action == "publish" {
-			check.Revision = args.Expected
-		}
-		draft, err := dashboardWorkspaceRequest(r.Context(), check)
+		earlier, err := dashboardWorkspaceRequest(r.Context(), check)
 		if err != nil {
 			dashboardError(w, err)
 			return
 		}
-		validation, err := api.dashboardValidation(r.Context(), claims, target, draft.ResolvedPath)
+		validation, err := api.dashboardValidation(r.Context(), claims, target, earlier.ResolvedPath)
 		if err != nil {
 			dashboardError(w, err)
 			return
@@ -624,14 +618,29 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		dashboardError(w, err)
 		return
 	}
+	if (args.Action == "create" || args.Action == "update") && result.Dashboard != nil {
+		// A save is live at once (no drafts, owner 9 Dec 2026), so its reply carries the page check: the agent fixes
+		// what it reports with another update.
+		var check json.RawMessage
+		valid := false
+		if out, verr := api.dashboardValidation(r.Context(), claims, target, result.ResolvedPath); verr == nil && json.Valid([]byte(out)) {
+			check = json.RawMessage(out)
+			var checked struct {
+				Valid bool `json:"valid"`
+			}
+			valid = json.Unmarshal(check, &checked) == nil && checked.Valid
+		}
+		log.Printf("[DASHBOARD] event=saved action=%s kind=%s project_id=%q dashboard_id=%q revision=%s check_valid=%t", args.Action, target.Kind, target.ID, result.Dashboard.ID, result.Dashboard.Revision, valid)
+		externalJSON(w, struct {
+			dashboards.Result
+			Check json.RawMessage `json:"check,omitempty"`
+		}{result, check})
+		return
+	}
 	if args.Action == "validate" || args.Action == "preview" || args.Action == "link" {
 		p := result.ResolvedPath
 		shortURL := ""
 		if args.Action == "link" {
-			if result.Dashboard.Published == "" {
-				externalError(w, 404, "not_published", "publish the dashboard before sharing its live link")
-				return
-			}
 			p = result.Dashboard.DocumentPath
 			// A managed dashboard has a short /d/<code> link; people get that one, not the long path.
 			if result.Dashboard.Managed {
@@ -647,11 +656,8 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		rows := []map[string]any{}
 		resources := []dashboardQuestionDiscovery{}
 		for _, d := range result.Dashboards {
-			if args.PublishedOnly && d.Managed && d.Published == "" {
-				continue
-			}
 			viewTarget := target
-			viewTarget.Edit = includeDraft
+			viewTarget.Edit = canEdit
 			row := dashboardDiscoveryRow(viewTarget, d)
 			resources = append(resources, dashboardQuestionDiscovery{viewTarget, d, row})
 			rows = append(rows, row)

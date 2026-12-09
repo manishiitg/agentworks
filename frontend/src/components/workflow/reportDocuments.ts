@@ -117,10 +117,9 @@ export async function loadReportDocumentCatalog(workspacePath: string): Promise<
     let offset = 0
     let hasMore = true
     while (hasMore) {
-      const { data } = await api.post<{ dashboards?: { document_path: string; title: string; managed: boolean; motion?: boolean; artifact?: boolean; published_revision?: string }[]; has_more?: boolean }>('/api/dashboards', { workspace: workspacePath, action: 'list', published_only: true, limit: 200, offset })
+      const { data } = await api.post<{ dashboards?: { document_path: string; title: string; managed: boolean; motion?: boolean; artifact?: boolean }[]; has_more?: boolean }>('/api/dashboards', { workspace: workspacePath, action: 'list', limit: 200, offset })
       const dashboards = data.dashboards || []
       for (const dashboard of dashboards) {
-        if (dashboard.managed && !dashboard.published_revision) continue
         if (!paths.includes(dashboard.document_path)) paths.push(dashboard.document_path)
         managedTitles[dashboard.document_path] = dashboard.title
         motionByPath[dashboard.document_path] = dashboard.motion === true

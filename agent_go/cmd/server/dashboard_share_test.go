@@ -1,10 +1,8 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -45,7 +43,7 @@ func TestDashboardShareCreatesAndPublishesStandardDashboard(t *testing.T) {
 				t.Fatalf("share should explain the generated dashboard: %v", state)
 			}
 			listed, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "list"})
-			if err != nil || len(listed.Dashboards) != 1 || listed.Dashboards[0].ID != defaultDashboardID || listed.Dashboards[0].Published == "" {
+			if err != nil || len(listed.Dashboards) != 1 || listed.Dashboards[0].ID != defaultDashboardID {
 				t.Fatalf("share did not publish the standard dashboard: %+v, %v", listed, err)
 			}
 			manifest, found, err := ReadWorkflowManifest(context.Background(), "Workflow/invoices")
@@ -101,7 +99,9 @@ func TestShareMCPKeepsExistingPermissions(t *testing.T) {
 	call("share", "reader", readToken, map[string]any{"action": "get", "workflow_id": "invoices"}, 404)
 }
 
-func TestDashboardShareResumesStandardDraftButNeverPublishesAuthoredDraft(t *testing.T) {
+// Sharing keeps the owner's own edits to the standard page (there are no drafts: what they saved is what people open)
+// and refreshes only an untouched standard page.
+func TestDashboardShareKeepsAuthoredPageAndRefreshesStandardPage(t *testing.T) {
 	for _, authored := range []bool{false, true} {
 		t.Run(map[bool]string{false: "standard", true: "authored"}[authored], func(t *testing.T) {
 			f := newExternalToolsFixture(t)
@@ -112,38 +112,25 @@ func TestDashboardShareResumesStandardDraftButNeverPublishesAuthoredDraft(t *tes
 			if authored {
 				// Editors commonly keep the marker. The changed body must be
 				// treated as authored, not overwritten just because it remains.
-				page = strings.Replace(page, "Earlier title", "My unfinished dashboard", 1)
+				page = strings.Replace(page, "Earlier title", "My own dashboard", 1)
 			}
-			created, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "create", ID: defaultDashboardID, Title: "Earlier title", Files: map[string]string{"index.html": page}, IncludeDraft: true})
+			created, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "create", ID: defaultDashboardID, Title: "Earlier title", Files: map[string]string{"index.html": page}, Edit: true})
 			if err != nil {
 				t.Fatal(err)
 			}
-			var logs bytes.Buffer
-			previous := log.Writer()
-			log.SetOutput(&logs)
-			t.Cleanup(func() { log.SetOutput(previous) })
 			w := httptest.NewRecorder()
 			f.api.handleDashboards(w, adminRequest(http.MethodPost, "/api/dashboards", `{"action":"share","workspace":"Workflow/invoices","access":"company"}`, &UserClaims{UserID: "owner", Username: "owner"}, nil))
-			want := http.StatusOK
-			if authored {
-				want = http.StatusConflict
-			}
-			externalTestBody(t, w, want)
-			current, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "get", ID: defaultDashboardID, IncludeDraft: true})
+			externalTestBody(t, w, http.StatusOK)
+			current, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "get", ID: defaultDashboardID, Edit: true})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if authored {
-				if current.Dashboard.Published != "" || current.Dashboard.Revision != created.Dashboard.Revision || current.Snapshot.Files["index.html"] != page {
-					t.Fatal("sharing changed or published the owner's unfinished dashboard")
+				if current.Dashboard.Revision != created.Dashboard.Revision || current.Snapshot.Files["index.html"] != page {
+					t.Fatal("sharing changed the owner's own dashboard")
 				}
-				for _, part := range []string{`[DASHBOARD_SHARE] event=refused`, `target="invoices"`, `access="company"`, `stage="dashboard"`, `status=409`, `reason="dashboard is not published"`} {
-					if !strings.Contains(logs.String(), part) {
-						t.Fatalf("refusal missing %s: %s", part, logs.String())
-					}
-				}
-			} else if current.Dashboard.Published == "" || !defaultDashboardMarker.MatchString(current.Snapshot.Files["index.html"]) {
-				t.Fatal("the platform draft was not resumed and published")
+			} else if !defaultDashboardMarker.MatchString(current.Snapshot.Files["index.html"]) {
+				t.Fatal("the standard page was not kept as the platform's page")
 			}
 		})
 	}
@@ -231,11 +218,8 @@ func TestDashboardShareRequiresMainOwnerNotCoOwner(t *testing.T) {
 		t.Fatal("fixture must admit the co-owner before testing sharing")
 	}
 	ctx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"})
-	created, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: externalCommandCrewRoot, Action: "create", ID: "summary", Title: "Summary", IncludeDraft: true, Files: map[string]string{"index.html": "<p>Summary</p>"}})
+	_, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: externalCommandCrewRoot, Action: "create", ID: "summary", Title: "Summary", Edit: true, Files: map[string]string{"index.html": "<p>Summary</p>"}})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = dashboardWorkspaceRequest(ctx, dashboards.Request{Root: externalCommandCrewRoot, Action: "publish", ID: "summary", IncludeDraft: true, ExpectedRevision: created.Dashboard.Revision}); err != nil {
 		t.Fatal(err)
 	}
 	// Real dashboard dispatch, not the helper alone: the refusal must reach the

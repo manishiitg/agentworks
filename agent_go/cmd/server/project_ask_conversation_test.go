@@ -93,7 +93,7 @@ func TestProjectAskConversationKeepsCrewCallerOwnership(t *testing.T) {
 		t.Fatal("recipient chat identity changed on reopen")
 	}
 
-	listed, err := dashboardWorkspaceRequest(t.Context(), dashboards.Request{Root: externalCommandCrewRoot, Action: "list", IncludeDraft: true})
+	listed, err := dashboardWorkspaceRequest(t.Context(), dashboards.Request{Root: externalCommandCrewRoot, Action: "list", Edit: true})
 	if err != nil || len(listed.Dashboards) != 0 {
 		t.Fatalf("Ask required or created a dashboard: %+v %v", listed, err)
 	}

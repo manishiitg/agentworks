@@ -50,8 +50,6 @@ func TestDashboardMCPAuthoringAndTeamRead(t *testing.T) {
 	if validation["valid"] != true {
 		t.Fatalf("validation: %v", validation)
 	}
-	// The canonical action tool runs the same authorized operation.
-	call("dashboard", map[string]any{"action": "publish", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": rev1})
 	link := call("dashboard", map[string]any{"action": "link", "workspace": "Workflow/invoices", "dashboard_id": "overview"})["url"].(string)
 	parsed, _ := url.Parse(link)
 	code := strings.TrimPrefix(parsed.Path, "/d/")
@@ -67,22 +65,20 @@ func TestDashboardMCPAuthoringAndTeamRead(t *testing.T) {
 		t.Fatalf("short link resolved another dashboard: %d %s", resolved.Code, resolved.Body.String())
 	}
 	document := target["document_path"].(string)
-	updated := call("dashboard", map[string]any{"action": "update", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": rev1, "title": "Draft title", "files": map[string]any{"index.html": "<html><title>Overview</title><body>Second</body></html>"}})
+	updated := call("dashboard", map[string]any{"action": "update", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": rev1, "title": "Overview v2", "files": map[string]any{"index.html": "<html><title>Overview</title><body>Second</body></html>"}})
 	rev2 := updated["dashboard"].(map[string]any)["revision"].(string)
-	// The published library is the same HTTP/MCP list, using the live
-	// snapshot even when its owner has renamed the draft.
-	call("dashboard", map[string]any{"action": "create", "workspace": "Workflow/invoices", "dashboard_id": "unpublished", "title": "Unpublished draft", "files": map[string]any{"index.html": "<p>Draft</p>"}})
-	library := call("dashboard", map[string]any{"action": "list", "published_only": true, "limit": 1})
+	// The library is the same HTTP/MCP list and shows the latest save: there are no drafts (owner, 9 Dec 2026).
+	library := call("dashboard", map[string]any{"action": "list", "limit": 1})
 	liveRows := library["dashboards"].([]any)
 	if library["total"] != float64(1) || library["has_more"] != false || len(liveRows) != 1 {
-		t.Fatalf("published library includes drafts or paginates before filtering: %v", library)
+		t.Fatalf("library: %v", library)
 	}
 	live := liveRows[0].(map[string]any)
-	if live["dashboard_id"] != "overview" || live["revision"] != rev1 || live["title"] != "Overview" || live["shared_with_me"] != false {
-		t.Fatalf("library is not the owner's published snapshot: %v", live)
+	if live["dashboard_id"] != "overview" || live["revision"] != rev2 || live["title"] != "Overview v2" || live["shared_with_me"] != false {
+		t.Fatalf("library does not show the latest save: %v", live)
 	}
 	web := httptest.NewRecorder()
-	f.api.handleDashboards(web, adminRequest(http.MethodPost, "/api/dashboards", `{"action":"list","published_only":true,"limit":1}`, owner, nil))
+	f.api.handleDashboards(web, adminRequest(http.MethodPost, "/api/dashboards", `{"action":"list","limit":1}`, owner, nil))
 	var webList map[string]any
 	if web.Code != http.StatusOK || json.Unmarshal(web.Body.Bytes(), &webList) != nil {
 		t.Fatalf("website library: %d %s", web.Code, web.Body.String())
@@ -92,8 +88,8 @@ func TestDashboardMCPAuthoringAndTeamRead(t *testing.T) {
 	if string(webRows) != string(mcpRows) {
 		t.Fatalf("HTTP/MCP library differ: %s / %s", webRows, mcpRows)
 	}
-	stale := callRemoteTool(t, ctx, cli, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "publish", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": rev1}})
-	requireRemoteError(t, stale, "stale publication", "revision_conflict")
+	stale := callRemoteTool(t, ctx, cli, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "update", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": rev1, "files": map[string]any{"index.html": "<p>stale</p>"}}})
+	requireRemoteError(t, stale, "stale save", "revision_conflict")
 	reader := &UserClaims{UserID: "reader", Username: "reader", AccessToken: &accesstokens.Token{ID: "reader", Scopes: []string{"dashboards:read"}, WorkflowIDs: []string{"invoices"}, AllCrews: true}}
 	rsrv := serveExternalMCP(t, f.api, reader)
 	rcli := dialExternalMCP(t, ctx, rsrv.URL+externalMCPPath)
@@ -107,10 +103,10 @@ func TestDashboardMCPAuthoringAndTeamRead(t *testing.T) {
 		t.Fatalf("reader menu: %s", menu)
 	}
 	readerSpec := marshalStructured(t, callRemoteTool(t, ctx, rcli, externalMCPToolSpec, map[string]any{"names": []any{"dashboard"}}))
-	if !strings.Contains(readerSpec, `"link"`) || strings.Contains(readerSpec, `"publish"`) || strings.Contains(readerSpec, `"create"`) {
+	if !strings.Contains(readerSpec, `"link"`) || strings.Contains(readerSpec, `"restore"`) || strings.Contains(readerSpec, `"create"`) {
 		t.Fatalf("reader dashboard actions: %s", readerSpec)
 	}
-	requireRemoteError(t, callRemoteTool(t, ctx, rcli, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "publish", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": rev2}}), "reader publish", "insufficient_scope")
+	requireRemoteError(t, callRemoteTool(t, ctx, rcli, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "restore", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": rev2, "revision": rev1}}), "reader restore", "insufficient_scope")
 	discovered := callRemoteTool(t, ctx, rcli, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "list"}})
 	requireRemoteSuccess(t, discovered, "reader discovery")
 	text := marshalStructured(t, discovered)
@@ -129,16 +125,12 @@ func TestDashboardMCPAuthoringAndTeamRead(t *testing.T) {
 		limitedSrv := serveExternalMCP(t, f.api, limited)
 		limitedClient := dialExternalMCP(t, ctx, limitedSrv.URL)
 		initializeExternalMCP(t, ctx, limitedClient)
-		got := callRemoteTool(t, ctx, limitedClient, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "get", "workflow_id": "invoices", "dashboard_id": "overview", "revision": rev2}})
-		if !got.IsError {
-			t.Fatal("draft leaked to non-authoring consent", scopes)
-		}
-		got = callRemoteTool(t, ctx, limitedClient, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "update", "workflow_id": "invoices", "dashboard_id": "overview", "expected_revision": rev2}})
+		got := callRemoteTool(t, ctx, limitedClient, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "update", "workflow_id": "invoices", "dashboard_id": "overview", "expected_revision": rev2}})
 		if !got.IsError {
 			t.Fatal("non-authoring consent edited a dashboard", scopes)
 		}
 	}
-	// The same stable link serves published content while another draft exists.
+	// The same stable link serves the latest save; earlier revisions stay readable to people who may open it.
 	read := func(p string, claims *UserClaims) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, reportPreviewAPIPrefix+"file?workspace=Workflow/invoices&path="+url.QueryEscape(p), nil)
 		r = r.WithContext(context.WithValue(r.Context(), UserContextKey, claims))
@@ -146,32 +138,36 @@ func TestDashboardMCPAuthoringAndTeamRead(t *testing.T) {
 		f.api.handleReportPreviewFile(w, r)
 		return w
 	}
-	if w := read(document, &UserClaims{UserID: "reader"}); w.Code != 200 || !strings.Contains(w.Body.String(), "First") {
+	if w := read(document, &UserClaims{UserID: "reader"}); w.Code != 200 || !strings.Contains(w.Body.String(), "Second") {
 		t.Fatalf("live read: %d %s", w.Code, w.Body.String())
 	}
-	if w := read("db/reports/managed/overview/"+rev2+"/index.html", &UserClaims{UserID: "reader"}); w.Code != 403 {
-		t.Fatalf("draft leaked: %d %s", w.Code, w.Body.String())
+	if w := read("db/reports/managed/overview/"+rev1+"/index.html", &UserClaims{UserID: "reader"}); w.Code != 200 || !strings.Contains(w.Body.String(), "First") {
+		t.Fatalf("earlier revision: %d %s", w.Code, w.Body.String())
 	}
 	if w := read(document, &UserClaims{UserID: "outsider"}); w.Code != 403 {
 		t.Fatalf("link granted access: %d", w.Code)
 	}
-	call("dashboard", map[string]any{"action": "publish", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": rev2})
 	if again := call("dashboard", map[string]any{"action": "link", "workspace": "Workflow/invoices", "dashboard_id": "overview"})["url"]; again != link {
 		t.Fatalf("URL changed: %s -> %v", link, again)
 	}
 	call("dashboard", map[string]any{"action": "restore", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": rev2, "revision": rev1})
-	// PLAT-750-90: the publish API must not apply a homemade JS/DOM checker.
+	// PLAT-750-90: the save check must not apply a homemade JS/DOM checker.
 	// The page creates its target at runtime; future browser APIs can be guarded.
 	browserPage := `<html><body><script>
 const target = document.createElement('div'); target.id = ['dynamic', 'target'].join('-'); document.body.append(target);
 document.getElementById('dynamic-target').textContent = 'Ready';
 if (typeof FutureBrowserAPI !== 'undefined') new FutureBrowserAPI();
 </script></body></html>`
-	browserRevision := call("dashboard", map[string]any{"action": "update", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": rev1, "files": map[string]any{"index.html": browserPage}})["dashboard"].(map[string]any)["revision"]
-	call("dashboard", map[string]any{"action": "publish", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": browserRevision})
-	bad := call("dashboard", map[string]any{"action": "update", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": browserRevision, "files": map[string]any{"index.html": "<html><body><script>window.report.unknown()</script></body></html>"}})["dashboard"].(map[string]any)["revision"]
-	rejected := callRemoteTool(t, ctx, cli, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "publish", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": bad}})
-	requireRemoteError(t, rejected, "invalid HTML", "invalid_dashboard")
+	browserSave := call("dashboard", map[string]any{"action": "update", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": rev1, "files": map[string]any{"index.html": browserPage}})
+	if check, _ := browserSave["check"].(map[string]any); check == nil || check["valid"] != true {
+		t.Fatalf("a runtime-built page failed the save check: %v", browserSave["check"])
+	}
+	browserRevision := browserSave["dashboard"].(map[string]any)["revision"]
+	// A save is live at once, so its reply carries the check for the agent to fix.
+	badSave := call("dashboard", map[string]any{"action": "update", "workspace": "Workflow/invoices", "dashboard_id": "overview", "expected_revision": browserRevision, "files": map[string]any{"index.html": "<html><body><script>window.report.unknown()</script></body></html>"}})
+	if check, _ := badSave["check"].(map[string]any); check == nil || check["valid"] != false {
+		t.Fatalf("the save reply must report the invalid page: %v", badSave["check"])
+	}
 	// Preview credentials retain their originating connection's live bounds,
 	// even for a legacy document that has no bundle resolver.
 	previewClaims := *owner
@@ -188,7 +184,7 @@ if (typeof FutureBrowserAPI !== 'undefined') new FutureBrowserAPI();
 	if err := reportPreviewReadable(request, &previewClaims, "Workflow/invoices"); err == nil {
 		t.Fatal("preview widened revoked workflow bounds")
 	}
-	// Crew uses the same publication/read path at its canonical root.
+	// Crew uses the same save/read path at its canonical root.
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["agentworks","work"]},{"id":"reader","username":"reader","products":["agentworks","work"]}]}`)
 	reader.AccessToken.ProjectKind = "work"
 	reader.AccessToken.Scopes = append(reader.AccessToken.Scopes, "crews:read")
@@ -205,7 +201,6 @@ if (typeof FutureBrowserAPI !== 'undefined') new FutureBrowserAPI();
 	f.write(t, "Crew/dashboard-team/.agentworks/settings/product.json", `{"id":"dashboard-team","product":"work","title":"Team"}`)
 	crewCreated := call("dashboard", map[string]any{"action": "create", "workspace": "Crew/dashboard-team", "dashboard_id": "team", "title": "Team", "files": map[string]any{"index.html": "<html><title>Team</title><body>Shared Crew</body></html>"}})
 	crewRevision := crewCreated["dashboard"].(map[string]any)["revision"].(string)
-	call("dashboard", map[string]any{"action": "publish", "workspace": "Crew/dashboard-team", "dashboard_id": "team", "expected_revision": crewRevision})
 	crewList := callRemoteTool(t, ctx, rcli, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "list", "workspace": "Crew/dashboard-team"}})
 	requireRemoteSuccess(t, crewList, "Crew reader discovery through canonical root")
 	if !strings.Contains(marshalStructured(t, crewList), "document=") {

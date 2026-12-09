@@ -122,7 +122,7 @@ func TestAccessToolSharesSameDefaultDashboardAsShare(t *testing.T) {
 			f := newExternalToolsFixture(t)
 			withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","email":"owner@example.com","role":"creator","products":["agentworks"]},{"id":"reader","username":"reader","email":"reader@example.com","role":"viewer","products":["agentworks"]}]}`)
 			ctx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "owner"})
-			request := dashboards.Request{Root: "Workflow/invoices", Action: "list", IncludeDraft: true}
+			request := dashboards.Request{Root: "Workflow/invoices", Action: "list", Edit: true}
 			before, err := dashboardWorkspaceRequest(ctx, request)
 			if err != nil || len(before.Dashboards) != 0 {
 				t.Fatalf("fixture already has dashboard: %+v %v", before, err)
@@ -139,10 +139,10 @@ func TestAccessToolSharesSameDefaultDashboardAsShare(t *testing.T) {
 				}
 			}
 			after, err := dashboardWorkspaceRequest(ctx, request)
-			if err != nil || len(after.Dashboards) != 1 || after.Dashboards[0].Title != "Invoice processing" || after.Dashboards[0].Published == "" {
+			if err != nil || len(after.Dashboards) != 1 || after.Dashboards[0].Title != "Invoice processing" {
 				t.Fatalf("shared dashboard missing canonical title/publication: %+v %v", after, err)
 			}
-			page, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: request.Root, Action: "get", ID: after.Dashboards[0].ID, IncludeDraft: true})
+			page, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: request.Root, Action: "get", ID: after.Dashboards[0].ID, Edit: true})
 			if err != nil || page.Snapshot == nil {
 				t.Fatalf("missing published default: %+v %v", page, err)
 			}

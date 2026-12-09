@@ -50,11 +50,8 @@ func TestDashboardPublicLinkFrozenCopy(t *testing.T) {
 
 	owner := &UserClaims{UserID: "owner", Username: "owner"}
 	ctx := context.WithValue(context.Background(), UserContextKey, owner)
-	created, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: externalCommandCrewRoot, Action: "create", ID: "sales", Title: "Sales this week", IncludeDraft: true, Files: map[string]string{"index.html": "<p>Sales</p>"}})
+	_, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: externalCommandCrewRoot, Action: "create", ID: "sales", Title: "Sales this week", Edit: true, Files: map[string]string{"index.html": "<p>Sales</p>"}})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: externalCommandCrewRoot, Action: "publish", ID: "sales", IncludeDraft: true, ExpectedRevision: created.Dashboard.Revision}); err != nil {
 		t.Fatal(err)
 	}
 

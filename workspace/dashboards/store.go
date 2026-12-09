@@ -44,8 +44,9 @@ type Request struct {
 	ExpectedRevision string            `json:"expected_revision,omitempty"`
 	Revision         string            `json:"revision,omitempty"`
 	DocumentPath     string            `json:"document_path,omitempty"`
-	IncludeDraft     bool              `json:"include_draft,omitempty"`
-	Guard            *wf.FolderGuard   `json:"guard,omitempty"`
+	// Edit: the caller may change this project's dashboards (create, update, restore, delete) and read any of its revisions.
+	Edit  bool            `json:"edit,omitempty"`
+	Guard *wf.FolderGuard `json:"guard,omitempty"`
 }
 type Snapshot struct {
 	Title    string            `json:"title"`
@@ -59,16 +60,15 @@ type Dashboard struct {
 	Motion       bool     `json:"motion"`
 	Artifact     bool     `json:"artifact"`
 	Revision     string   `json:"revision"`
-	Published    string   `json:"published_revision,omitempty"`
 	History      []string `json:"history,omitempty"`
 	DocumentPath string   `json:"document_path"`
 	Managed      bool     `json:"managed"`
-	// UpdatedAt is when the definition last changed (a save or publish), in Unix seconds; set by list.
+	// UpdatedAt is when the definition last changed (a save or restore), in Unix seconds; set by list.
 	UpdatedAt int64 `json:"updated_at,omitempty"`
 }
 type Result struct {
 	Deleted      bool        `json:"deleted,omitempty"`
-	HasPublished bool        `json:"has_published,omitempty"`
+	HasAny       bool        `json:"has_any,omitempty"`
 	Dashboards   []Dashboard `json:"dashboards,omitempty"`
 	Dashboard    *Dashboard  `json:"dashboard,omitempty"`
 	Snapshot     *Snapshot   `json:"snapshot,omitempty"`
@@ -79,13 +79,18 @@ type snapshotMeta struct {
 	Motion   bool   `json:"motion,omitempty"`
 	Artifact bool   `json:"artifact,omitempty"`
 }
+
+// state is one dashboard's record. There are no drafts (owner, 9 Dec 2026): every save is the dashboard people
+// open, and History lists every revision it has had, so restore can go back to any of them.
 type state struct {
-	ID            string        `json:"id"`
-	Draft         string        `json:"draft"`
-	Published     string        `json:"published"`
-	History       []string      `json:"history"`
-	DraftMeta     *snapshotMeta `json:"draft_meta,omitempty"`
-	PublishedMeta *snapshotMeta `json:"published_meta,omitempty"`
+	ID       string        `json:"id"`
+	Revision string        `json:"revision"`
+	Meta     *snapshotMeta `json:"meta,omitempty"`
+	History  []string      `json:"history"`
+	// One-off migration from the draft/published record (9 Dec 2026): the latest draft becomes the dashboard.
+	// Delete these two fields and their use in loadState once every server has saved its dashboards again.
+	LegacyDraft     string        `json:"draft,omitempty"`
+	LegacyDraftMeta *snapshotMeta `json:"draft_meta,omitempty"`
 }
 
 func fail(status int, message string) error { return &wf.FileError{Status: status, Message: message} }
@@ -239,23 +244,22 @@ func atomicWrite(root *projectRoot, p string, data []byte) error {
 	}
 	return root.Rename(tmp, p)
 }
-func summary(s state, snap Snapshot, draft bool) Dashboard {
-	return summaryMeta(s, snapshotMeta{Title: snap.Title, Motion: snap.Motion, Artifact: snap.Artifact}, draft)
+func summary(s state, snap Snapshot) Dashboard {
+	return summaryMeta(s, snapshotMeta{Title: snap.Title, Motion: snap.Motion, Artifact: snap.Artifact})
 }
-func summaryMeta(s state, meta snapshotMeta, draft bool) Dashboard {
-	rev := s.Published
-	if draft {
-		rev = s.Draft
-	}
-	d := Dashboard{ID: s.ID, Title: meta.Title, Motion: meta.Motion, Artifact: meta.Artifact, Revision: rev, Published: s.Published, DocumentPath: Document(s.ID, ""), Managed: true}
-	if draft {
-		d.History = s.History
-	}
-	return d
+func summaryMeta(s state, meta snapshotMeta) Dashboard {
+	return Dashboard{ID: s.ID, Title: meta.Title, Motion: meta.Motion, Artifact: meta.Artifact, Revision: s.Revision, History: s.History, DocumentPath: Document(s.ID, ""), Managed: true}
 }
 func loadState(root *projectRoot, id string) (state, error) {
 	var s state
 	err := readJSON(root, StatePath(id), &s)
+	if err == nil && s.Revision == "" && s.LegacyDraft != "" {
+		s.Revision, s.Meta = s.LegacyDraft, s.LegacyDraftMeta
+		if !contains(s.History, s.Revision) {
+			s.History = append(s.History, s.Revision)
+		}
+	}
+	s.LegacyDraft, s.LegacyDraftMeta = "", nil
 	return s, err
 }
 func loadSnapshot(root *projectRoot, id, rev string) (Snapshot, error) {
@@ -274,23 +278,15 @@ func loadSnapshotMeta(root *projectRoot, id, rev string) (snapshotMeta, error) {
 	err := readJSON(root, snapshotPath(id, rev), &m)
 	return m, err
 }
-func revisionReadable(s state, rev string, draft bool) bool {
-	if draft {
-		return true
-	}
-	if rev == s.Published {
-		return true
-	}
-	for _, r := range s.History {
-		if r == rev {
-			return true
-		}
-	}
-	return false
+
+// revisionReadable: anyone who may open the dashboard may open any revision it has had; an editor may also open a
+// saved snapshot that never became the dashboard (a save that a later write replaced before the record moved).
+func revisionReadable(s state, rev string, edit bool) bool {
+	return edit || rev == s.Revision || contains(s.History, rev)
 }
 
 func isReadOnlyAction(action string) bool {
-	return action == "has_published" || action == "list" || action == "get" || action == "resolve"
+	return action == "has_any" || action == "list" || action == "get" || action == "resolve"
 }
 
 func Execute(ctx context.Context, docs string, req Request) (Result, error) {
@@ -322,7 +318,7 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 		return out, err
 	}
 	defer root.Close()
-	if req.Action == "has_published" {
+	if req.Action == "has_any" {
 		dir, e := root.Open("db/reports/.dashboard-state")
 		if e == nil {
 			entries, e := dir.ReadDir(-1)
@@ -341,8 +337,8 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 				if e != nil {
 					return out, e
 				}
-				if s.Published != "" && (req.Guard == nil || req.Guard.Allows(Document(s.ID, s.Published), false)) {
-					out.HasPublished = true
+				if s.Revision != "" && (req.Guard == nil || req.Guard.Allows(Document(s.ID, s.Revision), false)) {
+					out.HasAny = true
 					return out, nil
 				}
 			}
@@ -371,12 +367,7 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 				if e != nil {
 					return out, e
 				}
-				rev := s.Published
-				cachedMeta := s.PublishedMeta
-				if req.IncludeDraft {
-					rev = s.Draft
-					cachedMeta = s.DraftMeta
-				}
+				rev, cachedMeta := s.Revision, s.Meta
 				if rev == "" {
 					continue
 				}
@@ -390,7 +381,7 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 					}
 				}
 				if req.Guard == nil || req.Guard.Allows(Document(s.ID, rev), false) {
-					d := summaryMeta(s, meta, req.IncludeDraft)
+					d := summaryMeta(s, meta)
 					if info, e := root.Stat(StatePath(s.ID)); e == nil {
 						d.UpdatedAt = info.ModTime().Unix()
 					}
@@ -430,16 +421,16 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 			return out, e
 		}
 		if revisionID.MatchString(parts[1]) {
-			if !revisionReadable(s, parts[1], req.IncludeDraft) {
-				return out, fail(403, "draft requires project edit access")
+			if !revisionReadable(s, parts[1], req.Edit) {
+				return out, fail(403, "this version of the dashboard needs project edit access")
 			}
 			out.ResolvedPath = p
 			return out, nil
 		}
-		if s.Published == "" {
-			return out, fail(404, "dashboard is not published")
+		if s.Revision == "" {
+			return out, fail(404, "dashboard not found")
 		}
-		out.ResolvedPath = prefix + req.ID + "/" + s.Published + "/" + strings.Join(parts[1:], "/")
+		out.ResolvedPath = prefix + req.ID + "/" + s.Revision + "/" + strings.Join(parts[1:], "/")
 		return out, nil
 	}
 	if !identifier.MatchString(req.ID) {
@@ -447,7 +438,7 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 	}
 	if req.Action == "undelete" {
 		// Undo of a delete: the kept definition comes back as it was; links made before the delete stay off.
-		if !req.IncludeDraft {
+		if !req.Edit {
 			return out, fail(403, "project edit access required")
 		}
 		if req.Guard != nil && !req.Guard.Allows(StatePath(req.ID), true) {
@@ -466,15 +457,11 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 		if e != nil {
 			return out, e
 		}
-		rev := restored.Published
-		if rev == "" {
-			rev = restored.Draft
-		}
-		snap, e := loadSnapshot(root, req.ID, rev)
+		snap, e := loadSnapshot(root, req.ID, restored.Revision)
 		if e != nil {
 			return out, e
 		}
-		d := summary(restored, snap, true)
+		d := summary(restored, snap)
 		out.Dashboard = &d
 		return out, nil
 	}
@@ -493,15 +480,12 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 		return out, err
 	}
 	if req.Action == "get" {
-		rev := s.Published
-		if req.IncludeDraft {
-			rev = s.Draft
-		}
+		rev := s.Revision
 		if req.Revision != "" {
 			rev = req.Revision
 		}
-		if !revisionReadable(s, rev, req.IncludeDraft) {
-			return out, fail(403, "draft requires project edit access")
+		if !revisionReadable(s, rev, req.Edit) {
+			return out, fail(403, "this version of the dashboard needs project edit access")
 		}
 		snap, e := loadSnapshot(root, req.ID, rev)
 		if e != nil {
@@ -514,14 +498,14 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 				}
 			}
 		}
-		d := summary(s, snap, req.IncludeDraft)
+		d := summary(s, snap)
 		d.Revision = rev
 		out.Dashboard = &d
 		out.Snapshot = &snap
 		out.ResolvedPath = Document(req.ID, rev)
 		return out, nil
 	}
-	if !req.IncludeDraft {
+	if !req.Edit {
 		return out, fail(403, "project edit access required")
 	}
 	// PLAT-750-50: deleting a definition never deletes its revision files or runs.
@@ -535,39 +519,28 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 		out.Deleted = true
 		return out, nil
 	}
-	if req.Action != "create" && req.ExpectedRevision != s.Draft {
+	if req.Action != "create" && req.ExpectedRevision != s.Revision {
 		return out, fail(409, "dashboard revision conflict; reread before editing")
 	}
-	if req.Action == "publish" || req.Action == "restore" {
-		rev := s.Draft
-		if req.Action == "restore" {
-			rev = req.Revision
-			if !revisionReadable(s, rev, false) {
-				return out, fail(400, "restore requires a previously published revision")
-			}
+	if req.Action == "restore" {
+		rev := req.Revision
+		if !revisionReadable(s, rev, false) {
+			return out, fail(400, "restore needs a revision this dashboard has had")
 		}
 		snap, e := loadSnapshot(root, req.ID, rev)
 		if e != nil {
 			return out, e
 		}
 		if _, ok := snap.Files["index.json"]; ok {
-			return out, fail(400, "Migrate this saved JSON dashboard to TSX before publishing or restoring it.")
+			return out, fail(400, "Migrate this saved JSON dashboard to TSX before restoring it.")
 		}
 		for p := range snap.Files {
 			if req.Guard != nil && !req.Guard.Allows(renderFile(req.ID, rev, p), true) {
-				return out, fail(403, "publication outside connection write grants")
+				return out, fail(403, "dashboard file outside connection write grants")
 			}
 		}
-		meta := &snapshotMeta{Title: snap.Title, Motion: snap.Motion, Artifact: snap.Artifact}
-		s.Published = rev
-		s.PublishedMeta = meta
-		if req.Action == "restore" {
-			s.Draft = rev
-			s.DraftMeta = meta
-		}
-		if !contains(s.History, rev) {
-			s.History = append(s.History, rev)
-		}
+		s.Revision = rev
+		s.Meta = &snapshotMeta{Title: snap.Title, Motion: snap.Motion, Artifact: snap.Artifact}
 		data, e := json.Marshal(s)
 		if e != nil {
 			return out, e
@@ -575,7 +548,7 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 		if e = atomicWrite(root, StatePath(req.ID), data); e != nil {
 			return out, e
 		}
-		d := summary(s, snap, true)
+		d := summary(s, snap)
 		out.Dashboard = &d
 		out.Snapshot = &snap
 		out.ResolvedPath = Document(req.ID, rev)
@@ -585,8 +558,8 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 		return out, fail(400, "unknown dashboard action")
 	}
 	snap := Snapshot{Title: req.Title, Files: map[string]string{}}
-	if s.Draft != "" {
-		snap, err = loadSnapshot(root, req.ID, s.Draft)
+	if s.Revision != "" {
+		snap, err = loadSnapshot(root, req.ID, s.Revision)
 		if err != nil {
 			return out, err
 		}
@@ -666,8 +639,12 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 	if err = atomicWrite(root, snapshotPath(req.ID, rev), data); err != nil {
 		return out, err
 	}
-	s.Draft = rev
-	s.DraftMeta = &snapshotMeta{Title: snap.Title, Motion: snap.Motion, Artifact: snap.Artifact}
+	// Every save is what people open: there is no draft and no separate publish step (owner, 9 Dec 2026).
+	s.Revision = rev
+	s.Meta = &snapshotMeta{Title: snap.Title, Motion: snap.Motion, Artifact: snap.Artifact}
+	if !contains(s.History, rev) {
+		s.History = append(s.History, rev)
+	}
 	encoded, err := json.Marshal(s)
 	if err != nil {
 		return out, err
@@ -675,7 +652,7 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 	if err = atomicWrite(root, StatePath(req.ID), encoded); err != nil {
 		return out, err
 	}
-	d := summary(s, snap, true)
+	d := summary(s, snap)
 	out.Dashboard = &d
 	out.Snapshot = &snap
 	out.ResolvedPath = Document(req.ID, rev)

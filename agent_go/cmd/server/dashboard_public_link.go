@@ -256,7 +256,7 @@ func dashboardSharePages(ctx context.Context, root, page string) (chosen *dashbo
 		return nil, nil
 	}
 	for _, d := range listed.Dashboards {
-		if d.Managed && d.Published != "" {
+		if d.Managed {
 			published = append(published, d)
 		}
 	}

@@ -9,14 +9,14 @@ external_tools: ["dashboard"]
 Follow the user’s design and motion preferences. These instructions describe
 platform operations, data access and finished defaults when no design is supplied.
 
-Sharing a product means sharing its dashboard: people use the published work there through its pages and available function buttons. Dashboards have no chat: people ask in the project's own chat. Project includes projects formerly called Code; existing Builder and Run roles apply to both origins. Use the current dashboard sharing controls and returned links; a copied URL alone does not give access. Describe people as Builder or Run in replies, never as permission-level labels.
+Sharing a product means sharing its dashboard: people use the work there through its pages and available function buttons. Dashboards have no chat: people ask in the project's own chat. Project includes projects formerly called Code; existing Builder and Run roles apply to both origins. Use the current dashboard sharing controls and returned links; a copied URL alone does not give access. Describe people as Builder or Run in replies, never as permission-level labels.
 
 A private project has no automatic dashboard. When sharing needs one, ask before
-creating the standard starting page; listing and publishing Actions do not create it.
+creating the standard starting page; listing dashboards and publishing Actions do not create it.
 That page shows the project content and its function buttons first. This starting
 layout does not constrain authored dashboards.
 Automatic project pages reflect the current callable functions without
-republishing. Once the owner or their AI edits a page, its content and layout belong to them:
+saving again. Once the owner or their AI edits a page, its content and layout belong to them:
 new functions appear there only when they update the page. The platform does
 not add controls to custom dashboards. Exact revisions and exports stay saved
 snapshots.
@@ -27,7 +27,7 @@ Author new dashboards as `files["index.tsx"]` through dashboard action=create or
 dashboard action=update. The server compiles the submitted source and saves an immutable
 hosted Dashboard revision. Do not create a separate Vite/npm application, ask the
 person to run a dev server, or hand-edit the generated index.html/dashboard-app.js/
-dashboard-app.css. A compile error leaves the current draft and live page unchanged.
+dashboard-app.css. A compile error leaves the live page unchanged.
 TypeScript is transpiled; this does not claim a full TypeScript type check.
 
 Read dashboard action=catalog for supported imports. React, react-dom,
@@ -80,11 +80,11 @@ Arbitrary Tailwind utility classes are not compiled from dashboard source. Keep
 styles customizable and preserve the person's visual design. Read and inspect the
 existing page, data and controls before converting; carry every view and action
 across. Keep the same dashboard_id so its list entry, shared link and publication history
-remain intact. Confirm publish with dashboard action=list and dashboard action=link.
+remain intact. Confirm the save with dashboard action=list and dashboard action=link.
 
 Two formats, two jobs: TSX for live dashboards with data, buttons and functions;
 HTML (index.html) for a quick shareable page such as a decision, a report or a
-file view. HTML pages render, edit, publish, restore, share and export like TSX.
+file view. HTML pages render, edit, restore, share and export like TSX.
 JSON dashboards are not supported: do not submit index.json.
 
 ## Shared controls and charts
@@ -191,12 +191,12 @@ business page with fictional values to make it look complete.
 6. Exercise local tabs, forms and filters with representative data and inspect
    loading/empty/error handling. Preview does not run published business
    functions. Verify real actions separately when authorized.
-   Publish the checked revision; report any unverified behavior plainly.
+   Every save is live at once (no drafts), so check before saving; report any unverified behavior plainly.
 
 ## React dashboards stay in Dashboards
 
 A request to “move dashboards to React” means author index.tsx through the managed
-tools, retaining the same dashboard_id and publishing it in the existing list.
+tools, retaining the same dashboard_id in the existing list.
 Inspect the existing pages, design, data and controls first. Preserve each view,
 live query, script and explicit action; do not replace data with a build-time
 copy or require npm run sync-data. Earlier HTML revisions stay available through restore.
@@ -205,8 +205,8 @@ Use the authorized report APIs; no new data/auth server is needed. Only create a
 standalone React application when the person explicitly asks for that separate
 application. Do not claim a localhost app, /src/main.tsx or unregistered dist
 folder is a hosted dashboard. Validate and inspect the exact hosted revision,
-publish when requested, confirm dashboard action=list and return dashboard action=link.
-A copied link grants no access. If preview or publication is refused, report the
+confirm dashboard action=list and return dashboard action=link.
+A copied link grants no access. If preview or a save is refused, report the
 actual refusal and continue resolving it; do not replace the task with directions
 for the person to start a server.
 
@@ -219,33 +219,34 @@ workflow_id or other project selector exactly as returned; do not infer a new ro
 
 1. `dashboard action=list` discovers accessible documents and authenticated URLs.
    Omit the project selector for cross-project discovery; paginate with limit/offset.
-   `published_only: true` matches the Dashboards page. Removing access removes
+   Removing access removes
    discovery and blocks the link.
 2. `dashboard action=get` reads the source and revision. An HTML page may use its
    returned document_path and stays intact when adopted into a managed bundle.
-   For a draft, use the exact immutable revision path returned by get. The app
-   preserves that requested revision; the server requires current edit access.
-   Stable shared links still open the publication.
+   An earlier version is any revision in get's history; the app preserves a
+   requested revision. Stable shared links open the current dashboard.
 3. `dashboard action=create` takes dashboard_id (lowercase slug), title and files.
    Live dashboards supply index.tsx and optional relative source/assets; a quick shareable page may supply index.html. JSON dashboards are not supported.
    Images/fonts use matching base64 data URLs. Optional scripts go under scripts/.
    Maximum:100 files and8 MiB per bundle.
 4. `dashboard action=update` takes changed files/title, optional remove paths and
    expected_revision. Omitted files remain. Stale revisions are refused.
+   There is no draft and no publish step: create and update are live at once for
+   everyone who can open the dashboard, and their reply's `check` lists problems
+   (HTML, SQL, referenced files) to fix with another update.
 5. `dashboard action=validate` checks the exact source, SQL and referenced files.
    `dashboard action=preview` renders that revision with the real browser runtime;
    inspect errors and screenshots and verify visible content, not only ready status.
    Preview waits for the page’s ready callbacks and visible Loading placeholders
    to finish. Late data loads may return it to loading. CSS-hidden placeholders
    do not block capture. If it times out as loading, report the unfinished check
-   and inspect the data/script errors; do not claim a screenshot or publish to
+   and inspect the data/script errors; do not claim a screenshot or save to
    bypass it. The requested revision stays unchanged.
    Connected MCP attaches up to two PNG screenshot images; inspect those image
    blocks. Other screenshots open through signed-in browser links. If your client
    cannot display images, report that visual inspection is still needed.
-6. `dashboard action=publish` validates expected_revision and switches the live
-   pointer. Run users keep seeing the publication while drafts are edited.
-   `dashboard action=restore` republishes a saved revision, checking the current draft.
+6. `dashboard action=restore` goes back to a revision from the history (validated
+   first), checking expected_revision against the current one.
 7. `dashboard action=link` returns the authenticated URL. URLs contain no credentials
    and grant no access; recipients sign in with their current project access.
    Localhost links work only on that machine.
@@ -256,13 +257,13 @@ script contract below still applies. The HTML widget/API examples below are
 for HTML pages; TSX dashboards use the shared components instead.
 
 External connections need `dashboards:read` for discovery, source reads and links.
-Drafts and publication use existing product authoring consent: `builder:chat` for
+Saving dashboards uses existing product authoring consent: `builder:chat` for
 workflows, `crews:write` for projects,
  Workflow authoring retains its
 companion read/run scopes and Builder enablement. Current account and project
 owner permissions (and workflow editor permissions), product access, connection bounds and folder grants apply.
 Preview additionally requires `runs:execute` and project edit access because live
-scripts can execute. Connections without authoring consent cannot edit or publish. Retired dashboard-write
+scripts can execute. Connections without authoring consent cannot edit. Retired dashboard-write
 consent adds no authority; reconnect for existing product authoring consent.
 Connections gain no new scopes automatically; expiry and revocation remain enforced.
 
@@ -337,7 +338,7 @@ For requested interactive animation, use `window.report.motion.create` inside
 `window.report.ready`; the designer supplies the visuals and controls. See the
 on-demand `motion-guide` for play/pause/seek, real historical data and refresh.
 Optional MP4 exports use `dashboard action=export_motion` (app Builder:
-`dashboard action=export_motion`) with the published `dashboard_id`, selected theme
+`dashboard action=export_motion`) with the `dashboard_id`, selected theme
 and viewport. It captures the existing page and freezes its data. A separate
 explainer remains explicit through `composition_path` under `motion/`
 and `snapshot.json`. Export needs current authoring access and server

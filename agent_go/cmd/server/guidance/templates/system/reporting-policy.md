@@ -415,4 +415,4 @@ Current project access and each function’s allowed people are checked by the
 server when called.
 
 
-An Action button uses the current callable definition and declared input contract. A draft dashboard is not a new publication or an access grant; current sharing/function checks still decide who can call. Use the returned function catalog rather than inventing another runner.
+An Action button uses the current callable definition and declared input contract. Saving a dashboard is not an access grant; current sharing/function checks still decide who can call. Use the returned function catalog rather than inventing another runner.

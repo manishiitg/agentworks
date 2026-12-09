@@ -358,7 +358,7 @@ func TestExternalMCPToolIndexFingerprintChangesWhenMergedActionsChange(t *testin
 		{Name: "workflow", actionOrder: []string{"list", "get"}, actions: map[string]string{"list": "list_workflows", "get": "get_workflow"}},
 	}
 	author := []externalTool{
-		{Name: "dashboard", actionOrder: []string{"list", "link", "create", "publish"}, actions: map[string]string{"list": "list_dashboards", "link": "get_dashboard_link", "create": "create_dashboard", "publish": "publish_dashboard"}},
+		{Name: "dashboard", actionOrder: []string{"list", "link", "create", "update"}, actions: map[string]string{"list": "list_dashboards", "link": "get_dashboard_link", "create": "create_dashboard", "update": "update_dashboard"}},
 		{Name: "workflow", actionOrder: []string{"list", "get"}, actions: map[string]string{"list": "list_workflows", "get": "get_workflow"}},
 	}
 	dualMember := []externalTool{

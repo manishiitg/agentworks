@@ -53,7 +53,7 @@ func TestDeletedDefaultDashboardStaysDeletedOnReadAndSync(t *testing.T) {
 	if denied.Code != http.StatusForbidden {
 		t.Fatalf("read-only token deleted dashboard: %d %s", denied.Code, denied.Body.String())
 	}
-	if exists, err := crewHasPublishedDashboardEntry(ctx, target.Root); err != nil || !exists {
+	if exists, err := crewHasDashboardEntry(ctx, target.Root); err != nil || !exists {
 		t.Fatalf("live entry missing: %t %v", exists, err)
 	}
 	deleted := httptest.NewRecorder()
@@ -73,7 +73,7 @@ func TestDeletedDefaultDashboardStaysDeletedOnReadAndSync(t *testing.T) {
 		t.Fatalf("public snapshot retained authority: %+v %v", public, err)
 	}
 
-	if exists, err := crewHasPublishedDashboardEntry(ctx, target.Root); err != nil || exists {
+	if exists, err := crewHasDashboardEntry(ctx, target.Root); err != nil || exists {
 		t.Fatalf("deleted entry still opens dashboard: %t %v", exists, err)
 	}
 	if err = f.api.refreshPublicationDashboard(ctx, owner, target); err != nil {
@@ -87,7 +87,7 @@ func TestDeletedDefaultDashboardStaysDeletedOnReadAndSync(t *testing.T) {
 	if response.Code != http.StatusOK || json.Unmarshal(response.Body.Bytes(), &body) != nil || len(body.Dashboards) != 0 {
 		t.Fatalf("deleted default recreated: %d %s", response.Code, response.Body.String())
 	}
-	listed, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "list", IncludeDraft: true})
+	listed, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "list", Edit: true})
 	if err != nil || len(listed.Dashboards) != 0 {
 		t.Fatalf("sync recreated definition: %+v %v", listed, err)
 	}

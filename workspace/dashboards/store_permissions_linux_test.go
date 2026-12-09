@@ -21,7 +21,7 @@ func TestDashboardDirectoriesPreserveProjectGroupWrite(t *testing.T) {
 	if err := os.Chmod(abs, os.ModeSetgid|0o770); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Execute(context.Background(), docs, Request{Root: root, Action: "create", ID: "overview", Title: "Overview", IncludeDraft: true, Files: map[string]string{"index.html": "<html><body>Example</body></html>", "summary.json": "{}", "scripts/data.py": "print('{}')"}})
+	_, err := Execute(context.Background(), docs, Request{Root: root, Action: "create", ID: "overview", Title: "Overview", Edit: true, Files: map[string]string{"index.html": "<html><body>Example</body></html>", "summary.json": "{}", "scripts/data.py": "print('{}')"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestDashboardSlotReadsOnlyPublicArtifacts(t *testing.T) {
 	if err := os.Chmod(abs, os.ModeSetgid|0770); err != nil {
 		t.Fatal(err)
 	}
-	out, err := Execute(context.Background(), docs, Request{Root: project, Action: "create", ID: "overview", Title: "Example", IncludeDraft: true, Files: map[string]string{"index.html": "<html>Example</html>", "summary.json": "{}", "scripts/data.py": "print('{}')"}})
+	out, err := Execute(context.Background(), docs, Request{Root: project, Action: "create", ID: "overview", Title: "Example", Edit: true, Files: map[string]string{"index.html": "<html>Example</html>", "summary.json": "{}", "scripts/data.py": "print('{}')"}})
 	if err != nil {
 		t.Fatal(err)
 	}

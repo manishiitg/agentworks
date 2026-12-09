@@ -16,7 +16,7 @@ type dashboardQuestionCapability struct {
 }
 
 type dashboardQuestionPolicy struct {
-	Authenticated, Active, Product, View, Published bool
+	Authenticated, Active, Product, View bool
 }
 
 func dashboardQuestionCapabilities(p dashboardQuestionPolicy) dashboardQuestionCapability {
@@ -30,8 +30,6 @@ func dashboardQuestionCapabilities(p dashboardQuestionPolicy) dashboardQuestionC
 		capability.Reason = "product_unavailable"
 	case !p.View:
 		capability.Reason = "dashboard_unavailable"
-	case !p.Published:
-		capability.Reason = "not_published"
 	default:
 		capability.CanView = true
 	}
@@ -91,14 +89,13 @@ func (api *StreamingAPI) resolveDashboardQuestionResource(ctx context.Context, c
 	if product == "" || !userAllowedProduct(claims, product) {
 		return out, dashboardFailure(404, "dashboard unavailable")
 	}
-	// Owners also get published evidence only. Draft authority from ordinary
-	// dashboard editing is intentionally absent from the question resolver.
-	result, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "get", ID: out.Resource.Dashboard, Revision: revision, IncludeDraft: false, Guard: dashboardFileGuard(claims)})
+	// Edit authority is intentionally absent: the resolver reads only revisions the dashboard has had.
+	result, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "get", ID: out.Resource.Dashboard, Revision: revision, Guard: dashboardFileGuard(claims)})
 	if err != nil {
 		return out, err
 	}
-	if result.Dashboard == nil || result.Dashboard.Published == "" || result.Snapshot == nil {
-		return out, dashboardFailure(404, "dashboard is not published")
+	if result.Dashboard == nil || result.Snapshot == nil {
+		return out, dashboardFailure(404, "dashboard unavailable")
 	}
 	if guard := dashboardFileGuard(claims); guard != nil && !guard.Allows(result.ResolvedPath, false) {
 		return out, dashboardFailure(404, "dashboard unavailable")
@@ -110,7 +107,7 @@ func (api *StreamingAPI) resolveDashboardQuestionResource(ctx context.Context, c
 			return out, dashboardFailure(404, "dashboard unavailable")
 		}
 	}
-	out.Capability = dashboardQuestionCapabilities(dashboardQuestionPolicy{Authenticated: true, Active: !userAccessForClaims(claims).Disabled, Product: true, View: true, Published: true})
+	out.Capability = dashboardQuestionCapabilities(dashboardQuestionPolicy{Authenticated: true, Active: !userAccessForClaims(claims).Disabled, Product: true, View: true})
 	switch {
 	case target.PageOnly:
 		// Someone with the dashboard but not the project gets the page only, no function buttons (#4545). To let

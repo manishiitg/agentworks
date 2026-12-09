@@ -68,11 +68,8 @@ func TestLiveDefaultDashboardTracksOnlyCallablePublishedFunctions(t *testing.T) 
 			created := op("get", nil)
 			// Seed historical platform output through the same workspace writer
 			// as automatic creation, without the authored-page HTML validator.
-			old, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "update", ID: defaultDashboardID, ExpectedRevision: created.Dashboard.Revision, Files: map[string]string{"index.html": string(oldPage)}, Remove: []string{"index.tsx"}, IncludeDraft: true})
+			_, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "update", ID: defaultDashboardID, ExpectedRevision: created.Dashboard.Revision, Files: map[string]string{"index.html": string(oldPage)}, Remove: []string{"index.tsx"}, Edit: true})
 			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "publish", ID: defaultDashboardID, ExpectedRevision: old.Dashboard.Revision, IncludeDraft: true}); err != nil {
 				t.Fatal(err)
 			}
 			before := op("get", nil)
@@ -152,11 +149,11 @@ func TestLiveDefaultDashboardTracksOnlyCallablePublishedFunctions(t *testing.T) 
 			if !strings.Contains(livePage(), `draft_reply`) {
 				t.Fatal("browser metadata pinned the old page instead of supplying the live function")
 			}
-			if w := read(dashboards.Document(defaultDashboardID, before.Dashboard.Published), reader); w.Code != 200 || w.Body.String() != original {
+			if w := read(dashboards.Document(defaultDashboardID, before.Dashboard.Revision), reader); w.Code != 200 || w.Body.String() != original {
 				t.Fatalf("a selected publication changed: %d %s", w.Code, w.Body.String())
 			}
 			bounded := *reader
-			bounded.AccessToken = &accesstokens.Token{ID: "snapshot-reader", Scopes: []string{"dashboards:read", "crews:read", "crews:run"}, AllCrews: true, FileGuard: &wf.FolderGuard{ReadPaths: []string{dashboards.Document(defaultDashboardID, before.Dashboard.Published)}}}
+			bounded.AccessToken = &accesstokens.Token{ID: "snapshot-reader", Scopes: []string{"dashboards:read", "crews:read", "crews:run"}, AllCrews: true, FileGuard: &wf.FolderGuard{ReadPaths: []string{dashboards.Document(defaultDashboardID, before.Dashboard.Revision)}}}
 			if status, out := view(&bounded); (status != 200 && status != http.StatusNotFound) || out["live_page"] != nil {
 				t.Fatalf("a saved-revision grant became a live-page grant: %d %v", status, out)
 			}
@@ -164,8 +161,8 @@ func TestLiveDefaultDashboardTracksOnlyCallablePublishedFunctions(t *testing.T) 
 			if page, automatic, err := f.api.liveDefaultDashboard(boundedContext, &bounded, root, live, []byte(original)); err != nil || automatic || string(page) != original {
 				t.Fatalf("the renderer changed a bounded snapshot: automatic=%v error=%v", automatic, err)
 			}
-			if after := op("get", nil); after.Dashboard.Revision != before.Dashboard.Revision || after.Dashboard.Published != before.Dashboard.Published {
-				t.Fatal("a live read wrote or republished the saved dashboard")
+			if after := op("get", nil); after.Dashboard.Revision != before.Dashboard.Revision {
+				t.Fatal("a live read wrote the saved dashboard")
 			}
 			write(`{"functions":[]}`)
 			if w := read(live, reader); w.Code != 200 || strings.Contains(w.Body.String(), "draft_reply") {
@@ -178,8 +175,7 @@ func TestLiveDefaultDashboardTracksOnlyCallablePublishedFunctions(t *testing.T) 
 			marker := defaultDashboardMarker.FindString(original)
 			custom := strings.Replace(defaultDashboardMarker.ReplaceAllString(original, ""), "Ask a question in plain words.", "My own dashboard layout.", 1)
 			custom = strings.Replace(custom, "</body>", marker+"\n</body>", 1)
-			updated := op("update", map[string]any{"expected_revision": before.Dashboard.Revision, "files": map[string]string{"index.html": custom}})
-			op("publish", map[string]any{"expected_revision": updated.Dashboard.Revision})
+			op("update", map[string]any{"expected_revision": before.Dashboard.Revision, "files": map[string]string{"index.html": custom}})
 			write(`{"functions":[{"id":"later-function","name":"later_function","description":"Later action","enabled":true,"action":{"type":"message"},"input":{"messages":["Return a result."]}}]}`)
 			if w := read(live, reader); w.Code != 200 || w.Body.String() != custom {
 				t.Fatalf("a custom dashboard was changed: %d %s", w.Code, w.Body.String())

@@ -16,11 +16,11 @@ controls, styling or placement.
 ### Make motion easy to find
 
 For an interactive playback page, set `motion: true` with dashboard action=create or
-dashboard action=update (MCP: dashboard action=create/update), then publish the revision.
+dashboard action=update (MCP: dashboard action=create/update).
 This puts it under **Motion** on the project's Artifacts page. It is the same
 dashboard and live link, with the same Share and access rules. The flag is a
 label; it does not create animation or a video. Omit it on ordinary updates to
-keep the saved label; use false and publish to move the page back. For an
+keep the saved label; use false to move the page back. For an
 existing managed motion page, update only this flag with its expected_revision;
 keep its files, design and data intact. Never classify a page from its title.
 
@@ -149,11 +149,11 @@ from a refresh callback. Cancel stale asynchronous data reads as above.
 A Builder can ask: “Export this dashboard as a video.” External MCP uses
 `dashboard` with `action: "export_motion"`, the project selector,
 `dashboard_id` and a unique `submission_id`. Dashboard export is the default:
-it uses the exact published HTML and rendering runtime, with frozen data.
+it uses the exact saved HTML and rendering runtime, with frozen data.
 Pass the person's selected `theme` and viewport (`viewport_width`,
 `viewport_height`) when available. Otherwise state the captured default
 (dark, 1280×720), rather than claiming it matches an unknown screen size.
-Optional `revision` selects an exact published version. Optional `duration_s`
+Optional `revision` selects an exact saved version. Optional `duration_s`
 and `fps` choose length and frame rate; normally the shared clock determines
 duration, or a still page lasts one second. The final encoded frame includes
 the terminal state, even when a tween ends exactly at the duration.

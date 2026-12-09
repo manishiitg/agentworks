@@ -20,7 +20,7 @@ func TestCrewDashboardCreationRequiresShareConfirmation(t *testing.T) {
 	ctx := context.Background()
 	empty := func() {
 		t.Helper()
-		stored, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "list", IncludeDraft: true})
+		stored, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "list", Edit: true})
 		if err != nil || len(stored.Dashboards) != 0 {
 			t.Fatalf("unexpected dashboard mutation: %+v %v", stored, err)
 		}
@@ -57,14 +57,14 @@ func TestCrewDashboardCreationRequiresShareConfirmation(t *testing.T) {
 	if state := externalTestBody(t, w, 200); state["access"] != "company" {
 		t.Fatalf("share not saved: %+v", state)
 	}
-	stored, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "get", ID: defaultDashboardID, IncludeDraft: true})
-	if err != nil || stored.Dashboard == nil || stored.Dashboard.Published == "" {
+	stored, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "get", ID: defaultDashboardID, Edit: true})
+	if err != nil || stored.Dashboard == nil {
 		t.Fatalf("confirmed dashboard not published: %+v %v", stored, err)
 	}
 	revision := stored.Dashboard.Revision
 	// A later ordinary share reuses the existing dashboard.
 	externalTestBody(t, f.call(t, "owner", "share", map[string]any{"action": "set", "crew_id": "team", "access": "company"}), 200)
-	again, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "get", ID: defaultDashboardID, IncludeDraft: true})
+	again, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "get", ID: defaultDashboardID, Edit: true})
 	if err != nil || again.Dashboard.Revision != revision {
 		t.Fatalf("share rewrote dashboard: %+v %v", again, err)
 	}
@@ -86,13 +86,13 @@ func TestGoalBuilderCatalogCreatesDefaultDashboard(t *testing.T) {
 		externalTestBody(t, w, http.StatusOK)
 	}
 	list()
-	stored, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "get", ID: defaultDashboardID, IncludeDraft: true})
-	if err != nil || stored.Dashboard == nil || stored.Dashboard.Published == "" || stored.Snapshot == nil || len(stored.Snapshot.Files) == 0 {
+	stored, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "get", ID: defaultDashboardID, Edit: true})
+	if err != nil || stored.Dashboard == nil || stored.Snapshot == nil || len(stored.Snapshot.Files) == 0 {
 		t.Fatalf("Goal has no usable default: %+v %v", stored, err)
 	}
 	revision := stored.Dashboard.Revision
 	list()
-	again, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "get", ID: defaultDashboardID, IncludeDraft: true})
+	again, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "get", ID: defaultDashboardID, Edit: true})
 	if err != nil || again.Dashboard.Revision != revision {
 		t.Fatalf("catalog rewrote default: %+v %v", again, err)
 	}

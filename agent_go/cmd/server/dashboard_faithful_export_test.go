@@ -18,7 +18,7 @@ import (
 func TestDashboardExportPublicationAndRetryIdentity(t *testing.T) {
 	newExternalToolsFixture(t)
 	ctx := context.Background()
-	created, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: "Workflow/invoices", Action: "create", ID: "scores", Title: "Scores", Files: map[string]string{"index.html": "<!doctype html><p>96</p>"}, IncludeDraft: true})
+	created, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: "Workflow/invoices", Action: "create", ID: "scores", Title: "Scores", Files: map[string]string{"index.html": "<!doctype html><p>96</p>"}, Edit: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,16 +26,9 @@ func TestDashboardExportPublicationAndRetryIdentity(t *testing.T) {
 	if err != nil || input.SourceMode != "dashboard" {
 		t.Fatalf("default source: %+v %v", input, err)
 	}
-	if _, err := resolveDashboardExportSource(ctx, dashboardTarget{Root: "Workflow/invoices"}, input); err == nil {
-		t.Fatal("export admitted an unpublished draft")
-	}
-	_, err = dashboardWorkspaceRequest(ctx, dashboards.Request{Root: "Workflow/invoices", Action: "publish", ID: "scores", ExpectedRevision: created.Dashboard.Revision, IncludeDraft: true})
-	if err != nil {
-		t.Fatal(err)
-	}
 	resolved, err := resolveDashboardExportSource(ctx, dashboardTarget{Root: "Workflow/invoices"}, input)
 	if err != nil || resolved.Revision != created.Dashboard.Revision || !strings.Contains(resolved.Document, created.Dashboard.Revision) {
-		t.Fatalf("lost exact publication: %+v %v", resolved, err)
+		t.Fatalf("lost exact revision: %+v %v", resolved, err)
 	}
 	_, repeat, _ := normalizeDashboardExport(input, "")
 	if identity != repeat {
@@ -63,20 +56,12 @@ html,body{margin:0;min-height:180px;background:rgb(240,245,250)}html.dark,html.d
 window.report.ready(async()=>{await new Promise(resolve=>setTimeout(resolve,50));const snapshot=await window.report.get('{{dashboard_assets}}/data.json');
 window.report.motion.create({id:'scores',duration:1,render:s=>{document.querySelector('#bar').style.width=(snapshot.total*s.progress)+'%';document.querySelector('#value').textContent=Math.round(snapshot.total*s.progress)}})});
 </script></body></html>`
-	created, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "create", ID: "faithful", Title: "Scores", IncludeDraft: true, Files: map[string]string{"index.html": page, "data.json": `{"total":96}`}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "publish", ID: "faithful", ExpectedRevision: created.Dashboard.Revision, IncludeDraft: true})
+	created, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "create", ID: "faithful", Title: "Scores", Edit: true, Files: map[string]string{"index.html": page, "data.json": `{"total":96}`}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	document := dashboards.Document("faithful", created.Dashboard.Revision)
-	still, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "create", ID: "still", Title: "Still", IncludeDraft: true, Files: map[string]string{"index.html": "<!doctype html><html><body>Final total: 96</body></html>"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "publish", ID: "still", ExpectedRevision: still.Dashboard.Revision, IncludeDraft: true})
+	still, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Workflow/invoices", Action: "create", ID: "still", Title: "Still", Edit: true, Files: map[string]string{"index.html": "<!doctype html><html><body>Final total: 96</body></html>"}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,11 +31,8 @@ func TestDashboardTeamShareCopiesArtifactIntoTeamFolder(t *testing.T) {
 		"plan":  {&artifact, map[string]string{"index.html": `<html><head><link rel="stylesheet" href="style.css"></head><body><img src="./logo.svg"></body></html>`, "style.css": "body{color:red}", "logo.svg": "<svg/>"}},
 		"sales": {&plain, map[string]string{"index.html": "<p>Sales</p>"}},
 	} {
-		created, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: externalCommandCrewRoot, Action: "create", ID: id, Title: "Page " + id, Artifact: page.artifact, IncludeDraft: true, Files: page.files})
+		_, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: externalCommandCrewRoot, Action: "create", ID: id, Title: "Page " + id, Artifact: page.artifact, Edit: true, Files: page.files})
 		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: externalCommandCrewRoot, Action: "publish", ID: id, IncludeDraft: true, ExpectedRevision: created.Dashboard.Revision}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -110,26 +107,17 @@ func TestDashboardsTabSkipsUnusedQuestionResources(t *testing.T) {
 	owner := &UserClaims{UserID: "owner", Username: "owner"}
 	ctx := context.WithValue(context.Background(), UserContextKey, owner)
 	plain := false
-	res, err := dashboardWorkspaceRequest(ctx, dashboards.Request{
-		Root:         externalCommandCrewRoot,
-		Action:       "create",
-		ID:           "live-dash",
-		Title:        "Live Dash",
-		Artifact:     &plain,
-		IncludeDraft: true,
-		Files:        map[string]string{"index.html": "<html><body><h1>Live</h1></body></html>"},
+	_, err := dashboardWorkspaceRequest(ctx, dashboards.Request{
+		Root:     externalCommandCrewRoot,
+		Action:   "create",
+		ID:       "live-dash",
+		Title:    "Live Dash",
+		Artifact: &plain,
+		Edit:     true,
+		Files:    map[string]string{"index.html": "<html><body><h1>Live</h1></body></html>"},
 	})
 	if err != nil {
 		t.Fatalf("create dashboard: %v", err)
-	}
-	if _, err := dashboardWorkspaceRequest(ctx, dashboards.Request{
-		Root:             externalCommandCrewRoot,
-		Action:           "publish",
-		ID:               "live-dash",
-		IncludeDraft:     true,
-		ExpectedRevision: res.Dashboard.Revision,
-	}); err != nil {
-		t.Fatalf("publish dashboard: %v", err)
 	}
 
 	tabW := httptest.NewRecorder()

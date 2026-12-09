@@ -195,7 +195,6 @@ chat:
       - preview_dashboard
       - export_dashboard_motion
       - export_dashboard_static
-      - publish_dashboard
       - delete_dashboard
       - undelete_dashboard
       - share_dashboard_with_team
@@ -346,7 +345,6 @@ chat:
       - preview_dashboard
       - export_dashboard_motion
       - export_dashboard_static
-      - publish_dashboard
       - delete_dashboard
       - undelete_dashboard
       - share_dashboard_with_team

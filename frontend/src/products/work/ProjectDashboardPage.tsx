@@ -7,14 +7,14 @@ import { useProjectDashboardPage } from './projectDashboardOpen'
 const iconButton = 'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground'
 
 /** The dashboard's own link from the server (its short link when it has one), opened in the system browser from the
- * Mac app or in a new tab on the website. An unpublished dashboard has no link yet. */
+ * Mac app or in a new tab on the website. */
 async function openInBrowser(workspace: string, path?: string) {
   try {
     const { data } = await api.post<{ dashboards?: { dashboard_id?: string; document_path?: string; short_url?: string; url?: string }[] }>('/api/dashboards', { workspace, action: 'list' })
     const rows = (data.dashboards || []).filter(row => row.short_url || row.url)
     const row = (path && rows.find(item => item.document_path === path)) || (!path && (rows.find(item => item.dashboard_id === 'overview') || rows[0])) || undefined
     const link = row?.short_url || row?.url
-    if (!link) { useChatStore.getState().addToast('Publish this dashboard first; then it opens in the browser.', 'info'); return }
+    if (!link) { useChatStore.getState().addToast('This dashboard has no link yet.', 'info'); return }
     if (window.electronAPI?.openExternal) window.electronAPI.openExternal(link)
     else window.open(link, '_blank', 'noopener,noreferrer')
   } catch {
