@@ -717,7 +717,7 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 		if line.Kind == "team" && strings.Contains(line.Detail, "sde-testing") {
 			t.Fatalf("People detail should not duplicate Team name: %q", line.Detail)
 		}
-		if line.Kind == "in_team" && line.Title == "In Team · sde-testing" {
+		if line.Kind == "in_team" && line.Title == "sde-testing" {
 			sawInTeam = true
 		}
 	}
