@@ -134,7 +134,7 @@ func TestCrewMacMobileRelayModelsOrderAndReports(t *testing.T) {
 	// 4. Sidebar order relay maps Mac tab_order back to server project keys, and refuses POST on Mac twin.
 	orderDone := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		r := adminRequest(http.MethodGet, "/api/agent-profiles/work/side-chats/order?project_id="+project, "", owner, map[string]string{"id": "work"})
+		r := adminRequest(http.MethodGet, "/api/agent-profiles/work/side-chats/sidebar-order?project_id="+project, "", owner, map[string]string{"id": "work"})
 		w := httptest.NewRecorder()
 		f.api.handleSidebarAgentOrder(w, r)
 		orderDone <- w
@@ -153,7 +153,7 @@ func TestCrewMacMobileRelayModelsOrderAndReports(t *testing.T) {
 		}
 	}
 	postOrder := httptest.NewRecorder()
-	f.api.handleSidebarAgentOrder(postOrder, adminRequest(http.MethodPost, "/api/agent-profiles/work/side-chats/order", `{"project_id":"team","order":["agent:team"]}`, owner, map[string]string{"id": "work"}))
+	f.api.handleSidebarAgentOrder(postOrder, adminRequest(http.MethodPost, "/api/agent-profiles/work/side-chats/sidebar-order", `{"project_id":"team","order":["agent:team"]}`, owner, map[string]string{"id": "work"}))
 	if postOrder.Code != http.StatusConflict {
 		t.Fatalf("POST mac twin sidebar order = %d want 409", postOrder.Code)
 	}

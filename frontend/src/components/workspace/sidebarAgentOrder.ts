@@ -68,8 +68,9 @@ export function useSidebarAgentOrder(projectId?: string) {
         if (!migratedLocalKeys.has(key) && typeof agentApi?.saveSidebarAgentOrder === 'function') {
           const local = readLocalOrder(key)
           if (local.length > 0) {
-            migratedLocalKeys.add(key)
-            void agentApi.saveSidebarAgentOrder(projectId, local).catch(() => undefined)
+            void agentApi.saveSidebarAgentOrder(projectId, local).then(() => {
+              migratedLocalKeys.add(key)
+            }).catch(() => undefined)
           }
         }
       }).catch(() => undefined)

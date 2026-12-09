@@ -195,7 +195,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/agent-profiles/{id}/side-chats/pin", api.handlePinAgentProfileSideChat).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/agent-profiles/{id}/side-chats/fork-parent", api.handleAgentForkParent).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/agent-profiles/{id}/side-chats/groups", api.handleAgentGroups).Methods("GET", "POST", "OPTIONS")
-	apiRouter.HandleFunc("/agent-profiles/{id}/side-chats/order", api.handleSidebarAgentOrder).Methods("GET", "POST", "OPTIONS")
+	apiRouter.HandleFunc("/agent-profiles/{id}/side-chats/sidebar-order", api.handleSidebarAgentOrder).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/agent-profiles/{id}/chat-models", api.handleAgentProfileChatModels).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/chat-context", api.handleChatContext).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/chat-context/summary", api.handleChatCompactionSummary).Methods("GET")
