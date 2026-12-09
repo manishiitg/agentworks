@@ -126,7 +126,7 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 		if named, err := currentCrewTeamTerminal(r.Context(), current, a); err == nil {
 			_, waiting := waits[a.ChatKey]
 			label, _ := crewTeamTerminalState(named, nil, waiting && a.InTeam, "", true)
-			// Menu only (#6242): a chat whose host app stays open is still listed Offline after a day without a turn.
+			// Menu only (#6242): a chat whose host app stays open is still listed Offline after 3 hours without a turn.
 			last, stale := crewOwnTerminalMenuStale(named, label, now)
 			if stale {
 				item.Online, item.Presence, label = false, "Offline", "Offline"
@@ -146,10 +146,10 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 	externalJSON(w, map[string]any{"agents": rows})
 }
 
-const crewOwnTerminalMenuStaleAfter = 24 * time.Hour
+const crewOwnTerminalMenuStaleAfter = 3 * time.Hour
 
 // crewOwnTerminalMenuStale applies the owner's left-menu rule (#6242): a Claude Code or Codex chat with no turn in the
-// last 24 hours is listed Offline, because its host program (a desktop app left open) keeps the attachment alive. The
+// last 3 hours (owner, 9 Dec; was 24 hours) is listed Offline, because its host program (a desktop app left open) keeps the attachment alive. The
 // last turn is the attachment's last reported activity (busy or the Stop hook's idle, else any reported state), else
 // when its name was created; with neither the chat stays as it is. Working and a waiting message stay listed. Team
 // rows, sharing and the attachment are not changed.
