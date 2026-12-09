@@ -593,13 +593,18 @@ func TestCrewTeamPairQueuedBarOwnerLabelAndReceiptSanitization(t *testing.T) {
 	handbackPrefix := crewOfflineAppReturnsText([]crewOfflineReturnedAnswer{
 		{ID: "r1", At: now, Asker: "priya", Name: "Priya", Question: "read turn 1", Answer: "checked"},
 	})
-	ownerMsgWithReceipt := handbackPrefix + "\nship the fix\n\n> keep user quote"
+	ownerMsgWithReceipt := handbackPrefix + "\n\nship the fix\n\n> keep user quote"
+	ownerMsgWithTurnContextReceipt := appendTurnContextNote("ship the fix\n\n> keep user quote", handbackPrefix)
 	ownerMsgWithSession := withSessionMode(sessionModeOpen+"\nrestricted mode\n"+sessionModeClose, "check the logs")
 
 	turns := []queuedConversationTurn{
 		{
 			ID: "q-owner-receipt", UserID: "default", SessionID: "sess-local", CreatedAt: now,
 			Request: QueryRequest{Query: ownerMsgWithReceipt},
+		},
+		{
+			ID: "q-owner-turn-context-receipt", UserID: "default", SessionID: "sess-local", CreatedAt: now,
+			Request: QueryRequest{Query: ownerMsgWithTurnContextReceipt},
 		},
 		{
 			ID: "q-owner-session", UserID: "default", SessionID: "sess-local", CreatedAt: now,
@@ -636,8 +641,8 @@ func TestCrewTeamPairQueuedBarOwnerLabelAndReceiptSanitization(t *testing.T) {
 	}
 
 	localRows := api.crewPairQueuedMessages(t.Context(), "default", "sess-local", "priya")
-	if len(localRows) != 4 {
-		t.Fatalf("expected 4 queued rows, got %d: %+v", len(localRows), localRows)
+	if len(localRows) != 5 {
+		t.Fatalf("expected 5 queued rows, got %d: %+v", len(localRows), localRows)
 	}
 	if localRows[0].SenderLabel != "Owner" || localRows[0].Message != "ship the fix\n\n> keep user quote" || localRows[0].CanCancel {
 		t.Fatalf("local owner handback row mismatch: %+v", localRows[0])
@@ -645,14 +650,17 @@ func TestCrewTeamPairQueuedBarOwnerLabelAndReceiptSanitization(t *testing.T) {
 	if strings.Contains(localRows[0].Message, "Teammates' agents read this chat") || strings.Contains(localRows[0].Message, "AgentWorks offline receipt:") {
 		t.Fatalf("owner-only handback/receipt leaked into queued preview: %q", localRows[0].Message)
 	}
-	if localRows[1].SenderLabel != "Owner" || localRows[1].Message != "check the logs" {
-		t.Fatalf("local owner session-wrapped row mismatch: %+v", localRows[1])
+	if localRows[1].SenderLabel != "Owner" || localRows[1].Message != "ship the fix\n\n> keep user quote" || localRows[1].CanCancel {
+		t.Fatalf("local owner turn-context handback row mismatch: %+v", localRows[1])
 	}
-	if localRows[2].SenderLabel != "Priya" || localRows[2].Message != "looks good" || !localRows[2].CanCancel {
-		t.Fatalf("teammate team_pair row mismatch: %+v", localRows[2])
+	if localRows[2].SenderLabel != "Owner" || localRows[2].Message != "check the logs" {
+		t.Fatalf("local owner session-wrapped row mismatch: %+v", localRows[2])
 	}
-	if localRows[3].SenderLabel != "claude-helper" || localRows[3].Message != "tests passed" || localRows[3].CanCancel {
-		t.Fatalf("agent_message row mismatch: %+v", localRows[3])
+	if localRows[3].SenderLabel != "Priya" || localRows[3].Message != "looks good" || !localRows[3].CanCancel {
+		t.Fatalf("teammate team_pair row mismatch: %+v", localRows[3])
+	}
+	if localRows[4].SenderLabel != "claude-helper" || localRows[4].Message != "tests passed" || localRows[4].CanCancel {
+		t.Fatalf("agent_message row mismatch: %+v", localRows[4])
 	}
 
 	// Server-side Mac relay rewrites placeholder sender labels ("Owner", "unknown", "") to the owner's real display
@@ -682,23 +690,26 @@ func TestCrewTeamPairQueuedBarOwnerLabelAndReceiptSanitization(t *testing.T) {
 	if err := json.Unmarshal(relayed.Body, &decoded); err != nil {
 		t.Fatalf("failed to decode relayed pair queue body: %v", err)
 	}
-	if len(decoded.Messages) != 6 {
-		t.Fatalf("expected 6 relayed rows, got %d: %+v", len(decoded.Messages), decoded.Messages)
+	if len(decoded.Messages) != 7 {
+		t.Fatalf("expected 7 relayed rows, got %d: %+v", len(decoded.Messages), decoded.Messages)
 	}
 	if decoded.Messages[0].SenderLabel != "alex" || decoded.Messages[0].Message != "ship the fix\n\n> keep user quote" {
 		t.Fatalf("expected relayed Owner row rewritten to alex, got %+v", decoded.Messages[0])
 	}
-	if decoded.Messages[2].SenderLabel != "Priya" || decoded.Messages[2].Message != "looks good" || !decoded.Messages[2].CanCancel {
-		t.Fatalf("expected teammate row preserved on relay, got %+v", decoded.Messages[2])
+	if decoded.Messages[1].SenderLabel != "alex" || decoded.Messages[1].Message != "ship the fix\n\n> keep user quote" {
+		t.Fatalf("expected relayed turn-context Owner row rewritten to alex, got %+v", decoded.Messages[1])
 	}
-	if decoded.Messages[3].SenderLabel != "claude-helper" || decoded.Messages[3].Message != "tests passed" {
-		t.Fatalf("expected agent_message row preserved on relay, got %+v", decoded.Messages[3])
+	if decoded.Messages[3].SenderLabel != "Priya" || decoded.Messages[3].Message != "looks good" || !decoded.Messages[3].CanCancel {
+		t.Fatalf("expected teammate row preserved on relay, got %+v", decoded.Messages[3])
 	}
-	if decoded.Messages[4].SenderLabel != "alex" || decoded.Messages[4].Message != "ship the fix\n\n> keep user quote" {
-		t.Fatalf("expected legacy unknown/unstripped row rewritten and sanitized, got %+v", decoded.Messages[4])
+	if decoded.Messages[4].SenderLabel != "claude-helper" || decoded.Messages[4].Message != "tests passed" {
+		t.Fatalf("expected agent_message row preserved on relay, got %+v", decoded.Messages[4])
 	}
-	if decoded.Messages[5].SenderLabel != "alex" || decoded.Messages[5].Message != "plain follow-up" {
-		t.Fatalf("expected empty sender label rewritten to alex, got %+v", decoded.Messages[5])
+	if decoded.Messages[5].SenderLabel != "alex" || decoded.Messages[5].Message != "ship the fix\n\n> keep user quote" {
+		t.Fatalf("expected legacy unknown/unstripped row rewritten and sanitized, got %+v", decoded.Messages[5])
+	}
+	if decoded.Messages[6].SenderLabel != "alex" || decoded.Messages[6].Message != "plain follow-up" {
+		t.Fatalf("expected empty sender label rewritten to alex, got %+v", decoded.Messages[6])
 	}
 	if fallback := crewPairResolvedOwnerLabel("unknown", "missing-owner"); fallback != "Owner" {
 		t.Fatalf("expected unresolved owner fallback to Owner, got %q", fallback)

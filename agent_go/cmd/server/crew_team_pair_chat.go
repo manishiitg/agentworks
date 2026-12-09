@@ -427,6 +427,12 @@ func sanitizeCrewPairQueuedMessage(text string) string {
 			break
 		}
 	}
+	if strings.HasPrefix(cur, turnContextMarker) {
+		return ""
+	}
+	if idx := strings.Index(cur, "\n\n"+turnContextMarker); idx >= 0 {
+		cur = cur[:idx]
+	}
 	return strings.TrimSpace(cur)
 }
 

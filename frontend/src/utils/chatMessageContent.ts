@@ -48,6 +48,8 @@ export function isImageAttachmentPath(path: string): boolean {
 /** Remove request-only context that was not typed by the user. */
 // Forks made before 24 Nov saved their note without the closing bracket when the parent had no purpose.
 const FIRST_TURN_NOTE = /^\[This chat is [\s\S]*?(?:\]|send only a hand-off, a blocker or a result\.)\n\n/
+// Legacy saved turns had offline chat-read notices and receipts prepended before the user's text (#6569).
+const OFFLINE_HANDBACK_PREFIX = /^(?:(?:> Teammates' agents read this chat[^\n]*|> AgentWorks offline receipt:[^\n]*)(?:\n+|$))+/
 
 export function getDisplaySafeUserMessageContent(content: string): string {
   const markerIndexes = TRANSPORT_CONTEXT_MARKERS
@@ -55,7 +57,7 @@ export function getDisplaySafeUserMessageContent(content: string): string {
     .filter(index => index >= 0)
   const end = markerIndexes.length > 0 ? Math.min(...markerIndexes) : content.length
   // A fork's, shared copy's or helper's one-time first-turn note ("[This chat is …]") is for the agent, not the person.
-  const text = content.slice(0, end).trim().replace(FIRST_TURN_NOTE, '')
+  const text = content.slice(0, end).trim().replace(FIRST_TURN_NOTE, '').replace(OFFLINE_HANDBACK_PREFIX, '').trim()
   // Text after the block is the server's note to the agent, not the person's answer.
   const reply = /^<send_user_message_question_reply>\s*([\s\S]*?)\s*<\/send_user_message_question_reply>/.exec(text)
   if (reply) {
