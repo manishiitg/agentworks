@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
@@ -255,9 +256,62 @@ type manifestRecord struct {
 }
 
 type Store struct {
-	root  string
-	gen   atomic.Uint64
-	count atomic.Int64
+	root     string
+	mu       sync.RWMutex
+	manifest map[string]SkillSummary
+	teamRefs []string
+	gen      atomic.Uint64
+	count    atomic.Int64
+	teamACLs atomic.Int64
+}
+
+func cloneSkillSummary(s SkillSummary) SkillSummary {
+	if len(s.AllowedUsers) > 0 {
+		u := make([]string, len(s.AllowedUsers))
+		copy(u, s.AllowedUsers)
+		s.AllowedUsers = u
+	}
+	if len(s.AllowedTeams) > 0 {
+		t := make([]string, len(s.AllowedTeams))
+		copy(t, s.AllowedTeams)
+		s.AllowedTeams = t
+	}
+	return s
+}
+
+func (s *Store) cloneManifestLocked() map[string]SkillSummary {
+	out := make(map[string]SkillSummary, len(s.manifest))
+	for k, v := range s.manifest {
+		out[k] = cloneSkillSummary(v)
+	}
+	return out
+}
+
+func (s *Store) setManifestLocked(raw map[string]SkillSummary) {
+	norm := make(map[string]SkillSummary, len(raw))
+	teamSet := map[string]bool{}
+	var teamACLCount int64
+	for slug, item := range raw {
+		clean := cloneSkillSummary(normalizeSummaryDefaults(item))
+		norm[slug] = clean
+		if clean.Access == AccessUsers && len(clean.AllowedTeams) > 0 {
+			teamACLCount++
+			for _, t := range clean.AllowedTeams {
+				if t = strings.TrimSpace(t); t != "" {
+					teamSet[t] = true
+				}
+			}
+		}
+	}
+	teamRefs := make([]string, 0, len(teamSet))
+	for t := range teamSet {
+		teamRefs = append(teamRefs, t)
+	}
+	sort.Strings(teamRefs)
+	s.manifest = norm
+	s.teamRefs = teamRefs
+	s.count.Store(int64(len(norm)))
+	s.teamACLs.Store(teamACLCount)
 }
 
 func New(root string) (*Store, error) {
@@ -271,11 +325,20 @@ func New(root string) (*Store, error) {
 	if err := os.MkdirAll(abs, 0700); err != nil {
 		return nil, err
 	}
-	st := &Store{root: abs}
-	st.gen.Store(1)
-	if m := st.readManifestLocked(); len(m.Skills) > 0 {
-		st.count.Store(int64(len(m.Skills)))
+	start := time.Now()
+	st := &Store{
+		root:     abs,
+		manifest: map[string]SkillSummary{},
 	}
+	st.gen.Store(1)
+	unlock, err := st.lock()
+	if err != nil {
+		return nil, err
+	}
+	m := st.reconcileManifestLocked()
+	unlock()
+	st.setManifestLocked(m.Skills)
+	log.Printf("[COMPANY_SKILLS] event=store_init skills=%d team_acls=%d team_refs=%d ms=%d", len(st.manifest), st.teamACLs.Load(), len(st.teamRefs), time.Since(start).Milliseconds())
 	return st, nil
 }
 
@@ -286,6 +349,58 @@ func (s *Store) Generation() uint64 { return s.gen.Load() }
 
 // HasSkills reports whether the store currently has at least one published skill.
 func (s *Store) HasSkills() bool { return s.count.Load() > 0 }
+
+// ReferencedTeamIDs returns the sorted unique Team IDs/names referenced by any
+// access="users" skill's AllowedTeams. Zero-I/O fast path returns nil when no
+// skill uses team-scoped ACLs.
+func (s *Store) ReferencedTeamIDs() []string {
+	if s.teamACLs.Load() == 0 {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.teamRefs) == 0 {
+		return nil
+	}
+	out := make([]string, len(s.teamRefs))
+	copy(out, s.teamRefs)
+	return out
+}
+
+// HasSlugChanges reports whether any slug in installed (slug -> installed content hash)
+// has been updated to a different version or removed from the store.
+// Runs purely in memory under RLock with zero disk I/O.
+func (s *Store) HasSlugChanges(installed map[string]string) bool {
+	if len(installed) == 0 {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for slug, ver := range installed {
+		cur, ok := s.manifest[slug]
+		if !ok || cur.Version != ver {
+			return true
+		}
+	}
+	return false
+}
+
+// Reconcile rescans the store directory on disk and refreshes the in-memory manifest.
+// Normal reads use the in-memory manifest without disk rescans; call Reconcile only
+// if files were modified out of band.
+func (s *Store) Reconcile() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m := s.reconcileManifestLocked()
+	s.setManifestLocked(m.Skills)
+	s.gen.Add(1)
+	return nil
+}
 
 func (s *Store) lock() (func(), error) {
 	f, err := os.OpenFile(filepath.Join(s.root, ".lock"), os.O_CREATE|os.O_RDWR, 0600)
@@ -339,25 +454,21 @@ func (s *Store) List(query string) ([]SkillSummary, error) {
 }
 
 // ListFor returns all company skills visible to actor matching query (against slug, name, description, publisher).
+// Served from the in-memory manifest under RLock with zero disk I/O or exclusive file locking.
 func (s *Store) ListFor(actor Actor, query string) ([]SkillSummary, error) {
-	unlock, err := s.lock()
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 
-	m := s.reconcileManifestLocked()
 	q := strings.ToLower(strings.TrimSpace(query))
-	out := make([]SkillSummary, 0, len(m.Skills))
-	for _, raw := range m.Skills {
-		item := normalizeSummaryDefaults(raw)
+	out := make([]SkillSummary, 0, len(s.manifest))
+	for _, item := range s.manifest {
 		if !CanView(item, actor) {
 			continue
 		}
 		if q != "" && !strings.Contains(strings.ToLower(item.Slug+" "+item.Name+" "+item.Description+" "+item.PublishedByName), q) {
 			continue
 		}
-		out = append(out, item)
+		out = append(out, cloneSkillSummary(item))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Slug < out[j].Slug })
 	return out, nil
@@ -369,28 +480,28 @@ func (s *Store) Get(slug string) (*SkillPackage, error) {
 }
 
 // GetFor returns a complete company skill package by slug if actor has view access.
+// Concurrent readers run in parallel under RLock without taking the exclusive store file lock.
 func (s *Store) GetFor(actor Actor, slug string) (*SkillPackage, error) {
 	slug = NormalizeSlug(slug)
 	if !slugPattern.MatchString(slug) {
 		return nil, csErr("INVALID_ARGUMENT", "Invalid skill slug.")
 	}
-	unlock, err := s.lock()
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 
-	dir := filepath.Join(s.root, slug)
-	if _, err := os.Stat(filepath.Join(dir, SkillFile)); err != nil {
+	cached, ok := s.manifest[slug]
+	if !ok {
 		return nil, csErr("NOT_FOUND", "Company skill not found.")
 	}
-	m := s.reconcileManifestLocked()
-	cached := normalizeSummaryDefaults(m.Skills[slug])
 	if !CanView(cached, actor) {
 		log.Printf("[COMPANY_SKILLS] event=access_refused slug=%s actor=%s access=%s reason=not_allowed", slug, actor.UserID, cached.Access)
 		return nil, csErr("FORBIDDEN", "You do not have access to this company skill.")
 	}
-	pkg, err := readPackageFromDisk(dir, slug, cached)
+	dir := filepath.Join(s.root, slug)
+	if _, err := os.Stat(filepath.Join(dir, SkillFile)); err != nil {
+		return nil, csErr("NOT_FOUND", "Company skill not found.")
+	}
+	pkg, err := readPackageFromDisk(dir, slug, cloneSkillSummary(cached))
 	if err != nil {
 		return nil, err
 	}
@@ -539,13 +650,16 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 		}
 	}
 
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	unlock, err := s.lock()
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
-	m := s.reconcileManifestLocked()
+	m := manifestRecord{Skills: s.cloneManifestLocked()}
 	prev, exists := m.Skills[slug]
 	if !exists && opts.RequireExplicitAccess && !accessExplicit {
 		log.Printf("[COMPANY_SKILLS] event=publish_refused slug=%s actor=%s reason=missing_explicit_access", slug, actor.UserID)
@@ -626,10 +740,11 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 	if err := s.writeManifestLocked(m); err != nil {
 		return nil, err
 	}
-	s.count.Store(int64(len(m.Skills)))
+	s.setManifestLocked(m.Skills)
 	s.gen.Add(1)
 	log.Printf("[COMPANY_SKILLS] event=publish slug=%s version=%s display_version=%s files=%d has_scripts=%t access=%s allowed_users=%d allowed_teams=%d actor=%s", summary.Slug, summary.Version, summary.DisplayVersion, summary.FileCount, summary.HasScripts, summary.Access, len(summary.AllowedUsers), len(summary.AllowedTeams), actor.UserID)
-	return &summary, nil
+	out := cloneSkillSummary(summary)
+	return &out, nil
 }
 
 // UpdateAccess updates who can view, install, and receive auto-updates for an existing company skill.
@@ -646,13 +761,16 @@ func (s *Store) UpdateAccess(actor Actor, slug, access string, allowedUsers []st
 		return nil, err
 	}
 
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	unlock, err := s.lock()
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
-	m := s.reconcileManifestLocked()
+	m := manifestRecord{Skills: s.cloneManifestLocked()}
 	prev, exists := m.Skills[slug]
 	if !exists {
 		return nil, csErr("NOT_FOUND", "Company skill not found.")
@@ -677,13 +795,16 @@ func (s *Store) UpdateAccess(actor Actor, slug, access string, allowedUsers []st
 	prev.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	prev.UpdatedBy = actor.UserID
 	prev.UpdatedByName = actor.displayName()
+	prev = normalizeSummaryDefaults(prev)
 	m.Skills[slug] = prev
 	if err := s.writeManifestLocked(m); err != nil {
 		return nil, err
 	}
+	s.setManifestLocked(m.Skills)
 	s.gen.Add(1)
 	log.Printf("[COMPANY_SKILLS] event=update_access slug=%s actor=%s access=%s allowed_users=%d allowed_teams=%d", slug, actor.UserID, prev.Access, len(prev.AllowedUsers), len(prev.AllowedTeams))
-	return &prev, nil
+	out := cloneSkillSummary(prev)
+	return &out, nil
 }
 
 // Delete removes a company skill.
@@ -700,13 +821,16 @@ func (s *Store) DeleteFor(actor Actor, slug string) error {
 	if !slugPattern.MatchString(slug) {
 		return csErr("INVALID_ARGUMENT", "Invalid skill slug.")
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	unlock, err := s.lock()
 	if err != nil {
 		return err
 	}
 	defer unlock()
 
-	m := s.reconcileManifestLocked()
+	m := manifestRecord{Skills: s.cloneManifestLocked()}
 	prev, exists := m.Skills[slug]
 	if !exists {
 		return csErr("NOT_FOUND", "Company skill not found.")
@@ -723,7 +847,7 @@ func (s *Store) DeleteFor(actor Actor, slug string) error {
 	if err := s.writeManifestLocked(m); err != nil {
 		return err
 	}
-	s.count.Store(int64(len(m.Skills)))
+	s.setManifestLocked(m.Skills)
 	s.gen.Add(1)
 	log.Printf("[COMPANY_SKILLS] event=delete slug=%s actor=%s", slug, actor.UserID)
 	return nil
@@ -760,6 +884,9 @@ func (s *Store) ImportFromBrainSkillsDir(brainLiveDir string) (int, error) {
 	if len(skillsDirs) == 0 {
 		return 0, nil
 	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	unlock, err := s.lock()
 	if err != nil {
@@ -882,8 +1009,10 @@ func (s *Store) ImportFromBrainSkillsDir(brainLiveDir string) (int, error) {
 		if err := s.writeManifestLocked(m); err != nil {
 			return imported, err
 		}
-		s.count.Store(int64(len(m.Skills)))
+		s.setManifestLocked(m.Skills)
 		s.gen.Add(1)
+	} else {
+		s.setManifestLocked(m.Skills)
 	}
 	return imported, nil
 }

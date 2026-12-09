@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
@@ -34,8 +35,51 @@ var (
 	companySkillsMu          sync.Mutex
 	companySkillsCachedRoot  string
 	companySkillsCachedStore *companyskills.Store
-	companySkillsSyncGen     sync.Map // "<workspacePath>\x00<userID>" -> uint64 store generation
+	companySkillsSyncGen     sync.Map // "<workspacePath>\x00<userID>" -> workspaceCompanySkillSyncState
 )
+
+type workspaceCompanySkillSyncState struct {
+	gen            uint64
+	installedSlugs map[string]string // slug -> installed content hash (empty when workspace has no installed company skills)
+}
+
+func invalidateWorkspaceCompanySkillSync(workspacePath string) {
+	prefix := strings.TrimSpace(workspacePath) + "\x00"
+	if prefix == "\x00" {
+		return
+	}
+	companySkillsSyncGen.Range(func(k, _ any) bool {
+		if ks, ok := k.(string); ok && strings.HasPrefix(ks, prefix) {
+			companySkillsSyncGen.Delete(k)
+		}
+		return true
+	})
+}
+
+func extractInstalledCompanySkillVersions(inv *skills.WorkspaceInventory) map[string]string {
+	if inv == nil {
+		return nil
+	}
+	var out map[string]string
+	for _, sk := range inv.Skills {
+		if sk.BrainSource == "" {
+			continue
+		}
+		var rec companySkillRecord
+		if json.Unmarshal([]byte(sk.BrainSource), &rec) != nil {
+			continue
+		}
+		slug := rec.resolvedSlug()
+		if slug == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]string)
+		}
+		out[slug] = rec.Version
+	}
+	return out
+}
 
 func companySkillsRoot() string {
 	return filepath.Join(mcpagentTokensRoot(), platformMCPTokenUserID, "company-skills")
@@ -106,13 +150,59 @@ func companySkillActor(ctx context.Context, isAdminOverride ...bool) companyskil
 			}
 		}
 	}
+	var teamIDs []string
+	if !isAdmin {
+		if store, err := companySkillsStore(); err == nil {
+			if refs := store.ReferencedTeamIDs(); len(refs) > 0 {
+				teamIDs = userTeamIDsForRefs(strings.TrimSpace(claims.UserID), refs)
+			}
+		}
+	}
 	return companyskills.Actor{
 		UserID:  strings.TrimSpace(claims.UserID),
 		Name:    name,
 		Email:   email,
 		IsAdmin: isAdmin,
-		TeamIDs: userTeamIDs(strings.TrimSpace(claims.UserID)),
+		TeamIDs: teamIDs,
 	}
+}
+
+func userTeamIDsForRefs(userID string, refs []string) []string {
+	if userID == "" || len(refs) == 0 {
+		return nil
+	}
+	var out []string
+	var unresolved []string
+	for _, ref := range refs {
+		t, err := readCrewTeamRecord(ref)
+		if err != nil {
+			unresolved = append(unresolved, ref)
+			continue
+		}
+		if !t.On {
+			continue
+		}
+		member := t.OwnerID == userID
+		if !member {
+			for _, p := range t.People {
+				if p.UserID == userID {
+					member = true
+					break
+				}
+			}
+		}
+		if member {
+			out = append(out, t.ProjectID)
+			if name := strings.TrimSpace(t.Name); name != "" {
+				out = append(out, name)
+			}
+		}
+	}
+	if len(unresolved) > 0 {
+		log.Printf("[COMPANY_SKILLS] event=team_lookup_fallback user=%s refs=%d unresolved=%d reason=unresolved_team_ref", userID, len(refs), len(unresolved))
+		return userTeamIDs(userID)
+	}
+	return out
 }
 
 func userTeamIDs(userID string) []string {
@@ -201,8 +291,9 @@ func resolveCompanySkillAllowedTeams(raw []string) []string {
 }
 
 // syncWorkspaceCompanySkillsIfNeeded is the zero-I/O fast path called at chat turn start.
-// Normal turns do one atomic integer comparison and return immediately; only the first turn
-// after a skill publish, access change, or server restart scans the workspace and auto-updates.
+// Normal turns do one atomic integer comparison and return immediately. When the global
+// store generation advances, workspaces with no installed company skills or whose installed
+// slugs did not change skip DiscoverSkillsIn completely and advance their generation in memory.
 func syncWorkspaceCompanySkillsIfNeeded(ctx context.Context, actor companyskills.Actor, workspaceAPIURL, workspacePath string) {
 	if IsLocalMode() || strings.TrimSpace(workspacePath) == "" {
 		return
@@ -213,17 +304,32 @@ func syncWorkspaceCompanySkillsIfNeeded(ctx context.Context, actor companyskills
 	}
 	gen := store.Generation()
 	key := workspacePath + "\x00" + actor.UserID
-	if prev, ok := companySkillsSyncGen.Load(key); ok {
-		if prevGen, ok := prev.(uint64); ok && prevGen == gen {
-			return
+	if raw, ok := companySkillsSyncGen.Load(key); ok {
+		if prev, ok := raw.(workspaceCompanySkillSyncState); ok {
+			if prev.gen == gen {
+				return
+			}
+			if len(prev.installedSlugs) == 0 {
+				companySkillsSyncGen.Store(key, workspaceCompanySkillSyncState{gen: gen})
+				log.Printf("[COMPANY_SKILLS] event=sync_skipped workspace=%s gen=%d reason=no_installed_skills", workspacePath, gen)
+				return
+			}
+			if !store.HasSlugChanges(prev.installedSlugs) {
+				companySkillsSyncGen.Store(key, workspaceCompanySkillSyncState{gen: gen, installedSlugs: prev.installedSlugs})
+				log.Printf("[COMPANY_SKILLS] event=sync_skipped workspace=%s installed=%d gen=%d reason=no_installed_slug_changed", workspacePath, len(prev.installedSlugs), gen)
+				return
+			}
 		}
 	}
+	start := time.Now()
 	inv, err := skills.DiscoverSkillsIn(workspaceAPIURL, workspacePath)
 	if err != nil {
 		return
 	}
-	syncInstalledCompanySkills(ctx, actor, workspaceAPIURL, workspacePath, inv)
-	companySkillsSyncGen.Store(key, gen)
+	updated := syncInstalledCompanySkills(ctx, actor, workspaceAPIURL, workspacePath, inv)
+	installed := extractInstalledCompanySkillVersions(inv)
+	companySkillsSyncGen.Store(key, workspaceCompanySkillSyncState{gen: gen, installedSlugs: installed})
+	log.Printf("[COMPANY_SKILLS] event=sync_checked workspace=%s installed=%d updated=%d gen=%d ms=%d", workspacePath, len(installed), updated, gen, time.Since(start).Milliseconds())
 }
 
 func decodeCompanySkillPackageFiles(pkg *companyskills.SkillPackage) (map[string][]byte, error) {
@@ -281,6 +387,7 @@ func installCompanySkillPackage(actor companyskills.Actor, workspaceAPIURL, work
 	if err := skills.InstallSkillFilesIn(workspaceAPIURL, workspacePath, pkg.Slug, files); err != nil {
 		return nil, fmt.Errorf("install company skill %s: %w", pkg.Slug, err)
 	}
+	invalidateWorkspaceCompanySkillSync(workspacePath)
 	log.Printf("[COMPANY_SKILLS] event=install slug=%s version=%s workspace=%s actor=%s reset=%t", pkg.Slug, pkg.Version, workspacePath, actor.UserID, forceReset)
 	return pkg, nil
 }
@@ -953,6 +1060,7 @@ func (api *StreamingAPI) handleDetachCompanySkill(w http.ResponseWriter, r *http
 	for _, marker := range []string{companySkillMarkerFile, ".brain-skill-source.json"} {
 		_ = skills.DeleteFile(path.Join(workspacePath, "skills", folder, marker))
 	}
+	invalidateWorkspaceCompanySkillSync(workspacePath)
 	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
 	log.Printf("[COMPANY_SKILLS] event=detach slug=%s workspace=%s actor=%s", folder, workspacePath, actor.UserID)
 	externalJSON(w, map[string]any{
