@@ -303,6 +303,17 @@ func TestClaudeInteractiveShellCommandDirectMode(t *testing.T) {
 	}
 }
 
+// Every launch writes one --settings file carrying the skill scope.
+func requireOnlySettingsTempFile(t *testing.T, tempFiles []string) {
+	t.Helper()
+	if len(tempFiles) != 1 || !strings.Contains(filepath.Base(tempFiles[0]), "claude-code-settings-") {
+		t.Fatalf("tempFiles = %v, want only the launch settings file", tempFiles)
+	}
+	for _, f := range tempFiles {
+		_ = os.Remove(f)
+	}
+}
+
 func writeExecutableTestShell(t *testing.T, name string) string {
 	t.Helper()
 	path := t.TempDir() + "/" + name
@@ -318,9 +329,7 @@ func TestTmuxBuildClaudeArgsDefaultsToNoInternalTools(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildClaudeArgs error = %v", err)
 	}
-	if len(tempFiles) != 0 {
-		t.Fatalf("tempFiles = %v, want none", tempFiles)
-	}
+	requireOnlySettingsTempFile(t, tempFiles)
 
 	if containsArg(args, "-p") || containsArg(args, "--print") {
 		t.Fatalf("experimental args must not include print mode: %v", args)
@@ -457,8 +466,9 @@ func TestTmuxBuildClaudeArgsPassesBridgeOptions(t *testing.T) {
 	if containsArg(args, "--append-system-prompt") {
 		t.Fatalf("args = %v, tmux mode should replace with --system-prompt, not append", args)
 	}
-	if len(tempFiles) != 2 {
-		t.Fatalf("tempFiles = %v, want MCP config and system prompt temp files", tempFiles)
+	// MCP config, system prompt and the per-launch skill-scope settings file.
+	if len(tempFiles) != 3 {
+		t.Fatalf("tempFiles = %v, want MCP config, system prompt and settings temp files", tempFiles)
 	}
 }
 
@@ -978,9 +988,7 @@ func TestTmuxDoesNotAddVerboseFlagByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildClaudeArgs error = %v", err)
 	}
-	if len(tempFiles) != 0 {
-		t.Fatalf("tempFiles = %v, want none", tempFiles)
-	}
+	requireOnlySettingsTempFile(t, tempFiles)
 	if containsArg(args, "--verbose") {
 		t.Fatalf("args = %v, want no --verbose by default", args)
 	}
@@ -1190,6 +1198,19 @@ exit 0
 	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("TMUX_TEST_CAPTURE", capturePath)
 	t.Setenv("TMUX_TEST_SEND_KEYS", sendKeysPath)
+
+	// Readiness comes from the mod's session event, not from reading the
+	// screen; the screen is read only for startup dialogs.
+	modDir := t.TempDir()
+	claudeModBases.Store("test-session", claudeModBase{dir: modDir})
+	t.Cleanup(func() { claudeModBases.Delete("test-session") })
+	eventsDir := filepath.Join(modDir, "session-test-session", "events")
+	if err := os.MkdirAll(eventsDir, 0o700); err != nil {
+		t.Fatalf("mkdir mod events: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(eventsDir, "0001.json"), []byte(`{"type":"session_start","session_id":"7aa21987-0003-4d71-b887-ad73e29d2faf"}`), 0o600); err != nil {
+		t.Fatalf("write mod event: %v", err)
+	}
 
 	stream := make(chan llmtypes.StreamChunk, 1)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

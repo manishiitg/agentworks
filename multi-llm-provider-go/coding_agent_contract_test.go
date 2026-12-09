@@ -482,19 +482,9 @@ var knownCertificationGaps = map[Provider][]CodingAgentCertificationID{
 	// reply_formatting_fidelity, so it is deliberately absent). Remove IDs
 	// as proofs land — the staleness guard fails the suite otherwise.
 	ProviderMuseCLI: {
-		CertBoundedRetention,
 		CertCleanup,
-		CertLifecyclePolicy,
-		CertNativeSystemPrompt,
-		CertParallelStartupQueue,
 		CertPromptPaste,
-		CertResumeCompactionStartup,
-		CertSessionLoss,
-		CertSessionLossRecovery,
-		CertSharedWorkdirMCPIsolation,
-		CertSlowToolLiveInput,
 		CertStaleDraftCleanup,
-		CertStartupTerminalVisibility,
 	},
 	// Agy onboarding (2026-09-20): all release-blocking P0s are registered
 	// with live E2E proofs (bridge_only_tools via the best-effort
@@ -502,19 +492,9 @@ var knownCertificationGaps = map[Provider][]CodingAgentCertificationID{
 	// follow-up set Muse carries. Remove IDs as proofs land — the
 	// staleness guard fails the suite otherwise.
 	ProviderAgyCLI: {
-		CertBoundedRetention,
 		CertCleanup,
-		CertLifecyclePolicy,
-		CertNativeSystemPrompt,
-		CertParallelStartupQueue,
 		CertPromptPaste,
-		CertResumeCompactionStartup,
-		CertSessionLoss,
-		CertSessionLossRecovery,
-		CertSharedWorkdirMCPIsolation,
-		CertSlowToolLiveInput,
 		CertStaleDraftCleanup,
-		CertStartupTerminalVisibility,
 	},
 }
 

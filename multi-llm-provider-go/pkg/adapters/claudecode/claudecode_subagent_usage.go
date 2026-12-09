@@ -32,6 +32,7 @@ func claudeSubagentCalls(parentPath string, turnStart time.Time) []claudeSubagen
 			continue
 		}
 		calls := map[string]claudeSubagentCall{}
+		var order []string // transcript order, so reports are stable
 		scanner := bufio.NewScanner(f)
 		scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 		for scanner.Scan() {
@@ -64,15 +65,18 @@ func claudeSubagentCalls(parentPath string, turnStart time.Time) []claudeSubagen
 			if id == "" || u.InputTokens+u.OutputTokens+u.CacheCreationInputTokens+u.CacheReadInputTokens == 0 {
 				continue
 			}
-			old := calls[id]
+			old, seen := calls[id]
+			if !seen {
+				order = append(order, id)
+			}
 			calls[id] = claudeSubagentCall{
 				AgentID: strings.TrimSuffix(filepath.Base(path), ".jsonl"), ID: id, Model: ev.Message.Model,
 				Input: max(old.Input, u.InputTokens), Output: max(old.Output, u.OutputTokens), CacheCreate: max(old.CacheCreate, u.CacheCreationInputTokens), CacheRead: max(old.CacheRead, u.CacheReadInputTokens),
 			}
 		}
-		for id, call := range calls {
+		for _, id := range order {
 			if claudeMarkUsageReported(path, id) {
-				out = append(out, call)
+				out = append(out, calls[id])
 			}
 		}
 		_ = f.Close()
