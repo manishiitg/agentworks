@@ -178,7 +178,7 @@ export function TaskPeek({ row, projectId, id, order, onOpen, onClose, onAgent }
   }, [id, order, onOpen, onClose])
   const task = row.tasks?.find(t => t.id === id)
   const goal = id.startsWith('goal:')
-  return <aside aria-label="Task" className="sticky top-10 flex h-[calc(100vh-7.5rem)] w-[min(760px,58%)] shrink-0 flex-col border-l border-border bg-background">
+  return <aside aria-label="Task" className="sticky top-0 flex h-[calc(100vh-5rem)] w-[min(760px,58%)] shrink-0 flex-col border-l border-border bg-background">
     <div className="flex h-9 shrink-0 items-center gap-2 border-b border-border pl-4 pr-1.5 text-[11.5px] text-muted-foreground">
       <span className="min-w-0 flex-1 truncate">Autopilot › <span className="text-foreground">{goal ? 'Goal' : task?.step || 'Task'}</span></span>
       {!goal && <span className="hidden items-center gap-1 sm:flex"><kbd className="rounded border border-border px-1 font-mono text-[10px]">↑</kbd><kbd className="rounded border border-border px-1 font-mono text-[10px]">↓</kbd> to move · <kbd className="rounded border border-border px-1 font-mono text-[10px]">Esc</kbd></span>}
