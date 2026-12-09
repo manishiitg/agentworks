@@ -13,10 +13,11 @@ import (
 // Retained frame32MiB, wire128MiB, nesting128; cap violations close the reader.
 func readImageSafeFrame(r *bufio.Reader) ([]byte, error) {
 	type frameLevel struct {
-		kind        byte
-		key         bool
-		field, path string
-		imagePart   bool
+		kind         byte
+		key          bool
+		field, path  string
+		imagePart    bool
+		resourcePart bool
 	}
 	var stack []frameLevel
 	frame := make([]byte, 0, 4096)
@@ -70,7 +71,7 @@ func readImageSafeFrame(r *bufio.Reader) ([]byte, error) {
 				if len(stack) > 0 {
 					top := stack[len(stack)-1]
 					keyString = top.kind == '{' && top.key
-					strip = top.kind == '{' && !top.key && top.imagePart && top.field == "data"
+					strip = top.kind == '{' && !top.key && ((top.imagePart && top.field == "data") || (top.resourcePart && top.field == "blob"))
 				}
 			case '{', '[':
 				level := frameLevel{kind: c, key: c == '{'}
@@ -89,6 +90,7 @@ func readImageSafeFrame(r *bufio.Reader) ([]byte, error) {
 						level.path = "#"
 					}
 					level.imagePart = c == '{' && level.path == "params.update.content"
+					level.resourcePart = c == '{' && level.path == "params.update.content.resource"
 				}
 				if len(stack) >= 128 {
 					return nil, errors.New("ACP frame nesting exceeds 128")

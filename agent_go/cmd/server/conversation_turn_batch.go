@@ -249,11 +249,15 @@ func (api *StreamingAPI) prepareQueuedBatch(ctx context.Context, turn queuedConv
 
 // Keep attachment batches inside the same native turn payload bounds. A ready
 // image that does not fit remains in the existing lane for the next turn.
+func nativeChatMediaPath(path string) bool {
+	return nativeChatImagePath(path) || nativeChatDocumentPath(path) || nativeChatAudioMIME(path) != "" || nativeChatVideoMIMEForProvider("agy-cli", path) != ""
+}
+
 func (api *StreamingAPI) queuedChatImageSize(turn queuedConversationTurn) (int, int64) {
 	count := 0
 	var size int64
 	for _, ref := range turn.Principal.Attachments {
-		if nativeChatImagePath(ref.Path) {
+		if nativeChatMediaPath(ref.Path) {
 			count++
 			size += ref.Bytes
 		}
@@ -262,7 +266,7 @@ func (api *StreamingAPI) queuedChatImageSize(turn queuedConversationTurn) (int, 
 		if item, err := api.pendingChatUpload(pendingAttachmentKey(turn.UserID, turn.SessionID, turn.Request, ref.Hash)); err == nil {
 			select {
 			case <-item.Ready:
-				if nativeChatImagePath(item.Path) {
+				if nativeChatMediaPath(item.Path) {
 					count++
 					size += item.Bytes
 				}

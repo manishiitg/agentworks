@@ -189,7 +189,8 @@ func (api *StreamingAPI) withNativeChatImages(ctx context.Context, user, session
 			if unavailable || !nativeChatDocumentsSupported(provider) {
 				continue // the saved path in the message reaches every program
 			}
-			if ref.Bytes <= 0 || ref.Bytes > nativeChatImageMaxBytes || sourceBytes+ref.Bytes > nativeChatTurnImageMaxBytes || len(inputs) >= 16 {
+			maxBytes := nativeChatDocumentMaxBytes(provider)
+			if ref.Bytes <= 0 || ref.Bytes > maxBytes || sourceBytes+ref.Bytes > nativeChatTurnImageMaxBytes || len(inputs) >= 16 {
 				api.recordChatImageNotice(session, "A PDF was too large to send directly. Its file path is still available.")
 				log.Printf("[CHAT_DOCUMENT] session=%s provider=%s documents=1 bytes=%d native=false action=skipped reason=document_limit", session, provider, ref.Bytes)
 				continue
@@ -198,14 +199,33 @@ func (api *StreamingAPI) withNativeChatImages(ctx context.Context, user, session
 			inputs = append(inputs, api.nativeChatDocumentInput(ctx, session, provider, ref))
 			continue
 		}
-		if nativeChatVideoMIME(ref.Path) != "" {
+		if nativeChatAudioMIME(ref.Path) != "" {
+			if unavailable || !nativeChatAudioSupported(provider) {
+				continue // the saved path in the message reaches every program
+			}
+			if ref.Bytes <= 0 || ref.Bytes > nativeChatAgyMediaMaxBytes || sourceBytes+ref.Bytes > nativeChatTurnImageMaxBytes || len(inputs) >= 16 {
+				api.recordChatImageNotice(session, "An audio file was too large to send directly (up to 20 MB). Its file path is still available.")
+				log.Printf("[CHAT_AUDIO] session=%s provider=%s audio=1 bytes=%d native=false action=skipped reason=audio_limit", session, provider, ref.Bytes)
+				continue
+			}
+			sourceBytes += ref.Bytes
+			inputs = append(inputs, api.nativeChatAudioInput(ctx, session, provider, ref))
+			continue
+		}
+		if nativeChatVideoMIMEForProvider(provider, ref.Path) != "" {
 			if unavailable || !nativeChatVideosSupported(provider) {
 				continue // the saved path in the message reaches every program
 			}
-			if ref.Bytes <= 0 || ref.Bytes > nativeChatVideoMaxBytes || len(inputs) >= 16 {
-				api.recordChatImageNotice(session, "A video was too large to send directly (up to 100 MB). Its file path is still available.")
+			maxBytes := nativeChatVideoMaxBytesForProvider(provider)
+			turnExceeded := provider == "agy-cli" && sourceBytes+ref.Bytes > nativeChatTurnImageMaxBytes
+			if ref.Bytes <= 0 || ref.Bytes > maxBytes || turnExceeded || len(inputs) >= 16 {
+				limitMB := maxBytes >> 20
+				api.recordChatImageNotice(session, fmt.Sprintf("A video was too large to send directly (up to %d MB). Its file path is still available.", limitMB))
 				log.Printf("[CHAT_VIDEO] session=%s provider=%s videos=1 bytes=%d native=false action=skipped reason=video_limit", session, provider, ref.Bytes)
 				continue
+			}
+			if provider == "agy-cli" {
+				sourceBytes += ref.Bytes
 			}
 			inputs = append(inputs, api.nativeChatVideoInput(ctx, session, provider, ref))
 			continue

@@ -121,7 +121,7 @@ func SteerTurn(ctx context.Context, owner, agentID, text string) error {
 	// Pictures go with the steered prompt itself, checked and attached like a turn's first prompt.
 	if len(llmtypes.NativeImageInputsForSession(ctx, owner)) > 0 {
 		base := map[string]any{"sessionId": s.currentSessionID(), "prompt": []any{map[string]any{"type": "text", "text": text}}}
-		params, cleanup, err := paramsWithImages(ctx, s.agent.providerID(), owner, base, nil, s.caps.PromptCapabilities.Image)
+		params, cleanup, err := paramsWithImages(ctx, s.agent.providerID(), owner, base, nil, s.caps.PromptCapabilities)
 		if err != nil {
 			return err
 		}

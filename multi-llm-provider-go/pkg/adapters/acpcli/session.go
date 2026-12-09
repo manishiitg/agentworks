@@ -54,13 +54,29 @@ type sessionSetup struct {
 	} `json:"modes"`
 }
 
+type promptCapabilities struct {
+	Image           bool `json:"image"`
+	Audio           bool `json:"audio"`
+	EmbeddedContext bool `json:"embeddedContext"`
+}
+
+// embeddedMedia reports whether the agent accepts binary PDF and video payloads
+// as ACP embedded resources. Earlier agy versions (<= 1.5.26) and other ACP
+// agents advertise embeddedContext=true for text resources with audio=false;
+// agy 1.5.27 added audio, video, and PDF prompt support together and flipped
+// promptCapabilities.audio to true.
+func (c promptCapabilities) embeddedMedia() bool {
+	return c.EmbeddedContext && c.Audio
+}
+
+func (c promptCapabilities) anyMedia() bool {
+	return c.Image || c.Audio
+}
+
 type agentCapabilities struct {
-	LoadSession        bool `json:"loadSession"`
-	PromptCapabilities struct {
-		Image           bool `json:"image"`
-		EmbeddedContext bool `json:"embeddedContext"`
-	} `json:"promptCapabilities"`
-	MCPCapabilities struct {
+	LoadSession        bool               `json:"loadSession"`
+	PromptCapabilities promptCapabilities `json:"promptCapabilities"`
+	MCPCapabilities    struct {
 		HTTP bool `json:"http"`
 		SSE  bool `json:"sse"`
 	} `json:"mcpCapabilities"`

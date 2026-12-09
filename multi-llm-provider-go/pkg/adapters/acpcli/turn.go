@@ -171,11 +171,12 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 	if prompt != "" {
 		input = append(input, map[string]any{"type": "text", "text": prompt})
 	}
-	params, cleanup, err := paramsWithImages(ctx, s.agent.providerID(), images.owner, map[string]any{"sessionId": sessionID, "prompt": input}, images.messages, s.caps.PromptCapabilities.Image)
+	params, cleanup, err := paramsWithImages(ctx, s.agent.providerID(), images.owner, map[string]any{"sessionId": sessionID, "prompt": input}, images.messages, s.caps.PromptCapabilities)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup()
+	activeMedia, _ := params.(*imageParams)
 	s.mu.Lock()
 	label := s.handleModel()
 	s.mu.Unlock()
@@ -570,6 +571,7 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 			if params == nil {
 				params = map[string]any{"sessionId": sessionID, "prompt": []any{map[string]any{"type": "text", "text": req.text}}}
 			}
+			activeMedia, _ = params.(*imageParams)
 			sendPrompt(seq, params)
 			if image, ok := params.(*imageParams); ok {
 				if err := <-image.wrote; err != nil {
@@ -596,6 +598,15 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 				return nil, context.Canceled
 			}
 			if err != nil {
+				if activeMedia != nil && isInvalidMediaPromptError(err) && activeMedia.hasTextPrompt() {
+					fallback := activeMedia.base
+					activeMedia.notifySkipped("invalid_prompt_media")
+					activeMedia = nil
+					log.Printf("[CHAT_MEDIA] session=%s provider=%s action=fallback_text_only reason=invalid_prompt_media err=%q", s.rpc.owner, s.agent.providerID(), err)
+					seq++
+					sendPrompt(seq, fallback)
+					continue
+				}
 				if mapped := s.setupError(err); llmtypes.IsCodingAgentAuthRequiredError(mapped) {
 					return nil, mapped
 				}

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"strings"
@@ -13,16 +14,66 @@ import (
 )
 
 const imageMaxBytes int64 = 10 << 20
+const mediaMaxBytes int64 = 20 << 20 // agy 1.5.27 enforces a 20 MiB per-media limit for audio, video, and PDF.
 const turnImageMaxBytes int64 = 80 << 20
+
+type mediaBlockKind int
+
+const (
+	mediaBlockImage mediaBlockKind = iota
+	mediaBlockAudio
+	mediaBlockResource
+)
 
 type preparedImage struct {
 	reader io.ReadCloser
 	mime   string
 	bytes  int64
+	kind   mediaBlockKind
+	uri    string
+}
+
+func classifyACPAttachment(mime string) (kind mediaBlockKind, maxBytes int64, ext string, ok bool) {
+	switch mime {
+	case "image/png", "image/jpeg", "image/webp", "image/bmp":
+		return mediaBlockImage, imageMaxBytes, "", true
+	case "audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp3", "audio/mp4", "audio/m4a", "audio/x-m4a",
+		"audio/aac", "audio/ogg", "audio/flac", "audio/webm", "audio/aiff", "audio/l16", "audio/amr":
+		return mediaBlockAudio, mediaMaxBytes, "", true
+	case "application/pdf":
+		return mediaBlockResource, mediaMaxBytes, ".pdf", true
+	case "video/mp4":
+		return mediaBlockResource, mediaMaxBytes, ".mp4", true
+	case "video/quicktime":
+		return mediaBlockResource, mediaMaxBytes, ".mov", true
+	case "video/webm":
+		return mediaBlockResource, mediaMaxBytes, ".webm", true
+	case "video/x-matroska":
+		return mediaBlockResource, mediaMaxBytes, ".mkv", true
+	case "video/3gpp":
+		return mediaBlockResource, mediaMaxBytes, ".3gp", true
+	case "video/avi", "video/mpeg", "video/x-flv", "video/wmv":
+		return mediaBlockResource, mediaMaxBytes, ".video", true
+	default:
+		return 0, 0, "", false
+	}
+}
+
+func (c promptCapabilities) allows(kind mediaBlockKind) bool {
+	switch kind {
+	case mediaBlockImage:
+		return c.Image
+	case mediaBlockAudio:
+		return c.Audio
+	case mediaBlockResource:
+		return c.embeddedMedia()
+	default:
+		return false
+	}
 }
 
 // Streaming parameters deliberately bypass encoding/json's pooled full-message
-// buffer: an 80 MB image turn must not retain a second base64 copy in the host.
+// buffer: an 80 MB media turn must not retain a second base64 copy in the host.
 type streamingParams interface{ writeJSON(io.Writer) error }
 type imageParams struct {
 	base     map[string]any
@@ -31,6 +82,33 @@ type imageParams struct {
 	writeCtx context.Context
 	wrote    chan error
 	images   []preparedImage
+	skipped  []func(string)
+}
+
+func (p *imageParams) hasTextPrompt() bool {
+	if p == nil {
+		return false
+	}
+	input, err := json.Marshal(p.base["prompt"])
+	return err == nil && len(input) > 2 && string(input) != "null"
+}
+
+func (p *imageParams) notifySkipped(reason string) {
+	if p == nil {
+		return
+	}
+	cbs := p.skipped
+	p.skipped = nil
+	for _, fn := range cbs {
+		if fn != nil {
+			fn(reason)
+		}
+	}
+}
+
+func isInvalidMediaPromptError(err error) bool {
+	var rpcErr *RPCError
+	return errors.As(err, &rpcErr) && rpcErr.Code == -32602
 }
 
 func writeJSONValue(w io.Writer, v any) error {
@@ -91,8 +169,47 @@ func (p *imageParams) writeJSON(w io.Writer) error {
 				return err
 			}
 		}
-		if _, err = io.WriteString(w, `{"type":"image","mimeType":"`+img.mime+`","data":"`); err != nil {
-			return err
+		var trailer string
+		switch img.kind {
+		case mediaBlockAudio:
+			if _, err = io.WriteString(w, `{"type":"audio","mimeType":`); err != nil {
+				return err
+			}
+			if err = writeJSONValue(w, img.mime); err != nil {
+				return err
+			}
+			if _, err = io.WriteString(w, `,"data":"`); err != nil {
+				return err
+			}
+			trailer = `"}`
+		case mediaBlockResource:
+			if _, err = io.WriteString(w, `{"type":"resource","resource":{"uri":`); err != nil {
+				return err
+			}
+			if err = writeJSONValue(w, img.uri); err != nil {
+				return err
+			}
+			if _, err = io.WriteString(w, `,"mimeType":`); err != nil {
+				return err
+			}
+			if err = writeJSONValue(w, img.mime); err != nil {
+				return err
+			}
+			if _, err = io.WriteString(w, `,"blob":"`); err != nil {
+				return err
+			}
+			trailer = `"}}`
+		default:
+			if _, err = io.WriteString(w, `{"type":"image","mimeType":`); err != nil {
+				return err
+			}
+			if err = writeJSONValue(w, img.mime); err != nil {
+				return err
+			}
+			if _, err = io.WriteString(w, `,"data":"`); err != nil {
+				return err
+			}
+			trailer = `"}`
 		}
 		encoder := base64.NewEncoder(base64.StdEncoding, w)
 		n, copyErr := io.Copy(encoder, io.LimitReader(img.reader, img.bytes))
@@ -106,7 +223,7 @@ func (p *imageParams) writeJSON(w io.Writer) error {
 		if closeErr != nil {
 			return closeErr
 		}
-		if _, err = io.WriteString(w, `"}`); err != nil {
+		if _, err = io.WriteString(w, trailer); err != nil {
 			return err
 		}
 	}
@@ -124,37 +241,31 @@ func (p *imageParams) close() {
 // All access checks and image preparation finish before any RPC bytes are
 // written. Only prepared file handles remain open, never decoded pixels. A
 // preparation refusal cannot corrupt framing or interrupt an unrelated turn.
-func paramsWithImages(ctx context.Context, provider, owner string, base map[string]any, messages []llmtypes.MessageContent, allowed bool) (any, func(), error) {
+func paramsWithImages(ctx context.Context, provider, owner string, base map[string]any, messages []llmtypes.MessageContent, caps promptCapabilities) (any, func(), error) {
 	inputs := llmtypes.ClaimNativeImageInputsForSession(ctx, owner)
 	if len(inputs) == 0 {
 		// Direct callers use the same pending-human boundary as their text.
-		// The app uses admitted factories instead, so no image is saved in history.
+		// The app uses admitted factories instead, so no media is saved in history.
 		for _, message := range llmtypes.PendingHumanMessages(messages) {
 			for _, part := range message.Parts {
-				var image *llmtypes.ImageContent
 				switch v := part.(type) {
 				case llmtypes.ImageContent:
-					image = &v
+					img := v
+					inputs = append(inputs, directBase64Attachment(img.SourceType, img.MediaType, img.Data, imageMaxBytes))
 				case *llmtypes.ImageContent:
-					image = v
+					if v != nil {
+						img := *v
+						inputs = append(inputs, directBase64Attachment(img.SourceType, img.MediaType, img.Data, imageMaxBytes))
+					}
+				case llmtypes.DocumentContent:
+					doc := v
+					inputs = append(inputs, directBase64Attachment(doc.SourceType, doc.MediaType, doc.Data, mediaMaxBytes))
+				case *llmtypes.DocumentContent:
+					if v != nil {
+						doc := *v
+						inputs = append(inputs, directBase64Attachment(doc.SourceType, doc.MediaType, doc.Data, mediaMaxBytes))
+					}
 				}
-				if image == nil {
-					continue
-				}
-				v := *image
-				inputs = append(inputs, llmtypes.NativeImageInput{Open: func(context.Context) (io.ReadCloser, string, int64, error) {
-					if v.SourceType != "base64" {
-						return nil, "", 0, errors.New("image_source_unavailable") // Never fetch URLs.
-					}
-					if int64(len(v.Data)) > int64(base64.StdEncoding.EncodedLen(int(imageMaxBytes))+4) {
-						return nil, "", 0, errors.New("image_too_large")
-					}
-					n, err := io.Copy(io.Discard, io.LimitReader(base64.NewDecoder(base64.StdEncoding, strings.NewReader(v.Data)), imageMaxBytes+1))
-					if err != nil {
-						return nil, "", 0, errors.New("invalid_image_base64")
-					}
-					return io.NopCloser(base64.NewDecoder(base64.StdEncoding, strings.NewReader(v.Data))), v.MediaType, n, nil
-				}})
 			}
 		}
 	}
@@ -169,7 +280,7 @@ func paramsWithImages(ctx context.Context, provider, owner string, base map[stri
 			input.Skipped(reason)
 		}
 	}
-	if !allowed {
+	if !caps.anyMedia() {
 		for _, input := range inputs {
 			skip(input, "unsupported_image_capability")
 		}
@@ -196,13 +307,34 @@ func paramsWithImages(ctx context.Context, provider, owner string, base map[stri
 			skip(input, "image_unavailable")
 			continue
 		}
-		validMime := mime == "image/png" || mime == "image/jpeg" || mime == "image/webp" || mime == "image/bmp"
-		if !validMime || n <= 0 || n > imageMaxBytes || total+n > turnImageMaxBytes {
+		kind, maxBytes, ext, validMime := classifyACPAttachment(mime)
+		if !validMime {
 			_ = reader.Close()
 			skip(input, "image_limit")
 			continue
 		}
-		p.images = append(p.images, preparedImage{reader: reader, mime: mime, bytes: n})
+		if !caps.allows(kind) {
+			_ = reader.Close()
+			reason := "unsupported_media_capability"
+			if kind == mediaBlockImage {
+				reason = "unsupported_image_capability"
+			}
+			skip(input, reason)
+			continue
+		}
+		if n <= 0 || n > maxBytes || total+n > turnImageMaxBytes {
+			_ = reader.Close()
+			skip(input, "image_limit")
+			continue
+		}
+		uri := ""
+		if kind == mediaBlockResource {
+			uri = fmt.Sprintf("attachment:///%d%s", len(p.images)+1, ext)
+		}
+		p.images = append(p.images, preparedImage{reader: reader, mime: mime, bytes: n, kind: kind, uri: uri})
+		if input.Skipped != nil {
+			p.skipped = append(p.skipped, input.Skipped)
+		}
 		total += n
 	}
 	if len(p.images) == 0 {
@@ -210,6 +342,22 @@ func paramsWithImages(ctx context.Context, provider, owner string, base map[stri
 	}
 	log.Printf("[CHAT_IMAGE] session=%s provider=%s images=%d bytes=%d native=true action=started", owner, provider, len(p.images), total)
 	return p, func() { p.close() }, nil
+}
+
+func directBase64Attachment(sourceType, mediaType, data string, maxBytes int64) llmtypes.NativeImageInput {
+	return llmtypes.NativeImageInput{Open: func(context.Context) (io.ReadCloser, string, int64, error) {
+		if sourceType != "base64" {
+			return nil, "", 0, errors.New("image_source_unavailable") // Never fetch URLs.
+		}
+		if int64(len(data)) > int64(base64.StdEncoding.EncodedLen(int(maxBytes))+4) {
+			return nil, "", 0, errors.New("image_too_large")
+		}
+		n, err := io.Copy(io.Discard, io.LimitReader(base64.NewDecoder(base64.StdEncoding, strings.NewReader(data)), maxBytes+1))
+		if err != nil {
+			return nil, "", 0, errors.New("invalid_image_base64")
+		}
+		return io.NopCloser(base64.NewDecoder(base64.StdEncoding, strings.NewReader(data))), mediaType, n, nil
+	}}
 }
 
 func finishImageDelivery(params any, err error) {
@@ -270,7 +418,7 @@ func hasPendingImages(ctx context.Context, owner string, messages []llmtypes.Mes
 	for _, m := range llmtypes.PendingHumanMessages(messages) {
 		for _, p := range m.Parts {
 			switch p.(type) {
-			case llmtypes.ImageContent, *llmtypes.ImageContent:
+			case llmtypes.ImageContent, *llmtypes.ImageContent, llmtypes.DocumentContent, *llmtypes.DocumentContent:
 				return true
 			}
 		}
