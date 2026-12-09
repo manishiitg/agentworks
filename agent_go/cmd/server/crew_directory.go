@@ -310,6 +310,14 @@ func forEachProjectOfOwner(ctx context.Context, claims *UserClaims, profile agen
 	}
 	seenManifests := make(map[string]bool)
 	seenProjects := make(map[string]bool)
+	// Leftover folders (no product.json) are summed into one line per owner: one owner's ~135 leftovers each logged
+	// their own line after every restart (675 lines in 5h on the test server, log check 9 Dec, #6634).
+	// Only the owner's full listing logs it: a shared-only listing sees fewer folders, and alternating counts
+	// would defeat logOnChange.
+	noManifest := 0
+	if !sharedOnly {
+		defer func() { logProjectsSkippedNoManifest(ownerID, noManifest) }()
+	}
 	for _, candidate := range paths {
 		if !strings.HasSuffix(candidate, "/product.json") || seenManifests[candidate] {
 			continue
@@ -331,6 +339,7 @@ func forEachProjectOfOwner(ctx context.Context, claims *UserClaims, profile agen
 			return
 		}
 		if projectManifestRecentlyMissing(projectRoot) {
+			noManifest++
 			continue
 		}
 
@@ -345,13 +354,10 @@ func forEachProjectOfOwner(ctx context.Context, claims *UserClaims, profile agen
 				if projectFolderJustCreated(projectRoot) {
 					continue
 				}
-				// A leftover folder (no product.json) stays one: log it the first time only, not again every retry
-				// (about 70 such folders re-logged every 10 minutes, #5024).
-				_, seen := missingProjectManifests.Load(projectRoot)
+				// A leftover folder (no product.json) is counted in the owner's summary line, not logged on its own.
 				missingProjectManifests.Store(projectRoot, time.Now())
-				if seen {
-					continue
-				}
+				noManifest++
+				continue
 			}
 			// Listed on every directory poll: a leftover folder (no product.json) logged 130 lines a minute (#5024).
 			logOnChange("crew_list|"+projectRoot, "[CREW_LIST] event=project_skipped root=%q owner=%s reason=%s", projectRoot, ownerID, projectSkipReason(err))
@@ -363,6 +369,15 @@ func forEachProjectOfOwner(ctx context.Context, claims *UserClaims, profile agen
 		seenProjects[manifest.ID] = true
 		use(projectRoot, manifest)
 	}
+}
+
+// logProjectsSkippedNoManifest writes one line per owner for the leftover folders (no product.json) a listing skipped,
+// again only when the count changes or after logOnChangeSteady. Other skip reasons keep their per-folder line.
+func logProjectsSkippedNoManifest(ownerID string, count int) {
+	if count <= 0 {
+		return
+	}
+	logOnChangeEvery("crew_list_no_manifest|"+ownerID, logOnChangeSteady, "[CREW_LIST] event=projects_skipped owner=%s reason=no_manifest count=%d", ownerID, count)
 }
 
 // A registry entry whose folder has no product.json is not read again for this long, so leftovers are not read on
