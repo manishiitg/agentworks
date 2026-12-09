@@ -123,6 +123,7 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 	} else if !found {
 		if !input.RecentOnly {
 			if reason := localNativeCopyUnavailable(*selected, roots.Private); reason != "" {
+				log.Printf("[LOCAL_PROJECT] project=%s event=continue_refused provider=%s session=%s reason=%q", roots.ID, selected.Provider, conversation.SessionID, map[bool]string{true: "cursor_cli_not_continued", false: "native_copy_unavailable"}[selected.Provider == "cursor-cli"])
 				externalError(w, http.StatusUnprocessableEntity, "native_copy_unavailable", reason)
 				return
 			}
@@ -161,8 +162,6 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 			// A fresh provider chat gets only the selected recent messages.
 			// It must never claim to resume the original native context.
 			runtime = nil
-		} else if selected.Provider == "cursor-cli" {
-			runtime, err = api.continueLocalCursorRuntime(r, roots, conversation, *selected, model)
 		} else {
 			runtime, err = api.copyLocalNativeRuntime(r, roots, folder, conversation, *selected, model)
 		}
@@ -201,9 +200,6 @@ func (api *StreamingAPI) resumeLocalProjectSession(w http.ResponseWriter, r *htt
 		log.Printf("[LOCAL_PROJECT] project=%s journal=%s action=continue provider=%s source_native=%s native=%s session=%s account=%s recent_only=%t messages=%d other_folder=%t", roots.ID, journal, selected.Provider, selected.NativeID, native, conversation.SessionID, selected.Source.ConnectionID, input.RecentOnly, len(history), filepath.Clean(folder) != filepath.Clean(roots.Files))
 	}
 	next := localHistoryNotice(input.RecentOnly)
-	if selected.Provider == "cursor-cli" && !input.RecentOnly {
-		next = "The same Cursor CLI conversation is open in its own tab, with its saved history. Close it in Cursor before sending here. The project's current permissions apply."
-	}
 	writeAgentProfileJSON(w, 200, map[string]any{"conversation_key": key, "conversation_id": conversation.ConversationID, "session_id": conversation.SessionID, "provider": selected.Provider, "connection_id": selected.Source.ConnectionID, "name": selected.Title, "account": selected.Account, "engine": engine, "model_id": model, "next": next, "recent_only": input.RecentOnly})
 }
 
@@ -318,7 +314,9 @@ func (api *StreamingAPI) copyLocalNativeRuntime(r *http.Request, roots crewroot.
 // before exporting/staging anything; the explicit recent-only action still works.
 func localNativeCopyUnavailable(session localProjectNativeSession, destinations ...string) string {
 	if session.Provider == "cursor-cli" {
-		return ""
+		// Owner, 9 Dec (#6722): Cursor runs on one lane, the SDK, which cannot open a Cursor CLI conversation, so
+		// a CLI chat is never continued; its recent messages start a new chat instead.
+		return "Cursor CLI chats can't be continued here. You can import its recent messages into a new chat; the original stays in Cursor."
 	}
 	info, err := os.Stat(session.Path)
 	if err != nil {
