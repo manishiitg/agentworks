@@ -47,12 +47,12 @@ Project combines the former Code and project products. Use it to work privately 
 
 <!-- /product --><!-- product:knowledgebase -->### Brain
 
-Use Brain for information and skills that should be reusable across people and projects. It is a knowledge store, rather than a workflow runner.
+Use Brain for company knowledge and notes that should be reusable across people and projects. It is a knowledge store, rather than a workflow runner; reusable skills belong in Company Skills (`skills` tool / `Company → Skills`).
 
-- **Abilities:** browse and search folders; read notes and files; create, patch, move, restore and delete content; inspect history; share folders; publish and retrieve skill packages; inspect or configure permitted backup, schedule and secret operations.
-- **MCP route:** use the discovered `brain` actions. Browse or search before creating duplicate content. Read the current opaque entry version before updating. Use `brain action=skills_list/skills_get` to discover and retrieve an installable skill package.
+- **Abilities:** browse and search folders; read notes and files; create, edit, move, restore and delete content; inspect history; share folders; inspect or configure permitted backup, schedule and secret operations.
+- **MCP route:** use the discovered `brain` actions. Browse or search before creating duplicate content. Read the current opaque entry version before updating. For Company Skills, use `skills` (`company_skills_targets`, `company_skills_publish`, `company_skills_set_access`, `company_skills_list`, `company_skills_get`, `company_skills_delete`).
 - **Access:** existing folder permissions, inherited grants and connection caps apply. Administrative operations retain their administrator checks. Secret values are not returned through MCP.
-- **Example:** keep a team's operating procedures and a reusable release-check skill in shared folders.
+- **Example:** keep a team's operating procedures and engineering runbooks in shared folders.
 
 <!-- /product --><!-- product:mcp-gateway -->### Vault
 
