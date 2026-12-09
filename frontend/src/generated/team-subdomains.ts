@@ -309,7 +309,6 @@ export interface TeamDigestView {
 }
 export interface TeamDigestBriefing {
   highlights?: TeamDigestHighlightItem[];
-  needs_attention?: TeamDigestAttentionItem[];
   people?: TeamDigestPersonSection[];
 }
 export interface TeamDigestHighlightItem {
@@ -321,12 +320,6 @@ export interface TeamDigestHighlightItem {
 export interface TeamDigestLink {
   label: string;
   url: string;
-}
-export interface TeamDigestAttentionItem {
-  agent?: string;
-  badge?: string;
-  links?: TeamDigestLink[];
-  text: string;
 }
 export interface TeamDigestPersonSection {
   items: TeamDigestPersonItem[];
