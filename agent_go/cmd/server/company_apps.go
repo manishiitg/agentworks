@@ -142,9 +142,10 @@ func (c companyAppCatalog) info(name string) (companyAppCatalogInfo, bool) {
 	return out, true
 }
 
-// signInListed: Google and Slack catalog servers are reached through "Google apps" and "Slack as me", not here.
+// signInListed: Google, Slack and GitHub are built-in company apps (company_apps_builtin.go), listed for everyone
+// once their sign-in app is set, so the picker leaves their catalog servers out.
 func (i companyAppCatalogInfo) signInListed() bool {
-	return i.AppKey == "google" || i.AppKey == "slack"
+	return i.AppKey == "google" || i.AppKey == "slack" || i.AppKey == "github"
 }
 
 // ready reports whether people can connect the app now.
@@ -217,6 +218,7 @@ func (api *StreamingAPI) adminCompanyApps() (adminCompanyAppsView, error) {
 	for _, app := range apps {
 		info, ok := catalog.info(app.Name)
 		listed[strings.ToLower(info.Canonical)] = ok
+		ok = ok && api.companyAppConnectable(info.Canonical)
 		row := adminCompanyApp{Name: app.Name, InCatalog: ok, AddedBy: logUsernameForUserID(app.AddedBy), AddedAt: app.AddedAt}
 		if ok {
 			row.NeedsCompanyApp, row.AppKey, row.Ready = info.NeedsCompanyApp, info.AppKey, info.ready()
@@ -228,7 +230,7 @@ func (api *StreamingAPI) adminCompanyApps() (adminCompanyAppsView, error) {
 			continue // only remote apps people connect with an account
 		}
 		info, ok := catalog.info(name)
-		if !ok || info.signInListed() {
+		if !ok || info.signInListed() || !api.companyAppConnectable(name) {
 			continue
 		}
 		out.Catalog = append(out.Catalog, adminCatalogApp{Name: name, NeedsCompanyApp: info.NeedsCompanyApp})
@@ -237,6 +239,12 @@ func (api *StreamingAPI) adminCompanyApps() (adminCompanyAppsView, error) {
 		return strings.ToLower(out.Catalog[i].Name) < strings.ToLower(out.Catalog[j].Name)
 	})
 	return out, nil
+}
+
+// companyAppConnectable: the app is in the catalog people connect from (mcp_catalog.go), so Connect can start.
+func (api *StreamingAPI) companyAppConnectable(name string) bool {
+	_, ok := api.mcpCatalogEntry(name)
+	return ok
 }
 
 // addCompanyApp puts a catalog app on the company's list. It returns the canonical name.
@@ -253,8 +261,11 @@ func (api *StreamingAPI) addCompanyApp(actor, name, via string) (string, error) 
 	if !ok || catalog.config.MCPServers[info.Canonical].URL == "" {
 		return refuse("not_in_catalog", "that app is not in this server's catalog")
 	}
+	if !api.companyAppConnectable(info.Canonical) {
+		return refuse("not_connectable", "people can't connect that app on this server; check its catalog entry")
+	}
 	if info.signInListed() {
-		return refuse("sign_in_app", "Google and Slack are already in every project; set up their sign-in apps instead")
+		return refuse("sign_in_app", "Google, Slack and GitHub are already company apps; set up their sign-in apps instead")
 	}
 	companyAppsMu.Lock()
 	defer companyAppsMu.Unlock()
@@ -387,6 +398,8 @@ type personCompanyApp struct {
 	// NeedsYou: one click from the person makes the app work here (Connect, Sign in again, Use here), and they have
 	// not hidden it. The project panel lists these and the plug button counts them.
 	NeedsYou bool `json:"needs_you,omitempty"`
+	// Opens: Connect for this app is its own setup screen in the project (Google apps, Slack as me).
+	Opens string `json:"opens,omitempty"`
 }
 
 type personCompanyAppsView struct {
@@ -419,7 +432,8 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 	}
 	apps = api.macServerCompanyApps(ctx, person, workspace, apps)
 	pref := loadCompanyAppsView(ctx, person)
-	if len(apps) == 0 {
+	builtins := readyCompanyBuiltins()
+	if len(apps) == 0 && len(builtins) == 0 {
 		return out.withPrefs(pref), projectVaultInventory{}, nil
 	}
 	// Without a project (a Mac asking for its signed-in server's list) only the names and readiness are answered.
@@ -430,13 +444,20 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 			return out, inventory, err
 		}
 	}
+	// Google, Slack and GitHub first, when their sign-in app is set (company_apps_builtin.go).
+	for _, builtin := range builtins {
+		if row, ok := builtin.row(ctx, person, workspace, inventory); ok {
+			out.Apps = append(out.Apps, row)
+		}
+	}
 	catalog, _ := api.loadCompanyAppCatalog()
 	for _, app := range apps {
-		if companyAppIsGitHub(app.Name) {
-			// GitHub is the person's GitHub connection for this project (company_apps_github.go).
-			if row, ok := companyGitHubRow(ctx, person, workspace); ok {
-				out.Apps = append(out.Apps, row)
-			}
+		if companyBuiltinFor(app.Name) != nil {
+			continue // an older list may name a built-in app; it is listed once, above
+		}
+		if !api.companyAppConnectable(app.Name) {
+			// Connect would fail (RTS, 9 Dec: Jam's server entry had no sign-in); Company › Apps tells the admin.
+			logOnChange("company_apps_unconnectable|"+app.Name, "[COMPANY_APPS] event=app_skipped name=%s reason=not_connectable", app.Name)
 			continue
 		}
 		row := personCompanyApp{Name: app.Name}
@@ -454,11 +475,18 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 // companyAppState picks the best of the person's matching Vault connections: used here and working, used here but
 // signed out, working but not used here yet, or none.
 func companyAppState(inventory projectVaultInventory, name string) (string, string) {
+	return companyItemState(inventory, func(item projectVaultItem) bool {
+		return item.Kind == "mcp" && (strings.EqualFold(item.Provider, name) || item.Provider == "" && strings.EqualFold(item.Name, name))
+	})
+}
+
+// companyItemState is companyAppState for any Vault items (Google and Slack accounts too).
+func companyItemState(inventory projectVaultInventory, match func(projectVaultItem) bool) (string, string) {
 	rank := map[string]int{"connected": 4, "sign_in_again": 3, "use_here": 2}
 	state, id := "connect", ""
 	for _, group := range inventory.Vaults {
 		for _, item := range group.Items {
-			if item.Kind != "mcp" || !(strings.EqualFold(item.Provider, name) || item.Provider == "" && strings.EqualFold(item.Name, name)) {
+			if !match(item) {
 				continue
 			}
 			next := ""
@@ -630,6 +658,10 @@ func (api *StreamingAPI) handleConnectCompanyApp(w http.ResponseWriter, r *http.
 	}
 	if companyAppIsGitHub(app.Name) {
 		api.connectCompanyGitHub(w, r, person, body.WorkspacePath, *app)
+		return
+	}
+	if builtin := companyBuiltinFor(app.Name); builtin != nil {
+		api.connectCompanyBuiltin(w, r, person, body.WorkspacePath, *builtin, *app)
 		return
 	}
 	ctx := context.WithValue(r.Context(), vaultScreenRedirectKey{}, deriveOAuthRedirectURI(r))

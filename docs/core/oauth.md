@@ -333,7 +333,12 @@ the account in the project. Each person can fold the list or hide single apps
 hiding never disconnects anything. The project panel also shows a
 "Company apps" row with the apps that need the person (`needs_you`, counted
 in `to_connect`) and a dot on the plug button; the person can hide the row
-(`panel_hidden`) and the dot stays. **GitHub** on the list is each person's own GitHub
+(`panel_hidden`) and the dot stays. **Google, Slack and GitHub** are built-in company apps:
+listed and counted in every project once their sign-in app is set (no admin
+pick needed); Google's and Slack's Connect opens their own setup in the
+project, Use here selects a saved account. Apps people can't connect on the
+server (no catalog sign-in) are left out of the list and flagged on
+Company › Apps. **GitHub** on the list is each person's own GitHub
 connection for the project (the one that clones, pushes and runs `gh` for
 issues, pull requests and Actions), signed in through the company's GitHub
 sign-in app; it is offered to the project's owner, who picks its GitHub
