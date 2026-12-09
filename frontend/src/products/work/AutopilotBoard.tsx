@@ -54,7 +54,7 @@ function StatusMark({ kind, index, steps }: { kind: BoardColumn['kind']; index: 
   if (kind === 'done') return <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-full border-[1.5px] border-violet-500 bg-violet-500"/>
   if (index <= 0) return <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-full border-[1.5px] border-dashed border-muted-foreground"/>
   const part = Math.round(index / Math.max(1, steps - 1) * 100)
-  return <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-full border-[1.5px] border-sky-500" style={{ background: `conic-gradient(rgb(14 165 233) 0 ${part}%, transparent ${part}%)` }}/>
+  return <span aria-hidden="true" className="h-3 w-3 shrink-0 rounded-full border-[1.5px] border-sky-500 text-sky-500" style={{ background: `conic-gradient(currentColor 0 ${part}%, transparent ${part}%)` }}/>
 }
 
 function Who({ task }: { task: ProjectTask }) {
@@ -223,7 +223,7 @@ function TaskPeekBody({ row, projectId, task, onAgent }: { row: CrewPanelRow; pr
             <span className="h-1 w-12 overflow-hidden rounded-full bg-muted"><span className="block h-full bg-emerald-500" style={{ width: `${Math.round(ticked / checks.length * 100)}%` }}/></span></p>
           <ul aria-label="Checklist" className="space-y-0.5">{checks.map((c, i) => <li key={i} className="flex items-start gap-2.5 py-0.5 text-[13px]">
             <button type="button" role="checkbox" aria-checked={!!c.done} aria-label={`${c.done ? 'Untick' : 'Tick'} ${c.text}`} disabled={!onAgent} onClick={() => onAgent?.(projectTaskTick(task, i, !c.done))}
-              className={`mt-0.5 grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[4px] border-[1.5px] text-[9px] ${c.done ? 'border-violet-500 bg-violet-500 text-white' : 'border-muted-foreground/60 hover:border-foreground'} ${ring}`}>{c.done ? '✓' : ''}</button>
+              className={`mt-0.5 grid h-3.5 w-3.5 shrink-0 place-items-center rounded-[4px] border-[1.5px] text-[9px] ${c.done ? 'border-violet-500 bg-violet-500 text-background' : 'border-muted-foreground/60 hover:border-foreground'} ${ring}`}>{c.done ? '✓' : ''}</button>
             <span className={`min-w-0 flex-1 ${c.done ? 'text-muted-foreground line-through' : 'text-foreground'}`}>{c.text}</span>
           </li>)}</ul>
         </> : null}
