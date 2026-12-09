@@ -86,7 +86,7 @@ func TestImagesRequireCapabilityAndCloseAtWrite(t *testing.T) {
 				return &imageReader{strings.NewReader(pixels), closed}, "image/png", int64(len(pixels)), nil
 			}, Skipped: func(string) { skipped++ }}
 			delivery := llmtypes.WithNativeImageInputs(ctx, "image-chat", []llmtypes.NativeImageInput{input})
-			params, cleanup, err := paramsWithImages(delivery, "acp-cli", "image-chat", map[string]any{"sessionId": "native", "prompt": []any{map[string]any{"type": "text", "text": "original file path"}}}, nil, allowed)
+			params, cleanup, err := paramsWithImages(delivery, "acp-cli", "image-chat", map[string]any{"sessionId": "native", "prompt": []any{map[string]any{"type": "text", "text": "original file path"}}}, nil, promptCapabilities{Image: allowed})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,7 +131,7 @@ func TestImagesRequireCapabilityAndCloseAtWrite(t *testing.T) {
 			if err = <-done; err != nil {
 				t.Fatal(err)
 			}
-			retry, retryClose, err := paramsWithImages(delivery, "acp-cli", "image-chat", map[string]any{"prompt": []any{map[string]any{"type": "text", "text": "retry"}}}, nil, allowed)
+			retry, retryClose, err := paramsWithImages(delivery, "acp-cli", "image-chat", map[string]any{"prompt": []any{map[string]any{"type": "text", "text": "retry"}}}, nil, promptCapabilities{Image: allowed})
 			retryClose()
 			if _, images := retry.(*imageParams); images || err != nil {
 				t.Fatal("answered image replayed", err)
@@ -147,7 +147,7 @@ func TestImagesRequireCapabilityAndCloseAtWrite(t *testing.T) {
 		delivery := llmtypes.WithNativeImageInputs(ctx, "stopped-image", []llmtypes.NativeImageInput{{Open: func(context.Context) (io.ReadCloser, string, int64, error) {
 			return &imageReader{strings.NewReader("image"), closed}, "image/png", 5, nil
 		}}})
-		params, cleanup, err := paramsWithImages(delivery, "acp-cli", "stopped-image", map[string]any{"prompt": []any{}}, nil, true)
+		params, cleanup, err := paramsWithImages(delivery, "acp-cli", "stopped-image", map[string]any{"prompt": []any{}}, nil, promptCapabilities{Image: true})
 		if err != nil {
 			t.Fatal(err)
 		}

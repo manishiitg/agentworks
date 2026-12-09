@@ -57,14 +57,22 @@ func pdfFileEncrypted(file *os.File, size int64) (bool, error) {
 	return pdfEncryptPattern.Match(tail), nil
 }
 
-// #3189: a PDF attached to a Claude chat is also given to Claude as a document, as an image is. Other programs (and
-// other document types) keep only the saved file path in the message, which they read themselves.
+// #3189 / agy 1.5.27: a PDF attached to a Claude (SDK) or Antigravity (ACP) chat is also given to the agent
+// natively, as an image is. Other programs (and other document types) keep only the saved file path in the message,
+// which they read themselves.
 func nativeChatDocumentPath(path string) bool {
 	return strings.ToLower(filepath.Ext(path)) == ".pdf"
 }
 
 func nativeChatDocumentsSupported(provider string) bool {
-	return provider == "claude-code"
+	return provider == "claude-code" || provider == "agy-cli"
+}
+
+func nativeChatDocumentMaxBytes(provider string) int64 {
+	if provider == "agy-cli" {
+		return nativeChatAgyMediaMaxBytes
+	}
+	return nativeChatImageMaxBytes
 }
 
 // The PDF is sent as saved: no preparation, but the same admitted-file access check as an image, a real PDF header,

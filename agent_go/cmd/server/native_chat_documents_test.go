@@ -56,6 +56,23 @@ func TestNativeChatPDFGoesToClaudeOnly(t *testing.T) {
 	if !strings.Contains(req.Query, "report.pdf") {
 		t.Fatalf("saved path left the message: %q", req.Query)
 	}
+	// agy-cli (1.5.27+ ACP) also receives attached PDFs natively (up to 20 MiB).
+	agyInputs := llmtypes.NativeImageInputsForSession(env.api.withNativeChatImages(ctx, "owner", "chat", "agy-cli", req), "chat")
+	if len(agyInputs) != 1 {
+		t.Fatalf("Antigravity did not get the PDF: %d inputs", len(agyInputs))
+	}
+	agyReader, agyMIME, agyN, err := agyInputs[0].Open(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agyGot, _ := io.ReadAll(agyReader)
+	agyReader.Close()
+	if agyMIME != "application/pdf" || agyN != int64(len(pdf)) || string(agyGot) != pdf {
+		t.Fatalf("agy pdf mime=%s n=%d got=%q", agyMIME, agyN, agyGot)
+	}
+	if nativeChatDocumentMaxBytes("agy-cli") != 20<<20 || nativeChatDocumentMaxBytes("claude-code") != 10<<20 {
+		t.Fatalf("unexpected document max bytes: agy=%d claude=%d", nativeChatDocumentMaxBytes("agy-cli"), nativeChatDocumentMaxBytes("claude-code"))
+	}
 	if inputs := llmtypes.NativeImageInputsForSession(env.api.withNativeChatImages(ctx, "owner", "chat", "codex-cli", req), "chat"); len(inputs) != 0 {
 		t.Fatal("Codex was given a PDF input; it keeps the path")
 	}
