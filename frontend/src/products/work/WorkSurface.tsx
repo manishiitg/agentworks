@@ -821,7 +821,10 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     // Run and activity views this browser opened are not agents; they stay until closed.
     ...allTabs.filter(tab => belongsToWorkProject(tab, projectId) && tab.metadata?.isViewOnly === true && tab.sessionId !== canonicalSessionId && !listed?.some(chat => chat.session_id === tab.sessionId)),
   ]
-  const applyServerOrder = (listed: AgentProfileSideChat[]) => {
+  // Agents running elsewhere are listed by their own place, not by this project's server.
+  const listedElsewhere = (listed || []).filter(chat => chat.online_project)
+  const applyServerOrder = (rows: AgentProfileSideChat[]) => {
+    const listed = [...rows, ...listedElsewhere.filter(chat => !rows.some(row => row.conversation_key === chat.conversation_key))]
     setListed(listed)
     const state = useChatStore.getState()
     for (const chat of listed) {
@@ -1197,7 +1200,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       if (!tab) throw new Error('Could not open this agent. Try again.')
       openAgentTab(tab.tabId)
     }}
-    onOrder={async keys => { applyServerOrder(await agentApi.orderAgentProfileSideChats(profileId, projectId, keys)) }}
+    onOrder={async keys => { applyServerOrder(await agentApi.orderAgentProfileSideChats(profileId, projectId, keys.filter(key => !listedElsewhere.some(chat => chat.conversation_key === key)))) }}
     onForkParent={async (key, parentKey, makeWorker) => { applyServerOrder(await agentApi.setAgentForkParent(profileId, projectId, key, parentKey, Boolean(makeWorker))) }}
     onSetWorker={async (key, sessionId, on) => {
       // The left menu's Worker item saves the same switch as the chat's mode menu; the row shows what the server saved.
@@ -1206,7 +1209,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     }}
     onSetSidebarHidden={async (key, hidden) => {
       const identity = captureChatIdentity()
-      const rows = await agentApi.pinAgentProfileSideChat(profileId, projectId, key, !hidden)
+      const rows = await agentApi.pinAgentProfileSideChat(profileId, listedElsewhere.find(chat => chat.conversation_key === key)?.online_project?.id ?? projectId, key, !hidden)
       if (!isChatIdentityCurrent(identity)) return
       const saved = rows.find(row => row.conversation_key === key && row.can_write !== false)
       if (!saved || typeof saved.pinned !== 'boolean') throw new Error('Sidebar preference unavailable')

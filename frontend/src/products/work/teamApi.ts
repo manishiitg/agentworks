@@ -699,7 +699,9 @@ export function teamAgentForTab(state: TeamTabState, key: string | undefined, is
   if (!agents || !key) return undefined
   if (!own || !state.target?.localProject) return teamAgentFor(agents, key)
   const tab = machineTeamTabs.get(key) ?? (isDefault ? 'main' : key.split(':chat:')[1])
-  return agents.find(agent => agent.can_set_purpose && agent.tab === tab)
+  // The person's own online agent has no tab on this Mac: its row carries its key there.
+  return agents.find(agent => agent.can_set_purpose && agent.tab === tab) 
+    ?? (key.split(':')[0] === state.target.localProject ? undefined : teamAgentFor(agents, key))
 }
 
 /** One folder of the Crew for the Team's "+ Share this folder" and the shared folders' sizes (path=),
