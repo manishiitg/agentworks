@@ -36,6 +36,25 @@ export type SSHPreviewForward = {
   url: string
 }
 
+export type SSHMachineHealth = {
+  cpu_percent: number
+  mem_used_bytes: number
+  mem_total_bytes: number
+  disk_used_percent: number
+  disk_free_bytes: number
+  disk_total_bytes: number
+  active_chats: number
+  service_mgr?: string
+  uptime_seconds: number
+  version?: string
+}
+
+export type SSHMachineLogs = {
+  service: string
+  lines: number
+  text: string
+}
+
 export type DesktopConnection = {
   id: string
   name: string
@@ -223,6 +242,33 @@ export const forwardSSHPreviewPort = (connectionId: string, port: number) =>
     `/ssh/connections/${encodeURIComponent(connectionId)}/preview-forward`,
     'POST',
     { port },
+  )
+
+/** Fetches live CPU/RAM/disk/chat health from a connected SSH machine (#6718). */
+export async function getSSHMachineHealth(connectionId: string): Promise<SSHMachineHealth> {
+  const response = await fetch(
+    `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(connectionId)}/api/machine/health`,
+    { headers: { ...admissionWindowHeaders(), Authorization: `Bearer ${getAuthToken() || ''}` } },
+  ).catch(() => { throw new Error('Could not read machine health.') })
+  if (!response.ok) throw new Error(`Could not read machine health (HTTP ${response.status}).`)
+  return response.json()
+}
+
+/** Fetches a redacted log tail from a connected SSH machine (#6718). */
+export async function getSSHMachineLogs(connectionId: string, service: 'agent' | 'workspace' | 'vault', lines = 120): Promise<SSHMachineLogs> {
+  const response = await fetch(
+    `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(connectionId)}/api/machine/logs?service=${encodeURIComponent(service)}&lines=${lines}`,
+    { headers: { ...admissionWindowHeaders(), Authorization: `Bearer ${getAuthToken() || ''}` } },
+  ).catch(() => { throw new Error('Could not load machine logs.') })
+  if (!response.ok) throw new Error(`Could not load machine logs (HTTP ${response.status}).`)
+  return response.json()
+}
+
+/** Restarts the AgentWorks background service on a saved SSH machine (#6718). */
+export const restartSSHMachine = (connectionId: string) =>
+  desktopRequest<{ ok: boolean; connection_id: string; service_mgr?: string; survives_reboot?: boolean }>(
+    `/ssh/connections/${encodeURIComponent(connectionId)}/restart`,
+    'POST',
   )
 
 export const stopSSHAuthSession = (id: string) =>
