@@ -77,12 +77,11 @@ type GenerationRuntimeConfig struct {
 }
 
 type ToolRuntimeConfig struct {
-	SelectedTools     []string
-	SelectedServers   []string
-	CodeExecution     bool
-	ParallelExecution bool
-	Timeout           time.Duration
-	DisableCache      bool
+	SelectedTools   []string
+	SelectedServers []string
+	CodeExecution   bool
+	Timeout         time.Duration
+	DisableCache    bool
 
 	AdditionalBridge []string
 }
@@ -300,9 +299,6 @@ func runtimeAgentOptions(runtime RuntimeConfig) []agentOption {
 	}
 	if tools.CodeExecution {
 		options = append(options, withCodeExecutionMode(true))
-	}
-	if tools.ParallelExecution {
-		options = append(options, withParallelToolExecution(true))
 	}
 	if tools.Timeout != 0 {
 		options = append(options, withToolTimeout(tools.Timeout))

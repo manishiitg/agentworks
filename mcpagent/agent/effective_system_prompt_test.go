@@ -133,6 +133,7 @@ func TestMCPAgentExtensionsNeverReplaceProductBasePrompt(t *testing.T) {
 
 func TestReadAgentSystemPromptUsesOutboundComposition(t *testing.T) {
 	a := codeExecutionPromptAgent()
+	a.provider = llm.ProviderAgyCLI // the only provider that gets the in-prompt skills listing
 	a.setInstructions("PRODUCT POLICY\n{{TOOL_STRUCTURE}}\n<available_tools>stale catalog</available_tools>")
 	mustAttachSkill(t, a, &llmtypes.Skill{Name: "test-skill", Description: "Fresh discovery", Content: "ON DEMAND BODY"})
 	ctx := context.Background()

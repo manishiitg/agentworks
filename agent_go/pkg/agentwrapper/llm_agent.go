@@ -124,8 +124,8 @@ func runtimeConfigForLLMAgent(config LLMAgentConfig, model llmtypes.Model, trace
 		},
 		Tools: mcpagent.ToolRuntimeConfig{
 			SelectedTools: config.SelectedTools, SelectedServers: configuredServerNames(config.ServerName),
-			CodeExecution: config.UseCodeExecutionMode, ParallelExecution: config.EnableParallelToolExecution,
-			Timeout: config.ToolTimeout, AdditionalBridge: config.AdditionalBridgeTools,
+			CodeExecution: config.UseCodeExecutionMode,
+			Timeout:       config.ToolTimeout, AdditionalBridge: config.AdditionalBridgeTools,
 		},
 		Coding: mcpagent.CodingRuntimeConfig{
 			ClaudeCodeTransport:               config.ClaudeCodeTransport,
@@ -383,10 +383,6 @@ type LLMAgentConfig struct {
 	// whereas Claude Code's native Bash has no equivalent restriction.
 	CodexNetworkAccess bool
 	APIKeys            *llm.ProviderAPIKeys // API keys for providers
-
-	// Parallel tool execution: When enabled, multiple tool calls in a single LLM response
-	// are executed concurrently using a fork-join pattern instead of sequentially
-	EnableParallelToolExecution bool
 
 	// MCP session management for connection reuse
 	// When set, MCP connections are shared via session registry instead of creating new connections

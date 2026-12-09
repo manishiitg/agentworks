@@ -281,3 +281,10 @@ func TestDiscoveryShowsTheDeclaredAliasNotTheScopedServer(t *testing.T) {
 		}
 	}
 }
+
+func toolFixture(name string) llmtypes.Tool {
+	return llmtypes.Tool{
+		Type:     "function",
+		Function: &llmtypes.FunctionDefinition{Name: name},
+	}
+}

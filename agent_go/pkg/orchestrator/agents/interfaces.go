@@ -142,10 +142,6 @@ type OrchestratorAgentConfig struct {
 	// System prompt configuration
 	OverwriteSystemPrompt *bool `json:"overwrite_system_prompt,omitempty"` // Overwrite (true) or append (false) system prompt during execution (default: false if nil)
 
-	// Parallel tool execution: When enabled, multiple tool calls in a single LLM response
-	// are executed concurrently using a fork-join pattern instead of sequentially
-	EnableParallelToolExecution bool `json:"enable_parallel_tool_execution,omitempty"`
-
 	// MCP session ID for connection management
 	// When set, MCP connections are shared across agents with the same session ID
 	// Connections persist until CloseSession() is called (not when agent closes)

@@ -34,7 +34,7 @@ func (a *Agent) PromptPartSizes(ctx context.Context) PromptPartSizes {
 	for _, extra := range a.appendedSystemPrompts {
 		sizes.Added += len(extra)
 	}
-	if !llm.IsCodingAgentProvider(a.provider, a.modelID) || a.provider == llm.ProviderAgyCLI {
+	if a.provider == llm.ProviderAgyCLI {
 		sizes.Skills = len(renderSkillListing(a.attachedSkills))
 	}
 	if rest := len(a.outgoingSystemPromptForContext(ctx)) - sizes.Instructions - sizes.Added - sizes.Skills; rest > 0 {

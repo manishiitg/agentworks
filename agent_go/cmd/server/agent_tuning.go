@@ -38,7 +38,6 @@ func applySharedLLMAgentTuning(cfg *agent.LLMAgentConfig, req *QueryRequest, pre
 	}
 	cfg.ToolTimeout = resolveToolTimeout()
 
-	cfg.EnableParallelToolExecution = os.Getenv("ENABLE_PARALLEL_TOOL_EXECUTION") != "false"
 }
 
 // resolveToolTimeout reads TOOL_EXECUTION_TIMEOUT; 0 means no per-tool timeout.

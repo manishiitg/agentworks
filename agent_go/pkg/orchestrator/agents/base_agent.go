@@ -160,7 +160,6 @@ func NewBaseAgent(
 	provider string,
 	logger loggerv2.Logger,
 	cacheOnly bool,
-	enableParallelToolExecution bool, // Parallel tool execution configuration
 	llmConfig *LLMConfig, // NEW: Full LLM configuration
 	apiKeys *AgentAPIKeys, // API keys for providers
 	mcpSessionID string, // MCP session ID for connection sharing across agents
@@ -268,7 +267,7 @@ func NewBaseAgent(
 		Generation:    generation,
 		Tools: mcpagent.ToolRuntimeConfig{
 			SelectedTools: selectedTools, SelectedServers: serverNames,
-			CodeExecution: useCodeExecutionMode, ParallelExecution: enableParallelToolExecution,
+			CodeExecution: useCodeExecutionMode,
 		},
 		Coding: mcpagent.CodingRuntimeConfig{
 			AgentToolsMode:       workflowExecutionNativeToolsMode(agentType, forceStructuredCodingAgent, isolateCodingAgentWorkspace, strings.TrimSpace(codingAgentOutputDir) != ""),

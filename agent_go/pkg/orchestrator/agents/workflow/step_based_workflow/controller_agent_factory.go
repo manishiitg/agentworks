@@ -1200,11 +1200,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) createExecutionOnlyAgent(ctx context.
 		hcpo.GetLogger().Info(fmt.Sprintf("🔁 agent runtime will keep coding-agent session alive: %s", config.MCPSessionID))
 	}
 
-	// Enable parallel tool execution for execution agents
-	// This allows concurrent execution of multiple independent tool calls
-	config.EnableParallelToolExecution = true
-	hcpo.GetLogger().Info("⚡ Parallel tool execution enabled for execution-only agent")
-
 	// 5. Prepare custom tools (filtered by step config)
 	toolsToRegister, executorsToUse := hcpo.prepareExecutionTools(stepConfig, planStep, subAgentExecCtx, dbAccess)
 	if selection, ok := ctx.Value(pythonAgentSelectionKey{}).(*pythonAgentSelection); ok && selection != nil {
