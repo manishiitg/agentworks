@@ -102,7 +102,7 @@ export function WorkContextSubmenu({
   return <WorkspaceContextCard title={title} toolsAtTop={view === 'full'} onBack={onBack}>
     {view === 'integrations' ? <div className="space-y-0.5">
       {integrations.map(renderItem)}
-      {integrations.some(item => item.id === 'mcp:connected') && <CompanyAppsConnections workspacePath={workspacePath} onOpenSetup={screen => { const item = inventory.find(entry => entry.id === screen) ?? integrations.find(entry => entry.id === screen); if (item) onOpen(item) }}/>}
+      {integrations.some(item => item.id === 'mcp:connected') && <CompanyAppsConnections workspacePath={workspacePath} onOpenSetup={screen => { const item = inventory.find(entry => entry.id === screen) ?? integrations.find(entry => entry.id === screen); if (!item) return false; onOpen(item); return true }}/>}
       {setups.length > 0 && <div className={`${integrations.length > 0 ? 'mt-1.5 border-t border-border pt-1.5 ' : ''}space-y-0.5`}>
         {setups.map(item => <Row key={item.id} icon={item.icon} hint={item.line} detail={<span className="font-medium text-primary">{item.action}</span>} onClick={item.onClick}>{item.title}</Row>)}
       </div>}

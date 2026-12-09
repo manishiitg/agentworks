@@ -558,10 +558,13 @@ func companyItemState(inventory projectVaultInventory, match func(projectVaultIt
 				continue
 			}
 			next := ""
+			// An online project lists the person's own Vault apps unticked ("Your personal vault"), yet they join the
+			// person's own chats there (RTS, 9 Dec: Jam signed in, the session used it, the panel said Not connected).
+			usedHere := item.Selected || inventory.ProjectVaultMode && item.Source == "you" && item.Kind == "mcp"
 			switch {
-			case item.Selected && item.Status == "connected":
+			case usedHere && item.Status == "connected":
 				next = "connected"
-			case item.Selected:
+			case usedHere:
 				next = "sign_in_again"
 			case item.Status == "connected" && item.CanSelect && !inventory.ProjectVaultMode:
 				next = "use_here"
@@ -628,7 +631,12 @@ func (api *StreamingAPI) handlePersonCompanyApps(w http.ResponseWriter, r *http.
 // logCompanyAppsShown records, when it changes, what the person's project panel and Connections show: how many company
 // apps, how many need them (the plug button's dot), and whether they hid the panel row.
 func logCompanyAppsShown(person, workspace, source string, view personCompanyAppsView) {
-	logOnChange("company_apps_shown|"+person+"|"+workspace, "[COMPANY_APPS] event=shown person=%s workspace=%q source=%s apps=%d to_connect=%d panel_row=%t", logUsernameForUserID(person), workspace, source, len(view.Apps), view.ToConnect, view.ToConnect > 0 && !view.PanelHidden)
+	// Each app's state is listed too: a row stuck on Not connected must be answerable from this line (RTS, 9 Dec).
+	states := make([]string, 0, len(view.Apps))
+	for _, app := range view.Apps {
+		states = append(states, app.Name+":"+app.State)
+	}
+	logOnChange("company_apps_shown|"+person+"|"+workspace, "[COMPANY_APPS] event=shown person=%s workspace=%q source=%s apps=%d to_connect=%d panel_row=%t states=%s", logUsernameForUserID(person), workspace, source, len(view.Apps), view.ToConnect, view.ToConnect > 0 && !view.PanelHidden, strings.Join(states, ","))
 }
 
 // POST /api/company-apps/view {name?, hidden?, collapsed?}: the person's own minimize choices.

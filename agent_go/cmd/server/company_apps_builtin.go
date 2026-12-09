@@ -14,8 +14,8 @@ import (
 //   - Slack: the person's own Slack ("Slack as me").
 //   - GitHub: the person's GitHub connection for the project (company_apps_github.go).
 //
-// For Google and Slack, Use here selects a saved account at once; Connect and Sign in open the app's own setup in
-// the project (Opens), which signs the person in as it always has.
+// For Google and Slack, Use here selects a saved account at once. Slack's Connect and Sign in start its sign-in in a
+// new tab; Google's open its own setup in the project (Opens), which signs the person in as it always has.
 
 type companyBuiltin struct {
 	Name  string // as listed
@@ -86,12 +86,39 @@ func (api *StreamingAPI) connectCompanyBuiltin(w http.ResponseWriter, r *http.Re
 			writeUsersError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		publishCrewPanelForPerson(person)
 		reply["connected"] = true
+	case "connect", "sign_in_again":
+		if b.Kind != "slack" {
+			reply["open"] = b.Opens
+			break
+		}
+		// Slack starts its sign-in here, like any other app: opening its setup screen did nothing where the project
+		// has no Slack row (RTS, 9 Dec). Signing in again is only for the person's own saved account.
+		args := map[string]any{"action": "connect"}
+		if app.State == "sign_in_again" && app.ConnectionID != "" {
+			args = map[string]any{"action": "reconnect", "connection_id": app.ConnectionID}
+		}
+		result, err := api.personalSlackOperation(r, workspace, args)
+		started, _ := result.(map[string]any)
+		authURL, _ := started["auth_url"].(string)
+		if err != nil || authURL == "" {
+			reason := "no_sign_in_link"
+			if err != nil {
+				reason = "slack_sign_in_failed"
+			}
+			log.Printf("[COMPANY_APPS] event=connect_opens_setup name=%s person=%s workspace=%q from_state=%s reason=%s", app.Name, who, workspace, app.State, reason)
+			reply["open"] = b.Opens
+			if err != nil {
+				reply["message"] = err.Error()
+			}
+			break
+		}
+		reply["auth_url"], reply["connection_id"] = authURL, started["connection_id"]
 	default:
 		reply["open"] = b.Opens
 	}
-	log.Printf("[COMPANY_APPS] event=connect name=%s person=%s workspace=%q from_state=%s opens=%t via=builtin", app.Name, who, workspace, app.State, reply["open"] != nil)
+	log.Printf("[COMPANY_APPS] event=connect name=%s person=%s workspace=%q from_state=%s opens=%t sign_in_started=%t via=builtin", app.Name, who, workspace, app.State, reply["open"] != nil, reply["auth_url"] != nil)
+	publishCrewPanelForPerson(person)
 	w.Header().Set("Cache-Control", "no-store")
 	writeUsersJSON(w, http.StatusOK, reply)
 }

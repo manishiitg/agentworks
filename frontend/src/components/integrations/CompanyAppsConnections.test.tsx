@@ -73,3 +73,16 @@ it('hides an app for this person, shows it again, and folds the list', async () 
   expect(apiPost).toHaveBeenCalledWith('/api/company-apps/view', { collapsed: true })
   expect(host.textContent).toContain('0 connected · 2 more')
 })
+
+// RTS, 9 Dec: Slack's Connect opened a setup screen the project didn't have, and nothing happened.
+it('says so when Connect names a setup screen this project does not have', async () => {
+  apiGet.mockResolvedValue(mine([{ name: 'Google', state: 'connect' }]))
+  apiPost.mockResolvedValueOnce({ data: { name: 'Google', open: 'mcp:gmail' } })
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const onOpenSetup = vi.fn(() => false)
+  await act(async () => { createRoot(host).render(<CompanyAppsConnections workspacePath="Crew/demo" onOpenSetup={onOpenSetup} />) })
+  await act(async () => { button(row(host, 'Google'), 'Connect').click() })
+  expect(onOpenSetup).toHaveBeenCalledWith('mcp:gmail')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Open Connections › Google to connect it.')
+})
