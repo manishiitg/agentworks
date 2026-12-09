@@ -352,10 +352,17 @@ func ensureSystemPrompt(a *Agent, messages []llmtypes.MessageContent) []llmtypes
 }
 
 func ensureSystemPromptForContext(ctx context.Context, a *Agent, messages []llmtypes.MessageContent) []llmtypes.MessageContent {
-	// Always use the agent's current system prompt — it reflects the latest mode
-	// (for example code execution) which may differ from a stale system
-	// message carried over in conversation history from a previous turn.
+	// Coding CLIs always get the agent's current system prompt as their launch
+	// input; their own session follows changes (instructions.Tracker).
 	systemPrompt := a.outgoingSystemPromptForContext(ctx)
+
+	// API-model chats keep the system prompt they started with and get later
+	// changes as a note on the turn's message (frozen_system_prompt.go, #6696).
+	if a.keepsFrozenSystemPrompt() {
+		out, outcome := freezeSystemPrompt(messages, systemPrompt)
+		logFrozenPrompt(a, outcome, len(systemPrompt))
+		return out
+	}
 
 	systemMessage := llmtypes.MessageContent{
 		Role:  llmtypes.ChatMessageTypeSystem,

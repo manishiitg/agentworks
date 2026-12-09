@@ -3,7 +3,7 @@ package claudecode
 import (
 	"log"
 
-	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/internal/instructions"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/instructions"
 )
 
 // claudeInstructionsPrompt puts at the top of prompt what a kept process lacks of current (see

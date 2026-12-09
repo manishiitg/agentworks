@@ -53,6 +53,7 @@ it('hides the chat settings note from the person message', () => {
 it('hides trailing turn context notes from the person message', () => {
   expect(getDisplaySafeUserMessageContent('Remind me in 2 hours\n\n⚙️ Turn context: Current local time: Sunday, 29 November 2026 15:30 (UTC+05:30)')).toBe('Remind me in 2 hours')
   expect(getDisplaySafeUserMessageContent('Check status\n\n⚙️ Chat settings: This message is not from the person.\n\n⚙️ Turn context: Current local time: 15:30')).toBe('Check status')
+  expect(getDisplaySafeUserMessageContent('Next step\n\n[AgentWorks Instructions Changed]\nYour AgentWorks instructions changed.\n@@\n+- **Brain**: notes/')).toBe('Next step')
 })
 
 // Editing a queued or sent message put the server's "⚙️ Turn context" line back in the message box.
