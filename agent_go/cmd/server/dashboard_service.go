@@ -31,9 +31,9 @@ type dashboardTarget struct {
 	PageOnly bool
 }
 
-// dashboardPageActions are what a page-only caller may do: open, list and link the pages.
+// dashboardPageActions are what a page-only caller may do: open, list and link the pages, and see a page's videos.
 func dashboardPageAction(action string) bool {
-	return action == "get" || action == "list" || action == "link"
+	return action == "get" || action == "list" || action == "link" || action == "videos"
 }
 
 // dashboardPageTarget is dashboardTarget for reading the pages themselves: it also admits someone the project's
@@ -528,6 +528,20 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 	}
 	if args.Action == "export_motion" {
 		api.dashboardMotionOperation(w, r, target, args.Composition, args.ExportID, args.Submission, dashboardExportOptions{SourceMode: args.SourceMode, Dashboard: args.ID, Revision: args.Revision, Theme: args.Theme, Width: args.ExportWidth, Height: args.ExportHeight, Duration: args.Duration, FPS: args.FPS})
+		return
+	}
+	if args.Action == "videos" {
+		page, err := dashboardWorkspaceRequest(r.Context(), dashboards.Request{Root: target.Root, Action: "get", ID: args.ID, Guard: dashboardFileGuard(claims)})
+		if err != nil {
+			dashboardError(w, err)
+			return
+		}
+		videos, err := listDashboardVideos(r.Context(), target.Root, page.Dashboard.ID, claims.UserID)
+		if err != nil {
+			dashboardError(w, err)
+			return
+		}
+		externalJSON(w, map[string]any{"videos": videos, "can_export": dashboardAuthoringAllowed(claims, &target)})
 		return
 	}
 	if (dashboardMutation(args.Action) || args.Action == "preview") && !target.Edit {

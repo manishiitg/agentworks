@@ -72,7 +72,13 @@
     "family": "dashboard",
     "name": "export_motion",
     "member": "export_dashboard_motion",
-    "description": "Start or inspect a published dashboard's video export."
+    "description": "Start or inspect a dashboard's video export."
+  },
+  {
+    "family": "dashboard",
+    "name": "videos",
+    "member": "list_dashboard_videos",
+    "description": "List a motion dashboard's exported videos for everyone who can open it."
   },
   {
     "family": "dashboard",

@@ -2,7 +2,8 @@ import { ExternalLink } from 'lucide-react'
 import api from '../../services/api'
 import { ReportView } from '../../components/workflow/ReportViewer'
 import { useChatStore } from '../../stores/useChatStore'
-import { useProjectDashboardPage } from './projectDashboardOpen'
+import { useProjectDashboardPage, type ProjectDashboardPage as OpenPage } from './projectDashboardOpen'
+import { MotionDashboardVideoActions, useMotionPage } from './MotionDashboardVideos'
 
 const iconButton = 'inline-flex h-8 w-8 items-center justify-center rounded-md border border-border bg-background/95 text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-muted hover:text-foreground'
 
@@ -26,10 +27,16 @@ async function openInBrowser(workspace: string, path?: string) {
  * Open in browser, Refresh and × (back to the agent); no second header on top. */
 export default function ProjectDashboardPage() {
   const page = useProjectDashboardPage(state => state.page)
-  const close = useProjectDashboardPage(state => state.close)
   if (!page) return null
-  const actions = <button type="button" onClick={() => void openInBrowser(page.workspace, page.path)} aria-label="Open in browser" title={window.electronAPI?.openExternal ? 'Open in your browser' : 'Open in a new tab'} className={iconButton}><ExternalLink className="h-3.5 w-3.5" /></button>
+  return <DashboardPage key={`${page.workspace}|${page.path || ''}`} page={page} />
+}
+
+function DashboardPage({ page }: { page: OpenPage }) {
+  const close = useProjectDashboardPage(state => state.close)
+  // A motion page also offers Export video (people who build it) and Videos (everyone who opens it), owner 9 Dec.
+  const motion = useMotionPage(page.workspace, page.path)
+  const actions = <>{motion && <MotionDashboardVideoActions workspace={page.workspace} page={motion} />}<button type="button" onClick={() => void openInBrowser(page.workspace, page.path)} aria-label="Open in browser" title={window.electronAPI?.openExternal ? 'Open in your browser' : 'Open in a new tab'} className={iconButton}><ExternalLink className="h-3.5 w-3.5" /></button></>
   return <div className="h-full min-h-0 bg-background">
-    <ReportView key={`${page.workspace}|${page.path || ''}`} workspacePath={page.workspace} documentPath={page.path} publishedView headerActions={actions} onClose={close} />
+    <ReportView workspacePath={page.workspace} documentPath={page.path} publishedView headerActions={actions} onClose={close} />
   </div>
 }
