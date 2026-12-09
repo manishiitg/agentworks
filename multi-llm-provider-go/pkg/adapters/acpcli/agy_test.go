@@ -1,11 +1,15 @@
 package acpcli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmerrors"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -181,4 +185,152 @@ func TestAgyOfflineModelRefusalIsANetworkError(t *testing.T) {
 	}
 	CloseAgentSession(owner, "agy")
 	peer.wait(t)
+}
+
+func installFakeSessionLoadPeer(t *testing.T, onLoad func(stopped <-chan struct{}, w io.Writer, id json.RawMessage)) func() []string {
+	t.Helper()
+	var mu sync.Mutex
+	var methods []string
+	previous := startAgent
+	t.Cleanup(func() { startAgent = previous })
+	startAgent = func(agent Agent, opts *llmtypes.CallOptions, owner, workdir string, full bool, _ []mcpServer, spec *LaunchSpec) (*conn, []string, error) {
+		clientR, clientW := io.Pipe()
+		agentR, agentW := io.Pipe()
+		c := newConn(owner, agent.ID, clientW)
+		stopped := make(chan struct{})
+		var stopOnce sync.Once
+		c.stop = func() {
+			stopOnce.Do(func() {
+				close(stopped)
+				_ = agentW.Close()
+				_ = clientW.Close()
+			})
+		}
+		go c.read(agentR)
+		go func() {
+			defer close(c.exited)
+			defer agentW.Close()
+			defer clientR.Close()
+			r := bufio.NewReader(clientR)
+			for {
+				line, err := r.ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				var req struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+				}
+				if json.Unmarshal(line, &req) != nil {
+					continue
+				}
+				mu.Lock()
+				methods = append(methods, req.Method)
+				mu.Unlock()
+				switch req.Method {
+				case "initialize":
+					_, _ = io.WriteString(agentW, `{"jsonrpc":"2.0","id":`+string(req.ID)+`,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true},"agentInfo":{"version":"1.5.26"}}}`+"\n")
+				case "session/load":
+					if onLoad != nil {
+						onLoad(stopped, agentW, req.ID)
+					}
+					return
+				}
+			}
+		}()
+		var env []string
+		if spec != nil {
+			env = spec.Env
+		}
+		return c, env, nil
+	}
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), methods...)
+	}
+}
+
+// A session/load timeout does not mean the conversation is lost (it may simply be large after a restart).
+// It must not fall back to session/new (abandoning the session), and must return a retryable KindTimeout
+// error without raw context.DeadlineExceeded so downstream layers never swallow it as context_cancelled.
+func TestAgySessionLoadTimeoutReturnsRetryableTimeoutWithoutAbandoningSession(t *testing.T) {
+	withAgyLaunch(t)
+	prevLoadTimeout := sessionLoadTimeout
+	sessionLoadTimeout = 80 * time.Millisecond
+	t.Cleanup(func() { sessionLoadTimeout = prevLoadTimeout })
+
+	seenMethods := installFakeSessionLoadPeer(t, func(stopped <-chan struct{}, _ io.Writer, _ json.RawMessage) {
+		<-stopped
+	})
+
+	workdir, owner := t.TempDir(), "chat-agy-load-timeout"
+	ctx := llmtypes.WithCodingAgentResumeFallback(context.Background(), owner, func(p string) string {
+		return "RECOVERED:\n" + p
+	})
+	_, err := Generate(ctx, "agy", "gemini-4-neon-high", human("first message"), agyCall(owner, workdir, "", WithResumeSessionID("agy_large_sess")))
+	if err == nil {
+		t.Fatal("expected timeout error from session/load")
+	}
+	if llmerrors.KindOf(err) != llmerrors.KindTimeout || !llmerrors.IsRetryable(err) {
+		t.Fatalf("err = %v (kind %s, retryable=%t), want retryable KindTimeout", err, llmerrors.KindOf(err), llmerrors.IsRetryable(err))
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || strings.Contains(strings.ToLower(err.Error()), "context deadline exceeded") {
+		t.Fatalf("err = %q wraps/exposes raw context deadline/cancel error (would be misclassified as context_cancelled)", err.Error())
+	}
+	for _, m := range seenMethods() {
+		if m == "session/new" {
+			t.Fatalf("session/load timeout must not abandon the conversation and call session/new (seen: %v)", seenMethods())
+		}
+	}
+	CloseAgentSession(owner, "agy")
+}
+
+// If the agy process dies before answering session/load (transport EOF, not an RPC error),
+// we must not declare the conversation lost or fall back to session/new.
+func TestAgySessionLoadTransportCrashDoesNotAbandonSession(t *testing.T) {
+	withAgyLaunch(t)
+	seenMethods := installFakeSessionLoadPeer(t, func(<-chan struct{}, io.Writer, json.RawMessage) {
+		// Return immediately -> defers close agentW (EOF) before answering session/load.
+	})
+
+	workdir, owner := t.TempDir(), "chat-agy-load-crash"
+	ctx := llmtypes.WithCodingAgentResumeFallback(context.Background(), owner, func(p string) string {
+		return "RECOVERED:\n" + p
+	})
+	_, err := Generate(ctx, "agy", "gemini-4-neon-high", human("first message"), agyCall(owner, workdir, "", WithResumeSessionID("agy_sess_crash")))
+	if err == nil {
+		t.Fatal("expected error when agent exits during session/load")
+	}
+	for _, m := range seenMethods() {
+		if m == "session/new" {
+			t.Fatalf("transport crash during session/load must not call session/new (seen: %v)", seenMethods())
+		}
+	}
+	CloseAgentSession(owner, "agy")
+}
+
+// If the caller itself cancels during session/load (user clicked Stop), return context.Canceled without session/new.
+func TestAgySessionLoadCallerCancelReturnsCanceled(t *testing.T) {
+	withAgyLaunch(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	seenMethods := installFakeSessionLoadPeer(t, func(stopped <-chan struct{}, _ io.Writer, _ json.RawMessage) {
+		cancel()
+		<-stopped
+	})
+
+	workdir, owner := t.TempDir(), "chat-agy-load-cancel"
+	ctx = llmtypes.WithCodingAgentResumeFallback(ctx, owner, func(p string) string {
+		return "RECOVERED:\n" + p
+	})
+	_, err := Generate(ctx, "agy", "gemini-4-neon-high", human("first message"), agyCall(owner, workdir, "", WithResumeSessionID("agy_sess_cancel")))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	for _, m := range seenMethods() {
+		if m == "session/new" {
+			t.Fatalf("caller cancel during session/load must not call session/new (seen: %v)", seenMethods())
+		}
+	}
+	CloseAgentSession(owner, "agy")
 }
