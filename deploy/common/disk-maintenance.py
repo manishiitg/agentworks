@@ -4,7 +4,9 @@
 1. In chat folders (.sandbox-cache) unused for IDLE_DAYS: remove download caches and temp
    files. Chat history, session databases, settings, homes and logins are never touched.
 2. Remove a slot's shared tool-cache when it is over TOOL_CACHE_CAP_GB and unused.
-3. Save folder sizes, log what grew, and warn below LOW_FREE_PERCENT free.
+3. Remove regenerable temp caches: node compile cache files and leftover go-build temp folders
+   in /tmp, and root's Go build cache files, once unused for TEMP_CACHE_DAYS.
+4. Save folder sizes, log what grew, and warn below LOW_FREE_PERCENT free.
 (Build and verify caches have their own caps in build-release.sh and verify-change.sh.)
 
 Nothing a live process points at is removed. Without --apply it only reports.
@@ -15,6 +17,8 @@ IDLE_DAYS = 7
 TOOL_CACHE_CAP_GB = 10
 LOW_FREE_PERCENT = 15
 KEEP_REPORTS = 60
+TEMP_CACHE_DAYS = 2  # node compile cache and leftover go-build temp folders are rebuilt on demand
+ROOT_GOCACHE_DAYS = 3
 # Allowlist inside a chat home's .cache. Anything else (browser profiles, tokens) stays.
 CHAT_CACHES = ('pip', 'uv', 'chroma', 'huggingface/hub', 'huggingface/xet', 'hyperframes', 'node',
                'ms-playwright/chromium-*', 'ms-playwright/chromium_headless_shell-*', 'ms-playwright/ffmpeg-*',
@@ -140,6 +144,26 @@ def cap_tool_caches(root, live, apply):
         log('tool_cache_removed', path=path, applied=apply, freed_gb='%.1f' % (rm(path, apply) / 1e9))
 
 
+def clean_temp_caches(live, apply, now):
+    freed = 0
+    for top, days in (('/tmp/node-compile-cache', TEMP_CACHE_DAYS), ('/root/.cache/go-build', ROOT_GOCACHE_DAYS)):
+        for base, dirs, files in os.walk(top):
+            for name in files:
+                path = os.path.join(base, name)
+                try:
+                    st = os.lstat(path)
+                    if stat.S_ISREG(st.st_mode) and now - max(st.st_mtime, st.st_atime) > days * 86400:
+                        freed += st.st_blocks * 512
+                        if apply: os.remove(path)
+                except OSError: pass
+    for path in glob.glob('/tmp/go-build*'):  # a go build's work folder; finished builds leave it behind
+        try:
+            if os.path.isdir(path) and not os.path.islink(path) and now - newest(path) > TEMP_CACHE_DAYS * 86400 and not used(path, live):
+                freed += rm(path, apply)
+        except OSError: pass
+    log('temp_caches', applied=apply, freed_gb='%.1f' % (freed / 1e9))
+
+
 def folder_sizes():
     out = subprocess.run(['du', '-xB1', '--max-depth=6', '/'], capture_output=True, text=True, errors='replace').stdout
     sizes = {}
@@ -182,6 +206,7 @@ def main():
     live = refs()
     clean_chats(root, live, args.apply, time.time())
     cap_tool_caches(root, live, args.apply)
+    clean_temp_caches(live, args.apply, time.time())
     report(args.reports)
 
 
