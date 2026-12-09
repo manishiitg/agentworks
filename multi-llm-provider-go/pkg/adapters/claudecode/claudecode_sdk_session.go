@@ -22,7 +22,7 @@ import (
 
 	"github.com/manishiitg/multi-llm-provider-go/interfaces"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
-	"github.com/manishiitg/multi-llm-provider-go/pkg/instructions"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/internal/instructions"
 )
 
 // A persistent Claude SDK chat parks its existing query after every answer,
