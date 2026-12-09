@@ -79,12 +79,13 @@ func (api *StreamingAPI) registerWorkScheduleTools(registrar definitionToolRegis
 			for _, row := range out {
 				seen[row.ID] = true
 			}
+			chatsCache := scheduleProjectChatsCache{}
 			for _, job := range jobs {
 				if !strings.EqualFold(job.Profile.ID, profileID) || job.ProjectID != projectID || job.Schedule.Condition != nil {
 					continue
 				}
 				runsWorkspace, _ := api.projectActions.RunsWorkspace(ctx, job)
-				row := withScheduleStatusText(ctx, api.projectActions.jobResponse(job, runsWorkspace))
+				row := withScheduleStatusText(ctx, api.projectActions.jobResponseWithChats(job, runsWorkspace, chatsCache))
 				if !seen[row.ID] {
 					out = append(out, row)
 					seen[row.ID] = true

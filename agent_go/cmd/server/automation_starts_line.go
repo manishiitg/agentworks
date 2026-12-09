@@ -63,6 +63,10 @@ func workflowScheduleStartsLine(manifest *WorkflowManifest, sched WorkflowSchedu
 // message to Main · its own chat" for the schedule's own chat, or "· <chat name>" for an existing chat (the tab it
 // was set in, else Main). A Watcher keeps checking something and is listed on its own page, so it has no line here.
 func productScheduleStartsLine(job productScheduleJob) string {
+	return productScheduleStartsLineWithChats(job, nil)
+}
+
+func productScheduleStartsLineWithChats(job productScheduleJob, chats []crewOwnerChat) string {
 	sched := job.Effective()
 	switch {
 	case sched.Condition != nil:
@@ -83,20 +87,29 @@ func productScheduleStartsLine(job productScheduleJob) string {
 	if chatKey == "" {
 		return automationStartsMessageLine("the default agent")
 	}
-	name := projectScheduleAgentName(job, chatKey)
+	name := projectScheduleAgentNameFromChats(job, chatKey, chats)
 	return automationStartsMessageLine(name) + " · " + name
 }
 
 // projectScheduleAgentName is the name of the tab a schedule sends to, as the Crew's tab list shows it.
 func projectScheduleAgentName(job productScheduleJob, chatKey string) string {
 	id := strings.TrimPrefix(chatKey, strings.TrimSpace(job.ProjectID)+codeChatSideMarker)
-	if chats, err := crewOwnerChatRecords(context.Background(), job.UserID, job.Profile.ID, job.ProjectID, job.WorkspacePath); err == nil {
-		for _, chat := range chats {
-			if chat.Record.ConversationKey != chatKey {
-				continue
-			}
-			return firstNonEmptyTrimmed(chat.Identity.Name, job.AgentName, "Chat "+id)
+	if tab, found, err := crewTabForKey(context.Background(), job.UserID, job.Profile.ID, chatKey, job.WorkspacePath); err == nil && found {
+		return firstNonEmptyTrimmed(tab.Identity.Name, job.AgentName, "Chat "+id)
+	}
+	return firstNonEmptyTrimmed(job.AgentName, "Chat "+id)
+}
+
+func projectScheduleAgentNameFromChats(job productScheduleJob, chatKey string, chats []crewOwnerChat) string {
+	if chats == nil {
+		return projectScheduleAgentName(job, chatKey)
+	}
+	id := strings.TrimPrefix(chatKey, strings.TrimSpace(job.ProjectID)+codeChatSideMarker)
+	for _, chat := range chats {
+		if chat.Record.ConversationKey != chatKey {
+			continue
 		}
+		return firstNonEmptyTrimmed(chat.Identity.Name, job.AgentName, "Chat "+id)
 	}
 	return firstNonEmptyTrimmed(job.AgentName, "Chat "+id)
 }

@@ -43,11 +43,12 @@ func (s *ProjectActionDispatcher) crewAutomationsByTab(ctx context.Context, owne
 	out := []crewTabAutomation{}
 	workflows := crewWorkflowNames(ctx, manifest.ID)
 	timed := map[string]bool{}
+	chatsCache := scheduleProjectChatsCache{}
 	for _, sched := range manifest.Schedules {
 		job := productScheduleJob{UserID: owner, Profile: profile, Schedule: sched, ProjectID: manifest.ID, ProjectTitle: manifest.displayTitle(),
 			WorkspacePath: binding.WorkspacePath, ManifestPath: binding.ManifestPath}
 		job.State = states[scheduleStateKey(job)]
-		resp := s.jobResponse(job, runs)
+		resp := s.jobResponseWithChats(job, runs, chatsCache)
 		tab := firstNonEmptyTrimmed(resp.ChatID, macDefaultTab)
 		item := crewTabAutomation{Tab: tab, Kind: "Schedule", Name: firstNonEmptyTrimmed(sched.Name, "Schedule"), On: resp.Enabled}
 		if item.On {

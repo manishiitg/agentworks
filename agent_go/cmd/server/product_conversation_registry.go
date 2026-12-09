@@ -873,6 +873,68 @@ func (store productConversationRegistryStore) liveSessionIDs(ctx context.Context
 	return live, nil
 }
 
+type projectChatWithIdentity struct {
+	Record   ProductConversationRecord
+	Identity ProductAgentIdentity
+}
+
+func isProjectChatEntryKey(profileID, projectID, entryKey string) bool {
+	main := productConversationRegistryEntryKey(profileID, projectID)
+	side := main + ":chat:"
+	return entryKey == main || (strings.HasPrefix(entryKey, side) && len(entryKey) > len(side) && !strings.Contains(entryKey[len(side):], ":"))
+}
+
+func (store productConversationRegistryStore) projectDefaultAgentKey(ctx context.Context, workspacePath string) (string, error) {
+	raw, found, readErr := store.read(ctx, strings.TrimSuffix(workspacePath, "/")+"/product.json")
+	if readErr != nil || !found {
+		return "", readErr
+	}
+	var manifest productProjectManifest
+	if err := json.Unmarshal([]byte(raw), &manifest); err != nil {
+		return "", err
+	}
+	return manifest.DefaultAgentKey, nil
+}
+
+// projectChatsAndIdentities loads a project's main + side chats and their
+// matching agent identities from a single registry read, avoiding a second
+// registry read and avoiding scanning or cloning unrelated projects' agents.
+func (store productConversationRegistryStore) projectChatsAndIdentities(ctx context.Context, userID, profileID, projectID string) ([]projectChatWithIdentity, error) {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" || strings.Contains(projectID, ":") {
+		return nil, fmt.Errorf("project id is required")
+	}
+	path := productConversationRegistryPath(userID)
+	mutex := productConversationRegistryMutex(path)
+	mutex.RLock()
+	defer mutex.RUnlock()
+	document, err := store.directoryReadDocument(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	var chats []projectChatWithIdentity
+	defaultKeys := map[string]string{}
+	for entryKey, record := range document.Entries {
+		if strings.TrimSpace(record.SessionID) == "" || !isProjectChatEntryKey(profileID, projectID, entryKey) {
+			continue
+		}
+		defaultKey, known := defaultKeys[record.WorkspacePath]
+		if !known {
+			defaultKey, err = store.projectDefaultAgentKey(ctx, record.WorkspacePath)
+			if err != nil {
+				return nil, err
+			}
+			defaultKeys[record.WorkspacePath] = defaultKey
+		}
+		record.IsDefaultAgent = record.ConversationKey == defaultKey
+		chats = append(chats, projectChatWithIdentity{
+			Record:   copyDirectoryConversation(record),
+			Identity: copyDirectoryIdentity(document.Agents[entryKey]),
+		})
+	}
+	return chats, nil
+}
+
 // projectChats returns a project's main chat and its side chats
 // ("<project>:chat:<id>", PLAT-571), not its isolated automation chats.
 func (store productConversationRegistryStore) projectChats(ctx context.Context, userID, profileID, projectID string) ([]ProductConversationRecord, error) {
