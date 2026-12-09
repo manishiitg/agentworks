@@ -442,7 +442,6 @@ type ChatContextView struct {
 	Limits           []ChatUsageLimit      `json:"limits,omitempty"`
 	LimitsNote       string                `json:"limits_note,omitempty"`
 	IdleCompaction   *ChatContextSwitch    `json:"idle_compaction,omitempty"`
-	ClaudeTerminal   *ChatContextSwitch    `json:"claude_terminal,omitempty"`
 	Access           *ChatAccessView       `json:"access,omitempty"`
 	Replies          *ChatRepliesView      `json:"replies,omitempty"`
 	MessageLimit     *ChatMessageLimitView `json:"message_limit,omitempty"`

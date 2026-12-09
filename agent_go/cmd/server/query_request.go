@@ -220,9 +220,8 @@ type QueryRequest struct {
 	// RestartKeepsMuse: the restart is only for a model or effort change, which a Muse serve chat
 	// applies in place (session/setModel) without closing Muse.
 	RestartKeepsMuse bool `json:"restart_keeps_muse,omitempty"`
-	// ClaudeCodeTransport is the chat's own choice for Claude Code: "tmux" (the native terminal, driven by the
-	// AgentWorks mod) or "sdk" (the chat view). Set by the server from the chat's saved choice; empty uses the
-	// server setting.
+	// ClaudeCodeTransport is the transport Claude Code runs on: "sdk" (the chat view) for a saved chat, set by
+	// the server; empty uses the server setting.
 	ClaudeCodeTransport    string `json:"-"`
 	KeepNativeSessionAlive bool   `json:"keep_native_session_alive,omitempty"`
 	// UserInteractiveContinuation promotes an observed schedule/bot conversation

@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"log"
 	"strings"
 
 	mcpagent "github.com/manishiitg/mcpagent/agent"
@@ -119,25 +118,19 @@ func codingAgentTurnAttendedContext(ctx context.Context, req *QueryRequest, sess
 	return codingAgentTurnAttended(GetUserFromContext(ctx), req, sessionID)
 }
 
-// codingAgentClaudeCodeChatTransport is the transport a chat's Claude Code runs on: the chat's own choice, else
-// "" for the server's setting (the Agent SDK by default).
-// chatClaudeCodeTransport is the chat's own Claude choice, read from its saved tab: a turn reaches the query
-// path through JSON from several places (the chat route, schedules, agent messages, WhatsApp), so a value
-// carried on the request alone was lost and the chat ran on the SDK while its view showed the terminal.
+// chatClaudeCodeTransport is the transport a chat's Claude Code runs on. A saved chat always uses the chat
+// view (Agent SDK): chats use the chat area only (owner, 2026-11-16). Anything else keeps what the request
+// carried, empty for the server's setting.
 func chatClaudeCodeTransport(ctx context.Context, owner, sessionID, carried string) string {
 	for _, candidate := range []string{owner, productWorkspaceUserID(ctx)} {
-		if tab, found := chatContextTabForSession(ctx, candidate, sessionID); found {
-			transport := llmproviders.ClaudeCodeTransportSDK
-			if tab.Identity.ClaudeTerminal {
-				transport = llmproviders.ClaudeCodeTransportTmux
-			}
-			log.Printf("[CLAUDE_TERMINAL] session=%s owner=%s action=route transport=%s source=chat", sessionID, candidate, transport)
-			return transport
+		if _, found := chatContextTabForSession(ctx, candidate, sessionID); found {
+			return llmproviders.ClaudeCodeTransportSDK
 		}
 	}
-	log.Printf("[CLAUDE_TERMINAL] session=%s owner=%s action=route transport=%q source=request reason=no_saved_chat", sessionID, owner, carried)
 	return carried
 }
+
+// codingAgentClaudeCodeChatTransport is the transport a turn's Claude Code runs on; "" for other providers.
 
 func codingAgentClaudeCodeChatTransport(provider, chosen string) string {
 	if strings.EqualFold(strings.TrimSpace(provider), string(llm.ProviderClaudeCode)) {
