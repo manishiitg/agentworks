@@ -4,8 +4,7 @@ import { Button } from '../../../components/ui/Button'
 import { Input } from '../../../components/ui/Input'
 import { SecretField } from '../../../components/ui/SecretField'
 import ConfirmationDialog from '../../../components/ui/ConfirmationDialog'
-import ConnectionIcon from '../../../components/connectors/ConnectionIcon'
-import { brandSlugFor } from '../../../components/connectors/brandSlug'
+import { CompanyAppIcon } from '../../../components/integrations/CompanyAppIcon'
 import { companyAppsApi, type AdminCompanyApp, type AdminCompanyApps, type CompanyVaultItem } from '../../../api/companyApps'
 import { errorText } from './signInApps'
 
@@ -125,9 +124,9 @@ export function CompanyAppsPanel() {
   </section>
 }
 
-/** The app's logo, the same one the rest of the app shows (a tinted initial when it has none). */
+/** The app's logo, the same one the rest of the app shows (a tinted initial when it has none; Brain's own mark). */
 function AppMark({ name }: { name: string }) {
-  return <span aria-hidden="true" className="shrink-0"><ConnectionIcon icon={brandSlugFor(name)} name={name} size="sm" /></span>
+  return <span aria-hidden="true" className="shrink-0"><CompanyAppIcon name={name} size="sm" /></span>
 }
 
 function CompanyAppRow({ app, open, redirectURI, busy, onOpen, onCancel, onRemove, onSaved, onSignInSaved }: {

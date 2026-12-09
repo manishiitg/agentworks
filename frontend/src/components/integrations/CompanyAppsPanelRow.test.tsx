@@ -77,6 +77,10 @@ it('offers Ask for access and shows a company account as such', async () => {
   const host = await render()
   await act(async () => { (host.querySelector('[aria-expanded="false"]') as HTMLButtonElement).click() })
   expect(host.querySelector('[data-testid="company-app-panel-Sentry"]')?.textContent).toContain('Connected · company account')
+  // Brain shows its own product mark, not a "B" initial tile (owner, 9 Dec).
+  const brain = host.querySelector('[data-testid="company-app-panel-Brain"]') as HTMLElement
+  expect(brain.querySelector('svg.lucide-brain')).toBeTruthy()
+  expect(brain.querySelector('span[aria-hidden="true"]')?.textContent).toBe('')
   await act(async () => { button(host, 'Ask for access').click() })
   expect(apiPost).toHaveBeenCalledWith('/api/company-apps/connect', { workspace_path: 'Crew/demo', name: 'Brain' })
   expect(host.textContent).toContain('Asked. An administrator sees it in Company › Apps.')

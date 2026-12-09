@@ -1,8 +1,7 @@
 import { useState } from 'react'
 import { ChevronDown, ChevronRight, X } from 'lucide-react'
 import type { PersonCompanyApp } from '../../api/companyApps'
-import ConnectionIcon from '../connectors/ConnectionIcon'
-import { brandSlugFor } from '../connectors/brandSlug'
+import { CompanyAppIcon } from './CompanyAppIcon'
 import type { useCompanyApps } from './useCompanyApps'
 
 const MAX_ROWS = 6
@@ -68,7 +67,7 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
         className="grid h-5 w-5 shrink-0 place-items-center rounded hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-3 w-3"/></button>
     </div>
     {open && shown.map(app => <div key={app.name} data-testid={`company-app-panel-${app.name}`} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm">
-      <span aria-hidden="true" className="shrink-0"><ConnectionIcon icon={brandSlugFor(app.name)} name={app.name} size="xs" /></span>
+      <span aria-hidden="true" className="shrink-0"><CompanyAppIcon name={app.name} size="xs" /></span>
       <span className="min-w-0 flex-1 leading-tight">
         <span className="block truncate">{app.name}</span>
         <span className="block truncate text-[11px] text-muted-foreground">{detail(app)}</span>
