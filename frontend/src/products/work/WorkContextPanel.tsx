@@ -42,7 +42,7 @@ import { TID } from '../../testids'
 import { useCompanyApps } from '../../components/integrations/useCompanyApps'
 import { CompanyAppsPanelRow } from '../../components/integrations/CompanyAppsPanelRow'
 
-export function WorkContextPanel({ workspacePath, projectDisplayName, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId, hideMacOnly = false }: {
+export function WorkContextPanel({ workspacePath, projectDisplayName, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId, hideMacOnly = false, mainProjectId = projectId, mainWorkspacePath = workspacePath }: {
   workspacePath: string
   projectDisplayName?: string
   reviewSessionId?: string
@@ -56,6 +56,10 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   onDeveloperToolsChange?: (mode: 'on' | 'off') => Promise<unknown>
   showProjectActions?: boolean
   hideMacOnly?: boolean
+  /** The project open in the left menu. Team and Remote Control are always its own, whichever chat is open (owner, 9
+   * Dec); files, connections and the rest follow the chat's own project, which is another one for an online or machine chat. */
+  mainProjectId?: string
+  mainWorkspacePath?: string
 }) {
   const panelVisibility = useContext(WorkspacePanelVisibilityContext)
   const panelVisible = panelVisibility ? panelVisibility.open : true
@@ -64,6 +68,9 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const scope = projectMenuHistoryScope(server || 'local', user?.id || 'pending', profileId, projectId || workspacePath)
   const allowed = (view: WorkWorkspaceView) => panels.some(item => item.id === view)
   const { data, error, refresh } = useCrewPanel(scope, projectId, workspacePath, panelVisible)
+  const ownMain = mainProjectId === projectId
+  const teamScope = ownMain ? scope : projectMenuHistoryScope(server || 'local', user?.id || 'pending', profileId, mainProjectId)
+  const mainPanel = useCrewPanel(teamScope, mainProjectId, mainWorkspacePath, panelVisible && !ownMain)
   useEffect(() => {
     const onLinkedChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ projectId?: string }>).detail
@@ -73,10 +80,10 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     return () => window.removeEventListener(LINKED_PROJECTS_CHANGED_EVENT, onLinkedChanged)
   }, [projectId, refresh])
   // Teammates' shared agents, from the same Team read every screen shares (teamApi watchTeamTab).
-  const teamState = useTeamTab(panelVisible ? (projectId || undefined) : undefined)
-  const setups = useTeamSetupsList(teamState.target, projectId, panelVisible && !!teamState.target && !!teamState.view?.team.on && !teamState.error)
+  const teamState = useTeamTab(panelVisible ? (mainProjectId || undefined) : undefined)
+  const setups = useTeamSetupsList(teamState.target, mainProjectId, panelVisible && !!teamState.target && !!teamState.view?.team.on && !teamState.error)
 
-  const collapseKey = JSON.stringify(['agentworks.team-collapsed', user?.id, server, teamState.target?.connection, teamState.target?.project || projectId])
+  const collapseKey = JSON.stringify(['agentworks.team-collapsed', user?.id, server, teamState.target?.connection, teamState.target?.project || mainProjectId])
   const readCollapsed = () => { try { return localStorage.getItem(collapseKey) === '1' } catch { return false } }
   const [collapse, setCollapse] = useState<{ key: string; value: boolean }>(() => ({ key: collapseKey, value: readCollapsed() }))
   const collapsed = collapse.key === collapseKey ? collapse.value : readCollapsed()
@@ -90,20 +97,20 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const [needs, setNeeds] = useState<{ key: string; count: number }>()
   const onNeedsCount = useCallback((count: number) => setNeeds(current => current?.key === collapseKey && current.count === count ? current : { key: collapseKey, count }), [collapseKey])
   const [teamPane, setTeamPane] = useState<{ scope: string; view: TeamPanelView; agent?: string }>()
-  const teamView = teamPane?.scope === scope ? teamPane.view : 'live'
+  const teamView = teamPane?.scope === teamScope ? teamPane.view : 'live'
   const [teamPerson, setTeamPerson] = useState<{ scope: string; id?: string }>()
-  const selectedPerson = teamPerson?.scope === scope ? teamPerson.id : undefined
+  const selectedPerson = teamPerson?.scope === teamScope ? teamPerson.id : undefined
   const selectPerson = (id?: string) => {
-    console.info('[TEAM_VIEW]', { project: projectId, event: 'person_selected', person: id || '', outcome: id ? 'opened' : 'closed' })
+    console.info('[TEAM_VIEW]', { project: mainProjectId, event: 'person_selected', person: id || '', outcome: id ? 'opened' : 'closed' })
     saveCollapsed(false)
-    setTeamPerson({ scope, id })
-    setTeamPane({ scope, view: 'live' })
+    setTeamPerson({ scope: teamScope, id })
+    setTeamPane({ scope: teamScope, view: 'live' })
   }
   // The Ask view names its agent here, so the panel that shows it (the card, not the menu row) knows which one (#3084).
-  const openTeamPane = (view: TeamPanelView, agent?: string) => setTeamPane({ scope, view, agent })
+  const openTeamPane = (view: TeamPanelView, agent?: string) => setTeamPane({ scope: teamScope, view, agent })
 
   const section = (id: string) => data?.sections.find(item => item.id === id)
-  const access = section('access')?.access
+  const access = (ownMain ? data : mainPanel.data)?.sections.find(item => item.id === 'access')?.access
   const accessTree = access?.tree || []
   const apps = (data?.sections || []).flatMap(item => item.rows).filter(row => row.destination?.startsWith('mcp:'))
   const documents = (section('dashboards')?.rows || []).filter(row => !row.artifact).map((row, order) => ({ id: row.id, title: row.label, path: row.path!, order, motion: row.motion, artifact: row.artifact }))
@@ -111,7 +118,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const browser = { connected: browserRow?.connected === true, name: browserRow?.label === 'Browser' ? undefined : browserRow?.label, label: browserRow?.detail || (section('browser')?.error ? 'Unable to check' : 'Checking…') }
   const remoteConnId = projectId ? remoteProjectConnection(projectId) : undefined
   const sshMachine = useConnectedWorkStore(state => remoteConnId ? state.connections?.find(entry => entry.id === remoteConnId && entry.kind === 'ssh') : undefined)
-  const menuOptions = { panels, enabledPanels, projectId, isSSHProject: Boolean(sshMachine), hideMacOnly }
+  const menuOptions = { panels, enabledPanels, projectId, mainProjectId, isSSHProject: Boolean(sshMachine), hideMacOnly }
   const inventory = crewProjectMenuItems({ ...menuOptions, allowedProducts: user?.allowed_products })
   const byId = new Map(inventory.map(item => [item.id, item]))
   const accessItems = inventory.filter(item => item.group === 'Share' && item.view === 'mcp')
@@ -119,7 +126,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const [menu, setMenu] = useState<{ scope: string; view: 'full' | 'integrations' }>()
 
   const [activityHidden, hideActivity] = useSetupPromptHidden(getAccountScopedStorageKey(`agentworks.project-activity-hidden:${projectId}`, user?.id ?? null))
-  const [teamHidden, hideTeam] = useSetupPromptHidden(getAccountScopedStorageKey(`agentworks.team-prompt-hidden:${projectId}`, user?.id ?? null))
+  const [teamHidden, hideTeam] = useSetupPromptHidden(getAccountScopedStorageKey(`agentworks.team-prompt-hidden:${mainProjectId}`, user?.id ?? null))
   const addToast = useChatStore(state => state.addToast)
 
   const showMenu = (view: 'full' | 'integrations') => {
@@ -131,7 +138,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     const admitted = findAdmittedCrewMenuItem(item.id, { ...menuOptions, userId: user?.id, serverId: server })
     if (!admitted) return
     navigateCrewMenuItem({ ...admitted, target: item.target ?? admitted.target, reportPath: item.reportPath ?? admitted.reportPath }, {
-      projectId,
+      projectId: mainProjectId,
       workspacePath,
       onOpen,
       directTeamAccess: true,
@@ -223,7 +230,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     />
   }
 
-  if (teamView !== 'live' && teamActive) return <WorkspaceContextCard><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} panelView={teamView} onPanelView={openTeamPane}/></WorkspaceContextCard>
+  if (teamView !== 'live' && teamActive) return <WorkspaceContextCard><CrewTeamPanel projectId={mainProjectId} scope={teamScope} team={teamState} panelView={teamView} onPanelView={openTeamPane}/></WorkspaceContextCard>
 
   const githubRow = section('github')?.rows[0]
   const changesStorageKey = JSON.stringify(['agentworks.changes-panel', server || 'local', user?.id || 'pending', workspacePath])
@@ -272,7 +279,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     }}
   /> : null
   // Needs you sits at the very top of the panel, only while something waits (owner, 23 Nov).
-  const activitySection = projectId && !selectedPerson && <CrewActivitySection projectId={projectId} team={teamState} enabled={panelVisible} onNeedsCount={onNeedsCount} onAsk={dashboardChatTarget ? message => { void openWorkspacePaneChatWithDraft({ ...dashboardChatTarget, message }).catch(() => undefined) } : undefined}/>
+  const activitySection = mainProjectId && !selectedPerson && <CrewActivitySection projectId={mainProjectId} team={teamState} enabled={panelVisible} onNeedsCount={onNeedsCount} onAsk={dashboardChatTarget ? message => { void openWorkspacePaneChatWithDraft({ ...dashboardChatTarget, message }).catch(() => undefined) } : undefined}/>
 
   const admittedApps = apps.filter(item => byId.has(item.destination!))
   const mcps = admittedApps.filter(item => item.destination === 'mcp:connected')
@@ -311,7 +318,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const theirs = access?.role === 'member' || access?.role === 'shared'
   const rcOn = computerState === 'mac' || computerState === 'online'
   const rcOffline = computerState === 'mac_off'
-  const rcPrefix = sshMachine ? `Remote Control (${sshMachine.name})` : 'Remote Control'
+  const rcPrefix = sshMachine && ownMain ? `Remote Control (${sshMachine.name})` : 'Remote Control'
   const rcHint = !computerState
     ? `${rcPrefix} · Checking…`
     : rcOn
@@ -320,7 +327,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
         ? `${rcPrefix} · Mac offline`
         : `${rcPrefix} · Off`
 
-  const artifactLines = accessTree.filter(line => line.kind === 'dashboard')
+  const artifactLines = (section('access')?.access?.tree || []).filter(line => line.kind === 'dashboard')
   const artifactsCount = artifactLines.reduce((sum, line) => sum + (line.count || 0), 0)
   const artifactsHint = artifactsCount > 0 ? `Artifacts · ${artifactsCount}` : 'Artifacts · None yet'
 
@@ -372,8 +379,8 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     endContent={!macElsewhere && reviewSessionId ? <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} /> : undefined}
     toolsContent={<WorkContextToolsStrip items={toolStripItems} attentionNote={toolStripAttention} />}
     footerContent={showAccessFooter && <WorkContextAccessFooter
-      projectId={projectId}
-      scope={scope}
+      projectId={mainProjectId}
+      scope={teamScope}
       access={access}
       accessItems={teamAccessItems}
       teamState={teamState}
@@ -385,7 +392,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       setupsToDo={setups.data?.to_do}
       onOpen={open}
       onSelectPerson={selectPerson}
-      onToggleTeamCollapsed={() => { saveCollapsed(!collapsed); setTeamPerson({ scope }); setTeamPane({ scope, view: 'live' }) }}
+      onToggleTeamCollapsed={() => { saveCollapsed(!collapsed); setTeamPerson({ scope: teamScope }); setTeamPane({ scope: teamScope, view: 'live' }) }}
       onOpenTeamPane={openTeamPane}
       onHideTeam={() => { hideTeam(); addToast('Team hidden. Start one any time from Connections.', 'info') }}
     />}

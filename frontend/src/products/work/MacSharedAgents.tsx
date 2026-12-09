@@ -21,6 +21,13 @@ export function openCrewAccess(projectId: string, tab: string, section: CrewAcce
   pendingAccess = { projectId, tab, section, teamSection }
   window.dispatchEvent(new CustomEvent('agentworks:open-crew-access', { detail: { projectId, section, teamSection } }))
 }
+/** Team and Remote Control are the main project's pages whichever chat is open (owner, 9 Dec): whether what the
+ * Connections view was last pointed at is one of them, so an online or machine chat doesn't show its copy's instead. */
+export function isMainProjectPage(target: string | undefined, mainProjectId: string | undefined): boolean {
+  if (!target || !mainProjectId) return false
+  if (['team', 'agents', 'online', 'share', 'computer', 'laptop', 'sync'].includes(target)) return true
+  return target === 'access' && pendingAccess?.projectId === mainProjectId && (pendingAccess.section === 'team' || pendingAccess.section === 'mac')
+}
 /** Opens a folder inside this project (for example the Team's shared `team/` folder) in the normal Files browser (#5576). */
 export function openCrewFilesFolder(projectId: string, folder?: string) {
   window.dispatchEvent(new CustomEvent('agentworks:open-crew-folder', { detail: { projectId, folder } }))
