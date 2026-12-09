@@ -21,6 +21,7 @@ import (
 )
 
 type sshMachineHealth struct {
+	MachineID       string `json:"machine_id,omitempty"`
 	CPUPercent      int    `json:"cpu_percent"`
 	MemUsedBytes    uint64 `json:"mem_used_bytes"`
 	MemTotalBytes   uint64 `json:"mem_total_bytes"`
@@ -171,7 +172,8 @@ func parseProcUptime(raw string) int64 {
 
 func (api *StreamingAPI) collectMachineHealth() sshMachineHealth {
 	h := sshMachineHealth{
-		Version: strings.TrimSpace(os.Getenv("AGENTWORKS_APP_VERSION")),
+		MachineID: remoteMachineID(),
+		Version:   strings.TrimSpace(os.Getenv("AGENTWORKS_APP_VERSION")),
 	}
 	if api != nil {
 		api.activeSessionsMux.RLock()

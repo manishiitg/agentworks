@@ -25,13 +25,16 @@ type overviewCell struct {
 }
 
 type overviewPlace struct {
-	ID         string            `json:"id"`
-	Name       string            `json:"name"`
-	Kind       string            `json:"kind,omitempty"`
-	Target     string            `json:"target,omitempty"`
-	SignedInAs string            `json:"signed_in_as,omitempty"`
-	Reachable  bool              `json:"reachable"`
-	Sandbox    *sshSandboxStatus `json:"sandbox,omitempty"`
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Kind          string            `json:"kind,omitempty"`
+	MachineID     string            `json:"machine_id,omitempty"`
+	Transport     string            `json:"transport,omitempty"`
+	RelayServerID string            `json:"relay_server_id,omitempty"`
+	Target        string            `json:"target,omitempty"`
+	SignedInAs    string            `json:"signed_in_as,omitempty"`
+	Reachable     bool              `json:"reachable"`
+	Sandbox       *sshSandboxStatus `json:"sandbox,omitempty"`
 }
 
 // GET /api/desktop-connections/overview?providers=a,b -> {"places": [...], "cells": {"<program>": {"<place>": cell}}}
@@ -78,11 +81,14 @@ func (api *StreamingAPI) handleDesktopOverview(w http.ResponseWriter, r *http.Re
 				name = friendlyServerName(c.Name, c.Server)
 			}
 			places = append(places, overviewPlace{
-				ID:      c.ID,
-				Name:    name,
-				Kind:    desktopConnectionKindSSH,
-				Target:  target,
-				Sandbox: c.Sandbox,
+				ID:            c.ID,
+				Name:          name,
+				Kind:          desktopConnectionKindSSH,
+				MachineID:     c.MachineID,
+				Transport:     desktopConnectionTransport(c),
+				RelayServerID: c.RelayServerID,
+				Target:        target,
+				Sandbox:       c.Sandbox,
 			})
 			continue
 		}
