@@ -48,6 +48,7 @@ type crewMachineProject struct {
 type crewMachineChat struct {
 	Tab            string `json:"tab"` // its id on the machine
 	ConversationID string `json:"conversation_id"`
+	SessionID      string `json:"session_id,omitempty"`
 	Name           string `json:"name"`
 	Purpose        string `json:"purpose,omitempty"`
 	ForkedFrom     string `json:"forked_from,omitempty"` // the parent's tab id on the machine
@@ -146,6 +147,7 @@ func (api *StreamingAPI) crewMachineProjects(ctx context.Context, owner, project
 			follow, stop := context.WithTimeout(context.Background(), 30*time.Second)
 			defer stop()
 			api.refreshMacSharedPurposes(follow, project)
+			api.queueCrewOfflineMachineChats(owner, project, current, next)
 		}
 	}()
 	if !first {
@@ -203,7 +205,7 @@ func readCrewMachineProjects(ctx context.Context, owner, project string, previou
 			if parent == row.ForkedFrom {
 				parent = "" // a fork of something that isn't one of this machine's tabs stands on its own
 			}
-			entry.Chats = append(entry.Chats, crewMachineChat{Tab: id, ConversationID: row.ConversationID, Name: row.Name, Purpose: strings.TrimSpace(row.Purpose),
+			entry.Chats = append(entry.Chats, crewMachineChat{Tab: id, ConversationID: row.ConversationID, SessionID: row.SessionID, Name: row.Name, Purpose: strings.TrimSpace(row.Purpose),
 				ForkedFrom: parent, Worker: row.Worker && parent != "", Pinned: row.Pinned, Position: row.Position, LastMessageAt: row.LastMessageAt})
 		}
 		logOnChange(logKey, "[CREW_PLACE] project=%s event=machine_chats_listed target_project=%s machine=%q chats=%d", project, link.ProjectID, entry.MachineName, len(entry.Chats))
@@ -315,6 +317,10 @@ func (api *StreamingAPI) handleCrewMachineChat(w http.ResponseWriter, r *http.Re
 		return
 	}
 	ctx := context.WithValue(r.Context(), UserContextKey, claims)
+	if in.Call.Operation == crewMachineHistoryOperation {
+		externalJSON(w, crewMachineChatHistory(ctx, claims.UserID, in.Project, in.Call))
+		return
+	}
 	if in.Shared != nil {
 		ctx = context.WithValue(ctx, crewMachineSharedKey{}, in.Shared)
 	}
@@ -326,9 +332,40 @@ func (api *StreamingAPI) handleCrewMachineChat(w http.ResponseWriter, r *http.Re
 }
 
 // crewMachineOperations are the calls about one chat; the project's lists stay the Mac's own.
-var crewMachineOperations = []string{"resolve", "send", "upload", "skills", "events", "status", "queue", "cancel", "answer", "file", "changes",
+var crewMachineOperations = []string{crewMachineHistoryOperation, "resolve", "send", "upload", "skills", "events", "status", "queue", "cancel", "answer", "file", "changes",
 	"chat_context_get", "chat_context_set", "agent_ask", "agent_read", "agent_answer",
 	"pair_send", "pair_queue", "pair_cancel_queued", "pair_answer", "pair_stop", "pair_skills", "pair_tasks", "pair_stop_task"}
+
+// crewMachineHistoryOperation is the person's Mac reading a whole chat here, for the copy its Team keeps (#6791).
+const crewMachineHistoryOperation = "history"
+
+// crewMachineChatHistory is one of this machine's chats as saved: its messages only.
+func crewMachineChatHistory(ctx context.Context, user, project string, call crewChatCall) crewChatResult {
+	refused := func(status int, reason string) crewChatResult {
+		log.Printf("[CREW_PLACE] project=%s event=machine_call_refused operation=%s tab=%s reason=%q", project, call.Operation, call.Tab, reason)
+		return crewChatResult{ID: call.ID, Status: status, Body: json.RawMessage(`{"error":"This chat could not be read."}`)}
+	}
+	record, ok, err := defaultProductConversationRegistryStore().lookupEntry(ctx, user, crewProfileID, project+codeChatSideMarker+call.Tab)
+	if err != nil || !ok {
+		return refused(http.StatusNotFound, "chat_not_found")
+	}
+	raw, err := ReadChatHistoryConversation(user, record.SessionID, record.WorkspacePath)
+	if err != nil {
+		return refused(http.StatusNotFound, "history_unreadable")
+	}
+	var saved struct {
+		Session string            `json:"session_id"`
+		History []json.RawMessage `json:"conversation_history"`
+	}
+	if json.Unmarshal(raw, &saved) != nil || saved.Session != record.SessionID {
+		return refused(http.StatusConflict, "history_changed")
+	}
+	body, err := json.Marshal(saved)
+	if err != nil {
+		return refused(http.StatusInternalServerError, "history_unreadable")
+	}
+	return crewChatResult{ID: call.ID, Status: http.StatusOK, Body: body}
+}
 
 // crewMachineSharedKey carries the sharing this machine's Mac already checked (a *macSharedAgent).
 type crewMachineSharedKey struct{}

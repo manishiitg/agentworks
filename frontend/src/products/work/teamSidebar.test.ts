@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import api from '../../services/api'
 import { onlineAgentSideChats, teamSideChats } from './teamApi'
-vi.mock('../../services/api', () => ({ default: { get: vi.fn() }, getAuthToken: () => 'test', getDesktopApiBaseUrl: () => 'http://desktop', getLocalApiBaseUrl: () => 'http://local' }))
+vi.mock('../../services/api', () => ({ default: { get: vi.fn() }, getAuthToken: () => 'test', onAuthTokenChange: vi.fn(), getDesktopApiBaseUrl: () => 'http://desktop', getLocalApiBaseUrl: () => 'http://local' }))
 vi.mock('../../utils/desktopConnection', () => ({ getRawActiveWorkspaceId: () => 'local' }))
 vi.mock('../../stores/useConnectedWorkStore', () => ({ hasDesktopConnections: () => true, useConnectedWorkStore: {} }))
 vi.mock('../../utils/remoteSessions', async original => ({ ...await original<typeof import('../../utils/remoteSessions')>(), registerRemoteSession: vi.fn(), registerRemoteProject: vi.fn() }))

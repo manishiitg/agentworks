@@ -5,6 +5,7 @@ import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIden
 import { TeammateAsk } from './TeamAgentAsk'
 import { rankOwnAskAgents } from './TeammateChatIdentity'
 import { useAuthStore } from '../../stores/useAuthStore'
+import { openTeammateAgent } from './openTeammateAgent'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { AskToPairButton } from './PairButton'
 import { WorkContextChip } from './WorkContextChip'
@@ -228,6 +229,12 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
   // The status line above already says Working / Idle / Offline; repeat only a different detail (a wait) (#6242).
   const statusDetail = agent?.status_label && !['working', 'idle', 'offline'].includes(agent.status_label.trim().toLowerCase()) ? agent.status_label : ''
   const teammate = !selection.owner
+  // Its owner just shared the chat itself: this card becomes that chat (#6794).
+  const shared = teammate && selection.kind === 'app' && !!agent && !!reachable && !agent.chat_private_line
+    && ![agent.chat_share, reachable.chat_share].some(share => share === 'agent' || share === 'summaries')
+  const sharedKey = shared ? agent.watch_key || agent.key : ''
+  const sharedOwner = agent?.owner_id
+  useEffect(() => { if (sharedKey) openTeammateAgent(selection.projectId, sharedKey, sharedOwner) }, [selection.projectId, sharedKey, sharedOwner])
   const showAbout = hidden && (teammate || purpose || examples.length > 0 || workContext || statusDetail)
   const fork = teammate && agent?.can_fork ? <ForkTeammateAgent target={selection.target} agent={selection.agent.id} name={name} label="Fork" size="xs" /> : undefined
   const pair = teammate && selection.kind === 'app' && agent?.in_team && !agent?.can_pair_write

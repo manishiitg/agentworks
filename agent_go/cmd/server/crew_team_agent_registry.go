@@ -184,7 +184,9 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 			current.Agents[id] = record
 			// The row shows the saved purpose: a teammate's Mac often reports none for an agent shared from the Team
 			// tab, and without it the share card asks for setup again however often it is done.
-			a.ID, a.InTeam, a.Purpose, a.Address = id, record.InTeam, record.Purpose, crewTeamAgentBridgeAddress(record.OwnerID, id)
+			// An online project's agent shows its sharing from the project's own record, not this Team's copy (#6792).
+			shown := current.withProjectRecord(record)
+			a.ID, a.InTeam, a.Purpose, a.Address = id, shown.InTeam, shown.Purpose, crewTeamAgentBridgeAddress(record.OwnerID, id)
 			accepted = append(accepted, *a)
 		}
 		people[i].Agents = accepted

@@ -36,6 +36,10 @@ func (api *StreamingAPI) queueCrewOfflineAppTurn(user, session, workspace string
 	if user == "" || session == "" || workspace == "" {
 		return
 	}
+	queueCrewOfflineAppJob(user, session, func(ctx context.Context) error { return api.syncCrewOfflineAppTurn(ctx, user, session, workspace) })
+}
+
+func queueCrewOfflineAppJob(user, session string, run func(context.Context) error) {
 	key := user + "\x00" + session
 	crewOfflineAppJobs.Lock()
 	if current := crewOfflineAppJobs.pending[key]; current != nil {
@@ -51,7 +55,7 @@ func (api *StreamingAPI) queueCrewOfflineAppTurn(user, session, workspace string
 			// One catch-up may span many deltas; each delta has its own deadline (sendCrewOfflineAppDelta),
 			// so a long backlog is not cut off mid-upload (live: invalid_chunks at the 60-second mark).
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-			err := api.syncCrewOfflineAppTurn(ctx, user, session, workspace)
+			err := run(ctx)
 			cancel()
 			if err != nil {
 				log.Printf("[AGENT_OFFLINE_COPY] session=%s event=refused reason=source_sync_failed", session)
@@ -85,7 +89,36 @@ func (api *StreamingAPI) syncCrewOfflineAppProjectNow(ctx context.Context, user,
 			return err
 		}
 	}
+	// A machine that is off must not hold back this Mac's own chats: its failure is logged where it happens.
+	for _, machine := range api.crewMachineProjects(ctx, user, project) {
+		for _, chat := range machine.Chats {
+			_ = runCrewOfflineAppJob(ctx, user, chat.SessionID, func(ctx context.Context) error {
+				return api.syncCrewOfflineMachineChat(ctx, user, project, machine, chat)
+			})
+		}
+	}
 	return nil
+}
+
+// queueCrewOfflineMachineChats sends the machine chats that moved on since the last list to their Team copy.
+func (api *StreamingAPI) queueCrewOfflineMachineChats(user, project string, previous, next []crewMachineProject) {
+	seen := map[string]crewMachineChat{}
+	for _, machine := range previous {
+		for _, chat := range machine.Chats {
+			seen[machine.prefix()+chat.Tab] = chat
+		}
+	}
+	for _, machine := range next {
+		for _, chat := range machine.Chats {
+			old, known := seen[machine.prefix()+chat.Tab]
+			if chat.SessionID == "" || known && old.LastMessageAt == chat.LastMessageAt && old.SessionID == chat.SessionID {
+				continue
+			}
+			queueCrewOfflineAppJob(user, chat.SessionID, func(ctx context.Context) error {
+				return api.syncCrewOfflineMachineChat(ctx, user, project, machine, chat)
+			})
+		}
+	}
 }
 
 // crewOfflineAppProjectJobs coalesces Team record changes per Mac Crew: one project sync at a time, plus one more if
@@ -139,6 +172,13 @@ func (api *StreamingAPI) queueCrewOfflineAppProject(user, project string) {
 }
 
 func (api *StreamingAPI) syncCrewOfflineAppNow(ctx context.Context, user, session, workspace string) error {
+	return runCrewOfflineAppJob(ctx, user, session, func(ctx context.Context) error { return api.syncCrewOfflineAppTurn(ctx, user, session, workspace) })
+}
+
+func runCrewOfflineAppJob(ctx context.Context, user, session string, run func(context.Context) error) error {
+	if session == "" {
+		return nil
+	}
 	key := user + "\x00" + session
 	job := &crewOfflineAppJob{}
 	for {
@@ -155,39 +195,26 @@ func (api *StreamingAPI) syncCrewOfflineAppNow(ctx context.Context, user, sessio
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
-	err := api.syncCrewOfflineAppTurn(ctx, user, session, workspace)
+	err := run(ctx)
 	crewOfflineAppJobs.Lock()
 	again := job.again
 	delete(crewOfflineAppJobs.pending, key)
 	crewOfflineAppJobs.Unlock()
 	if again {
-		api.queueCrewOfflineAppTurn(user, session, workspace)
+		queueCrewOfflineAppJob(user, session, run)
 	}
 	return err
 }
 
-func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, session, workspace string) (retErr error) {
+func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, session, workspace string) error {
 	claims := &UserClaims{UserID: user, Username: user}
 	ctx = context.WithValue(ctx, UserContextKey, claims)
 	if !IsLocalMode() {
 		return api.syncCrewOfflineServerTurn(ctx, user, session, workspace)
 	}
-	stage := "source_registry"
-	defer func() {
-		if retErr != nil {
-			status := 0
-			var remote *crewRemoteHTTPError
-			if errors.As(retErr, &remote) {
-				status = remote.Status
-			}
-			// No raw error text: remote bodies, transcript/parser errors and
-			// OS paths may hold private content. Stage/status/reason are enough to
-			// locate the failing boundary without logging that content.
-			log.Printf("[AGENT_OFFLINE_COPY] session=%s event=source_sync_failed stage=%s status=%d reason=%s error_type=%T retry=next_finished_turn", session, stage, status, crewOfflineErrorReason(retErr), retErr)
-		}
-	}()
 	records, err := defaultProductConversationRegistryStore().crewWorkspaceChats(ctx, user, workspace)
 	if err != nil {
+		logCrewOfflineSyncFailed(session, "source_registry", err)
 		return err
 	}
 	var record ProductConversationRecord
@@ -203,7 +230,98 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 		return nil
 	}
 	project := crewResourceProjectID(record.ConversationKey)
-	stage = "source_pair"
+	tab := strings.TrimPrefix(record.ConversationKey, project+codeChatSideMarker)
+	if record.ConversationKey == project || record.ConversationKey == crewOwnerDefaultAgentKey(project) {
+		tab = macDefaultTab
+	}
+	return sendCrewOfflineMacCopy(ctx, user, crewOfflineMacSource{project: project, tab: tab, record: record,
+		stamp: func() string {
+			stamp, _ := StatChatHistoryConversation(user, session, workspace)
+			return stamp
+		},
+		history: func() ([]json.RawMessage, error) {
+			raw, err := ReadChatHistoryConversation(user, session, workspace)
+			if err != nil {
+				return nil, err
+			}
+			return crewOfflineSavedHistory(raw, user, session)
+		}})
+}
+
+// syncCrewOfflineMachineChat does the same for a chat on a linked machine (#6791): only this Mac holds both the Team
+// connection and the machine's, so it reads the chat there when the Team wants a copy of it.
+func (api *StreamingAPI) syncCrewOfflineMachineChat(ctx context.Context, user, project string, machine crewMachineProject, chat crewMachineChat) error {
+	if chat.SessionID == "" {
+		return nil
+	}
+	ctx = context.WithValue(ctx, UserContextKey, &UserClaims{UserID: user, Username: user})
+	roots, found, err := crewStorageRoots(crewProjectRootByID(project))
+	if err != nil || !found {
+		err = fmt.Errorf("source project ownership changed")
+		logCrewOfflineSyncFailed(chat.SessionID, "source_roots", err)
+		return err
+	}
+	tab := machine.prefix() + chat.Tab
+	source := crewOfflineMacSource{project: project, tab: tab, machine: true,
+		record: ProductConversationRecord{ProfileID: crewProfileID, ConversationKey: project + codeChatSideMarker + tab, ConversationID: chat.ConversationID, SessionID: chat.SessionID, WorkspacePath: roots.Virtual},
+		stamp: func() string {
+			if chat.LastMessageAt == "" {
+				return ""
+			}
+			return "machine:" + chat.LastMessageAt
+		},
+		history: func() ([]json.RawMessage, error) {
+			result := api.callCrewMachine(ctx, user, project, "", machine, chat, crewChatCall{Operation: crewMachineHistoryOperation})
+			if result.Status != http.StatusOK {
+				return nil, &crewRemoteHTTPError{Status: result.Status, Message: "the machine did not send the chat"}
+			}
+			return crewOfflineSavedHistory(result.Body, "", chat.SessionID)
+		}}
+	return sendCrewOfflineMacCopy(ctx, user, source)
+}
+
+// crewOfflineSavedHistory is a saved chat's messages; user "" is a chat on a machine, which has its own accounts.
+func crewOfflineSavedHistory(raw []byte, user, session string) ([]json.RawMessage, error) {
+	var saved struct {
+		UserID  string            `json:"user_id"`
+		Session string            `json:"session_id"`
+		History []json.RawMessage `json:"conversation_history"`
+	}
+	if json.Unmarshal(raw, &saved) != nil || user != "" && saved.UserID != user || saved.Session != session {
+		return nil, fmt.Errorf("source history owner changed")
+	}
+	return saved.History, nil
+}
+
+// No raw error text: remote bodies, transcript/parser errors and
+// OS paths may hold private content. Stage/status/reason are enough to
+// locate the failing boundary without logging that content.
+func logCrewOfflineSyncFailed(session, stage string, err error) {
+	status := 0
+	var remote *crewRemoteHTTPError
+	if errors.As(err, &remote) {
+		status = remote.Status
+	}
+	log.Printf("[AGENT_OFFLINE_COPY] session=%s event=source_sync_failed stage=%s status=%d reason=%s error_type=%T retry=next_finished_turn", session, stage, status, crewOfflineErrorReason(err), err)
+}
+
+// crewOfflineMacSource is one chat this Mac copies to the Team: its own, or one on a linked machine.
+type crewOfflineMacSource struct {
+	project, tab string
+	record       ProductConversationRecord
+	stamp        func() string // changes when the chat does; "" when unknown
+	history      func() ([]json.RawMessage, error)
+	machine      bool
+}
+
+func sendCrewOfflineMacCopy(ctx context.Context, user string, source crewOfflineMacSource) (retErr error) {
+	project, record, session := source.project, source.record, source.record.SessionID
+	stage := "source_pair"
+	defer func() {
+		if retErr != nil {
+			logCrewOfflineSyncFailed(session, stage, retErr)
+		}
+	}()
 	pair, err := crewroot.ReadSync(project)
 	if err != nil {
 		return err
@@ -216,10 +334,6 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 	if err != nil {
 		return err
 	}
-	tab := strings.TrimPrefix(record.ConversationKey, project+codeChatSideMarker)
-	if record.ConversationKey == project || record.ConversationKey == crewOwnerDefaultAgentKey(project) {
-		tab = macDefaultTab
-	}
 	binding := crewOfflineBinding{Provider: "agentworks", Session: record.SessionID, Attachment: record.ConversationID}
 	var status struct {
 		crewOfflineCursor
@@ -230,7 +344,7 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 	reset := crewOfflineRewindPending(record)
 	base := "/api/crew-teams/" + url.PathEscape(pair.PeerProjectID)
 	stage = "remote_status"
-	if err = crewTeamRemoteJSON(ctx, user, connection, http.MethodPost, base+"/offline-copy-status", map[string]any{"provider": binding.Provider, "session": binding.Session, "attachment": binding.Attachment, "source_tab": tab, "reset": reset}, &status); err != nil {
+	if err = crewTeamRemoteJSON(ctx, user, connection, http.MethodPost, base+"/offline-copy-status", map[string]any{"provider": binding.Provider, "session": binding.Session, "attachment": binding.Attachment, "source_tab": source.tab, "reset": reset}, &status); err != nil {
 		return err
 	}
 	if reset && status.Wanted && status.Reset {
@@ -246,7 +360,7 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 		return fmt.Errorf("source agent unavailable")
 	}
 	stage = "source_roots"
-	roots, found, err := crewStorageRoots(workspace)
+	roots, found, err := crewStorageRoots(record.WorkspacePath)
 	if err != nil || !found || roots.Owner != user {
 		return fmt.Errorf("source project ownership changed")
 	}
@@ -260,20 +374,11 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 		if rawLoaded {
 			return cachedRaw, nil
 		}
-		raw, rErr := ReadChatHistoryConversation(user, session, workspace)
+		saved, rErr := source.history()
 		if rErr != nil {
 			return nil, rErr
 		}
-		var saved struct {
-			UserID  string            `json:"user_id"`
-			Session string            `json:"session_id"`
-			History []json.RawMessage `json:"conversation_history"`
-		}
-		if json.Unmarshal(raw, &saved) != nil || saved.UserID != user || saved.Session != session {
-			return nil, fmt.Errorf("source history owner changed")
-		}
-		cachedRaw = saved.History
-		rawLoaded = true
+		cachedRaw, rawLoaded = saved, true
 		return cachedRaw, nil
 	}
 	loadHistory := func() ([]llmtypes.MessageContent, error) {
@@ -296,11 +401,11 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 		historyLoaded = true
 		return cachedHistory, nil
 	}
-	sourceStamp, hasStamp := StatChatHistoryConversation(user, session, workspace)
+	sourceStamp := source.stamp()
 	stage = "portable_journal"
 	var path string
 	var unchanged bool
-	if !reset && hasStamp {
+	if !reset && sourceStamp != "" {
 		path, unchanged, err = crewOfflineAppJournalIfUnchanged(roots, record, sourceStamp)
 		if err != nil {
 			return err
@@ -369,6 +474,9 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 		}
 	}
 	log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=synced revision=%d offset=%d unchanged=%t", pair.PeerProjectID, status.Agent, session, cursor.Revision, cursor.Offset, unchanged)
+	if source.machine {
+		return nil // answers given to the copy are not brought back to a machine's chat
+	}
 	stage = "handback"
 	return syncCrewOfflineAppReturnsLazy(ctx, user, connection, route, record, loadHistory)
 }

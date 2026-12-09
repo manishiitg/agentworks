@@ -812,6 +812,7 @@ export function onMacRemoteControl(workspace = getRawActiveWorkspaceId()): boole
  * that run on the server, read and written through this Mac's sign-in (utils/remoteSessions.ts). Only projects the
  * person owns; its default agent there is just one of its agents, never this project's. Empty outside the Mac app's own Crew. */
 const onlineProjectsSeen = new Map<string, { at: number; projects: TeamOnlineProject[] }>()
+let onlineProjectsForgotten = 0
 export async function onlineAgentSideChats(profileId: string, projectId: string, workspace = getRawActiveWorkspaceId()): Promise<AgentProfileSideChat[]> {
   // A phone on this Mac's Remote Control lists them too, through the Mac (owner, 9 Dec, #6758).
   if (!teammateAgentsListed(workspace) && !onMacRemoteControl(workspace)) return []
@@ -824,6 +825,7 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
   if (stoppedOnlineProjects.has(seenKey)) return []
   let seen = onlineProjectsSeen.get(seenKey)
   if (!seen || Date.now() - seen.at > 60_000) {
+    const forgotten = onlineProjectsForgotten
     // The server knows the Team by its server copy (binding.peer), not by this Mac project.
     const reply = await fetch(`${base}/api/crew-teams/${encodeURIComponent(binding.peer)}/tab`, { headers })
     if (!isChatIdentityCurrent(identity)) return []
@@ -841,7 +843,8 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
     }
     const view = await reply.json() as TeamTabView
     seen = { at: Date.now(), projects: (view?.online_projects || []).filter(item => !!item.project_id) }
-    onlineProjectsSeen.set(seenKey, seen)
+    // An answer asked for before a project was made must not hide that project for a minute (#6795).
+    if (forgotten === onlineProjectsForgotten) onlineProjectsSeen.set(seenKey, seen)
   }
   const out: AgentProfileSideChat[] = []
   for (const online of seen.projects) {
@@ -877,6 +880,7 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
 }
 /** Forget the online projects read for a Mac project, so the next list reads them again (after New agent online). */
 export function forgetOnlineProjects(projectId: string) {
+  onlineProjectsForgotten++
   const suffix = `:${projectId}`
   for (const key of Array.from(onlineProjectsSeen.keys())) {
     if (key === projectId || key.endsWith(suffix)) onlineProjectsSeen.delete(key)
@@ -905,7 +909,8 @@ export async function teamSideChats(profileId: string, projectId: string, worksp
   }
   teamSideChatsRefusedUntil.delete(backoffKey)
   const rows = await response.json() as AgentProfileSideChat[]
-  return (rows || []).filter(row => row.can_write === false && !row.on_your_mac && row.tab_owner_id && row.session_id && row.conversation_key.includes(':chat:')).map(row => {
+  // A key with ":team:" already is a teammate's online chat, listed by onlineAgentSideChats here (#6793).
+  return (rows || []).filter(row => row.can_write === false && !row.on_your_mac && row.tab_owner_id && row.session_id && row.conversation_key.includes(':chat:') && !row.conversation_key.includes(':team:')).map(row => {
     registerRemoteSession(row.session_id, binding.connection)
     return { ...row, conversation_key: `${projectId}:team:${row.conversation_key}`, chat_location: undefined, agent_id: undefined }
   })
