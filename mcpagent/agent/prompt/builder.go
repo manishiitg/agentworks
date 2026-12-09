@@ -14,7 +14,7 @@ func GetCodeExecutionInstructions() string {
 
 // BuildSystemPromptWithoutTools builds the system prompt without including tool descriptions
 // This is useful when tools are passed via llmtypes.WithTools() to avoid prompt length issues
-func BuildSystemPromptWithoutTools(useCodeExecutionMode bool, enableParallelToolExecution bool) string {
+func BuildSystemPromptWithoutTools(useCodeExecutionMode bool) string {
 
 	// Date-only context remains stable between turns; a ticking system prompt
 	// forces native CLI sessions to relaunch on every message.
@@ -57,20 +57,11 @@ func BuildSystemPromptWithoutTools(useCodeExecutionMode bool, enableParallelTool
 ` + codeExecutionInstructions + `
 </code_usage>`
 	} else {
-		var parallelToolHint string
-		if enableParallelToolExecution {
-			parallelToolHint = `
-
-**Parallel Execution:**
-- You can call multiple tools in a single response — they will execute concurrently
-- Use this to speed up independent operations (e.g., reading multiple files, querying multiple APIs)
-- Only parallelize independent calls — if one tool's output is needed as input for another, call them sequentially`
-		}
 		toolUsageSection = `<tool_usage>
 **Guidelines:**
 - Use tools when they can help answer the question
 - Use tool discovery for detailed API contracts when relevant
-- Provide clear responses based on tool results` + parallelToolHint + `
+- Provide clear responses based on tool results
 
 **Best Practices:**
 - Use virtual tools to access detailed knowledge when relevant

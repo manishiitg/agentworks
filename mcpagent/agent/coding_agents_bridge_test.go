@@ -1219,18 +1219,6 @@ func TestStableBridgeSlotRebindsMainWithoutChangingChildScope(t *testing.T) {
 	}
 }
 
-func TestIsVirtualToolIncludesSearchTools(t *testing.T) {
-	if !isVirtualTool("search_tools") {
-		t.Fatal("expected search_tools to be recognized as a virtual tool")
-	}
-	if !isVirtualTool("get_api_spec") {
-		t.Fatal("expected get_api_spec to be recognized as a virtual tool")
-	}
-	if isVirtualTool("execute_shell_command") {
-		t.Fatal("custom tool must not be classified as virtual")
-	}
-}
-
 func TestBuildBridgeMCPConfigPreservesLiveReadyFileUntilCloseSession(t *testing.T) {
 	t.Setenv("MCP_BRIDGE_BINARY", "/usr/local/bin/mcpbridge")
 	t.Setenv("MCP_API_URL", "http://localhost:8080")

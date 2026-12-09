@@ -32,7 +32,10 @@ func TestRuntimeHTTPSkillLifecycle(t *testing.T) {
 			}
 			if want {
 				prompt := a.instructions()
-				if !strings.Contains(prompt, "product policy") || !strings.Contains(prompt, runtimeHTTPSkillName) || strings.Contains(prompt, "--fail-with-body") {
+				// Only the shell routing names the skill in the prompt; without a shell, coding
+				// CLIs find it through their native skill projection (the in-prompt skills
+				// listing is Agy-only since API-model agents were removed, #6700).
+				if !strings.Contains(prompt, "product policy") || (tc.shell && !strings.Contains(prompt, runtimeHTTPSkillName)) || strings.Contains(prompt, "--fail-with-body") {
 					t.Fatal("prompt must preserve policy and route to the skill without inlining its curl tutorial")
 				}
 				if strings.Contains(prompt, "<available_tools>") || strings.Contains(prompt, "read_fact") {

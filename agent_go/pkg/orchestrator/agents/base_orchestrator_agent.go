@@ -103,7 +103,6 @@ func (boa *BaseOrchestratorAgent) Initialize(ctx context.Context) error {
 		boa.config.LLMConfig.Primary.Provider,
 		boa.logger,
 		false,                                  // cacheOnly - not used in orchestrator agents
-		boa.config.EnableParallelToolExecution, // Parallel tool execution
 		&boa.config.LLMConfig,                  // Pass LLMConfig
 		boa.config.APIKeys,                     // Pass API keys
 		boa.config.MCPSessionID,                // MCP session ID for connection sharing

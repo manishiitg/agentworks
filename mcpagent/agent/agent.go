@@ -336,19 +336,6 @@ func withToolChoice(toolChoice string) agentOption {
 	}
 }
 
-// withParallelToolExecution enables concurrent execution of multiple tool calls.
-//
-// When the LLM returns multiple tool calls in a single response, they will be
-// executed concurrently using goroutines (fork-join pattern). Results are collected
-// in deterministic order matching the original tool call order.
-//
-// Default: false (Sequential execution)
-func withParallelToolExecution(enabled bool) agentOption {
-	return func(a *Agent) {
-		a.enableParallelToolExecution = enabled
-	}
-}
-
 // withToolTimeout sets a global timeout for tool execution.
 //
 // If a tool takes longer than this duration, it will be cancelled.
@@ -916,7 +903,6 @@ type Agent struct {
 	// tool calls execute concurrently using goroutines (fork-join pattern).
 	// Results are collected in deterministic order matching the original tool call order.
 	// When disabled (default): tool calls execute sequentially as before.
-	enableParallelToolExecution bool
 
 	// Mutex for concurrent access to Clients map during parallel tool execution
 	// Used by broken pipe recovery to safely read/write the Clients map
@@ -1870,7 +1856,7 @@ func newAgent(ctx context.Context, llm llmtypes.Model, configPath string, option
 	// Build default instructions for the configured tool surface.
 	// Code execution discovers authorized tools on demand; no catalog is embedded.
 	if !ag.hasCustomSystemPrompt {
-		ag.systemPrompt = prompt.BuildSystemPromptWithoutTools(ag.useCodeExecutionMode, ag.enableParallelToolExecution)
+		ag.systemPrompt = prompt.BuildSystemPromptWithoutTools(ag.useCodeExecutionMode)
 	}
 
 	// Initialize the filtered-tool set used by the outgoing LLM call.

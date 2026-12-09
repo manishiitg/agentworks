@@ -27,12 +27,8 @@ import (
 	"github.com/manishiitg/mcpagent/llm"
 	loggerv2 "github.com/manishiitg/mcpagent/logger/v2"
 	"github.com/manishiitg/mcpagent/mcpcache"
-	"github.com/manishiitg/mcpagent/mcpclient"
 	"github.com/manishiitg/mcpagent/observability"
 	"github.com/manishiitg/mcpagent/toolerr"
-	"github.com/manishiitg/mcpagent/toolguard"
-
-	"github.com/mark3labs/mcp-go/mcp"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/codexcli"
@@ -60,30 +56,6 @@ const (
 func getLogger(a *Agent) loggerv2.Logger {
 	// Agent logger is guaranteed to be non-nil in the new architecture
 	return a.logger
-}
-
-// mappedMCPClient returns only the client owned by the server mapped to toolName.
-func (a *Agent) mappedMCPClient(toolName string) (mcpclient.ClientInterface, string, bool) {
-	if a.toolToServer == nil {
-		return nil, "", false
-	}
-
-	serverName, mapped := a.toolToServer[toolName]
-	if !mapped || serverName == "" || serverName == "custom" {
-		return nil, serverName, mapped
-	}
-
-	a.clientsMu.RLock()
-	client := a.clients[serverName]
-	a.clientsMu.RUnlock()
-	return client, serverName, true
-}
-
-func requireFunctionCall(tc llmtypes.ToolCall) (*llmtypes.FunctionCall, error) {
-	if tc.FunctionCall == nil {
-		return nil, fmt.Errorf("invalid tool call: nil function call")
-	}
-	return tc.FunctionCall, nil
 }
 
 func injectSteerMessages(ctx context.Context, a *Agent, messages []llmtypes.MessageContent, steerMsgs []queuedSteer, turn int, logMessage string) []llmtypes.MessageContent {
@@ -184,23 +156,6 @@ func finalAssistantTextFromCodingTrail(messages []llmtypes.MessageContent) strin
 	return ""
 }
 
-// isVirtualTool checks if a tool name is a virtual tool
-func isVirtualTool(toolName string) bool {
-	// Check hardcoded virtual tools (includes all possible virtual tools)
-	virtualTools := []string{
-		"get_api_spec", // Code execution mode tool
-		"search_tools", // Code execution mode discovery tool
-	}
-	for _, vt := range virtualTools {
-		if vt == toolName {
-			return true
-		}
-	}
-
-	// Check if it's a custom tool (this will be checked in the calling function)
-	return false
-}
-
 // getToolExecutionTimeout returns the tool execution timeout duration.
 // A return value <= 0 means no agent-level tool timeout.
 func getToolExecutionTimeout(a *Agent) time.Duration {
@@ -221,129 +176,6 @@ func getToolExecutionTimeout(a *Agent) time.Duration {
 	}
 
 	return timeout
-}
-
-// callToolWithTimeoutWrapper wraps MCP client CallTool with explicit timeout monitoring.
-// This ensures timeouts work even if the underlying library doesn't properly respect context cancellation.
-// The wrapper runs the call in a goroutine and monitors the context deadline explicitly.
-func callToolWithTimeoutWrapper(
-	ctx context.Context,
-	client mcpclient.ClientInterface,
-	toolName string,
-	args map[string]interface{},
-	logger loggerv2.Logger,
-	serverName string,
-) (*mcp.CallToolResult, error) {
-	// Get deadline from context
-	deadline, hasDeadline := ctx.Deadline()
-	if !hasDeadline {
-		// No deadline, just call directly
-		return client.CallTool(ctx, toolName, args)
-	}
-
-	// Calculate remaining time
-	remaining := time.Until(deadline)
-	if remaining <= 0 {
-		return nil, context.DeadlineExceeded
-	}
-
-	// Create result channels
-	type result struct {
-		res *mcp.CallToolResult
-		err error
-	}
-	resultChan := make(chan result, 1)
-
-	// Start the call in a goroutine with proper cleanup to prevent leaks
-	// Use nested goroutine pattern to ensure this wrapper goroutine exits
-	// even if client.CallTool blocks indefinitely and doesn't respect context cancellation
-	go func() {
-		// Create a done channel to signal when the actual call completes
-		callDone := make(chan struct{})
-		var res *mcp.CallToolResult
-		var err error
-
-		// Run the actual call in an inner goroutine
-		go func() {
-			defer close(callDone)
-			res, err = client.CallTool(ctx, toolName, args)
-		}()
-
-		// Wait for either completion or context cancellation
-		select {
-		case <-callDone:
-			// Call completed - try to send result (non-blocking if context expired)
-			select {
-			case resultChan <- result{res: res, err: err}:
-				// Successfully sent result
-			case <-ctx.Done():
-				// Context expired while trying to send - exit without blocking
-				// This prevents goroutine leak if function already returned
-				return
-			}
-		case <-ctx.Done():
-			// Context expired before call completed - exit immediately
-			// Note: The inner client.CallTool goroutine may still be running,
-			// but at least this wrapper goroutine exits cleanly
-			return
-		}
-	}()
-
-	startTime := time.Now()
-
-	// Set up periodic progress logging for long-running calls (every 30 seconds)
-	// Use time.AfterFunc instead of ticker for better efficiency - only schedules timers when needed
-	// The context deadline will handle timeout automatically via ctx.Done()
-	done := make(chan struct{})
-	var nextLogTimer *time.Timer
-	var scheduleNextLog func()
-
-	scheduleNextLog = func() {
-		nextLogTimer = time.AfterFunc(30*time.Second, func() {
-			select {
-			case <-done:
-				// Call already completed, don't log or reschedule
-				return
-			default:
-				// Still waiting, log progress and reschedule
-				elapsed := time.Since(startTime)
-				remaining := time.Until(deadline)
-				logger.Debug("🔧 [TOOL_CALL] Still waiting for tool response",
-					loggerv2.String("tool_name", toolName),
-					loggerv2.String("server_name", serverName),
-					loggerv2.String("elapsed", elapsed.String()),
-					loggerv2.String("remaining", remaining.String()))
-				// Reschedule next log if still waiting
-				scheduleNextLog()
-			}
-		})
-	}
-
-	// Schedule the first progress log
-	scheduleNextLog()
-	defer func() {
-		close(done)
-		if nextLogTimer != nil {
-			nextLogTimer.Stop()
-		}
-	}()
-
-	for {
-		select {
-		case res := <-resultChan:
-			// Call completed
-			return res.res, res.err
-
-		case <-ctx.Done():
-			// Context cancelled or timed out
-			logger.Warn("🔧 [TOOL_TIMEOUT] Context cancelled/timed out while waiting for tool call",
-				loggerv2.String("tool_name", toolName),
-				loggerv2.String("server_name", serverName),
-				loggerv2.String("elapsed", time.Since(startTime).String()),
-				loggerv2.Error(ctx.Err()))
-			return nil, ctx.Err()
-		}
-	}
 }
 
 // ensureSystemPrompt ensures that the system prompt is included in the messages
@@ -606,9 +438,6 @@ func askWithHistory(a *Agent, ctx context.Context, messages []llmtypes.MessageCo
 	systemPromptEvent := events.NewSystemPromptEventWithTokens(effectivePrompt, 0, 0)
 	a.emitTypedEvent(ctx, systemPromptEvent)
 
-	// Loop detection: track recent tool calls and responses to detect infinite loops
-	loopDetector := NewToolLoopDetector(DefaultLoopDetectionThreshold)
-
 	var lastResponse string
 	for turn := 0; ; turn++ {
 		if a.maxTurns > 0 && turn >= a.maxTurns {
@@ -861,804 +690,118 @@ func askWithHistory(a *Agent, ctx context.Context, messages []llmtypes.MessageCo
 		// Token usage is already included in the LLMGenerationEndEvent above
 
 		if len(choice.ToolCalls) > 0 {
-
-			// 🔧 FIX: Separate text content and tool calls into different messages
-			// Gemini API has issues when a model message contains both TextContent and ToolCall parts.
-			// We create separate messages to avoid this issue.
-
-			// 1. If there's text content, append it as a separate AI message
-			if choice.Content != "" {
-				messages = append(messages, llmtypes.MessageContent{
-					Role:  llmtypes.ChatMessageTypeAI,
-					Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: choice.Content}},
-				})
-			}
-
-			// 2. Append tool calls as a separate AI message (without text)
-			// Include read_image in tool call message so LLM knows it called the tool
-			toolCallParts := make([]llmtypes.ContentPart, 0, len(choice.ToolCalls))
-			for _, tc := range choice.ToolCalls {
-				if tc.FunctionCall != nil {
-					toolCallParts = append(toolCallParts, tc)
-				}
-			}
-			// Add tool call message if there are any tool calls
-			if len(toolCallParts) > 0 {
-				messages = append(messages, llmtypes.MessageContent{
-					Role:  llmtypes.ChatMessageTypeAI,
-					Parts: toolCallParts,
-				})
-			}
-
-			// 2. For each tool call, execute and append the tool result as a new message
-			// Use parallel execution when enabled and there are multiple tool calls
-			toolDispatchMode := "sequential"
-			if a.enableParallelToolExecution && len(choice.ToolCalls) > 1 {
-				toolDispatchMode = "parallel"
-			}
-			v2Logger.Info(fmt.Sprintf("⏱️  TOOL DISPATCH START - Time: %s, Count: %d, Mode: %s, Turn: %d",
-				time.Now().Format(time.RFC3339), len(choice.ToolCalls), toolDispatchMode, turn+1))
-			if a.enableParallelToolExecution && len(choice.ToolCalls) > 1 {
-				var parallelErr error
-				messages, parallelErr = executeToolCallsParallel(ctx, a, choice.ToolCalls, messages, turn, traceID, conversationStartTime, lastUserMessage, loopDetector, agentCtx)
-				if parallelErr != nil {
-					return "", messages, parallelErr
-				}
-				// Drain and inject any pending steer messages from the user
-				if steerMsgs := a.drainSteerMessages(); len(steerMsgs) > 0 {
-					messages = injectSteerMessages(ctx, a, messages, steerMsgs, turn, "Injected steer message after parallel tool execution")
-				}
-				// After parallel execution, continue to next turn
-				continue
-			}
-
-			// Sequential execution (default path, or single tool call)
-			for i, tc := range choice.ToolCalls {
-				functionCall, err := requireFunctionCall(tc)
-				if err != nil {
-					v2Logger.Warn("Tool call has nil FunctionCall", loggerv2.Int("tool_call_index", i+1))
-					v2Logger.Error("AskWithHistory Early return: invalid tool call: nil function call", nil)
-
-					conversationErrorEvent := events.NewConversationErrorEvent(lastUserMessage, "invalid tool call: nil function call", turn+1, "invalid_tool_call", time.Since(conversationStartTime))
-					a.emitTypedEvent(ctx, conversationErrorEvent)
-
-					return "", messages, err
-				}
-
-				// Determine server name for tool call events
-				serverName := a.toolToServer[functionCall.Name]
-				if isVirtualTool(functionCall.Name) {
-					// For get_api_spec, extract the actual server_name from arguments
-					// so error events show the correct server, making debugging easier.
-					if functionCall.Name == "get_api_spec" && functionCall.Arguments != "" {
-						var args map[string]interface{}
-						if err := json.Unmarshal([]byte(functionCall.Arguments), &args); err == nil {
-							if srvName, ok := args["server_name"].(string); ok && srvName != "" {
-								serverName = srvName
-							} else {
-								serverName = "virtual-tools"
-							}
-						} else {
-							serverName = "virtual-tools"
-						}
-					} else {
-						serverName = "virtual-tools"
-					}
-				}
-
-				// Emit tool call start event using typed event data with correlation
-				toolStartEvent := events.NewToolCallStartEventWithCorrelation(turn+1, functionCall.Name, events.ToolParams{
-					Arguments: functionCall.Arguments,
-				}, serverName, traceID, traceID) // Using traceID for both traceID and parentID correlation
-				toolStartEvent.ToolCallID = tc.ID
-
-				a.emitTypedEvent(ctx, toolStartEvent)
-
-				// 🔧 ENHANCED: Check for empty tool name and provide feedback to LLM for self-correction
-				if tc.FunctionCall.Name == "" {
-					v2Logger.Error("AskWithHistory: Empty tool name detected in tool call", nil,
-						loggerv2.Int("turn", turn+1),
-						loggerv2.String("arguments", toolerr.TruncateArgsForLog(tc.FunctionCall.Arguments)))
-
-					// Generate feedback message for empty tool name
-					feedbackMessage := generateEmptyToolNameFeedback(tc.FunctionCall.Arguments)
-
-					// Emit tool call error event for observability (after tool start event)
-					v2Logger.Error(toolerr.Marker+" empty tool name", nil,
-						loggerv2.String("layer", "agent_tool_loop"),
-						loggerv2.String("session_id", a.sessionID))
-					toolNameErrorEvent := events.NewToolCallErrorEvent(turn+1, "", "empty tool name", "", time.Since(conversationStartTime))
-					toolNameErrorEvent.ToolCallID = tc.ID
-					a.emitTypedEvent(ctx, toolNameErrorEvent)
-
-					// Add feedback to conversation so LLM can correct itself
-					toolName := ""
-					if tc.FunctionCall != nil {
-						toolName = tc.FunctionCall.Name
-					}
-					messages = append(messages, llmtypes.MessageContent{
-						Role:  llmtypes.ChatMessageTypeTool,
-						Parts: []llmtypes.ContentPart{llmtypes.ToolCallResponse{ToolCallID: tc.ID, Name: toolName, Content: feedbackMessage, IsError: true}},
-					})
-
-					continue
-				}
-				args, err := mcpclient.ParseToolArguments(tc.FunctionCall.Arguments)
-				if err != nil {
-					v2Logger.Error("AskWithHistory Tool args parsing error", err)
-
-					// 🔧 ENHANCED: Instead of failing, provide feedback to LLM for self-correction
-					feedbackMessage := generateToolArgsParsingFeedback(tc.FunctionCall.Name, tc.FunctionCall.Arguments, err)
-
-					// Emit tool call error event for observability
-					v2Logger.Error(toolerr.Marker+" tool args parse failed", err,
-						loggerv2.String("layer", "agent_tool_loop"),
-						loggerv2.String("tool", tc.FunctionCall.Name),
-						loggerv2.String("session_id", a.sessionID),
-						loggerv2.String("args", toolerr.TruncateArgsForLog(tc.FunctionCall.Arguments)))
-					toolArgsParsingErrorEvent := events.NewToolCallErrorEvent(turn+1, tc.FunctionCall.Name, fmt.Sprintf("parse tool args: %v", err), "", time.Since(conversationStartTime))
-					toolArgsParsingErrorEvent.ToolCallID = tc.ID
-					a.emitTypedEvent(ctx, toolArgsParsingErrorEvent)
-
-					// Add feedback to conversation so LLM can correct itself
-					messages = append(messages, llmtypes.MessageContent{
-						Role:  llmtypes.ChatMessageTypeTool,
-						Parts: []llmtypes.ContentPart{llmtypes.ToolCallResponse{ToolCallID: tc.ID, Name: tc.FunctionCall.Name, Content: feedbackMessage, IsError: true}},
-					})
-
-					continue
-				}
-
-				// Direct tools do not need MCP clients. Resolve them from the same
-				// canonical record later used for timeout and execution.
-				directTool, isCustomTool := a.lookupDirectTool(tc.FunctionCall.Name)
-				v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_LOOKUP] Tool '%s' direct=%v (canonical registry has %d direct tools)", tc.FunctionCall.Name, isCustomTool, len(a.directToolSnapshot())))
-
-				// Check if it's a virtual tool
-				isVirtual := isVirtualTool(tc.FunctionCall.Name)
-				if isVirtual {
-					v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_LOOKUP] Tool '%s' identified as virtual tool", tc.FunctionCall.Name))
-				}
-
-				var client mcpclient.ClientInterface
-				mappedServerName := ""
-				hasMappedServer := false
-				if a.toolToServer != nil {
-					if mapped, ok := a.toolToServer[tc.FunctionCall.Name]; ok {
-						v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_LOOKUP] Tool '%s' mapped to server '%s' in toolToServer", tc.FunctionCall.Name, mapped))
-						if mapped == "custom" {
-							// Compatibility projection only. Direct-tool identity comes
-							// from the canonical registry above.
-							v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_LOOKUP] Tool '%s' has the custom routing marker; canonical direct=%v", tc.FunctionCall.Name, isCustomTool))
-						} else {
-							client, mappedServerName, hasMappedServer = a.mappedMCPClient(tc.FunctionCall.Name)
-							if client != nil {
-								v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_LOOKUP] Found client for tool '%s' from server '%s'", tc.FunctionCall.Name, mapped))
-							} else {
-								v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_LOOKUP] Server '%s' mapped for tool '%s' but no client found in Clients map", mapped, tc.FunctionCall.Name))
-							}
-						}
-					} else {
-						v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_LOOKUP] Tool '%s' not found in toolToServer mapping (map has %d entries)", tc.FunctionCall.Name, len(a.toolToServer)))
-					}
-				} else {
-					v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_LOOKUP] toolToServer map is nil for tool '%s'", tc.FunctionCall.Name))
-				}
-
-				// Only check for client errors for non-custom tools and non-virtual tools
-				if !isCustomTool && !isVirtual && client == nil {
-					v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_LOOKUP] Tool '%s' requires client but none found (isCustomTool=%v, isVirtual=%v, client=nil)", tc.FunctionCall.Name, isCustomTool, isVirtual))
-					v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_LOOKUP] Attempting on-demand connection for tool '%s'", tc.FunctionCall.Name))
-
-					// Create a connection on demand for the mapped server even when other
-					// servers already have active clients.
-					if !hasMappedServer || mappedServerName == "" {
-						// Calculate counts for logging
-						customToolsCount := len(a.directToolSnapshot())
-						toolToServerCount := 0
-						if a.toolToServer != nil {
-							toolToServerCount = len(a.toolToServer)
-						}
-						v2Logger.Warn(fmt.Sprintf("🔧 [TOOL_LOOKUP] Tool '%s' not mapped to any server. isCustomTool=%v, isVirtual=%v, canonical registry has %d direct tools, toolToServer has %d entries",
-							tc.FunctionCall.Name, isCustomTool, isVirtual, customToolsCount, toolToServerCount))
-						v2Logger.Warn(fmt.Sprintf("[AGENT DEBUG] AskWithHistory Turn %d: Tool '%s' not mapped to any server. Providing feedback to LLM.", turn+1, tc.FunctionCall.Name))
-
-						// Generate helpful feedback instead of failing
-						feedbackMessage := fmt.Sprintf("❌ Tool '%s' is not available in this system.\n\n🔧 Available tools include:\n- MCP server tools (check system prompt for full list)\n\n💡 Please use one of the available tools listed above.", tc.FunctionCall.Name)
-
-						// Emit tool call error event for observability
-						v2Logger.Error(toolerr.Marker+" tool not found", nil,
-							loggerv2.String("layer", "agent_tool_loop"),
-							loggerv2.String("tool", tc.FunctionCall.Name),
-							loggerv2.String("session_id", a.sessionID),
-							loggerv2.String("args", toolerr.TruncateArgsForLog(tc.FunctionCall.Arguments)))
-						toolNotFoundEvent := events.NewToolCallErrorEvent(turn+1, tc.FunctionCall.Name, fmt.Sprintf("tool '%s' not found", tc.FunctionCall.Name), "", time.Since(conversationStartTime))
-						toolNotFoundEvent.ToolCallID = tc.ID
-						a.emitTypedEvent(ctx, toolNotFoundEvent)
-
-						// Add feedback to conversation so LLM can correct itself
-						messages = append(messages, llmtypes.MessageContent{
-							Role:  llmtypes.ChatMessageTypeTool,
-							Parts: []llmtypes.ContentPart{llmtypes.ToolCallResponse{ToolCallID: tc.ID, Name: tc.FunctionCall.Name, Content: feedbackMessage, IsError: true}},
-						})
-
-						continue
-					}
-
-					onDemandClient, err := a.resolveOnDemandMCPClient(ctx, mappedServerName, v2Logger)
-					if err != nil {
-						v2Logger.Error("AskWithHistory Early return: failed to create on-demand connection",
-							err,
-							loggerv2.String("server", mappedServerName))
-						conversationErrorEvent := events.NewConversationErrorEvent(lastUserMessage, fmt.Sprintf("failed to create on-demand connection for server %s: %v", mappedServerName, err), turn+1, "on_demand_connection_failed", time.Since(conversationStartTime))
-						a.emitTypedEvent(ctx, conversationErrorEvent)
-						return "", messages, fmt.Errorf("failed to create on-demand connection for server %s: %w", mappedServerName, err)
-					}
-
-					// Store the on-demand client back into a.Clients so subsequent tool calls
-					// reuse this connection instead of spawning a new MCP process each time.
-					// Without this, every call to this server would create a duplicate connection
-					// (e.g. many duplicate subprocesses for a single workflow).
-					a.clientsMu.Lock()
-					if a.clients == nil {
-						a.clients = make(map[string]mcpclient.ClientInterface)
-					}
-					a.clients[mappedServerName] = onDemandClient
-					a.clientsMu.Unlock()
-
-					// Use the on-demand client
-					client = onDemandClient
-				}
-
-				// Check for context cancellation before tool execution
-				if agentCtx.Err() != nil {
-					v2Logger.Debug("Context cancelled before tool execution",
-						loggerv2.Int("turn", turn+1),
-						loggerv2.String("tool_name", tc.FunctionCall.Name),
-						loggerv2.Error(agentCtx.Err()),
-						loggerv2.String("duration", time.Since(conversationStartTime).String()))
-					// Emit context cancellation event instead of just returning error
-					cancellationEvent := events.NewContextCancelledEvent(
-						turn+1,
-						fmt.Sprintf("cancelled before tool execution: %s", tc.FunctionCall.Name),
-						time.Since(conversationStartTime),
-					)
-					a.emitTypedEvent(ctx, cancellationEvent)
-					return "", messages, fmt.Errorf("conversation cancelled before tool execution: %w", agentCtx.Err())
-				}
-
-				// Create timeout context for tool execution
-				// Check if this is a custom tool with a per-tool timeout
-				toolTimeout := getToolExecutionTimeout(a)
-				hasNoTimeout := toolTimeout <= 0
-				if isCustomTool {
-					if directTool.Timeout != -1 {
-						if directTool.Timeout == 0 {
-							// No timeout - tool runs indefinitely
-							hasNoTimeout = true
-							v2Logger.Debug("🔧 [TOOL_TIMEOUT] Custom tool has NO timeout (runs indefinitely)",
-								loggerv2.String("tool_name", tc.FunctionCall.Name))
-						} else if directTool.Timeout > 0 {
-							// Custom per-tool timeout
-							hasNoTimeout = false
-							toolTimeout = directTool.Timeout
-							v2Logger.Debug("🔧 [TOOL_TIMEOUT] Custom tool has per-tool timeout",
-								loggerv2.String("tool_name", tc.FunctionCall.Name),
-								loggerv2.String("timeout", directTool.Timeout.String()))
-						}
-					}
-				}
-
-				var toolCtx context.Context
-				var cancel context.CancelFunc
-				if hasNoTimeout {
-					// No timeout - use the parent context directly (will run until agent context is cancelled)
-					toolCtx = ctx
-					cancel = func() {} // No-op cancel
-				} else {
-					toolCtx, cancel = context.WithTimeout(ctx, toolTimeout)
-				}
-				defer cancel()
-
-				startTime := time.Now()
-				v2Logger.Info(fmt.Sprintf("⏱️  TOOL EXECUTION START - Time: %s, Tool: %s, Turn: %d",
-					startTime.Format(time.RFC3339), tc.FunctionCall.Name, turn+1))
-
-				// 🔧 DEBUG: Log tool call with arguments
-				toolType := "MCP"
-				if isVirtualTool(tc.FunctionCall.Name) {
-					toolType = "virtual"
-				} else if isCustomTool {
-					toolType = "custom"
-				}
-				argsJSON, _ := json.Marshal(args)
-				timeoutStr := toolTimeout.String()
-				if hasNoTimeout {
-					timeoutStr = "none (indefinite)"
-				}
-				v2Logger.Debug("🔧 [TOOL_CALL] Tool called",
-					loggerv2.String("tool_name", tc.FunctionCall.Name),
-					loggerv2.String("tool_type", toolType),
-					loggerv2.String("server_name", serverName),
-					loggerv2.String("tool_call_id", tc.ID),
-					loggerv2.Int("turn", turn+1),
-					loggerv2.String("arguments", toolerr.TruncateArgsForLog(string(argsJSON))),
-					loggerv2.String("timeout", timeoutStr))
-
-				// Add cache hit event during tool execution to show cached connection usage
-				if len(a.tracers) > 0 && serverName != "" && serverName != "virtual-tools" {
-					// Emit connection cache hit event to show we're using cached MCP server connection
-					// Note: We do NOT cache tool execution results - only server connections
-					connectionCacheHitEvent := events.NewCacheHitEvent(serverName, fmt.Sprintf("unified_%s", serverName), "unified_cache", 1, time.Duration(0))
-
-					// Debug: Log the connection cache hit event structure
-					v2Logger.Debug("Connection cache hit")
-
-					a.emitTypedEvent(ctx, connectionCacheHitEvent)
-
-				}
-
-				// Inject generic tool execution metadata into context
-				// Any tool can extract these values if needed (e.g., workspace tools for event emission)
-				// Using generic keys keeps conversation.go agnostic about specific tool implementations
-				toolCtx = context.WithValue(toolCtx, ToolExecutionAgentKey, a)
-				toolCtx = context.WithValue(toolCtx, ToolExecutionTurnKey, turn+1)
-				toolCtx = context.WithValue(toolCtx, ToolExecutionServerKey, serverName)
-				toolCtx = context.WithValue(toolCtx, ToolExecutionLLMConfigKey, a.getLLMModelConfig())
-
-				// Apply per-tool argument transformer if registered.
-				// This runs BEFORE any execution branch (virtual → custom → MCP) so all paths
-				// see transformed args. Primary use case: resolve workspace-relative paths
-				// (e.g. "Downloads/file.pdf") to absolute host paths for tools that require them.
-				// Transformers are registered via Agent.SetToolArgTransformer().
-				if a.toolArgTransformers != nil {
-					if transformer, ok := a.toolArgTransformers[tc.FunctionCall.Name]; ok {
-						v2Logger.Info("[TOOL_ARGS] Applying tool arg transformer",
-							loggerv2.String("tool_name", tc.FunctionCall.Name))
-						transformer(args)
-					}
-				}
-
-				var result *mcp.CallToolResult
-				var toolErr error
-
-				// Resolve the LLM-facing disambiguated name to the name registered by MCP.
-				actualToolName := a.realMCPToolName(tc.FunctionCall.Name, serverName)
-				if actualToolName != tc.FunctionCall.Name {
-					v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_LOOKUP] Resolved disambiguated tool '%s' -> '%s' (server: %s)", tc.FunctionCall.Name, actualToolName, serverName))
-				}
-
-				// The application's tool guard sees every call before it runs and
-				// may answer it with a stub instead (test mode, PLAT-562).
-				if guarded := toolguard.Check(toolCtx, a.guardCall(tc.FunctionCall.Name, actualToolName, serverName, isCustomTool, client, args)); guarded.Stub {
-					result = guarded.AsResult()
-				} else if isVirtualTool(tc.FunctionCall.Name) {
-					// Handle virtual tool execution
-					v2Logger.Debug("🔧 [TOOL_CALL] Executing virtual tool",
-						loggerv2.String("tool_name", tc.FunctionCall.Name))
-					resultText, toolErr := a.handleVirtualTool(toolCtx, tc.FunctionCall.Name, args)
-					if toolErr != nil {
-						result = &mcp.CallToolResult{
-							IsError: true,
-							Content: []mcp.Content{&mcp.TextContent{Text: toolErr.Error()}},
-						}
-					} else {
-						// Ensure resultText is never empty for virtual tools
-						// This prevents empty content from being sent to LLM
-						if resultText == "" {
-							v2Logger.Warn("Virtual tool returned empty result - using default message",
-								loggerv2.String("tool", tc.FunctionCall.Name))
-							resultText = fmt.Sprintf("Tool '%s' executed successfully but returned no output.", tc.FunctionCall.Name)
-						}
-						result = &mcp.CallToolResult{
-							IsError: false,
-							Content: []mcp.Content{&mcp.TextContent{Text: resultText}},
-						}
-					}
-				} else if isCustomTool {
-					v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_EXECUTION] Executing custom tool '%s' (category: %s)", tc.FunctionCall.Name, directTool.DisplayGroup))
-					resultText, toolErr := directTool.Executor(toolCtx, args)
-
-					if toolErr != nil {
-						v2Logger.Error(fmt.Sprintf("🔧 [TOOL_EXECUTION] Custom tool '%s' execution failed: %v", tc.FunctionCall.Name, toolErr), toolErr)
-						result = &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: toolErr.Error()}}}
-					} else {
-						v2Logger.Debug(fmt.Sprintf("🔧 [TOOL_EXECUTION] Custom tool '%s' executed successfully (result length: %d chars)", tc.FunctionCall.Name, len(resultText)))
-						result = &mcp.CallToolResult{IsError: false, Content: []mcp.Content{&mcp.TextContent{Text: resultText}}}
-					}
-				} else {
-					// Handle regular MCP tool execution
-					v2Logger.Debug("🔧 [TOOL_CALL] About to execute MCP tool",
-						loggerv2.String("tool_name", actualToolName),
-						loggerv2.String("server_name", serverName),
-						loggerv2.String("timeout", toolTimeout.String()))
-					callStart := time.Now()
-					result, toolErr = callToolWithTimeoutWrapper(toolCtx, client, actualToolName, args, v2Logger, serverName)
-					callDuration := time.Since(callStart)
-					v2Logger.Debug("🔧 [TOOL_CALL] MCP tool call completed",
-						loggerv2.String("tool_name", tc.FunctionCall.Name),
-						loggerv2.String("server_name", serverName),
-						loggerv2.String("duration", callDuration.String()),
-						loggerv2.Any("ctx_done", toolCtx.Err() != nil),
-						loggerv2.Any("has_error", toolErr != nil))
-				}
-
-				duration := time.Since(startTime)
-				v2Logger.Info(fmt.Sprintf("⏱️  TOOL EXECUTION END - Time: %s, Tool: %s, Duration: %v, Turn: %d",
-					time.Now().Format(time.RFC3339), tc.FunctionCall.Name, duration, turn+1))
-				log.Printf("[LATENCY_DEBUG] Turn %d | T+%dms | Tool executed: %s | tool_duration=%dms err=%v",
-					turn+1, time.Since(conversationStartTime).Milliseconds(), tc.FunctionCall.Name, duration.Milliseconds(), toolErr)
-
-				// Check for timeout
-				if toolCtx.Err() == context.DeadlineExceeded {
-					toolErr = fmt.Errorf("tool execution timed out after %s: %s", toolTimeout.String(), tc.FunctionCall.Name)
-					v2Logger.Debug("Tool call timed out",
-						loggerv2.Int("turn", turn+1),
-						loggerv2.String("tool_name", tc.FunctionCall.Name),
-						loggerv2.String("timeout", toolTimeout.String()))
-				}
-
-				if agentCtx.Err() != nil {
-					v2Logger.Debug("Context cancelled after tool execution (will stop after appending result)",
-						loggerv2.Int("turn", turn+1),
-						loggerv2.String("tool_name", tc.FunctionCall.Name),
-						loggerv2.Error(agentCtx.Err()))
-					// Don't return early here — the tool result must be appended to messages
-					// first (line ~1613) to keep the conversation state valid (every tool call
-					// needs a response). The cancellation will be caught at the start of the
-					// next turn (line 533) or before the next tool execution (line 1222).
-				}
-
-				// Handle tool execution errors gracefully - provide feedback to LLM and continue
-				if toolErr != nil {
-					// 🔧 DEBUG: Log tool error
-					v2Logger.Debug("🔧 [TOOL_RESPONSE] Tool execution error",
-						loggerv2.String("tool_name", tc.FunctionCall.Name),
-						loggerv2.String("tool_type", toolType),
-						loggerv2.String("server_name", serverName),
-						loggerv2.String("tool_call_id", tc.ID),
-						loggerv2.Int("turn", turn+1),
-						loggerv2.String("error", toolErr.Error()),
-						loggerv2.String("duration", duration.String()))
-
-					// 🔧 ENHANCED ERROR RECOVERY HANDLING
-					errorRecoveryHandler := newErrorRecoveryHandler(a)
-
-					// Attempt error recovery for recoverable errors
-					recoveredResult, recoveredDuration, wasRecovered, recoveredErr := errorRecoveryHandler.HandleError(
-						ctx, &tc, serverName, toolErr, startTime, isCustomTool, isVirtualTool(tc.FunctionCall.Name))
-
-					if wasRecovered && recoveredErr == nil {
-						// Successfully recovered - use recovered result and continue normal flow
-						v2Logger.Debug("Successfully recovered from error for tool",
-							loggerv2.String("tool", tc.FunctionCall.Name))
-						result = recoveredResult
-						toolErr = nil
-						duration = recoveredDuration
-						// Continue to normal result processing below (outside this if block)
-					} else {
-						// Recovery failed or not attempted - proceed with error handling
-						if wasRecovered {
-							v2Logger.Error("Recovery failed for tool", recoveredErr,
-								loggerv2.String("tool", tc.FunctionCall.Name))
-							toolErr = recoveredErr
-							duration = recoveredDuration
-						}
-
-						// The event is the live view; this is the durable one. Events are
-						// pruned by retention and a child terminal's are not even
-						// fetched until someone opens it, so without this line an
-						// API-provider tool failure leaves no trace in the backend log.
-						// Same marker as the bridge handlers so one grep covers every
-						// provider.
-						v2Logger.Error(toolerr.Marker+" tool failed", toolErr,
-							loggerv2.String("layer", "agent_tool_loop"),
-							loggerv2.String("tool", tc.FunctionCall.Name),
-							loggerv2.String("server", serverName),
-							loggerv2.String("session_id", a.sessionID),
-							loggerv2.String("duration", duration.String()),
-							loggerv2.String("args", toolerr.TruncateArgsForLog(tc.FunctionCall.Arguments)))
-
-						// Emit tool call error event using typed event data
-						toolErrorEvent := events.NewToolCallErrorEvent(turn+1, tc.FunctionCall.Name, toolErr.Error(), serverName, duration)
-						toolErrorEvent.ToolCallID = tc.ID
-						a.emitTypedEvent(ctx, toolErrorEvent)
-
-						// Instead of failing the entire conversation, provide feedback to the LLM
-						errorResultText := fmt.Sprintf("Tool execution failed - %v", toolErr)
-
-						// Add the error result to the conversation so the LLM can continue
-						messages = append(messages, llmtypes.MessageContent{
-							Role:  llmtypes.ChatMessageTypeTool, // Use "tool" role for tool responses
-							Parts: []llmtypes.ContentPart{llmtypes.ToolCallResponse{ToolCallID: tc.ID, Name: tc.FunctionCall.Name, Content: errorResultText, IsError: true}},
-						})
-
-						// Continue to next turn instead of returning error
-						continue
-					}
-				}
-				var resultText string
-				if result != nil {
-
-					// Get the tool result as string (without prefix)
-					resultText = mcpclient.ToolResultAsString(result)
-					if signal, failed := toolerr.CanonicalFailureForTool(tc.FunctionCall.Name, resultText); failed && !result.IsError {
-						result.IsError = true
-						v2Logger.Error(toolerr.Marker+" canonical payload failure", nil,
-							loggerv2.String("layer", "agent_tool_loop"),
-							loggerv2.String("tool", tc.FunctionCall.Name),
-							loggerv2.String("server", serverName),
-							loggerv2.String("session_id", a.sessionID),
-							loggerv2.String("signal", signal),
-							loggerv2.String("result", toolerr.TruncateForLog(resultText)))
-					}
-
-					// 🔧 DEBUG: Log tool response
-					resultPreview := resultText
-					if len(resultPreview) > 500 {
-						resultPreview = resultPreview[:500] + "... (truncated)"
-					}
-					v2Logger.Debug("🔧 [TOOL_RESPONSE] Tool response received",
-						loggerv2.String("tool_name", tc.FunctionCall.Name),
-						loggerv2.String("tool_type", toolType),
-						loggerv2.String("server_name", serverName),
-						loggerv2.String("tool_call_id", tc.ID),
-						loggerv2.Int("turn", turn+1),
-						loggerv2.Int("result_length", len(resultText)),
-						loggerv2.Any("is_error", result.IsError),
-						loggerv2.String("duration", duration.String()),
-						loggerv2.String("result_preview", resultPreview))
-
-					// Ensure resultText is never empty when sending to LLM
-					// This is a safety check for all tool types (virtual, custom, MCP)
-					if resultText == "" && !result.IsError {
-						v2Logger.Warn("Tool returned empty result - using default message",
-							loggerv2.String("tool", tc.FunctionCall.Name))
-						resultText = fmt.Sprintf("Tool '%s' executed successfully but returned no output.", tc.FunctionCall.Name)
-					}
-
-					// 🔧 BROKEN PIPE DETECTION IN RESULT CONTENT (regardless of IsError flag)
-					// Check for broken pipe errors in content text, even when IsError is false
-					// This handles cases where the MCP server returns broken pipe errors in content rather than as error flags
-					if mcpclient.IsBrokenPipeInContent(resultText) {
-						v2Logger.Info(fmt.Sprintf("🔧 [BROKEN PIPE DETECTED IN RESULT] Turn %d, Tool: %s, Server: %s, IsError: %v - Attempting immediate connection recreation", turn+1, tc.FunctionCall.Name, serverName, result.IsError))
-
-						// Create error recovery handler
-						errorRecoveryHandler := newErrorRecoveryHandler(a)
-
-						// Create a fake error for the recovery handler
-						fakeErr := fmt.Errorf("broken pipe detected in result: %s", resultText)
-
-						// Attempt error recovery
-						recoveredResult, recoveredDuration, wasRecovered, recoveredErr := errorRecoveryHandler.HandleError(
-							ctx, &tc, serverName, fakeErr, startTime, isCustomTool, isVirtualTool(tc.FunctionCall.Name))
-
-						if wasRecovered && recoveredErr == nil {
-							v2Logger.Debug("Broken pipe recovery successful for tool",
-								loggerv2.String("tool", tc.FunctionCall.Name))
-							result = recoveredResult
-							duration = recoveredDuration
-							resultText = mcpclient.ToolResultAsString(result)
-						} else if wasRecovered {
-							v2Logger.Error("Broken pipe recovery failed for tool", recoveredErr,
-								loggerv2.String("tool", tc.FunctionCall.Name))
-						}
-					}
-
-				} else {
-					resultText = "Tool execution completed but no result returned"
-				}
-				// 3. Append the tool result as a new message (after the AI tool_call message)
-				// Add recover block to catch panics
-				func() {
-					defer func() {
-						if r := recover(); r != nil {
-							v2Logger.Error("Panic while appending tool result message", fmt.Errorf("%v", r))
-						}
-					}()
-					// Use the exact tool call ID from the LLM response
-					messages = append(messages, llmtypes.MessageContent{
-						Role:  llmtypes.ChatMessageTypeTool, // Use "tool" role for tool responses
-						Parts: []llmtypes.ContentPart{llmtypes.ToolCallResponse{ToolCallID: tc.ID, Name: tc.FunctionCall.Name, Content: resultText, IsError: result != nil && result.IsError}},
-					})
-				}()
-
-				// End the tool execution span with output and error information
-				toolOutput := map[string]interface{}{
-					"tool_name":   tc.FunctionCall.Name,
-					"server_name": a.toolToServer[tc.FunctionCall.Name],
-					"result":      resultText,
-					"duration":    duration,
-					"turn":        turn + 1,
-					"success":     toolErr == nil && (result == nil || !result.IsError),
-					"timeout":     getToolExecutionTimeout(a).String(),
-				}
-				if toolErr != nil {
-					toolOutput["error"] = toolErr.Error()
-					if strings.Contains(toolErr.Error(), "timed out") {
-						toolOutput["error_type"] = "tool_execution_timeout"
-					} else {
-						toolOutput["error_type"] = "tool_execution_error"
-					}
-				}
-
-				// Reported success is not evidence of success. Bridge and shell
-				// results routinely carry a failure in the payload while the
-				// transport reports OK, which is how 34 failures in one day
-				// rendered as green checks. Sniff the content and mark it.
-				if result == nil || !result.IsError {
-					if signal, suspicious := toolerr.SuspiciousForTool(tc.FunctionCall.Name, resultText); suspicious {
-						v2Logger.Error(toolerr.SuspectMarker+" tool reported success but the result reads like a failure", nil,
-							loggerv2.String("layer", "agent_tool_loop"),
-							loggerv2.String("tool", tc.FunctionCall.Name),
-							loggerv2.String("server", serverName),
-							loggerv2.String("session_id", a.sessionID),
-							loggerv2.String("signal", signal),
-							loggerv2.String("duration", duration.String()),
-							loggerv2.String("result", toolerr.TruncateForLog(resultText)),
-							loggerv2.String("args", toolerr.TruncateArgsForLog(tc.FunctionCall.Arguments)))
-					}
-				}
-
-				// Tool execution completed - emit tool call end event
-				// Only emit ToolCallEndEvent if result is not an error (errors should emit ToolCallErrorEvent)
-				if result == nil || !result.IsError {
-					// Get current token usage information for the tool call end event
-					_, _, _, _, _, _, _, _, _, _, _, _, contextUsagePercent := a.getTokenUsageWithPricing()
-					a.tokenTrackingMutex.RLock()
-					modelContextWindow := a.modelContextWindow
-					contextWindowUsage := a.currentContextWindowUsage
-					a.tokenTrackingMutex.RUnlock()
-
-					// Emit tool call end event using typed event data (consolidated - contains all tool information)
-					toolEndEvent := events.NewToolCallEndEventWithTokenUsageAndModel(turn+1, tc.FunctionCall.Name, resultText, serverName, duration, "", contextUsagePercent, modelContextWindow, contextWindowUsage, a.modelID)
-					toolEndEvent.ToolCallID = tc.ID
-					a.emitTypedEvent(ctx, toolEndEvent)
-				} else if result.IsError {
-					// Result contains an error - emit tool call error event
-					// This handles the case where tool execution succeeded but the tool returned an error result
-					v2Logger.Error(toolerr.Marker+" tool returned an error result", nil,
-						loggerv2.String("layer", "agent_tool_loop"),
-						loggerv2.String("tool", tc.FunctionCall.Name),
-						loggerv2.String("server", serverName),
-						loggerv2.String("session_id", a.sessionID),
-						loggerv2.String("duration", duration.String()),
-						loggerv2.String("result", toolerr.TruncateForLog(resultText)),
-						loggerv2.String("args", toolerr.TruncateArgsForLog(tc.FunctionCall.Arguments)))
-
-					toolErrorEvent := events.NewToolCallErrorEvent(turn+1, tc.FunctionCall.Name, resultText, serverName, duration)
-					toolErrorEvent.ToolCallID = tc.ID
-					a.emitTypedEvent(ctx, toolErrorEvent)
-				}
-
-				// Note: Removed redundant tool_output and tool_response events
-				// tool_call_end now contains all necessary tool information
-
-				// 🔄 LOOP DETECTION: Check if this tool call + args + response matches recent calls
-				if tc.FunctionCall != nil {
-					loopResult := loopDetector.CheckAndHandleLoop(tc.FunctionCall.Name, tc.FunctionCall.Arguments, resultText)
-					if loopResult.Detected {
-						HandleLoopDetection(a, ctx, loopResult, lastUserMessage, turn+1, conversationStartTime, &messages, v2Logger)
-						// Continue to next turn so LLM can respond to the correction message
-					}
-				}
-			}
-
-			// Drain and inject any pending steer messages from the user
-			if steerMsgs := a.drainSteerMessages(); len(steerMsgs) > 0 {
-				messages = injectSteerMessages(ctx, a, messages, steerMsgs, turn, "Injected steer message after sequential tool execution")
-			}
-
-			// After processing all tool calls, continue to next turn
-			// The messages slice now includes any user messages added by read_image
-			continue
-		} else {
-			// No tool calls - add the assistant response to conversation history
-			// This is CRITICAL to prevent conversation loops.
-			//
-			// Also handle a race where the user sends a steer while the model is already
-			// streaming its final answer: keep the assistant message we just produced,
-			// inject the steer as a follow-up user turn, and continue instead of
-			// dropping the steer on conversation exit.
-
-			// For CLI providers (Claude Code, Codex CLI): tool calls happen
-			// inside the subprocess and are not returned as ToolCalls in the response.
-			// GenerateContentWithRetry attaches completed StreamChunkTypeToolCallEnd chunks
-			// (collected by processChunks via streamingManager.CLIToolCalls) to
-			// GenerationInfo.Additional["cli_tool_call_chunks"]. Reconstruct synthetic
-			// messages here so the saved conversation history reflects what actually ran.
-			if choice.GenerationInfo != nil {
-				if chunksJSON, ok := choice.GenerationInfo.Additional["cli_tool_call_chunks"].(string); ok && chunksJSON != "" {
-					var chunks []llmtypes.StreamChunk
-					if err := json.Unmarshal([]byte(chunksJSON), &chunks); err == nil {
-						for _, c := range chunks {
-							// Skip flushed-but-incomplete tool calls (subprocess exited mid-flight)
-							if c.ToolResult == "" {
-								continue
-							}
-							// AI message: one ToolCall part per completed tool invocation
-							messages = append(messages, llmtypes.MessageContent{
-								Role: llmtypes.ChatMessageTypeAI,
-								Parts: []llmtypes.ContentPart{llmtypes.ToolCall{
-									ID:   c.ToolCallID,
-									Type: "function",
-									FunctionCall: &llmtypes.FunctionCall{
-										Name:      c.ToolName,
-										Arguments: c.ToolArgs,
-									},
-								}},
-							})
-							// Tool result message
-							messages = append(messages, llmtypes.MessageContent{
-								Role: llmtypes.ChatMessageTypeTool,
-								Parts: []llmtypes.ContentPart{llmtypes.ToolCallResponse{
-									ToolCallID: c.ToolCallID,
-									Name:       c.ToolName,
-									Content:    c.ToolResult,
-									IsError:    cliToolResultIsError(c.ToolName, c.ToolResult),
-								}},
-							})
-						}
-					}
-				}
-			}
-
-			// Splice the coding-agent's internal turn trail (text +
-			// tool_use + tool_result) BEFORE the final assistant text,
-			// so the persisted conversation_history captures what
-			// happened inside the CLI's hidden loop in the same shape
-			// as outer-loop messages. Tmux transports (claude-code,
-			// codex and cursor CLIs) populate this from their
-			// sidecar transcript; structured/API transports typically
-			// don't populate it because the agent layer already sees
-			// those turns directly. Empty/missing is a no-op.
-			intermediate, hasIntermediate := llmtypes.ExtractCodingProviderIntermediateMessages(choice.GenerationInfo)
-			finalResult := choice.Content
-			if hasIntermediate && len(intermediate.Messages) > 0 {
-				// Trust the sidecar splice as the complete trail
-				// (text + tool_use + tool_result + final answer).
-				// Skip choice.Content entirely — it can be corrupted
-				// for tmux CLIs whose pane-capture grabs stale user
-				// inputs alongside the final answer (observed in
-				// cursor's multi-input pane). The splice is built
-				// from the CLI's structured sidecar, not the pane.
-				messages = append(messages, intermediate.Messages...)
-				if sidecarFinal := finalAssistantTextFromCodingTrail(intermediate.Messages); sidecarFinal != "" {
-					finalResult = sidecarFinal
-				}
-			} else if choice.Content != "" {
-				assistantMessage := llmtypes.MessageContent{
-					Role:  llmtypes.ChatMessageTypeAI,
-					Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: choice.Content}},
-				}
-				messages = append(messages, assistantMessage)
-			}
-			if steerMsgs := a.drainFinalSteerMessages(); len(steerMsgs) > 0 {
-				messages = injectSteerMessages(ctx, a, messages, steerMsgs, turn, "Injected steer message after final assistant response")
-				continue
-			}
-
-			// Simple agent - return immediately when no tool calls
-			v2Logger.Debug("No tool calls detected, returning final answer", loggerv2.Int("turn", turn+1))
-
-			// Emit unified completion event for simple agent
-			unifiedCompletionEvent := events.NewUnifiedCompletionEvent(
-				"simple",                          // agentType
-				string(a.agentMode),               // agentMode
-				lastUserMessage,                   // question
-				finalResult,                       // finalResult
-				"completed",                       // status
-				time.Since(conversationStartTime), // duration
-				turn+1,                            // turns
-			)
-			a.annotateUnifiedCompletionEvent(unifiedCompletionEvent)
-			a.emitTypedEvent(ctx, unifiedCompletionEvent)
-
-			// NEW: End agent session for hierarchy tracking
-			a.endAgentSession(ctx, time.Since(conversationStartTime))
-
-			return finalResult, messages, nil
+			// Agents run only on coding-agent CLIs, which run their own tools and never
+			// return tool calls here (llmguard.RequireCodingAgentProvider, #6700).
+			err := fmt.Errorf("model %s/%s returned %d tool calls; agents run only on coding-agent CLIs", a.provider, a.modelID, len(choice.ToolCalls))
+			log.Printf("[AGENT_LOOP] event=refused reason=api_tool_calls provider=%s model=%s tool_calls=%d", a.provider, a.modelID, len(choice.ToolCalls))
+			a.emitTypedEvent(ctx, events.NewConversationErrorEvent(lastUserMessage, err.Error(), turn+1, "api_tool_calls", time.Since(conversationStartTime)))
+			return "", messages, err
 		}
+		// No tool calls - add the assistant response to conversation history
+		// This is CRITICAL to prevent conversation loops.
+		//
+		// Also handle a race where the user sends a steer while the model is already
+		// streaming its final answer: keep the assistant message we just produced,
+		// inject the steer as a follow-up user turn, and continue instead of
+		// dropping the steer on conversation exit.
+
+		// For CLI providers (Claude Code, Codex CLI): tool calls happen
+		// inside the subprocess and are not returned as ToolCalls in the response.
+		// GenerateContentWithRetry attaches completed StreamChunkTypeToolCallEnd chunks
+		// (collected by processChunks via streamingManager.CLIToolCalls) to
+		// GenerationInfo.Additional["cli_tool_call_chunks"]. Reconstruct synthetic
+		// messages here so the saved conversation history reflects what actually ran.
+		if choice.GenerationInfo != nil {
+			if chunksJSON, ok := choice.GenerationInfo.Additional["cli_tool_call_chunks"].(string); ok && chunksJSON != "" {
+				var chunks []llmtypes.StreamChunk
+				if err := json.Unmarshal([]byte(chunksJSON), &chunks); err == nil {
+					for _, c := range chunks {
+						// Skip flushed-but-incomplete tool calls (subprocess exited mid-flight)
+						if c.ToolResult == "" {
+							continue
+						}
+						// AI message: one ToolCall part per completed tool invocation
+						messages = append(messages, llmtypes.MessageContent{
+							Role: llmtypes.ChatMessageTypeAI,
+							Parts: []llmtypes.ContentPart{llmtypes.ToolCall{
+								ID:   c.ToolCallID,
+								Type: "function",
+								FunctionCall: &llmtypes.FunctionCall{
+									Name:      c.ToolName,
+									Arguments: c.ToolArgs,
+								},
+							}},
+						})
+						// Tool result message
+						messages = append(messages, llmtypes.MessageContent{
+							Role: llmtypes.ChatMessageTypeTool,
+							Parts: []llmtypes.ContentPart{llmtypes.ToolCallResponse{
+								ToolCallID: c.ToolCallID,
+								Name:       c.ToolName,
+								Content:    c.ToolResult,
+								IsError:    cliToolResultIsError(c.ToolName, c.ToolResult),
+							}},
+						})
+					}
+				}
+			}
+		}
+
+		// Splice the coding-agent's internal turn trail (text +
+		// tool_use + tool_result) BEFORE the final assistant text,
+		// so the persisted conversation_history captures what
+		// happened inside the CLI's hidden loop in the same shape
+		// as outer-loop messages. Tmux transports (claude-code,
+		// codex and cursor CLIs) populate this from their
+		// sidecar transcript; structured/API transports typically
+		// don't populate it because the agent layer already sees
+		// those turns directly. Empty/missing is a no-op.
+		intermediate, hasIntermediate := llmtypes.ExtractCodingProviderIntermediateMessages(choice.GenerationInfo)
+		finalResult := choice.Content
+		if hasIntermediate && len(intermediate.Messages) > 0 {
+			// Trust the sidecar splice as the complete trail
+			// (text + tool_use + tool_result + final answer).
+			// Skip choice.Content entirely — it can be corrupted
+			// for tmux CLIs whose pane-capture grabs stale user
+			// inputs alongside the final answer (observed in
+			// cursor's multi-input pane). The splice is built
+			// from the CLI's structured sidecar, not the pane.
+			messages = append(messages, intermediate.Messages...)
+			if sidecarFinal := finalAssistantTextFromCodingTrail(intermediate.Messages); sidecarFinal != "" {
+				finalResult = sidecarFinal
+			}
+		} else if choice.Content != "" {
+			assistantMessage := llmtypes.MessageContent{
+				Role:  llmtypes.ChatMessageTypeAI,
+				Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: choice.Content}},
+			}
+			messages = append(messages, assistantMessage)
+		}
+		if steerMsgs := a.drainFinalSteerMessages(); len(steerMsgs) > 0 {
+			messages = injectSteerMessages(ctx, a, messages, steerMsgs, turn, "Injected steer message after final assistant response")
+			continue
+		}
+
+		// Simple agent - return immediately when no tool calls
+		v2Logger.Debug("No tool calls detected, returning final answer", loggerv2.Int("turn", turn+1))
+
+		// Emit unified completion event for simple agent
+		unifiedCompletionEvent := events.NewUnifiedCompletionEvent(
+			"simple",                          // agentType
+			string(a.agentMode),               // agentMode
+			lastUserMessage,                   // question
+			finalResult,                       // finalResult
+			"completed",                       // status
+			time.Since(conversationStartTime), // duration
+			turn+1,                            // turns
+		)
+		a.annotateUnifiedCompletionEvent(unifiedCompletionEvent)
+		a.emitTypedEvent(ctx, unifiedCompletionEvent)
+
+		// NEW: End agent session for hierarchy tracking
+		a.endAgentSession(ctx, time.Since(conversationStartTime))
+
+		return finalResult, messages, nil
 	}
 
 	// Max turns reached - give agent one final chance to provide a proper answer

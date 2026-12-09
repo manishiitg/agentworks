@@ -34,7 +34,7 @@ func TestWorkflowBaseUsesOnDemandTransportSkill(t *testing.T) {
 	}
 	model := &stepPromptCaptureModel{}
 	tool := mcpagent.ToolDefinition{Name: "query_workflow_db", Description: "Read workflow facts.", InputSchema: map[string]interface{}{"type": "object"}, Execute: func(context.Context, map[string]interface{}) (string, error) { return "facts", nil }}
-	base, err := NewBaseAgent(t.Context(), TodoPlannerExecutionAgentType, "Fixture", model, "Workflow orientation.", []string{mcpclient.NoServers}, []mcpagent.ToolDefinition{tool}, nil, true, AgentMode(""), nil, "", config, "fixture", 0, "auto", 2, "", loggerv2.NewNoop(), false, false, nil, nil, "", "", false, false, false, "", nil, nil)
+	base, err := NewBaseAgent(t.Context(), TodoPlannerExecutionAgentType, "Fixture", model, "Workflow orientation.", []string{mcpclient.NoServers}, []mcpagent.ToolDefinition{tool}, nil, true, AgentMode(""), nil, "", config, "fixture", 0, "auto", 2, "", loggerv2.NewNoop(), false, nil, nil, "", "", false, false, false, "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestNativeWorkflowChildGetsItsOwnBridgeEnvironment(t *testing.T) {
 			if tc.linked {
 				output = t.TempDir()
 			}
-			base, err := NewBaseAgent(t.Context(), tc.kind, "Fixture", &stepPromptCaptureModel{}, "Work.", []string{mcpclient.NoServers}, nil, nil, true, AgentMode(""), nil, "", config, "fixture", 0, "auto", 2, "", loggerv2.NewNoop(), false, false, nil, nil, session, t.TempDir(), false, true, true, output, nil, nil)
+			base, err := NewBaseAgent(t.Context(), tc.kind, "Fixture", &stepPromptCaptureModel{}, "Work.", []string{mcpclient.NoServers}, nil, nil, true, AgentMode(""), nil, "", config, "fixture", 0, "auto", 2, "", loggerv2.NewNoop(), false, nil, nil, session, t.TempDir(), false, true, true, output, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -53,11 +53,10 @@ func (a *Agent) outgoingSystemPrompt() string {
 
 func (a *Agent) outgoingSystemPromptForContext(ctx context.Context) string {
 	systemPrompt := a.effectiveSystemPromptForContext(ctx)
-	// Most coding CLIs receive attached skills through their native on-disk
-	// skill projection. Repeating the catalog inside AGENTS.md/CLAUDE.md makes
-	// the CLI discover every skill twice. API models have no native projection,
-	// so they still need the prompt listing. Agy currently also needs this fallback.
-	if !llm.IsCodingAgentProvider(a.provider, a.modelID) || a.provider == llm.ProviderAgyCLI {
+	// Coding CLIs receive attached skills through their native on-disk skill
+	// projection; repeating the catalog in the prompt makes them discover every
+	// skill twice. Agy has no projection yet, so it still gets the listing.
+	if a.provider == llm.ProviderAgyCLI {
 		if listing := renderSkillListing(a.attachedSkills); listing != "" {
 			if systemPrompt != "" {
 				systemPrompt = systemPrompt + "\n\n" + listing

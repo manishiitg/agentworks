@@ -18,7 +18,7 @@ func TestCodeExecutionTutorialDefersToRuntimeContract(t *testing.T) {
 }
 
 func TestDefaultPromptUsesDiscoveryWithoutToolInventory(t *testing.T) {
-	text := BuildSystemPromptWithoutTools(true, false)
+	text := BuildSystemPromptWithoutTools(true)
 	for _, absent := range []string{"legacy_private_tool", "<available_tools>", "{{TOOL_STRUCTURE}}"} {
 		if strings.Contains(text, absent) {
 			t.Fatalf("default prompt embedded %q", absent)

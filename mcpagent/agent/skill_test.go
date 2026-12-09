@@ -101,14 +101,11 @@ func TestRenderSkillListingSkipsNamelessSkills(t *testing.T) {
 	}
 }
 
-// TestEnsureSystemPromptAppendsAttachedSkills covers the transport-
-// layer integration: AttachSkill on the agent must surface as a
-// "## Available Skills" block in the system message that
-// ensureSystemPrompt produces for the outgoing LLM call. That's the
-// API-transport path; if this regresses, API providers silently lose
-// skill visibility (CLI providers would still have files on disk).
+// TestEnsureSystemPromptAppendsAttachedSkills: Agy has no native skill
+// projection, so AttachSkill must surface as a "## Available Skills" block in
+// its system message or it silently loses skill visibility.
 func TestEnsureSystemPromptAppendsAttachedSkills(t *testing.T) {
-	a := &Agent{systemPrompt: "BASE PROMPT"}
+	a := &Agent{systemPrompt: "BASE PROMPT", provider: llm.ProviderAgyCLI}
 	mustAttachSkill(t, a, &llmtypes.Skill{Name: "pdf-extract", Description: "Extract PDFs"})
 
 	out := ensureSystemPrompt(a, nil)
@@ -176,7 +173,7 @@ func TestEnsureSystemPromptWithoutAttachedSkillsLeavesBaseUntouched(t *testing.T
 // system message. Otherwise APIs that disallow multiple system
 // messages reject the request.
 func TestEnsureSystemPromptReplacesExistingSystemMessage(t *testing.T) {
-	a := &Agent{systemPrompt: "NEW BASE"}
+	a := &Agent{systemPrompt: "NEW BASE", provider: llm.ProviderAgyCLI}
 	mustAttachSkill(t, a, &llmtypes.Skill{Name: "fresh", Description: "fresh skill"})
 
 	stale := []llmtypes.MessageContent{
