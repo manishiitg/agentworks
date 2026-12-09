@@ -21,6 +21,7 @@ export function findAdmittedCrewMenuItem(
     panels: ProductPanel<WorkWorkspaceView>[]
     enabledPanels?: Set<string>
     projectId?: string
+    mainProjectId?: string
     userId?: string
     serverId?: string
     hideMacOnly?: boolean
@@ -33,6 +34,7 @@ export function findAdmittedCrewMenuItem(
     allowedProducts: current?.allowed_products,
     enabledPanels: options.enabledPanels,
     projectId: options.projectId,
+    mainProjectId: options.mainProjectId,
     hideMacOnly: options.hideMacOnly,
   })
   return admitted.find(candidate => candidate.id === itemId) ?? null

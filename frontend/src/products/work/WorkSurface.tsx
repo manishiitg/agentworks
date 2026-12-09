@@ -22,6 +22,7 @@ import { LocalChatPicker, type ImportedLocalChat, type LocalChat } from './Local
 import { listenForProjectIntegrationNavigation } from '../../utils/projectIntegrationNavigation'
 import { chatFilesNavigationEvent } from '../../components/workspace/chatFileNavigation'
 import { setWorkspaceViewTarget } from '../../hooks/useWorkspaceViewTarget'
+import { isMainProjectPage } from './MacSharedAgents'
 import { closeWorkspaceChatTab } from '../../utils/closeWorkspaceChatTab'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useWorkspaceReturn } from '../../hooks/useWorkspaceReturn'
@@ -1688,6 +1689,10 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   // Right side follows the selected chat's place (#6730): when an online agent tab is active,
   // load its online project session and route folder-based right-pane requests to that server.
   const activeOnlineProject = useChatStore(state => tabId ? state.chatTabs[tabId]?.metadata?.agentProfileOnlineProject : undefined)
+  // Team and Remote Control always belong to the project open in the left menu (owner, 9 Dec); only files, terminal and
+  // the like follow the chat's place.
+  const connectionsTarget = useWorkspaceViewTargetStore(state => state.workspaceViewTarget?.view === 'mcp' ? state.workspaceViewTarget.target : undefined)
+  const mainProjectPage = Boolean(activeOnlineProject) && workspaceView === 'mcp' && isMainProjectPage(connectionsTarget, selected?.id)
   const activePlaceKind: 'mac' | 'online' | 'ssh' = activeOnlineProject ? (activeOnlineProject.kind === 'ssh' ? 'ssh' : 'online') : 'mac'
   const activeSSHConnection = useConnectedWorkStore(state =>
     activeOnlineProject?.kind === 'ssh' ? state.connections.find(item => item.id === activeOnlineProject.connection && item.kind === 'ssh') : undefined,
@@ -1702,9 +1707,9 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const remotePaneSession = activeOnlineKey ? remotePaneSessions[activeOnlineKey] : undefined
   const remotePaneError = activeOnlineKey ? remotePaneErrors[activeOnlineKey] : undefined
   useEffect(() => {
-    setRemoteActivePaneProject(activeOnlineProject?.id)
+    setRemoteActivePaneProject(mainProjectPage ? undefined : activeOnlineProject?.id)
     return () => setRemoteActivePaneProject(undefined)
-  }, [activeOnlineProject?.id])
+  }, [activeOnlineProject?.id, mainProjectPage])
   useEffect(() => {
     if (!activeOnlineProject) return
     let cancelled = false
@@ -1748,6 +1753,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     console.info('[CREW_PLACE]', { event: 'chat_place_selected', project: selected.id, tab: tabId, place: activePlaceKind, target_project: targetProject, connection })
   }, [selected?.id, tabId, activePlaceKind, activeOnlineProject?.id, activeOnlineProject?.connection])
   const paneProject = activeOnlineProject ? remotePaneSession : selected
+  const panelProject = mainProjectPage ? selected : paneProject
   // A code path clicked in a reply, or a file picked in ⌘/Ctrl+K: Files opens it at the line. The server's file
   // search finds which repository a relative path belongs to; a path it cannot find says so instead of guessing.
   const filesFolder = paneProject ? paneProject.filesPath || paneProject.workspacePath : ''
@@ -2498,7 +2504,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               onMobilePaneChange={panelHidden || toolTabActive ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}
               onOpenChat={handleOpenChat} onOpenWorkspace={() => setPanelOpen(true)}
               tabs={isShared && terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : isShared && sidebarToolTab ? activeCenterHeader?.node : workChatTabsNode || <div className="min-w-0 flex-1" />}
-              toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={paneProject?.id ?? selected.id} sessionId={activeSessionId || ''} workspacePath={paneProject?.workspacePath ?? selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(paneProject ?? selected)} showShell={showShell} hideMacOnly={Boolean(activeOnlineProject)} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
+              toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={paneProject?.id ?? selected.id} mainProjectId={selected.id} sessionId={activeSessionId || ''} workspacePath={paneProject?.workspacePath ?? selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(paneProject ?? selected)} showShell={showShell} hideMacOnly={Boolean(activeOnlineProject)} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
               chatProps={{ 'data-tour': 'crew-chat' } as React.HTMLAttributes<HTMLElement>}
               workspaceProps={{ 'data-tour': 'crew-workspace', 'data-ui-workspace': paneProject?.workspacePath ?? selected.workspacePath, 'data-ui-view': workPresentationView(workspaceView) } as React.HTMLAttributes<HTMLElement>}
               chat={mobileCompanionSurface ? (
@@ -2523,7 +2529,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     />
                   )}
                   <div className="flex min-h-0 flex-1 flex-col">
-                  {activeOnlineProject && !remotePaneSession ? (
+                  {activeOnlineProject && !mainProjectPage && !remotePaneSession ? (
                     remotePaneError ? (
                       <div className="grid h-full place-items-center p-6 text-center text-sm text-muted-foreground" data-testid="remote-place-unreachable">
                         <div className="max-w-xs space-y-2">
@@ -2535,26 +2541,28 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     ) : (
                       <div className="grid h-full place-items-center text-sm text-muted-foreground"><span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Opening {activeOnlineProject.name}…</span></div>
                     )
-                  ) : paneProject && (projectReady || tabId || isWorkSessionRun(paneProject)) ? (
+                  ) : panelProject && (projectReady || tabId || isWorkSessionRun(panelProject)) ? (
                     <><span hidden data-ui-view-mounted /><WorkWorkspacePane
-                        key={`${paneProject.id}:${workspaceViewRefresh}`}
-                        workspacePath={paneProject.workspacePath}
-                        filesPath={paneProject.filesPath}
-                        filesName={paneProject.filesName}
-                        projectId={paneProject.id}
-                        projectTitle={paneProject.title}
+                        key={`${panelProject.id}:${workspaceViewRefresh}`}
+                        workspacePath={panelProject.workspacePath}
+                        filesPath={panelProject.filesPath}
+                        filesName={panelProject.filesName}
+                        projectId={panelProject.id}
+                        projectTitle={panelProject.title}
                         tabId={tabId ?? ''}
                         onOpenChat={handleOpenChat}
                         view={workspaceView}
                         onViewChange={selectWorkspaceView}
                         onAccessPageChange={setAccessPageOpen}
                         enabledPanels={workspacePanels}
-                        shared={paneProject.id === selected.id ? sharedWorkspaceOwner : (paneProject.shared && !paneProject.shared.canBuild ? { ownerId: paneProject.shared.ownerId, ownerUsername: paneProject.shared.ownerUsername } : undefined)}
+                        shared={panelProject.id === selected.id ? sharedWorkspaceOwner : (panelProject.shared && !panelProject.shared.canBuild ? { ownerId: panelProject.shared.ownerId, ownerUsername: panelProject.shared.ownerUsername } : undefined)}
                         showShell={showShell}
-                        hideMacOnly={Boolean(activeOnlineProject)}
-                        projectLLMConfig={paneProject.llmConfig}
-                        selectedGlobalSecrets={paneProject.selectedGlobalSecrets}
-                        nativeAgentTools={!!paneProject.nativeAgentTools}
+                        hideMacOnly={Boolean(activeOnlineProject) && !mainProjectPage}
+                        mainProjectId={selected.id}
+                        mainWorkspacePath={selected.workspacePath}
+                        projectLLMConfig={panelProject.llmConfig}
+                        selectedGlobalSecrets={panelProject.selectedGlobalSecrets}
+                        nativeAgentTools={!!panelProject.nativeAgentTools}
                         onNativeAgentToolsChange={changeNativeAgentTools}
                         developerTools={product.profileId === 'work' ? developerTools : undefined}
                         onDeveloperToolsChange={product.profileId === 'work' ? changeDeveloperTools : undefined}

@@ -17,9 +17,11 @@ export type CrewMenuItem = {
 }
 
 /** One inventory for the Crew menu and panel search. All old feature gates apply. */
-export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, projectId, isSSHProject: isSSHProjectOverride, hideMacOnly = false }: {
+export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, projectId, mainProjectId, isSSHProject: isSSHProjectOverride, hideMacOnly = false }: {
   panels: ProductPanel<WorkWorkspaceView>[]; allowedProducts?: string[] | null; enabledPanels?: Set<string>
   canShare?: boolean; projectId?: string; isSSHProject?: boolean; hideMacOnly?: boolean
+  /** The project open in the left menu, when the chat runs in its copy on another server or machine (projectId). */
+  mainProjectId?: string
 }): CrewMenuItem[] {
   const has = (view: WorkWorkspaceView) => panels.some(item => item.id === view)
   const bots = !enabledPanels || enabledPanels.has('bots')
@@ -47,7 +49,10 @@ export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, p
     // Remote Control turns on reaching a Mac or SSH machine project from your phone; an online server project is
     // already on the web, so the row shows for local Mac projects and connected SSH machines (#6369).
     const onThisMac = isLocalDeployment() && !remoteConnId
-    if (onThisMac || isSSHProject) add('mcp', 'Share', 'Remote Control', Globe, 'online')
+    // Like Team, it belongs to the main project whichever chat is open (owner, 9 Dec).
+    const main = mainProjectId || projectId
+    const remoteControl = main === projectId ? onThisMac || isSSHProject : isLocalDeployment() && !remoteProjectConnection(main)
+    if (remoteControl) add('mcp', 'Share', 'Remote Control', Globe, 'online')
     add('mcp', 'Share', 'Artifacts', LayoutDashboard, 'artifacts')
     // The Slack bot row opens Connections → Slack bot on server projects (owner, 14 Nov).
     // Local Mac projects keep Slack as me only (owner, 25 Nov).
