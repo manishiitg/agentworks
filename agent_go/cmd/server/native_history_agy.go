@@ -26,6 +26,7 @@ type agyHistoryCache struct {
 	lastIdx  int64 // newest step of any kind already read
 	rows     []agyHistoryRow
 	complete bool // every conversation row since the start of the conversation is held
+	lastUsed time.Time
 }
 
 var agyHistoryWindows = struct {
@@ -36,17 +37,25 @@ var agyHistoryWindows = struct {
 func agyHistoryWindow(path string) *agyHistoryCache {
 	agyHistoryWindows.Lock()
 	defer agyHistoryWindows.Unlock()
+	now := time.Now()
 	if cached := agyHistoryWindows.entries[path]; cached != nil {
+		cached.lastUsed = now
 		return cached
 	}
-	// A small fixed cache; eviction only loses an I/O optimization.
-	if len(agyHistoryWindows.entries) >= 16 {
-		for old := range agyHistoryWindows.entries {
-			delete(agyHistoryWindows.entries, old)
-			break
+	// Bounded LRU window so >16 active agy chats do not evict hot sessions randomly.
+	if len(agyHistoryWindows.entries) >= 64 {
+		var oldestKey string
+		var oldestAt time.Time
+		for k, entry := range agyHistoryWindows.entries {
+			if oldestKey == "" || entry.lastUsed.Before(oldestAt) {
+				oldestKey, oldestAt = k, entry.lastUsed
+			}
+		}
+		if oldestKey != "" {
+			delete(agyHistoryWindows.entries, oldestKey)
 		}
 	}
-	cached := &agyHistoryCache{}
+	cached := &agyHistoryCache{lastUsed: now}
 	agyHistoryWindows.entries[path] = cached
 	return cached
 }
