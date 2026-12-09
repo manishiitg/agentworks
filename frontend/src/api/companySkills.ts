@@ -79,6 +79,15 @@ export const companySkillsApi = {
       { reset },
       { params: { workspace_path: workspacePath } },
     )).data,
+  detachFromWorkspace: async (
+    slug: string,
+    workspacePath: string,
+  ): Promise<{ detached: boolean; slug: string }> =>
+    (await api.post<{ detached: boolean; slug: string }>(
+      `/api/company-skills/${encodeURIComponent(slug)}/detach`,
+      {},
+      { params: { workspace_path: workspacePath } },
+    )).data,
   remove: async (slug: string): Promise<void> => {
     await api.delete(`/api/company-skills/${encodeURIComponent(slug)}`)
   },

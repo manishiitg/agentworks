@@ -934,7 +934,30 @@ func (api *StreamingAPI) handleInstallCompanySkill(w http.ResponseWriter, r *htt
 		"slug":            pkg.Slug,
 		"version":         pkg.Version,
 		"display_version": pkg.DisplayVersion,
-		"files":     len(pkg.Files),
+		"files":           len(pkg.Files),
+	})
+}
+
+func (api *StreamingAPI) handleDetachCompanySkill(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	workspacePath := strings.TrimSpace(r.URL.Query().Get("workspace_path"))
+	folder := strings.TrimSpace(mux.Vars(r)["slug"])
+	if workspacePath == "" || folder == "" || strings.ContainsAny(folder, "/\\") || folder == "." || folder == ".." {
+		externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Valid workspace_path and skill folder are required.")
+		return
+	}
+	// Remove both the current and legacy source markers so the installed copy becomes a standalone local skill.
+	for _, marker := range []string{companySkillMarkerFile, ".brain-skill-source.json"} {
+		_ = skills.DeleteFile(path.Join(workspacePath, "skills", folder, marker))
+	}
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	log.Printf("[COMPANY_SKILLS] event=detach slug=%s workspace=%s actor=%s", folder, workspacePath, actor.UserID)
+	externalJSON(w, map[string]any{
+		"detached": true,
+		"slug":     folder,
 	})
 }
 

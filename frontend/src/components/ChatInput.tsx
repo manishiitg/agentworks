@@ -3333,7 +3333,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           {agentProfileId === 'work' && agentProfileWorkspace && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (
             <NewCompanySkillBanner
               workspacePath={agentProfileWorkspace}
-              onInstalled={skill => addToast(`Installed ${skill.name} into this project.`, 'info')}
+              onChanged={msg => addToast(msg, 'info')}
             />
           )}
           {agentProfileId === 'work' && agentProfileProjectId && tabSessionId && activeTabId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (

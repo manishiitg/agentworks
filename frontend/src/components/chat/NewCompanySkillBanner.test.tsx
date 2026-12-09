@@ -3,18 +3,35 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, expect, it, vi } from 'vitest'
 
-const { listCompany, installCompany, listProject } = vi.hoisted(() => ({
-  listCompany: vi.fn(),
-  installCompany: vi.fn(),
-  listProject: vi.fn(),
+const { listCompanySkills, installIntoWorkspace, detachFromWorkspace, listWorkspaceSkills, deleteSkill } = vi.hoisted(() => ({
+  listCompanySkills: vi.fn(),
+  installIntoWorkspace: vi.fn(),
+  detachFromWorkspace: vi.fn(),
+  listWorkspaceSkills: vi.fn(),
+  deleteSkill: vi.fn(),
 }))
 
-vi.mock('../../products/productSurfaceConfig', () => ({ isLocalDeployment: () => false }))
-vi.mock('../../api/companySkills', () => ({
-  companySkillsApi: { list: listCompany, installIntoWorkspace: installCompany },
-}))
+vi.mock('../../api/companySkills', async () => {
+  const actual = await vi.importActual<typeof import('../../api/companySkills')>('../../api/companySkills')
+  return {
+    ...actual,
+    companySkillsApi: {
+      list: listCompanySkills,
+      installIntoWorkspace,
+      detachFromWorkspace,
+    },
+  }
+})
+
 vi.mock('../../api/skills', () => ({
-  skillsApi: { listSkills: listProject },
+  skillsApi: {
+    listSkills: listWorkspaceSkills,
+    deleteSkill,
+  },
+}))
+
+vi.mock('../../products/productSurfaceConfig', () => ({
+  isLocalDeployment: () => false,
 }))
 
 import { NewCompanySkillBanner } from './NewCompanySkillBanner'
@@ -22,64 +39,153 @@ import { NewCompanySkillBanner } from './NewCompanySkillBanner'
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   window.localStorage.clear()
-  listCompany.mockReset()
-  installCompany.mockReset()
-  listProject.mockReset()
+  listCompanySkills.mockReset()
+  installIntoWorkspace.mockReset()
+  detachFromWorkspace.mockReset()
+  listWorkspaceSkills.mockReset()
+  deleteSkill.mockReset()
 })
 
-it('shows newly shared uninstalled skill in chat area and supports Install and Ignore', async () => {
-  listCompany.mockResolvedValue({
+const button = (host: HTMLElement, text: string) =>
+  Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes(text)) as HTMLButtonElement
+
+it('renders nothing for uninstalled company skills in a new project', async () => {
+  listCompanySkills.mockResolvedValueOnce({
     skills: [
       {
         slug: 'release-notes',
-        name: 'Release Notes',
-        description: 'Draft release notes',
-        version: 'v_111',
-        has_scripts: false,
-        file_count: 2,
-        published_by_name: 'Priya Nair',
-        updated_at: '2026-12-09T04:00:00Z',
-        updated_by: 'u-priya',
-      },
-      {
-        slug: 'incident-triage',
-        name: 'Incident Triage',
-        description: 'Triage alerts',
-        version: 'v_222',
+        name: 'Release notes',
+        description: 'Customer-ready notes',
+        version: 'v_2',
+        display_version: '1.0',
         has_scripts: false,
         file_count: 1,
-        published_by_name: 'Alex Rivera',
-        updated_at: '2026-12-08T04:00:00Z',
-        updated_by: 'u-alex',
+        updated_at: '2026-12-09T09:00:00Z',
+        updated_by: 'priya',
       },
     ],
   })
-  listProject.mockResolvedValue({ skills: [] })
-  installCompany.mockResolvedValue({ installed: true, slug: 'release-notes', version: 'v_111', files: 2 })
+  listWorkspaceSkills.mockResolvedValueOnce({ skills: [] })
 
-  const onInstalled = vi.fn()
   const host = document.createElement('div')
   document.body.appendChild(host)
   await act(async () => {
-    createRoot(host).render(<NewCompanySkillBanner workspacePath="Crew/demo" onInstalled={onInstalled} />)
+    createRoot(host).render(<NewCompanySkillBanner workspacePath="Crew/new-project" />)
   })
 
-  expect(host.textContent).toContain('New skill: Release Notes')
-  expect(host.textContent).toContain('Priya Nair')
+  expect(host.textContent).toBe('')
+})
+
+it('shows update banner for installed company skills with a newer version and lets user update or ignore', async () => {
+  listCompanySkills.mockResolvedValueOnce({
+    skills: [
+      {
+        slug: 'release-notes',
+        name: 'Release notes',
+        description: 'Updated format',
+        version: 'v_new',
+        display_version: '1.2',
+        has_scripts: false,
+        file_count: 1,
+        published_by_name: 'Priya Nair',
+        updated_at: '2026-12-09T09:00:00Z',
+        updated_by: 'priya',
+      },
+      {
+        slug: 'deploy-checklist',
+        name: 'Deploy checklist',
+        description: 'Pre-flight checks',
+        version: 'v_2',
+        display_version: '2.0',
+        has_scripts: false,
+        file_count: 1,
+        updated_at: '2026-12-09T08:00:00Z',
+        updated_by: 'sam',
+      },
+    ],
+  })
+  listWorkspaceSkills.mockResolvedValueOnce({
+    skills: [
+      {
+        folder_name: 'release-notes',
+        frontmatter: { name: 'Release notes', description: '' },
+        brain_source: JSON.stringify({ slug: 'release-notes', version: 'v_old' }),
+        brain_edited: true,
+      },
+      {
+        folder_name: 'deploy-checklist',
+        frontmatter: { name: 'Deploy checklist', description: '' },
+        brain_source: JSON.stringify({ slug: 'deploy-checklist', version: 'v_1' }),
+        brain_edited: false,
+      },
+    ],
+  })
+  installIntoWorkspace.mockResolvedValueOnce({ installed: true, slug: 'release-notes', version: 'v_new', files: 1 })
+
+  const onChanged = vi.fn()
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  await act(async () => {
+    createRoot(host).render(<NewCompanySkillBanner workspacePath="Crew/demo" onChanged={onChanged} />)
+  })
+
+  expect(host.textContent).toContain('Skill update: Release notes v1.2')
+  expect(host.textContent).toContain('Locally edited')
   expect(host.textContent).toContain('(+1 more)')
 
-  const installBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Install')!
   await act(async () => {
-    installBtn.click()
+    button(host, 'Update').click()
   })
-  expect(installCompany).toHaveBeenCalledWith('release-notes', 'Crew/demo', false)
-  expect(onInstalled).toHaveBeenCalled()
-  expect(host.textContent).toContain('New skill: Incident Triage')
+  expect(installIntoWorkspace).toHaveBeenCalledWith('release-notes', 'Crew/demo', true)
+  expect(onChanged).toHaveBeenCalledWith('Updated Release notes to v1.2.')
 
-  const ignoreBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Ignore')!
+  // Second skill update advances into view; Ignore persists the ignored version.
+  expect(host.textContent).toContain('Skill update: Deploy checklist v2.0')
   await act(async () => {
-    ignoreBtn.click()
+    button(host, 'Ignore').click()
   })
   expect(host.textContent).toBe('')
-  expect(window.localStorage.getItem('agentworks:ignored-company-skills:Crew/demo')).toContain('incident-triage')
+  expect(window.localStorage.getItem('agentworks:ignored-company-skill-updates:Crew/demo')).toContain('"deploy-checklist":"v_2"')
+})
+
+it('shows removed banner when an installed company skill is removed and supports Remove or Keep local copy', async () => {
+  listCompanySkills.mockResolvedValueOnce({ skills: [] })
+  listWorkspaceSkills.mockResolvedValueOnce({
+    skills: [
+      {
+        folder_name: 'old-skill',
+        frontmatter: { name: 'Old skill', description: '' },
+        brain_source: JSON.stringify({ slug: 'old-skill', version: 'v_1' }),
+      },
+      {
+        folder_name: 'revoked-skill',
+        frontmatter: { name: 'Revoked skill', description: '' },
+        brain_source: JSON.stringify({ slug: 'revoked-skill', version: 'v_1' }),
+      },
+    ],
+  })
+  deleteSkill.mockResolvedValueOnce(undefined)
+  detachFromWorkspace.mockResolvedValueOnce({ detached: true, slug: 'revoked-skill' })
+
+  const onChanged = vi.fn()
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  await act(async () => {
+    createRoot(host).render(<NewCompanySkillBanner workspacePath="Crew/demo" onChanged={onChanged} />)
+  })
+
+  expect(host.textContent).toContain('Old skill was removed from Company Skills')
+  await act(async () => {
+    button(host, 'Remove from project').click()
+  })
+  expect(deleteSkill).toHaveBeenCalledWith('old-skill', 'Crew/demo')
+  expect(onChanged).toHaveBeenCalledWith('Removed Old skill from this project.')
+
+  expect(host.textContent).toContain('Revoked skill was removed from Company Skills')
+  await act(async () => {
+    button(host, 'Keep local copy').click()
+  })
+  expect(detachFromWorkspace).toHaveBeenCalledWith('revoked-skill', 'Crew/demo')
+  expect(onChanged).toHaveBeenCalledWith('Kept Revoked skill as a local project skill.')
+  expect(host.textContent).toBe('')
 })
