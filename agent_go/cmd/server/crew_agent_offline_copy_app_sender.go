@@ -85,8 +85,9 @@ func (api *StreamingAPI) syncCrewOfflineAppProjectNow(ctx context.Context, user,
 		if r.SessionID == "" || r.WorkspacePath == "" {
 			continue
 		}
-		if err = api.syncCrewOfflineAppNow(ctx, user, r.SessionID, r.WorkspacePath); err != nil {
-			return err
+		// One chat that can't be sent (an empty one, say) must not hold back the others (#6791).
+		if e := api.syncCrewOfflineAppNow(ctx, user, r.SessionID, r.WorkspacePath); e != nil && err == nil {
+			err = e
 		}
 	}
 	// A machine that is off must not hold back this Mac's own chats: its failure is logged where it happens.
@@ -97,7 +98,7 @@ func (api *StreamingAPI) syncCrewOfflineAppProjectNow(ctx context.Context, user,
 			})
 		}
 	}
-	return nil
+	return err
 }
 
 // queueCrewOfflineMachineChats sends the machine chats that moved on since the last list to their Team copy.

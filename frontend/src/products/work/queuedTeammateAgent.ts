@@ -16,9 +16,10 @@ export function retargetQueuedTeammateAgent(fromProjectId: string, toProjectId: 
   if (queued?.projectId === fromProjectId) queued = { ...queued, projectId: toProjectId }
 }
 
-export function takeQueuedTeammateAgent(projectId: string) {
-  if (queued?.projectId !== projectId) return undefined
-  const detail = queued
-  queued = undefined
-  return detail
+export function queuedTeammateAgent(projectId: string) {
+  return queued?.projectId === projectId ? queued : undefined
+}
+
+export function doneQueuedTeammateAgent(detail: QueuedTeammateAgent) {
+  if (queued === detail) queued = undefined
 }

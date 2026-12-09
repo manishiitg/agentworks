@@ -1,7 +1,8 @@
 import { useChatStore } from '../../stores/useChatStore'
 import { useCrewAgentsStore } from '../../components/chat/AgentCard'
 import { openAgentTab } from '../../utils/openAgentTab'
-export { queueTeammateAgent, hasQueuedTeammateAgent, retargetQueuedTeammateAgent, takeQueuedTeammateAgent } from './queuedTeammateAgent'
+import { queueTeammateAgent } from './queuedTeammateAgent'
+export { queueTeammateAgent } from './queuedTeammateAgent'
 
 /** Find an existing observed teammate tab, matching either the direct project key or a Mac-paired :team: suffix. */
 export function findTeammateAgentTab(projectId: string | undefined, key: string, owner?: string) {
@@ -18,5 +19,7 @@ export function openTeammateAgent(projectId: string, key: string, owner?: string
   const agents = useCrewAgentsStore.getState()
   const closed = agents.projectId === projectId && agents.closed.find(agent => agent.key === key)
   if (closed) { void closed.open(); return }
+  // Kept as well as announced: right after a page loads the strip may not be listening yet (#6795).
+  queueTeammateAgent({ projectId, key, owner })
   window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId, key, owner } }))
 }
