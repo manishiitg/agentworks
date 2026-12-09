@@ -253,7 +253,6 @@ func externalTools() ([]externalTool, error) {
 		externalCodeReviewDefinitions(add)
 		// Run your own Code (code:run; never a default scope).
 		externalWatcherDefinitions(add)
-		externalAgentEmailDefinitions(add)
 		externalWorkspaceDefinitions(add)
 		copyDef := projectCopyDefinition()
 		defined = append(defined, copyDef)
@@ -912,10 +911,6 @@ func (api *StreamingAPI) dispatchExternalCall(w http.ResponseWriter, r *http.Req
 	}
 	if isExternalCodeReviewTool(tool.Name) {
 		api.externalCodeReviewCall(w, r, tool.Name, call.Arguments)
-		return
-	}
-	if tool.Name == "agent_inbox" {
-		api.externalAgentEmailCall(w, r, call.Arguments)
 		return
 	}
 	if tool.Name == "manage_condition_triggers" {

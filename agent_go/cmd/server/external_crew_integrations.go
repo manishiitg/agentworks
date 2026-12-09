@@ -15,7 +15,6 @@ var crewIntegrationMembers = map[string]bool{
 	"create_slack_bot_route": true, "update_slack_bot_route_permission": true, "remove_slack_bot_route": true,
 	"slack": true, "send_slack_message": true, "google_workspace_cli": true,
 	"manage_google_account": true, "manage_slack_account": true, "manage_slack_bot": true, "list_gmail_connections": true, "update_gmail_connection_grants": true,
-	"get_agent_inbox": true, "configure_agent_inbox": true,
 }
 
 func (api *StreamingAPI) crewIntegrationRegistry(root, session string) (crewCapabilityRegistrar, error) {
@@ -24,9 +23,6 @@ func (api *StreamingAPI) crewIntegrationRegistry(root, session string) (crewCapa
 
 func (api *StreamingAPI) crewIntegrationRegistryForMode(root, session string, includeSlackBot bool) (crewCapabilityRegistrar, error) {
 	reg := crewCapabilityRegistrar{}
-	if err := api.registerAgentInboxTools(reg, root, true); err != nil {
-		return nil, err
-	}
 	if includeSlackBot {
 		if err := api.registerSlackBotTools(reg, session, root, "work", true, true); err != nil {
 			return nil, err

@@ -450,9 +450,6 @@ func externalTokenAllows(c *UserClaims, tool externalTool) bool {
 	if tool.Name == "costs" && tool.actions == nil {
 		return externalCostsAllowed(c)
 	}
-	if tool.Name == "agent_inbox" {
-		return !IsLocalMode() && c != nil
-	}
 
 	if tool.Name == externalUsersTool || tool.Name == externalSignInAppsTool {
 		return externalUsersAllowed(c)

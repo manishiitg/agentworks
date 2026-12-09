@@ -10,13 +10,6 @@
     ]
   },
   {
-    "family": "messages",
-    "name": "mail_configure",
-    "member": "configure_agent_inbox",
-    "description": "Use the current messages mail configure operation.",
-    "external_members": "configure_agent_inbox"
-  },
-  {
     "family": "integrations",
     "name": "slack_bot_configure",
     "member": "configure_slack_bot",
@@ -39,13 +32,6 @@
     "aliases": [
       "crew_execution__execute_shell_command"
     ]
-  },
-  {
-    "family": "messages",
-    "name": "mail_inbox",
-    "member": "get_agent_inbox",
-    "description": "Use the current messages mail inbox operation.",
-    "external_members": "get_agent_inbox"
   },
   {
     "family": "integrations",
@@ -1481,12 +1467,6 @@
     "description": "Check whether this project's MCP connections are reachable and signed in.",
     "source": "crew_diagnostics",
     "source_action": "connections"
-  },
-  {
-    "family": "messages",
-    "name": "mail_inbox",
-    "member": "agent_inbox",
-    "description": "Use the current messages mail inbox operation."
   },
   {
     "family": "terminal",

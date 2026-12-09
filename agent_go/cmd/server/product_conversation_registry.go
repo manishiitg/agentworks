@@ -1620,10 +1620,6 @@ func (m productProjectManifest) displayTitle() string {
 	return strings.TrimSpace(m.Title)
 }
 
-// receivesEmail keeps an explicit off setting; an unset Crew setting defaults to on.
-func (m productProjectManifest) receivesEmail() bool {
-	return m.EmailInboxEnabled == nil || *m.EmailInboxEnabled
-}
 
 // purpose is a product project's one-line description for people and prompts. A Crew has none (owner, 25 Nov, #4046:
 // a project has a name; each agent, Main included, keeps its own purpose); an old description in its product.json is

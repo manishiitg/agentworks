@@ -87,6 +87,14 @@ func (s *Store) Inboxes(ctx context.Context) ([]Inbox, error) {
 	}
 	return out, rows.Err()
 }
+
+// NonPersonalInboxCount reports stored legacy agent-owned email inbox rows (profile != personal-gmail).
+// Stored rows are retained untouched when the Agent Email Inbox feature is retired.
+func (s *Store) NonPersonalInboxCount(ctx context.Context) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM agent_inboxes WHERE profile != ?`, PersonalGmailProfile).Scan(&count)
+	return count, err
+}
 func (s *Store) StoreMessage(ctx context.Context, i Inbox, m Message) (bool, error) {
 	// Private Gmail sources retain identities and arrival time only. Bodies are
 	// fetched into the owner's temporary detector snapshot, never this database.

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { CalendarClock, Mail, type LucideIcon } from 'lucide-react'
+import { CalendarClock, type LucideIcon } from 'lucide-react'
 import type { DashboardChatTarget } from '../../components/workflow/DashboardEmptyState'
 import { WorkspaceBrowserRow } from '../../components/workspace/WorkspaceBrowserRow'
 import { WorkspaceContextCard, WorkspaceContextGroup as Group, WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
@@ -53,7 +53,6 @@ export function WorkContextSubmenu({
   browser,
   dashboardChatTarget,
   workflowMenuRow,
-  hasInboxRow,
   setups = [],
   moreItems = [],
   developerToolsHidden = false,
@@ -74,7 +73,6 @@ export function WorkContextSubmenu({
   browser: WorkContextBrowserStatus
   dashboardChatTarget?: DashboardChatTarget
   workflowMenuRow: ReactNode
-  hasInboxRow: boolean
   setups?: WorkContextHiddenSetup[]
   moreItems?: WorkContextMoreItem[]
   developerToolsHidden?: boolean
@@ -87,7 +85,6 @@ export function WorkContextSubmenu({
     if (view === 'full' && item.id === 'workflow') return <div key={item.id}>{workflowMenuRow}</div>
     if (view === 'full' && item.id === 'schedules') return <div key={item.id}>
       <Row icon={CalendarClock} detail={details?.['schedules:schedules']} onClick={() => onOpenAutomation('schedules')}>Schedules</Row>
-      {hasInboxRow && <Row icon={Mail} detail={details?.['schedules:email']} onClick={() => onOpenAutomation('email')}>Inbox</Row>}
     </div>
     if (item.id === 'dashboard') return <WorkspaceDashboardMenu key={item.id} documents={documents} createTarget={dashboardChatTarget} onSelect={path => onOpen({ ...item, reportPath: path })}/>
     if (item.id === 'browser') return <WorkspaceBrowserRow key={item.id} workspacePath={workspacePath} profileId={profileId} status={browser} onClick={() => onOpen(item)}/>
@@ -110,7 +107,7 @@ export function WorkContextSubmenu({
         {moreItems.map(item => <Row key={item.id} icon={item.icon} detail={item.detail} onClick={item.onClick}>{item.label}</Row>)}
       </div>}
     </div> : crewFullMenuGroups(inventory).map(({ title, items }, index) =>
-      <Group key={`${scope}:${title}`} title={title} count={items.length + (hasInboxRow && items.some(item => item.id === 'schedules') ? 1 : 0)} collapsed defaultOpen={index === 0}>
+      <Group key={`${scope}:${title}`} title={title} count={items.length} collapsed defaultOpen={index === 0}>
         {items.map(renderItem)}
         {title === 'Files & data' && developerToolsHidden && (
           <p className="px-2 py-1.5 text-[11px] leading-snug text-muted-foreground" data-testid="full-menu-dev-tools-hint">

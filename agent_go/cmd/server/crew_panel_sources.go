@@ -484,14 +484,6 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 		{id: "workflow", title: "Workflow", allowed: true, refreshFor: 5 * time.Second, read: func(ctx context.Context) (crewPanelSection, error) {
 			return crewPanelWorkflows(ctx, workspace)
 		}},
-		// The Crew's incoming email: On or Off with the address, whenever this server can do inboxes at all.
-		{id: "inbox", title: "Inbox", allowed: !IsLocalMode() && api.gmailInbound != nil, noCache: true, read: func(ctx context.Context) (crewPanelSection, error) {
-			row, err := api.crewPanelInboxRow(ctx, workspace)
-			if err != nil {
-				return crewPanelSection{}, err
-			}
-			return crewPanelSection{Rows: []crewPanelRow{row}, Detail: row.Detail}, nil
-		}},
 		{id: "access", title: "Online", allowed: true, refreshFor: 15 * time.Second, background: true, read: func(ctx context.Context) (crewPanelSection, error) {
 			var data crewSyncReply
 			err := read(ctx, api.handleCrewSync, "/api/crew-sync/"+url.PathEscape(project), nil, &data)

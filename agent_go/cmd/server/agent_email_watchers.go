@@ -20,7 +20,7 @@ func inboxWatcherWorkspace(job productScheduleJob) string {
 
 // Internal mailbox events reuse the durable Watcher wake/ledger; they expose no public webhook or mailbox credential.
 func (api *StreamingAPI) wakeAgentInboxWatchers(ctx context.Context, inbox gmailinbound.Inbox) error {
-	if IsLocalMode() || api.projectActions == nil {
+	if IsLocalMode() || api.projectActions == nil || !inbox.PersonalGmail() {
 		return nil
 	}
 	c := api.projectActions.conditionService()
@@ -31,20 +31,11 @@ func (api *StreamingAPI) wakeAgentInboxWatchers(ctx context.Context, inbox gmail
 		}
 		for _, job := range jobs {
 			cfg := job.Schedule.Condition
-			if cfg == nil || cfg.CheckMode != "inbox" || !job.Effective().Enabled || cfg.PersonalGmail() != inbox.PersonalGmail() {
-				continue
-			}
-			if !inbox.PersonalGmail() && (job.Profile.ID != inbox.ProfileID || job.ProjectID != inbox.ProjectID) {
+			if cfg == nil || cfg.CheckMode != "inbox" || !job.Effective().Enabled || !cfg.PersonalGmail() {
 				continue
 			}
 			ownerCtx := context.WithValue(ctx, UserContextKey, &UserClaims{UserID: owner})
-			var current gmailinbound.Inbox
-			var err error
-			if cfg.PersonalGmail() {
-				current, err = c.personalGmailSource(ownerCtx, job, *cfg)
-			} else {
-				current, err = api.resolveAgentEmailInbox(ownerCtx, inboxWatcherWorkspace(job))
-			}
+			current, err := c.personalGmailSource(ownerCtx, job, *cfg)
 			if err != nil {
 				continue
 			}
@@ -66,15 +57,12 @@ func (c *conditionService) inboxSnapshot(ctx context.Context, job productSchedul
 }
 func (c *conditionService) readInboxSnapshot(ctx context.Context, job productScheduleJob, state json.RawMessage, content bool) (gmailinbound.Page, error) {
 	if IsLocalMode() || c.s.api == nil || c.s.api.gmailInbound == nil {
-		return gmailinbound.Page{}, fmt.Errorf("Agent inbox Watchers require a server deployment")
+		return gmailinbound.Page{}, fmt.Errorf("Personal Gmail Watchers require a server deployment")
 	}
-	var inbox gmailinbound.Inbox
-	var err error
-	if job.Schedule.Condition != nil && job.Schedule.Condition.PersonalGmail() {
-		inbox, err = c.personalGmailSource(ctx, job, *job.Schedule.Condition)
-	} else {
-		inbox, err = c.s.api.resolveAgentEmailInbox(internalBotRequestContext(ctx, job.UserID), inboxWatcherWorkspace(job))
+	if job.Schedule.Condition == nil || !job.Schedule.Condition.PersonalGmail() {
+		return gmailinbound.Page{}, fmt.Errorf("Project email inboxes are no longer supported; use a personal Gmail Watcher instead")
 	}
+	inbox, err := c.personalGmailSource(ctx, job, *job.Schedule.Condition)
 	if err != nil {
 		return gmailinbound.Page{}, err
 	}
@@ -170,7 +158,7 @@ func (c *conditionService) personalGmailSource(ctx context.Context, job productS
 	if job.WatcherSource == nil || job.Profile.ID != crewProfileID || c.s.api == nil {
 		return gmailinbound.Inbox{}, fmt.Errorf("Personal Gmail Watchers are available for your own projects")
 	}
-	target, _, err := c.s.api.agentEmailCrew(internalBotRequestContext(ctx, job.UserID), inboxWatcherWorkspace(job))
+	target, err := c.s.api.agentEmailCrew(internalBotRequestContext(ctx, job.UserID), inboxWatcherWorkspace(job))
 	if err != nil {
 		return gmailinbound.Inbox{}, err
 	}

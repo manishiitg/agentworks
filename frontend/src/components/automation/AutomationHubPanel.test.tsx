@@ -27,10 +27,6 @@ vi.mock('../../utils/remoteSessions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../utils/remoteSessions')>()),
   remoteProjectConnection: () => mocks.remoteConnection,
 }))
-vi.mock('../integrations/AgentInboxPanel', () => ({
-  AgentInboxPanel: () => <div>Inbox</div>,
-  useAgentInboxEnabled: () => false,
-}))
 vi.mock('../scheduler/WorkflowScheduleRunsPanel', () => ({
   default: () => <div>Schedules body</div>,
 }))

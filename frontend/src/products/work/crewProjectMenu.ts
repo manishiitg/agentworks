@@ -17,9 +17,9 @@ export type CrewMenuItem = {
 }
 
 /** One inventory for the Crew menu and panel search. All old feature gates apply. */
-export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, incomingEmail = false, projectId, isSSHProject: isSSHProjectOverride }: {
+export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, projectId, isSSHProject: isSSHProjectOverride }: {
   panels: ProductPanel<WorkWorkspaceView>[]; allowedProducts?: string[] | null; enabledPanels?: Set<string>
-  incomingEmail?: boolean; canShare?: boolean; projectId?: string; isSSHProject?: boolean
+  canShare?: boolean; projectId?: string; isSSHProject?: boolean
 }): CrewMenuItem[] {
   const has = (view: WorkWorkspaceView) => panels.some(item => item.id === view)
   const bots = !enabledPanels || enabledPanels.has('bots')
