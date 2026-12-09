@@ -1381,13 +1381,13 @@ export const agentApi = {
 
   /** Reads the caller's left-menu agent/group row order for one project (#6517). */
   sidebarAgentOrder: async (projectId: string): Promise<string[]> => {
-    const response = await api.get<{ order?: string[] }>('/api/agent-profiles/work/side-chats/order', { params: { project_id: projectId } })
+    const response = await api.get<{ order?: string[] }>('/api/agent-profiles/work/side-chats/sidebar-order', { params: { project_id: projectId } })
     return Array.isArray(response.data?.order) ? response.data.order.filter((item): item is string => typeof item === 'string') : []
   },
 
   /** Saves the caller's left-menu agent/group row order for one project (#6517). */
   saveSidebarAgentOrder: async (projectId: string, order: string[]): Promise<string[]> => {
-    const response = await api.post<{ order?: string[] }>('/api/agent-profiles/work/side-chats/order', { project_id: projectId, order })
+    const response = await api.post<{ order?: string[] }>('/api/agent-profiles/work/side-chats/sidebar-order', { project_id: projectId, order })
     return Array.isArray(response.data?.order) ? response.data.order.filter((item): item is string => typeof item === 'string') : order
   },
 

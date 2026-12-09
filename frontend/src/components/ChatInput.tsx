@@ -3456,7 +3456,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
               </div>
             )}
 <ChatComposerControls>
-              <div className={'flex min-w-0 max-w-full flex-wrap items-center gap-1'}>
+              <div className={'flex min-w-0 max-md:flex-1 max-md:flex-nowrap max-md:gap-0.5 max-md:overflow-hidden md:max-w-full md:flex-wrap md:gap-1 items-center'}>
                 {compactComposerActions && !unifiedComposerMenu && <ComposerActionsMenu
                   key={activeTabId}
                   uploading={isUploadingFiles}
@@ -3500,7 +3500,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 )}
                 {/* Server and LLM Selection — hidden in workflow phase chat (servers come from preset) */}
                 {(
-                  <div data-tour="chat-input-tools" data-testid="tour-chat-input-tools" className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
+                  <div data-tour="chat-input-tools" data-testid="tour-chat-input-tools" className="flex min-w-0 max-w-full flex-wrap items-center gap-1 empty:hidden">
                       {isProductSurface && newConversationEnabled && (
                         <NewChatControl
                           engines={engineOptions.map(option => ({ id: option.id, label: option.label || option.id }))}
@@ -3869,13 +3869,15 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 <SharedTokenUsageChip accountProvider={sharedAccountProvider(activeTab?.metadata?.agentProfileConnectionID
                   || (activeTab?.metadata?.agentProfileChatProvider === currentOption?.provider ? activeTab?.metadata?.agentProfileChatConnectionID : undefined), currentOption?.provider)} sessionId={activeTab?.metadata?.agentProfileCanOpenModels ? tabSessionId || undefined : undefined} />
               </div>
-              <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
+              <div className="ml-auto flex shrink-0 max-md:flex-nowrap md:min-w-0 md:max-w-full md:flex-wrap items-center justify-end gap-1">
                 {agentProfileId === 'work' && agentProfileProjectId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (
-                  <ComposerPairButton
-                    projectId={agentProfileProjectId}
-                    conversationKey={activeTab?.metadata?.agentProfileConversationKey}
-                    isDefault={activeTab?.metadata?.agentProfileIsDefaultAgent === true || activeTab?.metadata?.agentProfileConversationKey === agentProfileProjectId}
-                  />
+                  <span className="max-md:hidden">
+                    <ComposerPairButton
+                      projectId={agentProfileProjectId}
+                      conversationKey={activeTab?.metadata?.agentProfileConversationKey}
+                      isDefault={activeTab?.metadata?.agentProfileIsDefaultAgent === true || activeTab?.metadata?.agentProfileConversationKey === agentProfileProjectId}
+                    />
+                  </span>
                 )}
                 <div className="flex items-center gap-1">
                     <div data-tour="chat-send-controls" data-testid="tour-chat-send-controls" className="flex items-center gap-1">

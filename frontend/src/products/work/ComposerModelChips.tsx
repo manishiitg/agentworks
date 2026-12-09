@@ -571,7 +571,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         aria-label={`Model: ${chipLabel}${shownEffortLabel ? `, effort ${shownEffortLabel}` : ''}`}
         aria-expanded={menuOpen}
         onClick={() => onMenuOpen(!menuOpen)}
-        className="inline-flex max-w-[150px] items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+        className="inline-flex min-w-0 shrink max-w-[132px] items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
         {(inUseAccountChoice?.accent_color || inUseAccount?.accent_color) && (
           <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: inUseAccountChoice?.accent_color || inUseAccount?.accent_color }} aria-hidden="true" />
         )}
@@ -582,7 +582,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         <button type="button" disabled={saving} data-testid={TID.COMPOSER_EFFORT_CHIP} data-effort={mobileEffortValue}
           aria-label={`Effort: ${mobileEffortDisplay}`} aria-expanded={mobileEffortOpen}
           onClick={() => setMobileEffortOpen(true)}
-          className="inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+          className="inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
           <span>{mobileEffortDisplay}</span>
           <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
         </button>
