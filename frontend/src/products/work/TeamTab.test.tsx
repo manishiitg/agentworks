@@ -73,12 +73,12 @@ it('deep-links into Get set up with progress and keeps the tab when the server l
  try {
   await act(async()=>{openCrewAccess('setups-project','','team','setups');root.render(<TeamTab projectId="setups-project"/>)})
   const tabs=()=>[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Catch up','Always-on agents','Get set up1 left'])
+  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Catch up','Always-on agents','Get set up1 left','Instructions','Ship it'])
   const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Get set up'))!
   expect(setup().getAttribute('aria-selected')).toBe('true')
   expect(host.textContent).toContain('Example setup');expect(host.textContent).toContain('you: 1 of 2');expect(host.textContent).toContain('Colleague✓')
   await act(async()=>setup().dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})))
-  expect(document.activeElement).toBe(tabs()[0])
+  expect(document.activeElement).toBe(tabs()[3])
   setupState.data={setups:[],to_do:0}
   await act(async()=>root.render(<TeamTab projectId="setups-project"/>))
   expect(tabs().some(tab=>tab.textContent?.startsWith('Get set up'))).toBe(true)
