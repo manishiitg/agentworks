@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -17,16 +19,18 @@ import (
 // via logOnChange (not once per poll), and clear backoff immediately on reconnect.
 func TestCrewMacTabsBacksOffOnFailureAndRecoversOnReconnect(t *testing.T) {
 	person, project, pair := "owner-6375", "proj-6375", "pair-6375"
-	key := crewMacTabsBackoffKey(project, person)
+	cacheKey := project + "\x00" + person
+	backoffKey := crewMacTabsBackoffKey(person)
 
 	origSteps := crewMacTabsBackoffSteps
 	crewMacTabsBackoffSteps = []time.Duration{time.Hour, 2 * time.Hour}
 	t.Cleanup(func() {
 		crewMacTabsBackoffSteps = origSteps
-		crewMacTabsFailures.Delete(key)
-		crewMacTeamTabsCache.Delete(key)
-		crewMacTabsRefreshing.Delete(key)
-		logOnChangeLast.Delete(crewMacTabsBackoffLogKey(key))
+		crewMacTabsFailures.Delete(backoffKey)
+		crewMacTabsPersonSlots.Delete(backoffKey)
+		crewMacTeamTabsCache.Delete(cacheKey)
+		crewMacTabsRefreshing.Delete(cacheKey)
+		logOnChangeLast.Delete(crewMacTabsBackoffLogKey(person))
 	})
 
 	var calls atomic.Int32
@@ -58,7 +62,7 @@ func TestCrewMacTabsBacksOffOnFailureAndRecoversOnReconnect(t *testing.T) {
 	t.Cleanup(func() { sock.unregister() })
 
 	// Seed a stale cached list (>15s old) so readPersonMacTabsWithPair triggers refresh.
-	crewMacTeamTabsCache.Store(key, crewMacTeamTabsRead{
+	crewMacTeamTabsCache.Store(cacheKey, crewMacTeamTabsRead{
 		at:   time.Now().Add(-time.Minute),
 		tabs: []crewMacTeamTab{{Person: person, Tab: "t1"}},
 	})
@@ -91,12 +95,152 @@ func TestCrewMacTabsBacksOffOnFailureAndRecoversOnReconnect(t *testing.T) {
 	}
 
 	// Reconnect clears backoff immediately; next successful read recovers.
-	clearCrewMacTabsBackoff(person, project)
-	if crewMacTabsBackedOff(key, time.Now()) {
+	clearCrewMacTabsBackoff(person, "reconnect")
+	if crewMacTabsBackedOff(person, time.Now()) {
 		t.Fatal("backoff survived reconnect clear")
 	}
 	if !strings.Contains(buf.String(), "[CREW_MAC_TABS] event=recovered") {
 		t.Fatalf("expected recovery log, got:\n%s", buf.String())
+	}
+}
+
+// #6375: when one person has 10+ projects bound to the same Mac relay socket,
+// (1) concurrent tabs probes are capped per person (never a 10-way simultaneous wave), and
+// (2) a failure on one project immediately backs off all sibling projects for that person.
+func TestCrewMacTabsPerPersonBackoffAndConcurrencyCapStopsMultiProjectStorm(t *testing.T) {
+	person := "owner-6375-multi"
+	backoffKey := crewMacTabsBackoffKey(person)
+
+	origSteps := crewMacTabsBackoffSteps
+	crewMacTabsBackoffSteps = []time.Duration{time.Hour, 2 * time.Hour}
+	t.Cleanup(func() {
+		crewMacTabsBackoffSteps = origSteps
+		crewMacTabsFailures.Delete(backoffKey)
+		crewMacTabsPersonSlots.Delete(backoffKey)
+		logOnChangeLast.Delete(crewMacTabsBackoffLogKey(person))
+		for i := range 10 {
+			p := fmt.Sprintf("proj-multi-%d", i)
+			k := p + "\x00" + person
+			crewMacTeamTabsCache.Delete(k)
+			crewMacTabsRefreshing.Delete(k)
+		}
+	})
+
+	twins := map[string]string{}
+	for i := range 10 {
+		p := fmt.Sprintf("proj-multi-%d", i)
+		twins[p] = fmt.Sprintf("pair-multi-%d", i)
+		crewMacTeamTabsCache.Store(p+"\x00"+person, crewMacTeamTabsRead{
+			at:   time.Now().Add(-time.Minute),
+			tabs: []crewMacTeamTab{{Person: person, Tab: "t1"}},
+		})
+	}
+
+	var (
+		inFlight    atomic.Int32
+		maxInFlight atomic.Int32
+		totalCalls  atomic.Int32
+		releaseMu   sync.Mutex
+		releaseCh   = make(chan struct{})
+		entered     = make(chan struct{}, 10)
+	)
+	sock := &crewMacSocket{
+		owner:      person,
+		device:     "dev-6375-multi",
+		name:       "BusyMac",
+		twins:      twins,
+		pending:    map[string]chan crewChatResult{},
+		dispatched: map[string]chan struct{}{},
+		lastSeen:   time.Now(),
+	}
+	sock.send = func(msg crewRelayMessage) error {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		totalCalls.Add(1)
+		entered <- struct{}{}
+		go func() {
+			<-releaseCh
+			inFlight.Add(-1)
+			sock.mu.Lock()
+			ch := sock.pending[msg.Call.ID]
+			sock.mu.Unlock()
+			if ch != nil {
+				ch <- crewChatResult{ID: msg.Call.ID, Status: http.StatusGatewayTimeout, Body: json.RawMessage(`{"error":"timeout"}`)}
+			}
+		}()
+		return nil
+	}
+
+	regKey := sock.owner + "/" + sock.device
+	crewMacSockets.Lock()
+	crewMacSockets.byDevice[regKey] = sock
+	crewMacSockets.Unlock()
+	t.Cleanup(func() { sock.unregister() })
+
+	var buf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	// Trigger all 10 projects in parallel: only crewMacTabsMaxInFlightPerPerson (2) may enter.
+	for i := range 10 {
+		p := fmt.Sprintf("proj-multi-%d", i)
+		tabs, ok := readPersonMacTabsWithPair(context.Background(), person, p, twins[p], true)
+		if !ok || len(tabs) != 1 {
+			t.Fatalf("project %s lost cached tabs: ok=%t len=%d", p, ok, len(tabs))
+		}
+	}
+	for range crewMacTabsMaxInFlightPerPerson {
+		select {
+		case <-entered:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for bounded tabs probes to start")
+		}
+	}
+	time.Sleep(25 * time.Millisecond)
+	if got := maxInFlight.Load(); got > crewMacTabsMaxInFlightPerPerson {
+		t.Fatalf("max concurrent tabs probes for one person = %d, want <= %d", got, crewMacTabsMaxInFlightPerPerson)
+	}
+	if got := totalCalls.Load(); got != crewMacTabsMaxInFlightPerPerson {
+		t.Fatalf("total tabs calls started across 10 projects = %d, want %d", got, crewMacTabsMaxInFlightPerPerson)
+	}
+
+	// Release the in-flight probes as 504 timeouts: shared per-person backoff must block all 10 projects.
+	releaseMu.Lock()
+	close(releaseCh)
+	releaseMu.Unlock()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && !crewMacTabsBackedOff(person, time.Now()) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !crewMacTabsBackedOff(person, time.Now()) {
+		t.Fatal("expected shared per-person backoff after probe timeout")
+	}
+
+	// Wait for both in-flight probes to finish cleanup, then poll all 10 projects again: 0 new calls.
+	for time.Now().Before(deadline) && inFlight.Load() > 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	beforeCalls := totalCalls.Load()
+	for i := range 10 {
+		p := fmt.Sprintf("proj-multi-%d", i)
+		tabs, ok := readPersonMacTabsWithPair(context.Background(), person, p, twins[p], true)
+		if !ok || len(tabs) != 1 {
+			t.Fatalf("project %s lost cached tabs during backoff", p)
+		}
+	}
+	time.Sleep(25 * time.Millisecond)
+	if afterCalls := totalCalls.Load(); afterCalls != beforeCalls {
+		t.Fatalf("sibling projects fired %d extra tabs calls during per-person backoff", afterCalls-beforeCalls)
+	}
+	if !strings.Contains(buf.String(), "[CREW_MAC_TABS] event=backoff") || !strings.Contains(buf.String(), "scope=person") {
+		t.Fatalf("expected scope=person backoff log, got:\n%s", buf.String())
 	}
 }
 

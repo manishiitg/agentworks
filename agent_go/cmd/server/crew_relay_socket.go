@@ -202,8 +202,8 @@ func (api *StreamingAPI) crewRelayRegister(ctx context.Context, claims *UserClai
 	crewLinkRecordMacError(claims.UserID, hello.DeviceID, hello.LastDrop)
 	log.Printf("[CREW_RELAY] connect owner=%s device=%s mac=%q machine_kind=%s app_version=%q app=%q crews=%d", sanitizeUserIDForPath(claims.UserID), hello.DeviceID, sock.name, firstNonEmptyTrimmed(sock.kind, "unknown"), sock.version, sock.app, len(sock.twins))
 	sock.mu.Lock()
+	clearCrewMacTabsBackoff(sock.owner, "reconnect")
 	for project := range sock.twins {
-		clearCrewMacTabsBackoff(sock.owner, project)
 		publishCrewPanelChanged(project)
 	}
 	sock.mu.Unlock()
@@ -260,7 +260,6 @@ func (api *StreamingAPI) crewRelayOffer(ctx context.Context, sock *crewMacSocket
 	previous := sock.twins
 	sock.twins = twins
 	for project := range twins {
-		clearCrewMacTabsBackoff(sock.owner, project)
 		publishCrewPanelChanged(project)
 		// A Mac that starts serving a Team's Crew is online for its people, and is told who else is (crew_team_push.go).
 		if _, had := previous[project]; !had {
