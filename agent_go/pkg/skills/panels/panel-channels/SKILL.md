@@ -14,8 +14,6 @@ metadata:
     - remove_slack_bot_route
     - manage_messaging
     - manage_slack_account
-    - get_agent_inbox
-    - configure_agent_inbox
     - manage_google_account
     - manage_condition_triggers
     - list_gmail_connections
@@ -30,7 +28,6 @@ metadata:
     - remove_slack_bot_route
     - manage_messaging
     - manage_slack_account
-    - get_agent_inbox
     - manage_google_account
     - manage_condition_triggers
     - list_gmail_connections
@@ -49,7 +46,6 @@ Start with the person's request and the current product. Read only the relevant 
 - Slack bot: read `references/slack-bot/SKILL.md` when needed.
 - Slack account: read `references/slack-account/SKILL.md` when needed.
 - WhatsApp: read `references/whatsapp/SKILL.md` when needed.
-- Inbox: read `references/inbox/SKILL.md` when needed.
 - Google apps: read `references/google-apps/SKILL.md` when needed.
 
 Verify the saved result or returned run result, then give the person one clear next step. Keep their existing notes and omitted settings.

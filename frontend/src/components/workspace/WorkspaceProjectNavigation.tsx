@@ -1,4 +1,4 @@
-import { Braces, CalendarClock, Mail, MessageCircle, Plug, Slack, Webhook, Zap } from 'lucide-react'
+import { Braces, CalendarClock, MessageCircle, Plug, Slack, Webhook, Zap } from 'lucide-react'
 import { workspaceIntegrationShortcuts } from './workspaceIntegrationShortcuts'
 import { isLocalDeployment } from '../../products/productSurfaceConfig'
 
@@ -23,10 +23,9 @@ export const PROJECT_AUTOMATIONS = [
   { id: 'functions', label: 'Functions', icon: Braces },
 ] as const
 
-export function projectAutomationSections({ triggers = true, incomingEmail = false }: { triggers?: boolean; incomingEmail?: boolean } = {}) {
+export function projectAutomationSections({ triggers = true }: { triggers?: boolean } = {}) {
   return [
     // Functions are online only: a project on a Mac has none (#4078).
     ...PROJECT_AUTOMATIONS.filter(item => (triggers || item.id === 'schedules') && !(item.id === 'functions' && isLocalDeployment())),
-    ...(incomingEmail ? [{ id: 'email', label: 'Inbox', icon: Mail }] : []),
   ]
 }

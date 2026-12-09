@@ -184,7 +184,7 @@ var featureCatalog = map[string]featureDefinition{
 		PromptExtension: "Webhooks are enabled. A webhook always starts the project's workflow, with the delivery as its input; add one to the workflow (crew_workflow_files edit operation=manage_webhooks). Read the attached `panel-automations` skill first. Other projects and agents call this project's functions instead.",
 	},
 	"bots": {
-		Tools:           []string{"google_workspace_cli", "list_gmail_connections", "manage_google_account", "manage_slack_account", "manage_slack_bot", "update_gmail_connection_grants", "get_agent_inbox", "configure_agent_inbox", "send_slack_message", "slack", "github", "get_slack_bot_settings", "get_slack_bot_credentials", "configure_slack_bot", "test_slack_bot_connection", "create_slack_bot_route", "update_slack_bot_route_permission", "remove_slack_bot_route"},
+		Tools:           []string{"google_workspace_cli", "list_gmail_connections", "manage_google_account", "manage_slack_account", "manage_slack_bot", "update_gmail_connection_grants", "send_slack_message", "slack", "github", "get_slack_bot_settings", "get_slack_bot_credentials", "configure_slack_bot", "test_slack_bot_connection", "create_slack_bot_route", "update_slack_bot_route_permission", "remove_slack_bot_route"},
 		Skills:          []string{"panel-channels"},
 		UIPanels:        []string{"bots"},
 		Capabilities:    map[string]CapabilityRequirement{"whatsapp": CapabilityPreferred},
@@ -382,7 +382,7 @@ var botsNonDirectMessageTools = map[string]bool{
 // botsOwnGmailTools are the personal account tools a product keeps with
 // gmail=own, including its explicitly selected personal Slack accounts.
 var botsOwnGmailTools = map[string]bool{
-	"google_workspace_cli": true, "list_gmail_connections": true, "manage_google_account": true, "manage_slack_account": true, "update_gmail_connection_grants": true, "get_agent_inbox": true, "configure_agent_inbox": true,
+	"google_workspace_cli": true, "list_gmail_connections": true, "manage_google_account": true, "manage_slack_account": true, "update_gmail_connection_grants": true,
 }
 
 // featureTools applies a binding's tool-narrowing options. Options only ever

@@ -755,7 +755,7 @@ func (api *StreamingAPI) validateAgentInboxMessages(w http.ResponseWriter, r *ht
 					if transientAgentInboxFailure(w, r.Context(), err) {
 						return
 					}
-					log.Printf("[AGENT_INBOX] action=refused message=%s rule=share_sender class=%s", m.ID, agentAdmissionErrorClass(err))
+					log.Printf("[AGENT_BRIDGE_INBOX] action=refused message=%s rule=share_sender class=%s", m.ID, agentAdmissionErrorClass(err))
 					reasons[id] = "share_check_failed"
 					continue
 				}
@@ -763,7 +763,7 @@ func (api *StreamingAPI) validateAgentInboxMessages(w http.ResponseWriter, r *ht
 					if transientAgentInboxFailure(w, r.Context(), err) {
 						return
 					}
-					log.Printf("[AGENT_INBOX] action=refused message=%s rule=receiver_peer_authorization class=%s", m.ID, agentAdmissionErrorClass(err))
+					log.Printf("[AGENT_BRIDGE_INBOX] action=refused message=%s rule=receiver_peer_authorization class=%s", m.ID, agentAdmissionErrorClass(err))
 					reasons[id] = "sender_authorization_failed"
 					continue
 				}

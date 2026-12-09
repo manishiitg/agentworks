@@ -10,7 +10,6 @@ import type { WorkflowScope } from '../scheduler/scheduleRuns/helpers'
 import { ScheduleStatusPills, type ScheduleStatusSnapshot } from '../scheduler/scheduleRuns/ScheduleStatusPills'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { WorkspaceViewHeader } from '../workflow/WorkspaceViewHeader'
-import { AgentInboxPanel, useAgentInboxEnabled } from '../integrations/AgentInboxPanel'
 import { WorkspaceViewIconButton } from '../workflow/WorkspaceViewIconButton'
 import { PageCard, PageTabs } from './AutomationKit'
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
@@ -23,7 +22,7 @@ const CrewFunctionsView = lazy(() => import('./CrewFunctionsView'))
 const WorkflowFunctionsView = lazy(() => import('../workflow/WorkflowFunctionsView'))
 const ConditionTriggersView = lazy(() => import('./ConditionTriggersView'))
 
-export type AutomationHubSection = 'chats' | 'schedules' | 'workflows' | 'triggers' | 'functions' | 'bots' | 'conditions' | 'email'
+export type AutomationHubSection = 'chats' | 'schedules' | 'workflows' | 'triggers' | 'functions' | 'bots' | 'conditions'
 
 type AutomationHubPanelProps = {
   entityType: 'workflow' | 'product'
@@ -74,11 +73,9 @@ export function AutomationHubPanel({
     }).catch(() => { if (!controller.signal.aborted) setChildrenError('Could not load workflow automations. Reopen Automations to try again.') })
     return () => controller.abort()
   }, [crewID])
-  const incomingEnabled = useAgentInboxEnabled()
   const isWorkflow = entityType === 'workflow'
   const [schedulesRefreshToken, setSchedulesRefreshToken] = useState(0)
   const [schedulesStatus, setSchedulesStatus] = useState<ScheduleStatusSnapshot | null>(null)
-  const [emailRefreshToken, setEmailRefreshToken] = useState(0)
   const [triggersRefreshToken, setTriggersRefreshToken] = useState(0)
   const [triggersCounts, setTriggersCounts] = useState<{ active: number; paused: number } | null>(null)
   const [chatsRefreshToken, setChatsRefreshToken] = useState(0)
@@ -86,7 +83,6 @@ export function AutomationHubPanel({
   const [functionsCounts, setFunctionsCounts] = useState<{ functions: number; running: number } | null>(null)
   const workspaceViewTarget = useWorkspaceViewTargetStore(state => state.workspaceViewTarget)
   const availableSections = useMemo(() => new Set<AutomationHubSection>([
-    ...(incomingEnabled && !isWorkflow && productTriggerScope?.profileId === 'work' ? ['email' as const] : []),
     ...(chatContent ? ['chats' as const] : []),
     ...(['schedules' as const]),
     ...((isWorkflow || productTriggerScope?.profileId === 'work' || productTriggerScope?.profileId === 'work') ? ['conditions' as const] : []),
@@ -97,7 +93,7 @@ export function AutomationHubPanel({
     // function triggers plus its assistant ask.
     ...(!localInteractive && ((entityType === 'product' && productTriggerScope) || entityType === 'workflow') ? ['functions' as const] : []),
     ...(botContent ? ['bots' as const] : []),
-  ]), [botContent, chatContent, workflowsContent, entityType, productTriggerScope, incomingEnabled, isWorkflow, localInteractive])
+  ]), [botContent, chatContent, workflowsContent, entityType, productTriggerScope, isWorkflow, localInteractive])
   // Watchers keep their own tab on the Automations page (owner, 19 Nov); the side menu counts them with Schedules.
   const crewPage = entityType === 'product' && productTriggerScope?.profileId === 'work'
   const fallbackSection = availableSections.has(initialSection) ? initialSection : 'schedules'
@@ -118,15 +114,12 @@ export function AutomationHubPanel({
     if (normalized && availableSections.has(normalized as AutomationHubSection)) {
       appliedTargetToken.current = workspaceViewTarget.token
       setSection(normalized as AutomationHubSection)
-      if (normalized === 'email') setEmailRefreshToken(token => token + 1)
     }
   }, [availableSections, workspaceViewTarget, crewPage])
 
   // Per-tab refresh, computed from the section. The bots tab has no
   // refreshable list, so it has no header action.
-  const refreshAction = section === 'email'
-    ? { label: 'Refresh inbox', run: () => setEmailRefreshToken(token => token + 1), spinning: false }
-    : section === 'conditions'
+  const refreshAction = section === 'conditions'
     ? { label: 'Refresh watchers', run: () => setTriggersRefreshToken(token => token + 1), spinning: false }
     : section === 'schedules'
     ? { label: 'Refresh schedules', run: () => { setSchedulesRefreshToken(token => token + 1); if (crewPage) setTriggersRefreshToken(token => token + 1) }, spinning: schedulesStatus?.isLoading }
@@ -171,10 +164,8 @@ export function AutomationHubPanel({
     {childrenError && <p role="alert" className="p-4 text-sm text-destructive">{childrenError}</p>}
     {children.map(child => <WorkflowAPITriggersView key={child.id} workspacePath={child.workspace_path} embedded pageRows={crewPage} workflowName={child.manifest.label} onOpenWorkflow={crewID ? () => openCrewWorkflow(crewID, child.id, 'starts') : undefined} hideHeader onCounts={count => setChildWebhookCounts(previous => previous[child.id]?.active === count.active && previous[child.id]?.paused === count.paused ? previous : { ...previous, [child.id]: count })} refreshToken={triggersRefreshToken} onAsk={message => onAskAI?.(`${message}\nWorkflow: ${child.manifest.label}\nWorkspace: ${child.workspace_path}`)} />)}
   </div> : null
-  const inboxView = (wrap: string) => <div className={wrap}><AgentInboxPanel workspacePath={workspacePath} refreshToken={emailRefreshToken} embedded={crewPage} /></div>
-
-  const askMessage = section === 'triggers' ? 'Help me set up a webhook for this project so external apps can deliver events directly into a chat.' : section === 'conditions' ? 'Help me set up a watcher for this project.' : section === 'email' ? 'Help me with this project’s inbox.' : 'Help me set up a schedule for this project.'
-  const cardTitle = ({ schedules: ['Schedules', crewPage ? 'Runs at set times, like every morning at 9.' : undefined], triggers: ['Webhooks', 'External apps post to a URL and wake a chat directly.'], conditions: ['Watchers', 'Runs when something happens, like a new email, a changed web page or a new row. It keeps checking for you.'], email: ['Inbox', 'Email sent to this project starts a chat.'] } as Record<string, [string, string | undefined]>)[section]
+  const askMessage = section === 'triggers' ? 'Help me set up a webhook for this project so external apps can deliver events directly into a chat.' : section === 'conditions' ? 'Help me set up a watcher for this project.' : 'Help me set up a schedule for this project.'
+  const cardTitle = ({ schedules: ['Schedules', crewPage ? 'Runs at set times, like every morning at 9.' : undefined], triggers: ['Webhooks', 'External apps post to a URL and wake a chat directly.'], conditions: ['Watchers', 'Runs when something happens, like a new email, a changed web page or a new row. It keeps checking for you.'] } as Record<string, [string, string | undefined]>)[section]
   // On a Crew page each tab's content sits in one card with its own Ask (owner-approved mock, 8 Nov & 2 Dec #5396).
   // Status pills render in `below` so a narrow right pane never squeezes the card title or hint.
   const cardBelow = section === 'schedules' && schedulesStatus
@@ -210,7 +201,7 @@ export function AutomationHubPanel({
       />}
 
       {crewPage && <PageTabs label="Automations" value={section} onChange={setSection} onBack={onBack}
-        tabs={([['schedules', 'Schedules', 'when it runs'], ['conditions', 'Watchers', 'when something happens'], ['workflows', 'Workflows', 'step-by-step runs'], ['triggers', 'Webhooks', 'when another app calls'], ['email', 'Inbox', 'mail it gets']] as const)
+        tabs={([['schedules', 'Schedules', 'when it runs'], ['conditions', 'Watchers', 'when something happens'], ['workflows', 'Workflows', 'step-by-step runs'], ['triggers', 'Webhooks', 'when another app calls']] as const)
           .filter(([id]) => availableSections.has(id)).map(([id, label, hint]) => ({ id, label, hint }))} />}
       <div className="min-h-0 flex-1 overflow-hidden">
         <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading…</div>}>
@@ -231,7 +222,6 @@ export function AutomationHubPanel({
           refreshToken={triggersRefreshToken}
           onCounts={setTriggersCounts}
         />}
-        {section === 'email' && inCard(inboxView(crewPage ? '' : 'h-full overflow-y-auto p-4'))}
         {section === 'conditions' && inCard(watchersView)}
         {section === 'workflows' && workflowsContent && (
           <div data-testid="automation-hub-workflows" className="h-full min-h-0 overflow-hidden">

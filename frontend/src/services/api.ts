@@ -1857,9 +1857,7 @@ export const agentApi = {
     }
   },
 
-  // --- Gmail notifications and incoming conversations ---
-
-  getAgentInbox: async (workspacePath: string): Promise<{inbox: {address: string}}> => (await api.get('/api/agent-email/inbox', {params:{workspace_path:workspacePath}})).data,
+  // --- Gmail notifications ---
 
   getGmailFeedbackConfig: async (): Promise<GmailConfigResponse> => {
     const apiResponse = await api.get('/api/human-feedback/gmail/config', { timeout: 10000 })

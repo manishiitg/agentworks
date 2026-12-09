@@ -1208,12 +1208,12 @@ func (g *GmailService) AgentInboxConnection(owner string) (GmailConnection, erro
 	for _, c := range g.ListConnections() {
 		if c.Personal && c.OwnerID == owner && c.AgentInbox {
 			if !c.Enabled || !c.AllowReadAccess || c.Email == "" {
-				return GmailConnection{}, fmt.Errorf("Reconnect your inbox account with Gmail read access in your project's Vault panel or in chat")
+				return GmailConnection{}, fmt.Errorf("Reconnect your Gmail account with read access to use personal Gmail Watchers")
 			}
 			return c, nil
 		}
 	}
-	return GmailConnection{}, fmt.Errorf("Choose your Gmail inbox account in your project's Vault panel or in chat to give your projects email addresses")
+	return GmailConnection{}, fmt.Errorf("Choose your Gmail account with read access to use personal Gmail Watchers")
 }
 
 // SetAgentInboxAccount uses the same encrypted connection store, without a second login.
@@ -1236,6 +1236,6 @@ func (g *GmailService) SetAgentInboxAccount(ctx context.Context, owner, id strin
 	if err != nil {
 		return err
 	}
-	log.Printf("[AGENT_INBOX] account selected owner=%s connection=%s", owner, id)
+	log.Printf("[GMAIL_INBOUND] account selected owner=%s connection=%s", owner, id)
 	return nil
 }

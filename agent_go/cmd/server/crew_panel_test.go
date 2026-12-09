@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,10 +15,8 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
-	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/gmailinbound"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspacereads"
 )
 
@@ -327,53 +324,6 @@ func TestCrewPanelAutomationKindSummaries(t *testing.T) {
 	}
 	if got["schedules:triggers"] != "Could not load" {
 		t.Fatalf("a list that failed to load must say so, not claim it is empty: %v", got)
-	}
-}
-
-// The Inbox switch is owner-only, and the menu row follows it (Off, then On with the address).
-func TestCrewInboxSwitchIsOwnerOnlyAndPanelFollows(t *testing.T) {
-	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
-	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
-	env, ctx, root := agentEmailCrewFixture(t)
-	env.mock.mu.Lock()
-	env.mock.files["config/gmail-config.json"] = `{"connections":[{"id":"personal","personal":true,"owner_id":"owner","agent_inbox":true,"email":"owner@example.com","allow_read_access":true,"enabled":true}]}`
-	env.mock.mu.Unlock()
-	previous := services.GetGmailService()
-	t.Cleanup(func() { services.SetGmailService(previous) })
-	if _, err := services.InitGmailService(); err != nil {
-		t.Fatal(err)
-	}
-	store, err := gmailinbound.Open(filepath.Join(t.TempDir(), "mail.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	env.api.gmailInbound = &gmailinbound.Service{Store: store}
-	post := func(c context.Context, enabled bool) int {
-		body, _ := json.Marshal(map[string]any{"workspace_path": root, "enabled": enabled})
-		r := httptest.NewRequest("POST", "/api/agent-email/inbox", strings.NewReader(string(body))).WithContext(c)
-		w := httptest.NewRecorder()
-		env.api.agentEmailInboxEnabledHTTP(w, r)
-		return w.Code
-	}
-	other := context.WithValue(ctx, UserContextKey, &UserClaims{UserID: "other"})
-	if code := post(other, false); code != http.StatusForbidden {
-		t.Fatalf("a Run person turned the Crew's email off: %d", code)
-	}
-	if code := post(ctx, false); code != 200 {
-		t.Fatalf("owner could not turn email off: %d", code)
-	}
-	if row, err := env.api.crewPanelInboxRow(ctx, root); err != nil || row.Detail != "Off" || row.Connected {
-		t.Fatalf("row after off: %+v %v", row, err)
-	}
-	if code := post(other, true); code != http.StatusForbidden {
-		t.Fatalf("a Run person turned the Crew's email on: %d", code)
-	}
-	if code := post(ctx, true); code != 200 {
-		t.Fatalf("owner could not turn email on: %d", code)
-	}
-	if row, err := env.api.crewPanelInboxRow(ctx, root); err != nil || !row.Connected || row.Detail != "On · 0 messages this week" {
-		t.Fatalf("row after on: %+v %v", row, err)
 	}
 }
 

@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/gmailinbound"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -899,49 +898,6 @@ func crewPanelWorkflowLine(folders []RunFolderInfo, now time.Time) string {
 	return strings.Join(parts, " · ")
 }
 
-// crewPanelInboxRow is the Crew's incoming-email row: "On · N messages this week" or "Off".
-// The access checks are agentEmailCrew's and agentEmailInboxResult's, not repeated here.
-func (api *StreamingAPI) crewPanelInboxRow(ctx context.Context, workspace string) (crewPanelRow, error) {
-	row := crewPanelRow{ID: "inbox", Label: "Inbox", Destination: "schedules:email", Detail: "Off"}
-	_, enabled, err := api.agentEmailCrew(ctx, workspace)
-	if err != nil {
-		return row, err
-	}
-	if !enabled {
-		return row, nil
-	}
-	row.Connected = true
-	out, err := api.agentEmailInboxResult(ctx, map[string]interface{}{"workspace_path": workspace, "recent": true})
-	if err != nil {
-		// On, but the owner's Gmail is not ready: say so instead of failing the whole menu.
-		row.Detail, row.Attention = "On · needs a Gmail account", true
-		return row, nil
-	}
-	result, _ := out.(map[string]any)
-	if inbox, _ := result["inbox"].(gmailinbound.Inbox); inbox.ID == "" {
-		// The inbox could not be provisioned (no Gmail for the owner yet): the page still answers, so say so here too.
-		row.Detail, row.Attention = "On · inbox setup failed", true
-		if missing, _ := result["gmail_missing"].(bool); missing {
-			row.Detail = "On · needs a Gmail account"
-		}
-		return row, nil
-	}
-	page, _ := result["mail"].(gmailinbound.Page)
-	week := 0
-	for _, item := range page.Messages {
-		if item.ReceivedAt > time.Now().Add(-7*24*time.Hour).UnixMilli() {
-			week++
-		}
-	}
-	count := crewPanelCount(week, "message")
-	if page.HasMore && week == len(page.Messages) {
-		count = fmt.Sprintf("%d+ messages", week)
-	}
-	// The address is on the Inbox page; the menu line stays short (approved mock, 8 Nov).
-	row.Detail = "On · " + count + " this week"
-	return row, nil
-}
-
 func crewPanelDetails(sections []crewPanelSection) map[string]string {
 	details := map[string]string{}
 	groups := map[string][]crewPanelRow{}
@@ -951,14 +907,6 @@ func crewPanelDetails(sections []crewPanelSection) map[string]string {
 		for _, row := range section.Rows {
 			if section.ID == "workflow" && row.Destination == "workflow" {
 				workflows = append(workflows, row)
-				continue
-			}
-			// Incoming email is listed under Automations always, but counts as one only while it is on.
-			if row.Destination == "schedules:email" {
-				details[row.Destination] = row.Detail
-				if row.Connected {
-					automations = append(automations, row)
-				}
 				continue
 			}
 			// Classification comes from the server section. A workflow timer

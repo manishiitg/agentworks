@@ -138,14 +138,10 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   }
   const openID = (id: string) => { const item = byId.get(id); if (item) open(item) }
 
-  const allRows = (data?.sections || []).flatMap(item => item.rows)
-  // The server sends an Inbox row whenever it can do inboxes, On or Off (the server decides, not a browser flag).
-  const inboxRow = allRows.find(row => row.destination === 'schedules:email')
   const workflowRows = section('workflow')?.rows.filter(row => row.destination === 'workflow') ?? []
   const automationChips = [
     { key: 'workflow', label: 'Workflow', count: workflowRows.length },
     { key: 'schedules', label: 'Schedules', count: (section('schedules')?.rows.length ?? 0) + (section('watchers')?.rows.length ?? 0) },
-    { key: 'email', label: 'Inbox', count: inboxRow?.connected ? 1 : 0 },
   ].filter(chip => chip.count > 0)
   const automationCount = automationChips.reduce((total, chip) => total + chip.count, 0)
   // The Workflow row opens in place and lists the Crew's workflows (owner, 19 Nov); each opens its own page.
@@ -216,7 +212,6 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       browser={browser}
       dashboardChatTarget={dashboardChatTarget}
       workflowMenuRow={workflowMenuRow}
-      hasInboxRow={Boolean(inboxRow)}
       setups={hiddenSetups}
       moreItems={moreItems}
       developerToolsHidden={developerToolsActive === false}

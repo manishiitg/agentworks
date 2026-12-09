@@ -155,12 +155,12 @@ func (s *Service) syncMailbox(ctx context.Context, m Mailbox) error {
 				}
 			}
 			if fresh {
-				log.Printf("[AGENT_INBOX] stored inbox=%s message=%s thread=%s", inbox.ID, message.ID, message.ThreadID)
+				log.Printf("[GMAIL_INBOUND] stored inbox=%s message=%s thread=%s", inbox.ID, message.ID, message.ThreadID)
 			}
 		}
 	}
 	if m.Processed == 0 || m.LastError != "" || len(ids) > 0 {
-		log.Printf("[AGENT_INBOX] checked connection=%s inboxes=%d matched=%d", m.ConnectionID, len(addresses), len(ids))
+		log.Printf("[GMAIL_INBOUND] checked connection=%s inboxes=%d matched=%d", m.ConnectionID, len(addresses), len(ids))
 	}
 	m.Since = syncStarted
 	return s.Store.Synced(ctx, m)

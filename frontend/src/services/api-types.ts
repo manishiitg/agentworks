@@ -1580,7 +1580,6 @@ export interface CapabilitiesResponse {
   local_mode?: boolean;
   /** OS-appropriate label for the local desktop host ("this Mac", "this PC", "this computer"), set on local installs. */
   host_label?: string;
-  agent_inboxes?: boolean;
   runtime_debug?: boolean;
   display_time_zone?: string;
   terminal_live_attach?: boolean;

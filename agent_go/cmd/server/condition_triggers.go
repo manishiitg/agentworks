@@ -104,13 +104,12 @@ func conditionContext(ctx context.Context, job productScheduleJob) context.Conte
 func (c *conditionService) authorize(ctx context.Context, job productScheduleJob, cfg conditiontrigger.Config) error {
 	if cfg.CheckMode == "inbox" {
 		if IsLocalMode() || c.s.api == nil || c.s.api.gmailInbound == nil {
-			return errors.New("Agent inbox Watchers require a server deployment")
+			return errors.New("Personal Gmail Watchers require a server deployment")
 		}
-		if cfg.PersonalGmail() {
-			if _, err := c.personalGmailSource(ctx, job, cfg); err != nil {
-				return err
-			}
-		} else if _, err := c.s.api.resolveAgentEmailInbox(internalBotRequestContext(ctx, job.UserID), inboxWatcherWorkspace(job)); err != nil {
+		if !cfg.PersonalGmail() {
+			return conditiontrigger.PermanentError{Err: errors.New("project email inboxes are no longer supported; use a personal Gmail Watcher")}
+		}
+		if _, err := c.personalGmailSource(ctx, job, cfg); err != nil {
 			return err
 		}
 	}

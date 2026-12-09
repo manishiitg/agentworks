@@ -3,21 +3,19 @@ package server
 import (
 	"context"
 	"fmt"
+	"log"
+	"path/filepath"
+	"sync"
+
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/gmailinbound"
-	"log"
-	"net/mail"
-	"path/filepath"
-	"strings"
-	"sync"
-	"time"
 )
 
 func userInboxClient(owner string) (services.GmailInboundClient, string, error) {
 	svc := services.GetGmailService()
 	if svc == nil {
-		return services.GmailInboundClient{}, "", fmt.Errorf("Connect Gmail in your project's Vault panel or in chat and choose Use for project inboxes")
+		return services.GmailInboundClient{}, "", fmt.Errorf("Connect Gmail with read access to use personal Gmail Watchers")
 	}
 	conn, err := svc.AgentInboxConnection(owner)
 	if err != nil {
@@ -25,74 +23,61 @@ func userInboxClient(owner string) (services.GmailInboundClient, string, error) 
 	}
 	return services.GmailInboundClient{ConnectionID: conn.ID, OwnerID: owner}, conn.Email, nil
 }
-func (api *StreamingAPI) initGmailInbound(router *mux.Router) func() {
+
+func (api *StreamingAPI) initGmailInbound(_ *mux.Router) func() {
 	if IsLocalMode() {
 		return func() {}
 	}
 	root, err := workflowCLIStateRoot()
 	if err != nil {
-		log.Printf("[AGENT_INBOX] state unavailable")
+		log.Printf("[GMAIL_INBOUND] state unavailable")
 		return func() {}
 	}
 	store, err := gmailinbound.Open(filepath.Join(root, "gmail-inbound", "user-agent-email.db"))
 	if err != nil {
-		log.Printf("[AGENT_INBOX] store unavailable: %v", err)
+		log.Printf("[GMAIL_INBOUND] store unavailable: %v", err)
 		return func() {}
 	}
-	service := &gmailinbound.Service{Store: store, Client: func(ctx context.Context, m gmailinbound.Mailbox) (gmailinbound.Client, error) {
-		client, email, err := userInboxClient(m.OwnerID)
-		if err == nil && (client.ConnectionID != m.ConnectionID || email != m.Email) {
-			err = fmt.Errorf("Inbox account changed; delivery stopped")
-		}
-		return client, err
-	},
-		Inboxes: func(ctx context.Context) ([]gmailinbound.Inbox, error) {
-			return store.Inboxes(ctx)
+	service := &gmailinbound.Service{
+		Store: store,
+		Client: func(ctx context.Context, m gmailinbound.Mailbox) (gmailinbound.Client, error) {
+			client, email, err := userInboxClient(m.OwnerID)
+			if err == nil && (client.ConnectionID != m.ConnectionID || email != m.Email) {
+				err = fmt.Errorf("Gmail Watcher account changed; delivery stopped")
+			}
+			return client, err
 		},
-		Stored: func(ctx context.Context, i gmailinbound.Inbox) error { return api.wakeAgentInboxWatchers(ctx, i) }}
+		Inboxes: func(ctx context.Context) ([]gmailinbound.Inbox, error) {
+			all, err := store.Inboxes(ctx)
+			if err != nil {
+				return nil, err
+			}
+			personal := make([]gmailinbound.Inbox, 0, len(all))
+			for _, inbox := range all {
+				if inbox.PersonalGmail() {
+					personal = append(personal, inbox)
+				}
+			}
+			return personal, nil
+		},
+		Stored: func(ctx context.Context, i gmailinbound.Inbox) error { return api.wakeAgentInboxWatchers(ctx, i) },
+	}
 	api.gmailInbound = service
-	router.HandleFunc("/agent-email/inbox", api.agentEmailInboxHTTP).Methods("GET")
-	router.HandleFunc("/agent-email/inbox", api.agentEmailInboxEnabledHTTP).Methods("POST")
 	ctx, cancel := context.WithCancel(context.Background())
-	// Reconcile Crew receiving settings before workers can use persisted inbox rows.
-	if err := api.syncAgentEmailInboxes(ctx); err != nil {
-		log.Printf("[AGENT_INBOX] inventory needs attention: %v", err)
+	if ignored, countErr := store.NonPersonalInboxCount(ctx); countErr == nil {
+		log.Printf("[GMAIL_INBOUND] event=agent_inboxes_ignored count=%d", ignored)
+	}
+	// Reconcile personal Gmail Watchers at startup; legacy non-personal agent inbox rows are deactivated
+	// without deleting stored data. Ongoing Watcher changes reconcile directly via syncPersonalGmailOwner.
+	active := map[string]bool{}
+	if err := api.syncPersonalGmailWatchers(ctx, active); err != nil {
+		log.Printf("[GMAIL_INBOUND] personal watcher reconcile needs attention: %v", err)
+	} else if err := store.Reconcile(ctx, active); err != nil {
+		log.Printf("[GMAIL_INBOUND] store reconcile needs attention: %v", err)
 	}
 	service.Start(ctx)
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ticker := time.NewTicker(30 * time.Second)
-		defer ticker.Stop()
-		for {
-			if err := api.syncAgentEmailInboxes(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("[AGENT_INBOX] inventory needs attention: %v", err)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
 	var once sync.Once
 	return func() {
-		once.Do(func() { cancel(); wg.Wait(); service.Wait(); _ = store.Close() })
+		once.Do(func() { cancel(); service.Wait(); _ = store.Close() })
 	}
-}
-func inboundAddress(account, id string) (string, error) {
-	a, e := mail.ParseAddress(account)
-	if e != nil {
-		return "", fmt.Errorf("Gmail account has no verified email")
-	}
-	parts := strings.SplitN(strings.ToLower(a.Address), "@", 2)
-	base := strings.SplitN(parts[0], "+", 2)[0]
-	// All Crew addresses use the same short, stable suffix, including long Gmail usernames.
-	suffix := strings.ReplaceAll(id, "-", "")[:16]
-	local := base + "+agent-" + suffix
-	if len(local) > 64 {
-		return "", fmt.Errorf("Choose a shorter Gmail address in your project's Vault panel or in chat for project inboxes")
-	}
-	return local + "@" + parts[1], nil
 }

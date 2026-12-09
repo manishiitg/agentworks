@@ -1,5 +1,4 @@
 import { encodeSharedAssetPath } from '../../utils/sharedLinks'
-import { useAgentInboxEnabled } from '../../components/integrations/AgentInboxPanel'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { crewProjectMenuItems } from './crewProjectMenu'
@@ -72,14 +71,13 @@ function sendWorkProjectPaneMessage(projectId: string, message: string, profileI
 export const WorkWorkspaceToolbar = memo(function WorkWorkspaceToolbar({ projectId = '', workspacePath, onViewChange, enabledPanels, readOnly, showShell = false, showActivityMonitor = true }: { sessionId?: string; projectId?: string; tabId?: string; onOpenChat?: () => void; workspacePath: string; view: WorkWorkspaceView; onViewChange: (view: WorkWorkspaceView) => void; enabledPanels?: Set<string>; readOnly?: boolean; showShell?: boolean; showActivityMonitor?: boolean }) {
   // Both legacy origins use the merged Crew suggestion feature.
   const product = useProjectProduct()
-  const incomingEmail = useAgentInboxEnabled()
   const user = useAuthStore(state => state.user)
   const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const inventory = workWorkspacePanels({ profileId: product.profileId, readOnly: Boolean(readOnly), showShell, enabledPanels })
   const admitted = [...inventory.views, ...inventory.ops, ...inventory.setup]
   const remoteConnId = projectId ? remoteProjectConnection(projectId) : undefined
   const isSSHProject = useConnectedWorkStore(state => Boolean(remoteConnId && state.connections?.some(entry => entry.id === remoteConnId && entry.kind === 'ssh')))
-  const menuItems = crewProjectMenuItems({ panels: admitted, allowedProducts: user?.allowed_products, enabledPanels, incomingEmail, projectId, isSSHProject })
+  const menuItems = crewProjectMenuItems({ panels: admitted, allowedProducts: user?.allowed_products, enabledPanels, projectId, isSSHProject })
   useRegisterPanelSwitcher('work', [
     ...(!readOnly ? [{ id: 'context', label: 'Project menu' }] : []),
     ...menuItems.map(item => ({ id: item.id, label: item.label, group: item.group })),
@@ -89,7 +87,6 @@ export const WorkWorkspaceToolbar = memo(function WorkWorkspaceToolbar({ project
     const item = findAdmittedCrewMenuItem(raw, {
       panels: admitted,
       enabledPanels,
-      incomingEmail,
       projectId,
       userId: user?.id,
       serverId: server,

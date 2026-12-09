@@ -18,7 +18,7 @@ interface Account {
   problem?: string
   google?: GmailConnection
 }
-interface Accounts { accounts: Account[]; can_connect: boolean; notice: string; sign_in_ready?: boolean; redirect_uri?: string; inbox_available?: boolean; in_use?: { id: string; email: string; company_default: boolean } }
+interface Accounts { accounts: Account[]; can_connect: boolean; notice: string; sign_in_ready?: boolean; redirect_uri?: string; in_use?: { id: string; email: string; company_default: boolean } }
 const errorText = (cause: unknown) => {
   const data = (cause as { response?: { data?: { error?: string } | string } })?.response?.data
   return typeof data === 'string' ? data : data?.error || 'Could not update your accounts. Please try again.'
@@ -183,7 +183,6 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
   return <div aria-label={`${label} accounts`} className={compact ? 'space-y-3 rounded-xl border border-border bg-card p-3.5' : 'space-y-3 rounded-lg border border-border p-4'}>
     {!compact && <div className="flex items-center gap-2"><ConnectionIcon icon={provider} name={label} size="sm" /><h3 className="text-sm font-medium">{heading || label}</h3></div>}
     {workspacePath && data?.notice && <p className="text-xs text-muted-foreground">{data.notice}</p>}
-    {central && provider === 'google' && data?.inbox_available && <p className="text-xs text-muted-foreground">Choose one Gmail account for project inboxes. Your projects receive email by default; ask a project’s Builder to turn receiving off or back on. Only mail addressed to enabled projects is received. Gmail read access is required; disconnecting this account stops delivery to all your projects.</p>}
     {central && provider === 'slack' && <p className="text-xs text-muted-foreground">Connect as many personal Slack workspaces as you need, and choose one per Project under Integrations → Slack. Your personal Slack workspaces are only used on your own turns (your chats, schedules, Watchers, and own-agent messages).</p>}
     {error && <div role="alert" className="text-xs text-destructive">{error} <Button variant="ghost" size="xs" onClick={() => void refresh()}>Retry</Button></div>}
     {message && <p role="status" className="text-xs">{message}</p>}
@@ -205,7 +204,6 @@ function ProviderAccounts({ provider, workspacePath, onChanged, heading, compact
           {!central && account.can_add && !account.selected && (provider !== 'slack' || account.connected) && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('attach', account)}>{hasSelectedMineSlack ? 'Switch here' : 'Use here'}</Button>}
           {!central && account.can_detach && <Button size="xs" variant="outline" disabled={busy} onClick={() => void act('detach', account)}>Remove here</Button>}
           {central && account.can_reconnect && <Button size="xs" variant="outline" disabled={busy} onClick={() => provider === 'google' && account.google ? changeGoogleAccountAccess(account.google, '') : void act('reconnect', account)}>{provider === 'google' ? 'Change access' : account.connected ? 'Reconnect' : 'Sign in again'}</Button>}
-          {central && provider === 'google' && data?.inbox_available && account.mine && account.google?.personal && <Button size="xs" variant="outline" disabled={busy || account.google.agent_inbox} onClick={() => void act('set_inbox_account', account)}>{account.google.agent_inbox ? 'Project inbox account' : 'Use for project inboxes'}</Button>}
           {central && account.can_manage && <Button size="xs" variant="ghost" disabled={busy} onClick={() => void act('disconnect', account)}>Disconnect everywhere</Button>}
         </div>
 

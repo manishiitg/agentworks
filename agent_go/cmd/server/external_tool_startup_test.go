@@ -72,8 +72,8 @@ func TestExternalToolCatalogInitializes(t *testing.T) {
 	if err := agentprofiles.ResolveFeatures(&profile); err != nil {
 		t.Fatal(err)
 	}
-	if !containsExactString(profile.ToolPolicy.Enabled, "configure_agent_inbox") {
-		t.Fatal("Crew inbox configuration is missing from the live integration tool policy")
+	if containsExactString(profile.ToolPolicy.Enabled, "configure_agent_inbox") || containsExactString(profile.ToolPolicy.Enabled, "get_agent_inbox") {
+		t.Fatal("retired project email inbox tools must not appear in the live integration tool policy")
 	}
 }
 
