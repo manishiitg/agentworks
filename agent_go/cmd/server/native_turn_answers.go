@@ -9,17 +9,20 @@ import (
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/mcpagent/llm"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/acpcli"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
 )
 
-// Answers Claude finished inside one long chat turn (PLAT-872): the turn's own
-// answer and the answers to steers sent while it ran. The chat history used to
-// learn them only from the turn's final reply, so when that turn was released
-// or cancelled the answers were never saved. The provider now reports each one
-// as it finishes; the turn's normal history save (the same save path, also run
-// on cancel) puts each answer right after the message it replies to.
+// Answers Claude or an ACP coding agent (Antigravity) finished inside one long
+// chat turn (PLAT-872): the turn's own answer and the answers to steers sent
+// while it ran. The chat history used to learn them only from the turn's final
+// reply, so when that turn was released or cancelled (or spanned multiple
+// steers) earlier and finished replies were never saved. Providers report each
+// reply as it finishes; the turn's normal history save (the same save path,
+// also run on cancel) puts each answer right after the message it replies to.
 
 type nativeTurnAnswer struct {
+	BlockID string
 	Text    string
 	Answers string
 	At      time.Time
@@ -30,16 +33,44 @@ var nativeTurnAnswers = struct {
 	bySession map[string][]nativeTurnAnswer
 }{bySession: map[string][]nativeTurnAnswer{}}
 
-func recordNativeTurnAnswer(answer claudecode.SDKAnswer) {
-	sessionID := strings.TrimSpace(answer.Owner)
-	if sessionID == "" || strings.TrimSpace(answer.Text) == "" {
+func recordNativeTurnAnswerEntry(owner, blockID, text, answers string, at time.Time) {
+	sessionID := strings.TrimSpace(owner)
+	if sessionID == "" || strings.TrimSpace(text) == "" {
 		return
 	}
+	blockID = strings.TrimSpace(blockID)
+	entry := nativeTurnAnswer{BlockID: blockID, Text: text, Answers: answers, At: at}
 	nativeTurnAnswers.Lock()
-	nativeTurnAnswers.bySession[sessionID] = append(nativeTurnAnswers.bySession[sessionID], nativeTurnAnswer{Text: answer.Text, Answers: answer.Answers, At: answer.At})
-	count := len(nativeTurnAnswers.bySession[sessionID])
+	existing := nativeTurnAnswers.bySession[sessionID]
+	updated := false
+	if blockID != "" {
+		for i := range existing {
+			if existing[i].BlockID == blockID {
+				existing[i] = entry
+				updated = true
+				break
+			}
+		}
+	}
+	if !updated {
+		existing = append(existing, entry)
+	}
+	nativeTurnAnswers.bySession[sessionID] = existing
+	count := len(existing)
 	nativeTurnAnswers.Unlock()
-	log.Printf("[NATIVE_ANSWER] recorded session=%s answer=%d chars=%d", sessionID, count, len(answer.Text))
+	if blockID != "" {
+		log.Printf("[NATIVE_ANSWER] recorded session=%s answer=%d block=%s updated=%t chars=%d", sessionID, count, blockID, updated, len(text))
+	} else {
+		log.Printf("[NATIVE_ANSWER] recorded session=%s answer=%d chars=%d", sessionID, count, len(text))
+	}
+}
+
+func recordNativeTurnAnswer(answer claudecode.SDKAnswer) {
+	recordNativeTurnAnswerEntry(answer.Owner, "", answer.Text, answer.Answers, answer.At)
+}
+
+func recordACPTurnAnswer(answer acpcli.TurnAnswer) {
+	recordNativeTurnAnswerEntry(answer.Owner, answer.BlockID, answer.Text, answer.Answers, answer.At)
 }
 
 func takeNativeTurnAnswers(sessionID string) []nativeTurnAnswer {
@@ -105,6 +136,19 @@ func historyText(message llmtypes.MessageContent) string {
 
 func normalizedHistoryText(text string) string { return strings.Join(strings.Fields(text), " ") }
 
+// normalizedAnswerPrompt strips per-turn wrappers ([AGENTWORKS SESSION] and trailing
+// ⚙️ Chat settings / ⚙️ Turn context notes) so a provider's recorded prompt matches the
+// user message stored in conversation history.
+func normalizedAnswerPrompt(text string) string {
+	s := cleanChatHistoryQuery(text)
+	for _, marker := range []string{"\n\n⚙️ Chat settings:", "\n\n" + turnContextMarker} {
+		if idx := strings.Index(s, marker); idx >= 0 {
+			s = s[:idx]
+		}
+	}
+	return normalizedHistoryText(s)
+}
+
 func mergeNativeTurnAnswers(history []llmtypes.MessageContent, answers []nativeTurnAnswer) ([]llmtypes.MessageContent, int) {
 	out := append([]llmtypes.MessageContent(nil), history...)
 	if len(answers) > 1 {
@@ -137,9 +181,17 @@ func mergeNativeTurnAnswers(history []llmtypes.MessageContent, answers []nativeT
 			continue
 		}
 		at := len(out)
+		if at > 0 && out[at-1].Role == llmtypes.ChatMessageTypeAI && historyText(out[at-1]) == canceledNoResponseText {
+			at--
+		}
 		if prompt := normalizedHistoryText(a.Answers); prompt != "" {
+			cleanPrompt := normalizedAnswerPrompt(a.Answers)
 			for i := len(out) - 1; i > last; i-- {
-				if out[i].Role == llmtypes.ChatMessageTypeHuman && normalizedHistoryText(historyText(out[i])) == prompt {
+				if out[i].Role != llmtypes.ChatMessageTypeHuman {
+					continue
+				}
+				msgText := historyText(out[i])
+				if normalizedHistoryText(msgText) == prompt || (cleanPrompt != "" && normalizedAnswerPrompt(msgText) == cleanPrompt) {
 					at = i + 1
 					break
 				}

@@ -200,6 +200,7 @@ func generate(ctx context.Context, agent Agent, model string, messages []llmtype
 	}
 	// A slash command (agy's /compact) must reach the agent first in the prompt;
 	// the instructions then wait for the next ordinary prompt.
+	rawPrompt := prompt
 	command := strings.HasPrefix(strings.TrimSpace(prompt), "/")
 	if s.lostResume != "" && !command {
 		// The fresh conversation that replaced a lost one starts with the chat's recovered context.
@@ -223,7 +224,8 @@ func generate(ctx context.Context, agent Agent, model string, messages []llmtype
 			}
 		}
 	}
-	response, err := s.turn(ctx, prompt, emit, turnImages{owner: owner, messages: messages})
+	recordAnswers := !llmtypes.CodingProviderIdleCompactFromOptions(opts)
+	response, err := s.turn(ctx, prompt, rawPrompt, recordAnswers, emit, turnImages{owner: owner, messages: messages})
 	if err == nil && deliveredInstructions != nil {
 		deliveredInstructions()
 	}

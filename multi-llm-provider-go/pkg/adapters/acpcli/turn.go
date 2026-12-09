@@ -97,6 +97,7 @@ func (s *session) stopListening() {
 type toolCall struct {
 	name, args, result string
 	started            time.Time
+	lastUpdate         time.Time
 	open, ended        bool
 	// kind and raw are the agent's tool kind and input, for Agent.ToolOutlivesPrompt.
 	kind string
@@ -159,7 +160,7 @@ type promptResult struct {
 }
 
 // turn sends one prompt and streams the agent's updates until it answers.
-func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.StreamChunk), images turnImages) (turnResp *llmtypes.ContentResponse, turnErr error) {
+func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnswers bool, emit func(llmtypes.StreamChunk), images turnImages) (turnResp *llmtypes.ContentResponse, turnErr error) {
 	sessionID := s.currentSessionID()
 	meta := map[string]any{"acp_agent": s.agent.ID, s.agent.metaKey("session_id"): sessionID, s.agent.metaKey("stream_source"): "acp"}
 	events := s.listen()
@@ -227,8 +228,21 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 	var text strings.Builder
 	// Reply text is framed in blocks that a steer closes: text written before a
 	// message sent mid-turn stays above that message, and the rest goes below it.
-	blockN, blockOpen, answered := 1, false, false
+	blockN, blockOpen, blockFinished, answered := 1, false, false, false
+	answering := rawPrompt
 	blockID := func() string { return fmt.Sprintf("acp:%s:%s:%d", s.agent.ID, sessionID, blockN) }
+	recordAnswer := func(id, content, promptText string) {
+		if !recordAnswers || strings.TrimSpace(content) == "" {
+			return
+		}
+		notifyTurnAnswer(TurnAnswer{
+			Owner:   s.rpc.owner,
+			BlockID: id,
+			Text:    content,
+			Answers: promptText,
+			At:      time.Now(),
+		})
+	}
 	turnEmit := emit
 	emit = func(chunk llmtypes.StreamChunk) {
 		if chunk.Type == llmtypes.StreamChunkTypeContent && chunk.Content != "" {
@@ -240,6 +254,7 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 				chunk.Metadata = map[string]any{}
 			}
 			chunk.Metadata[llmtypes.AssistantBlockIDMetadataKey] = blockID()
+			blockFinished = false
 			answered = true
 		}
 		turnEmit(chunk)
@@ -254,18 +269,23 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 		}
 		emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeContent, Content: delta, Metadata: chunkMeta})
 	}
-	endBlock := func() {
+	endBlock := func(record bool) {
 		if leftover := genImages.flushStream(); leftover != "" {
 			text.WriteString(leftover)
 			emitContentDelta(leftover)
 		}
 		if blockOpen {
 			blockOpen = false
-			turnEmit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeAssistantBlock, Content: text.String(), Metadata: map[string]any{llmtypes.AssistantBlockIDMetadataKey: blockID(), llmtypes.AssistantBlockPhaseMetadataKey: "end"}})
+			blockText := text.String()
+			if record {
+				recordAnswer(blockID(), blockText, answering)
+			}
+			turnEmit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeAssistantBlock, Content: blockText, Metadata: map[string]any{llmtypes.AssistantBlockIDMetadataKey: blockID(), llmtypes.AssistantBlockPhaseMetadataKey: "end"}})
 			blockN++
 			// Like a native reply split by a steer, the final answer is the text after the last steer.
 			text.Reset()
 		}
+		blockFinished = false
 	}
 	finishAnswer := func(answer string) string {
 		if leftover := genImages.flushStream(); leftover != "" {
@@ -283,7 +303,10 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 		}
 		return final
 	}
-	defer endBlock()
+	defer func() {
+		record := turnErr == nil || (blockOpen && (blockFinished || (replyFinished != nil && replyFinished())))
+		endBlock(record)
+	}()
 	tools := map[string]*toolCall{}
 	// A step the agent never reports finished (agy leaves some open) must not stay "running" once the turn is over.
 	defer func() {
@@ -337,6 +360,7 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 			return "reply"
 		}
 		commands := false
+		var newestCmdUpdate time.Time
 		ids := make([]string, 0, len(tools))
 		for id, t := range tools {
 			ids = append(ids, id)
@@ -348,6 +372,9 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 					return "schedule"
 				}
 				commands = true
+				if t.lastUpdate.After(newestCmdUpdate) {
+					newestCmdUpdate = t.lastUpdate
+				}
 			}
 		}
 		if pending != nil {
@@ -360,10 +387,12 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 			}
 		}
 		if commands {
-			if silent < holdCommandQuiet {
+			cmdSilent := time.Since(newestCmdUpdate)
+			replyQuiet := min(holdReplyQuiet, holdCommandQuiet)
+			if silent < replyQuiet || cmdSilent < holdCommandQuiet {
 				return "command"
 			}
-			log.Printf("[ACP_CLI] session=%s agent=%s action=hold_ended reason=command_silent silent_for=%s", s.rpc.owner, s.agent.ID, silent.Round(time.Second))
+			log.Printf("[ACP_CLI] session=%s agent=%s action=hold_ended reason=command_silent silent_for=%s command_silent_for=%s", s.rpc.owner, s.agent.ID, silent.Round(time.Second), cmdSilent.Round(time.Second))
 		}
 		return ""
 	}
@@ -419,6 +448,17 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 			case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
 				endRetry(true)
 			}
+			switch kind {
+			case "tool_call":
+				blockFinished = false
+			case "usage_update":
+				// Every agy reply ends with usage_update: record the block immediately so a later
+				// cancel/restart cannot lose a completed reply even if the turn is still held open.
+				if blockOpen && strings.TrimSpace(text.String()) != "" {
+					blockFinished = true
+					recordAnswer(blockID(), text.String(), answering)
+				}
+			}
 			if !settled {
 				continue
 			}
@@ -443,16 +483,52 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 				return finishHeld(), nil
 			}
 		case <-silence:
-			if settled || cancelled || time.Since(lastProgress) < silentPromptAfter {
+			if settled || cancelled || questions.Waiting() {
 				continue
 			}
-			busy := questions.Waiting()
-			for _, t := range tools {
-				busy = busy || (t.open && !t.ended)
+			silent := time.Since(lastProgress)
+			var nonCmdOpen, cmdOpen bool
+			var newestCmdUpdate time.Time
+			ids := make([]string, 0, len(tools))
+			for id, t := range tools {
+				ids = append(ids, id)
+				if !t.open || t.ended {
+					continue
+				}
+				if s.agent.ToolOutlivesPrompt != nil {
+					if outlives, command := s.agent.ToolOutlivesPrompt(t.name, t.kind, t.raw); outlives && command {
+						cmdOpen = true
+						if t.lastUpdate.After(newestCmdUpdate) {
+							newestCmdUpdate = t.lastUpdate
+						}
+						continue
+					}
+				}
+				nonCmdOpen = true
 			}
-			if busy {
-				lastProgress = time.Now()
+			if nonCmdOpen {
 				continue
+			}
+			reason := ""
+			var cmdSilent time.Duration
+			if !cmdOpen {
+				if silent < silentPromptAfter {
+					continue
+				}
+				reason = "silent_prompt_reply_finished"
+			} else {
+				cmdSilent = time.Since(newestCmdUpdate)
+				replyQuiet := min(holdReplyQuiet, holdCommandQuiet)
+				if silent < replyQuiet || cmdSilent < holdCommandQuiet {
+					continue
+				}
+				if pending != nil {
+					wake, children := pending.PendingWork(sessionID, ids)
+					if children || (wake && silent < holdReplyQuiet) {
+						continue
+					}
+				}
+				reason = "silent_command_reply_finished"
 			}
 			if !answered || !replyFinished() {
 				continue
@@ -460,10 +536,14 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 			for len(events) > 0 {
 				handle(<-events)
 			}
-			// The agent's record shows the reply done, but its prompt never answered: end the turn with that
-			// reply, and stop the process so the next message starts it again on the same conversation instead
-			// of queuing behind a prompt that will not end.
-			log.Printf("[ACP_CLI] session=%s agent=%s action=completed reason=silent_prompt_reply_finished silent_for=%s", s.rpc.owner, s.agent.ID, time.Since(lastProgress).Round(time.Second))
+			// The agent's record shows the reply done, but its prompt never answered (or stayed held open only by
+			// a silent background command): end the turn with that reply, and stop the process so the stuck command
+			// is cleaned up and the next message starts cleanly on the same conversation.
+			if cmdOpen {
+				log.Printf("[ACP_CLI] session=%s agent=%s action=completed reason=%s silent_for=%s command_silent_for=%s", s.rpc.owner, s.agent.ID, reason, silent.Round(time.Second), cmdSilent.Round(time.Second))
+			} else {
+				log.Printf("[ACP_CLI] session=%s agent=%s action=completed reason=%s silent_for=%s", s.rpc.owner, s.agent.ID, reason, silent.Round(time.Second))
+			}
 			s.rpc.finish(errors.New("agent finished its reply but never ended its prompt"))
 			return s.response(finishAnswer(text.String()), steeredUsage), nil
 		case req := <-steers:
@@ -471,7 +551,13 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 				req.reply <- errSteerNotTaken("the turn is stopping")
 				continue
 			}
-			endBlock()
+			for len(events) > 0 {
+				handle(<-events)
+			}
+			endBlock(true)
+			answering = req.text
+			answered = false
+			lastProgress = time.Now()
 			// A message sent while the turn is held steers into it: the new prompt owns the turn (T3 Code #39767).
 			settled, replyOpen = false, false
 			seq++
@@ -530,7 +616,9 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 							Error:           failure.Error(),
 						}
 						turnEmit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeNativeRetry, NativeRetry: retry})
-						endBlock()
+						endBlock(blockFinished)
+						answered = false
+						lastProgress = time.Now()
 						steeredUsage = addUsage(steeredUsage, promptUsage(result))
 						seq++
 						sendPrompt(seq, map[string]any{"sessionId": sessionID, "prompt": []any{map[string]any{"type": "text", "text": resumable.ResumeWith()}}})
@@ -549,7 +637,7 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 				if reason := holdReason(); reason != "" {
 					settled, replyOpen = true, false
 					settledText, settledUsage = text.String(), usage
-					endBlock()
+					endBlock(true)
 					log.Printf("[ACP_CLI] session=%s agent=%s action=held reason=%s", s.rpc.owner, s.agent.ID, reason)
 					if holdTick == nil {
 						ticker := time.NewTicker(holdCheckEvery)
@@ -656,8 +744,11 @@ func (s *session) handleUpdateWithImages(u sessionUpdate, meta map[string]any, t
 			return true
 		}
 		if t == nil {
-			t = &toolCall{started: time.Now()}
+			now := time.Now()
+			t = &toolCall{started: now, lastUpdate: now}
 			tools[u.ToolCallID] = t
+		} else {
+			t.lastUpdate = time.Now()
 		}
 		if u.Title != "" {
 			t.name = u.Title

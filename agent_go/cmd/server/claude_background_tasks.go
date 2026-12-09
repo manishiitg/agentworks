@@ -11,6 +11,7 @@ import (
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	agentevents "github.com/manishiitg/mcpagent/events"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/acpcli"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
 )
 
@@ -43,6 +44,7 @@ var releaseAnsweredCodingTurn = func(sessionID string) bool {
 // runtime state and tells open screens to read it again.
 func (api *StreamingAPI) wireClaudeBackgroundTasks() {
 	claudecode.SetSDKAnswerListener(recordNativeTurnAnswer)
+	acpcli.SetTurnAnswerListener(recordACPTurnAnswer)
 	claudecode.SetSDKHelperListener(func(update claudecode.SDKHelperUpdate) {
 		if api.eventStore == nil || update.Owner == "" || !api.eventStore.IsDurableChatSession(update.Owner) {
 			return
