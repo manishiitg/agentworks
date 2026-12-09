@@ -129,8 +129,8 @@ func (p *modelProxyInstance) dir() (string, error) {
 
 // modelProxyBinary is the installed proxy program; without it the server offers no company logins to Macs.
 func modelProxyBinary() string {
-	if desktopBootstrapHost != "" {
-		return "" // the Mac app uses servers' proxies; it runs none itself
+	if companyAccountProxyHost() != "" {
+		return "" // Mac apps and personal SSH machines use servers' proxies; they run none themselves
 	}
 	path, err := exec.LookPath("cli-proxy-api")
 	if err != nil {

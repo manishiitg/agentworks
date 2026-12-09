@@ -1513,6 +1513,10 @@ func runServer(cmd *cobra.Command, args []string) {
 		defer cleanupUnix()
 		unixListener = ul
 		api.requireUnixSocketForLocalLogin = IsLocalMode() && !IsMultiUserMode()
+		if api.requireUnixSocketForLocalLogin && actualPort > 0 {
+			setLocalModelProxyHost(fmt.Sprintf("127.0.0.1:%d", actualPort))
+			log.Printf("[DESKTOP_ACCOUNT] event=ssh_model_proxy_ready host=127.0.0.1:%d", actualPort)
+		}
 		unixSrv = &http.Server{
 			WriteTimeout: 0,
 			ReadTimeout:  time.Second * 30,
@@ -1559,6 +1563,9 @@ func runServer(cmd *cobra.Command, args []string) {
 		}()
 		log.Printf("[SERVER] event=unix_listener_ready path=%s local_login_unix_only=%t", config.ListenUnix, api.requireUnixSocketForLocalLogin)
 		fmt.Printf("UnixSocket: %s\n", config.ListenUnix)
+		if api.requireUnixSocketForLocalLogin && companyAccountProxyHost() != "" {
+			go api.syncCompanyAccounts(context.Background(), GetDefaultUserID())
+		}
 	}
 	if IsLocalMode() {
 		go directRemote.AutoStartIfEnabled(context.Background())

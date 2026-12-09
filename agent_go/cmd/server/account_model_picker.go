@@ -220,7 +220,7 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 		logOnChange("account_models|refused|runtime_not_installed|"+provider+"|"+id+"|"+caller,
 			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s via=%s reason=runtime_not_installed cursor_app=%v checked=%q error=%v",
 			provider, id, caller, via, appInstalled, strings.Join(runtimeFallbackDirs(), ","), err)
-		http.Error(w, runtimeMissingMessage(provider, lister.name, desktopBootstrapHost != ""), http.StatusServiceUnavailable)
+		http.Error(w, runtimeMissingMessage(provider, lister.name, companyAccountProxyHost() != ""), http.StatusServiceUnavailable)
 		return
 	}
 	forceRefresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("force") == "true"
