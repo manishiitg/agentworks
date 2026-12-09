@@ -12,7 +12,7 @@ export type AdminCatalogApp = { name: string; needs_company_app: boolean }
 export type AdminCompanyApps = { apps: AdminCompanyApp[]; catalog: AdminCatalogApp[]; redirect_uri?: string; builtins?: AdminBuiltinApp[]; requests?: AdminCompanyAppRequest[] }
 
 /** One company app as the signed-in person sees it in a project. The server decides the state. */
-export type CompanyAppState = 'connected' | 'use_here' | 'sign_in_again' | 'connect' | 'waiting_for_admin' | 'ask_access' | 'asked'
+export type CompanyAppState = 'connected' | 'use_here' | 'sign_in_again' | 'connect' | 'waiting_for_admin' | 'ask_access' | 'asked' | 'not_here'
 export type PersonCompanyApp = { name: string; state: CompanyAppState; connection_id?: string; hidden?: boolean; needs_you?: boolean; opens?: string; company_account?: boolean }
 /** to_connect: apps that need one click from the person (the plug button's dot); panel_hidden: they hid the panel row. */
 export type PersonCompanyApps = { apps: PersonCompanyApp[]; collapsed: boolean; panel_hidden?: boolean; to_connect?: number }

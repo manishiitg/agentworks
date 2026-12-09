@@ -28,6 +28,7 @@ export function CompanyAppsConnections({ workspacePath, onOpenSetup }: { workspa
     else if (app.state === 'connected') right = <span className="text-success">Connected</span>
     else if (app.state === 'waiting_for_admin') right = <span className="text-muted-foreground" title="Your admin is setting this app up">Waiting for your admin</span>
     else if (app.state === 'asked') right = <span className="text-muted-foreground">Asked an admin</span>
+    else if (app.state === 'not_here') right = <span className="text-muted-foreground" title="Online projects use their own Project vault">Not available here</span>
     else right = <button type="button" className="font-medium text-primary" onClick={() => void connect(app)}>
       {app.state === 'sign_in_again' ? 'Sign in again' : app.state === 'use_here' ? 'Use here' : app.state === 'ask_access' ? 'Ask for access' : 'Connect'}</button>
     return <div key={app.name} data-testid={`company-app-row-${app.name}`} className={`group/company flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${isHidden ? 'opacity-70' : ''}`}>

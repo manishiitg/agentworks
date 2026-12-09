@@ -437,7 +437,8 @@ func loadCompanyAppsView(ctx context.Context, user string) companyAppsView {
 type personCompanyApp struct {
 	Name string `json:"name"`
 	// State: connected | use_here (connected, not used by this project yet) | sign_in_again | connect | waiting_for_admin |
-	// ask_access (Brain or a company account the person has no access to; they can ask) | asked (they asked).
+	// ask_access (Brain or a company account the person has no access to; they can ask) | asked (they asked) |
+	// not_here (a company account that is theirs but this project can't use, or the Vault couldn't be checked).
 	State        string `json:"state"`
 	ConnectionID string `json:"connection_id,omitempty"`
 	Hidden       bool   `json:"hidden,omitempty"`
@@ -508,12 +509,17 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 		}
 	}
 	catalog, _ := api.loadCompanyAppCatalog()
+	var share *companyVaultShare // read once, only when a company account is listed
 	for _, app := range apps {
 		if companyBuiltinFor(app.Name) != nil {
 			continue // an older list may name a built-in app; it is listed once, above
 		}
 		if app.companyAccount() {
-			out.Apps = append(out.Apps, companyAccountRow(app, inventory, workspace != ""))
+			if share == nil {
+				got := companyVaultShareFor(ctx, person)
+				share = &got
+			}
+			out.Apps = append(out.Apps, companyAccountRow(app, inventory, workspace != "", *share))
 			continue
 		}
 		if !api.companyAppConnectable(app.Name) {
