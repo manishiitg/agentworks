@@ -389,6 +389,9 @@ func shouldSkipAuth(path string) bool {
 		"/api/auth/callback", // Multi-provider auth callback
 		"/api/auth/desktop/exchange",
 		"/api/auth/phone/exchange", // One-time QR phone sign-in exchange (rate-limited; code carried in URL fragment)
+		"/api/remote-machine/install.sh",  // Pinned Linux bundle installer (#6756; no secrets)
+		"/api/remote-machines/join/start", // Rate-limited PKCE headless join start (#6756)
+		"/api/remote-machines/join/poll",  // Rate-limited PKCE headless join poll (#6756)
 		"/api/auth/providers", // Get available auth providers
 		"/api/health",
 		"/api/capabilities",

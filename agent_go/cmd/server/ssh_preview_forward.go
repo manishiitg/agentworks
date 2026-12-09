@@ -97,7 +97,7 @@ func (api *StreamingAPI) handleSSHPreviewForward(w http.ResponseWriter, r *http.
 	}
 	var conn *desktopConnection
 	for i := range records {
-		if records[i].ID == connID && records[i].Kind == desktopConnectionKindSSH && records[i].SSH != nil {
+		if records[i].ID == connID && records[i].Kind == desktopConnectionKindSSH {
 			c := records[i]
 			conn = &c
 			break
@@ -144,13 +144,27 @@ func (api *StreamingAPI) handleSSHPreviewForward(w http.ResponseWriter, r *http.
 		Transport:     streamTransport,
 		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(remoteOrigin)
 			inPath := pr.In.URL.Path
-			if inPath == "" || inPath == "/" {
-				pr.Out.URL.Path = remotePrefix + "/"
-			} else {
-				pr.Out.URL.Path = remotePrefix + "/" + strings.TrimLeft(inPath, "/")
+			subPath := remotePrefix + "/"
+			if inPath != "" && inPath != "/" {
+				subPath = remotePrefix + "/" + strings.TrimLeft(inPath, "/")
 			}
+			if srvConn, machineID, useRelay := resolveRemoteMachineRelay(owner, *conn); useRelay {
+				if srvTarget, err := url.Parse(strings.TrimRight(srvConn.Server, "/")); err == nil {
+					pr.SetURL(srvTarget)
+					pr.Out.Host = srvTarget.Host
+					pr.Out.URL.Path = "/api/remote-machines/" + url.PathEscape(machineID) + "/proxy" + subPath
+					pr.Out.URL.RawPath = ""
+					pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+					pr.Out.Header.Set("Authorization", "Bearer "+srvConn.Token)
+					pr.Out.Header.Set(remoteMachineProxyHeaderFlag, "1")
+					pr.Out.Header.Del("Origin")
+					pr.Out.Header.Del("Sec-Fetch-Site")
+					return
+				}
+			}
+			pr.SetURL(remoteOrigin)
+			pr.Out.URL.Path = subPath
 			pr.Out.URL.RawPath = ""
 			pr.Out.URL.RawQuery = pr.In.URL.RawQuery
 			// Authenticate to the SSH machine's Unix-socket backend using its in-memory session JWT.
