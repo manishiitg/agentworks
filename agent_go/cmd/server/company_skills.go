@@ -378,7 +378,7 @@ func externalCompanySkillsDefinition(add func(string, string, bool, bool, map[st
 		"allowed_users": map[string]any{
 			"type":        "array",
 			"items":       map[string]any{"type": "string"},
-			"description": "User IDs allowed when access is \"users\".",
+			"description": "User IDs, emails, or usernames allowed when access is \"users\" (emails/usernames are resolved automatically).",
 		},
 		"files": map[string]any{
 			"type":        "array",
@@ -419,6 +419,50 @@ func parseStringSliceArg(raw any) []string {
 	return out
 }
 
+func resolveCompanySkillAllowedUsers(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	dir, err := loadUserDirectory()
+	if err != nil || dir == nil {
+		return companyskills.NormalizeAllowedUsers(raw)
+	}
+	byEmail := map[string]string{}
+	byUsername := map[string]string{}
+	byID := map[string]string{}
+	for _, u := range dir.Users {
+		if u.Disabled {
+			continue
+		}
+		byID[u.ID] = u.ID
+		if e := strings.ToLower(strings.TrimSpace(u.Email)); e != "" {
+			byEmail[e] = u.ID
+		}
+		if n := strings.ToLower(strings.TrimSpace(u.Username)); n != "" {
+			byUsername[n] = u.ID
+		}
+	}
+	resolved := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		trimmed := strings.TrimSpace(entry)
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		switch {
+		case byID[trimmed] != "":
+			resolved = append(resolved, byID[trimmed])
+		case byEmail[lower] != "":
+			resolved = append(resolved, byEmail[lower])
+		case byUsername[lower] != "":
+			resolved = append(resolved, byUsername[lower])
+		default:
+			resolved = append(resolved, trimmed)
+		}
+	}
+	return companyskills.NormalizeAllowedUsers(resolved)
+}
+
 func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *http.Request, args map[string]any) {
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
@@ -457,14 +501,14 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 			externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
 			return
 		}
-		summary, err := store.PublishFor(actor, externalArg(args, "slug"), files, externalArg(args, "access"), parseStringSliceArg(args["allowed_users"]))
+		summary, err := store.PublishFor(actor, externalArg(args, "slug"), files, externalArg(args, "access"), resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])))
 		if err != nil {
 			writeCompanySkillsError(w, err)
 			return
 		}
 		externalJSON(w, summary)
 	case "set_access":
-		summary, err := store.UpdateAccess(actor, externalArg(args, "slug"), externalArg(args, "access"), parseStringSliceArg(args["allowed_users"]))
+		summary, err := store.UpdateAccess(actor, externalArg(args, "slug"), externalArg(args, "access"), resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])))
 		if err != nil {
 			writeCompanySkillsError(w, err)
 			return
@@ -585,7 +629,7 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 		return
 	}
 	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
-	summary, err := store.PublishFor(actor, req.Slug, req.Files, req.Access, req.AllowedUsers)
+	summary, err := store.PublishFor(actor, req.Slug, req.Files, req.Access, resolveCompanySkillAllowedUsers(req.AllowedUsers))
 	if err != nil {
 		writeCompanySkillsError(w, err)
 		return
@@ -617,7 +661,7 @@ func (api *StreamingAPI) handleUpdateCompanySkillAccess(w http.ResponseWriter, r
 		return
 	}
 	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
-	summary, err := store.UpdateAccess(actor, mux.Vars(r)["slug"], req.Access, req.AllowedUsers)
+	summary, err := store.UpdateAccess(actor, mux.Vars(r)["slug"], req.Access, resolveCompanySkillAllowedUsers(req.AllowedUsers))
 	if err != nil {
 		writeCompanySkillsError(w, err)
 		return
