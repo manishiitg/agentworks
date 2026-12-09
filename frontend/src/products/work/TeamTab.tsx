@@ -1,3 +1,4 @@
+import { TeamInstructions } from './TeamInstructions'
 import { LinkHealthWord } from './LinkHealthNote'
 import { captureChatIdentity } from '../../utils/chatIdentity'
 import { PROJECT_PAGE_BODY, PROJECT_PAGE_HEADER, ProjectBackButton, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
@@ -182,11 +183,11 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   const requested = team.on && section?.project === projectId ? section.tab : team.on ? 'today' : 'people'
   // Team tabs (owner, 8 Dec, approved `team-tabs-naming-mockup` v2): what a Team uses every day as three tabs (Catch up,
   // Always-on agents, Get set up); Live as a "● N working" pill and People, Agents and Files as small links on the right,
-  // opened when something needs changing. Deploys (was Release process) is a side link here too: it is the Team's way of
-  // shipping, so it lives in Team only (owner, 9 Dec), not in the project menu.
-  const tabs: CrewTeamSection[] = ['today', 'online', 'setups']
-  const sideLinks: CrewTeamSection[] = ['people', 'agents', 'sync', 'deploys']
-  const tabLabel: Record<CrewTeamSection, string> = { today: 'Catch up', online: 'Always-on agents', setups: 'Get set up', live: 'Live', people: 'People', agents: 'Agents', sync: 'Files', deploys: 'Deploys' }
+  // opened when something needs changing. Instructions and Deploys are main tabs (owner, 9 Dec): Deploys (was Release
+  // process) lives in Team only, not in the project menu; Team instructions moved out of Get set up into their own tab.
+  const tabs: CrewTeamSection[] = ['today', 'online', 'setups', 'instructions', 'deploys']
+  const sideLinks: CrewTeamSection[] = ['people', 'agents', 'sync']
+  const tabLabel: Record<CrewTeamSection, string> = { today: 'Catch up', online: 'Always-on agents', setups: 'Get set up', live: 'Live', people: 'People', agents: 'Agents', sync: 'Files', instructions: 'Instructions', deploys: 'Deploys' }
   const liveWorkingCount = (view.reachable || []).filter(r => r.activity === 'running' || r.activity === 'waiting').length
   const selected = requested
   if (team.on) wentOnline.delete(projectId)
@@ -250,6 +251,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
             />
           </div>
         )}
+        {selected === 'instructions' && <TeamInstructions target={target} projectId={projectId} refreshKey={setups.version} />}
         {selected === 'deploys' && <TeamReleaseProcess target={target} projectId={projectId} folder={team.folder.folders?.find(item=>!item.file)?.path} view={view} refreshKey={setups.version} />}
         {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'online' && liveRefusalNote && <p role="status" className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">{liveRefusalNote}</p>}
