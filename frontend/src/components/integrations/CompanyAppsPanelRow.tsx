@@ -1,4 +1,5 @@
-import { X } from 'lucide-react'
+import { useState } from 'react'
+import { ChevronDown, ChevronRight, X } from 'lucide-react'
 import type { PersonCompanyApp } from '../../api/companyApps'
 import ConnectionIcon from '../connectors/ConnectionIcon'
 import { brandSlugFor } from '../connectors/brandSlug'
@@ -11,17 +12,28 @@ const MAX_ROWS = 3
  * this person (Connect, Sign in again, Use here), right on the panel instead of only inside Connections. An app leaves
  * the row once it works here; with nothing left, the row is gone. × hides the row for this person only; the apps stay
  * in Connections and the plug button keeps its dot. The server decides which apps need the person.
+ *
+ * It starts folded to one line with connected/total (owner, 9 Dec); a click opens it, and the choice is kept for this
+ * person on this device (openKey).
  */
-export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden }: {
+export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, openKey }: {
   companyApps: ReturnType<typeof useCompanyApps>
   onOpenConnections: () => void
   onHidden?: () => void
+  openKey: string
 }) {
   const { data, pending, error, note, connect, saveView } = companyApps
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(openKey) === '1' } catch { return false } })
+  const toggle = () => {
+    const next = !open
+    setOpen(next)
+    try { if (next) localStorage.setItem(openKey, '1'); else localStorage.removeItem(openKey) } catch { /* private mode: not kept */ }
+  }
   if (!data || data.panel_hidden) return null
   const needs = data.apps.filter(app => app.needs_you)
   if (needs.length === 0) return null
   const shown = needs.slice(0, MAX_ROWS)
+  const connected = data.apps.filter(app => app.state === 'connected').length
   const action = (app: PersonCompanyApp) => {
     const step = pending[app.name]
     if (step === 'working') return <span className="text-muted-foreground">Connecting…</span>
@@ -34,12 +46,17 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden }
     : app.state === 'use_here' ? 'Connected, not used here yet' : 'Not connected'
   return <section aria-label="Company apps" data-testid="company-apps-panel-row" className="space-y-0.5 border-t border-border pt-1.5">
     <div className="flex items-center gap-1.5 px-1 text-[11px] font-medium text-muted-foreground">
-      <span>Company apps</span>
-      <span className="text-amber-600 dark:text-amber-400">· {data.to_connect ?? needs.length} to connect</span>
+      <button type="button" aria-expanded={open} onClick={toggle} className="flex min-w-0 flex-1 items-center gap-1 text-left hover:text-foreground">
+        {open ? <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0"/> : <ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0"/>}
+        <span>Company apps</span>
+        <span className="ml-auto tabular-nums" title={`${connected} of ${data.apps.length} connected · ${data.to_connect ?? needs.length} to connect`}>
+          {connected}/{data.apps.length}<span aria-hidden="true" className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle"/>
+        </span>
+      </button>
       <button type="button" title="Hide for me" aria-label="Hide company apps on this panel" onClick={() => { void saveView({ panel_hidden: true }); onHidden?.() }}
-        className="ml-auto grid h-5 w-5 place-items-center rounded hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-3 w-3"/></button>
+        className="grid h-5 w-5 shrink-0 place-items-center rounded hover:bg-muted hover:text-foreground"><X aria-hidden="true" className="h-3 w-3"/></button>
     </div>
-    {shown.map(app => <div key={app.name} data-testid={`company-app-panel-${app.name}`} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm">
+    {open && shown.map(app => <div key={app.name} data-testid={`company-app-panel-${app.name}`} className="flex items-center gap-2 rounded-md px-1 py-1 text-sm">
       <span aria-hidden="true" className="shrink-0"><ConnectionIcon icon={brandSlugFor(app.name)} name={app.name} size="xs" /></span>
       <span className="min-w-0 flex-1 leading-tight">
         <span className="block truncate">{app.name}</span>
@@ -47,7 +64,7 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden }
       </span>
       <span className="shrink-0 text-xs">{action(app)}</span>
     </div>)}
-    {needs.length > shown.length && <button type="button" onClick={onOpenConnections} className="px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground">+{needs.length - shown.length} more</button>}
+    {open && needs.length > shown.length && <button type="button" onClick={onOpenConnections} className="px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground">+{needs.length - shown.length} more</button>}
     {note && <p role="status" className="px-1 text-[11px] text-muted-foreground">{note}</p>}
     {error && <p role="alert" className="px-1 text-[11px] text-destructive">{error}</p>}
   </section>
