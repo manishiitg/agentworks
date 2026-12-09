@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
-	"github.com/manishiitg/multi-llm-provider-go/pkg/instructions"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/internal/instructions"
 )
 
 type warmThreadWriter struct {
