@@ -1,9 +1,13 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { create } from 'zustand'
-import { ArrowLeft, Columns2, ExternalLink, FileText, Globe, LayoutDashboard, ListChecks, Loader2, Maximize2, Monitor, MoreHorizontal, PanelRight, PinOff, Plus, RefreshCw, Rocket, Rows2, Smartphone, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
+import { ArrowLeft, Columns2, ExternalLink, FileText, Globe, LayoutDashboard, ListChecks, Loader2, Maximize2, Monitor, MoreHorizontal, PanelRight, PinOff, Plus, RefreshCw, Rocket, Rows2, Server, Smartphone, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
 import api from '../../services/api'
 import { isLocalPreviewWorkspace } from '../../components/workspace/previewEnvironment'
+import { forwardSSHPreviewPort, listSSHPreviewPorts, type SSHPreviewPort } from '../../services/desktopConnections'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { SSHPreviewPortsBar } from './SSHPreviewPortsBar'
 import {
   activeTerminalPage,
   defaultPreviewTitle,
@@ -345,6 +349,18 @@ export function SidebarToolTabHeader({
   )
 }
 
+function extractLoopbackPortAndPath(rawUrl: string): { port: number; path: string } | null {
+  try {
+    const parsed = new URL(rawUrl)
+    if (!isLoopbackHost(parsed.hostname)) return null
+    const port = Number(parsed.port)
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+    return { port, path: `${parsed.pathname || '/'}${parsed.search}${parsed.hash}` }
+  } catch {
+    return null
+  }
+}
+
 function SidebarPreviewCanvas({
   tab,
   workspacePath,
@@ -358,11 +374,23 @@ function SidebarPreviewCanvas({
 }) {
   const updatePreviewTab = useSidebarToolTabsStore(state => state.updatePreviewTab)
   const isLocal = isLocalPreviewWorkspace(workspacePath)
+  const remoteConnId = tab.projectId ? remoteProjectConnection(tab.projectId) : undefined
+  const sshMachine = useConnectedWorkStore(state =>
+    remoteConnId ? state.connections?.find(entry => entry.id === remoteConnId && entry.kind === 'ssh') : undefined,
+  )
+  const sshOnline = useConnectedWorkStore(state =>
+    !sshMachine ? false : (state.inventory[sshMachine.id]?.status === 'connected' || sshMachine.ssh_state === 'online'),
+  )
   const viewport: SidebarPreviewViewport = tab.viewport ?? 'fit'
   const [urlDraft, setUrlDraft] = useState(tab.url)
   const [urlError, setUrlError] = useState('')
   const [reloadNonce, setReloadNonce] = useState(0)
   const [localLiveOverride, setLocalLiveOverride] = useState(false)
+  const [sshPorts, setSSHPorts] = useState<SSHPreviewPort[]>([])
+  const [sshPortsLoading, setSSHPortsLoading] = useState(false)
+  const [sshForwardingPort, setSSHForwardingPort] = useState<number | null>(null)
+  const [sshActiveRemotePort, setSSHActiveRemotePort] = useState<number | null>(null)
+  const [sshForwardedUrl, setSSHForwardedUrl] = useState('')
   const [browserSettings, setBrowserSettings] = useState<WorkspaceBrowserSettings>({
     loading: false,
     mode: '',
@@ -376,9 +404,68 @@ function SidebarPreviewCanvas({
     setUrlError('')
   }, [tab.id, tab.url])
 
-  // Localhost uses fast local iframe on Mac/local workspaces unless the user switches to Live Browser;
-  // external URLs and remote workspaces always stream via Live Browser.
-  const useLiveBrowser = tab.mode === 'browser' || !isLocal || localLiveOverride
+  const openSSHPort = useCallback(async (port: number, subPath = '/') => {
+    if (!sshMachine) return
+    setSSHForwardingPort(port)
+    setUrlError('')
+    try {
+      const fwd = await forwardSSHPreviewPort(sshMachine.id, port)
+      const normalizedPath = subPath.startsWith('/') ? subPath : `/${subPath}`
+      const localUrl = `${fwd.url.replace(/\/$/, '')}${normalizedPath}`
+      const displayUrl = `http://localhost:${port}${normalizedPath}`
+      setSSHActiveRemotePort(port)
+      setSSHForwardedUrl(localUrl)
+      setUrlDraft(displayUrl)
+      updatePreviewTab(tab.projectId, tab.id, {
+        mode: 'localhost',
+        url: displayUrl,
+        title: `${sshMachine.name}:${port}`,
+      })
+      setReloadNonce(n => n + 1)
+    } catch (cause) {
+      setUrlError(cause instanceof Error ? cause.message : `Could not forward port ${port} from ${sshMachine.name}.`)
+    } finally {
+      setSSHForwardingPort(null)
+    }
+  }, [sshMachine, tab.id, tab.projectId, updatePreviewTab])
+
+  const scanSSHPorts = useCallback(async (autoSelect = false) => {
+    if (!sshMachine || !sshOnline) return
+    setSSHPortsLoading(true)
+    try {
+      const res = await listSSHPreviewPorts(sshMachine.id)
+      const detected = res.ports || []
+      setSSHPorts(detected)
+      if (autoSelect && tab.mode === 'localhost') {
+        const fromUrl = extractLoopbackPortAndPath(tab.url)
+        if (fromUrl && detected.some(p => p.port === fromUrl.port)) {
+          void openSSHPort(fromUrl.port, fromUrl.path)
+        } else if (detected.length > 0) {
+          void openSSHPort(detected[0].port, '/')
+        } else if (fromUrl && fromUrl.port !== 5173) {
+          void openSSHPort(fromUrl.port, fromUrl.path)
+        }
+      }
+    } catch {
+      setSSHPorts([])
+    } finally {
+      setSSHPortsLoading(false)
+    }
+  }, [sshMachine, sshOnline, tab.mode, tab.url, openSSHPort])
+
+  useEffect(() => {
+    if (!sshMachine || !sshOnline) {
+      setSSHPorts([])
+      return
+    }
+    void scanSSHPorts(!sshForwardedUrl)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sshMachine?.id, sshOnline])
+
+  // Localhost uses fast local iframe on Mac/local workspaces and forwarded SSH previews;
+  // external URLs and non-SSH remote workspaces stream via Live Browser.
+  const sshLocalPreview = Boolean(sshMachine) && tab.mode === 'localhost'
+  const useLiveBrowser = tab.mode === 'browser' || (!isLocal && !sshLocalPreview) || localLiveOverride
 
   const loadBrowserSettings = useCallback(async () => {
     if (!workspacePath) return
@@ -438,6 +525,13 @@ function SidebarPreviewCanvas({
       return
     }
     setUrlError('')
+    if (sshMachine && parsed.mode === 'localhost') {
+      const target = extractLoopbackPortAndPath(parsed.url)
+      if (target) {
+        void openSSHPort(target.port, target.path)
+        return
+      }
+    }
     const prevDefault = defaultPreviewTitle(tab.url, tab.mode)
     const nextPatch: Partial<Pick<SidebarPreviewTab, 'url' | 'mode' | 'title'>> = {
       url: parsed.url,
@@ -466,8 +560,9 @@ function SidebarPreviewCanvas({
   }
 
   const openExternal = () => {
-    if (!tab.url) return
-    window.open(tab.url, '_blank', 'noopener,noreferrer')
+    const targetUrl = sshLocalPreview && sshForwardedUrl ? sshForwardedUrl : tab.url
+    if (!targetUrl) return
+    window.open(targetUrl, '_blank', 'noopener,noreferrer')
   }
 
   return (
@@ -577,6 +672,19 @@ function SidebarPreviewCanvas({
         </button>
       </form>
 
+      {sshMachine && tab.mode === 'localhost' && (
+        <SSHPreviewPortsBar
+          machineName={sshMachine.name}
+          online={sshOnline}
+          ports={sshPorts}
+          activeRemotePort={sshActiveRemotePort}
+          loading={sshPortsLoading}
+          forwardingPort={sshForwardingPort}
+          onSelectPort={port => void openSSHPort(port, '/')}
+          onRefresh={() => void scanSSHPorts(false)}
+        />
+      )}
+
       {urlError && (
         <p role="alert" className="border-b border-destructive/20 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">
           {urlError}
@@ -645,7 +753,37 @@ function SidebarPreviewCanvas({
               </div>
             </div>
           )
-        ) : isSameAppOrigin(tab.url) ? (
+        ) : sshLocalPreview && !sshOnline ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="ssh-preview-offline">
+            <Server className="h-6 w-6 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <p className="text-sm font-medium text-foreground">{sshMachine?.name} is offline</p>
+            <p className="max-w-sm text-xs text-muted-foreground">
+              Reconnect the SSH tunnel to preview ports running on {sshMachine?.name}. Processes there keep running in the background.
+            </p>
+          </div>
+        ) : sshLocalPreview && sshForwardingPort !== null && !sshForwardedUrl ? (
+          <div className="flex flex-1 items-center justify-center gap-2 p-6 text-xs text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
+            <span>Connecting preview to {sshMachine?.name}:{sshForwardingPort}…</span>
+          </div>
+        ) : sshLocalPreview && !sshForwardedUrl ? (
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="ssh-preview-empty">
+            <Server className="h-6 w-6 text-muted-foreground" aria-hidden="true" />
+            <p className="text-sm font-medium text-foreground">No dev servers listening on {sshMachine?.name} yet</p>
+            <p className="max-w-sm text-xs text-muted-foreground">
+              Start a dev server in Terminal or ask your agent (for example <code>npm run dev</code>). Listening ports appear above automatically, or enter a port number in the bar.
+            </p>
+            <button
+              type="button"
+              disabled={sshPortsLoading}
+              onClick={() => void scanSSHPorts(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${sshPortsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
+              Scan ports
+            </button>
+          </div>
+        ) : isSameAppOrigin(sshLocalPreview ? sshForwardedUrl : tab.url) ? (
           <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-testid="sidebar-preview-self-origin">
             <p className="text-sm font-medium text-foreground">This URL is the AgentWorks app itself</p>
             <p className="max-w-sm text-xs text-muted-foreground">
@@ -663,8 +801,8 @@ function SidebarPreviewCanvas({
         ) : (
           <div className="flex min-h-0 flex-1 items-stretch justify-center overflow-auto p-2">
             <iframe
-              key={`${tab.id}:${tab.url}:${reloadNonce}`}
-              src={tab.url}
+              key={`${tab.id}:${sshLocalPreview ? sshForwardedUrl : tab.url}:${reloadNonce}`}
+              src={sshLocalPreview ? sshForwardedUrl : tab.url}
               title={tab.title}
               className="h-full rounded-md border border-border bg-background shadow-sm"
               style={{

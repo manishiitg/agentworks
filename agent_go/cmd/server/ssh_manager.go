@@ -447,6 +447,7 @@ func (m *sshTunnelManager) StopAll() {
 	for _, id := range ids {
 		m.Stop(id)
 	}
+	stopAllSSHPreviewForwarders()
 }
 
 func (m *sshTunnelManager) ReconnectAll(owner string) int {

@@ -432,6 +432,7 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 			return
 		}
 		stopThisMac(id)
+		stopSSHPreviewForwarders(id)
 		sshTunnels.Stop(id)
 		invalidateDesktopProxyCache(owner, id)
 		forgetDesktopInventory(owner, id)
