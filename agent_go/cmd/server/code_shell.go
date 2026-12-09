@@ -215,6 +215,40 @@ var codeShellStart = func(ctx context.Context, shellID, workDir string, guard *w
 	return out.Data.Socket, nil
 }
 
+// codeShellStartFailedClose is the WebSocket close code the terminal panel shows the reason of.
+const codeShellStartFailedClose = 4503
+
+// refuseCodeShell answers a terminal that could not start. A browser cannot read a refused upgrade, so the panel only
+// said "Reconnecting…"; the upgrade is accepted and closed with the reason instead.
+func (api *StreamingAPI) refuseCodeShell(w http.ResponseWriter, r *http.Request, reason string) {
+	upgrader := api.liveAttachUpgrader()
+	conn, err := upgrader.Upgrade(unwrapResponseWriter(w), r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	// A close frame carries at most 123 bytes of reason.
+	if len(reason) > 120 {
+		reason = strings.ToValidUTF8(reason[:120], "")
+	}
+	_ = conn.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(codeShellStartFailedClose, reason), time.Now().Add(5*time.Second))
+}
+
+// codeShellFailureReason is the workspace's own words for why a shell did not start.
+func codeShellFailureReason(err error) string {
+	text := err.Error()
+	if at := strings.Index(text, "{"); at >= 0 {
+		var body struct {
+			Message string `json:"message"`
+			Error   string `json:"error"`
+		}
+		if json.Unmarshal([]byte(text[at:]), &body) == nil {
+			return firstNonEmptyTrimmed(body.Message, body.Error, text)
+		}
+	}
+	return text
+}
+
 var codeShellStop = func(ctx context.Context, shellID string) error {
 	body, _ := json.Marshal(map[string]string{"shell_id": shellID})
 	return codeShellWorkspaceCall(ctx, "/api/shell/interactive/stop", body, nil)
@@ -289,13 +323,14 @@ func (api *StreamingAPI) handleCodeShellStream(w http.ResponseWriter, r *http.Re
 	}
 	workDir, e := codeShellWorkDir(r.Context(), root)
 	if e != nil {
-		http.Error(w, "Publication status unavailable; try again.", 503)
+		log.Printf("[CODE_SHELL] event=start_refused shell=%s user=%s owner=%s project=%s reason=folder_unavailable err=%v", shellID, userID, ownerID, projectID, e)
+		api.refuseCodeShell(w, r, "Publication status unavailable; try again.")
 		return
 	}
 	socket, err := codeShellStart(withCodeShellUser(r.Context(), userID), shellID, workDir, api.codeShellFolderGuard(r.Context(), userID, root), cols, rows)
 	if err != nil {
 		log.Printf("[CODE_SHELL] start shell=%s user=%s owner=%s project=%s workspace=%q: %v", shellID, userID, ownerID, projectID, workDir, err)
-		http.Error(w, "could not start the shell", http.StatusServiceUnavailable)
+		api.refuseCodeShell(w, r, codeShellFailureReason(err))
 		return
 	}
 
@@ -306,7 +341,7 @@ func (api *StreamingAPI) handleCodeShellStream(w http.ResponseWriter, r *http.Re
 	shell, err := codeShellAttach(withCodeShellUser(r.Context(), userID), shellID, cols, rows)
 	if err != nil {
 		log.Printf("[CODE_SHELL] attach %s: %v", shellID, err)
-		http.Error(w, "could not attach to the shell", http.StatusServiceUnavailable)
+		api.refuseCodeShell(w, r, codeShellFailureReason(err))
 		return
 	}
 	defer shell.Close()

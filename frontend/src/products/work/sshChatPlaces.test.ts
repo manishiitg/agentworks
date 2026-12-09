@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import api, { agentApi } from '../../services/api'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
-import { remoteProjectConnection, remoteSessionConnection, unregisterRemoteProject } from '../../utils/remoteSessions'
+import { folderConnection, registerRemoteProject, remoteProjectConnection, remoteSessionConnection, setRemoteActivePaneProject, unregisterRemoteProject } from '../../utils/remoteSessions'
 import { createSSHChat, linkSSHMachineFolder, listSSHMachineChoices, sshAgentSideChats, sshConnectionUnavailableReason } from './sshChatPlaces'
 
 describe('sshChatPlaces (#6730)', () => {
@@ -38,12 +38,12 @@ describe('sshChatPlaces (#6730)', () => {
           {
             id: 'ssh-proj-1',
             name: 'gpu-app',
-            workspace_path: 'Crew/gpu-app',
+            // As the server sends it: a link reference, and no folder on the machine.
+            workspace_path: 'machine:ssh:ssh-box:ssh-proj-1',
             owner: 'me',
             access: 'owner',
             connection_id: 'ssh-box',
             machine_name: 'gpu-1',
-            remote_workspace_path: 'Crew/gpu-app',
           },
         ],
         available_projects: [],
@@ -61,7 +61,13 @@ describe('sshChatPlaces (#6730)', () => {
       ],
     } as Response)
 
+    // Real report (9 Dec, #6771): the chat list's poll replaced the opened project's folders with the link reference, so
+    // its Files pane asked this Mac, which refused, and stayed empty.
+    registerRemoteProject('ssh-proj-1', 'ssh-box', 'Crew/gpu-app', 'Crew/gpu-app/_files')
     const rows = await sshAgentSideChats('work', 'mac-proj', 'local')
+    setRemoteActivePaneProject('ssh-proj-1')
+    expect(folderConnection('Crew/gpu-app/_files')).toBe('ssh-box')
+    setRemoteActivePaneProject(undefined)
     expect(rows).toHaveLength(1)
     expect(rows[0].online_project).toEqual({
       id: 'ssh-proj-1',

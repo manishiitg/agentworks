@@ -140,6 +140,10 @@ func TestSSHBootstrapScriptsCLIContract(t *testing.T) {
 	if !strings.Contains(sshNormalConfigureAndStartScript, "WORKSPACE_API_TOKEN=$WORKSPACE_API_TOKEN") {
 		t.Fatalf("S1: env file must generate and persist WORKSPACE_API_TOKEN")
 	}
+	// Seen live: on a shared machine /tmp/.agent-browser belonged to another account, so no terminal or shell could start.
+	if !strings.Contains(sshNormalConfigureAndStartScript, "AGENTWORKS_BROWSER_STAGING_NAMESPACE=agentworks-remote-$(id -u)") {
+		t.Fatalf("env file must give each account its own browser staging folder")
+	}
 	if !strings.Contains(sshNormalConfigureAndStartScript, "systemctl --user show-environment") {
 		t.Fatalf("start script should detect user systemd bus via show-environment")
 	}

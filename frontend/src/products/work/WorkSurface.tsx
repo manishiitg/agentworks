@@ -1724,7 +1724,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const [remotePaneRetry, setRemotePaneRetry] = useState(0)
   const remotePaneSession = activeOnlineKey ? remotePaneSessions[activeOnlineKey] : undefined
   const remotePaneError = activeOnlineKey ? remotePaneErrors[activeOnlineKey] : undefined
-  useEffect(() => {
+  // Layout effect: set before the pane's own panels start their reads.
+  useLayoutEffect(() => {
     setRemoteActivePaneProject(mainProjectPage ? undefined : activeOnlineProject?.id)
     return () => setRemoteActivePaneProject(undefined)
   }, [activeOnlineProject?.id, mainProjectPage])

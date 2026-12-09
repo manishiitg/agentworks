@@ -85,7 +85,9 @@ const projectsOn = (items: CrewLinkedProjectItem[] | undefined, conn: { id: stri
     name: (item.name || item.id).trim(),
     connectionId: conn.id,
     machineName: (item.machine_name || conn.name || conn.id).trim(),
-    workspacePath: item.remote_workspace_path || item.workspace_path || undefined,
+    // Its folder on the machine, never the link's own machine:… reference: that became the project's folder here, so
+    // its Files, Terminal and Preview asked this Mac and were refused (#6771).
+    workspacePath: item.remote_workspace_path || undefined,
     folder: item.folder || undefined,
     teamTabPrefix: item.team_tab_prefix || undefined,
   }))
