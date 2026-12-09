@@ -20,7 +20,7 @@ const (
 	crewTeamEventsLatency = 500 * time.Millisecond
 	// Buffer FSEvents batches so fsevtCallback on macOS's serial dispatch queue
 	// does not stall behind Go-side batch processing and trigger UserDropped.
-	crewTeamEventsBuffer = 256
+	crewTeamEventsBuffer = 1024
 )
 
 type crewTeamTreeWatcher struct {
@@ -90,6 +90,18 @@ func newCrewTeamWatcher(root string, w crewTreeSink) (crewTeamWatcher, error) {
 			case ack := <-t.settled:
 				close(ack) // every batch before it has been noted
 			case batch := <-es.Events:
+				// Coalesce immediately queued FSEvents slices into one batch so
+				// burst writes (e.g. git worktree add) run one noteBatch instead
+				// of dozens of sequential 32-event batches.
+			drainQueued:
+				for drained := 0; drained < 32; drained++ {
+					select {
+					case next := <-es.Events:
+						batch = append(batch, next...)
+					default:
+						break drainQueued
+					}
+				}
 				var pending []crewTreeEvent
 				flushPending := func() {
 					if len(pending) == 0 {

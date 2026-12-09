@@ -343,3 +343,104 @@ func TestWorkspaceGitWatchNoteBatchSingleGitCallAndRemoteRefIsolation(t *testing
 		t.Fatal("refs/heads/main.lock failed to advance snapshot token")
 	}
 }
+
+func TestWorkspaceGitWatchSkipsCheckIgnoreOnAlreadyDirtyRepoAndKeepsSiblingsReused(t *testing.T) {
+	root := t.TempDir()
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	dirtyRepo := filepath.Join(root, "wt-active")
+	siblingRepo := filepath.Join(root, "reference-repo")
+	for _, dir := range []string{dirtyRepo, siblingRepo} {
+		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	w := &workspaceGitWatch{root: root, gen: 1, repos: map[string]*workspaceGitCached{}}
+	w.store(dirtyRepo, w.begin(dirtyRepo), workspaceGitRepo{Branch: "feature"}, filepath.Join(dirtyRepo, ".git"), filepath.Join(dirtyRepo, ".git"))
+	w.store(siblingRepo, w.begin(siblingRepo), workspaceGitRepo{Branch: "main"}, filepath.Join(siblingRepo, ".git"), filepath.Join(siblingRepo, ".git"))
+	snapWatch := crewSnapshotWatch{w: w}
+	dirtyTok0, ok := snapWatch.Token(dirtyRepo)
+	if !ok {
+		t.Fatal("expected dirtyRepo token")
+	}
+	siblingTok0, ok := snapWatch.Token(siblingRepo)
+	if !ok {
+		t.Fatal("expected siblingRepo token")
+	}
+
+	var probeCalls atomic.Int64
+	origSingle, origBatch := workspaceGitPathIgnored, workspaceGitPathsIgnored
+	workspaceGitPathIgnored = func(dir, rel string) bool {
+		probeCalls.Add(1)
+		return strings.HasSuffix(rel, ".log")
+	}
+	workspaceGitPathsIgnored = func(dir string, rels []string) map[string]bool {
+		probeCalls.Add(1)
+		out := make(map[string]bool, len(rels))
+		for _, r := range rels {
+			if strings.HasSuffix(r, ".log") {
+				out[r] = true
+			}
+		}
+		return out
+	}
+	t.Cleanup(func() {
+		workspaceGitPathIgnored = origSingle
+		workspaceGitPathsIgnored = origBatch
+	})
+
+	// Batch 1: unignored file marks dirtyRepo dirty (1 check-ignore call); sibling stays clean.
+	w.noteBatch([]crewTreeEvent{{name: filepath.Join(dirtyRepo, "file_000.go")}})
+	if probeCalls.Load() != 1 {
+		t.Fatalf("expected 1 check-ignore call on clean repo, got %d", probeCalls.Load())
+	}
+	if _, ok := w.cached(dirtyRepo); ok {
+		t.Fatal("dirtyRepo should be invalidated after unignored write")
+	}
+	if _, ok := w.cached(siblingRepo); !ok {
+		t.Fatal("siblingRepo should remain cached")
+	}
+
+	// Batches 2..51 (burst worktree checkout / multi-file write): dirtyRepo is ALREADY dirty
+	// in both Changes view and filesnapshots, so zero extra check-ignore subprocesses may run.
+	for b := 0; b < 50; b++ {
+		batch := make([]crewTreeEvent, 0, 32)
+		for i := 0; i < 32; i++ {
+			batch = append(batch, crewTreeEvent{name: filepath.Join(dirtyRepo, fmt.Sprintf("burst_%02d_%02d.go", b, i))})
+		}
+		w.noteBatch(batch)
+	}
+	if got := probeCalls.Load(); got != 1 {
+		t.Fatalf("expected 0 additional check-ignore calls while repo is already dirty (total=1), got %d", got)
+	}
+
+	// Sibling repo's snapshot token must remain untouched (ReposReused preserved).
+	if siblingTok1, _ := snapWatch.Token(siblingRepo); siblingTok1 != siblingTok0 {
+		t.Fatalf("siblingRepo snapshot token changed unexpectedly: %d -> %d", siblingTok0, siblingTok1)
+	}
+
+	// Once filesnapshots observes the new token, subsequent ignored writes in dirtyRepo
+	// must probe check-ignore again so ignored logs do not spuriously bump the new token.
+	dirtyTok1, _ := snapWatch.Token(dirtyRepo)
+	if dirtyTok1 == dirtyTok0 {
+		t.Fatal("expected dirtyRepo snapshot token to advance after unignored write")
+	}
+	w.noteBatch([]crewTreeEvent{{name: filepath.Join(dirtyRepo, "debug.log")}})
+	if got := probeCalls.Load(); got != 2 {
+		t.Fatalf("expected check-ignore to resume after Token observed dirtyRepo (total=2), got %d", got)
+	}
+	if dirtyTok2, _ := snapWatch.Token(dirtyRepo); dirtyTok2 != dirtyTok1 {
+		t.Fatalf("ignored write after re-observation bumped snapshot token: %d -> %d", dirtyTok1, dirtyTok2)
+	}
+
+	// Concurrent begin() guard: while a status read is in flight on dirtyRepo, an unignored
+	// write must still advance c.changes so w.store() detects the concurrent edit.
+	inFlightToken := w.begin(dirtyRepo)
+	w.noteBatch([]crewTreeEvent{{name: filepath.Join(dirtyRepo, "concurrent.go")}})
+	w.store(dirtyRepo, inFlightToken, workspaceGitRepo{Branch: "feature"}, filepath.Join(dirtyRepo, ".git"), filepath.Join(dirtyRepo, ".git"))
+	if _, ok := w.cached(dirtyRepo); ok {
+		t.Fatal("unignored write during in-flight begin() was missed by store()")
+	}
+}
