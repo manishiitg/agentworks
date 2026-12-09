@@ -7,6 +7,7 @@ import { TerminalConversation, TerminalConversationHeader } from './TerminalConv
 import { closeTerminalConversation, useShownTerminalConversation } from './terminalConversationSelection'
 import { SidebarToolTabCanvas, SidebarToolTabHeader } from './SidebarToolTabCanvas'
 import { closeSidebarToolTab, useShownSidebarToolTab, useSidebarToolTabsStore, type SidebarToolTab } from './sidebarToolTabs'
+import { isLocalPreviewWorkspace } from '../../components/workspace/previewEnvironment'
 import { AgentRemovalDialog } from '../../components/chat/AgentRemovalDialog'
 import { openCrewMacFoldersEvent } from '../../components/chat/ChatModeMenu'
 import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
@@ -2275,6 +2276,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
             <div className="grid h-full place-items-center p-6 text-center text-sm text-destructive">{error}</div>
           ) : (() => {
             const moveToolTabToRightPane = (toolTab: SidebarToolTab) => {
+              if (toolTab.kind === 'page') return
               useSidebarToolTabsStore.getState().removeTab(toolTab.projectId, toolTab.id)
               if (toolTab.kind === 'terminal') {
                 selectWorkspaceView('shell')
@@ -2283,13 +2285,41 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 selectWorkspaceView('files')
               }
             }
+            const unpinSidebarToolTab = (toolTab: SidebarToolTab) => {
+              useSidebarToolTabsStore.getState().removeTab(toolTab.projectId, toolTab.id)
+            }
+            const pinnedPageContext = sidebarToolTab?.kind === 'page'
+              ? {
+                  tab: sidebarToolTab,
+                  projectId: selected.id,
+                  workspacePath: selected.workspacePath,
+                  tabId: tabId ?? undefined,
+                  isLocal: isLocalPreviewWorkspace(selected.workspacePath),
+                  isShared,
+                  developerToolsActive,
+                  onBack: closeSidebarToolTab,
+                  onUnpin: () => unpinSidebarToolTab(sidebarToolTab),
+                }
+              : undefined
             const mobileCompanionSurface = isMobile && !isShared && !terminalConversation && !sidebarToolTab && Boolean(selected)
             const mobileWorkspaceActive = mobileCompanionSurface && !panelHidden && mobilePane === 'workspace'
             const projectDisplayName = selected.title.trim() || product.noun
             const activeCenterHeader = terminalConversation
               ? { node: <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} projectName={projectDisplayName} />, own: terminalConversation.owner }
               : sidebarToolTab
-                ? { node: <SidebarToolTabHeader tab={sidebarToolTab} showShell={showShell} onMoveToRightPane={!isShared && !chatOnly ? () => moveToolTabToRightPane(sidebarToolTab) : undefined} onClose={closeSidebarToolTab} />, own: false }
+                ? {
+                    node: (
+                      <SidebarToolTabHeader
+                        tab={sidebarToolTab}
+                        showShell={showShell}
+                        pageContext={pinnedPageContext}
+                        onMoveToRightPane={sidebarToolTab.kind !== 'page' && !isShared && !chatOnly ? () => moveToolTabToRightPane(sidebarToolTab) : undefined}
+                        onUnpin={() => unpinSidebarToolTab(sidebarToolTab)}
+                        onClose={closeSidebarToolTab}
+                      />
+                    ),
+                    own: false,
+                  }
                 : undefined
             const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} nativeHeader={activeCenterHeader} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
             const rawChatContent = (
@@ -2300,9 +2330,13 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     workspacePath={selected.workspacePath}
                     chatTabId={tabId ?? undefined}
                     showShell={showShell}
+                    isShared={isShared}
+                    developerToolsActive={developerToolsActive}
                     onEnableDeveloperTools={product.profileId === 'work' && !isShared ? () => changeDeveloperTools('on') : undefined}
                     onOpenBrowserSettings={!isShared && !chatOnly ? () => selectWorkspaceView('browser') : undefined}
-                    onMoveToRightPane={!isShared && !chatOnly ? () => moveToolTabToRightPane(sidebarToolTab) : undefined}
+                    onMoveToRightPane={sidebarToolTab.kind !== 'page' && !isShared && !chatOnly ? () => moveToolTabToRightPane(sidebarToolTab) : undefined}
+                    onBack={closeSidebarToolTab}
+                    onUnpin={() => unpinSidebarToolTab(sidebarToolTab)}
                   />
                 ) : tabId ? (
                   <div className="relative flex min-h-0 flex-1 flex-col">
@@ -2376,7 +2410,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               mobilePane={terminalConversation || sidebarToolTab || panelHidden ? 'chat' : mobilePane}
               onMobilePaneChange={panelHidden || toolTabActive ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}
               onOpenChat={handleOpenChat} onOpenWorkspace={() => setPanelOpen(true)}
-              tabs={isShared && terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : workChatTabsNode || <div className="min-w-0 flex-1" />}
+              tabs={isShared && terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : isShared && sidebarToolTab ? activeCenterHeader?.node : workChatTabsNode || <div className="min-w-0 flex-1" />}
               toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={selected.id} sessionId={activeSessionId || ''} workspacePath={selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(selected)} showShell={showShell} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
               chatProps={{ 'data-tour': 'crew-chat' } as React.HTMLAttributes<HTMLElement>}
               workspaceProps={{ 'data-tour': 'crew-workspace', 'data-ui-workspace': selected.workspacePath, 'data-ui-view': workPresentationView(workspaceView) } as React.HTMLAttributes<HTMLElement>}

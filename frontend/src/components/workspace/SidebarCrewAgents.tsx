@@ -1,7 +1,7 @@
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronRight, Cog, Globe, MessageSquare, MoreHorizontal, PanelRight, Terminal as TerminalIcon, Trash2, X } from 'lucide-react'
+import { ChevronRight, Cog, FileText, Globe, LayoutDashboard, ListChecks, MessageSquare, MoreHorizontal, PanelRight, PinOff, Rocket, Terminal as TerminalIcon, Users, Workflow, X } from 'lucide-react'
 import { AgentActionsMenu, useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { AgentMark, latestTime } from '../chat/AgentIcon'
 import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
@@ -14,7 +14,8 @@ import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
 import { agentSetupForTab, teamAgentFor, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
 import { openTeammateAgent } from '../../products/work/openTeammateAgent'
 import { closeTerminalConversation, useShownTerminalConversation } from '../../products/work/terminalConversationSelection'
-import { closeSidebarToolTab, useProjectSidebarToolTabs, useShownSidebarToolTab, useSidebarToolTabsStore, type SidebarToolTab } from '../../products/work/sidebarToolTabs'
+import { closeSidebarToolTab, useProjectSidebarToolTabs, useShownSidebarToolTab, useSidebarToolTabsStore, type SidebarPageKind, type SidebarToolTab } from '../../products/work/sidebarToolTabs'
+import { sidebarPageUnavailableReason, useSidebarPageRegistrations } from '../../products/work/sidebarPageRegistry'
 import { groupNames, useAgentGroups, useAgentGroupsStore } from './agentGroups'
 import { moveSidebarRow, sidebarAgentId, sidebarGroupId, sidebarRowsInOrder, useSidebarAgentOrder } from './sidebarAgentOrder'
 
@@ -175,10 +176,24 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
       sessionId: tab?.sessionId,
     }
   }))
-  // A native/hidden chat or a pinned Terminal/Preview tab shown in the main canvas is the selected row; no app agent row is then (#6242, #6512).
+  // A native/hidden chat or a pinned Terminal/Preview/Page tab shown in the main canvas is the selected row; no app agent row is then (#6242, #6512, #6619).
   const nativeShown = Boolean(useShownTerminalConversation(isSelectedProject ? projectId : undefined, connectionId))
   const shownToolTab = useShownSidebarToolTab(isSelectedProject ? projectId : undefined, connectionId)
-  const toolTabs = useProjectSidebarToolTabs(local ? projectId : undefined)
+  const toolTabs = useProjectSidebarToolTabs(projectId)
+  const pageRegistrations = useSidebarPageRegistrations()
+  const unavailableReasonForPin = (tab: SidebarToolTab): string | null => {
+    if (tab.kind === 'terminal' && !local) return 'Terminal is only available on local projects.'
+    if (tab.kind === 'page') {
+      return sidebarPageUnavailableReason(pageRegistrations[tab.page], {
+        projectId,
+        isLocal: local,
+        isShared: false,
+        developerToolsActive: true,
+        ref: tab.ref,
+      })
+    }
+    return null
+  }
   // Match active chat reliably across live tabs, duplicate tabs, and loaded-mode transitions (#6184).
   const isAgentActive = (agent: CrewAgentRow): boolean => {
     if (!isSelectedProject || !activeTab.tabId || nativeShown || Boolean(shownToolTab)) return false
@@ -602,9 +617,6 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
           {foldArrow(!folded)}
         </button>}
       {!folded && <div role="list" aria-label={name} className="pl-2.5">
-        {members.map(agent => tree(agent))}
-        {theirs.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
-        {theirsClosed.map(closedRow)}
         {toolTabs.filter(tab => tab.group === name).map(tab => (
           <SidebarToolTabRow
             key={tab.id}
@@ -612,9 +624,13 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
             active={shownToolTab?.id === tab.id}
             groupNamesList={names}
             popup={popup}
+            unavailableReason={unavailableReasonForPin(tab)}
             onOpen={() => useSidebarToolTabsStore.getState().openTab(projectId, tab.id)}
           />
         ))}
+        {members.map(agent => tree(agent))}
+        {theirs.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
+        {theirsClosed.map(closedRow)}
         {!count && toolTabs.every(tab => tab.group !== name) && <p className="px-2 py-1 text-[11px] text-muted-foreground">{editable ? 'Drag an agent here.' : 'Open the project to add agents here.'}</p>}
       </div>}
     </div>
@@ -624,7 +640,6 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
   return <div role="list" aria-label="Agents" className={popup ? 'space-y-0.5 pb-1' : sidebarAgentListClass}>
     {editable && naming?.kind === 'new' && nameBox('New group name', draft => edit({ op: 'new', key: naming.key, name: draft }))}
     {loaded?.error ? <span className="px-2 text-xs text-muted-foreground">Could not load agents</span> : <>
-      {top.map(({ id, value }) => <Fragment key={id}>{editable && between(id)}{typeof value === 'string' ? groupBlock(value) : tree(value)}</Fragment>)}
       {toolTabs
         .filter(tab => !tab.group || !names.includes(tab.group))
         .map(tab => (
@@ -634,9 +649,11 @@ export function SidebarCrewAgents({ projectId, selected, popup = false, reorderi
             active={shownToolTab?.id === tab.id}
             groupNamesList={names}
             popup={popup}
+            unavailableReason={unavailableReasonForPin(tab)}
             onOpen={() => useSidebarToolTabsStore.getState().openTab(projectId, tab.id)}
           />
         ))}
+      {top.map(({ id, value }) => <Fragment key={id}>{editable && between(id)}{typeof value === 'string' ? groupBlock(value) : tree(value)}</Fragment>)}
       {editable && between(null)}
     </>}
     {editable && draggedGrouped && <div className={`mx-1 my-1 rounded-md border border-dashed px-2 py-2 text-center text-[11px] text-muted-foreground ${dropOn === 'out' ? 'border-primary bg-primary/10' : 'border-border'}`}
@@ -1034,18 +1051,32 @@ function MoveGroupUnderDialog({ group, targetName, willMove, willSkip, makeWorke
   )
 }
 
-/** Pinned Terminal or Browser Preview row sitting right alongside agent rows in the left menu (#6512). */
+function sidebarPageIcon(page: SidebarPageKind) {
+  const cls = 'h-3.5 w-3.5 shrink-0 text-muted-foreground'
+  switch (page) {
+    case 'autopilot': return <ListChecks aria-hidden="true" className={cls} />
+    case 'team': return <Users aria-hidden="true" className={cls} />
+    case 'deploys': return <Rocket aria-hidden="true" className={cls} />
+    case 'workflows': return <Workflow aria-hidden="true" className={cls} />
+    case 'dashboard': return <LayoutDashboard aria-hidden="true" className={cls} />
+    case 'file': return <FileText aria-hidden="true" className={cls} />
+  }
+}
+
+/** Pinned left-menu row (Terminal, Browser Preview, or generic Page) sitting above agent rows (#6512, #6619). */
 function SidebarToolTabRow({
   tab,
   active,
   groupNamesList,
   popup,
+  unavailableReason,
   onOpen,
 }: {
   tab: SidebarToolTab
   active: boolean
   groupNamesList: string[]
   popup: boolean
+  unavailableReason?: string | null
   onOpen: () => void
 }) {
   const [menu, setMenu] = useState(false)
@@ -1074,8 +1105,19 @@ function SidebarToolTabRow({
   }
 
   const isTerminal = tab.kind === 'terminal'
-  const metaLabel = tab.kind === 'preview' ? (tab.mode === 'localhost' ? 'local' : 'web') : undefined
-  const titleHint = isTerminal ? `${tab.title} · Terminal` : `${tab.title} · ${tab.url}`
+  const isPreview = tab.kind === 'preview'
+  const isPage = tab.kind === 'page'
+  const unavailable = Boolean(unavailableReason)
+  const metaLabel = isPreview ? (tab.mode === 'localhost' ? 'local' : 'web') : undefined
+  const titleHint = unavailableReason
+    ? `${tab.title} · ${unavailableReason}`
+    : isTerminal
+      ? `${tab.title} · Terminal`
+      : isPreview
+        ? `${tab.title} · ${tab.url}`
+        : tab.ref
+          ? `${tab.title} · ${tab.ref}`
+          : tab.title
 
   if (renaming) {
     return (
@@ -1100,8 +1142,9 @@ function SidebarToolTabRow({
     <div
       ref={box}
       role="listitem"
-      data-testid={`sidebar-tool-tab-${tab.kind}`}
+      data-testid={isPage ? `sidebar-tool-tab-page-${tab.page}` : `sidebar-tool-tab-${tab.kind}`}
       data-tool-tab-id={tab.id}
+      data-pin-unavailable={unavailable ? 'true' : undefined}
       className={`group relative rounded-md ${active ? sidebarSelectedRowClass : 'hover:bg-muted'}`}
     >
       <div className="flex min-w-0 items-center">
@@ -1114,29 +1157,52 @@ function SidebarToolTabRow({
         >
           {isTerminal ? (
             <TerminalIcon aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-          ) : (
+          ) : isPreview ? (
             <Globe aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          ) : (
+            sidebarPageIcon(tab.page)
           )}
-          <span className={`min-w-0 flex-1 truncate ${active ? 'font-medium text-foreground' : 'text-foreground/90'}`}>
+          <span
+            className={`min-w-0 flex-1 truncate ${
+              unavailable
+                ? 'text-muted-foreground/80'
+                : active
+                  ? 'font-medium text-foreground'
+                  : 'text-foreground/90'
+            }`}
+          >
             {tab.title}
           </span>
-          {metaLabel && (
+          {metaLabel && !unavailable && (
             <span className="shrink-0 font-mono text-[10px] text-muted-foreground/80 group-hover:hidden">
               {metaLabel}
             </span>
           )}
         </button>
-        <button
-          type="button"
-          aria-label={`More for ${tab.title}`}
-          aria-expanded={menu}
-          onClick={() => setMenu(v => !v)}
-          className={`absolute right-1 ${popup ? 'top-0.5' : 'top-1/2 -translate-y-1/2'} h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-9 max-md:w-9 ${menu ? 'grid' : 'hidden group-hover:grid group-focus-within:grid max-md:grid [@media(hover:none)]:grid'}`}
-        >
-          <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
-        </button>
+        {unavailable ? (
+          <button
+            type="button"
+            data-testid={`sidebar-pin-quick-unpin-${tab.id}`}
+            title={`Unpin ${tab.title}`}
+            aria-label={`Unpin ${tab.title}`}
+            onClick={() => useSidebarToolTabsStore.getState().removeTab(tab.projectId, tab.id)}
+            className="mr-1 shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Unpin
+          </button>
+        ) : (
+          <button
+            type="button"
+            aria-label={`More for ${tab.title}`}
+            aria-expanded={menu}
+            onClick={() => setMenu(v => !v)}
+            className={`absolute right-1 ${popup ? 'top-0.5' : 'top-1/2 -translate-y-1/2'} h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-9 max-md:w-9 ${menu ? 'grid' : 'hidden group-hover:grid group-focus-within:grid max-md:grid [@media(hover:none)]:grid'}`}
+          >
+            <MoreHorizontal aria-hidden="true" className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
-      {menu && (
+      {menu && !unavailable && (
         <div
           role="menu"
           aria-label={`Options for ${tab.title}`}
@@ -1181,32 +1247,34 @@ function SidebarToolTabRow({
               ))}
             </div>
           )}
+          {!isPage && (
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItem}
+              onClick={() => {
+                setMenu(false)
+                window.dispatchEvent(new CustomEvent('agentworks:move-tool-tab-to-right', {
+                  detail: { projectId: tab.projectId, tabId: tab.id, kind: tab.kind },
+                }))
+              }}
+            >
+              <PanelRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <span>Move to right pane</span>
+            </button>
+          )}
+          <div className="my-0.5 border-t border-border" />
           <button
             type="button"
             role="menuitem"
             className={menuItem}
             onClick={() => {
               setMenu(false)
-              window.dispatchEvent(new CustomEvent('agentworks:move-tool-tab-to-right', {
-                detail: { projectId: tab.projectId, tabId: tab.id, kind: tab.kind },
-              }))
-            }}
-          >
-            <PanelRight aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            <span>Move to right pane</span>
-          </button>
-          <div className="my-0.5 border-t border-border" />
-          <button
-            type="button"
-            role="menuitem"
-            className={`${menuItem} text-destructive`}
-            onClick={() => {
-              setMenu(false)
               useSidebarToolTabsStore.getState().removeTab(tab.projectId, tab.id)
             }}
           >
-            <Trash2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-            <span>Unpin &amp; close</span>
+            <PinOff aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+            <span>Unpin</span>
           </button>
         </div>
       )}

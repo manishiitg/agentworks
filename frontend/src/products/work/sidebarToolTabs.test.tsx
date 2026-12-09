@@ -22,14 +22,18 @@ import api from '../../services/api'
 import { shellShortcut } from './codeShellPanelHelpers'
 import {
   defaultPreviewTitle,
+  isPagePinned,
   parseSidebarPreviewInput,
   shownSidebarToolTab,
   terminalTabLayout,
   terminalTabPages,
   terminalTabPanes,
+  togglePagePin,
   useSidebarToolTabsStore,
+  type SidebarPagePin,
   type SidebarTerminalTab,
 } from './sidebarToolTabs'
+import { PagePinMenuItem, registerSidebarPage } from './sidebarPageRegistry'
 import { SidebarToolTabCanvas, SidebarToolTabHeader } from './SidebarToolTabCanvas'
 
 beforeEach(() => {
@@ -284,5 +288,125 @@ describe('SidebarToolTabCanvas and SidebarToolTabHeader (#6512)', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
 
     act(() => root.unmount())
+  })
+})
+
+describe('Generic left-menu page pins (#6619)', () => {
+  it('dedupes page pins by (project, page, ref), persists them, and supports isPagePinned / togglePagePin', () => {
+    expect(isPagePinned('proj-1', 'autopilot')).toBe(false)
+
+    // Toggle on -> creates pin without stealing active view by default.
+    expect(togglePagePin('proj-1', { page: 'autopilot', title: 'Autopilot' })).toBe(true)
+    expect(isPagePinned('proj-1', 'autopilot')).toBe(true)
+    expect(useSidebarToolTabsStore.getState().active).toBeNull()
+
+    // Adding the same singleton page again reuses the existing pin instead of duplicating.
+    const dup = useSidebarToolTabsStore.getState().addPagePin('proj-1', { page: 'autopilot', title: 'Autopilot' })
+    expect(useSidebarToolTabsStore.getState().tabsByProject['proj-1']).toHaveLength(1)
+
+    // Distinct refs on the same page kind get distinct pins (e.g. two dashboards).
+    const dashA = useSidebarToolTabsStore.getState().addPagePin('proj-1', { page: 'dashboard', ref: 'sales', title: 'Sales' })
+    const dashB = useSidebarToolTabsStore.getState().addPagePin('proj-1', { page: 'dashboard', ref: 'ops', title: 'Ops' })
+    expect(dashA.id).not.toBe(dashB.id)
+    expect(isPagePinned('proj-1', 'dashboard', 'sales')).toBe(true)
+    expect(isPagePinned('proj-1', 'dashboard', 'ops')).toBe(true)
+    expect(isPagePinned('proj-1', 'dashboard', 'other')).toBe(false)
+
+    // Reload from localStorage preserves page pins and dedupes duplicates.
+    const raw = JSON.parse(window.localStorage.getItem('agentworks.sidebar.toolTabs.v1:local') || '{}')
+    raw['proj-1'].push({ ...dup, id: 'page-autopilot-duplicate' })
+    window.localStorage.setItem('agentworks.sidebar.toolTabs.v1:reloaded', JSON.stringify(raw))
+    useSidebarToolTabsStore.getState().syncScope('reloaded')
+    expect(useSidebarToolTabsStore.getState().tabsByProject['proj-1']).toHaveLength(3)
+
+    // Toggle off unpins cleanly.
+    expect(togglePagePin('proj-1', { page: 'autopilot' })).toBe(false)
+    expect(isPagePinned('proj-1', 'autopilot')).toBe(false)
+    expect(useSidebarToolTabsStore.getState().tabsByProject['proj-1']).toHaveLength(2)
+  })
+
+  it('renders PagePinMenuItem and toggles Pin / Unpin', async () => {
+    const onDone = vi.fn()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+
+    await act(async () => {
+      root.render(<PagePinMenuItem projectId="proj-1" page="workflows" pageRef="nightly" title="Nightly" onDone={onDone} />)
+    })
+    const btn = host.querySelector('[data-testid="page-pin-menu-item-workflows"]') as HTMLButtonElement
+    expect(btn.textContent).toContain('Pin to left menu')
+    expect(btn.getAttribute('data-pinned')).toBe('false')
+
+    await act(async () => btn.click())
+    expect(isPagePinned('proj-1', 'workflows', 'nightly')).toBe(true)
+    expect(onDone).toHaveBeenCalledTimes(1)
+    expect(btn.textContent).toContain('Unpin from left menu')
+    expect(btn.getAttribute('data-pinned')).toBe('true')
+
+    await act(async () => btn.click())
+    expect(isPagePinned('proj-1', 'workflows', 'nightly')).toBe(false)
+    expect(btn.textContent).toContain('Pin to left menu')
+
+    act(() => root.unmount())
+  })
+
+  it('renders registered full-width pages, returns to chat on Esc, and shows quiet fallback with Unpin when unavailable', async () => {
+    let available: boolean | string = true
+    const unregister = registerSidebarPage({
+      page: 'autopilot',
+      defaultTitle: 'Autopilot',
+      isAvailable: () => available,
+      render: ctx => (
+        <div data-testid="mock-autopilot-page">
+          <span>Autopilot for {ctx.projectId}</span>
+          <button type="button" onClick={ctx.onBack}>Back</button>
+        </div>
+      ),
+    })
+
+    const pin = useSidebarToolTabsStore.getState().addPagePin('proj-1', { page: 'autopilot', title: 'Autopilot', open: true }) as SidebarPagePin
+    const onBack = vi.fn()
+    const onUnpin = vi.fn()
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+
+    try {
+      await act(async () => {
+        root.render(
+          <>
+            <SidebarToolTabHeader tab={pin} onClose={onBack} onUnpin={onUnpin} />
+            <SidebarToolTabCanvas tab={pin} workspacePath="Crew/example" showShell onBack={onBack} onUnpin={onUnpin} />
+          </>,
+        )
+      })
+      expect(host.querySelector('[data-testid="mock-autopilot-page"]')?.textContent).toContain('Autopilot for proj-1')
+
+      // Esc returns to the last chat without unpinning.
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+      })
+      expect(onBack).toHaveBeenCalledTimes(1)
+      expect(onUnpin).not.toHaveBeenCalled()
+
+      // Back arrow button also returns to chat.
+      await act(async () => (host.querySelector('[data-testid="sidebar-tool-tab-back"]') as HTMLButtonElement).click())
+      expect(onBack).toHaveBeenCalledTimes(2)
+
+      // When unavailable (deleted or not allowed), shows quiet fallback with Unpin.
+      available = 'This page was removed.'
+      await act(async () => {
+        root.render(
+          <SidebarToolTabCanvas tab={pin} workspacePath="Crew/example" showShell onBack={onBack} onUnpin={onUnpin} />,
+        )
+      })
+      expect(host.querySelector('[data-testid="sidebar-page-unavailable"]')?.textContent).toContain('This page was removed.')
+      await act(async () => (host.querySelector('[data-testid="sidebar-page-unavailable-unpin"]') as HTMLButtonElement).click())
+      expect(onUnpin).toHaveBeenCalledTimes(1)
+    } finally {
+      unregister()
+      act(() => root.unmount())
+    }
   })
 })
