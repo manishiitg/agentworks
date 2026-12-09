@@ -8,11 +8,17 @@ import type { ProviderManifestEntry } from '../../services/llm-config-api'
 const api = vi.hoisted(() => ({
   desktopRequest: vi.fn(),
   recheckSSHSandbox: vi.fn(),
+  getSSHMachineHealth: vi.fn(),
+  getSSHMachineLogs: vi.fn(),
+  restartSSHMachine: vi.fn(),
 }))
 
 vi.mock('../../services/desktopConnections', () => ({
   desktopRequest: api.desktopRequest,
   recheckSSHSandbox: api.recheckSSHSandbox,
+  getSSHMachineHealth: api.getSSHMachineHealth,
+  getSSHMachineLogs: api.getSSHMachineLogs,
+  restartSSHMachine: api.restartSSHMachine,
 }))
 vi.mock('../../stores/useConnectedWorkStore', () => ({
   useConnectedWorkStore: { getState: () => ({ refresh: vi.fn() }) },
@@ -75,6 +81,13 @@ describe('ServersOverview SSH sandbox status (#6557)', () => {
       connection_id: 'ssh-devbox',
       sandbox: { level: 'full', reason: 'present' },
     })
+    api.getSSHMachineHealth.mockImplementation(async (id: string) => (
+      id === 'ssh-gpu'
+        ? { cpu_percent: 78, mem_used_bytes: 27e9, mem_total_bytes: 32e9, disk_used_percent: 91, disk_free_bytes: 9e9, disk_total_bytes: 100e9, active_chats: 4, service_mgr: 'systemd', uptime_seconds: 950400, version: 'v1.25.181' }
+        : { cpu_percent: 24, mem_used_bytes: 4.2e9, mem_total_bytes: 16e9, disk_used_percent: 62, disk_free_bytes: 76e9, disk_total_bytes: 200e9, active_chats: 2, service_mgr: 'systemd', uptime_seconds: 367200, version: 'v1.25.181' }
+    ))
+    api.getSSHMachineLogs.mockResolvedValue({ service: 'agent', lines: 1, text: '[SERVER] event=unix_listener_ready' })
+    api.restartSSHMachine.mockResolvedValue({ ok: true, connection_id: 'ssh-devbox', service_mgr: 'systemd', survives_reboot: true })
 
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -103,11 +116,30 @@ describe('ServersOverview SSH sandbox status (#6557)', () => {
       expect(sections[0].textContent).toContain('Full sandbox')
       expect(sections[0].querySelector('[data-testid="ssh-sandbox-drawer"]')).toBeNull()
 
-      // Offline reduced machine: Re-check is disabled with an offline notice.
+      // Offline reduced machine: Re-check, Logs, and Restart are disabled.
       await act(async () => { button(sections[1], 'Fix sandbox').click() })
       const recheckOffline = button(sections[1], 'Re-check')
       expect(recheckOffline.disabled).toBe(true)
       expect(sections[1].textContent).toContain("Can't re-check while office-linux-pc is offline")
+      expect(button(sections[1], 'Logs').disabled).toBe(true)
+      expect(button(sections[1], 'Restart').disabled).toBe(true)
+
+      // Online machines show live CPU/Memory/Disk metrics and Low disk badge (>=90%).
+      expect(sections[0].textContent).toContain('24%')
+      expect(sections[0].textContent).toContain('2 running')
+      expect(sections[2].textContent).toContain('Low disk')
+
+      // Open Logs drawer and load agent.log tail.
+      await act(async () => { button(sections[0], 'Logs').click() })
+      await act(async () => { await Promise.resolve() })
+      expect(api.getSSHMachineLogs).toHaveBeenCalledWith('ssh-devbox', 'agent', 120)
+      expect(sections[0].textContent).toContain('[SERVER] event=unix_listener_ready')
+
+      // Inline Restart confirm -> calls restartSSHMachine.
+      await act(async () => { button(sections[0], 'Restart').click() })
+      expect(sections[0].querySelector('[data-testid="ssh-restart-confirm"]')).not.toBeNull()
+      await act(async () => { button(sections[0], 'Restart service').click() })
+      expect(api.restartSSHMachine).toHaveBeenCalledWith('ssh-devbox')
     } finally {
       await act(async () => root.unmount())
       host.remove()
