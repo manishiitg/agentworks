@@ -1,131 +1,57 @@
 import { getApiBaseUrl, getAuthToken } from '../../services/api'
+import type {
+  GatewayAPIKey,
+  GatewayAccessCondition,
+  GatewayAccessConditionOp,
+  GatewayAccessPackage,
+  GatewayAccessPackageStatus,
+  GatewayAccessToolRule,
+  GatewayAuditEvent,
+  GatewayAuditProvider,
+  GatewayAuditSettings,
+  GatewayAuditWriteMode,
+  GatewayConnector,
+  GatewayGroup,
+  GatewayGroupPermission,
+  GatewayGroupPermissionSource,
+  GatewayNullableBytes,
+  GatewayProvider,
+  GatewayTool,
+  GatewayUsageBucket,
+  GatewayUsageSummary,
+  GatewayUser,
+} from '../../generated/mcp-gateway-admin'
+
+export type {
+  GatewayAPIKey,
+  GatewayAccessCondition,
+  GatewayAccessConditionOp,
+  GatewayAccessPackage,
+  GatewayAccessPackageStatus,
+  GatewayAccessToolRule,
+  GatewayAuditEvent,
+  GatewayAuditProvider,
+  GatewayAuditSettings,
+  GatewayAuditWriteMode,
+  GatewayConnector,
+  GatewayGroup,
+  GatewayGroupPermission,
+  GatewayGroupPermissionSource,
+  GatewayNullableBytes,
+  GatewayProvider,
+  GatewayTool,
+  GatewayUsageBucket,
+  GatewayUsageSummary,
+  GatewayUser,
+}
 
 /**
  * Typed client for the MCP Gateway admin API (`/api/admin/*`).
  *
- * Shapes mirror the gateway's Go structs (capitalized JSON keys).
+ * Wire DTOs are generated from `agent_go/pkg/apicontract/mcp_gateway_admin.go`.
  */
-export interface GatewayUser {
-  ID: string
-  WorkspaceID: string
-  Email: string
-}
-
-export interface GatewayGroup {
-  ID: string
-  WorkspaceID: string
-  Name: string
-  Description?: string
-  BuiltIn?: boolean
-}
-
-export interface GatewayConnector {
-  ID: string
-  WorkspaceID: string
-  Provider: string
-  InstanceSlug: string
-  Label: string
-  UpstreamURL: string
-  OAuthServer?: string
-  OAuthCredentialID?: string
-  Status: string
-}
-
-export interface GatewayTool {
-  ConnectorID: string
-  WorkspaceID: string
-  UpstreamName: string
-  PublicName: string
-  Description: string
-  Title?: string
-  /** Raw JSON schema, base64-encoded by Go ([]byte); null when the upstream sent none. */
-  InputSchema: string | null
-  OutputSchema?: string | null
-  Annotations?: string | null
-  Status: string
-  DiscoveredAt: string
-  Version: number
-  Fingerprint: string
-  ApprovedFingerprint: string
-}
-
-export interface GatewayAuditSettings {
-  provider: 'sqlite' | 'off' | 'memory'
-  enabled: boolean
-  retention_seconds: number
-  write_mode?: 'async' | 'durable'
-  pending_writes?: number
-  write_failures?: number
-  write_healthy?: boolean
-}
-
 export function getAuditSettings(base: string): Promise<GatewayAuditSettings> {
   return request(base, '/api/admin/audit/settings')
-}
-
-export interface GatewayAuditEvent {
-  ID: string
-  CallID: string
-  Timestamp: string
-  UserID: string
-  GroupIDs?: string[]
-  ClientID?: string
-  ConnectorID: string
-  PublicName: string
-  UpstreamName: string
-  Decision: string
-  Outcome: string
-  DurationMs: number
-  ErrorText: string
-  Input?: unknown
-  Output?: unknown
-  InputTruncated?: boolean
-  OutputTruncated?: boolean
-}
-
-export interface GatewayUsageSummary {
-  Total: number
-  Allowed: number
-  Denied: number
-  UpstreamErrors: number
-  AvgDurationMs: number
-  ByDay: { Key: string; Count: number; Denied: number; UpstreamErrors: number }[]
-  ByTool: { Key: string; Count: number; Denied: number; UpstreamErrors: number }[]
-}
-
-export interface GatewayProvider {
-  Name: string
-  Key: string
-  URL: string
-  OAuth: boolean
-}
-
-export interface GatewayAPIKey {
-  ID: string
-  WorkspaceID: string
-  GroupID: string
-  Label: string
-  /** Present only in the create response; listings scrub it. */
-  Token: string
-  CreatedAt: string
-  LastUsedAt: string
-}
-
-export interface GatewayAccessCondition {
-  path: string
-  op: 'equals' | 'matches'
-  value: string
-  description?: string
-}
-
-export interface GatewayAccessPackage {
-  id: string
-  workspace_id: string
-  group_id: string
-  name: string
-  status: 'draft' | 'published' | 'revoked'
-  version: number
-  rules: { public_name: string; fingerprint: string; conditions: GatewayAccessCondition[] }[]
 }
 
 // Go's nil slices and older saved policies can encode empty rules/conditions
@@ -352,14 +278,6 @@ export function listCatalog(base: string): Promise<{ providers: GatewayProvider[
 export async function listAccessPackages(base: string): Promise<{ packages: GatewayAccessPackage[] }> {
   const result = await request<{ packages?: GatewayAccessPackageResponse[] | null }>(base, '/api/admin/access/packages')
   return { packages: (result.packages ?? []).map(normalizeAccessPackage) }
-}
-
-export interface GatewayGroupPermission {
-  public_name: string
-  allowed: boolean
-  governed: boolean
-  source: '' | 'tool' | 'server' | 'policy'
-  assigned: boolean
 }
 
 export function listGroupPermissions(base: string, groupId: string): Promise<{ permissions: GatewayGroupPermission[] }> {
