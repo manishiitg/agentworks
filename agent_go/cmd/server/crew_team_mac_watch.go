@@ -704,10 +704,8 @@ func (api *StreamingAPI) routeCrewMemberMacTabs(w http.ResponseWriter, r *http.R
 	for _, row := range crewTeamMacMemberTabs(r.Context(), project, caller) {
 		add(row)
 	}
-	if onMac {
-		for _, row := range api.ownOnlineProjectTabs(r, project, caller) {
-			add(row)
-		}
+	for _, row := range api.onlineProjectTabs(r, project, caller, onMac) {
+		add(row)
 	}
 	writeAgentProfileJSON(w, http.StatusOK, out)
 	return true

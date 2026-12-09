@@ -147,6 +147,7 @@ func crewServerNotifyLinkedTeams(project string) {
 	for _, jt := range crewTeamsJoinedBy(project) {
 		pushCrewTeamRecordChangedForce(jt)
 	}
+	queueCrewOfflineLinkedCopies(project)
 }
 
 // setCrewTeamProjectAgentDefault saves how maker's new agents in the online project start ("" is the Team default),

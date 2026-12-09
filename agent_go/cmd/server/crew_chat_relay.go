@@ -886,7 +886,7 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 	}
 	// The Team's members' own agents (owner, 5 Nov: "I need to see the other user's agent"): watch-only for the owner.
 	tabs = append(tabs, crewTeamMacMemberTabs(r.Context(), project, owner)...)
-	tabs = append(tabs, api.ownOnlineProjectTabs(r, project, owner)...)
+	tabs = append(tabs, api.onlineProjectTabs(r, project, owner, true)...)
 	writeAgentProfileJSON(w, http.StatusOK, tabs)
 	return true
 }

@@ -952,6 +952,8 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       if (busy) { refreshRequested = true; return }
       if (openingRef.current || document.visibilityState === 'hidden') return
       busy = true
+      // Only a list read after the request can have the chat it asks for: one already being read opened nothing (#6795).
+      const wantedAgent = pendingTeamAgent
       const identity = captureChatIdentity()
       try {
         // In the Mac app the Team members' own agents are listed from the Crew's online copy, as real tabs like on the
@@ -1068,9 +1070,9 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
           }
         }
 
-        const detail = pendingTeamAgent || takeQueuedTeammateAgent(projectId)
+        const detail = wantedAgent || (pendingTeamAgent ? undefined : takeQueuedTeammateAgent(projectId))
         if (detail) {
-          pendingTeamAgent = undefined
+          if (pendingTeamAgent === wantedAgent) pendingTeamAgent = undefined
           const tab = Object.values(useChatStore.getState().chatTabs).find(item => item.metadata?.agentProfileProjectId === projectId && (item.metadata.agentProfileTabCanWrite === false || !!item.metadata.agentProfileOnlineProject) && (!detail.owner || item.metadata.agentProfileTabOwnerID === detail.owner || (!!item.metadata.agentProfileOnlineProject && detail.owner.startsWith(`${item.metadata.agentProfileTabOwnerID}/`))) && (item.metadata.agentProfileConversationKey === detail.key || item.metadata.agentProfileConversationKey?.endsWith(`:team:${detail.key}`)))
           if (tab) openAgentTab(tab.tabId)
           else {
@@ -1437,7 +1439,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   // Opening any chat or project from the menu leaves New project, also the one already open behind it (owner, 28 Nov).
   useEffect(() => {
     const leave = () => setCreateOpen(false)
-    const events = [APP_PRODUCT_OPEN_EVENT, 'popstate', 'product-navigation-changed']
+    // agentworks:open-agent-chat: the chat behind it has the address already, so nothing navigates (#6790).
+    const events = [APP_PRODUCT_OPEN_EVENT, 'popstate', 'product-navigation-changed', 'agentworks:open-agent-chat']
     events.forEach(event => window.addEventListener(event, leave))
     return () => events.forEach(event => window.removeEventListener(event, leave))
   }, [])

@@ -11,9 +11,10 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
-// ownOnlineProjectTabs are the person's own chats in the online projects their Mac project's Team uses, listed with
-// that project's chats on the website and phone as the Mac app lists them (owner, 9 Dec, #6758).
-func (api *StreamingAPI) ownOnlineProjectTabs(r *http.Request, project, person string) []AgentProfileSideChat {
+// onlineProjectTabs are the chats in the online projects a Mac project's Team uses, listed with that project's chats on
+// the website and phone as the Mac app lists them: teammates' chats shared with the person, to read (#6793), and with
+// own the person's own (owner, 9 Dec, #6758).
+func (api *StreamingAPI) onlineProjectTabs(r *http.Request, project, person string, own bool) []AgentProfileSideChat {
 	t, err := readCrewTeam(project)
 	if err != nil || !t.On || !t.member(person) {
 		return nil
@@ -39,7 +40,18 @@ func (api *StreamingAPI) ownOnlineProjectTabs(r *http.Request, project, person s
 			continue
 		}
 		for _, row := range rows {
-			if !row.CanWrite || row.SessionID == "" || !strings.HasPrefix(row.ConversationKey, online+":") {
+			if row.SessionID == "" || !strings.HasPrefix(row.ConversationKey, online+":") {
+				continue
+			}
+			if !row.CanWrite {
+				maker := crewTeamProjectMakerID(online, row.TabOwnerID)
+				if agent, ok := t.registeredAgent(maker, row.ConversationKey); ok && crewTeamReachRow(t, person, agent) {
+					row.ConversationKey, row.TabOwnerID, row.AgentID = project+":team:"+row.ConversationKey, maker, ""
+					out = append(out, row)
+				}
+				continue
+			}
+			if !own {
 				continue
 			}
 			row.IsDefaultAgent, row.AgentID = false, ""
