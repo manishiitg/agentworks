@@ -125,8 +125,17 @@ func (s *Service) CanReadSomewhere(p Principal) bool {
 	if p.IsAdmin {
 		return true
 	}
-	var one int
-	return s.db.QueryRow(`SELECT 1 FROM grants WHERE identity_id=? AND role>=? LIMIT 1`, p.IdentityID, roleReader).Scan(&one) == nil
+	// Live folders only, through the same effective roles every read uses (a removed folder's grant doesn't count).
+	folders, err := s.registries()
+	if err != nil {
+		return false
+	}
+	for _, folder := range folders {
+		if s.effective(p, folder.Path) >= roleReader {
+			return true
+		}
+	}
+	return false
 }
 
 // CanWriteSomewhere reports whether p is Editor or Owner of at least one folder (administrators always are). Only

@@ -11,18 +11,24 @@ func TestCompanyAccountAppFollowsVaultSharingAndAccessRequests(t *testing.T) {
 	inventory := func(mode bool, items ...projectVaultItem) projectVaultInventory {
 		return projectVaultInventory{ProjectVaultMode: mode, Vaults: []projectVaultGroup{{Items: items}}}
 	}
+	shared := companyVaultShare{checked: true, servers: map[string]bool{"c1": true}}
+	notShared := companyVaultShare{checked: true, servers: map[string]bool{}}
+	lent := projectVaultInventory{Vaults: []projectVaultGroup{{Project: true, Items: []projectVaultItem{{ID: "c1", Kind: "mcp", Selected: true}}}}}
 	cases := []struct {
 		name  string
 		inv   projectVaultInventory
+		share companyVaultShare
 		state string
 	}{
-		{"not shared with them", inventory(false, projectVaultItem{ID: "other", Kind: "mcp", CanSelect: true}), "ask_access"},
-		{"shared, not used here", inventory(false, projectVaultItem{ID: "c1", Kind: "mcp", CanSelect: true}), "use_here"},
-		{"used here", inventory(false, projectVaultItem{ID: "c1", Kind: "mcp", Selected: true}), "connected"},
-		{"online project uses its own vault", inventory(true, projectVaultItem{ID: "c1", Kind: "mcp"}), "waiting_for_admin"},
+		// Review, 9 Dec: whether it is theirs comes from the Vault, never from what the project's owner lends.
+		{"not shared with them, though the owner lends it", lent, notShared, "ask_access"},
+		{"shared, not used here", inventory(false, projectVaultItem{ID: "c1", Kind: "mcp", CanSelect: true}), shared, "use_here"},
+		{"used here", inventory(false, projectVaultItem{ID: "c1", Kind: "mcp", Selected: true}), shared, "connected"},
+		{"online project: not in its inventory", inventory(true), shared, "not_here"},
+		{"the Vault could not be read", inventory(false), companyVaultShare{}, "not_here"},
 	}
 	for _, c := range cases {
-		if row := companyAccountRow(app, c.inv, true); row.State != c.state || !row.CompanyAccount {
+		if row := companyAccountRow(app, c.inv, true, c.share); row.State != c.state || !row.CompanyAccount {
 			t.Errorf("%s: row = %+v, want %s", c.name, row, c.state)
 		}
 	}

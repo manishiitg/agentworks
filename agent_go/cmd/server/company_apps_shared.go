@@ -95,8 +95,17 @@ func companyVaultOptions(ctx context.Context, actor string) ([]companyVaultOptio
 	if err := json.Unmarshal(data, &secrets); err != nil {
 		return out, errors.New("the company Vault answered oddly")
 	}
+	// Every stored company secret is "managed"; a person's own vault secrets carry a VaultID or a vault_ name. With
+	// company keys on (#4148), only stored company keys are offered (no orphaned gateway rows).
+	var keys map[string]bool
+	if companyKeysOn() {
+		keys = map[string]bool{}
+		for _, name := range companyKeyNames() {
+			keys[name] = true
+		}
+	}
 	for _, s := range secrets.Secrets {
-		if s.VaultID != "" || s.Managed || strings.TrimSpace(s.Name) == "" {
+		if s.VaultID != "" || strings.TrimSpace(s.Name) == "" || isVaultSecretName(s.Name) || (keys != nil && !keys[s.Name]) {
 			continue
 		}
 		out = append(out, companyVaultOption{Kind: "shared_secret", ID: s.Name, Label: s.Name})
@@ -125,6 +134,12 @@ func companyVaultItem(ctx context.Context, actor, kind, id string) (companyVault
 // GET /api/admin/company-apps-vault: the company Vault items an admin can make a company account.
 func (api *StreamingAPI) handleCompanyAppsVault(w http.ResponseWriter, r *http.Request) {
 	actor := strings.TrimSpace(GetUserIDFromContext(r.Context()))
+	w.Header().Set("Cache-Control", "no-store")
+	if !vaultConfigured() || !vaultAdminActive(actor) {
+		log.Printf("[COMPANY_APPS] event=vault_options_refused actor=%s reason=not_vault_admin", logUsernameForUserID(actor))
+		writeAgentProfileError(w, http.StatusForbidden, "Only a Vault administrator can choose a company account.")
+		return
+	}
 	options, err := companyVaultOptions(r.Context(), actor)
 	if err != nil {
 		log.Printf("[COMPANY_APPS] event=vault_options_refused actor=%s reason=%q", logUsernameForUserID(actor), err.Error())
@@ -167,14 +182,14 @@ func companyBrainRow(ctx context.Context, person, workspace string) (personCompa
 		logOnChange("company_apps_brain|"+person, "[COMPANY_APPS] event=app_skipped name=Brain person=%s reason=brain_unavailable", logUsernameForUserID(person))
 		return row, false
 	}
-	if err := knowledgebaseSyncIdentities(ctx, service); err != nil {
-		logOnChange("company_apps_brain|"+person, "[COMPANY_APPS] event=app_skipped name=Brain person=%s reason=identities_unsynced", logUsernameForUserID(person))
-		return row, false
-	}
 	access := userAccessForClaims(&UserClaims{UserID: person})
-	if !service.CanReadSomewhere(knowledgebase.Principal{IdentityID: person, IsAdmin: access.Admin && !access.Disabled}) {
-		row.State = "ask_access"
-		return row, true
+	principal := knowledgebase.Principal{IdentityID: person, IsAdmin: access.Admin && !access.Disabled}
+	if !service.CanReadSomewhere(principal) {
+		// A new person gets the default folder on their first sync: sync once, then check again.
+		if err := knowledgebaseSyncIdentities(ctx, service); err != nil || !service.CanReadSomewhere(principal) {
+			row.State = "ask_access"
+			return row, true
+		}
 	}
 	row.State = "connected"
 	if strings.TrimSpace(workspace) == "" {
@@ -191,29 +206,81 @@ func companyBrainRow(ctx context.Context, person, workspace string) (personCompa
 	return row, true
 }
 
-// companyAccountRow is a company-account app for the person: the Vault item is in their project inventory only when the
-// Vault shares it with them.
-func companyAccountRow(app companyApp, inventory projectVaultInventory, hasProject bool) personCompanyApp {
-	row := personCompanyApp{Name: app.Name, CompanyAccount: true, connectionKind: app.VaultKind, ConnectionID: app.VaultItem, State: "ask_access"}
-	if !hasProject {
+// companyVaultShare answers whether the company Vault shares an item with a person, from the Vault itself (their
+// groups' connections and keys) plus company keys, which reach everyone (#4148). checked is false when the Vault
+// could not be read.
+type companyVaultShare struct {
+	checked bool
+	servers map[string]bool
+	secrets map[string]bool
+}
+
+func companyVaultShareFor(ctx context.Context, person string) companyVaultShare {
+	share := companyVaultShare{servers: map[string]bool{}, secrets: map[string]bool{}}
+	access, err := vaultAccessFor(ctx, person)
+	if err != nil {
+		log.Printf("[COMPANY_APPS] event=vault_unchecked person=%s reason=%q", logUsernameForUserID(person), err.Error())
+		return share
+	}
+	share.checked = true
+	for _, server := range access.Servers {
+		share.servers[server.ID] = true
+	}
+	for _, secret := range access.Secrets {
+		share.secrets[secret.Name] = true
+	}
+	for _, group := range access.Groups {
+		for _, server := range group.Servers {
+			share.servers[server.ID] = true
+		}
+		for _, secret := range group.Secrets {
+			share.secrets[secret.Name] = true
+		}
+	}
+	return share
+}
+
+func (s companyVaultShare) has(kind, id string) bool {
+	if kind == "shared_secret" && companyKeysOn() && isCompanyKeyName(id) {
+		return true
+	}
+	if kind == "mcp" {
+		return s.servers[id]
+	}
+	return s.secrets[id]
+}
+
+// companyAccountRow is a company-account app for the person. Whether it is theirs comes from the Vault's sharing; the
+// project inventory (never what the project's owner lends) only says whether it is used here and can be picked.
+func companyAccountRow(app companyApp, inventory projectVaultInventory, hasProject bool, share companyVaultShare) personCompanyApp {
+	row := personCompanyApp{Name: app.Name, CompanyAccount: true, connectionKind: app.VaultKind, ConnectionID: app.VaultItem}
+	switch {
+	case !share.checked || (hasProject && inventory.Incomplete):
+		row.State = "not_here" // couldn't check: never ask for access that may already be there
+		return row
+	case !share.has(app.VaultKind, app.VaultItem):
+		row.State = "ask_access"
+		return row
+	case !hasProject:
 		row.State = "connected"
 		return row
 	}
+	row.State = "not_here" // theirs, but this project can't pick it (an online project uses its own Project vault)
 	for _, group := range inventory.Vaults {
+		if group.Project {
+			continue
+		}
 		for _, item := range group.Items {
 			if item.Kind != app.VaultKind || item.ID != app.VaultItem {
 				continue
 			}
-			switch {
-			case item.Selected:
+			if item.Selected {
 				row.State = "connected"
-			case item.CanSelect && !inventory.ProjectVaultMode:
-				row.State = "use_here"
-			default:
-				// Shared with them, but an online project uses its own Project vault: nothing to pick here.
-				row.State = "waiting_for_admin"
+				return row
 			}
-			return row
+			if item.CanSelect && !inventory.ProjectVaultMode {
+				row.State = "use_here"
+			}
 		}
 	}
 	return row
@@ -397,7 +464,7 @@ func (api *StreamingAPI) connectCompanyShared(w http.ResponseWriter, r *http.Req
 		}
 		reply["connected"] = true
 	default:
-		refuse(http.StatusConflict, "not_available_here", "This project uses its own Project vault, so the company account can't be picked here.")
+		refuse(http.StatusConflict, "not_available_here", "This company account can't be used in this project: online projects use their own Project vault.")
 		return
 	}
 	log.Printf("[COMPANY_APPS] event=connect name=%s person=%s workspace=%q from_state=%s company_account=%t via=shared", app.Name, who, workspace, app.State, app.CompanyAccount)
