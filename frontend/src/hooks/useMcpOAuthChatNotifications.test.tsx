@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => {
   const sendWorkspacePaneMessageToChat = vi.fn()
   const addTabEvents = vi.fn()
   const setTabConfig = vi.fn()
+  const getTabEvents = vi.fn<() => Array<{ id?: string; type?: string; sequence?: number; data?: unknown }>>(() => [])
+  const getTabLastEventIndex = vi.fn<() => number>(() => -1)
   const liveListeners = new Set<() => void>()
   const subscribe = vi.fn((_kinds: readonly string[], _workflow: string | null, cb: () => void) => {
     liveListeners.add(cb)
@@ -17,7 +19,7 @@ const mocks = vi.hoisted(() => {
   })
   const tabs: Record<string, {
     sessionId: string
-    metadata?: { isExecutionRun?: boolean }
+    metadata?: { isExecutionRun?: boolean; isViewOnly?: boolean; agentProfileTabCanWrite?: boolean }
     config: { mcpOAuthNotificationIDs?: string[] }
   }> = {}
 
@@ -26,6 +28,8 @@ const mocks = vi.hoisted(() => {
     sendWorkspacePaneMessageToChat,
     addTabEvents,
     setTabConfig,
+    getTabEvents,
+    getTabLastEventIndex,
     liveListeners,
     subscribe,
     tabs,
@@ -53,6 +57,8 @@ vi.mock('../stores/useChatStore', () => {
     chatTabs: mocks.tabs,
     getTab: (tabId: string) => mocks.tabs[tabId],
     getTabConfig: (tabId: string) => mocks.tabs[tabId]?.config,
+    getTabEvents: () => mocks.getTabEvents(),
+    getTabLastEventIndex: () => mocks.getTabLastEventIndex(),
     addTabEvents: mocks.addTabEvents,
     setTabConfig: mocks.setTabConfig,
   })
@@ -76,6 +82,8 @@ describe('useMcpOAuthChatNotifications', () => {
     mocks.sendWorkspacePaneMessageToChat.mockReset().mockResolvedValue(undefined)
     mocks.addTabEvents.mockReset()
     mocks.setTabConfig.mockReset()
+    mocks.getTabEvents.mockReset().mockReturnValue([])
+    mocks.getTabLastEventIndex.mockReset().mockReturnValue(-1)
     mocks.subscribe.mockClear()
     mocks.liveListeners.clear()
     for (const k of Object.keys(mocks.tabs)) delete mocks.tabs[k]
@@ -174,6 +182,42 @@ describe('useMcpOAuthChatNotifications', () => {
       await vi.advanceTimersByTimeAsync(4_500)
     })
     expect(mocks.getSessionEvents.mock.calls.length).toBeGreaterThanOrEqual(4)
+
+    act(() => root.unmount())
+  })
+
+  it('uses since=<cursor> when a durable cursor is loaded and skips read-only paired-mac tabs', async () => {
+    mocks.tabs['tab-paired-rw'] = {
+      sessionId: 'paired-mac-team.conv-1',
+      metadata: { agentProfileTabCanWrite: true },
+      config: {},
+    }
+    mocks.getTabLastEventIndex.mockReturnValue(288921)
+    const container = document.createElement('div')
+    const root = createRoot(container)
+
+    await act(async () => {
+      root.render(<Probe tabId="tab-paired-rw" />)
+      await Promise.resolve()
+    })
+    expect(mocks.getSessionEvents).toHaveBeenCalledTimes(1)
+    expect(mocks.getSessionEvents).toHaveBeenLastCalledWith('paired-mac-team.conv-1', 288921, {
+      durableChat: true,
+      workingSet: 'all',
+    })
+
+    // Read-only paired-mac tab must not poll /events over the relay at all.
+    mocks.getSessionEvents.mockClear()
+    mocks.tabs['tab-paired-ro'] = {
+      sessionId: 'paired-mac-team.conv-2',
+      metadata: { isViewOnly: true, agentProfileTabCanWrite: false },
+      config: {},
+    }
+    await act(async () => {
+      root.render(<Probe tabId="tab-paired-ro" />)
+      await Promise.resolve()
+    })
+    expect(mocks.getSessionEvents).not.toHaveBeenCalled()
 
     act(() => root.unmount())
   })
