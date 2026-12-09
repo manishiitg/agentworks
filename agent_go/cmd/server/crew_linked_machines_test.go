@@ -541,3 +541,27 @@ func TestDesktopAgentBridgeSessionSSHEventStream(t *testing.T) {
 	}
 	<-done
 }
+
+// Another company's SSH machine was offered for a project's new agent (#6730): it would run on that company's AI accounts.
+func TestSSHMachineOfAnotherCompanyIsNotOffered(t *testing.T) {
+	on := func(servers ...string) (out []desktopConnection) {
+		for _, server := range servers {
+			out = append(out, desktopConnection{Server: server})
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		project string
+		machine []desktopConnection
+		want    bool
+	}{
+		"same company":              {"https://one.example.com", on("https://One.example.com/"), true},
+		"another company":           {"https://one.example.com", on("https://two.example.com"), false},
+		"machine with no company":   {"https://one.example.com", nil, true},
+		"project not on any server": {"", on("https://two.example.com"), true},
+	} {
+		if got := sameCompanyMachine(c.project, c.machine); got != c.want {
+			t.Errorf("%s: offered=%t, want %t", name, got, c.want)
+		}
+	}
+}

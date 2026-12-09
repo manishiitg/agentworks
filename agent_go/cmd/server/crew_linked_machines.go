@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -812,6 +813,95 @@ func appendLinkedMachineProjects(ctx context.Context, userID, sourceWorkspace st
 	}
 
 	return linked, available
+}
+
+// crewSSHMachine is one of the owner's SSH machines, as a place for a project's new agent.
+type crewSSHMachine struct {
+	ConnectionID string `json:"connection_id"`
+	// Unreachable: its company server could not be read, so it cannot be used right now.
+	Unreachable bool `json:"unreachable,omitempty"`
+}
+
+// crewSSHMachinesFor lists the SSH machines a new agent of this project may run on (owner, 9 Dec, #6730): an SSH machine
+// belongs to one company server, so a project on a company server (its Team's) uses only that company's machines, never
+// another company's AI accounts. A project or machine with no company server has nothing to keep apart.
+func crewSSHMachinesFor(ctx context.Context, userID, projectID, workspace string) []crewSSHMachine {
+	if !IsLocalMode() {
+		return nil
+	}
+	connections, err := readDesktopConnections(userID)
+	if err != nil {
+		log.Printf("[CREW_PLACE] event=ssh_machines_failed project=%s reason=%q", projectID, err.Error())
+		return nil
+	}
+	projectServer := ""
+	paired, isPaired, err := pairedServerCrewFor(userID, workspace)
+	if err != nil {
+		logOnChange("crew_place_ssh|"+projectID, "[CREW_PLACE] event=ssh_machines_refused project=%s reason=%q", projectID, err.Error())
+		return nil
+	}
+	if isPaired {
+		projectServer = paired.conn.Server
+	}
+	var machines []desktopConnection
+	for _, c := range connections {
+		if c.Kind == desktopConnectionKindSSH {
+			machines = append(machines, c)
+		}
+	}
+	places := make([]*crewSSHMachine, len(machines))
+	var wg sync.WaitGroup
+	for i, machine := range machines {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			bounded, cancel := context.WithTimeout(ctx, desktopAgentNetworkTimeout)
+			defer cancel()
+			var reply struct {
+				Connections []desktopConnection `json:"connections"`
+			}
+			readErr := crewTeamRemoteJSON(bounded, userID, machine, http.MethodGet, "/api/desktop-connections", nil, &reply)
+			same := readErr == nil && sameCompanyMachine(projectServer, reply.Connections)
+			if readErr != nil || same {
+				places[i] = &crewSSHMachine{ConnectionID: machine.ID, Unreachable: readErr != nil}
+			}
+			logOnChange("crew_place_ssh|"+projectID+"|"+machine.ID, "[CREW_PLACE] event=ssh_machine project=%s connection=%s reachable=%t same_company=%t project_server=%q machine_servers=%q",
+				projectID, machine.ID, readErr == nil, same, projectServer, companyServersOf(reply.Connections))
+		}()
+	}
+	wg.Wait()
+	out := []crewSSHMachine{}
+	for _, place := range places {
+		if place != nil {
+			out = append(out, *place)
+		}
+	}
+	return out
+}
+
+// sameCompanyMachine: the machine uses the project's company server, or one of them has none.
+func sameCompanyMachine(projectServer string, machineConnections []desktopConnection) bool {
+	servers := companyServersOf(machineConnections)
+	want := companyServerHost(projectServer)
+	return want == "" || len(servers) == 0 || slices.Contains(servers, want)
+}
+
+func companyServersOf(connections []desktopConnection) []string {
+	var out []string
+	for _, c := range connections {
+		if host := companyServerHost(c.Server); host != "" && c.Kind != desktopConnectionKindSSH {
+			out = append(out, host)
+		}
+	}
+	return out
+}
+
+func companyServerHost(server string) string {
+	u, err := url.Parse(strings.TrimSpace(server))
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(u.Host)
 }
 
 // linkedMachineProjectRows lists, for a chat's project list, the projects on this Mac's SSH machines (and, on a machine,

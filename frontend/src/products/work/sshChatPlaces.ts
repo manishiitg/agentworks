@@ -22,6 +22,7 @@ export interface LinkedSSHProject {
 export interface SSHMachineChoice {
   connectionId: string
   machineName: string
+  unreachable?: boolean
   linked: LinkedSSHProject[]
   available: LinkedSSHProject[]
 }
@@ -35,37 +36,47 @@ export async function listLinkedSSHProjects(
   projectId: string,
   workspace = getRawActiveWorkspaceId(),
 ): Promise<LinkedSSHProject[]> {
-  return (await listSSHMachineChoices(projectId, workspace)).flatMap(machine => machine.linked)
+  const { data, sshById } = await readSSHPlaces(projectId, workspace)
+  return [...sshById.values()].flatMap(conn => projectsOn(data?.linked_projects, conn))
 }
 
-/** Every SSH machine this Mac is connected to, linked to this project or not. */
+/** The SSH machines New agent may use for this project (the server decides: same company only), linked or not. */
 export async function listSSHMachineChoices(
   projectId: string,
   workspace = getRawActiveWorkspaceId(),
 ): Promise<SSHMachineChoice[]> {
-  if (!projectId || !isLocalDeployment() || !hasDesktopConnections() || workspace !== 'local') return []
-  const connections = useConnectedWorkStore.getState().connections
-  const sshById = new Map(connections.filter(conn => conn.kind === 'ssh').map(conn => [conn.id, conn]))
-  if (sshById.size === 0) return []
-  const response = await api.get<CrewLinkedProjectsResponse>(
-    `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
-    { skipSessionContext: true },
-  )
-  const on = (items: CrewLinkedProjectItem[] | undefined, conn: { id: string; name: string }): LinkedSSHProject[] =>
-    (items || []).filter(item => item.id && item.connection_id === conn.id).map(item => ({
-      id: item.id,
-      name: (item.name || item.id).trim(),
+  const { data, sshById } = await readSSHPlaces(projectId, workspace, true)
+  return (data?.ssh_machines || []).flatMap(machine => {
+    const conn = sshById.get(machine.connection_id)
+    return conn ? [{
       connectionId: conn.id,
-      machineName: (item.machine_name || conn.name || conn.id).trim(),
-      workspacePath: item.remote_workspace_path || item.workspace_path || undefined,
-    }))
-  return [...sshById.values()].map(conn => ({
-    connectionId: conn.id,
-    machineName: (conn.name || conn.id).trim(),
-    linked: on(response.data?.linked_projects, conn),
-    available: on(response.data?.available_projects, conn),
-  }))
+      machineName: (conn.name || conn.id).trim(),
+      unreachable: machine.unreachable,
+      linked: projectsOn(data?.linked_projects, conn),
+      available: projectsOn(data?.available_projects, conn),
+    }] : []
+  })
 }
+
+async function readSSHPlaces(projectId: string, workspace: string, withMachines = false) {
+  const connections = projectId && isLocalDeployment() && hasDesktopConnections() && workspace === 'local' ? useConnectedWorkStore.getState().connections : []
+  const sshById = new Map(connections.filter(conn => conn.kind === 'ssh').map(conn => [conn.id, conn]))
+  if (sshById.size === 0) return { sshById }
+  const { data } = await api.get<CrewLinkedProjectsResponse>(
+    `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
+    { skipSessionContext: true, ...(withMachines ? { params: { ssh_machines: 1 } } : {}) },
+  )
+  return { data, sshById }
+}
+
+const projectsOn = (items: CrewLinkedProjectItem[] | undefined, conn: { id: string; name: string }): LinkedSSHProject[] =>
+  (items || []).filter(item => item.id && item.connection_id === conn.id).map(item => ({
+    id: item.id,
+    name: (item.name || item.id).trim(),
+    connectionId: conn.id,
+    machineName: (item.machine_name || conn.name || conn.id).trim(),
+    workspacePath: item.remote_workspace_path || item.workspace_path || undefined,
+  }))
 
 /**
  * Links a project on an SSH machine to this Mac project so its chats list here: the one picked, or a new one with

@@ -120,7 +120,7 @@ describe('sshChatPlaces (#6730)', () => {
   })
 
   // Real report (9 Dec): New agent left out a connected SSH machine because no project on it was linked yet.
-  it('lists a connected SSH machine with nothing linked, and links the project picked on it', async () => {
+  it('lists an SSH machine the server offers with nothing linked, and links the project picked on it', async () => {
     runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'local' }
     runtimeWindow.electronAPI = { getDesktopConnection: () => 'local' }
     useConnectedWorkStore.setState({
@@ -131,7 +131,7 @@ describe('sshChatPlaces (#6730)', () => {
     })
     const row = { id: 'ssh-proj-1', name: 'gpu-app', workspace_path: 'machine:ssh:ssh-box:ssh-proj-1', owner: 'me', access: 'owner', connection_id: 'ssh-box', machine_name: 'gpu-1', remote_workspace_path: 'Crew/gpu-app' }
     const reply = { project_id: 'mac-proj', workspace_path: 'Crew/mac-proj', can_edit: true }
-    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { ...reply, linked_projects: [], available_projects: [row] } } as never)
+    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { ...reply, linked_projects: [], available_projects: [row], ssh_machines: [{ connection_id: 'ssh-box' }] } } as never)
     const [machine] = await listSSHMachineChoices('mac-proj', 'local')
     expect(machine).toMatchObject({ connectionId: 'ssh-box', machineName: 'gpu-1', linked: [], available: [{ id: 'ssh-proj-1' }] })
 

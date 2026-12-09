@@ -50,6 +50,8 @@ type crewLinkedProjectsResponse struct {
 	CanEdit           bool                    `json:"can_edit"`
 	LinkedProjects    []crewLinkedProjectItem `json:"linked_projects"`
 	AvailableProjects []crewLinkedProjectItem `json:"available_projects"`
+	// SSHMachines: the SSH machines a new agent of this project may run on. Only with ?ssh_machines=1.
+	SSHMachines []crewSSHMachine `json:"ssh_machines,omitempty"`
 }
 
 func normalizeLinkedAgentIDs(ids []string) []string {
@@ -779,6 +781,9 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 		if err != nil {
 			externalError(w, http.StatusInternalServerError, "read_failed", "Could not load linked projects.")
 			return
+		}
+		if binding.OwnedByCaller && r.URL.Query().Get("ssh_machines") == "1" {
+			resp.SSHMachines = crewSSHMachinesFor(r.Context(), claims.UserID, project, workspace)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
