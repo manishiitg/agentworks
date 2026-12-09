@@ -4,11 +4,18 @@ import "testing"
 
 func TestCodexCatalogOmitsOlderModelsButPreservesSavedSessionMetadata(t *testing.T) {
 	models := GetAllCodexCLIModels()
-	for _, removed := range []string{"gpt-5.5", "gpt-5.4"} {
-		for _, model := range models {
-			if model.ModelID == removed {
-				t.Fatalf("selectable catalog includes removed model %s", removed)
-			}
+	seen := map[string]bool{}
+	for _, model := range models {
+		seen[model.ModelID] = true
+	}
+	for _, want := range []string{"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6-luna"} {
+		if !seen[want] {
+			t.Fatalf("selectable catalog missing latest model %s", want)
+		}
+	}
+	for _, removed := range []string{"gpt-6.1-sol", "gpt-6-sol", "gpt-6-astra", "gpt-5.5", "gpt-5.4"} {
+		if seen[removed] {
+			t.Fatalf("selectable catalog includes removed model %s", removed)
 		}
 		meta, err := (&CodexCLIAdapter{}).GetModelMetadata(removed)
 		if err != nil || meta == nil {
