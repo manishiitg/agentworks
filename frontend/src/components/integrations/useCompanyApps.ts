@@ -14,7 +14,7 @@ export type CompanyAppsStep = 'working' | 'signing_in'
  * which need the person and how many (to_connect). Read when the screen opens, after any change here, and when the
  * window comes back while a sign-in is open; never on a poll.
  */
-export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetup?: (screen: string) => void) {
+export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetup?: (screen: string) => boolean | void) {
   const [data, setData] = useState<PersonCompanyApps | null>(null)
   const [pending, setPending] = useState<Record<string, CompanyAppsStep>>({})
   const [error, setError] = useState('')
@@ -86,7 +86,13 @@ export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetu
       } else {
         drop()
         // Google and Slack connect in their own setup screen in the project (the server says which).
-        if (result.open && openSetup.current) openSetup.current(result.open)
+        // A screen this project doesn't have must not leave the click silent (RTS, 9 Dec: Slack's Connect did nothing).
+        if (result.open) {
+          if (openSetup.current?.(result.open) === false || !openSetup.current) {
+            console.info('[COMPANY_APPS]', { event: 'setup_screen_missing', name: app.name, screen: result.open })
+            setError(result.message || `Couldn’t open ${app.name}’s setup here. Open Connections › ${app.name} to connect it.`)
+          } else if (result.message) setNote(result.message)
+        }
         else if (result.setup) setError(result.setup.message || `${app.name} needs its company app before you can connect.`)
         else if (result.asked) setNote(result.message || 'Asked. An administrator will give you access.')
         else if (result.connected) setNote(app.name === 'Brain' ? 'Brain is on in this project. Agents here can search and read company knowledge.' : app.company_account ? `This project now uses the company’s ${app.name} account. Nothing to sign in.` : `${app.name} connected and added to this project.`)

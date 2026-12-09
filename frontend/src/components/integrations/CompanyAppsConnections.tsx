@@ -11,7 +11,7 @@ import { brandSlugFor } from '../connectors/brandSlug'
  * each app's state. Each person can minimize the list for themselves (fold it, or hide single apps under "Hidden");
  * that is saved on their account for every project and never disconnects anything.
  */
-export function CompanyAppsConnections({ workspacePath, onOpenSetup }: { workspacePath: string; onOpenSetup?: (screen: string) => void }) {
+export function CompanyAppsConnections({ workspacePath, onOpenSetup }: { workspacePath: string; onOpenSetup?: (screen: string) => boolean | void }) {
   const { data, pending, error, note, connect, saveView } = useCompanyApps(workspacePath, true, onOpenSetup)
   const [showHidden, setShowHidden] = useState(false)
   if (!data || data.apps.length === 0) return null

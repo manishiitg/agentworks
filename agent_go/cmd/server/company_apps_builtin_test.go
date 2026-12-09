@@ -40,6 +40,20 @@ func TestCompanyBuiltinAppsFollowTheSignInAppAndThePersonsAccounts(t *testing.T)
 	if row, _ := slack.row(context.Background(), "owner", "Crew/demo", inventory(projectVaultItem{ID: "s2", Kind: "mcp", App: "slack", Status: "connected", Selected: true})); row.State != "connected" {
 		t.Errorf("Slack used here as its MCP connection: row = %+v, want connected", row)
 	}
+	// RTS, 9 Dec: in an online project the person's own Vault apps are listed unticked but join their own chats there,
+	// so a Jam (or Slack) signed in to their own Vault is connected, not "Connect".
+	online := func(items ...projectVaultItem) projectVaultInventory {
+		return projectVaultInventory{ProjectVaultMode: true, Vaults: []projectVaultGroup{{ID: "yours", Items: items}}}
+	}
+	if state, id := companyAppState(online(projectVaultItem{ID: "c-jam", Kind: "mcp", Provider: "Jam", Source: "you", Status: "connected"}), "Jam"); state != "connected" || id != "c-jam" {
+		t.Errorf("own Jam in an online project: state %s id %s, want connected c-jam", state, id)
+	}
+	if state, _ := companyAppState(online(projectVaultItem{ID: "c-jam", Kind: "mcp", Provider: "Jam", Source: "you", Status: "needs_attention"}), "Jam"); state != "sign_in_again" {
+		t.Errorf("own signed-out Jam in an online project: state %s, want sign_in_again", state)
+	}
+	if row, _ := slack.row(context.Background(), "owner", "Crew/demo", online(projectVaultItem{ID: "s3", Kind: "mcp", App: "slack", Source: "you", Status: "connected"})); row.State != "connected" {
+		t.Errorf("own Slack in an online project: row = %+v, want connected", row)
+	}
 	for _, c := range cases {
 		row, ok := google.row(context.Background(), "owner", "Crew/demo", c.inv)
 		if !ok || row.State != c.state || row.Opens != "mcp:gmail" {
