@@ -1,7 +1,7 @@
 import { randomUUID } from '../../utils/randomUUID'
 // Pinnable left-menu pages (#6619).
 import './pinnedPages'
-import { registerRemoteProject, remoteProjectConnection, setRemoteActivePaneProject } from '../../utils/remoteSessions'
+import { registerRemoteProject, registerRemoteSession, remoteProjectConnection, setRemoteActivePaneProject } from '../../utils/remoteSessions'
 import { takeQueuedTeammateAgent } from './openTeammateAgent'
 import { hasQueuedWorkSession, takeQueuedWorkSession } from './queuedWorkSession'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
@@ -54,7 +54,7 @@ import LlmModalHost from '../../components/topbar/LlmModalHost'
 import { TopBarEntitySelector } from '../../components/topbar/TopBarEntitySelector'
 import { UpdateProgressToast } from '../../components/UpdateProgressToast'
 import api, { agentApi } from '../../services/api'
-import type { AgentProfileSideChat, PollingEvent } from '../../services/api-types'
+import type { AgentProfileSideChat, OnlineProjectRef, PollingEvent } from '../../services/api-types'
 import { agentIdentitySaved } from '../../utils/agentPurposeDraft'
 import { clearSideChatListCache, listProjectSideChats, peekProjectSideChats } from './sideChatListCache'
 import { useWorkChatModels } from './useWorkChatModels'
@@ -766,6 +766,8 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   const activeTabId = useChatStore(state => state.activeTabId)
   const projectSeed = workProjectChatSeed(projectSession, profileId)
   const [importLocalChat, setImportLocalChat] = useState(false)
+  // Import a chat for a chat on a machine (#6764): the project there, and whether its folder has no chats of its own.
+  const [importPlace, setImportPlace] = useState<{ place: OnlineProjectRef; otherOnly: boolean } | null>(null)
   const [discoverSkills, setDiscoverSkills] = useState(false)
   const mine = request?.projectId === projectId ? request.kind : undefined
   useEffect(() => {
@@ -864,7 +866,12 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       return current ? current.map(row => (matchesRow(row) ? { ...row, name: title } : row)) : current
     })
     try {
-      await agentApi.renameChatHistorySession(tab.sessionId, title, tab.metadata?.agentProfileWorkspace)
+      // A chat elsewhere is saved in its own project there, not in this project's workspace (#6764).
+      const place = tab.metadata?.agentProfileOnlineProject
+      const elsewhere = !place ? undefined : place.connection
+        ? await loadRemoteWorkSession(CREW_PRODUCT, place.id).catch(() => undefined)
+        : (await loadWorkSessionsIncludingShared(CREW_PRODUCT).catch(() => [])).find(item => item.id === place.id)
+      await agentApi.renameChatHistorySession(tab.sessionId, title, place ? elsewhere?.workspacePath : tab.metadata?.agentProfileWorkspace)
       clearSideChatListCache()
       void syncRef.current()
       return true
@@ -1180,7 +1187,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   }
   return <><AgentRemovalDialog projectId={projectId} /><ProjectAgentTabs nativeHeader={nativeHeader} tabs={tabs} listed={listed || []} listedLoaded={listed !== null} canonicalTabId={canonicalTabId} projectName={projectName} hideAddAgent={hideAddAgent} startChat={mine === 'start'} importMcpRequested={mine === 'importMcp'} onRequestHandled={onRequestHandled} projectId={projectId}
     allowSideChats={allowSideChats} opening={opening} surface="work" onOpenIdentity={onOpenIdentity}
-    onImportLocalChat={localImportProject === projectId || otherChatsProject === projectId ? () => setImportLocalChat(true) : undefined} canImportMcp={mcpImportProject === projectId} checkingLocalImport={localImportProject === null} projectActionReady={projectActionReady} projectActivity={projectActivity}
+    onImportLocalChat={localImportProject === projectId || otherChatsProject === projectId ? () => setImportLocalChat(true) : undefined} onImportPlaceChat={(place, otherOnly) => setImportPlace({ place, otherOnly })} canImportMcp={mcpImportProject === projectId} checkingLocalImport={localImportProject === null} projectActionReady={projectActionReady} projectActivity={projectActivity}
     onDiscoverSkills={allowSideChats ? () => setDiscoverSkills(true) : undefined}
     onSelectTab={selectTab} onCloseTab={closeProjectTab} onDiscardEmptyTab={discardEmptyProjectTab} onRename={renameSideChat} onOpen={openSideChat}
     onReopen={async chat => {
@@ -1210,6 +1217,12 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       if (tab) state.setTabMetadata(tab.tabId, { agentProfileTabPinned: saved.pinned })
     }} />
     {importLocalChat && <LocalChatPicker key={projectId} projectId={projectId} otherOnly={localImportProject !== projectId} onClose={() => setImportLocalChat(false)} onImported={openImportedChat} />}
+    {importPlace && <LocalChatPicker key={importPlace.place.id} projectId={importPlace.place.id} connection={importPlace.place.connection || undefined} machineLabel={importPlace.place.machineName || importPlace.place.name} otherOnly={importPlace.otherOnly}
+      onClose={() => setImportPlace(null)} onImported={async chat => {
+        // The machine's own list gives the tab its place; it opens as New agent there does.
+        if (importPlace.place.connection) registerRemoteSession(chat.session_id, importPlace.place.connection)
+        window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId, key: chat.conversation_key } }))
+      }} />}
     {discoverSkills && <DiscoverSkillsDialog key={projectSession.workspacePath} workspacePath={projectSession.workspacePath} close={() => setDiscoverSkills(false)} />}
   </>
 }
