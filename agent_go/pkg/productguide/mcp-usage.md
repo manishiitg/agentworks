@@ -80,12 +80,21 @@ For other work, choose from the topics actually listed by this connection.
 A dashboard is opened by its link. Find it with `dashboard action=list`, then give the person the `dashboard action=link` URL; they open it in the browser with their own AgentWorks sign-in, which applies the same sharing as the website. If the person asks for a Claude artifact instead of a project Artifact, make it in Claude and offer once to save a copy to the project (`panel-dashboard`, "Claude artifacts").
 
 <!-- /product -->
+## Company Skills
+
+Company Skills live in their own standalone registry (`Company → Skills`), separate from Brain, and are managed through the `skills` tool (`company_skills_*` actions):
+
+- **Find people or Teams first:** call `skills action=company_skills_targets` (optional `query`) to list active company people (`id`, `name`, `username`, `email`) and accessible Teams (`id`, `name`) before restricting access.
+- **Publish or update:** pass `slug` and `files` (`SKILL.md` plus optional `references/`, `scripts/`, `assets/`) to `skills action=company_skills_publish`. New skills require explicit `access` (`"company"` for everyone in the company, or `"users"` with `allowed_users` and/or `allowed_teams`) — confirm the audience with the person before publishing. Updates keep existing access when `access` is omitted and bump the minor version (`1.0` → `1.1`) by default (pass `bump="major"` or an explicit `version` like `"2.0"` for breaking changes). Text-only skills can be published by any signed-in user; updates require the original author or an administrator; skills containing scripts require an administrator.
+- **Change access:** call `skills action=company_skills_set_access` with `slug`, `access` (`"company"` or `"users"`), and `allowed_users` / `allowed_teams`.
+- **Browse, inspect, install, or delete:** use `company_skills_list`, `company_skills_get`, `company_skills_delete`, or `skills action=search` / `install` (`source="company:<slug>"`). Preserve customized local copies when installing.
+
 <!-- product:knowledgebase -->
-## Brain notes and skills
+## Brain notes
 
 - Browse/search before creating a duplicate note. Read its current opaque version before updating; pass it as `expected_version` with a stable request ID.
-- Find packages with `brain action=skills_list`, then retrieve one with `action=skills_get`. Install all returned files with their relative paths; preserve customized copies.
-- The starter package is `Shared/Skills/agentworks-mcp`; its product guide also appears at `Shared/AgentWorks/product-guide.md`. Current MCP guidance is available independently of those starter copies.
+- Brain is for shared company knowledge and notes; reusable skills belong in Company Skills (`skills` tool / `Company → Skills`), not Brain.
+- The starter MCP guide also appears at `Shared/AgentWorks/product-guide.md`. Current MCP guidance is available independently of starter copies.
 <!-- /product -->
 ## Connected accounts
 
