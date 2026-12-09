@@ -307,6 +307,10 @@ func (api *StreamingAPI) addCompanyApp(ctx context.Context, actor, name, via str
 	}
 	for i, app := range apps {
 		if strings.EqualFold(app.Name, info.Canonical) {
+			if who.SignsIn == "" {
+				log.Printf("[COMPANY_APPS] event=added name=%s actor=%s via=%s already=true", info.Canonical, actor, via)
+				return info.Canonical, nil // no choice given: keep who signs in as it is
+			}
 			// Already listed: the call changes who signs in (each person, or one company account).
 			apps[i].SignsIn, apps[i].VaultKind, apps[i].VaultItem, apps[i].VaultLabel = entry.SignsIn, entry.VaultKind, entry.VaultItem, entry.VaultLabel
 			if err := writeCompanyApps(apps); err != nil {
@@ -479,7 +483,8 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 	apps = api.macServerCompanyApps(ctx, person, workspace, apps)
 	pref := loadCompanyAppsView(ctx, person)
 	builtins := readyCompanyBuiltins()
-	brainOn := companyBrainOffered(person)
+	// Brain is per project (its Brain access); a names-only list without a project leaves it out.
+	brainOn := strings.TrimSpace(workspace) != "" && companyBrainOffered(person)
 	if len(apps) == 0 && len(builtins) == 0 && !brainOn {
 		return out.withPrefs(pref), projectVaultInventory{}, nil
 	}
