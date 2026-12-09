@@ -448,7 +448,6 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 			if strings.TrimSpace(records[i].Name) == "" {
 				records[i].Name = sanitizeSSHDisplayName(records[i].SSH.Target, records[i].SSH.Target)
 			}
-			logSSHSandboxState(records[i].ID, records[i].Sandbox)
 			continue
 		}
 		// Every screen names a server the same way, as the Servers page does (owner, 10 Nov: the menu showed two
