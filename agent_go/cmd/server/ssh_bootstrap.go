@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -233,11 +234,11 @@ else
   fi
   # The explanation goes first: only the first stderr line reaches the person.
   if ! curl -fsSL "$TAR_URL" -o "$WORK/$TAR_NAME" 2>"$WORK/curl.err"; then
-    echo "Could not download $TAR_NAME from the latest AgentWorks release. Check internet access on this machine and try again. ($(head -c 200 "$WORK/curl.err" | tr '\n' ' '))" >&2
+    echo "Could not download $TAR_NAME for AgentWorks $WANT_VERSION: this release may not include the Linux bundle yet. Update the Mac app and try again. ($(head -c 200 "$WORK/curl.err" | tr '\n' ' '))" >&2
     exit 1
   fi
   if ! curl -fsSL "$SUMS_URL" -o "$WORK/SHA256SUMS" 2>"$WORK/curl.err"; then
-    echo "Could not download SHA256SUMS from the latest AgentWorks release. ($(head -c 200 "$WORK/curl.err" | tr '\n' ' '))" >&2
+    echo "Could not download SHA256SUMS for AgentWorks $WANT_VERSION. ($(head -c 200 "$WORK/curl.err" | tr '\n' ' '))" >&2
     exit 1
   fi
   EXPECTED="$(awk -v f="$TAR_NAME" '$2 == f || $2 == ("*" f) {print $1; exit}' "$WORK/SHA256SUMS")"
@@ -1321,10 +1322,10 @@ func (api *StreamingAPI) handleSSHBootstrapStatus(w http.ResponseWriter, r *http
 	desktopJSON(w, job.snapshot())
 }
 
-// linuxRemoteBundle is the Linux bundle installed on an SSH machine: either a local bundle a developer explicitly
-// pointed AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR at, or the latest GitHub release.
+// linuxRemoteBundle is the one Linux bundle this Mac installs on an SSH machine: the GitHub release pinned to this
+// Mac app's version, or a local bundle a developer explicitly pointed AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR at.
 type linuxRemoteBundle struct {
-	Version  string // "latest" for GitHub latest release, or "local-<sha12>" for a local bundle
+	Version  string // recorded on the machine; a different recorded version triggers upgrade
 	TarName  string
 	TarURL   string
 	SumsURL  string
@@ -1337,6 +1338,9 @@ func (b linuxRemoteBundle) source() string {
 	}
 	return "release"
 }
+
+// Release versions the Mac app carries: 1.25.177 (tag v1.25.177) and 1.25.175-nightly.202612070202 (tag nightly-…).
+var linuxRemoteAppVersionRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+)?$`)
 
 func linuxRemoteBundleFor(goArch string) (linuxRemoteBundle, error) {
 	tarName := fmt.Sprintf("agentworks-linux-remote-%s.tar.gz", goArch)
@@ -1352,24 +1356,40 @@ func linuxRemoteBundleFor(goArch string) (linuxRemoteBundle, error) {
 		}
 		return linuxRemoteBundle{Version: "local-" + hex.EncodeToString(h.Sum(nil))[:12], TarName: tarName, LocalTar: local}, nil
 	}
-	return linuxRemoteLatestBundle(tarName), nil
+	return linuxRemoteReleaseBundle(strings.TrimSpace(os.Getenv("AGENTWORKS_APP_VERSION")), tarName)
 }
 
-// linuxRemoteLatestBundle points at GitHub's latest release so both packaged Mac apps and source builds install
-// without version-pinning friction, while still requiring SHA256SUMS verification.
-func linuxRemoteLatestBundle(tarName string) linuxRemoteBundle {
-	base := linuxRemoteReleasesURL + "/latest/download"
-	return linuxRemoteBundle{Version: "latest", TarName: tarName, TarURL: base + "/" + tarName, SumsURL: base + "/SHA256SUMS"}
+// linuxRemoteReleaseBundle pins the SSH machine to this Mac app's exact release tag so upgrades trigger on app
+// update and machines always record and log a real release version (never "latest").
+func linuxRemoteReleaseBundle(appVersion, tarName string) (linuxRemoteBundle, error) {
+	v := strings.TrimPrefix(strings.TrimSpace(appVersion), "v")
+	if !linuxRemoteAppVersionRE.MatchString(v) {
+		return linuxRemoteBundle{}, fmt.Errorf("This AgentWorks build has no release version, so it can't pick the matching Linux bundle. Use the AgentWorks Mac app, or set AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR to a folder with %s.", tarName)
+	}
+	tag := "v" + v
+	if strings.Contains(v, "-nightly.") {
+		tag = "nightly-" + v
+	}
+	base := linuxRemoteReleasesURL + "/download/" + tag
+	return linuxRemoteBundle{Version: v, TarName: tarName, TarURL: base + "/" + tarName, SumsURL: base + "/SHA256SUMS"}, nil
 }
 
-// sshInstallAction says what to do with the bundle on the machine: "install" (none there yet), "upgrade" (a
-// developer's explicit local bundle differs from what is installed), or "keep".
+// hasConfiguredLinuxRemoteBundle reports whether this process has either a local bundle override or a valid pinned
+// Mac app release version, so unversioned source runs skip redundant SSH upgrade probes.
+func hasConfiguredLinuxRemoteBundle() bool {
+	if strings.TrimSpace(os.Getenv("AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR")) != "" {
+		return true
+	}
+	v := strings.TrimPrefix(strings.TrimSpace(os.Getenv("AGENTWORKS_APP_VERSION")), "v")
+	return linuxRemoteAppVersionRE.MatchString(v)
+}
+
+// sshInstallAction says what to do with the bundle on the machine: "install" (none there yet), "upgrade" (another
+// version, including legacy "latest" or empty VERSION), or "keep".
 func sshInstallAction(installed bool, installedVersion, want string) string {
 	switch {
 	case !installed:
 		return "install"
-	case want == "latest":
-		return "keep"
 	case strings.TrimSpace(installedVersion) != want:
 		return "upgrade"
 	default:
@@ -1450,6 +1470,11 @@ var sshVersionChecked sync.Map
 // current version; the reason is logged.
 func upgradeSSHMachineIfOutdated(ctx context.Context, connID string, cfg desktopSSHConfig) {
 	started := time.Now()
+	if !hasConfiguredLinuxRemoteBundle() {
+		sshVersionChecked.Store(connID, "no_matching_bundle")
+		log.Printf("[SSH_UPGRADE] event=skipped connection=%s reason=no_matching_bundle ms=%d", connID, time.Since(started).Milliseconds())
+		return
+	}
 	ep := cfg.endpoint()
 	probe := probeSSHHost(ctx, ep)
 	if probe.Status != "ready" || probe.IsRoot || !probe.Installed {
@@ -1576,7 +1601,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		return
 	}
 
-	// 3. Path A: install the latest Linux bundle (or an explicit local test bundle).
+	// 3. Path A: install the pinned Linux bundle (or an explicit local test bundle).
 	bundle, bundleErr := linuxRemoteBundleFor(probe.GoArch)
 	if bundleErr != nil {
 		log.Printf("[SSH_BOOTSTRAP] event=install_refused job=%s target=%s reason=bundle_error bundle_dir_set=%t err=%q", job.ID, finalTarget, strings.TrimSpace(os.Getenv("AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR")) != "", bundleErr.Error())
@@ -1588,17 +1613,9 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		job.ID, finalTarget, probe.Installed, probe.InstalledVersion, bundle.Version, bundle.source(), action)
 	var installMs int64
 	if action == "keep" {
-		detail := "Already installed"
-		if v := strings.TrimSpace(probe.InstalledVersion); v != "" && v != "latest" {
-			detail = "Already installed (AgentWorks " + v + ")"
-		}
-		job.setStep("install", "skipped", detail)
+		job.setStep("install", "skipped", "Up to date (AgentWorks "+bundle.Version+")")
 	} else {
-		if bundle.Version == "latest" {
-			job.setStep("install", "running", fmt.Sprintf("Installing latest AgentWorks for Linux %s", probe.GoArch))
-		} else {
-			job.setStep("install", "running", fmt.Sprintf("Installing AgentWorks %s for Linux %s", bundle.Version, probe.GoArch))
-		}
+		job.setStep("install", "running", fmt.Sprintf("Installing AgentWorks %s for Linux %s", bundle.Version, probe.GoArch))
 		installStart := time.Now()
 		if err := installLinuxRemoteBundle(ctx, sshEndpoint{Target: finalTarget, Port: req.Port, User: overrideUser, IdentityFile: req.IdentityFile}, bundle); err != nil {
 			log.Printf("[SSH_BOOTSTRAP] event=install_failed job=%s target=%s want_version=%q ms=%d reason=%q", job.ID, finalTarget, bundle.Version, time.Since(jobStart).Milliseconds(), err.Error())
@@ -1608,8 +1625,6 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		installMs = time.Since(installStart).Milliseconds()
 		if action == "upgrade" {
 			job.setStep("install", "done", fmt.Sprintf("Updated from %s to %s", firstNonEmptyTrimmed(probe.InstalledVersion, "an older version"), bundle.Version))
-		} else if bundle.Version == "latest" {
-			job.setStep("install", "done", "Installed latest AgentWorks")
 		} else {
 			job.setStep("install", "done", "Installed AgentWorks "+bundle.Version)
 		}

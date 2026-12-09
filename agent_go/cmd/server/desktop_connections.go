@@ -291,17 +291,36 @@ func writeDesktopConnections(owner string, records []desktopConnection) error {
 }
 func desktopConnectionFor(owner, id string) (desktopConnection, error) {
 	desktopConnectionsMu.Lock()
-	defer desktopConnectionsMu.Unlock()
 	records, err := readDesktopConnections(owner)
+	desktopConnectionsMu.Unlock()
 	if err != nil {
 		return desktopConnection{}, err
 	}
 	for _, c := range records {
 		if c.ID == id {
+			// Resolve SSH tunnels outside desktopConnectionsMu so one slow machine
+			// never stalls other connection reads (nightly review S4).
 			return resolveSSHConnection(owner, c), nil
 		}
 	}
 	return desktopConnection{}, fmt.Errorf("connection not found")
+}
+
+// teamServerConnections returns saved server connections that can host multi-user Teams,
+// skipping single-user personal SSH machines (#6360).
+func teamServerConnections(owner string) ([]desktopConnection, error) {
+	records, err := readDesktopConnections(owner)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]desktopConnection, 0, len(records))
+	for _, c := range records {
+		if c.Kind == desktopConnectionKindSSH {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // saveRenewedDesktopToken keeps the server's renewed sign-in for this saved connection (X-Renewed-Token); "" is a no-op.
@@ -330,12 +349,23 @@ func saveRenewedDesktopToken(owner string, c desktopConnection, token string) er
 	return writeDesktopConnections(owner, records)
 }
 
+var errSSHConnectionNotReady = errors.New("SSH machine is connecting; retrying")
+
 // desktopServerDo sends one request to a connected server with the connection's saved sign-in and keeps the renewed
 // sign-in the server returns, so a Mac in daily use is never signed out after the session's 7 days. A failed save is
 // only logged: the current sign-in still works. owner is the local person who saved the connection.
 func desktopServerDo(client *http.Client, owner string, c desktopConnection, req *http.Request) (*http.Response, error) {
-	if c.Kind == desktopConnectionKindSSH && c.Token == "" {
+	if c.Kind == desktopConnectionKindSSH && (c.Token == "" || c.Server == "") {
 		c = resolveSSHConnection(owner, c)
+		if c.Token == "" {
+			return nil, errSSHConnectionNotReady
+		}
+		if c.Server != "" && req.URL != nil && req.URL.Host == "" {
+			if u, err := url.Parse(c.Server); err == nil {
+				req.URL.Scheme = u.Scheme
+				req.URL.Host = u.Host
+			}
+		}
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	resp, err := client.Do(req)
@@ -946,14 +976,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 				sshProxyRecorded = true
 				sshProxyLatency.record(c.ID, sshProxyOp, resp.StatusCode, time.Since(proxyStarted), isSSHProxyTimeout(nil, resp.StatusCode))
 			}
-			if renewed := resp.Header.Get("X-Renewed-Token"); renewed != "" {
-				if c.Kind == desktopConnectionKindSSH {
-					sshTunnels.SetToken(c.ID, renewed)
-				} else if e := saveRenewedDesktopToken(owner, c, renewed); e != nil {
-					return e
-				}
-			}
-			resp.Header.Del("X-Renewed-Token")
+			keepRenewedDesktopToken(owner, c, resp.Header)
 			if c.Kind == desktopConnectionKindSSH {
 				keepSSHOAuthBindCookie(resp, owner, c.ID)
 			} else {

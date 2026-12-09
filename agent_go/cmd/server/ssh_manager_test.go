@@ -331,3 +331,109 @@ func TestSSHBackgroundHelpersUseInMemoryToken(t *testing.T) {
 		t.Fatal("expected error for offline SSH tunnel with empty token")
 	}
 }
+
+func TestDesktopConnectionForResolvesSSHOutsideLockAndTeamServerConnectionsSkipsSSH(t *testing.T) {
+	desktopTestEnvironment(t)
+	owner := "default"
+	sshID := "aabbccdd11223344aabbccdd11223344"
+	serverID := "55667788112233445566778811223344"
+	if err := writeDesktopConnections(owner, []desktopConnection{
+		{ID: serverID, Name: "Company", Server: "https://team.example.com", Token: "srv-jwt"},
+		{ID: sshID, Name: "devbox", Kind: desktopConnectionKindSSH, SSH: &desktopSSHConfig{Target: "dev@example.com"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// B6: teamServerConnections skips single-user SSH machines.
+	teamConns, err := teamServerConnections(owner)
+	if err != nil {
+		t.Fatalf("teamServerConnections: %v", err)
+	}
+	if len(teamConns) != 1 || teamConns[0].ID != serverID {
+		t.Fatalf("teamServerConnections = %+v, want only %s", teamConns, serverID)
+	}
+
+	// S4: a slow SSH connection refreshing its token over Unix socket inside resolveSSHConnection
+	// must NOT hold desktopConnectionsMu while waiting (up to 5s).
+	sockDir, err := os.MkdirTemp("/tmp", "aw-ssh-s4-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "t.sock")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	_ = os.Chmod(sockPath, 0600)
+
+	inRefresh := make(chan struct{}, 1)
+	releaseRefresh := make(chan struct{})
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case inRefresh <- struct{}{}:
+		default:
+		}
+		<-releaseRefresh
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"token":"ssh-live-jwt","user":{"id":"default","username":"default"}}`))
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	sshTunnels.mu.Lock()
+	sshTunnels.entries[sshID] = &sshTunnelEntry{
+		id:           sshID,
+		localSock:    sockPath,
+		sessionToken: "",
+		state:        "online",
+		readyCh:      make(chan struct{}),
+	}
+	sshTunnels.mu.Unlock()
+	t.Cleanup(func() {
+		sshTunnels.mu.Lock()
+		delete(sshTunnels.entries, sshID)
+		sshTunnels.mu.Unlock()
+	})
+
+	done := make(chan desktopConnection, 1)
+	go func() {
+		c, _ := desktopConnectionFor(owner, sshID)
+		done <- c
+	}()
+
+	select {
+	case <-inRefresh:
+	case <-time.After(2 * time.Second):
+		close(releaseRefresh)
+		t.Fatal("resolveSSHConnection did not reach RefreshToken over Unix socket")
+	}
+
+	// Another caller must be able to read the server connection immediately without waiting on sshID.
+	lookupDone := make(chan error, 1)
+	go func() {
+		_, err := desktopConnectionFor(owner, serverID)
+		lookupDone <- err
+	}()
+	select {
+	case err := <-lookupDone:
+		if err != nil {
+			close(releaseRefresh)
+			t.Fatalf("concurrent desktopConnectionFor(server) failed: %v", err)
+		}
+	case <-time.After(1 * time.Second):
+		close(releaseRefresh)
+		t.Fatal("desktopConnectionFor(server) stalled on desktopConnectionsMu while SSH tunnel refreshed token")
+	}
+
+	close(releaseRefresh)
+	select {
+	case c := <-done:
+		if c.Token != "ssh-live-jwt" {
+			t.Fatalf("resolved SSH token = %q, want ssh-live-jwt", c.Token)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("desktopConnectionFor(ssh) did not return after releaseRefresh closed")
+	}
+}
