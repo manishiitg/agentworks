@@ -496,9 +496,9 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 			// A Mac on a weak link gets smaller pages, and screens asking for the same page while one is still on its
 			// way share that one read instead of piling more onto the link (#6567).
 			owner := GetUserIDFromContext(r.Context())
-			if link := crewPersonLinkHealth(owner, "", false); link != nil {
+			if link := crewPersonLinkState(owner); link != "" {
 				if n, err := strconv.Atoi(query.Get("limit")); err != nil || n <= 0 || n > crewLinkSlowEventsLimit {
-					logOnChange("events_capped|"+project+"|"+generation, "[CREW_CHAT_RELAY] event=events_capped project=%s conversation=%s link=%s limit=%q capped=%d", project, generation, link.State, query.Get("limit"), crewLinkSlowEventsLimit)
+					logOnChange("events_capped|"+project+"|"+generation, "[CREW_CHAT_RELAY] event=events_capped project=%s conversation=%s link=%s limit=%q capped=%d", project, generation, link, query.Get("limit"), crewLinkSlowEventsLimit)
 					query.Set("limit", strconv.Itoa(crewLinkSlowEventsLimit))
 					call.Query = query
 				}

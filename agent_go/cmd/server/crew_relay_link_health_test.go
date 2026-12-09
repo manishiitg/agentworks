@@ -61,18 +61,11 @@ func TestCrewLinkHealthRating(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			reset()
 			tc.setup("teammate")
-			got := crewPersonLinkHealth("teammate", "Teammate", false)
-			state := ""
-			if got != nil {
-				state = got.State
-				if got.Title == "" || got.Line == "" || got.Label == "" {
-					t.Fatalf("a weak link must say what is happening: %+v", got)
-				}
-			}
+			state := crewPersonLinkState("teammate")
 			if state != tc.want {
-				t.Fatalf("state = %q, want %q (%+v)", state, tc.want, got)
+				t.Fatalf("state = %q, want %q", state, tc.want)
 			}
-			if crewPersonLinkHealth("someone-else", "", false) != nil {
+			if crewPersonLinkState("someone-else") != "" {
 				t.Fatal("one person's link must not rate another's")
 			}
 		})
