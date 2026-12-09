@@ -490,7 +490,7 @@ jobs:
           go-version: '1.26.x'
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: 26
           cache: 'npm'
           cache-dependency-path: frontend/package-lock.json
       - name: Build static web UI for Direct Remote Control
@@ -558,9 +558,11 @@ jobs:
   # On nightly-* tags, Windows and Linux artifacts are attached when their build
   # and smoke tests pass; a Windows or Linux failure never blocks the Mac nightly.
   # Static Linux remote SSH bundles (amd64 & arm64 + SHA256SUMS) are attached to
-  # both v* and nightly-* releases when linux-remote passes.
+  # both v* and nightly-* releases when linux-remote passes. A v* release never
+  # publishes without them: SSH machines install from the Latest release's
+  # /latest/download URLs, so a Latest release without the bundle breaks setup.
   publish:
-    if: ${{ always() && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/nightly-')) && needs.build.result == 'success' }}
+    if: ${{ always() && needs.build.result == 'success' && (startsWith(github.ref, 'refs/tags/nightly-') || (startsWith(github.ref, 'refs/tags/v') && needs.linux-remote.result == 'success')) }}
     needs: [build, windows, linux, linux-remote]
     runs-on: ubuntu-latest
     permissions:
