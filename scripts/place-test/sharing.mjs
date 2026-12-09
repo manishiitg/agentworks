@@ -15,7 +15,7 @@ const read = (context, place) => messages(context, { action: 'history', target: 
 const ways = (context, place) => [
   ['Reading the chat', () => read(context, place)],
   ['Reading the chat\'s copy', () => context.ben.api('GET', `/api/crew-teams/${place.team}/agents/${encodeURIComponent(place.agentId)}/chat-backup`)],
-  ...place.session ? [['Opening the chat', () => context.ben.api('GET', `/api/sessions/${place.session}/events`)]] : [],
+  ...place.session ? [['Opening the chat', () => context.ben.api('GET', `/api/sessions/${place.session}/events?since=0`)]] : [],
 ]
 
 async function refused(what, request, reason) {
@@ -49,11 +49,25 @@ async function share(context, place, ...options) {
   await page.keyboard.press('Escape')
 }
 
-/** Ben opens the chat on the website, from Anna's agents in the Team panel. */
-async function openAsBen({ ben: { page } }, place) {
+// Only this chat has this in it.
+const inChat = place => `from-agent-${place.id}.txt`
+
+/** Ben opens the chat on the website, from Anna's agents in the Team panel, and reads it. */
+async function openAsBen({ ben: { page }, file }, place) {
   const row = page.locator(`[data-testid="team-agent"][data-id="${place.agentId}"]`).first()
-  if (!await row.isVisible()) await page.getByRole('button', { name: place.id === 'online' ? /^Show always-on agents in/ : /^Show Anna's agents/i }).first().click()
-  await row.click()
+  const sessions = request => { place.session = request.url().match(/\/api\/sessions\/([^/]+)\/events/)?.[1] || place.session }
+  await page.reload()
+  const people = page.getByRole('button', { name: place.id === 'online' ? /^Show always-on agents in/ : /^Show Anna's agents/i }).first()
+  await row.or(people).first().waitFor()
+  if (!await row.isVisible()) await people.click()
+  page.on('request', sessions)
+  try {
+    await row.click()
+    await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor({ timeout: 60_000 })
+  } finally {
+    page.off('request', sessions)
+    await page.screenshot({ path: file(`ben-${place.id}.png`) })
+  }
 }
 
 const needsAddress = place => { if (!place.address) throw new Skip('Ben never got to see this agent') }
@@ -76,17 +90,8 @@ export const sharing = [
       await share(context, place, 'team', 'whole')
       const row = await until('Ben does not see the shared agent', () => bensRow(context, place), 60_000)
       place.address = row.address
-      const { page } = context.ben
-      const opened = page.waitForRequest(request => /\/api\/sessions\/[^/]+\/events/.test(request.url()), { timeout: 60_000 })
-      opened.catch(() => {}) // said by the wait for the message below
       await openAsBen(context, place)
-      try {
-        await page.getByText('Hello there', { exact: true }).filter({ visible: true }).first().waitFor({ timeout: 60_000 })
-        place.session = new URL((await opened).url()).pathname.split('/')[3]
-        await context.ben.api('GET', `/api/sessions/${place.session}/events`)
-      } finally {
-        await page.screenshot({ path: context.file(`ben-${place.id}.png`) })
-      }
+      await context.ben.api('GET', `/api/sessions/${place.session}/events?since=0`)
     },
   },
   {
@@ -96,7 +101,7 @@ export const sharing = [
       let last
       await until('Ben\'s agent cannot read the chat', async () => {
         const answer = await read(context, place).catch(error => { last = error.message; return undefined })
-        return answer && JSON.stringify(answer).includes('Hello there')
+        return answer && JSON.stringify(answer).includes(inChat(place))
       }, 60_000).catch(error => { throw new Error(`${error.message}; the server said: ${last}`) })
     },
   },
