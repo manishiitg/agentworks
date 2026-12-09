@@ -1,11 +1,10 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Check, ChevronDown, ChevronRight, ExternalLink, Globe, Loader2, Maximize2, Monitor, MoreHorizontal, Play, RefreshCw, Send, Settings, Smartphone, Square, Wrench } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ExternalLink, Globe, Loader2, Maximize2, Monitor, MoreHorizontal, Play, RefreshCw, Send, Settings, Smartphone, Square } from 'lucide-react'
 import api from '../../services/api'
-import { gitActionError, workspaceGitApi, worktreeAddPrompt, type ProjectWorktreeJob, type WorktreeRepo } from '../../services/workspaceGit'
+import { gitActionError, workspaceGitApi, type ProjectWorktreeJob } from '../../services/workspaceGit'
 import { useChatStore } from '../../stores/useChatStore'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { WorktreeLogDrawer, jobStatusDotClass, latestJobsByName, stripAnsi } from './WorktreeLogDrawer'
-import { WorktreeScripts, WORKTREE_SAMPLE_CONFIG, draftInActiveChat } from './WorktreeScripts'
 import { isLocalPreviewWorkspace } from './previewEnvironment'
 
 const LazyWorkflowLiveBrowser = lazy(() => import('../workflow/WorkflowLiveBrowser'))
@@ -90,19 +89,6 @@ function liveViewportSize(viewport: ViewportMode): { width: number; height: numb
   return null
 }
 
-function requestErrorMessage(err: unknown, fallback: string): string {
-  const gitMsg = gitActionError(err)
-  if (gitMsg && gitMsg !== 'Git could not do that.') return gitMsg
-  if (err instanceof Error && err.message) return err.message
-  return fallback
-}
-
-function isLocalFolderOnlyError(err: unknown): boolean {
-  const status = (err as { response?: { status?: number } })?.response?.status
-  const msg = requestErrorMessage(err, '')
-  return status === 403 && /folder on this computer/i.test(msg)
-}
-
 export function DevPreviewPanel({
   workspacePath,
   tabId,
@@ -112,7 +98,6 @@ export function DevPreviewPanel({
   initialRepo,
   initialJobId,
   isLocalWorkspace,
-  managedReposSupported = true,
   onRefreshJobs,
   onStoppedAll,
   onOpenBrowser,
@@ -232,50 +217,7 @@ export function DevPreviewPanel({
   const [sendIncludeLogs, setSendIncludeLogs] = useState(true)
   const [sendingNote, setSendingNote] = useState(false)
 
-  // Repo discovery for the Preview start screen (only loaded when neither a managed server nor a manual URL is active).
-  const [repos, setRepos] = useState<WorktreeRepo[]>([])
-  const [reposLoading, setReposLoading] = useState(false)
-  const [reposError, setReposError] = useState('')
-  const [managedReposUnavailable, setManagedReposUnavailable] = useState(!managedReposSupported)
-  const [selectedSetupRepo, setSelectedSetupRepo] = useState('')
-  const [showSample, setShowSample] = useState(false)
-
-  const loadRepos = useCallback(async () => {
-    if (!managedReposSupported) {
-      setRepos([])
-      setReposError('')
-      setManagedReposUnavailable(true)
-      setReposLoading(false)
-      return
-    }
-    setReposLoading(true)
-    setReposError('')
-    setManagedReposUnavailable(false)
-    try {
-      const list = await workspaceGitApi.worktreeRepos(workspacePath)
-      setRepos(list)
-    } catch (err) {
-      setRepos([])
-      if (isLocalFolderOnlyError(err)) {
-        setManagedReposUnavailable(true)
-        setReposError('')
-      } else {
-        setReposError(requestErrorMessage(err, 'Could not load project repositories.'))
-      }
-    } finally {
-      setReposLoading(false)
-    }
-  }, [workspacePath, managedReposSupported])
-
   const showStartScreen = !activeServer && !customTarget
-  useEffect(() => {
-    if (!showStartScreen) return
-    void loadRepos()
-  }, [showStartScreen, loadRepos])
-
-  const configuredRepos = useMemo(() => repos.filter(r => r.has_file), [repos])
-  const setupRepoOptions = configuredRepos.length > 0 ? configuredRepos : repos
-  const chosenRepo = setupRepoOptions.find(r => r.root === selectedSetupRepo) ?? setupRepoOptions[0] ?? null
 
   const [browserSettings, setBrowserSettings] = useState<WorkspaceBrowserSettings>({
     loading: false,
@@ -343,20 +285,15 @@ export function DevPreviewPanel({
 
   const retryManagedStatus = () => {
     void onRefreshJobs()
-    void loadRepos()
   }
 
   const toolbarBtn = 'inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
   if (showStartScreen) {
-    const apiError = jobsError || reposError
-    const checking = jobsLoading || reposLoading
-    const repoPromptTarget = chosenRepo ? (chosenRepo.name || chosenRepo.root || 'this repository') : 'this repository'
-
     return (
       <section className="flex h-full min-h-0 flex-col overflow-auto bg-background p-4" aria-label="Dev server preview start" data-testid="dev-preview-empty">
         <div className="mx-auto flex w-full max-w-xl flex-col gap-3">
-          {/* Card 1: Direct loopback URL preview (zero config) */}
+          {/* Direct loopback URL preview (zero config) */}
           <div className="rounded-lg border border-border bg-card p-3.5 shadow-sm" data-testid="dev-preview-manual-card">
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-xs font-semibold text-foreground">
@@ -416,19 +353,18 @@ export function DevPreviewPanel({
             </div>
           </div>
 
-          {/* Card 2: Managed repo actions & dev servers (.agentworks/worktree.json) */}
-          {checking ? (
+          {jobsLoading ? (
             <div className="flex items-center gap-2 rounded-lg border border-border bg-card p-3.5 text-xs text-muted-foreground" data-testid="dev-preview-jobs-loading">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden="true" />
-              <span>Checking running dev servers and repo actions…</span>
+              <span>Checking running dev servers…</span>
             </div>
-          ) : apiError ? (
+          ) : jobsError ? (
             <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3.5 text-xs" role="alert" data-testid="dev-preview-api-error">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-semibold text-foreground">Could not check managed dev servers</span>
+                <span className="font-semibold text-foreground">Could not check running dev servers</span>
                 <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-semibold text-destructive">API error</span>
               </div>
-              <p className="mt-1 text-xs text-foreground/90">{apiError}</p>
+              <p className="mt-1 text-xs text-foreground/90">{jobsError}</p>
               <div className="mt-2.5 flex items-center gap-2">
                 <button
                   type="button"
@@ -439,90 +375,7 @@ export function DevPreviewPanel({
                 </button>
               </div>
             </div>
-          ) : managedReposUnavailable ? (
-            <div className="rounded-lg border border-border bg-card p-3.5 text-xs shadow-sm" data-testid="dev-preview-local-folder-only">
-              <div className="flex flex-wrap items-center gap-2">
-                <Wrench className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                <h3 className="text-xs font-semibold text-foreground">Repo actions &amp; dev servers</h3>
-                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">Linked folder only</span>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                Managed repo setup commands (<code className="rounded bg-muted px-1">.agentworks/worktree.json</code>) run in projects linked to a folder on your computer. You can still preview any running localhost URL above.
-              </p>
-            </div>
-          ) : configuredRepos.length > 0 && chosenRepo ? (
-            <div className="rounded-lg border border-border bg-card p-3.5 shadow-sm" data-testid="dev-preview-configured-card">
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <Wrench className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                <h3 className="text-xs font-semibold text-foreground">Repo actions &amp; dev servers</h3>
-                <code className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">.agentworks/worktree.json</code>
-                {configuredRepos.length > 1 && (
-                  <select
-                    aria-label="Repository actions"
-                    value={chosenRepo.root}
-                    onChange={e => setSelectedSetupRepo(e.target.value)}
-                    className="ml-auto rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground"
-                  >
-                    {configuredRepos.map(r => (
-                      <option key={r.root} value={r.root}>{r.name || r.root || 'main'}</option>
-                    ))}
-                  </select>
-                )}
-              </div>
-              <WorktreeScripts
-                key={chosenRepo.root}
-                workspacePath={workspacePath}
-                repo={chosenRepo.root}
-                tabId={tabId}
-                showWhenEmpty
-                className="m-0"
-                onChanged={() => { void onRefreshJobs() }}
-              />
-            </div>
-          ) : (
-            <div className="rounded-lg border border-border bg-card p-3.5 shadow-sm" data-testid="dev-preview-no-config-card">
-              <div className="flex flex-wrap items-center gap-2">
-                <Wrench className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-                <h3 className="text-xs font-semibold text-foreground">Repo actions &amp; dev servers</h3>
-                <code className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">.agentworks/worktree.json</code>
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">
-                No <code className="rounded bg-muted px-1">.agentworks/worktree.json</code> found yet. Add one to start dev servers with live logs and set up or clean up agent worktrees in one click. Nothing runs until you approve the commands.
-              </p>
-              <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                {repos.length > 1 && (
-                  <select
-                    aria-label="Repository for setup"
-                    value={chosenRepo?.root ?? ''}
-                    onChange={e => setSelectedSetupRepo(e.target.value)}
-                    className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
-                  >
-                    {repos.map(r => (
-                      <option key={r.root} value={r.root}>{r.name || r.root || 'main'}</option>
-                    ))}
-                  </select>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void draftInActiveChat(worktreeAddPrompt(repoPromptTarget))}
-                  className="inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90"
-                >
-                  Ask agent to set up
-                </button>
-                <button
-                  type="button"
-                  aria-expanded={showSample}
-                  onClick={() => setShowSample(v => !v)}
-                  className={toolbarBtn}
-                >
-                  {showSample ? 'Hide example' : 'View example'}
-                </button>
-              </div>
-              {showSample && (
-                <pre className="mt-2.5 overflow-x-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-[11px] text-foreground">{WORKTREE_SAMPLE_CONFIG}</pre>
-              )}
-            </div>
-          )}
+          ) : null}
         </div>
       </section>
     )
@@ -854,7 +707,7 @@ export function DevPreviewPanel({
                   onClick={() => { setMenuOpen(false); setCustomTarget(null) }}
                   className={menuItemBtn}
                 >
-                  <span className="inline-flex items-center gap-1.5"><Wrench className="h-3.5 w-3.5" aria-hidden="true" />Servers &amp; setup</span>
+                  <span className="inline-flex items-center gap-1.5"><Globe className="h-3.5 w-3.5" aria-hidden="true" />Change URL</span>
                 </button>
               )}
             </div>

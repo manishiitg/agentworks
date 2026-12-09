@@ -399,9 +399,8 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
     })
   })
 
-  it('distinguishes loading, API error, and missing config on the Preview start screen and opens manual local URLs', async () => {
+  it('distinguishes loading and API error on the Preview start screen, hides Repo actions, and opens manual local URLs', async () => {
     const onRefreshJobs = vi.fn()
-    vi.mocked(api.post).mockResolvedValue({ data: { repos: [{ root: 'app-repo', name: 'app-repo', has_file: false, approval: 'none', copies: 0 }] } } as never)
 
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -414,23 +413,25 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
       expect(host.querySelector('[data-testid="dev-preview-jobs-loading"]')).not.toBeNull()
       expect(host.querySelector('[data-testid="dev-preview-no-config-card"]')).toBeNull()
 
-      // API error state (never mislabeled as missing .agentworks/worktree.json)
+      // API error state
       await act(async () => {
         root.render(<DevPreviewPanel workspacePath="Crew/example" tabId="tab-1" jobs={[]} jobsError="unknown git op: worktree_jobs" onRefreshJobs={onRefreshJobs} />)
       })
       const errCard = host.querySelector('[data-testid="dev-preview-api-error"]')
       expect(errCard).not.toBeNull()
       expect(errCard?.textContent).toContain('unknown git op: worktree_jobs')
-      expect(host.querySelector('[data-testid="dev-preview-no-config-card"]')).toBeNull()
       const retryBtn = [...host.querySelectorAll('[data-testid="dev-preview-api-error"] button')].find(b => b.textContent?.includes('Retry')) as HTMLButtonElement
       await act(async () => retryBtn.click())
       expect(onRefreshJobs).toHaveBeenCalled()
 
-      // Confirmed no_config state + opening a manual local port in Embed iframe
+      // Idle start screen shows only the manual preview card (no Repo actions card or repo scan)
       await act(async () => {
         root.render(<DevPreviewPanel workspacePath="Crew/example" tabId="tab-1" jobs={[]} onRefreshJobs={onRefreshJobs} />)
       })
-      expect(host.querySelector('[data-testid="dev-preview-no-config-card"]')?.textContent).toContain('.agentworks/worktree.json')
+      expect(vi.mocked(api.post)).not.toHaveBeenCalled()
+      expect(host.querySelector('[data-testid="dev-preview-no-config-card"]')).toBeNull()
+      expect(host.querySelector('[data-testid="dev-preview-configured-card"]')).toBeNull()
+      expect(host.textContent).not.toContain('Repo actions')
       const port3000 = [...host.querySelectorAll('button')].find(b => b.textContent?.includes(':3000')) as HTMLButtonElement
       await act(async () => port3000.click())
       const iframe = host.querySelector('[data-testid="dev-preview-iframe"]') as HTMLIFrameElement
@@ -469,50 +470,4 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
     }
   })
 
-  it('shows a quiet info note instead of an API error when managed repo scripts require a linked local folder', async () => {
-    const host = document.createElement('div')
-    document.body.appendChild(host)
-    const root = createRoot(host)
-    try {
-      // Case 1: Caller knows the workspace is a managed Crew folder (not linked to a local folder).
-      await act(async () => {
-        root.render(
-          <DevPreviewPanel
-            workspacePath="Crew/managed-ops"
-            tabId="tab-1"
-            jobs={[]}
-            managedReposSupported={false}
-            onRefreshJobs={() => {}}
-          />,
-        )
-      })
-      expect(vi.mocked(api.post)).not.toHaveBeenCalled()
-      expect(host.querySelector('[data-testid="dev-preview-api-error"]')).toBeNull()
-      expect(host.querySelector('[data-testid="dev-preview-local-folder-only"]')?.textContent).toContain('Linked folder only')
-
-      // Case 2: Defensive fallback if backend returns 403 for non-linked projects.
-      vi.mocked(api.post).mockRejectedValueOnce({
-        response: {
-          status: 403,
-          data: { error: 'Repo setup commands run only in a project that works in a folder on this computer.' },
-        },
-      })
-      await act(async () => {
-        root.render(
-          <DevPreviewPanel
-            workspacePath="Crew/managed-ops-2"
-            tabId="tab-1"
-            jobs={[]}
-            managedReposSupported
-            onRefreshJobs={() => {}}
-          />,
-        )
-      })
-      expect(host.querySelector('[data-testid="dev-preview-api-error"]')).toBeNull()
-      expect(host.querySelector('[data-testid="dev-preview-local-folder-only"]')?.textContent).toContain('Linked folder only')
-    } finally {
-      act(() => root.unmount())
-      host.remove()
-    }
-  })
 })
