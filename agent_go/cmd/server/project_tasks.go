@@ -938,6 +938,8 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 		t.Dismissed = false
 	}
 	if step != "" && step != before {
+		// Board drags and agent moves land here; one line per step change (owner, 9 Dec: drag and drop).
+		log.Printf("[PROJECT_TASKS] event=task_moved project=%s task=%s by=%s from=%s to=%s dismissed=%t", project, t.ID, by, before, step, t.Dismissed)
 		if t.Dismissed {
 			list.move(by, "dismissed", "Dismissed #"+t.ID, t.ID, now)
 			t.Chase, t.ChaseAt = "", 0

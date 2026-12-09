@@ -86,7 +86,8 @@ export function AutopilotStatus({ row, sources, onResume }: { row: CrewPanelRow;
 /** Full screen: the state as a pill next to the page title, so it stays in sight while scrolling (owner, 9 Dec). */
 export function AutopilotStatusPill({ row, sources }: { row: CrewPanelRow; sources: ConditionTrigger[] }) {
   const { tone, main, sub } = autopilotState(row, sources)
-  return <span role="status" title={sub || undefined} className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-px text-[11px] font-medium ${toneBox[tone]} ${toneText[tone]}`}>
+  // What is wrong and the counts sit in the tooltip, so the header stays one row (owner, 9 Dec).
+  return <span role="status" title={[sub, autopilotCounts(row)].filter(Boolean).join('\n')} className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-px text-[11px] font-medium ${toneBox[tone]} ${toneText[tone]}`}>
     <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${toneDot[tone]}`}/>{main}
   </span>
 }
