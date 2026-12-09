@@ -1,19 +1,17 @@
 import { Cloud, Server } from 'lucide-react'
 import type { ChatTab } from '../../stores/useChatStore'
-import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { homeFolder } from './FolderChoice'
 
 /**
  * Where the person's own agent runs when that isn't this Mac (#4121, #6730), after the same header line every agent
  * has (#6765):
- * - Online: '☁ Online · <project> · Runs with your Mac closed' (+ Continue on this Mac).
+ * - Online: '☁ Online · <project> · Runs with your Mac closed'.
  * - SSH machine: '<machine icon> <machine> · <folder>'.
  * The right pane follows this chat's remote project directly, so Open ↗ is not needed here.
  */
 export function AgentPlacePill({ tab }: { tab: ChatTab }) {
   const online = tab.metadata?.agentProfileOnlineProject
-  const key = tab.metadata?.agentProfileConversationKey
-  const projectId = tab.metadata?.agentProfileProjectId
   const sshConn = useConnectedWorkStore(state =>
     online?.kind === 'ssh' ? state.connections.find(item => item.id === online.connection && item.kind === 'ssh') : undefined,
   )
@@ -53,6 +51,5 @@ export function AgentPlacePill({ tab }: { tab: ChatTab }) {
       <Cloud aria-hidden="true" className="h-3 w-3 shrink-0" />
       <span className="truncate">Online · {online.name} · Runs with your Mac closed</span>
     </span>
-    {projectId && key && hasDesktopConnections() && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('agentworks:continue-on-mac', { detail: { project: projectId, onlineProject: online.id, chatKey: key } }))} className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted">Continue on this Mac</button>}
   </div>
 }
