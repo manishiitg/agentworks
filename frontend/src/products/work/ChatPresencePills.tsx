@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Avatar } from '../../components/ui/Avatar'
-import { crewChatPresence, crewPairManage, type ChatPresencePerson, type TeamTarget } from './teamApi'
+import { crewChatPresence, crewPairManage, teamFailure, type ChatPresencePerson, type TeamTarget } from './teamApi'
 import { TID } from '../../testids'
 
 const ROLE_LABELS: Record<ChatPresencePerson['role'], string> = {
@@ -34,11 +34,26 @@ export function ChatPresencePills({
     setOpen(false)
     if (!target || !agentId) return
     let active = true
+    let stopped = false
+    let timer: number | undefined
+    const stopPolling = () => {
+      stopped = true
+      if (timer !== undefined) {
+        window.clearInterval(timer)
+        timer = undefined
+      }
+    }
     const load = () => {
-      if (document.visibilityState === 'hidden') return
+      if (!active || stopped || document.visibilityState === 'hidden') return
       void crewChatPresence(target, agentId)
         .then(res => { if (active) setPeople(res.people || []) })
-        .catch(() => { /* quiet: presence is advisory */ })
+        .catch((cause) => {
+          const status = teamFailure(cause).status
+          if (status === 401 || status === 403 || status === 404) {
+            stopPolling()
+          }
+          /* quiet: presence is advisory */
+        })
     }
     load()
     const onPresence = (event: Event) => {
@@ -49,11 +64,13 @@ export function ChatPresencePills({
       }
     }
     window.addEventListener('agentworks:chat-presence', onPresence)
-    const timer = window.setInterval(load, 20_000)
+    if (!stopped) {
+      timer = window.setInterval(load, 20_000)
+    }
     return () => {
       active = false
       window.removeEventListener('agentworks:chat-presence', onPresence)
-      window.clearInterval(timer)
+      stopPolling()
     }
   }, [target?.project, target?.connection, agentId, sessionId])
 

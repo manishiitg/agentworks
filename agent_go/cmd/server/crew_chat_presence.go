@@ -341,12 +341,25 @@ func (api *StreamingAPI) crewServerStreamPresence(r *http.Request, sessionID str
 // website header stay in sync.
 func (api *StreamingAPI) handleCrewTeamChatPresence(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
-	if !crewChatWebsiteClaims(claims) {
-		externalError(w, http.StatusForbidden, "chat_signin_required", "Sign in to see who is in this chat.")
-		return
-	}
 	project := strings.TrimSpace(mux.Vars(r)["project"])
 	agentID := strings.TrimSpace(r.URL.Query().Get("agent_id"))
+	caller := ""
+	if claims != nil {
+		caller = claims.UserID
+	}
+	refuse := func(code, message string) {
+		logOnChangeEvery(
+			"chat_presence_refused:"+project+"\x00"+agentID+"\x00"+caller,
+			logOnChangeSteady,
+			"[CHAT_PRESENCE] event=refused project=%s agent=%s caller=%s reason=%s",
+			project, agentID, caller, code,
+		)
+		externalErrorWithReason(w, http.StatusForbidden, code, code, message)
+	}
+	if !crewChatWebsiteClaims(claims) {
+		refuse("chat_signin_required", "Sign in to see who is in this chat.")
+		return
+	}
 	if project == "" || agentID == "" {
 		externalError(w, http.StatusBadRequest, "invalid_agent", "Choose an agent first.")
 		return
@@ -365,7 +378,7 @@ func (api *StreamingAPI) handleCrewTeamChatPresence(w http.ResponseWriter, r *ht
 	} else if st, sa, _, found := crewServerPairAgent(r.Context(), project, claims.UserID, agentID); found {
 		t, a, ok = st, sa, true
 	} else {
-		externalError(w, http.StatusForbidden, "team_forbidden", "This Team is not available to you.")
+		refuse("team_forbidden", "This Team is not available to you.")
 		return
 	}
 	if !ok {
@@ -379,7 +392,7 @@ func (api *StreamingAPI) handleCrewTeamChatPresence(w http.ResponseWriter, r *ht
 	if claims.UserID != owner {
 		paired := t.pairAllows(a.ID, claims.UserID, time.Now().UTC())
 		if !paired && (!a.InTeam || !a.Rule.chosen(claims.UserID) || !crewChatShareReadable(a.Rule.ChatShare)) {
-			externalError(w, http.StatusForbidden, "chat_private", crewChatPrivateLine(owner))
+			refuse("chat_private", crewChatPrivateLine(owner))
 			return
 		}
 	}

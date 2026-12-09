@@ -47,8 +47,9 @@ export type CloudState = CrewCloudState
 export type { CrewAccessLine, CrewAsk }
 import { captureChatIdentity, getAccountScopedStorageKey, isChatIdentityCurrent, onChatIdentityInvalidate, readPersistedChatOwner } from '../../utils/chatIdentity'
 
-type PlaceEntry = { place?: CloudState; chatOnly?: boolean; chatOnlyLine?: string; projectUser?: boolean; shared?: number; asking?: CrewAsk[]; listeners: Set<(place?: CloudState) => void>; timer?: number; abort?: AbortController; load?: () => void }
+type PlaceEntry = { place?: CloudState; chatOnly?: boolean; chatOnlyLine?: string; projectUser?: boolean; shared?: number; asking?: CrewAsk[]; listeners: Set<(place?: CloudState) => void>; timer?: number; abort?: AbortController; load?: () => void; refused?: boolean }
 const placeCache = new Map<string, PlaceEntry>()
+const refusedSyncProjects = new Set<string>()
 
 function placeCacheKey(projectId: string, identity = captureChatIdentity()): string {
   return `${identity}:${projectId}`
@@ -60,7 +61,17 @@ onChatIdentityInvalidate(() => {
     entry.abort?.abort()
   }
   placeCache.clear()
+  refusedSyncProjects.clear()
 })
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('agentworks:team-updated', event => {
+    const detail = (event as CustomEvent<{ own?: boolean; project?: string } | undefined>).detail
+    if (!detail?.own) return
+    if (detail.project) refusedSyncProjects.delete(placeCacheKey(detail.project))
+    else refusedSyncProjects.clear()
+  })
+}
 
 function isSyncRefusalError(cause: unknown): boolean {
   const status = (cause as { response?: { status?: number }; status?: number } | null | undefined)?.response?.status
@@ -73,16 +84,17 @@ function watchCrewPlace(projectId: string, listener: (place?: CloudState) => voi
   const key = placeCacheKey(projectId, identity)
   let entry = placeCache.get(key)
   if (!entry) {
-    const created: PlaceEntry = { listeners: new Set() }
+    const created: PlaceEntry = { listeners: new Set(), refused: refusedSyncProjects.has(key) }
     entry = created
     placeCache.set(key, created)
     const load = () => {
-      if (!isChatIdentityCurrent(identity)) return
+      if (!isChatIdentityCurrent(identity) || created.refused) return
       created.abort?.abort()
       created.abort = new AbortController()
       void api.get<{ place?: CloudState; chat_only?: boolean; chat_only_line?: string; project_user?: boolean; shared_agents?: number; asking?: CrewAsk[] }>(`/api/crew-sync/${encodeURIComponent(projectId)}`, { signal: created.abort.signal, skipSessionContext: true })
         .then(({ data }) => {
           if (!isChatIdentityCurrent(identity)) return
+          refusedSyncProjects.delete(key)
           const shared = data.shared_agents || 0
           const asking = data.asking || []
           const chatOnly = data.chat_only === true
@@ -97,16 +109,25 @@ function watchCrewPlace(projectId: string, listener: (place?: CloudState) => voi
           created.asking = asking
           created.listeners.forEach(notify => notify(data.place))
         }).catch((cause) => {
-          // #4651: stop polling after an explicit access/not-found refusal.
-          if (isSyncRefusalError(cause) && created.timer !== undefined) {
-            window.clearInterval(created.timer)
-            created.timer = undefined
+          // #4651, #6687: stop polling after an explicit access/not-found refusal and remember
+          // refusal across remounts until identity changes or an explicit refresh.
+          if (isSyncRefusalError(cause)) {
+            created.refused = true
+            if (isChatIdentityCurrent(identity)) refusedSyncProjects.add(key)
+            if (created.timer !== undefined) {
+              window.clearInterval(created.timer)
+              created.timer = undefined
+            }
           }
         })
     }
     created.load = load
-    load()
-    created.timer = window.setInterval(() => { if (!document.hidden) load() }, 5000)
+    if (!created.refused) {
+      load()
+      if (!created.refused) {
+        created.timer = window.setInterval(() => { if (!document.hidden) load() }, 5000)
+      }
+    }
   }
   entry.listeners.add(listener)
   listener(entry.place)
@@ -121,7 +142,15 @@ function watchCrewPlace(projectId: string, listener: (place?: CloudState) => voi
 }
 
 /** Reads a Crew's place again at once, after an action changed it (Reach on/off), so every panel agrees. */
-export function refreshCrewPlace(projectId: string) { placeCache.get(placeCacheKey(projectId))?.load?.() }
+export function refreshCrewPlace(projectId: string) {
+  const key = placeCacheKey(projectId)
+  refusedSyncProjects.delete(key)
+  const entry = placeCache.get(key)
+  if (entry) {
+    entry.refused = false
+    entry.load?.()
+  }
+}
 
 /** Where the Crew lives, as the server reports it (crew-sync status "place"); the page only shows it. */
 export function useYourComputerSummary(enabled: boolean, projectId?: string): CloudState | undefined {
@@ -284,22 +313,50 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     setStatus(null)
     const abort = new AbortController()
     const identity = captureChatIdentity()
+    const key = placeCacheKey(projectId, identity)
     let timer: number | undefined
+    let stopped = refusedSyncProjects.has(key)
+    const stopPolling = () => {
+      stopped = true
+      if (timer !== undefined) {
+        window.clearInterval(timer)
+        timer = undefined
+      }
+    }
     const load = () => {
-      if (!isChatIdentityCurrent(identity)) return
+      if (!isChatIdentityCurrent(identity) || stopped) return
       void api.get<SyncStatus>(`/api/crew-sync/${encodeURIComponent(projectId)}`, { signal: abort.signal, skipSessionContext: true })
-        .then(({ data }) => { if (!abort.signal.aborted && isChatIdentityCurrent(identity)) setStatus(data) })
+        .then(({ data }) => {
+          if (!abort.signal.aborted && isChatIdentityCurrent(identity)) {
+            refusedSyncProjects.delete(key)
+            setStatus(data)
+          }
+        })
         .catch((cause) => {
-          if (isSyncRefusalError(cause) && timer !== undefined) {
-            window.clearInterval(timer)
-            timer = undefined
+          if (isSyncRefusalError(cause)) {
+            if (isChatIdentityCurrent(identity)) refusedSyncProjects.add(key)
+            stopPolling()
           }
         })
     }
-    load()
-    timer = window.setInterval(() => { if (!document.hidden) load() }, 5000)
-    window.addEventListener('agentworks:team-updated', load)
-    return () => { if (timer !== undefined) window.clearInterval(timer); window.removeEventListener('agentworks:team-updated', load); abort.abort() }
+    const onTeamUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ own?: boolean; project?: string } | undefined>).detail
+      if (stopped) {
+        if (!detail?.own) return
+        if (detail.project && detail.project !== projectId) return
+        refusedSyncProjects.delete(key)
+        stopped = false
+      }
+      load()
+    }
+    if (!stopped) {
+      load()
+      if (!stopped) {
+        timer = window.setInterval(() => { if (!document.hidden) load() }, 5000)
+      }
+    }
+    window.addEventListener('agentworks:team-updated', onTeamUpdated)
+    return () => { stopPolling(); window.removeEventListener('agentworks:team-updated', onTeamUpdated); abort.abort() }
   }, [projectId, reload])
   // This app holds the Mac's controls only when the server says so (its own local backend); elsewhere they are text.
   const here = status?.access_here === 'mac'
