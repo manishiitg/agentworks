@@ -96,6 +96,12 @@
     "outputPath": "src/generated/team-subdomains.ts"
   },
   {
+    "name": "workflow-webhooks",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/workflow-webhooks.schema.json",
+    "outputPath": "src/generated/workflow-webhooks.ts"
+  },
+  {
     "name": "workspace-git",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/workspace-git.schema.json",

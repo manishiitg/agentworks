@@ -1,0 +1,561 @@
+{
+  "$defs": {
+    "APITriggerOptions": {
+      "additionalProperties": false,
+      "properties": {
+        "chat_choices": {
+          "items": {
+            "$ref": "#/$defs/WorkflowWebhookChatChoice"
+          },
+          "type": "array"
+        },
+        "declared_variables": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "input_presets": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "inputs": {
+          "items": {
+            "$ref": "#/$defs/WorkflowWebhookInputDef"
+          },
+          "type": "array"
+        },
+        "route_error": {
+          "type": "string"
+        },
+        "routes": {
+          "items": {
+            "$ref": "#/$defs/WebhookRouteOption"
+          },
+          "type": "array"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/WebhookStepOption"
+          },
+          "type": "array"
+        },
+        "triggers": {
+          "items": {
+            "$ref": "#/$defs/WorkflowAPITrigger"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "triggers",
+        "routes",
+        "input_presets",
+        "declared_variables",
+        "inputs",
+        "route_error",
+        "steps"
+      ],
+      "type": "object"
+    },
+    "APITriggerRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_variables": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "auth_mode": {
+          "$ref": "#/$defs/WorkflowWebhookAuthMode"
+        },
+        "caller": {
+          "$ref": "#/$defs/WorkflowTriggerCaller"
+        },
+        "chat_id": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "function": {
+          "$ref": "#/$defs/WorkflowFunctionSpec"
+        },
+        "group_names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "input_mode": {
+          "type": "string"
+        },
+        "input_preset": {
+          "type": "string"
+        },
+        "inputs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkflowWebhookKind"
+        },
+        "name": {
+          "type": "string"
+        },
+        "payload_mappings": {
+          "$ref": "#/$defs/WebhookPayloadMappings"
+        },
+        "rotate_secret": {
+          "type": "boolean"
+        },
+        "route_selections": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "step_id": {
+          "type": "string"
+        },
+        "workspace_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_path",
+        "name",
+        "enabled",
+        "auth_mode",
+        "route_selections"
+      ],
+      "type": "object"
+    },
+    "WebhookInputMapping": {
+      "additionalProperties": false,
+      "properties": {
+        "default": true,
+        "source": {
+          "type": "string"
+        },
+        "values": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "source"
+      ],
+      "type": "object"
+    },
+    "WebhookPayloadMappings": {
+      "additionalProperties": false,
+      "properties": {
+        "group": {
+          "$ref": "#/$defs/WebhookValueMapping"
+        },
+        "inputs": {
+          "additionalProperties": {
+            "$ref": "#/$defs/WebhookInputMapping"
+          },
+          "type": "object"
+        },
+        "routes": {
+          "additionalProperties": {
+            "$ref": "#/$defs/WebhookValueMapping"
+          },
+          "type": "object"
+        },
+        "step": {
+          "$ref": "#/$defs/WebhookValueMapping"
+        }
+      },
+      "type": "object"
+    },
+    "WebhookRouteOption": {
+      "additionalProperties": false,
+      "properties": {
+        "route_id": {
+          "type": "string"
+        },
+        "route_name": {
+          "type": "string"
+        },
+        "step_id": {
+          "type": "string"
+        },
+        "step_title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step_id",
+        "step_title",
+        "route_id",
+        "route_name"
+      ],
+      "type": "object"
+    },
+    "WebhookStepOption": {
+      "additionalProperties": false,
+      "properties": {
+        "step_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "step_id",
+        "title"
+      ],
+      "type": "object"
+    },
+    "WebhookValueMapping": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "source",
+        "values"
+      ],
+      "type": "object"
+    },
+    "WorkflowAPITrigger": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_variables": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "auth_mode": {
+          "$ref": "#/$defs/WorkflowWebhookAuthMode"
+        },
+        "caller": {
+          "$ref": "#/$defs/WorkflowTriggerCaller"
+        },
+        "chat_id": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "function": {
+          "$ref": "#/$defs/WorkflowFunctionSpec"
+        },
+        "group_names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "input_mode": {
+          "type": "string"
+        },
+        "input_preset": {
+          "type": "string"
+        },
+        "input_schema": {
+          "$ref": "#/$defs/WorkflowFunctionInputSchema"
+        },
+        "inputs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "kind": {
+          "$ref": "#/$defs/WorkflowWebhookKind"
+        },
+        "max_concurrency": {
+          "type": "integer"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "payload_mappings": {
+          "$ref": "#/$defs/WebhookPayloadMappings"
+        },
+        "route_selections": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "secret": {
+          "type": "string"
+        },
+        "starts": {
+          "type": "string"
+        },
+        "step_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "enabled",
+        "auth_mode",
+        "path",
+        "route_selections",
+        "max_concurrency"
+      ],
+      "type": "object"
+    },
+    "WorkflowFunctionInputProperty": {
+      "additionalProperties": false,
+      "properties": {
+        "default": true,
+        "description": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "WorkflowFunctionInputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "additionalProperties": {
+          "type": "boolean"
+        },
+        "properties": {
+          "additionalProperties": {
+            "$ref": "#/$defs/WorkflowFunctionInputProperty"
+          },
+          "type": "object"
+        },
+        "required": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "WorkflowFunctionSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed_callers": {
+          "items": {
+            "$ref": "#/$defs/WorkflowTriggerCaller"
+          },
+          "type": "array"
+        },
+        "description": {
+          "type": "string"
+        },
+        "inputs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "WorkflowTriggerCaller": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "profile_id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "type": "object"
+    },
+    "WorkflowWebhookAuthMode": {
+      "enum": [
+        "bearer",
+        "github",
+        ""
+      ],
+      "title": "WorkflowWebhookAuthMode",
+      "type": "string"
+    },
+    "WorkflowWebhookChatChoice": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "WorkflowWebhookInputDef": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "type": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "type",
+        "description",
+        "required"
+      ],
+      "type": "object"
+    },
+    "WorkflowWebhookKind": {
+      "enum": [
+        "",
+        "internal",
+        "function"
+      ],
+      "title": "WorkflowWebhookKind",
+      "type": "string"
+    },
+    "WorkflowWebhookPayloadResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "raw_payload": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "raw_payload"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "api_trigger": {
+      "$ref": "#/$defs/WorkflowAPITrigger"
+    },
+    "auth_mode": {
+      "$ref": "#/$defs/WorkflowWebhookAuthMode"
+    },
+    "chat_choice": {
+      "$ref": "#/$defs/WorkflowWebhookChatChoice"
+    },
+    "function_input_property": {
+      "$ref": "#/$defs/WorkflowFunctionInputProperty"
+    },
+    "function_input_schema": {
+      "$ref": "#/$defs/WorkflowFunctionInputSchema"
+    },
+    "function_spec": {
+      "$ref": "#/$defs/WorkflowFunctionSpec"
+    },
+    "input_def": {
+      "$ref": "#/$defs/WorkflowWebhookInputDef"
+    },
+    "input_mapping": {
+      "$ref": "#/$defs/WebhookInputMapping"
+    },
+    "kind": {
+      "$ref": "#/$defs/WorkflowWebhookKind"
+    },
+    "options": {
+      "$ref": "#/$defs/APITriggerOptions"
+    },
+    "payload_mappings": {
+      "$ref": "#/$defs/WebhookPayloadMappings"
+    },
+    "payload_response": {
+      "$ref": "#/$defs/WorkflowWebhookPayloadResponse"
+    },
+    "request": {
+      "$ref": "#/$defs/APITriggerRequest"
+    },
+    "route_option": {
+      "$ref": "#/$defs/WebhookRouteOption"
+    },
+    "step_option": {
+      "$ref": "#/$defs/WebhookStepOption"
+    },
+    "trigger_caller": {
+      "$ref": "#/$defs/WorkflowTriggerCaller"
+    },
+    "value_mapping": {
+      "$ref": "#/$defs/WebhookValueMapping"
+    }
+  },
+  "required": [
+    "auth_mode",
+    "kind",
+    "trigger_caller",
+    "function_spec",
+    "function_input_property",
+    "function_input_schema",
+    "value_mapping",
+    "input_mapping",
+    "payload_mappings",
+    "api_trigger",
+    "route_option",
+    "step_option",
+    "input_def",
+    "chat_choice",
+    "options",
+    "request",
+    "payload_response"
+  ],
+  "title": "WorkflowWebhooksSchema",
+  "type": "object"
+}

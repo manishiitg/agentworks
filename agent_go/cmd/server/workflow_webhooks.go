@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	stepworkflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/schedulerstate"
 )
@@ -116,11 +117,17 @@ func webhookRunMetadata(sctx *ScheduleContext) *WebhookRunMetadata {
 	return metadata
 }
 
-type webhookRouteOption struct {
-	StepID    string `json:"step_id"`
-	StepTitle string `json:"step_title"`
-	RouteID   string `json:"route_id"`
-	RouteName string `json:"route_name"`
+type webhookRouteOption = apicontract.WebhookRouteOption
+
+type workflowWebhookListResponse struct {
+	Triggers          []workflowWebhookResponse             `json:"triggers"`
+	Routes            []webhookRouteOption                  `json:"routes"`
+	InputPresets      []string                              `json:"input_presets"`
+	DeclaredVariables []string                              `json:"declared_variables"`
+	Inputs            []apicontract.WorkflowWebhookInputDef `json:"inputs"`
+	RouteError        string                                `json:"route_error"`
+	Steps             []webhookStepOption                   `json:"steps"`
+	ChatChoices       []ScheduleRunDestination              `json:"chat_choices,omitempty"`
 }
 
 type workflowWebhookResponse struct {
@@ -162,7 +169,7 @@ type workflowWebhookRequest struct {
 	AuthMode         string                          `json:"auth_mode"`
 	RouteSelections  map[string]string               `json:"route_selections"`
 	GroupNames       []string                        `json:"group_names,omitempty"`
-	RotateSecret     bool                            `json:"rotate_secret"`
+	RotateSecret     bool                            `json:"rotate_secret,omitempty"`
 	Kind             string                          `json:"kind,omitempty"`
 	Caller           *triggerCaller                  `json:"caller,omitempty"`
 	Function         *WorkflowFunctionSpec           `json:"function,omitempty"`
@@ -437,7 +444,7 @@ func (s *SchedulerService) getWorkflowWebhookPayload(w http.ResponseWriter, r *h
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"raw_payload": string(delivery.Payload)})
+	_ = json.NewEncoder(w).Encode(apicontract.WorkflowWebhookPayloadResponse{RawPayload: string(delivery.Payload)})
 }
 
 func (s *SchedulerService) listWorkflowWebhooks(w http.ResponseWriter, r *http.Request) {
@@ -475,11 +482,11 @@ func (s *SchedulerService) listWorkflowWebhooks(w http.ResponseWriter, r *http.R
 	presets := []string{}
 	variableNames := []string{}
 	definitions, err := readWorkflowInputDefinitions(r.Context(), path)
-	inputs := []map[string]interface{}{}
+	inputs := []apicontract.WorkflowWebhookInputDef{}
 	if err == nil && definitions != nil {
 		for _, v := range definitions.Variables {
 			variableNames = append(variableNames, v.Name)
-			inputs = append(inputs, map[string]interface{}{"name": v.Name, "type": stepworkflow.WorkflowInputType(v), "description": v.Description, "required": v.Required})
+			inputs = append(inputs, apicontract.WorkflowWebhookInputDef{Name: v.Name, Type: stepworkflow.WorkflowInputType(v), Description: v.Description, Required: v.Required})
 		}
 		if manifest.Kind != "relay" {
 			for _, preset := range definitions.Groups {
@@ -494,10 +501,18 @@ func (s *SchedulerService) listWorkflowWebhooks(w http.ResponseWriter, r *http.R
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	response := map[string]interface{}{"triggers": hooks, "routes": routes, "input_presets": presets, "declared_variables": variableNames, "inputs": inputs, "route_error": routeError, "steps": steps}
+	response := workflowWebhookListResponse{
+		Triggers:          hooks,
+		Routes:            routes,
+		InputPresets:      presets,
+		DeclaredVariables: variableNames,
+		Inputs:            inputs,
+		RouteError:        routeError,
+		Steps:             steps,
+	}
 	level := workflowAccessForManifest(GetUserFromContext(r.Context()), manifest)
 	if level == WorkflowAccessOwner || level == WorkflowAccessWrite {
-		response["chat_choices"] = crewExecutableChatChoices(manifest)
+		response.ChatChoices = crewExecutableChatChoices(manifest)
 	}
 	_ = json.NewEncoder(w).Encode(response)
 }

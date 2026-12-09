@@ -10,7 +10,7 @@ import { Switch } from '../ui/Switch'
 import { WorkspaceViewHeader } from './WorkspaceViewHeader'
 import { WorkspaceViewIconButton } from './WorkspaceViewIconButton'
 
-const emptyOptions: APITriggerOptions = { triggers: [], routes: [], input_presets: [] }
+const emptyOptions: APITriggerOptions = { triggers: [], routes: [], input_presets: [], declared_variables: [], inputs: [], route_error: '', steps: [] }
 const buttonClass = 'rounded-md border border-border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50'
 
 function errorMessage(error: unknown): string {
