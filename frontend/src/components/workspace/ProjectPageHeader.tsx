@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
+import { createContext, useContext, useEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useProductNavigationToolbarStore } from '../../stores/useProductNavigationToolbarStore'
+import { WorkspacePanelVisibilityContext } from './WorkspacePanelToggle'
 import { ArrowLeft } from 'lucide-react'
 
 // One header for every project page opened from the project menu (owner, 9 Dec:
@@ -21,15 +22,35 @@ export function ProjectBackButton({ onClick, label = 'Back to workspace' }: { on
   </button>
 }
 
-/** Back, the title (or `children`, such as a tab bar, in its place) and `actions` on the right.
- *  `topBar` puts the whole row inside the app's top bar, so the page has one header (owner, 9 Dec: Autopilot). */
-export function ProjectPageHeader({ title, onBack, backLabel, actions, children, topBar = false }: { title?: ReactNode; onBack?: () => void; backLabel?: string; actions?: ReactNode; children?: ReactNode; topBar?: boolean }) {
+// Full-screen pages show their header inside the app's top bar (owner, 9 Dec; ui/ux review): only when the chat
+// is hidden (no panel-visibility context), only the outermost header on a route, and the chat tabs step aside.
+const TopBarClaimed = createContext(false)
+
+/** One page header row: in the app's top bar on a full-screen page, else its own 40px row at the top of the page. */
+export function TopBarHeader({ children }: { children: ReactNode }) {
   const target = useProductNavigationToolbarStore(state => state.pageTarget)
-  const row = <>
+  const split = useContext(WorkspacePanelVisibilityContext) !== null
+  const claimed = useContext(TopBarClaimed)
+  const portal = Boolean(target) && !split && !claimed
+  useEffect(() => {
+    if (!portal) return
+    useProductNavigationToolbarStore.setState(state => ({ pageHeaders: state.pageHeaders + 1 }))
+    return () => useProductNavigationToolbarStore.setState(state => ({ pageHeaders: Math.max(0, state.pageHeaders - 1) }))
+  }, [portal])
+  if (portal && target) return createPortal(<TopBarClaimed.Provider value={true}>{children}</TopBarClaimed.Provider>, target)
+  return <div className={PROJECT_PAGE_HEADER}>{children}</div>
+}
+
+/** Nested pages (Team inside the Access page) keep their header local when an outer header already sits in the top bar. */
+export function TopBarClaim({ claimed, children }: { claimed: boolean; children: ReactNode }) {
+  return <TopBarClaimed.Provider value={claimed}>{children}</TopBarClaimed.Provider>
+}
+
+/** Back, the title (or `children`, such as a tab bar, in its place) and `actions` on the right. */
+export function ProjectPageHeader({ title, onBack, backLabel, actions, children }: { title?: ReactNode; onBack?: () => void; backLabel?: string; actions?: ReactNode; children?: ReactNode }) {
+  return <TopBarHeader>
     {onBack && <ProjectBackButton onClick={onBack} label={backLabel}/>}
     {children ?? <h2 className={`${PROJECT_PAGE_TITLE} flex-1`}>{title}</h2>}
     {actions ? <div className="flex min-w-0 shrink-0 items-center gap-2">{actions}</div> : null}
-  </>
-  if (topBar && target) return createPortal(row, target)
-  return <div className={PROJECT_PAGE_HEADER}>{row}</div>
+  </TopBarHeader>
 }

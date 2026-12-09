@@ -37,7 +37,9 @@ export function WorkspaceTopToolbar({ className = '', children, navigationKind =
   }, [])
   const showNavigation = navigationActive && (navigationKind === 'page' || (!globalPage && !providers))
   // On a phone the header slides up while the chat scrolls toward its latest messages, and back on a small scroll up.
-  const hidden = useProductNavigationToolbarStore(state => state.phoneHeaderHidden)
+  // A full-screen page's header in the bar replaces the chat tabs (the chat is hidden there) and keeps Back in sight on a phone.
+  const pageOpen = useProductNavigationToolbarStore(state => state.pageHeaders > 0)
+  const hidden = useProductNavigationToolbarStore(state => state.phoneHeaderHidden) && !pageOpen
   const headerHeight = useRef(0)
   return (
     <div
@@ -54,8 +56,8 @@ export function WorkspaceTopToolbar({ className = '', children, navigationKind =
     >
       {/* Display contents prevents a hidden mobile launcher reserving a flex gap on desktop. */}
       {showNavigation && <div ref={registerLeading} data-product-navigation-leading-slot className="contents empty:hidden" />}
-      {children}
-      {showNavigation && <div ref={registerPage} data-page-header-slot className="flex min-w-0 flex-1 items-center gap-1.5 border-l border-border pl-3 empty:hidden" />}
+      {pageOpen && showNavigation ? null : children}
+      {showNavigation && <div ref={registerPage} data-page-header-slot className="-my-1.5 flex h-10 min-w-0 flex-1 items-center gap-1.5 empty:hidden [&_[role=tab]]:h-10" />}
       {showNavigation && <div ref={register} data-product-navigation-slot className="ml-auto flex min-w-0 max-w-full flex-wrap items-center empty:hidden" />}
       {showNavigation && <div data-workspace-panel-control className="order-last ml-auto flex shrink-0 items-center empty:hidden">
         <WorkspacePanelToggle />

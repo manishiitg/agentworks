@@ -1,5 +1,5 @@
 import { forwardRef, useEffect, useState, type ReactNode } from 'react'
-import { PROJECT_PAGE_BODY, PROJECT_PAGE_HEADER, ProjectBackButton, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
+import { PROJECT_PAGE_BODY, ProjectBackButton, ProjectPageHeader, TopBarClaim, TopBarHeader } from '../../components/workspace/ProjectPageHeader'
 import { ProjectTasksPage } from './ProjectTasksPage'
 import { ShareDashboardButton } from '../../components/workflow/ShareDashboardButton'
 import { CheckCircle2, ChevronDown, CircleDashed, Cloud, Folder, Laptop, Lock, Terminal, TriangleAlert, Users, type LucideIcon, type LucideProps } from 'lucide-react'
@@ -380,7 +380,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   // Team on while Mac online is off (the Mac app's own Crew): the Mac turns both on (the server decides, owner 5 Nov).
   return <div className="text-sm">
     {/* Unified borderless h-10 right-panel header (#5602): ← on left + flat underline tabs or plain title. */}
-    {showHeader && <div className={PROJECT_PAGE_HEADER}>
+    {showHeader && <TopBarHeader>
       {onBack && <ProjectBackButton onClick={onBack}/>}
       {tabs.length > 1 ? <div role="tablist" aria-label={page === 'team' ? 'Team' : 'Online'} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
         {tabs.map((item, index) => <button key={item.id} type="button" role="tab" id={`crew-access-${projectId}-${item.id}`} aria-controls={`crew-access-panel-${projectId}-${item.id}`} aria-selected={shown === item.id} tabIndex={shown === item.id ? 0 : -1} title={item.detail}
@@ -392,7 +392,9 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
           <span className="whitespace-nowrap">{item.label}</span>
         </button>)}
       </div> : <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{headerTitle}</h2>}
-    </div>}
+    </TopBarHeader>}
+    {/* The Team page inside keeps its own header local when this one sits in the top bar. */}
+    <TopBarClaim claimed={showHeader}>
     <div className={flushTeamPage ? '' : 'space-y-3.5 p-4'}>
     {/* Unified Remote Control card on this computer (#5797 / #5756): works with or without connected servers,
         letting non-Team projects choose between Just this Mac (direct tunnel) and Via server, with collapsed Details. */}
@@ -503,6 +505,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     {status.access_laptop && <div className={flushTeamPage ? 'px-4 pb-4' : undefined}><LaptopCard sessionId={sessionId} /></div>}
     {error && <p role="alert" className={`text-xs text-amber-600 ${flushTeamPage ? 'px-4 pb-4' : ''}`}>{error}</p>}
     </div>
+    </TopBarClaim>
   </div>
 }
 
