@@ -266,8 +266,8 @@ export function CompanySkillsPanel() {
                   onSelectFile={path => setSelectedFileBySlug(prev => ({ ...prev, [skill.slug]: path }))}
                   onCopyInstall={() =>
                     copyText(
-                      `company:${skill.slug}`,
-                      `Copied company:${skill.slug} — install from Project → Skills → Company or ask your agent to install it.`,
+                      `Install the company skill company:${skill.slug} into this project`,
+                      `Copied install prompt for ${skill.slug} — paste it into any project chat to install.`,
                     )
                   }
                   onRemove={() => setRemoving(skill.slug)}

@@ -138,6 +138,19 @@ func TestCompanySkillsHTTPAndExternalTool(t *testing.T) {
 		t.Fatalf("expected in-memory inventory content refreshed after auto-update, got %q", inv.Skills[0].Content)
 	}
 
+	// Slash picker helper surfaces accessible company skills with publisher attribution and enforces ACLs.
+	slashCatalog := nativeSkillCatalog{Provider: "claude-code"}
+	appendCompanySkillChoices(withUser(httptest.NewRequest(http.MethodGet, "/api/skills/invocation", nil), "sam"), &slashCatalog, "claude-code")
+	foundStandup := false
+	for _, choice := range slashCatalog.Skills {
+		if choice.ID == "company:standup-summary" && strings.Contains(choice.Source, "Company") {
+			foundStandup = true
+		}
+	}
+	if !foundStandup || !slashCatalog.Prepared || !slashCatalog.Supported {
+		t.Fatalf("expected company:standup-summary in slash picker catalog for sam, got %+v", slashCatalog)
+	}
+
 	// Source slug parsing handles both company:<slug> and legacy brain:<folder>.
 	if slug, ok := companySkillSlug("company:standup-summary"); !ok || slug != "standup-summary" {
 		t.Fatalf("company prefix parse failed: %q %v", slug, ok)

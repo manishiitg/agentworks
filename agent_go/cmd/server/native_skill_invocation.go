@@ -166,6 +166,52 @@ func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider
 	return out
 }
 
+func appendCompanySkillChoices(r *http.Request, out *nativeSkillCatalog, requestedProvider string) {
+	if out == nil || r == nil || IsLocalMode() {
+		return
+	}
+	store, err := companySkillsStore()
+	if err != nil {
+		return
+	}
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	items, err := store.ListFor(actor, "")
+	if err != nil || len(items) == 0 {
+		return
+	}
+	listed := make(map[string]bool, len(out.Skills))
+	for _, existing := range out.Skills {
+		listed[strings.ToLower(strings.TrimSpace(existing.Name))] = true
+	}
+	provider := firstNonEmptyTrimmed(requestedProvider, out.Provider)
+	added := 0
+	for _, item := range items {
+		if item.Slug == "" || listed[strings.ToLower(item.Slug)] || (item.Name != "" && listed[strings.ToLower(item.Name)]) {
+			continue
+		}
+		listed[strings.ToLower(item.Slug)] = true
+		source := "Company skill"
+		if pub := firstNonEmptyTrimmed(item.PublishedByName, item.UpdatedByName); pub != "" {
+			source = "Company · by " + pub
+		}
+		out.Skills = append(out.Skills, nativeSkillChoice{
+			ID:          companySkillSourcePrefix + item.Slug,
+			Name:        item.Slug,
+			Description: item.Description,
+			Source:      source,
+			Provider:    provider,
+		})
+		added++
+	}
+	if added > 0 {
+		out.Prepared = true
+		out.Supported = true
+		if out.Message == "" {
+			out.Message = "Choose one skill for this message. Company skills sync automatically and follow your access permissions."
+		}
+	}
+}
+
 func (api *StreamingAPI) nativeSkillCatalogHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	snapshot, status, err := api.loadRuntimeSkillInventory(r)
@@ -173,7 +219,10 @@ func (api *StreamingAPI) nativeSkillCatalogHandler(w http.ResponseWriter, r *htt
 		http.Error(w, err.Error(), status)
 		return
 	}
-	writeUsersJSON(w, 200, currentNativeSkillChoices(snapshot, r.URL.Query().Get("provider")))
+	requestedProvider := r.URL.Query().Get("provider")
+	catalog := currentNativeSkillChoices(snapshot, requestedProvider)
+	appendCompanySkillChoices(r, &catalog, requestedProvider)
+	writeUsersJSON(w, 200, catalog)
 }
 
 // Called after the existing project/tab/account admission, again when a queued
@@ -202,12 +251,36 @@ func (api *StreamingAPI) prepareRequestedSkill(r *http.Request, req *QueryReques
 		return r, err
 	}
 	catalog := currentNativeSkillChoices(snapshot, provider)
+	appendCompanySkillChoices(request, &catalog, provider)
 	if !catalog.Prepared || !catalog.Supported {
 		return r, fmt.Errorf("%s", firstNonEmptyTrimmed(catalog.Message, "Send a message without a skill to prepare this chat's native skills."))
 	}
 	for _, skill := range catalog.Skills {
 		if skill.ID != req.RequestedSkillID {
 			continue
+		}
+		if strings.HasPrefix(skill.ID, companySkillSourcePrefix) {
+			slug := strings.TrimPrefix(skill.ID, companySkillSourcePrefix)
+			actor := companySkillActor(request.Context(), currentUserIsAdmin(request))
+			store, err := companySkillsStore()
+			if err != nil {
+				return r, fmt.Errorf("Company skills are currently unavailable.")
+			}
+			if _, err := store.GetFor(actor, slug); err != nil {
+				return r, fmt.Errorf("You no longer have access to company skill %s.", slug)
+			}
+			if ws := strings.TrimSpace(req.SelectedFolder); ws != "" {
+				_, _ = installCompanySkillPackage(actor, getWorkspaceAPIURL(), ws, slug, false)
+			}
+			log.Printf("[COMPANY_SKILLS] event=skill_invoked_from_picker session=%s provider=%s slug=%s actor=%s", session, provider, slug, actor.UserID)
+			req.requestedSkillName = skill.Name
+			directive := fmt.Sprintf("[Company skill requested: %s (company:%s) — load and follow its instructions via skills/%s/SKILL.md or company_skills(action=\"get\", slug=%q) before acting.]", skill.Name, slug, slug, slug)
+			if strings.TrimSpace(req.Query) == "" {
+				req.Query = directive
+			} else {
+				req.Query = directive + "\n\n" + req.Query
+			}
+			return r, nil
 		}
 		if strings.HasPrefix(skill.ID, "mcp:") {
 			log.Printf("[MCP] event=skill_invoked_from_picker session=%s provider=%s skill=%q", session, provider, skill.Name)
