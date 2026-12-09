@@ -25,7 +25,7 @@ const NEW = 'New chat'
 
 /** Opens this place's chat from the left menu. */
 export async function openChat(context, place) {
-  if (!place.chat) throw new Error('This place has no chat: its first check failed')
+  if (!place.chat) throw new Skip('its first check failed, so it has no chat')
   const row = sidebarChat(context, place)
   if (await row.getAttribute('data-selected', { timeout: 15_000 }) !== 'true') await row.click()
   await seen(context.page, 'breadcrumb-agent').filter({ hasText: place.chat }).waitFor()
@@ -200,7 +200,7 @@ export const checks = [
     name: 'Files and Terminal are still right after switching chats',
     async run(context, place) {
       const { page } = context
-      for (const other of place.others) await openChat(context, other)
+      for (const other of place.others) if (other.chat) await openChat(context, other)
       await sleep(1500)
       await openChat(context, place)
       await filesAreRight(page, place)
