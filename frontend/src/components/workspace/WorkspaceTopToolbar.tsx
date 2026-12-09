@@ -27,6 +27,14 @@ export function WorkspaceTopToolbar({ className = '', children, navigationKind =
       useProductNavigationToolbarStore.setState({ leadingTarget: node })
     }
   }, [])
+  const ownPageSlot = useRef<HTMLDivElement | null>(null)
+  const registerPage = useCallback((node: HTMLDivElement | null) => {
+    const previous = ownPageSlot.current
+    ownPageSlot.current = node
+    if (node || useProductNavigationToolbarStore.getState().pageTarget === previous) {
+      useProductNavigationToolbarStore.setState({ pageTarget: node })
+    }
+  }, [])
   const showNavigation = navigationActive && (navigationKind === 'page' || (!globalPage && !providers))
   // On a phone the header slides up while the chat scrolls toward its latest messages, and back on a small scroll up.
   const hidden = useProductNavigationToolbarStore(state => state.phoneHeaderHidden)
@@ -47,6 +55,7 @@ export function WorkspaceTopToolbar({ className = '', children, navigationKind =
       {/* Display contents prevents a hidden mobile launcher reserving a flex gap on desktop. */}
       {showNavigation && <div ref={registerLeading} data-product-navigation-leading-slot className="contents empty:hidden" />}
       {children}
+      {showNavigation && <div ref={registerPage} data-page-header-slot className="flex min-w-0 flex-1 items-center gap-1.5 border-l border-border pl-3 empty:hidden" />}
       {showNavigation && <div ref={register} data-product-navigation-slot className="ml-auto flex min-w-0 max-w-full flex-wrap items-center empty:hidden" />}
       {showNavigation && <div data-workspace-panel-control className="order-last ml-auto flex shrink-0 items-center empty:hidden">
         <WorkspacePanelToggle />

@@ -5,6 +5,8 @@ export const useProductNavigationToolbarStore = create<{
   target: HTMLDivElement | null
   targetKind: 'workspace' | 'page' | null
   leadingTarget: HTMLDivElement | null
+  /** A full-screen project page's own header (title, filters, controls) shown inside the top bar (owner, 9 Dec). */
+  pageTarget: HTMLDivElement | null
   workspaceTrigger: HTMLButtonElement | null
   settingsTarget: HTMLDivElement | null
   sidebarSettingsTarget: HTMLDivElement | null
@@ -13,7 +15,7 @@ export const useProductNavigationToolbarStore = create<{
   pickerOpen: boolean
   /** Phone only: the chat scrolled toward its latest messages, so the header slides away (owner, 3 Nov). */
   phoneHeaderHidden: boolean
-}>(() => ({ target: null, targetKind: null, leadingTarget: null, workspaceTrigger: null, settingsTarget: null, sidebarSettingsTarget: null, compactSettingsTarget: null, sidebarWidth: 0, pickerOpen: false, phoneHeaderHidden: false }))
+}>(() => ({ target: null, targetKind: null, leadingTarget: null, pageTarget: null, workspaceTrigger: null, settingsTarget: null, sidebarSettingsTarget: null, compactSettingsTarget: null, sidebarWidth: 0, pickerOpen: false, phoneHeaderHidden: false }))
 
 // Holds live DOM portal targets shared across AppShell, AppSidebar, ProductTopBar, and
 // ProductSettingsMenu; a partial HMR reset drops mounted portal containers mid-tree.
