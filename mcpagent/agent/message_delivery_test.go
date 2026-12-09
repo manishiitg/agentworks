@@ -10,6 +10,7 @@ import (
 
 	"github.com/manishiitg/mcpagent/llm"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 )
 
 func TestDeliverUserMessageQueuesForNonCodingProvider(t *testing.T) {
@@ -112,7 +113,9 @@ func TestDeliverUserMessageStillErrorsWithoutTurnInFlight(t *testing.T) {
 	// No running turn means nothing drains the steer queue, so a pool miss
 	// must keep erroring (the backend starts a new turn instead of stalling
 	// an accepted message). This also pins the fixture onto the interactive
-	// branch: only it can produce the pool-miss error.
+	// branch: only it can produce the pool-miss error. Muse defaults to MSP now,
+	// so select its tmux transport explicitly.
+	t.Setenv(musecli.MuseTransportEnv, "tmux")
 	agent := &Agent{provider: llm.ProviderMuseCLI, modelID: "muse-spark-1.3-contributor"}
 	_, err := agent.deliverUserMessage(context.Background(), UserMessageDeliveryRequest{
 		SessionID: "muse-idle-no-tui",

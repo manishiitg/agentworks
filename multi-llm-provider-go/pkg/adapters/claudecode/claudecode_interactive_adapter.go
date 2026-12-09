@@ -2968,7 +2968,9 @@ func SendClaudeCodeInput(ctx context.Context, ownerSessionID, message string) er
 	}
 	sessionName, ok := activeClaudeInteractiveOwner(ownerSessionID)
 	if !ok {
-		return fmt.Errorf("no active Claude Code tmux session registered for owner session %s", ownerSessionID)
+		// Nothing was sent: callers queue the message for the running turn's next step or start a new
+		// turn with it (PLAT-872-24). Also the fallback for an SDK chat whose process is gone.
+		return fmt.Errorf("%w: no active Claude Code tmux session registered for owner session %s", llmtypes.ErrCodingAgentInputNotSent, ownerSessionID)
 	}
 	started := time.Now()
 	delivery, err := deliverClaudeModInput(ctx, sessionName, message)

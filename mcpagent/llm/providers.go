@@ -67,6 +67,10 @@ func GetCodingAgentProviderContractForTransport(provider Provider, modelID, clau
 	return llmproviders.GetCodingAgentProviderContractForTransport(provider, modelID, claudeTransport)
 }
 
+func CodingAgentProviderBaseTransport(provider Provider) (CodingAgentTransport, bool) {
+	return llmproviders.CodingAgentProviderBaseTransport(provider)
+}
+
 func IsCodingAgentProvider(provider Provider, modelID string) bool {
 	return llmproviders.IsCodingAgentProvider(provider, modelID)
 }

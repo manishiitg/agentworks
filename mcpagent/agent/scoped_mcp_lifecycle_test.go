@@ -63,7 +63,10 @@ func TestScopedMCPClientsReleasedAfterLastAgentOrSessionCloses(t *testing.T) {
 	defer other.Close()
 	scoped, ordinary, otherClient := &scopeCloseClient{started: make(chan struct{}), stopped: make(chan struct{})}, &scopeCloseClient{}, &scopeCloseClient{}
 	pool := mcpclient.GetSessionRegistry()
-	pool.StoreConnection("global", key, scoped)
+	// Delegation-scoped servers live under the caller's own session, never the
+	// shared "global" pool (ResolveConnectionSessionID), and the executor never
+	// borrows codeexec's global clients (PLAT-362 D3).
+	pool.StoreConnection("scope-in-flight", key, scoped)
 	pool.StoreConnection("global", otherKey, otherClient)
 	pool.StoreConnection("global", "ordinary-scope-test", ordinary)
 	defer pool.CloseSessionServer("global", "ordinary-scope-test")
@@ -107,7 +110,7 @@ func TestScopedMCPClientsReleasedAfterLastAgentOrSessionCloses(t *testing.T) {
 	if err := second.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if scoped.closed.Load() != 1 || codeexec.MCPClientForServer(key) != nil || pool.GetSessionConnections("global")[key] != nil {
+	if scoped.closed.Load() != 1 || codeexec.MCPClientForServer(key) != nil || pool.GetSessionConnections("scope-in-flight")[key] != nil {
 		t.Fatal("last close retained scoped client or closed twice")
 	}
 	if _, exists := pool.GetServerConfig("lazy-scope-test", key); exists {

@@ -1,6 +1,7 @@
 package mcpagent
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -43,8 +44,16 @@ func TestCodingAgentModesContract(t *testing.T) {
 				}
 			},
 			func(t *testing.T, got map[string]interface{}) {
-				if got[claudecode.MetadataKeyTools] != "WebSearch" {
-					t.Errorf("mcp_only Claude tools = %v", got[claudecode.MetadataKeyTools])
+				// mcp_only keeps web search and the question/plan-approval tools (#3711) but never
+				// Claude's own shell or file tools.
+				tools := strings.Split(fmt.Sprint(got[claudecode.MetadataKeyTools]), ",")
+				if !slices.Contains(tools, "WebSearch") {
+					t.Errorf("mcp_only Claude lost WebSearch: %v", tools)
+				}
+				for _, native := range []string{"Bash", "Write", "Edit", "Read", "Agent"} {
+					if slices.Contains(tools, native) {
+						t.Errorf("mcp_only Claude has native %s: %v", native, tools)
+					}
 				}
 			}},
 		{llm.ProviderCodexCLI, func(a *Agent) ([]llmtypes.CallOption, error) {

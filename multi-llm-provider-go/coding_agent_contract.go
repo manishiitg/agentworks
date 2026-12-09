@@ -689,6 +689,15 @@ func IsTmuxCodingAgentProvider(provider Provider, modelID string) bool {
 
 // CodingAgentProviderContracts returns all currently declared coding-agent
 // contracts.
+// CodingAgentProviderBaseTransport is the transport a provider's contract is
+// registered with, before the server's transport selection (Claude SDK, Agy
+// ACP, Muse MSP) is applied. Certification uses it to know which providers can
+// run on a transport at all, independent of the current default.
+func CodingAgentProviderBaseTransport(provider Provider) (CodingAgentTransport, bool) {
+	contract, ok := codingAgentProviderContracts[Provider(strings.ToLower(strings.TrimSpace(string(provider))))]
+	return contract.Transport, ok
+}
+
 func CodingAgentProviderContracts() []CodingAgentProviderContract {
 	contracts := make([]CodingAgentProviderContract, 0, len(codingAgentProviderContracts))
 	for provider, registered := range codingAgentProviderContracts {

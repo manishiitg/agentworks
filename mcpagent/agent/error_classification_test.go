@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmerrors"
@@ -309,7 +310,9 @@ func TestRetryReasonNamesALaunchTimeoutNotAConnectionError(t *testing.T) {
 	if got := retryReasonText("connection_error", &llmerrors.Error{Kind: llmerrors.KindTimeout, Err: fmt.Errorf("deadline exceeded")}); got != "no response in time" {
 		t.Fatalf("plain timeout reason = %q", got)
 	}
-	if got := retryReasonText("connection_error", fmt.Errorf("connection refused")); got != "connection error: connection refused" {
+	// A real connection error names the class plus the provider's plain-language reason
+	// (llmerrors.ProviderDisplay), never the bare class label.
+	if got := retryReasonText("connection_error", fmt.Errorf("connection refused")); !strings.HasPrefix(got, "connection error: ") || len(got) <= len("connection error: ") {
 		t.Fatalf("a real connection error includes the provider reason, got %q", got)
 	}
 }

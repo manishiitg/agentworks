@@ -62,7 +62,8 @@ func TestAppendBridgeRoutingInstructionsNoLongerTeachesMcpWrapperSyntax(t *testi
 	}
 	for _, want := range []string{
 		"Call HTTP tools through execute_shell_command",
-		"never a direct tool call by their bare name",
+		"call_tool(tool_name, arguments)",
+		"never a direct tool call by its bare name",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("expected custom-tools-via-curl-only guardrail %q in system prompt, got: %s", want, got)

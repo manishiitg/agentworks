@@ -220,7 +220,7 @@ func TestToolRegistrationBatchPublishesCurrentScopedClosuresOnce(t *testing.T) {
 	a := &Agent{sessionID: session, clients: map[string]mcpclient.ClientInterface{}, toolToServer: map[string]string{}, toolRegistry: directToolRegistry()}
 	codeexec.InitRegistryForSession(session, nil, nil)
 	t.Cleanup(func() { codeexec.CleanupSession(session) })
-	finish := a.DeferToolRegistryPublication()
+	finish := a.deferToolRegistryPublication()
 	defer finish()
 	for _, value := range []string{"old", "current"} {
 		value := value
@@ -236,7 +236,7 @@ func TestToolRegistrationBatchPublishesCurrentScopedClosuresOnce(t *testing.T) {
 		workers.Add(1)
 		go func(i int) {
 			defer workers.Done()
-			end := a.DeferToolRegistryPublication()
+			end := a.deferToolRegistryPublication()
 			defer end()
 			if err := a.registerCustomTool(fmt.Sprintf("batch_parallel_%d", i), "parallel setup", objectSchema(), noopTool, "custom"); err != nil {
 				t.Error(err)
