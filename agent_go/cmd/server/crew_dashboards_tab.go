@@ -287,8 +287,8 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 		tab.Empty = &crewDashboardsTabEmpty{Line: crewPersonShortName(t.OwnerID) + " hasn't made any pages in this project yet."}
 		if owner {
 			// The Dashboards tab (owner, 9 Nov mock): one line and "Ask the Crew", which opens Main with this draft.
-			tab.Empty = &crewDashboardsTabEmpty{Title: "No artifacts yet", Line: "Ask the project to make a report, proposal or demo.",
-				Ask: "Make an artifact for this project from its results. Show me before you publish it."}
+			tab.Empty = &crewDashboardsTabEmpty{Title: "Nothing here yet", Line: "Ask the project to make a report, proposal, demo or motion page.",
+				Ask: "Make an artifact for this project from its results."}
 		}
 	}
 	return tab, true

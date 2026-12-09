@@ -37,7 +37,6 @@ type Request struct {
 	Action           string            `json:"action"`
 	ID               string            `json:"id,omitempty"`
 	Title            string            `json:"title,omitempty"`
-	Motion           *bool             `json:"motion,omitempty"`
 	Artifact         *bool             `json:"artifact,omitempty"`
 	Files            map[string]string `json:"files,omitempty"`
 	Remove           []string          `json:"remove,omitempty"`
@@ -567,9 +566,6 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 			snap.Title = req.Title
 		}
 	}
-	if req.Motion != nil {
-		snap.Motion = *req.Motion
-	}
 	if req.Artifact != nil {
 		snap.Artifact = *req.Artifact
 	}
@@ -588,6 +584,7 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 		}
 		delete(snap.Files, p)
 	}
+	snap.Motion = !snap.Artifact && usesMotion(snap.Files)
 	// Bound authored input before compilation as well as the resulting bundle.
 	input, err := json.Marshal(snap)
 	if err != nil {
@@ -657,6 +654,25 @@ func executeLocked(ctx context.Context, docs string, req Request) (Result, error
 	out.Snapshot = &snap
 	out.ResolvedPath = Document(req.ID, rev)
 	return out, nil
+}
+
+// usesMotion: a page is a motion dashboard when its own code plays back with the shared motion clock
+// (report.motion.create or the MotionControls toolbar). There is no label to set (owner, 9 Dec 2026).
+func usesMotion(files map[string]string) bool {
+	for p, content := range files {
+		switch path.Ext(p) {
+		case ".tsx", ".ts", ".jsx", ".js", ".mjs", ".html":
+		default:
+			continue
+		}
+		if p == "dashboard-app.js" {
+			continue // generated from the page's own sources
+		}
+		if strings.Contains(content, "motion.create(") || strings.Contains(content, "MotionControls") {
+			return true
+		}
+	}
+	return false
 }
 func contains(values []string, v string) bool {
 	for _, value := range values {

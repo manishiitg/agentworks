@@ -449,7 +449,6 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		ContentBase64         string            `json:"content_base64"`
 		ID                    string            `json:"dashboard_id"`
 		Title                 string            `json:"title"`
-		Motion                *bool             `json:"motion"`
 		Artifact              *bool             `json:"artifact"`
 		Files                 map[string]string `json:"files"`
 		Remove                []string          `json:"remove"`
@@ -564,7 +563,7 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 			args.Revision = parts[1]
 		}
 	}
-	req := dashboards.Request{Root: target.Root, Action: args.Action, ID: args.ID, Title: args.Title, Motion: args.Motion, Artifact: args.Artifact, Files: args.Files, Remove: args.Remove, ExpectedRevision: args.Expected, Revision: args.Revision, DocumentPath: args.Document, Edit: canEdit}
+	req := dashboards.Request{Root: target.Root, Action: args.Action, ID: args.ID, Title: args.Title, Artifact: args.Artifact, Files: args.Files, Remove: args.Remove, ExpectedRevision: args.Expected, Revision: args.Revision, DocumentPath: args.Document, Edit: canEdit}
 	if claims.AccessToken != nil {
 		req.Guard = claims.AccessToken.FileGuard
 	}

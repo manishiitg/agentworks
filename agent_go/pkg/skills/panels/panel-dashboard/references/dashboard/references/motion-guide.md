@@ -15,22 +15,22 @@ controls, styling or placement.
 
 ### Make motion easy to find
 
-For an interactive playback page, set `motion: true` with dashboard action=create or
-dashboard action=update (MCP: dashboard action=create/update).
-This puts it under **Motion** on the project's Artifacts page. It is the same
-dashboard and live link, with the same Share and access rules. The flag is a
-label; it does not create animation or a video. Omit it on ordinary updates to
-keep the saved label; use false to move the page back. For an
-existing managed motion page, update only this flag with its expected_revision;
-keep its files, design and data intact. Never classify a page from its title.
+A page is a motion dashboard when its code uses `report.motion.create` or the
+MotionControls toolbar; there is no label to set. The server notices it on save
+and lists the page in the left menu's Dashboards and under **Motion** on the
+project's Artifacts page; it opens full width. It is the same dashboard and live
+link, with the same Share and access rules. Removing playback from the code moves
+it back to an ordinary dashboard.
 
 Explain it as “Play and explore changes over time, or follow a visual explanation
 one step at a time.” Examples: monthly sales, spending over time, project
 progress and process walkthroughs. Offer a small first version using available
 dated data. Ask only for missing data or business meaning; use fictional data
 only when the person requests a demo, and label it clearly. Keep appearance and
-layout editable. New TSX pages use the shared MotionControls component by default,
-passing the report.motion clock and driving chart state from its render callback.
+layout editable. New TSX pages use the shared MotionControls component by default
+and drive chart state from the report.motion render callback. A bare
+`<MotionControls/>` controls the page's latest report.motion clock; pass `clock`
+only to control a different one.
 
 Interactive playback is a browser clock, not a HyperFrames video. HyperFrames
 is used on the server for optional MP4 rendering. Playback does not run Python
@@ -51,7 +51,7 @@ preview). Set `containerType: 'inline-size'` on that area so controls wrap to it
 width even in a narrow desktop panel. Do not cover chart labels or important data.
 
 ```tsx
-// Inside the authored page; `clock` comes from report.motion.create(...).
+// Inside the authored page; `clock` comes from report.motion.create(...) (optional when the page has one clock).
 // Its render callback updates progress and the actual observation label.
 const playbackStyle = { position: 'relative', containerType: 'inline-size', paddingBottom: 120 };
 <section style={playbackStyle}>

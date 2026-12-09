@@ -1,24 +1,23 @@
-import { CirclePlay, FileText, LayoutDashboard, type LucideIcon } from 'lucide-react'
+import { CirclePlay, LayoutDashboard, type LucideIcon } from 'lucide-react'
 import type { ReportDocument } from '../workflow/reportDocuments'
 import { reportDocumentLabel } from '../workflow/reportDocumentLabels'
 import { DashboardCreateDraftButton, type DashboardChatTarget } from '../workflow/DashboardEmptyState'
 import { WorkspaceContextRow } from './WorkspaceContextCard'
 import { WorkspaceCompactGroup } from './WorkspaceCompactGroup'
 
-/** Published dashboards, motion dashboards and Artifacts share one compact entry. */
+/** Dashboards and motion dashboards share one compact entry; Artifacts have their own page. */
 export function WorkspaceDashboardMenu({ documents, onSelect, createTarget }: {
   documents: readonly ReportDocument[]
   onSelect: (path?: string) => void
   createTarget?: DashboardChatTarget
 }) {
   const groups: { title: string; label: string; rows: readonly ReportDocument[]; icon: LucideIcon }[] = [
-    { title: 'Dashboards', label: 'Project dashboards', rows: documents.filter(document => !document.motion && !document.artifact), icon: LayoutDashboard },
-    { title: 'Motion dashboards', label: 'Motion dashboards', rows: documents.filter(document => document.motion && !document.artifact), icon: CirclePlay },
-    { title: 'Artifacts', label: 'Artifacts', rows: documents.filter(document => document.artifact), icon: FileText },
+    { title: 'Dashboards', label: 'Project dashboards', rows: documents.filter(document => !document.motion), icon: LayoutDashboard },
+    { title: 'Motion dashboards', label: 'Motion dashboards', rows: documents.filter(document => document.motion), icon: CirclePlay },
   ]
   return <WorkspaceCompactGroup title="Artifacts" icon={LayoutDashboard} detail={documents.length}>
     {groups.filter(group => group.rows.length).map(group => <div key={group.label} role="group" aria-label={group.label} className="space-y-0.5">
-      {group.title !== 'Artifacts' && <h3 className="px-1 pb-1 pt-2 text-[10px] font-medium text-muted-foreground">{group.title}</h3>}
+      <h3 className="px-1 pb-1 pt-2 text-[10px] font-medium text-muted-foreground">{group.title}</h3>
       {group.rows.map(document => <WorkspaceContextRow key={document.path} icon={group.icon} hint={document.title} onClick={() => onSelect(document.path)}>{reportDocumentLabel(document, documents)}</WorkspaceContextRow>)}
     </div>)}
     {!documents.length && <WorkspaceContextRow icon={LayoutDashboard} onClick={() => onSelect()}>Open artifacts</WorkspaceContextRow>}
