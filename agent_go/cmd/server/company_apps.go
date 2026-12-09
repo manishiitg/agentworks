@@ -39,7 +39,16 @@ type companyApp struct {
 	Name    string `json:"name"`
 	AddedBy string `json:"added_by,omitempty"`
 	AddedAt string `json:"added_at,omitempty"`
+	// SignsIn is who signs in: "" (each person, their own account) or "company" (one company account from the company
+	// Vault, owner 9 Dec). A company account is the Vault item VaultKind ("mcp" connection or "shared_secret" key) /
+	// VaultItem (connection ID or secret name); people reach it through the Vault's own sharing (company_apps_shared.go).
+	SignsIn    string `json:"signs_in,omitempty"`
+	VaultKind  string `json:"vault_kind,omitempty"`
+	VaultItem  string `json:"vault_item,omitempty"`
+	VaultLabel string `json:"vault_label,omitempty"`
 }
+
+func (a companyApp) companyAccount() bool { return a.SignsIn == companySignsInCompany }
 
 var companyAppsMu sync.Mutex
 
@@ -189,6 +198,10 @@ type adminCompanyApp struct {
 	InCatalog       bool   `json:"in_catalog"`
 	AddedBy         string `json:"added_by,omitempty"`
 	AddedAt         string `json:"added_at,omitempty"`
+	SignsIn         string `json:"signs_in,omitempty"`
+	VaultKind       string `json:"vault_kind,omitempty"`
+	VaultItem       string `json:"vault_item,omitempty"`
+	VaultLabel      string `json:"vault_label,omitempty"`
 }
 
 // adminCatalogApp is one app the admin can add.
@@ -201,6 +214,10 @@ type adminCompanyAppsView struct {
 	Apps        []adminCompanyApp `json:"apps"`
 	Catalog     []adminCatalogApp `json:"catalog"`
 	RedirectURI string            `json:"redirect_uri,omitempty"`
+	// Builtins are the apps every project gets without a pick (Google, Slack, GitHub, Brain).
+	Builtins []adminBuiltinApp `json:"builtins"`
+	// Requests are people's open asks for access to a company app (Brain or a company account).
+	Requests []adminCompanyAppRequest `json:"requests"`
 }
 
 // adminCompanyApps lists the company's apps and the catalog apps that can be added.
@@ -219,8 +236,11 @@ func (api *StreamingAPI) adminCompanyApps() (adminCompanyAppsView, error) {
 		info, ok := catalog.info(app.Name)
 		listed[strings.ToLower(info.Canonical)] = ok
 		ok = ok && api.companyAppConnectable(info.Canonical)
-		row := adminCompanyApp{Name: app.Name, InCatalog: ok, AddedBy: logUsernameForUserID(app.AddedBy), AddedAt: app.AddedAt}
-		if ok {
+		row := adminCompanyApp{Name: app.Name, InCatalog: ok, AddedBy: logUsernameForUserID(app.AddedBy), AddedAt: app.AddedAt,
+			SignsIn: app.SignsIn, VaultKind: app.VaultKind, VaultItem: app.VaultItem, VaultLabel: app.VaultLabel}
+		if app.companyAccount() {
+			row.InCatalog, row.Ready = true, app.VaultItem != "" // no personal sign-in: the Vault item is the setup
+		} else if ok {
 			row.NeedsCompanyApp, row.AppKey, row.Ready = info.NeedsCompanyApp, info.AppKey, info.ready()
 		}
 		out.Apps = append(out.Apps, row)
@@ -238,6 +258,8 @@ func (api *StreamingAPI) adminCompanyApps() (adminCompanyAppsView, error) {
 	sort.Slice(out.Catalog, func(i, j int) bool {
 		return strings.ToLower(out.Catalog[i].Name) < strings.ToLower(out.Catalog[j].Name)
 	})
+	out.Builtins = adminBuiltinApps()
+	out.Requests = adminCompanyAppRequests()
 	return out, nil
 }
 
@@ -248,7 +270,7 @@ func (api *StreamingAPI) companyAppConnectable(name string) bool {
 }
 
 // addCompanyApp puts a catalog app on the company's list. It returns the canonical name.
-func (api *StreamingAPI) addCompanyApp(actor, name, via string) (string, error) {
+func (api *StreamingAPI) addCompanyApp(ctx context.Context, actor, name, via string, who companyAppSignIn) (string, error) {
 	refuse := func(reason, message string) (string, error) {
 		log.Printf("[COMPANY_APPS] event=refused action=add name=%q actor=%s via=%s reason=%s", name, actor, via, reason)
 		return "", errors.New(message)
@@ -261,11 +283,21 @@ func (api *StreamingAPI) addCompanyApp(actor, name, via string) (string, error) 
 	if !ok || catalog.config.MCPServers[info.Canonical].URL == "" {
 		return refuse("not_in_catalog", "that app is not in this server's catalog")
 	}
-	if !api.companyAppConnectable(info.Canonical) {
-		return refuse("not_connectable", "people can't connect that app on this server; check its catalog entry")
-	}
 	if info.signInListed() {
 		return refuse("sign_in_app", "Google, Slack and GitHub are already company apps; set up their sign-in apps instead")
+	}
+	entry := companyApp{Name: info.Canonical, AddedBy: actor, AddedAt: time.Now().UTC().Format(time.RFC3339)}
+	if who.SignsIn == companySignsInCompany {
+		// One company account: the Vault item must be one the company Vault holds (a connection or a key).
+		item, err := companyVaultItem(ctx, actor, who.VaultKind, who.VaultItem)
+		if err != nil {
+			return refuse("vault_item", err.Error())
+		}
+		entry.SignsIn, entry.VaultKind, entry.VaultItem, entry.VaultLabel = companySignsInCompany, item.Kind, item.ID, item.Label
+	} else if who.SignsIn != "" && who.SignsIn != companySignsInEach {
+		return refuse("bad_signs_in", `who signs in must be "each" or "company"`)
+	} else if !api.companyAppConnectable(info.Canonical) {
+		return refuse("not_connectable", "people can't connect that app on this server; check its catalog entry")
 	}
 	companyAppsMu.Lock()
 	defer companyAppsMu.Unlock()
@@ -273,17 +305,22 @@ func (api *StreamingAPI) addCompanyApp(actor, name, via string) (string, error) 
 	if err != nil {
 		return refuse("read_failed", err.Error())
 	}
-	for _, app := range apps {
+	for i, app := range apps {
 		if strings.EqualFold(app.Name, info.Canonical) {
-			log.Printf("[COMPANY_APPS] event=added name=%s actor=%s via=%s already=true", info.Canonical, actor, via)
+			// Already listed: the call changes who signs in (each person, or one company account).
+			apps[i].SignsIn, apps[i].VaultKind, apps[i].VaultItem, apps[i].VaultLabel = entry.SignsIn, entry.VaultKind, entry.VaultItem, entry.VaultLabel
+			if err := writeCompanyApps(apps); err != nil {
+				return refuse("write_failed", "could not save the company's apps")
+			}
+			log.Printf("[COMPANY_APPS] event=changed name=%s actor=%s via=%s signs_in=%s vault_kind=%s vault_item=%s", info.Canonical, actor, via, entry.signsInLabel(), entry.VaultKind, entry.VaultItem)
 			return info.Canonical, nil
 		}
 	}
-	apps = append(apps, companyApp{Name: info.Canonical, AddedBy: actor, AddedAt: time.Now().UTC().Format(time.RFC3339)})
+	apps = append(apps, entry)
 	if err := writeCompanyApps(apps); err != nil {
 		return refuse("write_failed", "could not save the company's apps")
 	}
-	log.Printf("[COMPANY_APPS] event=added name=%s actor=%s via=%s needs_company_app=%t ready=%t count=%d", info.Canonical, actor, via, info.NeedsCompanyApp, info.ready(), len(apps))
+	log.Printf("[COMPANY_APPS] event=added name=%s actor=%s via=%s signs_in=%s vault_kind=%s vault_item=%s needs_company_app=%t ready=%t count=%d", info.Canonical, actor, via, entry.signsInLabel(), entry.VaultKind, entry.VaultItem, info.NeedsCompanyApp, info.ready(), len(apps))
 	return info.Canonical, nil
 }
 
@@ -339,7 +376,11 @@ func (api *StreamingAPI) handlePutCompanyApp(w http.ResponseWriter, r *http.Requ
 		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"removed": removed})
 		return
 	}
-	canonical, err := api.addCompanyApp(actor, name, "web")
+	var who companyAppSignIn
+	if r.ContentLength != 0 {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&who) // no body: add for each person
+	}
+	canonical, err := api.addCompanyApp(r.Context(), actor, name, "web", who)
 	if err != nil {
 		writeAgentProfileError(w, http.StatusBadRequest, err.Error())
 		return
@@ -391,7 +432,8 @@ func loadCompanyAppsView(ctx context.Context, user string) companyAppsView {
 // personCompanyApp is one company app as one person sees it in a project's Connections list.
 type personCompanyApp struct {
 	Name string `json:"name"`
-	// State: connected | use_here (connected, not used by this project yet) | sign_in_again | connect | waiting_for_admin.
+	// State: connected | use_here (connected, not used by this project yet) | sign_in_again | connect | waiting_for_admin |
+	// ask_access (Brain or a company account the person has no access to; they can ask) | asked (they asked).
 	State        string `json:"state"`
 	ConnectionID string `json:"connection_id,omitempty"`
 	Hidden       bool   `json:"hidden,omitempty"`
@@ -400,7 +442,9 @@ type personCompanyApp struct {
 	NeedsYou bool `json:"needs_you,omitempty"`
 	// Opens: Connect for this app is its own setup screen in the project (Google apps, Slack as me).
 	Opens string `json:"opens,omitempty"`
-	// connectionKind is the Vault item kind of ConnectionID, which Use here selects (built-ins only).
+	// CompanyAccount: the app is one company account from the company Vault; nobody signs in.
+	CompanyAccount bool `json:"company_account,omitempty"`
+	// connectionKind is the Vault item kind of ConnectionID, which Use here selects (built-ins and company accounts).
 	connectionKind string
 }
 
@@ -417,7 +461,7 @@ func (v personCompanyAppsView) withPrefs(pref companyAppsView) personCompanyApps
 	for i := range v.Apps {
 		app := &v.Apps[i]
 		app.Hidden = slices.ContainsFunc(pref.Hidden, func(name string) bool { return strings.EqualFold(name, app.Name) })
-		app.NeedsYou = !app.Hidden && (app.State == "connect" || app.State == "sign_in_again" || app.State == "use_here")
+		app.NeedsYou = !app.Hidden && (app.State == "connect" || app.State == "sign_in_again" || app.State == "use_here" || app.State == "ask_access")
 		if app.NeedsYou {
 			v.ToConnect++
 		}
@@ -435,7 +479,8 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 	apps = api.macServerCompanyApps(ctx, person, workspace, apps)
 	pref := loadCompanyAppsView(ctx, person)
 	builtins := readyCompanyBuiltins()
-	if len(apps) == 0 && len(builtins) == 0 {
+	brainOn := companyBrainOffered(person)
+	if len(apps) == 0 && len(builtins) == 0 && !brainOn {
 		return out.withPrefs(pref), projectVaultInventory{}, nil
 	}
 	// Without a project (a Mac asking for its signed-in server's list) only the names and readiness are answered.
@@ -452,10 +497,19 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 			out.Apps = append(out.Apps, row)
 		}
 	}
+	if brainOn {
+		if row, ok := companyBrainRow(ctx, person, workspace); ok {
+			out.Apps = append(out.Apps, row)
+		}
+	}
 	catalog, _ := api.loadCompanyAppCatalog()
 	for _, app := range apps {
 		if companyBuiltinFor(app.Name) != nil {
 			continue // an older list may name a built-in app; it is listed once, above
+		}
+		if app.companyAccount() {
+			out.Apps = append(out.Apps, companyAccountRow(app, inventory, workspace != ""))
+			continue
 		}
 		if !api.companyAppConnectable(app.Name) {
 			// Connect would fail (RTS, 9 Dec: Jam's server entry had no sign-in); Company › Apps tells the admin.
@@ -471,6 +525,7 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 		}
 		out.Apps = append(out.Apps, row)
 	}
+	out.Apps = withAccessRequests(person, out.Apps)
 	return out.withPrefs(pref), inventory, nil
 }
 
@@ -652,6 +707,11 @@ func (api *StreamingAPI) handleConnectCompanyApp(w http.ResponseWriter, r *http.
 	}
 	if app == nil {
 		refuse(http.StatusNotFound, "not_a_company_app", "that app is not one of your company's apps")
+		return
+	}
+	// Asking for access, Brain and company accounts need no Vault of the person's own (company_apps_shared.go).
+	if app.State == "ask_access" || app.State == "asked" || app.Name == companyBrainName || app.CompanyAccount {
+		api.connectCompanyShared(w, r, person, body.WorkspacePath, *app)
 		return
 	}
 	if !personVaultActive(person) {

@@ -70,3 +70,28 @@ it('sets up a company app inline and removes an app after confirming', async () 
   expect(apiDelete).toHaveBeenCalledWith('/api/admin/company-apps/Asana')
   expect(host.textContent).toContain('Accounts people already connected keep working.')
 })
+
+// Owner, 9 Dec: a company app can be one company account from the company Vault, and people's asks for access
+// (Brain, company accounts) wait here for an admin.
+it('makes an app one company account from the company Vault and closes access requests', async () => {
+  apiGet.mockImplementation(async (url: string) => url === '/api/admin/company-apps-vault'
+    ? { data: { items: [{ kind: 'mcp', id: 'c1', label: 'Sentry · company' }, { kind: 'shared_secret', id: 'DATADOG_API_KEY', label: 'DATADOG_API_KEY' }] } }
+    : { data: { redirect_uri: REDIRECT, catalog: [], apps: [{ name: 'Sentry', needs_company_app: false, ready: true, in_catalog: true }],
+      builtins: [{ name: 'Brain', kind: 'brain', ready: true }], requests: [{ id: 'r1', app: 'Brain', person: 'asha', project: 'Launch plan', at: '2026-12-09T00:00:00Z' }] } })
+  apiPut.mockResolvedValue({ data: { added: 'Sentry' } })
+  apiDelete.mockResolvedValue({ data: { closed: true } })
+  const host = await render()
+  expect(host.querySelector('[data-testid="company-builtin-Brain"]')?.textContent).toContain('Brain access')
+  expect(host.querySelector('[data-testid="company-app-request-r1"]')?.textContent).toContain('asha asked for Brain from Launch plan')
+  const row = host.querySelector('[data-testid="company-app-Sentry"]') as HTMLElement
+  expect(row.textContent).toContain('Each person signs in')
+  await act(async () => { button(row, 'Who signs in').click() })
+  await act(async () => { (row.querySelectorAll('input[type="radio"]')[1] as HTMLInputElement).click() })
+  const select = await vi.waitFor(() => row.querySelector('select[aria-label="Company Vault item"]') as HTMLSelectElement)
+  await act(async () => { select.value = 'mcp:c1'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  await act(async () => { button(row, 'Save').click() })
+  expect(apiPut).toHaveBeenCalledWith('/api/admin/company-apps/Sentry', { signs_in: 'company', vault_kind: 'mcp', vault_item: 'c1' })
+  expect(host.textContent).toContain('Sentry now uses one company account (Sentry · company)')
+  await act(async () => { button(host.querySelector('[data-testid="company-app-request-r1"]') as HTMLElement, 'Done').click() })
+  expect(apiDelete).toHaveBeenCalledWith('/api/admin/company-app-requests/r1')
+})

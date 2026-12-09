@@ -88,7 +88,8 @@ export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetu
         // Google and Slack connect in their own setup screen in the project (the server says which).
         if (result.open && openSetup.current) openSetup.current(result.open)
         else if (result.setup) setError(result.setup.message || `${app.name} needs its company app before you can connect.`)
-        else if (result.connected) setNote(`${app.name} connected and added to this project.`)
+        else if (result.asked) setNote(result.message || 'Asked. An administrator will give you access.')
+        else if (result.connected) setNote(app.name === 'Brain' ? 'Brain is on in this project. Agents here can search and read company knowledge.' : app.company_account ? `This project now uses the company’s ${app.name} account. Nothing to sign in.` : `${app.name} connected and added to this project.`)
       }
       await load()
       announce()
