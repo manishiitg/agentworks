@@ -303,4 +303,27 @@ func TestUpdateLiveTurnReachRefsForRetainedCLI(t *testing.T) {
 	if len(turn3.authorizedWorkflowContextReadPaths) != 0 || len(turn3.authorizedTurnAgentTargets) != 0 || len(turn3.WorkflowContextPaths) != 0 || len(turn3.AgentContextRefs) != 0 {
 		t.Fatalf("untagged follow-up turn must clear previous one-turn refs, got %+v", turn3)
 	}
+
+	// #6661: after a shared-agent turn finishes on a retained CLI, the owner's next
+	// live-delivered turn must clear stale SharedAgentSender / reply-fence fields
+	// (and restore them if live delivery is rejected).
+	api.lastQueryRequests[sid] = QueryRequest{
+		SelectedFolder:              "Crew/sales",
+		SharedAgentSender:           "teammate@example.com",
+		AgentMessageFromOtherPerson: true,
+		appAgentReplyTo:             "network:conn-1:inbox-teammate",
+	}
+	if !desktopAppTurnRestricted(api.lastQueryRequests[sid], "owner") {
+		t.Fatal("expected shared-agent turn to start restricted")
+	}
+	restoreOwner := api.updateLiveTurnReachRefs(sid, QueryRequest{SelectedFolder: "Crew/sales"})
+	ownerTurn := api.lastQueryRequests[sid]
+	if desktopAppTurnRestricted(ownerTurn, "owner") || ownerTurn.appAgentReplyTo != "" {
+		t.Fatalf("owner live follow-up must clear stale shared-agent restriction, got %+v", ownerTurn)
+	}
+	restoreOwner()
+	restoredShared := api.lastQueryRequests[sid]
+	if !desktopAppTurnRestricted(restoredShared, "owner") || restoredShared.SharedAgentSender != "teammate@example.com" || restoredShared.appAgentReplyTo != "network:conn-1:inbox-teammate" {
+		t.Fatalf("restore must reinstate previous shared-agent restriction if live delivery fails, got %+v", restoredShared)
+	}
 }

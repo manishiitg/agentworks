@@ -152,10 +152,11 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 }
 
 // updateLiveTurnReachRefs syncs the current turn's verified #project / #agent
-// reach onto lastQueryRequests[sessionID] before a live-input delivery into a
-// retained coding CLI so tool_execution_context.go sees the new turn's tags
-// (and clears stale one-turn tags when the follow-up turn has none). Returns a
-// restore callback to revert if live-input delivery is not accepted.
+// reach and per-turn caller/restriction fields onto lastQueryRequests[sessionID]
+// before a live-input delivery into a retained coding CLI so tool_execution_context.go
+// and desktopAgentNetworkMessage see the new turn's authority and tags (and clear
+// stale teammate/shared-agent restrictions or one-turn tags from the previous turn, #6661).
+// Returns a restore callback to revert if live-input delivery is not accepted.
 func (api *StreamingAPI) updateLiveTurnReachRefs(sessionID string, req QueryRequest) func() {
 	if api == nil || strings.TrimSpace(sessionID) == "" || req.IsAutoNotification {
 		return func() {}
@@ -170,17 +171,41 @@ func (api *StreamingAPI) updateLiveTurnReachRefs(sessionID string, req QueryRequ
 	prevAuthPaths := slices.Clone(prior.authorizedWorkflowContextReadPaths)
 	prevAgentRefs := slices.Clone(prior.AgentContextRefs)
 	prevAgentTargets := slices.Clone(prior.authorizedTurnAgentTargets)
+	prevSharedSender := prior.SharedAgentSender
+	prevOtherPerson := prior.AgentMessageFromOtherPerson
+	prevInbox := prior.AgentMessageInbox
+	prevReplyTo := prior.appAgentReplyTo
+	prevPinRun := prior.PinRunMode
+	prevGuest := prior.CrewGuestCaller
+	prevBot := prior.BotPlatform
+	prevAskedBy := prior.AskedBy
+	prevTriggeredBy := prior.TriggeredBy
+	prevTriggeredByLabel := prior.TriggeredByLabel
 
 	prior.WorkflowContextPaths = slices.Clone(req.WorkflowContextPaths)
 	prior.authorizedWorkflowContextReadPaths = slices.Clone(req.authorizedWorkflowContextReadPaths)
 	prior.AgentContextRefs = slices.Clone(req.AgentContextRefs)
 	prior.authorizedTurnAgentTargets = slices.Clone(req.authorizedTurnAgentTargets)
+	prior.SharedAgentSender = req.SharedAgentSender
+	prior.AgentMessageFromOtherPerson = req.AgentMessageFromOtherPerson
+	prior.AgentMessageInbox = req.AgentMessageInbox
+	prior.appAgentReplyTo = req.appAgentReplyTo
+	prior.PinRunMode = req.PinRunMode
+	prior.CrewGuestCaller = req.CrewGuestCaller
+	prior.BotPlatform = req.BotPlatform
+	prior.AskedBy = req.AskedBy
+	prior.TriggeredBy = req.TriggeredBy
+	prior.TriggeredByLabel = req.TriggeredByLabel
 	api.lastQueryRequests[sessionID] = prior
 	api.lastQueryMu.Unlock()
 
 	if len(prior.authorizedWorkflowContextReadPaths) > 0 || len(prior.authorizedTurnAgentTargets) > 0 || len(prevAuthPaths) > 0 || len(prevAgentTargets) > 0 {
 		log.Printf("[TURN_REACH] event=live_turn_refs_updated session=%s projects=%d agents=%d prev_projects=%d prev_agents=%d",
 			sessionID, len(prior.authorizedWorkflowContextReadPaths), len(prior.authorizedTurnAgentTargets), len(prevAuthPaths), len(prevAgentTargets))
+	}
+	if prevSharedSender != req.SharedAgentSender || prevOtherPerson != req.AgentMessageFromOtherPerson || prevPinRun != req.PinRunMode || prevGuest != req.CrewGuestCaller || prevBot != req.BotPlatform || prevAskedBy != req.AskedBy || prevReplyTo != req.appAgentReplyTo {
+		log.Printf("[TURN_AUTH] event=live_turn_identity_updated session=%s prev_shared=%q shared=%q prev_other_person=%t other_person=%t prev_asked_by=%q asked_by=%q",
+			sessionID, prevSharedSender, req.SharedAgentSender, prevOtherPerson, req.AgentMessageFromOtherPerson, prevAskedBy, req.AskedBy)
 	}
 
 	return func() {
@@ -190,6 +215,16 @@ func (api *StreamingAPI) updateLiveTurnReachRefs(sessionID string, req QueryRequ
 			cur.authorizedWorkflowContextReadPaths = prevAuthPaths
 			cur.AgentContextRefs = prevAgentRefs
 			cur.authorizedTurnAgentTargets = prevAgentTargets
+			cur.SharedAgentSender = prevSharedSender
+			cur.AgentMessageFromOtherPerson = prevOtherPerson
+			cur.AgentMessageInbox = prevInbox
+			cur.appAgentReplyTo = prevReplyTo
+			cur.PinRunMode = prevPinRun
+			cur.CrewGuestCaller = prevGuest
+			cur.BotPlatform = prevBot
+			cur.AskedBy = prevAskedBy
+			cur.TriggeredBy = prevTriggeredBy
+			cur.TriggeredByLabel = prevTriggeredByLabel
 			api.lastQueryRequests[sessionID] = cur
 		}
 		api.lastQueryMu.Unlock()

@@ -2016,6 +2016,14 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		if cfg := common.GetSessionShellConfig(sessionID); cfg != nil && cfg.CrewAskReadOnly != crewAskOnly {
 			otherRoleTurn = true
 			log.Printf("[TURN_QUEUE] session=%s queued: a %s message waits for the running %s turn", sessionID, map[bool]string{true: "shared-ask", false: "owner"}[crewAskOnly], map[bool]string{true: "shared-ask", false: "owner"}[cfg.CrewAskReadOnly])
+		} else {
+			api.lastQueryMu.RLock()
+			priorReq, priorKnown := api.lastQueryRequests[sessionID]
+			api.lastQueryMu.RUnlock()
+			if priorKnown && (strings.TrimSpace(priorReq.SharedAgentSender) != strings.TrimSpace(req.SharedAgentSender) || priorReq.AgentMessageFromOtherPerson != req.AgentMessageFromOtherPerson) {
+				otherRoleTurn = true
+				log.Printf("[TURN_QUEUE] session=%s queued: caller role differs from running turn (prev_shared=%q shared=%q prev_other=%t other=%t)", sessionID, priorReq.SharedAgentSender, req.SharedAgentSender, priorReq.AgentMessageFromOtherPerson, req.AgentMessageFromOtherPerson)
+			}
 		}
 	}
 	var goalHandled bool
