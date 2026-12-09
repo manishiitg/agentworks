@@ -42,7 +42,7 @@ import { TID } from '../../testids'
 import { useCompanyApps } from '../../components/integrations/useCompanyApps'
 import { CompanyAppsPanelRow } from '../../components/integrations/CompanyAppsPanelRow'
 
-export function WorkContextPanel({ workspacePath, projectDisplayName, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId }: {
+export function WorkContextPanel({ workspacePath, projectDisplayName, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId, hideMacOnly = false }: {
   workspacePath: string
   projectDisplayName?: string
   reviewSessionId?: string
@@ -55,6 +55,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   developerToolsActive?: boolean
   onDeveloperToolsChange?: (mode: 'on' | 'off') => Promise<unknown>
   showProjectActions?: boolean
+  hideMacOnly?: boolean
 }) {
   const panelVisibility = useContext(WorkspacePanelVisibilityContext)
   const panelVisible = panelVisibility ? panelVisibility.open : true
@@ -110,7 +111,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const browser = { connected: browserRow?.connected === true, name: browserRow?.label === 'Browser' ? undefined : browserRow?.label, label: browserRow?.detail || (section('browser')?.error ? 'Unable to check' : 'Checking…') }
   const remoteConnId = projectId ? remoteProjectConnection(projectId) : undefined
   const sshMachine = useConnectedWorkStore(state => remoteConnId ? state.connections?.find(entry => entry.id === remoteConnId && entry.kind === 'ssh') : undefined)
-  const menuOptions = { panels, enabledPanels, projectId, isSSHProject: Boolean(sshMachine) }
+  const menuOptions = { panels, enabledPanels, projectId, isSSHProject: Boolean(sshMachine), hideMacOnly }
   const inventory = crewProjectMenuItems({ ...menuOptions, allowedProducts: user?.allowed_products })
   const byId = new Map(inventory.map(item => [item.id, item]))
   const accessItems = inventory.filter(item => item.group === 'Share' && item.view === 'mcp')

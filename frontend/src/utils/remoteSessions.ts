@@ -13,6 +13,14 @@ const folders = new Map<string, string[]>()
 const pageFolders = new Map<string, string>()
 let sessionProject: (sessionId: string) => string | undefined = () => undefined
 let openProject: () => string | null | undefined = () => undefined
+// When a chat inside a Mac project runs on another server or SSH machine (#6730),
+// the right-side pane shows that chat's remote project while openProject() stays
+// on the Mac project. Folder-based reads from that pane route here.
+let activePaneProject: string | undefined
+
+export function setRemoteActivePaneProject(projectId?: string | null) {
+  activePaneProject = projectId || undefined
+}
 
 export function registerRemoteSession(sessionId: string, connectionId: string) { sessions.set(sessionId, connectionId) }
 
@@ -75,14 +83,19 @@ export function remoteSessionConnection(sessionId?: string | null): string | und
 /** The connection a workspace path belongs to: a folder of the server project open in place, else none. */
 export function folderConnection(path: unknown): string | undefined {
   if (typeof path !== 'string' || !path) return undefined
+  const clean = path.replace(/^\/+/, '')
   for (const [folder, connection] of pageFolders) {
-    const clean = path.replace(/^\/+/, '')
     if (clean === folder || clean.startsWith(`${folder}/`)) return connection
+  }
+  if (activePaneProject) {
+    const paneConn = remoteProjectConnection(activePaneProject)
+    if (paneConn && folders.get(activePaneProject)?.some(folder => clean === folder || clean.startsWith(`${folder}/`))) {
+      return paneConn
+    }
   }
   const open = openProject()
   const connection = remoteProjectConnection(open)
   if (!open || !connection) return undefined
-  const clean = path.replace(/^\/+/, '')
   return folders.get(open)?.some(folder => clean === folder || clean.startsWith(`${folder}/`)) ? connection : undefined
 }
 

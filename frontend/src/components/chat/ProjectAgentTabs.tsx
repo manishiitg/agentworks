@@ -7,6 +7,7 @@ import { TeammateChatIdentity } from '../../products/work/TeammateChatIdentity'
 import { ChatPresencePills } from '../../products/work/ChatPresencePills'
 import { OverlapChip } from '../../products/work/OverlapChip'
 import { OnlineAgentLine } from '../../products/work/OnlineAgentLine'
+import { desktopLabels } from '../../utils/desktopPlatform'
 import { LocalMcpImportDialog } from '../../products/work/LocalMcpImport'
 import { ForkToTeammate } from './ForkToTeammate'
 import { ForkToProjectDialog } from '../../products/work/ForkToProjectDialog'
@@ -54,10 +55,10 @@ function AgentMenuStateWord({ tabId, workspaceActivity }: { tabId: string; works
 }
 
 /** One tab-management view; each product supplies its existing server operations. */
-export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalTabId, projectName, allowSideChats, opening, surface,
+export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalTabId, projectName, localFolder, allowSideChats, opening, surface,
   onImportLocalChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onDiscardEmptyTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId, nativeHeader,
 }: {
-  tabs: ChatTab[]; listed: AgentProfileSideChat[]; listedLoaded?: boolean; canonicalTabId: string; projectName: string
+  tabs: ChatTab[]; listed: AgentProfileSideChat[]; listedLoaded?: boolean; canonicalTabId: string; projectName: string; localFolder?: string
   /** The person's own default agent's purpose; undefined when it is not theirs. */
   /** A project with no chats shows its start page; its header needs no New agent (#4439). */
   hideAddAgent?: boolean
@@ -416,9 +417,9 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   // follow it in Left menu mode, so reordering there changes the numbers.
   // Another person's chat is listed once even when this app holds two tabs for its session (owner, 10 Nov: a teammate's
   // the default agent showed twice after it was opened).
-  // The person's own online agents (#4121) open from the right side (Team panel, Team › Always-on agents), not the
-  // left menu (owner, 9 Dec): their tabs stay so the chat opens here, but they are not listed.
-  const menuOrder = tabs.filter(isAgentTab).filter(tab => !tab.metadata?.agentProfileOnlineProject).filter((tab, index, all) => canControl(tab) || !tab.sessionId || all.findIndex(other => !canControl(other) && other.sessionId === tab.sessionId) === index)
+  // Own online agents (#6730, supersedes #6515) are listed back in the left menu with the cloud mark;
+  // selecting one switches the right pane to its online project.
+  const menuOrder = tabs.filter(isAgentTab).filter((tab, index, all) => canControl(tab) || !tab.sessionId || all.findIndex(other => !canControl(other) && other.sessionId === tab.sessionId) === index)
   const sidebarOrder = new Map(listed.map((chat, index) => [chat.conversation_key, index]))
   const crewAgents: CrewAgentRow[] = surface === 'work' && placeProject ? menuOrder.map((tab, index): CrewAgentRow => {
     const chat = listedFor(tab)
@@ -430,7 +431,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       inTeam: mine && inTeamFor(tab.metadata?.agentProfileConversationKey, isDefault),
       teamShare: mine ? teamShareFor(tab.metadata?.agentProfileConversationKey, isDefault) : undefined,
       shortcut: index < 5 ? index + 1 : undefined, tabId: tab.tabId, name: tabLabel(tab), isDefault,
-      place: chat?.chat_location === 'mac' ? 'mac' : undefined,
+      place: tab.metadata?.agentProfileOnlineProject ? 'server' : chat?.chat_location === 'mac' ? 'mac' : undefined,
       ownerId: mine ? undefined : tabOwnerId(tab), owner: mine ? undefined : personName(tabOwnerId(tab)),
       // A teammate's agent with a private chat can be asked, not added to your groups (owner, 28 Nov).
       messageOnly: !mine && teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, false, false)?.chat_share === 'agent' || undefined,
@@ -443,7 +444,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   }) : []
   // Listed agents without a tab keep the same saved hiding and position when they open.
   const openListedSet = new Set(tabs.map(listedFor).filter((chat): chat is AgentProfileSideChat => Boolean(chat)))
-  const closedListed = surface === 'work' && placeProject ? listed.filter(chat => !openListedSet.has(chat) && !chat.online_project) : []
+  const closedListed = surface === 'work' && placeProject ? listed.filter(chat => !openListedSet.has(chat)) : []
   const closedAgents: CrewClosedAgent[] = closedListed.map(chat => ({ owner: chat.can_write === false ? ownerShortName(chat.tab_owner_name || '') || 'Teammate' : undefined, forkedFrom: chat.forked_from, inTeam: chat.can_write===true && inTeamFor(chat.conversation_key,!!chat.is_default_agent), teamShare: chat.can_write === true ? teamShareFor(chat.conversation_key, !!chat.is_default_agent) : undefined, key: chat.conversation_key, name: workSideChatDisplayName(chat.name), purpose: chat.purpose, examples: chat.examples,
     sidebarHidden: chat.can_write !== false && chat.pinned === false, sidebarOrder: sidebarOrder.get(chat.conversation_key),
     open: () => (onReopen ? onReopen(chat) : onOpen(chat.name)).catch(cause => { useChatStore.getState().addToast(cause instanceof Error ? cause.message : 'Could not open this agent.', 'error') }) }))
@@ -760,7 +761,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {forkToProject && placeProject && <ForkToProjectDialog tabId={forkToProject.tabId} sourceProjectId={placeProject} name={forkToProject.name} close={() => setForkToProject(null)} />}
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
-      {surface === 'work' && (nativeHeader ? nativeHeader.node : openTab?.metadata?.agentProfileOnlineProject ? <OnlineAgentLine tab={openTab} name={sideChatName(openTab)} team={teamState} /> : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
+      {surface === 'work' && (nativeHeader ? nativeHeader.node : openTab?.metadata?.agentProfileOnlineProject ? <OnlineAgentLine tab={openTab} name={sideChatName(openTab)} team={teamState} /> : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} localPlaceLabel={macProject && localFolder ? `${desktopLabels().thisComputer} · ${localFolder}` : undefined} onOpenIdentity={onOpenIdentity} />)}
       {/* Viewing someone else's agent: no New agent in its header (owner, 19 Nov). The agents menu keeps it.
           Nor on your own online agent (owner, 28 Nov: it made a Mac chat there, "its confusing"). */}
       {surface === 'work' && (nativeHeader ? nativeHeader.own : !watchingOther && !openTab?.metadata?.agentProfileOnlineProject) && !hideAddAgent && addAgentButton}

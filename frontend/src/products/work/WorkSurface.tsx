@@ -1,7 +1,7 @@
 import { randomUUID } from '../../utils/randomUUID'
 // Pinnable left-menu pages (#6619).
 import './pinnedPages'
-import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { registerRemoteProject, remoteProjectConnection, setRemoteActivePaneProject } from '../../utils/remoteSessions'
 import { takeQueuedTeammateAgent } from './openTeammateAgent'
 import { hasQueuedWorkSession, takeQueuedWorkSession } from './queuedWorkSession'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
@@ -1156,7 +1156,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     }
     void syncRef.current()
   }
-  return <><AgentRemovalDialog projectId={projectId} /><ProjectAgentTabs nativeHeader={nativeHeader} tabs={tabs} listed={listed || []} listedLoaded={listed !== null} canonicalTabId={canonicalTabId} projectName={projectName} hideAddAgent={hideAddAgent} startChat={mine === 'start'} importMcpRequested={mine === 'importMcp'} onRequestHandled={onRequestHandled} projectId={projectId}
+  return <><AgentRemovalDialog projectId={projectId} /><ProjectAgentTabs nativeHeader={nativeHeader} tabs={tabs} listed={listed || []} listedLoaded={listed !== null} canonicalTabId={canonicalTabId} projectName={projectName} localFolder={projectSession.filesName || projectSession.filesPath?.split('/').filter(Boolean).pop() || projectName} hideAddAgent={hideAddAgent} startChat={mine === 'start'} importMcpRequested={mine === 'importMcp'} onRequestHandled={onRequestHandled} projectId={projectId}
     allowSideChats={allowSideChats} opening={opening} surface="work" onOpenIdentity={onOpenIdentity}
     onImportLocalChat={localImportProject === projectId || otherChatsProject === projectId ? () => setImportLocalChat(true) : undefined} canImportMcp={mcpImportProject === projectId} checkingLocalImport={localImportProject === null} projectActionReady={projectActionReady} projectActivity={projectActivity}
     onDiscoverSkills={allowSideChats ? () => setDiscoverSkills(true) : undefined}
@@ -1666,11 +1666,65 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   }, [fileSearchAllowed, selectWorkspaceView])
+  // Right side follows the selected chat's place (#6730): when an online agent tab is active,
+  // load its online project session and route folder-based right-pane requests to that server.
+  const activeOnlineProject = useChatStore(state => tabId ? state.chatTabs[tabId]?.metadata?.agentProfileOnlineProject : undefined)
+  const activeOnlineKey = activeOnlineProject ? `${activeOnlineProject.connection}:${activeOnlineProject.id}` : ''
+  const [remotePaneSessions, setRemotePaneSessions] = useState<Record<string, WorkSession>>({})
+  const [remotePaneErrors, setRemotePaneErrors] = useState<Record<string, string>>({})
+  const [remotePaneRetry, setRemotePaneRetry] = useState(0)
+  const remotePaneSession = activeOnlineKey ? remotePaneSessions[activeOnlineKey] : undefined
+  const remotePaneError = activeOnlineKey ? remotePaneErrors[activeOnlineKey] : undefined
+  useEffect(() => {
+    setRemoteActivePaneProject(activeOnlineProject?.id)
+    return () => setRemoteActivePaneProject(undefined)
+  }, [activeOnlineProject?.id])
+  useEffect(() => {
+    if (!activeOnlineProject) return
+    let cancelled = false
+    registerRemoteProject(activeOnlineProject.id, activeOnlineProject.connection)
+    setRemotePaneErrors(current => {
+      if (!(activeOnlineKey in current)) return current
+      const next = { ...current }
+      delete next[activeOnlineKey]
+      return next
+    })
+    void loadRemoteWorkSession(product, activeOnlineProject.id)
+      .then(remote => {
+        if (cancelled) return
+        if (!remote) {
+          const reason = 'project_not_found'
+          console.warn('[CREW_PLACE]', { event: 'place_load_failed', project: selected?.id || '', tab: tabId || '', place: 'online', target_project: activeOnlineProject.id, connection: activeOnlineProject.connection, reason })
+          setRemotePaneErrors(current => ({ ...current, [activeOnlineKey]: `Could not reach ${activeOnlineProject.name}.` }))
+          return
+        }
+        setRemotePaneSessions(current => ({ ...current, [activeOnlineKey]: remote }))
+      })
+      .catch(cause => {
+        if (cancelled) return
+        const reason = cause instanceof Error ? cause.message : 'unreachable'
+        console.warn('[CREW_PLACE]', { event: 'place_load_failed', project: selected?.id || '', tab: tabId || '', place: 'online', target_project: activeOnlineProject.id, connection: activeOnlineProject.connection, reason })
+        setRemotePaneErrors(current => ({ ...current, [activeOnlineKey]: reason || `Could not reach ${activeOnlineProject.name}.` }))
+      })
+    return () => { cancelled = true }
+  }, [activeOnlineKey, activeOnlineProject?.id, activeOnlineProject?.connection, activeOnlineProject?.name, product, remotePaneRetry, selected?.id, tabId])
+  const lastPlaceLogRef = useRef('')
+  useEffect(() => {
+    if (!selected?.id || !tabId) return
+    const place = activeOnlineProject ? 'online' : 'mac'
+    const targetProject = activeOnlineProject?.id || selected.id
+    const connection = activeOnlineProject?.connection || ''
+    const key = `${selected.id}|${tabId}|${place}|${targetProject}|${connection}`
+    if (lastPlaceLogRef.current === key) return
+    lastPlaceLogRef.current = key
+    console.info('[CREW_PLACE]', { event: 'chat_place_selected', project: selected.id, tab: tabId, place, target_project: targetProject, connection })
+  }, [selected?.id, tabId, activeOnlineProject?.id, activeOnlineProject?.connection])
+  const paneProject = activeOnlineProject ? remotePaneSession : selected
   // A code path clicked in a reply, or a file picked in ⌘/Ctrl+K: Files opens it at the line. The server's file
   // search finds which repository a relative path belongs to; a path it cannot find says so instead of guessing.
-  const filesFolder = selected ? selected.filesPath || selected.workspacePath : ''
-  const currentCrewPath = selected?.workspacePath
-  const currentCrewConnection = selected?.connectionId
+  const filesFolder = paneProject ? paneProject.filesPath || paneProject.workspacePath : ''
+  const currentCrewPath = paneProject?.workspacePath
+  const currentCrewConnection = paneProject?.connectionId ?? activeOnlineProject?.connection
   useEffect(() => {
     if (!fileSearchAllowed || !filesFolder || !currentCrewPath) return
     const unregister = registerProjectFileOpener(filesFolder)
@@ -1734,10 +1788,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   }, [teamHubActive, openChatPane])
   // The owner reaching their Mac Crew through the server gets its chat alone; the server says so (crew_owner_on_mac.go).
   const chatOnly = useCrewChatOnly(product.profileId === 'work' ? selected?.id : undefined)
-  // An online agent's tab runs in another project on the server (#4121): this Mac project's right-side panel (Files,
-  // Dashboard, Terminal…) doesn't apply to it, so the panel and its toolbar stay hidden while that tab is open.
-  const onlineAgentTab = useChatStore(state => Boolean(tabId && state.chatTabs[tabId]?.metadata?.agentProfileOnlineProject))
-  const panelHidden = chatOnly || onlineAgentTab
+  const panelHidden = chatOnly
   const canLinkChatFiles = fileSearchAllowed && !chatOnly && !teammateIdentity
   const chatFileScope = useMemo(() => canLinkChatFiles && currentCrewPath ? {
     lookup: createChatFileLookup(currentCrewPath, currentCrewConnection),
@@ -2344,7 +2395,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                   <div className="relative flex min-h-0 flex-1 flex-col">
                     {(chatOnly || projectUser) && chatOnlyLine ? <p role="note" className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted-foreground">{chatOnlyLine}</p> : null}
                     <ChatFilePaths.Provider value={chatFileScope}>
-                    <ConversationImageRoot.Provider value={selected.filesPath || selected.workspacePath}>
+                    <ConversationImageRoot.Provider value={paneProject?.filesPath || paneProject?.workspacePath || selected.filesPath || selected.workspacePath}>
                     {!chatPrivateLine && <div data-teammate-transcript={teammateIdentity ? true : undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden">
                     {teammateIdentity?.online === false && !teammateIdentity.hidden && teammateIdentity.ask.target && teammateIdentity.agentId ? <TeammateChatBackup target={teammateIdentity.ask.target} agentId={teammateIdentity.agentId} /> : worksElsewhere ? <CrewWorksElsewhere projectId={selected.id} /> : <ChatArea
                       tabId={tabId}
@@ -2413,9 +2464,9 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               onMobilePaneChange={panelHidden || toolTabActive ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}
               onOpenChat={handleOpenChat} onOpenWorkspace={() => setPanelOpen(true)}
               tabs={isShared && terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : isShared && sidebarToolTab ? activeCenterHeader?.node : workChatTabsNode || <div className="min-w-0 flex-1" />}
-              toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={selected.id} sessionId={activeSessionId || ''} workspacePath={selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(selected)} showShell={showShell} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
+              toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={paneProject?.id ?? selected.id} sessionId={activeSessionId || ''} workspacePath={paneProject?.workspacePath ?? selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(paneProject ?? selected)} showShell={showShell} hideMacOnly={Boolean(activeOnlineProject)} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
               chatProps={{ 'data-tour': 'crew-chat' } as React.HTMLAttributes<HTMLElement>}
-              workspaceProps={{ 'data-tour': 'crew-workspace', 'data-ui-workspace': selected.workspacePath, 'data-ui-view': workPresentationView(workspaceView) } as React.HTMLAttributes<HTMLElement>}
+              workspaceProps={{ 'data-tour': 'crew-workspace', 'data-ui-workspace': paneProject?.workspacePath ?? selected.workspacePath, 'data-ui-view': workPresentationView(workspaceView) } as React.HTMLAttributes<HTMLElement>}
               chat={mobileCompanionSurface ? (
                 <>
                   {workChatTabsNode && <div className="hidden" aria-hidden="true">{workChatTabsNode}</div>}
@@ -2438,25 +2489,38 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     />
                   )}
                   <div className="flex min-h-0 flex-1 flex-col">
-                  {projectReady || tabId || isWorkSessionRun(selected) ? (
+                  {activeOnlineProject && !remotePaneSession ? (
+                    remotePaneError ? (
+                      <div className="grid h-full place-items-center p-6 text-center text-sm text-muted-foreground" data-testid="remote-place-unreachable">
+                        <div className="max-w-xs space-y-2">
+                          <p className="font-medium text-foreground">Can&apos;t reach {activeOnlineProject.name}</p>
+                          <p className="text-xs text-muted-foreground">{remotePaneError}</p>
+                          <button type="button" onClick={() => setRemotePaneRetry(n => n + 1)} className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted">Try again</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="grid h-full place-items-center text-sm text-muted-foreground"><span className="inline-flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" />Opening {activeOnlineProject.name}…</span></div>
+                    )
+                  ) : paneProject && (projectReady || tabId || isWorkSessionRun(paneProject)) ? (
                     <><span hidden data-ui-view-mounted /><WorkWorkspacePane
-                        key={`${selected.id}:${workspaceViewRefresh}`}
-                        workspacePath={selected.workspacePath}
-                        filesPath={selected.filesPath}
-                        filesName={selected.filesName}
-                        projectId={selected.id}
-                        projectTitle={selected.title}
+                        key={`${paneProject.id}:${workspaceViewRefresh}`}
+                        workspacePath={paneProject.workspacePath}
+                        filesPath={paneProject.filesPath}
+                        filesName={paneProject.filesName}
+                        projectId={paneProject.id}
+                        projectTitle={paneProject.title}
                         tabId={tabId ?? ''}
                         onOpenChat={handleOpenChat}
                         view={workspaceView}
                         onViewChange={selectWorkspaceView}
                         onAccessPageChange={setAccessPageOpen}
                         enabledPanels={workspacePanels}
-                        shared={sharedWorkspaceOwner}
+                        shared={paneProject.id === selected.id ? sharedWorkspaceOwner : (paneProject.shared && !paneProject.shared.canBuild ? { ownerId: paneProject.shared.ownerId, ownerUsername: paneProject.shared.ownerUsername } : undefined)}
                         showShell={showShell}
-                        projectLLMConfig={selected.llmConfig}
-                        selectedGlobalSecrets={selected.selectedGlobalSecrets}
-                        nativeAgentTools={!!selected.nativeAgentTools}
+                        hideMacOnly={Boolean(activeOnlineProject)}
+                        projectLLMConfig={paneProject.llmConfig}
+                        selectedGlobalSecrets={paneProject.selectedGlobalSecrets}
+                        nativeAgentTools={!!paneProject.nativeAgentTools}
                         onNativeAgentToolsChange={changeNativeAgentTools}
                         developerTools={product.profileId === 'work' ? developerTools : undefined}
                         onDeveloperToolsChange={product.profileId === 'work' ? changeDeveloperTools : undefined}
