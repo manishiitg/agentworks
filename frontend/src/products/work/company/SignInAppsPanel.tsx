@@ -10,12 +10,13 @@ import { errorText, parseGoogleClientFile } from './signInApps'
 /** One provider's sign-in app as GET /api/admin/mcp-apps lists it (never the secret). */
 export type SignInApp = { key: string; label?: string; configured: boolean; client_id?: string; updated_at?: string; set_during_deploy?: boolean; scopes?: string[] }
 type Setup = { apps: SignInApp[]; redirect_uri: string }
-type Key = 'google' | 'slack'
+type Key = 'google' | 'slack' | 'github'
 
-const LABELS: Record<Key, string> = { google: 'Google', slack: 'Slack' }
+const LABELS: Record<Key, string> = { google: 'Google', slack: 'Slack', github: 'GitHub' }
 const USES: Record<Key, string> = {
   google: 'Used when people connect Gmail, Drive, Calendar, Docs, Sheets or Slides',
   slack: 'Used when people connect their own Slack',
+  github: 'Used when people connect their own GitHub for Git work, issues and pull requests',
 }
 
 function savedLine(app: SignInApp): string {
@@ -68,15 +69,16 @@ export function SignInAppsPanel({ embedded = false }: { embedded?: boolean } = {
     <p className="mb-4 mt-1 text-sm text-muted-foreground">{none ? 'Set these up once. Then everyone connects their own Gmail and Slack with one click, with no files to upload.' : 'Everyone connects their own account through these apps. Each person signs in as themselves; the agent never sees passwords.'}</p>
     {loadError && <p role="alert" className="mb-4 text-xs text-destructive">{loadError} <button type="button" className="underline" onClick={() => void load()}>Try again</button></p>}
     {!setup && !loadError && <p role="status" className="text-sm text-muted-foreground">Loading…</p>}
-    {setup && (['google', 'slack'] as Key[]).map(key => {
+    {setup && (['google', 'slack', 'github'] as Key[]).map(key => {
       const item = app(key)
       return <AppRow key={key} appKey={key} app={item} open={open === key} onOpen={() => { setNotice(''); setOpen(key) }}
         onRemove={() => setRemoving(key)}>
         {key === 'google' ? <GoogleForm app={item} redirectURI={setup.redirect_uri} onSaved={() => saved('google')} onCancel={() => setOpen(null)}/>
-          : <SlackForm app={item} redirectURI={setup.redirect_uri} onSaved={() => saved('slack')} onCancel={() => setOpen(null)}/>}
+          : key === 'slack' ? <SlackForm app={item} redirectURI={setup.redirect_uri} onSaved={() => saved('slack')} onCancel={() => setOpen(null)}/>
+            : <GitHubForm app={item} redirectURI={setup.redirect_uri} onSaved={() => saved('github')} onCancel={() => setOpen(null)}/>}
       </AppRow>
     })}
-    {setup && <p className="mt-4 text-xs text-muted-foreground">People connect in <b>Settings › Apps</b>. Only administrators see this tab. Also from chat: ask an agent to set up the Google or Slack sign-in app.</p>}
+    {setup && <p className="mt-4 text-xs text-muted-foreground">People connect in <b>Settings › Apps</b>. Only administrators see this tab. Each one set up here also shows in every project’s company apps. Also from chat: ask an agent to set up the Google, Slack or GitHub sign-in app.</p>}
     <ConfirmationDialog isOpen={removing !== null} onClose={() => setRemoving(null)} onConfirm={() => void remove()} isLoading={removeBusy} loadingText="Removing…"
       title={`Remove the ${removing ? LABELS[removing] : ''} app?`} confirmText="Remove"
       message={`Nobody can connect ${removing ? LABELS[removing] : ''} until an app is set up again. Accounts already connected may need to sign in again.`}/>
@@ -189,5 +191,31 @@ function SlackForm({ app, redirectURI, onSaved, onCancel }: { app?: SignInApp; r
     <SecretField label="Client secret" value={secret} onChange={setSecret} disabled={busy} placeholder={app?.configured ? 'Saved · enter a new secret to change it' : 'From App Credentials'}/>
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     <div className="flex flex-wrap items-center gap-3"><Button type="submit" size="sm" disabled={!canSave}>{busy ? 'Saving…' : 'Save Slack app'}</Button><Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button></div>
+  </form>
+}
+
+function GitHubForm({ app, redirectURI, onSaved, onCancel }: { app?: SignInApp; redirectURI: string; onSaved: () => Promise<void>; onCancel: () => void }) {
+  const [clientID, setClientID] = useState(app?.client_id || '')
+  const [secret, setSecret] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const canSave = !busy && !!clientID.trim() && !!secret.trim()
+  const save = async () => {
+    if (!canSave) return
+    setBusy(true); setError('')
+    try { await api.put('/api/admin/mcp-apps/github', { client_id: clientID.trim(), client_secret: secret.trim() }); setSecret(''); await onSaved() }
+    catch (cause) { setError(errorText(cause, 'Could not save the GitHub app.')) }
+    finally { setBusy(false) }
+  }
+  return <form aria-label="GitHub sign-in app" className="space-y-4 text-sm" onSubmit={event => { event.preventDefault(); void save() }}>
+    <ol className="list-decimal space-y-3 pl-5 text-xs leading-5">
+      <li>In your GitHub organization, open <b>Settings → Developer settings → OAuth Apps → New OAuth App</b>. <a href="https://github.com/settings/applications/new" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary">Open GitHub<ExternalLink aria-hidden="true" className="h-3 w-3"/></a> An app owned by the organization lets its own settings decide which repositories members reach.</li>
+      <li>Set <b>Authorization callback URL</b> to this address:<RedirectURL uri={redirectURI} label="GitHub"/></li>
+      <li>Create it, then <b>Generate a new client secret</b> and copy the Client ID and the secret.</li>
+    </ol>
+    <label className="block text-xs font-medium">Client ID<Input aria-label="GitHub client ID" value={clientID} disabled={busy} onChange={event => setClientID(event.target.value)} autoComplete="off"/></label>
+    <SecretField label="Client secret" value={secret} onChange={setSecret} disabled={busy} placeholder={app?.configured ? 'Saved · enter a new secret to change it' : 'From the OAuth App'}/>
+    {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
+    <div className="flex flex-wrap items-center gap-3"><Button type="submit" size="sm" disabled={!canSave}>{busy ? 'Saving…' : 'Save GitHub app'}</Button><Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button></div>
   </form>
 }

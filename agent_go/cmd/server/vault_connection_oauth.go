@@ -363,6 +363,15 @@ func (api *StreamingAPI) beginVaultConnectionOAuth(ctx context.Context, userID, 
 			}
 			log.Printf("[VAULT_SIGNIN] connection=%s app=%s sign-in finished after %s ok=%t detail=%q", id, name, time.Since(started).Round(time.Second), success, shown)
 			recordVaultSignInOutcome(id, started, success, shown)
+			// A project vault's app list is cached briefly (crewVaultContentsTTL); read it fresh now that the sign-in
+			// ended, or the project keeps showing "Sign in again" (RTS, 9 Dec: Notion signed in, still listed signed out).
+			if saved, err := vaultSavedConnection(context.Background(), id); err == nil && saved.VaultID != "" {
+				if project := crewProjectIDForVault(saved.VaultID); project != "" {
+					forgetCrewVaultContents(project)
+					log.Printf("[VAULT_SIGNIN] connection=%s project=%s event=project_vault_refreshed", id, project)
+				}
+			}
+			publishCrewPanelForPerson(userID)
 			livefeed.Default.PublishToUser(livefeed.VaultConnections, userID, "")
 			if sessionID == "" {
 				return

@@ -14,12 +14,14 @@ export type CompanyAppsStep = 'working' | 'signing_in'
  * which need the person and how many (to_connect). Read when the screen opens, after any change here, and when the
  * window comes back while a sign-in is open; never on a poll.
  */
-export function useCompanyApps(workspacePath: string, enabled = true) {
+export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetup?: (screen: string) => void) {
   const [data, setData] = useState<PersonCompanyApps | null>(null)
   const [pending, setPending] = useState<Record<string, CompanyAppsStep>>({})
   const [error, setError] = useState('')
   const [note, setNote] = useState('')
   const alive = useRef(true)
+  const openSetup = useRef(onOpenSetup)
+  openSetup.current = onOpenSetup
   const self = useRef({})
   // Tell the other copies (panel row, Connections) to read again; this one already shows the change.
   const announce = useCallback(() => window.dispatchEvent(new CustomEvent(COMPANY_APPS_CHANGED_EVENT, { detail: self.current })), [])
@@ -52,7 +54,11 @@ export function useCompanyApps(workspacePath: string, enabled = true) {
     const refresh = () => { if (document.visibilityState === 'visible') void load() }
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', refresh)
-    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh) }
+    // The sign-in can end in another app (the Mac's browser) without this window losing focus: check a few times while
+    // it is open, for at most three minutes.
+    const started = Date.now()
+    const timer = window.setInterval(() => { if (Date.now() - started > 180_000) window.clearInterval(timer); else refresh() }, 5_000)
+    return () => { window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh); window.clearInterval(timer) }
   }, [signingIn, load])
 
   const saveView = useCallback(async (change: CompanyAppsChange) => {
@@ -79,7 +85,9 @@ export function useCompanyApps(workspacePath: string, enabled = true) {
         setNote(`${app.name} sign-in opened in a new tab. Sign in, then come back here.`)
       } else {
         drop()
-        if (result.setup) setError(result.setup.message || `${app.name} needs its company app before you can connect.`)
+        // Google and Slack connect in their own setup screen in the project (the server says which).
+        if (result.open && openSetup.current) openSetup.current(result.open)
+        else if (result.setup) setError(result.setup.message || `${app.name} needs its company app before you can connect.`)
         else if (result.connected) setNote(`${app.name} connected and added to this project.`)
       }
       await load()

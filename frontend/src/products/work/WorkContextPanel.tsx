@@ -177,7 +177,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const macElsewhere = data?.mac_elsewhere === true
   // Company apps (#6340, owner's pick A + B): the panel lists the ones that need this person, the plug button counts them.
   const companyAppsOn = panelVisible && !macElsewhere && byId.has('mcp:connected')
-  const companyApps = useCompanyApps(workspacePath, companyAppsOn)
+  const companyApps = useCompanyApps(workspacePath, companyAppsOn, screen => { const item = byId.get(screen); if (item) open(item); else showMenu('integrations') })
   const companyToConnect = companyAppsOn ? companyApps.data?.to_connect ?? 0 : 0
   const hasChangesRow = Boolean(!macElsewhere && reviewSessionId && allowed('files'))
   const moreOrder: Array<{ id: string; label?: string; detail?: string; skip?: boolean }> = [

@@ -107,7 +107,7 @@ function CompanyAppRow({ app, open, redirectURI, busy, onOpen, onCancel, onRemov
 }) {
   const needsSetup = app.needs_company_app && !app.ready
   const canSetUp = app.needs_company_app && !!app.app_key
-  const line = !app.in_catalog ? 'No longer in this server’s catalog; people can’t connect it.'
+  const line = !app.in_catalog ? 'People can’t connect it on this server: its catalog entry has no sign-in. Fix the entry, or remove it here.'
     : !app.needs_company_app ? 'People sign in with their own account. Nothing to set up.'
       : needsSetup ? 'Needs a company app before people can connect.' : 'Company app set · people sign in with their own account.'
   return <div data-testid={`company-app-${app.name}`} className={`mb-2.5 rounded-lg border bg-card ${open ? 'border-primary' : 'border-border'}`}>

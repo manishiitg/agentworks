@@ -7,10 +7,10 @@ export type AdminCompanyApps = { apps: AdminCompanyApp[]; catalog: AdminCatalogA
 
 /** One company app as the signed-in person sees it in a project. The server decides the state. */
 export type CompanyAppState = 'connected' | 'use_here' | 'sign_in_again' | 'connect' | 'waiting_for_admin'
-export type PersonCompanyApp = { name: string; state: CompanyAppState; connection_id?: string; hidden?: boolean; needs_you?: boolean }
+export type PersonCompanyApp = { name: string; state: CompanyAppState; connection_id?: string; hidden?: boolean; needs_you?: boolean; opens?: string }
 /** to_connect: apps that need one click from the person (the plug button's dot); panel_hidden: they hid the panel row. */
 export type PersonCompanyApps = { apps: PersonCompanyApp[]; collapsed: boolean; panel_hidden?: boolean; to_connect?: number }
-export type CompanyAppConnectResult = { name: string; connected?: boolean; auth_url?: string; connection_id?: string; message?: string; setup?: { message?: string; redirect_uri?: string } }
+export type CompanyAppConnectResult = { name: string; connected?: boolean; open?: string; auth_url?: string; connection_id?: string; message?: string; setup?: { message?: string; redirect_uri?: string } }
 
 export const companyAppsApi = {
   adminList: async (): Promise<AdminCompanyApps> => (await api.get<AdminCompanyApps>('/api/admin/company-apps')).data,
