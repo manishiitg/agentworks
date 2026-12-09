@@ -274,10 +274,6 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		on := defaultWorker
 		change.Worker = &on
 	}
-	if reviewReq == nil && source.Identity.ClaudeTerminal && query.Provider == "claude-code" {
-		terminal := true
-		change.ClaudeTerminal = &terminal
-	}
 	if _, err := defaultProductConversationRegistryStore().setChatContextOptions(r.Context(), user, destSlot.profile.ID, key, change, user); err != nil {
 		externalFailure(w, err)
 		return

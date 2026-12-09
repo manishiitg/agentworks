@@ -474,9 +474,6 @@
         "can_new_chat": {
           "type": "boolean"
         },
-        "claude_terminal": {
-          "$ref": "#/$defs/ChatContextSwitch"
-        },
         "compact_early": {
           "$ref": "#/$defs/ChatContextSwitch"
         },

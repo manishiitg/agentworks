@@ -1185,15 +1185,11 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 	// owner's secrets (4 Nov) but none of the owner-only tools (owner, 3 Nov, decisions log).
 	if ask != nil && ask.Sender != "" {
 		query.SharedAgentSender = ask.Sender
-		own.ClaudeTerminal = false // another person's turn runs in the chat view, never a terminal on the owner's screen
 	}
-	// Claude Code runs as the chat chose: the native terminal or the chat view. A Claude already running on the
-	// other transport (the choice changed from inside a reply) is relaunched by this turn; the conversation resumes.
+	// Claude Code runs in the chat view. A Claude still running in a terminal from before is relaunched by this
+	// turn; the conversation resumes.
 	if strings.EqualFold(strings.TrimSpace(query.Provider), string(llmproviders.ProviderClaudeCode)) {
 		query.ClaudeCodeTransport = llmproviders.ClaudeCodeTransportSDK
-		if own.ClaudeTerminal {
-			query.ClaudeCodeTransport = llmproviders.ClaudeCodeTransportTmux
-		}
 		if running := liveCodingProviderTransport(conversation.SessionID); running != "" && running != query.ClaudeCodeTransport {
 			query.RestartCodingCLI = true
 		}

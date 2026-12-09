@@ -217,7 +217,6 @@ export interface ChatContextView {
   access?: ChatAccessView;
   can_compact: boolean;
   can_new_chat: boolean;
-  claude_terminal?: ChatContextSwitch;
   compact_early?: ChatContextSwitch;
   compact_early_hint?: string;
   cost?: ChatContextCost;

@@ -170,9 +170,6 @@ type ProductAgentIdentity struct {
 	Engine          string `json:"engine,omitempty"`
 	ModelID         string `json:"model_id,omitempty"`
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	// ClaudeTerminal runs this chat's Claude Code as the native terminal (tmux, driven by the AgentWorks mod)
-	// instead of the chat view (Agent SDK). The person's choice per chat (owner, 2026-11-01, PLAT-872-96).
-	ClaudeTerminal bool `json:"claude_terminal,omitempty"`
 	// AccessMode is what this chat's coding agent can reach and who approves its actions: "" (This project),
 	// auto_review or full_access (chat_access_mode.go). The person's choice per chat (#3885).
 	AccessMode string `json:"access_mode,omitempty"`
@@ -403,7 +400,6 @@ func (store productConversationRegistryStore) setAgentModel(ctx context.Context,
 // setChatContextOptions saves a chat's own switches (the Claude terminal) and logs the change with its actor.
 // chatContextChange is the switches a chat's context options change; nil keeps one.
 type chatContextChange struct {
-	ClaudeTerminal *bool
 	AccessMode     *string
 	ReplyStyle     *string
 	NextSteps      *string
@@ -433,9 +429,6 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 		document.Agents = map[string]ProductAgentIdentity{}
 	}
 	identity := document.Agents[entryKey]
-	if change.ClaudeTerminal != nil {
-		identity.ClaudeTerminal = *change.ClaudeTerminal
-	}
 	if change.AccessMode != nil {
 		identity.AccessMode = strings.TrimSpace(*change.AccessMode)
 	}
@@ -475,7 +468,7 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 	if err := store.writeDocument(ctx, path, document); err != nil {
 		return ProductAgentIdentity{}, err
 	}
-	log.Printf("[CHAT_CONTEXT] %s set chat %s claude_terminal=%t access_mode=%q reply_style=%q next_steps=%q unrelated_task=%q forked_from=%s worker=%t on_question=%q", identity.UpdatedBy, entryKey, identity.ClaudeTerminal, identity.AccessMode, identity.ReplyStyle, identity.NextSteps, identity.UnrelatedTask, identity.ForkedFrom, identity.workerOn(), identity.WorkerOnQuestion)
+	log.Printf("[CHAT_CONTEXT] %s set chat %s access_mode=%q reply_style=%q next_steps=%q unrelated_task=%q forked_from=%s worker=%t on_question=%q", identity.UpdatedBy, entryKey, identity.AccessMode, identity.ReplyStyle, identity.NextSteps, identity.UnrelatedTask, identity.ForkedFrom, identity.workerOn(), identity.WorkerOnQuestion)
 	return identity, nil
 }
 
@@ -1619,7 +1612,6 @@ func (store productConversationRegistryStore) writeDocument(ctx context.Context,
 func (m productProjectManifest) displayTitle() string {
 	return strings.TrimSpace(m.Title)
 }
-
 
 // purpose is a product project's one-line description for people and prompts. A Crew has none (owner, 25 Nov, #4046:
 // a project has a name; each agent, Main included, keeps its own purpose); an old description in its product.json is

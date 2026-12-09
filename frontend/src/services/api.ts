@@ -1350,7 +1350,7 @@ export const agentApi = {
   },
 
   /** Changes this chat's context switches or runs compact/fresh; answers with the new view and a message to show. */
-  setChatContext: async (body: { session_id: string; idle_compaction?: boolean; compact_early?: boolean; claude_terminal?: boolean; access_mode?: ChatAccessMode; action?: 'compact' | 'switch_after_reply' | 'cancel_switch' | 'switch_and_continue'; switch?: { project_id: string; engine: string; model_id?: string; reasoning_effort?: string; connection_id?: string; label?: string; compact?: boolean; reason?: 'model_capacity' } }): Promise<ChatContextResponse> => {
+  setChatContext: async (body: { session_id: string; idle_compaction?: boolean; compact_early?: boolean; access_mode?: ChatAccessMode; action?: 'compact' | 'switch_after_reply' | 'cancel_switch' | 'switch_and_continue'; switch?: { project_id: string; engine: string; model_id?: string; reasoning_effort?: string; connection_id?: string; label?: string; compact?: boolean; reason?: 'model_capacity' } }): Promise<ChatContextResponse> => {
     const response = await api.post<ChatContextResponse>('/api/chat-context', body)
     return response.data
   },

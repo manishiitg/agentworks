@@ -79,8 +79,6 @@ type chatContextView struct {
 	LimitsNote string `json:"limits_note,omitempty"`
 	// A switch is present only when this chat's model and provider offer it.
 	IdleCompaction *chatContextSwitch `json:"idle_compaction,omitempty"`
-	// ClaudeTerminal: on runs Claude Code as the native terminal, off as the chat view. Claude chats only.
-	ClaudeTerminal *chatContextSwitch `json:"claude_terminal,omitempty"`
 	// Access is the chat's access mode menu (chat_access_mode.go); absent for a chat no coding app runs.
 	Access *chatAccessView `json:"access,omitempty"`
 	// Replies is the chat's reply style and summary card (chat_reply_style.go); absent where Access is.
@@ -532,9 +530,6 @@ func (api *StreamingAPI) chatContextViewFor(ctx context.Context, owner string, t
 		view.CompactEarly = &chatContextSwitch{On: pref.compactEarly()}
 		view.CompactEarlyHint = compactEarlyHint()
 	}
-	if strings.EqualFold(strings.TrimSpace(subject.provider), string(llmproviders.ProviderClaudeCode)) {
-		view.ClaudeTerminal = &chatContextSwitch{On: tab.Identity.ClaudeTerminal}
-	}
 	if isCodingAgentProvider(subject.provider, subject.model) && productChatTab(tab) {
 		view.Access = chatAccessViewFor(tab.Identity.AccessMode, subject.provider, cliPersonalMac())
 		view.Replies = chatRepliesViewFor(chatRepliesFor(ctx, owner, tab.Identity))
@@ -618,34 +613,6 @@ func (api *StreamingAPI) compactChatNow(owner string, tab chatContextTab, afterT
 	return http.StatusAccepted, "Compacting this chat now."
 }
 
-// startClaudeTerminalNow starts the chat's Claude Code terminal at once when the person turns it on: the same
-// internal turn as "Compact now", built as for the next message, which starts Claude in the terminal instead of
-// compacting. A chat with no message since the server started has no turn to build from; its terminal starts
-// with the next message, as before.
-// It reports needsStarter when the chat has no turn to start the terminal from (the screen then sends a short
-// message for the person); never for someone else's chat or one that is busy.
-func (api *StreamingAPI) startClaudeTerminalNow(owner string, tab chatContextTab) (message string, needsStarter bool) {
-	sessionID := tab.Record.SessionID
-	chat, _, refusal := chatCompactRefusal(sessionID)
-	if refusal != "" || chat.lastPerson.IsZero() {
-		log.Printf("[CLAUDE_TERMINAL] session=%s owner=%s action=start result=deferred reason=%q", sessionID, owner, "no message to start from since the server started; the next message starts it")
-		// Only a chat with no conversation to start from gets the starter; a busy chat's next message starts it.
-		return "The terminal starts with your next message.", chat.lastPerson.IsZero() || (!chat.hasHandle && !chat.lastTurnEnd.Before(chat.lastPerson))
-	}
-	runAs := api.idleCompactOwner(sessionID, chat.personUser)
-	if runAs != strings.TrimSpace(owner) {
-		return "The terminal starts with the next message.", false
-	}
-	run := newIdleCompactRun()
-	run.manual, run.startTerminal = true, true
-	if !idleCompacts.start(sessionID, run, math.MaxInt, time.Now()) {
-		return "The terminal starts with your next message.", false
-	}
-	log.Printf("[CLAUDE_TERMINAL] session=%s owner=%s action=start reason=switched_on", sessionID, owner)
-	go api.runIdleCompaction(sessionID, runAs, chat, 0, 0, run)
-	return "Starting Claude Code in the terminal.", false
-}
-
 // compactEarlyTokens is the conversation size at which "Compact at 400K" compacts a chat after a reply. A busy chat
 // otherwise grew until the CLI's own limit (about 1M for Claude) and re-read all of it on every step: one turn,
 // 43 steps at 290-390K each, 14.8M input tokens (4 Nov).
@@ -725,7 +692,6 @@ type chatContextRequest struct {
 	SessionID      string `json:"session_id"`
 	IdleCompaction *bool  `json:"idle_compaction,omitempty"`
 	CompactEarly   *bool  `json:"compact_early,omitempty"`
-	ClaudeTerminal *bool  `json:"claude_terminal,omitempty"`
 	// AccessMode: project, auto_review or full_access (chat_access_mode.go).
 	AccessMode *string `json:"access_mode,omitempty"`
 	// ReplyStyle and NextSteps: chat_reply_style.go.
@@ -761,25 +727,11 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 	if !found {
 		return http.StatusNotFound, map[string]any{"error": "Only this chat's owner can change its context options."}
 	}
-	runtimeChanged := input.ClaudeTerminal != nil && *input.ClaudeTerminal != tab.Identity.ClaudeTerminal
-	if runtimeChanged {
-		// The running Claude keeps its transport until it is relaunched; switch between turns only.
-		if busy := api.chatContextBusy(owner, tab.Record.SessionID); busy != "" && !afterTurn {
-			return http.StatusConflict, map[string]any{"error": busy}
-		}
-	}
 	if input.IdleCompaction != nil || input.CompactEarly != nil {
 		// The person's own setting, for all their chats in every Crew.
 		if _, err := saveCompactionPreferences(ctx, owner, input.IdleCompaction, input.CompactEarly); err != nil {
 			return http.StatusServiceUnavailable, map[string]any{"error": "Could not save your compaction setting. Try again."}
 		}
-	}
-	if input.ClaudeTerminal != nil {
-		identity, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, owner, tab.ProfileID, tab.Record.ConversationKey, chatContextChange{ClaudeTerminal: input.ClaudeTerminal}, owner)
-		if err != nil {
-			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
-		}
-		tab.Identity = identity
 	}
 	if input.AccessMode != nil {
 		changed, err := setChatAccessMode(ctx, owner, tab, *input.AccessMode, input.fromTool)
@@ -830,25 +782,7 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
 		}
 	}
-	if runtimeChanged && !afterTurn {
-		// The next message launches Claude on the chosen transport and resumes the same conversation; a change
-		// made from inside a reply is relaunched by that next message (prepareProductConversationTurn).
-		retireProductCodingCLI(tab.Record.SessionID, "claude runtime changed")
-		// The old pane belongs to the other transport: hide it so the terminal view says it starts with the
-		// next message instead of showing a closed pane as this chat's terminal. A new pane shows again.
-		api.hideMainTerminals(tab.Record.SessionID)
-	}
 	status, message, starter := http.StatusOK, "", ""
-	if runtimeChanged && !afterTurn && tab.Identity.ClaudeTerminal {
-		var needsStarter bool
-		message, needsStarter = api.startClaudeTerminalNow(owner, tab)
-		if needsStarter {
-			// Nothing to start the terminal from yet (a new chat, or none since the server started): the
-			// screen sends this short message for the person, and that turn opens Claude in the terminal.
-			starter = claudeTerminalStarterMessage
-			message = ""
-		}
-	}
 	switch strings.TrimSpace(input.Action) {
 	case "":
 	case "compact":
@@ -886,10 +820,6 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 	return status, out
 }
 
-// claudeTerminalStarterMessage is sent for the person when they switch the terminal on and it has no turn to
-// start from, so the terminal opens at once instead of waiting for a message.
-const claudeTerminalStarterMessage = "Hi"
-
 // handleChatContext reads (GET ?session_id=) or changes (POST) the context options of the caller's own chat.
 func (api *StreamingAPI) handleChatContext(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodOptions {
@@ -923,7 +853,7 @@ func (api *StreamingAPI) handleChatContext(w http.ResponseWriter, r *http.Reques
 	writeAgentProfileJSON(w, status, out)
 }
 
-// chatContextArgs reads the switches of a models/sessions tool call (idle_compaction, claude_terminal): a
+// chatContextArgs reads the switches of a models/sessions tool call (idle_compaction, compact_early, ...): a
 // boolean, or "true"/"false" text from callers that pass every argument as a string.
 func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 	out := chatContextRequest{fromTool: true}
@@ -978,7 +908,7 @@ func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 		}
 		out.WorkerForwardMinutes = &minutes
 	}
-	for name, target := range map[string]**bool{"idle_compaction": &out.IdleCompaction, "compact_early": &out.CompactEarly, "claude_terminal": &out.ClaudeTerminal, "next_steps": &out.NextSteps, "goal_plan": &out.GoalPlan, "track_steps": &out.TrackSteps, "worker": &out.Worker} {
+	for name, target := range map[string]**bool{"idle_compaction": &out.IdleCompaction, "compact_early": &out.CompactEarly, "next_steps": &out.NextSteps, "goal_plan": &out.GoalPlan, "track_steps": &out.TrackSteps, "worker": &out.Worker} {
 		value, exists := args[name]
 		if !exists || value == nil {
 			continue
@@ -1003,7 +933,7 @@ func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 }
 
 func (r chatContextRequest) changesSwitch() bool {
-	return r.IdleCompaction != nil || r.CompactEarly != nil || r.ClaudeTerminal != nil || r.AccessMode != nil || r.ReplyStyle != nil || r.NextSteps != nil || r.UnrelatedTask != nil || r.GoalPlan != nil || r.TrackSteps != nil || r.MessageLimit != nil || r.Worker != nil || r.WorkerForwardMinutes != nil
+	return r.IdleCompaction != nil || r.CompactEarly != nil || r.AccessMode != nil || r.ReplyStyle != nil || r.NextSteps != nil || r.UnrelatedTask != nil || r.GoalPlan != nil || r.TrackSteps != nil || r.MessageLimit != nil || r.Worker != nil || r.WorkerForwardMinutes != nil
 }
 
 // externalChatContext answers an MCP call that changes one of the caller's chats, with the same checks as the screen.
@@ -1016,19 +946,6 @@ func (api *StreamingAPI) externalChatContext(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	externalJSON(w, out)
-}
-
-// hideMainTerminals hides the chat's main-agent panes from the terminal view (presentation only; the
-// terminal store shows a pane again when it has new activity).
-func (api *StreamingAPI) hideMainTerminals(sessionID string) {
-	if api.terminalStore == nil {
-		return
-	}
-	for _, snapshot := range api.terminalStore.List(sessionID) {
-		if terminalSnapshotIsMainAgent(snapshot) {
-			api.terminalStore.Dismiss(snapshot.TerminalID)
-		}
-	}
 }
 
 // compactEarlyClaudeWindow is Claude Code's own auto-compact window for a chat with "Compact at 400K" on. Claude then
