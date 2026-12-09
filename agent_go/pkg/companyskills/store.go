@@ -627,21 +627,35 @@ func (s *Store) DeleteFor(actor Actor, slug string) error {
 	return nil
 }
 
-// ImportFromBrainSkillsDir performs a non-destructive one-time copy of any SKILL.md packages found
-// under <brainLiveDir>/Skills/* into the standalone store when that slug is not already present.
+// ImportFromBrainSkillsDir performs a non-destructive one-time copy of any SKILL.md packages
+// or standalone skill .md files found under <brainLiveDir>/Skills/* or
+// <brainLiveDir>/<folder>/Skills/* (case-insensitive Skills/skills) into the standalone store
+// when that slug is not already present.
 func (s *Store) ImportFromBrainSkillsDir(brainLiveDir string) (int, error) {
 	if strings.TrimSpace(brainLiveDir) == "" {
 		return 0, nil
 	}
-	skillsDir := ""
-	for _, candidate := range []string{"Skills", "skills"} {
-		p := filepath.Join(brainLiveDir, candidate)
-		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
-			skillsDir = p
-			break
+	var skillsDirs []string
+	seenDirs := map[string]bool{}
+	addSkillsDir := func(parent string) {
+		for _, candidate := range []string{"Skills", "skills"} {
+			p := filepath.Join(parent, candidate)
+			if fi, err := os.Stat(p); err == nil && fi.IsDir() && !seenDirs[p] {
+				seenDirs[p] = true
+				skillsDirs = append(skillsDirs, p)
+			}
 		}
 	}
-	if skillsDir == "" {
+	addSkillsDir(brainLiveDir)
+	if topEntries, err := os.ReadDir(brainLiveDir); err == nil {
+		for _, te := range topEntries {
+			if !te.IsDir() || strings.HasPrefix(te.Name(), ".") || strings.EqualFold(te.Name(), "skills") {
+				continue
+			}
+			addSkillsDir(filepath.Join(brainLiveDir, te.Name()))
+		}
+	}
+	if len(skillsDirs) == 0 {
 		return 0, nil
 	}
 
@@ -652,85 +666,114 @@ func (s *Store) ImportFromBrainSkillsDir(brainLiveDir string) (int, error) {
 	defer unlock()
 
 	m := s.reconcileManifestLocked()
-	entries, err := os.ReadDir(skillsDir)
-	if err != nil {
-		return 0, err
-	}
 	imported := 0
-	for _, entry := range entries {
-		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+	for _, skillsDir := range skillsDirs {
+		entries, err := os.ReadDir(skillsDir)
+		if err != nil {
 			continue
 		}
-		srcDir := filepath.Join(skillsDir, entry.Name())
-		if _, err := os.Stat(filepath.Join(srcDir, SkillFile)); err != nil {
-			continue
-		}
-		slug := NormalizeSlug(entry.Name())
-		if !slugPattern.MatchString(slug) {
-			continue
-		}
-		if _, exists := m.Skills[slug]; exists {
-			continue
-		}
-		files := map[string][]byte{}
-		var relPaths []string
-		walkErr := filepath.WalkDir(srcDir, func(p string, d fs.DirEntry, e error) error {
-			if e != nil || d.Type()&os.ModeSymlink != 0 {
-				return nil
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), ".") || entry.Type()&os.ModeSymlink != 0 {
+				continue
 			}
-			rel, err := filepath.Rel(srcDir, p)
-			if err != nil || rel == "." {
-				return nil
-			}
-			rel = filepath.ToSlash(rel)
-			for _, seg := range strings.Split(rel, "/") {
-				if strings.HasPrefix(seg, ".") {
-					if d.IsDir() {
-						return filepath.SkipDir
-					}
-					return nil
+			files := map[string][]byte{}
+			var relPaths []string
+			var slug string
+
+			if entry.IsDir() {
+				srcDir := filepath.Join(skillsDir, entry.Name())
+				if _, err := os.Stat(filepath.Join(srcDir, SkillFile)); err != nil {
+					continue
 				}
+				slug = NormalizeSlug(entry.Name())
+				if !slugPattern.MatchString(slug) {
+					continue
+				}
+				if _, exists := m.Skills[slug]; exists {
+					continue
+				}
+				walkErr := filepath.WalkDir(srcDir, func(p string, d fs.DirEntry, e error) error {
+					if e != nil || d.Type()&os.ModeSymlink != 0 {
+						return nil
+					}
+					rel, err := filepath.Rel(srcDir, p)
+					if err != nil || rel == "." {
+						return nil
+					}
+					rel = filepath.ToSlash(rel)
+					for _, seg := range strings.Split(rel, "/") {
+						if strings.HasPrefix(seg, ".") {
+							if d.IsDir() {
+								return filepath.SkipDir
+							}
+							return nil
+						}
+					}
+					if d.IsDir() {
+						return nil
+					}
+					if executableExtension(d.Name()) {
+						return nil
+					}
+					data, err := os.ReadFile(p)
+					if err != nil || len(data) > MaxBinaryFileBytes || (!isText(data) && isExecutable(data)) {
+						return nil
+					}
+					files[rel] = data
+					relPaths = append(relPaths, rel)
+					return nil
+				})
+				if walkErr != nil || len(files) == 0 || files[SkillFile] == nil {
+					continue
+				}
+			} else if strings.HasSuffix(strings.ToLower(entry.Name()), ".md") {
+				lower := strings.ToLower(entry.Name())
+				if lower == "readme.md" || lower == "index.md" {
+					continue
+				}
+				stem := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+				slug = NormalizeSlug(stem)
+				if !slugPattern.MatchString(slug) {
+					continue
+				}
+				if _, exists := m.Skills[slug]; exists {
+					continue
+				}
+				data, err := os.ReadFile(filepath.Join(skillsDir, entry.Name()))
+				if err != nil || len(data) == 0 || len(data) > MaxTextFileBytes || !isText(data) {
+					continue
+				}
+				files[SkillFile] = data
+				relPaths = []string{SkillFile}
+			} else {
+				continue
 			}
-			if d.IsDir() {
-				return nil
+
+			if err := s.writePackageAtomicLocked(slug, files); err != nil {
+				continue
 			}
-			if executableExtension(d.Name()) {
-				return nil
+			fmName, fmDesc := ParseSkillFrontmatter(string(files[SkillFile]))
+			if fmName == "" {
+				fmName = slug
 			}
-			data, err := os.ReadFile(p)
-			if err != nil || len(data) > MaxBinaryFileBytes || (!isText(data) && isExecutable(data)) {
-				return nil
+			m.Skills[slug] = SkillSummary{
+				Slug:            slug,
+				Name:            fmName,
+				Description:     fmDesc,
+				Version:         computePackageVersion(files),
+				HasScripts:      PathsHaveScripts(relPaths),
+				FileCount:       len(files),
+				PublishedBy:     "brain-import",
+				PublishedByName: "Brain import",
+				UpdatedAt:       time.Now().UTC().Format(time.RFC3339Nano),
+				UpdatedBy:       "brain-import",
+				UpdatedByName:   "Brain import",
+				Access:          AccessCompany,
 			}
-			files[rel] = data
-			relPaths = append(relPaths, rel)
-			return nil
-		})
-		if walkErr != nil || len(files) == 0 || files[SkillFile] == nil {
-			continue
+			imported++
+			relSource, _ := filepath.Rel(brainLiveDir, filepath.Join(skillsDir, entry.Name()))
+			log.Printf("[COMPANY_SKILLS] event=import_from_brain slug=%s source=%s files=%d has_scripts=%t", slug, filepath.ToSlash(relSource), len(files), m.Skills[slug].HasScripts)
 		}
-		if err := s.writePackageAtomicLocked(slug, files); err != nil {
-			continue
-		}
-		fmName, fmDesc := ParseSkillFrontmatter(string(files[SkillFile]))
-		if fmName == "" {
-			fmName = slug
-		}
-		m.Skills[slug] = SkillSummary{
-			Slug:            slug,
-			Name:            fmName,
-			Description:     fmDesc,
-			Version:         computePackageVersion(files),
-			HasScripts:      PathsHaveScripts(relPaths),
-			FileCount:       len(files),
-			PublishedBy:     "brain-import",
-			PublishedByName: "Brain import",
-			UpdatedAt:       time.Now().UTC().Format(time.RFC3339Nano),
-			UpdatedBy:       "brain-import",
-			UpdatedByName:   "Brain import",
-			Access:          AccessCompany,
-		}
-		imported++
-		log.Printf("[COMPANY_SKILLS] event=import_from_brain slug=%s files=%d has_scripts=%t", slug, len(files), m.Skills[slug].HasScripts)
 	}
 	if imported > 0 {
 		if err := s.writeManifestLocked(m); err != nil {

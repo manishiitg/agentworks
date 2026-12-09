@@ -453,6 +453,19 @@ func (s *Service) Call(ctx context.Context, p Principal, tool string, args map[s
 	}
 	var reqPath, hash string
 	if mutates {
+		autoReqID := ""
+		if p.requestTool != "" {
+			if strings.TrimSpace(stringArg(p.requestArguments, "request_id")) == "" {
+				autoReqID = "auto_" + uuid.NewString()
+				p.requestArguments = merge(p.requestArguments, map[string]any{"request_id": autoReqID})
+			}
+		}
+		if strings.TrimSpace(stringArg(args, "request_id")) == "" {
+			if autoReqID == "" {
+				autoReqID = "auto_" + uuid.NewString()
+			}
+			args = merge(args, map[string]any{"request_id": autoReqID})
+		}
 		reqPath, hash, err = s.requestPath(p, tool, args)
 		if err != nil {
 			return nil, err

@@ -91,15 +91,15 @@ func operationDefinitions() []ToolDefinition {
 	locator := map[string]any{"entry_id": str("Opaque entry ID (exclusive with path)."), "path": str("Organization-relative Markdown path (exclusive with entry_id).")}
 	defs := []ToolDefinition{
 		{"list_knowledgebase_folders", "List readable folders, including only required ancestor breadcrumbs.", obj(nil, map[string]any{"folder_path": str("Relative folder path; empty means root."), "depth": map[string]any{"type": "integer", "minimum": 0}, "cursor": str("Opaque cursor."), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}}), false},
-		{"create_knowledgebase_folder", "Create a child folder inheriting current grants.", obj([]string{"folder_path", "name", "request_id"}, map[string]any{"folder_path": str("Parent folder."), "name": str("Folder name."), "request_id": str("Idempotency key.")}), true},
+		{"create_knowledgebase_folder", "Create a child folder inheriting current grants.", obj([]string{"folder_path", "name"}, map[string]any{"folder_path": str("Parent folder."), "name": str("Folder name."), "request_id": str("Optional idempotency key.")}), true},
 		{"list_knowledgebase", "List readable knowledge-base entries and folders.", obj(nil, map[string]any{"folder_path": str("Relative folder path."), "depth": map[string]any{"type": "integer", "minimum": 0}, "glob": str("Optional filename glob."), "type": str("Optional skill, note, fact, or source filter."), "tag": str("Optional exact tag filter."), "cursor": str("Opaque cursor."), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}}), false},
-		{"read_knowledgebase", "Read a whole entry, a line range, or a Markdown heading section. A binary file (binary=true) is returned whole as content_base64.", obj(nil, merge(locator, map[string]any{"start_line": map[string]any{"type": "integer", "minimum": 1}, "end_line": map[string]any{"type": "integer", "minimum": 1}, "section": map[string]any{"type": "object"}})), false},
+		{"read_knowledgebase", "Read a whole entry, a line range, or a Markdown heading section. A binary file (binary=true) is returned whole as content_base64.", obj(nil, merge(locator, map[string]any{"start_line": map[string]any{"type": "integer", "minimum": 1}, "end_line": map[string]any{"type": "integer", "minimum": 1}, "section": map[string]any{"oneOf": []any{str("Exact case-sensitive plain heading text."), map[string]any{"type": "object"}}}})), false},
 		{"search_knowledgebase", "Ranked full-text search (BM25 + backlinks) across readable text content, with optional literal substring mode (binary files are skipped).", obj([]string{"query"}, map[string]any{"query": str("Search query."), "mode": map[string]any{"type": "string", "enum": []any{"fts", "literal"}, "description": "Optional search mode: fts (default, BM25-ranked with backlink boost) or literal (exact case-insensitive substring)."}, "folder_path": str("Optional scope."), "type": str("Optional entry type."), "tag": str("Optional tag."), "cursor": str("Opaque cursor."), "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 100}}), false},
-		{"create_knowledgebase", "Create a live file: Markdown, any text, or a document/media file (image, PDF, PPTX, XLSX, ...) via content_base64. Programs are refused.", obj([]string{"folder_path", "filename", "type", "title", "request_id"}, map[string]any{"folder_path": str("Parent folder."), "filename": str("File name with any extension, for example notes.md, run.py, deck.pptx or logo.png (letters, digits, spaces, . _ - + ( ); no executables)."), "type": str("skill, note, fact, or source."), "title": str("Display title."), "content": str("Markdown content, max 10 MiB."), "description": str("Optional description."), "tags": map[string]any{"type": "array", "items": str("Tag.")}, "request_id": str("Idempotency key.")}), true},
-		{"update_knowledgebase", "Atomically patch or replace content and/or metadata with version checking.", obj([]string{"expected_version", "request_id"}, merge(locator, map[string]any{"expected_version": str("Opaque current version."), "diff": str("Unified diff, max 2 MiB."), "content": str("Replacement Markdown."), "metadata": map[string]any{"type": "object"}, "request_id": str("Idempotency key.")})), true},
-		{"delete_knowledgebase", "Delete an entry and return an opaque deletion token.", obj([]string{"expected_version", "request_id"}, merge(locator, map[string]any{"expected_version": str("Opaque current version."), "request_id": str("Idempotency key.")})), true},
-		{"move_knowledgebase", "Move or rename an entry, keeping its ID and history. Needs Editor on the source and the target folder.", obj([]string{"expected_version", "request_id"}, merge(locator, map[string]any{"expected_version": str("Opaque current version."), "to_folder_path": str("Target folder; omit to rename in place."), "new_filename": str("New file name; omit to keep the name."), "request_id": str("Idempotency key.")})), true},
-		{"restore_knowledgebase", "Restore an entry's content from an earlier commit (from changes or diff) as a new version.", obj([]string{"expected_version", "commit", "request_id"}, merge(locator, map[string]any{"expected_version": str("Opaque current version."), "commit": str("Commit to restore from (a head returned by changes)."), "request_id": str("Idempotency key.")})), true},
+		{"create_knowledgebase", "Create a live file: Markdown, any text, or a document/media file (image, PDF, PPTX, XLSX, ...) via content_base64. Pass either path (e.g. Shared/guide.md) or folder_path + filename. Programs and secrets are refused.", obj(nil, map[string]any{"path": str("Full relative file path, e.g. Shared/guide.md (alternative to folder_path + filename)."), "folder_path": str("Parent folder (used with filename)."), "filename": str("File name with any extension, for example notes.md, deck.pptx or logo.png (used with folder_path/folder_id)."), "type": str("Optional: note (default), fact, source, or skill."), "title": str("Optional display title (defaults to filename)."), "content": str("Markdown content, max 10 MiB."), "description": str("Optional description."), "tags": map[string]any{"type": "array", "items": str("Tag.")}, "request_id": str("Optional idempotency key.")}), true},
+		{"update_knowledgebase", "Atomically edit (old_string + new_string, or diff), replace content, and/or update metadata with version checking. Prefer old_string + new_string for targeted edits.", obj([]string{"expected_version"}, merge(locator, map[string]any{"expected_version": str("Opaque current version from read."), "old_string": str("Exact text to replace (use with new_string; preferred over diff)."), "new_string": str("Replacement text for old_string."), "replace_all": map[string]any{"type": "boolean", "description": "When true with old_string/new_string, replace every occurrence (default false)."}, "diff": str("Unified diff, max 2 MiB (hunk counts are normalized automatically)."), "content": str("Replacement UTF-8 text."), "metadata": map[string]any{"type": "object"}, "request_id": str("Optional idempotency key.")})), true},
+		{"delete_knowledgebase", "Delete an entry and return an opaque deletion token.", obj([]string{"expected_version"}, merge(locator, map[string]any{"expected_version": str("Opaque current version."), "request_id": str("Optional idempotency key.")})), true},
+		{"move_knowledgebase", "Move or rename an entry, keeping its ID and history. Needs Editor on the source and the target folder.", obj([]string{"expected_version"}, merge(locator, map[string]any{"expected_version": str("Opaque current version."), "to_folder_path": str("Target folder; omit to rename in place."), "new_filename": str("New file name; omit to keep the name."), "request_id": str("Optional idempotency key.")})), true},
+		{"restore_knowledgebase", "Restore an entry's content from an earlier commit (from changes or diff) as a new version.", obj([]string{"expected_version", "commit"}, merge(locator, map[string]any{"expected_version": str("Opaque current version."), "commit": str("Commit to restore from (a head returned by changes)."), "request_id": str("Optional idempotency key.")})), true},
 		{"get_knowledgebase_access", "Read effective access; Owners/admins may enumerate grants and identities.", obj(nil, map[string]any{"folder_path": str("Relative folder path.")}), false},
 		{"get_knowledgebase_backup_status", "Inspect backup state for readable content and deletions.", obj(nil, map[string]any{"folder_path": str("Optional folder scope.")}), false},
 		{"commit_knowledgebase", "Prepare an isolated Git snapshot containing only explicitly selected authorized changes.", obj([]string{"message", "request_id"}, map[string]any{"entries": map[string]any{"type": "array", "maxItems": 100, "items": obj([]string{"expected_version"}, merge(locator, map[string]any{"expected_version": str("Current opaque entry version.")}))}, "deletions": map[string]any{"type": "array", "maxItems": 100, "items": obj([]string{"deletion_id"}, map[string]any{"deletion_id": str("Opaque deletion token.")})}, "message": str("Commit message."), "request_id": str("Idempotency key.")}), true},
@@ -121,13 +121,20 @@ func operationDefinitions() []ToolDefinition {
 		}
 		switch defs[i].Name {
 		case "create_knowledgebase_folder":
-			schema["required"] = []any{"name", "request_id"}
+			schema["required"] = []any{"name"}
 			schema["oneOf"] = oneLocator("folder_id", "folder_path")
 		case "create_knowledgebase":
-			schema["required"] = []any{"filename", "type", "title", "request_id"}
+			schema["required"] = []any{}
 			props["content_base64"] = str("Base64 file bytes for any non-text file (image, PDF, PPTX, XLSX, ...), max 50 MiB. Exclusive with content.")
-			schema["allOf"] = []any{map[string]any{"not": map[string]any{"required": []any{"content", "content_base64"}}}, map[string]any{"anyOf": []any{map[string]any{"required": []any{"content"}}, map[string]any{"required": []any{"content_base64"}}}}}
-			schema["oneOf"] = oneLocator("folder_id", "folder_path")
+			schema["allOf"] = []any{
+				map[string]any{"not": map[string]any{"required": []any{"content", "content_base64"}}},
+				map[string]any{"anyOf": []any{map[string]any{"required": []any{"content"}}, map[string]any{"required": []any{"content_base64"}}}},
+				map[string]any{"oneOf": []any{
+					map[string]any{"required": []any{"path"}, "not": map[string]any{"anyOf": []any{map[string]any{"required": []any{"folder_path"}}, map[string]any{"required": []any{"folder_id"}}, map[string]any{"required": []any{"filename"}}}}},
+					map[string]any{"required": []any{"folder_path", "filename"}, "not": map[string]any{"anyOf": []any{map[string]any{"required": []any{"path"}}, map[string]any{"required": []any{"folder_id"}}}}},
+					map[string]any{"required": []any{"folder_id", "filename"}, "not": map[string]any{"anyOf": []any{map[string]any{"required": []any{"path"}}, map[string]any{"required": []any{"folder_path"}}}}},
+				}},
+			}
 			props["type"] = map[string]any{"type": "string", "enum": []any{"skill", "note", "fact", "source"}}
 			props["title"] = map[string]any{"type": "string", "minLength": 1, "maxLength": 200}
 			props["description"] = map[string]any{"type": "string", "maxLength": 4000}
@@ -135,16 +142,33 @@ func operationDefinitions() []ToolDefinition {
 			props["content"] = str("UTF-8 text (Markdown or any text file), max 10 MiB; CRLF/CR line endings are stored as LF. Use content_base64 for other files.")
 		case "read_knowledgebase":
 			schema["oneOf"] = oneLocator("entry_id", "path")
-			props["section"] = obj([]string{"heading"}, map[string]any{"heading": str("Exact case-sensitive plain heading text."), "occurrence": map[string]any{"type": "integer", "minimum": 1}})
-			schema["dependentRequired"] = map[string]any{"start_line": []any{"end_line"}, "end_line": []any{"start_line"}}
+			props["section"] = map[string]any{"oneOf": []any{
+				str("Exact case-sensitive plain heading text."),
+				obj([]string{"heading"}, map[string]any{"heading": str("Exact case-sensitive plain heading text."), "occurrence": map[string]any{"type": "integer", "minimum": 1}}),
+			}}
 			schema["allOf"] = []any{map[string]any{"not": map[string]any{"required": []any{"section", "start_line"}}}, map[string]any{"not": map[string]any{"required": []any{"section", "end_line"}}}}
 		case "update_knowledgebase":
 			schema["oneOf"] = oneLocator("entry_id", "path")
 			props["metadata"] = obj(nil, map[string]any{"title": map[string]any{"type": "string", "minLength": 1, "maxLength": 200}, "description": map[string]any{"type": "string", "maxLength": 4000}, "type": map[string]any{"type": "string", "enum": []any{"skill", "note", "fact", "source"}}, "tags": map[string]any{"type": "array", "maxItems": 50, "uniqueItems": true, "items": map[string]any{"type": "string", "minLength": 1, "maxLength": 64}}})
 			props["content"] = str("Replacement UTF-8 text, max 10 MiB; CRLF/CR line endings are stored as LF.")
 			props["content_base64"] = str("Replacement file bytes, base64, for any non-text file, max 50 MiB.")
-			props["diff"] = str("UTF-8 unified diff, max 2 MiB; binary controls and NUL bytes are rejected, CRLF/CR line endings are normalized before matching stored LF text.")
-			schema["allOf"] = []any{map[string]any{"not": map[string]any{"required": []any{"diff", "content"}}}, map[string]any{"not": map[string]any{"required": []any{"diff", "content_base64"}}}, map[string]any{"not": map[string]any{"required": []any{"content", "content_base64"}}}, map[string]any{"anyOf": []any{map[string]any{"required": []any{"diff"}}, map[string]any{"required": []any{"content"}}, map[string]any{"required": []any{"content_base64"}}, map[string]any{"required": []any{"metadata"}}}}}
+			props["diff"] = str("UTF-8 unified diff, max 2 MiB; hunk counts are normalized automatically, CRLF/CR line endings are normalized before matching stored LF text.")
+			schema["dependentRequired"] = map[string]any{"old_string": []any{"new_string"}, "new_string": []any{"old_string"}, "replace_all": []any{"old_string"}}
+			schema["allOf"] = []any{
+				map[string]any{"not": map[string]any{"required": []any{"old_string", "diff"}}},
+				map[string]any{"not": map[string]any{"required": []any{"old_string", "content"}}},
+				map[string]any{"not": map[string]any{"required": []any{"old_string", "content_base64"}}},
+				map[string]any{"not": map[string]any{"required": []any{"diff", "content"}}},
+				map[string]any{"not": map[string]any{"required": []any{"diff", "content_base64"}}},
+				map[string]any{"not": map[string]any{"required": []any{"content", "content_base64"}}},
+				map[string]any{"anyOf": []any{
+					map[string]any{"required": []any{"old_string"}},
+					map[string]any{"required": []any{"diff"}},
+					map[string]any{"required": []any{"content"}},
+					map[string]any{"required": []any{"content_base64"}},
+					map[string]any{"required": []any{"metadata"}},
+				}},
+			}
 		case "delete_knowledgebase", "move_knowledgebase", "restore_knowledgebase":
 			schema["oneOf"] = oneLocator("entry_id", "path")
 		case "commit_knowledgebase":

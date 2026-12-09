@@ -21,14 +21,13 @@ func GetEffectiveSkills(stepConfig *AgentConfigs, _ *orchestrator.BaseOrchestrat
 	return nil
 }
 
-// effectiveStepSkills adds the built-in brain skill to a step that has Brain tools (the same condition that gives it
-// brain_browse/brain_read), so it knows how to use Brain well, not only what each tool does.
+// effectiveStepSkills adds workflow-knowledgebase when a workflow uses local knowledgebase.
+// Brain is intentionally excluded from workflows (interactive chats and external MCP only).
 func (hcpo *StepBasedWorkflowOrchestrator) effectiveStepSkills(stepConfig *AgentConfigs) []string {
 	out := GetEffectiveSkills(stepConfig, hcpo.BaseOrchestrator)
 	if resolveKnowledgebaseAccess(stepConfig, hcpo.UseKnowledgebase()) == KBAccessNone {
 		return out
 	}
-	out = appendUniqueSkill(out, "brain")
 	if shared, _ := workflowkb.SharedConfig(GetPromptDocsRoot(), hcpo.GetWorkspacePath()); !shared {
 		out = appendUniqueSkill(out, "workflow-knowledgebase")
 	}

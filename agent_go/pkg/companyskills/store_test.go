@@ -91,14 +91,32 @@ func TestImportFromBrainSkillsDir(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(src, "references", "checklist.md"), []byte("1. Check p95\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
+	// Nested <Folder>/Skills/<slug>/SKILL.md and standalone <Folder>/Skills/<slug>.md (plus readme.md skipped).
+	nestedPkg := filepath.Join(brainLive, "Shared", "Skills", "deploy-checks")
+	if err := os.MkdirAll(nestedPkg, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(nestedPkg, "SKILL.md"), []byte("---\nname: deploy-checks\ndescription: Pre-deploy verification\n---\nVerify.\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	deptSkills := filepath.Join(brainLive, "Engineering", "Skills")
+	if err := os.MkdirAll(deptSkills, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deptSkills, "pr-review.md"), []byte("---\nname: pr-review\ndescription: Review pull requests\n---\nCheck tests.\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(deptSkills, "readme.md"), []byte("# Skills index\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 
 	store, err := New(filepath.Join(t.TempDir(), "company-skills"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	n, err := store.ImportFromBrainSkillsDir(brainLive)
-	if err != nil || n != 1 {
-		t.Fatalf("expected 1 imported skill, got %d err=%v", n, err)
+	if err != nil || n != 3 {
+		t.Fatalf("expected 3 imported skills, got %d err=%v", n, err)
 	}
 	// Idempotent second call imports 0.
 	n2, err := store.ImportFromBrainSkillsDir(brainLive)
@@ -108,6 +126,15 @@ func TestImportFromBrainSkillsDir(t *testing.T) {
 	pkg, err := store.Get("incident-triage")
 	if err != nil || pkg.Description != "Triage production alerts" || len(pkg.Files) != 2 {
 		t.Fatalf("unexpected imported package: %+v err=%v", pkg, err)
+	}
+	if nested, err := store.Get("deploy-checks"); err != nil || nested.Description != "Pre-deploy verification" {
+		t.Fatalf("unexpected nested imported package: %+v err=%v", nested, err)
+	}
+	if standalone, err := store.Get("pr-review"); err != nil || standalone.Description != "Review pull requests" || len(standalone.Files) != 1 {
+		t.Fatalf("unexpected standalone imported skill: %+v err=%v", standalone, err)
+	}
+	if _, err := store.Get("readme"); err == nil {
+		t.Fatal("expected readme.md to be skipped during Brain skills import")
 	}
 	// Original Brain file stays untouched.
 	if _, err := os.Stat(filepath.Join(src, "SKILL.md")); err != nil {
