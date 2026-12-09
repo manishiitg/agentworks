@@ -400,6 +400,8 @@ type personCompanyApp struct {
 	NeedsYou bool `json:"needs_you,omitempty"`
 	// Opens: Connect for this app is its own setup screen in the project (Google apps, Slack as me).
 	Opens string `json:"opens,omitempty"`
+	// connectionKind is the Vault item kind of ConnectionID, which Use here selects (built-ins only).
+	connectionKind string
 }
 
 type personCompanyAppsView struct {

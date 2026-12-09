@@ -56,7 +56,20 @@ func (b companyBuiltin) row(ctx context.Context, person, workspace string, inven
 		return companyGitHubRow(ctx, person, workspace)
 	}
 	row := personCompanyApp{Name: b.Name, Opens: b.Opens}
-	row.State, row.ConnectionID = companyItemState(inventory, func(item projectVaultItem) bool { return item.Kind == b.Kind })
+	// A personal Slack that is also a Vault MCP connection is listed once, as that connection marked App "slack"
+	// (project_vault_inventory.go); it is still the person's Slack.
+	match := func(item projectVaultItem) bool {
+		return item.Kind == b.Kind || (b.Kind != "" && item.Kind == "mcp" && item.App == b.Kind)
+	}
+	row.State, row.ConnectionID = companyItemState(inventory, match)
+	row.connectionKind = b.Kind
+	for _, group := range inventory.Vaults {
+		for _, item := range group.Items {
+			if item.ID == row.ConnectionID && match(item) {
+				row.connectionKind = item.Kind
+			}
+		}
+	}
 	return row, true
 }
 
@@ -68,7 +81,7 @@ func (api *StreamingAPI) connectCompanyBuiltin(w http.ResponseWriter, r *http.Re
 	case "connected":
 		reply["connected"] = true
 	case "use_here":
-		if _, err := api.selectProjectVaultItem(r.Context(), person, workspace, b.Kind, app.ConnectionID, true); err != nil {
+		if _, err := api.selectProjectVaultItem(r.Context(), person, workspace, app.connectionKind, app.ConnectionID, true); err != nil {
 			log.Printf("[COMPANY_APPS] event=connect_refused name=%s person=%s workspace=%q reason=select_failed", app.Name, who, workspace)
 			writeUsersError(w, http.StatusBadRequest, err.Error())
 			return

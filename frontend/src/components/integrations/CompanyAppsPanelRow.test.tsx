@@ -36,28 +36,33 @@ it('lists the apps that need the person and hides the row for them only', async 
     { name: 'Linear', state: 'waiting_for_admin' },
     { name: 'Figma', state: 'connect', needs_you: true },
     { name: 'Asana', state: 'use_here', needs_you: true },
+    { name: 'Slack', state: 'connected' },
+    { name: 'Google', state: 'connected' },
+    { name: 'GitHub', state: 'connected' },
   ] } })
   apiPost.mockResolvedValue({ data: {} })
   const more = vi.fn()
   const host = await render(more)
   // Folded by default (owner, 9 Dec): one line with connected/total; a click opens it and is remembered.
-  expect(host.textContent).toContain('1/6')
+  expect(host.textContent).toContain('4/9')
   expect(host.querySelector('[data-testid="company-app-panel-Jam"]')).toBeNull()
   await act(async () => { (host.querySelector('[aria-expanded="false"]') as HTMLButtonElement).click() })
   expect(localStorage.getItem('test.company-apps-open')).toBe('1')
   expect(host.querySelector('[data-testid="company-app-panel-Jam"]')?.textContent).toContain('Connect')
   expect(host.querySelector('[data-testid="company-app-panel-Notion"]')?.textContent).toContain('Sign in')
-  expect(host.querySelector('[data-testid="company-app-panel-Sentry"]')).toBeNull()
+  // Connected apps are listed after the ones needing the person (teammate, 9 Dec), without a button.
+  expect(host.querySelector('[data-testid="company-app-panel-Sentry"]')?.textContent).toContain('Connected')
+  expect(host.querySelector('[data-testid="company-app-panel-Sentry"] button')).toBeNull()
   expect(host.querySelector('[data-testid="company-app-panel-Linear"]')).toBeNull()
-  await act(async () => { button(host, '+1 more').click() })
+  await act(async () => { button(host, '+2 more').click() })
   expect(more).toHaveBeenCalled()
   await act(async () => { button(host, 'Hide company apps on this panel').click() })
   expect(apiPost).toHaveBeenCalledWith('/api/company-apps/view', { panel_hidden: true })
   expect(host.querySelector('[data-testid="company-apps-panel-row"]')).toBeNull()
 })
 
-it('shows nothing when no app needs the person', async () => {
-  apiGet.mockResolvedValue({ data: { collapsed: false, panel_hidden: false, to_connect: 0, apps: [{ name: 'Jam', state: 'connected' }] } })
+it('shows nothing when no app is connected or needs the person', async () => {
+  apiGet.mockResolvedValue({ data: { collapsed: false, panel_hidden: false, to_connect: 0, apps: [{ name: 'Jam', state: 'waiting_for_admin' }] } })
   const host = await render()
   expect(host.textContent).toBe('')
 })

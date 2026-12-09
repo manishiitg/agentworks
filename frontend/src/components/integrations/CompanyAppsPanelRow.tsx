@@ -5,7 +5,7 @@ import ConnectionIcon from '../connectors/ConnectionIcon'
 import { brandSlugFor } from '../connectors/brandSlug'
 import type { useCompanyApps } from './useCompanyApps'
 
-const MAX_ROWS = 3
+const MAX_ROWS = 6
 
 /**
  * "Company apps" on the project panel (#6340, owner's pick A + B, 8 Dec): the company's apps that need one click from
@@ -14,7 +14,8 @@ const MAX_ROWS = 3
  * in Connections and the plug button keeps its dot. The server decides which apps need the person.
  *
  * It starts folded to one line with connected/total (owner, 9 Dec); a click opens it, and the choice is kept for this
- * person on this device (openKey).
+ * person on this device (openKey). Open, it lists the apps that need the person first, then the connected ones
+ * (teammate, 9 Dec: "show which apps are connected also"); apps waiting for an admin stay in Connections.
  */
 export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, openKey }: {
   companyApps: ReturnType<typeof useCompanyApps>
@@ -31,10 +32,13 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
   }
   if (!data || data.panel_hidden) return null
   const needs = data.apps.filter(app => app.needs_you)
-  if (needs.length === 0) return null
-  const shown = needs.slice(0, MAX_ROWS)
-  const connected = data.apps.filter(app => app.state === 'connected').length
+  const working = data.apps.filter(app => app.state === 'connected')
+  if (needs.length === 0 && working.length === 0) return null
+  const listed = [...needs, ...working]
+  const shown = listed.slice(0, MAX_ROWS)
+  const connected = working.length
   const action = (app: PersonCompanyApp) => {
+    if (app.state === 'connected') return null
     const step = pending[app.name]
     if (step === 'working') return <span className="text-muted-foreground">Connecting…</span>
     if (step === 'signing_in') return <span className="text-muted-foreground">Finish signing in…</span>
@@ -42,7 +46,8 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
       {app.state === 'sign_in_again' ? 'Sign in' : app.state === 'use_here' ? 'Use here' : 'Connect'}
     </button>
   }
-  const detail = (app: PersonCompanyApp) => app.state === 'sign_in_again' ? <span className="text-amber-600 dark:text-amber-400">Signed out</span>
+  const detail = (app: PersonCompanyApp) => app.state === 'connected' ? <span className="text-emerald-600 dark:text-emerald-400">Connected</span>
+    : app.state === 'sign_in_again' ? <span className="text-amber-600 dark:text-amber-400">Signed out</span>
     : app.state === 'use_here' ? 'Connected, not used here yet' : 'Not connected'
   return <section aria-label="Company apps" data-testid="company-apps-panel-row" className="space-y-0.5 border-t border-border pt-1.5">
     <div className="flex items-center gap-1.5 px-1 text-[11px] font-medium text-muted-foreground">
@@ -50,7 +55,7 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
         {open ? <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0"/> : <ChevronRight aria-hidden="true" className="h-3 w-3 shrink-0"/>}
         <span>Company apps</span>
         <span className="ml-auto tabular-nums" title={`${connected} of ${data.apps.length} connected · ${data.to_connect ?? needs.length} to connect`}>
-          {connected}/{data.apps.length}<span aria-hidden="true" className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle"/>
+          {connected}/{data.apps.length}{needs.length > 0 && <span aria-hidden="true" className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle"/>}
         </span>
       </button>
       <button type="button" title="Hide for me" aria-label="Hide company apps on this panel" onClick={() => { void saveView({ panel_hidden: true }); onHidden?.() }}
@@ -64,7 +69,7 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
       </span>
       <span className="shrink-0 text-xs">{action(app)}</span>
     </div>)}
-    {open && needs.length > shown.length && <button type="button" onClick={onOpenConnections} className="px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground">+{needs.length - shown.length} more</button>}
+    {open && listed.length > shown.length && <button type="button" onClick={onOpenConnections} className="px-1 py-0.5 text-xs text-muted-foreground hover:text-foreground">+{listed.length - shown.length} more</button>}
     {note && <p role="status" className="px-1 text-[11px] text-muted-foreground">{note}</p>}
     {error && <p role="alert" className="px-1 text-[11px] text-destructive">{error}</p>}
   </section>
