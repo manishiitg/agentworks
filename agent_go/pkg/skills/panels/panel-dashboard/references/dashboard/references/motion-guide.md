@@ -17,8 +17,7 @@ controls, styling or placement.
 
 A page is a motion dashboard when its code uses `report.motion.create` or the
 MotionControls toolbar; there is no label to set. The server notices it on save
-and lists the page in the left menu's Dashboards and under **Motion** on the
-project's Artifacts page; it opens full width. It is the same dashboard and live
+and lists the page only in the left menu's Dashboards, with a play icon; it opens full width. It is the same dashboard and live
 link, with the same Share and access rules. Removing playback from the code moves
 it back to an ordinary dashboard.
 
@@ -146,6 +145,13 @@ from a refresh callback. Cancel stale asynchronous data reads as above.
 
 ### Optional MP4
 
+On a motion page, the people who build the project press **Export video** in the
+page header (theme, this window's size, the whole playback); everyone who can open
+the dashboard sees its finished videos under **Videos (N)**, with the last frame as
+the picture. Agents list them with `dashboard action=videos` (`list_dashboard_videos`):
+who made each, when, length, theme and the saved paths. Point people to those
+buttons rather than building a video player into the page.
+
 A Builder can ask: “Export this dashboard as a video.” External MCP uses
 `dashboard` with `action: "export_motion"`, the project selector,
 `dashboard_id` and a unique `submission_id`. Dashboard export is the default:
@@ -189,9 +195,9 @@ interactive dashboard motion still works. This capability has no dependency on
 a personal product. Limits: ten minutes per export, 128 MB source, 256 MB video.
 
 Use completed `result.path` exactly; it is under `db/assets/motion/`. Do not
-replace it with `outputs/` or `motion/` paths. Present the video through
+replace it with `outputs/` or `motion/` paths. The page header's Videos list already plays it; embed it in the page only if requested, through
 `window.report.mediaUrl(result.path)` and a native
-`<video controls playsinline preload="metadata">` element if requested. Obtain
+`<video controls playsinline preload="metadata">` element. Obtain
 a fresh URL when opened, and keep the workspace path rather than an expiring
 URL. Persist the player through refresh if its video path has not changed.
 Handle `loadedmetadata` and media `error`: show its duration or a useful loading

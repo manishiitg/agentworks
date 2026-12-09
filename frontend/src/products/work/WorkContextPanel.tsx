@@ -3,6 +3,7 @@ import { Activity, Cloud, Laptop, Layers, MoreHorizontal, Plug, Plus, RefreshCw,
 import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
+import { useProjectDashboardPage } from './projectDashboardOpen'
 import { ChatChangesRow } from '../../components/workspace/ChatChangesRow'
 import { ProjectActionsRow } from '../../components/workspace/ProjectActionsRow'
 import { ChatContextSection } from '../../components/workspace/ChatContextSection'
@@ -411,7 +412,12 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       <ProjectActivityRows key={`${scope}:activity`} section={section('activity')} projectId={projectId} onAgent={activityAgent} onWatchers={() => openAutomation('conditions')} onOpenTask={id => openProjectTasksItem(projectId, id)} onOpenTasks={() => openCrewAccess(projectId, '', 'autopilot')} tasksStorageKey={getAccountScopedStorageKey(`agentworks.task-groups-folded:${projectId || workspacePath}`, user?.id ?? null)} hidden={activityHidden} onHide={() => { hideActivity(); addToast('Project activity hidden. Set it up any time from Connections.', 'info') }}/>
       {companyAppsOn && <CompanyAppsPanelRow companyApps={companyApps} onOpenConnections={() => showMenu('integrations')} onHidden={() => addToast('Company apps hidden here. They stay in Connections.', 'info')} openKey={getAccountScopedStorageKey('agentworks.company-apps-panel-open', user?.id ?? null)}/>}
       {/* Run mode keeps its dashboard menu; builder mode uses the Artifacts icon in WorkContextToolsStrip (#5754). */}
-      {byId.has('dashboard') && accessItems.length === 0 && <WorkspaceDashboardMenu key={`${scope}:dashboards`} documents={documents} createTarget={dashboardChatTarget} onSelect={path => { const dashboard = byId.get('dashboard'); if (dashboard) open({ ...dashboard, reportPath: path }) }}/>}
+      {byId.has('dashboard') && accessItems.length === 0 && <WorkspaceDashboardMenu key={`${scope}:dashboards`} documents={documents} createTarget={dashboardChatTarget} onSelect={path => {
+        // A motion page always opens full width, like from the left menu (owner, 9 Dec).
+        const motion = documents.find(document => document.path === path && document.motion)
+        if (motion && projectId) { useProjectDashboardPage.getState().open({ projectId, workspace: workspacePath, path, title: motion.title }); return }
+        const dashboard = byId.get('dashboard'); if (dashboard) open({ ...dashboard, reportPath: path })
+      }}/>}
     </>}
     {error ? <div role="status" className="space-y-1 px-1 text-xs text-muted-foreground"><p>{error}</p><button type="button" onClick={refresh} className="inline-flex items-center gap-1 py-1 hover:text-foreground"><RefreshCw className="h-3 w-3"/>Retry</button></div> : null}
   </WorkspaceContextCard>

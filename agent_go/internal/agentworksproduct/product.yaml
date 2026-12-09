@@ -194,6 +194,7 @@ chat:
       - validate_dashboard
       - preview_dashboard
       - export_dashboard_motion
+      - list_dashboard_videos
       - export_dashboard_static
       - delete_dashboard
       - undelete_dashboard
@@ -344,6 +345,7 @@ chat:
       - validate_dashboard
       - preview_dashboard
       - export_dashboard_motion
+      - list_dashboard_videos
       - export_dashboard_static
       - delete_dashboard
       - undelete_dashboard

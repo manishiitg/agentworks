@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, LayoutDashboard } from 'lucide-react'
+import { ChevronRight, CirclePlay, LayoutDashboard } from 'lucide-react'
 import api from '../../services/api'
 import { crewDashboardsTab, crewTerminalTarget } from '../../products/work/teamApi'
 import { useProjectDashboardPage } from '../../products/work/projectDashboardOpen'
 import { useCompanyPageStore } from '../../products/work/company/companyPageStore'
 import { sidebarAgentDisclosureClass, sidebarAgentRowClass } from './sidebarAgentLayout'
 
-type Row = { key: string; title: string; workspace: string; path?: string; connection?: string }
+type Row = { key: string; title: string; workspace: string; path?: string; connection?: string; motion?: boolean }
 
 const INLINE_DASHBOARD_LIMIT = 5
 
@@ -32,7 +32,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
       if (!team.connection || !team.localProject) return []
       const lists = await Promise.allSettled([crewDashboardsTab(team, 'dashboard'), crewDashboardsTab(team, 'motion')])
       const out: Row[] = []
-      for (const list of lists) if (list.status === 'fulfilled') for (const item of list.value.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ key: `${item.workspace}|${item.path}`, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection })
+      for (const list of lists) if (list.status === 'fulfilled') for (const item of list.value.items) if (item.workspace && (item.kind === 'dashboard' || item.kind === 'motion')) out.push({ key: `${item.workspace}|${item.path}`, title: item.title, workspace: item.workspace, path: item.path, connection: team.connection, motion: item.kind === 'motion' })
       return out
     }).catch(() => [] as Row[])
     void Promise.allSettled([
@@ -47,7 +47,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
       for (const list of [own, motion]) if (list.status === 'fulfilled') for (const item of list.value.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) {
         // A dashboard of an online project in this Team carries that project's workspace (owner, 4 Dec).
         const workspace = item.workspace || list.value.workspace
-        next.push({ key: `${workspace}|${item.path}`, title: item.title, workspace, path: item.path })
+        next.push({ key: `${workspace}|${item.path}`, title: item.title, workspace, path: item.path, motion: item.kind === 'motion' })
       }
       if (workflows.status === 'fulfilled') for (const item of workflows.value.data.dashboards || []) next.push({ key: `${item.workspace_path}|`, title: item.name, workspace: item.workspace_path })
       if (team.status === 'fulfilled') for (const row of team.value) if (!next.some(own => own.key === row.key)) next.push(row)
@@ -71,6 +71,8 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
     </button>
     {open && <div role="list" className="pl-3">
       {visibleRows.map(row => <button key={row.key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === row.key ? 'page' : undefined} className={`${sidebarAgentRowClass} hover:bg-muted hover:text-foreground ${current === row.key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
+        {/* Motion pages live only here (owner, 9 Dec), marked with a play icon. */}
+        {row.motion && <CirclePlay aria-label="Motion" className="h-3 w-3 shrink-0" />}
         <span className="truncate">{row.title}</span>
       </button>)}
       {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarAgentRowClass} font-medium text-primary hover:bg-muted`}>

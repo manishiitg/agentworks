@@ -11,6 +11,8 @@ import (
 // function buttons). Dashboards have no chat (#6414).
 func (api *StreamingAPI) registerDashboardQuestionRoutes(router *mux.Router) {
 	router.HandleFunc("/dashboards/{dashboard}", api.handleDashboardQuestionView).Methods(http.MethodGet)
+	router.HandleFunc("/dashboards/{dashboard}/videos", api.handleDashboardVideos).Methods(http.MethodGet)
+	router.HandleFunc("/dashboards/{dashboard}/videos/{export}/{file}", api.handleDashboardVideoFile).Methods(http.MethodGet)
 }
 
 func (api *StreamingAPI) dashboardQuestionRequest(w http.ResponseWriter, r *http.Request, revision string) (resolvedDashboardQuestion, bool) {

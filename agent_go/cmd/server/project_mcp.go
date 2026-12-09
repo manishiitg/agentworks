@@ -87,7 +87,7 @@ func isMCPRequestPath(path string) bool {
 // this same member gate; the existing scope/role checks still run afterwards.
 func projectMCPToolAllowed(kind, name string) bool {
 	switch name {
-	case "list_dashboards", "get_dashboard", "get_dashboard_link", "get_file_link", "get_report_link",
+	case "list_dashboards", "get_dashboard", "get_dashboard_link", "list_dashboard_videos", "get_file_link", "get_report_link",
 		"get_agent_context", "list_guidance_topics", "get_guidance_topic", "get_skill":
 		return true
 	}
