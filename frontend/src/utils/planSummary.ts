@@ -5,7 +5,7 @@ import { stripNextSteps } from './nextSteps'
 export type PlanSummary = { title: string; steps: number; peek: string; body: string }
 
 const PLAN_QUESTION = /^approve this plan\?\s*\n?/i
-const PLAN_FENCE = /```agentworks-plan[ \t]*\n([\s\S]*?)\n```/
+const PLAN_FENCE = /(`{3,}|~{3,})agentworks-plan[ \t]*\n([\s\S]*?)\n\1(?=[ \t]*(?:\n|$))/
 
 /** The plan text inside a plan approval question ("Approve this plan?\n<plan>"). */
 export function planFromQuestion(question: string): string {
@@ -20,7 +20,7 @@ function planEventText(event: PollingEvent): string {
     if (typeof value === 'string' && value.trim()) {
       const cleaned = stripNextSteps(value).trim()
       const fenced = PLAN_FENCE.exec(cleaned)
-      return (fenced ? fenced[1] : cleaned).trim()
+      return (fenced ? fenced[2] : cleaned).trim()
     }
   }
   return ''

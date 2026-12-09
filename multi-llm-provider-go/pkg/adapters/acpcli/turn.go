@@ -160,7 +160,7 @@ type promptResult struct {
 }
 
 // turn sends one prompt and streams the agent's updates until it answers.
-func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnswers bool, emit func(llmtypes.StreamChunk), images turnImages) (turnResp *llmtypes.ContentResponse, turnErr error) {
+func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnswers, planTurn bool, emit func(llmtypes.StreamChunk), images turnImages) (turnResp *llmtypes.ContentResponse, turnErr error) {
 	sessionID := s.currentSessionID()
 	meta := map[string]any{"acp_agent": s.agent.ID, s.agent.metaKey("session_id"): sessionID, s.agent.metaKey("stream_source"): "acp"}
 	events := s.listen()
@@ -180,6 +180,7 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 	label := s.handleModel()
 	s.mu.Unlock()
 	genImages := newGeneratedImagePromoter(ctx, s.agent.providerID(), s.rpc.owner, sessionID, s.generatedImageRoot, s.fullTools)
+	planArtifacts := newPlanArtifactTracker(planTurn, s.agent.providerID(), s.rpc.owner)
 	var outcome func(model, stopReason string) error
 	if s.outcome != nil {
 		outcome = s.outcome.BeginTurn(sessionID)
@@ -297,6 +298,10 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 			text.WriteString(extra)
 			emitContentDelta(extra)
 		})
+		final = planArtifacts.finalize(final, func(extra string) {
+			text.WriteString(extra)
+			emitContentDelta(extra)
+		})
 		if blockOpen && final != text.String() {
 			text.Reset()
 			text.WriteString(final)
@@ -338,7 +343,7 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 		if json.Unmarshal(msg.Params, &envelope) != nil || envelope.SessionID != sessionID {
 			return ""
 		}
-		if !s.handleUpdateWithImages(envelope.Update, meta, tools, &text, genImages, emit) {
+		if !s.handleUpdateWithImages(envelope.Update, meta, tools, &text, genImages, planArtifacts, emit) {
 			return ""
 		}
 		return envelope.Update.Kind
@@ -694,10 +699,10 @@ func (s *session) turn(ctx context.Context, prompt, rawPrompt string, recordAnsw
 }
 
 func (s *session) handleUpdate(u sessionUpdate, meta map[string]any, tools map[string]*toolCall, text *strings.Builder, emit func(llmtypes.StreamChunk)) {
-	s.handleUpdateWithImages(u, meta, tools, text, nil, emit)
+	s.handleUpdateWithImages(u, meta, tools, text, nil, nil, emit)
 }
 
-func (s *session) handleUpdateWithImages(u sessionUpdate, meta map[string]any, tools map[string]*toolCall, text *strings.Builder, genImages *generatedImagePromoter, emit func(llmtypes.StreamChunk)) bool {
+func (s *session) handleUpdateWithImages(u sessionUpdate, meta map[string]any, tools map[string]*toolCall, text *strings.Builder, genImages *generatedImagePromoter, planArtifacts *planArtifactTracker, emit func(llmtypes.StreamChunk)) bool {
 	switch u.Kind {
 	case "agent_message_chunk", "agent_thought_chunk":
 		var content struct {
@@ -778,6 +783,9 @@ func (s *session) handleUpdateWithImages(u sessionUpdate, meta map[string]any, t
 			t.ended = true
 			if genImages != nil && u.Status == "completed" {
 				genImages.sync(t.result)
+			}
+			if planArtifacts != nil && u.Status == "completed" {
+				planArtifacts.observeToolCompleted(t.kind, t.raw)
 			}
 			emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeToolCallEnd, ToolCallID: u.ToolCallID, ToolName: t.name, ToolArgs: t.args, ToolResult: t.result, ToolDuration: time.Since(t.started), Metadata: meta})
 		}

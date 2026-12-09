@@ -191,7 +191,8 @@ func generate(ctx context.Context, agent Agent, model string, messages []llmtype
 	if strings.TrimSpace(prompt) == "" && !hasPendingImages(ctx, owner, messages) {
 		return nil, fmt.Errorf("%s prompt is empty", agent.Label)
 	}
-	if llmtypes.NativePlanModeForSession(ctx, owner) {
+	planTurn := llmtypes.NativePlanModeForSession(ctx, owner)
+	if planTurn {
 		restore, err := s.planTurn(ctx)
 		if err != nil {
 			return nil, err
@@ -216,6 +217,9 @@ func generate(ctx context.Context, agent Agent, model string, messages []llmtype
 		delivery, deliveredInstructions = s.instructions.Next(system)
 		prompt = instructions.InMessage(delivery, prompt)
 	}
+	if planTurn && !command && s.agent.ID == "agy" {
+		prompt = appendAgyPlanTurnNote(prompt)
+	}
 	emit := func(chunk llmtypes.StreamChunk) {
 		if opts.StreamChan != nil {
 			select {
@@ -225,7 +229,7 @@ func generate(ctx context.Context, agent Agent, model string, messages []llmtype
 		}
 	}
 	recordAnswers := !llmtypes.CodingProviderIdleCompactFromOptions(opts)
-	response, err := s.turn(ctx, prompt, rawPrompt, recordAnswers, emit, turnImages{owner: owner, messages: messages})
+	response, err := s.turn(ctx, prompt, rawPrompt, recordAnswers, planTurn, emit, turnImages{owner: owner, messages: messages})
 	if err == nil && deliveredInstructions != nil {
 		deliveredInstructions()
 	}
