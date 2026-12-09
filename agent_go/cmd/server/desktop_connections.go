@@ -676,7 +676,36 @@ var (
 	desktopProxyUnreach    = map[string]time.Time{}
 	desktopProxyFailures   = map[string]int{}
 	desktopProxyProbing    = map[string]bool{}
+	// When each server last answered, so a slow reply is not mistaken for a server that went away.
+	desktopProxyLastOK = map[string]time.Time{}
 )
+
+// desktopProxyAliveWindow: a read that times out waiting for headers while the same server answered another request
+// this recently is a slow reply (for example a pair read waiting on a teammate's Mac), not an outage.
+const desktopProxyAliveWindow = 30 * time.Second
+
+// desktopProxySlowNotDown reports whether a failed read only timed out waiting for the reply while the server is
+// still answering other requests. Such a failure must not pause every request to that server: the cooldown made one
+// slow pair read refuse the teammate's sends and every other screen with "Cannot reach this server" (#6551).
+func desktopProxySlowNotDown(connID string, err error) bool {
+	if err == nil || connID == "" || !strings.Contains(err.Error(), "timeout awaiting response headers") {
+		return false
+	}
+	desktopProxyCooldownMu.Lock()
+	last := desktopProxyLastOK[connID]
+	desktopProxyCooldownMu.Unlock()
+	return !last.IsZero() && time.Since(last) < desktopProxyAliveWindow
+}
+
+// markDesktopProxyFailed records a failed proxied read: a slow reply from a server that is still answering is logged
+// and left alone; anything else starts the unreachable cooldown.
+func markDesktopProxyFailed(connID, path string, err error) {
+	if desktopProxySlowNotDown(connID, err) {
+		logOnChange("proxy_slow|"+connID+"|"+path, "[CREW_CONNECTION] event=proxy_slow connection=%s path=%q reason=slow_reply_server_alive cooldown=false", connID, path)
+		return
+	}
+	markDesktopProxyUnreachable(connID)
+}
 
 func desktopProxyTransports() (normal, stream *http.Transport) {
 	desktopProxyTransportMu.Lock()
@@ -794,6 +823,7 @@ func clearDesktopProxyUnreachable(connID string) {
 	delete(desktopProxyUnreach, connID)
 	delete(desktopProxyFailures, connID)
 	delete(desktopProxyProbing, connID)
+	desktopProxyLastOK[connID] = time.Now()
 	desktopProxyCooldownMu.Unlock()
 }
 
@@ -949,7 +979,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 				sshProxyLatency.record(c.ID, sshProxyOp, http.StatusBadGateway, time.Since(proxyStarted), isSSHProxyTimeout(proxyErr, 0))
 			}
 			if !isStream && proxyErr != nil && req.Context().Err() == nil && !errors.Is(proxyErr, context.Canceled) && !errors.Is(proxyErr, errDesktopProxyRedirectRefused) {
-				markDesktopProxyUnreachable(c.ID)
+				markDesktopProxyFailed(c.ID, path, proxyErr)
 				logOnChange("proxy_err|"+c.ID, "[CREW_CONNECTION] event=proxy_failed connection=%s path=%q err=%v", c.ID, path, proxyErr)
 			}
 			http.Error(out, `{"error":"Cannot reach this server. Your other connections are still available."}`, 502)

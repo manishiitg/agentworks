@@ -78,7 +78,7 @@ func (api *StreamingAPI) handleCrewTeamPairTasks(w http.ResponseWriter, r *http.
 		if tab == macDefaultTab {
 			tab = ""
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), crewPairMacPollWait)
 		defer cancel()
 		res, _, err := sock.command(ctx, project, crewChatCall{ID: uuid.NewString(), Operation: "pair_tasks", Tab: tab, Caller: admitted.senderID})
 		if err != nil {

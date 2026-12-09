@@ -30,12 +30,14 @@ func resetDesktopProxyCircuitForTest(t *testing.T) {
 		desktopProxyUnreach = map[string]time.Time{}
 		desktopProxyFailures = map[string]int{}
 		desktopProxyProbing = map[string]bool{}
+		desktopProxyLastOK = map[string]time.Time{}
 		desktopProxyCooldownMu.Unlock()
 	})
 	desktopProxyCooldownMu.Lock()
 	desktopProxyUnreach = map[string]time.Time{}
 	desktopProxyFailures = map[string]int{}
 	desktopProxyProbing = map[string]bool{}
+	desktopProxyLastOK = map[string]time.Time{}
 	desktopProxyCooldownMu.Unlock()
 }
 
@@ -290,5 +292,45 @@ func TestAgentMessageIdentityRemoteCooldownAndCache(t *testing.T) {
 	}
 	if hits.Load() != 2 {
 		t.Fatalf("cooldown identity call should not hit upstream: hits = %d, want 2", hits.Load())
+	}
+}
+
+// #6551: one slow read (a pair read waiting on a teammate's Mac) from a server that is still answering other
+// requests must not start the cooldown; the person's next request to that server still goes through.
+func TestDesktopProxySlowReplyFromLiveServerKeepsConnection(t *testing.T) {
+	desktopTestEnvironment(t)
+	resetDesktopProxyCircuitForTest(t)
+	desktopProxyResponseHeaderTimeout = 80 * time.Millisecond
+	desktopProxyCooldown = 2 * time.Second
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/slow" {
+			time.Sleep(250 * time.Millisecond)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer upstream.Close()
+	if err := writeDesktopConnections("owner", []desktopConnection{{ID: "conn-slow", Server: upstream.URL, Token: "tok"}}); err != nil {
+		t.Fatal(err)
+	}
+	api := &StreamingAPI{}
+	call := func(path string) int {
+		r := desktopTestRequest(http.MethodGet, "/api/connections/conn-slow/"+path, "", "owner")
+		w := httptest.NewRecorder()
+		api.handleDesktopConnectionProxy(w, mux.SetURLVars(r, map[string]string{"connection": "conn-slow", "path": path}))
+		return w.Code
+	}
+	if got := call("api/fast"); got != http.StatusOK {
+		t.Fatalf("fast read = %d, want 200", got)
+	}
+	if got := call("api/slow"); got != http.StatusBadGateway {
+		t.Fatalf("slow read = %d, want 502 (timed out)", got)
+	}
+	if desktopProxyInCooldown("conn-slow") {
+		t.Fatal("a slow reply from a live server started the cooldown")
+	}
+	if got := call("api/fast"); got != http.StatusOK {
+		t.Fatalf("next read after a slow one = %d, want 200", got)
 	}
 }
