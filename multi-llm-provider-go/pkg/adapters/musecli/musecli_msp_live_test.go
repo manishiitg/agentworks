@@ -172,23 +172,41 @@ func TestMuseMSPRealParallelIsolation(t *testing.T) {
 }
 
 // A chat whose serve process ended resumes the exact native session (never a
-// fresh one) and still remembers; Compact now compacts that same session.
+// fresh one) and still remembers, and the resumed turn's stream carries only
+// that turn, never the first turn's reply (stream_no_history_replay); Compact
+// now compacts that same session.
 func TestMuseMSPRealResumeAndCompact(t *testing.T) {
 	skipMuseMSPLive(t)
 	owner, options := museMSPLiveChat(t)
 	adapter := NewMuseCLIAdapter("", "", nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
-	first, err := adapter.GenerateContent(ctx, museMSPHuman("Remember the code word RESUME_OTTER. Reply with only: noted"), options...)
+	first, err := adapter.GenerateContent(ctx, museMSPHuman("Remember the code word RESUME_OTTER. Reply with only: STORED_KITE"), options...)
 	if err != nil {
 		t.Fatalf("first turn: %v", err)
 	}
 	handle, _ := llmtypes.ExtractCodingProviderSessionHandleFromResponse(first)
 	CloseMuseMSPSession(owner)
 	resumed := append(append([]llmtypes.CallOption{}, options...), WithResumeSessionID(handle.NativeSessionID))
-	second, err := adapter.GenerateContent(ctx, museMSPHuman("What was the code word? Reply with only the word."), resumed...)
+	stream := make(chan llmtypes.StreamChunk, 4096)
+	var streamed strings.Builder
+	streamDone := make(chan struct{})
+	go func() {
+		defer close(streamDone)
+		for chunk := range stream {
+			if chunk.Type == llmtypes.StreamChunkTypeContent {
+				streamed.WriteString(chunk.Content)
+			}
+		}
+	}()
+	second, err := adapter.GenerateContent(ctx, museMSPHuman("What was the code word? Reply with only the word."), append(append([]llmtypes.CallOption{}, resumed...), llmtypes.WithStreamingChan(stream))...)
+	close(stream)
+	<-streamDone
 	if err != nil {
 		t.Fatalf("resumed turn: %v", err)
+	}
+	if strings.Contains(streamed.String(), "STORED_KITE") {
+		t.Fatalf("resumed turn stream replayed the first turn's reply: %q", streamed.String())
 	}
 	if h, _ := llmtypes.ExtractCodingProviderSessionHandleFromResponse(second); h.NativeSessionID != handle.NativeSessionID || !strings.Contains(museMSPText(second), "RESUME_OTTER") {
 		t.Fatalf("resume: session %s -> %s, answer %q", handle.NativeSessionID, h.NativeSessionID, museMSPText(second))

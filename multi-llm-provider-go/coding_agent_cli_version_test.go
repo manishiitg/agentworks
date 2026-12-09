@@ -107,7 +107,7 @@ func TestCheckCodingAgentCLIVersionEnforcesFloor(t *testing.T) {
 	defer cancel()
 	if err := CheckCodingAgentCLIVersion(ctx, ProviderCodexCLI); err == nil {
 		t.Fatal("version below the floor must fail with an update message")
-	} else if !strings.Contains(err.Error(), "0.155.1") {
+	} else if floor := codingAgentProviderContracts[ProviderCodexCLI].MinCLIVersion; !strings.Contains(err.Error(), floor) {
 		t.Fatalf("error = %v, want the floor version", err)
 	}
 

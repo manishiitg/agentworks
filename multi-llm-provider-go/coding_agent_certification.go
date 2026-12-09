@@ -479,6 +479,13 @@ var codingAgentProviderCertifications = map[Provider][]CodingAgentCertification{
 			RealE2E:     true,
 		},
 		{
+			ID:          CertStreamNoHistoryReplay,
+			TestFile:    "pkg/adapters/musecli/musecli_msp_live_test.go",
+			TestName:    "TestMuseMSPRealResumeAndCompact",
+			Description: "after the serve process ends, the resumed turn streams only its own reply, never the first turn's",
+			RealE2E:     true,
+		},
+		{
 			ID:          CertPlanUsage,
 			TestFile:    "pkg/adapters/musecli/musecli_msp_live_test.go",
 			TestName:    "TestMuseMSPRealPlanUsage",
@@ -1170,11 +1177,14 @@ func CodingAgentCertificationPriorityForID(id CodingAgentCertificationID) Coding
 // provider self-description cannot weaken the platform's mcp_only release bar.
 // Muse's documented best-effort exception has its own required live P0 proof.
 func RequiredP0CodingAgentCertificationIDs(contract CodingAgentProviderContract) []CodingAgentCertificationID {
-	if contract.Transport != CodingAgentTransportTmux && contract.Transport != CodingAgentTransportAppServer && contract.Transport != CodingAgentTransportRPC && contract.Transport != CodingAgentTransportACP {
+	// Every persistent coding transport keeps the release bar. SDK and MSP
+	// were missing here, so Claude, Cursor and Muse silently lost all P0
+	// requirements when their defaults moved off tmux.
+	if contract.Transport == CodingAgentTransportStructured || contract.Transport == "" {
 		return nil
 	}
 	ids := append([]CodingAgentCertificationID(nil), requiredP0CertificationIDs...)
-	if contract.Transport == CodingAgentTransportAppServer || contract.Transport == CodingAgentTransportRPC || contract.Transport == CodingAgentTransportACP {
+	if contract.Transport != CodingAgentTransportTmux {
 		// Protocol-native transports retain the real lifecycle P0s; terminal
 		// rendering and workspace trust menus do not exist on this interface.
 		filtered := ids[:0]
