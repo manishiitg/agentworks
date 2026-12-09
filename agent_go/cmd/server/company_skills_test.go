@@ -84,7 +84,17 @@ func TestCompanySkillsHTTPAndExternalTool(t *testing.T) {
 		t.Fatalf("expected 403 for non-admin script publish, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// Admin publishes script skill via external tool dispatch.
+	// External tool list_targets returns active company people for any signed-in user and supports query filtering.
+	rec = httptest.NewRecorder()
+	api.externalCompanySkillsCall(rec, withUser(httptest.NewRequest(http.MethodPost, "/api/external/tools", nil), "priya"), map[string]any{
+		"action": "list_targets",
+		"query":  "sam",
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "sam@example.com") || strings.Contains(rec.Body.String(), "priya@example.com") {
+		t.Fatalf("list_targets query failed status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// External tool publish for a new skill without explicit access is refused so the agent asks who should see it.
 	rec = httptest.NewRecorder()
 	api.externalCompanySkillsCall(rec, withUser(httptest.NewRequest(http.MethodPost, "/api/external/tools", nil), "admin"), map[string]any{
 		"action": "publish",
@@ -94,7 +104,22 @@ func TestCompanySkillsHTTPAndExternalTool(t *testing.T) {
 			map[string]any{"path": "scripts/run.sh", "content": "echo hi\n"},
 		},
 	})
-	if rec.Code != http.StatusOK {
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "Specify access") {
+		t.Fatalf("expected 400 requiring explicit access on new skill publish, got status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Admin publishes script skill via external tool dispatch with explicit access.
+	rec = httptest.NewRecorder()
+	api.externalCompanySkillsCall(rec, withUser(httptest.NewRequest(http.MethodPost, "/api/external/tools", nil), "admin"), map[string]any{
+		"action": "publish",
+		"slug":   "deploy-helper",
+		"access": "company",
+		"files": []any{
+			map[string]any{"path": "SKILL.md", "content": "---\nname: deploy-helper\ndescription: Helper\n---\n"},
+			map[string]any{"path": "scripts/run.sh", "content": "echo hi\n"},
+		},
+	})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Visible to everyone in the company.") {
 		t.Fatalf("admin script publish via tool status=%d body=%s", rec.Code, rec.Body.String())
 	}
 

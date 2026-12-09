@@ -3,6 +3,7 @@ import { CheckCircle2, Copy, FileCode2, FileText, Lock, MessageSquare, Search, T
 import { Button } from '../../../components/ui/Button'
 import { Input } from '../../../components/ui/Input'
 import ConfirmationDialog from '../../../components/ui/ConfirmationDialog'
+import { MarkdownRenderer } from '../../../components/ui/MarkdownRenderer'
 import {
   companySkillsApi,
   formatCompanySkillVersion,
@@ -38,6 +39,16 @@ function isScriptPath(relPath: string): boolean {
   if (lower.startsWith('scripts/')) return true
   const dot = lower.lastIndexOf('.')
   return dot >= 0 && SCRIPT_EXTENSIONS.has(lower.slice(dot))
+}
+
+function isMarkdownPath(relPath: string): boolean {
+  const lower = relPath.toLowerCase()
+  return lower.endsWith('.md') || lower.endsWith('.markdown')
+}
+
+function stripFrontmatter(raw: string): string {
+  const match = raw.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/)
+  return match ? raw.slice(match[0].length).trimStart() : raw
 }
 
 function formatUpdatedAt(iso: string): string {
@@ -311,7 +322,9 @@ function CompanySkillRow({
   onCopyInstall: () => void
   onRemove: () => void
 }) {
+  const [viewMode, setViewMode] = useState<'preview' | 'raw'>('preview')
   const activeFile = pkg?.files.find(f => f.path === selectedFile) ?? pkg?.files[0]
+  const activeIsMarkdown = Boolean(activeFile?.path && isMarkdownPath(activeFile.path))
   const publisherLabel = skill.published_by_name || skill.updated_by_name || skill.published_by || skill.updated_by
   const isRestricted = skill.access === 'users'
   const allowedCount = skill.allowed_users?.length || 0
@@ -379,69 +392,113 @@ function CompanySkillRow({
 
       {open && (
         <div className="border-t border-border bg-muted/20 p-3.5">
-          <p className="mb-3 rounded-md border border-border bg-background px-3 py-2 text-xs text-muted-foreground">
-            <strong className="font-medium text-foreground">Access: </strong>
-            {isRestricted
-              ? `Specific people (${allowedCount} selected + author & admins). Ask any chat agent to update access or push a new version.`
-              : 'Everyone at the company. Ask any chat agent to restrict access or push a new version.'}
-          </p>
           {loading && !pkg ? (
             <p role="status" className="text-xs text-muted-foreground">Loading skill files…</p>
           ) : pkg ? (
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-[1fr_220px]">
-              <div className="min-w-0">
-                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  {activeFile?.path || 'SKILL.md'}
-                </p>
+            <div className="space-y-3">
+              {pkg.files.length > 1 && (
+                <div role="tablist" aria-label="Skill files" className="flex flex-wrap items-center gap-1.5">
+                  {pkg.files.map(file => {
+                    const active = file.path === activeFile?.path
+                    return (
+                      <button
+                        key={file.path}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => onSelectFile(file.path)}
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                          active
+                            ? 'border-primary/40 bg-background font-semibold text-foreground shadow-xs'
+                            : 'border-transparent bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+                        }`}
+                      >
+                        <span className="truncate">{file.path}</span>
+                        {isScriptPath(file.path) && (
+                          <span className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 font-sans text-[10px] text-amber-700 dark:text-amber-300">
+                            script
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
+              <div className="overflow-hidden rounded-md border border-border bg-background">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-1.5">
+                  <span className="flex items-center gap-1.5 font-mono text-[11px] font-medium text-muted-foreground">
+                    <span>{activeFile?.path || 'SKILL.md'}</span>
+                    {activeFile?.path && isScriptPath(activeFile.path) && (
+                      <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 font-sans text-[10px] text-amber-700 dark:text-amber-300">
+                        script
+                      </span>
+                    )}
+                  </span>
+                  {activeIsMarkdown && activeFile?.content !== undefined && (
+                    <div className="inline-flex rounded-md border border-border bg-background p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('preview')}
+                        className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                          viewMode === 'preview'
+                            ? 'bg-muted text-foreground'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        Preview
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('raw')}
+                        className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                          viewMode === 'raw'
+                            ? 'bg-muted text-foreground'
+                            : 'text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        Raw
+                      </button>
+                    </div>
+                  )}
+                </div>
+
                 {activeFile?.content !== undefined ? (
-                  <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-background p-3 font-mono text-[11px]">
-                    {activeFile.content}
-                  </pre>
+                  activeIsMarkdown && viewMode === 'preview' ? (
+                    <div className="max-h-[520px] overflow-y-auto px-4 py-3 text-sm">
+                      <MarkdownRenderer
+                        content={stripFrontmatter(activeFile.content)}
+                        untrustedContent
+                        disablePathLinking
+                        copyableCode
+                      />
+                    </div>
+                  ) : (
+                    <pre className="max-h-[520px] overflow-auto whitespace-pre-wrap break-words p-3.5 font-mono text-xs leading-relaxed text-foreground">
+                      {activeFile.content}
+                    </pre>
+                  )
                 ) : (
-                  <div className="rounded-md border border-border bg-background p-3 text-xs text-muted-foreground">
+                  <div className="p-3.5 text-xs text-muted-foreground">
                     Binary file ({activeFile?.content_base64 ? Math.floor((activeFile.content_base64.length * 3) / 4) : 0} bytes)
                   </div>
                 )}
               </div>
-              <div className="min-w-0">
-                <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  Files · {pkg.files.length}
-                </p>
-                <ul className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-border bg-background p-2">
-                  {pkg.files.map(file => {
-                    const active = file.path === activeFile?.path
-                    return (
-                      <li key={file.path}>
-                        <button
-                          type="button"
-                          onClick={() => onSelectFile(file.path)}
-                          className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono text-[11px] ${
-                            active ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-                          }`}
-                        >
-                          <span className="truncate">{file.path}</span>
-                          {isScriptPath(file.path) && (
-                            <span className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 font-sans text-[10px] text-amber-700 dark:text-amber-300">
-                              script
-                            </span>
-                          )}
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
-                <div className="mt-3 flex justify-end">
-                  {canDelete ? (
-                    <Button size="sm" variant="outline" className="text-destructive hover:bg-destructive/10" onClick={onRemove}>
-                      <Trash2 aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
-                      Remove skill
-                    </Button>
-                  ) : (
-                    <span className="text-[11px] text-muted-foreground">
-                      {skill.has_scripts ? 'Admin required to remove script skills' : 'Only the author or an admin can remove'}
-                    </span>
-                  )}
-                </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <span className="text-[11px] text-muted-foreground">
+                  Ask any chat agent to push a new version or change who has access.
+                </span>
+                {canDelete ? (
+                  <Button size="sm" variant="outline" className="text-destructive hover:bg-destructive/10" onClick={onRemove}>
+                    <Trash2 aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
+                    Remove skill
+                  </Button>
+                ) : (
+                  <span className="text-[11px] text-muted-foreground">
+                    {skill.has_scripts ? 'Admin required to remove script skills' : 'Only the author or an admin can remove'}
+                  </span>
+                )}
               </div>
             </div>
           ) : null}
