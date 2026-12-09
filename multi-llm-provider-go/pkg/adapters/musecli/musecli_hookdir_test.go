@@ -5,10 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/manishiitg/multi-llm-provider-go/internal/slotfs"
 )
 
 // The hook folder is this user's own (so several service accounts on one
-// host never collide), owner-only, and a planted symlink is refused.
+// host never collide), owner-only (readable by the slot accounts on a host
+// with per-user accounts), and a planted symlink is refused.
 func TestMuseHookDirIsPerUserAndOwnerOnly(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
@@ -20,7 +23,11 @@ func TestMuseHookDirIsPerUserAndOwnerOnly(t *testing.T) {
 		t.Fatalf("dir = %s, want %s", dir, want)
 	}
 	info, err := os.Stat(dir)
-	if err != nil || info.Mode().Perm() != 0o700 {
+	wantMode := os.FileMode(0o700)
+	if slotfs.On() {
+		wantMode = 0o755
+	}
+	if err != nil || info.Mode().Perm() != wantMode {
 		t.Fatalf("mode = %v %v", info.Mode(), err)
 	}
 	if _, err := museHookDir(); err != nil {
