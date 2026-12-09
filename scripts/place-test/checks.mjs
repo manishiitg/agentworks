@@ -236,7 +236,8 @@ export const checks = [
       await openPane(page, 'files')
       const name = `from-agent-${place.id}.txt`
       await send(page, `Please write the file ${name}`)
-      await until('The agent did not write the file', () => { try { return place.run(`cat ${place.folder}/${name}`) } catch { return '' } }, 120_000)
+      await until('The agent did not write the file', () => { try { return place.run(`cat ${place.folder}/${name}`) } catch { return '' } }, 60_000)
+        .catch(error => { throw new Error(`${error.message}; it is at: ${place.run(`find ~ /tmp -name ${name} 2>/dev/null || true`).trim() || 'nowhere'}`) })
       await file(page, name).waitFor({ timeout: 60_000 })
     },
   },

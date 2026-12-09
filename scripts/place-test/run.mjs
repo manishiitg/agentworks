@@ -24,7 +24,7 @@ const PROJECT = 'Place test'
 const company = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.place-test-server.json'), 'utf8'))
 
 // A place a chat can run in. run() runs a command as that place's account, to check what really happened on its disk.
-const as = account => script => execFileSync('sudo', ['-u', account, 'bash', '-c', script], { encoding: 'utf8', cwd: '/' })
+const as = account => script => execFileSync('sudo', ['-u', account, 'bash', '-c', script], { encoding: 'utf8', cwd: '/', maxBuffer: 1 << 24 })
 const computer = {
   id: 'this-computer', label: 'This computer', user: os.userInfo().username, folder: path.join(os.homedir(), 'place-folder'),
   run: script => execFileSync('bash', ['-c', script], { encoding: 'utf8' }),
@@ -269,7 +269,7 @@ try {
   record('all', 'The app starts and the machine connects', 'fail', firstLine(error))
 }
 if (results.some(row => row.place === 'all' && row.state === 'pass')) {
-  const context = { page, places, shot, log, projectId: computer.project, useTestAI, prepareOnline, anna: { api: online.api }, ben: { api: requester(() => ben) } }
+  const context = { page, places, shot, log, file: name => path.join(out, 'screenshots', name), projectId: computer.project, useTestAI, prepareOnline, anna: { api: online.api }, ben: { api: requester(() => ben), page: ben } }
   for (const [index, check] of [...checks, ...sharing].entries()) {
     for (const place of places) {
       const name = `${String(index + 1).padStart(2, '0')}-${place.id}`
