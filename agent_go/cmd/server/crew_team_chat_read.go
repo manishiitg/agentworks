@@ -42,6 +42,7 @@ const crewTeamChatReadLimit = 100 << 20
 var (
 	crewTeamChatBackupTailSteps = []int64{4 << 20, 16 << 20, 64 << 20, crewTeamChatReadLimit}
 	crewTeamChatDigestTailSteps = []int64{2 << 20, 8 << 20, 32 << 20, crewTeamChatReadLimit}
+	crewTeamChatSearchTailSteps = []int64{2 << 20, 8 << 20, 16 << 20}
 )
 
 var errCrewTeamNoSyncedChat = errors.New("no synced chat")
@@ -337,6 +338,108 @@ func crewTeamDigestTailCoversWindow(turns []crewTeamChatTurn, w crewTeamChatWind
 	}
 	if inWindow >= maxTurns {
 		return true
+	}
+	return !oldestTimed.IsZero() && oldestTimed.Before(w.since)
+}
+
+// crewTeamSyncedChatSearchWindow reads only the tail chunks needed to cover the Team Search time
+// window w (progressive 2 MiB -> 8 MiB -> 16 MiB cap), builds/redacts lines only for in-window turns
+// when needLines is true, and never pins one-shot search scans into crewTeamChatLineCache (#6686).
+func crewTeamSyncedChatSearchWindow(t crewTeam, a crewTeamRegisteredAgent, w crewTeamChatWindow, needLines bool) (crewTeamChatLines, error) {
+	b, ok := crewOfflineRowBinding(t, a)
+	if !ok {
+		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
+	}
+	dir, err := crewOfflineDirectory(t.ProjectID, a.ID)
+	if err != nil {
+		return crewTeamChatLines{}, err
+	}
+	h, err := readCrewOfflineHistory(dir, b)
+	if err != nil {
+		return crewTeamChatLines{}, err
+	}
+	if h.Revision == 0 || h.Offset <= 0 {
+		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
+	}
+	key := t.ProjectID + "\x00" + a.ID
+	if cached, ok := crewTeamChatLineCache.Load(key); ok {
+		if c := cached.(crewTeamChatLines); sameCrewOfflineSource(c.binding, b) && c.revision == h.Revision {
+			out := crewTeamChatLines{
+				binding:  c.binding,
+				revision: c.revision,
+				turns:    c.turns,
+				partial:  c.partial,
+				trimmed:  c.trimmed,
+			}
+			if needLines {
+				out.lines = c.lines
+			}
+			return out, nil
+		}
+	}
+	started := time.Now()
+	totalBytes := crewOfflineBatchesBytes(h)
+	steps := crewTeamChatSearchTailSteps
+	if len(steps) == 0 {
+		steps = []int64{2 << 20, 8 << 20, 16 << 20}
+	}
+	maxStep := steps[len(steps)-1]
+	var (
+		history []llmtypes.MessageContent
+		turns   []crewTeamChatTurn
+		stats   crewOfflineTailStats
+		dropped bool
+	)
+	for _, limit := range steps {
+		hist, times, s, rerr := readCrewOfflineTailMessages(dir, b, h, limit)
+		if rerr != nil {
+			return crewTeamChatLines{}, rerr
+		}
+		history = hist
+		stats = s
+		dropped = s.dropped
+		turns = crewTeamChatTurns(hist, times)
+		if !s.dropped || limit >= maxStep {
+			break
+		}
+		if crewTeamSearchTailCoversWindow(turns, w) {
+			break
+		}
+	}
+	var lines []chatHistoryLine
+	if needLines {
+		lines = chatHistoryLines(history)
+		for _, tr := range turns {
+			if !w.has(tr) {
+				continue
+			}
+			end := min(tr.end, len(lines))
+			for i := tr.start; i < end; i++ {
+				lines[i].Text = redaction.Text(lines[i].Text)
+			}
+		}
+	}
+	log.Printf("[TEAM_CHAT_READ] project=%s agent=%s event=build mode=search_window bytes_assembled=%d total_bytes=%d chunks_read=%d chunks_skipped=%d lines=%d turns=%d ms=%d cached=false",
+		t.ProjectID, a.ID, stats.bytesAssembled, totalBytes, stats.chunksRead, stats.chunksSkipped, len(lines), len(turns), time.Since(started).Milliseconds())
+	return crewTeamChatLines{
+		binding:  b,
+		revision: h.Revision,
+		lines:    lines,
+		turns:    turns,
+		partial:  h.Offset != h.SourceSize,
+		trimmed:  dropped,
+	}, nil
+}
+
+func crewTeamSearchTailCoversWindow(turns []crewTeamChatTurn, w crewTeamChatWindow) bool {
+	if w.since.IsZero() {
+		return false
+	}
+	var oldestTimed time.Time
+	for _, tr := range turns {
+		if !tr.at.IsZero() && (oldestTimed.IsZero() || tr.at.Before(oldestTimed)) {
+			oldestTimed = tr.at
+		}
 	}
 	return !oldestTimed.IsZero() && oldestTimed.Before(w.since)
 }

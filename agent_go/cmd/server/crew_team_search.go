@@ -13,7 +13,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -49,11 +48,10 @@ const (
 	crewTeamSearchBrowseReplyCap   = 220
 	crewTeamSearchDefaultBrowseAge = "24h"
 	crewTeamSearchDefaultQueryAge  = "7d"
-	// Synced chats are warmed off the search request path on offline-copy commit and via the
-	// bounded background pool (crewTeamSearchWarmChat). Keep synchronous waiting for cold chats
-	// to a brief grace window so fast small chats still finish inline while large cold chats
-	// warm asynchronously without racing proxy timeouts (#5692, #5705).
-	crewTeamSearchColdWait = 600 * time.Millisecond
+	// Cold synced chats are read inline through crewTeamSyncedChatSearchWindow (progressive
+	// 2->8->16 MiB tail read, never pinning crewTeamChatLineCache) within a bounded per-request
+	// budget so a single Team search never spawns 40+ detached 100 MiB background builds (#6686).
+	crewTeamSearchColdWait = 3 * time.Second
 	// Server-fallback chats are read directly from persisted conversation JSON without a
 	// background warmer, so they use their own bounded budget instead of the 600ms synced-chat
 	// grace window (and never report WarmingAgents++ when skipped).
@@ -84,38 +82,11 @@ var (
 	crewTeamSearchNowFn        func() time.Time
 )
 
-// crewTeamSearchWarming dedupes background chat preparation; crewTeamSearchWarmSlots keeps at most two running.
+// crewTeamSearchWarmSlots bounds concurrent background refreshes of already-warm chats (#6035).
 var (
-	crewTeamSearchWarming    sync.Map
 	crewTeamSearchWarmSlots  = make(chan struct{}, 2)
 	errCrewTeamSearchWarming = errors.New("team chat warming")
 )
-
-type crewTeamWarmJob struct {
-	done chan struct{}
-	chat crewTeamChatLines
-	err  error
-}
-
-// crewTeamSearchWarmChat numbers a synced chat into the shared line cache on a bounded worker pool
-// and returns the shared job so concurrent searches join the same build instead of duplicating CPU.
-func crewTeamSearchWarmChat(t crewTeam, a crewTeamRegisteredAgent) *crewTeamWarmJob {
-	key := t.ProjectID + "\x00" + a.ID
-	job := &crewTeamWarmJob{done: make(chan struct{})}
-	if existing, loaded := crewTeamSearchWarming.LoadOrStore(key, job); loaded {
-		return existing.(*crewTeamWarmJob)
-	}
-	go func() {
-		defer func() {
-			close(job.done)
-			crewTeamSearchWarming.Delete(key)
-		}()
-		crewTeamSearchWarmSlots <- struct{}{}
-		defer func() { <-crewTeamSearchWarmSlots }()
-		job.chat, job.err = crewTeamSyncedChatLines(t, a)
-	}()
-	return job
-}
 
 func crewTeamSearchNow() time.Time {
 	if crewTeamSearchNowFn != nil {
@@ -887,7 +858,7 @@ type crewTeamSearchAgentTarget struct {
 	addr            string
 	ownPerson       bool
 	isSummariesOnly bool
-	job             *crewTeamWarmJob
+	needLines       bool
 	serverFallback  bool
 }
 
@@ -1145,12 +1116,24 @@ func (api *StreamingAPI) crewTeamSearchCollectAgents(
 				continue
 			}
 
-			// Cold synced chat: kick off background warming right away; Pass 2 collects any
-			// fast chats that finish before loadDeadline and leaves large ones warming async.
-			target.job = crewTeamSearchWarmChat(t, reg)
+			// Cold synced chat: scan inline in Pass 2 using crewTeamSyncedChatSearchWindow within
+			// loadDeadline (most recently active agents first) without pinning line cache (#6686).
+			target.needLines = params.Mode == "search" && !target.isSummariesOnly
 			pending = append(pending, target)
 		}
 	}
+
+	// Scan most recently active cold synced agents first so if loadDeadline expires on a large
+	// Team, active teammates are always covered first.
+	sort.SliceStable(pending, func(i, j int) bool {
+		if pending[i].serverFallback != pending[j].serverFallback {
+			return false
+		}
+		if pending[i].serverFallback {
+			return false
+		}
+		return pending[i].agent.lastWorkedAt.After(pending[j].agent.lastWorkedAt)
+	})
 
 	// Pass 2: collect any pending cold/server chats that finish within their budget.
 	serverFallbackDeadline := time.Now().Add(crewTeamSearchServerFallbackWait)
@@ -1178,39 +1161,19 @@ func (api *StreamingAPI) crewTeamSearchCollectAgents(
 			continue
 		}
 
-		// Check non-blocking first in case the job already completed while other jobs ran.
-		select {
-		case <-target.job.done:
-			if target.job.err == nil {
-				addHits(target, target.job.chat)
-			} else if errors.Is(target.job.err, errCrewTeamNoSyncedChat) {
-				reply.Visibility.UnsyncedAgents++
-			}
-			continue
-		default:
-		}
-
-		remaining := time.Until(loadDeadline)
-		if remaining <= 0 {
-			reply.Visibility.WarmingAgents++
-			reply.Truncated = true
-			continue
-		}
-		timer := time.NewTimer(remaining)
-		select {
-		case <-target.job.done:
-			timer.Stop()
-			if target.job.err == nil {
-				addHits(target, target.job.chat)
-			} else if errors.Is(target.job.err, errCrewTeamNoSyncedChat) {
-				reply.Visibility.UnsyncedAgents++
-			}
-		case <-timer.C:
-			reply.Visibility.WarmingAgents++
-			reply.Truncated = true
-		case <-ctx.Done():
-			timer.Stop()
+		if ctx.Err() != nil {
 			return liveRows, allChatHits, totalChatMatches
+		}
+		if time.Now().After(loadDeadline) {
+			reply.Visibility.WarmingAgents++
+			reply.Truncated = true
+			continue
+		}
+		chat, err := crewTeamSyncedChatSearchWindow(t, target.reg, chatWindow, target.needLines)
+		if err == nil {
+			addHits(target, chat)
+		} else if errors.Is(err, errCrewTeamNoSyncedChat) {
+			reply.Visibility.UnsyncedAgents++
 		}
 	}
 
