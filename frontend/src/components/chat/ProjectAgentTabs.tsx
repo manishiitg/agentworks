@@ -33,6 +33,7 @@ import { openCrewAccess, openCrewAskThread, useCrewAsking, useCrewLivesOnMac, us
 import { agentSetupForTab, createOnlineAgent, createOnlineProjectForMac, forgetOnlineProjects, teamAgentForTab, teamChanged, teamFailure, useTeamTab } from '../../products/work/teamApi'
 import { createSSHChat, linkSSHMachineProject, listSSHMachineChoices, sshConnectionUnavailableReason, type SSHMachineChoice } from '../../products/work/sshChatPlaces'
 import { LINKED_PROJECTS_CHANGED_EVENT } from '../../products/work/WorkLinkedProjectsPanel'
+import { ConnectSSHModal } from '../../products/work/ConnectSSHModal'
 import type { ChatTabPillProps } from './ChatTabPill'
 import { AgentHeaderLine, useCrewAgentsStore, useOpenAgentStore, type CrewAgentActions, type CrewAgentRow, type CrewClosedAgent } from './AgentCard'
 import { WATCH_SLACK_CHAT_PROMPT } from './SlackWatchPicker'
@@ -57,10 +58,10 @@ function AgentMenuStateWord({ tabId, workspaceActivity }: { tabId: string; works
 }
 
 /** One tab-management view; each product supplies its existing server operations. */
-export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalTabId, projectName, localFolder, allowSideChats, opening, surface,
+export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalTabId, projectName, allowSideChats, opening, surface,
   onImportLocalChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onDiscardEmptyTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId, nativeHeader,
 }: {
-  tabs: ChatTab[]; listed: AgentProfileSideChat[]; listedLoaded?: boolean; canonicalTabId: string; projectName: string; localFolder?: string
+  tabs: ChatTab[]; listed: AgentProfileSideChat[]; listedLoaded?: boolean; canonicalTabId: string; projectName: string
   /** The person's own default agent's purpose; undefined when it is not theirs. */
   /** A project with no chats shows its start page; its header needs no New agent (#4439). */
   hideAddAgent?: boolean
@@ -109,6 +110,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const [sshChoices, setSSHChoices] = useState<SSHMachineChoice[]>([])
   // On a machine with no project linked here yet: the project on it to use ('' = a new one), per machine.
   const [sshProject, setSSHProject] = useState<Record<string, string>>({})
+  const [addingMachine, setAddingMachine] = useState(false)
   // A chat without a name (#4439): the server names it from its first message, then from a short AI title.
   const startBlankChat = async () => {
     if (opening) return
@@ -368,7 +370,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const sshProjectFor = (machine: SSHMachineChoice) => sshProject[machine.connectionId]
     ?? machine.available.find(item => item.name.toLowerCase() === projectName.trim().toLowerCase())?.id ?? ''
   const placeChoices: Array<{ id: string; kind: 'mac' | 'online' | 'online_new' | 'ssh'; name: string; line: string; unavailable?: boolean; pick?: SSHMachineChoice }> = [
-    { id: 'mac', kind: 'mac', name: desktopLabels().thisComputer, line: localFolder ? `${localFolder} · Only while your Mac is on` : 'Only while your Mac is on' },
+    { id: 'mac', kind: 'mac', name: desktopLabels().ThisComputer, line: `Only while ${desktopLabels().yourComputer} is on` },
     ...onlineChoices.map(item => ({ id: `online:${item.project_id}`, kind: 'online' as const, name: `Online · ${item.name}`, line: 'Runs with your Mac closed' })),
     ...(canMakeOnlineProject ? [{ id: 'online:new', kind: 'online_new' as const, name: 'Online', line: `Creates “${projectName} online” on the server · Runs with your Mac closed` }] : []),
     ...sshChoices.flatMap(machine => {
@@ -383,6 +385,18 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       return [{ ...base, id: `ssh:${machine.connectionId}`, line: reason || (picked ? `${picked.name} · Runs on ${machine.machineName}` : `Creates “${projectName}” on ${machine.machineName}`), pick: machine }]
     }),
   ]
+  // With no machine to run on, New agent offers to add one; it comes back with that machine chosen.
+  const machineAdded = async (machine: { id: string; name: string }) => {
+    setAddingMachine(false); setNewWhere('mac'); setAddMode('place')
+    if (!placeProject) return
+    try {
+      await useConnectedWorkStore.getState().refresh(true)
+      const machines = await listSSHMachineChoices(placeProject)
+      setSSHChoices(machines)
+      if (machines.some(item => item.connectionId === machine.id)) setNewWhere(`ssh:${machine.id}`)
+      else useChatStore.getState().addToast(`${machine.name} uses another company’s server, so it can’t run ${projectName} chats.`, 'error')
+    } catch (cause) { useChatStore.getState().addToast(teamFailure(cause).message, 'error') }
+  }
   const sshProjectPicker = (machine?: SSHMachineChoice) => machine && machine.available.length > 0 && (
     <select
       aria-label={`Project on ${machine.machineName}`}
@@ -955,6 +969,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {moreMenu}
 
       {newTabForm}
+      {addingMachine && createPortal(<ConnectSSHModal onConnected={machine => void machineAdded(machine)} onClose={() => { setAddingMachine(false); setAddMode('place') }} />, document.body)}
       {addMode && createPortal(
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-background/60 p-4 backdrop-blur-[1px]" onClick={() => { if (!forking && !opening && !makingOnline) setAddMode(null) }}>
           <div data-testid={TID.ADD_AGENT_DIALOG} data-state="open" data-theme-surface="dialog" role="dialog" aria-modal="true" aria-label={addMode === 'place' ? 'Where does it run?' : addMode === 'new' ? 'New agent' : 'Fork existing agent'}
@@ -982,6 +997,10 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
                     </span>
                   </label>
                 ))}
+                {macProject && sshChoices.length === 0 && <button type="button" onClick={() => { setAddMode(null); setAddingMachine(true) }} className="flex w-full items-start gap-2.5 rounded-lg border border-dashed border-border px-3 py-2 text-left text-sm hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <Plus aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0"><span className="block font-medium">Add a machine…</span><span className="block text-xs text-muted-foreground">Your own Linux machine, over SSH</span></span>
+                </button>}
               </fieldset>
               <div className="flex justify-end gap-2">
                 <button type="button" data-testid={TID.ADD_AGENT_CANCEL} disabled={opening || makingOnline} onClick={() => setAddMode(null)} className="rounded-md px-3 py-2 text-sm hover:bg-muted">Cancel</button>
