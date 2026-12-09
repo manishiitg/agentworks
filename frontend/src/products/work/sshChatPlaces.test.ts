@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import api from '../../services/api'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { remoteProjectConnection, remoteSessionConnection, unregisterRemoteProject } from '../../utils/remoteSessions'
-import { sshAgentSideChats, sshConnectionUnavailableReason } from './sshChatPlaces'
+import { createSSHChat, sshAgentSideChats, sshConnectionUnavailableReason } from './sshChatPlaces'
 
 describe('sshChatPlaces (#6730)', () => {
   const runtimeWindow = window as Window & {
@@ -85,5 +85,37 @@ describe('sshChatPlaces (#6730)', () => {
     expect(sshConnectionUnavailableReason('ssh-1')).toBe('SSH key permission denied')
     expect(sshConnectionUnavailableReason('ssh-2')).toBe('Reconnecting to gpu-2…')
     expect(sshConnectionUnavailableReason('missing')).toBe('This SSH machine is no longer connected.')
+  })
+
+  it('creates a new chat on a linked SSH project and registers its remote session', async () => {
+    useConnectedWorkStore.setState({
+      connections: [
+        { id: 'local', name: 'Local', server: '' },
+        { id: 'ssh-box', name: 'gpu-1', server: '', kind: 'ssh', ssh_state: 'online' },
+      ],
+    })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        conversation_key: 'ssh-proj-1:chat:new12345',
+        session_id: 'ssh-new-sess',
+      }),
+    } as Response)
+
+    const created = await createSSHChat('work', {
+      id: 'ssh-proj-1',
+      name: 'gpu-app',
+      connectionId: 'ssh-box',
+      machineName: 'gpu-1',
+      workspacePath: 'Crew/gpu-app',
+    }, 'Benchmark')
+
+    expect(created).toEqual({
+      conversation_key: 'ssh-proj-1:chat:new12345',
+      session_id: 'ssh-new-sess',
+      name: 'Benchmark',
+    })
+    expect(remoteProjectConnection('ssh-proj-1')).toBe('ssh-box')
+    expect(remoteSessionConnection('ssh-new-sess')).toBe('ssh-box')
   })
 })

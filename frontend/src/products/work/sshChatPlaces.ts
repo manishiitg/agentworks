@@ -1,3 +1,4 @@
+import { randomUUID } from '../../utils/randomUUID'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import type { AgentProfileSideChat } from '../../services/api-types'
 import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
@@ -124,4 +125,48 @@ export async function sshAgentSideChats(
     }
   }
   return out
+}
+
+/**
+ * Creates a new chat directly on a linked SSH machine project (#6730).
+ * Registers the remote project and newly created session so requests route to the
+ * SSH machine over `/api/connections/<id>/...` without changing the Mac project.
+ */
+export async function createSSHChat(
+  profileId: string,
+  target: LinkedSSHProject,
+  requestedName?: string,
+): Promise<{ conversation_key: string; session_id: string; name: string }> {
+  registerRemoteProject(target.id, target.connectionId, target.workspacePath)
+  const trimmed = (requestedName || '').trim()
+  const key = `${target.id}:chat:${randomUUID().slice(0, 8)}`
+  const base = `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(target.connectionId)}`
+  const reply = await fetch(
+    `${base}/api/agent-profiles/${encodeURIComponent(profileId)}/conversation`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${getAuthToken() || ''}`,
+      },
+      body: JSON.stringify({
+        conversation_key: key,
+        ...(trimmed ? { name: trimmed } : {}),
+      }),
+    },
+  )
+  if (!reply.ok) {
+    const tunnelReason = sshConnectionUnavailableReason(target.connectionId)
+    throw new Error(tunnelReason || `Could not start a chat on ${target.machineName}.`)
+  }
+  const conv = (await reply.json()) as { conversation_key?: string; session_id?: string }
+  if (!conv?.session_id) {
+    throw new Error(`Could not start a chat on ${target.machineName}.`)
+  }
+  registerRemoteSession(conv.session_id, target.connectionId)
+  return {
+    conversation_key: conv.conversation_key || key,
+    session_id: conv.session_id,
+    name: trimmed || 'New chat',
+  }
 }
