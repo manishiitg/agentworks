@@ -7,6 +7,7 @@ import { formatRelativeSeconds } from '../../utils/relativeTime'
 import { GoalCards, GoalPage } from './ProjectGoals'
 import { AutopilotResults, AutopilotSources, AutopilotStatus, AutopilotStrip, AutopilotWorking, useAutopilotSources } from './AutopilotView'
 import { TID } from '../../testids'
+import { PagePinMenuItem } from './sidebarPageRegistry'
 import api from '../../services/api'
 import { useChatStore } from '../../stores/useChatStore'
 
@@ -182,7 +183,7 @@ function TaskLine({ task, onOpen, onAgent, onDismiss, answers = false, wide = fa
   </div>
 }
 
-function LeadMenu({ row, onAgent }: { row: CrewPanelRow; onAgent: Draft }) {
+function LeadMenu({ row, onAgent, projectId }: { row: CrewPanelRow; onAgent: Draft; projectId?: string }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -208,6 +209,7 @@ function LeadMenu({ row, onAgent }: { row: CrewPanelRow; onAgent: Draft }) {
         className="block w-full rounded px-2 py-1 text-left text-[11px] hover:bg-muted focus-visible:bg-muted focus-visible:outline-none">
         {item.label}<span className="block text-[10px] text-muted-foreground">{item.detail}</span>
       </button>)}
+      {projectId && <PagePinMenuItem projectId={projectId} page="autopilot" onDone={() => setOpen(false)} className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[11px] hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"/>}
     </div>}
   </div>
 }
@@ -359,7 +361,7 @@ const modes = [{ id: 'off', label: 'Off', title: 'A plain list: nobody hands wor
 
 // Organise vs drive (owner, 27 Nov): whether an agent runs the list is one
 // switch; the Autopilot status line under it says how it is going.
-export function AutopilotControls({ row, onAgent, onOpenWide, header = false }: { row: CrewPanelRow; onAgent?: Draft; onOpenWide?: () => void; header?: boolean }) {
+export function AutopilotControls({ row, onAgent, onOpenWide, header = false, projectId }: { row: CrewPanelRow; onAgent?: Draft; onOpenWide?: () => void; header?: boolean; projectId?: string }) {
   const mode = row.tasks_mode || 'auto'
   return <div className="flex items-center gap-2 px-1 text-[10.5px] text-muted-foreground">
     <span className="min-w-0 flex-1 truncate">{row.lead ? <>Lead: <b className="font-medium text-foreground">{row.lead}</b></> : 'No lead yet'}</span>
@@ -369,7 +371,7 @@ export function AutopilotControls({ row, onAgent, onOpenWide, header = false }: 
     </span> : <span className="shrink-0">{modes.find(m => m.id === mode)?.label}</span>}
     {/* In the page header, a paused lead gets its Resume button here (owner, 9 Dec). */}
     {header && onAgent && row.paused && mode !== 'off' ? <button type="button" onClick={() => onAgent(projectLeadMessage('resume', row.lead))} className={primary}>Resume</button> : null}
-    {onAgent && <LeadMenu row={row} onAgent={onAgent}/>}
+    {onAgent && <LeadMenu row={row} onAgent={onAgent} projectId={header ? projectId : undefined}/>}
     {onOpenWide && <button type="button" onClick={onOpenWide} aria-label="Open Autopilot wide" title="Open wide"
       className={`flex h-4 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background/40 hover:text-foreground ${ring}`}><Maximize2 aria-hidden="true" className="h-3 w-3"/></button>}
   </div>

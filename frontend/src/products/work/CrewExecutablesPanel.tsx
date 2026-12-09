@@ -1,4 +1,5 @@
 import { useWorkflowRunNavigation } from './workflowRunNavigation'
+import { PagePinMenu } from './PagePinMenu'
 import { PROJECT_PAGE_BODY, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { useCallback, useEffect, useState } from 'react'
 import { FileCode2, Plus, Zap } from 'lucide-react'
@@ -108,7 +109,7 @@ export function CrewExecutablesPanel({ projectId, chatTabId, onBack }: { project
   }
   const lead = <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted"><FileCode2 className="h-4 w-4" aria-hidden="true" /></span>
   return <div>
-    {onBack && <ProjectPageHeader title="Workflows" onBack={onBack} backLabel="Back to the project menu" actions={newWorkflow}/>}
+    {onBack && <ProjectPageHeader title="Workflows" onBack={onBack} backLabel="Back to the project menu" actions={<>{newWorkflow}<PagePinMenu projectId={projectId} page="workflows"/></>}/>}
     <div className={PROJECT_PAGE_BODY}>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {!loaded && !error && <p className="text-sm text-muted-foreground">Loading…</p>}

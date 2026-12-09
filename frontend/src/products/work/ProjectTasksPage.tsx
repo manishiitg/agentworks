@@ -85,7 +85,7 @@ export function ProjectTasksPage({ projectId, workspacePath = '', onBack, wide =
             {(['board', 'list'] as const).map(id => <button key={id} type="button" role="radio" aria-checked={layout === id} onClick={() => setLayout(id)}
               className={`border-border px-2 py-0.5 text-[11px] [&:not(:first-child)]:border-l ${layout === id ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}>{id === 'board' ? 'Board' : 'List'}</button>)}
           </span>
-          <AutopilotControls row={row} onAgent={onAgent} header/>
+          <AutopilotControls row={row} onAgent={onAgent} header projectId={projectId}/>
         </> : undefined}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <h2 className={`${PROJECT_PAGE_TITLE} shrink-0`}>Autopilot</h2>

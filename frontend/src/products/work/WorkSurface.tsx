@@ -1,4 +1,6 @@
 import { randomUUID } from '../../utils/randomUUID'
+// Pinnable left-menu pages (#6619).
+import './pinnedPages'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { takeQueuedTeammateAgent } from './openTeammateAgent'
 import { hasQueuedWorkSession, takeQueuedWorkSession } from './queuedWorkSession'
