@@ -210,7 +210,7 @@ when a terminal session is needed:
 |---|---|---|
 | Claude Code | SDK | `CLAUDE_CODE_TRANSPORT=sdk` or `tmux` |
 | Codex | app-server | `CODEX_CLI_TRANSPORT=app-server` or `tmux` |
-| Cursor | SDK | `CURSOR_CLI_TRANSPORT=sdk`, `acp` or `tmux` |
+| Cursor | SDK | `CURSOR_CLI_TRANSPORT=sdk` or `tmux` |
 | Pi | RPC | No terminal transport |
 
 Set these variables on the backend and restart it. A native launch failure does
