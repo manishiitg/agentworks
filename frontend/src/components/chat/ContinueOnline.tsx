@@ -185,3 +185,136 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
     </div>
   </section>
 }
+
+type ContinueToMacBranch = {
+  name: string; remote?: string; branch: string; commits_ahead?: number
+  local_checkout?: string; dirty_count?: number; worktree_needed?: boolean
+  worktree_path?: string; worktree_name?: string; applied_to?: string
+}
+
+type ContinueToMacPayload = {
+  online_project: string; online_project_name: string; chat_id: string; agent_name: string
+  mac_project?: string; source_key?: string; mac_chat_name?: string
+  message_count: number; note?: string; branches: ContinueToMacBranch[]
+  files: { rel: string; size: number }[]; stopped?: boolean
+  worktree_needed?: boolean; written_files?: string[]; warnings?: string[]
+}
+
+function onlineChatIdFromKey(chatKey: string): string {
+  const idx = chatKey.indexOf(':chat:')
+  return idx >= 0 ? chatKey.slice(idx + 6) : ''
+}
+
+/** Continue on this Mac (#6721 v4, part 2): docked card in an online agent's chat that brings its branch, messages
+ * since the move, and non-repo files (to from-online/) back to this Mac, stopping the online agent. */
+export function ContinueOnMacCard({ project, onlineProject, chatKey }: { project: string; onlineProject: string; chatKey: string }) {
+  const [open, setOpen] = useState(false)
+  const [preview, setPreview] = useState<ContinueToMacPayload | null>(null)
+  const [done, setDone] = useState<ContinueToMacPayload | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const chatId = onlineChatIdFromKey(chatKey)
+
+  const loadPreview = useCallback(() => {
+    if (!chatId) {
+      setError('This online agent does not have a side-chat ID to bring back.')
+      return
+    }
+    setLoading(true); setError(''); setDone(null)
+    teamRequest<ContinueToMacPayload>({ project }, `/continue-on-mac?online_project=${encodeURIComponent(onlineProject)}&chat_id=${encodeURIComponent(chatId)}`)
+      .then(result => setPreview(result))
+      .catch(cause => setError(failure(cause)))
+      .finally(() => setLoading(false))
+  }, [project, onlineProject, chatId])
+
+  useEffect(() => {
+    const onTrigger = (event: Event) => {
+      const detail = (event as CustomEvent<{ project?: string; onlineProject?: string; chatKey?: string }>).detail
+      if (!detail || detail.project !== project || detail.onlineProject !== onlineProject || detail.chatKey !== chatKey) return
+      setOpen(true)
+      loadPreview()
+    }
+    window.addEventListener('agentworks:continue-on-mac', onTrigger)
+    return () => window.removeEventListener('agentworks:continue-on-mac', onTrigger)
+  }, [project, onlineProject, chatKey, loadPreview])
+
+  if (!open) return null
+
+  const apply = async () => {
+    if (!chatId) return
+    setBusy(true); setError('')
+    try {
+      const result = await teamRequest<ContinueToMacPayload>({ project }, '/continue-on-mac', 'POST', { online_project: onlineProject, chat_id: chatId })
+      setDone(result)
+    } catch (cause) {
+      setError(failure(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const close = () => { setOpen(false); setPreview(null); setDone(null); setError('') }
+  const section = 'mt-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground'
+  const dirtyBranches = (preview?.branches || []).filter(b => b.worktree_needed)
+
+  return <section className="mb-2 w-full px-3" data-testid="continue-on-mac-card" aria-live="polite">
+    <div className="max-h-[45vh] overflow-y-auto rounded-xl border border-border bg-card p-3 text-xs text-card-foreground shadow-sm">
+      <div className="flex items-center gap-2 text-sm font-semibold">
+        {done ? <Check aria-hidden className="h-4 w-4 shrink-0 text-emerald-600" /> : <Cloud aria-hidden className="h-4 w-4 shrink-0 text-primary" />}
+        <span className="min-w-0 flex-1 truncate">{done ? 'Back on this Mac' : 'Continue on this Mac'}</span>
+        <button type="button" aria-label="Close" className="rounded p-0.5 text-muted-foreground hover:bg-muted" onClick={close}><X className="h-3.5 w-3.5" /></button>
+      </div>
+      {loading && <p className="mt-2 flex items-center gap-2 text-muted-foreground"><Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin" />Checking online branch and Mac checkout…</p>}
+      {!loading && !done && preview && <>
+        {dirtyBranches.length > 0 ? dirtyBranches.map(b => (
+          <p key={b.name} className="mt-1.5 rounded-md bg-warning/10 p-2 text-warning">
+            Your <span className="font-mono">{b.name}</span> checkout has {count(b.dirty_count || 1, 'change')} that aren't saved in git. Nothing on it changes: the branch goes into a new worktree, <span className="font-mono">{b.worktree_name}</span>, next to it.
+          </p>
+        )) : (
+          <p className="mt-1 text-muted-foreground">Brings this work back to <b>{preview.mac_chat_name || 'your Mac chat'}</b> on this Mac. The online agent stops; its chat stays readable.</p>
+        )}
+        {preview.branches.length > 0 && !preview.worktree_needed && <>
+          <p className={section}>Code</p>
+          <ul className="mt-0.5 space-y-0.5 pl-1">
+            {preview.branches.map(b => <li key={b.name} className="flex items-start gap-2">
+              <span aria-hidden className="w-3 shrink-0 text-emerald-600">✓</span>
+              <span>Your <span className="font-mono">{b.name}</span> checkout switches to <span className="font-mono">{b.branch}</span>{b.commits_ahead ? ` (${count(b.commits_ahead, 'new commit')})` : ''}</span>
+            </li>)}
+          </ul>
+        </>}
+        <p className={section}>Conversation</p>
+        <p className="mt-0.5 flex items-start gap-2 pl-1">
+          <span aria-hidden className="w-3 shrink-0 text-emerald-600">✓</span>
+          <span>{count(preview.message_count, 'message')} since the move added to {preview.mac_chat_name || 'the Mac chat'}{preview.worktree_needed ? '; the chat works in the new worktree' : ', with the online agent\'s note on where it stands'}</span>
+        </p>
+        {preview.files.length > 0 && <>
+          <p className={section}>Files</p>
+          <p className="mt-0.5 flex items-start gap-2 pl-1">
+            <span aria-hidden className="w-3 shrink-0 text-emerald-600">✓</span>
+            <span>{count(preview.files.length, 'file')} it wrote outside the code → <span className="font-mono">from-online/</span></span>
+          </p>
+        </>}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" disabled={busy} className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-50" onClick={() => void apply()}>
+            {busy ? 'Bringing back…' : preview.worktree_needed ? 'Continue in a new worktree' : 'Continue on this Mac'}
+          </button>
+          <button type="button" disabled={busy} className="rounded-md px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={close}>Cancel</button>
+        </div>
+      </>}
+      {done && <div className="mt-2 space-y-1">
+        {done.branches.filter(b => b.applied_to).map(b => <p key={b.name} className="flex items-start gap-2">
+          <span aria-hidden className="w-3 shrink-0 text-emerald-600">✓</span>
+          <span>{b.worktree_needed ? <><span className="font-mono">{b.name}</span> branch <span className="font-mono">{b.branch}</span> is in new worktree <span className="font-mono">{b.worktree_name}</span></> : <><span className="font-mono">{b.name}</span> is on <span className="font-mono">{b.branch}</span></>}</span>
+        </p>)}
+        {(done.written_files?.length || 0) > 0 && <p className="flex items-start gap-2">
+          <span aria-hidden className="w-3 shrink-0 text-emerald-600">✓</span>
+          <span>{count(done.written_files!.length, 'file')} in <span className="font-mono">from-online/</span></span>
+        </p>}
+        <p className="text-muted-foreground">Added {count(done.message_count, 'message')} to {done.mac_chat_name || 'the Mac chat'}. The online agent is stopped; its chat stays readable.</p>
+        {done.warnings && done.warnings.length > 0 && <ul className="mt-1 space-y-0.5 text-warning">{done.warnings.map(w => <li key={w}>{w}</li>)}</ul>}
+      </div>}
+      {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}
+    </div>
+  </section>
+}

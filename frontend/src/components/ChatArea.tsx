@@ -38,7 +38,7 @@ import { ImportedChatNotice, isRecentImportChat } from './chat/ImportedChatNotic
 import { ComposerPendingPrompt } from './chat/ComposerPendingPrompt'
 import { extractLastStepStats } from '../utils/mobileCompanion'
 import { openReviewPicker } from '../utils/secondOpinionReview'
-import { ContinueOnlinePlanCard } from './chat/ContinueOnline'
+import { ContinueOnMacCard, ContinueOnlinePlanCard } from './chat/ContinueOnline'
 import { currentTurnActivity } from '../utils/turnStart'
 import { codingAgentQuestionCards, questionsOfThisTurn, takesTypedAnswer, typedAnswers, withClosedQuestions, type CodingAgentQuestionAnswerHandler } from '../utils/codingAgentQuestions'
 import { StepInspectionTabs } from './chat/StepInspectionTabs'
@@ -3829,6 +3829,14 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           proposed it; the Mac's backend answers with nothing for every other chat. */}
       {!hideInput && !observingOwnerTab && activeSessionId && activeTab?.metadata?.agentProfileProjectId && activeTab.metadata.agentProfileChatLocation !== 'mac' && (
         <ContinueOnlinePlanCard key={`${activeTab.tabId}:${activeSessionId}`} project={activeTab.metadata.agentProfileProjectId} chatKey={activeSessionId} tabId={activeTab.tabId} streaming={activeTabIsStreaming} />
+      )}
+      {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileProjectId && activeTab.metadata.agentProfileOnlineProject && activeTab.metadata.agentProfileConversationKey && (
+        <ContinueOnMacCard
+          key={`back:${activeTab.tabId}:${activeTab.metadata.agentProfileConversationKey}`}
+          project={activeTab.metadata.agentProfileProjectId}
+          onlineProject={activeTab.metadata.agentProfileOnlineProject.id}
+          chatKey={activeTab.metadata.agentProfileConversationKey}
+        />
       )}
       {sentHere && !hideInput && !observingOwnerTab && <NotifyNudge agentName={activeTab?.name || 'the agent'} />}
       {!hideInput && !observingOwnerTab && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} tabId={activeTab?.tabId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} onPinnedChange={handlePinnedBackgroundChange} />}

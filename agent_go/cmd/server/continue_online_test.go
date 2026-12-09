@@ -136,3 +136,83 @@ func TestContinueOnlineAutoStartRule(t *testing.T) {
 		})
 	}
 }
+
+// Continue on this Mac (#6721 v4, part 2): a clean checkout switches to the online branch; a dirty checkout with
+// uncommitted changes is never touched or stashed and gets a new sibling worktree instead. .env and traversal paths
+// are refused when writing from-online/ files.
+func TestContinueOnMacCheckoutAndDirtyWorktree(t *testing.T) {
+	base := t.TempDir()
+	bare := filepath.Join(base, "origin.git")
+	if _, err := continueOnlineGitErr(base, 30*time.Second, "init", "--bare", "-q", bare); err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(base, "shop-app")
+	if _, err := continueOnlineGitErr(base, 30*time.Second, "clone", "-q", bare, checkout); err != nil {
+		t.Fatal(err)
+	}
+	git := func(dir string, args ...string) string {
+		out, err := continueOnlineGitErr(dir, 30*time.Second, args...)
+		if err != nil {
+			t.Fatalf("git %v: %v", args, err)
+		}
+		return out
+	}
+	git(checkout, "config", "user.email", "owner@example.com")
+	git(checkout, "config", "user.name", "Owner")
+	if err := os.WriteFile(filepath.Join(checkout, "a.txt"), []byte("v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(checkout, "add", ".")
+	git(checkout, "commit", "-q", "-m", "base")
+	git(checkout, "push", "-q", "origin", "HEAD:refs/heads/main")
+	// Push an online branch with a new commit.
+	git(checkout, "checkout", "-q", "-b", "online/fix-login")
+	if err := os.WriteFile(filepath.Join(checkout, "a.txt"), []byte("v2-online\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	git(checkout, "add", "a.txt")
+	git(checkout, "commit", "-q", "-m", "online fix")
+	git(checkout, "push", "-q", "origin", "online/fix-login")
+	git(checkout, "checkout", "-q", "main")
+	git(checkout, "branch", "-D", "online/fix-login")
+
+	// Clean checkout switches directly to online/fix-login.
+	applied, usedWT, err := applyOnlineBranchOnMac(checkout, "shop-app", "online/fix-login", "Fix login")
+	if err != nil || usedWT || applied != checkout {
+		t.Fatalf("clean checkout: applied=%q usedWT=%v err=%v", applied, usedWT, err)
+	}
+	if got := git(checkout, "rev-parse", "--abbrev-ref", "HEAD"); got != "online/fix-login" {
+		t.Fatalf("branch = %q, want online/fix-login", got)
+	}
+
+	// Switch back to main and make a local uncommitted change: must use a new sibling worktree and keep local edits intact.
+	git(checkout, "checkout", "-q", "main")
+	git(checkout, "branch", "-D", "online/fix-login")
+	if err := os.WriteFile(filepath.Join(checkout, "local-wip.txt"), []byte("unsaved\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	applied, usedWT, err = applyOnlineBranchOnMac(checkout, "shop-app", "online/fix-login", "Fix login")
+	if err != nil || !usedWT || applied == checkout {
+		t.Fatalf("dirty checkout: applied=%q usedWT=%v err=%v", applied, usedWT, err)
+	}
+	if got := git(checkout, "rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
+		t.Fatalf("dirty checkout switched branch to %q, want main", got)
+	}
+	if data, err := os.ReadFile(filepath.Join(checkout, "local-wip.txt")); err != nil || string(data) != "unsaved\n" {
+		t.Fatalf("dirty local file was modified or lost: %q %v", string(data), err)
+	}
+	if data, err := os.ReadFile(filepath.Join(applied, "a.txt")); err != nil || string(data) != "v2-online\n" {
+		t.Fatalf("new worktree missing online commit: %q %v", string(data), err)
+	}
+
+	// from-online/ writes regular files and refuses .env and traversal.
+	filesRoot := t.TempDir()
+	written := writeFromOnlineFiles(filesRoot, []continueToMacFile{
+		{Rel: "notes/summary.md", ContentBase64: "aGVsbG8="},
+		{Rel: ".env", ContentBase64: "U0VDUkVUPTE="},
+		{Rel: "../escape.txt", ContentBase64: "YmFk"},
+	})
+	if len(written) != 1 || written[0] != "from-online/notes/summary.md" {
+		t.Fatalf("written = %v, want only from-online/notes/summary.md", written)
+	}
+}

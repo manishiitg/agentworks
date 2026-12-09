@@ -834,13 +834,15 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 	}
 	actor := logUsernameForUserID(claims.UserID)
 	var in struct {
-		ProjectID string                    `json:"project_id"`
-		ChatID    string                    `json:"chat_id"`
-		Name      string                    `json:"name"`
-		Source    string                    `json:"source"`
-		SourceKey string                    `json:"source_key"`
-		Message   string                    `json:"message"`
-		History   []llmtypes.MessageContent `json:"history"`
+		ProjectID  string                    `json:"project_id"`
+		ChatID     string                    `json:"chat_id"`
+		Name       string                    `json:"name"`
+		Source     string                    `json:"source"`
+		SourceKey  string                    `json:"source_key"`
+		MacProject string                    `json:"mac_project"`
+		Branches   []continueOnlineMetaRepo  `json:"branches"`
+		Message    string                    `json:"message"`
+		History    []llmtypes.MessageContent `json:"history"`
 	}
 	// The conversation can take longer to upload than the server's 30-second read limit (as a Crew sync does).
 	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Minute)); err != nil {
@@ -919,6 +921,18 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 		}
 		if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, claims.UserID, crewProfileID, key, change, claims.UserID); err != nil {
 			log.Printf("[CONTINUE_ONLINE] team=%s project=%s chat=%s event=note_failed reason=%q", team, project, chatID, err)
+		}
+		if roots, found, rootErr := crewStorageRoots(record.WorkspacePath); rootErr == nil && found {
+			saveContinueOnlineMeta(roots.Private, continueOnlineServerMeta{
+				MacProject:       strings.TrimSpace(in.MacProject),
+				SourceKey:        strings.TrimSpace(in.SourceKey),
+				SourceName:       firstNonEmptyTrimmed(in.Source, "Mac"),
+				OnlineProject:    project,
+				ChatID:           chatID,
+				HistoryBaseCount: len(in.History),
+				Branches:         in.Branches,
+				MovedAt:          time.Now().UTC().Format(time.RFC3339),
+			})
 		}
 	}
 	answer := make(chan string, 1)
