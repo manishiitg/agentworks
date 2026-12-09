@@ -1,0 +1,690 @@
+{
+  "$defs": {
+    "GatewayAPIKey": {
+      "additionalProperties": false,
+      "properties": {
+        "CreatedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "GroupID": {
+          "type": "string"
+        },
+        "ID": {
+          "type": "string"
+        },
+        "Label": {
+          "type": "string"
+        },
+        "LastUsedAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "Token": {
+          "type": "string"
+        },
+        "WorkspaceID": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ID",
+        "WorkspaceID",
+        "GroupID",
+        "Label",
+        "Token",
+        "CreatedAt",
+        "LastUsedAt"
+      ],
+      "type": "object"
+    },
+    "GatewayAccessCondition": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "op": {
+          "$ref": "#/$defs/GatewayAccessConditionOp"
+        },
+        "path": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "op",
+        "value"
+      ],
+      "type": "object"
+    },
+    "GatewayAccessConditionOp": {
+      "enum": [
+        "equals",
+        "matches"
+      ],
+      "title": "GatewayAccessConditionOp",
+      "type": "string"
+    },
+    "GatewayAccessPackage": {
+      "additionalProperties": false,
+      "properties": {
+        "group_id": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rules": {
+          "items": {
+            "$ref": "#/$defs/GatewayAccessToolRule"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/GatewayAccessPackageStatus"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "workspace_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "workspace_id",
+        "group_id",
+        "name",
+        "status",
+        "version",
+        "rules"
+      ],
+      "type": "object"
+    },
+    "GatewayAccessPackageStatus": {
+      "enum": [
+        "draft",
+        "published",
+        "revoked"
+      ],
+      "title": "GatewayAccessPackageStatus",
+      "type": "string"
+    },
+    "GatewayAccessToolRule": {
+      "additionalProperties": false,
+      "properties": {
+        "conditions": {
+          "items": {
+            "$ref": "#/$defs/GatewayAccessCondition"
+          },
+          "type": "array"
+        },
+        "fingerprint": {
+          "type": "string"
+        },
+        "public_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "public_name",
+        "fingerprint",
+        "conditions"
+      ],
+      "type": "object"
+    },
+    "GatewayAuditEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "CallID": {
+          "type": "string"
+        },
+        "ClientID": {
+          "type": "string"
+        },
+        "ConnectorID": {
+          "type": "string"
+        },
+        "Decision": {
+          "type": "string"
+        },
+        "DurationMs": {
+          "type": "integer"
+        },
+        "ErrorText": {
+          "type": "string"
+        },
+        "GroupIDs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ID": {
+          "type": "string"
+        },
+        "Input": true,
+        "InputTruncated": {
+          "type": "boolean"
+        },
+        "Outcome": {
+          "type": "string"
+        },
+        "Output": true,
+        "OutputTruncated": {
+          "type": "boolean"
+        },
+        "ProductEvent": true,
+        "ProductID": {
+          "type": "string"
+        },
+        "PublicName": {
+          "type": "string"
+        },
+        "Timestamp": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "UpstreamName": {
+          "type": "string"
+        },
+        "UserID": {
+          "type": "string"
+        },
+        "WorkspaceID": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ID",
+        "CallID",
+        "Timestamp",
+        "WorkspaceID",
+        "UserID",
+        "GroupIDs",
+        "ClientID",
+        "ConnectorID",
+        "PublicName",
+        "UpstreamName",
+        "Decision",
+        "Outcome",
+        "DurationMs",
+        "ErrorText"
+      ],
+      "type": "object"
+    },
+    "GatewayAuditProvider": {
+      "enum": [
+        "sqlite",
+        "off",
+        "memory"
+      ],
+      "title": "GatewayAuditProvider",
+      "type": "string"
+    },
+    "GatewayAuditSettings": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "pending_writes": {
+          "type": "integer"
+        },
+        "provider": {
+          "$ref": "#/$defs/GatewayAuditProvider"
+        },
+        "retention_seconds": {
+          "type": "integer"
+        },
+        "write_failures": {
+          "type": "integer"
+        },
+        "write_healthy": {
+          "type": "boolean"
+        },
+        "write_mode": {
+          "$ref": "#/$defs/GatewayAuditWriteMode"
+        }
+      },
+      "required": [
+        "provider",
+        "enabled",
+        "retention_seconds",
+        "pending_writes",
+        "write_failures",
+        "write_healthy"
+      ],
+      "type": "object"
+    },
+    "GatewayAuditWriteMode": {
+      "enum": [
+        "async",
+        "durable"
+      ],
+      "title": "GatewayAuditWriteMode",
+      "type": "string"
+    },
+    "GatewayConnector": {
+      "additionalProperties": false,
+      "properties": {
+        "AuthScheme": {
+          "type": "string"
+        },
+        "ID": {
+          "type": "string"
+        },
+        "InstanceSlug": {
+          "type": "string"
+        },
+        "Label": {
+          "type": "string"
+        },
+        "OAuthCredentialID": {
+          "type": "string"
+        },
+        "OAuthServer": {
+          "type": "string"
+        },
+        "Provider": {
+          "type": "string"
+        },
+        "Status": {
+          "type": "string"
+        },
+        "Transport": {
+          "type": "string"
+        },
+        "UpstreamURL": {
+          "type": "string"
+        },
+        "VaultID": {
+          "type": "string"
+        },
+        "WorkspaceID": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ID",
+        "WorkspaceID",
+        "Provider",
+        "InstanceSlug",
+        "Label",
+        "UpstreamURL",
+        "OAuthServer",
+        "OAuthCredentialID",
+        "AuthScheme",
+        "Status"
+      ],
+      "type": "object"
+    },
+    "GatewayGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "BuiltIn": {
+          "type": "boolean"
+        },
+        "Description": {
+          "type": "string"
+        },
+        "ID": {
+          "type": "string"
+        },
+        "Kind": {
+          "type": "string"
+        },
+        "Name": {
+          "type": "string"
+        },
+        "Owners": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "ProjectRoot": {
+          "type": "string"
+        },
+        "WorkspaceID": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ID",
+        "WorkspaceID",
+        "Name",
+        "Description",
+        "BuiltIn"
+      ],
+      "type": "object"
+    },
+    "GatewayGroupPermission": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "assigned": {
+          "type": "boolean"
+        },
+        "connector_id": {
+          "type": "string"
+        },
+        "governed": {
+          "type": "boolean"
+        },
+        "public_name": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/GatewayGroupPermissionSource"
+        }
+      },
+      "required": [
+        "public_name",
+        "connector_id",
+        "allowed",
+        "governed",
+        "source",
+        "assigned"
+      ],
+      "type": "object"
+    },
+    "GatewayGroupPermissionSource": {
+      "enum": [
+        "",
+        "tool",
+        "server",
+        "policy"
+      ],
+      "title": "GatewayGroupPermissionSource",
+      "type": "string"
+    },
+    "GatewayNullableBytes": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "GatewayNullableBytes"
+    },
+    "GatewayProvider": {
+      "additionalProperties": false,
+      "properties": {
+        "Key": {
+          "type": "string"
+        },
+        "Name": {
+          "type": "string"
+        },
+        "OAuth": {
+          "type": "boolean"
+        },
+        "Transport": {
+          "type": "string"
+        },
+        "URL": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "Name",
+        "Key",
+        "URL",
+        "Transport",
+        "OAuth"
+      ],
+      "type": "object"
+    },
+    "GatewayTool": {
+      "additionalProperties": false,
+      "properties": {
+        "Annotations": {
+          "$ref": "#/$defs/GatewayNullableBytes"
+        },
+        "ApprovedFingerprint": {
+          "type": "string"
+        },
+        "ConnectorID": {
+          "type": "string"
+        },
+        "Description": {
+          "type": "string"
+        },
+        "DiscoveredAt": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "Fingerprint": {
+          "type": "string"
+        },
+        "InputSchema": {
+          "$ref": "#/$defs/GatewayNullableBytes"
+        },
+        "OutputSchema": {
+          "$ref": "#/$defs/GatewayNullableBytes"
+        },
+        "PublicName": {
+          "type": "string"
+        },
+        "Status": {
+          "type": "string"
+        },
+        "Title": {
+          "type": "string"
+        },
+        "UpstreamName": {
+          "type": "string"
+        },
+        "Version": {
+          "type": "integer"
+        },
+        "WorkspaceID": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ConnectorID",
+        "WorkspaceID",
+        "UpstreamName",
+        "PublicName",
+        "Description",
+        "Title",
+        "InputSchema",
+        "OutputSchema",
+        "Annotations",
+        "Fingerprint",
+        "ApprovedFingerprint",
+        "Status",
+        "DiscoveredAt",
+        "Version"
+      ],
+      "type": "object"
+    },
+    "GatewayUsageBucket": {
+      "additionalProperties": false,
+      "properties": {
+        "Count": {
+          "type": "integer"
+        },
+        "Denied": {
+          "type": "integer"
+        },
+        "Key": {
+          "type": "string"
+        },
+        "UpstreamErrors": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "Key",
+        "Count",
+        "Denied",
+        "UpstreamErrors"
+      ],
+      "type": "object"
+    },
+    "GatewayUsageSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "Allowed": {
+          "type": "integer"
+        },
+        "AvgDurationMs": {
+          "type": "integer"
+        },
+        "ByDay": {
+          "items": {
+            "$ref": "#/$defs/GatewayUsageBucket"
+          },
+          "type": "array"
+        },
+        "ByTool": {
+          "items": {
+            "$ref": "#/$defs/GatewayUsageBucket"
+          },
+          "type": "array"
+        },
+        "Denied": {
+          "type": "integer"
+        },
+        "Total": {
+          "type": "integer"
+        },
+        "UpstreamErrors": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "Total",
+        "Allowed",
+        "Denied",
+        "UpstreamErrors",
+        "AvgDurationMs",
+        "ByDay",
+        "ByTool"
+      ],
+      "type": "object"
+    },
+    "GatewayUser": {
+      "additionalProperties": false,
+      "properties": {
+        "Email": {
+          "type": "string"
+        },
+        "ID": {
+          "type": "string"
+        },
+        "WorkspaceID": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ID",
+        "WorkspaceID",
+        "Email"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "access_condition": {
+      "$ref": "#/$defs/GatewayAccessCondition"
+    },
+    "access_condition_op": {
+      "$ref": "#/$defs/GatewayAccessConditionOp"
+    },
+    "access_package": {
+      "$ref": "#/$defs/GatewayAccessPackage"
+    },
+    "access_package_status": {
+      "$ref": "#/$defs/GatewayAccessPackageStatus"
+    },
+    "access_tool_rule": {
+      "$ref": "#/$defs/GatewayAccessToolRule"
+    },
+    "api_key": {
+      "$ref": "#/$defs/GatewayAPIKey"
+    },
+    "audit_event": {
+      "$ref": "#/$defs/GatewayAuditEvent"
+    },
+    "audit_provider": {
+      "$ref": "#/$defs/GatewayAuditProvider"
+    },
+    "audit_settings": {
+      "$ref": "#/$defs/GatewayAuditSettings"
+    },
+    "audit_write_mode": {
+      "$ref": "#/$defs/GatewayAuditWriteMode"
+    },
+    "connector": {
+      "$ref": "#/$defs/GatewayConnector"
+    },
+    "group": {
+      "$ref": "#/$defs/GatewayGroup"
+    },
+    "group_permission": {
+      "$ref": "#/$defs/GatewayGroupPermission"
+    },
+    "group_permission_source": {
+      "$ref": "#/$defs/GatewayGroupPermissionSource"
+    },
+    "nullable_bytes": {
+      "$ref": "#/$defs/GatewayNullableBytes"
+    },
+    "provider": {
+      "$ref": "#/$defs/GatewayProvider"
+    },
+    "tool": {
+      "$ref": "#/$defs/GatewayTool"
+    },
+    "usage_bucket": {
+      "$ref": "#/$defs/GatewayUsageBucket"
+    },
+    "usage_summary": {
+      "$ref": "#/$defs/GatewayUsageSummary"
+    },
+    "user": {
+      "$ref": "#/$defs/GatewayUser"
+    }
+  },
+  "required": [
+    "nullable_bytes",
+    "audit_provider",
+    "audit_write_mode",
+    "access_condition_op",
+    "access_package_status",
+    "group_permission_source",
+    "user",
+    "group",
+    "connector",
+    "tool",
+    "audit_settings",
+    "audit_event",
+    "usage_bucket",
+    "usage_summary",
+    "provider",
+    "api_key",
+    "access_condition",
+    "access_tool_rule",
+    "access_package",
+    "group_permission"
+  ],
+  "title": "MCPGatewayAdminSchema",
+  "type": "object"
+}
