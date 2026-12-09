@@ -432,6 +432,13 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 	}
 	catalog, _ := api.loadCompanyAppCatalog()
 	for _, app := range apps {
+		if companyAppIsGitHub(app.Name) {
+			// GitHub is the person's GitHub connection for this project (company_apps_github.go).
+			if row, ok := companyGitHubRow(ctx, person, workspace); ok {
+				out.Apps = append(out.Apps, row)
+			}
+			continue
+		}
 		row := personCompanyApp{Name: app.Name}
 		row.State, row.ConnectionID = companyAppState(inventory, app.Name)
 		if row.State == "connect" {
@@ -619,6 +626,10 @@ func (api *StreamingAPI) handleConnectCompanyApp(w http.ResponseWriter, r *http.
 	}
 	if !personVaultActive(person) {
 		refuse(http.StatusForbidden, "no_vault", "Your account cannot keep its own connections. Ask an administrator for access.")
+		return
+	}
+	if companyAppIsGitHub(app.Name) {
+		api.connectCompanyGitHub(w, r, person, body.WorkspacePath, *app)
 		return
 	}
 	ctx := context.WithValue(r.Context(), vaultScreenRedirectKey{}, deriveOAuthRedirectURI(r))

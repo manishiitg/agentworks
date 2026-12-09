@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { companyAppsApi, safeSignInURL, type PersonCompanyApp, type PersonCompanyApps } from '../../api/companyApps'
 import { errorText } from '../../products/work/company/signInApps'
+import { githubConnectionChanged } from '../../utils/githubConnectionEvents'
 
 /** Fired after a company app changes (connected, hidden, folded) so the project panel and Connections agree. */
 export const COMPANY_APPS_CHANGED_EVENT = 'agentworks:company-apps-changed'
@@ -39,8 +40,11 @@ export function useCompanyApps(workspacePath: string, enabled = true) {
   useEffect(() => { alive.current = true; void load(); return () => { alive.current = false } }, [load])
   useEffect(() => {
     const reload = (event: Event) => { if ((event as CustomEvent).detail !== self.current) void load() }
+    // GitHub on the list is the project's GitHub connection: a sign-in finished in another tab reads it again.
+    const githubChanged = () => { void load() }
     window.addEventListener(COMPANY_APPS_CHANGED_EVENT, reload)
-    return () => window.removeEventListener(COMPANY_APPS_CHANGED_EVENT, reload)
+    window.addEventListener(githubConnectionChanged, githubChanged)
+    return () => { window.removeEventListener(COMPANY_APPS_CHANGED_EVENT, reload); window.removeEventListener(githubConnectionChanged, githubChanged) }
   }, [load])
   const signingIn = Object.values(pending).includes('signing_in')
   useEffect(() => {
