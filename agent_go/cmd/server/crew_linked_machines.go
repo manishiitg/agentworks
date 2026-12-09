@@ -813,3 +813,34 @@ func appendLinkedMachineProjects(ctx context.Context, userID, sourceWorkspace st
 
 	return linked, available
 }
+
+// linkedMachineProjectRows lists, for a chat's project list, the projects on this Mac's SSH machines (and, on a machine,
+// the Mac projects linked to it), each with the workspace_path link_project takes. Same source as the Linked Projects
+// panel, so chat and panel offer the same projects.
+func linkedMachineProjectRows(ctx context.Context, userID, sourceWorkspace, query string) []map[string]interface{} {
+	if strings.TrimSpace(sourceWorkspace) == "" {
+		return nil
+	}
+	linked, available := appendLinkedMachineProjects(ctx, userID, sourceWorkspace, nil, nil)
+	query = strings.ToLower(strings.TrimSpace(query))
+	rows := make([]map[string]interface{}, 0, len(linked)+len(available))
+	add := func(items []crewLinkedProjectItem, isLinked bool) {
+		for _, item := range items {
+			if query != "" && !strings.Contains(strings.ToLower(item.Name+"\n"+item.MachineName+"\n"+item.ID), query) {
+				continue
+			}
+			row := map[string]interface{}{
+				"id": item.ID, "name": item.Name, "workspace_path": item.WorkspacePath, "owner": item.Owner,
+				"access": item.Access, "machine": item.MachineName, "linked": isLinked,
+			}
+			if item.MachineOffline {
+				row["machine_offline"] = true
+			}
+			rows = append(rows, row)
+		}
+	}
+	add(linked, true)
+	add(available, false)
+	log.Printf("[CREW_LINK] event=chat_list_machine_projects source=%s linked=%d available=%d shown=%d", canonicalCrewWorkspaceRoot(sourceWorkspace), len(linked), len(available), len(rows))
+	return rows
+}

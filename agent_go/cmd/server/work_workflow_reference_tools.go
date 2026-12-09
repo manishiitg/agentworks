@@ -245,7 +245,9 @@ func splitCrewReferenceFolders(folders []string) (crewWrite, readOnly []string) 
 
 // registerAccessibleWorkflowListTool gives product and Builder agents the same
 // authorization-aware project/workflow discovery surface as the AgentWorks picker.
-func (api *StreamingAPI) registerAccessibleWorkflowListTool(registrar definitionToolRegistrar, userID string, linkedPaths ...func(context.Context) ([]string, error)) error {
+// sourceWorkspace, when given, is the project the chat runs in: each project then says whether it is linked to it, and on
+// this Mac the projects on connected SSH machines are listed too, so a chat can link them like the Linked Projects panel.
+func (api *StreamingAPI) registerAccessibleWorkflowListTool(registrar definitionToolRegistrar, userID string, sourceWorkspace ...string) error {
 	register := func(name, description string, parameters map[string]interface{}, execute func(context.Context, map[string]interface{}) (string, error)) error {
 		return registrar.RegisterCustomTool(name, description, parameters, execute, "workflow_discovery_tools")
 	}
@@ -261,9 +263,9 @@ func (api *StreamingAPI) registerAccessibleWorkflowListTool(registrar definition
 		copy := *claims
 		return context.WithValue(ctx, UserContextKey, &copy)
 	}
-	var readLinked func(context.Context) ([]string, error)
-	if len(linkedPaths) > 0 {
-		readLinked = linkedPaths[0]
+	source := ""
+	if len(sourceWorkspace) > 0 {
+		source = strings.TrimSpace(sourceWorkspace[0])
 	}
 
 	return register("list_accessible_workflows", "Search AgentWorks workflows and projects the current user may access (each project lists its owner, name, workspace_path, and whether it is saved-linked to this project). Pass an exact returned project workspace_path to link_project / unlink_project to save or remove an agent-only link. An empty query lists everything accessible.", map[string]interface{}{
@@ -304,8 +306,8 @@ func (api *StreamingAPI) registerAccessibleWorkflowListTool(registrar definition
 		if err != nil {
 			return "", err
 		}
-		if readLinked != nil {
-			linked, linkErr := readLinked(ctx)
+		if source != "" {
+			linked, linkErr := readSavedLinkedProjects(ctx, source)
 			if linkErr != nil {
 				return "", linkErr
 			}
@@ -324,6 +326,7 @@ func (api *StreamingAPI) registerAccessibleWorkflowListTool(registrar definition
 				crew["linked"] = linkedSet[cand]
 			}
 		}
+		crews = append(crews, linkedMachineProjectRows(ctx, userID, source, query)...)
 		out := map[string]interface{}{"workflows": items, "crews": crews}
 		encoded, err := json.MarshalIndent(out, "", "  ")
 		return string(encoded), err
@@ -334,9 +337,7 @@ func (api *StreamingAPI) registerAccessibleWorkflowListTool(registrar definition
 // and, in Builder mode (!readOnly), one-way agent-only project linking (saved in
 // workflow.json linked_projects; never mounts files into the sandbox).
 func (api *StreamingAPI) registerWorkWorkflowReferenceTools(registrar definitionToolRegistrar, userID, sessionID, workspacePath string, readOnly bool) error {
-	if err := api.registerAccessibleWorkflowListTool(registrar, userID, func(ctx context.Context) ([]string, error) {
-		return readSavedLinkedProjects(ctx, workspacePath)
-	}); err != nil {
+	if err := api.registerAccessibleWorkflowListTool(registrar, userID, workspacePath); err != nil {
 		return err
 	}
 	if readOnly {
@@ -393,6 +394,21 @@ func (api *StreamingAPI) registerWorkWorkflowReferenceTools(registrar definition
 				resolvedAgents = api.resolveLinkedAgentSelectors(ctx, GetUserFromContext(ctx), targetCanonical, targetItem.ID, requestedAgents)
 			}
 		}
+		if isLinkedMachineTarget(targetPath) {
+			// A project on an SSH machine (or, on the machine, a Mac project): the same save as the Linked Projects panel,
+			// which also links the other side back.
+			item, already, err := saveLinkedMachineProject(ctx, userID, crewProjectIDOfRoot(workspacePath), workspacePath, targetPath, linkedMachineSaveMeta{}, requestedAgents, false)
+			if err != nil {
+				return "", err
+			}
+			encoded, err := json.MarshalIndent(map[string]interface{}{
+				"linked":         true,
+				"already_linked": already,
+				"project":        item,
+				"note":           fmt.Sprintf("Agents in this project can now discover and message the agents of %s on %s on future turns without # tagging, and they can message back. Project files stay separate.", item.Name, item.MachineName),
+			}, "", "  ")
+			return string(encoded), err
+		}
 		item, already, linkedBack, err := saveLinkedProjectWithOptions(ctx, userID, workspacePath, targetPath, resolvedAgents, false)
 		if err != nil {
 			return "", err
@@ -427,7 +443,13 @@ func (api *StreamingAPI) registerWorkWorkflowReferenceTools(registrar definition
 			return "", err
 		}
 		targetPath, _ := args["workspace_path"].(string)
-		removed, err := removeLinkedProject(ctx, userID, workspacePath, targetPath)
+		var removed bool
+		var err error
+		if isLinkedMachineTarget(targetPath) {
+			removed, err = removeLinkedMachineProject(ctx, userID, crewProjectIDOfRoot(workspacePath), workspacePath, targetPath, false)
+		} else {
+			removed, err = removeLinkedProject(ctx, userID, workspacePath, targetPath)
+		}
 		if err != nil {
 			return "", err
 		}
