@@ -248,7 +248,11 @@ func installCompanySkill(ctx context.Context, workspaceAPIURL, workspacePath, sl
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Installed company skill **%s** (version %s, %d files) into this workspace's skills/ folder as `%s`. Installed copies auto-update when new company versions are published unless edited locally. %s", pkg.Slug, shortSkillVersion(pkg.Version), len(pkg.Files), pkg.Slug, skillSelectionHintForContext(ctx, productID, "It")), nil
+	verLabel := "v" + pkg.DisplayVersion
+	if pkg.DisplayVersion == "" {
+		verLabel = "v1.0"
+	}
+	return fmt.Sprintf("Installed company skill **%s** (%s, %d files) into this workspace's skills/ folder as `%s`. Installed copies auto-update when new company versions are published unless edited locally. %s", pkg.Slug, verLabel, len(pkg.Files), pkg.Slug, skillSelectionHintForContext(ctx, productID, "It")), nil
 }
 
 func installCompanySkillPackage(actor companyskills.Actor, workspaceAPIURL, workspacePath, slug string, forceReset bool) (*companyskills.SkillPackage, error) {
@@ -500,6 +504,12 @@ func externalCompanySkillsDefinition(add func(string, string, bool, bool, map[st
 			"items":       map[string]any{"type": "string"},
 			"description": "Team names or Crew IDs allowed when access is \"users\" (team names are resolved automatically).",
 		},
+		"bump": map[string]any{
+			"type":        "string",
+			"enum":        []any{"minor", "major"},
+			"description": "Optional version bump on publish: minor (default when content changes, e.g. 1.0 -> 1.1) or major (e.g. 1.2 -> 2.0).",
+		},
+		"version": externalString("Optional explicit major.minor version on publish (for example \"1.0\" or \"2.0\")."),
 		"files": map[string]any{
 			"type":        "array",
 			"minItems":    1,
@@ -621,7 +631,13 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 			externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
 			return
 		}
-		summary, err := store.PublishFor(actor, externalArg(args, "slug"), files, externalArg(args, "access"), resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])), resolveCompanySkillAllowedTeams(parseStringSliceArg(args["allowed_teams"])))
+		summary, err := store.PublishWithOptions(actor, externalArg(args, "slug"), files, companyskills.PublishOptions{
+			Access:         externalArg(args, "access"),
+			AllowedUsers:   resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])),
+			AllowedTeams:   resolveCompanySkillAllowedTeams(parseStringSliceArg(args["allowed_teams"])),
+			Bump:           externalArg(args, "bump"),
+			DisplayVersion: externalArg(args, "version"),
+		})
 		if err != nil {
 			writeCompanySkillsError(w, err)
 			return
@@ -739,6 +755,8 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 		Access       string                         `json:"access,omitempty"`
 		AllowedUsers []string                       `json:"allowed_users,omitempty"`
 		AllowedTeams []string                       `json:"allowed_teams,omitempty"`
+		Bump         string                         `json:"bump,omitempty"`
+		Version      string                         `json:"version,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&req); err != nil {
 		externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Invalid JSON body.")
@@ -750,7 +768,13 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 		return
 	}
 	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
-	summary, err := store.PublishFor(actor, req.Slug, req.Files, req.Access, resolveCompanySkillAllowedUsers(req.AllowedUsers), resolveCompanySkillAllowedTeams(req.AllowedTeams))
+	summary, err := store.PublishWithOptions(actor, req.Slug, req.Files, companyskills.PublishOptions{
+		Access:         req.Access,
+		AllowedUsers:   resolveCompanySkillAllowedUsers(req.AllowedUsers),
+		AllowedTeams:   resolveCompanySkillAllowedTeams(req.AllowedTeams),
+		Bump:           req.Bump,
+		DisplayVersion: req.Version,
+	})
 	if err != nil {
 		writeCompanySkillsError(w, err)
 		return
@@ -810,9 +834,10 @@ func (api *StreamingAPI) handleInstallCompanySkill(w http.ResponseWriter, r *htt
 		return
 	}
 	externalJSON(w, map[string]any{
-		"installed": true,
-		"slug":      pkg.Slug,
-		"version":   pkg.Version,
+		"installed":       true,
+		"slug":            pkg.Slug,
+		"version":         pkg.Version,
+		"display_version": pkg.DisplayVersion,
 		"files":     len(pkg.Files),
 	})
 }

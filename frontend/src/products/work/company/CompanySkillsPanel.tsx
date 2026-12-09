@@ -5,6 +5,7 @@ import { Input } from '../../../components/ui/Input'
 import ConfirmationDialog from '../../../components/ui/ConfirmationDialog'
 import {
   companySkillsApi,
+  formatCompanySkillVersion,
   type CompanySkillPackage,
   type CompanySkillsListResponse,
   type CompanySkillSummary,
@@ -37,11 +38,6 @@ function isScriptPath(relPath: string): boolean {
   if (lower.startsWith('scripts/')) return true
   const dot = lower.lastIndexOf('.')
   return dot >= 0 && SCRIPT_EXTENSIONS.has(lower.slice(dot))
-}
-
-function shortVersion(version: string): string {
-  const clean = version.replace(/^v_/, '')
-  return clean.length > 8 ? clean.slice(0, 8) : clean
 }
 
 function formatUpdatedAt(iso: string): string {
@@ -359,7 +355,7 @@ function CompanySkillRow({
               </span>
             )}
             <span className="rounded-full border border-border bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-              v_{shortVersion(skill.version)}
+              {formatCompanySkillVersion(skill)}
             </span>
           </p>
           {skill.description && <p className="mt-0.5 break-words text-xs text-muted-foreground">{skill.description}</p>}
