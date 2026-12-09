@@ -743,6 +743,25 @@ func remoteTunnelLogLines(logs string) []string {
 	return lines
 }
 
+func setQuickTunnelTimeoutsForTest(t *testing.T, registerTimeout, dnsTimeout, dnsPoll time.Duration) {
+	t.Helper()
+	origReg, origDNS, origPoll := quickTunnelRegisterTimeout, quickTunnelDNSTimeout, quickTunnelDNSPollInterval
+	if registerTimeout > 0 {
+		quickTunnelRegisterTimeout = registerTimeout
+	}
+	if dnsTimeout > 0 {
+		quickTunnelDNSTimeout = dnsTimeout
+	}
+	if dnsPoll > 0 {
+		quickTunnelDNSPollInterval = dnsPoll
+	}
+	t.Cleanup(func() {
+		quickTunnelRegisterTimeout = origReg
+		quickTunnelDNSTimeout = origDNS
+		quickTunnelDNSPollInterval = origPoll
+	})
+}
+
 func TestDirectRemoteQuickTunnelReadinessWait(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script fake helper is POSIX-only")
@@ -761,7 +780,7 @@ func TestDirectRemoteQuickTunnelReadinessWait(t *testing.T) {
 		var attempts atomic.Int32
 		var sawStartingWhileResolving atomic.Bool
 		var sawInactiveURLWhileResolving atomic.Bool
-		mgr.quickDNSPollInterval = 25 * time.Millisecond
+		setQuickTunnelTimeoutsForTest(t, 0, 0, 25*time.Millisecond)
 		mgr.resolveQuickHost = func(_ context.Context, host string) error {
 			n := attempts.Add(1)
 			if n == 1 {
@@ -823,7 +842,7 @@ func TestDirectRemoteQuickTunnelReadinessWait(t *testing.T) {
 			t.Fatalf("write fake cloudflared: %v", err)
 		}
 		t.Setenv("AGENTWORKS_CLOUDFLARED_BIN", fakeBin)
-		mgr.quickRegisterTimeout = 200 * time.Millisecond
+		setQuickTunnelTimeoutsForTest(t, 200*time.Millisecond, 0, 0)
 		mgr.resolveQuickHost = func(context.Context, string) error {
 			t.Errorf("DNS resolver must not be called before tunnel registration")
 			return nil
@@ -846,8 +865,8 @@ func TestDirectRemoteQuickTunnelReadinessWait(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
 			t.Fatalf("decode start response: %v", err)
 		}
-		if snap.Status != directRemoteStatusError || snap.URL != "" || snap.Error == "" {
-			t.Fatalf("expected status=error with empty URL and clear message, got %+v", snap)
+		if snap.Status != directRemoteStatusError || snap.URL != "" || !strings.Contains(snap.Error, "register") {
+			t.Fatalf("expected status=error with empty URL and register timeout message, got %+v", snap)
 		}
 		if _, _, active := mgr.ActiveURL(); active {
 			t.Fatalf("expected no active URL after register timeout")
@@ -871,8 +890,7 @@ func TestDirectRemoteQuickTunnelReadinessWait(t *testing.T) {
 			t.Fatalf("write fake cloudflared: %v", err)
 		}
 		t.Setenv("AGENTWORKS_CLOUDFLARED_BIN", fakeBin)
-		mgr.quickDNSTimeout = 220 * time.Millisecond
-		mgr.quickDNSPollInterval = 40 * time.Millisecond
+		setQuickTunnelTimeoutsForTest(t, 0, 220*time.Millisecond, 40*time.Millisecond)
 		var attempts atomic.Int32
 		mgr.resolveQuickHost = func(_ context.Context, host string) error {
 			attempts.Add(1)
@@ -946,8 +964,8 @@ func TestDirectRemoteQuickTunnelReadinessWait(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &snap); err != nil {
 			t.Fatalf("decode start response: %v", err)
 		}
-		if snap.Status != directRemoteStatusError || snap.URL != "" || snap.Error == "" {
-			t.Fatalf("expected status=error with empty URL after process exit, got %+v", snap)
+		if snap.Status != directRemoteStatusError || snap.URL != "" || snap.Error == "" || snap.Error == "canceled" {
+			t.Fatalf("expected status=error with empty URL and non-canceled message after process exit, got %+v", snap)
 		}
 		if _, _, active := mgr.ActiveURL(); active {
 			t.Fatalf("expected no active URL after process exit")

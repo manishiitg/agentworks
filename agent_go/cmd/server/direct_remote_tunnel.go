@@ -41,15 +41,15 @@ const (
 	directRemotePolicyRefusal = "Direct links are disabled by your workspace policy. Sign in to your company server instead."
 
 	directRemoteDevicePersistInterval = 5 * time.Minute
-
-	quickTunnelRegisterTimeout = 25 * time.Second
-	quickTunnelDNSTimeout      = 25 * time.Second
-	quickTunnelDNSPollInterval = 500 * time.Millisecond
 )
 
 var (
 	tryCloudflareURLRe   = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
 	directRemoteTokenAAD = []byte("direct-remote-domain-token-v1")
+
+	quickTunnelRegisterTimeout = 25 * time.Second
+	quickTunnelDNSTimeout      = 25 * time.Second
+	quickTunnelDNSPollInterval = 500 * time.Millisecond
 )
 
 // directRemoteDevice represents a phone or browser signed in via a direct-tunnel QR code.
@@ -129,12 +129,9 @@ type directRemoteManager struct {
 	devProxy    *httputil.ReverseProxy
 
 	// Test hooks (nil/zero in production).
-	downloadBaseURL      string
-	httpClient           *http.Client
-	quickRegisterTimeout time.Duration
-	quickDNSTimeout      time.Duration
-	quickDNSPollInterval time.Duration
-	resolveQuickHost     func(ctx context.Context, host string) error
+	downloadBaseURL  string
+	httpClient       *http.Client
+	resolveQuickHost func(ctx context.Context, host string) error
 }
 
 var directRemote = newDirectRemoteManager()
@@ -768,96 +765,53 @@ func hostOfURL(raw string) string {
 	return ""
 }
 
-func (m *directRemoteManager) quickTunnelTimeouts() (registerTimeout, dnsTimeout, dnsPoll time.Duration) {
-	registerTimeout = m.quickRegisterTimeout
-	if registerTimeout <= 0 {
-		registerTimeout = quickTunnelRegisterTimeout
-	}
-	dnsTimeout = m.quickDNSTimeout
-	if dnsTimeout <= 0 {
-		dnsTimeout = quickTunnelDNSTimeout
-	}
-	dnsPoll = m.quickDNSPollInterval
-	if dnsPoll <= 0 {
-		dnsPoll = quickTunnelDNSPollInterval
-	}
-	return registerTimeout, dnsTimeout, dnsPoll
-}
-
 func isDNSNotFound(err error) bool {
 	var dnsErr *net.DNSError
 	return errors.As(err, &dnsErr) && dnsErr.IsNotFound
 }
 
-func lookupHostViaDNSServer(ctx context.Context, serverAddr, host string) (resolved bool, notFound bool) {
-	r := &net.Resolver{
+func quickTunnelResolver(serverAddr string) *net.Resolver {
+	if serverAddr == "" {
+		return net.DefaultResolver
+	}
+	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(dialCtx context.Context, network, _ string) (net.Conn, error) {
-			d := net.Dialer{Timeout: 2 * time.Second}
-			return d.DialContext(dialCtx, network, serverAddr)
+			return (&net.Dialer{Timeout: 2 * time.Second}).DialContext(dialCtx, network, serverAddr)
 		},
 	}
-	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	addrs, err := r.LookupHost(lookupCtx, host)
-	if err == nil && len(addrs) > 0 {
-		return true, false
-	}
-	return false, isDNSNotFound(err)
 }
 
-// defaultResolveQuickTunnelHost checks public DNS resolvers first so the host's
-// local Wi-Fi router never caches an early 60s NXDOMAIN for *.trycloudflare.com.
-// If outbound UDP/53 is blocked to both public resolvers, it falls back to the
-// OS resolver.
+// defaultResolveQuickTunnelHost queries public DNS resolvers before falling back
+// to the OS resolver so the local router never caches an early 60s NXDOMAIN for
+// *.trycloudflare.com.
 func defaultResolveQuickTunnelHost(ctx context.Context, host string) error {
-	type probeResult struct {
-		resolved bool
-		notFound bool
-	}
-	servers := []string{"1.1.1.1:53", "8.8.8.8:53"}
-	results := make([]probeResult, len(servers))
-	var wg sync.WaitGroup
-	for i, srv := range servers {
-		wg.Add(1)
-		go func(idx int, addr string) {
-			defer wg.Done()
-			res, nf := lookupHostViaDNSServer(ctx, addr, host)
-			results[idx] = probeResult{resolved: res, notFound: nf}
-		}(i, srv)
-	}
-	wg.Wait()
-
-	resolvedCount := 0
-	notFoundCount := 0
-	for _, r := range results {
-		if r.resolved {
-			resolvedCount++
-		} else if r.notFound {
-			notFoundCount++
+	var lastErr error
+	for _, serverAddr := range []string{"1.1.1.1:53", "8.8.8.8:53", ""} {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		addrs, err := quickTunnelResolver(serverAddr).LookupHost(lookupCtx, host)
+		cancel()
+		if err == nil && len(addrs) > 0 {
+			return nil
+		}
+		if isDNSNotFound(err) {
+			return err
+		}
+		if err != nil {
+			lastErr = err
 		}
 	}
-	if notFoundCount > 0 {
-		return fmt.Errorf("quick tunnel dns not yet propagated")
+	if lastErr != nil {
+		return lastErr
 	}
-	if resolvedCount > 0 {
-		return nil
-	}
-	fallbackCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	addrs, err := net.DefaultResolver.LookupHost(fallbackCtx, host)
-	if err != nil {
-		return err
-	}
-	if len(addrs) == 0 {
-		return fmt.Errorf("quick tunnel dns returned no addresses")
-	}
-	return nil
+	return fmt.Errorf("quick tunnel dns returned no addresses")
 }
 
 func (m *directRemoteManager) launchCloudflareQuickTunnel(ctx context.Context, gen uint64, bin string, port int) (string, error) {
 	startTime := time.Now()
-	registerTimeout, dnsTimeout, dnsPoll := m.quickTunnelTimeouts()
 
 	runCtx, cancel := context.WithCancel(context.Background())
 	cmd := exec.CommandContext(runCtx, bin, "tunnel", "--no-autoupdate", "--url", fmt.Sprintf("http://127.0.0.1:%d", port))
@@ -925,8 +879,9 @@ func (m *directRemoteManager) launchCloudflareQuickTunnel(ctx context.Context, g
 	defer stopWatch()
 
 	onProcessExit := func(phase string, waitErr error) error {
+		wasCanceled := ctx.Err() != nil || runCtx.Err() != nil
 		cancel()
-		if ctx.Err() != nil || runCtx.Err() != nil {
+		if wasCanceled {
 			return fmt.Errorf("canceled")
 		}
 		log.Printf("[REMOTE_TUNNEL] event=not_ready reason=process_exited phase=%s wait_ms=%d", phase, time.Since(startTime).Milliseconds())
@@ -941,7 +896,7 @@ func (m *directRemoteManager) launchCloudflareQuickTunnel(ctx context.Context, g
 
 	// Phase 1: wait until cloudflared assigns the *.trycloudflare.com URL AND
 	// reports a registered tunnel connection at Cloudflare's edge.
-	regCtx, regCancel := context.WithTimeout(opCtx, registerTimeout)
+	regCtx, regCancel := context.WithTimeout(opCtx, quickTunnelRegisterTimeout)
 	defer regCancel()
 
 	var assignedURL string
@@ -963,9 +918,11 @@ func (m *directRemoteManager) launchCloudflareQuickTunnel(ctx context.Context, g
 		case waitErr := <-exitCh:
 			return "", onProcessExit("register", waitErr)
 		case <-regCtx.Done():
+			timedOut := errors.Is(regCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+			wasCanceled := ctx.Err() != nil || runCtx.Err() != nil
 			cancel()
 			_ = cmd.Process.Kill()
-			if ctx.Err() != nil || runCtx.Err() != nil {
+			if !timedOut && wasCanceled {
 				return "", fmt.Errorf("canceled")
 			}
 			log.Printf("[REMOTE_TUNNEL] event=not_ready reason=register_timeout wait_ms=%d dns_attempts=0", time.Since(startTime).Milliseconds())
@@ -987,23 +944,30 @@ func (m *directRemoteManager) launchCloudflareQuickTunnel(ctx context.Context, g
 		resolver = defaultResolveQuickTunnelHost
 	}
 
-	dnsCtx, dnsCancel := context.WithTimeout(opCtx, dnsTimeout)
+	dnsCtx, dnsCancel := context.WithTimeout(opCtx, quickTunnelDNSTimeout)
 	defer dnsCancel()
 
 	dnsAttempts := 0
+	retryTimer := time.NewTimer(0)
+	defer retryTimer.Stop()
 	for {
 		select {
 		case waitErr := <-exitCh:
 			return "", onProcessExit("dns", waitErr)
 		case <-dnsCtx.Done():
+			timedOut := errors.Is(dnsCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
+			wasCanceled := ctx.Err() != nil || runCtx.Err() != nil
 			cancel()
 			_ = cmd.Process.Kill()
-			if ctx.Err() != nil || runCtx.Err() != nil {
+			if !timedOut && wasCanceled {
 				return "", fmt.Errorf("canceled")
 			}
 			log.Printf("[REMOTE_TUNNEL] event=not_ready reason=dns_timeout wait_ms=%d dns_attempts=%d", time.Since(startTime).Milliseconds(), dnsAttempts)
 			return "", fmt.Errorf("Cloudflare link didn't finish DNS setup in time. Try again, or use Tailscale or Your own domain.")
-		default:
+		case <-retryTimer.C:
+			if dnsCtx.Err() != nil {
+				continue
+			}
 		}
 
 		dnsAttempts++
@@ -1016,27 +980,10 @@ func (m *directRemoteManager) launchCloudflareQuickTunnel(ctx context.Context, g
 			log.Printf("[REMOTE_TUNNEL] event=ready wait_ms=%d dns_attempts=%d", time.Since(startTime).Milliseconds(), dnsAttempts)
 			return assignedURL, nil
 		}
-
 		if dnsCtx.Err() != nil {
 			continue
 		}
-
-		timer := time.NewTimer(dnsPoll)
-		select {
-		case waitErr := <-exitCh:
-			timer.Stop()
-			return "", onProcessExit("dns", waitErr)
-		case <-dnsCtx.Done():
-			timer.Stop()
-			cancel()
-			_ = cmd.Process.Kill()
-			if ctx.Err() != nil || runCtx.Err() != nil {
-				return "", fmt.Errorf("canceled")
-			}
-			log.Printf("[REMOTE_TUNNEL] event=not_ready reason=dns_timeout wait_ms=%d dns_attempts=%d", time.Since(startTime).Milliseconds(), dnsAttempts)
-			return "", fmt.Errorf("Cloudflare link didn't finish DNS setup in time. Try again, or use Tailscale or Your own domain.")
-		case <-timer.C:
-		}
+		retryTimer.Reset(quickTunnelDNSPollInterval)
 	}
 }
 
