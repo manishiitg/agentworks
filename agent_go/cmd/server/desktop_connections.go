@@ -1045,6 +1045,59 @@ func desktopMemberCrew(owner, connection, project string) string {
 	return local
 }
 
+// teamOnlineProjects are the online projects among a Team's people rows.
+func teamOnlineProjects(live *apicontract.TeamLiveView) []string {
+	if live == nil {
+		return nil
+	}
+	var out []string
+	for _, person := range live.People {
+		if project, ok := crewTeamMemberProjectID(person.UserID); ok {
+			out = append(out, project)
+		}
+	}
+	return out
+}
+
+// markLinkedMachineProjects marks an SSH machine's projects that one of this person's own projects links, so their
+// chats already show in that project's list (#6751). Read per response, never cached: a link or unlink shows at once.
+func markLinkedMachineProjects(ctx context.Context, user, connection string, projects []desktopProject) {
+	records, err := defaultProjectOwners().All()
+	if err != nil {
+		return
+	}
+	for _, rec := range records {
+		if rec.Product != crewProfileID || rec.OwnerID != user || validateProjectStorageRecord(rec) != nil {
+			continue
+		}
+		links, err := readSavedLinkedMachineProjects(ctx, projectStorageRoot(rec))
+		if err != nil {
+			continue
+		}
+		for _, link := range links {
+			if link.Side != linkedMachineSideSSH || link.ConnectionID != connection {
+				continue
+			}
+			for i := range projects {
+				if projects[i].ID == link.ProjectID && projects[i].ListedIn == "" {
+					projects[i].ListedIn = rec.ProjectID
+				}
+			}
+		}
+	}
+}
+
+// logDesktopProjectsListedIn says which rows the left menu leaves out, when that changes.
+func logDesktopProjectsListedIn(connection string, projects []desktopProject) {
+	var marked []string
+	for _, p := range projects {
+		if p.ListedIn != "" {
+			marked = append(marked, p.ID+":"+p.ListedIn)
+		}
+	}
+	logOnChange("desktop_listed_in|"+connection, "[CREW_CONNECTION] event=inventory_listed_in connection=%s count=%d rows=%s", connection, len(marked), strings.Join(marked, ","))
+}
+
 func (api *StreamingAPI) handleDesktopMemberCrew(w http.ResponseWriter, r *http.Request) {
 	if !desktopConnectionGate(w, r) {
 		return
@@ -1155,7 +1208,9 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 				}
 				if selfConnection.Kind == desktopConnectionKindSSH {
 					sshProxyLatency.recordCacheHit(id, sshProxyOpProjectList)
+					markLinkedMachineProjects(r.Context(), user, id, projects)
 				}
+				logDesktopProjectsListedIn(id, projects)
 				desktopJSON(w, desktopInventoryResponse{Projects: projects, Status: status})
 				return
 			}
@@ -1178,6 +1233,10 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 		}
 		api.storeDesktopInventoryCache(cacheKey, id, projects, status)
 		logOnChange("desktop_inventory_shown|"+id, "[CREW_CONNECTION] event=inventory_shown connection=%s source=fresh status=%s projects=%d", id, status, len(projects))
+		if selfConnection.Kind == desktopConnectionKindSSH {
+			markLinkedMachineProjects(r.Context(), user, id, projects)
+		}
+		logDesktopProjectsListedIn(id, projects)
 		desktopJSON(w, desktopInventoryResponse{Projects: projects, Status: status})
 		return
 	}
@@ -1387,14 +1446,24 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 				return
 			}
 			projects := []desktopProject{}
+			// A Team's online projects list their agents in this person's own copy of the Team's project (#6751).
+			listedIn := map[string]string{}
 			for _, p := range inventory.Workspaces {
-				if id != "local" && desktopMemberCrew(user, id, p.ID) != "" {
-					continue
+				if id != "local" {
+					if local := desktopMemberCrew(user, id, p.ID); local != "" {
+						for _, online := range teamOnlineProjects(p.TeamLive) {
+							listedIn[online] = local
+						}
+						continue
+					}
 				}
 				// One row per Crew: skip the online copy of one of this person's own Mac Crews paired with this connection.
 				if id != "local" {
 					if local := crewLocalCopyOf(p.ID); local != "" && ownerOfCrewProjectID(local) == user {
 						if b, err := crewroot.ReadSync(local); err == nil && b != nil && b.Side == "local" && b.ConnectionID == id {
+							for _, online := range teamOnlineProjects(p.TeamLive) {
+								listedIn[online] = local
+							}
 							continue
 						}
 					}
@@ -1403,6 +1472,9 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 					crewTeamLiveLocalSelfWire(p.TeamLive, selfConnection)
 				}
 				projects = append(projects, desktopProject{TeamLive: p.TeamLive, ID: p.ID, Name: p.Name, Kind: "crew", Mode: p.Mode, Role: p.Role, OwnedByCaller: p.OwnedByCaller, OwnerName: p.OwnerName, SharedLine: p.SharedLine})
+			}
+			for i := range projects {
+				projects[i].ListedIn = listedIn[projects[i].ID]
 			}
 			for _, p := range inventory.Workflows {
 				if p.Manifest.Kind != "relay" {

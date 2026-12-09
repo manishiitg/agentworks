@@ -427,7 +427,7 @@ export function HandOffCard({ project, chatKey, streaming }: { project: string; 
   const openOnline = (item: HandOffRecord) => {
     const key = item.chat_id ? `${item.online_project}:chat:${item.chat_id}` : undefined
     if (!openOwnOnlineAgent(item.online_project, key, item.agent_name) && item.online_connection) {
-      openProjectInPlace(item.online_connection, { surface: 'work', id: item.online_project })
+      openProjectInPlace(item.online_connection, { surface: 'work', id: item.online_project }, 'continue_online')
     }
   }
 

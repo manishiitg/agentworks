@@ -112,7 +112,7 @@ export function TeamAlwaysOnAgents({
   const openOnlineProject = useCallback((onlineProjectId: string) => {
     const pid = onlineProjectId.replace(/^project:/, '')
     if (!pid) return
-    if (target.connection) openProjectInPlace(target.connection, { surface: 'work', id: pid })
+    if (target.connection) openProjectInPlace(target.connection, { surface: 'work', id: pid }, 'team_page')
     else window.open(`/projects/${encodeURIComponent(pid)}`, '_blank', 'noopener')
   }, [target.connection])
 

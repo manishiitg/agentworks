@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, Cloud } from 'lucide-react'
+import { ChevronDown, Cloud, Server } from 'lucide-react'
 import type { ChatTab } from '../../stores/useChatStore'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { HeaderAgentSharing } from './ShareCrew'
@@ -8,7 +8,7 @@ import { teamAgentFor, type TeamTabState } from './teamApi'
 /**
  * The header line of the person's own agent running in another place (#4121, #6730):
  * - Online: '☁ Online · <project> · Runs with your Mac closed' (+ Continue on this Mac + Share).
- * - SSH machine: '⌂ <machine> · <project>' (Team is off on SSH #6360, so no Share button).
+ * - SSH machine: '<machine icon> <machine> · <project>' (Team is off on SSH #6360, so no Share button).
  * The right pane follows this chat's remote project directly, so Open ↗ is not needed here.
  */
 export function OnlineAgentLine({ tab, name, team }: { tab: ChatTab; name: string; team: TeamTabState }) {
@@ -31,7 +31,7 @@ export function OnlineAgentLine({ tab, name, team }: { tab: ChatTab; name: strin
         className={`inline-flex min-w-0 shrink items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${offline ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200' : 'bg-muted text-muted-foreground'}`}
         title={`Runs on ${placeText}`}
       >
-        <span aria-hidden="true">⌂</span>
+        <Server aria-hidden="true" className="h-3 w-3 shrink-0" />
         <span className="truncate">{placeText}</span>
         {offline && <span className="shrink-0">· {sshConn?.ssh_state === 'offline' ? 'Offline' : 'Connecting…'}</span>}
       </span>

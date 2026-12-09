@@ -160,7 +160,7 @@ export function TeamHubLiveBoard({
                     type="button"
                     onClick={() => {
                       const pid = row.online_project!.replace(/^project:/, '')
-                      if (target.connection) openProjectInPlace(target.connection, { surface: 'work', id: pid })
+                      if (target.connection) openProjectInPlace(target.connection, { surface: 'work', id: pid }, 'team_page')
                       else window.open(`/projects/${encodeURIComponent(pid)}`, '_blank', 'noopener')
                     }}
                     className="rounded-md border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"

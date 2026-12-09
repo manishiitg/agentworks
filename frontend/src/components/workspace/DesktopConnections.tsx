@@ -34,7 +34,7 @@ import { PinnedCrewOrderMenu } from './PinnedCrewOrderMenu'
 import { useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
-import { ArrowLeftRight, ChevronRight, Cloud, Laptop, ListPlus, Pin, Search, Terminal, X } from 'lucide-react'
+import { ArrowLeftRight, ChevronRight, Cloud, Laptop, ListPlus, Pin, Search, Server, X } from 'lucide-react'
 import { SidebarSectionBlock, hasDraggedProject, readDraggedProjectKey } from './SidebarSectionBlock'
 import { TID } from '../../testids'
 import { useSidebarExpansionStore, sidebarExpansionKey } from '../../stores/useSidebarExpansionStore'
@@ -145,7 +145,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       openSidebarProject(project.kind, project.id)
       return
     }
-    if (project.kind === 'crew') { openProjectInPlace(project.connection.id, { surface: 'work', id: project.id }); return }
+    if (project.kind === 'crew') { openProjectInPlace(project.connection.id, { surface: 'work', id: project.id }, 'left_menu'); return }
     void window.electronAPI?.openDesktopConnection?.(project.connection.id, productRoutePath({ surface: 'work', id: project.id }))
       .catch(() => useConnectedWorkStore.setState({ error: 'Could not open this server. Try again.' }))
   }
@@ -174,6 +174,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     inventory,
     selectedWorkProjectId,
     captureMode,
+    includeListedElsewhere: Boolean(directory),
   })
   const keyFor = (project: typeof rows[number]) => connectedProjectKey(project.connection.id, project.kind, project.id)
   const sectionList = sections ?? []
@@ -303,6 +304,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
         id: connection.id,
         name: connection.id === 'local' ? desktopLabels().ThisComputer : (connection.name || 'Server'),
         isLocal: connection.id === 'local',
+        isMachine: connection.kind === 'ssh',
         projects: allMoreRows.filter(project => project.connection.id === connection.id),
       }))
       .filter(group => group.projects.length > 0)
@@ -465,7 +467,9 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
                     <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${sourceOpen ? 'rotate-90' : ''}`} aria-hidden="true" />
                     {group.isLocal
                       ? <Laptop className="h-3 w-3 shrink-0 text-muted-foreground/80" aria-hidden="true" />
-                      : <Cloud className="h-3 w-3 shrink-0 text-primary/80" aria-hidden="true" />}
+                      : group.isMachine
+                        ? <Server className="h-3 w-3 shrink-0 text-muted-foreground/80" aria-hidden="true" />
+                        : <Cloud className="h-3 w-3 shrink-0 text-primary/80" aria-hidden="true" />}
                     <span className="truncate">{group.name}</span>
                     <span className="shrink-0 text-[11px] tabular-nums opacity-70">{group.projects.length}</span>
                     {!sourceOpen && sourceActivity && (
@@ -617,7 +621,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
             <button type="button" title={project.name} onClick={() => open(project)} className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <span className={`flex min-w-[35%] flex-1 items-center gap-1.5 text-sm font-medium ${cloud && unreachable(project.connection) ? 'opacity-60' : ''}`}>
                 <span className="truncate">{project.name}</span>
-                {cloud && (project.connection.kind === 'ssh' ? <span title={cloud} aria-label={cloud} className="inline-flex max-w-28 shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground"><Terminal className="h-3 w-3 shrink-0 text-primary/80" aria-hidden="true" /><span className="truncate">{project.connection.name}</span></span> : <span role="img" aria-label={cloud} title={cloud} className="inline-flex shrink-0 text-primary/80"><Cloud className="h-3.5 w-3.5" aria-hidden="true" /></span>)}
+                {cloud && (project.connection.kind === 'ssh' ? <span title={cloud} aria-label={cloud} className="inline-flex max-w-28 shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground"><Server className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{project.connection.name}</span></span> : <span role="img" aria-label={cloud} title={cloud} className="inline-flex shrink-0 text-primary/80"><Cloud className="h-3.5 w-3.5" aria-hidden="true" /></span>)}
               </span>
               {detail && <span title={[detail, macStatus].filter(Boolean).join(' · ')} className="min-w-0 max-w-[45%] shrink truncate text-xs text-muted-foreground">{detail}</span>}
               {by && <span title={by === 'yours' ? 'Yours' : `From ${by}`} className="flex min-w-0 max-w-[40%] shrink items-center gap-1.5 text-xs text-muted-foreground">
@@ -740,7 +744,7 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     // A project on another connection opens in place too (#3383): its requests go to its own server.
     const existing = Object.values(useChatStore.getState().chatTabs).find(tab => matchesWorkConversation(tab, 'work', projectId, chat.conversation_key))
     if (existing && useProductSurfaceStore.getState().selectedWorkProjectId === projectId) openAgentTab(existing.tabId)
-    else openProjectInPlace(connectionId, route)
+    else openProjectInPlace(connectionId, route, 'left_menu_chat')
     window.dispatchEvent(new Event('close-app-sidebar'))
   }
   const own = chats.filter(chat => chat.can_write !== false)

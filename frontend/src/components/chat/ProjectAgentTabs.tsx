@@ -16,7 +16,7 @@ import { continueInTerminal } from './TerminalResume'
 import { forkChatTab } from '../../utils/forkChatTab'
 import { createPortal } from 'react-dom'
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, Cloud, GripVertical, Info, Laptop, Loader2, MoreHorizontal, Pencil, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, Cloud, GripVertical, Info, Laptop, Loader2, MoreHorizontal, Pencil, Plus, Server, X } from 'lucide-react'
 import type { AgentProfileSideChat } from '../../services/api-types'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
@@ -989,7 +989,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
                       <span className="flex items-center gap-1.5 font-medium">
                         {option.kind === 'mac' && <Laptop aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                         {(option.kind === 'online' || option.kind === 'online_new') && <Cloud aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-sky-500" />}
-                        {option.kind === 'ssh' && <span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground">⌂</span>}
+                        {option.kind === 'ssh' && <Server aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
                         <span className="truncate">{option.name}</span>
                       </span>
                       <span className="block text-xs text-muted-foreground">{option.line}</span>
@@ -1015,7 +1015,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
                 {placeChoices.map(option =>
                   <label key={option.id} className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${option.unavailable ? 'opacity-60' : 'cursor-pointer'} ${newWhere === option.id ? 'border-primary bg-primary/5' : 'border-border'}`}>
                     <input type="radio" name="new-agent-where" disabled={option.unavailable} value={option.id} checked={newWhere === option.id} onChange={() => setNewWhere(option.id)} className="mt-1" />
-                    <span className="min-w-0"><span className="flex items-center gap-1.5 font-medium">{(option.kind === 'online' || option.kind === 'online_new') && <Cloud aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-sky-500" />}{option.kind === 'ssh' && <span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground">⌂</span>}{option.name}</span><span className="block text-xs text-muted-foreground">{option.line}</span>{newWhere === option.id && sshProjectPicker(option.pick)}</span>
+                    <span className="min-w-0"><span className="flex items-center gap-1.5 font-medium">{(option.kind === 'online' || option.kind === 'online_new') && <Cloud aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-sky-500" />}{option.kind === 'ssh' && <Server aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}{option.name}</span><span className="block text-xs text-muted-foreground">{option.line}</span>{newWhere === option.id && sshProjectPicker(option.pick)}</span>
                   </label>)}
               </fieldset>}
               <div className="flex justify-end gap-2">
