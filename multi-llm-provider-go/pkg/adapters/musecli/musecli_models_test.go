@@ -52,3 +52,19 @@ func TestMuseEmberModelListed(t *testing.T) {
 		t.Fatal("muse-ember-1.1 is not listed")
 	}
 }
+
+// Ember 1.0 is retired: not offered, and a saved pick runs Ember 1.1.
+func TestMuseEmber10RetiredToEmber11(t *testing.T) {
+	for _, model := range GetAllMuseCLIModels() {
+		if model.ModelID == "muse-ember-1.0" {
+			t.Fatal("muse-ember-1.0 is still listed")
+		}
+	}
+	if got := museConcreteModel(" muse-ember-1.0 "); got != "muse-ember-1.1" {
+		t.Fatalf("museConcreteModel(muse-ember-1.0) = %q", got)
+	}
+	meta, err := GetMuseModelMetadata("muse-ember-1.0")
+	if err != nil || meta.ModelID != "muse-ember-1.1" {
+		t.Fatalf("metadata for muse-ember-1.0 = %+v, %v", meta, err)
+	}
+}

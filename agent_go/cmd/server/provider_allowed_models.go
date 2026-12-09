@@ -10,6 +10,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/llmguard"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 )
 
 // Allowed models per provider account (the decisions log, 2026-10-03).
@@ -80,11 +81,27 @@ func normalizePersonAllowedModels(models []string) ([]string, error) {
 func effectiveAllowedModels(account, override []string) []string {
 	switch {
 	case len(override) == 0:
-		return account
+		return currentAllowedModels(account)
 	case containsFold(override, allModelsMarker):
 		return nil
 	}
-	return override
+	return currentAllowedModels(override)
+}
+
+// currentAllowedModels swaps retired model ids in a saved list for their
+// replacement (Muse Ember 1.0 -> 1.1), so an admin's list keeps offering the
+// model family without being re-saved.
+func currentAllowedModels(models []string) []string {
+	if len(models) == 0 {
+		return models
+	}
+	out := make([]string, 0, len(models))
+	for _, model := range models {
+		if current := musecli.CurrentMuseModelID(model); !containsFold(out, current) {
+			out = append(out, current)
+		}
+	}
+	return out
 }
 
 type modelLimitPersonKey struct{}
@@ -195,7 +212,7 @@ func accountAllowedModels(ctx context.Context, provider, connectionID string) ([
 	}
 	for _, record := range records {
 		if record.ID == connectionID && (provider == "" || record.Provider == provider) {
-			return record.AllowedModels, record.DisplayName, nil
+			return currentAllowedModels(record.AllowedModels), record.DisplayName, nil
 		}
 	}
 	return nil, "", nil

@@ -143,6 +143,9 @@ func TestMuseAlwaysPassesConcreteModelAcrossLanes(t *testing.T) {
 		if want == "" || want == "muse-cli" {
 			want = DefaultModelID
 		}
+		if want == "muse-ember-1.0" {
+			want = "muse-ember-1.1"
+		}
 		adapter := NewMuseCLIAdapter("", configured, museTestLogger{})
 		opts := &llmtypes.CallOptions{}
 
