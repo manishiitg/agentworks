@@ -1,6 +1,7 @@
 import { TeamInstructions } from './TeamInstructions'
 import { LinkHealthWord } from './LinkHealthNote'
 import { captureChatIdentity } from '../../utils/chatIdentity'
+import { PagePinMenu } from './PagePinMenu'
 import { PROJECT_PAGE_BODY, ProjectBackButton, ProjectPageHeader, TopBarHeader } from '../../components/workspace/ProjectPageHeader'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
@@ -111,11 +112,12 @@ export function teamSettlingServer(projectId: string): string {
   return entry && Date.now() - entry.at < SETTLE_MS ? entry.server : ''
 }
 
-export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode }) {
+export function TeamTab({ projectId, goOnline, onBack, agents, initialTab }: { projectId: string; goOnline?: TeamGoOnline; onBack?: () => void; agents?: ReactNode; initialTab?: CrewTeamSection }) {
   const state = useTeamTab(projectId)
   const tabId = useId()
   const [section, setSection] = useState<{ project: string; tab: CrewTeamSection } | undefined>(() => {
-    const requested = pendingCrewTeamSection(projectId)
+    // A pinned Ship it opens on its tab (#6619).
+    const requested = initialTab || pendingCrewTeamSection(projectId)
     return requested ? { project: projectId, tab: requested } : undefined
   })
   useEffect(() => {
@@ -226,6 +228,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
         {sideLinks.map(link => <button key={link} type="button" aria-pressed={selected === link} onClick={() => setSection({ project: projectId, tab: link })}
           className={`rounded-md px-1.5 py-1 text-[11px] ${selected === link ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>{tabLabel[link]}</button>)}
       </div>
+      <PagePinMenu projectId={projectId} page={selected === 'deploys' ? 'deploys' : 'team'}/>
     </TopBarHeader>}
     <div className={team.on ? 'mx-auto max-w-6xl space-y-3 p-4' : 'space-y-3'}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
