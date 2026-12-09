@@ -6,7 +6,8 @@
 2. Remove a slot's shared tool-cache when it is over TOOL_CACHE_CAP_GB and unused.
 3. Remove regenerable temp caches: node compile cache files and leftover go-build temp folders
    in /tmp, and root's Go build cache files, once unused for TEMP_CACHE_DAYS.
-4. Save folder sizes, log what grew, and warn below LOW_FREE_PERCENT free.
+4. Log the biggest slot accounts with their user id (from slots.json), so growth maps to a person.
+5. Save folder sizes, log what grew, and warn below LOW_FREE_PERCENT free.
 (Build and verify caches have their own caps in build-release.sh and verify-change.sh.)
 
 Nothing a live process points at is removed. Without --apply it only reports.
@@ -164,6 +165,19 @@ def clean_temp_caches(live, apply, now):
     log('temp_caches', applied=apply, freed_gb='%.1f' % (freed / 1e9))
 
 
+def slot_usage(root):
+    try:
+        with open('/etc/agentworks/slots.json') as table:
+            slots = json.load(table).get('slots', {})
+    except (OSError, ValueError, AttributeError):
+        return
+    rows = sorted(((size(root + '/agents/slots/home/' + s) + size(root + '/agents/slots/state/' + s), s, u)
+                   for s, u in slots.items()), reverse=True)
+    for total, slot, user in rows[:8]:
+        if total >= 1e9:
+            log('slot_usage', slot=slot, user_id=user, gb='%.1f' % (total / 1e9))
+
+
 def folder_sizes():
     out = subprocess.run(['du', '-xB1', '--max-depth=6', '/'], capture_output=True, text=True, errors='replace').stdout
     sizes = {}
@@ -207,6 +221,7 @@ def main():
     clean_chats(root, live, args.apply, time.time())
     cap_tool_caches(root, live, args.apply)
     clean_temp_caches(live, args.apply, time.time())
+    slot_usage(root)
     report(args.reports)
 
 
