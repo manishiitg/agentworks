@@ -221,4 +221,25 @@ describe('restoreSession cursor resume (no since=0 full replay)', () => {
     expect(mocks.getRecentChatEvents).toHaveBeenCalledTimes(1)
     expect(mocks.setTabLastEventIndex).toHaveBeenCalledWith(sid, 500)
   })
+
+  it('uses since=<cursor> inside hydrateTabEvents for warm paired-mac sessions instead of getRecentChatEvents', async () => {
+    const sid = 'paired-mac-test.conversation-3'
+    mocks.chatTabs['tab-3'] = { tabId: 'tab-3', sessionId: sid, metadata: { agentProfileWorkspace: 'Crew/team' } }
+    mocks.getTabEvents.mockReturnValue([
+      { id: 'e1', type: 'user_message', sequence: 288900 },
+      { id: 'e2', type: 'unified_completion', sequence: 288921 },
+    ])
+    mocks.getTabLastEventIndex.mockReturnValue(288921)
+    mocks.getSessionEvents.mockResolvedValueOnce(response([{ id: 'e3', type: 'user_message', sequence: 288925 }], 288925))
+
+    await hydrateTabEvents(sid, { workspacePath: 'Crew/team', compact: true })
+
+    expect(mocks.getRecentChatEvents).not.toHaveBeenCalled()
+    expect(mocks.getSessionEvents).toHaveBeenCalledTimes(1)
+    expect(mocks.getSessionEvents).toHaveBeenCalledWith(sid, 288921, {
+      durableChat: true,
+      workspacePath: 'Crew/team',
+    })
+    expect(mocks.setTabLastEventIndex).toHaveBeenCalledWith(sid, 288925)
+  })
 })

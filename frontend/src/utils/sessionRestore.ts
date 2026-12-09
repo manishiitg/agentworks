@@ -302,6 +302,8 @@ async function loadTabEvents(
     // (read-only / scheduled / bot / execution tabs, terminal views, which
     // keep the full durable page). Pass false to force the full page.
     compact?: boolean
+    // Force a full tail-page reload even for warm paired-mac sessions.
+    forceFullHydrate?: boolean
   } = {},
 ): Promise<RuntimeSessionState> {
   const identity = captureChatIdentity()
@@ -312,6 +314,44 @@ async function loadTabEvents(
   const requestKey = `${identity}:${sessionId}`
   const requestVersion = (hydrateRequestVersions.get(requestKey) || 0) + 1
   hydrateRequestVersions.set(requestKey, requestVersion)
+
+  // Warm paired-mac sessions already hold a durable transcript and forward
+  // cursor: resume incrementally via since=<cursor> instead of re-fetching a
+  // full 40-row sync_native_transcript page over the relay tunnel (#6319).
+  if (sessionId.startsWith('paired-mac-') && !options.forceFullHydrate && eventsAtStart.length > 0) {
+    const resumeCursor = durableStreamStartCursor(chatStore.getTabLastEventIndex(sessionId), eventsAtStart)
+    if (resumeCursor > 0) {
+      const started = performance.now()
+      const runtime = await agentApi.getSessionEvents(sessionId, resumeCursor, {
+        durableChat: true,
+        workspacePath: options.workspacePath,
+      })
+      assertChatIdentityCurrent(identity)
+      if (hydrateRequestVersions.get(requestKey) !== requestVersion) {
+        return {
+          status: runtime.session_status || '',
+          hasRunningBackgroundAgents: runtime.has_running_background_agents,
+          isSyntheticTurn: runtime.is_synthetic_turn,
+          canSteer: runtime.can_steer,
+        }
+      }
+      const added = runtime.events?.length ?? 0
+      if (added > 0) {
+        appendRestoredLiveTail(sessionId, runtime.events)
+      }
+      const cursor = runtime.latest_sequence ?? runtime.last_processed_index
+      if (cursor !== undefined) {
+        useChatStore.getState().setTabLastEventIndex(sessionId, cursor)
+      }
+      console.info(`${TAG} [PAIRED_MAC_EVENTS] mode=cursor_resume session=${sessionId} since=${resumeCursor} events=${added} ms=${Math.round(performance.now() - started)}`)
+      return {
+        status: runtime.session_status || '',
+        hasRunningBackgroundAgents: runtime.has_running_background_agents,
+        isSyntheticTurn: runtime.is_synthetic_turn,
+        canSteer: runtime.can_steer,
+      }
+    }
+  }
   let response: Awaited<ReturnType<typeof agentApi.getRecentChatEvents>>
   try {
     response = await (compact

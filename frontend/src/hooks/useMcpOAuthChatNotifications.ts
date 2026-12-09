@@ -3,6 +3,7 @@ import { agentApi } from '../services/api'
 import type { PollingEvent } from '../services/api-types'
 import { liveFeed } from '../services/liveFeed'
 import { useChatStore } from '../stores/useChatStore'
+import { durableStreamStartCursor } from '../utils/forwardCursor'
 import { isExecutionConversationTab } from '../utils/sessionEventSource'
 import { sendWorkspacePaneMessageToChat } from '../utils/workspacePaneChat'
 import { MCP_OAUTH_STARTED_EVENT, isWatchingMcpOAuth, finishMcpOAuthNotifications } from '../utils/mcpOAuthNotification'
@@ -16,22 +17,39 @@ export async function deliverMcpOAuthChatNotifications(tabId: string, sessionId:
   if (inFlight.has(key)) return
   inFlight.add(key)
   try {
-    const initialTab = useChatStore.getState().getTab(tabId)
+    const store = useChatStore.getState()
+    const initialTab = store.getTab(tabId)
     if (initialTab?.sessionId !== sessionId) return
+    // Read-only paired-mac tabs cannot deliver local OAuth prompts and must not
+    // poll /events over the relay tunnel on tab switch or window focus (#6319).
+    if (sessionId.startsWith('paired-mac-') && (initialTab.metadata?.isViewOnly || initialTab.metadata?.agentProfileTabCanWrite === false)) {
+      return
+    }
     const durableChat = !isExecutionConversationTab(initialTab)
-    // Interactive chats read the newest 50 durable rows via indexed tail query
-    // without triggering full EventStore hydration (LoadTail(maxEvents)).
+    const cachedEvents = store.getTabEvents?.(sessionId) ?? []
+    const storedCursor = store.getTabLastEventIndex?.(sessionId) ?? -1
+    const resumeCursor = durableChat ? durableStreamStartCursor(storedCursor, cachedEvents) : 0
+    // Interactive chats read incrementally via since=<cursor> whenever a durable
+    // cursor is already loaded; cold starts read the newest 50 durable rows.
     const response = durableChat
-      ? await agentApi.getSessionEvents(sessionId, undefined, {
-          limit: 50,
-          durableChat: true,
-          workingSet: 'all',
-        })
+      ? resumeCursor > 0
+        ? await agentApi.getSessionEvents(sessionId, resumeCursor, {
+            durableChat: true,
+            workingSet: 'all',
+          })
+        : await agentApi.getSessionEvents(sessionId, undefined, {
+            limit: 50,
+            durableChat: true,
+            workingSet: 'all',
+          })
       : await agentApi.getSessionEvents(sessionId, undefined, {
           limit: 50,
           offset: 0,
           workingSet: 'all',
         })
+    if (sessionId.startsWith('paired-mac-')) {
+      console.info(`[MCP OAuth] [PAIRED_MAC_EVENTS] mode=${resumeCursor > 0 ? 'cursor_poll' : 'cold_tail'} session=${sessionId} since=${resumeCursor} events=${response.events?.length ?? 0}`)
+    }
     const tab = useChatStore.getState().getTab(tabId)
     if (tab?.sessionId !== sessionId) return
     let delivered = 0
@@ -43,7 +61,8 @@ export async function deliverMcpOAuthChatNotifications(tabId: string, sessionId:
       if (fields.status !== 'completed' && fields.status !== 'failed') continue
       if (useChatStore.getState().getTab(tabId)?.config.mcpOAuthNotificationIDs?.includes(event.id)) continue
       // Older callbacks may already have injected their model turn. Do not repeat it.
-      const alreadySent = (response.events ?? []).some((item: PollingEvent) => {
+      const knownEvents = [...cachedEvents, ...(response.events ?? [])]
+      const alreadySent = knownEvents.some((item: PollingEvent) => {
         if (item.type !== 'user_message' || !fields.message) return false
         const data = item.data as { content?: string; data?: { content?: string } }
         return (data?.data?.content ?? data?.content ?? '').includes(fields.message)
