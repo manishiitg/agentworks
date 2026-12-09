@@ -6,7 +6,7 @@ on:
     - cron: '30 20 * * *'
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, app-test-online]
     paths:
       - 'frontend/src/products/work/**'
       - 'frontend/src/components/chat/**'
@@ -98,6 +98,7 @@ jobs:
           # An app that isn't installed from its package has no AppArmor profile for its sandbox.
           sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
           bash scripts/place-test/setup-machine.sh
+          bash scripts/place-test/setup-server.sh dist/place-test/agentworks-linux-remote-amd64.tar.gz
           cd scripts/place-test && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-audit --no-fund
       - name: Use the app
         timeout-minutes: 25
