@@ -4,9 +4,14 @@ Use skills action=list/skills action=search before skills action=install/skills 
 
 For skill sources, installation, memory versus procedures and focused skill authoring, Read [the detailed procedure](references/authoring.md).
 
-## Company Skills (publish, update, assign users from chat)
+## Company Skills (publish, update, assign users/teams from chat)
 
-Company Skills are published, updated, and access-controlled from chat using `company_skills` (separate from Brain):
-- **Publish or update a version:** Read all files in the local `skills/<slug>/` folder (`SKILL.md` plus any `references/`, `scripts/`, `assets/`) and call `company_skills` with `action="publish"`, `slug`, `files`, and optional `access` (`"company"` for everyone, or `"users"` with `allowed_users` accepting user IDs, emails, or usernames, and/or `allowed_teams` accepting team names or Crew IDs). Re-publishing the same `slug` creates a new version that auto-updates across projects with unedited installs. Text-only skills can be published by any signed-in user (updates require the original author or an admin); skills containing scripts require an admin.
-- **Change who can see & install:** Call `company_skills` with `action="set_access"`, `slug`, `access` (`"company"` or `"users"`), and `allowed_users` / `allowed_teams`.
-- **Install into a project:** Call `install_skill` with `source="company:<slug>"` (or users can install/remove directly from Project → Skills → Company).
+Company Skills are managed from chat through the `skills` tool (`company_skills_*` actions, separate from Brain):
+- **Find people or Teams first:** Call `skills` with `action="company_skills_targets"` (optional `query`) to list active company people (`id`, `name`, `username`, `email`) and accessible Teams (`id`, `name`) before restricting access.
+- **Publish or update a version:** Read all files in the local `skills/<slug>/` folder (`SKILL.md` plus any `references/`, `scripts/`, `assets/`) and call `skills` with `action="company_skills_publish"`, `slug`, and `files`.
+  - **New skills require explicit `access`:** Ask the user who should have access before publishing — pass `access="company"` for everyone, or `access="users"` with `allowed_users` (user IDs, emails, or usernames) and/or `allowed_teams` (Team names or Crew IDs).
+  - **Updates:** Re-publishing the same `slug` keeps existing access when `access` is omitted and auto-bumps the minor version (`1.0` → `1.1`, or pass `bump="major"` / `version="2.0"`). Unedited installs across projects auto-update automatically. Always report the returned `display_version` and `visibility_summary`.
+  - Text-only skills can be published by any signed-in user (updates require the original publisher or an admin); skills containing scripts require an admin.
+- **Change who can see & install:** Call `skills` with `action="company_skills_set_access"`, `slug`, `access` (`"company"` or `"users"`), and `allowed_users` / `allowed_teams`.
+- **Browse, inspect, or delete:** `action="company_skills_list"`, `action="company_skills_get"`, `action="company_skills_delete"`.
+- **Install into a project:** Call `skills` with `action="install"` and `source="company:<slug>"` (or users can install/remove directly from Project → Skills → Company).

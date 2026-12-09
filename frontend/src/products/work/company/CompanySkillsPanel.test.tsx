@@ -20,6 +20,9 @@ vi.mock('../../../components/ui/ConfirmationDialog', () => ({
       </div>
     ) : null,
 }))
+vi.mock('../../../components/ui/MarkdownRenderer', () => ({
+  MarkdownRenderer: ({ content }: { content: string }) => <div data-testid="markdown-preview">{content}</div>,
+}))
 
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { CompanySkillsPanel } from './CompanySkillsPanel'
@@ -83,7 +86,7 @@ it('lists company skills with publisher and access, inspects multiple files, and
         updated_at: new Date().toISOString(),
         updated_by: 'teammate',
         files: [
-          { path: 'SKILL.md', content: '# Release Notes\nPrimary guide' },
+          { path: 'SKILL.md', content: '---\nname: release-notes\ndescription: Customer-ready release notes.\n---\n# Release Notes\nPrimary guide' },
           { path: 'references/style.md', content: 'Keep it concise.' },
         ],
       },
@@ -102,9 +105,19 @@ it('lists company skills with publisher and access, inspects multiple files, and
   await act(async () => {
     button(host, 'Inspect').click()
   })
-  expect(host.textContent).toContain('Primary guide')
+  const preview = host.querySelector('[data-testid="markdown-preview"]')
+  expect(preview?.textContent).toContain('Primary guide')
+  expect(preview?.textContent).not.toContain('description: Customer-ready release notes.')
   expect(host.textContent).toContain('references/style.md')
 
+  await act(async () => {
+    button(host, 'Raw').click()
+  })
+  expect(host.querySelector('pre')?.textContent).toContain('description: Customer-ready release notes.')
+
+  await act(async () => {
+    button(host, 'Preview').click()
+  })
   await act(async () => {
     button(host, 'references/style.md').click()
   })

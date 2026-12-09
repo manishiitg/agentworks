@@ -106,9 +106,10 @@ type SkillSummary struct {
 	UpdatedAt        string   `json:"updated_at"`
 	UpdatedBy        string   `json:"updated_by"`
 	UpdatedByName    string   `json:"updated_by_name,omitempty"`
-	Access           string   `json:"access"`
-	AllowedUsers     []string `json:"allowed_users,omitempty"`
-	AllowedTeams     []string `json:"allowed_teams,omitempty"`
+	Access            string   `json:"access"`
+	AllowedUsers      []string `json:"allowed_users,omitempty"`
+	AllowedTeams      []string `json:"allowed_teams,omitempty"`
+	VisibilitySummary string   `json:"visibility_summary,omitempty"`
 }
 
 // NormalizeAccess validates and normalizes access mode ("company" or "users").
@@ -142,6 +143,31 @@ func NormalizeAllowedUsers(users []string) []string {
 	return out
 }
 
+func formatVisibilitySummary(s SkillSummary) string {
+	if s.Access != AccessUsers {
+		return "Visible to everyone in the company."
+	}
+	parts := make([]string, 0, 2)
+	if n := len(s.AllowedTeams); n > 0 {
+		if n == 1 {
+			parts = append(parts, "1 team")
+		} else {
+			parts = append(parts, fmt.Sprintf("%d teams", n))
+		}
+	}
+	if n := len(s.AllowedUsers); n > 0 {
+		if n == 1 {
+			parts = append(parts, "1 person")
+		} else {
+			parts = append(parts, fmt.Sprintf("%d people", n))
+		}
+	}
+	if len(parts) == 0 {
+		return "Restricted to the author and admins only."
+	}
+	return "Restricted to " + strings.Join(parts, " and ") + " (+ author and admins)."
+}
+
 func normalizeSummaryDefaults(s SkillSummary) SkillSummary {
 	if s.Access == "" {
 		s.Access = AccessCompany
@@ -162,6 +188,7 @@ func normalizeSummaryDefaults(s SkillSummary) SkillSummary {
 		s.AllowedUsers = NormalizeAllowedUsers(s.AllowedUsers)
 		s.AllowedTeams = NormalizeAllowedUsers(s.AllowedTeams)
 	}
+	s.VisibilitySummary = formatVisibilitySummary(s)
 	return s
 }
 
@@ -372,16 +399,17 @@ func (s *Store) GetFor(actor Actor, slug string) (*SkillPackage, error) {
 
 // Publish validates and atomically writes a company skill package (company-wide access).
 func (s *Store) Publish(actor string, isAdmin bool, slug string, files []SkillFileInput) (*SkillSummary, error) {
-	return s.PublishFor(Actor{UserID: actor, IsAdmin: isAdmin}, slug, files, "", nil)
+	return s.PublishFor(Actor{UserID: actor, IsAdmin: isAdmin}, slug, files, AccessCompany, nil)
 }
 
 // PublishOptions configures access and optional major.minor versioning when publishing a skill.
 type PublishOptions struct {
-	Access         string
-	AllowedUsers   []string
-	AllowedTeams   []string
-	Bump           string // "", "minor" (default on content change), or "major"
-	DisplayVersion string // optional explicit "X.Y" (e.g. "2.0")
+	Access                string
+	AllowedUsers          []string
+	AllowedTeams          []string
+	Bump                  string // "", "minor" (default on content change), or "major"
+	DisplayVersion        string // optional explicit "X.Y" (e.g. "2.0")
+	RequireExplicitAccess bool   // when true, creating a brand-new skill requires Access ("company" or "users")
 }
 
 func resolveDisplayVersion(prevDisplay, prevHash, newHash, explicitVersion, bump string, exists bool) (string, error) {
@@ -519,6 +547,10 @@ func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileIn
 
 	m := s.reconcileManifestLocked()
 	prev, exists := m.Skills[slug]
+	if !exists && opts.RequireExplicitAccess && !accessExplicit {
+		log.Printf("[COMPANY_SKILLS] event=publish_refused slug=%s actor=%s reason=missing_explicit_access", slug, actor.UserID)
+		return nil, csErr("INVALID_ARGUMENT", "Specify access when publishing a new company skill: \"company\" (everyone in the company) or \"users\" (specific people/teams via allowed_users / allowed_teams). Ask the user who should have access, and call list_targets if you need available people or teams.")
+	}
 	if exists {
 		prev = normalizeSummaryDefaults(prev)
 		if prev.HasScripts && !actor.IsAdmin {

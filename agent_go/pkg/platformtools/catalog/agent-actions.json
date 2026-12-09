@@ -432,11 +432,27 @@
   },
   {
     "family": "skills",
+    "name": "company_skills_targets",
+    "member": "company_skills__list_targets",
+    "description": "List active company people and accessible Teams that can be granted access to a company skill.",
+    "source": "company_skills",
+    "source_action": "list_targets"
+  },
+  {
+    "family": "skills",
     "name": "company_skills_publish",
     "member": "company_skills__publish",
-    "description": "Publish a skill package to the standalone company skills registry.",
+    "description": "Publish or update a skill package in Company Skills. New skills require explicit access (company or users with allowed_users/allowed_teams); optional bump (minor/major) or version (X.Y).",
     "source": "company_skills",
     "source_action": "publish"
+  },
+  {
+    "family": "skills",
+    "name": "company_skills_set_access",
+    "member": "company_skills__set_access",
+    "description": "Change who can browse, install, and auto-update an existing company skill (access: company or users with allowed_users/allowed_teams).",
+    "source": "company_skills",
+    "source_action": "set_access"
   },
   {
     "family": "skills",

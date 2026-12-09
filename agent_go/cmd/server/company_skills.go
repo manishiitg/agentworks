@@ -13,6 +13,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 
@@ -489,11 +490,11 @@ func shortSkillVersion(v string) string {
 
 // externalCompanySkillsDefinition registers the standalone company_skills tool in the external MCP catalog.
 func externalCompanySkillsDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
-	add(externalCompanySkillsTool, "Company skills registry (separate from Brain knowledge). action=list finds accessible company skills; action=get returns one skill's files; action=publish shares a skill package (SKILL.md plus optional references/, scripts/, assets/) with the whole company or specific users (text-only skills: any signed-in user; updates require original author or admin; skills with scripts: administrators only); action=set_access changes who can see and install a skill; action=delete removes a company skill.", true, false, map[string]any{
-		"action": map[string]any{"type": "string", "enum": []any{"list", "get", "publish", "set_access", "delete"}, "description": "Action to perform."},
+	add(externalCompanySkillsTool, "Company skills registry (separate from Brain knowledge). action=list finds accessible company skills; action=get returns one skill's files; action=list_targets returns active company people and accessible Teams for scoping access; action=publish shares a skill package (SKILL.md plus optional references/, scripts/, assets/) — new skills require explicit access (\"company\" or \"users\" with allowed_users/allowed_teams), updates keep existing access when omitted (text-only skills: any signed-in user; updates require original author or admin; skills with scripts: administrators only); action=set_access changes who can see and install a skill; action=delete removes a company skill.", true, false, map[string]any{
+		"action": map[string]any{"type": "string", "enum": []any{"list", "get", "list_targets", "publish", "set_access", "delete"}, "description": "Action to perform."},
 		"slug":   externalString("Skill slug (required for get, set_access, and delete; optional for publish, defaults to SKILL.md frontmatter name)."),
-		"query":  externalString("Optional search query for list (matches slug, name, description, publisher)."),
-		"access": map[string]any{"type": "string", "enum": []any{"company", "users"}, "description": "Who can browse, install, and auto-update this skill: company (everyone) or users (only allowed_users + author + admins)."},
+		"query":  externalString("Optional search query for list or list_targets (matches name, slug, email, or username)."),
+		"access": map[string]any{"type": "string", "enum": []any{"company", "users"}, "description": "Required when publishing a new skill (optional on updates to keep existing access): company (everyone) or users (only allowed_users / allowed_teams + author + admins)."},
 		"allowed_users": map[string]any{
 			"type":        "array",
 			"items":       map[string]any{"type": "string"},
@@ -547,6 +548,97 @@ func parseStringSliceArg(raw any) []string {
 		}
 	}
 	return out
+}
+
+type companySkillTargetPerson struct {
+	ID       string `json:"id"`
+	Name     string `json:"name,omitempty"`
+	Username string `json:"username,omitempty"`
+	Email    string `json:"email,omitempty"`
+}
+
+type companySkillTargetTeam struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// listCompanySkillTargets returns active company users and accessible Teams for scoping
+// Company Skill access. Admins see all active Teams; non-admins see active Teams they belong to.
+func listCompanySkillTargets(actor companyskills.Actor, query string) ([]companySkillTargetPerson, []companySkillTargetTeam) {
+	q := strings.ToLower(strings.TrimSpace(query))
+	people := []companySkillTargetPerson{}
+	if dir, err := loadUserDirectory(); err == nil && dir != nil {
+		for _, u := range dir.Users {
+			if u.Disabled || strings.TrimSpace(u.ID) == "" {
+				continue
+			}
+			display := strings.TrimSpace(u.Username)
+			if q != "" {
+				hay := strings.ToLower(u.ID + " " + display + " " + u.Email)
+				if !strings.Contains(hay, q) {
+					continue
+				}
+			}
+			people = append(people, companySkillTargetPerson{
+				ID:       u.ID,
+				Name:     display,
+				Username: u.Username,
+				Email:    u.Email,
+			})
+		}
+		sort.Slice(people, func(i, j int) bool {
+			li := strings.ToLower(people[i].Name + people[i].Username + people[i].ID)
+			lj := strings.ToLower(people[j].Name + people[j].Username + people[j].ID)
+			return li < lj
+		})
+	}
+
+	teams := []companySkillTargetTeam{}
+	if root, err := crewroot.StateRoot(); err == nil && root != "" {
+		if entries, err := os.ReadDir(filepath.Join(root, "team-folders")); err == nil {
+			for _, entry := range entries {
+				if !entry.IsDir() {
+					continue
+				}
+				t, err := readCrewTeamRecord(entry.Name())
+				if err != nil || !t.On {
+					continue
+				}
+				if !actor.IsAdmin {
+					member := t.OwnerID == actor.UserID
+					if !member {
+						for _, p := range t.People {
+							if p.UserID == actor.UserID {
+								member = true
+								break
+							}
+						}
+					}
+					if !member {
+						continue
+					}
+				}
+				name := strings.TrimSpace(t.Name)
+				if name == "" {
+					name = t.ProjectID
+				}
+				if q != "" {
+					hay := strings.ToLower(t.ProjectID + " " + name)
+					if !strings.Contains(hay, q) {
+						continue
+					}
+				}
+				teams = append(teams, companySkillTargetTeam{
+					ID:   t.ProjectID,
+					Name: name,
+				})
+			}
+			sort.Slice(teams, func(i, j int) bool {
+				return strings.ToLower(teams[i].Name) < strings.ToLower(teams[j].Name)
+			})
+		}
+	}
+	return people, teams
 }
 
 func resolveCompanySkillAllowedUsers(raw []string) []string {
@@ -625,6 +717,9 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 			return
 		}
 		externalJSON(w, pkg)
+	case "list_targets":
+		people, teams := listCompanySkillTargets(actor, externalArg(args, "query"))
+		externalJSON(w, map[string]any{"people": people, "teams": teams})
 	case "publish":
 		files, err := parseSkillFileInputs(args["files"])
 		if err != nil {
@@ -632,11 +727,12 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 			return
 		}
 		summary, err := store.PublishWithOptions(actor, externalArg(args, "slug"), files, companyskills.PublishOptions{
-			Access:         externalArg(args, "access"),
-			AllowedUsers:   resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])),
-			AllowedTeams:   resolveCompanySkillAllowedTeams(parseStringSliceArg(args["allowed_teams"])),
-			Bump:           externalArg(args, "bump"),
-			DisplayVersion: externalArg(args, "version"),
+			Access:                externalArg(args, "access"),
+			AllowedUsers:          resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])),
+			AllowedTeams:          resolveCompanySkillAllowedTeams(parseStringSliceArg(args["allowed_teams"])),
+			Bump:                  externalArg(args, "bump"),
+			DisplayVersion:        externalArg(args, "version"),
+			RequireExplicitAccess: true,
 		})
 		if err != nil {
 			writeCompanySkillsError(w, err)
