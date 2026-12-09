@@ -35,6 +35,15 @@ function takeSDKContent(input) {
   return content;
 }
 let nativeErrorReported = false;
+// The SDK warns that canUseTool is shadowed when a turn starts in Full access (bypassPermissions). The bridge keeps
+// the callback on purpose: a later turn of the same kept session may switch to a mode that asks. The warning only
+// reached the person inside unrelated error text (stderr), so it is dropped; other warnings pass through.
+const emitWarningNative = process.emitWarning;
+process.emitWarning = (warning, ...rest) => {
+  const code = typeof rest[0] === 'object' ? rest[0]?.code : rest[1];
+  if (code === 'CLAUDE_SDK_CAN_USE_TOOL_SHADOWED') return;
+  return emitWarningNative.call(process, warning, ...rest);
+};
 // The tail of Claude Code's own stderr, for the host log when a run fails before any result (a start that
 // exits at once otherwise leaves only "Error" to go on).
 let nativeStderrTail = '';
@@ -467,7 +476,7 @@ async function main() {
   // wakes itself when its background work finishes, and that turn is shown in the chat (PLAT-746-899).
   // strayCheck: the prompt went into a kept session while such a model turn was running, so output is ours only
   // once the SDK says it consumed our prompt (its uuid).
-  let turnActive = false, parked = false, parkedTurnRunning = false, strayCheck = false, promptUUID, promptConsumed = true, lastBackground = '[]';
+  let turnActive = false, parked = false, parkedTurnRunning = false, strayCheck = false, promptUUID, promptConsumed = true, promptSeen = false, lastBackground = '[]';
   const toolInfo = new Map(), taskTool = new Map(), taskInfo = new Map();
   const ownRunning = () => [...background.keys()].filter(id => ownBackground.has(taskTool.get(id)));
   // Only what the person needs to recognise the task. Go trims the command and removes inline values.
@@ -528,7 +537,7 @@ async function main() {
           nextPromptTurn = request.next_prompt_turn || '';
           const uuid = randomUUID();
           strayCheck = parked && parkedTurnRunning;
-          parked = false; turnActive = true; promptUUID = uuid; promptConsumed = !strayCheck;
+          parked = false; turnActive = true; promptUUID = uuid; promptConsumed = !strayCheck; promptSeen = false;
           input.push({ content: sdkUserContent(request), uuid, person: request.person === true, nextPrompt: request.next_prompt === true, nextPromptTurn, settings: request.runtime_settings }); wake?.(); resolve();
         }
         else if (request.type === 'adopt') {
@@ -709,13 +718,20 @@ async function main() {
       if (event.type === 'user' && !event.parent_tool_use_id) consumed.add(event.uuid);
       if (strayCheck && !promptConsumed && (consumed.has(promptUUID) ||
           (event.type === 'result' && !event.user_message_uuids && !event.user_message_uuid))) promptConsumed = true;
+      if (consumed.has(promptUUID)) promptSeen = true;
+      // A resumed session first closes tasks an earlier process left unfinished (task_notification
+      // unfinished_at_resume) and ends that with a result of its own: no model turn, no message IDs, before Claude
+      // has taken our prompt. It is not this turn's answer; taking it as one failed the turn with "no text output"
+      // after an app restart while Claude went on to answer.
+      if (event.type === 'result' && turnActive && !promptSeen && event.num_turns === 0 &&
+          !event.user_message_uuids && !event.user_message_uuid) event.sdk_dropped_reason = 'before_prompt';
       for (const uuid of consumed) {
         if (steering.has(uuid)) {
           emit({ type: 'sdk_control_result', id: steering.get(uuid) });
           steering.delete(uuid);
         }
       }
-      if (!turnActive || !promptConsumed) {
+      if (!turnActive || !promptConsumed || event.sdk_dropped_reason) {
         // Not part of the host's turn: a model turn the SDK ran on its own in a kept session.
         if (event.type === 'assistant' || event.type === 'stream_event') parkedTurnRunning = true;
         if (event.type === 'result') parkedTurnRunning = false;

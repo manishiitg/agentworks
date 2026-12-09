@@ -39,9 +39,12 @@ type claudeStreamEvent struct {
 	SDKWarmMemory *claudeSDKWarmMemory `json:"sdk_warm_memory,omitempty"`
 	// SDKParkedTurn: output of a model turn the SDK ran on its own in a kept
 	// session; never part of the host's turn.
-	SDKParkedTurn bool                `json:"sdk_parked_turn,omitempty"`
-	Helper        *SDKHelperTask      `json:"helper,omitempty"`
-	Background    []claudeSDKWireTask `json:"background,omitempty"`
+	SDKParkedTurn bool `json:"sdk_parked_turn,omitempty"`
+	// SDKDroppedReason says why the bridge did not take a result as this turn's (before_prompt: a resumed
+	// session's own result, sent before Claude took the prompt).
+	SDKDroppedReason string              `json:"sdk_dropped_reason,omitempty"`
+	Helper           *SDKHelperTask      `json:"helper,omitempty"`
+	Background       []claudeSDKWireTask `json:"background,omitempty"`
 	// sdk_task_output: live output of Claude's own background command (#3131).
 	TaskOutput *claudeSDKTaskOutput `json:"task_output,omitempty"`
 	SDKHold    *struct {
@@ -836,7 +839,7 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context
 			} else if ev.SDKParkedTurn && !adoptWake {
 				// Output of a model turn the SDK ran on its own in a kept session, not this turn's.
 				if ev.Type == "result" && c.logger != nil {
-					c.logger.Infof("[SDK_BACKGROUND] dropped a model turn that was not this chat turn session=%s", owner)
+					c.logger.Infof("[SDK_BACKGROUND] dropped a model turn that was not this chat turn session=%s reason=%s", owner, ev.SDKDroppedReason)
 				}
 				continue
 			}
