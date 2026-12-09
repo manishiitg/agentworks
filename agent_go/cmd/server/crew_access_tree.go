@@ -97,7 +97,8 @@ func crewAccessTreeLines(f crewAccessFacts) []crewAccessLine {
 		// 29 Nov): an agent that is a bot shows it on its header's Bot chip, and the left menu's Company page lists them (Bots tab).
 		lines = append(lines, crewAccessLine{Kind: "team", Title: "People", Detail: crewAccessPeopleDetail(f), Count: len(f.CoOwners)})
 		for _, in := range f.InTeams {
-			lines = append(lines, crewAccessLine{Kind: "in_team", Title: "In Team · " + in.Name, Detail: in.Owner + "'s Team"})
+			// The section is already called Team: the row is the Team's name and who runs it (owner, 9 Dec: it said Team twice).
+			lines = append(lines, crewAccessLine{Kind: "in_team", Title: in.Name, Detail: in.Owner})
 		}
 		if f.Dashboard != "" {
 			lines = append(lines, crewAccessLine{Kind: "share", Title: "Dashboard", Detail: f.Dashboard})
