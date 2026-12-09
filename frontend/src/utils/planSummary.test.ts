@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { planFromQuestion, summarizePlan } from './planSummary'
+import { planFromQuestion, planReplyText, summarizePlan } from './planSummary'
+import type { PollingEvent } from '../services/api-types'
 
 describe('summarizePlan', () => {
   it('takes the title, step count and first line from a markdown plan', () => {
@@ -23,5 +24,42 @@ describe('summarizePlan', () => {
     const summary = summarizePlan(plan)
     expect(summary.title).toBe('Created the implementation plan: implementation_plan.md (draft).')
     expect(summary.peek).toBe('See docs and details.')
+  })
+
+  it('extracts tilde-fenced agentworks-plan blocks containing embedded backtick code blocks', () => {
+    const reply = [
+      'Created the implementation plan. Two decisions to confirm.',
+      '',
+      '~~~~~agentworks-plan',
+      '# Company Skills ACLs',
+      '',
+      '1. Add store table:',
+      '```sql',
+      'CREATE TABLE acl (id TEXT);',
+      '```',
+      '2. Wire routes.',
+      '~~~~~',
+    ].join('\n')
+    const event = {
+      id: 'ev-1',
+      type: 'unified_completion',
+      timestamp: '2026-12-09T09:41:03Z',
+      data: { data: { final_result: reply } },
+    } as unknown as PollingEvent
+    const extracted = planReplyText(event)
+    expect(extracted).toContain('# Company Skills ACLs')
+    expect(extracted).toContain('CREATE TABLE acl (id TEXT);')
+    expect(summarizePlan(extracted)).toMatchObject({ title: 'Company Skills ACLs', steps: 2 })
+  })
+
+  it('still extracts backtick-fenced agentworks-plan blocks', () => {
+    const reply = 'Summary\n\n```agentworks-plan\n# Small Plan\n1. Step one\n```'
+    const event = {
+      id: 'ev-2',
+      type: 'unified_completion',
+      timestamp: '2026-12-09T09:41:03Z',
+      data: { data: { final_result: reply } },
+    } as unknown as PollingEvent
+    expect(planReplyText(event)).toBe('# Small Plan\n1. Step one')
   })
 })
