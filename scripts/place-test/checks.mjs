@@ -24,7 +24,7 @@ const sidebarChat = (context, place) => place.chat === NEW ? sidebarChats(contex
 const NEW = 'New chat'
 
 /** Opens this place's chat from the left menu. */
-async function openChat(context, place) {
+export async function openChat(context, place) {
   if (!place.chat) throw new Error('This place has no chat: its first check failed')
   const row = sidebarChat(context, place)
   if (await row.getAttribute('data-selected', { timeout: 15_000 }) !== 'true') await row.click()
@@ -135,7 +135,7 @@ export const checks = [
       const key = await until('The new chat is not in its place\'s list', () => lastChat(context, place))
       place.chat = NEW
       place.row = await page.locator('[data-testid="sidebar-agent"][data-selected="true"]').first().getAttribute('data-id')
-      if (place.id === 'online') await context.prepareOnline(key)
+      if (place.id === 'online') context.prepareOnline()
       await context.useTestAI(place, key)
     },
   },
@@ -246,13 +246,17 @@ export const checks = [
       const { page } = context
       const named = place.chat
       await newChat(context, place)
-      await seen(page, 'agent-start-import').click()
-      const picker = page.getByTestId('local-chat-picker')
-      await picker.getByTestId('local-chat-row').first().waitFor()
-      const titles = await picker.getByTestId('local-chat-row').allInnerTexts()
-      await picker.getByRole('button', { name: 'Close' }).first().click()
-      assert.ok(titles.some(title => title.includes(`Old chat on ${place.id}`)), `Import lists: ${titles.join(' / ')}`)
-      for (const other of place.others) assert.ok(!titles.some(title => title.includes(`Old chat on ${other.id}`)), `Import lists ${other.label}'s chat`)
+      if (place.id === 'online') {
+        assert.equal(await seen(page, 'agent-start-import').count(), 0, 'An online chat offers to import this computer\'s chats')
+      } else {
+        await seen(page, 'agent-start-import').click()
+        const picker = page.getByTestId('local-chat-picker')
+        await picker.getByTestId('local-chat-row').first().waitFor()
+        const titles = await picker.getByTestId('local-chat-row').allInnerTexts()
+        await picker.getByRole('button', { name: 'Close' }).first().click()
+        assert.ok(titles.some(title => title.includes(`Old chat on ${place.id}`)), `Import lists: ${titles.join(' / ')}`)
+        for (const other of place.others) assert.ok(!titles.some(title => title.includes(`Old chat on ${other.id}`)), `Import lists ${other.label}'s chat`)
+      }
       if (!place.replied) throw new Skip('import is right; fork needs a chat that got a reply')
       await seen(page, 'agent-start-fork').click()
       const dialog = page.locator('[data-testid="add-agent-dialog"]')
@@ -293,10 +297,6 @@ export const checks = [
       const alerts = await page.getByRole('alert').filter({ visible: true }).allInnerTexts()
       assert.deepEqual(alerts.filter(Boolean), [], 'Changes shows an error')
     },
-  },
-  {
-    name: 'The share button is there',
-    async run() { throw new Skip('this test has no Team yet') },
   },
 ]
 
