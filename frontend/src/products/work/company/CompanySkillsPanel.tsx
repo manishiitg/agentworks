@@ -319,6 +319,11 @@ function CompanySkillRow({
   const publisherLabel = skill.published_by_name || skill.updated_by_name || skill.published_by || skill.updated_by
   const isRestricted = skill.access === 'users'
   const allowedCount = skill.allowed_users?.length || 0
+  const allowedTeamCount = skill.allowed_teams?.length || 0
+  const scopeLabel = [
+    allowedTeamCount > 0 ? `${allowedTeamCount} ${allowedTeamCount === 1 ? 'team' : 'teams'}` : '',
+    allowedCount > 0 ? `${allowedCount} ${allowedCount === 1 ? 'person' : 'people'}` : '',
+  ].filter(Boolean).join(', ') || 'Restricted'
   return (
     <div
       data-testid={`company-skill-${skill.slug}`}
@@ -346,7 +351,7 @@ function CompanySkillRow({
             {isRestricted ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
                 <Lock aria-hidden="true" className="h-2.5 w-2.5" />
-                {allowedCount} {allowedCount === 1 ? 'person' : 'people'}
+                {scopeLabel}
               </span>
             ) : (
               <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">

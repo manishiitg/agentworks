@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -42,6 +43,7 @@ type Actor struct {
 	Name    string
 	Email   string
 	IsAdmin bool
+	TeamIDs []string
 }
 
 func (a Actor) displayName() string {
@@ -104,6 +106,7 @@ type SkillSummary struct {
 	UpdatedByName    string   `json:"updated_by_name,omitempty"`
 	Access           string   `json:"access"`
 	AllowedUsers     []string `json:"allowed_users,omitempty"`
+	AllowedTeams     []string `json:"allowed_teams,omitempty"`
 }
 
 // NormalizeAccess validates and normalizes access mode ("company" or "users").
@@ -149,8 +152,10 @@ func normalizeSummaryDefaults(s SkillSummary) SkillSummary {
 	}
 	if s.Access != AccessUsers {
 		s.AllowedUsers = nil
+		s.AllowedTeams = nil
 	} else {
 		s.AllowedUsers = NormalizeAllowedUsers(s.AllowedUsers)
+		s.AllowedTeams = NormalizeAllowedUsers(s.AllowedTeams)
 	}
 	return s
 }
@@ -175,6 +180,19 @@ func CanView(s SkillSummary, actor Actor) bool {
 	for _, allowed := range s.AllowedUsers {
 		if allowed == uid || (email != "" && strings.ToLower(allowed) == email) {
 			return true
+		}
+	}
+	if len(s.AllowedTeams) > 0 && len(actor.TeamIDs) > 0 {
+		teamSet := make(map[string]bool, len(actor.TeamIDs))
+		for _, tid := range actor.TeamIDs {
+			if t := strings.ToLower(strings.TrimSpace(tid)); t != "" {
+				teamSet[t] = true
+			}
+		}
+		for _, allowedTeam := range s.AllowedTeams {
+			if teamSet[strings.ToLower(strings.TrimSpace(allowedTeam))] {
+				return true
+			}
 		}
 	}
 	return false
@@ -205,7 +223,9 @@ type manifestRecord struct {
 }
 
 type Store struct {
-	root string
+	root  string
+	gen   atomic.Uint64
+	count atomic.Int64
 }
 
 func New(root string) (*Store, error) {
@@ -219,8 +239,21 @@ func New(root string) (*Store, error) {
 	if err := os.MkdirAll(abs, 0700); err != nil {
 		return nil, err
 	}
-	return &Store{root: abs}, nil
+	st := &Store{root: abs}
+	st.gen.Store(1)
+	if m := st.readManifestLocked(); len(m.Skills) > 0 {
+		st.count.Store(int64(len(m.Skills)))
+	}
+	return st, nil
 }
+
+// Generation returns a monotonic counter that increments whenever any skill is
+// published, updated, deleted, or has its access changed. Callers use it as a
+// zero-I/O fast path to skip workspace resyncs on normal chat turns.
+func (s *Store) Generation() uint64 { return s.gen.Load() }
+
+// HasSkills reports whether the store currently has at least one published skill.
+func (s *Store) HasSkills() bool { return s.count.Load() > 0 }
 
 func (s *Store) lock() (func(), error) {
 	f, err := os.OpenFile(filepath.Join(s.root, ".lock"), os.O_CREATE|os.O_RDWR, 0600)
@@ -340,7 +373,7 @@ func (s *Store) Publish(actor string, isAdmin bool, slug string, files []SkillFi
 // PublishFor validates and atomically writes a company skill package with attribution and access control.
 // Text-only skills can be published by any signed-in user; updates to an existing skill require its
 // original author or an administrator; skills containing scripts always require an administrator.
-func (s *Store) PublishFor(actor Actor, slug string, files []SkillFileInput, access string, allowedUsers []string) (*SkillSummary, error) {
+func (s *Store) PublishFor(actor Actor, slug string, files []SkillFileInput, access string, allowedUsers []string, allowedTeams ...[]string) (*SkillSummary, error) {
 	if strings.TrimSpace(actor.UserID) == "" {
 		return nil, csErr("UNAUTHENTICATED", "Authentication is required.")
 	}
@@ -440,14 +473,21 @@ func (s *Store) PublishFor(actor Actor, slug string, files []SkillFileInput, acc
 
 	finalAccess := AccessCompany
 	var finalAllowed []string
+	var finalTeams []string
+	var reqTeams []string
+	if len(allowedTeams) > 0 {
+		reqTeams = allowedTeams[0]
+	}
 	if accessExplicit {
 		finalAccess = normAccess
 		if finalAccess == AccessUsers {
 			finalAllowed = NormalizeAllowedUsers(allowedUsers)
+			finalTeams = NormalizeAllowedUsers(reqTeams)
 		}
 	} else if exists {
 		finalAccess = prev.Access
 		finalAllowed = prev.AllowedUsers
+		finalTeams = prev.AllowedTeams
 	}
 
 	pubBy := actor.UserID
@@ -478,17 +518,20 @@ func (s *Store) PublishFor(actor Actor, slug string, files []SkillFileInput, acc
 		UpdatedByName:    actor.displayName(),
 		Access:           finalAccess,
 		AllowedUsers:     finalAllowed,
+		AllowedTeams:     finalTeams,
 	})
 	m.Skills[slug] = summary
 	if err := s.writeManifestLocked(m); err != nil {
 		return nil, err
 	}
-	log.Printf("[COMPANY_SKILLS] event=publish slug=%s version=%s files=%d has_scripts=%t access=%s allowed=%d actor=%s", summary.Slug, summary.Version, summary.FileCount, summary.HasScripts, summary.Access, len(summary.AllowedUsers), actor.UserID)
+	s.count.Store(int64(len(m.Skills)))
+	s.gen.Add(1)
+	log.Printf("[COMPANY_SKILLS] event=publish slug=%s version=%s files=%d has_scripts=%t access=%s allowed_users=%d allowed_teams=%d actor=%s", summary.Slug, summary.Version, summary.FileCount, summary.HasScripts, summary.Access, len(summary.AllowedUsers), len(summary.AllowedTeams), actor.UserID)
 	return &summary, nil
 }
 
 // UpdateAccess updates who can view, install, and receive auto-updates for an existing company skill.
-func (s *Store) UpdateAccess(actor Actor, slug, access string, allowedUsers []string) (*SkillSummary, error) {
+func (s *Store) UpdateAccess(actor Actor, slug, access string, allowedUsers []string, allowedTeams ...[]string) (*SkillSummary, error) {
 	if strings.TrimSpace(actor.UserID) == "" {
 		return nil, csErr("UNAUTHENTICATED", "Authentication is required.")
 	}
@@ -520,8 +563,14 @@ func (s *Store) UpdateAccess(actor Actor, slug, access string, allowedUsers []st
 	prev.Access = normAccess
 	if normAccess == AccessUsers {
 		prev.AllowedUsers = NormalizeAllowedUsers(allowedUsers)
+		if len(allowedTeams) > 0 {
+			prev.AllowedTeams = NormalizeAllowedUsers(allowedTeams[0])
+		} else {
+			prev.AllowedTeams = nil
+		}
 	} else {
 		prev.AllowedUsers = nil
+		prev.AllowedTeams = nil
 	}
 	prev.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	prev.UpdatedBy = actor.UserID
@@ -530,7 +579,8 @@ func (s *Store) UpdateAccess(actor Actor, slug, access string, allowedUsers []st
 	if err := s.writeManifestLocked(m); err != nil {
 		return nil, err
 	}
-	log.Printf("[COMPANY_SKILLS] event=update_access slug=%s actor=%s access=%s allowed=%d", slug, actor.UserID, prev.Access, len(prev.AllowedUsers))
+	s.gen.Add(1)
+	log.Printf("[COMPANY_SKILLS] event=update_access slug=%s actor=%s access=%s allowed_users=%d allowed_teams=%d", slug, actor.UserID, prev.Access, len(prev.AllowedUsers), len(prev.AllowedTeams))
 	return &prev, nil
 }
 
@@ -571,6 +621,8 @@ func (s *Store) DeleteFor(actor Actor, slug string) error {
 	if err := s.writeManifestLocked(m); err != nil {
 		return err
 	}
+	s.count.Store(int64(len(m.Skills)))
+	s.gen.Add(1)
 	log.Printf("[COMPANY_SKILLS] event=delete slug=%s actor=%s", slug, actor.UserID)
 	return nil
 }
@@ -684,6 +736,8 @@ func (s *Store) ImportFromBrainSkillsDir(brainLiveDir string) (int, error) {
 		if err := s.writeManifestLocked(m); err != nil {
 			return imported, err
 		}
+		s.count.Store(int64(len(m.Skills)))
+		s.gen.Add(1)
 	}
 	return imported, nil
 }
@@ -722,6 +776,7 @@ func (s *Store) reconcileManifestLocked() manifestRecord {
 	if changed {
 		_ = s.writeManifestLocked(m)
 	}
+	s.count.Store(int64(len(m.Skills)))
 	return m
 }
 
@@ -827,6 +882,7 @@ func readPackageFromDisk(dir, slug string, cached SkillSummary) (*SkillPackage, 
 		UpdatedByName:    cached.UpdatedByName,
 		Access:           cached.Access,
 		AllowedUsers:     cached.AllowedUsers,
+		AllowedTeams:     cached.AllowedTeams,
 	})
 	return &SkillPackage{SkillSummary: summary, Files: files}, nil
 }

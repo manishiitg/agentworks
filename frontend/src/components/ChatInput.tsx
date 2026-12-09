@@ -160,6 +160,7 @@ import { changeChatContext, chatSendMessageEvent } from '../products/work/ChatCo
 import { ChatModeMenu, composerKeyHint, SendWithLimitMenu } from './chat/ChatModeMenu'
 import { SlackWatchComposerChip } from './chat/SlackWatchPicker'
 import { PlanModeBanner, PlanReadyBar } from './chat/PlanModeControls'
+import { NewCompanySkillBanner } from './chat/NewCompanySkillBanner'
 import { TodoBar } from './chat/TodoBar'
 import { TODO_CONTINUE_MESSAGE } from '../utils/todoBar'
 import { useChatContextView } from '../products/work/useChatContextView'
@@ -3328,6 +3329,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           )}
           {planOn && !planReady && !pendingNativeChoice && !typedAnswer?.plan && (
             <PlanModeBanner onExit={togglePlanMode} />
+          )}
+          {agentProfileId === 'work' && agentProfileWorkspace && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (
+            <NewCompanySkillBanner
+              workspacePath={agentProfileWorkspace}
+              onInstalled={skill => addToast(`Installed ${skill.name} into this project.`, 'info')}
+            />
           )}
           {agentProfileId === 'work' && agentProfileProjectId && tabSessionId && activeTabId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (
             <SlackWatchComposerChip

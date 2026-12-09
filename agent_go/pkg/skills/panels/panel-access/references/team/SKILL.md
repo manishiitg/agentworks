@@ -192,26 +192,9 @@ A key that lives only in a member's Mac Vault can still reach the Team: the memb
 secret and that name on the Mac. The Mac reads the value from its own Vault and sends it straight to the server; never ask for, read
 out, paste or message a key's value, and report the name only.
 
-Sharing a skill with the Team (#3459, optional both ways; nothing is installed for anyone
-automatically). Get set up lists shared skills under Add if you want with "Add to my skills" and
-"Share one of my skills", which send their request to the person's own agent.
-To share: ask which skill if unclear; read its folder `skills/<name>/` (text files only:
-SKILL.md and scripts; stop and say so if it has a binary file, more than 40 files or about
-200 KB). Check that no key value is written in any file (names such as `$SECRET_DEPLOY_KEY`
-are fine; a literal token or password is not: tell the person and leave the file out of
-the share until it is removed). Then `team_sync` `save_file` `shared-skills/<new id>.json`
-in the Team's shared folder holding `{"kind":"skill","name","description","files":{"SKILL.md":"…","scripts/deploy.sh":"…"}}`
-(reuse your own earlier file and its base hash to update it). Keys a script needs are named
-in SKILL.md by name only; values stay in the Team vault (`way_add` secret) and Team keys never
-reach a Mac, so a run that needs one happens on the server. "Who may run it" is
-guidance written in the skill, not a new permission.
-To add a teammate's: `files` / `read_file` the `shared-skills/*.json`, then show the person
-SKILL.md and every script in full, say which keys it names, and ask. Only after a yes, write
-the files into the person's own `skills/<name>/` under that name; if they already have a skill
-with it, ask for another name and never overwrite theirs. Say what was added. Stop sharing
-deletes the shared file; copies already added stay.
+Sharing a skill with a Team (#6644): Team Kit no longer stores separate `shared-skills/*.json` files. Use **Company Skills** (`company_skills` tool with `action="publish"` or `action="set_access"`, `access="users"`, and `allowed_teams=["<team name or Crew ID>"]`) so teammates can browse, install, invoke via `/`, and receive automatic updates.
 
-Updating a shared command, schedule or theme (#3458; a shared skill the same way): copies are never linked to
+Updating a shared command, schedule or theme (#3458): copies are never linked to
 the shared file, so you compare. When the person asks, when Get set up's "Ask my agent
 to update" message arrives, and once at the start of a session when a quick look at
 the Team's `commands/`, `schedules/` and `themes/` files shows a teammate's item

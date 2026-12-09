@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 const (
@@ -31,6 +33,7 @@ var (
 	companySkillsMu          sync.Mutex
 	companySkillsCachedRoot  string
 	companySkillsCachedStore *companyskills.Store
+	companySkillsSyncGen     sync.Map // "<workspacePath>\x00<userID>" -> uint64 store generation
 )
 
 func companySkillsRoot() string {
@@ -107,7 +110,119 @@ func companySkillActor(ctx context.Context, isAdminOverride ...bool) companyskil
 		Name:    name,
 		Email:   email,
 		IsAdmin: isAdmin,
+		TeamIDs: userTeamIDs(strings.TrimSpace(claims.UserID)),
 	}
+}
+
+func userTeamIDs(userID string) []string {
+	if userID == "" {
+		return nil
+	}
+	root, err := crewroot.StateRoot()
+	if err != nil || root == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "team-folders"))
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		t, err := readCrewTeamRecord(entry.Name())
+		if err != nil || !t.On {
+			continue
+		}
+		member := t.OwnerID == userID
+		if !member {
+			for _, p := range t.People {
+				if p.UserID == userID {
+					member = true
+					break
+				}
+			}
+		}
+		if member {
+			out = append(out, t.ProjectID)
+			if name := strings.TrimSpace(t.Name); name != "" {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+func resolveCompanySkillAllowedTeams(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	root, err := crewroot.StateRoot()
+	if err != nil || root == "" {
+		return companyskills.NormalizeAllowedUsers(raw)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "team-folders"))
+	if err != nil {
+		return companyskills.NormalizeAllowedUsers(raw)
+	}
+	byID := map[string]string{}
+	byName := map[string]string{}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		t, err := readCrewTeamRecord(entry.Name())
+		if err != nil {
+			continue
+		}
+		byID[t.ProjectID] = t.ProjectID
+		if n := strings.ToLower(strings.TrimSpace(t.Name)); n != "" {
+			byName[n] = t.ProjectID
+		}
+	}
+	resolved := make([]string, 0, len(raw))
+	for _, item := range raw {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		switch {
+		case byID[trimmed] != "":
+			resolved = append(resolved, byID[trimmed])
+		case byName[strings.ToLower(trimmed)] != "":
+			resolved = append(resolved, byName[strings.ToLower(trimmed)])
+		default:
+			resolved = append(resolved, trimmed)
+		}
+	}
+	return companyskills.NormalizeAllowedUsers(resolved)
+}
+
+// syncWorkspaceCompanySkillsIfNeeded is the zero-I/O fast path called at chat turn start.
+// Normal turns do one atomic integer comparison and return immediately; only the first turn
+// after a skill publish, access change, or server restart scans the workspace and auto-updates.
+func syncWorkspaceCompanySkillsIfNeeded(ctx context.Context, actor companyskills.Actor, workspaceAPIURL, workspacePath string) {
+	if IsLocalMode() || strings.TrimSpace(workspacePath) == "" {
+		return
+	}
+	store, err := companySkillsStore()
+	if err != nil || !store.HasSkills() {
+		return
+	}
+	gen := store.Generation()
+	key := workspacePath + "\x00" + actor.UserID
+	if prev, ok := companySkillsSyncGen.Load(key); ok {
+		if prevGen, ok := prev.(uint64); ok && prevGen == gen {
+			return
+		}
+	}
+	inv, err := skills.DiscoverSkillsIn(workspaceAPIURL, workspacePath)
+	if err != nil {
+		return
+	}
+	syncInstalledCompanySkills(ctx, actor, workspaceAPIURL, workspacePath, inv)
+	companySkillsSyncGen.Store(key, gen)
 }
 
 func decodeCompanySkillPackageFiles(pkg *companyskills.SkillPackage) (map[string][]byte, error) {
@@ -380,6 +495,11 @@ func externalCompanySkillsDefinition(add func(string, string, bool, bool, map[st
 			"items":       map[string]any{"type": "string"},
 			"description": "User IDs, emails, or usernames allowed when access is \"users\" (emails/usernames are resolved automatically).",
 		},
+		"allowed_teams": map[string]any{
+			"type":        "array",
+			"items":       map[string]any{"type": "string"},
+			"description": "Team names or Crew IDs allowed when access is \"users\" (team names are resolved automatically).",
+		},
 		"files": map[string]any{
 			"type":        "array",
 			"minItems":    1,
@@ -501,14 +621,14 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 			externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
 			return
 		}
-		summary, err := store.PublishFor(actor, externalArg(args, "slug"), files, externalArg(args, "access"), resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])))
+		summary, err := store.PublishFor(actor, externalArg(args, "slug"), files, externalArg(args, "access"), resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])), resolveCompanySkillAllowedTeams(parseStringSliceArg(args["allowed_teams"])))
 		if err != nil {
 			writeCompanySkillsError(w, err)
 			return
 		}
 		externalJSON(w, summary)
 	case "set_access":
-		summary, err := store.UpdateAccess(actor, externalArg(args, "slug"), externalArg(args, "access"), resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])))
+		summary, err := store.UpdateAccess(actor, externalArg(args, "slug"), externalArg(args, "access"), resolveCompanySkillAllowedUsers(parseStringSliceArg(args["allowed_users"])), resolveCompanySkillAllowedTeams(parseStringSliceArg(args["allowed_teams"])))
 		if err != nil {
 			writeCompanySkillsError(w, err)
 			return
@@ -618,6 +738,7 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 		Files        []companyskills.SkillFileInput `json:"files"`
 		Access       string                         `json:"access,omitempty"`
 		AllowedUsers []string                       `json:"allowed_users,omitempty"`
+		AllowedTeams []string                       `json:"allowed_teams,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&req); err != nil {
 		externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Invalid JSON body.")
@@ -629,7 +750,7 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 		return
 	}
 	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
-	summary, err := store.PublishFor(actor, req.Slug, req.Files, req.Access, resolveCompanySkillAllowedUsers(req.AllowedUsers))
+	summary, err := store.PublishFor(actor, req.Slug, req.Files, req.Access, resolveCompanySkillAllowedUsers(req.AllowedUsers), resolveCompanySkillAllowedTeams(req.AllowedTeams))
 	if err != nil {
 		writeCompanySkillsError(w, err)
 		return
@@ -650,6 +771,7 @@ func (api *StreamingAPI) handleUpdateCompanySkillAccess(w http.ResponseWriter, r
 	var req struct {
 		Access       string   `json:"access"`
 		AllowedUsers []string `json:"allowed_users,omitempty"`
+		AllowedTeams []string `json:"allowed_teams,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
 		externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Invalid JSON body.")
@@ -661,7 +783,7 @@ func (api *StreamingAPI) handleUpdateCompanySkillAccess(w http.ResponseWriter, r
 		return
 	}
 	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
-	summary, err := store.UpdateAccess(actor, mux.Vars(r)["slug"], req.Access, resolveCompanySkillAllowedUsers(req.AllowedUsers))
+	summary, err := store.UpdateAccess(actor, mux.Vars(r)["slug"], req.Access, resolveCompanySkillAllowedUsers(req.AllowedUsers), resolveCompanySkillAllowedTeams(req.AllowedTeams))
 	if err != nil {
 		writeCompanySkillsError(w, err)
 		return

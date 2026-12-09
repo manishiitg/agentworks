@@ -177,4 +177,20 @@ func TestStorePerUserACLsAndPublisherMetadata(t *testing.T) {
 	if list, _ := store.ListFor(maya, ""); len(list) != 1 {
 		t.Fatalf("expected maya to see skill after opening to company, got %d", len(list))
 	}
+
+	// Team scoping: restrict to team-eng and verify generation counter bumps.
+	genBefore := store.Generation()
+	if _, err := store.UpdateAccess(admin, "finance-close", AccessUsers, nil, []string{"team-eng"}); err != nil {
+		t.Fatalf("UpdateAccess team failed: %v", err)
+	}
+	if store.Generation() <= genBefore {
+		t.Fatalf("expected generation to increment after UpdateAccess")
+	}
+	if list, _ := store.ListFor(maya, ""); len(list) != 0 {
+		t.Fatalf("expected maya without team-eng to see 0 skills, got %d", len(list))
+	}
+	mayaInEng := Actor{UserID: "u-maya", Name: "Maya Brooks", Email: "maya@example.com", TeamIDs: []string{"team-eng"}}
+	if list, _ := store.ListFor(mayaInEng, ""); len(list) != 1 {
+		t.Fatalf("expected maya in team-eng to see 1 skill, got %d", len(list))
+	}
 }

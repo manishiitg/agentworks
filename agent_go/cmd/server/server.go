@@ -5315,6 +5315,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			// 2. CONTEXT — skills. Attaching a skill is not an instruction
 			//    section (AttachSkill, not AddInstructions), so it stays here
 			//    rather than in the prompt-section registry below.
+			syncWorkspaceCompanySkillsIfNeeded(r.Context(), companySkillActor(r.Context(), currentUserIsAdmin(r)), getWorkspaceAPIURL(), chatWorkingFolder)
 			identitySkillNames := skills.WithAgentBrowserCapability(req.SelectedSkills, buildChatBrowserConfig(req).HasAgentBrowser)
 			if len(identitySkillNames) > 0 {
 				// Phase 3 rewire: skills are now first-class on the agent.
