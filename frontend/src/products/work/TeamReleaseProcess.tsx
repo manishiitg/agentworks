@@ -24,11 +24,11 @@ export type ReleaseProcess = { version?: number; stages?: Stage[]; checks?: Chec
 export type ReleaseStatus = { server: string; release?: string; deployed_at?: string; by?: string; healthy?: boolean; checks?: string }
 type SharedFile = { path: string; author?: string; modified_at?: string }
 
-const FORMAT = `{"version": 1, "stages": [{"name": "Request", "owner": "You", "mode": "you|auto|approval", "note": "optional short note", "kind": "request|build|checks|approval|deploy"}], "checks": [{"text": "plain sentence", "enforced_by": "who or which agent", "required": true, "when": "only when it applies to some changes", "kind": "security|tests|review|mockup|link|deploy"}], "servers": [{"id": "test", "name": "Test server", "deploy": "auto|approval", "deployed_by": "deploy agent name"}]}`
+const FORMAT = `{"version": 1, "stages": [{"name": "Request", "owner": "You", "mode": "you|auto|approval", "note": "optional, 2 to 4 words", "kind": "request|build|checks|approval|deploy"}], "checks": [{"text": "plain sentence", "enforced_by": "who or which agent", "required": true, "when": "only when it applies to some changes", "kind": "security|tests|review|mockup|link|deploy"}], "servers": [{"id": "test", "name": "Test server", "deploy": "auto|approval", "deployed_by": "deploy agent name"}]}`
 const STATUS_FORMAT = `{"server": "<server id>", "release": "<short version>", "deployed_at": "<ISO time>", "by": "<who deployed>", "healthy": true, "checks": "<plain post-deploy checks, e.g. Health 200 · 0 crashes>"}`
 
 function writePrompt(path: string, statusDir: string) {
-  return `Write our Team's release process for everyone on the Team, including people who don't code. Read TEAM_INSTRUCTIONS.md, then save ${path} in the Team's shared folder (team_sync write_file) as JSON in this format: ${FORMAT}. Stages run in order from the request to the last place a change goes live; mode "approval" means a person must say yes. Checks are plain sentences; set required false and fill "when" for checks that apply only to some changes. List every server changes go live on. After each deploy, the deploy agent saves ${statusDir}/<server id>.json as ${STATUS_FORMAT}. Plain words, no commands. Ask me about anything the instructions don't say, then tell me what you wrote.`
+  return `Write our Team's release process for everyone on the Team, including people who don't code. Read TEAM_INSTRUCTIONS.md, then save ${path} in the Team's shared folder (team_sync write_file) as JSON in this format: ${FORMAT}. Stages run in order from the request to the last place a change goes live, at most 6 of them (group servers into one stage; the servers list names each one); mode "approval" means a person must say yes. Checks are plain sentences; set required false and fill "when" for checks that apply only to some changes. List every server changes go live on. After each deploy, the deploy agent saves ${statusDir}/<server id>.json as ${STATUS_FORMAT}. Plain words, no commands. Ask me about anything the instructions don't say, then tell me what you wrote.`
 }
 
 const stageIcon: Record<string, LucideIcon> = { request: MessageSquare, build: Hammer, checks: CheckCircle2, approval: Hand, deploy: Rocket }
@@ -131,7 +131,7 @@ export function TeamReleaseProcess({ target, projectId, folder, view, refreshKey
           <span aria-hidden="true" className={`relative mx-auto mb-2 grid h-10 w-10 place-items-center rounded-full border-2 ${ring}`}><Icon className="h-4 w-4" /></span>
           <span className="block text-xs font-semibold">{stage.name}</span>
           {stage.owner && <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-muted-foreground"><Avatar name={stage.owner} />{stage.owner}</span>}
-          <span className={`mt-1 block w-fit mx-auto rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge[0]}`}>{badge[1]}</span>
+          <span title={badge[1]} className={`mt-1 block w-fit max-w-full mx-auto truncate rounded-full px-2 py-0.5 text-[10px] font-semibold ${badge[0]}`}>{badge[1]}</span>
         </li>
       })}</ol>
       <p className="flex justify-end gap-3 text-[11px] text-muted-foreground"><span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-emerald-500" />Automatic</span><span className="inline-flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-500" />A person approves</span></p>
