@@ -79,7 +79,11 @@ func projectSkillCallbacks(base *todo_creation_human.SkillCallbacks, projectSkil
 		return fmt.Sprintf("Imported skill **%s** into this workspace's private skills/ folder. %s", resp.SkillName, skillSelectionHintForContext(ctx, productID, "It")), nil
 	}
 	scoped.DeleteSkill = func(ctx context.Context, folderName string) error {
-		return skills.UninstallSkillIn(ctx, wsURL, workspacePath, folderName)
+		err := skills.UninstallSkillIn(ctx, wsURL, workspacePath, folderName)
+		if err == nil {
+			invalidateWorkspaceCompanySkillSync(workspacePath)
+		}
+		return err
 	}
 	return &scoped
 }

@@ -245,10 +245,12 @@ func deleteSkillHandler(workspaceAPIURL string) http.HandlerFunc {
 			return
 		}
 
-		if err := skills.UninstallSkillIn(r.Context(), workspaceAPIURL, r.URL.Query().Get("workspace_path"), name); err != nil {
+		workspacePath := r.URL.Query().Get("workspace_path")
+		if err := skills.UninstallSkillIn(r.Context(), workspaceAPIURL, workspacePath, name); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		invalidateWorkspaceCompanySkillSync(workspacePath)
 
 		w.WriteHeader(http.StatusNoContent)
 	}

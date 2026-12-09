@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -258,5 +259,99 @@ func TestStorePerUserACLsAndPublisherMetadata(t *testing.T) {
 	mayaInEng := Actor{UserID: "u-maya", Name: "Maya Brooks", Email: "maya@example.com", TeamIDs: []string{"team-eng"}}
 	if list, _ := store.ListFor(mayaInEng, ""); len(list) != 1 {
 		t.Fatalf("expected maya in team-eng to see 1 skill, got %d", len(list))
+	}
+}
+
+func TestStoreConcurrentReadsTeamRefsAndSlugChanges(t *testing.T) {
+	dir := t.TempDir()
+	store, err := New(dir)
+	if err != nil {
+		t.Fatalf("New failed: %v", err)
+	}
+	admin := Actor{UserID: "u-admin", Name: "Admin", IsAdmin: true}
+	member := Actor{UserID: "u-member", Name: "Member", TeamIDs: []string{"team-alpha"}}
+
+	// No team-scoped skills initially -> zero-I/O nil refs.
+	if refs := store.ReferencedTeamIDs(); len(refs) != 0 {
+		t.Fatalf("expected no team refs initially, got %v", refs)
+	}
+
+	s1, err := store.PublishFor(admin, "alpha-skill", []SkillFileInput{
+		{Path: "SKILL.md", Content: "---\nname: alpha-skill\ndescription: Alpha\n---\n# v1\n"},
+	}, AccessCompany, nil)
+	if err != nil {
+		t.Fatalf("publish alpha-skill failed: %v", err)
+	}
+	if refs := store.ReferencedTeamIDs(); len(refs) != 0 {
+		t.Fatalf("expected no team refs for company-wide skill, got %v", refs)
+	}
+
+	// Publishing an unrelated team-scoped skill populates ReferencedTeamIDs
+	// but does NOT mark alpha-skill as changed for workspaces that only installed alpha-skill.
+	installed := map[string]string{"alpha-skill": s1.Version}
+	if _, err := store.PublishFor(admin, "beta-skill", []SkillFileInput{
+		{Path: "SKILL.md", Content: "---\nname: beta-skill\ndescription: Beta\n---\n# beta\n"},
+	}, AccessUsers, nil, []string{"team-alpha"}); err != nil {
+		t.Fatalf("publish beta-skill failed: %v", err)
+	}
+	if refs := store.ReferencedTeamIDs(); len(refs) != 1 || refs[0] != "team-alpha" {
+		t.Fatalf("expected ReferencedTeamIDs=[team-alpha], got %v", refs)
+	}
+	if store.HasSlugChanges(installed) {
+		t.Fatalf("expected HasSlugChanges=false when only unrelated beta-skill changed")
+	}
+
+	// Updating alpha-skill flips HasSlugChanges to true.
+	s1v2, err := store.PublishFor(admin, "alpha-skill", []SkillFileInput{
+		{Path: "SKILL.md", Content: "---\nname: alpha-skill\ndescription: Alpha v2\n---\n# v2\n"},
+	}, AccessCompany, nil)
+	if err != nil {
+		t.Fatalf("republish alpha-skill failed: %v", err)
+	}
+	if !store.HasSlugChanges(installed) {
+		t.Fatalf("expected HasSlugChanges=true after alpha-skill updated")
+	}
+	installed["alpha-skill"] = s1v2.Version
+	if store.HasSlugChanges(installed) {
+		t.Fatalf("expected HasSlugChanges=false after syncing installed version")
+	}
+
+	// Concurrent ListFor and GetFor reads run in parallel under RLock without lock contention.
+	var wg sync.WaitGroup
+	errCh := make(chan error, 32)
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			list, err := store.ListFor(member, "")
+			if err != nil || len(list) != 2 {
+				errCh <- err
+				return
+			}
+			if _, err := store.GetFor(member, "beta-skill"); err != nil {
+				errCh <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errCh)
+	for err := range errCh {
+		if err != nil {
+			t.Fatalf("concurrent read failed: %v", err)
+		}
+	}
+
+	// Deleting beta-skill clears ReferencedTeamIDs; deleting alpha-skill marks installed as changed.
+	if err := store.DeleteFor(admin, "beta-skill"); err != nil {
+		t.Fatalf("delete beta-skill failed: %v", err)
+	}
+	if refs := store.ReferencedTeamIDs(); len(refs) != 0 {
+		t.Fatalf("expected ReferencedTeamIDs empty after deleting team-scoped skill, got %v", refs)
+	}
+	if err := store.DeleteFor(admin, "alpha-skill"); err != nil {
+		t.Fatalf("delete alpha-skill failed: %v", err)
+	}
+	if !store.HasSlugChanges(installed) {
+		t.Fatalf("expected HasSlugChanges=true after installed skill deleted")
 	}
 }
