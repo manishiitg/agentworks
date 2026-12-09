@@ -30,7 +30,7 @@ export function startFakeAI(log = () => {}) {
       try { body = JSON.parse(raw) } catch { /* answered below like any other message */ }
       const messages = body.messages || []
       const lastUser = messages.findLastIndex(message => message.role === 'user')
-      const file = textOf(messages[lastUser]?.content).match(/write the file ([\w.-]+)/i)?.[1]
+      const file = textOf(messages[lastUser]?.content).match(/write the file ([\w./-]+)/i)?.[1]
       const acted = messages.slice(lastUser + 1).some(message => message.role === 'tool')
       const call = file && !acted ? writeCall(body.tools || [], file) : undefined
       log(`[fake-ai] ${req.url} messages=${messages.length} tools=${(body.tools || []).map(tool => tool.function?.name).join(',')} file=${file || ''} call=${call?.name || ''}`)
