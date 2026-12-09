@@ -24,6 +24,18 @@ export type SSHSandboxStatus = {
   fix_command?: string
 }
 
+export type SSHPreviewPort = {
+  port: number
+  process?: string
+}
+
+export type SSHPreviewForward = {
+  connection_id: string
+  remote_port: number
+  local_port: number
+  url: string
+}
+
 export type DesktopConnection = {
   id: string
   name: string
@@ -191,6 +203,26 @@ export const recheckSSHSandbox = (connectionId: string) =>
   desktopRequest<{ connection_id: string; sandbox: SSHSandboxStatus }>(
     `/ssh/connections/${encodeURIComponent(connectionId)}/sandbox-recheck`,
     'POST',
+  )
+
+/** Lists user dev-server ports listening on a connected SSH machine (#6716). */
+export async function listSSHPreviewPorts(connectionId: string): Promise<{ ports: SSHPreviewPort[] }> {
+  const response = await fetch(
+    `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(connectionId)}/api/ssh-preview/ports`,
+    { headers: { ...admissionWindowHeaders(), Authorization: `Bearer ${getAuthToken() || ''}` } },
+  ).catch(() => { throw new Error('Could not scan ports on this SSH machine.') })
+  if (!response.ok) {
+    throw new Error(`Could not scan ports on this SSH machine (HTTP ${response.status}).`)
+  }
+  return response.json()
+}
+
+/** Opens (or reuses) a Mac loopback forwarder for a port on a connected SSH machine (#6716). */
+export const forwardSSHPreviewPort = (connectionId: string, port: number) =>
+  desktopRequest<SSHPreviewForward>(
+    `/ssh/connections/${encodeURIComponent(connectionId)}/preview-forward`,
+    'POST',
+    { port },
   )
 
 export const stopSSHAuthSession = (id: string) =>

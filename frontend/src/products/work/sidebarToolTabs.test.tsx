@@ -3,7 +3,8 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('../../services/api', () => ({
+vi.mock('../../services/api', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../services/api')>()),
   default: {
     get: vi.fn(async () => ({ data: { mode: 'none', port: 9222 } })),
     post: vi.fn(async () => ({ data: {} })),
