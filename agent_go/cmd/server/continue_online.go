@@ -108,14 +108,31 @@ type continueOnlinePlan struct {
 	Steps  []continueOnlineStep `json:"steps,omitempty"`
 	Done   *continueOnlineDone  `json:"done,omitempty"`
 
-	history    []llmtypes.MessageContent
-	conn       desktopConnection
-	team       string
-	macProject string
-	macName    string
-	macRoot    string // the Mac project's virtual root: its GitHub connection
-	files      string // the Mac project's files folder
-	sourceKey  string // the Mac chat's key: the online agent hangs under it in the Mac's left menu
+	history      []llmtypes.MessageContent
+	conn         desktopConnection
+	team         string
+	macProject   string
+	macName      string
+	macRoot      string // the Mac project's virtual root: its GitHub connection
+	files        string // the Mac project's files folder
+	sourceKey    string // the Mac chat's key: the online agent hangs under it in the Mac's left menu
+	agentChanged bool   // true when the Mac agent dropped, kept or added a line in continue_online_propose
+	cancel       context.CancelFunc
+}
+
+func (plan *continueOnlinePlan) needsKey() bool {
+	for _, repo := range plan.Repos {
+		if repo.sends() && repo.Fetch == "needs_key" {
+			return true
+		}
+	}
+	return false
+}
+
+// shouldAutoStart is true when the move starts by itself without waiting for a click (#6721 v4): the Mac agent kept
+// code's plan as is and no repository needs a GitHub key.
+func (plan *continueOnlinePlan) shouldAutoStart() bool {
+	return !plan.agentChanged && !plan.needsKey()
 }
 
 type continueOnlineStep struct {
@@ -134,37 +151,8 @@ type continueOnlineDone struct {
 	FollowUp string `json:"follow_up,omitempty"`
 }
 
-// handleContinueOnlinePlan is GET /crew-teams/{project}/continue-online?key=<chat key> on the Mac: the popup.
-func (api *StreamingAPI) handleContinueOnlinePlan(w http.ResponseWriter, r *http.Request) {
-	claims := GetUserFromContext(r.Context())
-	project := mux.Vars(r)["project"]
-	if !IsLocalMode() || claims == nil || ownerOfCrewProjectID(project) != claims.UserID {
-		reason := "not_owner"
-		if !IsLocalMode() {
-			reason = "not_local"
-		} else if claims == nil {
-			reason = "not_signed_in"
-		}
-		log.Printf("[CONTINUE_ONLINE] event=plan_refused project=%s reason=%s", project, reason)
-		externalError(w, 403, "continue_online_unavailable", "Continue online works from your own project on your Mac.")
-		return
-	}
-	plan, err := api.collectContinueOnline(r.Context(), claims.UserID, project, r.URL.Query().Get("key"))
-	if err != nil {
-		log.Printf("[CONTINUE_ONLINE] event=plan_failed project=%s reason=%q", project, err)
-		externalError(w, 409, "continue_online_unavailable", err.Error())
-		return
-	}
-	if !plan.Ready {
-		log.Printf("[CONTINUE_ONLINE] event=plan_offered project=%s online_project=%s new_project=%t ready=false repos=%d files=%d messages=%d reason=%q", project, plan.ProjectID, plan.NewProject, len(plan.Repos), len(plan.Files), plan.Messages, plan.Problem)
-	} else {
-		log.Printf("[CONTINUE_ONLINE] event=plan_offered project=%s online_project=%s new_project=%t ready=true repos=%d files=%d messages=%d", project, plan.ProjectID, plan.NewProject, len(plan.Repos), len(plan.Files), plan.Messages)
-	}
-	externalJSON(w, plan)
-}
-
 // collectContinueOnline reads the chat and decides where it goes and what is copied. A missing Team or sign-in is a
-// Problem the popup shows, not an error.
+// Problem returned to the Mac agent, not an error.
 func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macProject, chatKey string) (*continueOnlinePlan, error) {
 	chatKey = strings.TrimSpace(chatKey)
 	if chatKey == "" {

@@ -98,3 +98,41 @@ func TestContinueOnlineBranchHasOnlyTheChatsFiles(t *testing.T) {
 		t.Fatal("the folder's own uncommitted change was lost")
 	}
 }
+
+// Continue online v4 (#6721): the move starts by itself only when the Mac agent kept code's plan as is and no repo
+// that sends needs a GitHub key.
+func TestContinueOnlineAutoStartRule(t *testing.T) {
+	cases := []struct {
+		name string
+		plan continueOnlinePlan
+		want bool
+	}{
+		{
+			name: "unchanged plan with public or keyed repo auto-starts",
+			plan: continueOnlinePlan{Repos: []continueOnlineRepo{{Name: "app", Changed: 1, Fetch: "ok"}}},
+			want: true,
+		},
+		{
+			name: "agent held back or added something waits on card",
+			plan: continueOnlinePlan{agentChanged: true, Repos: []continueOnlineRepo{{Name: "app", Changed: 1, Fetch: "ok"}}},
+			want: false,
+		},
+		{
+			name: "sending repo missing GITHUB_TOKEN waits on card",
+			plan: continueOnlinePlan{Repos: []continueOnlineRepo{{Name: "app", Changed: 1, Fetch: "needs_key"}}},
+			want: false,
+		},
+		{
+			name: "dropped repo missing GITHUB_TOKEN does not block auto-start",
+			plan: continueOnlinePlan{Repos: []continueOnlineRepo{{Name: "app", Changed: 0, Dropped: true, Fetch: "needs_key"}}},
+			want: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.plan.shouldAutoStart(); got != tc.want {
+				t.Fatalf("shouldAutoStart() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

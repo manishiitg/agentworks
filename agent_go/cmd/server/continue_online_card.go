@@ -80,7 +80,7 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 		plan.Chat = chatName
 	}
 	out := continueOnlineAgentView(plan)
-	out["next"] = "Review it against what the online agent needs. Then call continue_online_propose once with changes (path from above or a file to add, action drop, keep or add, and a reason each) and handoff_note. Drop throwaway files; keep repository changes a shell command in this chat made; add files it needs that are not listed (inputs you only read, files in hidden folders). Nothing moves until the person clicks Move online on the card."
+	out["next"] = "Review it against what the online agent needs. Then call continue_online_propose once with changes (only if you drop, keep a shell-made change, or add a file, each with a reason) and handoff_note. If you pass no changes and no GitHub key is missing, the move starts by itself on the card; otherwise the card waits for the person's click."
 	return out, nil
 }
 
@@ -140,14 +140,28 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s problems=%d reason=invalid_changes", macProject, len(problems))
 		return nil, fmt.Errorf("nothing saved; fix these and propose again:\n- %s", strings.Join(problems, "\n- "))
 	}
-	plan.ID, plan.Status, plan.Note, plan.Ready = uuid.NewString(), "proposed", strings.TrimSpace(note), true
+	plan.ID, plan.Note, plan.Ready, plan.agentChanged = uuid.NewString(), strings.TrimSpace(note), true, len(changes) > 0
+	autoStart := plan.shouldAutoStart()
+	if autoStart {
+		plan.Status = "moving"
+	} else {
+		plan.Status = "proposed"
+	}
 	continueOnlineCards.Lock()
 	continueOnlineCards.plans[key] = plan
 	continueOnlineCards.Unlock()
-	log.Printf("[CONTINUE_ONLINE] event=proposed project=%s online_project=%s new_project=%t repos=%d files=%d changes=%d", macProject, plan.ProjectID, plan.NewProject, len(plan.Repos), len(plan.Files), len(changes))
+	log.Printf("[CONTINUE_ONLINE] event=proposed project=%s online_project=%s new_project=%t repos=%d files=%d changes=%d needs_key=%t auto_start=%t", macProject, plan.ProjectID, plan.NewProject, len(plan.Repos), len(plan.Files), len(changes), plan.needsKey(), autoStart)
 	out := continueOnlineAgentView(plan)
+	out["auto_started"] = autoStart
+	if autoStart {
+		log.Printf("[CONTINUE_ONLINE] event=move_started project=%s online_project=%s new_project=%t server=%s auto=true overrides=0", macProject, plan.ProjectID, plan.NewProject, plan.Server)
+		go api.continueOnlineMove(userID, key)
+		out["card"] = "moving now"
+		out["next"] = "Nothing needed the person's decision, so the move started by itself. Tell the person in one line what is moving (branch, files, handoff note) and that they can watch or stop it on the card."
+		return out, nil
+	}
 	out["card"] = "shown above the message box"
-	out["next"] = "The plan card is in this chat now. Tell the person in one line to check it and click Move online. Do not move anything yourself; if they ask for a change, propose again."
+	out["next"] = "The plan card is waiting for the person because you changed the plan or a GitHub key is missing. Tell them in one line what to check and to click Move online. Do not move anything yourself; if they ask for a change, propose again."
 	return out, nil
 }
 
@@ -273,6 +287,31 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 		continueOnlineCards.Unlock()
 		log.Printf("[CONTINUE_ONLINE] event=cancelled project=%s online_project=%s", project, onlineProject)
 		externalJSON(w, map[string]any{})
+	case "stop":
+		if plan.Status != "moving" {
+			status := plan.Status
+			continueOnlineCards.Unlock()
+			log.Printf("[CONTINUE_ONLINE] event=stop_refused project=%s status=%s reason=not_moving", project, status)
+			externalError(w, 409, "not_moving", "The move is not running now.")
+			return
+		}
+		cancelFn := plan.cancel
+		plan.cancel = nil
+		plan.Status = "failed"
+		if n := len(plan.Steps) - 1; n >= 0 && plan.Steps[n].State == "running" {
+			plan.Steps[n].State, plan.Steps[n].Text = "failed", "Stopped by you."
+		} else {
+			plan.Steps = append(plan.Steps, continueOnlineStep{Text: "Stopped by you.", State: "failed"})
+		}
+		onlineProject := plan.ProjectID
+		continueOnlineCards.Unlock()
+		if cancelFn != nil {
+			cancelFn()
+		}
+		log.Printf("[CONTINUE_ONLINE] event=move_stopped project=%s online_project=%s", project, onlineProject)
+		continueOnlineCards.Lock()
+		externalJSON(w, plan)
+		continueOnlineCards.Unlock()
 	case "move":
 		if plan.Status != "proposed" && plan.Status != "failed" {
 			status := plan.Status
@@ -287,7 +326,7 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 		plan.Status, plan.Steps, plan.Done = "moving", nil, nil
 		onlineProject, newProject, serverName := plan.ProjectID, plan.NewProject, plan.Server
 		continueOnlineCards.Unlock()
-		log.Printf("[CONTINUE_ONLINE] event=move_started project=%s online_project=%s new_project=%t server=%s overrides=%d", project, onlineProject, newProject, serverName, len(in.Send))
+		log.Printf("[CONTINUE_ONLINE] event=move_started project=%s online_project=%s new_project=%t server=%s auto=false overrides=%d", project, onlineProject, newProject, serverName, len(in.Send))
 		go api.continueOnlineMove(claims.UserID, key)
 		continueOnlineCards.Lock()
 		externalJSON(w, plan)
@@ -305,12 +344,23 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 				plan.Repos[i].Fetch = "ok"
 			}
 		}
+		startNow := plan.Status == "proposed" && plan.shouldAutoStart()
+		var onlineProject, serverName string
+		var newProject bool
+		if startNow {
+			plan.Status, plan.Steps, plan.Done = "moving", nil, nil
+			onlineProject, newProject, serverName = plan.ProjectID, plan.NewProject, plan.Server
+		}
 		externalJSON(w, plan)
 		continueOnlineCards.Unlock()
+		if startNow {
+			log.Printf("[CONTINUE_ONLINE] event=move_started project=%s online_project=%s new_project=%t server=%s auto=true overrides=0", project, onlineProject, newProject, serverName)
+			go api.continueOnlineMove(claims.UserID, key)
+		}
 	default:
 		continueOnlineCards.Unlock()
 		log.Printf("[CONTINUE_ONLINE] event=card_refused project=%s action=%q reason=invalid_action", project, in.Action)
-		externalError(w, 400, "invalid_arguments", "action must be move, cancel or add_key.")
+		externalError(w, 400, "invalid_arguments", "action must be move, stop, cancel or add_key.")
 	}
 }
 
@@ -348,9 +398,27 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	defer cancel()
 	continueOnlineCards.Lock()
 	plan := continueOnlineCards.plans[key]
+	if plan != nil {
+		plan.cancel = cancel
+	}
 	continueOnlineCards.Unlock()
 	if plan == nil {
 		return
+	}
+	defer func() {
+		continueOnlineCards.Lock()
+		if plan.cancel != nil {
+			plan.cancel = nil
+		}
+		continueOnlineCards.Unlock()
+	}()
+	stopped := func() bool {
+		if ctx.Err() != nil {
+			return true
+		}
+		continueOnlineCards.Lock()
+		defer continueOnlineCards.Unlock()
+		return plan.Status != "moving"
 	}
 	update := func(change func()) {
 		continueOnlineCards.Lock()
@@ -367,12 +435,25 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	}
 	finish := func(n int, text string) {
 		update(func() {
-			plan.Steps[n].State, plan.Steps[n].Text = "done", firstNonEmptyTrimmed(text, plan.Steps[n].Text)
+			if plan.Status == "moving" && n < len(plan.Steps) {
+				plan.Steps[n].State, plan.Steps[n].Text = "done", firstNonEmptyTrimmed(text, plan.Steps[n].Text)
+			}
 		})
 	}
 	fail := func(n int, reason, errDetail, text string) {
-		update(func() { plan.Steps[n].State, plan.Steps[n].Text, plan.Status = "failed", text, "failed" })
+		if ctx.Err() != nil {
+			return // stopped by user; keep the "Stopped by you." state
+		}
+		update(func() {
+			if n < len(plan.Steps) {
+				plan.Steps[n].State, plan.Steps[n].Text = "failed", text
+			}
+			plan.Status = "failed"
+		})
 		log.Printf("[CONTINUE_ONLINE] event=move_failed project=%s online_project=%s step=%d reason=%s err=%q", plan.macProject, plan.ProjectID, n, reason, errDetail)
+	}
+	if stopped() {
+		return
 	}
 	if plan.NewProject && plan.ProjectID == "" {
 		n := step("Making " + plan.ProjectName)
@@ -405,6 +486,9 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	}
 	branches := []continueOnlineRepo{}
 	for _, repo := range plan.Repos {
+		if stopped() {
+			return
+		}
 		if !repo.sends() {
 			continue
 		}
@@ -428,8 +512,14 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		}
 	}
 	if len(files) > 0 {
+		if stopped() {
+			return
+		}
 		n := step(fmt.Sprintf("Uploading %s", continueOnlineCount(len(files), "file")))
 		for _, file := range files {
+			if stopped() {
+				return
+			}
 			data, err := os.ReadFile(file.Source)
 			if err != nil {
 				problems = append(problems, file.Path+": could not be read")
@@ -455,12 +545,18 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		}
 		history = history[len(history)/4:] // the oldest part goes first
 	}
+	if stopped() {
+		return
+	}
 	n := step("Starting the online agent with the conversation")
 	var reply continueOnlineReply
 	err := api.continueOnlineRemote(ctx, userID, plan.conn, plan.team, map[string]any{"project_id": plan.ProjectID, "name": plan.Chat, "source": plan.macName, "source_key": plan.sourceKey, "message": continueOnlineFirstMessage(plan, branches, copied, problems), "history": history}, &reply)
 	if err != nil {
 		errDetail := laptopActionErrorText(err.Error())
 		fail(n, "start_agent_failed", errDetail, "The online agent could not be started: "+errDetail+". Try again.")
+		return
+	}
+	if stopped() {
 		return
 	}
 	done := &continueOnlineDone{Project: plan.ProjectID, ProjectName: plan.ProjectName, Agent: reply.Name, ChatID: reply.ChatID, Reply: reply.Reply, StillWorking: reply.StillWorking}
