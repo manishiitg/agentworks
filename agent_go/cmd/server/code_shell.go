@@ -38,7 +38,6 @@ import (
 const (
 	codeShellIdleTimeout  = 30 * time.Minute
 	codeShellRoleInterval = 30 * time.Second
-	codeShellSocketsDir   = "/tmp/.agentworks-shells"
 )
 
 type codeShellState struct {

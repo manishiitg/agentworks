@@ -33,7 +33,7 @@ import (
 // covers; a tmux pane could not. The shell and everything it starts inherit the sandbox.
 //
 // The tmux socket lives in the shell's own folder: in the slot's run folder (group-shared with the service) where slots
-// are on, else a shared shells folder. Nothing outside the sandbox ever attaches to it: an attached tmux client runs
+// are on, else the account's own shells folder. Nothing outside the sandbox ever attaches to it: an attached tmux client runs
 // whatever the server tells it to (`detach-client -E`), so the attach client runs in the shell's own sandbox too
 // (interactive_shell_attach.go).
 //
@@ -43,7 +43,9 @@ import (
 //go:embed interactive_shell_context.bash
 var interactiveShellContextHook string
 
-const interactiveShellRoot = "/tmp/.agentworks-shells"
+// interactiveShellRoot is this account's own: one shared name belonged to whichever account on the computer started a
+// terminal first, and every other account's terminal then could not start (#6784).
+var interactiveShellRoot = fmt.Sprintf("/tmp/.agentworks-shells-%d", os.Getuid())
 
 // interactiveShellPromptCommand is what bash runs before every prompt (PROMPT_COMMAND), so it holds whatever /etc/bash.bashrc or a
 // profile sets. It gives the terminal a short prompt: just the current folder's name in bold, not bash's default
@@ -101,8 +103,8 @@ type interactiveShellRef struct {
 
 // interactiveShellPaths returns the shell's folder and tmux socket. Where slots are on, the shell runs as the
 // caller's slot account and its tmux files live in that slot's own run folder (group-shared with the service, so the
-// service can reach the socket and clean up); elsewhere they are in the shared shells folder.
-// interactiveShellRootPath is the shared shells folder by its real path. On a Mac /tmp is a link to /private/tmp: the strict
+// service can reach the socket and clean up); elsewhere they are in the account's shells folder.
+// interactiveShellRootPath is the account's shells folder by its real path. On a Mac /tmp is a link to /private/tmp: the strict
 // sandbox grants the real folder and will not follow the link, so a socket named through /tmp is refused ("Operation not permitted").
 func interactiveShellRootPath() string {
 	parent := filepath.Dir(interactiveShellRoot)
@@ -477,7 +479,7 @@ type interactiveShellSweepRequest struct {
 	Keep   []string `json:"keep"`
 }
 
-// interactiveShellFolders lists every shell folder on this host: the shared shells folder and, where slots are on, each
+// interactiveShellFolders lists every shell folder of this account: its shells folder and, where slots are on, each
 // slot's own.
 func interactiveShellFolders() []string {
 	var folders []string

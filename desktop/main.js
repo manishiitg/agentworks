@@ -28,6 +28,12 @@ const USER_DATA_PATH = CONFIGURED_USER_DATA_PATH
 app.setName('AgentWorks');
 app.setPath('userData', USER_DATA_PATH);
 
+// This account's own browser folder in /tmp, for both local servers: another account on this computer may already own
+// the shared one, and then no terminal or command can start (#6785). An SSH machine's install does the same.
+if (process.platform === 'linux' && !process.env.AGENTWORKS_BROWSER_STAGING_NAMESPACE) {
+  process.env.AGENTWORKS_BROWSER_STAGING_NAMESPACE = `agentworks-desktop-${process.getuid()}`;
+}
+
 const { localProductEnv, stripParentClaudeEnv } = require('./lib/localProducts');
 let parentClaudeEnvDropLogged = false;
 const { migrateAccountAvailability } = require('./lib/accountAvailabilityMigration');
