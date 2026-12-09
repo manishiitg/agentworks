@@ -38,10 +38,6 @@ var ErrInvalidWorkflowManifest = errors.New("manifest validation failed")
 // contract version.
 const WorkflowContractCurrentVersion = "1.0.52"
 
-func manifestIsRelay(manifest *WorkflowManifest) bool {
-	return manifest != nil && manifest.Kind == "relay"
-}
-
 const (
 	DefaultRunRetentionCount = 10
 )

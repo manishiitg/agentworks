@@ -51,13 +51,7 @@ func validateBuilderGrant(ctx context.Context, claims *UserClaims, workflow, wor
 	if manifest == nil || manifest.ID != workflow || (level != WorkflowAccessOwner && level != WorkflowAccessWrite) {
 		return nil, errors.New("workflow write access is required")
 	}
-	product := "agentworks"
-	authorized := live.AccessToken.BuilderAccess()
-	if manifest.Kind == "relay" {
-		product = "relays"
-		authorized = authorized || live.AccessToken.RelayBuilderAccess()
-	}
-	if !authorized || !userAllowedProduct(live, product) {
+	if !live.AccessToken.BuilderAccess() || !userAllowedProduct(live, "agentworks") {
 		return nil, errors.New("Builder grant does not authorize this product")
 	}
 	return live, nil

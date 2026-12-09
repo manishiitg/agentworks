@@ -355,7 +355,7 @@ func dashboardDiscoveryRow(target dashboardTarget, d dashboards.Dashboard) map[s
 		row["updated_at"] = d.UpdatedAt
 	}
 	switch target.Kind {
-	case "workflow", "relay":
+	case "workflow":
 		row["workflow_id"] = target.ID
 	case "crew":
 		row["crew_id"] = target.ID

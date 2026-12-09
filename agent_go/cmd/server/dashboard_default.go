@@ -134,16 +134,14 @@ func (api *StreamingAPI) defaultDashboardInfoFor(ctx context.Context, claims *Us
 				info.Functions = append(info.Functions, defaultDashboardFunction{Name: name, Description: description})
 			}
 		}
-	case "workflow", "relay":
+	case "workflow":
 		_, manifest := workflowAccessForWorkspacePath(ctx, claims, target.Root)
 		if manifest == nil {
 			return info, dashboardFailure(404, "project unavailable")
 		}
 		info.Description = manifest.Description
-		if target.Kind == "workflow" {
-			for _, fn := range workflowFunctions(manifest) {
-				info.Functions = append(info.Functions, defaultDashboardFunction{Name: fn.Name, Description: fn.Description})
-			}
+		for _, fn := range workflowFunctions(manifest) {
+			info.Functions = append(info.Functions, defaultDashboardFunction{Name: fn.Name, Description: fn.Description})
 		}
 	default:
 		return info, dashboardFailure(404, "no default dashboard for this kind of project")

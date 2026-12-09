@@ -174,12 +174,9 @@ func loadWorkflowTimerActions(ctx context.Context, root string, manifest *Workfl
 	}
 	manifest.Schedules = hooks
 	expectedKind := "goal"
-	if manifest.Kind == "relay" {
-		expectedKind = "relay"
-	}
 	for _, record := range records {
 		if record.Project.ID != manifest.ID || record.Project.Kind != expectedKind {
-			return fmt.Errorf("schedule project does not match its Goal or Relay")
+			return fmt.Errorf("schedule project does not match its Goal")
 		}
 		if manifest.crewExecutable != nil && (workflowExecutionOwnerUserID(manifest) == "" || record.RunAs != workflowExecutionOwnerUserID(manifest)) {
 			return fmt.Errorf("schedule must run as its project owner")
@@ -203,9 +200,6 @@ func saveWorkflowTimerActions(ctx context.Context, root string, manifest *Workfl
 		return nil
 	}
 	project := projectactions.Project{Kind: "goal", ID: manifest.ID}
-	if manifest.Kind == "relay" {
-		project.Kind = "relay"
-	}
 	var records []projectactions.Schedule
 	for _, s := range manifest.Schedules {
 		if s.ScheduleType == "webhook" {

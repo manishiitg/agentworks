@@ -101,7 +101,7 @@ func (api *StreamingAPI) hostedChatsFor(ctx context.Context, claims *UserClaims)
 	}
 	if workflows, err := DiscoverWorkflowManifests(ctx); err == nil {
 		for _, w := range filterWorkflowManifestsForUser(claims, workflows) {
-			if w.Manifest == nil || w.Manifest.Kind == "relay" || (w.MyAccess != WorkflowAccessOwner && w.MyAccess != WorkflowAccessWrite) {
+			if w.Manifest == nil || (w.MyAccess != WorkflowAccessOwner && w.MyAccess != WorkflowAccessWrite) {
 				continue
 			}
 			why := "owner"

@@ -99,7 +99,7 @@ func (s externalSettingsState) version() string {
 }
 
 type externalSettingsTarget struct {
-	kind       string // workflow, relay or crew
+	kind       string // workflow or crew
 	path       string
 	access     string
 	owner      bool
@@ -445,9 +445,6 @@ func (api *StreamingAPI) externalSettingsCall(w http.ResponseWriter, r *http.Req
 	}
 	target := externalSettingsTarget{kind: "workflow", path: workflow.WorkspacePath, access: string(access),
 		owner: access == WorkflowAccessOwner, product: productWorkflows, skillCheck: externalSettingsWorkflowSkillCheck(workflow.WorkspacePath)}
-	if manifest.Kind == "relay" {
-		target.kind = "relay"
-	}
 	caps := manifest.Capabilities
 	state := externalSettingsState{ChatInstructions: manifest.ChatInstructions, LLMConfig: caps.LLMConfig, Servers: savedAppSelection(caps.SelectedServers), ChosenVaultAppsOnly: caps.ChosenVaultAppsOnly,
 		Tools: append([]string{}, caps.SelectedTools...), Skills: append([]string{}, caps.SelectedSkills...),

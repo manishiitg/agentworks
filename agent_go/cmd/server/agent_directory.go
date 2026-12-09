@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 func (api *StreamingAPI) authorizeAgentDirectoryRequest(w http.ResponseWriter, r *http.Request) (*UserClaims, context.Context, string, bool) {
@@ -54,7 +53,7 @@ func applyAgentDirectoryViewAndQuery(out map[string]interface{}, view, query str
 		if list, ok := out["agents"].([]map[string]interface{}); ok {
 			kept := list[:0]
 			for _, row := range list {
-				if kind, _ := row["kind"].(string); kind != "goal" && kind != "relay" {
+				if kind, _ := row["kind"].(string); kind != "goal" {
 					kept = append(kept, row)
 				}
 			}
@@ -83,9 +82,6 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 	view := r.URL.Query().Get("view")
 	query := r.URL.Query().Get("query")
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
-	if view == "message" {
-		ctx = withDirectorySkipRelays(ctx)
-	}
 	if scope == "local" {
 		ctx = withDirectoryLocalOnly(ctx)
 	}
@@ -127,13 +123,12 @@ func (api *StreamingAPI) handleAgentDirectoryRemote(w http.ResponseWriter, r *ht
 }
 
 // listAgentDirectory is the one list of agents a person can use (PLAT-861-297, owner 2026-10-20: "all should be a
-// group of agents users can easily.. once shared"): every Crew and Relay they own or that is shared with them,
+// group of agents users can easily.. once shared"): every Crew they own or that is shared with them,
 // and their agents connected through AgentBridge (local Claude Code and others). From inside a Crew, only that Crew, its Team and the Crews linked to it show (crew_reach.go).
 // Rows come only from the existing access paths, and the list is built only when asked, never at message start (except a
 // Crew agent's new network message on the Mac, checked against its own list).
 // directoryThisCrewKey carries the folder of the Crew whose agent is asking, so the list can say which Crew is "this" one.
 type directoryThisCrewKey struct{}
-type directorySkipRelaysKey struct{}
 type directoryLocalOnlyKey struct{}
 
 func withDirectoryThisCrew(ctx context.Context, crewPath string) context.Context {
@@ -141,15 +136,6 @@ func withDirectoryThisCrew(ctx context.Context, crewPath string) context.Context
 		return ctx
 	}
 	return context.WithValue(ctx, directoryThisCrewKey{}, crewPath)
-}
-
-func withDirectorySkipRelays(ctx context.Context) context.Context {
-	return context.WithValue(ctx, directorySkipRelaysKey{}, true)
-}
-
-func directorySkipsRelays(ctx context.Context) bool {
-	skip, _ := ctx.Value(directorySkipRelaysKey{}).(bool)
-	return skip
 }
 
 func withDirectoryLocalOnly(ctx context.Context) context.Context {
@@ -393,31 +379,6 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	// A joined online project's Builder turn also lists the Team agents it may ask as the project (#3664).
 	if viewer := crewTeamViewer(ctx, claims.UserID); viewer != claims.UserID {
 		agents = append(agents, crewTeamBridgeDirectoryItems(ctx, viewer)...)
-	}
-	if !directorySkipsRelays(ctx) {
-		discovered, err := workflowManifests.discover(ctx, 5*time.Second)
-		if err != nil {
-			return nil, err
-		}
-		for _, workflow := range filterWorkflowManifestsForUser(claims, discovered) {
-			manifest := workflow.Manifest
-			// Old workflow projects are no longer listed as Goals (owner, 19 Nov); Relays stay.
-			if !manifestIsRelay(manifest) {
-				continue
-			}
-			access := "run"
-			if workflow.MyAccess == WorkflowAccessOwner {
-				access = "owner"
-			} else if workflow.MyAccess == WorkflowAccessWrite {
-				access = "editor"
-			}
-			row := map[string]interface{}{
-				"kind": "relay", "type": "Relay", "presence": "Runs when called", "delivery_mode": "on_request", "id": "workflow:" + manifest.ID, "workflow_id": manifest.ID, "name": firstNonEmptyTrimmed(manifest.Label, workflow.WorkspacePath),
-				"your_access": access, "description": strings.TrimSpace(manifest.Description), "functions": agentDirectoryFunctions(workflowFunctions(manifest)),
-				"reach": "functions action=call(target=<id>, function=<name>)",
-			}
-			agents = append(agents, row)
-		}
 	}
 	connected, err := listNamedMessageAgents(ctx, claims.UserID)
 	if err == nil {
@@ -768,9 +729,6 @@ func agentDirectoryHowToCall(rows any) string {
 	}
 	if kinds["goal"] {
 		parts = append(parts, "Goal: functions action=call with workflow_id and function")
-	}
-	if kinds["relay"] {
-		parts = append(parts, "Relay: relay action=run with workflow_id")
 	}
 	if kinds["connected_agent"] {
 		parts = append(parts, "Connected agent: messages action=send target=agent:<name>")

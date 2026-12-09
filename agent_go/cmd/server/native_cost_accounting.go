@@ -485,11 +485,9 @@ func nativeExceeds(base costledger.Entry, records []nativeusage.Record) bool {
 
 func (a *nativeCostAccountant) copyEntries(entries []costledger.Entry, c costledger.NativeCoverage) {
 	for _, entry := range entries {
-		for _, destination := range costledger.WorkspaceCostCopies(entry.WorkflowID) {
-			if l, err := costledger.WorkspaceLedger(destination); err == nil && l != nil {
-				if err := l.CommitNativeUsage(a.runtimeKey(), []costledger.Entry{entry}, c); err != nil {
-					a.reportGap("workspace_ledger_copy")
-				}
+		if l, err := costledger.WorkspaceLedger(entry.WorkflowID); err == nil && l != nil {
+			if err := l.CommitNativeUsage(a.runtimeKey(), []costledger.Entry{entry}, c); err != nil {
+				a.reportGap("workspace_ledger_copy")
 			}
 		}
 	}

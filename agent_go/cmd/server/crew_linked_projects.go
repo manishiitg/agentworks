@@ -583,7 +583,7 @@ func directoryRowMatchesProject(row map[string]interface{}, projectID string) bo
 		return false
 	}
 	kind := stringField(row["kind"])
-	if kind == "crew" || kind == "goal" || kind == "relay" || kind == "crew_agent" {
+	if kind == "crew" || kind == "goal" || kind == "crew_agent" {
 		return false
 	}
 	if row["hidden"] == true {

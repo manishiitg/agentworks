@@ -290,7 +290,7 @@ func namedAgentCrews(a namedMessageAgent, terminals map[string]string) []string 
 // The person's agents in no Crew (their own CLI chats) stay.
 func (r *crewReach) keepsRow(row map[string]any, named map[string]namedMessageAgent, terminals, appCrews map[string]string) bool {
 	switch stringField(row["kind"]) {
-	case "crew", "crew_agent", "relay":
+	case "crew", "crew_agent":
 		return true // Crew rows are decided where they are built; crew_agent rows are other people's shared Crews
 	}
 	candidates := directoryRowAgentCandidates(row)

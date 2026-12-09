@@ -132,14 +132,11 @@ func (s Schedule) Validate() error {
 	if strings.TrimSpace(s.RunAs) == "" {
 		return fmt.Errorf("schedule caller is required")
 	}
-	if s.Project.Kind != "goal" && s.Project.Kind != "crew" && s.Project.Kind != "relay" {
+	if s.Project.Kind != "goal" && s.Project.Kind != "crew" {
 		return fmt.Errorf("unknown schedule product")
 	}
 	if s.Action.Type != "run" && s.Action.Type != "message" {
 		return fmt.Errorf("schedule action must be run or message")
-	}
-	if s.Project.Kind == "relay" && s.Action.Type == "message" {
-		return fmt.Errorf("a Relay schedule runs the Relay; it does not send a chat message")
 	}
 	var input struct {
 		Condition *struct {

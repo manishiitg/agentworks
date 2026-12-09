@@ -152,7 +152,7 @@ func TestAccessToolSharesSameDefaultDashboardAsShare(t *testing.T) {
 				t.Fatal("access tool created a different standard dashboard")
 			}
 			_, manifest := workflowAccessForWorkspacePath(ctx, &UserClaims{UserID: "owner"}, request.Root)
-			if manifest == nil || projectAccessKind(manifest) != "workflow" || workflowAccessForManifest(&UserClaims{UserID: "reader"}, manifest) != WorkflowAccessRead {
+			if manifest == nil || workflowAccessForManifest(&UserClaims{UserID: "reader"}, manifest) != WorkflowAccessRead {
 				t.Fatalf("shared workflow kind/access lost: %+v", manifest)
 			}
 		})

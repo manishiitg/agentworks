@@ -23,16 +23,11 @@ func externalFileAuthoringAllowed(claims *UserClaims, manifest *WorkflowManifest
 	}
 	token := claims.AccessToken
 	workflowAuthor := token == nil || token.BuilderAccess()
-	relayAuthor := workflowAuthor || token != nil && token.RelayBuilderAccess()
 	if manifest == nil {
-		return workflowAuthor && userAllowedProduct(claims, "agentworks") || relayAuthor && userAllowedProduct(claims, "relays")
-	}
-	authorized, product := workflowAuthor, "agentworks"
-	if manifest.Kind == "relay" {
-		authorized, product = relayAuthor, "relays"
+		return workflowAuthor && userAllowedProduct(claims, "agentworks")
 	}
 	role := workflowAccessForManifest(claims, manifest)
-	return authorized && userAllowedProduct(claims, product) && (token == nil || token.AllowsWorkflow(manifest.ID)) && userAllowedWorkflowID(claims, manifest.ID) && (role == WorkflowAccessOwner || role == WorkflowAccessWrite)
+	return workflowAuthor && userAllowedProduct(claims, "agentworks") && (token == nil || token.AllowsWorkflow(manifest.ID)) && userAllowedWorkflowID(claims, manifest.ID) && (role == WorkflowAccessOwner || role == WorkflowAccessWrite)
 }
 
 func (api *StreamingAPI) externalWriteFile(w http.ResponseWriter, r *http.Request, args map[string]any, workflow DiscoveredWorkflow) {

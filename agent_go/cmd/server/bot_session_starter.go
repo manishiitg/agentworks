@@ -166,10 +166,6 @@ func (api *StreamingAPI) checkBotWorkflowAccessForPlatform(ctx context.Context, 
 		return fallbackID, false, nil
 	}
 	claims := botWorkflowAccessClaims(fallbackID, userEmail, route)
-	if manifest.Kind == "relay" && (platform != "whatsapp" || !userAllowedProduct(claims, "relays")) {
-		log.Printf("[BOT_ACCESS] Denied: Flow %q is unavailable to this channel or caller", manifest.ID)
-		return fallbackID, false, nil
-	}
 	if workflowAccessForManifest(claims, manifest) == WorkflowAccessNone {
 		log.Printf("[BOT_ACCESS] Denied: route principal %s has no access to workflow %s", claims.UserID, manifest.ID)
 		return fallbackID, false, nil

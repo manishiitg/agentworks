@@ -151,7 +151,7 @@ func agentSourceConsentAllowed(claims *UserClaims, tool externalTool) bool {
 		case "run_now", "stop", "test":
 			return t.Allows("crews:run") || t.Allows("runs:execute")
 		default:
-			return t.Allows("crews:write") || t.BuilderAccess() || t.RelayBuilderAccess()
+			return t.Allows("crews:write") || t.BuilderAccess()
 		}
 	case "manage_condition_triggers":
 		return externalWatchersAllowed(claims)

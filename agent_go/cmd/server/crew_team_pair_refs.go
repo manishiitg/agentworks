@@ -252,7 +252,7 @@ func (api *StreamingAPI) handleCrewTeamPairRefs(w http.ResponseWriter, r *http.R
 
 	// Agents: rows in the owner's turn reach from this chat's project, minus this chat.
 	agents := []map[string]interface{}{}
-	ownerCtx := withDirectoryLocalOnly(withDirectorySkipRelays(ownerReq))
+	ownerCtx := withDirectoryLocalOnly(ownerReq)
 	if here != "" {
 		ownerCtx = withDirectoryThisCrew(ownerCtx, here)
 	}

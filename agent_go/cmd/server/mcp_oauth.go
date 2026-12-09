@@ -34,7 +34,7 @@ const mcpOAuthConnectionsPath = "/api/oauth/mcp/connections"
 var mcpOAuthDefaultScopes = []string{"workflows:read", "files:read", "runs:execute", "crews:read", "crews:run", "crews:write", "crews:review", "vault:read", "vault:manage", "users:manage"}
 
 // Builder is supported only when explicitly requested, never by default.
-var mcpOAuthScopes = append(slices.Clone(mcpOAuthDefaultScopes), "builder:chat", "relays:write", "knowledgebase:read", "knowledgebase:write", "dashboards:read", "messages:read", "messages:send")
+var mcpOAuthScopes = append(slices.Clone(mcpOAuthDefaultScopes), "builder:chat", "knowledgebase:read", "knowledgebase:write", "dashboards:read", "messages:read", "messages:send")
 
 // The resource identifier is fixed by server configuration, never Host or
 // X-Forwarded-Host from an unauthenticated request.
@@ -183,14 +183,12 @@ func mcpOAuthScopesFor(user *UserClaims, scopes []string) []string {
 		return slices.DeleteFunc(slices.Clone(scopes), func(scope string) bool { return scope != "messages:read" && scope != "messages:send" })
 	}
 	// An administrator who asks for nothing in particular (the default scopes) gets every supported scope: the CLI sign-in and a
-	// client taking the advertised default would otherwise leave an admin without Brain, Builder, Flows or dashboards. What the
+	// client taking the advertised default would otherwise leave an admin without Brain, Builder or dashboards. What the
 	// server or the account refuses is still removed below, and a client that names its scopes gets exactly those.
 	if user != nil && claimsIsAdmin(user) && sameMCPOAuthScopeSet(scopes, mcpOAuthDefaultScopes) {
 		scopes = mcpOAuthScopes
 	}
 	canReview := claimsCanReviewCode(user)
-	// Installation products and current account roles narrow authoring consent.
-	canRelays := userAccessForClaims(user).CanEdit && userAllowedProduct(user, "relays")
 	return slices.DeleteFunc(accesstokens.CurrentScopes(scopes), func(scope string) bool {
 		switch scope {
 		case "knowledgebase:read", "knowledgebase:write":
@@ -206,8 +204,6 @@ func mcpOAuthScopesFor(user *UserClaims, scopes []string) []string {
 			return !canReview
 		case "users:manage":
 			return !claimsIsAdmin(user)
-		case "relays:write":
-			return !canRelays
 		}
 		return false
 	})
@@ -246,7 +242,7 @@ func validMCPOAuthScopes(raw string) ([]string, bool) {
 		}
 		seen[scope] = true
 	}
-	if (seen["builder:chat"] || seen["relays:write"]) && (!seen["workflows:read"] || !seen["files:read"] || !seen["runs:execute"]) {
+	if seen["builder:chat"] && (!seen["workflows:read"] || !seen["files:read"] || !seen["runs:execute"]) {
 		return nil, false
 	}
 	if seen["knowledgebase:write"] && !seen["knowledgebase:read"] {
@@ -333,9 +329,6 @@ func (api *StreamingAPI) handleMCPOAuthAuthorize(w http.ResponseWriter, r *http.
 // builderConsentWorkflows applies the same live account and workflow ACL as
 // workflow discovery. Selection is revalidated when consent is submitted.
 func validateMCPOAuthBuilderSelection(ctx context.Context, claims *UserClaims, scopes, ids []string) error {
-	if slices.Contains(scopes, "relays:write") && (!userAccessForClaims(claims).CanEdit || !userAllowedProduct(claims, "relays")) {
-		return errors.New("Flow authoring is not available to this account or deployment")
-	}
 	if !slices.Contains(scopes, "builder:chat") {
 		if len(ids) != 0 {
 			return errors.New("workflow selection requires explicitly requested Builder permission")

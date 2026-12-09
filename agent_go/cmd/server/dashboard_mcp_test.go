@@ -213,25 +213,6 @@ if (typeof FutureBrowserAPI !== 'undefined') new FutureBrowserAPI();
 	if crewResponse.Code != 200 || !strings.Contains(crewResponse.Body.String(), "Shared Crew") {
 		t.Fatalf("Crew reader: %d %s", crewResponse.Code, crewResponse.Body.String())
 	}
-	// A Flow-only token on a Flow (relay-kind) workflow.
-	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["agentworks","work","relays"]},{"id":"reader","username":"reader","role":"editor","products":["agentworks","work","relays"]}]}`)
-	f.write(t, "Workflow/invoices/workflow.json", `{"id":"invoices","kind":"relay","access":{"owners":["other"],"readers":["reader","owner"]}}`)
-	owner.AccessToken.Scopes = []string{"dashboards:read", "workflows:read", "files:read", "runs:execute", "relays:write"}
-	// Changed consent changes the catalog and requires a fresh MCP session.
-	cli = dialExternalMCP(t, ctx, srv.URL+externalMCPPath)
-	initializeExternalMCP(t, ctx, cli)
-	// Flows are off in every installation (PLAT-746-265), so relays:write authors
-	// nothing: the old editor and the Flow's owner get the same access refusal.
-	for _, owners := range []string{`["other"]`, `["owner"]`} {
-		f.write(t, "Workflow/invoices/workflow.json", `{"id":"invoices","kind":"relay","access":{"owners":`+owners+`,"readers":["reader","owner"]}}`)
-		requireRemoteError(t, callRemoteTool(t, ctx, cli, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "create", "workflow_id": "invoices", "dashboard_id": "relay-view", "title": "Relay view", "files": map[string]any{"index.html": "<html><body>Relay</body></html>"}}}), "Flow dashboard while Flows are off ("+owners+")", "insufficient_scope")
-	}
-	relayRev := "unpublished"
-	// Relay consent cannot mutate a Crew, even when the caller owns that Crew.
-	noCrew := callRemoteTool(t, ctx, cli, externalMCPToolCall, map[string]any{"name": "dashboard", "arguments": map[string]any{"action": "update", "workspace": "Crew/dashboard-team", "dashboard_id": "team", "expected_revision": crewRevision}})
-	if !noCrew.IsError {
-		t.Fatal("Relay consent edited Crew dashboard")
-	}
 	// Crew authoring uses current Crew consent, including folder grants.
 	owner.AccessToken.Scopes = []string{"dashboards:read", "crews:write"}
 	cli = dialExternalMCP(t, ctx, srv.URL+externalMCPPath)
@@ -246,9 +227,6 @@ if (typeof FutureBrowserAPI !== 'undefined') new FutureBrowserAPI();
 	}{
 		{"reader", []string{"dashboards:read", "crews:write"}, []string{"invoices"}, "Crew/dashboard-team", "team", crewRevision},
 		{"owner", []string{"dashboards:read", "crews:review"}, []string{"invoices"}, "Crew/dashboard-team", "team", crewRevision},
-		{"owner", []string{"dashboards:read", "workflows:read", "files:read", "runs:execute", "relays:write"}, []string{"invoices"}, "Crew/dashboard-team", "team", crewRevision},
-		{"reader", []string{"dashboards:read", "workflows:read", "files:read", "runs:execute", "relays:write"}, []string{"invoices"}, "Workflow/invoices", "relay-view", relayRev},
-		{"owner", []string{"dashboards:read", "workflows:read", "files:read", "runs:execute", "relays:write"}, []string{"other"}, "Workflow/invoices", "relay-view", relayRev},
 	} {
 		claims := &UserClaims{UserID: deniedCase.user, Username: deniedCase.user, AccessToken: &accesstokens.Token{ID: "denied", Scopes: deniedCase.scopes, WorkflowIDs: deniedCase.ids, AllCrews: true}}
 		data, _ := json.Marshal(map[string]any{"workspace": deniedCase.root, "action": "update", "dashboard_id": deniedCase.id, "expected_revision": deniedCase.rev})

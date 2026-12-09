@@ -1000,7 +1000,7 @@ func (api *StreamingAPI) startCrewFunctionCallChecked(ctx context.Context, userI
 	}
 	// Refuse malformed workflow arguments before recording a call. Dispatch
 	// checks them again. Flow dispatch owns its published release's inputs.
-	if target.Kind == triggerCallerWorkflow && target.Manifest != nil && target.Manifest.Kind != "relay" {
+	if target.Kind == triggerCallerWorkflow && target.Manifest != nil {
 		schedule, err := findWorkflowFunctionTrigger(target.Manifest, fn.Name)
 		if err != nil {
 			return nil, err

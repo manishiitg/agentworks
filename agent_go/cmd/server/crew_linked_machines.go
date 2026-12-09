@@ -620,7 +620,7 @@ func summarizeRemoteMachineAgents(rows []map[string]interface{}, side, scopeID, 
 	seen := map[string]bool{}
 	for _, row := range rows {
 		kind := stringField(row["kind"])
-		if kind == "crew" || kind == "goal" || kind == "relay" || kind == "crew_agent" {
+		if kind == "crew" || kind == "goal" || kind == "crew_agent" {
 			continue
 		}
 		if row["hidden"] == true || row["yours"] != true {

@@ -25,10 +25,6 @@ func externalWorkflowCrewDefinition(add func(string, string, bool, bool, map[str
 }
 
 func (api *StreamingAPI) externalWorkflowCrewCall(w http.ResponseWriter, r *http.Request, args map[string]any, workflow DiscoveredWorkflow) {
-	if workflow.Manifest.Kind == "relay" {
-		externalError(w, 400, "wrong_product", "Project attachments belong to Goals workflows.")
-		return
-	}
 	action := externalArg(args, "action")
 	if action != "list" && action != "detach" {
 		externalError(w, 400, "invalid_arguments", "Use list or detach; new attachments use the native Builder.")
@@ -66,7 +62,7 @@ func (api *StreamingAPI) externalWorkflowCrewCall(w http.ResponseWriter, r *http
 			return
 		}
 		current, found, readErr := ReadWorkflowManifest(ctx, workflow.WorkspacePath)
-		if readErr != nil || !found || current == nil || current.Kind == "relay" {
+		if readErr != nil || !found || current == nil {
 			externalError(w, 403, "forbidden", "Current workflow authoring authority changed.")
 			return
 		}

@@ -19,7 +19,7 @@ func agentBridgeOnlyDeployment() bool {
 	if !productEnabled("bullpen") {
 		return false
 	}
-	for _, product := range []string{"agentworks", "work", "relays", "knowledgebase", "mcp-gateway", "llm-gateway"} {
+	for _, product := range []string{"agentworks", "work", "knowledgebase", "mcp-gateway", "llm-gateway"} {
 		if productEnabled(product) {
 			return false
 		}

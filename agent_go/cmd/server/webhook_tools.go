@@ -51,9 +51,6 @@ func (api *StreamingAPI) registerWebhookTools(reg definitionToolRegistrar, userI
 			"input_preset":     map[string]interface{}{"type": "string", "description": "Optional saved input values; omit for defaults."},
 			"inputs":           map[string]interface{}{"type": "object", "additionalProperties": map[string]interface{}{"type": "string"}}, "rotate_secret": map[string]interface{}{"type": "boolean"},
 		}}
-	if manifest, found, err := ReadWorkflowManifest(context.Background(), workspace); err == nil && found && manifest.Kind == "relay" {
-		return nil
-	}
 	properties := params["properties"].(map[string]interface{})
 	for _, field := range []string{"kind", "function", "caller"} {
 		delete(properties, field)
@@ -68,8 +65,8 @@ func (api *StreamingAPI) registerWebhookTools(reg definitionToolRegistrar, userI
 	}, "workflow_webhooks")
 }
 
-// manageWorkflowWebhook lists, saves, deletes or tests one workflow's or
-// Flow's triggers as the person in ctx. The Builder tool and the MCP
+// manageWorkflowWebhook lists, saves, deletes or tests one workflow's
+// triggers as the person in ctx. The Builder tool and the MCP
 // manage_triggers tool share it.
 func (api *StreamingAPI) manageWorkflowWebhook(ctx context.Context, workspace string, args map[string]interface{}) (string, error) {
 	if _, old := args["group_names"]; old {
@@ -118,15 +115,8 @@ func (api *StreamingAPI) manageWorkflowWebhook(ctx context.Context, workspace st
 		if isFunctionTriggerKind(kind) {
 			required = []string{"name", "enabled", "route_selections", "function"}
 		}
-		manifest, found, err := ReadWorkflowManifest(ctx, workspace)
-		if err != nil || !found {
+		if _, found, err := ReadWorkflowManifest(ctx, workspace); err != nil || !found {
 			return "", fmt.Errorf("Workflow manifest unavailable")
-		}
-		if manifest.Kind == "relay" {
-			required = []string{"name", "enabled", "route_selections", "function"}
-			if value, supplied := args["group_names"]; supplied {
-				payload["group_names"] = value
-			}
 		}
 		for _, key := range required {
 			v, ok := args[key]

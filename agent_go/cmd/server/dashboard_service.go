@@ -88,7 +88,7 @@ func dashboardAuthoringAllowed(claims *UserClaims, target *dashboardTarget) bool
 		return false
 	}
 	if target != nil {
-		product := map[string]string{"workflow": "agentworks", "relay": "relays", "crew": "work"}[target.Kind]
+		product := map[string]string{"workflow": "agentworks", "crew": "work"}[target.Kind]
 		if product == "" || !userAllowedProduct(claims, product) {
 			return false
 		}
@@ -106,8 +106,6 @@ func dashboardAuthoringAllowed(claims *UserClaims, target *dashboardTarget) bool
 	switch target.Kind {
 	case "workflow":
 		return token.BuilderAccess() && token.AllowsWorkflow(target.ID)
-	case "relay":
-		return (token.BuilderAccess() || token.RelayBuilderAccess()) && token.AllowsWorkflow(target.ID)
 	case "crew":
 		return token.Allows("crews:write") && token.AllowsCrew(target.ID)
 	}
@@ -177,7 +175,7 @@ func (api *StreamingAPI) dashboardTarget(ctx context.Context, claims *UserClaims
 	}
 
 	if !isReportRunWorkflowRoot(clean) {
-		return target, dashboardFailure(400, "Workflow, Flow or project root required")
+		return target, dashboardFailure(400, "Workflow or project root required")
 	}
 	access, manifest := workflowAccessForWorkspacePath(ctx, claims, clean)
 	if access == WorkflowAccessNone || manifest == nil || !userAllowedWorkflowID(claims, manifest.ID) {
@@ -186,11 +184,7 @@ func (api *StreamingAPI) dashboardTarget(ctx context.Context, claims *UserClaims
 	if claims.AccessToken != nil && !claims.AccessToken.AllowsWorkflow(manifest.ID) {
 		return target, dashboardFailure(404, "project unavailable")
 	}
-	kind := "workflow"
-	if manifest.Kind == "relay" {
-		kind = "relay"
-	}
-	return dashboardTarget{Root: clean, Kind: kind, ID: manifest.ID, Title: manifest.Label, Edit: (access == WorkflowAccessOwner || access == WorkflowAccessWrite) && userAccessForClaims(claims).CanEdit}, nil
+	return dashboardTarget{Root: clean, Kind: "workflow", ID: manifest.ID, Title: manifest.Label, Edit: (access == WorkflowAccessOwner || access == WorkflowAccessWrite) && userAccessForClaims(claims).CanEdit}, nil
 }
 
 const (

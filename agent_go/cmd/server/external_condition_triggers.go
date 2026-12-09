@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"net/http"
-	"strings"
 )
 
 // Watchers are caller-owned automation. Their creation uses the same execution
@@ -59,7 +58,7 @@ func (api *StreamingAPI) externalWatcherCall(w http.ResponseWriter, r *http.Requ
 		profile, project = "work", crew
 	case workflow != "":
 		if claims.AccessToken != nil && (!claims.AccessToken.Allows("runs:execute") || !claims.AccessToken.AllowsWorkflow(workflow)) {
-			externalError(w, 403, "insufficient_scope", "Workflow and Flow watchers require runs:execute for that workflow.")
+			externalError(w, 403, "insufficient_scope", "Workflow watchers require runs:execute for that workflow.")
 			return
 		}
 		profile, project = "agentworks", workflow
@@ -72,9 +71,6 @@ func (api *StreamingAPI) externalWatcherCall(w http.ResponseWriter, r *http.Requ
 		for _, item := range filterWorkflowManifestsForUser(claims, items) {
 			if item.Manifest != nil && item.Manifest.ID == workflow {
 				found = true
-				if item.Manifest.Kind == "relay" {
-					profile = "relays"
-				}
 				break
 			}
 		}
@@ -95,13 +91,9 @@ func (api *StreamingAPI) registerWorkflowWatcherTools(reg definitionToolRegistra
 	if api.projectActions == nil {
 		return nil
 	}
-	manifest, found, err := ReadWorkflowManifest(context.Background(), workspace)
+	_, found, err := ReadWorkflowManifest(context.Background(), workspace)
 	if err != nil || !found {
 		return err
 	}
-	profile := "agentworks"
-	if strings.EqualFold(manifest.Kind, "relay") {
-		profile = "relays"
-	}
-	return api.registerConditionTools(reg, owner, profile, workspace, "")
+	return api.registerConditionTools(reg, owner, "agentworks", workspace, "")
 }

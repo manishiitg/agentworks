@@ -1458,9 +1458,7 @@ func (hcpo *StepBasedWorkflowOrchestrator) setupAgentFolderGuard(stepPath string
 	// tool_output_folder, where any bridge tool result past its inline cap is spilled (MCP_TOOL_OUTPUT_DIR).
 	readPaths = append(workflowReadGrants(baseWorkspacePath), fmt.Sprintf("%s/tool_output_folder", baseWorkspacePath))
 	kbAccess := resolveKnowledgebaseAccess(stepConfig, hcpo.UseKnowledgebase())
-	if hcpo.platformStoresEnabled() {
-		readPaths, writePaths = appendManagedDBFileAccess(baseWorkspacePath, readPaths, nil)
-	}
+	readPaths, writePaths = appendManagedDBFileAccess(baseWorkspacePath, readPaths, nil)
 	if kbAccessAllowsRead(kbAccess) {
 		readPaths = append(readPaths, getKnowledgebasePath(baseWorkspacePath))
 	}
@@ -1469,9 +1467,7 @@ func (hcpo *StepBasedWorkflowOrchestrator) setupAgentFolderGuard(stepPath string
 		writePaths = append(writePaths, runWorkspacePath)
 	}
 	writePaths = append(writePaths, baseWorkspacePath+"/reports", fmt.Sprintf("%s/tool_output_folder", baseWorkspacePath))
-	if hcpo.platformStoresEnabled() {
-		writePaths = append(writePaths, getDBPath(baseWorkspacePath)+"/assets")
-	}
+	writePaths = append(writePaths, getDBPath(baseWorkspacePath)+"/assets")
 	if itemWriteAccess.Knowledgebase && kbAccessAllowsWrite(kbAccess) {
 		writePaths = append(writePaths, filepath.Join(getKnowledgebasePath(baseWorkspacePath), "notes"))
 		// A "write" knowledgebase_source grants the same notes/-only write,

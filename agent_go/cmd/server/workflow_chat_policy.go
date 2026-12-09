@@ -152,7 +152,7 @@ func (p workflowChatPolicy) sessionKey() string {
 	return fmt.Sprintf("%x", sum[:16])
 }
 
-func (api *StreamingAPI) chatPolicySessionKey(p workflowChatPolicy, workflowKind ...string) string {
+func (api *StreamingAPI) chatPolicySessionKey(p workflowChatPolicy) string {
 	h := sha256.New()
 	h.Write([]byte(p.sessionKey()))
 

@@ -195,9 +195,9 @@ func manageProjectFunction(ctx context.Context, claims *UserClaims, target trigg
 		record.UpdatedAt = time.Now().UTC()
 		if target.Kind == triggerCallerWorkflow {
 			if record.Action.Type != "run" {
-				return nil, fmt.Errorf("a Goal or Flow function runs its saved plan")
+				return nil, fmt.Errorf("a Goal function runs its saved plan")
 			}
-			view, err := workflowFunctionExecutionView(ctx, root, record, target.Manifest.Kind == "relay")
+			view, err := workflowFunctionExecutionView(ctx, root, record)
 			if err != nil {
 				return nil, err
 			}
@@ -293,9 +293,6 @@ func (api *StreamingAPI) externalProjectFunctionCall(w http.ResponseWriter, r *h
 			if target.Kind == triggerCallerWorkflow {
 				kind = "workflow"
 				id = target.Manifest.ID
-				if target.Manifest.Kind == "relay" {
-					kind = "relay"
-				}
 			}
 			if token.ProjectKind != kind || token.ProjectID != id {
 				externalError(w, 403, "insufficient_scope", "This connection belongs to a different project.")
@@ -317,7 +314,7 @@ func (api *StreamingAPI) externalProjectFunctionCall(w http.ResponseWriter, r *h
 				allowed = token.AllowsWorkflow(target.Manifest.ID) && token.Allows("runs:execute")
 			}
 			if write {
-				allowed = token.AllowsWorkflow(target.Manifest.ID) && (token.BuilderAccess() || target.Manifest.Kind == "relay" && token.RelayBuilderAccess())
+				allowed = token.AllowsWorkflow(target.Manifest.ID) && token.BuilderAccess()
 			}
 		}
 		if !allowed {

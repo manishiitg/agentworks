@@ -120,7 +120,7 @@ func goalScheduleDestinationView(manifest *WorkflowManifest, workspace string, s
 		choices = crewExecutableChatChoices(manifest)
 		return runDestinationChat, "", chatID, choices
 	}
-	if manifest == nil || len(sched.Messages) == 0 || sched.ScheduleType == "webhook" || manifest.Kind == "relay" {
+	if manifest == nil || len(sched.Messages) == 0 || sched.ScheduleType == "webhook" {
 		return "", "", "", nil
 	}
 	owner := goalScheduleOwner(manifest, sched)

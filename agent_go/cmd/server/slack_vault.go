@@ -50,9 +50,9 @@ func (api *StreamingAPI) slackVaultTarget(r *http.Request, workspace string) (se
 	}
 	manifest, found, err := ReadWorkflowManifest(r.Context(), scope.Workspace)
 	if err != nil || !found || manifest == nil {
-		return ref, false, fmt.Errorf("Open an existing Goal or Flow to choose Slack settings.")
+		return ref, false, fmt.Errorf("Open an existing Goal to choose Slack settings.")
 	}
-	return ref, manifest.Kind != "relay", nil
+	return ref, true, nil
 }
 
 func safeSlackVaultBot(r *http.Request, api *StreamingAPI, conn services.SlackConnection) slackVaultBot {
@@ -67,7 +67,7 @@ func (api *StreamingAPI) slackVaultScopes(r *http.Request) []slackVaultScope {
 	out := []slackVaultScope{}
 	if workflows, err := DiscoverWorkflowManifests(r.Context()); err == nil {
 		for _, item := range workflows {
-			if item.Manifest == nil || item.Manifest.Kind == "relay" {
+			if item.Manifest == nil {
 				continue
 			}
 			if requireSlackTargetOwner(r.Context(), api, services.SlackTargetRef{WorkspacePath: item.WorkspacePath}) == nil {

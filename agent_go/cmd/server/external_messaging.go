@@ -115,9 +115,6 @@ func (api *StreamingAPI) externalMessagingCall(w http.ResponseWriter, r *http.Re
 		if target.kind == "crew" {
 			place = "the project"
 		}
-		if target.kind == "relay" {
-			place = "the Flow"
-		}
 		externalJSON(w, map[string]any{"open": getBaseURL(r), "steps": "Sign in, open " + place + " \"" + target.label + "\", go to Integrations, open WhatsApp and scan the QR code with your phone (WhatsApp > Settings > Linked devices > Link a device).",
 			"note": "Pairing is done in the app, never over MCP: a paired phone acts as you until it is unpaired."})
 	default:

@@ -229,9 +229,9 @@ configure_local_product_profile() {
                 ;;
         esac
         # Brain runs only on servers (owner, 22 Nov).
-        local default_surfaces='["agentworks", "relays", "work", "mcp-gateway", "bullpen"]'
+        local default_surfaces='["agentworks", "work", "mcp-gateway", "bullpen"]'
         if [ -n "${AGENTWORKS_GATEWAY_BINARY:-}" ]; then
-            default_surfaces='["agentworks", "relays", "work", "mcp-gateway", "bullpen", "llm-gateway"]'
+            default_surfaces='["agentworks", "work", "mcp-gateway", "bullpen", "llm-gateway"]'
         fi
         # Runtime JS needs JSON; backend product policy needs the same list as CSV.
         local resolved_surfaces

@@ -669,16 +669,14 @@ func (hcpo *StepBasedWorkflowOrchestrator) finalizeRunMetadata(ctx context.Conte
 	}); err != nil {
 		hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to finalize run metadata %s: %v", runFolder, err))
 	}
-	if !hcpo.isRelayExecution() {
-		// The outcome summary for a run started from a chat. The server decides;
-		// scheduled runs are handled by the scheduler.
-		if hook := AfterWorkflowRunHook; hook != nil {
-			sessionID := hcpo.httpSessionID
-			if sessionID == "" {
-				sessionID = hcpo.sessionID
-			}
-			go hook(hcpo.GetWorkspacePath(), runFolder, status, sessionID)
+	// The outcome summary for a run started from a chat. The server decides;
+	// scheduled runs are handled by the scheduler.
+	if hook := AfterWorkflowRunHook; hook != nil {
+		sessionID := hcpo.httpSessionID
+		if sessionID == "" {
+			sessionID = hcpo.sessionID
 		}
+		go hook(hcpo.GetWorkspacePath(), runFolder, status, sessionID)
 	}
 }
 

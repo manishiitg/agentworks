@@ -115,16 +115,14 @@ func (hcpo *StepBasedWorkflowOrchestrator) createRunFolderStructure(ctx context.
 
 	// Create db folder at workspace root (always enabled, no preset toggle).
 	// Structured JSON data shared across all runs and groups. See DBFolderName in controller_execution.go.
-	if hcpo.platformStoresEnabled() {
-		workspacePath := hcpo.GetWorkspacePath()
-		if err := createFolderViaAPI(ctx, DBFolderName, workspacePath); err != nil {
-			hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to create db folder via API: %v (continuing)", err))
-		} else {
-			hcpo.GetLogger().Info(fmt.Sprintf("✅ Created db folder: %s/%s", workspacePath, DBFolderName))
-		}
-		if err := createFolderViaAPI(ctx, filepath.Join(DBFolderName, DBAssetsFolderName), workspacePath); err != nil {
-			hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to create db assets folder via API: %v (continuing)", err))
-		}
+	workspacePath := hcpo.GetWorkspacePath()
+	if err := createFolderViaAPI(ctx, DBFolderName, workspacePath); err != nil {
+		hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to create db folder via API: %v (continuing)", err))
+	} else {
+		hcpo.GetLogger().Info(fmt.Sprintf("✅ Created db folder: %s/%s", workspacePath, DBFolderName))
+	}
+	if err := createFolderViaAPI(ctx, filepath.Join(DBFolderName, DBAssetsFolderName), workspacePath); err != nil {
+		hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to create db assets folder via API: %v (continuing)", err))
 	}
 
 	hcpo.GetLogger().Info(fmt.Sprintf("✅ Created run folder structure: %s", runPath))

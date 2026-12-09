@@ -237,7 +237,7 @@ func (s *SchedulerService) capacityResumeContext(ctx context.Context, run schedu
 			return nil, err
 		}
 		resume.WebhookInput = &input
-		if input.Group != "" && manifest.Kind != "relay" {
+		if input.Group != "" {
 			resume.Schedule.GroupNames = []string{input.Group}
 		}
 		stepID, routes := resolvedWebhookExecutionTarget(*sched, &input)

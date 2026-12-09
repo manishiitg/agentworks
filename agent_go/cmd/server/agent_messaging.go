@@ -1015,17 +1015,6 @@ func agentMessageSenderKind(e agentMessageEndpoint) string {
 	return ""
 }
 
-// agentMessageSenderKindIn separates a Flow (a relay) from a Goal: both are workflows.
-func agentMessageSenderKindIn(ctx context.Context, e agentMessageEndpoint) string {
-	kind := agentMessageSenderKind(e)
-	if kind == "goal" && e.Path != "" {
-		if manifest, exists, err := ReadWorkflowManifest(ctx, e.Path); err == nil && exists && manifest != nil && manifest.Kind == "relay" {
-			return "flow"
-		}
-	}
-	return kind
-}
-
 func agentMessageText(c agentConversation, m agentMessage) string {
 	summary := agentTaskReplySummary(c, m)
 
@@ -1513,7 +1502,7 @@ func (api *StreamingAPI) finishAgentMessageSteer(ctx context.Context, c agentCon
 	label, senderAgent, senderChannel := agentMessageSender(ctx, source, dest.UserID)
 	api.recordAttributedCodingAgentUserMessage(dest.Session, text, provider, messageID, status, "", map[string]interface{}{
 		"source": "agent_message", "sender_label": label, "sender_agent": senderAgent, "sender_channel": senderChannel,
-		"sender_kind": agentMessageSenderKindIn(ctx, source), "sender_user_id": source.UserID, "agent_message_inbox": c.ID,
+		"sender_kind": agentMessageSenderKind(source), "sender_user_id": source.UserID, "agent_message_inbox": c.ID,
 		"display_content": m.Text, "agent_message_instructions": agentMessageInstructions(c.ID),
 	})
 	if unconfirmed {
@@ -1737,7 +1726,7 @@ func (api *StreamingAPI) deliverNativeAgentMessage(ctx context.Context, c agentC
 			senderChat = source.Hosted.Chat
 		}
 		ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, map[string]interface{}{
-			"source": "agent_message", "sender_label": label, "sender_agent": senderAgent, "sender_channel": senderChannel, "sender_kind": agentMessageSenderKindIn(ctx, source), "sender_user_id": source.UserID, "sender_chat_key": senderChat,
+			"source": "agent_message", "sender_label": label, "sender_agent": senderAgent, "sender_channel": senderChannel, "sender_kind": agentMessageSenderKind(source), "sender_user_id": source.UserID, "sender_chat_key": senderChat,
 			"agent_message_inbox": c.ID, "message_id": m.ID, "queue_kind": m.QueuedRequest,
 			"display_content": m.Text, "agent_message_instructions": agentMessageInstructions(c.ID),
 		})
@@ -2363,7 +2352,7 @@ func requireLinkedOwnCrew(ctx context.Context, userID string, caller triggerLink
 	if here == "" {
 		return nil
 	}
-	if target.Kind == triggerCallerWorkflow && !manifestIsRelay(target.Manifest) {
+	if target.Kind == triggerCallerWorkflow {
 		return fmt.Errorf("old workflow projects can no longer be called; use a project's functions instead (list_agents shows the projects you can reach)")
 	}
 	reach, err := crewReachFrom(ctx, here)

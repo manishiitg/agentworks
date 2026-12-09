@@ -23,25 +23,24 @@ const maxDotenvBytes = 1 << 20
 func secretCommand(o *options) *cobra.Command {
 	secret := &cobra.Command{Use: "secret", Short: "Add secrets to Vault or a project (values are never printed)"}
 	var vault bool
-	var workflow, crew, relay string
+	var workflow, crew string
 	flags := func(c *cobra.Command) {
 		c.Flags().BoolVar(&vault, "vault", false, "add to Vault (a Vault administrator)")
 		c.Flags().StringVar(&workflow, "workflow", "", "add to this workflow (its owner)")
 		c.Flags().StringVar(&crew, "crew", "", "add to this project (its owner)")
-		c.Flags().StringVar(&relay, "relay", "", "add to this Flow (its owner)")
 	}
 	target := func() (agentworksclient.SecretTarget, error) {
 		var picked []agentworksclient.SecretTarget
 		if vault {
 			picked = append(picked, agentworksclient.SecretTarget{Kind: "vault"})
 		}
-		for kind, id := range map[string]string{"workflow": workflow, "crew": crew, "relay": relay} {
+		for kind, id := range map[string]string{"workflow": workflow, "crew": crew} {
 			if strings.TrimSpace(id) != "" {
 				picked = append(picked, agentworksclient.SecretTarget{Kind: kind, ID: strings.TrimSpace(id)})
 			}
 		}
 		if len(picked) != 1 {
-			return agentworksclient.SecretTarget{}, errors.New("choose exactly one of --vault, --workflow ID, --crew ID or --relay ID")
+			return agentworksclient.SecretTarget{}, errors.New("choose exactly one of --vault, --workflow ID or --crew ID")
 		}
 		return picked[0], nil
 	}

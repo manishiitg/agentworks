@@ -30,8 +30,8 @@ func TestInstallationSelection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			profile(t, tc.mode, tc.opt, tc.products, tc.surfaces)
-			if Enabled("relays") || InstallationAvailable("relays") || (Selection{Allowed: func(string) bool { return true }}).AllowsTool("run_relay") {
-				t.Fatal("parked Flow was enabled by installation/caller settings")
+			if Enabled("relays") || InstallationAvailable("relays") {
+				t.Fatal("retired Relays product was enabled by an old config")
 			}
 			for _, p := range []string{"code", "knowledgebase", "mcp-gateway", "llm-gateway", "caplayer", "brain", "example-product"} {
 				want := tc.server && !(tc.noBrain && Canonical(p) == "knowledgebase")
@@ -72,9 +72,6 @@ func TestCallerCannotEnableUninstalledProducts(t *testing.T) {
 	s := Selection{Allowed: func(string) bool { return true }}
 	if s.Has("vault") || s.Has("code") {
 		t.Fatal("caller bypassed local installation")
-	}
-	if s.AllowsBinding("relay.create") || s.AllowsTool("create_relay") || s.AllowsSkill("relay-builder") {
-		t.Fatal("disabled Flow capability remains available")
 	}
 	if !s.AllowsSkill("code-authoring") || !s.AllowsTool("execute_shell_command") {
 		t.Fatal("ordinary CLI/script authoring was removed")

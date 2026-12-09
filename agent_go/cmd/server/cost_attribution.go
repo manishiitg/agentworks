@@ -24,19 +24,11 @@ func costProductForWorkspace(ctx context.Context, workspace string) costProductB
 	if err != nil || clean != workspace || clean == "." {
 		return costProductBinding{}
 	}
-	// Published Relay copies carry a validated source namespace. Reuse the
-	// existing cost-copy provenance check rather than trusting folder names.
-	if copies := costledger.WorkspaceCostCopies(clean); len(copies) > 1 {
-		clean = copies[len(copies)-1]
-	}
 	root, kind, _, _ := costOverviewRoot(clean)
 	if kind == costOverviewKindWorkflow {
 		manifest, found, err := ReadWorkflowManifest(ctx, root)
 		if err != nil || !found || manifest == nil || manifest.ID == "" {
 			return costProductBinding{}
-		}
-		if manifest.Kind == "relay" {
-			kind = "relay"
 		}
 		return costProductBinding{kind, manifest.ID, firstNonEmptyTrimmed(manifest.Label, manifest.ID), root, manifest.CreatedBy}
 	}

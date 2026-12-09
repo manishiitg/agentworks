@@ -30,7 +30,7 @@ var ErrInvalid = errors.New("access token is invalid, expired, or revoked")
 const MaxLocalPresets = 32
 
 var ErrLocalPresetLimit = errors.New("maximum 32 active local access tokens; revoke an unused local token before creating another")
-var Scopes = []string{"llm:use", "dashboards:read", "workflows:read", "files:read", "runs:execute", "builder:chat", "relays:write", "crews:read", "crews:run", "crews:write", "crews:review", "vault:read", "vault:manage", "users:manage", "knowledgebase:read", "knowledgebase:write", "devices:connect", "messages:read", "messages:send"}
+var Scopes = []string{"llm:use", "dashboards:read", "workflows:read", "files:read", "runs:execute", "builder:chat", "crews:read", "crews:run", "crews:write", "crews:review", "vault:read", "vault:manage", "users:manage", "knowledgebase:read", "knowledgebase:write", "devices:connect", "messages:read", "messages:send"}
 
 // workflowScopes is the complete workflow permission set; FullBuilderAccess
 // means all of these, independent of any Crew permissions.
@@ -136,20 +136,6 @@ func (t Token) BuilderAccess() bool {
 	return true
 }
 
-// RelayBuilderAccess delegates Flow authoring only. AllWorkflows permits
-// creating new Flows; a selected-ID grant may edit only those Flows.
-func (t Token) RelayBuilderAccess() bool {
-	if !t.Allows("relays:write") || (!t.AllWorkflows && len(t.WorkflowIDs) == 0) {
-		return false
-	}
-	for _, scope := range []string{"workflows:read", "files:read", "runs:execute"} {
-		if !t.Allows(scope) {
-			return false
-		}
-	}
-	return true
-}
-
 func Validate(t Token, now time.Time) error {
 	if strings.TrimSpace(t.Name) == "" || len(t.Name) > 80 || t.UserID == "" {
 		return errors.New("a token name (1–80 characters) and user are required")
@@ -174,8 +160,8 @@ func Validate(t Token, now time.Time) error {
 	if t.Allows("devices:connect") && len(t.Scopes) != 1 {
 		return errors.New("devices:connect must be approved separately from other permissions")
 	}
-	if t.FileGuard != nil && !t.BuilderAccess() && !t.RelayBuilderAccess() && !t.Allows("crews:read") && !t.Allows("crews:write") {
-		return errors.New("file guards require project access or existing workflow or Flow authoring consent")
+	if t.FileGuard != nil && !t.BuilderAccess() && !t.Allows("crews:read") && !t.Allows("crews:write") {
+		return errors.New("file guards require project access or existing workflow authoring consent")
 	}
 	if err := t.FileGuard.Validate(); err != nil {
 		return err
@@ -249,9 +235,6 @@ func Validate(t Token, now time.Time) error {
 	}
 	if t.Allows("builder:chat") && !t.BuilderAccess() {
 		return errors.New("Builder chat requires workflows:read, files:read and runs:execute")
-	}
-	if t.Allows("relays:write") && !t.RelayBuilderAccess() {
-		return errors.New("Flow authoring requires workflows:read, files:read and runs:execute")
 	}
 	return nil
 }

@@ -100,7 +100,7 @@ func personalConnectionItemScope(r *http.Request, workspace string, write bool, 
 		}
 		if claims != nil && claims.AccessToken != nil {
 			token := claims.AccessToken
-			if !token.AllowsWorkflow(manifest.ID) || !token.Allows("builder:chat") || token.FileGuard != nil || manifest.Kind == "relay" && !token.Allows("relays:write") {
+			if !token.AllowsWorkflow(manifest.ID) || !token.Allows("builder:chat") || token.FileGuard != nil {
 				return scope, fmt.Errorf("Reconnect MCP with Builder access to this item, then add your %s account in %s.", provider, section)
 			}
 		}

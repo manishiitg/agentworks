@@ -42,7 +42,7 @@ func (api *StreamingAPI) dashboardFunctionDispatch(w http.ResponseWriter, r *htt
 	case "crew":
 		args["crew_id"] = resolved.Target.ID
 		api.externalCrewCall(rec, req, crewTool, args)
-	case "workflow", "relay":
+	case "workflow":
 		access, manifest := workflowAccessForWorkspacePath(ctx, claims, resolved.Target.Root)
 		if manifest == nil || access == WorkflowAccessNone {
 			externalError(w, 404, "not_found", "This dashboard has no functions to call.")

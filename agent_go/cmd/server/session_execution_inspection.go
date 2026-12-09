@@ -38,14 +38,7 @@ func workflowStepInspectionWorkspace(ctx context.Context, workspace string) bool
 	if json.Unmarshal([]byte(content), &manifest) != nil {
 		return false
 	}
-	if manifest.Kind == "" || manifest.Kind == "workflow" {
-		return true
-	}
-	if manifest.Kind == "relay" {
-		binding, err := findCrewExecutable(workspace)
-		return err == nil && binding != nil && binding.Kind == "relay"
-	}
-	return false
+	return manifest.Kind == "" || manifest.Kind == "workflow"
 }
 
 func workflowStepInspectionKind(kind string) bool {

@@ -65,11 +65,7 @@ func (api *StreamingAPI) workflowRetainedCompatibility(ctx context.Context, sess
 	if err != nil {
 		return false, false, err
 	}
-	workflowKind := ""
-	if found && manifest.Kind == "relay" {
-		workflowKind = "relay"
-	}
-	key := api.chatPolicySessionKey(resolveWorkflowChatPolicy(session, req, active, readOnlyForRequest(access, req)), workflowKind)
+	key := api.chatPolicySessionKey(resolveWorkflowChatPolicy(session, req, active, readOnlyForRequest(access, req)))
 	api.conversationMux.RLock()
 	previous, known := api.lastChatPolicyBySession[session]
 	api.conversationMux.RUnlock()

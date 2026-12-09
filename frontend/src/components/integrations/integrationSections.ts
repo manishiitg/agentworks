@@ -9,7 +9,7 @@ export interface IntegrationSectionOption {
   requiredProduct?: ProductSurface
 }
 
-/** Shared names and descriptions for Crew, Code, workflows and Relay. */
+/** Shared names and descriptions for Crew, Code and workflows. */
 export const PROJECT_INTEGRATION_SECTIONS: IntegrationSectionOption[] = [
   { value: 'apps', label: 'Integrations', description: 'MCP connections and secrets used by this project.', icon: Blocks },
   { value: 'brain', label: 'Brain', description: 'Shared knowledge for your agents: open and edit by default, open only, or off.', icon: Brain, requiredProduct: 'knowledgebase' },

@@ -791,24 +791,16 @@ func createScheduledJobHandler(svc *SchedulerService) http.HandlerFunc {
 			http.Error(w, "workflow manifest not found at "+req.WorkspacePath, http.StatusBadRequest)
 			return
 		}
-		if manifest.Kind == "relay" && len(normalizeScheduleGroupNames(req.GroupNames)) > 0 {
-			http.Error(w, "Flows do not accept group_names; configure variables directly", http.StatusBadRequest)
+		req.GroupNames, err = validateScheduleGroupNamesForWorkspace(r.Context(), req.WorkspacePath, req.GroupNames)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
-		}
-		if manifest.Kind != "relay" {
-			req.GroupNames, err = validateScheduleGroupNamesForWorkspace(r.Context(), req.WorkspacePath, req.GroupNames)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
 		}
 
 		// Create new schedule
-		if manifest.Kind != "relay" {
-			if _, err := resolveWorkflowInvocationInputs(r.Context(), req.WorkspacePath, req.InputPreset, req.Inputs); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
+		if _, err := resolveWorkflowInvocationInputs(r.Context(), req.WorkspacePath, req.InputPreset, req.Inputs); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		newSched := WorkflowSchedule{
 			ChatID:         req.ChatID,
@@ -984,11 +976,7 @@ func updateScheduledJobHandler(svc *SchedulerService) http.HandlerFunc {
 		if req.TriggerPayload != nil {
 			sched.TriggerPayload = req.TriggerPayload
 		}
-		if manifest.Kind == "relay" && len(normalizeScheduleGroupNames(req.GroupNames)) > 0 {
-			http.Error(w, "Flows do not accept group_names; configure variables directly", http.StatusBadRequest)
-			return
-		}
-		if manifest.Kind != "relay" && req.GroupNames != nil {
+		if req.GroupNames != nil {
 			validGroupNames, err := validateScheduleGroupNamesForWorkspace(r.Context(), workspacePath, req.GroupNames)
 			if err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
@@ -1002,11 +990,9 @@ func updateScheduledJobHandler(svc *SchedulerService) http.HandlerFunc {
 		if req.Inputs != nil {
 			sched.Inputs = req.Inputs
 		}
-		if manifest.Kind != "relay" {
-			if _, err := resolveWorkflowInvocationInputs(r.Context(), workspacePath, sched.InputPreset, sched.Inputs); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
+		if _, err := resolveWorkflowInvocationInputs(r.Context(), workspacePath, sched.InputPreset, sched.Inputs); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
 		if req.RouteSelections != nil {
 			sched.RouteSelections = req.RouteSelections
@@ -1070,14 +1056,12 @@ func updateScheduledJobHandler(svc *SchedulerService) http.HandlerFunc {
 			sched.MaxStartDelayMinutes = *req.MaxStartDelayMinutes
 		}
 		applyScheduleDependencyUpdate(sched, req)
-		if manifest.Kind != "relay" {
-			validGroupNames, err := validateScheduleGroupNamesForWorkspace(r.Context(), workspacePath, sched.GroupNames)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			sched.GroupNames = validGroupNames
+		validGroupNames, err := validateScheduleGroupNamesForWorkspace(r.Context(), workspacePath, sched.GroupNames)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
+		sched.GroupNames = validGroupNames
 		if err := validateScheduleRequest(scheduleTypeOrDefault(sched.ScheduleType), sched.CronExpression, sched.CalendarItems); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

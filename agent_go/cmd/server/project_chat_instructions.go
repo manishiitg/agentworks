@@ -40,7 +40,7 @@ func (api *StreamingAPI) projectChatInstructions(w http.ResponseWriter, r *http.
 		externalError(w, 400, "invalid_arguments", "Choose get or set.")
 		return
 	}
-	if !externalTokenAllows(claims, externalTool{Name: name}) || !userAllowedProduct(claims, map[string]string{"crew": "work", "workflow": "agentworks", "relay": "relays"}[target.Kind]) {
+	if !externalTokenAllows(claims, externalTool{Name: name}) || !userAllowedProduct(claims, map[string]string{"crew": "work", "workflow": "agentworks"}[target.Kind]) {
 		externalError(w, 403, "forbidden", "This connection cannot use these settings.")
 		return
 	}
@@ -49,7 +49,7 @@ func (api *StreamingAPI) projectChatInstructions(w http.ResponseWriter, r *http.
 	case "crew":
 		args["crew_id"] = target.ID
 		api.externalCrewSettingsCall(recorder, r, name, args)
-	case "workflow", "relay":
+	case "workflow":
 		access, manifest := workflowAccessForWorkspacePath(r.Context(), claims, target.Root)
 		if manifest == nil || access == WorkflowAccessNone {
 			externalError(w, 404, "not_found", "Project unavailable.")

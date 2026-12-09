@@ -1260,7 +1260,7 @@ func (api *StreamingAPI) fetchLocalDesktopInventory(r *http.Request, switchID st
 		discovered = filterWorkflowManifestsForUser(claims, discovered)
 		projects := make([]desktopProject, 0, len(discovered))
 		for _, dw := range discovered {
-			if dw.Manifest != nil && dw.Manifest.Kind != "relay" {
+			if dw.Manifest != nil {
 				projects = append(projects, desktopProject{ID: dw.Manifest.ID, Name: dw.Manifest.Label, Kind: "goal", Icon: dw.Manifest.Icon})
 			}
 		}

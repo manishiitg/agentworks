@@ -434,7 +434,7 @@ type UserAccess struct {
 	CreateProducts []string
 }
 
-// CanCreateIn reports whether the account may create in a product ("agentworks" for workflows, "relays", "work" for
+// CanCreateIn reports whether the account may create in a product ("agentworks" for workflows, "work" for
 // Crews, ...). It is the one create check: the role says whether the account creates at all, CreateProducts
 // narrows (or, for an editor, grants) it per product (PLAT-767).
 func (acc UserAccess) CanCreateIn(product string) bool {
@@ -1287,7 +1287,7 @@ func (api *StreamingAPI) handleChangeOwnPassword(w http.ResponseWriter, r *http.
 // disables each product's "New ..." from it.
 func canCreateInProducts(acc UserAccess) map[string]bool {
 	out := map[string]bool{}
-	for _, product := range append(knownProductIDs(), "agentworks", "relays", "work") {
+	for _, product := range append(knownProductIDs(), "agentworks", "work") {
 		out[product] = acc.CanCreateIn(product)
 	}
 	return out
@@ -1309,10 +1309,6 @@ func knownProductIDs() []string {
 // filtered by AGENT_PRODUCTS so a dedicated deployment only offers its own.
 func registeredProductIDs() []string {
 	var out []string
-	// Relay shares the workflow runtime, but is a selectable product surface.
-	if installationProductAvailable("relays") && (productEnabled("agentworks") || productEnabled("relays")) {
-		out = append(out, "relays")
-	}
 	if os.Getenv("CAPLAYER_SERVICE_URL") != "" && productEnabled("mcp-gateway") {
 		out = append(out, "mcp-gateway")
 	}

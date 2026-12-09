@@ -95,12 +95,10 @@ func (api *StreamingAPI) externalWorkflowFunctionCall(w http.ResponseWriter, r *
 			externalError(w, 404, "not_found", "The workflow has no function "+strings.TrimSpace(fnName)+"; see functions action=list.")
 			return
 		}
-		if manifest.Kind != "relay" {
-			schedule, err := findWorkflowFunctionTrigger(manifest, fn.Name)
-			if err != nil || !sharedFunctionCallerAllowed(manifest, schedule.Function, externalCrewCaller(claims).Stamp) {
-				externalError(w, 403, "forbidden", "This function does not allow you to call it.")
-				return
-			}
+		schedule, err := findWorkflowFunctionTrigger(manifest, fn.Name)
+		if err != nil || !sharedFunctionCallerAllowed(manifest, schedule.Function, externalCrewCaller(claims).Stamp) {
+			externalError(w, 403, "forbidden", "This function does not allow you to call it.")
+			return
 		}
 		callArgs, _ := args["input"].(map[string]interface{})
 		if raw, present := args["input"]; present && raw != nil && callArgs == nil {

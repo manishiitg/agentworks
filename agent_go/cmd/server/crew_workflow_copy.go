@@ -25,7 +25,7 @@ func crewWorkflowCopySource(ctx context.Context, claims *UserClaims, id string) 
 		return nil, "", unavailable
 	}
 	manifest, found, err := ReadWorkflowManifest(ctx, source.Root)
-	if err != nil || !found || manifest.Kind == "relay" || workflowAccessForManifest(claims, manifest) == WorkflowAccessNone {
+	if err != nil || !found || workflowAccessForManifest(claims, manifest) == WorkflowAccessNone {
 		return nil, "", unavailable
 	}
 	if claims.AccessToken != nil && !claims.AccessToken.AllowsWorkflow(id) {

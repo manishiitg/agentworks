@@ -105,7 +105,7 @@ func validWorkspaceDestination(d *workspaceDestination) bool {
 	if d == nil {
 		return true
 	}
-	known := map[string]bool{"agentworks": true, "relays": true, "work": true, "mcp-gateway": true, "llm-gateway": true, "knowledgebase": true, "bullpen": true}
+	known := map[string]bool{"agentworks": true, "work": true, "mcp-gateway": true, "llm-gateway": true, "knowledgebase": true, "bullpen": true}
 	if !known[d.Surface] || (d.ID != "" && (!workspaceReturnID.MatchString(d.ID) || d.ID == "." || d.ID == "..")) || (d.View != "" && !workspaceReturnView.MatchString(d.View)) || (d.SessionID != "" && !workspaceReturnID.MatchString(d.SessionID)) {
 		return false
 	}
@@ -200,7 +200,7 @@ func (api *StreamingAPI) validateWorkspaceReturn(r *http.Request, d *workspaceDe
 				owner, _ := chatHistoryConversationIdentity(data)
 				_ = json.Unmarshal(data, &history)
 				runtime, runtimeErr := chatHistoryRuntimeFromJSON(data)
-				visible := chatHistoryVisibleTo(owner, claims.UserID, false) || ((copy.Surface == "agentworks" || copy.Surface == "relays") && isWorkflowBotHistory(history))
+				visible := chatHistoryVisibleTo(owner, claims.UserID, false) || (copy.Surface == "agentworks" && isWorkflowBotHistory(history))
 				allowed = visible && runtimeErr == nil && runtime != nil && canonicalChatHistoryWorkspacePath(claims.UserID, runtime.WorkspacePath) == canonicalChatHistoryWorkspacePath(claims.UserID, workspace)
 				historyWithoutRuntime = visible && runtimeErr == nil && runtime == nil
 				history.CanResume = chatHistoryCanResume(owner, claims.UserID, false)
@@ -249,9 +249,9 @@ func (api *StreamingAPI) validateWorkspaceReturn(r *http.Request, d *workspaceDe
 			id := strings.ToLower(copy.SessionID)
 			scheduled := strings.HasPrefix(id, "schedule-") || strings.HasPrefix(id, "sched_") || strings.Contains(id, "-schedule-") || strings.Contains(trigger, "schedule") || trigger == "cron" || trigger == "webhook"
 			bot := platform != "" || strings.HasPrefix(id, "bot-")
-			execution := (copy.Surface == "agentworks" || copy.Surface == "relays") && (scheduled || bot)
+			execution := copy.Surface == "agentworks" && (scheduled || bot)
 			normalized := normalizeChatHistoryWorkshopMode(mode)
-			if normalized == "" && (copy.Surface == "agentworks" || copy.Surface == "relays") {
+			if normalized == "" && copy.Surface == "agentworks" {
 				normalized = "workshop"
 			}
 			copy.Chat = &workspaceChat{Name: firstNonEmptyTrimmed(personalName, title, "Chat"), ReadOnly: scheduled || bot || execution || !active && !history.CanResume && history.SessionID != "", ExecutionRun: execution, ScheduledRun: scheduled, BotPlatform: platform, WorkshopMode: normalized, ViewMode: personalView}
@@ -295,7 +295,7 @@ func (api *StreamingAPI) handleWorkspaceReturnState(w http.ResponseWriter, r *ht
 		// scan inventory or reopen transcripts.
 		var work []homeWork
 		if incoming.Last.ID != "" {
-			kind := map[string]string{"work": "work", "agentworks": "workflow", "relays": "relay"}[incoming.Last.Surface]
+			kind := map[string]string{"work": "work", "agentworks": "workflow"}[incoming.Last.Surface]
 			target, err := api.projectMCPTarget(r.Context(), claims, projectMCPAudience{Kind: kind, ID: incoming.Last.ID, Access: "view"})
 			if err != nil || kind == "" {
 				causeStatus := wf.StatusCode(err)
@@ -413,7 +413,7 @@ func (api *StreamingAPI) handleWorkspaceReturnState(w http.ResponseWriter, r *ht
 				state.Destination = &workspaceDestination{Surface: work[0].Surface, ID: work[0].ID, WorkspacePath: work[0].WorkspacePath}
 			} else {
 				preferred := strings.TrimSpace(os.Getenv("AGENTWORKS_DEFAULT_PRODUCT_SURFACE"))
-				for _, surface := range append([]string{preferred}, "agentworks", "work", "relays", "knowledgebase", "mcp-gateway", "llm-gateway", "bullpen") {
+				for _, surface := range append([]string{preferred}, "agentworks", "work", "knowledgebase", "mcp-gateway", "llm-gateway", "bullpen") {
 					if surface != "" && homeProductAllowed(claims, surface) {
 						state.Destination = &workspaceDestination{Surface: surface}
 						break
