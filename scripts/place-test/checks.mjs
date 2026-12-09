@@ -132,10 +132,13 @@ export const checks = [
         await sleep(1000)
         assert.equal(await pill.count(), 0, 'A local chat has no place in its header')
       }
-      const key = await until('The new chat is not in its place\'s list', () => lastChat(context, place))
+      const { conversation_key: key, session_id: session } = await until('The new chat is not in its place\'s list', () => lastChat(context, place))
       place.chat = NEW
       place.row = await page.locator('[data-testid="sidebar-agent"][data-selected="true"]').first().getAttribute('data-id')
-      if (place.id === 'online') context.prepareOnline()
+      if (place.id === 'online') {
+        context.prepareOnline()
+        place.session = session // the chat is on the server, so a teammate would read this one
+      }
       await context.useTestAI(place, key)
     },
   },
@@ -310,5 +313,5 @@ async function lastChat(context, place) {
       : context.projectId
   if (!project) return undefined
   const rows = await place.api('GET', `/api/agent-profiles/work/side-chats?project_id=${project}`)
-  return rows?.map(row => row.conversation_key).find(key => key?.includes(':chat:'))
+  return rows?.find(row => row.conversation_key?.includes(':chat:'))
 }

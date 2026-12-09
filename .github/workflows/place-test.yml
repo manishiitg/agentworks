@@ -1,4 +1,5 @@
-# The real desktop app, used like a person would, with a chat on this computer and one on an SSH machine.
+# The real desktop app, used like a person would, with a chat on this computer, on an SSH machine and online,
+# shared with a teammate.
 # See scripts/place-test/README.md. Not a gate: it opens one issue when it fails on main.
 name: App test
 on:
@@ -6,7 +7,7 @@ on:
     - cron: '30 20 * * *'
   workflow_dispatch:
   push:
-    branches: [main, app-test-online]
+    branches: [main]
     paths:
       - 'frontend/src/products/work/**'
       - 'frontend/src/components/chat/**'

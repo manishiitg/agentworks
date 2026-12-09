@@ -11,7 +11,7 @@ const messages = (context, args) => context.ben.api('POST', '/api/external/v1/ca
 const ask = (context, place, message) => messages(context, { action: 'ask', target: place.address, message, submission_id: crypto.randomUUID() })
 const read = (context, place) => messages(context, { action: 'history', target: place.address })
 
-/** Both ways to read the chat: the website's, once Ben has opened it there, and his own agent's. */
+/** Every way Ben could read the chat: his own agent's two, and the website's. */
 const ways = (context, place) => [
   ['Reading the chat', () => read(context, place)],
   ['Reading the chat\'s copy', () => context.ben.api('GET', `/api/crew-teams/${place.team}/agents/${encodeURIComponent(place.agentId)}/chat-backup`)],
@@ -55,7 +55,8 @@ const inChat = place => `from-agent-${place.id}.txt`
 /** Ben opens the chat on the website, from Anna's agents in the Team panel, and reads it. */
 async function openAsBen({ ben: { page }, file }, place) {
   const row = page.locator(`[data-testid="team-agent"][data-id="${place.agentId}"]`).first()
-  const sessions = request => { place.session = request.url().match(/\/api\/sessions\/([^/]+)\/events/)?.[1] || place.session }
+  let session
+  const sessions = request => { session = request.url().match(/\/api\/sessions\/([^/]+)\/events/)?.[1] || session }
   await page.reload()
   const people = page.getByRole('button', { name: place.id === 'online' ? /^Show always-on agents in/ : /^Show Anna's agents/i }).first()
   await row.or(people).first().waitFor()
@@ -63,7 +64,8 @@ async function openAsBen({ ben: { page }, file }, place) {
   page.on('request', sessions)
   try {
     await row.click()
-    await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor({ timeout: 60_000 })
+    await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor()
+    place.session = session
   } finally {
     page.off('request', sessions)
     await page.screenshot({ path: file(`ben-${place.id}.png`) })
@@ -102,7 +104,7 @@ export const sharing = [
       await until('Ben\'s agent cannot read the chat', async () => {
         const answer = await read(context, place).catch(error => { last = error.message; return undefined })
         return answer && JSON.stringify(answer).includes(inChat(place))
-      }, 60_000).catch(error => { throw new Error(`${error.message}; the server said: ${last}`) })
+      }).catch(error => { throw new Error(`${error.message}; the server said: ${last}`) })
     },
   },
   {

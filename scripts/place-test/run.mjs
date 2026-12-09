@@ -261,12 +261,12 @@ function summarize() {
 try {
   await start()
   await setUp()
-  record('all', 'The app starts and the machine connects', 'pass')
+  record('all', 'The app starts, the Team starts and the machine connects', 'pass')
 } catch (error) {
   await shot('FAILED-setup')
   for (const tab of [anna, ben]) await tab?.screenshot({ path: path.join(out, 'screenshots', `FAILED-setup-${tab.person}.png`) }).catch(() => {})
   log(String(error?.stack || error))
-  record('all', 'The app starts and the machine connects', 'fail', firstLine(error))
+  record('all', 'The app starts, the Team starts and the machine connects', 'fail', firstLine(error))
 }
 if (results.some(row => row.place === 'all' && row.state === 'pass')) {
   const context = { page, places, shot, log, file: name => path.join(out, 'screenshots', name), projectId: computer.project, useTestAI, prepareOnline, anna: { api: online.api }, ben: { api: requester(() => ben), page: ben } }
