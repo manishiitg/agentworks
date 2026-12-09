@@ -266,37 +266,30 @@ func (api *StreamingAPI) desktopAgentBridgeSession(ctx context.Context, connecti
 		return err
 	}
 	// One metadata stream per saved login, not a full-history scan/socket per chat.
-	streamConn := connection
-	if streamConn.Kind == desktopConnectionKindSSH {
-		streamConn = resolveSSHConnection(owner, streamConn)
-	}
-	if streamConn.Server == "" || streamConn.Token == "" {
+	if connection.Kind != desktopConnectionKindSSH && (connection.Server == "" || connection.Token == "") {
 		return fmt.Errorf("agent notification stream unavailable")
 	}
-	request, err := http.NewRequestWithContext(session, http.MethodGet, streamConn.Server+"/api/external/v1/agents/events?device_id="+url.QueryEscape(device), nil)
+	request, err := http.NewRequestWithContext(session, http.MethodGet, connection.Server+"/api/external/v1/agents/events?device_id="+url.QueryEscape(device), nil)
 	if err != nil {
 		return err
 	}
-	request.Header.Set("Authorization", "Bearer "+streamConn.Token)
 	request.Header.Set("Accept", "text/event-stream")
 	client := *desktopHTTPClient()
 	client.Timeout = 0
-	response, err := client.Do(request)
+	response, err := desktopServerDo(&client, owner, connection, request)
 	if err != nil {
-		return err
+		return fmt.Errorf("agent notification stream unavailable: %w", err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		if response.StatusCode == http.StatusUnauthorized && streamConn.Kind == desktopConnectionKindSSH {
-			sshTunnels.ClearToken(streamConn.ID)
+		reason := "http_error"
+		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+			reason = "auth_rejected"
 		}
-		logOnChange("agentbridge_app|stream_err|"+connectionID, "[AGENTBRIDGE_APP] event=stream_refused connection=%s kind=%s status=%d", connectionID, firstNonEmptyTrimmed(streamConn.Kind, "server"), response.StatusCode)
+		logOnChange("agentbridge_app|stream_err|"+connectionID, "[AGENTBRIDGE_APP] event=stream_refused connection=%s kind=%s status=%d reason=%s", connectionID, firstNonEmptyTrimmed(connection.Kind, "server"), response.StatusCode, reason)
 		return fmt.Errorf("agent notification stream unavailable")
 	}
-	logOnChange("agentbridge_app|stream_ok|"+connectionID, "[AGENTBRIDGE_APP] event=stream_connected connection=%s kind=%s agents=%d", connectionID, firstNonEmptyTrimmed(streamConn.Kind, "server"), len(recipients))
-	if err := saveRenewedDesktopToken(owner, streamConn, response.Header.Get("X-Renewed-Token")); err != nil {
-		return err
-	}
+	logOnChange("agentbridge_app|stream_ok|"+connectionID, "[AGENTBRIDGE_APP] event=stream_connected connection=%s kind=%s agents=%d", connectionID, firstNonEmptyTrimmed(connection.Kind, "server"), len(recipients))
 	type hint struct {
 		Type  string `json:"type"`
 		Agent string `json:"agent_id"`

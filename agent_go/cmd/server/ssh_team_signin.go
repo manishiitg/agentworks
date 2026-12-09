@@ -122,14 +122,14 @@ func (api *StreamingAPI) handleSSHServerSignInStart(w http.ResponseWriter, r *ht
 	startReq.Header.Set("Content-Type", "application/json")
 	startResp, err := desktopServerDo(desktopHTTPClient(), owner, sshConn, startReq)
 	if err != nil {
-		log.Printf("[SSH_TEAM_SIGNIN] event=start_failed connection=%s server=%s reason=unreachable err=%v", sshConn.ID, serverURL.Host, err)
+		log.Printf("[SSH_TEAM_SIGNIN] event=start_failed connection=%s reason=unreachable err=%v", sshConn.ID, err)
 		http.Error(w, `{"error":"Could not reach the SSH machine. Check it is connected, then try again."}`, http.StatusBadGateway)
 		return
 	}
 	defer startResp.Body.Close()
 	if startResp.StatusCode != http.StatusOK {
 		raw, _ := io.ReadAll(io.LimitReader(startResp.Body, 4096))
-		log.Printf("[SSH_TEAM_SIGNIN] event=start_failed connection=%s server=%s status=%d", sshConn.ID, serverURL.Host, startResp.StatusCode)
+		log.Printf("[SSH_TEAM_SIGNIN] event=start_failed connection=%s status=%d reason=remote_status", sshConn.ID, startResp.StatusCode)
 		msg := strings.TrimSpace(string(raw))
 		if msg == "" {
 			msg = `{"error":"The SSH machine could not start server sign-in. Update the machine and try again."}`
@@ -170,7 +170,7 @@ func (api *StreamingAPI) handleSSHServerSignInStart(w http.ResponseWriter, r *ht
 			completeBody, _ := json.Marshal(map[string]string{"code": code})
 			liveConn, resolveErr := desktopConnectionFor(owner, sshConn.ID)
 			if resolveErr != nil || liveConn.Kind != desktopConnectionKindSSH {
-				log.Printf("[SSH_TEAM_SIGNIN] event=complete_failed connection=%s server=%s reason=connection_missing", sshConn.ID, serverURL.Host)
+				log.Printf("[SSH_TEAM_SIGNIN] event=complete_failed connection=%s reason=connection_missing", sshConn.ID)
 				http.Error(out, "SSH machine is disconnected. Reconnect it in AgentWorks and try again.", http.StatusBadGateway)
 				return
 			}
@@ -184,17 +184,17 @@ func (api *StreamingAPI) handleSSHServerSignInStart(w http.ResponseWriter, r *ht
 			completeReq.Header.Set("Content-Type", "application/json")
 			completeResp, doErr := desktopServerDo(desktopHTTPClient(), owner, liveConn, completeReq)
 			if doErr != nil {
-				log.Printf("[SSH_TEAM_SIGNIN] event=complete_failed connection=%s server=%s reason=unreachable err=%v", sshConn.ID, serverURL.Host, doErr)
+				log.Printf("[SSH_TEAM_SIGNIN] event=complete_failed connection=%s reason=unreachable err=%v", sshConn.ID, doErr)
 				http.Error(out, "Could not reach the SSH machine to finish sign-in. Return to the app and try again.", http.StatusBadGateway)
 				return
 			}
 			defer completeResp.Body.Close()
 			if completeResp.StatusCode != http.StatusOK {
-				log.Printf("[SSH_TEAM_SIGNIN] event=complete_failed connection=%s server=%s status=%d", sshConn.ID, serverURL.Host, completeResp.StatusCode)
+				log.Printf("[SSH_TEAM_SIGNIN] event=complete_failed connection=%s status=%d reason=remote_status", sshConn.ID, completeResp.StatusCode)
 				http.Error(out, "Sign-in could not finish. Return to the app and try again.", http.StatusBadRequest)
 				return
 			}
-			log.Printf("[SSH_TEAM_SIGNIN] event=completed connection=%s server=%s ok=true", sshConn.ID, serverURL.Host)
+			log.Printf("[SSH_TEAM_SIGNIN] event=completed connection=%s ok=true", sshConn.ID)
 			out.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = io.WriteString(out, fmt.Sprintf("Connected %s. You can close this tab and return to AgentWorks.", sshConnectionDisplayName(liveConn)))
 		})

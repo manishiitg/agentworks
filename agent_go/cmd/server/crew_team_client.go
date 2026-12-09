@@ -311,7 +311,7 @@ func (api *StreamingAPI) startCrewTeamSync() context.CancelFunc {
 		woken := true
 		for ctx.Err() == nil {
 			owner := GetDefaultUserID()
-			connections, e := readDesktopConnections(owner)
+			connections, e := teamServerConnections(owner)
 			pushed := true // every server with a Team here has a live relay socket to tell this Mac of changes
 			all, dirtyLocal, dirtyRemote := true, map[string]bool(nil), map[string]bool(nil)
 			if woken {
@@ -319,9 +319,6 @@ func (api *StreamingAPI) startCrewTeamSync() context.CancelFunc {
 			}
 			if e == nil {
 				for _, c := range connections {
-					if c.Kind == desktopConnectionKindSSH {
-						continue
-					}
 					_, live := desktopRelayLive.Load(c.ID)
 					checkDue := time.Since(checked[c.ID]) >= crewTeamCheckAfter(live)
 					if live && !woken && !checkDue {

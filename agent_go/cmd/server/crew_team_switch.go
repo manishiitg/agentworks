@@ -77,16 +77,9 @@ func (api *StreamingAPI) switchCrewTeam(ctx context.Context, claims *UserClaims,
 // as Mac online's own switch.
 func (api *StreamingAPI) turnMacOnlineOnForTeam(ctx context.Context, claims *UserClaims, project, connection string) error {
 	if connection == "" {
-		rawSaved, err := readDesktopConnections(claims.UserID)
+		saved, err := teamServerConnections(claims.UserID)
 		if err != nil {
 			return fmt.Errorf("Sign in to a network in the AgentWorks app first.")
-		}
-		saved := make([]desktopConnection, 0, len(rawSaved))
-		for _, item := range rawSaved {
-			if item.Kind == desktopConnectionKindSSH {
-				continue
-			}
-			saved = append(saved, item)
 		}
 		if len(saved) == 0 {
 			return fmt.Errorf("Sign in to a network in the AgentWorks app first.")

@@ -373,6 +373,8 @@ while true; do sleep 1; done
 	}
 	logs := buf.String()
 	for _, want := range []string{
+		"[SSH_TUNNEL] event=connection_registered",
+		"target=example-box",
 		"[SSH_TUNNEL] event=tunnel_ready",
 		"connection=" + connID,
 		"transport=unix_0600",
@@ -382,6 +384,11 @@ while true; do sleep 1; done
 	} {
 		if !strings.Contains(logs, want) {
 			t.Fatalf("tunnel_ready log missing %q:\n%s", want, logs)
+		}
+	}
+	for _, line := range strings.Split(logs, "\n") {
+		if strings.Contains(line, "event=tunnel_ready") && strings.Contains(line, "target=") {
+			t.Fatalf("tunnel_ready must not repeat target= after connection_registered:\n%s", line)
 		}
 	}
 }

@@ -37,17 +37,9 @@ func crewTeamNativeFoldersFor(ctx context.Context, claims *UserClaims, project s
 	if !websiteDeviceClaims(claims) {
 		return nil, nil
 	}
-	rawConnections, e := readDesktopConnections(claims.UserID)
+	connections, e := teamServerConnections(claims.UserID)
 	if e != nil {
 		return nil, e
-	}
-	// Single-user personal SSH boxes do not host multi-user Team shared folders (#6360).
-	connections := make([]desktopConnection, 0, len(rawConnections))
-	for _, c := range rawConnections {
-		if c.Kind == desktopConnectionKindSSH {
-			continue
-		}
-		connections = append(connections, c)
 	}
 	if len(connections) == 0 {
 		return nil, nil

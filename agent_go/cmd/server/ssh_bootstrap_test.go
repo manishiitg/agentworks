@@ -357,17 +357,35 @@ cp "$SRC" "$OUT"
 }
 
 // The Linux bundle is the release matching the Mac app, never "latest": an unversioned build refuses instead of
-// guessing, and a machine on another version is upgraded.
-func TestLinuxRemoteBundleUsesLatestRelease(t *testing.T) {
+// guessing, and a machine on another version (including legacy "latest") is upgraded.
+func TestLinuxRemoteBundlePinsToAppVersion(t *testing.T) {
 	t.Setenv("AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR", "")
-	t.Setenv("AGENTWORKS_APP_VERSION", "")
 	tar := "agentworks-linux-remote-amd64.tar.gz"
-	b, err := linuxRemoteBundleFor("amd64")
-	if err != nil {
-		t.Fatalf("linuxRemoteBundleFor(amd64) returned error: %v", err)
-	}
-	if b.Version != "latest" || b.TarURL != linuxRemoteReleasesURL+"/latest/download/"+tar || b.SumsURL != linuxRemoteReleasesURL+"/latest/download/SHA256SUMS" {
-		t.Fatalf("unexpected latest bundle: %+v", b)
+	for _, tc := range []struct{ version, wantVersion, wantTag string }{
+		{"1.25.177", "1.25.177", "v1.25.177"},
+		{"v1.25.178", "1.25.178", "v1.25.178"},
+		{"1.25.175-nightly.202612070202", "1.25.175-nightly.202612070202", "nightly-1.25.175-nightly.202612070202"},
+		{"", "", ""},
+		{"dev", "", ""},
+		{"latest", "", ""},
+	} {
+		t.Setenv("AGENTWORKS_APP_VERSION", tc.version)
+		b, err := linuxRemoteBundleFor("amd64")
+		if tc.wantTag == "" {
+			if err == nil {
+				t.Fatalf("version %q: expected refusal, got %+v", tc.version, b)
+			}
+			if hasConfiguredLinuxRemoteBundle() {
+				t.Fatalf("version %q: hasConfiguredLinuxRemoteBundle() = true, want false", tc.version)
+			}
+			continue
+		}
+		if err != nil || b.Version != tc.wantVersion || b.TarURL != linuxRemoteReleasesURL+"/download/"+tc.wantTag+"/"+tar || b.SumsURL != linuxRemoteReleasesURL+"/download/"+tc.wantTag+"/SHA256SUMS" {
+			t.Fatalf("version %q: got %+v err=%v", tc.version, b, err)
+		}
+		if !hasConfiguredLinuxRemoteBundle() {
+			t.Fatalf("version %q: hasConfiguredLinuxRemoteBundle() = false, want true", tc.version)
+		}
 	}
 	for _, tc := range []struct {
 		installed        bool
@@ -375,10 +393,11 @@ func TestLinuxRemoteBundleUsesLatestRelease(t *testing.T) {
 		wantVersion      string
 		want             string
 	}{
-		{false, "", "latest", "install"},
-		{true, "", "latest", "keep"},
-		{true, "1.25.178", "latest", "keep"},
-		{true, "latest", "latest", "keep"},
+		{false, "", "1.25.180", "install"},
+		{true, "", "1.25.180", "upgrade"},
+		{true, "latest", "1.25.180", "upgrade"},
+		{true, "1.25.178", "1.25.180", "upgrade"},
+		{true, "1.25.180", "1.25.180", "keep"},
 		{true, "local-111111111111", "local-222222222222", "upgrade"},
 		{true, "local-222222222222", "local-222222222222", "keep"},
 	} {

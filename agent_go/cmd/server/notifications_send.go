@@ -403,15 +403,8 @@ func notifyRelayStream(ctx context.Context, owner string, c desktopConnection, d
 	}
 	for ctx.Err() == nil {
 		// The token may have been renewed since this stream started (and SSH connections keep their JWT in memory).
-		if records, readErr := readDesktopConnections(owner); readErr == nil {
-			for _, record := range records {
-				if record.ID == c.ID {
-					c = record
-				}
-			}
-		}
-		if c.Kind == desktopConnectionKindSSH {
-			c = resolveSSHConnection(owner, c)
+		if fresh, lookupErr := desktopConnectionFor(owner, c.ID); lookupErr == nil {
+			c = fresh
 		}
 		if c.Server != "" && c.Token != "" {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Server+"/api/notifications/stream?device="+url.QueryEscape(device), nil)
