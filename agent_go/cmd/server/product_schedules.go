@@ -2020,14 +2020,58 @@ func (s *ProjectActionDispatcher) RunsWorkspace(ctx context.Context, job product
 	return agentProfileRuntimeWorkspace(job.UserID, binding.WorkspacePath), nil
 }
 
+// scheduleProjectChatsCache holds per-request crewOwnerChatRecords slices keyed
+// by (user, profile, project, workspace) so listing N schedules builds each
+// project's tab list once instead of 2*N times (for RunDestinations + Starts).
+type scheduleProjectChatsCache map[string][]crewOwnerChat
+
+func (c scheduleProjectChatsCache) get(job productScheduleJob) ([]crewOwnerChat, bool) {
+	if c == nil || strings.TrimSpace(job.ProjectID) == "" {
+		return nil, false
+	}
+	key := job.UserID + "\x00" + job.Profile.ID + "\x00" + job.ProjectID + "\x00" + job.WorkspacePath
+	if chats, ok := c[key]; ok {
+		crewOwnerTabBatch.scheduleReused.Add(1)
+		maybeLogCrewOwnerTabBatch()
+		return chats, true
+	}
+	chats, err := crewOwnerChatRecords(context.Background(), job.UserID, job.Profile.ID, job.ProjectID, job.WorkspacePath)
+	if err != nil {
+		return nil, false
+	}
+	c[key] = chats
+	return chats, true
+}
+
 // jobResponse renders a product schedule in the shape the schedules UI reads.
 func (s *ProjectActionDispatcher) jobResponse(job productScheduleJob, runsWorkspace string) ScheduledJobResponse {
+	return s.jobResponseWithChats(job, runsWorkspace, scheduleProjectChatsCache{})
+}
+
+func (s *ProjectActionDispatcher) jobResponseWithChats(job productScheduleJob, runsWorkspace string, chatsCache scheduleProjectChatsCache) ScheduledJobResponse {
 	sched := job.Effective()
+	var projectChats []crewOwnerChat
+	var hasChats bool
+	if chatsCache != nil && strings.TrimSpace(job.ProjectID) != "" {
+		projectChats, hasChats = chatsCache.get(job)
+	}
+	var runDestinations []ScheduleRunDestination
+	if hasChats {
+		runDestinations = messageScheduleRunDestinationsFromChats(job, projectChats)
+	} else {
+		runDestinations = messageScheduleRunDestinations(job)
+	}
+	var starts string
+	if hasChats {
+		starts = productScheduleStartsLineWithChats(job, projectChats)
+	} else {
+		starts = productScheduleStartsLine(job)
+	}
 	resp := ScheduledJobResponse{
 		ID:                  job.ID(),
 		ChatKey:             scheduleChatKey(job),
 		ChatID:              strings.TrimPrefix(scheduleChatKey(job), strings.TrimSpace(job.ProjectID)+codeChatSideMarker),
-		RunDestinations:     messageScheduleRunDestinations(job),
+		RunDestinations:     runDestinations,
 		Name:                sched.Name,
 		Description:         sched.Description,
 		EntityType:          "product",
@@ -2049,7 +2093,7 @@ func (s *ProjectActionDispatcher) jobResponse(job productScheduleJob, runsWorksp
 		RunDestination:      scheduleRunDestination(job.Schedule),
 		CadenceHours:        sched.CadenceHours,
 		DeferredReason:      s.deferredReason(job.UserID, job.ID()),
-		Starts:              productScheduleStartsLine(job),
+		Starts:              starts,
 		ChangedBy:           automationChangedByLine(job.Schedule.CreatedBy, job.Schedule.UpdatedBy),
 	}
 	if when := sched.When; when != nil && when.After != nil {
@@ -2165,19 +2209,25 @@ func projectRunDestinations(job productScheduleJob) []ScheduleRunDestination {
 	if strings.TrimSpace(job.ProjectID) == "" {
 		return nil
 	}
+	chats, _ := crewOwnerChatRecords(context.Background(), job.UserID, job.Profile.ID, job.ProjectID, job.WorkspacePath)
+	return projectRunDestinationsFromChats(job, chats)
+}
+
+func projectRunDestinationsFromChats(job productScheduleJob, chats []crewOwnerChat) []ScheduleRunDestination {
+	if strings.TrimSpace(job.ProjectID) == "" {
+		return nil
+	}
 	out := []ScheduleRunDestination{{ID: runDestinationNew, Label: runDestinationChoiceNew.Label}}
 	tabs := []ScheduleRunDestination{}
-	if chats, err := crewOwnerChatRecords(context.Background(), job.UserID, job.Profile.ID, job.ProjectID, job.WorkspacePath); err == nil {
-		side := strings.TrimSpace(job.ProjectID) + codeChatSideMarker
-		for _, chat := range chats {
-			key := chat.Record.ConversationKey
-			// The main chat is listed once, as "chat", even when its record sits under a tab key.
-			if chat.OwnerID != job.UserID || !strings.HasPrefix(key, side) {
-				continue
-			}
-			id := strings.TrimPrefix(key, side)
-			tabs = append(tabs, ScheduleRunDestination{ID: id, Label: firstNonEmptyTrimmed(chat.Identity.Name, "Chat "+id)})
+	side := strings.TrimSpace(job.ProjectID) + codeChatSideMarker
+	for _, chat := range chats {
+		key := chat.Record.ConversationKey
+		// The main chat is listed once, as "chat", even when its record sits under a tab key.
+		if chat.OwnerID != job.UserID || !strings.HasPrefix(key, side) {
+			continue
 		}
+		id := strings.TrimPrefix(key, side)
+		tabs = append(tabs, ScheduleRunDestination{ID: id, Label: firstNonEmptyTrimmed(chat.Identity.Name, "Chat "+id)})
 	}
 	sort.Slice(tabs, func(i, j int) bool { return strings.ToLower(tabs[i].Label) < strings.ToLower(tabs[j].Label) })
 	out = append(out, tabs...)
@@ -2189,7 +2239,14 @@ func projectRunDestinations(job productScheduleJob) []ScheduleRunDestination {
 // for a schedule already saved with it, so its row still shows where it runs; workflow timers keep
 // projectRunDestinations (crewExecutableChatChoices).
 func messageScheduleRunDestinations(job productScheduleJob) []ScheduleRunDestination {
-	all := projectRunDestinations(job)
+	return filterMessageScheduleRunDestinations(job, projectRunDestinations(job))
+}
+
+func messageScheduleRunDestinationsFromChats(job productScheduleJob, chats []crewOwnerChat) []ScheduleRunDestination {
+	return filterMessageScheduleRunDestinations(job, projectRunDestinationsFromChats(job, chats))
+}
+
+func filterMessageScheduleRunDestinations(job productScheduleJob, all []ScheduleRunDestination) []ScheduleRunDestination {
 	if len(all) == 0 {
 		return nil
 	}

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 )
@@ -40,64 +42,160 @@ func crewOwnerTabPeople(caller, workspace string) []string {
 	return append([]string{owner}, crewCoOwnerIDs(workspace)...)
 }
 
-func crewOwnerChatRecords(ctx context.Context, caller, profile, project, workspace string) ([]crewOwnerChat, error) {
+var crewOwnerTabBatch = struct {
+	fullBuilds     atomic.Int64
+	keyDirect      atomic.Int64
+	sessionDirect  atomic.Int64
+	scheduleReused atomic.Int64
+	lastLogNano    atomic.Int64
+}{}
+
+const crewOwnerTabLogInterval = time.Minute
+
+func maybeLogCrewOwnerTabBatch() {
+	now := time.Now().UnixNano()
+	last := crewOwnerTabBatch.lastLogNano.Load()
+	if last != 0 && now-last < int64(crewOwnerTabLogInterval) {
+		return
+	}
+	if !crewOwnerTabBatch.lastLogNano.CompareAndSwap(last, now) {
+		return
+	}
+	if last == 0 {
+		return
+	}
+	fb := crewOwnerTabBatch.fullBuilds.Swap(0)
+	kd := crewOwnerTabBatch.keyDirect.Swap(0)
+	sd := crewOwnerTabBatch.sessionDirect.Swap(0)
+	sr := crewOwnerTabBatch.scheduleReused.Swap(0)
+	if fb == 0 && kd == 0 && sd == 0 && sr == 0 {
+		return
+	}
+	log.Printf("[CREW_OWNER_TABS] event=batch full_builds=%d key_direct=%d session_direct=%d schedule_reused=%d", fb, kd, sd, sr)
+}
+
+func crewOwnerChatPeopleFor(caller, workspace string) []string {
 	people := crewOwnerTabPeople(caller, workspace)
 	// A User lists only their own chats (crew_setup_lock.go); the owner's newest chat opened for them and was refused.
 	if len(people) == 0 || crewIsProjectUser(workspace, caller) {
-		people = []string{caller}
+		return []string{caller}
 	}
+	return people
+}
+
+func crewOwnerChatVisible(ctx context.Context, caller, person, project, workspace string, record ProductConversationRecord) bool {
+	if strings.TrimSpace(record.SessionID) == "" {
+		return false
+	}
+	if canonicalCrewWorkspaceRoot(record.WorkspacePath) != canonicalCrewWorkspaceRoot(workspace) {
+		return false
+	}
+	// Tabs left by the removed offline copies stay hidden until the one-off cleanup removes them (#3194).
+	if crewOfflineCopyHomeKey(project, record.ConversationKey) {
+		return false
+	}
+	// Only me / Chosen people: another person who builds this Crew does not see the agent unless admitted or paired.
+	if person != caller {
+		if !IsLocalMode() && crewLivesOnServer(project) {
+			admitted, _ := crewServerCoOwnerAdmits(project, person, record.ConversationKey, caller)
+			if !admitted && !crewTeamPairAllowsFor(ctx, project, person, record.ConversationKey, caller) {
+				return false
+			}
+		} else if !crewAgentInTeam(project, person, record.ConversationKey) && !crewTeamPairAllowsFor(ctx, project, person, record.ConversationKey, caller) {
+			return false
+		}
+	}
+	return true
+}
+
+func crewOwnerChatRecords(ctx context.Context, caller, profile, project, workspace string) ([]crewOwnerChat, error) {
+	crewOwnerTabBatch.fullBuilds.Add(1)
+	maybeLogCrewOwnerTabBatch()
+	people := crewOwnerChatPeopleFor(caller, workspace)
 	store := defaultProductConversationRegistryStore()
 	out := []crewOwnerChat{}
 	// One session is one tab. A project-wide session ID ("code:project:<id>") can sit in two
 	// owners' registries (one from use before becoming a co-owner); the main owner, listed first, keeps it.
 	claimed := map[string]bool{}
 	for _, person := range people {
-		records, err := store.projectChats(ctx, person, profile, project)
+		entries, err := store.projectChatsAndIdentities(ctx, person, profile, project)
 		if err != nil {
 			return nil, err
 		}
-		identities, err := store.agentIdentities(ctx, person, profile, project)
-		if err != nil {
-			return nil, err
-		}
-		for _, record := range records {
-			if canonicalCrewWorkspaceRoot(record.WorkspacePath) != canonicalCrewWorkspaceRoot(workspace) {
+		for _, entry := range entries {
+			record := entry.Record
+			if !crewOwnerChatVisible(ctx, caller, person, project, workspace, record) {
 				continue
 			}
 			if record.SessionID != "" && claimed[record.SessionID] {
 				continue
 			}
-			// Tabs left by the removed offline copies stay hidden until the one-off cleanup removes them (#3194).
-			if crewOfflineCopyHomeKey(project, record.ConversationKey) {
-				continue
-			}
-			// Only me / Chosen people: another person who builds this Crew does not see the agent unless admitted or paired.
-			if person != caller {
-				if !IsLocalMode() && crewLivesOnServer(project) {
-					admitted, _ := crewServerCoOwnerAdmits(project, person, record.ConversationKey, caller)
-					if !admitted && !crewTeamPairAllowsFor(ctx, project, person, record.ConversationKey, caller) {
-						continue
-					}
-				} else if !crewAgentInTeam(project, person, record.ConversationKey) && !crewTeamPairAllowsFor(ctx, project, person, record.ConversationKey, caller) {
-					continue
-				}
-			}
 			claimed[record.SessionID] = true
-			out = append(out, crewOwnerChat{record, identities[record.ConversationKey], person})
+			out = append(out, crewOwnerChat{record, entry.Identity, person})
 		}
 	}
 	return out, nil
 }
 
-func crewTabForKey(ctx context.Context, caller, profile, key, workspace string) (crewOwnerChat, bool, error) {
-	project := crewResourceProjectID(key)
-	tabs, err := crewOwnerChatRecords(ctx, caller, profile, project, workspace)
-	if err != nil {
-		return crewOwnerChat{}, false, err
+func crewPersonDocHasVisibleSession(ctx context.Context, caller, person, profile, project, workspace, session string, doc productConversationRegistryDocument) bool {
+	for entryKey, record := range doc.Entries {
+		if record.SessionID != session || !isProjectChatEntryKey(profile, project, entryKey) {
+			continue
+		}
+		if crewOwnerChatVisible(ctx, caller, person, project, workspace, record) {
+			return true
+		}
 	}
-	for _, tab := range tabs {
-		if tab.Record.ConversationKey == key {
-			return tab, true, nil
+	return false
+}
+
+func crewTabForKey(ctx context.Context, caller, profile, key, workspace string) (crewOwnerChat, bool, error) {
+	project := strings.TrimSpace(crewResourceProjectID(key))
+	if project == "" || strings.Contains(project, ":") {
+		return crewOwnerChat{}, false, fmt.Errorf("project id is required")
+	}
+	entryKey := productConversationRegistryEntryKey(profile, key)
+	if !isProjectChatEntryKey(profile, project, entryKey) {
+		return crewOwnerChat{}, false, nil
+	}
+	crewOwnerTabBatch.keyDirect.Add(1)
+	maybeLogCrewOwnerTabBatch()
+	people := crewOwnerChatPeopleFor(caller, workspace)
+	store := defaultProductConversationRegistryStore()
+	var priorDocs []productConversationRegistryDocument
+	for idx, person := range people {
+		path := productConversationRegistryPath(person)
+		mu := productConversationRegistryMutex(path)
+		mu.RLock()
+		doc, err := store.directoryReadDocument(ctx, path)
+		mu.RUnlock()
+		if err != nil {
+			return crewOwnerChat{}, false, err
+		}
+		if record, exists := doc.Entries[entryKey]; exists && record.ConversationKey == key && crewOwnerChatVisible(ctx, caller, person, project, workspace, record) {
+			// Preserve main-owner session precedence when a shared session sits in multiple owners' registries.
+			claimedByEarlier := false
+			for prevIdx, prevDoc := range priorDocs {
+				if crewPersonDocHasVisibleSession(ctx, caller, people[prevIdx], profile, project, workspace, record.SessionID, prevDoc) {
+					claimedByEarlier = true
+					break
+				}
+			}
+			if !claimedByEarlier {
+				defaultKey, err := store.projectDefaultAgentKey(ctx, record.WorkspacePath)
+				if err != nil {
+					return crewOwnerChat{}, false, err
+				}
+				record.IsDefaultAgent = record.ConversationKey == defaultKey
+				return crewOwnerChat{
+					Record:   copyDirectoryConversation(record),
+					Identity: copyDirectoryIdentity(doc.Agents[entryKey]),
+					OwnerID:  person,
+				}, true, nil
+			}
+		}
+		if idx < len(people)-1 {
+			priorDocs = append(priorDocs, doc)
 		}
 	}
 	return crewOwnerChat{}, false, nil
@@ -284,17 +382,39 @@ func crewTabOwnerForSession(ctx context.Context, caller, session string) (string
 	if err != nil {
 		return "", false
 	}
-	for _, record := range doc.Entries {
+	store := defaultProductConversationRegistryStore()
+	for entryKey, record := range doc.Entries {
 		if record.SessionID != session || !isSideChatConversationKey(record.ConversationKey) || !isCrewProjectPath(record.WorkspacePath) {
 			continue
 		}
-		tabs, err := crewOwnerChatRecords(ctx, caller, record.ProfileID, crewResourceProjectID(record.ConversationKey), record.WorkspacePath)
-		if err != nil {
+		project := strings.TrimSpace(crewResourceProjectID(record.ConversationKey))
+		if project == "" || strings.Contains(project, ":") {
 			return "", false
 		}
-		for _, tab := range tabs {
-			if tab.Record.SessionID == session {
-				return tab.OwnerID, true
+		crewOwnerTabBatch.sessionDirect.Add(1)
+		maybeLogCrewOwnerTabBatch()
+		people := crewOwnerChatPeopleFor(caller, record.WorkspacePath)
+		if len(people) == 1 && people[0] == caller {
+			if isProjectChatEntryKey(record.ProfileID, project, entryKey) && crewOwnerChatVisible(ctx, caller, caller, project, record.WorkspacePath, record) {
+				return caller, true
+			}
+			continue
+		}
+		for _, person := range people {
+			personDoc := doc
+			if person != caller {
+				pPath := productConversationRegistryPath(person)
+				pMu := productConversationRegistryMutex(pPath)
+				pMu.RLock()
+				var pErr error
+				personDoc, pErr = store.directoryReadDocument(ctx, pPath)
+				pMu.RUnlock()
+				if pErr != nil {
+					return "", false
+				}
+			}
+			if crewPersonDocHasVisibleSession(ctx, caller, person, record.ProfileID, project, record.WorkspacePath, session, personDoc) {
+				return person, true
 			}
 		}
 	}

@@ -1460,6 +1460,7 @@ func productScheduleJobResponses(r *http.Request, svc *SchedulerService, enabled
 		return nil, err
 	}
 	var out []ScheduledJobResponse
+	chatsCache := scheduleProjectChatsCache{}
 	for _, job := range jobs {
 		if workspaceFilter != "" && strings.TrimRight(job.WorkspacePath, "/") != workspaceFilter {
 			continue
@@ -1471,7 +1472,7 @@ func productScheduleJobResponses(r *http.Request, svc *SchedulerService, enabled
 			}
 		}
 		runsWorkspace, _ := ps.RunsWorkspace(r.Context(), job)
-		resp := ps.jobResponse(job, runsWorkspace)
+		resp := ps.jobResponseWithChats(job, runsWorkspace, chatsCache)
 		resp.MadeBy = automationMadeBy(job.Schedule.CreatedBy, userID)
 		out = append(out, resp)
 	}
