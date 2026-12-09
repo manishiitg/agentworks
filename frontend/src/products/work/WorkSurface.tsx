@@ -2371,7 +2371,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               chatOpen={!!terminalConversation || !!sidebarToolTab || panelHidden || firstChatPending || (!isShared && chatOpen && !teamHubFullWidth)} panelOpen={effectivePanelOpen} splitRatio={workspaceView === 'dashboard' ? splitRatio : expandedTeamHub ? teamHubSplitRatio : widePane ? codeSplitRatio : 0.5}
               retainWorkspace={!chatOnly}
               onCloseWorkspace={isShared || panelHidden || firstChatPending || toolTabActive ? undefined : () => setPanelOpen(false)}
-              showChatReopenControl={!isShared}
+              // Full-screen project pages (Autopilot, Team) have Back to the chat; no edge Chat tab there (owner, 9 Dec).
+              showChatReopenControl={!isShared && !teamHubFullWidth}
               mobilePane={terminalConversation || sidebarToolTab || panelHidden ? 'chat' : mobilePane}
               onMobilePaneChange={panelHidden || toolTabActive ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}
               onOpenChat={handleOpenChat} onOpenWorkspace={() => setPanelOpen(true)}

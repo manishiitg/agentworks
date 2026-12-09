@@ -44,6 +44,17 @@ export async function dismissProjectTask(projectId: string, task: ProjectTask): 
   }
 }
 
+// Drag and drop on the board (owner, 9 Dec): moving a card sets its step directly, like Dismiss.
+export async function moveProjectTask(projectId: string, task: ProjectTask, step: string): Promise<boolean> {
+  try {
+    await api.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'task_update', task_id: task.id, step, by: 'You' })
+    return true
+  } catch {
+    useChatStore.getState().addToast(`Couldn't move "${task.title}" to ${step}. Try again.`, 'error')
+    return false
+  }
+}
+
 export function projectTaskAnswer(task: ProjectTask, answer: string): string {
   return `My answer on Task ${task.id} "${task.title}" ("${task.needs_you}"): ${answer}. Pass it to whoever asked, then clear waiting.`
 }

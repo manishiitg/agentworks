@@ -1,10 +1,8 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useState, type DragEvent, type MouseEvent, type ReactNode } from 'react'
 import { ChevronsLeft, ChevronsRight, ExternalLink, Target, X } from 'lucide-react'
 import type { CrewPanelRow, ProjectTask } from './useCrewPanel'
-import type { ConditionTrigger } from '../../generated/condition-triggers'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { formatRelativeSeconds } from '../../utils/relativeTime'
-import { autopilotCounts, autopilotState, toneText } from './AutopilotView'
 import { dismissProjectTask, projectTaskAnswer, projectTaskMessage, projectTaskTick, ProjectTasksItem } from './ProjectTasksRow'
 import { TID } from '../../testids'
 
@@ -63,13 +61,16 @@ function Who({ task }: { task: ProjectTask }) {
   return <><CodingCliIcon provider={task.assignee_cli} className="inline-flex h-3.5 w-3.5 shrink-0 items-center"/><span className="truncate">{task.assignee}</span></>
 }
 
+const dragType = 'application/x-agentworks-task'
+const drag = (task: ProjectTask) => (event: DragEvent) => { if (task.id) { event.dataTransfer.setData(dragType, task.id); event.dataTransfer.effectAllowed = 'move' } }
+
 function Card({ task, selected, onOpen, onAgent, projectId }: { task: ProjectTask; selected: boolean; onOpen: () => void; onAgent?: Draft; projectId: string }) {
   const checks = task.checklist || []
   const ticked = checks.filter(c => c.done).length
   const stop = (fn: () => void) => (event: MouseEvent) => { event.stopPropagation(); fn() }
-  return <div role="button" tabIndex={0} data-testid={TID.PROJECT_TASK} data-id={task.id} aria-current={selected || undefined}
+  return <div role="button" tabIndex={0} draggable onDragStart={drag(task)} data-testid={TID.PROJECT_TASK} data-id={task.id} aria-current={selected || undefined}
     onClick={onOpen} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen() } }}
-    className={`group block w-full cursor-pointer rounded-lg border bg-background px-2.5 py-2 text-left transition-colors hover:border-foreground/30 ${selected ? 'border-primary ring-1 ring-primary' : 'border-border'} ${ring}`}>
+    className={`group block w-full cursor-grab rounded-lg active:cursor-grabbing border bg-background px-2.5 py-2 text-left transition-colors hover:border-foreground/30 ${selected ? 'border-primary ring-1 ring-primary' : 'border-border'} ${ring}`}>
     <p className="line-clamp-2 text-[12.5px] leading-snug text-foreground">{task.title}</p>
     {task.needs_you ? <p className="mt-1 line-clamp-2 text-[11.5px] leading-snug text-amber-700 dark:text-amber-400">{task.needs_you}</p> : null}
     <div className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
@@ -93,7 +94,8 @@ function Card({ task, selected, onOpen, onAgent, projectId }: { task: ProjectTas
   </div>
 }
 
-export function AutopilotFilters({ row, sources, filter, onFilter, onOpen }: { row: CrewPanelRow; sources: ConditionTrigger[]; filter: BoardFilter; onFilter: (f: BoardFilter) => void; onOpen: (id: string) => void }) {
+/** The filter chips and goals; they sit in the page header next to the title (owner, 9 Dec). */
+export function AutopilotFilters({ row, filter, onFilter, onOpen }: { row: CrewPanelRow; filter: BoardFilter; onFilter: (f: BoardFilter) => void; onOpen: (id: string) => void }) {
   const open = (row.tasks || []).filter(t => !t.done)
   const chips: [BoardFilter, string, number][] = [
     ['all', 'All', row.open_count || open.length],
@@ -101,39 +103,46 @@ export function AutopilotFilters({ row, sources, filter, onFilter, onOpen }: { r
     ['stuck', 'Stuck', open.filter(t => t.chase === 'stuck').length],
     ['old', 'Look old', open.filter(t => t.quiet_days).length],
   ]
-  const { tone, sub } = autopilotState(row, sources)
-  return <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-b border-border px-3 py-2 text-[12px]">
+  return <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-[11.5px]">
     {chips.filter(([id, , n]) => id === 'all' || n).map(([id, label, n]) => <button key={id} type="button" aria-pressed={filter === id} onClick={() => onFilter(filter === id && id !== 'all' ? 'all' : id)}
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 ${filter === id ? 'border-foreground/30 bg-muted text-foreground' : 'border-border text-muted-foreground hover:bg-muted'} ${id === 'needs' ? 'text-amber-700 dark:text-amber-400' : ''} ${ring}`}>
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 ${filter === id ? 'border-foreground/30 bg-muted text-foreground' : 'border-border text-muted-foreground hover:bg-muted'} ${id === 'needs' ? 'text-amber-700 dark:text-amber-400' : ''} ${ring}`}>
       {label}<span className="text-muted-foreground">{n}</span>
     </button>)}
     {(row.goals || []).filter(g => g.status !== 'reached' && g.status !== 'dropped').slice(0, 3).map(g => {
       const span = g.target - g.start
       const pct = span ? Math.max(0, Math.min(100, (g.now - g.start) / span * 100)) : 0
       return <button key={g.id} type="button" onClick={() => onOpen(`goal:${g.id}`)} title={`${g.now} of ${g.target}${g.unit ? ` ${g.unit}` : ''}`}
-        className={`ml-1 inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground ${ring}`}>
+        className={`ml-1 hidden min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 xl:inline-flex text-muted-foreground hover:bg-muted hover:text-foreground ${ring}`}>
         <Target aria-hidden="true" className="h-3 w-3 shrink-0 text-primary"/><span className="max-w-40 truncate">{g.name}</span>
         <span className="h-1 w-10 shrink-0 overflow-hidden rounded-full bg-muted"><span className={`block h-full ${g.status === 'behind' ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${pct}%` }}/></span>
       </button>
     })}
-    <span className="ml-auto flex min-w-0 items-center gap-2 text-[11.5px]">
-      {sub ? <span className={`min-w-0 truncate font-medium ${toneText[tone]}`}>{sub}</span> : null}
-      <span className="shrink-0 text-muted-foreground">{autopilotCounts(row)}</span>
-    </span>
   </div>
 }
 
-export function AutopilotBoard({ row, projectId, columns, selected, onOpen, onAgent, doneFolded, onFoldDone }: { row: CrewPanelRow; projectId: string; columns: BoardColumn[]; selected?: string; onOpen: (id: string) => void; onAgent?: Draft; doneFolded: boolean; onFoldDone: (folded: boolean) => void }) {
+export function AutopilotBoard({ row, projectId, columns, selected, onOpen, onAgent, onMove, doneFolded, onFoldDone }: { row: CrewPanelRow; projectId: string; columns: BoardColumn[]; selected?: string; onOpen: (id: string) => void; onAgent?: Draft; onMove?: (task: ProjectTask, step: string) => void; doneFolded: boolean; onFoldDone: (folded: boolean) => void }) {
   const steps = (row.steps || []).length
+  const [over, setOver] = useState('')
+  // Cards drop on a step or Done; Needs you is set by the agent asking, so it takes no drops.
+  const target = (col: BoardColumn) => onMove && col.kind !== 'needs' ? {
+    onDragOver: (event: DragEvent) => { if (event.dataTransfer.types.includes(dragType)) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; if (over !== col.id) setOver(col.id) } },
+    onDragLeave: (event: DragEvent) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver('') },
+    onDrop: (event: DragEvent) => {
+      event.preventDefault(); setOver('')
+      const task = row.tasks?.find(t => t.id === event.dataTransfer.getData(dragType))
+      if (task && !col.tasks.includes(task)) onMove(task, col.label)
+    },
+  } : {}
+  const dropRing = (col: BoardColumn) => over === col.id ? 'bg-primary/5 ring-2 ring-primary/40' : ''
   if (!(row.tasks || []).length) return <p className="px-4 py-6 text-center text-[12px] text-muted-foreground">{`Nothing here yet. New work shows up once ${row.lead || 'the lead'} sorts it.`}</p>
   return <div className="flex min-w-0 items-start gap-2.5 overflow-x-auto p-3">
     {columns.map(col => {
-      if (col.kind === 'done' && doneFolded) return <button key={col.id} type="button" onClick={() => onFoldDone(false)} title="Show done"
-        className={`flex w-10 shrink-0 flex-col items-center gap-2 rounded-lg py-2 text-[12px] text-muted-foreground hover:bg-muted ${ring}`}>
+      if (col.kind === 'done' && doneFolded) return <button key={col.id} type="button" onClick={() => onFoldDone(false)} title="Show done" {...target(col)}
+        className={`flex w-10 shrink-0 flex-col items-center gap-2 rounded-lg py-2 text-[12px] text-muted-foreground hover:bg-muted ${dropRing(col)} ${ring}`}>
         <StatusMark kind="done" index={0} steps={steps}/><span className="[writing-mode:vertical-rl]">{col.label} {col.count}</span><ChevronsLeft aria-hidden="true" className="h-3.5 w-3.5"/>
       </button>
       const shown = col.tasks.slice(0, col.kind === 'done' ? 10 : 40)
-      return <section key={col.id} aria-label={col.label} className={`flex flex-col ${col.kind === 'done' ? 'w-56 shrink-0' : 'min-w-64 max-w-96 flex-1'}`}>
+      return <section key={col.id} aria-label={col.label} {...target(col)} className={`flex flex-col self-stretch rounded-lg transition-colors ${dropRing(col)} ${col.kind === 'done' ? 'w-56 shrink-0' : 'min-w-64 max-w-96 flex-1'}`}>
         <div className="flex items-center gap-2 px-1.5 pb-2 text-[12.5px] font-medium text-foreground">
           <StatusMark kind={col.kind} index={col.index} steps={steps}/>{col.label}<span className="font-normal text-muted-foreground">{col.count}</span>
           {col.kind === 'done' && <button type="button" onClick={() => onFoldDone(true)} aria-label="Fold done" title="Fold"
@@ -141,7 +150,7 @@ export function AutopilotBoard({ row, projectId, columns, selected, onOpen, onAg
         </div>
         <div className={`flex flex-col gap-1.5 rounded-lg ${col.kind === 'needs' ? 'bg-amber-500/5 p-1.5 ring-1 ring-amber-500/25' : 'p-0.5'}`}>
           {!shown.length ? <p className="px-2 py-1 text-[11.5px] text-muted-foreground">Nothing here</p> : null}
-          {col.kind === 'done' ? shown.map(task => <button key={task.id} type="button" onClick={() => task.id && onOpen(task.id)} aria-current={selected === task.id || undefined}
+          {col.kind === 'done' ? shown.map(task => <button key={task.id} type="button" draggable onDragStart={drag(task)} onClick={() => task.id && onOpen(task.id)} aria-current={selected === task.id || undefined}
             className={`flex w-full items-start gap-1.5 rounded-md px-2 py-1.5 text-left text-[11.5px] hover:bg-muted hover:text-foreground ${selected === task.id ? 'bg-muted text-foreground' : 'text-muted-foreground'} ${ring}`}>
             <span aria-hidden="true" className="text-violet-500">✓</span><span className="line-clamp-2 min-w-0 flex-1">{task.title}</span><span className="shrink-0 text-[10.5px]">{formatRelativeSeconds(task.at)}</span>
           </button>)
