@@ -94,7 +94,7 @@ func knowledgebaseConfig() (knowledgebase.Config, error) {
 	if branch == "" {
 		branch = "main"
 	}
-	return knowledgebase.Config{Root: root, LiveRoot: live, OrganizationID: org, BackupRemote: strings.TrimSpace(os.Getenv("AGENTWORKS_KNOWLEDGEBASE_BACKUP_REMOTE")), BackupBranch: branch, BackupEncryptionKey: string(deriveSecretsKey()), AllowPrivateBackup: os.Getenv("AGENTWORKS_KNOWLEDGEBASE_BACKUP_ALLOW_PRIVATE") == "true", SecretResolver: knowledgebaseBackupSecret}, nil
+	return knowledgebase.Config{Root: root, LiveRoot: live, OrganizationID: org, BackupRemote: strings.TrimSpace(os.Getenv("AGENTWORKS_KNOWLEDGEBASE_BACKUP_REMOTE")), BackupBranch: branch, BackupEncryptionKey: string(deriveSecretsKey()), AllowPrivateBackup: os.Getenv("AGENTWORKS_KNOWLEDGEBASE_BACKUP_ALLOW_PRIVATE") == "true", SecretResolver: knowledgebaseBackupSecret, Embedder: knowledgebase.AutoEmbedderFromEnv()}, nil
 }
 
 func knowledgebaseService() (*knowledgebase.Service, error) {
@@ -121,6 +121,11 @@ func knowledgebaseService() (*knowledgebase.Service, error) {
 			log.Printf("[BRAIN] Git folder not ready: %v", gitErr)
 		} else {
 			log.Printf("[BRAIN] Git folder ready at %s (origin configured: %v)", folder.Path, folder.Remote != "")
+		}
+		if config.Embedder != nil {
+			log.Printf("[BRAIN] event=embedder_ready model=%s", config.Embedder.Model())
+		} else {
+			log.Printf("[BRAIN] event=embedder_disabled reason=no_api_key_or_disabled")
 		}
 	}
 	return knowledgebaseInstance.service, nil
