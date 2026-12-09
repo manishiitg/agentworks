@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
@@ -241,5 +242,141 @@ func TestWindowedRestoredSessionStaysOnTailAppendWithHeaderOnlyTarget(t *testing
 	}
 	if saved.History[0].Parts[0].(llmtypes.TextContent).Text != "old 1" || saved.History[7].Parts[0].(llmtypes.TextContent).Text != "reply 4" {
 		t.Fatalf("unexpected first/last saved messages: %+v / %+v", saved.History[0], saved.History[7])
+	}
+}
+
+func TestNoSourceIdleEvictedSessionSeedsFromHeaderAndTailAppends(t *testing.T) {
+	_ = setupS1DocsEnv(t)
+	t.Setenv("MULTI_USER_MODE", "true")
+
+	const (
+		user    = "owner"
+		session = "sess-no-source-idle"
+	)
+	now := time.Now().UTC()
+	convPath := chatHistoryConversationPath(user, session, now)
+	localPath := resolvedChatHistoryPath(chatHistoryStoragePath(convPath))
+	if err := os.MkdirAll(filepath.Dir(localPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rt := &ChatHistoryAgentRuntime{
+		Kind:            "coding_agent",
+		Provider:        "claude-code",
+		WorkshopMode:    "builder",
+		ResumeSupported: true,
+		Transport:       "sdk",
+	}
+	// Seed a 10-turn (20-message) jsonl-v1 conversation on disk.
+	var diskHistory []llmtypes.MessageContent
+	for i := 1; i <= 10; i++ {
+		diskHistory = append(diskHistory,
+			llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "prior user "+string(rune('a'+i))),
+			llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "prior reply "+string(rune('a'+i))),
+		)
+	}
+	raw, err := json.Marshal(map[string]any{
+		"session_id":           session,
+		"user_id":              user,
+		"workshop_mode":        "builder",
+		"runtime":              rt,
+		"conversation_history": diskHistory,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chatlog.Save(localPath, raw); err != nil {
+		t.Fatal(err)
+	}
+
+	var fullReads, fullWrites, tailAppends atomic.Int64
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.Any("/api/documents/*filepath", func(c *gin.Context) {
+		p := strings.TrimPrefix(c.Param("filepath"), "/")
+		if p == convPath && c.Request.Method == http.MethodGet && c.Query("header_only") != "true" {
+			fullReads.Add(1)
+		}
+		if p == convPath && c.Request.Method == http.MethodPut {
+			fullWrites.Add(1)
+		}
+		if p == convPath+"/append-history" {
+			tailAppends.Add(1)
+		}
+		workspacehandlers.HandleDocumentRequest(c)
+	})
+	upstream := httptest.NewServer(router)
+	defer upstream.Close()
+	t.Setenv("WORKSPACE_API_URL", upstream.URL)
+
+	// Simulate post-idle-eviction / post-restart state: resumeHistorySources is EMPTY
+	// and in-memory history holds only the brand-new turn's 2 messages.
+	turn11 := []llmtypes.MessageContent{
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "fresh turn 11"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "fresh reply 11"),
+	}
+	api := &StreamingAPI{
+		conversationHistory:                map[string][]llmtypes.MessageContent{session: turn11},
+		resumeHistorySources:               map[string]*resumeHistorySource{},
+		restoredConversationPersistTargets: map[string]restoredChatHistoryPersistTarget{},
+	}
+
+	seeded, diskCount, overlap := api.seedResumeSourceFromHeaderTail(user, session, session, convPath, turn11)
+	if !seeded || diskCount != 20 || overlap != 0 {
+		t.Fatalf("seedResumeSourceFromHeaderTail = (seeded=%t diskCount=%d overlap=%d), want (true, 20, 0)", seeded, diskCount, overlap)
+	}
+	_, tail, _, reason, _, _ := api.persistableChatTailWithReason(user, session, session, convPath, turn11)
+	if reason != "" || len(tail) != 2 {
+		t.Fatalf("expected tail-appendable after header seed, got reason=%q tail=%d", reason, len(tail))
+	}
+
+	// Persist Turn 11 via tail-append (zero full reads, zero full writes).
+	api.persistChatConversationToPathWithTerminalSession(session, session, "multi-agent", user, turn11, rt, nil, convPath)
+	if fullReads.Load() != 0 || fullWrites.Load() != 0 || tailAppends.Load() != 1 {
+		t.Fatalf("turn 11 expected fullReads=0 fullWrites=0 tailAppends=1, got %d/%d/%d",
+			fullReads.Load(), fullWrites.Load(), tailAppends.Load())
+	}
+
+	// Turn 12 extends Turn 11 in memory and must stay on tail-append with Base=20.
+	turn12 := append(append([]llmtypes.MessageContent(nil), turn11...),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "fresh turn 12"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "fresh reply 12"),
+	)
+	api.persistChatConversationToPathWithTerminalSession(session, session, "multi-agent", user, turn12, rt, nil, convPath)
+	if fullReads.Load() != 0 || fullWrites.Load() != 0 || tailAppends.Load() != 2 {
+		t.Fatalf("turn 12 expected fullReads=0 fullWrites=0 tailAppends=2, got %d/%d/%d",
+			fullReads.Load(), fullWrites.Load(), tailAppends.Load())
+	}
+
+	fullData, err := chatlog.Load(localPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		History []llmtypes.MessageContent `json:"conversation_history"`
+	}
+	if err := json.Unmarshal(fullData, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved.History) != 24 {
+		t.Fatalf("expected 24 messages on disk (20 prior + 2 + 2), got %d", len(saved.History))
+	}
+	if saved.History[0].Parts[0].(llmtypes.TextContent).Text != "prior user b" ||
+		saved.History[20].Parts[0].(llmtypes.TextContent).Text != "fresh turn 11" ||
+		saved.History[23].Parts[0].(llmtypes.TextContent).Text != "fresh reply 12" {
+		t.Fatalf("unexpected history boundaries: [0]=%+v [20]=%+v [23]=%+v", saved.History[0], saved.History[20], saved.History[23])
+	}
+
+	// Safety guard: if an unseeded caller arrives with a full history that starts
+	// BEFORE the disk header tail and embeds the disk tail inside it, refuse to
+	// seed (let full_merge align safely instead of duplicating).
+	api2 := &StreamingAPI{
+		conversationHistory:  map[string][]llmtypes.MessageContent{},
+		resumeHistorySources: map[string]*resumeHistorySource{},
+	}
+	embedded := append(append([]llmtypes.MessageContent{
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "way earlier"),
+	}, saved.History...), llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "turn 13"))
+	if seeded2, _, _ := api2.seedResumeSourceFromHeaderTail(user, session, session, convPath, embedded); seeded2 {
+		t.Fatalf("expected safety guard to reject unseeded history embedding disk tail")
 	}
 }
