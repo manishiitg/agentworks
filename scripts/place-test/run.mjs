@@ -281,6 +281,7 @@ if (results.some(row => row.place === 'all' && row.state === 'pass')) {
       } catch (error) {
         if (error instanceof Skip) { record(place.label, check.name, 'skip', error.message); continue }
         await shot(`FAILED-${name}`)
+        await ben?.screenshot({ path: path.join(out, 'screenshots', `FAILED-${name}-ben.png`) }).catch(() => {})
         log(String(error?.stack || error).slice(0, 1500))
         record(place.label, check.name, 'fail', firstLine(error))
         await page.keyboard.press('Escape').catch(() => {})

@@ -9,3 +9,8 @@ export function ownerShortName(owner: string): string {
   return owner.split('@')[0] || owner
 }
 
+/** The person to name for a Team agent: an online project's agent ("Project: X · Anna") by who made it. */
+export function teamAgentPerson(owner = '', onlineProject?: string): string {
+  return ownerShortName(onlineProject ? owner.split(' · ').pop() || owner : owner)
+}
+

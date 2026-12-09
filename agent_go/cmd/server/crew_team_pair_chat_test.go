@@ -784,6 +784,22 @@ func TestCrewTeamPairOnOnlineProjectChatReachesLinkedTeam(t *testing.T) {
 	if got := crewTeamNewAgentDefault(read, crewTeamProjectMakerID("pair-proj", "owner")); got != crewShareOnlyMe {
 		t.Fatalf("the maker's new-agent default read from the Team is %q, want the project's Only me", got)
 	}
+	// #6799: a Pair started from the Team (the owner's Mac app) is on the Team's record; it opens the Only me chat on
+	// the project for the picked person, and for nobody else.
+	if _, err := updateCrewTeam("mac-team", func(t *crewTeam) (bool, error) {
+		t.Pairs = map[string]crewTeamPairSession{
+			"team-agent-stale": {AgentID: "team-agent-stale", OwnerID: crewTeamProjectMakerID("pair-proj", "owner"), Scope: crewTeamAudienceChosen, People: []string{"sam"}, KeepOpen: true, StartedAt: now, LastActivityAt: now},
+		}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !crewTeamPairAllowsFor(t.Context(), "pair-proj", "owner", "pair-proj:chat:quiet", "sam") {
+		t.Fatal("a Pair started from the Team must open the online chat for the picked person")
+	}
+	if crewTeamPairAllowsFor(t.Context(), "pair-proj", "owner", "pair-proj:chat:quiet", "priya") || crewTeamPairAllowsFor(t.Context(), "pair-proj", "owner", "pair-proj:chat:lip", "sam") {
+		t.Fatal("a Pair started from the Team opened an online chat it was not started for")
+	}
 	// One "here" room per chat: the Team's row and the project's row are the same room.
 	if crewChatPresenceKey("mac-team", "team-agent-linked") != crewChatPresenceKey("pair-proj", "team-agent-lip") {
 		t.Fatal("the online chat has two presence rooms")

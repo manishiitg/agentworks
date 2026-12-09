@@ -55,13 +55,14 @@ func (api *StreamingAPI) onlineProjectTabs(r *http.Request, project, person stri
 	return out
 }
 
-// crewTeamOnlineTeammateTabs are the Team's agents of other people in its online projects that person may reach, by the
-// Team's own rows: the project's list shows a person working there through the Team only their own chats.
+// crewTeamOnlineTeammateTabs are the Team's agents of other people in its online projects that person may reach or is
+// pairing in, by the Team's own rows: the project's list shows a person working there through the Team only their own chats.
 func crewTeamOnlineTeammateTabs(ctx context.Context, t crewTeam, person string) []AgentProfileSideChat {
 	var out []AgentProfileSideChat
+	now := time.Now().UTC()
 	for _, a := range t.Agents {
 		maker := crewTeamProjectMaker(a.OwnerID)
-		if maker == "" || !crewTeamReachRow(t, person, a) {
+		if maker == "" || !crewTeamReachRow(t, person, a) && !t.pairAllows(a.ID, person, now) {
 			continue
 		}
 		record, ok, err := defaultProductConversationRegistryStore().lookupEntry(ctx, maker, crewProfileID, a.ChatKey)

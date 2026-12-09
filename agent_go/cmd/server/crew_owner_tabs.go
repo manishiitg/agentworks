@@ -281,7 +281,8 @@ func (api *StreamingAPI) crewSessionTabPeer(r *http.Request, session string) boo
 		if !crewProjectOwnedByCaller(caller, workspace) || !crewProjectOwnedByCaller(owner, workspace) {
 			return false
 		}
-		if !crewAgentInTeam(crewResourceProjectID(record.ConversationKey), owner, record.ConversationKey) {
+		project := crewResourceProjectID(record.ConversationKey)
+		if !crewAgentInTeam(project, owner, record.ConversationKey) && !crewTeamPairAllowsFor(r.Context(), project, owner, record.ConversationKey, caller) {
 			return false
 		}
 		if token := GetUserFromContext(r.Context()).AccessToken; token != nil && (!token.AllowsCrew(record.ResourceID) || !token.Allows("crews:read")) {

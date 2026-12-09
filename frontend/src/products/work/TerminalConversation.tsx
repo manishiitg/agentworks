@@ -2,6 +2,7 @@ import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
+import { teamAgentPerson } from '../../components/chat/chatTabName'
 import { TeammateAsk } from './TeamAgentAsk'
 import { rankOwnAskAgents } from './TeammateChatIdentity'
 import { useAuthStore } from '../../stores/useAuthStore'
@@ -140,7 +141,8 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
   const engine = agent?.engine || reachable?.engine || selection.agent.provider || ''
   const cli = agent?.cli || reachable?.cli || ''
   const provider = /codex/i.test(engine + cli) ? (/desktop/i.test(cli) ? 'Codex desktop' : 'Codex') : /claude/i.test(engine + cli) ? 'Claude Code' : selection.agent.provider_name || ''
-  const person = agent?.owner_name || reachable?.person || 'your teammate'
+  const owner = agent?.owner_name || reachable?.person || ''
+  const person = teamAgentPerson(owner, agent?.online_project || reachable?.online_project) || 'your teammate'
   const place = (agent?.place === 'server' || agent?.online_project || reachable?.online_project) ? 'the server' : selection.owner ? 'this Mac' : `${person.split('@')[0]}'s Mac`
   const online = reachable?.online ?? agent?.online
   const state = agent?.activity === 'running' || reachable?.activity === 'running' ? 'Working' : online === true ? 'Idle' : online === false ? 'Offline' : ''
@@ -158,7 +160,7 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
   const workContext = reachable?.work_context || agent?.work_context
   // The app it runs in (Claude Code or Codex), for the header's icon and subtitle.
   const program = /codex/i.test(engine + cli) ? 'codex' : /claude/i.test(engine + cli) ? 'claude' : ''
-  return { team, agent, reachable, line, state, hidden, summaries, privateLine, place, purpose, examples, workContext, person, provider, program }
+  return { team, agent, reachable, line, state, hidden, summaries, privateLine, place, purpose, examples, workContext, owner, person, provider, program }
 }
 
 /** The same one header line as the app agents' (owner, 20 Nov; #6071): the agent, where and its state. Your own native
@@ -217,7 +219,7 @@ function TodayCard({ target, name, person }: { target: TeamTarget; name: string;
 /** Conversation above, one Ask box below. When the chat can't be shown (Summaries only, Agent only, or its Mac offline)
  * an About card (and Today for Summaries only) sits above the Ask box instead (#6071). */
 export function TerminalConversation({ selection }: { selection: TerminalConversationSelection }) {
-  const { team: { view, error }, agent, reachable, hidden, summaries, privateLine, place, state, purpose, examples, workContext, person } = useNativeIdentity(selection)
+  const { team: { view, error }, agent, reachable, hidden, summaries, privateLine, place, state, purpose, examples, workContext, owner, person } = useNativeIdentity(selection)
   const name = agent?.name || selection.agent.name
   const viewer = useAuthStore(state => state.user?.id)
   const address = reachable?.address || agent?.address || (selection.owner ? selection.agent.address : undefined)
@@ -266,10 +268,10 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
           )}
           {teammate && <p className="text-[11px] text-muted-foreground">{privateLine}</p>}
         </div>
-        {summaries && <TodayCard target={selection.target} name={name} person={person} />}
+        {summaries && <TodayCard target={selection.target} name={name} person={owner} />}
       </div></div>
     )}
-    <TeammateAsk target={selection.target} address={address} name={name} person={agent?.owner_name || reachable?.person || ''} self={selection.owner} own={selection.owner ? undefined : rankOwnAskAgents(view?.agents, viewer)} where={place} online={online} enabled={enabled} agent={{cli:reachable?.cli||agent?.cli,engine:reachable?.engine||agent?.engine,model_id:reachable?.model_id||agent?.model_id,reasoning_effort:reachable?.reasoning_effort||agent?.reasoning_effort}} scope={`${selection.identity}:${selection.target.connection}:${selection.target.project}:${selection.agent.id}`}
+    <TeammateAsk target={selection.target} address={address} name={name} person={owner && person} self={selection.owner} own={selection.owner ? undefined : rankOwnAskAgents(view?.agents, viewer)} where={place} online={online} enabled={enabled} agent={{cli:reachable?.cli||agent?.cli,engine:reachable?.engine||agent?.engine,model_id:reachable?.model_id||agent?.model_id,reasoning_effort:reachable?.reasoning_effort||agent?.reasoning_effort}} scope={`${selection.identity}:${selection.target.connection}:${selection.target.project}:${selection.agent.id}`}
       actions={fork} beforeSend={pair} share={hidden && teammate ? (summaries ? 'summaries' : 'private') : undefined}
       note={hidden ? (teammate ? undefined : privateLine) : offline ? `${place} is offline, so this chat can't be shown right now. It shows here again when it's back.` : undefined} />
   </section>

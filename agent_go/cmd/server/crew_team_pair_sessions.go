@@ -191,14 +191,34 @@ func (t crewTeam) hasActivePairForOwnerTab(person, tab string, now time.Time) bo
 }
 
 func (t crewTeam) pairAllowsByOwnerKey(ctx context.Context, person, key, viewer string, now time.Time) bool {
-	if len(t.Pairs) == 0 || strings.TrimSpace(viewer) == "" || viewer == person {
+	key = strings.TrimSpace(key)
+	if strings.TrimSpace(viewer) == "" || viewer == person {
 		return false
 	}
-	k := crewTeamRuleKey(ctx, t, person, strings.TrimSpace(key))
-	if reg, ok := t.registeredAgent(person, k); ok && reg.ID != "" {
-		return t.pairAllows(reg.ID, viewer, now)
+	if len(t.Pairs) > 0 {
+		id := key
+		if reg, ok := t.registeredAgent(person, crewTeamRuleKey(ctx, t, person, key)); ok && reg.ID != "" {
+			id = reg.ID
+		}
+		if t.pairAllows(id, viewer, now) {
+			return true
+		}
 	}
-	return t.pairAllows(strings.TrimSpace(key), viewer, now)
+	return crewJoinedTeamPairAllows(t.ProjectID, person, key, viewer, now)
+}
+
+// crewJoinedTeamPairAllows: a Pair on an online project's chat started from a Team that uses the project (its owner's
+// Mac app, or a teammate's request there) is saved on that Team's record (#6799).
+func crewJoinedTeamPairAllows(project, maker, chatKey, viewer string, now time.Time) bool {
+	for _, t := range crewTeamsJoinedBy(project) {
+		if len(t.Pairs) == 0 {
+			continue
+		}
+		if reg, ok := t.registeredAgent(crewTeamProjectMakerID(project, maker), chatKey); ok && reg.ID != "" && t.pairAllows(reg.ID, viewer, now) {
+			return true
+		}
+	}
+	return false
 }
 
 // crewTeamPairAllowsFor checks whether viewer has an active Pair session on owner's chatKey in project.
