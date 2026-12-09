@@ -18,9 +18,25 @@ const DefaultModelID = "muse-spark-1.3-contributor"
 // Muse. Empty values and the provider placeholder ("muse-cli") resolve to
 // DefaultModelID.
 func museConcreteModel(modelID string) string {
-	modelID = strings.TrimSpace(modelID)
+	modelID = CurrentMuseModelID(modelID)
 	if modelID == "" || modelID == "muse-cli" {
 		return DefaultModelID
+	}
+	return modelID
+}
+
+// retiredMuseModels maps a model AgentWorks no longer offers to the one that
+// replaced it, so saved chats, workflows and allowed lists keep working.
+var retiredMuseModels = map[string]string{
+	"muse-ember-1.0": "muse-ember-1.1", // owner, 2026-12-10: offer only Ember 1.1
+}
+
+// CurrentMuseModelID returns the replacement for a retired Muse model id, or
+// the trimmed id unchanged.
+func CurrentMuseModelID(modelID string) string {
+	modelID = strings.TrimSpace(modelID)
+	if next, ok := retiredMuseModels[strings.ToLower(modelID)]; ok {
+		return next
 	}
 	return modelID
 }
@@ -71,13 +87,7 @@ type knownMuseModel struct {
 var knownMuseCLIModels = []knownMuseModel{
 	{id: "muse-wonder-1.0", name: "Muse Wonder"},
 	{id: "muse-wonder-full-1.0", name: "Muse Wonder Full (Muse Code subscribers)"},
-	// Ember: in the CLI catalog (schema_version 2, visible, released 2026-10-01,
-	// context 1007997, output 128000, efforts minimal..max). Price from Meta's
-	// announcement (research.meta.ai/blog/muse-ember): 0.10 input, 0.50 output,
-	// 0.004 cached input per 1M tokens for prompts up to 200K tokens; longer
-	// prompts cost 0.30/1.50/0.012, which this flat rate does not model.
-	{id: "muse-ember-1.0", name: "Muse Ember 1.0", context: 1007997, output: 128000, input: 0.10, out: 0.50, cached: 0.004},
-	// Ember 1.1 (released 2026-12-08, dev.meta.ai/models/muse-ember): 0.07 input,
+	// Ember 1.1 (released 2026-12-08, replaces Ember 1.0; dev.meta.ai/models/muse-ember): 0.07 input,
 	// 0.35 output, 0.002 cached input per 1M tokens, no long-prompt premium,
 	// 1M context. Checked: Muse Code 1.4.25 runs it with --model muse-ember-1.1.
 	{id: "muse-ember-1.1", name: "Muse Ember 1.1", context: 1007997, output: 128000, input: 0.07, out: 0.35, cached: 0.002},
@@ -93,7 +103,7 @@ var museReasoningEffortLevels = []string{"none", "minimal", "low", "medium", "hi
 // pass through with the provider set (the CLI resolves them); context and
 // pricing stay zero there, not guesses.
 func GetMuseModelMetadata(modelID string) (*llmtypes.ModelMetadata, error) {
-	modelID = strings.TrimSpace(modelID)
+	modelID = CurrentMuseModelID(modelID)
 	if modelID == "" {
 		modelID = DefaultModelID
 	}
