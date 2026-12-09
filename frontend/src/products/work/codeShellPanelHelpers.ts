@@ -5,6 +5,8 @@ export const SHELL_FONT_SIZE_MAX = 22
 export const SHELL_FONT_SIZE_KEY = 'code_terminal_font_size'
 // A dropped connection (a deploy, a sleeping laptop) is retried a few times, quietly, before the panel asks the person to.
 export const SHELL_RECONNECT_ATTEMPTS = 4
+// The server could not start the terminal; the close reason says why (code_shell.go).
+export const SHELL_START_FAILED_CLOSE = 4503
 
 export function clampShellFontSize(value: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback

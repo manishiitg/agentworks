@@ -22,6 +22,7 @@ import {
   SHELL_PANE_MIN_HEIGHT,
   SHELL_PANE_MIN_WIDTH,
   SHELL_RECONNECT_ATTEMPTS,
+  SHELL_START_FAILED_CLOSE,
   addShellTab,
   clampShellFontSize,
   closeShellPane,
@@ -485,6 +486,7 @@ function CodeShellTerminal({
   const fitRef = useRef<FitAddon | null>(null)
   const socketRef = useRef<WebSocket | null>(null)
   const attemptRef = useRef(0)
+  const [failure, setFailure] = useState('')
   const themeRef = useRef(theme)
   const fontSizeRef = useRef(readShellFontSize(RAW_XTERM_FONT_SIZE, storage()))
   const [colourScheme, setColourScheme] = useState<ShellThemeName>(() => readShellTheme(storage()))
@@ -563,6 +565,7 @@ function CodeShellTerminal({
       const socket = new WebSocket(shellStreamUrl(projectId, term.cols || 80, term.rows || 24, projectApiBase(projectId) || window.location.origin, getAuthToken(), tab, profileId, { kind, version }))
       socket.binaryType = 'arraybuffer'
       socketRef.current = socket
+      const attempts = attemptRef.current
       socket.onopen = () => {
         clearContext()
         attemptRef.current = 0
@@ -573,11 +576,17 @@ function CodeShellTerminal({
         try { fit.fit() } catch { /* hidden pane */ }
       }
       socket.onmessage = event => {
+        setFailure('')
         term.write(event.data instanceof ArrayBuffer ? new Uint8Array(event.data) : String(event.data))
       }
-      socket.onclose = () => {
+      socket.onclose = event => {
         clearContext()
         if (disposed) return
+        // The server accepts and closes a terminal it could not start, to say why.
+        if (event.code === SHELL_START_FAILED_CLOSE) {
+          attemptRef.current = attempts
+          setFailure(event.reason || 'The terminal could not start.')
+        }
         setState(current => {
           if (current === 'stopped') return current
           if (attemptRef.current < SHELL_RECONNECT_ATTEMPTS) {
@@ -590,6 +599,7 @@ function CodeShellTerminal({
       }
     }
     setState('connecting')
+    setFailure('')
     attemptRef.current = 0
     connect()
 
@@ -765,6 +775,10 @@ function CodeShellTerminal({
   const dot = state === 'connected' ? 'bg-emerald-500' : state === 'connecting' || state === 'reconnecting' ? 'bg-amber-500' : 'bg-muted-foreground/60'
   const themeBackground = shellTheme(colourScheme, RAW_XTERM_THEMES[theme]).background
 
+  const failureLine = failure && (
+    <p role="alert" data-testid="code-shell-failure" className="border-b border-border px-3 py-2 text-xs text-destructive">The terminal could not start: {failure}</p>
+  )
+
   const statusIndicator = (
     <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" aria-live="polite" title={`${statusLabel} · runs in this project’s folder`}>
       <span className={`h-1.5 w-1.5 rounded-full ${dot}`} aria-hidden />
@@ -902,6 +916,7 @@ function CodeShellTerminal({
           </WorkspacePanelActions>
         </div>
       )}
+      {failureLine}
       {searchOpen && (
         <div className="flex items-center gap-1.5 border-b border-border bg-muted/40 px-3 py-1" role="search">
           <Search className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />

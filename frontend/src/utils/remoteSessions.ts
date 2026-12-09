@@ -136,7 +136,7 @@ export function remoteRequestConnection(request: { url?: string; params?: unknow
   }
   // A request that names its project goes to that project's own server: this window's own project stays here even
   // while a server chat is open, whose X-Session-ID would otherwise send it there (a Mac project then answered 422).
-  const namedProject = (project && decoded(project)) || read('project_id')
+  const namedProject = (project && decoded(project)) || read('project_id') || read('crew_id')
   if (namedProject) {
     // This window's own project stays here even while a teammate's server agent is its open chat (the left menu's
     // group change for a Mac project went to the Team server and was refused).

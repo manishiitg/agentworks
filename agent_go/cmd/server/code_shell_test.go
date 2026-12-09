@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"github.com/gorilla/websocket"
 	"log"
 	"net/http"
@@ -166,5 +167,13 @@ func TestProjectTerminalCloseTelemetryDoesNotLogCredentialsOrPeerText(t *testing
 	}
 	if strings.Count(result, "event=open") != 1 || strings.Count(result, "event=close") != 1 || strings.Contains(result, "private-") {
 		t.Fatal("terminal lifecycle logs duplicated or leaked private data")
+	}
+}
+
+// Seen live: a terminal that could not start only said "Reconnecting…"; the panel now shows the workspace's own words.
+func TestCodeShellFailureReasonIsTheWorkspaceMessage(t *testing.T) {
+	err := fmt.Errorf(`workspace /api/shell/interactive/start: status 500: {"success":false,"message":"Failed to set up the sandbox: permission denied"}`)
+	if got := codeShellFailureReason(err); got != "Failed to set up the sandbox: permission denied" {
+		t.Fatalf("reason = %q", got)
 	}
 }
