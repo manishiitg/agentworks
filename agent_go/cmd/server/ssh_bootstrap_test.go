@@ -7,12 +7,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 )
 
 func TestParseSSHProbeOutputNormalAndRoot(t *testing.T) {
@@ -388,6 +392,34 @@ func TestQueryRuntimeMissingMessage(t *testing.T) {
 	msg := queryRuntimeMissingMessage("muse-cli")
 	if !strings.Contains(msg, "isn't installed on this machine") {
 		t.Fatalf("queryRuntimeMissingMessage = %q, want plain missing-machine message", msg)
+	}
+}
+
+func TestQueryMissingCLIRefusesNewTurnAfterAdmission(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	origFallback := runtimeFallbackDirs
+	runtimeFallbackDirs = func() []string { return nil }
+	t.Cleanup(func() { runtimeFallbackDirs = origFallback })
+
+	f.api.internalChatSubmissionStore = newTestChatSubmissionStore()
+	req := QueryRequest{
+		Query:                       "hello",
+		AgentMode:                   "multi-agent",
+		AgentProfileID:              crewProfileID,
+		AgentProfileConversationKey: "team",
+		SelectedFolder:              externalCommandCrewRoot,
+		AgentProfileContext:         agentprofiles.PromptContext{ProjectTitle: "Fixture Crew"},
+		Provider:                    "muse-cli",
+		ModelID:                     "muse-spark-1.3",
+	}
+	r := sharedSecretsRequest(http.MethodPost, "/api/query", "owner", req)
+	r.Header.Set("X-Session-ID", "missing-cli-new-turn")
+	w := httptest.NewRecorder()
+	f.api.handleQuery(w, r)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "isn't installed on this machine") {
+		t.Fatalf("missing CLI new turn = HTTP %d %q, want 409 missing-machine message", w.Code, w.Body.String())
 	}
 }
 
