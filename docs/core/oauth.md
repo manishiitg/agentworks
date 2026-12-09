@@ -333,7 +333,11 @@ the account in the project. Each person can fold the list or hide single apps
 hiding never disconnects anything. The project panel also shows a
 "Company apps" row with the apps that need the person (`needs_you`, counted
 in `to_connect`) and a dot on the plug button; the person can hide the row
-(`panel_hidden`) and the dot stays. On the Mac app the list comes from the
+(`panel_hidden`) and the dot stays. **GitHub** on the list is each person's own GitHub
+connection for the project (the one that clones, pushes and runs `gh` for
+issues, pull requests and Actions), signed in through the company's GitHub
+sign-in app; it is offered to the project's owner, who picks its GitHub
+account, and not on an unlinked Mac project (gh login there). On the Mac app the list comes from the
 company server: a Mac project paired with a server project asks that server
 (`crew_id=` the server project) for its list and Connect, so the person's
 server Vault and that project decide and sign-ins run on the server; an
