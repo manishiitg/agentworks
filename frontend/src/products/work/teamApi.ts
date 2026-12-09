@@ -599,6 +599,15 @@ export function useTeamTabs(projects: ReadonlyArray<{ id: string; connectionId?:
 export function createOnlineAgent(target: TeamTarget, projectId: string, name: string): Promise<{ chat_id?: string; name?: string }> {
   return teamRequest(target, '/online-agent', 'POST', { project_id: projectId, name })
 }
+/** Creates an online project on the Team's server from a Mac project using Continue online's make-one path (#6730). */
+export async function createOnlineProjectForMac(macProjectId: string, name: string): Promise<{ project_id: string; name: string; server?: string }> {
+  const reply = await api.post<{ project_id: string; name: string; server?: string }>(
+    `/api/crew-teams/${encodeURIComponent(macProjectId)}/online-project`,
+    { name },
+    { skipSessionContext: true },
+  )
+  return reply.data
+}
 export const teamChanged = (project?: string) => window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true, ...(project ? { project } : {}) } }))
 const changed = teamChanged
 
