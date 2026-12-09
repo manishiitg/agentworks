@@ -193,7 +193,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       }),
     }))
     .filter(sec => !captureMode || sec.projects.length > 0)
-  const { pinnedRows, recentRows, moreRows } = sidebarProjectShortcuts(rows, keyFor, pinned ?? [], recent ?? [], isOpenProject, sectionedKeys)
+  const { pinnedRows, recentRows } = sidebarProjectShortcuts(rows, keyFor, pinned ?? [], recent ?? [], isOpenProject, sectionedKeys)
   const pinnedKeys = new Set(pinned ?? [])
   const renderProject = (project: typeof rows[number], pinnedShortcut: boolean) => {
     const { location: where, mac, state: crewState, connection, ...rest } = project
@@ -290,10 +290,10 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       if (projectsInSection.some(project => waitingProjectIds.has(project.id))) return 'waiting'
       return undefined
     }
-    const allMoreRows = [...recentRows, ...moreRows]
-    // The open project always shows with its chats, even while More projects or its server group is folded (#4872 removed Recent).
+    // By name, so opening a project never moves it (owner, 9 Dec).
+    const allMoreRows = rows.filter(project => !pinnedRows.includes(project) && !sectionedKeys.has(keyFor(project)))
+    // The open project always shows with its chats, in its own place, even while More projects or its server group is folded.
     const openMoreRow = allMoreRows.find(isOpenProject)
-    const foldedMoreRows = allMoreRows.filter(project => project !== openMoreRow)
     // Start More projects expanded only when nothing is pinned/sectioned or total projects <= 5; persist manual toggles across restarts (#6070).
     const defaultMoreProjectsOpen = (pinnedRows.length === 0 && resolvedSections.length === 0) || rows.length <= 5
     const moreProjectsOpen = savedMoreProjectsOpen ?? defaultMoreProjectsOpen
@@ -303,7 +303,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
         id: connection.id,
         name: connection.id === 'local' ? desktopLabels().ThisComputer : (connection.name || 'Server'),
         isLocal: connection.id === 'local',
-        projects: foldedMoreRows.filter(project => project.connection.id === connection.id),
+        projects: allMoreRows.filter(project => project.connection.id === connection.id),
       }))
       .filter(group => group.projects.length > 0)
     return <div className="flex min-h-0 flex-1 flex-col" aria-label="Connected work">
@@ -450,7 +450,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
               </button>
               {pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
             </div>
-            {openMoreRow && renderProject(openMoreRow, false)}
+            {!moreProjectsOpen && openMoreRow && renderProject(openMoreRow, false)}
             {moreProjectsOpen && <div className="space-y-1">
               {moreSourceGroups.length > 1 ? moreSourceGroups.map(group => {
                 const sourceOpen = Boolean(openMoreSources[group.id])
@@ -475,11 +475,11 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
                       />
                     )}
                   </button>
-                  {sourceOpen && <div className="space-y-1 pl-1">
-                    {group.projects.map(project => renderProject(project, false))}
+                  {(sourceOpen || group.projects.some(isOpenProject)) && <div className="space-y-1 pl-1">
+                    {group.projects.filter(project => sourceOpen || isOpenProject(project)).map(project => renderProject(project, false))}
                   </div>}
                 </div>
-              }) : foldedMoreRows.map(project => renderProject(project, false))}
+              }) : allMoreRows.map(project => renderProject(project, false))}
             </div>}
           </section>}
 

@@ -5,7 +5,7 @@ it('lists pins in saved order, then up to five recent ones that are not pinned, 
  const rows = [{ id: 'a', selected: false }, { id: 'b', selected: true }, { id: 'c', selected: false }, { id: 'd', selected: false }]
  const order = (pins: string[], recent: string[]) => sidebarProjectShortcuts(rows, row => row.id, pins, recent, row => row.selected)
  // Pins keep their order and drop rows that are gone; recent stays visible next to them (owner, 24 Nov).
- expect(order(['c', 'gone', 'a'], ['d', 'a'])).toEqual({ pinnedRows: [rows[2], rows[0]], recentRows: [rows[1], rows[3]], openRow: undefined })
+ expect(order(['c', 'gone', 'a'], ['d', 'a'])).toEqual({ pinnedRows: [rows[2], rows[0]], recentRows: [rows[1], rows[3]] })
  // The open project is listed once, in pins when pinned.
  expect(order(['b'], ['b', 'a']).recentRows).toEqual([rows[0]])
  const many = ['a', 'b', 'c', 'd', 'e', 'f'].map(id => ({ id, selected: false }))
