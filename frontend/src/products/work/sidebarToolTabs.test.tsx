@@ -128,42 +128,45 @@ describe('useSidebarToolTabsStore (#6512)', () => {
     expect(terminalTabPages(term)).toHaveLength(2)
   })
 
-  it('supports horizontal (Split right) and nested vertical splits, resizing, and unwrapping on close', () => {
-    const t1 = useSidebarToolTabsStore.getState().addTerminalTab('proj-1', { shellTab: 2, title: 'Terminal: api' })
-    const rightShell = useSidebarToolTabsStore.getState().splitTerminalTab('proj-1', t1.id, 'horizontal', 2)
-    expect(rightShell).toBeTypeOf('number')
-    expect(rightShell).not.toBe(2)
+  it('adds page-level side-by-side columns and stacks vertically inside each column, resizing and unwrapping on close', () => {
+    const t1 = useSidebarToolTabsStore.getState().addTerminalTab('proj-1', { shellTab: 2, title: 'Terminal' })
 
-    const afterHorizontal = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
-    const layout1 = terminalTabLayout(afterHorizontal)
+    // Stack vertically first -> single vertical column [2 / bottomShell].
+    const bottomShell = useSidebarToolTabsStore.getState().splitTerminalTab('proj-1', t1.id, 'vertical', 2)
+    expect(bottomShell).toBeTypeOf('number')
+    expect(bottomShell).not.toBe(2)
+
+    // Page-level Split right wraps the whole column -> [(2 / bottomShell) | rightShell].
+    const rightShell = useSidebarToolTabsStore.getState().splitTerminalTab('proj-1', t1.id, 'horizontal', bottomShell!)
+    expect(rightShell).toBeTypeOf('number')
+    const afterCol = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
+    expect(terminalTabPanes(afterCol)).toEqual([2, bottomShell, rightShell])
+    const layout1 = terminalTabLayout(afterCol)
     expect(layout1.type).toBe('split')
     if (layout1.type === 'split') {
       expect(layout1.direction).toBe('horizontal')
       expect(layout1.children).toHaveLength(2)
-    }
-
-    // Split the right pane vertically -> nested vertical split inside right branch.
-    const bottomRightShell = useSidebarToolTabsStore.getState().splitTerminalTab('proj-1', t1.id, 'vertical', rightShell!)
-    expect(bottomRightShell).toBeTypeOf('number')
-    const afterNested = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
-    expect(terminalTabPanes(afterNested)).toEqual([2, rightShell, bottomRightShell])
-    const layout2 = terminalTabLayout(afterNested)
-    expect(layout2.type).toBe('split')
-    if (layout2.type === 'split') {
-      expect(layout2.direction).toBe('horizontal')
-      expect(layout2.children[1].type).toBe('split')
-      useSidebarToolTabsStore.getState().resizeTerminalSplit('proj-1', t1.id, layout2.id, [1.4, 0.6])
+      expect(layout1.children[0].type).toBe('split')
+      expect(layout1.children[1]).toEqual({ type: 'pane', shell: rightShell })
+      useSidebarToolTabsStore.getState().resizeTerminalSplit('proj-1', t1.id, layout1.id, [1.4, 0.6])
     }
     const afterResize = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
     const resizedLayout = terminalTabLayout(afterResize)
     expect(resizedLayout.type === 'split' ? resizedLayout.sizes : undefined).toEqual([1.4, 0.6])
 
-    // Closing the bottom-right pane unwraps the inner vertical split, leaving [2, rightShell].
-    useSidebarToolTabsStore.getState().closeTerminalSplitPane('proj-1', t1.id, bottomRightShell!)
-    const afterFirstClose = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
-    expect(terminalTabPanes(afterFirstClose)).toEqual([2, rightShell])
-    const layout3 = terminalTabLayout(afterFirstClose)
-    expect(layout3.type === 'split' && layout3.children[1].type === 'pane').toBe(true)
+    // Another page-level Split right adds a 3rd top-level column.
+    const thirdCol = useSidebarToolTabsStore.getState().splitTerminalTab('proj-1', t1.id, 'horizontal', 2)
+    const afterThird = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
+    const layoutThird = terminalTabLayout(afterThird)
+    expect(layoutThird.type === 'split' && layoutThird.direction === 'horizontal' && layoutThird.children.length === 3).toBe(true)
+
+    // Closing the 3rd column and bottomShell leaves a clean 2-column horizontal split [2 | rightShell].
+    useSidebarToolTabsStore.getState().closeTerminalSplitPane('proj-1', t1.id, thirdCol!)
+    useSidebarToolTabsStore.getState().closeTerminalSplitPane('proj-1', t1.id, bottomShell!)
+    const afterCloses = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(t => t.id === t1.id) as SidebarTerminalTab
+    expect(terminalTabPanes(afterCloses)).toEqual([2, rightShell])
+    const layout2 = terminalTabLayout(afterCloses)
+    expect(layout2.type === 'split' && layout2.children[0].type === 'pane' && layout2.children[1].type === 'pane').toBe(true)
 
     // Closing the original pane unwraps the root split back to a single pane.
     useSidebarToolTabsStore.getState().closeTerminalSplitPane('proj-1', t1.id, 2)
@@ -193,12 +196,19 @@ describe('SidebarToolTabCanvas and SidebarToolTabHeader (#6512)', () => {
       })
     }
     await renderHeader()
+    expect(host.querySelector('[data-testid="sidebar-terminal-split-right"]')).toBeTruthy()
+    expect(host.querySelector('[data-testid="sidebar-terminal-split-down"]')).toBeTruthy()
 
     await act(async () => (host.querySelector('[data-testid="sidebar-terminal-split-right"]') as HTMLButtonElement).click())
     const afterRight = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(x => x.id === tab.id) as SidebarTerminalTab
     const layout = terminalTabLayout(afterRight)
     expect(layout.type === 'split' ? layout.direction : null).toBe('horizontal')
     expect(terminalTabPanes(afterRight)).toHaveLength(2)
+
+    // Once split, Split down lives inside each pane bar rather than duplicating in the top bar.
+    await renderHeader()
+    expect(host.querySelector('[data-testid="sidebar-terminal-split-right"]')).toBeTruthy()
+    expect(host.querySelector('[data-testid="sidebar-terminal-split-down"]')).toBeNull()
 
     await act(async () => (host.querySelector('[data-testid="sidebar-terminal-new"]') as HTMLButtonElement).click())
     const afterNew = useSidebarToolTabsStore.getState().tabsByProject['proj-1']!.find(x => x.id === tab.id) as SidebarTerminalTab

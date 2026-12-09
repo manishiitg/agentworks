@@ -324,7 +324,7 @@ export function PinnedCodeShellTerminal({
               active={isPageVisible}
               focused={isPageVisible && shell === activeFocused}
               split={pageSplit}
-              allowSplitRight
+              allowSplitRight={!pageSplit}
               hideBar={!pageSplit}
               compactPaneBar={pageSplit}
               statusPortal={isPageVisible && !pageSplit ? statusPortal : null}

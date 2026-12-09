@@ -189,22 +189,24 @@ export function SidebarToolTabHeader({
               type="button"
               data-testid="sidebar-terminal-split-right"
               onClick={() => splitTerminalTab(tab.projectId, tab.id, 'horizontal')}
-              title="Split side by side"
+              title="Add terminal column side by side"
               className={headerBtn}
             >
               <Columns2 className="h-3.5 w-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Split right</span>
             </button>
-            <button
-              type="button"
-              data-testid="sidebar-terminal-split-down"
-              onClick={() => splitTerminalTab(tab.projectId, tab.id, 'vertical')}
-              title="Split top and bottom"
-              className={headerBtn}
-            >
-              <Rows2 className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Split down</span>
-            </button>
+            {!isSplit && (
+              <button
+                type="button"
+                data-testid="sidebar-terminal-split-down"
+                onClick={() => splitTerminalTab(tab.projectId, tab.id, 'vertical')}
+                title="Stack terminal below"
+                className={headerBtn}
+              >
+                <Rows2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">Split down</span>
+              </button>
+            )}
             {pages.length <= 1 && (
               <button
                 type="button"

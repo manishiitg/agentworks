@@ -142,6 +142,31 @@ export function terminalTabAllShells(tab: SidebarTerminalTab): number[] {
   return [...seen]
 }
 
+export function addColumnToLayout(
+  node: TerminalSplitNode,
+  newShell: number,
+  splitId: string,
+): TerminalSplitNode {
+  if (node.type === 'split' && node.direction === 'horizontal') {
+    const baseSizes = node.sizes && node.sizes.length === node.children.length
+      ? [...node.sizes]
+      : node.children.map(() => 1)
+    const avgWeight = baseSizes.reduce((sum, w) => sum + w, 0) / Math.max(1, baseSizes.length)
+    return {
+      ...node,
+      children: [...node.children, { type: 'pane', shell: newShell }],
+      sizes: [...baseSizes, avgWeight],
+    }
+  }
+  return {
+    type: 'split',
+    id: splitId,
+    direction: 'horizontal',
+    children: [node, { type: 'pane', shell: newShell }],
+    sizes: [1, 1],
+  }
+}
+
 export function splitLayoutNode(
   node: TerminalSplitNode,
   targetShell: number,
@@ -747,7 +772,11 @@ export const useSidebarToolTabsStore = create<SidebarToolTabsState>((set, get) =
     const existingPanes = collectLayoutShells(currentPage.layout)
     const focused = targetShell ?? state.focusedShellByTab[tabId]
     const anchor = focused && existingPanes.includes(focused) ? focused : existingPanes[existingPanes.length - 1] ?? target.shellTab
-    const nextLayout = splitLayoutNode(currentPage.layout, anchor, nextShell, direction, `split-${randomUUID().slice(0, 8)}`)
+    const splitId = `split-${randomUUID().slice(0, 8)}`
+    // Side-by-side columns live at the page root; stacking (Split down) lives inside each column (#6512).
+    const nextLayout = direction === 'horizontal'
+      ? addColumnToLayout(currentPage.layout, nextShell, splitId)
+      : splitLayoutNode(currentPage.layout, anchor, nextShell, 'vertical', splitId)
     const nextPanes = collectLayoutShells(nextLayout)
     const nextPages = pages.map(page => page.id === currentPage.id ? { ...page, layout: nextLayout } : page)
     const nextList = current.map(tab =>
