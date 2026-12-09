@@ -292,17 +292,40 @@ func resolveCompanySkillAllowedTeams(raw []string) []string {
 
 // syncWorkspaceCompanySkillsIfNeeded is the zero-I/O fast path called at chat turn start.
 // Normal turns do one atomic integer comparison and return immediately. When the global
-// store generation advances, workspaces with no installed company skills or whose installed
-// slugs did not change skip DiscoverSkillsIn completely and advance their generation in memory.
+// store generation (or linked company server catalog generation in local mode) advances,
+// workspaces with no installed company skills or whose installed slugs did not change
+// skip DiscoverSkillsIn completely and advance their generation in memory.
 func syncWorkspaceCompanySkillsIfNeeded(ctx context.Context, actor companyskills.Actor, workspaceAPIURL, workspacePath string) {
-	if IsLocalMode() || strings.TrimSpace(workspacePath) == "" {
+	if strings.TrimSpace(workspacePath) == "" {
 		return
 	}
-	store, err := companySkillsStore()
-	if err != nil || !store.HasSkills() {
-		return
+	var (
+		gen           uint64
+		remoteSkills  []companyskills.SkillSummary
+		localModeSync bool
+		store         *companyskills.Store
+	)
+	if IsLocalMode() {
+		conn, ok, reason := companySkillsRemoteServerFor(actor.UserID, workspacePath)
+		if !ok {
+			logOnChange("company_skills_turn_sync|"+actor.UserID+"|"+workspacePath, "[COMPANY_SKILLS] event=remote_sync_skipped owner=%s workspace=%q op=turn_sync reason=%s", logUsernameForUserID(actor.UserID), workspacePath, reason)
+			return
+		}
+		resp, remoteGen, ready := remoteCompanySkillsListCached(ctx, actor.UserID, conn, false)
+		if !ready || remoteGen == 0 {
+			return
+		}
+		gen = remoteGen
+		remoteSkills = resp.Skills
+		localModeSync = true
+	} else {
+		var err error
+		store, err = companySkillsStore()
+		if err != nil || !store.HasSkills() {
+			return
+		}
+		gen = store.Generation()
 	}
-	gen := store.Generation()
 	key := workspacePath + "\x00" + actor.UserID
 	if raw, ok := companySkillsSyncGen.Load(key); ok {
 		if prev, ok := raw.(workspaceCompanySkillSyncState); ok {
@@ -314,7 +337,13 @@ func syncWorkspaceCompanySkillsIfNeeded(ctx context.Context, actor companyskills
 				log.Printf("[COMPANY_SKILLS] event=sync_skipped workspace=%s gen=%d reason=no_installed_skills", workspacePath, gen)
 				return
 			}
-			if !store.HasSlugChanges(prev.installedSlugs) {
+			hasChanges := false
+			if localModeSync {
+				hasChanges = remoteSkillListHasChanges(remoteSkills, prev.installedSlugs)
+			} else {
+				hasChanges = store.HasSlugChanges(prev.installedSlugs)
+			}
+			if !hasChanges {
 				companySkillsSyncGen.Store(key, workspaceCompanySkillSyncState{gen: gen, installedSlugs: prev.installedSlugs})
 				log.Printf("[COMPANY_SKILLS] event=sync_skipped workspace=%s installed=%d gen=%d reason=no_installed_slug_changed", workspacePath, len(prev.installedSlugs), gen)
 				return
@@ -329,7 +358,7 @@ func syncWorkspaceCompanySkillsIfNeeded(ctx context.Context, actor companyskills
 	updated := syncInstalledCompanySkills(ctx, actor, workspaceAPIURL, workspacePath, inv)
 	installed := extractInstalledCompanySkillVersions(inv)
 	companySkillsSyncGen.Store(key, workspaceCompanySkillSyncState{gen: gen, installedSlugs: installed})
-	log.Printf("[COMPANY_SKILLS] event=sync_checked workspace=%s installed=%d updated=%d gen=%d ms=%d", workspacePath, len(installed), updated, gen, time.Since(start).Milliseconds())
+	log.Printf("[COMPANY_SKILLS] event=sync_checked workspace=%s installed=%d updated=%d gen=%d ms=%d local=%t", workspacePath, len(installed), updated, gen, time.Since(start).Milliseconds(), localModeSync)
 }
 
 func decodeCompanySkillPackageFiles(pkg *companyskills.SkillPackage) (map[string][]byte, error) {
@@ -351,7 +380,7 @@ func decodeCompanySkillPackageFiles(pkg *companyskills.SkillPackage) (map[string
 // installCompanySkill copies one Company skill into a workspace's skills/ folder.
 func installCompanySkill(ctx context.Context, workspaceAPIURL, workspacePath, slug, productID string) (string, error) {
 	actor := companySkillActor(ctx)
-	pkg, err := installCompanySkillPackage(actor, workspaceAPIURL, workspacePath, slug, false)
+	pkg, err := installCompanySkillPackage(ctx, actor, workspaceAPIURL, workspacePath, slug, false)
 	if err != nil {
 		return "", err
 	}
@@ -362,18 +391,21 @@ func installCompanySkill(ctx context.Context, workspaceAPIURL, workspacePath, sl
 	return fmt.Sprintf("Installed company skill **%s** (%s, %d files) into this workspace's skills/ folder as `%s`. Installed copies auto-update when new company versions are published unless edited locally. %s", pkg.Slug, verLabel, len(pkg.Files), pkg.Slug, skillSelectionHintForContext(ctx, productID, "It")), nil
 }
 
-func installCompanySkillPackage(actor companyskills.Actor, workspaceAPIURL, workspacePath, slug string, forceReset bool) (*companyskills.SkillPackage, error) {
+func fetchCompanySkillPackage(ctx context.Context, actor companyskills.Actor, workspacePath, slug string) (*companyskills.SkillPackage, error) {
 	if slug == "" {
 		return nil, fmt.Errorf("name the company skill slug, for example company:release-notes")
+	}
+	if IsLocalMode() {
+		return remoteCompanySkillGet(ctx, actor.UserID, workspacePath, slug)
 	}
 	store, err := companySkillsStore()
 	if err != nil {
 		return nil, fmt.Errorf("open company skills store: %w", err)
 	}
-	pkg, err := store.GetFor(actor, slug)
-	if err != nil {
-		return nil, err
-	}
+	return store.GetFor(actor, slug)
+}
+
+func installFetchedCompanySkillPackage(actor companyskills.Actor, workspaceAPIURL, workspacePath string, pkg *companyskills.SkillPackage, forceReset bool) (*companyskills.SkillPackage, error) {
 	files, err := decodeCompanySkillPackageFiles(pkg)
 	if err != nil {
 		return nil, err
@@ -390,6 +422,14 @@ func installCompanySkillPackage(actor companyskills.Actor, workspaceAPIURL, work
 	invalidateWorkspaceCompanySkillSync(workspacePath)
 	log.Printf("[COMPANY_SKILLS] event=install slug=%s version=%s workspace=%s actor=%s reset=%t", pkg.Slug, pkg.Version, workspacePath, actor.UserID, forceReset)
 	return pkg, nil
+}
+
+func installCompanySkillPackage(ctx context.Context, actor companyskills.Actor, workspaceAPIURL, workspacePath, slug string, forceReset bool) (*companyskills.SkillPackage, error) {
+	pkg, err := fetchCompanySkillPackage(ctx, actor, workspacePath, slug)
+	if err != nil {
+		return nil, err
+	}
+	return installFetchedCompanySkillPackage(actor, workspaceAPIURL, workspacePath, pkg, forceReset)
 }
 
 // syncInstalledCompanySkills automatically updates unedited installed company skills when
@@ -409,13 +449,30 @@ func syncInstalledCompanySkills(ctx context.Context, actor companyskills.Actor, 
 	if !hasCompany {
 		return 0
 	}
-	store, err := companySkillsStore()
-	if err != nil {
-		return 0
-	}
-	visible, err := store.ListFor(actor, "")
-	if err != nil {
-		return 0
+	var (
+		visible []companyskills.SkillSummary
+		store   *companyskills.Store
+	)
+	if IsLocalMode() {
+		conn, ok, _ := companySkillsRemoteServerFor(actor.UserID, workspacePath)
+		if !ok {
+			return 0
+		}
+		resp, _, ready := remoteCompanySkillsListCached(ctx, actor.UserID, conn, true)
+		if !ready {
+			return 0
+		}
+		visible = resp.Skills
+	} else {
+		var err error
+		store, err = companySkillsStore()
+		if err != nil {
+			return 0
+		}
+		visible, err = store.ListFor(actor, "")
+		if err != nil {
+			return 0
+		}
 	}
 	bySlug := make(map[string]companyskills.SkillSummary, len(visible))
 	for _, item := range visible {
@@ -439,7 +496,15 @@ func syncInstalledCompanySkills(ctx context.Context, actor companyskills.Actor, 
 		if !ok || latest.Version == "" || latest.Version == rec.Version {
 			continue
 		}
-		pkg, err := store.GetFor(actor, slug)
+		var (
+			pkg *companyskills.SkillPackage
+			err error
+		)
+		if IsLocalMode() {
+			pkg, err = remoteCompanySkillGet(ctx, actor.UserID, workspacePath, slug)
+		} else {
+			pkg, err = store.GetFor(actor, slug)
+		}
 		if err != nil {
 			continue
 		}
@@ -470,12 +535,30 @@ func syncInstalledCompanySkills(ctx context.Context, actor companyskills.Actor, 
 
 // companySkillSearch lists company skills matching query for search_skills (independent of Brain access).
 func companySkillSearch(ctx context.Context, query string) string {
-	store, err := companySkillsStore()
-	if err != nil {
-		return ""
+	actor := companySkillActor(ctx)
+	var list []companyskills.SkillSummary
+	if IsLocalMode() {
+		conn, ok, _ := companySkillsRemoteServerFor(actor.UserID, "")
+		if !ok {
+			return ""
+		}
+		resp, _, ready := remoteCompanySkillsListCached(ctx, actor.UserID, conn, true)
+		if !ready {
+			return ""
+		}
+		list = filterCompanySkillSummaries(resp.Skills, query)
+	} else {
+		store, err := companySkillsStore()
+		if err != nil {
+			return ""
+		}
+		var err2 error
+		list, err2 = store.ListFor(actor, query)
+		if err2 != nil {
+			return ""
+		}
 	}
-	list, err := store.ListFor(companySkillActor(ctx), query)
-	if err != nil || len(list) == 0 {
+	if len(list) == 0 {
 		return ""
 	}
 	var sb strings.Builder
@@ -544,13 +627,28 @@ func companySkillCurrentVersions(ctx context.Context, installed []skills.Skill) 
 	if !hasCompany {
 		return nil
 	}
-	store, err := companySkillsStore()
-	if err != nil {
-		return nil
-	}
-	list, err := store.ListFor(companySkillActor(ctx), "")
-	if err != nil {
-		return nil
+	actor := companySkillActor(ctx)
+	var list []companyskills.SkillSummary
+	if IsLocalMode() {
+		conn, ok, _ := companySkillsRemoteServerFor(actor.UserID, "")
+		if !ok {
+			return nil
+		}
+		resp, _, ready := remoteCompanySkillsListCached(ctx, actor.UserID, conn, true)
+		if !ready {
+			return nil
+		}
+		list = resp.Skills
+	} else {
+		store, err := companySkillsStore()
+		if err != nil {
+			return nil
+		}
+		var err2 error
+		list, err2 = store.ListFor(actor, "")
+		if err2 != nil {
+			return nil
+		}
 	}
 	versions := make(map[string]string, len(list))
 	for _, item := range list {
@@ -798,13 +896,90 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 		externalError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication is required.")
 		return
 	}
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	action := externalArg(args, "action")
+	if IsLocalMode() {
+		workspace := strings.TrimSpace(r.URL.Query().Get("workspace_path"))
+		if workspace == "" {
+			workspace = externalArg(args, "workspace_path")
+		}
+		switch action {
+		case "list":
+			conn, ok, reason := companySkillsRemoteServerFor(actor.UserID, workspace)
+			if !ok {
+				writeCompanySkillsError(w, remoteCompanySkillsNotLinkedError(reason))
+				return
+			}
+			out, _, csErr := remoteCompanySkillsListFresh(r.Context(), actor.UserID, conn, externalArg(args, "query"))
+			if csErr != nil {
+				writeCompanySkillsError(w, csErr)
+				return
+			}
+			externalJSON(w, map[string]any{"skills": out.Skills, "server_name": conn.Name})
+		case "get":
+			slug := externalArg(args, "slug")
+			if slug == "" {
+				slug = externalArg(args, "folder_path")
+			}
+			pkg, err := remoteCompanySkillGet(r.Context(), actor.UserID, workspace, slug)
+			if err != nil {
+				writeCompanySkillsError(w, err)
+				return
+			}
+			externalJSON(w, pkg)
+		case "list_targets":
+			people, teams, err := remoteCompanySkillTargets(r.Context(), actor.UserID, workspace, externalArg(args, "query"))
+			if err != nil {
+				writeCompanySkillsError(w, err)
+				return
+			}
+			externalJSON(w, map[string]any{"people": people, "teams": teams})
+		case "publish":
+			files, err := parseSkillFileInputs(args["files"])
+			if err != nil {
+				externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
+				return
+			}
+			payload := map[string]any{
+				"slug":                    externalArg(args, "slug"),
+				"files":                   files,
+				"access":                  externalArg(args, "access"),
+				"allowed_users":           parseStringSliceArg(args["allowed_users"]),
+				"allowed_teams":           parseStringSliceArg(args["allowed_teams"]),
+				"bump":                    externalArg(args, "bump"),
+				"version":                 externalArg(args, "version"),
+				"require_explicit_access": true,
+			}
+			summary, err := remoteCompanySkillPublish(r.Context(), actor.UserID, workspace, payload)
+			if err != nil {
+				writeCompanySkillsError(w, err)
+				return
+			}
+			externalJSON(w, summary)
+		case "set_access":
+			summary, err := remoteCompanySkillUpdateAccess(r.Context(), actor.UserID, workspace, externalArg(args, "slug"), externalArg(args, "access"), parseStringSliceArg(args["allowed_users"]), parseStringSliceArg(args["allowed_teams"]))
+			if err != nil {
+				writeCompanySkillsError(w, err)
+				return
+			}
+			externalJSON(w, summary)
+		case "delete":
+			slug := externalArg(args, "slug")
+			if err := remoteCompanySkillDelete(r.Context(), actor.UserID, workspace, slug); err != nil {
+				writeCompanySkillsError(w, err)
+				return
+			}
+			externalJSON(w, map[string]any{"deleted": true, "slug": companyskills.NormalizeSlug(slug)})
+		default:
+			externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Unknown company_skills action.")
+		}
+		return
+	}
 	store, err := companySkillsStore()
 	if err != nil {
 		externalError(w, http.StatusInternalServerError, "STORAGE_UNAVAILABLE", err.Error())
 		return
 	}
-	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
-	action := externalArg(args, "action")
 	switch action {
 	case "list":
 		items, err := store.ListFor(actor, externalArg(args, "query"))
@@ -887,7 +1062,7 @@ func writeCompanySkillsError(w http.ResponseWriter, err error) {
 			status = http.StatusForbidden
 		case "NOT_FOUND":
 			status = http.StatusNotFound
-		case "BUSY":
+		case "BUSY", "UNAVAILABLE":
 			status = http.StatusServiceUnavailable
 		}
 		externalError(w, status, ce.Code, ce.Message)
@@ -903,12 +1078,54 @@ func (api *StreamingAPI) handleListCompanySkills(w http.ResponseWriter, r *http.
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	if IsLocalMode() {
+		workspace := strings.TrimSpace(r.URL.Query().Get("workspace_path"))
+		conn, ok, reason := companySkillsRemoteServerFor(actor.UserID, workspace)
+		if !ok {
+			logOnChange("company_skills_list|"+actor.UserID+"|"+workspace, "[COMPANY_SKILLS] event=remote_sync_skipped owner=%s workspace=%q op=list reason=%s", logUsernameForUserID(actor.UserID), workspace, reason)
+			externalJSON(w, map[string]any{
+				"skills":              []companyskills.SkillSummary{},
+				"available":           false,
+				"reason":              reason,
+				"can_publish":         false,
+				"can_publish_scripts": false,
+			})
+			return
+		}
+		out, result, csErr := remoteCompanySkillsListFresh(r.Context(), actor.UserID, conn, r.URL.Query().Get("query"))
+		if result != "ok" {
+			errMsg := ""
+			if csErr != nil {
+				errMsg = csErr.Message
+			}
+			externalJSON(w, map[string]any{
+				"skills":              []companyskills.SkillSummary{},
+				"available":           false,
+				"reason":              result,
+				"server_name":         conn.Name,
+				"error_message":       errMsg,
+				"can_publish":         false,
+				"can_publish_scripts": false,
+			})
+			return
+		}
+		externalJSON(w, map[string]any{
+			"skills":              out.Skills,
+			"available":           true,
+			"server_name":         conn.Name,
+			"can_publish":         out.CanPublish,
+			"can_publish_scripts": out.CanPublishScripts,
+			"current_user_id":     out.CurrentUserID,
+			"is_admin":            out.IsAdmin,
+		})
+		return
+	}
 	store, err := companySkillsStore()
 	if err != nil {
 		writeCompanySkillsError(w, err)
 		return
 	}
-	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
 	items, err := store.ListFor(actor, r.URL.Query().Get("query"))
 	if err != nil {
 		writeCompanySkillsError(w, err)
@@ -916,6 +1133,7 @@ func (api *StreamingAPI) handleListCompanySkills(w http.ResponseWriter, r *http.
 	}
 	externalJSON(w, map[string]any{
 		"skills":              items,
+		"available":           true,
 		"can_publish":         true,
 		"can_publish_scripts": actor.IsAdmin,
 		"current_user_id":     actor.UserID,
@@ -923,9 +1141,43 @@ func (api *StreamingAPI) handleListCompanySkills(w http.ResponseWriter, r *http.
 	})
 }
 
+func (api *StreamingAPI) handleListCompanySkillTargets(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	claims := GetUserFromContext(r.Context())
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
+		externalError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication is required.")
+		return
+	}
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	if IsLocalMode() {
+		people, teams, err := remoteCompanySkillTargets(r.Context(), actor.UserID, r.URL.Query().Get("workspace_path"), r.URL.Query().Get("query"))
+		if err != nil {
+			writeCompanySkillsError(w, err)
+			return
+		}
+		externalJSON(w, map[string]any{"people": people, "teams": teams})
+		return
+	}
+	people, teams := listCompanySkillTargets(actor, r.URL.Query().Get("query"))
+	externalJSON(w, map[string]any{"people": people, "teams": teams})
+}
+
 func (api *StreamingAPI) handleGetCompanySkill(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	if IsLocalMode() {
+		pkg, err := remoteCompanySkillGet(r.Context(), actor.UserID, r.URL.Query().Get("workspace_path"), mux.Vars(r)["slug"])
+		if err != nil {
+			writeCompanySkillsError(w, err)
+			return
+		}
+		externalJSON(w, pkg)
 		return
 	}
 	store, err := companySkillsStore()
@@ -933,7 +1185,6 @@ func (api *StreamingAPI) handleGetCompanySkill(w http.ResponseWriter, r *http.Re
 		writeCompanySkillsError(w, err)
 		return
 	}
-	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
 	pkg, err := store.GetFor(actor, mux.Vars(r)["slug"])
 	if err != nil {
 		writeCompanySkillsError(w, err)
@@ -953,16 +1204,36 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 		return
 	}
 	var req struct {
-		Slug         string                         `json:"slug"`
-		Files        []companyskills.SkillFileInput `json:"files"`
-		Access       string                         `json:"access,omitempty"`
-		AllowedUsers []string                       `json:"allowed_users,omitempty"`
-		AllowedTeams []string                       `json:"allowed_teams,omitempty"`
-		Bump         string                         `json:"bump,omitempty"`
-		Version      string                         `json:"version,omitempty"`
+		Slug                  string                         `json:"slug"`
+		Files                 []companyskills.SkillFileInput `json:"files"`
+		Access                string                         `json:"access,omitempty"`
+		AllowedUsers          []string                       `json:"allowed_users,omitempty"`
+		AllowedTeams          []string                       `json:"allowed_teams,omitempty"`
+		Bump                  string                         `json:"bump,omitempty"`
+		Version               string                         `json:"version,omitempty"`
+		RequireExplicitAccess bool                           `json:"require_explicit_access,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&req); err != nil {
 		externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Invalid JSON body.")
+		return
+	}
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	if IsLocalMode() {
+		summary, err := remoteCompanySkillPublish(r.Context(), actor.UserID, r.URL.Query().Get("workspace_path"), map[string]any{
+			"slug":                    req.Slug,
+			"files":                   req.Files,
+			"access":                  req.Access,
+			"allowed_users":           req.AllowedUsers,
+			"allowed_teams":           req.AllowedTeams,
+			"bump":                    req.Bump,
+			"version":                 req.Version,
+			"require_explicit_access": req.RequireExplicitAccess,
+		})
+		if err != nil {
+			writeCompanySkillsError(w, err)
+			return
+		}
+		externalJSON(w, summary)
 		return
 	}
 	store, err := companySkillsStore()
@@ -970,13 +1241,13 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 		writeCompanySkillsError(w, err)
 		return
 	}
-	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
 	summary, err := store.PublishWithOptions(actor, req.Slug, req.Files, companyskills.PublishOptions{
-		Access:         req.Access,
-		AllowedUsers:   resolveCompanySkillAllowedUsers(req.AllowedUsers),
-		AllowedTeams:   resolveCompanySkillAllowedTeams(req.AllowedTeams),
-		Bump:           req.Bump,
-		DisplayVersion: req.Version,
+		Access:                req.Access,
+		AllowedUsers:          resolveCompanySkillAllowedUsers(req.AllowedUsers),
+		AllowedTeams:          resolveCompanySkillAllowedTeams(req.AllowedTeams),
+		Bump:                  req.Bump,
+		DisplayVersion:        req.Version,
+		RequireExplicitAccess: req.RequireExplicitAccess,
 	})
 	if err != nil {
 		writeCompanySkillsError(w, err)
@@ -1004,12 +1275,21 @@ func (api *StreamingAPI) handleUpdateCompanySkillAccess(w http.ResponseWriter, r
 		externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Invalid JSON body.")
 		return
 	}
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	if IsLocalMode() {
+		summary, err := remoteCompanySkillUpdateAccess(r.Context(), actor.UserID, r.URL.Query().Get("workspace_path"), mux.Vars(r)["slug"], req.Access, req.AllowedUsers, req.AllowedTeams)
+		if err != nil {
+			writeCompanySkillsError(w, err)
+			return
+		}
+		externalJSON(w, summary)
+		return
+	}
 	store, err := companySkillsStore()
 	if err != nil {
 		writeCompanySkillsError(w, err)
 		return
 	}
-	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
 	summary, err := store.UpdateAccess(actor, mux.Vars(r)["slug"], req.Access, resolveCompanySkillAllowedUsers(req.AllowedUsers), resolveCompanySkillAllowedTeams(req.AllowedTeams))
 	if err != nil {
 		writeCompanySkillsError(w, err)
@@ -1031,7 +1311,7 @@ func (api *StreamingAPI) handleInstallCompanySkill(w http.ResponseWriter, r *htt
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req)
 	}
 	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
-	pkg, err := installCompanySkillPackage(actor, getWorkspaceAPIURL(), workspacePath, mux.Vars(r)["slug"], req.Reset)
+	pkg, err := installCompanySkillPackage(r.Context(), actor, getWorkspaceAPIURL(), workspacePath, mux.Vars(r)["slug"], req.Reset)
 	if err != nil {
 		writeCompanySkillsError(w, err)
 		return
@@ -1079,13 +1359,21 @@ func (api *StreamingAPI) handleDeleteCompanySkill(w http.ResponseWriter, r *http
 		externalError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication is required.")
 		return
 	}
+	slug := mux.Vars(r)["slug"]
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	if IsLocalMode() {
+		if err := remoteCompanySkillDelete(r.Context(), actor.UserID, r.URL.Query().Get("workspace_path"), slug); err != nil {
+			writeCompanySkillsError(w, err)
+			return
+		}
+		externalJSON(w, map[string]any{"deleted": true, "slug": companyskills.NormalizeSlug(slug)})
+		return
+	}
 	store, err := companySkillsStore()
 	if err != nil {
 		writeCompanySkillsError(w, err)
 		return
 	}
-	slug := mux.Vars(r)["slug"]
-	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
 	if err := store.DeleteFor(actor, slug); err != nil {
 		writeCompanySkillsError(w, err)
 		return
