@@ -46,9 +46,11 @@ export interface SidebarAgent {
   is_default_agent?: boolean;
   last_message?: string;
   last_message_at?: string;
+  machine_name?: string;
   model_id?: string;
   name: string;
   on_your_mac?: boolean;
+  online_project?: SidebarOnlineProject;
   pinned: boolean;
   position?: number;
   provider?: string;
@@ -62,6 +64,10 @@ export interface SidebarAgent {
   work_context?: SidebarWorkContext;
   work_files?: SidebarWorkFileSet[];
   worker?: boolean;
+}
+export interface SidebarOnlineProject {
+  id: string;
+  name: string;
 }
 export interface SidebarWorkContext {
   branch?: string;

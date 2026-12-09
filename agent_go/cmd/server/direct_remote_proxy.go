@@ -85,7 +85,7 @@ func (m *directRemoteManager) wrapTunnelHandler(next http.Handler) http.Handler 
 
 		// 4. Hard-block Mac-only control, pairing, desktop proxy, and internal routes
 		// even for authenticated phone sessions.
-		if directTunnelBlockedPath(p) {
+		if directTunnelBlockedPath(p) && !directTunnelPlaceChatPath(r) {
 			log.Printf("[DIRECT_TUNNEL] event=refused path=%s reason=local_only_route", p)
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
@@ -188,6 +188,39 @@ const directTunnelPhoneExchangeHTML = `<!doctype html>
 </body>
 </html>
 `
+
+// directTunnelPlaceChatPath: a phone signed in to this Mac's Remote Control sees the same chats as the Mac (owner, 9
+// Dec, #6758), so it may use the chats its person has on a linked machine or online through this Mac's saved
+// connections. Only the chats: projects, files, sharing and the connections themselves stay on the Mac.
+func directTunnelPlaceChatPath(r *http.Request) bool {
+	rest, ok := strings.CutPrefix(r.URL.Path, "/api/connections/")
+	if !ok {
+		return false
+	}
+	connection, path, ok := strings.Cut(rest, "/")
+	if !ok || !crewTeamClientID(connection) {
+		return false
+	}
+	path = "/" + path
+	for _, prefix := range []string{"/api/agent-profiles/" + crewProfileID + "/", "/api/sessions/", "/api/session/", "/api/chat-history/sessions/"} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	// Which online projects the Team uses.
+	return r.Method == http.MethodGet && strings.HasPrefix(path, "/api/crew-teams/") && strings.HasSuffix(path, "/tab")
+}
+
+// directTunnelConnectionGate admits that phone to the connection proxy in place of the Mac app's own proof.
+func directTunnelConnectionGate(w http.ResponseWriter, r *http.Request) bool {
+	u := GetUserFromContext(r.Context())
+	if u == nil || u.AccessToken != nil || !directTunnelPlaceChatPath(r) {
+		log.Printf("[DIRECT_TUNNEL] event=refused path=%s reason=not_a_place_chat", r.URL.Path)
+		http.Error(w, `{"error":"This action is only available directly on your Mac."}`, http.StatusForbidden)
+		return false
+	}
+	return true
+}
 
 func directTunnelBlockedPath(p string) bool {
 	blockedPrefixes := []string{

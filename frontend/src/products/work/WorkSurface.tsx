@@ -74,7 +74,7 @@ import type { CrewOnboarding } from './crewStarterTypes'
 import { projectMenuHistoryScope } from '../../stores/useProjectMenuHistoryStore'
 import { setProductCommands } from '../../commands/registry'
 import { toProductCommandDefinitions } from './productCommands'
-import { createWorkSession, deleteWorkSession, loadRemoteWorkSession, loadWorkSessionsWithOpenRemote, isWorkSessionRun, updateWorkSessionIdentity, workLLMConfigFromSelection, workLLMSelectionFromConfig, type WorkSession } from './workSessions'
+import { createWorkSession, deleteWorkSession, loadRemoteWorkSession, loadWorkSessionsIncludingShared, loadWorkSessionsWithOpenRemote, isWorkSessionRun, updateWorkSessionIdentity, workLLMConfigFromSelection, workLLMSelectionFromConfig, type WorkSession } from './workSessions'
 import { WorkWorkspacePane, WorkWorkspaceToolbar, type WorkWorkspaceView } from './WorkWorkspacePane'
 import { fileSearchShortcut, isTerminalShortcut } from './CodePaneTabs'
 import { requestFileSearch } from '../../utils/fileSearchRequest'
@@ -95,7 +95,7 @@ import { retireWorkActivityCopies, belongsToWorkProject, findCanonicalWorkProjec
 import { ChatEmptyState, startInChat, useChatShareLines } from './ChatEmptyState'
 import { changeChatContext, chatSendMessageEvent } from './ChatContextItems'
 import { ProjectWelcome, useProjectWelcome } from './ProjectWelcome'
-import { onlineAgentSideChats, teamSideChats } from './teamApi'
+import { onMacRemoteControl, onlineAgentSideChats, teamSideChats } from './teamApi'
 import { sshAgentSideChats, sshConnectionUnavailableReason } from './sshChatPlaces'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 import { reportClientEvent } from '../../services/clientEvents'
@@ -969,6 +969,8 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
         // Main is one of the server's agent rows, listed like every other (PLAT-746-885): a browser tab whose
         // main-chat mark was lost no longer hides it.
         const listed = rows
+        // Online chats the website's own list names are on this same server: no other connection (#6758).
+        for (const chat of listed) if (chat.online_project && !chat.online_project.connection) chat.online_project = { ...chat.online_project, connection: '' }
         for (const chat of listed) {
           const state = useChatStore.getState()
           const primary = workProjectChatSeed(projectSession, profileId)
@@ -1714,14 +1716,22 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     if (!activeOnlineProject) return
     let cancelled = false
     const place = activeOnlineProject.kind === 'ssh' ? 'ssh' : 'online'
-    registerRemoteProject(activeOnlineProject.id, activeOnlineProject.connection)
+    if (activeOnlineProject.connection) registerRemoteProject(activeOnlineProject.id, activeOnlineProject.connection)
     setRemotePaneErrors(current => {
       if (!(activeOnlineKey in current)) return current
       const next = { ...current }
       delete next[activeOnlineKey]
       return next
     })
-    void loadRemoteWorkSession(product, activeOnlineProject.id)
+    if (activeOnlineProject.connection && onMacRemoteControl()) {
+      // A phone on the Mac's Remote Control has the chat; the other place's files open on the Mac.
+      setRemotePaneErrors(current => ({ ...current, [activeOnlineKey]: 'Open this project on your Mac to see its files there.' }))
+      return
+    }
+    const load = activeOnlineProject.connection
+      ? loadRemoteWorkSession(product, activeOnlineProject.id)
+      : loadWorkSessionsIncludingShared(product).then(items => items.find(item => item.id === activeOnlineProject.id))
+    void load
       .then(remote => {
         if (cancelled) return
         if (!remote) {

@@ -163,7 +163,7 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 			record, ok := current.Agents[id]
 			if !ok {
 				id = crewTeamAgentIDPrefix + uuid.NewString()
-				inTeam := crewTeamDefaultInTeam(a.initialInTeam) && crewTeamNewAgentDefault(current, people[i].UserID) != crewShareOnlyMe
+				inTeam := !crewMachineTab(tab) && crewTeamDefaultInTeam(a.initialInTeam) && crewTeamNewAgentDefault(current, people[i].UserID) != crewShareOnlyMe
 				record = crewTeamRegisteredAgent{ID: id, OwnerID: people[i].UserID, Tab: tab, InTeam: inTeam, Rule: crewTeamDefaultRule()}
 				created = append(created, record)
 				bySource[source] = id

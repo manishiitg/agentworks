@@ -84,6 +84,25 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 		return fail(403, "This Mac is no longer editing the paired project.")
 	}
 	ctx = context.WithValue(ctx, UserContextKey, claims)
+	// A chat on a linked SSH machine (crew_machine_chats.go): its machine answers, through this Mac.
+	machine, chat, onMachine, missing := api.crewMachineChatFor(ctx, claims.UserID, project, call)
+	if missing {
+		log.Printf("[CREW_PLACE] project=%s event=machine_call_refused operation=%s tab=%s reason=unknown_machine_chat", project, call.Operation, call.Tab)
+		return fail(409, "This chat's machine is no longer connected to this project.")
+	}
+	if onMachine {
+		return api.callCrewMachine(ctx, claims.UserID, project, b.PeerProjectID, machine, chat, call)
+	}
+	return api.runLocalCrewChat(ctx, claims, project, b.PeerProjectID, connection, call)
+}
+
+// runLocalCrewChat runs a relayed call on this computer's own project. peer is the project on the server the call came
+// from; connection is this computer's sign-in there, none on a machine its person's Mac passes calls on to.
+func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaims, project, peer string, connection desktopConnection, call crewChatCall) crewChatResult {
+	fail := func(code int, message string) crewChatResult {
+		body, _ := json.Marshal(map[string]string{"error": message})
+		return crewChatResult{ID: call.ID, Status: code, Body: body}
+	}
 	if call.Operation == "team_terminal_copy" {
 		return api.desktopTeamTerminalCopy(ctx, project, call)
 	}
@@ -204,7 +223,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 		workContexts := map[string]*crewTeamWorkContext{}
 		workFiles := map[string][]crewTeamWorkFileSet{}
 		if metadata {
-			previews, workContexts, workFiles = api.desktopCrewTeamTabMetadata(ctx, claims.UserID, project, b.PeerProjectID, connection, tabs)
+			previews, workContexts, workFiles = api.desktopCrewTeamTabMetadata(ctx, claims.UserID, project, peer, connection, tabs)
 		}
 		var usage map[string][2]int64
 		if metadata {
@@ -214,6 +233,8 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			}
 			usage = macCrewTeamUsage(ctx, claims.UserID, project, keys)
 		}
+		// Its chats on linked SSH machines, marked with the machine (crew_machine_chats.go).
+		tabs = append(tabs, api.crewMachineRows(ctx, claims.UserID, project)...)
 		type tabRow struct {
 			crewTeamMessagePreview
 			crewMacTabUsage
@@ -228,6 +249,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			Pinned          bool                  `json:"pinned"`
 			ForkedFrom      string                `json:"forked_from,omitempty"`
 			Worker          bool                  `json:"worker,omitempty"`
+			MachineName     string                `json:"machine_name,omitempty"`
 		}
 		rows := []tabRow{}
 		for _, tab := range tabs {
@@ -236,7 +258,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			if preview.LastMessageAt == "" {
 				preview.LastMessageAt = tab.LastMessageAt
 			}
-			rows = append(rows, tabRow{crewTeamMessagePreview: preview, crewMacTabUsage: use, WorkContext: workContexts[tab.ConversationKey], WorkFiles: workFiles[tab.ConversationKey], IsDefaultAgent: tab.IsDefaultAgent, ConversationKey: tab.ConversationKey, ConversationID: tab.ConversationID, Name: tab.Name, Purpose: tab.Purpose, Position: tab.Position, Pinned: tab.Pinned, ForkedFrom: tab.ForkedFrom, Worker: tab.Worker})
+			rows = append(rows, tabRow{crewTeamMessagePreview: preview, crewMacTabUsage: use, WorkContext: workContexts[tab.ConversationKey], WorkFiles: workFiles[tab.ConversationKey], IsDefaultAgent: tab.IsDefaultAgent, ConversationKey: tab.ConversationKey, ConversationID: tab.ConversationID, Name: tab.Name, Purpose: tab.Purpose, Position: tab.Position, Pinned: tab.Pinned, ForkedFrom: tab.ForkedFrom, Worker: tab.Worker, MachineName: tab.MachineName})
 		}
 		data, _ := json.Marshal(rows)
 		return crewChatResult{ID: call.ID, Status: 200, Body: data}
@@ -451,7 +473,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 		data, _ = json.Marshal(map[string]string{"error": string(data)})
 	}
 	if call.Operation == "events" && status == http.StatusOK {
-		data, err = projectCrewMacEvents(data, conversation.SessionID, crewChatSessionID(b.PeerProjectID, conversation.ConversationID))
+		data, err = projectCrewMacEvents(data, conversation.SessionID, crewChatSessionID(peer, conversation.ConversationID))
 		if err != nil {
 			return fail(409, "The Mac's conversation changed. Reopen this project to load its messages.")
 		}
@@ -751,19 +773,14 @@ func (api *StreamingAPI) desktopMacSharedAgent(ctx context.Context, claims *User
 	if args.SenderID == "" || !crewMacTabID(call.Tab) {
 		return refuse("bad_request")
 	}
-	var agent *macSharedAgent
-	for _, shared := range readMacSharedAgents(project) {
-		if shared.Tab == call.Tab {
-			agent = &shared
-		}
-	}
-	// A Team member's working copy (crew_team_where.go): the server decided who may message its agents (Team, not
-	// Only me); its own shared list is the owner's concept and stays empty here.
-	if agent == nil && readCrewTeamState(project).MemberOf != "" {
-		agent = &macSharedAgent{Tab: call.Tab, Audience: "team"}
-	}
+	// On a machine, its person's Mac already decided the chat is shared (crew_machine_chats.go).
+	agent, _ := ctx.Value(crewMachineSharedKey{}).(*macSharedAgent)
 	if agent == nil {
-		return refuse("not_shared")
+		shared, ok := sharedChatOfThisMac(project, call.Tab)
+		if !ok {
+			return refuse("not_shared")
+		}
+		agent = &shared
 	}
 	// One agent, one chat (owner, 20 Nov, #3469, decisions log): another person's message goes into the agent's own
 	// chat, the one its owner sees, marked with who sent it. The tab must still be one this Mac shares.

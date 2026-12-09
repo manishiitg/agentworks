@@ -8,6 +8,7 @@ import { registerRemoteProject, registerRemoteSession } from '../../utils/remote
 import { isLocalDeployment } from '../productSurfaceConfig'
 import { notifyLinkedProjectsChanged, type CrewLinkedProjectItem, type CrewLinkedProjectsResponse } from './WorkLinkedProjectsPanel'
 import { createWorkSession } from './workSessions'
+import { onMacRemoteControl, registerMachineTeamTab } from './teamApi'
 import { CREW_PRODUCT } from './projectProduct'
 
 export interface LinkedSSHProject {
@@ -18,6 +19,8 @@ export interface LinkedSSHProject {
   workspacePath?: string
   /** Where its files are on the machine, when known. */
   folder?: string
+  /** How this Mac names the machine's chats to its Team (from the Mac's backend). */
+  teamTabPrefix?: string
 }
 
 /** A connected SSH machine New agent can use, and its folders this project already uses (linked projects there). */
@@ -59,13 +62,20 @@ export async function listSSHMachineChoices(
 }
 
 async function readSSHPlaces(projectId: string, workspace: string, withMachines = false) {
+  // A phone on this Mac's Remote Control has no connections of its own: the Mac says which machines are linked (#6758).
+  const remoteControl = Boolean(projectId) && onMacRemoteControl(workspace)
   const connections = projectId && isLocalDeployment() && hasDesktopConnections() && workspace === 'local' ? useConnectedWorkStore.getState().connections : []
-  const sshById = new Map(connections.filter(conn => conn.kind === 'ssh').map(conn => [conn.id, conn]))
-  if (sshById.size === 0) return { sshById }
+  const sshById = new Map<string, { id: string; name: string }>(connections.filter(conn => conn.kind === 'ssh').map(conn => [conn.id, conn]))
+  if (sshById.size === 0 && !remoteControl) return { sshById }
   const { data } = await api.get<CrewLinkedProjectsResponse>(
     `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
     { skipSessionContext: true, ...(withMachines ? { params: { ssh_machines: 1 } } : {}) },
   )
+  if (remoteControl) {
+    for (const item of data.linked_projects || []) {
+      if (item.connection_id && item.workspace_path.startsWith('machine:ssh:')) sshById.set(item.connection_id, { id: item.connection_id, name: item.machine_name || item.name })
+    }
+  }
   return { data, sshById }
 }
 
@@ -77,6 +87,7 @@ const projectsOn = (items: CrewLinkedProjectItem[] | undefined, conn: { id: stri
     machineName: (item.machine_name || conn.name || conn.id).trim(),
     workspacePath: item.remote_workspace_path || item.workspace_path || undefined,
     folder: item.folder || undefined,
+    teamTabPrefix: item.team_tab_prefix || undefined,
   }))
 
 /**
@@ -109,7 +120,7 @@ export async function linkSSHMachineFolder(
  * never the generic 502 proxy text (#6730).
  */
 export function sshConnectionUnavailableReason(connectionId?: string): string | undefined {
-  if (!connectionId) return undefined
+  if (!connectionId || onMacRemoteControl()) return undefined
   const conn = useConnectedWorkStore.getState().connections.find(item => item.id === connectionId && item.kind === 'ssh')
   if (!conn) return 'This SSH machine is no longer connected.'
   const err = conn.ssh_error?.trim()
@@ -125,7 +136,7 @@ export function sshConnectionUnavailableReason(connectionId?: string): string | 
  * Lists the person's own chats on SSH machines linked to this Mac project (#6730).
  * Each chat registers its own remote project and session so requests route to the
  * SSH machine over `/api/connections/<id>/...`, while the Mac project stays local.
- * Team is off on SSH (#6360), so SSH chats show only to their owner.
+ * Their owner may share them with the Mac project's Team, which reaches them through this Mac (#6758).
  */
 export async function sshAgentSideChats(
   profileId: string,
@@ -157,6 +168,8 @@ export async function sshAgentSideChats(
       for (const row of rows || []) {
         if (!row.session_id || !row.conversation_key || row.can_write === false) continue
         registerRemoteSession(row.session_id, target.connectionId)
+        const tabId = row.conversation_key.split(':chat:')[1]
+        if (target.teamTabPrefix && tabId) registerMachineTeamTab(row.conversation_key, target.teamTabPrefix + tabId)
         out.push({
           ...row,
           is_default_agent: false,

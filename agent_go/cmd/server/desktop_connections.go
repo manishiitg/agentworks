@@ -865,7 +865,11 @@ func clearDesktopProxyUnreachable(connID string) {
 }
 
 func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *http.Request) {
-	if !desktopConnectionGate(w, r) {
+	if isDirectTunnelRequest(r) {
+		if !directTunnelConnectionGate(w, r) {
+			return
+		}
+	} else if !desktopConnectionGate(w, r) {
 		return
 	}
 	owner := GetUserFromContext(r.Context()).UserID

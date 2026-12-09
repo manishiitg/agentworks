@@ -668,6 +668,8 @@ export async function switchTeam(target: TeamTarget, on: boolean, ownMac = false
  * ":team:" (teamSideChats). */
 export function teamAgentFor(agents: TeamTabAgent[] | undefined, chatKey?: string) {
   if (!chatKey) return undefined
+  const machineTab = machineTeamTabs.get(chatKey)
+  if (machineTab) return agents?.find(item => item.can_set_purpose && item.tab === machineTab)
   return agents?.find(item => item.key === chatKey || item.watch_key === chatKey || chatKey.endsWith(`:team:${item.key}`) || !!item.watch_key && chatKey.endsWith(`:team:${item.watch_key}`))
 }
 
@@ -685,13 +687,18 @@ export function agentSetupForTab(state: TeamTabState, key: string | undefined, i
   return { ...remote, automations: local.automations, starts_on_own: remote.starts_on_own || local.starts_on_own, next_automation: remote.next_automation || local.next_automation }
 }
 
+/** A chat on a linked SSH machine is this Mac's agent to the Team, under the tab id the Mac lists it by (the server
+ * says which, #6758): its key on the machine -> that id. */
+const machineTeamTabs = new Map<string, string>()
+export function registerMachineTeamTab(chatKey: string, tab: string) { machineTeamTabs.set(chatKey, tab) }
+
 /** The Team tab's row for one chat tab here: someone else's by its key; one of the person's own by its key on the
  * website, by its Mac tab ("main" for the default agent, else the tab id) in the Mac app, whose own tabs use this Mac's keys. */
 export function teamAgentForTab(state: TeamTabState, key: string | undefined, isDefault: boolean, own: boolean) {
   const agents = state.view?.agents
   if (!agents || !key) return undefined
   if (!own || !state.target?.localProject) return teamAgentFor(agents, key)
-  const tab = isDefault ? 'main' : key.split(':chat:')[1]
+  const tab = machineTeamTabs.get(key) ?? (isDefault ? 'main' : key.split(':chat:')[1])
   return agents.find(agent => agent.can_set_purpose && agent.tab === tab)
 }
 
@@ -794,12 +801,18 @@ export function teammateAgentsListed(workspace = getRawActiveWorkspaceId()): boo
   return hasDesktopConnections() && workspace === 'local'
 }
 
+/** This screen is a browser on the Mac's own app, as a phone on its Remote Control is. */
+export function onMacRemoteControl(workspace = getRawActiveWorkspaceId()): boolean {
+  return !hasDesktopConnections() && workspace === 'local' && isLocalDeployment()
+}
+
 /** The person's own agents in the online projects the Team uses (owner, 26 Nov, #4121): real tabs of this Mac project
  * that run on the server, read and written through this Mac's sign-in (utils/remoteSessions.ts). Only projects the
  * person owns; its default agent there is just one of its agents, never this project's. Empty outside the Mac app's own Crew. */
 const onlineProjectsSeen = new Map<string, { at: number; projects: TeamOnlineProject[] }>()
 export async function onlineAgentSideChats(profileId: string, projectId: string, workspace = getRawActiveWorkspaceId()): Promise<AgentProfileSideChat[]> {
-  if (!teammateAgentsListed(workspace)) return []
+  // A phone on this Mac's Remote Control lists them too, through the Mac (owner, 9 Dec, #6758).
+  if (!teammateAgentsListed(workspace) && !onMacRemoteControl(workspace)) return []
   const identity = captureChatIdentity()
   const binding = await macBinding(projectId, workspace)
   if (!binding || binding.side !== 'local' || !isChatIdentityCurrent(identity)) return []

@@ -32,6 +32,7 @@ import {
 } from '../../services/notifications'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { useCrewAgentsStore } from '../chat/AgentCard'
+import { AgentPlaceMark } from '../chat/AgentIcon'
 import { useProductNavigationToolbarStore } from '../../stores/useProductNavigationToolbarStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { openAgentTab } from '../../utils/openAgentTab'
@@ -1737,6 +1738,7 @@ export function MobileCompanion({
                     const isFailed = item.outcome === 'failed'
                     const isStopped = item.outcome === 'stopped'
                     const showCrossProject = Boolean(item.projectId && item.projectId !== projectId && item.projectName)
+                    const placed = crewAgentsState.projectId === projectId ? crewAgentsState.agents.find(agent => agent.tabId === item.tabId) : undefined
                     const rawPreview =
                       item.summary ||
                       item.userMessage ||
@@ -1764,6 +1766,7 @@ export function MobileCompanion({
                             >
                               {item.agentName}
                             </span>
+                            <AgentPlaceMark place={placed?.place} label={placed?.placeLabel} />
                             {item.isCurrent && (
                               <span className="shrink-0 rounded bg-primary/10 px-1.5 py-px text-[10px] font-medium text-primary">
                                 Open

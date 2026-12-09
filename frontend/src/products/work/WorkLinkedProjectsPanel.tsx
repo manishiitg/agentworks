@@ -31,6 +31,8 @@ export interface CrewLinkedProjectItem {
   machine_offline?: boolean
   remote_workspace_path?: string
   folder?: string
+  /** An SSH machine project: what its chats' Team tab ids start with. */
+  team_tab_prefix?: string
 }
 
 export interface CrewLinkedProjectsResponse {

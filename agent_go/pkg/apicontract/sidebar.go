@@ -216,6 +216,16 @@ type SidebarAgent struct {
 	Worker          bool                 `json:"worker,omitempty"` // its questions go to forked_from, not the person
 	IsDefaultAgent  bool                 `json:"is_default_agent,omitempty"`
 	OnYourMac       bool                 `json:"on_your_mac,omitempty"`
+	// MachineName is the SSH machine a Mac project's chat runs on; its Mac passes it on (#6758).
+	MachineName string `json:"machine_name,omitempty"`
+	// OnlineProject is the Team's online project this person's chat runs in, listed with their Mac project's own (#6758).
+	OnlineProject *SidebarOnlineProject `json:"online_project,omitempty"`
+}
+
+// SidebarOnlineProject names a server project whose chats list inside a Mac project.
+type SidebarOnlineProject struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 // AgentGroupEdit describes one mutation to a person's left-menu agent groups.

@@ -276,7 +276,7 @@ export type OnlineProjectRef = {
 }
 
 /** An open side tab of a Code or Crew project (generated wire SidebarAgent plus client-only online_project overlay). */
-export type AgentProfileSideChat = SidebarAgent & {
+export type AgentProfileSideChat = Omit<SidebarAgent, 'online_project'> & {
   /** The person's own agent in an online project the Team uses, shown as a tab of this Mac project (#4121). */
   online_project?: OnlineProjectRef
 }

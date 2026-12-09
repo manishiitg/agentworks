@@ -39,6 +39,7 @@ import { ComposerPendingPrompt } from './chat/ComposerPendingPrompt'
 import { extractLastStepStats } from '../utils/mobileCompanion'
 import { openReviewPicker } from '../utils/secondOpinionReview'
 import { ContinueOnMacCard, ContinueOnlinePlanCard, HandOffCard } from './chat/ContinueOnline'
+import { hasDesktopConnections } from '../stores/useConnectedWorkStore'
 import { currentTurnActivity } from '../utils/turnStart'
 import { codingAgentQuestionCards, questionsOfThisTurn, takesTypedAnswer, typedAnswers, withClosedQuestions, type CodingAgentQuestionAnswerHandler } from '../utils/codingAgentQuestions'
 import { StepInspectionTabs } from './chat/StepInspectionTabs'
@@ -3836,7 +3837,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           )}
         </>
       )}
-      {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileProjectId && activeTab.metadata.agentProfileOnlineProject && activeTab.metadata.agentProfileConversationKey && (
+      {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileProjectId && activeTab.metadata.agentProfileOnlineProject && hasDesktopConnections() && activeTab.metadata.agentProfileConversationKey && (
         <ContinueOnMacCard
           key={`back:${activeTab.tabId}:${activeTab.metadata.agentProfileConversationKey}`}
           project={activeTab.metadata.agentProfileProjectId}

@@ -35,6 +35,7 @@ type crewLinkedProjectItem struct {
 	MachineOffline      bool     `json:"machine_offline,omitempty"`
 	RemoteWorkspacePath string   `json:"remote_workspace_path,omitempty"`
 	Folder              string   `json:"folder,omitempty"`
+	TeamTabPrefix       string   `json:"team_tab_prefix,omitempty"` // an SSH machine project's chats in this Mac's Team (crew_machine_chats.go)
 }
 
 type savedLinkedProjectConfig struct {

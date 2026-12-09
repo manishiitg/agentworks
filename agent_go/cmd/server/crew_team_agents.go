@@ -159,6 +159,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	ownerWorkFiles := map[string][]crewTeamWorkFileSet{}
 	ownerForkedFrom := map[string]string{}
 	ownerWorkers := map[string]bool{}
+	ownerMachines := map[string]string{}
 	if onMac {
 		for _, tab := range crewMacTabsForTeam(ctx, t.OwnerID, t, caller) {
 			ownerConversations[tab.Tab] = tab.ConversationID
@@ -167,6 +168,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 			ownerWorkFiles[tab.Tab] = tab.WorkFiles
 			ownerForkedFrom[tab.Tab] = tab.ForkedFrom
 			ownerWorkers[tab.Tab] = tab.Worker
+			ownerMachines[tab.Tab] = tab.MachineName
 		}
 	}
 	// A shared agent whose tab is gone from the owner's Mac is left out: listing it registered it again right after
@@ -201,6 +203,9 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		if place == "mac" {
 			// A machine agent is available only while its machine is connected.
 			row.PlaceLabel, row.PlaceTone = crewMacPlaceLabelFor(owner.MacOn, caller == t.OwnerID, owner.MachineKind, owner.MachineName)
+			if machine := ownerMachines[agent.Tab]; machine != "" {
+				row.setMachine(machine, owner.MacOn)
+			}
 			row.PlaceServer = row.PlaceTone == "server"
 			if !owner.MacOn && !row.PlaceServer {
 				row.StatusLabel = crewMacOffStatusLabel(owner.MachineKind, owner.MachineName)
@@ -238,6 +243,9 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 				row := crewTeamAgent{initialInTeam: tab.InitialInTeam, lastMessage: tab.crewTeamMessagePreview, WorkContext: tab.WorkContext, workFiles: tab.WorkFiles, Tab: tab.Tab, Name: name, Purpose: tab.Purpose, Examples: tab.Examples, Place: "mac", MachineKind: person.MachineKind, MachineName: person.MachineName, ChatKey: crewMacTabRow(t.ProjectID, tab).ConversationKey, InTeam: !tab.OnlyMe, forkedFrom: tab.ForkedFrom, worker: tab.Worker}
 				// The same chip as the owner's machine agents (owner, 6 Nov: Team members are equal).
 				row.PlaceLabel, row.PlaceTone = crewMacPlaceLabelFor(person.MacOn, caller == p.UserID, person.MachineKind, person.MachineName)
+				if tab.MachineName != "" {
+					row.setMachine(tab.MachineName, person.MacOn)
+				}
 				row.PlaceServer = row.PlaceTone == "server"
 				if !person.MacOn && !row.PlaceServer {
 					row.StatusLabel = crewMacOffStatusLabel(person.MachineKind, person.MachineName)
@@ -483,6 +491,12 @@ func crewMacPlaceLabelFor(on, yours bool, kind, name string) (string, string) {
 		return "On their Mac", "ok"
 	}
 	return "Mac off", ""
+}
+
+// setMachine says the agent runs on an SSH machine its person's Mac is connected to, reached only while that Mac is on.
+func (a *crewTeamAgent) setMachine(name string, macOn bool) {
+	a.MachineKind, a.MachineName = "linux", name
+	a.PlaceLabel, a.PlaceTone = crewMacPlaceLabelFor(macOn, false, "linux", name)
 }
 
 func crewMacOffStatusLabel(kind, name string) string {
