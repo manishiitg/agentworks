@@ -8,6 +8,7 @@ import path from 'node:path'
 import { _electron, chromium } from 'playwright'
 import { checks, Skip, until } from './checks.mjs'
 import { MODEL, startFakeAI } from './fake-ai.mjs'
+import { sharing } from './sharing.mjs'
 
 const arg = name => process.argv[process.argv.indexOf(`--${name}`) + 1]
 const exe = path.resolve(arg('exe'))
@@ -48,17 +49,18 @@ const record = (place, check, state, reason = '') => {
   log(`[${state}] ${place}: ${check}${reason ? ` (${reason})` : ''}`)
 }
 
-/** A request from the app's own window, with its own sign-in. */
-const api = (method, route, body) => page.evaluate(async ({ method, route, body }) => {
+/** A request from a window (the app's, or a person's website), with its own sign-in. */
+const requester = window_ => (method, route, body) => window_().evaluate(async ({ method, route, body }) => {
   const base = window.electronAPI?.getDesktopApiBaseUrl?.() || ''
   const reply = await fetch(base + route, {
     method, headers: { Authorization: `Bearer ${localStorage.getItem('auth_token') || ''}`, 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   })
   const text = await reply.text()
-  if (!reply.ok) throw new Error(`${method} ${route}: ${reply.status} ${text.slice(0, 200)}`)
+  if (!reply.ok) throw new Error(`${method} ${route}: ${reply.status} ${text.slice(0, 300)}`)
   return text ? JSON.parse(text) : null
 }, { method, route, body })
+const api = requester(() => page)
 machine.api = (method, route, body) => api(method, `/api/connections/${machine.connection}${route}`, body)
 computer.api = api
 online.api = (method, route, body) => api(method, `/api/connections/${online.server}${route}`, body)
@@ -119,9 +121,23 @@ async function startTeam() {
   const { connections } = await api('GET', '/api/desktop-connections')
   online.server = connections.find(item => item.kind !== 'ssh' && item.server === company.server).id
   const { binding } = await api('GET', `/api/crew-sync/${computer.project}`)
-  online.team = binding.peer_project_id
+  for (const place of places) place.team = binding.peer_project_id
   await shot('team-on')
   log('[setup] the Team is on')
+}
+
+/** Ben signs in on the website and accepts the invitation. */
+let ben
+async function joinAsBen() {
+  ben = await browserFor('ben')
+  await ben.goto(company.server)
+  await signIn(ben)
+  await ben.waitForFunction(() => localStorage.getItem('auth_token'))
+  await requester(() => ben)('POST', `/api/crew-teams/${online.team}/invite`, { accept: true })
+  await ben.reload()
+  await ben.waitForTimeout(5000)
+  await ben.screenshot({ path: path.join(out, 'screenshots', 'ben-joined.png') })
+  log('[setup] Ben joined the Team')
 }
 
 async function connectMachine() {
@@ -189,6 +205,7 @@ async function setUp() {
   await page.getByTestId('agent-new').filter({ visible: true }).first().waitFor()
   await shot('first-chat')
   await startTeam()
+  await joinAsBen()
   await connectMachine()
   await addAccount(machine)
   await addAccount(online)
@@ -199,13 +216,10 @@ async function setUp() {
 }
 
 /** The online project's folder is the server's choice, so its file is made when its first chat is. */
-async function prepareOnline(conversationKey) {
+function prepareOnline() {
   if (online.folder) return
-  const id = conversationKey.split(':chat:')[0]
-  log(`[setup] online project ${id}; ${JSON.stringify(await online.api('GET', '/api/agent-profiles/work/projects'))}`)
-  log(online.run('cd ~/app/docs && find . -maxdepth 6 -not -path "*/node_modules*" | head -120'))
-  online.folder = path.dirname(online.run(`grep -rl --include=product.json "${id}" ~/app/docs | head -1`).trim())
-  log(`[setup] online folder ${online.folder}`)
+  online.folder = online.run('find ~/app/docs -type d -name "place-test-online-*" | head -1').trim()
+  if (!online.folder) throw new Error('The online project has no folder on the server')
   online.run(`echo "This file is only here." > ${online.folder}/only-on-online.txt`)
 }
 
@@ -250,13 +264,13 @@ try {
   record('all', 'The app starts and the machine connects', 'pass')
 } catch (error) {
   await shot('FAILED-setup')
-  await anna?.screenshot({ path: path.join(out, 'screenshots', 'FAILED-setup-browser.png') }).catch(() => {})
+  for (const tab of [anna, ben]) await tab?.screenshot({ path: path.join(out, 'screenshots', `FAILED-setup-${tab.person}.png`) }).catch(() => {})
   log(String(error?.stack || error))
   record('all', 'The app starts and the machine connects', 'fail', firstLine(error))
 }
 if (results.some(row => row.place === 'all' && row.state === 'pass')) {
-  const context = { page, places, shot, log, projectId: computer.project, useTestAI, prepareOnline }
-  for (const [index, check] of checks.entries()) {
+  const context = { page, places, shot, log, projectId: computer.project, useTestAI, prepareOnline, anna: { api: online.api }, ben: { api: requester(() => ben) } }
+  for (const [index, check] of [...checks, ...sharing].entries()) {
     for (const place of places) {
       const name = `${String(index + 1).padStart(2, '0')}-${place.id}`
       try {
