@@ -133,10 +133,10 @@ func TestCompanyVaultRefusesPersonalSlack(t *testing.T) {
 	g := mcpserver.New(st, nil, map[string]*upstream.Client{}, nil, upstream.DialOptions{AllowPrivate: true})
 	g.SetSharedOAuth(func(context.Context, string, string, string) (string, error) { return "", nil })
 	a := &Admin{Store: st, Gateway: g, Catalog: cat, WorkspaceID: "w"}
-	if _, err := a.AddConnectorFromCatalog(context.Background(), "Slack", "Team Slack", ""); err == nil || !strings.Contains(err.Error(), "own vault") {
+	if _, err := a.AddConnectorFromCatalog(context.Background(), "Slack", "Team Slack", ""); err == nil || !strings.Contains(err.Error(), "personal account") {
 		t.Fatalf("company Vault accepted Slack: %v", err)
 	}
-	if _, err := a.AddConnectorCustom(context.Background(), "myslack", "My Slack", "", "https://mcp.slack.com/mcp"); err == nil || !strings.Contains(err.Error(), "own vault") {
+	if _, err := a.AddConnectorCustom(context.Background(), "myslack", "My Slack", "", "https://mcp.slack.com/mcp"); err == nil || !strings.Contains(err.Error(), "personal account") {
 		t.Fatalf("company Vault accepted Slack by URL: %v", err)
 	}
 }
