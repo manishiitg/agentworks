@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { expect, it } from 'vitest'
-import { registerRemoteProject, registerRemoteSession, remoteRequestConnection, remoteSessionConnection, setRemoteOpenProjectLookup, setRemoteSessionProjectLookup } from './remoteSessions'
+import { registerRemoteProject, registerRemoteSession, remoteRequestConnection, remoteSessionConnection, setRemoteActivePaneProject, setRemoteOpenProjectLookup, setRemoteSessionProjectLookup } from './remoteSessions'
 
 // A server project opened in place (#3383) sends only its own requests to its server; everything that does not name
 // it, its chats or (while it is open) its folders stays on this Mac. A Mac copy can share the folder name.
@@ -54,6 +54,12 @@ it('routes only requests that name a server project, its chats or its open folde
   expect(route({ url: '/api/documents', params: { folder: 'Crew/other' } })).toBeUndefined()
   // Once a Mac project is open, the same-named Mac folder is read here again.
   open = 'mac-crew'
+  expect(route({ url: `/api/documents/${encodeURIComponent('Crew/shared-name/product.json')}` })).toBeUndefined()
+  // #6730: when an online chat tab is selected inside a Mac project, the right pane shows its remote project
+  // and folder reads for that remote project route to its server until switching back to a Mac chat.
+  setRemoteActivePaneProject('remote-crew')
+  expect(route({ url: `/api/documents/${encodeURIComponent('Crew/shared-name/product.json')}` })).toBe('srv')
+  setRemoteActivePaneProject(undefined)
   expect(route({ url: `/api/documents/${encodeURIComponent('Crew/shared-name/product.json')}` })).toBeUndefined()
 })
 

@@ -17,9 +17,9 @@ export type CrewMenuItem = {
 }
 
 /** One inventory for the Crew menu and panel search. All old feature gates apply. */
-export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, projectId, isSSHProject: isSSHProjectOverride }: {
+export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, projectId, isSSHProject: isSSHProjectOverride, hideMacOnly = false }: {
   panels: ProductPanel<WorkWorkspaceView>[]; allowedProducts?: string[] | null; enabledPanels?: Set<string>
-  canShare?: boolean; projectId?: string; isSSHProject?: boolean
+  canShare?: boolean; projectId?: string; isSSHProject?: boolean; hideMacOnly?: boolean
 }): CrewMenuItem[] {
   const has = (view: WorkWorkspaceView) => panels.some(item => item.id === view)
   const bots = !enabledPanels || enabledPanels.has('bots')
@@ -59,10 +59,10 @@ export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, p
       if (item.id === 'mcp:folders' && isLocalDeployment()) continue
       add('mcp', 'Integrations', item.id === 'mcp:folders' ? 'Folders' : item.label, item.icon, item.id.slice(4), item.subgroup)
     }
-    if (!isSSHProject && (hasDesktopConnections() || isLocalDeployment())) add('mcp', 'Integrations', `Folders on ${desktopLabels().thisComputer}`, Folder, 'mac-folders')
+    if (!isSSHProject && !hideMacOnly && (hasDesktopConnections() || isLocalDeployment())) add('mcp', 'Integrations', `Folders on ${desktopLabels().thisComputer}`, Folder, 'mac-folders')
     add('mcp', 'Integrations', 'Linked projects', Link2, 'linked-projects')
     if (isWorkIntegrationTabEnabled('secrets', enabledPanels)) add('mcp', 'Integrations', 'GitHub', Github, 'github')
-    if (isLocalDeployment() && !isSSHProject) add('mcp', 'Integrations', 'Computer use', MonitorCog, 'computer-use')
+    if (isLocalDeployment() && !isSSHProject && !hideMacOnly) add('mcp', 'Integrations', 'Computer use', MonitorCog, 'computer-use')
     if (!enabledPanels || enabledPanels.has('bots')) add('mcp', 'Integrations', 'Slack', MessageSquareText, 'slack-account')
   }
   add('identity', 'Setup', 'Instructions & identity', Settings, 'general')

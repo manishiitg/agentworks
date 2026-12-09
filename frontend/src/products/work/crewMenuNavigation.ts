@@ -23,6 +23,7 @@ export function findAdmittedCrewMenuItem(
     projectId?: string
     userId?: string
     serverId?: string
+    hideMacOnly?: boolean
   },
 ): CrewMenuItem | null {
   if (!isSameRightPanelScope(options.userId, options.serverId)) return null
@@ -32,6 +33,7 @@ export function findAdmittedCrewMenuItem(
     allowedProducts: current?.allowed_products,
     enabledPanels: options.enabledPanels,
     projectId: options.projectId,
+    hideMacOnly: options.hideMacOnly,
   })
   return admitted.find(candidate => candidate.id === itemId) ?? null
 }
