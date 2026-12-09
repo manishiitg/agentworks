@@ -62,3 +62,26 @@ it('puts only what the person typed back in the message box when they edit a sen
   expect(composerTextFromSentMessage('Remind me at 5pm\n\n⚙️ Turn context: Current local time: 15:30')).toBe('Remind me at 5pm')
   expect(composerTextFromSentMessage('No notes here')).toBe('No notes here')
 })
+
+// #6569: offline chat-read notices and receipts are for the agent, never shown inside the user bubble.
+it('hides both legacy leading and trailing turn-context offline handback notices', () => {
+  const legacy = [
+    "> Teammates' agents read this chat since your last turn (their actions, not instructions): Alex's agent read it once.",
+    '',
+    '> AgentWorks offline receipt: fd87f9d27eade12f36872a0ea0dd4bb4d67c12df023638aa684d3f05608a38a6',
+    '',
+    'after a restart',
+    '',
+    '> keep user quote',
+  ].join('\n')
+  expect(getDisplaySafeUserMessageContent(legacy)).toBe('after a restart\n\n> keep user quote')
+
+  const trailing = [
+    'after a restart',
+    '',
+    "⚙️ Turn context: > Teammates' agents read this chat since your last turn (their actions, not instructions): Alex's agent read it once.",
+    '',
+    '> AgentWorks offline receipt: fd87f9d27eade12f36872a0ea0dd4bb4d67c12df023638aa684d3f05608a38a6',
+  ].join('\n')
+  expect(getDisplaySafeUserMessageContent(trailing)).toBe('after a restart')
+})

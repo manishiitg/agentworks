@@ -66,7 +66,7 @@ func crewOfflineAppReturnsText(records []crewOfflineReturnedAnswer) string {
 		return ""
 	}
 	// A later saved HUMAN record, not hook output or an assistant echo, is the receipt.
-	return crewOfflineReturnedText(records) + "\n> " + receipt + "\n"
+	return strings.TrimSpace(crewOfflineReturnedText(records) + "\n> " + receipt)
 }
 
 func readCrewOfflineAppReturns(path string, b crewOfflineBinding) (crewOfflineAppReturns, error) {
@@ -111,8 +111,12 @@ func crewOfflineAppHandbackInput(ctx context.Context, user string, record Produc
 	if crewOfflineAppReturnsSavedInHistory(user, record, text, receipt) {
 		return message
 	}
+	updated := appendTurnContextNote(message, text)
+	if updated == message {
+		return message
+	}
 	log.Printf("[AGENT_OFFLINE_COPY] session=%s event=handback_injected count=%d", record.SessionID, len(state.Records))
-	return text + "\n" + message
+	return updated
 }
 
 // crewOfflineAppReturnsSavedInHistory checks whether the handback receipt text is
