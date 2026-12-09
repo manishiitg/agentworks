@@ -54,9 +54,13 @@ const (
 	// to a brief grace window so fast small chats still finish inline while large cold chats
 	// warm asynchronously without racing proxy timeouts (#5692, #5705).
 	crewTeamSearchColdWait = 600 * time.Millisecond
+	// Server-fallback chats are read directly from persisted conversation JSON without a
+	// background warmer, so they use their own bounded budget instead of the 600ms synced-chat
+	// grace window (and never report WarmingAgents++ when skipped).
+	crewTeamSearchServerFallbackWait = 4 * time.Second
 
-	crewTeamSearchAllProjectID    = "all"
-	crewTeamSearchAllMaxBytes     = 24 * 1024
+	crewTeamSearchAllProjectID  = "all"
+	crewTeamSearchAllMaxBytes   = 24 * 1024
 	crewTeamSearchAllMaxChats   = 5
 	crewTeamSearchAllMaxDigests = 6
 	crewTeamSearchAllMaxLive    = 8
@@ -428,20 +432,20 @@ func buildServerChatHistoryTimes(history []llmtypes.MessageContent, uiEvents []c
 }
 
 // readServerChatJSONForTeamSearch reads the persisted server conversation JSON (with timestamps
-// and ui_events intact) from continuity archive, live path, or workspace path.
+// and ui_events intact) from continuity archive, direct workspace/disk lookup, or live path.
 func (api *StreamingAPI) readServerChatJSONForTeamSearch(userID, sessionID, workspacePath string) ([]byte, bool) {
 	if remembered, ok := continuityArchives.Load(sessionID); ok {
 		if data, exists, err := readChatHistoryConversationDataFromPath(remembered.(string)); err == nil && exists && len(data) > 0 {
 			return data, true
 		}
 	}
+	if raw, err := ReadChatHistoryConversation(userID, sessionID, workspacePath); err == nil && len(raw) > 0 {
+		return raw, true
+	}
 	if path, ok, err := api.liveConversationPath(userID, sessionID, workspacePath); err == nil && ok && strings.TrimSpace(path) != "" {
 		if data, exists, readErr := readChatHistoryConversationDataFromPath(path); readErr == nil && exists && len(data) > 0 {
 			return data, true
 		}
-	}
-	if raw, err := ReadChatHistoryConversation(userID, sessionID, workspacePath); err == nil && len(raw) > 0 {
-		return raw, true
 	}
 	return nil, false
 }
@@ -449,6 +453,10 @@ func (api *StreamingAPI) readServerChatJSONForTeamSearch(userID, sessionID, work
 // loadServerHistoryForTeamSearch reads an online-project agent's server-side chat history
 // when no Mac-synced copy exists in crewOfflineDirectory.
 func (api *StreamingAPI) loadServerHistoryForTeamSearch(ctx context.Context, a crewTeamRegisteredAgent) (crewTeamChatLines, error) {
+	return api.loadServerHistoryForTeamSearchWithDocs(ctx, a, nil)
+}
+
+func (api *StreamingAPI) loadServerHistoryForTeamSearchWithDocs(ctx context.Context, a crewTeamRegisteredAgent, regDocs map[string]*productConversationRegistryDocument) (crewTeamChatLines, error) {
 	if api == nil || strings.TrimSpace(a.ChatKey) == "" {
 		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
 	}
@@ -459,9 +467,24 @@ func (api *StreamingAPI) loadServerHistoryForTeamSearch(ctx context.Context, a c
 	if registryOwner == "" {
 		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
 	}
-	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(registryOwner))
-	if err != nil {
-		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
+	var doc productConversationRegistryDocument
+	if cached, seen := regDocs[registryOwner]; seen {
+		if cached == nil {
+			return crewTeamChatLines{}, errCrewTeamNoSyncedChat
+		}
+		doc = *cached
+	} else {
+		loaded, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(registryOwner))
+		if err != nil {
+			if regDocs != nil {
+				regDocs[registryOwner] = nil
+			}
+			return crewTeamChatLines{}, errCrewTeamNoSyncedChat
+		}
+		doc = loaded
+		if regDocs != nil {
+			regDocs[registryOwner] = &loaded
+		}
 	}
 	key := productConversationRegistryEntryKey(crewProfileID, a.ChatKey)
 	record, ok := doc.Entries[key]
@@ -489,6 +512,7 @@ func (api *StreamingAPI) loadServerHistoryForTeamSearch(ctx context.Context, a c
 		}
 	}
 	if len(history) == 0 {
+		var err error
 		history, err = api.chatHistoryForRead(registryOwner, record.SessionID)
 		if err != nil && strings.TrimSpace(record.WorkspacePath) != "" {
 			if saved, found, readErr := readRestoredChatHistoryPersistTargetForSession(registryOwner, record.SessionID, record.WorkspacePath); readErr == nil && found {
@@ -1128,15 +1152,22 @@ func (api *StreamingAPI) crewTeamSearchCollectAgents(
 		}
 	}
 
-	// Pass 2: collect any pending cold/server chats that finish within the brief grace window.
+	// Pass 2: collect any pending cold/server chats that finish within their budget.
+	serverFallbackDeadline := time.Now().Add(crewTeamSearchServerFallbackWait)
+	var serverRegDocs map[string]*productConversationRegistryDocument
 	for _, target := range pending {
 		if target.serverFallback {
-			if time.Now().After(loadDeadline) {
-				reply.Visibility.WarmingAgents++
+			if ctx.Err() != nil {
+				return liveRows, allChatHits, totalChatMatches
+			}
+			if time.Now().After(serverFallbackDeadline) {
 				reply.Truncated = true
 				continue
 			}
-			chat, err := api.loadServerHistoryForTeamSearch(ctx, target.reg)
+			if serverRegDocs == nil {
+				serverRegDocs = make(map[string]*productConversationRegistryDocument, 2)
+			}
+			chat, err := api.loadServerHistoryForTeamSearchWithDocs(ctx, target.reg, serverRegDocs)
 			if err != nil {
 				if errors.Is(err, errCrewTeamNoSyncedChat) {
 					reply.Visibility.UnsyncedAgents++
