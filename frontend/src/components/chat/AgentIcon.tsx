@@ -27,9 +27,24 @@ export function AgentSetupMark({ setup, chosen, className = 'inline-flex' }: { s
 
 /** Where an agent runs, from the server's row (owner, 15 Nov): a cloud for an agent on the server; nothing on a Mac.
  * The left menu and the chat header use this one mark. */
-export function AgentPlaceMark({ place }: { place?: 'mac' | 'server' }) {
-  if (place !== 'server') return null
-  return <span title="Runs on the server, always available" aria-label="Runs on the server, always available" role="img" className="shrink-0"><Cloud aria-hidden="true" className="h-3 w-3 text-sky-500" /></span>
+export function AgentPlaceMark({ place, label }: { place?: 'mac' | 'server' | 'ssh'; label?: string }) {
+  if (place === 'server') {
+    return <span title="Runs on the server, always available" aria-label="Runs on the server, always available" role="img" className="shrink-0"><Cloud aria-hidden="true" className="h-3 w-3 text-sky-500" /></span>
+  }
+  if (place === 'ssh') {
+    const machine = label?.trim() || 'SSH machine'
+    return (
+      <span
+        title={`Runs on ${machine}`}
+        aria-label={`Runs on ${machine}`}
+        className="inline-flex max-w-20 shrink-0 items-center gap-0.5 rounded bg-muted px-1 py-0.5 text-[10px] font-normal leading-none text-muted-foreground"
+      >
+        <span aria-hidden="true">⌂</span>
+        {label?.trim() && <span className="truncate">{label.trim()}</span>}
+      </span>
+    )
+  }
+  return null
 }
 
 /** The dot by a teammate's name (owner, 6 Nov): green with their Mac on, blue with it off while their shared agents

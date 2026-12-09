@@ -1,0 +1,89 @@
+// @vitest-environment happy-dom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import api from '../../services/api'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { remoteProjectConnection, remoteSessionConnection, unregisterRemoteProject } from '../../utils/remoteSessions'
+import { sshAgentSideChats, sshConnectionUnavailableReason } from './sshChatPlaces'
+
+describe('sshChatPlaces (#6730)', () => {
+  const runtimeWindow = window as Window & {
+    __APP_RUNTIME_CONFIG__?: { deploymentMode?: string }
+    electronAPI?: { getDesktopConnection?: () => string }
+  }
+  const prevConfig = runtimeWindow.__APP_RUNTIME_CONFIG__
+  const prevElectron = runtimeWindow.electronAPI
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    runtimeWindow.__APP_RUNTIME_CONFIG__ = prevConfig
+    runtimeWindow.electronAPI = prevElectron
+    unregisterRemoteProject('ssh-proj-1')
+  })
+
+  it('registers remote project + session for linked SSH chats and marks kind=ssh', async () => {
+    runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'local' }
+    runtimeWindow.electronAPI = { getDesktopConnection: () => 'local' }
+    useConnectedWorkStore.setState({
+      connections: [
+        { id: 'local', name: 'Local', server: '' },
+        { id: 'ssh-box', name: 'gpu-1', server: '', kind: 'ssh', ssh_state: 'online' },
+      ],
+    })
+    vi.spyOn(api, 'get').mockResolvedValueOnce({
+      data: {
+        project_id: 'mac-proj',
+        workspace_path: 'Crew/mac-proj',
+        can_edit: true,
+        linked_projects: [
+          {
+            id: 'ssh-proj-1',
+            name: 'gpu-app',
+            workspace_path: 'Crew/gpu-app',
+            owner: 'me',
+            access: 'owner',
+            connection_id: 'ssh-box',
+            machine_name: 'gpu-1',
+            remote_workspace_path: 'Crew/gpu-app',
+          },
+        ],
+        available_projects: [],
+      },
+    } as never)
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: async () => [
+        {
+          session_id: 'ssh-sess-1',
+          conversation_key: 'ssh-proj-1:chat:train',
+          name: 'Training run',
+          can_write: true,
+        },
+      ],
+    } as Response)
+
+    const rows = await sshAgentSideChats('work', 'mac-proj', 'local')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].online_project).toEqual({
+      id: 'ssh-proj-1',
+      name: 'gpu-app',
+      connection: 'ssh-box',
+      kind: 'ssh',
+      machineName: 'gpu-1',
+    })
+    expect(remoteProjectConnection('ssh-proj-1')).toBe('ssh-box')
+    expect(remoteSessionConnection('ssh-sess-1')).toBe('ssh-box')
+  })
+
+  it('uses desktop-connections tunnel state for SSH unreachable reason instead of 502 text', () => {
+    useConnectedWorkStore.setState({
+      connections: [
+        { id: 'local', name: 'Local', server: '' },
+        { id: 'ssh-1', name: 'dev-box', server: '', kind: 'ssh', ssh_state: 'offline', ssh_error: 'SSH key permission denied' },
+        { id: 'ssh-2', name: 'gpu-2', server: '', kind: 'ssh', ssh_state: 'reconnecting' },
+      ],
+    })
+    expect(sshConnectionUnavailableReason('ssh-1')).toBe('SSH key permission denied')
+    expect(sshConnectionUnavailableReason('ssh-2')).toBe('Reconnecting to gpu-2…')
+    expect(sshConnectionUnavailableReason('missing')).toBe('This SSH machine is no longer connected.')
+  })
+})

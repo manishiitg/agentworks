@@ -1,21 +1,52 @@
 import { useState } from 'react'
 import { ChevronDown, Cloud } from 'lucide-react'
 import type { ChatTab } from '../../stores/useChatStore'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { HeaderAgentSharing } from './ShareCrew'
 import { teamAgentFor, type TeamTabState } from './teamApi'
 
 /**
- * The header line of the person's own agent in an online project (#4121, #6730):
- * shows where it runs ('☁ Online · <project> · Runs with your Mac closed') and
- * its Sharing card. The right pane follows this chat's online project directly,
- * so Open ↗ to the online project is no longer needed here.
+ * The header line of the person's own agent running in another place (#4121, #6730):
+ * - Online: '☁ Online · <project> · Runs with your Mac closed' (+ Continue on this Mac + Share).
+ * - SSH machine: '⌂ <machine> · <project>' (Team is off on SSH #6360, so no Share button).
+ * The right pane follows this chat's remote project directly, so Open ↗ is not needed here.
  */
 export function OnlineAgentLine({ tab, name, team }: { tab: ChatTab; name: string; team: TeamTabState }) {
   const online = tab.metadata?.agentProfileOnlineProject
   const key = tab.metadata?.agentProfileConversationKey
   const projectId = tab.metadata?.agentProfileProjectId
   const [open, setOpen] = useState(false)
+  const sshConn = useConnectedWorkStore(state =>
+    online?.kind === 'ssh' ? state.connections.find(item => item.id === online.connection && item.kind === 'ssh') : undefined,
+  )
   if (!online) return null
+
+  if (online.kind === 'ssh') {
+    const machine = online.machineName || sshConn?.name || online.connection
+    const placeText = online.name && online.name !== machine ? `${machine} · ${online.name}` : machine
+    const offline = sshConn?.ssh_state === 'offline' || sshConn?.ssh_state === 'reconnecting' || sshConn?.ssh_state === 'connecting'
+    return <div className="flex min-w-0 flex-1 items-center gap-2 text-sm" data-chat-place="ssh">
+      <span className="min-w-0 truncate font-medium">{name}</span>
+      <span
+        className={`inline-flex min-w-0 shrink items-center gap-1 rounded-full px-2 py-0.5 text-[11px] ${offline ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200' : 'bg-muted text-muted-foreground'}`}
+        title={`Runs on ${placeText}`}
+      >
+        <span aria-hidden="true">⌂</span>
+        <span className="truncate">{placeText}</span>
+        {offline && <span className="shrink-0">· {sshConn?.ssh_state === 'offline' ? 'Offline' : 'Connecting…'}</span>}
+      </span>
+      {offline && (
+        <button
+          type="button"
+          onClick={() => { void useConnectedWorkStore.getState().refresh(true) }}
+          className="shrink-0 rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted"
+        >
+          Try again
+        </button>
+      )}
+    </div>
+  }
+
   const row = teamAgentFor(team.view?.agents, key)
   const word = !row?.in_team ? 'Only me' : row.audience === 'chosen' ? 'Chosen people' : 'Whole Team'
   return <div className="flex min-w-0 flex-1 items-center gap-2 text-sm" data-chat-place="online">

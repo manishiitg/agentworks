@@ -264,8 +264,14 @@ export interface AgentProfileEffectiveChatModel extends AgentProfileChatModel {
   error?: string
 }
 
-/** An online project an agent tab runs in: its ID, name and the saved connection its chats go through. */
-export type OnlineProjectRef = { id: string; name: string; connection: string }
+/** A remote project an agent tab runs in (online server or SSH machine): its ID, name, connection, and kind (#4121, #6730). */
+export type OnlineProjectRef = {
+  id: string
+  name: string
+  connection: string
+  kind?: 'online' | 'ssh'
+  machineName?: string
+}
 
 /** An open side tab of a Code or Crew project (generated wire SidebarAgent plus client-only online_project overlay). */
 export type AgentProfileSideChat = SidebarAgent & {

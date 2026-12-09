@@ -95,6 +95,8 @@ import { ChatEmptyState, startInChat, useChatShareLines } from './ChatEmptyState
 import { changeChatContext, chatSendMessageEvent } from './ChatContextItems'
 import { ProjectWelcome, useProjectWelcome } from './ProjectWelcome'
 import { onlineAgentSideChats, teamSideChats } from './teamApi'
+import { sshAgentSideChats, sshConnectionUnavailableReason } from './sshChatPlaces'
+import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 import { reportClientEvent } from '../../services/clientEvents'
 import { useTeammateChatIdentity } from './TeammateChatIdentity'
 import { TeamAgentAsk } from './TeamAgentAsk'
@@ -685,6 +687,7 @@ const workAgentLists = new Map<string, { listed: AgentProfileSideChat[] }>()
 const lastTeammateAgents = new Map<string, AgentProfileSideChat[]>()
 /** The last good list of the person's own online agents per Mac project, kept through a failed read (#4121). */
 const lastOnlineAgents = new Map<string, AgentProfileSideChat[]>()
+const lastSSHAgents = new Map<string, AgentProfileSideChat[]>()
 let workAgentCachesIdentity = captureChatIdentity()
 
 function ensureCurrentWorkAgentCaches(): void {
@@ -694,6 +697,7 @@ function ensureCurrentWorkAgentCaches(): void {
     workAgentLists.clear()
     lastTeammateAgents.clear()
     lastOnlineAgents.clear()
+    lastSSHAgents.clear()
   }
 }
 
@@ -943,13 +947,23 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
         // website (they are read from the server; only their owner types).
         // The person's own agents in online projects the Team uses are real tabs here too, running on the server (#4121);
         // they open from the right side (Team panel, Team › Always-on agents), not the left menu (owner, 9 Dec).
-        const [rows, teammates, online] = await Promise.all([listProjectSideChats(profileId, projectId, true, force), teamSideChats(profileId, projectId).catch(() => undefined), onlineAgentSideChats(profileId, projectId).catch(() => undefined)])
+        const [rows, teammates, online, sshChats] = await Promise.all([
+          listProjectSideChats(profileId, projectId, true, force),
+          teamSideChats(profileId, projectId).catch(() => undefined),
+          onlineAgentSideChats(profileId, projectId).catch(() => undefined),
+          sshAgentSideChats(profileId, projectId).catch(() => undefined),
+        ])
         if (cancelled || !isChatIdentityCurrent(identity)) return
         ensureCurrentWorkAgentCaches()
         const scopeKey = workAgentScopeKey(profileId, projectId)
         if (teammates) setBoundedMap(lastTeammateAgents, scopeKey, teammates)
         if (online) setBoundedMap(lastOnlineAgents, scopeKey, online)
-        rows.push(...(teammates ?? lastTeammateAgents.get(scopeKey) ?? []), ...(online ?? lastOnlineAgents.get(scopeKey) ?? []))
+        if (sshChats) setBoundedMap(lastSSHAgents, scopeKey, sshChats)
+        rows.push(
+          ...(teammates ?? lastTeammateAgents.get(scopeKey) ?? []),
+          ...(online ?? lastOnlineAgents.get(scopeKey) ?? []),
+          ...(sshChats ?? lastSSHAgents.get(scopeKey) ?? []),
+        )
         if (cancelled || !isChatIdentityCurrent(identity)) return
         // Main is one of the server's agent rows, listed like every other (PLAT-746-885): a browser tab whose
         // main-chat mark was lost no longer hides it.
@@ -965,6 +979,9 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
             if (existing.metadata?.agentProfileChatLocation !== location) state.setTabMetadata(existing.tabId, { agentProfileChatLocation: location })
             retireWorkActivityCopies(existing.tabId)
             if (existing.metadata?.agentProfileTabOwnerID !== chat.tab_owner_id || existing.metadata?.agentProfileTabOwnerName !== chat.tab_owner_name || existing.metadata?.agentProfileTabCanWrite !== chat.can_write) state.setTabMetadata(existing.tabId, { agentProfileTabOwnerID: chat.tab_owner_id, agentProfileTabOwnerName: chat.tab_owner_name, agentProfileTabCanWrite: chat.can_write })
+            if (JSON.stringify(existing.metadata?.agentProfileOnlineProject ?? null) !== JSON.stringify(chat.online_project ?? null)) {
+              state.setTabMetadata(existing.tabId, { agentProfileOnlineProject: chat.online_project })
+            }
             // A tab this browser kept from before the project's product changed still names the old one, which hides it
             // from this strip; the server's list decides which project and product the chat is in.
             if (existing.metadata?.agentProfileConversationKey !== chat.conversation_key || !!existing.metadata?.agentProfileIsDefaultAgent !== (chat.is_default_agent === true) || existing.metadata?.agentProfileId !== profileId || existing.metadata?.agentProfileProjectId !== projectId) state.setTabMetadata(existing.tabId, { agentProfileTabOwnerID: chat.tab_owner_id,
@@ -1076,6 +1093,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     }
     window.addEventListener('agentworks:open-team-agent', onTeamAgent)
     window.addEventListener('crew-agents-refresh', onAgentsRefresh)
+    window.addEventListener(LINKED_PROJECTS_CHANGED_EVENT, onAgentsRefresh)
     const unliveGroups = liveFeed.subscribe(['agent_groups'], null, () => { void sync(true) }, projectId)
     syncRef.current = () => sync(true)
     void sync()
@@ -1102,6 +1120,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       unliveGroups()
       window.removeEventListener('agentworks:open-team-agent', onTeamAgent)
       window.removeEventListener('crew-agents-refresh', onAgentsRefresh)
+      window.removeEventListener(LINKED_PROJECTS_CHANGED_EVENT, onAgentsRefresh)
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('popstate', onHistory)
     }
@@ -1669,6 +1688,13 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   // Right side follows the selected chat's place (#6730): when an online agent tab is active,
   // load its online project session and route folder-based right-pane requests to that server.
   const activeOnlineProject = useChatStore(state => tabId ? state.chatTabs[tabId]?.metadata?.agentProfileOnlineProject : undefined)
+  const activePlaceKind: 'mac' | 'online' | 'ssh' = activeOnlineProject ? (activeOnlineProject.kind === 'ssh' ? 'ssh' : 'online') : 'mac'
+  const activeSSHConnection = useConnectedWorkStore(state =>
+    activeOnlineProject?.kind === 'ssh' ? state.connections.find(item => item.id === activeOnlineProject.connection && item.kind === 'ssh') : undefined,
+  )
+  const activeSSHOfflineReason = activeOnlineProject?.kind === 'ssh' && activeSSHConnection?.ssh_state === 'offline'
+    ? sshConnectionUnavailableReason(activeOnlineProject.connection)
+    : undefined
   const activeOnlineKey = activeOnlineProject ? `${activeOnlineProject.connection}:${activeOnlineProject.id}` : ''
   const [remotePaneSessions, setRemotePaneSessions] = useState<Record<string, WorkSession>>({})
   const [remotePaneErrors, setRemotePaneErrors] = useState<Record<string, string>>({})
@@ -1682,6 +1708,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   useEffect(() => {
     if (!activeOnlineProject) return
     let cancelled = false
+    const place = activeOnlineProject.kind === 'ssh' ? 'ssh' : 'online'
     registerRemoteProject(activeOnlineProject.id, activeOnlineProject.connection)
     setRemotePaneErrors(current => {
       if (!(activeOnlineKey in current)) return current
@@ -1693,32 +1720,33 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       .then(remote => {
         if (cancelled) return
         if (!remote) {
-          const reason = 'project_not_found'
-          console.warn('[CREW_PLACE]', { event: 'place_load_failed', project: selected?.id || '', tab: tabId || '', place: 'online', target_project: activeOnlineProject.id, connection: activeOnlineProject.connection, reason })
-          setRemotePaneErrors(current => ({ ...current, [activeOnlineKey]: `Could not reach ${activeOnlineProject.name}.` }))
+          const tunnelReason = place === 'ssh' ? sshConnectionUnavailableReason(activeOnlineProject.connection) : undefined
+          const reason = tunnelReason || 'project_not_found'
+          console.warn('[CREW_PLACE]', { event: 'place_load_failed', project: selected?.id || '', tab: tabId || '', place, target_project: activeOnlineProject.id, connection: activeOnlineProject.connection, reason })
+          setRemotePaneErrors(current => ({ ...current, [activeOnlineKey]: tunnelReason || `Could not reach ${activeOnlineProject.name}.` }))
           return
         }
         setRemotePaneSessions(current => ({ ...current, [activeOnlineKey]: remote }))
       })
       .catch(cause => {
         if (cancelled) return
-        const reason = cause instanceof Error ? cause.message : 'unreachable'
-        console.warn('[CREW_PLACE]', { event: 'place_load_failed', project: selected?.id || '', tab: tabId || '', place: 'online', target_project: activeOnlineProject.id, connection: activeOnlineProject.connection, reason })
-        setRemotePaneErrors(current => ({ ...current, [activeOnlineKey]: reason || `Could not reach ${activeOnlineProject.name}.` }))
+        const tunnelReason = place === 'ssh' ? sshConnectionUnavailableReason(activeOnlineProject.connection) : undefined
+        const reason = tunnelReason || (cause instanceof Error ? cause.message : 'unreachable')
+        console.warn('[CREW_PLACE]', { event: 'place_load_failed', project: selected?.id || '', tab: tabId || '', place, target_project: activeOnlineProject.id, connection: activeOnlineProject.connection, reason })
+        setRemotePaneErrors(current => ({ ...current, [activeOnlineKey]: tunnelReason || reason || `Could not reach ${activeOnlineProject.name}.` }))
       })
     return () => { cancelled = true }
-  }, [activeOnlineKey, activeOnlineProject?.id, activeOnlineProject?.connection, activeOnlineProject?.name, product, remotePaneRetry, selected?.id, tabId])
+  }, [activeOnlineKey, activeOnlineProject?.id, activeOnlineProject?.connection, activeOnlineProject?.name, activeOnlineProject?.kind, product, remotePaneRetry, selected?.id, tabId])
   const lastPlaceLogRef = useRef('')
   useEffect(() => {
     if (!selected?.id || !tabId) return
-    const place = activeOnlineProject ? 'online' : 'mac'
     const targetProject = activeOnlineProject?.id || selected.id
     const connection = activeOnlineProject?.connection || ''
-    const key = `${selected.id}|${tabId}|${place}|${targetProject}|${connection}`
+    const key = `${selected.id}|${tabId}|${activePlaceKind}|${targetProject}|${connection}`
     if (lastPlaceLogRef.current === key) return
     lastPlaceLogRef.current = key
-    console.info('[CREW_PLACE]', { event: 'chat_place_selected', project: selected.id, tab: tabId, place, target_project: targetProject, connection })
-  }, [selected?.id, tabId, activeOnlineProject?.id, activeOnlineProject?.connection])
+    console.info('[CREW_PLACE]', { event: 'chat_place_selected', project: selected.id, tab: tabId, place: activePlaceKind, target_project: targetProject, connection })
+  }, [selected?.id, tabId, activePlaceKind, activeOnlineProject?.id, activeOnlineProject?.connection])
   const paneProject = activeOnlineProject ? remotePaneSession : selected
   // A code path clicked in a reply, or a file picked in ⌘/Ctrl+K: Files opens it at the line. The server's file
   // search finds which repository a relative path belongs to; a path it cannot find says so instead of guessing.
@@ -2394,6 +2422,12 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 ) : tabId ? (
                   <div className="relative flex min-h-0 flex-1 flex-col">
                     {(chatOnly || projectUser) && chatOnlyLine ? <p role="note" className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted-foreground">{chatOnlyLine}</p> : null}
+                    {activeSSHOfflineReason ? (
+                      <div role="status" className="flex shrink-0 items-center justify-between gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-900 dark:text-amber-200">
+                        <span className="min-w-0 truncate">Can&apos;t reach {activeOnlineProject?.machineName || activeOnlineProject?.name} — {activeSSHOfflineReason}</span>
+                        <button type="button" onClick={() => { void useConnectedWorkStore.getState().refresh(true); setRemotePaneRetry(n => n + 1) }} className="shrink-0 rounded border border-amber-600/40 px-2 py-0.5 text-[11px] font-medium hover:bg-amber-500/15">Try again</button>
+                      </div>
+                    ) : null}
                     <ChatFilePaths.Provider value={chatFileScope}>
                     <ConversationImageRoot.Provider value={paneProject?.filesPath || paneProject?.workspacePath || selected.filesPath || selected.workspacePath}>
                     {!chatPrivateLine && <div data-teammate-transcript={teammateIdentity ? true : undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -2495,7 +2529,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         <div className="max-w-xs space-y-2">
                           <p className="font-medium text-foreground">Can&apos;t reach {activeOnlineProject.name}</p>
                           <p className="text-xs text-muted-foreground">{remotePaneError}</p>
-                          <button type="button" onClick={() => setRemotePaneRetry(n => n + 1)} className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted">Try again</button>
+                          <button type="button" onClick={() => { if (activeOnlineProject.kind === 'ssh') void useConnectedWorkStore.getState().refresh(true); setRemotePaneRetry(n => n + 1) }} className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted">Try again</button>
                         </div>
                       </div>
                     ) : (
