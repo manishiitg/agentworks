@@ -8,7 +8,7 @@ import "regexp"
 var groupPurpose = map[string]string{
 	"account":      "People and accounts, for administrators: user access, availability, usage and shared-account limits.",
 	"automations":  "Make this project's work start by itself: at set times (scope=schedule), when a condition becomes true (scope=watcher), or when another service calls a web address (scope=webhook); list, change and check their runs.",
-	"brain":        "Company shared files (Brain): browse, read, search and save shared folders and files, and publish company skills.",
+	"brain":        "Company shared knowledge (Brain): browse folders and files, hybrid semantic + full-text search, read with backlinks, and save shared notes.",
 	"browser":      "Use a web browser: open pages and act on them, and set up or choose a browser connection.",
 	"costs":        "Token usage and cost of this project: totals and breakdowns by person, model and activity.",
 	"dashboard":    "Build, check, preview and publish this project's dashboard (an HTML page with its data).",
@@ -24,7 +24,7 @@ var groupPurpose = map[string]string{
 	"sessions":     "Chats and background work: list, open and read this project's chats, and start or check background tasks.",
 	"settings":     "Project settings: read and change them, choose which secrets are used, and manage variables.",
 	"share":        "Who can use this project: only me, chosen people or everyone.",
-	"skills":       "Skills (reusable instructions): find, install and remove them for this project, and manage its slash commands.",
+	"skills":       "Skills (reusable instructions): find, install, publish, and remove project or company skills, and manage slash commands.",
 	"terminal":     "Run shell commands on the server or on the person's laptop, and read, write or copy files there.",
 	"ui":           "Show or reload the project dashboard in the side pane.",
 	"vault":        "Secrets and sign-ins: store secret values, choose which secrets this project uses, and connect the person's own apps.",

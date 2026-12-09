@@ -322,7 +322,7 @@
     "family": "brain",
     "name": "folders",
     "member": "brain_browse__folders",
-    "description": "List Brain folders you can read, with their roles and versions.",
+    "description": "List readable Brain folders (optional folder_path and depth; default depth=1).",
     "source": "brain_browse",
     "source_action": "folders"
   },
@@ -330,7 +330,7 @@
     "family": "brain",
     "name": "entries",
     "member": "brain_browse__entries",
-    "description": "List the notes, facts, sources and skills in a Brain folder; filter by glob, type or tag.",
+    "description": "List readable Brain files and subfolders (optional folder_path, depth, glob, type, tag).",
     "source": "brain_browse",
     "source_action": "entries"
   },
@@ -346,7 +346,7 @@
     "family": "brain",
     "name": "read",
     "member": "brain_read__read",
-    "description": "Read one Brain note using path or entry_id. For a line range, provide start_line and end_line together.",
+    "description": "Read a Brain note by path or entry_id (whole, start_line/end_line, or heading section); returns version, backlinks, and outgoing links.",
     "source": "brain_read",
     "source_action": "read"
   },
@@ -354,7 +354,7 @@
     "family": "brain",
     "name": "search",
     "member": "brain_read__search",
-    "description": "Literal-search readable Brain text with query and optional folder_path to limit the search to a folder.",
+    "description": "Search readable Brain content: hybrid semantic + BM25 FTS5 with backlink boost by default (or mode=fts / mode=literal); optional folder_path, type, tag.",
     "source": "brain_read",
     "source_action": "search"
   },
@@ -362,7 +362,7 @@
     "family": "brain",
     "name": "diff",
     "member": "brain_read__diff",
-    "description": "Show what one Brain note changed between two versions.",
+    "description": "Show a unified diff of how one Brain note changed since a commit.",
     "source": "brain_read",
     "source_action": "diff"
   },
@@ -370,7 +370,7 @@
     "family": "brain",
     "name": "create",
     "member": "brain_update__create",
-    "description": "Create a Brain note; it is shared at once. Use a stable request_id.",
+    "description": "Create a Brain note or file (pass path or folder_path + filename; type defaults to note; shared immediately; secrets refused).",
     "source": "brain_update",
     "source_action": "create"
   },
@@ -378,7 +378,7 @@
     "family": "brain",
     "name": "update",
     "member": "brain_update__update",
-    "description": "Change a Brain note; pass its expected_version so you never overwrite someone else's edit.",
+    "description": "Update a Brain note with expected_version from read; prefer old_string + new_string (optional replace_all) for targeted edits, or content/metadata.",
     "source": "brain_update",
     "source_action": "update"
   },
@@ -506,7 +506,7 @@
     "family": "brain",
     "name": "inspect_project",
     "member": "brain_access__inspect_project",
-    "description": "Show this workflow's Brain access (off, read or write) and its manifest_version.",
+    "description": "Show this project's Brain access (off, read or write) and its manifest_version.",
     "source": "brain_access",
     "source_action": "inspect_project"
   },
@@ -514,7 +514,7 @@
     "family": "brain",
     "name": "set_project_access",
     "member": "brain_access__set_project_access",
-    "description": "Set this workflow's Brain access to off, read or write.",
+    "description": "Set this project's Brain access to off, read or write.",
     "source": "brain_access",
     "source_action": "set_project_access"
   },
