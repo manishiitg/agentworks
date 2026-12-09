@@ -86,3 +86,25 @@ it('says so when Connect names a setup screen this project does not have', async
   expect(onOpenSetup).toHaveBeenCalledWith('mcp:gmail')
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Open Connections › Google to connect it.')
 })
+
+// Owner, 9 Dec: "From the company Vault" shows what the company Vault gives this person, with Use here where it can.
+it('lists what the company Vault shares with the person and uses one here', async () => {
+  localStorage.clear()
+  const shared = [
+    { kind: 'mcp', id: 'c-linear', name: 'Linear', from: ['Engineering'], state: 'used_here' },
+    { kind: 'mcp', id: 'c-dd', name: 'Datadog', from: ['Engineering'], state: 'use_here' },
+    { kind: 'shared_secret', id: 'OPENAI_API_KEY', name: 'OPENAI_API_KEY', from: ['everyone'], state: 'automatic' },
+  ]
+  apiGet.mockResolvedValueOnce({ data: { apps: [], collapsed: false, vault_shared: shared } })
+    .mockResolvedValue({ data: { apps: [], collapsed: false, vault_shared: shared.map(item => item.id === 'c-dd' ? { ...item, state: 'used_here' } : item) } })
+  apiPost.mockResolvedValueOnce({ data: { used: true } })
+  const host = await render()
+  const list = host.querySelector('[data-testid="company-vault-shared"]') as HTMLElement
+  expect(list.textContent).toContain('2/3 used here')
+  expect(host.querySelector('[data-testid="company-vault-shared-c-linear"]')?.textContent).toContain('connection · Engineering')
+  expect(host.querySelector('[data-testid="company-vault-shared-OPENAI_API_KEY"]')?.textContent).toContain('Used automatically')
+  await act(async () => { button(host.querySelector('[data-testid="company-vault-shared-c-dd"]') as HTMLElement, 'Use here').click() })
+  expect(apiPost).toHaveBeenCalledWith('/api/company-apps/vault-use', { workspace_path: 'Crew/demo', kind: 'mcp', id: 'c-dd' })
+  expect(host.querySelector('[data-testid="company-vault-shared-c-dd"]')?.textContent).toContain('Used here')
+  expect(host.textContent).toContain('Datadog is now used in this project.')
+})

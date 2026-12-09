@@ -15,7 +15,12 @@ export type AdminCompanyApps = { apps: AdminCompanyApp[]; catalog: AdminCatalogA
 export type CompanyAppState = 'connected' | 'use_here' | 'sign_in_again' | 'connect' | 'waiting_for_admin' | 'ask_access' | 'asked' | 'not_here'
 export type PersonCompanyApp = { name: string; state: CompanyAppState; connection_id?: string; hidden?: boolean; needs_you?: boolean; opens?: string; company_account?: boolean }
 /** to_connect: apps that need one click from the person (the plug button's dot); panel_hidden: they hid the panel row. */
-export type PersonCompanyApps = { apps: PersonCompanyApp[]; collapsed: boolean; panel_hidden?: boolean; to_connect?: number }
+/** A company Vault connection or key shared with the person (names only); from: its company groups, or "everyone". */
+export type CompanyVaultSharedState = 'used_here' | 'use_here' | 'automatic' | 'not_here'
+export type CompanyVaultShared = { kind: 'mcp' | 'shared_secret'; id: string; name: string; from: string[]; state: CompanyVaultSharedState }
+/** An admin's view of one company Vault item: the groups that get it and how many people. */
+export type AdminVaultShared = { kind: 'mcp' | 'shared_secret'; id: string; name: string; groups: string[]; people: number; everyone?: boolean }
+export type PersonCompanyApps = { apps: PersonCompanyApp[]; collapsed: boolean; panel_hidden?: boolean; to_connect?: number; vault_shared?: CompanyVaultShared[] }
 export type CompanyAppConnectResult = { name: string; connected?: boolean; asked?: boolean; open?: string; auth_url?: string; connection_id?: string; message?: string; setup?: { message?: string; redirect_uri?: string } }
 
 export const companyAppsApi = {
@@ -27,6 +32,8 @@ export const companyAppsApi = {
   saveApp: async (key: string, clientID: string, clientSecret: string) => { await api.put(`/api/admin/mcp-apps/${encodeURIComponent(key)}`, { client_id: clientID, client_secret: clientSecret }) },
   mine: async (workspacePath: string): Promise<PersonCompanyApps> => (await api.get<PersonCompanyApps>('/api/company-apps', { params: { workspace_path: workspacePath } })).data,
   view: async (change: { name?: string; hidden?: boolean; collapsed?: boolean; panel_hidden?: boolean }) => { await api.post('/api/company-apps/view', change) },
+  vaultUse: async (workspacePath: string, item: CompanyVaultShared) => { await api.post('/api/company-apps/vault-use', { workspace_path: workspacePath, kind: item.kind, id: item.id }) },
+  vaultShared: async (): Promise<{ items: AdminVaultShared[]; available: boolean }> => { const data = (await api.get<{ items?: AdminVaultShared[]; available?: boolean }>('/api/admin/company-apps-vault-shared')).data; return { items: data.items || [], available: Boolean(data.available) } },
   connect: async (workspacePath: string, name: string): Promise<CompanyAppConnectResult> => (await api.post<CompanyAppConnectResult>('/api/company-apps/connect', { workspace_path: workspacePath, name })).data,
 }
 

@@ -7,6 +7,7 @@ import ConfirmationDialog from '../../../components/ui/ConfirmationDialog'
 import { CompanyAppIcon } from '../../../components/integrations/CompanyAppIcon'
 import { companyAppsApi, type AdminCompanyApp, type AdminCompanyApps, type CompanyVaultItem } from '../../../api/companyApps'
 import { errorText } from './signInApps'
+import { CompanyVaultSharedTable } from './CompanyVaultSharedTable'
 
 /**
  * Company › Apps (#6340): an administrator picks the apps the company uses. They show in every project's Connections
@@ -118,6 +119,7 @@ export function CompanyAppsPanel() {
         onSaved={async () => { setOpen(null); await load(); setNotice(`${app.name} app saved. People can now connect ${app.name} in any project.`) }}
         onSignInSaved={async (message: string) => { setOpen(null); await load(); setNotice(message) }}/>)}
     </>}
+    {data && <CompanyVaultSharedTable/>}
     <ConfirmationDialog isOpen={removing !== null} onClose={() => setRemoving(null)} onConfirm={() => void remove()} isLoading={!!removing && busy === removing} loadingText="Removing…"
       title={`Remove ${removing ?? ''} from the company’s apps?`} confirmText="Remove"
       message="It stops showing in projects’ Connections lists. Accounts people already connected keep working."/>
