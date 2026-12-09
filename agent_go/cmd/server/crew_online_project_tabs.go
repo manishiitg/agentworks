@@ -20,13 +20,11 @@ func (api *StreamingAPI) onlineProjectTabs(r *http.Request, project, person stri
 		return nil
 	}
 	var out []AgentProfileSideChat
-	seen := map[string]bool{}
-	for _, p := range t.People {
-		online, ok := crewTeamMemberProjectID(p.UserID)
-		if !ok || seen[online] || online == project || !crewTeamProjectMakerAllowed(t, online, person) {
+	for _, p := range t.Projects {
+		online := p.ProjectID
+		if online == project || !crewTeamProjectMakerAllowed(t, online, person) {
 			continue
 		}
-		seen[online] = true
 		_, name := crewOwnerAndTitle(online)
 		req := r.Clone(r.Context())
 		req.Method = http.MethodGet
