@@ -10,26 +10,31 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 )
 
 func TestCompanySkillsHTTPAndExternalTool(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("MULTI_USER_MODE", "true")
-	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","admin":true},{"id":"priya","username":"priya","admin":false}]}`)
+	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"Alex Rivera","email":"alex@example.com","admin":true},{"id":"priya","username":"Priya Nair","email":"priya@example.com","admin":false},{"id":"sam","username":"Sam Chen","email":"sam@example.com","admin":false}]}`)
 
 	api := &StreamingAPI{}
 	router := mux.NewRouter()
 	router.HandleFunc("/api/company-skills", api.handleListCompanySkills).Methods("GET")
 	router.HandleFunc("/api/company-skills", api.handlePublishCompanySkill).Methods("POST")
 	router.HandleFunc("/api/company-skills/{slug}", api.handleGetCompanySkill).Methods("GET")
+	router.HandleFunc("/api/company-skills/{slug}/access", api.handleUpdateCompanySkillAccess).Methods("PUT")
 	router.HandleFunc("/api/company-skills/{slug}", api.handleDeleteCompanySkill).Methods("DELETE")
 
 	withUser := func(req *http.Request, id string) *http.Request {
 		return req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: id, Username: id}))
 	}
 
-	// Non-admin publishes text-only skill.
+	// Non-admin publishes text-only skill restricted to priya only.
 	body, _ := json.Marshal(map[string]any{
+		"access":        "users",
+		"allowed_users": []string{"priya"},
 		"files": []map[string]any{
 			{"path": "SKILL.md", "content": "---\nname: standup-summary\ndescription: Summarize daily standup\n---\nKeep it brief.\n"},
 		},
@@ -38,6 +43,31 @@ func TestCompanySkillsHTTPAndExternalTool(t *testing.T) {
 	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodPost, "/api/company-skills", bytes.NewReader(body)), "priya"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("priya text publish status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Sam cannot see or fetch the restricted skill.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodGet, "/api/company-skills", nil), "sam"))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "standup-summary") {
+		t.Fatalf("expected standup-summary hidden from sam, status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodGet, "/api/company-skills/standup-summary", nil), "sam"))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for sam GET restricted skill, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Priya updates access to include sam via PUT /api/company-skills/{slug}/access.
+	aclBody, _ := json.Marshal(map[string]any{"access": "users", "allowed_users": []string{"sam"}})
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodPut, "/api/company-skills/standup-summary/access", bytes.NewReader(aclBody)), "priya"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("priya update access status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, withUser(httptest.NewRequest(http.MethodGet, "/api/company-skills/standup-summary", nil), "sam"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for sam after ACL grant, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// Non-admin refused when publishing a script skill.
@@ -68,10 +98,44 @@ func TestCompanySkillsHTTPAndExternalTool(t *testing.T) {
 		t.Fatalf("admin script publish via tool status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// search_skills helper finds company skills independent of Brain.
-	searchOut := companySkillSearch(context.Background(), "standup")
+	// search_skills helper respects user ACLs.
+	samCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "sam", Username: "Sam Chen"})
+	searchOut := companySkillSearch(samCtx, "standup")
 	if !strings.Contains(searchOut, "company:standup-summary") {
-		t.Fatalf("expected company:standup-summary in search output, got %q", searchOut)
+		t.Fatalf("expected company:standup-summary in sam search output, got %q", searchOut)
+	}
+
+	// Harness auto-update syncs unedited skill and skips locally edited skill.
+	installCalls := 0
+	fakeWS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		installCalls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true}`))
+	}))
+	defer fakeWS.Close()
+
+	inv := &skills.WorkspaceInventory{
+		Skills: []skills.Skill{
+			{
+				FolderName:  "standup-summary",
+				FilePath:    "skills/standup-summary/SKILL.md",
+				BrainSource: `{"slug":"standup-summary","version":"v_old"}`,
+				BrainEdited: false,
+			},
+			{
+				FolderName:  "deploy-helper",
+				FilePath:    "skills/deploy-helper/SKILL.md",
+				BrainSource: `{"slug":"deploy-helper","version":"v_old"}`,
+				BrainEdited: true,
+			},
+		},
+	}
+	updated := syncInstalledCompanySkills(samCtx, companyskills.Actor{UserID: "sam", Name: "Sam Chen"}, fakeWS.URL, "Crew/demo", inv)
+	if updated != 1 || installCalls != 1 {
+		t.Fatalf("expected 1 auto-updated skill (and 1 skipped edited), got updated=%d calls=%d", updated, installCalls)
+	}
+	if !strings.Contains(inv.Skills[0].Content, "Keep it brief.") {
+		t.Fatalf("expected in-memory inventory content refreshed after auto-update, got %q", inv.Skills[0].Content)
 	}
 
 	// Source slug parsing handles both company:<slug> and legacy brain:<folder>.

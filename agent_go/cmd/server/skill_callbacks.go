@@ -41,6 +41,7 @@ func projectSkillCallbacks(base *todo_creation_human.SkillCallbacks, projectSkil
 		if err != nil {
 			return "", err
 		}
+		syncInstalledCompanySkills(ctx, companySkillActor(ctx), wsURL, workspacePath, inventory)
 		var sb strings.Builder
 		fmt.Fprintf(&sb, "## Skills in this workspace (%d)\n", len(inventory.Skills))
 		companyVersions := companySkillCurrentVersions(ctx, inventory.Skills)

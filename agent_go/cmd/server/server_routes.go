@@ -256,6 +256,8 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/company-skills", api.handleListCompanySkills).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills", api.handlePublishCompanySkill).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills/{slug}", api.handleGetCompanySkill).Methods("GET", "OPTIONS")
+	apiRouter.HandleFunc("/company-skills/{slug}/access", api.handleUpdateCompanySkillAccess).Methods("PUT", "OPTIONS")
+	apiRouter.HandleFunc("/company-skills/{slug}/install", workspaceSkillRoute(true, api.handleInstallCompanySkill)).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills/{slug}", api.handleDeleteCompanySkill).Methods("DELETE", "OPTIONS")
 	apiRouter.HandleFunc("/integrations/slack/accounts", api.handlePersonalSlackAccounts).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/integrations/slack/bots", api.handleSlackVaultBots).Methods("GET", "POST", "OPTIONS")

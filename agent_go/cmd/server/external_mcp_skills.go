@@ -151,6 +151,7 @@ func externalAuthorizedProjectSkills(ctx context.Context, claims *UserClaims) ([
 		if discErr != nil || inv == nil {
 			continue
 		}
+		syncInstalledCompanySkills(ctx, companySkillActor(ctx), wsURL, ref.Root, inv)
 		reader := skills.NewInstalledSkillReader(wsURL, ref.Root)
 		for _, sk := range inv.Skills {
 			folder, vErr := skills.ValidateSkillName(sk.FolderName)
