@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PROJECT_PAGE_BODY, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
 import { openCrewAccess } from './MacSharedAgents'
 import { useAuthStore } from '../../stores/useAuthStore'
@@ -6,7 +6,8 @@ import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnection
 import { projectMenuHistoryScope } from '../../stores/useProjectMenuHistoryStore'
 import { useWorkspacePanelChatDraft } from '../../components/workspace/WorkspacePanelNavigation'
 import { useCrewPanel } from './useCrewPanel'
-import { AutopilotControls, ProjectTasksItem, ProjectTasksPanel, projectTasksItemTitle } from './ProjectTasksRow'
+import { AutopilotControls, ProjectTasksItem, ProjectTasksPanel, projectTasksItemTitle, useStored } from './ProjectTasksRow'
+import { AutopilotBoard, AutopilotFilters, TaskPeek, boardColumns, type BoardFilter } from './AutopilotBoard'
 import { AutopilotStatusPill, useAutopilotSources } from './AutopilotView'
 import { TID } from '../../testids'
 import { getAccountScopedStorageKey } from '../../utils/chatIdentity'
@@ -20,7 +21,8 @@ import { getAccountScopedStorageKey } from '../../utils/chatIdentity'
 let pendingItem: { projectId: string; id: string } | undefined
 export function openProjectTasksItem(projectId: string, id: string) {
   pendingItem = { projectId, id }
-  openCrewAccess(projectId, '', 'tasks')
+  // Tasks open in the Autopilot page's task panel (owner, 9 Dec: board first, a task opens on the right).
+  openCrewAccess(projectId, '', 'autopilot')
   window.dispatchEvent(new CustomEvent('agentworks:open-project-task', { detail: { projectId, id } }))
 }
 
@@ -51,18 +53,47 @@ export function ProjectTasksPage({ projectId, workspacePath = '', onBack, wide =
     return () => window.removeEventListener('agentworks:open-project-task', open)
   }, [projectId])
   const row = data?.sections.find(section => section.id === 'activity')?.rows.find(item => item.group === 'project-tasks')
+  const storageKey = getAccountScopedStorageKey(`agentworks.task-groups-folded:${projectId || workspacePath}`, user?.id ?? null)
+  const [layout, setLayout] = useStored<'board' | 'list'>(`${storageKey}:layout`, 'board')
+  const [doneFolded, setDoneFolded] = useStored<'open' | 'folded'>(`${storageKey}:done`, 'open')
+  const [filter, setFilter] = useState<BoardFilter>('all')
+  const columns = useMemo(() => row ? boardColumns(row, filter) : [], [row, filter])
+  const order = useMemo(() => columns.filter(c => c.kind !== 'done' || doneFolded === 'open').flatMap(c => c.tasks.map(t => t.id || '')).filter(Boolean), [columns, doneFolded])
+  const close = useCallback(() => { setTaskId(undefined); setTrail([]) }, [])
+  const select = useCallback((id: string) => setTaskId(id), [])
+  if (wide) {
+    // Full screen (approved mockup, 9 Dec): the board first, one filter row, a task opens in a panel on the right.
+    return <section data-testid={TID.PROJECT_TASKS} aria-label="Autopilot" className="text-sm">
+      <ProjectPageHeader onBack={onBack} title={row ? <span className="inline-flex items-center gap-2">Autopilot<AutopilotStatusPill row={row} sources={sources}/></span> : 'Autopilot'}
+        actions={row ? <>
+          <span role="radiogroup" aria-label="View" className="inline-flex shrink-0 overflow-hidden rounded-md border border-border">
+            {(['board', 'list'] as const).map(id => <button key={id} type="button" role="radio" aria-checked={layout === id} onClick={() => setLayout(id)}
+              className={`border-border px-2 py-0.5 text-[11px] [&:not(:first-child)]:border-l ${layout === id ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60'} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}>{id === 'board' ? 'Board' : 'List'}</button>)}
+          </span>
+          <AutopilotControls row={row} onAgent={onAgent} header/>
+        </> : undefined}/>
+      {!row ? <p role="status" className="px-4 py-3 text-sm text-muted-foreground">{error || (data ? 'This project has no task list yet. Set up Project activity from the side panel.' : 'Loading…')}</p>
+        : <>
+          {layout === 'board' && <AutopilotFilters row={row} sources={sources} filter={filter} onFilter={setFilter} onOpen={select}/>}
+          <div className="flex min-w-0 items-start">
+            <div className="min-w-0 flex-1">
+              {layout === 'board' ? <AutopilotBoard row={row} projectId={projectId} columns={columns} selected={taskId} onOpen={select} onAgent={onAgent} doneFolded={doneFolded === 'folded'} onFoldDone={folded => setDoneFolded(folded ? 'folded' : 'open')}/>
+                : <div className={PROJECT_PAGE_BODY}><ProjectTasksPanel wide row={row} projectId={projectId} storageKey={storageKey} onAgent={onAgent} onOpenTask={select}/></div>}
+            </div>
+            {taskId && <TaskPeek row={row} projectId={projectId} id={taskId} order={order} onOpen={select} onClose={close} onAgent={onAgent}/>}
+          </div>
+        </>}
+    </section>
+  }
   const title = row && taskId ? projectTasksItemTitle(row, taskId) : undefined
   const open = (id: string) => { if (taskId) setTrail(t => [...t, taskId]); setTaskId(id) }
   const back = title ? () => { setTaskId(trail[trail.length - 1]); setTrail(t => t.slice(0, -1)) } : onBack
   return <section data-testid={TID.PROJECT_TASKS} aria-label="Autopilot" className="text-sm">
-    {/* Full screen: the lead, the mode switch and ⋯ sit in the shared page header (owner, 9 Dec). */}
-    {/* The state pill sits by the title so it stays in sight while the page scrolls (owner, 9 Dec). */}
-    <ProjectPageHeader title={title || (wide && row ? <span className="inline-flex items-center gap-2">Autopilot<AutopilotStatusPill row={row} sources={sources}/></span> : 'Autopilot')} onBack={back} backLabel={title ? 'Back' : undefined}
-      actions={wide && row && !title ? <AutopilotControls row={row} onAgent={onAgent} header/> : undefined}/>
-    <div className={wide ? PROJECT_PAGE_BODY : 'mx-auto max-w-5xl space-y-3 p-4'}>
+    <ProjectPageHeader title={title || 'Autopilot'} onBack={back} backLabel={title ? 'Back' : undefined}/>
+    <div className="mx-auto max-w-5xl space-y-3 p-4">
       {!row ? <p role="status" className="text-sm text-muted-foreground">{error || (data ? 'This project has no task list yet. Set up Project activity from the side panel.' : 'Loading…')}</p>
         : title && taskId ? <div className="max-w-2xl"><ProjectTasksItem row={row} projectId={projectId} id={taskId} onAgent={onAgent} onOpenTask={open}/></div>
-        : <ProjectTasksPanel wide={wide} row={row} projectId={projectId} storageKey={getAccountScopedStorageKey(`agentworks.task-groups-folded:${projectId || workspacePath}`, user?.id ?? null)} onAgent={onAgent} onOpenTask={open}/>}
+        : <ProjectTasksPanel row={row} projectId={projectId} storageKey={storageKey} onAgent={onAgent} onOpenTask={open}/>}
     </div>
   </section>
 }

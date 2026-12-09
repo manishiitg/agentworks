@@ -63,12 +63,12 @@ export function autopilotState(row: CrewPanelRow, sources: ConditionTrigger[]): 
   return { tone: 'ok', main: 'Running', sub: '' }
 }
 
-function autopilotCounts(row: CrewPanelRow): string {
+export function autopilotCounts(row: CrewPanelRow): string {
   const working = workingNow(row).length
   return [`${row.done_day || 0} done in 24h`, working ? `${working} being worked on` : '', `${row.open_count || 0} open`].filter(Boolean).join(' · ')
 }
 
-const toneText: Record<Tone, string> = { ok: 'text-emerald-700 dark:text-emerald-300', warn: 'text-amber-700 dark:text-amber-300', bad: 'text-red-700 dark:text-red-300', idle: 'text-muted-foreground' }
+export const toneText: Record<Tone, string> = { ok: 'text-emerald-700 dark:text-emerald-300', warn: 'text-amber-700 dark:text-amber-300', bad: 'text-red-700 dark:text-red-300', idle: 'text-muted-foreground' }
 
 /** Side pane: the status card under the controls. */
 export function AutopilotStatus({ row, sources, onResume }: { row: CrewPanelRow; sources: ConditionTrigger[]; onResume?: () => void }) {
@@ -173,36 +173,4 @@ export function AutopilotSources({ sources, onOpen }: { sources: ConditionTrigge
     </li>)}</ul>
     {paused.length ? <button type="button" onClick={() => setShowPaused(v => !v)} className="px-1 text-[10.5px] text-muted-foreground hover:text-foreground">{showPaused ? 'Hide paused' : `${paused.length} paused`}</button> : null}
   </section>
-}
-
-/** Kanban: one column per step; the last column shows the latest finished tasks.
- *  Needs-you cards only carry a marker: the question itself is in Needs you above (owner, 9 Dec). */
-export function TaskBoard({ row, onOpenTask }: { row: CrewPanelRow; onOpenTask: (id: string) => void }) {
-  const steps = row.steps || []
-  const tasks = row.tasks || []
-  const last = steps[steps.length - 1]
-  return <div className="flex gap-2 overflow-x-auto pb-1">
-    {steps.map(step => {
-      const finished = step === last
-      const items = tasks.filter(t => finished ? t.done && !t.dismissed : !t.done && (t.step || steps[0]) === step).sort((a, b) => (b.needs_you ? 1 : 0) - (a.needs_you ? 1 : 0) || b.at - a.at)
-      // The done column counts every closed task, as the Tasks heading does; the board lists the latest ones.
-      const count = finished ? row.done_count || items.length : items.length
-      const shown = items.slice(0, finished ? 8 : 30)
-      return <section key={step} aria-label={step} className={`flex flex-col rounded-lg border border-border p-1.5 ${finished ? 'w-52 shrink-0 bg-transparent' : 'min-w-56 flex-1 bg-muted/30'}`}>
-        <p className="flex items-center gap-1.5 px-1 pb-1 text-[11px] font-semibold text-foreground">{step}<span className="font-normal text-muted-foreground">{count}</span></p>
-        {!items.length ? <p className="px-1 py-2 text-center text-[10.5px] text-muted-foreground">Nothing here</p> : null}
-        <div className="space-y-1">{shown.map(task => <button key={task.id} type="button" onClick={() => task.id && onOpenTask(task.id)}
-          className={`block w-full rounded-md border bg-background text-left hover:border-foreground/30 ${finished ? 'border-transparent px-1.5 py-1' : 'px-2 py-1.5'} ${task.needs_you ? 'border-l-2 border-l-amber-500 border-y-border border-r-border' : finished ? '' : 'border-border'} ${ring}`}>
-          <span className={`line-clamp-2 ${finished ? 'text-[11px] text-muted-foreground' : 'text-[11.5px] text-foreground'}`}>{task.title}</span>
-          {!finished && <span className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
-            {task.needs_you ? <span className="shrink-0 rounded bg-amber-500/15 px-1 font-medium text-amber-700 dark:text-amber-300">needs you</span>
-              : <><CodingCliIcon provider={task.assignee_cli} className="inline-flex h-3 w-3 shrink-0 items-center"/><span className="truncate">{task.yours ? 'you' : task.assignee || 'not handed out'}</span></>}
-            {task.chase === 'stuck' ? <span className="shrink-0 font-medium text-red-600 dark:text-red-400">stuck</span> : null}
-            <span className="ml-auto shrink-0" title="Last update">{formatRelativeSeconds(task.at)}</span>
-          </span>}
-        </button>)}</div>
-        {count > shown.length ? <p className="px-1 pt-1 text-[10px] text-muted-foreground">{count - shown.length} older not shown</p> : null}
-      </section>
-    })}
-  </div>
 }

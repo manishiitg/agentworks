@@ -5,7 +5,7 @@ import type { CrewPanelRow, ProjectTask, ProjectTaskGroup, ProjectTaskMove, Proj
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { formatRelativeSeconds } from '../../utils/relativeTime'
 import { GoalCards, GoalPage } from './ProjectGoals'
-import { AutopilotResults, AutopilotSources, AutopilotStatus, AutopilotStrip, AutopilotWorking, TaskBoard, useAutopilotSources } from './AutopilotView'
+import { AutopilotResults, AutopilotSources, AutopilotStatus, AutopilotStrip, AutopilotWorking, useAutopilotSources } from './AutopilotView'
 import { TID } from '../../testids'
 import api from '../../services/api'
 import { useChatStore } from '../../stores/useChatStore'
@@ -228,7 +228,7 @@ function useFolded(storageKey: string, groups: ProjectTaskGroup[]) {
   return [isFolded, toggle] as const
 }
 
-function useStored<T extends string>(key: string, initial: T): [T, (value: T) => void] {
+export function useStored<T extends string>(key: string, initial: T): [T, (value: T) => void] {
   const [value, setValue] = useState<T>(() => { try { return (localStorage.getItem(key) as T) || initial } catch { return initial } })
   return [value, (next: T) => { setValue(next); try { localStorage.setItem(key, next) } catch { /* this visit only */ } }]
 }
@@ -243,7 +243,6 @@ export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenT
   const [showDone, setShowDone] = useState(false)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [showAll, setShowAll] = useStored<'open' | 'closed'>(`${storageKey}:all`, 'closed')
-  const [layout, setLayout] = useStored<'list' | 'board'>(`${storageKey}:layout`, 'board')
   const groups = row.task_groups || []
   const [isFolded, toggle] = useFolded(storageKey, groups)
   const all = row.tasks || []
@@ -300,7 +299,7 @@ export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenT
       {showDone && done.map(task => line(task))}
     </div> : null}
   </>
-  // Full screen shows the tasks open, as a board by default (owner, 9 Dec); the side pane folds them.
+  // Full screen's List view shows the tasks open (the Board is the default view, AutopilotBoard); the side pane folds them.
   const tasksOpen = wide || showAll === 'open'
   const allTasks = <section aria-label="All tasks" className={wide ? '' : 'border-t border-border pt-1.5'}>
     <div className="flex items-center gap-2">
@@ -309,13 +308,9 @@ export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenT
         <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 transition-transform ${showAll === 'open' ? 'rotate-90' : ''}`}/>
         <span className="truncate">All tasks · {row.open_count || 0} open{row.done_count ? ` · ${row.done_count} done` : ''}</span>
       </button>}
-      {wide && <span role="radiogroup" aria-label="Show tasks as" className="inline-flex shrink-0 overflow-hidden rounded-md border border-border">
-        {(['list', 'board'] as const).map(id => <button key={id} type="button" role="radio" aria-checked={layout === id} onClick={() => setLayout(id)}
-          className={`border-border px-2 py-0.5 text-[10.5px] [&:not(:first-child)]:border-l ${layout === id ? 'bg-foreground text-background' : 'hover:bg-background/40'} ${ring}`}>{id === 'list' ? 'List' : 'Board'}</button>)}
-      </span>}
     </div>
     {tasksOpen && <div className="space-y-1.5 pt-1">
-      {wide && layout === 'board' ? <TaskBoard row={row} onOpenTask={onOpenTask}/> : list}
+      {list}
       {row.tasks_mode !== 'off' && row.task_moves?.length ? <LeadMoves row={row} shown={wide ? 8 : 3}/> : null}
     </div>}
   </section>
