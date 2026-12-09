@@ -3469,6 +3469,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                   key={activeTabId}
                   uploading={isUploadingFiles}
                   onAttach={openAttachmentPicker}
+                  onHandOff={!onlineProject && !isViewOnly && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileProjectId && activeTab.metadata.agentProfileTabCanWrite !== false && activeTab.metadata.agentProfileChatLocation !== 'mac'
+                    ? () => window.dispatchEvent(new CustomEvent('agentworks:hand-off-open', { detail: { project: activeTab.metadata!.agentProfileProjectId, chatKey: activeTab.sessionId || activeTab.metadata!.agentProfileConversationKey || activeTab.metadata!.agentProfileProjectId } }))
+                    : undefined}
                   commands={commandPreview}
                   sendOptions={{
                     busy: isStreaming || transcriptTurnActive,

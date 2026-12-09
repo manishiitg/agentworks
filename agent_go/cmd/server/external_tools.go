@@ -87,6 +87,7 @@ func externalTools() ([]externalTool, error) {
 		appearanceToolDefinition(add)
 		userAvatarToolDefinition(add)
 		externalServerProductDefinitions(add)
+		handOffToolDefinition(add)
 		add("list_workflows", "List workflows visible to the signed-in user (compact by default; compact: false adds every manifest).", false, false, p)
 		add("get_workflow", "Read one workflow manifest and your access, including saved Python script typed inputs and input presets.", false, true, nil)
 		for _, name := range []string{"list_files", "search_files"} {
@@ -849,6 +850,10 @@ func (api *StreamingAPI) dispatchExternalCall(w http.ResponseWriter, r *http.Req
 	}
 	if tool.Name == "manage_crew_chats" {
 		api.externalCrewChatsCall(w, r, call.Arguments)
+		return
+	}
+	if tool.Name == handOffToolName {
+		api.externalHandOffCall(w, r, call.Arguments)
 		return
 	}
 	if tool.Name == "manage_project" {

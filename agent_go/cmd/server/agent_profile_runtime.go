@@ -22,8 +22,8 @@ import (
 	internalevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browser"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/platformtools"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/projectinstructions"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowkb"
@@ -1313,6 +1313,10 @@ func (api *StreamingAPI) registerAgentProfileTools(registrar definitionToolRegis
 		}
 		// A Mac project's owner reads and writes server projects' files as themselves (#3663).
 		if err := api.registerServerProjectFilesTool(registrar, gate, userID, sessionID, workspacePath); err != nil {
+			return err
+		}
+		// Hand off a fresh task to an online agent (#6721 v4).
+		if err := api.registerHandOffTool(registrar, gate, userID, sessionID, workspacePath); err != nil {
 			return err
 		}
 	}

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, Cloud, Loader2, X } from 'lucide-react'
+import { openOwnOnlineAgent } from '../../products/work/openOwnOnlineAgent'
+import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { teamFailure, teamRequest } from '../../products/work/teamApi'
 import { sendToTab } from '../../utils/agentPurposeDraft'
 
@@ -316,5 +318,202 @@ export function ContinueOnMacCard({ project, onlineProject, chatKey }: { project
       </div>}
       {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}
     </div>
+  </section>
+}
+
+type HandOffRepoOption = {
+  name: string; remote: string; default_branch: string; dirty_count: number; unpushed: number; fetch: 'ok' | 'needs_key' | 'unknown' | ''
+}
+
+type HandOffRecord = {
+  id: string; mac_project: string; source_key: string; title: string; task: string
+  repo_name: string; repo_remote: string; branch: string; include_unpushed: boolean
+  online_project: string; online_project_name: string; online_connection: string
+  chat_id: string; agent_name: string; status: 'working' | 'done' | 'failed'
+  last_summary?: string; error?: string; started_at: string; updated_at: string
+}
+
+type HandOffPreview = {
+  ready: boolean; problem?: string; server?: string; online_project?: string; online_project_name?: string
+  new_project?: boolean; can_add_key?: boolean; owner_name?: string
+  repos: HandOffRepoOption[]; items: HandOffRecord[]
+}
+
+function handOffAgo(iso: string): string {
+  const diff = Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 60000))
+  if (diff < 1) return 'just now'
+  if (diff < 60) return `${diff} min ago`
+  return `${Math.floor(diff / 60)}h ago`
+}
+
+/** Hand off a task (#6721 v4, part 3): inline form from the + menu + live status cards for handed-off online agents
+ * in this source chat (Working -> Done with Open and Continue on this Mac). */
+export function HandOffCard({ project, chatKey, streaming }: { project: string; chatKey: string; streaming: boolean }) {
+  const [compose, setCompose] = useState(false)
+  const [preview, setPreview] = useState<HandOffPreview | null>(null)
+  const [task, setTask] = useState('')
+  const [selectedRepo, setSelectedRepo] = useState('')
+  const [includeUnpushed, setIncludeUnpushed] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [bringingBack, setBringingBack] = useState('')
+  const [broughtBack, setBroughtBack] = useState<Record<string, ContinueToMacPayload>>({})
+  const [error, setError] = useState('')
+  const inFlight = useRef(false)
+
+  const load = useCallback(() => {
+    if (inFlight.current) return Promise.resolve()
+    inFlight.current = true
+    return teamRequest<HandOffPreview>({ project }, `/hand-offs?key=${encodeURIComponent(chatKey)}`)
+      .then(result => {
+        if (!result) return
+        setPreview(result)
+        setSelectedRepo(cur => cur || result.repos?.[0]?.name || '')
+      })
+      .catch(() => undefined)
+      .finally(() => { inFlight.current = false })
+  }, [project, chatKey])
+
+  useEffect(() => { if (!streaming) void load() }, [streaming, load])
+
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const detail = (event as CustomEvent<{ project?: string; chatKey?: string }>).detail
+      if (!detail || detail.project !== project) return
+      setCompose(true); setError('')
+      void load()
+    }
+    window.addEventListener('agentworks:hand-off-open', onOpen)
+    return () => window.removeEventListener('agentworks:hand-off-open', onOpen)
+  }, [project, load])
+
+  const hasWorking = Boolean(preview?.items?.some(item => item.status === 'working'))
+  useEffect(() => {
+    if (!hasWorking) return
+    const timer = window.setInterval(() => { if (!document.hidden) void load() }, 5000)
+    return () => window.clearInterval(timer)
+  }, [hasWorking, load])
+
+  const items = preview?.items || []
+  if (!compose && items.length === 0) return null
+
+  const activeRepo = preview?.repos?.find(r => r.name === selectedRepo) || preview?.repos?.[0]
+
+  const submit = async () => {
+    if (!task.trim()) return
+    setSubmitting(true); setError('')
+    try {
+      const created = await teamRequest<HandOffRecord>({ project }, '/hand-offs', 'POST', {
+        key: chatKey,
+        task: task.trim(),
+        repo: activeRepo?.name || '',
+        include_unpushed: includeUnpushed,
+      })
+      setTask(''); setIncludeUnpushed(false); setCompose(false)
+      setPreview(cur => cur ? { ...cur, items: [...cur.items, created] } : cur)
+    } catch (cause) {
+      setError(failure(cause))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const dismiss = async (id: string) => {
+    try {
+      await teamRequest({ project }, '/hand-offs', 'POST', { action: 'dismiss', id })
+      setPreview(cur => cur ? { ...cur, items: cur.items.filter(item => item.id !== id) } : cur)
+    } catch { /* ignore */ }
+  }
+
+  const openOnline = (item: HandOffRecord) => {
+    const key = item.chat_id ? `${item.online_project}:chat:${item.chat_id}` : undefined
+    if (!openOwnOnlineAgent(item.online_project, key, item.agent_name) && item.online_connection) {
+      openProjectInPlace(item.online_connection, { surface: 'work', id: item.online_project })
+    }
+  }
+
+  const bringBack = async (item: HandOffRecord) => {
+    setBringingBack(item.id); setError('')
+    try {
+      const result = await teamRequest<ContinueToMacPayload>({ project }, '/continue-on-mac', 'POST', { online_project: item.online_project, chat_id: item.chat_id })
+      setBroughtBack(cur => ({ ...cur, [item.id]: result }))
+    } catch (cause) {
+      setError(failure(cause))
+    } finally {
+      setBringingBack('')
+    }
+  }
+
+  return <section className="mb-2 w-full space-y-2 px-3" data-testid="hand-off-card" aria-live="polite">
+    {compose && <div className="rounded-xl border border-border bg-card p-3 text-xs text-card-foreground shadow-sm">
+      <div className="flex items-center gap-2 text-sm font-semibold">
+        <Cloud aria-hidden className="h-4 w-4 shrink-0 text-primary" />
+        <span className="min-w-0 flex-1 truncate">Hand off to an online agent</span>
+        <button type="button" aria-label="Close" className="rounded p-0.5 text-muted-foreground hover:bg-muted" onClick={() => setCompose(false)}><X className="h-3.5 w-3.5" /></button>
+      </div>
+      <p className="mt-1 text-muted-foreground">A new agent in {preview?.online_project_name || 'your Team\'s online project'} works on it with your Mac closed. This chat isn't moved.</p>
+      <textarea
+        rows={3}
+        value={task}
+        onChange={e => setTask(e.target.value)}
+        placeholder="Describe the task for the online agent…"
+        className="mt-2 w-full rounded-md border border-border bg-background p-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring"
+      />
+      {preview?.problem && <p className="mt-2 rounded-md bg-warning/10 p-2 text-warning">{preview.problem}</p>}
+      {activeRepo && <div className="mt-2 space-y-1.5 border-t border-border pt-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">Code</span>
+          {preview && preview.repos.length > 1 ? (
+            <select value={activeRepo.name} onChange={e => setSelectedRepo(e.target.value)} className="rounded border border-border bg-background px-1.5 py-0.5 font-mono text-[11px]">
+              {preview.repos.map(r => <option key={r.name} value={r.name}>{r.name} · from {r.default_branch} on GitHub</option>)}
+            </select>
+          ) : (
+            <span className="font-mono text-[11px]">{activeRepo.name} · from {activeRepo.default_branch} on GitHub</span>
+          )}
+        </div>
+        <label className="flex cursor-pointer items-center justify-between gap-2">
+          <span className="text-muted-foreground">Also send my changes not pushed yet</span>
+          <input type="checkbox" checked={includeUnpushed} onChange={e => setIncludeUnpushed(e.target.checked)} />
+        </label>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">Goes to</span>
+          <span>{preview?.online_project_name}{preview?.new_project ? ' (new)' : ''}</span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-muted-foreground">Who can see it</span>
+          <span className="text-muted-foreground">Only me (share it later)</span>
+        </div>
+      </div>}
+      {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}
+      <div className="mt-3 flex justify-end gap-2">
+        <button type="button" disabled={submitting} className="rounded-md px-3 py-1.5 hover:bg-muted disabled:opacity-50" onClick={() => setCompose(false)}>Cancel</button>
+        <button type="button" disabled={submitting || !task.trim() || !preview?.ready} className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-50" onClick={() => void submit()}>
+          {submitting ? 'Handing off…' : 'Hand off'}
+        </button>
+      </div>
+    </div>}
+    {items.map(item => {
+      const back = broughtBack[item.id]
+      return <div key={item.id} className="rounded-xl border border-border bg-card p-3 text-xs text-card-foreground shadow-sm">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          {item.status === 'done' ? <Check aria-hidden className="h-4 w-4 shrink-0 text-emerald-600" /> : <Cloud aria-hidden className="h-4 w-4 shrink-0 text-primary" />}
+          <span className="min-w-0 flex-1 truncate">{item.status === 'done' ? `${item.title} · done` : `Handed off: ${item.title}`}</span>
+          <button type="button" aria-label="Dismiss" className="rounded p-0.5 text-muted-foreground hover:bg-muted" onClick={() => void dismiss(item.id)}><X className="h-3.5 w-3.5" /></button>
+        </div>
+        {item.status === 'working' && <p className="mt-1 text-muted-foreground">
+          Working in {item.online_project_name} · started {handOffAgo(item.started_at)}
+          {item.last_summary ? ` · Last: ${item.last_summary.slice(0, 140)}` : ''}
+        </p>}
+        {item.status === 'done' && item.last_summary && <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{item.last_summary}</p>}
+        {back && <p className="mt-1 text-emerald-600">Back on this Mac{back.branches.filter(b => b.applied_to).map(b => ` · ${b.name} (${b.worktree_needed ? b.worktree_name : b.branch})`).join('')}. The online agent is stopped.</p>}
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" className="rounded-md border border-border px-2.5 py-1 hover:bg-muted" onClick={() => openOnline(item)}>Open</button>
+          {item.status === 'done' && !back && (
+            <button type="button" disabled={bringingBack === item.id} className="rounded-md bg-primary px-2.5 py-1 text-primary-foreground disabled:opacity-50" onClick={() => void bringBack(item)}>
+              {bringingBack === item.id ? 'Bringing back…' : 'Continue on this Mac'}
+            </button>
+          )}
+        </div>
+      </div>
+    })}
   </section>
 }

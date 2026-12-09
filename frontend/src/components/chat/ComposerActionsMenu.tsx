@@ -3,7 +3,7 @@ import { LoadingIndicator } from '../ui/LoadingIndicator'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { ChevronLeft, ChevronRight, LogIn, Paperclip, Plus, RotateCcw, Search, Square, Wand2, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Cloud, LogIn, Paperclip, Plus, RotateCcw, Search, Square, Wand2, X } from 'lucide-react'
 import { SlashCommandsSubmenu, useComposerCommandPreviewList, type ComposerCommandPreview } from './SlashCommandsSubmenu'
 import { ChatSendOptions, ComposerSendKeys, type ChatSendOptionsProps } from './ChatSendModeButton'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
@@ -14,6 +14,8 @@ export type ComposerActions = {
   uploading: boolean
   /** Absent where files can't be attached (an online agent's tab, #4121): no Attach files row or button. */
   onAttach?: () => void
+  /** Hand off a fresh task to an online agent (#6721 v4): Mac project chats only. */
+  onHandOff?: () => void
   commands?: ComposerCommandPreview & { onOpenCommands: () => void }
   sendOptions?: ChatSendOptionsProps
   onOpenChange?: (open: boolean) => void
@@ -47,7 +49,7 @@ function MobileSlashCommandList({ commands, onPick, onOpenAll }: {
   )
 }
 
-export function ComposerActionsMenu({ uploading, onAttach, commands, sendOptions, onOpenChange }: ComposerActions) {
+export function ComposerActionsMenu({ uploading, onAttach, onHandOff, commands, sendOptions, onOpenChange }: ComposerActions) {
   const phone = useMobileViewport()
   const afterClose = useRef<(() => void) | null>(null)
   const [open, setOpen] = useState(false)
@@ -115,6 +117,12 @@ export function ComposerActionsMenu({ uploading, onAttach, commands, sendOptions
                     <span>{uploading ? 'Uploading files…' : 'Attach files'}</span>
                   </button>
                 )}
+                {onHandOff && (
+                  <button type="button" onClick={() => runAndClose(onHandOff)} data-testid="composer-hand-off" className={rowClass}>
+                    <Cloud className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span>Hand off to an online agent</span>
+                  </button>
+                )}
                 {commands && (
                   <button type="button" data-testid={TID.MODEL_SETUP_SLASH} onClick={() => setSubView('commands')} className={rowClass}>
                     <Wand2 className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -168,18 +176,21 @@ export function ComposerActionsMenu({ uploading, onAttach, commands, sendOptions
         if (action) { event.preventDefault(); action() }
       }}
       className="z-[100] max-h-[var(--radix-dropdown-menu-content-available-height)] w-[min(320px,calc(100vw-24px))] overflow-y-auto overscroll-contain scroll-py-1.5 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
-      <ComposerActionItems uploading={uploading} onAttach={onAttach} commands={commands} sendOptions={sendOptions} deferAction={action => { afterClose.current = action }} />
+      <ComposerActionItems uploading={uploading} onAttach={onAttach} onHandOff={onHandOff} commands={commands} sendOptions={sendOptions} deferAction={action => { afterClose.current = action }} />
       <ComposerSendKeys busy={Boolean(sendOptions?.busy)} />
     </Menu.Content></Menu.Portal>
   </Menu.Root>
 }
 
 /** Reuse the exact actions inside the chat's model/context menu. */
-export function ComposerActionItems({ uploading, onAttach, commands, sendOptions, deferAction, attachOnBar = false, showAccountLink = true, onOpenAccounts }: ComposerActions & { deferAction: (action: () => void) => void; attachOnBar?: boolean; showAccountLink?: boolean; onOpenAccounts?: () => void }) {
+export function ComposerActionItems({ uploading, onAttach, onHandOff, commands, sendOptions, deferAction, attachOnBar = false, showAccountLink = true, onOpenAccounts }: ComposerActions & { deferAction: (action: () => void) => void; attachOnBar?: boolean; showAccountLink?: boolean; onOpenAccounts?: () => void }) {
   const rowClass = 'flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm outline-none data-[highlighted]:bg-muted data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
   return <>
       {!attachOnBar && onAttach && <Menu.Item disabled={uploading} onSelect={onAttach} data-theme-action="attach" data-testid={TID.COMPOSER_ATTACH} data-disabled={uploading ? 'true' : undefined} className={rowClass}>
         <Paperclip className="h-4 w-4" aria-hidden="true" />{uploading ? 'Uploading files…' : 'Attach files'}
+      </Menu.Item>}
+      {onHandOff && <Menu.Item onSelect={() => deferAction(onHandOff)} data-testid="composer-hand-off" className={rowClass}>
+        <Cloud className="h-4 w-4" aria-hidden="true" />Hand off to an online agent
       </Menu.Item>}
       {commands && <SlashCommandsSubmenu {...commands} deferAction={deferAction} rowClass={rowClass} />}
       {showAccountLink && <Menu.Item onSelect={() => deferAction(() => (onOpenAccounts ? onOpenAccounts() : openWorkspaceSettings('providers')))} className={rowClass}>
