@@ -49,7 +49,8 @@ type workspaceGitWatch struct {
 	lastUsed time.Time
 	repos    map[string]*workspaceGitCached // real checkout folder -> its last status
 
-	wideLogAt time.Time
+	wideLogAt      time.Time
+	dirtySkipLogAt time.Time
 
 	listChanges, listRead uint64 // the checkout list is fresh while these match
 	looseChanges          uint64 // bumps on changes outside known checkouts or structural layout edits
@@ -59,16 +60,30 @@ type workspaceGitWatch struct {
 }
 
 type workspaceGitCached struct {
-	repo             workspaceGitRepo
-	gitDir           string
-	common           string
-	changes, read    uint64 // Changes view fresh while read == changes
-	snapshotChanges  uint64 // filesnapshots reuse token (excludes upstream refs/remotes)
-	at               time.Time
-	has              bool
-	ignored          map[string]bool // working-tree rel paths known gitignored and untracked
-	notIgnored       map[string]bool // working-tree rel paths known tracked or not gitignored
-	ignoredRescanDir map[string]bool // working-tree rel dirs known gitignored with zero tracked files
+	repo                workspaceGitRepo
+	gitDir              string
+	common              string
+	changes, read       uint64 // Changes view fresh while read == changes
+	statusObserved      uint64 // last changes value handed to an in-flight begin()
+	statusObservedSet   bool
+	snapshotChanges     uint64 // filesnapshots reuse token (excludes upstream refs/remotes)
+	snapshotObserved    uint64 // last snapshotChanges value handed to filesnapshots.Token()
+	snapshotObservedSet bool
+	at                  time.Time
+	has                 bool
+	ignored             map[string]bool // working-tree rel paths known gitignored and untracked
+	notIgnored          map[string]bool // working-tree rel paths known tracked or not gitignored
+	ignoredRescanDir    map[string]bool // working-tree rel dirs known gitignored with zero tracked files
+}
+
+// alreadyDirty reports whether both Changes-view status (cached or in-flight)
+// and filesnapshots have already been invalidated since they last observed this
+// checkout. While true, running git check-ignore on further burst events inside
+// this checkout cannot protect any clean state and only stalls the watcher loop.
+func (c *workspaceGitCached) alreadyDirty() bool {
+	statusDirty := (!c.has || c.read != c.changes) && (!c.statusObservedSet || c.statusObserved != c.changes)
+	snapDirty := !c.snapshotObservedSet || c.snapshotObserved != c.snapshotChanges
+	return statusDirty && snapDirty
 }
 
 func (c *workspaceGitCached) clearIgnoreCache() {
@@ -257,6 +272,8 @@ func (w *workspaceGitWatch) begin(dir string) uint64 {
 		c = &workspaceGitCached{}
 		w.repos[dir] = c
 	}
+	c.statusObserved = c.changes
+	c.statusObservedSet = true
 	return c.changes
 }
 
@@ -296,6 +313,7 @@ func (w *workspaceGitWatch) noteBatch(events []crewTreeEvent) {
 	markedSnap := make(map[string]bool)
 	probesByRepo := make(map[string]map[string]struct{})
 	var lastWidePath string
+	skippedDirty := 0
 
 	w.mu.Lock()
 	for _, ev := range events {
@@ -375,6 +393,10 @@ func (w *workspaceGitWatch) noteBatch(events []crewTreeEvent) {
 			if markedStatus[dir] && markedSnap[dir] {
 				continue
 			}
+			if c.alreadyDirty() {
+				skippedDirty++
+				continue
+			}
 			if c.ignored[rel] {
 				continue
 			}
@@ -404,9 +426,16 @@ func (w *workspaceGitWatch) noteBatch(events []crewTreeEvent) {
 	if len(markedStatus) > 3 && lastWidePath != "" {
 		w.logWide("change", lastWidePath, len(markedStatus))
 	}
+	logDirtySkip := skippedDirty >= 32 && len(probesByRepo) == 0 && time.Since(w.dirtySkipLogAt) >= 10*time.Second
+	if logDirtySkip {
+		w.dirtySkipLogAt = time.Now()
+	}
 	w.mu.Unlock()
 
 	if len(probesByRepo) == 0 {
+		if logDirtySkip {
+			log.Printf("[WORKSPACE_GIT] event=watch_batch events=%d probes=0 git_calls=0 marked=%d skipped_dirty=%d elapsed_ms=%d", len(events), len(markedStatus), skippedDirty, time.Since(started).Milliseconds())
+		}
 		return
 	}
 
@@ -481,7 +510,7 @@ func (w *workspaceGitWatch) noteBatch(events []crewTreeEvent) {
 
 	elapsed := time.Since(started)
 	if gitCalls > 0 && (len(events) > 1 || elapsed >= 50*time.Millisecond) {
-		log.Printf("[WORKSPACE_GIT] event=watch_batch events=%d probes=%d git_calls=%d marked=%d elapsed_ms=%d", len(events), probeCount, gitCalls, len(markedStatus), elapsed.Milliseconds())
+		log.Printf("[WORKSPACE_GIT] event=watch_batch events=%d probes=%d git_calls=%d marked=%d skipped_dirty=%d elapsed_ms=%d", len(events), probeCount, gitCalls, len(markedStatus), skippedDirty, elapsed.Milliseconds())
 	}
 }
 
@@ -586,7 +615,7 @@ func (w *workspaceGitWatch) rescan(name string) {
 		if !inGitMeta && c.common != "" && name != dir && workspaceGitUnder(name, dir) {
 			if rel, err := filepath.Rel(dir, name); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 				rel = filepath.ToSlash(rel)
-				if c.ignoredRescanDir[rel] {
+				if c.ignoredRescanDir[rel] || c.alreadyDirty() {
 					continue
 				}
 				probes = append(probes, dirProbe{dir: dir, rel: rel})
@@ -720,6 +749,8 @@ func (c crewSnapshotWatch) Token(dir string) (uint64, bool) {
 		e = &workspaceGitCached{}
 		w.repos[real] = e
 	}
+	e.snapshotObserved = e.snapshotChanges
+	e.snapshotObservedSet = true
 	return w.gen<<40 | e.snapshotChanges, true
 }
 
