@@ -872,3 +872,45 @@ func TestPersonOwnVaultTurnMatrixAndAgentMessageOrigin(t *testing.T) {
 		t.Fatal("queuedConversationTurnContext did not restore ownerOriginatedAgentMessageKey")
 	}
 }
+
+// A server Crew's workflow run takes the Crew vault's keys and ignores the names the workflow saved, so the turn
+// admission must not refuse a scheduled or manual run because a saved name is missing from the acting person's own
+// Vault ("... which is not in your vault", reason=secret_selection). A standalone workflow still must resolve.
+func TestServerCrewWorkflowAdmissionDoesNotRefuseSavedNamesOutsideTheProjectVault(t *testing.T) {
+	f := newServerCrewVaultTestFixture(t)
+	const wfRoot = "Workflow/wf-server-admit"
+	if err := registerCrewExecutable(crewExecutableBinding{ID: "wf-server-admit", CrewID: f.projectID, CrewRoot: f.crewRoot, Root: wfRoot, Kind: "script"}); err != nil {
+		t.Fatal(err)
+	}
+	personalKey, err := vaultSecretName("v-personal-owner", "AZURE_DEVOPS_PAT")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.runtimeSecrets["owner|"] = []string{personalKey}
+	managedGlobalsMu.Lock()
+	managedGlobals[personalKey] = "owner-personal-val-777"
+	managedGlobalsMu.Unlock()
+	defer func() {
+		managedGlobalsMu.Lock()
+		delete(managedGlobals, personalKey)
+		managedGlobalsMu.Unlock()
+	}()
+
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+
+	saved := []string{personalKey}
+	if err := validateWorkspaceSecretSelection(context.Background(), "cara", wfRoot, &saved); err != nil {
+		t.Fatalf("server Crew workflow admission refused a saved name the run ignores: %v", err)
+	}
+	if !strings.Contains(logs.String(), "event=server_crew_workflow_selection_not_refused") || !strings.Contains(logs.String(), "missing=AZURE_DEVOPS_PAT") {
+		t.Fatalf("missing structured admission log:\n%s", logs.String())
+	}
+	if strings.Contains(logs.String(), "owner-personal-val-777") {
+		t.Fatal("secret value leaked into server logs")
+	}
+	if err := validateWorkspaceSecretSelection(context.Background(), "cara", "Workflow/standalone-goal", &saved); err == nil || !strings.Contains(err.Error(), "not in your vault") {
+		t.Fatalf("standalone workflow admission = %v, want the not-in-your-vault refusal", err)
+	}
+}

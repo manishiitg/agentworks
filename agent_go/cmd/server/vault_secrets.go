@@ -385,8 +385,27 @@ func validateVaultSecretSelection(ctx context.Context, userID string, selection 
 // validateWorkspaceSecretSelection is the turn admission for a selection. In a Crew everyone uses their own Vault
 // (owner 19 Nov), so a chosen secret the person does not have is skipped, not a refused turn: it never resolves
 // (mergeGlobalSecretsFor injects only the person's visible secrets) and $SECRET_<NAME> stays empty, as for a chosen
-// name with no stored value. Elsewhere a selection must resolve.
+// name with no stored value. A server Crew's workflow (Workflow/<id> bound to the Crew) is the same: its run takes the
+// Crew vault's keys and ignores the names the workflow saved (projectRunSecrets), so a saved name the acting person's
+// own Vault lacks must not stop it. Elsewhere a selection must resolve.
 func validateWorkspaceSecretSelection(ctx context.Context, userID, workspacePath string, selection *[]string) error {
+	if project := serverCrewForPath(workspacePath); project != "" {
+		if _, crew := crewProjectOwnerID(workspacePath); !crew {
+			selected := 0
+			if selection != nil {
+				selected = len(*selection)
+			}
+			missing, err := missingVaultSecrets(ctx, userID, selection)
+			reason := "uses_project_vault"
+			if err != nil {
+				reason = "lookup_failed"
+			}
+			if len(missing) > 0 || err != nil {
+				log.Printf("[VAULT_SECRETS] event=server_crew_workflow_selection_not_refused project=%s user=%s workspace=%s selected=%d missing=%s reason=%s", project, userID, workspacePath, selected, strings.Join(missing, ","), reason)
+			}
+			return nil
+		}
+	}
 	if _, crew := crewProjectOwnerID(workspacePath); !crew {
 		return validateVaultSecretSelection(ctx, userID, selection)
 	}
