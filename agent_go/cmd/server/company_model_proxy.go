@@ -536,9 +536,38 @@ func companyAccountOnMac(records []storedProviderConnection, id string) (storedP
 	return storedProviderConnection{}, false
 }
 
-// companyAccountBaseURL is where the program on this Mac sends its model requests: this Mac's own backend.
+// localModelProxyHost is the loopback host:port of a personal single-user SSH backend
+// (--listen-unix), letting local coding CLIs use company AI accounts without the Mac
+// Electron bootstrap pipe (#6715).
+var (
+	localModelProxyHostMu sync.RWMutex
+	localModelProxyHost   string
+)
+
+func setLocalModelProxyHost(host string) {
+	localModelProxyHostMu.Lock()
+	localModelProxyHost = strings.TrimSpace(host)
+	localModelProxyHostMu.Unlock()
+}
+
+// companyAccountProxyHost returns the local loopback host:port serving /api/desktop-model-proxy
+// on this machine (the Mac app's bootstrap host, or a personal single-user SSH backend's loopback port).
+func companyAccountProxyHost() string {
+	if desktopBootstrapHost != "" {
+		return desktopBootstrapHost
+	}
+	if IsLocalMode() && !IsMultiUserMode() {
+		localModelProxyHostMu.RLock()
+		h := localModelProxyHost
+		localModelProxyHostMu.RUnlock()
+		return h
+	}
+	return ""
+}
+
+// companyAccountBaseURL is where the program on this Mac or SSH machine sends its model requests: this machine's own backend.
 func companyAccountBaseURL(record storedProviderConnection) string {
-	return "http://" + desktopBootstrapHost + "/api/desktop-model-proxy/" + record.ID + "/v1"
+	return "http://" + companyAccountProxyHost() + "/api/desktop-model-proxy/" + record.ID + "/v1"
 }
 
 // ANY /api/desktop-model-proxy/{account}/v1/{path} — on the Mac: the program's model request, forwarded to the server
@@ -692,7 +721,7 @@ func syncedAccountHealthFor(connectionID, provider string, own bool) (syncedAcco
 // server that lends that program's account to them, and removes it when the server stops or the connection is gone.
 // Connecting to a server is all it takes: the account then shows wherever accounts are picked, Crews included.
 func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) {
-	if desktopBootstrapHost == "" {
+	if companyAccountProxyHost() == "" {
 		return
 	}
 	// One sync at a time per person: a second account list waits for the first rather than returning old accounts.

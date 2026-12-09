@@ -4,10 +4,14 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/gorilla/mux"
 )
 
 // Mac use of a company account counts toward the person's token limits only if the proxy reads the reply's usage:
@@ -84,5 +88,110 @@ func TestTokenLimitKeepsCompanyAccount(t *testing.T) {
 		if offered || known != (status == http.StatusForbidden) {
 			t.Fatalf("probe status=%d offered=%v known=%v: only 403 is a known not-offered outcome", status, offered, known)
 		}
+	}
+}
+
+// #6715: a personal single-user SSH machine has no Mac Electron bootstrap pipe (desktopBootstrapHost == ""),
+// so it uses its own loopback port (setLocalModelProxyHost) to sync and proxy company AI accounts.
+func TestSSHMachineSyncsAndProxiesCompanyAccountsWithoutDesktopBootstrap(t *testing.T) {
+	_ = newProviderAccountsEnv(t, "")
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+
+	oldBootstrapHost := desktopBootstrapHost
+	desktopBootstrapHost = ""
+	setLocalModelProxyHost("127.0.0.1:18080")
+	t.Cleanup(func() {
+		desktopBootstrapHost = oldBootstrapHost
+		setLocalModelProxyHost("")
+		forgetCompanySync("default")
+	})
+	forgetCompanySync("default")
+
+	if got := companyAccountProxyHost(); got != "127.0.0.1:18080" {
+		t.Fatalf("companyAccountProxyHost() = %q, want 127.0.0.1:18080", got)
+	}
+	if got := modelProxyBinary(); got != "" {
+		t.Fatalf("modelProxyBinary() on SSH machine = %q, want empty", got)
+	}
+
+	var gotUpstreamAuth string
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/provider-connections":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"connections": []map[string]any{
+					{"provider": "claude-code", "relation": "server", "allowed_models": []string{"claude-sonnet-4-6"}},
+				},
+			})
+		case "/api/model-proxy/claude-code/v1/models":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"data":[{"id":"claude-sonnet-4-6"}]}`))
+		case "/api/model-proxy/claude-code/v1/messages":
+			gotUpstreamAuth = r.Header.Get("Authorization")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"msg-ssh-1","type":"message"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer remote.Close()
+
+	if err := writeDesktopConnections("default", []desktopConnection{{
+		ID:     "srv-company-ssh",
+		Name:   "Example Corp",
+		Server: remote.URL,
+		Token:  "company-server-jwt",
+		User:   UserInfo{ID: "u1", Username: "alex"},
+	}}); err != nil {
+		t.Fatalf("writeDesktopConnections: %v", err)
+	}
+
+	api := &StreamingAPI{}
+	api.syncCompanyAccounts(context.Background(), "default")
+
+	records, err := loadProviderConnections(context.Background())
+	if err != nil {
+		t.Fatalf("loadProviderConnections: %v", err)
+	}
+	var synced *storedProviderConnection
+	for i := range records {
+		if records[i].ViaConnection == "srv-company-ssh" && records[i].Provider == "claude-code" {
+			synced = &records[i]
+			break
+		}
+	}
+	if synced == nil {
+		t.Fatalf("expected synced claude-code company account on SSH machine, records = %+v", records)
+	}
+	wantBase := "http://127.0.0.1:18080/api/desktop-model-proxy/" + synced.ID + "/v1"
+	if got := companyAccountBaseURL(*synced); got != wantBase {
+		t.Fatalf("companyAccountBaseURL = %q, want %q", got, wantBase)
+	}
+
+	// Non-loopback caller is refused (403).
+	nonLoopback := httptest.NewRequest(http.MethodPost, "/api/desktop-model-proxy/"+synced.ID+"/v1/messages", strings.NewReader(`{}`))
+	nonLoopback.RemoteAddr = "203.0.113.10:54321"
+	nonLoopback.Header.Set("x-api-key", synced.Credential)
+	nonLoopback = mux.SetURLVars(nonLoopback, map[string]string{"account": synced.ID, "path": "messages"})
+	recDenied := httptest.NewRecorder()
+	api.handleDesktopModelProxy(recDenied, nonLoopback)
+	if recDenied.Code != http.StatusForbidden {
+		t.Fatalf("non-loopback proxy status = %d, want 403", recDenied.Code)
+	}
+
+	// Loopback caller with valid account key proxies to the company server with the saved connection token.
+	okReq := httptest.NewRequest(http.MethodPost, "/api/desktop-model-proxy/"+synced.ID+"/v1/messages", strings.NewReader(`{"model":"claude-sonnet-4-6"}`))
+	okReq.RemoteAddr = "127.0.0.1:54321"
+	okReq.Header.Set("x-api-key", synced.Credential)
+	okReq = mux.SetURLVars(okReq, map[string]string{"account": synced.ID, "path": "messages"})
+	recOK := httptest.NewRecorder()
+	api.handleDesktopModelProxy(recOK, okReq)
+	if recOK.Code != http.StatusOK || !strings.Contains(recOK.Body.String(), "msg-ssh-1") {
+		t.Fatalf("loopback proxy status = %d body = %s", recOK.Code, recOK.Body.String())
+	}
+	if gotUpstreamAuth != "Bearer company-server-jwt" {
+		t.Fatalf("upstream auth = %q, want Bearer company-server-jwt", gotUpstreamAuth)
 	}
 }

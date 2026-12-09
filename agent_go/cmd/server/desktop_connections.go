@@ -632,6 +632,9 @@ func (api *StreamingAPI) completeDesktopSignInExchange(owner string, server *url
 	}
 	log.Printf("[CREW_CONNECTION] event=sign_in_complete connection=%s server=%s user=%s machine_kind=%s via=%s", id, server.Host, auth.User.ID, currentMachineKind(), via)
 	go api.syncDesktopCLILogin(context.Background(), "sign_in", id)
+	if companyAccountProxyHost() != "" {
+		go api.syncCompanyAccounts(context.Background(), owner)
+	}
 	return id, nil
 }
 
