@@ -20,3 +20,18 @@ func TestMergeMCPConfigsPreservesDistinctAccounts(t *testing.T) {
 		t.Fatal("mutated source")
 	}
 }
+
+// A server's overlay held an app entry with only its address, which wiped the
+// built-in sign-in so nobody could connect the app.
+func TestMergeMCPConfigsKeepsBuiltinSignInForAddressOnlyOverlay(t *testing.T) {
+	base := &MCPConfig{MCPServers: map[string]MCPServerConfig{"Jam": {URL: "https://mcp.example.com/mcp", Protocol: ProtocolHTTP, OAuth: &oauth.OAuthConfig{AuthURL: "https://example.com/authorize"}}}}
+	overlay := &MCPConfig{MCPServers: map[string]MCPServerConfig{"Jam": {URL: "https://mcp.example.com/mcp/"}}}
+	got := MergeMCPConfigs(base, overlay).MCPServers["Jam"]
+	if got.OAuth == nil || got.OAuth.AuthURL != "https://example.com/authorize" || got.Protocol != ProtocolHTTP {
+		t.Fatalf("built-in sign-in lost: %+v", got)
+	}
+	overlay.MCPServers["Jam"] = MCPServerConfig{URL: "https://other.example.com/mcp"}
+	if MergeMCPConfigs(base, overlay).MCPServers["Jam"].OAuth != nil {
+		t.Fatal("a custom address must keep its own (absent) sign-in")
+	}
+}
