@@ -65,7 +65,7 @@ export function useProjectSetupImport(projectId?: string, folderLabel = 'this fo
   const [browsing, setBrowsing] = useState(false)
   const pick = window.electronAPI?.pickWorkflowFolder
   const pickOther = machine ? async () => { setBrowsing(true) }
-    : pick ? async () => { const folder = await pick().catch(() => null); if (folder) { setFrom(folder); setOpen(true) } } : undefined
+    : pick && !connection ? async () => { const folder = await pick().catch(() => null); if (folder) { setFrom(folder); setOpen(true) } } : undefined
   const scan = from ? other : own
   const picker = browsing && machine ? <RemoteFolderPickerModal connectionId={machine.id} machineName={machine.name} initialPath={from || '~'}
     onSelect={folder => { setBrowsing(false); setFrom(folder); setOpen(true) }} onClose={() => setBrowsing(false)} /> : null

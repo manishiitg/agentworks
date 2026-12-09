@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react'
+import api from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useChatStore } from '../../stores/useChatStore'
 import { teamAgentFor, teamAgentForTab, useTeamTab } from './teamApi'
@@ -29,6 +31,20 @@ export function useChatShareLines(tabId?: string | null) {
   return { private: !watching ? '' : team.error ? 'Could not check access to this chat. Refresh the Team and try again.' : !team.view ? 'Checking access to this chat…' : !agent?.in_team ? 'This agent’s chat is not available to you now.' : agent.chat_private_line || '' }
 }
 
+/** Whether chats can be brought into the project a chat elsewhere runs in (#6764); its own server or machine answers. */
+function usePlaceChatImport(projectId?: string) {
+  const [found, setFound] = useState<{ projectId: string; chats: boolean; other: boolean }>()
+  useEffect(() => {
+    if (!projectId) return
+    const abort = new AbortController()
+    void api.get('/api/agent-profiles/work/local-project', { params: { project_id: projectId, availability: true }, signal: abort.signal })
+      .then(({ data }) => { if (!abort.signal.aborted) setFound({ projectId, chats: !!data.can_import_local_chats, other: !!data.can_import_other_chats }) })
+      .catch(() => {})
+    return () => abort.abort()
+  }, [projectId])
+  return found && found.projectId === projectId ? found : undefined
+}
+
 /** A new chat's light empty state (owner, 3 Nov): the tab's name and one line, plus, for your own agent In team, one
  * line saying the Team sees it (from the Team tab's server reading, the same words in the Mac app and on the website).
  * Your own new agent also lists the other ways to start (owner, 7 Dec, #6198: they left the header's New agent arrow):
@@ -45,8 +61,12 @@ export function ChatEmptyState({ tabId, canImportChat = false }: { tabId?: strin
   // The project's welcome page, when it has one, replaces the line in your own new chats (owner, 25 Nov).
   const welcome = useProjectWelcome(own && !macOff ? projectId : undefined)
   const starting = own && !isDefault && !macOff && Boolean(projectId && tabId)
+  // A chat on a machine or online starts there: its own project's folder and chats, not this Mac's (#6764).
+  const place = tab?.metadata?.agentProfileOnlineProject
+  const placeImport = usePlaceChatImport(starting ? place?.id : undefined)
+  const importsChat = place ? Boolean(placeImport?.chats || placeImport?.other) : canImportChat
   // The project's own folder, or another folder the person picks (#6205).
-  const setup = useProjectSetupImport(starting ? projectId : undefined)
+  const setup = useProjectSetupImport(starting ? place?.id || projectId : undefined)
   if (macOff) return <div data-theme-surface="empty" data-testid="mac-chat-offline-empty" className="flex flex-1 flex-col items-center justify-center gap-1.5 p-6 text-center text-sm text-muted-foreground">
     {tab?.name && <p className="font-medium text-foreground/80">{tab.name}</p>}
     <p>Your Mac is offline. Earlier messages will appear when it reconnects.</p>
@@ -56,12 +76,12 @@ export function ChatEmptyState({ tabId, canImportChat = false }: { tabId?: strin
     {shared && <p className="pb-4 text-center text-xs text-muted-foreground">Shared with team · people in this project's Team can watch this agent</p>}
   </div>
   const ask = (option: AgentStartOption['option']) => {
-    if (projectId && tabId) window.dispatchEvent(new CustomEvent<AgentStartOption>(AGENT_START_OPTION_EVENT, { detail: { projectId, tabId, option } }))
+    if (projectId && tabId) window.dispatchEvent(new CustomEvent<AgentStartOption>(AGENT_START_OPTION_EVENT, { detail: { projectId, tabId, option, ...(option === 'chat' && place ? { place, otherOnly: !placeImport?.chats } : {}) } }))
   }
   const options = starting ? [
     { key: 'name', testId: TID.AGENT_START_NAME, icon: Pencil, label: 'Give it a name…', line: 'Otherwise it is named from your first message', run: () => ask('name') },
     { key: 'fork', icon: GitFork, label: 'Fork an existing agent…', line: 'Start from a copy of one of this project’s agents', run: () => ask('fork') },
-    canImportChat && { key: 'chat', icon: MessageSquare, label: 'Import a chat…', line: 'From Claude Code, Codex or Cursor, in this folder or another', run: () => ask('chat') },
+    importsChat && { key: 'chat', icon: MessageSquare, label: 'Import a chat…', line: 'From Claude Code, Codex or Cursor, in this folder or another', run: () => ask('chat') },
     setup.hasOwn ? { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup…', line: setup.own?.summary || 'Rules, agents, commands, MCP servers and more', run: setup.open }
       : setup.canPickOther && setup.pickOther && { key: 'setup', icon: Sparkles, label: 'Bring in setup from another folder…', line: 'Agents, rules, commands and MCP servers from Claude Code, Codex or Cursor', run: () => void setup.pickOther?.() },
   ].filter(Boolean) as { key: string; testId?: string; icon: typeof Pencil; label: string; line: string; run: () => void }[] : []

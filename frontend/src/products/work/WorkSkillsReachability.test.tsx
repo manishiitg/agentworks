@@ -238,18 +238,18 @@ it('bounds and centers the agent creation shell across its modes without changin
  bounded('Fork existing agent')
  await act(async()=>document.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="Close"]')!.click())
  await start('name')
- bounded('New agent')
+ bounded('Name this agent')
  await click('Cancel')
  expect(document.querySelector('[role="dialog"]')).toBeNull()
  expect(f.opened).not.toHaveBeenCalled()
  expect(f.closed).not.toHaveBeenCalled()
  await start('name')
- const input=bounded('New agent').querySelector<HTMLInputElement>('[aria-label="Agent name"]')!
+ const input=bounded('Name this agent').querySelector<HTMLInputElement>('[aria-label="Agent name"]')!
  await act(async()=>{
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(input,'Research')
   input.dispatchEvent(new Event('input',{bubbles:true}))
  })
- await click('Create agent')
+ await click('Save')
  expect(f.opened).toHaveBeenCalledOnce()
  expect(f.opened).toHaveBeenCalledWith('Research')
  // The named agent replaces the empty chat it was started from.
@@ -376,7 +376,7 @@ it('renames the empty New chat in place when Give it a name submits locally', as
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Research')
   input.dispatchEvent(new Event('input', { bubbles: true }))
  })
- await click('Create agent')
+ await click('Save')
  expect(rename).toHaveBeenCalledOnce()
  expect(rename).toHaveBeenCalledWith(emptyTab, 'Research')
  expect(f.opened).not.toHaveBeenCalled()

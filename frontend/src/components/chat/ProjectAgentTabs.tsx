@@ -17,7 +17,7 @@ import { forkChatTab } from '../../utils/forkChatTab'
 import { createPortal } from 'react-dom'
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, ChevronDown, Cloud, GripVertical, Info, Laptop, Loader2, MoreHorizontal, Pencil, Plus, Server, X } from 'lucide-react'
-import type { AgentProfileSideChat } from '../../services/api-types'
+import type { AgentProfileSideChat, OnlineProjectRef } from '../../services/api-types'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { isLocalDeployment, type ProductSurface } from '../../products/productSurfaceConfig'
@@ -60,7 +60,7 @@ function AgentMenuStateWord({ tabId, workspaceActivity }: { tabId: string; works
 
 /** One tab-management view; each product supplies its existing server operations. */
 export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalTabId, projectName, allowSideChats, opening, surface,
-  onImportLocalChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onDiscardEmptyTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId, nativeHeader,
+  onImportLocalChat, onImportPlaceChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onDiscardEmptyTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId, nativeHeader,
 }: {
   tabs: ChatTab[]; listed: AgentProfileSideChat[]; listedLoaded?: boolean; canonicalTabId: string; projectName: string
   /** The person's own default agent's purpose; undefined when it is not theirs. */
@@ -86,6 +86,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   /** Opens a listed agent that has no tab here again and switches to it; without it, onOpen by name. */
   onReopen?: (chat: AgentProfileSideChat) => Promise<void>
   onImportLocalChat?: () => void
+  /** Import a chat into the project a chat on a machine runs in (#6764). */
+  onImportPlaceChat?: (place: OnlineProjectRef, otherOnly: boolean) => void
   /** This Mac's MCP servers can be imported; needs no project folder, unlike chats. */
   canImportMcp?: boolean
   checkingLocalImport?: boolean
@@ -153,16 +155,11 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const closeProjectTab = onCloseTab
   const renameSideChat = onRename
   const replaceEmptyChat = () => { if (replaceTab) (onDiscardEmptyTab ?? closeProjectTab)(replaceTab); setReplaceTab(null) }
-  const startChatInPlace = async (where: string, requestedName?: string) => {
+  const startChatInPlace = async (where: string) => {
     if (opening || makingOnline) return
-    const name = (requestedName || '').trim()
     if (where === 'mac') {
       console.info('[CREW_PLACE]', { event: 'new_agent_place', project: placeProject || '', place: 'mac', target_project: placeProject || '', connection: '' })
-      if (name) {
-        await submitLocalNamedAgent(name)
-      } else {
-        await startBlankChat()
-      }
+      await startBlankChat()
       return
     }
     if (where === 'online:new') {
@@ -171,8 +168,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       try {
         const madeProject = await createOnlineProjectForMac(placeProject, `${projectName} online`)
         if (!madeProject.project_id) throw new Error('Could not create the online project.')
-        const agentName = name || 'New chat'
-        const made = await createOnlineAgent(teamState.target, madeProject.project_id, agentName)
+        const made = await createOnlineAgent(teamState.target, madeProject.project_id, 'New chat')
         console.info('[CREW_PLACE]', { event: 'new_agent_place', project: placeProject, place: 'online', target_project: madeProject.project_id, connection: teamState.target.connection || '', created_project: true })
         teamChanged(placeProject)
         replaceEmptyChat(); setNewTabName(null); setAddMode(null); setNewWhere('mac')
@@ -198,7 +194,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       setMakingOnline(true)
       try {
         const target = used ?? await linkSSHMachineFolder(placeProject, projectName, machine, choice.folder!)
-        const created = await createSSHChat('work', target, name)
+        const created = await createSSHChat('work', target)
         console.info('[CREW_PLACE]', { event: 'new_agent_place', project: placeProject, place: 'ssh', target_project: target.id, connection: target.connectionId })
         replaceEmptyChat(); setNewTabName(null); setAddMode(null); setNewWhere('mac')
         window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId: placeProject } }))
@@ -217,8 +213,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     if (online && teamState.target) {
       setMakingOnline(true)
       try {
-        const agentName = name || 'New chat'
-        const made = await createOnlineAgent(teamState.target, online.project_id, agentName)
+        const made = await createOnlineAgent(teamState.target, online.project_id, 'New chat')
         console.info('[CREW_PLACE]', { event: 'new_agent_place', project: placeProject || '', place: 'online', target_project: online.project_id, connection: teamState.target.connection || '' })
         teamChanged(placeProject || teamState.target.localProject || teamState.target.project)
         replaceEmptyChat(); setNewTabName(null); setAddMode(null); setNewWhere('mac')
@@ -257,7 +252,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const submitNewAgent = async (requested: string) => {
     const name = requested.trim()
     if (!name || opening || makingOnline) return
-    await startChatInPlace(newWhere, name)
+    await submitLocalNamedAgent(name)
   }
   const isAgentTab = (tab: ChatTab) => !tab.metadata?.isViewOnly && !tab.metadata?.isScheduledRun && !tab.metadata?.isBotRun
   const agentCount = tabs.filter(isAgentTab).length
@@ -265,7 +260,9 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const sideChatName = (tab: ChatTab) => workSideChatDisplayName(listedFor(tab)?.name || tab.name)
   const canControl = (tab: ChatTab) => tab.metadata?.agentProfileTabCanWrite !== false
   // Fork lists agents that have a conversation to copy: not the empty chat it was opened from, nor other empty ones.
-  const forkable = tabs.filter(tab => isAgentTab(tab) && canControl(tab) && tab.metadata?.agentProfileConversationKey && tab.tabId !== replaceTab && Boolean(listedFor(tab)?.last_message_at))
+  // From a chat on a machine or online, only that place's agents: the copy stays where its chat runs (#6764).
+  const forkPlace = tabs.find(tab => tab.tabId === replaceTab)?.metadata?.agentProfileOnlineProject
+  const forkable = tabs.filter(tab => (!forkPlace || tab.metadata?.agentProfileOnlineProject?.id === forkPlace.id) && isAgentTab(tab) && canControl(tab) && tab.metadata?.agentProfileConversationKey && tab.tabId !== replaceTab && Boolean(listedFor(tab)?.last_message_at))
   // Another person's tab names that person, so two owners' default agents never look alike.
   const tabLabel = (tab: ChatTab) => {
     const owner = tab.metadata?.agentProfileTabOwnerName
@@ -307,14 +304,18 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     const start = (event: Event) => {
       const request = (event as CustomEvent<AgentStartOption>).detail
       if (surface !== 'work' || !request || request.projectId !== placeProject || opening) return
-      if (request.option === 'chat') { onImportLocalChat?.(); return }
+      if (request.option === 'chat') {
+        if (request.place) onImportPlaceChat?.(request.place, !!request.otherOnly)
+        else onImportLocalChat?.()
+        return
+      }
       setReplaceTab(request.tabId)
       if (request.option === 'name') setNewTabName('')
       setAddMode(request.option === 'name' ? 'new' : 'fork')
     }
     window.addEventListener(AGENT_START_OPTION_EVENT, start)
     return () => window.removeEventListener(AGENT_START_OPTION_EVENT, start)
-  }, [surface, placeProject, opening, onImportLocalChat])
+  }, [surface, placeProject, opening, onImportLocalChat, onImportPlaceChat])
 
   const canImportChat = !!onImportLocalChat && !opening
   const canDiscoverSkills = !!onDiscoverSkills && !opening
@@ -982,11 +983,11 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {addingMachine && createPortal(<ConnectSSHModal projectServer={projectServer} onConnected={machine => void machineAdded(machine)} onClose={() => { setAddingMachine(false); setAddMode('place') }} />, document.body)}
       {addMode && createPortal(
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-background/60 p-4 backdrop-blur-[1px]" onClick={() => { if (!forking && !opening && !makingOnline) setAddMode(null) }}>
-          <div data-testid={TID.ADD_AGENT_DIALOG} data-state="open" data-theme-surface="dialog" role="dialog" aria-modal="true" aria-label={addMode === 'place' ? 'Where does it run?' : addMode === 'new' ? 'New agent' : 'Fork existing agent'}
+          <div data-testid={TID.ADD_AGENT_DIALOG} data-state="open" data-theme-surface="dialog" role="dialog" aria-modal="true" aria-label={addMode === 'place' ? 'Where does it run?' : addMode === 'new' ? 'Name this agent' : 'Fork existing agent'}
             style={{ width: '28rem', maxWidth: 'calc(100vw - 2rem)', maxHeight: 'calc(100vh - 2rem)' }}
             className="min-w-0 overflow-y-auto break-words rounded-xl border border-border bg-surface-panel p-3 shadow-xl" onClick={event => event.stopPropagation()}>
             <div className="mb-2 flex items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold">{addMode === 'place' ? 'Where does it run?' : addMode === 'new' ? 'New agent with a name' : 'Fork existing agent'}</h2>
+              <h2 className="text-sm font-semibold">{addMode === 'place' ? 'Where does it run?' : addMode === 'new' ? 'Name this agent' : 'Fork existing agent'}</h2>
               <button type="button" autoFocus={addMode !== 'new'} disabled={forking || opening || makingOnline} aria-label="Close" onClick={() => setAddMode(null)} className="rounded p-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><X className="h-4 w-4" /></button>
             </div>
             {addMode === 'place' ? <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (event.target === event.currentTarget && !needsMachineFolder) void startChatInPlace(newWhere) }}>
@@ -1016,21 +1017,13 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
                 <button type="button" data-testid={TID.ADD_AGENT_CANCEL} disabled={opening || makingOnline} onClick={() => setAddMode(null)} className="rounded-md px-3 py-2 text-sm hover:bg-muted">Cancel</button>
                 <button type="submit" data-testid={TID.ADD_AGENT_CREATE} disabled={opening || makingOnline || needsMachineFolder} className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50">{(opening || makingOnline) && <Loader2 className="h-4 w-4 animate-spin" />}{newWhere === 'online:new' ? 'Create online & start' : 'New chat'}</button>
               </div>
-            </form> : addMode === 'new' ? <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (event.target === event.currentTarget && !needsMachineFolder) void submitNewAgent(newTabName || '') }}>
+            </form> : addMode === 'new' ? <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (event.target === event.currentTarget) void submitNewAgent(newTabName || '') }}>
               <label className="block text-sm">Agent name
                 <input autoFocus name="agent-name" value={newTabName || ''} onChange={event => setNewTabName(event.target.value)} maxLength={120} disabled={opening} placeholder="e.g. Research" aria-label="Agent name" data-testid={TID.ADD_AGENT_NAME_INPUT} className="mt-1.5 h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
               </label>
-              {placeChoices.length > 1 && <fieldset className="space-y-1.5" disabled={opening || makingOnline}>
-                <legend className="mb-1 text-sm font-medium">Where does it run?</legend>
-                {placeChoices.map(option =>
-                  <label key={option.id} className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${option.unavailable ? 'opacity-60' : 'cursor-pointer'} ${newWhere === option.id ? 'border-primary bg-primary/5' : 'border-border'}`}>
-                    <input type="radio" name="new-agent-where" disabled={option.unavailable} value={option.id} checked={newWhere === option.id} onChange={() => setNewWhere(option.id)} className="mt-1" />
-                    <span className="min-w-0 flex-1"><span className="flex items-center gap-1.5 font-medium">{(option.kind === 'online' || option.kind === 'online_new') && <Cloud aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-sky-500" />}{option.kind === 'ssh' && <Server aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}{option.name}</span><span className="block text-xs text-muted-foreground">{option.line}</span>{newWhere === option.id && machineFolderPicker(option.pick)}</span>
-                  </label>)}
-              </fieldset>}
               <div className="flex justify-end gap-2">
                 <button type="button" data-testid={TID.ADD_AGENT_CANCEL} disabled={opening} onClick={() => { setAddMode(null); setNewTabName(null) }} className="rounded-md px-3 py-2 text-sm hover:bg-muted">Cancel</button>
-                <button type="submit" data-testid={TID.ADD_AGENT_CREATE} disabled={opening || makingOnline || needsMachineFolder || !newTabName?.trim()} data-disabled={opening || makingOnline || needsMachineFolder || !newTabName?.trim() ? 'true' : undefined} className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50">{(opening || makingOnline) && <Loader2 className="h-4 w-4 animate-spin" />}Create agent</button>
+                <button type="submit" data-testid={TID.ADD_AGENT_CREATE} disabled={opening || !newTabName?.trim()} data-disabled={opening || !newTabName?.trim() ? 'true' : undefined} className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50">{opening && <Loader2 className="h-4 w-4 animate-spin" />}Save</button>
               </div>
             </form> : <>
               <p className="mb-2 px-2 text-xs text-muted-foreground">Choose an agent to copy its conversation into a separate chat. The original stays unchanged.</p>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Loader2, RefreshCw, X } from 'lucide-react'
 import ModalPortal from '../../components/ui/ModalPortal'
 import api from '../../services/api'
+import { RemoteFolderPickerModal } from './RemoteFolderPickerModal'
 import { LocalMcpImport, useLocalMcpServers } from './LocalMcpImport'
 import { desktopLabels } from '../../utils/desktopPlatform'
 
@@ -33,10 +34,11 @@ export function LocalChatPicker({ projectId, otherOnly, folder, allFolders, conn
   const [partial, setPartial] = useState(false)
   const [program, setProgram] = useState('')
   const [mcpStep, setMcpStep] = useState(false)
-  // Another folder on this Mac whose chats to bring into the project (#6258); the person picks it in the app.
+  // Another folder on this Mac (or the project's machine) whose chats to bring into the project (#6258); the person picks it in the app.
   const [from, setFrom] = useState<string>()
   const pickFolder = projectId && !connection ? window.electronAPI?.pickWorkflowFolder : undefined
-  const pickOther = pickFolder ? async () => { const picked = await pickFolder().catch(() => null); if (picked) { setFrom(picked); setSelected(''); setProgram('') } } : undefined
+  const [browsing, setBrowsing] = useState(false)
+  const pickOther = projectId && connection ? async () => { setBrowsing(true) } : pickFolder ? async () => { const picked = await pickFolder().catch(() => null); if (picked) { setFrom(picked); setSelected(''); setProgram('') } } : undefined
   const waitingForFolder = Boolean(otherOnly && !from)
   // No folder of its own: open the folder picker straight away.
   useEffect(() => { if (otherOnly && pickOther) void pickOther() }, [])  // eslint-disable-line react-hooks/exhaustive-deps
@@ -99,7 +101,7 @@ export function LocalChatPicker({ projectId, otherOnly, folder, allFolders, conn
         }
       }} className="flex max-h-[90dvh] w-full max-w-5xl flex-col rounded-xl border border-border bg-background p-4 shadow-xl sm:p-6">
       <header className="mb-5 flex items-start justify-between gap-3">
-        <div><h2 id="local-chat-title" className="text-xl font-semibold">Continue a local chat</h2><p className="mt-1 text-sm text-muted-foreground">{allFolders ? `Recent Claude and Codex conversations on ${machineLabel || 'this Mac'}. The project uses the chat's folder.` : from ? `Claude and Codex conversations from ${from.replace(/\/+$/, '').split('/').pop()}. The chat comes into this project and carries on here.` : otherOnly ? 'This project has no chats of its own yet. Pick a folder on this Mac to bring a Claude or Codex chat in from.' : machineLabel ? `Conversations from this folder on ${machineLabel}` : 'Conversations from this project folder'}
+        <div><h2 id="local-chat-title" className="text-xl font-semibold">Continue a local chat</h2><p className="mt-1 text-sm text-muted-foreground">{allFolders ? `Recent Claude and Codex conversations on ${machineLabel || 'this Mac'}. The project uses the chat's folder.` : from ? `Claude and Codex conversations from ${from.replace(/\/+$/, '').split('/').pop()}. The chat comes into this project and carries on here.` : otherOnly ? `This project has no chats of its own yet. Pick a folder on ${machineLabel || 'this Mac'} to bring a Claude or Codex chat in from.` : machineLabel ? `Conversations from this folder on ${machineLabel}` : 'Conversations from this project folder'}
           {pickOther && <> <button type="button" disabled={importing} onClick={() => void pickOther()} className="text-primary hover:underline disabled:opacity-50">{from ? 'Use another folder…' : otherOnly ? 'Choose a folder…' : 'Chats from another folder…'}</button>{from && !otherOnly && <> · <button type="button" disabled={importing} onClick={() => { setFrom(undefined); setSelected('') }} className="text-primary hover:underline disabled:opacity-50">This project's folder</button></>}</>}</p></div>
         <div className="flex gap-2"><button type="button" disabled={loading || importing} onClick={() => setRefresh(n => n + 1)} className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm disabled:opacity-50"><RefreshCw className="h-4 w-4" />Refresh</button><button type="button" aria-label="Close local chats" disabled={importing} onClick={onClose} className="rounded-md p-2 hover:bg-muted"><X className="h-4 w-4" /></button></div>
       </header>
@@ -123,5 +125,7 @@ export function LocalChatPicker({ projectId, otherOnly, folder, allFolders, conn
       </div>
       <footer className="mt-5 flex flex-wrap items-center justify-between gap-4"><p className="text-xs text-muted-foreground">{current?.provider === 'cursor-cli' ? `Its recent messages start a new chat${onSelected ? ' after creation' : ''}. The original stays in Cursor.` : `${onSelected ? 'A separate copy opens after creation.' : 'Opens a separate chat tab.'} Your original conversation stays unchanged.`}<br />The project files are shared.</p><div className="flex items-center gap-3">{onStartFresh && <button type="button" disabled={importing} onClick={onStartFresh} className="rounded-lg border border-border px-4 py-2.5 text-sm hover:bg-muted disabled:opacity-50">Start fresh</button>}<button type="button" disabled={!preview?.messages.length || loading || previewLoading || importing} onClick={() => void continueChat()} className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-50">{importing ? <Loader2 className="h-4 w-4 animate-spin" /> : null}{preview?.native_copy_unavailable ? 'Import recent messages' : onSelected ? 'Use this chat' : 'Continue in AgentWorks'}<ArrowRight className="h-4 w-4" /></button></div></footer></>}
     </div>
+    {browsing && connection && <RemoteFolderPickerModal connectionId={connection} machineName={machineLabel || 'this machine'} initialPath={from || '~'}
+    onSelect={folder => { setBrowsing(false); setFrom(folder); setSelected(''); setProgram('') }} onClose={() => setBrowsing(false)} />}
   </div></ModalPortal>
 }
