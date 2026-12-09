@@ -525,35 +525,29 @@ func crewTeamPresenceNote(project, person string, mine bool, a crewTeamAgent) {
 	if state != "idle" {
 		state += "/" + source
 	}
-	if !mine {
+	// Maker-only waits (activity=waiting source=team_message) can differ from what teammates see,
+	// so keep those under makerKey without clobbering sharedKey. For all other states, maker and
+	// teammate views observe the same canonical activity/source, so update sharedKey directly to
+	// avoid logging every idle<->running transition twice (maker_view=true then maker_view=false)
+	// within the same second (#6320).
+	if mine && source == "team_message" {
+		if sLast, ok := crewTeamPresenceLast.Load(sharedKey); ok && sLast == state {
+			crewTeamPresenceLast.Delete(makerKey)
+			return
+		}
+		if mLast, ok := crewTeamPresenceLast.Swap(makerKey, state); ok && mLast == state {
+			return
+		}
+	} else {
 		if last, ok := crewTeamPresenceLast.Swap(sharedKey, state); ok && last == state {
 			return
 		}
-		if mLast, ok := crewTeamPresenceLast.Load(makerKey); ok && mLast == state {
-			crewTeamPresenceLast.Delete(makerKey)
-		}
-	} else {
-		// Log maker_view=true separately only when the maker's view actually differs from
-		// the shared view (e.g. an old wait only the maker sees), avoiding 2x log volume
-		// when both views agree (#6320).
-		if sLast, ok := crewTeamPresenceLast.Load(sharedKey); ok {
-			if sLast == state {
+		if !mine {
+			if mLast, ok := crewTeamPresenceLast.Load(makerKey); ok && mLast == state {
 				crewTeamPresenceLast.Delete(makerKey)
-				return
-			}
-			if mLast, ok := crewTeamPresenceLast.Swap(makerKey, state); ok && mLast == state {
-				return
 			}
 		} else {
-			if _, loaded := crewTeamPresenceLast.LoadOrStore(sharedKey, state); loaded {
-				// Another goroutine populated sharedKey concurrently; re-check once.
-				if cur, ok := crewTeamPresenceLast.Load(sharedKey); ok && cur == state {
-					return
-				}
-				if mLast, ok := crewTeamPresenceLast.Swap(makerKey, state); ok && mLast == state {
-					return
-				}
-			}
+			crewTeamPresenceLast.Delete(makerKey)
 		}
 	}
 	log.Printf("[TEAM_PRESENCE] project=%s person=%s agent=%s activity=%s source=%s maker_view=%t place=%s machine_kind=%s", project, logUsernameForUserID(person), agentID, activity, source, mine, firstNonEmptyTrimmed(a.Place, "server"), firstNonEmptyTrimmed(a.MachineKind, "none"))

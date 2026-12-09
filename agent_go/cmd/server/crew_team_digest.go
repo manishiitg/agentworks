@@ -610,13 +610,13 @@ func (api *StreamingAPI) handleCrewTeamDigest(w http.ResponseWriter, r *http.Req
 	claims := GetUserFromContext(r.Context())
 	project := mux.Vars(r)["project"]
 	if !crewTeamClaims(claims, project, false) {
-		log.Printf("[TEAM_DIGEST] project=%s event=refused reason=forbidden", project)
+		logOnChangeEvery("team_digest_refused:"+project+"\x00\x00forbidden", logOnChangeSteady, "[TEAM_DIGEST] project=%s event=refused reason=forbidden", project)
 		externalError(w, http.StatusForbidden, "team_forbidden", "Open this Team from your own AgentWorks account.")
 		return
 	}
 	t, err := readCrewTeam(project)
 	if err != nil || !crewTeamReachOpen(t, claims.UserID) {
-		log.Printf("[TEAM_DIGEST] project=%s viewer=%s event=refused reason=not_member", project, claims.UserID)
+		logOnChangeEvery("team_digest_refused:"+project+"\x00"+claims.UserID+"\x00not_member", logOnChangeSteady, "[TEAM_DIGEST] project=%s viewer=%s event=refused reason=not_member", project, claims.UserID)
 		externalError(w, http.StatusNotFound, "team_not_found", "This Team isn't open to you.")
 		return
 	}
@@ -631,13 +631,13 @@ func (api *StreamingAPI) handleCrewTeamDigestConfig(w http.ResponseWriter, r *ht
 	claims := GetUserFromContext(r.Context())
 	project := mux.Vars(r)["project"]
 	if !crewTeamClaims(claims, project, r.Method == http.MethodPut) {
-		log.Printf("[TEAM_DIGEST] project=%s event=refused reason=forbidden", project)
+		logOnChangeEvery("team_digest_refused:"+project+"\x00\x00forbidden", logOnChangeSteady, "[TEAM_DIGEST] project=%s event=refused reason=forbidden", project)
 		externalError(w, http.StatusForbidden, "team_forbidden", "Open this Team from your own AgentWorks account.")
 		return
 	}
 	t, err := readCrewTeam(project)
 	if err != nil || !crewTeamReachOpen(t, claims.UserID) {
-		log.Printf("[TEAM_DIGEST] project=%s viewer=%s event=refused reason=not_member", project, claims.UserID)
+		logOnChangeEvery("team_digest_refused:"+project+"\x00"+claims.UserID+"\x00not_member", logOnChangeSteady, "[TEAM_DIGEST] project=%s viewer=%s event=refused reason=not_member", project, claims.UserID)
 		externalError(w, http.StatusNotFound, "team_not_found", "This Team isn't open to you.")
 		return
 	}
@@ -736,13 +736,13 @@ func (api *StreamingAPI) handleCrewTeamDigestRun(w http.ResponseWriter, r *http.
 	claims := GetUserFromContext(r.Context())
 	project := mux.Vars(r)["project"]
 	if !crewTeamClaims(claims, project, false) {
-		log.Printf("[TEAM_DIGEST] project=%s event=refused reason=forbidden", project)
+		logOnChangeEvery("team_digest_refused:"+project+"\x00\x00forbidden", logOnChangeSteady, "[TEAM_DIGEST] project=%s event=refused reason=forbidden", project)
 		externalError(w, http.StatusForbidden, "team_forbidden", "Open this Team from your own AgentWorks account.")
 		return
 	}
 	t, err := readCrewTeam(project)
 	if err != nil || !crewTeamReachOpen(t, claims.UserID) {
-		log.Printf("[TEAM_DIGEST] project=%s viewer=%s event=refused reason=not_member", project, claims.UserID)
+		logOnChangeEvery("team_digest_refused:"+project+"\x00"+claims.UserID+"\x00not_member", logOnChangeSteady, "[TEAM_DIGEST] project=%s viewer=%s event=refused reason=not_member", project, claims.UserID)
 		externalError(w, http.StatusNotFound, "team_not_found", "This Team isn't open to you.")
 		return
 	}

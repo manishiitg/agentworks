@@ -44,14 +44,38 @@ func TestCrewTeamPresenceNoteDeduplicatesMatchingMakerViewAndKeepsDivergence(t *
 		t.Fatalf("expected diverged maker waiting line, got:\n%s", buf.String())
 	}
 
-	// Transitioning to working logs once even when both views observe it.
+	// Transitioning to working logs ONCE even when maker polls before teammate (no 2x maker_view=true/false double-logging).
 	working := crewTeamAgent{ID: agentID, Activity: "working", Place: "mac"}
 	crewTeamPresenceNote(project, "owner", true, working)
 	crewTeamPresenceNote(project, "owner", false, working)
 	crewTeamPresenceNote(project, "owner", true, working)
-	if got := strings.Count(buf.String(), "activity=working"); got != 2 {
-		// Note: maker saw working while shared was still idle -> maker logged working, then shared transitioned idle->working and logged once; subsequent maker view matches shared and stays silent.
-		t.Fatalf("expected working transition to settle without repeating, got %d:\n%s", got, buf.String())
+	if got := strings.Count(buf.String(), "activity=working"); got != 1 {
+		t.Fatalf("expected working transition to log once across maker+teammate views, got %d:\n%s", got, buf.String())
+	}
+
+	// Transitioning back to idle also logs ONCE when maker polls first, then teammate.
+	crewTeamPresenceNote(project, "owner", true, idle)
+	crewTeamPresenceNote(project, "owner", false, idle)
+	if got := strings.Count(buf.String(), "activity=idle"); got != 2 {
+		t.Fatalf("expected idle to log twice total (initial + return from working), got %d:\n%s", got, buf.String())
+	}
+}
+
+func TestTeamDigestNotMemberRefusalLogOnChange(t *testing.T) {
+	const key = "team_digest_refused:proj-t5\x00viewer-t5\x00not_member"
+	logOnChangeLast.Delete(key)
+	t.Cleanup(func() { logOnChangeLast.Delete(key) })
+
+	var buf bytes.Buffer
+	orig := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(orig) })
+
+	for range 5 {
+		logOnChangeEvery(key, logOnChangeSteady, "[TEAM_DIGEST] project=%s viewer=%s event=refused reason=not_member", "proj-t5", "viewer-t5")
+	}
+	if got := strings.Count(buf.String(), "[TEAM_DIGEST] project=proj-t5 viewer=viewer-t5 event=refused reason=not_member"); got != 1 {
+		t.Fatalf("expected 1 deduplicated TEAM_DIGEST not_member refusal line, got %d:\n%s", got, buf.String())
 	}
 }
 
