@@ -209,13 +209,14 @@ func ValidateToolArguments(tool string, args map[string]any) error {
 				if _, hasPath := args["path"]; hasPath {
 					return badArg("Search needs query and optional folder_path. To inspect one note, use action=read with its path.")
 				}
-			case "read":
-				_, start := args["start_line"]
-				_, end := args["end_line"]
-				if start != end {
-					return badArg("To read a line range, send both start_line and end_line. Omit both to read the whole note.")
-				}
 			}
+		}
+		detail := strings.TrimSpace(err.Error())
+		if len(detail) > 280 {
+			detail = detail[:280] + "..."
+		}
+		if detail != "" {
+			return badArg("Arguments do not match the selected Brain action: %s", detail)
 		}
 		return badArg("Arguments must match the selected Brain action.")
 	}

@@ -254,16 +254,15 @@ func TestSharedKnowledgebasePromptUsesMCPInsteadOfLocalRecipes(t *testing.T) {
 	}
 	vars := map[string]string{"KbAccess": "read", "KnowledgebasePath": "archive", "KnowledgebaseContribution": ""}
 	applySharedKBPrompt(workspace, vars)
-	if vars["KbAccess"] != "shared" || vars["KnowledgebasePath"] != "" || !strings.Contains(vars["KBGuidanceBlock"], "brain skill") {
-		t.Fatal(vars)
+	if vars["KbAccess"] != "none" || vars["KnowledgebasePath"] != "" || vars["KBGuidanceBlock"] != "" {
+		t.Fatal("expected Brain to be omitted from workflow step prompt", vars)
 	}
 	vars["DBAccess"] = "read"
 	vars["WorkflowRoot"] = workspace
 	prompt := (&WorkflowExecutionOnlyAgent{}).executionOnlySystemPromptProcessor(vars)
-	if !strings.Contains(prompt, "brain skill") || strings.Contains(prompt, "jq '.topics") || strings.Contains(prompt, "ALWAYS `cat knowledgebase/") {
-		t.Fatal("shared prompt retained local recipes", prompt)
+	if strings.Contains(prompt, "brain skill") || strings.Contains(prompt, "jq '.topics") || strings.Contains(prompt, "ALWAYS `cat knowledgebase/") {
+		t.Fatal("shared prompt retained brain or local recipes", prompt)
 	}
-
 }
 
 // A manager step passes the workflow root as WorkspacePath; its paths table must still show the run's

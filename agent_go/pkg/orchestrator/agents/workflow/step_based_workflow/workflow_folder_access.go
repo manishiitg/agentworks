@@ -253,23 +253,18 @@ func knowledgebaseSourcesList(workspace, intro string) string {
 }
 
 func sharedStepKBGuidance(workspace, access, contribution, notes string) string {
-	if shared, prompt := workflowkb.StepContext(GetPromptDocsRoot(), workspace); shared {
-		return prompt + "\nStep access: " + access + ". Contribution instruction: " + contribution
+	if shared, _ := workflowkb.SharedConfig(GetPromptDocsRoot(), workspace); shared {
+		return ""
 	}
 	return BuildStepKBGuidanceWithTarget(access, contribution, notes)
 }
 
 func applySharedKBPrompt(workspace string, vars map[string]string) map[string]string {
 	if shared, _ := workflowkb.SharedConfig(GetPromptDocsRoot(), workspace); shared {
-		access := vars["KbAccess"]
 		vars["KnowledgebasePath"] = ""
-		if access != "none" {
-			vars["KBGuidanceBlock"] = sharedStepKBGuidance(workspace, access, vars["KnowledgebaseContribution"], "")
-			vars["KbAccess"] = "shared"
-			vars["KbAccessLabel"] = access + " via MCP"
-		} else {
-			vars["KBGuidanceBlock"] = ""
-		}
+		vars["KBGuidanceBlock"] = ""
+		vars["KbAccess"] = "none"
+		vars["KbAccessLabel"] = ""
 	}
 	return vars
 }

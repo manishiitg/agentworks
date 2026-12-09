@@ -8,12 +8,9 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
-	stepworkflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 )
 
-func init() {
-	stepworkflow.BrainNoteReader = knowledgebaseReadReferencedNote
-}
+// Brain is removed from workflow execution; step descriptions no longer auto-read Brain notes.
 
 // knowledgebaseReadReferencedNote reads a Brain note that a step's description
 // names (PLAT-556 decision 1). It acts as the run's person, under that person's

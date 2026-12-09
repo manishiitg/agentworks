@@ -109,8 +109,15 @@ func createKnowledgebaseTools(userID string, sessionIDs ...string) ([]llmtypes.T
 	if len(sessionIDs) == 0 || strings.TrimSpace(sessionIDs[0]) == "" {
 		return tools, executors, categories
 	}
+	// Brain is intentionally excluded from workflow execution runs (interactive chats & external MCP only).
+	if strings.HasPrefix(sessionIDs[0], "python-runtime-") {
+		return tools, executors, categories
+	}
 	workspace := ""
 	if cfg := common.GetSessionShellConfig(sessionIDs[0]); cfg != nil {
+		if cfg.Env["SHARED_KB_STEP_ACCESS"] != "" {
+			return tools, executors, categories
+		}
 		workspace = cfg.WorkflowPath
 		if workspace == "" {
 			workspace = cfg.WorkingDir

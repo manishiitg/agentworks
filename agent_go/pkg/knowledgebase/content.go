@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"log"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -242,7 +242,39 @@ func tagsArg(v any) ([]string, error) {
 		return nil, badArg("tags must be an array of strings.")
 	}
 }
+func defaultEntryTitle(filename string) string {
+	base := strings.TrimSpace(filename)
+	if i := strings.LastIndex(base, "."); i > 0 {
+		base = base[:i]
+	}
+	base = strings.NewReplacer("-", " ", "_", " ").Replace(base)
+	base = strings.Join(strings.Fields(base), " ")
+	if base == "" {
+		return filename
+	}
+	return base
+}
+
 func (s *Service) createEntry(p Principal, a map[string]any) (any, []fileChange, error) {
+	if rawPath := strings.TrimSpace(stringArg(a, "path")); rawPath != "" {
+		if _, hasFolder := a["folder_path"]; hasFolder {
+			return nil, nil, badArg("Pass either path or folder_path + filename, not both.")
+		}
+		if _, hasFolderID := a["folder_id"]; hasFolderID {
+			return nil, nil, badArg("Pass either path or folder_id + filename, not both.")
+		}
+		if _, hasFilename := a["filename"]; hasFilename {
+			return nil, nil, badArg("Pass either path or folder_path + filename, not both.")
+		}
+		cleanPath := strings.TrimPrefix(strings.ReplaceAll(rawPath, "\\", "/"), "/")
+		folderPath, fileName := "", cleanPath
+		if idx := strings.LastIndex(cleanPath, "/"); idx >= 0 {
+			folderPath = cleanPath[:idx]
+			fileName = cleanPath[idx+1:]
+		}
+		a = merge(a, map[string]any{"folder_path": folderPath, "filename": fileName})
+		delete(a, "path")
+	}
 	r, err := s.resolveFolder(p, a, roleEditor)
 	if err != nil {
 		return nil, nil, err
@@ -265,6 +297,11 @@ func (s *Service) createEntry(p Principal, a map[string]any) (any, []fileChange,
 	if !hasData {
 		return nil, nil, badArg("content or content_base64 is required.")
 	}
+	if !binary {
+		if err = checkContentSecrets(string(data)); err != nil {
+			return nil, nil, err
+		}
+	}
 	tags := []string{}
 	if v, has := a["tags"]; has {
 		tags, err = tagsArg(v)
@@ -280,8 +317,16 @@ func (s *Service) createEntry(p Principal, a map[string]any) (any, []fileChange,
 			return nil, nil, badArg("description must be a string.")
 		}
 	}
+	entryType := strings.TrimSpace(stringArg(a, "type"))
+	if entryType == "" {
+		entryType = "note"
+	}
+	title := strings.TrimSpace(stringArg(a, "title"))
+	if title == "" {
+		title = defaultEntryTitle(name)
+	}
 	now := stamp()
-	e := Entry{ID: "entry_" + uuid.NewString(), FolderID: r.ID, FolderPath: r.Path, Path: ep, Filename: name, Type: stringArg(a, "type"), Title: stringArg(a, "title"), Description: description, Tags: tags, Sequence: 1, ContentSequence: 1, Fingerprint: digest(data), CreatedAt: now, UpdatedAt: now, CreatedBy: p.IdentityID, UpdatedBy: p.IdentityID, Binary: binary}
+	e := Entry{ID: "entry_" + uuid.NewString(), FolderID: r.ID, FolderPath: r.Path, Path: ep, Filename: name, Type: entryType, Title: title, Description: description, Tags: tags, Sequence: 1, ContentSequence: 1, Fingerprint: digest(data), CreatedAt: now, UpdatedAt: now, CreatedBy: p.IdentityID, UpdatedBy: p.IdentityID, Binary: binary}
 	if err = validateMetadata(&e); err != nil {
 		return nil, nil, err
 	}
@@ -326,14 +371,30 @@ func (s *Service) updateEntry(p Principal, a map[string]any) (any, []fileChange,
 	if stringArg(a, "expected_version") != e.Version {
 		return nil, nil, versionConflict(e)
 	}
+	_, hasOldStr := a["old_string"]
+	_, hasNewStr := a["new_string"]
+	hasEdit := hasOldStr || hasNewStr
 	_, hasDiff := a["diff"]
 	_, hasText := a["content"]
 	_, hasEncoded := a["content_base64"]
 	hasContent := hasText || hasEncoded
-	if hasDiff && hasContent {
-		return nil, nil, badArg("Choose diff or content, never both.")
+	modes := 0
+	if hasEdit {
+		modes++
 	}
-	if hasDiff && e.Binary {
+	if hasDiff {
+		modes++
+	}
+	if hasContent {
+		modes++
+	}
+	if modes > 1 {
+		return nil, nil, badArg("Choose only one of old_string/new_string, diff, or content.")
+	}
+	if hasEdit && (!hasOldStr || !hasNewStr) {
+		return nil, nil, badArg("Both old_string and new_string are required for a text replacement.")
+	}
+	if (hasDiff || hasEdit) && e.Binary {
 		return nil, nil, badArg("A binary file cannot be patched; replace it with content_base64.")
 	}
 	old, err := s.entryContent(e)
@@ -347,6 +408,44 @@ func (s *Service) updateEntry(p Principal, a map[string]any) (any, []fileChange,
 			return nil, nil, err
 		}
 	}
+	if hasEdit {
+		oldStr, ok1 := a["old_string"].(string)
+		newStr, ok2 := a["new_string"].(string)
+		if !ok1 || !ok2 {
+			return nil, nil, badArg("old_string and new_string must be strings.")
+		}
+		oldStr, err = normalizeText(oldStr, 2*1024*1024, "old_string")
+		if err != nil {
+			return nil, nil, err
+		}
+		if oldStr == "" {
+			return nil, nil, badArg("old_string must be non-empty.")
+		}
+		newStr, err = normalizeText(newStr, 10*1024*1024, "new_string")
+		if err != nil {
+			return nil, nil, err
+		}
+		replaceAll, _ := a["replace_all"].(bool)
+		existing := string(old)
+		matches := strings.Count(existing, oldStr)
+		if matches == 0 {
+			return nil, nil, kbErr("PATCH_FAILED", "old_string was not found in the entry; read the entry and match its exact text.")
+		}
+		if matches > 1 && !replaceAll {
+			return nil, nil, kbErr("PATCH_FAILED", fmt.Sprintf("old_string matched %d times; include more surrounding context or pass replace_all=true.", matches))
+		}
+		var updated string
+		if replaceAll {
+			updated = strings.ReplaceAll(existing, oldStr, newStr)
+		} else {
+			updated = strings.Replace(existing, oldStr, newStr, 1)
+		}
+		updated, err = normalizeText(updated, 10*1024*1024, "Content")
+		if err != nil {
+			return nil, nil, err
+		}
+		data, binary = []byte(updated), false
+	}
 	if hasDiff {
 		d, ok := a["diff"].(string)
 		if !ok {
@@ -356,18 +455,24 @@ func (s *Service) updateEntry(p Principal, a map[string]any) (any, []fileChange,
 		if err != nil {
 			return nil, nil, err
 		}
-		if err = validateDiffTarget(d, e); err != nil {
+		d, err = normalizeAndValidateDiff(d, e)
+		if err != nil {
 			return nil, nil, err
 		}
 		content, patchErr := handlers.ApplyDiffPatchDirect(string(old), d)
 		if patchErr != nil {
-			return nil, nil, kbErr("PATCH_FAILED", "The patch could not be applied completely.")
+			return nil, nil, kbErr("PATCH_FAILED", "The patch could not be applied completely. Consider using old_string and new_string instead.")
 		}
 		content, err = normalizeText(content, 10*1024*1024, "Content")
 		if err != nil {
 			return nil, nil, err
 		}
 		data, binary = []byte(content), false
+	}
+	if (hasContent || hasEdit || hasDiff) && !binary {
+		if err = checkContentSecrets(string(data)); err != nil {
+			return nil, nil, err
+		}
 	}
 	before := e
 	meta, hasMeta := a["metadata"]
@@ -376,7 +481,7 @@ func (s *Service) updateEntry(p Principal, a map[string]any) (any, []fileChange,
 		if !ok {
 			return nil, nil, badArg("metadata must be an object.")
 		}
-		if len(m) == 0 && !hasContent && !hasDiff {
+		if len(m) == 0 && !hasContent && !hasDiff && !hasEdit {
 			return nil, nil, badArg("Supply a content update or non-empty metadata.")
 		}
 		for k, v := range m {
@@ -404,7 +509,7 @@ func (s *Service) updateEntry(p Principal, a map[string]any) (any, []fileChange,
 			}
 		}
 	}
-	if !hasDiff && !hasContent && !hasMeta {
+	if !hasDiff && !hasContent && !hasEdit && !hasMeta {
 		return nil, nil, badArg("Supply a content update or non-empty metadata.")
 	}
 	if err = validateMetadata(&e); err != nil {
@@ -441,12 +546,16 @@ func versionConflict(e Entry) *Error {
 	return &Error{Code: "VERSION_CONFLICT", Message: "The entry changed; read its current version and retry.", Details: map[string]any{"current_version": e.Version}}
 }
 
-var hunkHeader = regexp.MustCompile(`^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@(?:.*)$`)
+var hunkHeader = regexp.MustCompile(`^@@ -([0-9]+)(?:,([0-9]+))? \+([0-9]+)(?:,([0-9]+))? @@(.*)$`)
 
-func validateDiffTarget(diff string, e Entry) error {
+// normalizeAndValidateDiff checks that the unified diff targets only the resolved entry and
+// automatically recounts each hunk's @@ -oldStart,oldCount +newStart,newCount @@ header from
+// the actual lines present in the hunk so LLM line-count slips do not cause spurious PATCH_FAILED errors.
+func normalizeAndValidateDiff(diff string, e Entry) (string, error) {
+	trailingNL := strings.HasSuffix(diff, "\n")
 	lines := strings.Split(strings.TrimSuffix(diff, "\n"), "\n")
 	if len(lines) < 3 || !strings.HasPrefix(lines[0], "--- ") || !strings.HasPrefix(lines[1], "+++ ") {
-		return kbErr("PATCH_FAILED", "A single-file unified diff with headers and hunks is required.")
+		return "", kbErr("PATCH_FAILED", "A single-file unified diff with headers and hunks is required.")
 	}
 	for _, line := range lines[:2] {
 		name := strings.TrimSpace(line[4:])
@@ -457,33 +566,32 @@ func validateDiffTarget(diff string, e Entry) error {
 			name = name[2:]
 		}
 		if name != e.Path && name != e.Filename {
-			return kbErr("PATCH_FAILED", "The patch must target only the resolved entry.")
+			return "", kbErr("PATCH_FAILED", "The patch must target only the resolved entry.")
 		}
 	}
+	out := make([]string, 0, len(lines))
+	out = append(out, lines[0], lines[1])
 	at := 2
 	hunks := 0
 	for at < len(lines) {
 		m := hunkHeader.FindStringSubmatch(lines[at])
 		if m == nil {
-			return kbErr("PATCH_FAILED", "The unified diff has an invalid hunk.")
+			return "", kbErr("PATCH_FAILED", "The unified diff has an invalid hunk.")
 		}
-		oldCount, newCount := 1, 1
-		if m[2] != "" {
-			oldCount, _ = strconv.Atoi(m[2])
-		}
-		if m[4] != "" {
-			newCount, _ = strconv.Atoi(m[4])
-		}
+		oldStart, newStart, tail := m[1], m[3], m[5]
 		at++
 		oldSeen, newSeen := 0, 0
+		hunkLines := []string{}
 		for at < len(lines) && !strings.HasPrefix(lines[at], "@@ ") {
 			line := lines[at]
 			if line == `\ No newline at end of file` {
+				hunkLines = append(hunkLines, line)
 				at++
 				continue
 			}
 			if line == "" {
-				return kbErr("PATCH_FAILED", "Every hunk line needs a diff prefix.")
+				// Treat an empty line inside a hunk as a blank context line (" ").
+				line = " "
 			}
 			switch line[0] {
 			case ' ':
@@ -494,19 +602,26 @@ func validateDiffTarget(diff string, e Entry) error {
 			case '+':
 				newSeen++
 			default:
-				return kbErr("PATCH_FAILED", "The unified diff has an invalid hunk line.")
+				return "", kbErr("PATCH_FAILED", "The unified diff has an invalid hunk line.")
 			}
+			hunkLines = append(hunkLines, line)
 			at++
 		}
-		if oldSeen != oldCount || newSeen != newCount {
-			return kbErr("PATCH_FAILED", "The hunk counts do not match its content.")
+		if oldSeen == 0 && newSeen == 0 {
+			return "", kbErr("PATCH_FAILED", "The unified diff has an empty hunk.")
 		}
+		out = append(out, fmt.Sprintf("@@ -%s,%d +%s,%d @@%s", oldStart, oldSeen, newStart, newSeen, tail))
+		out = append(out, hunkLines...)
 		hunks++
 	}
 	if hunks == 0 {
-		return kbErr("PATCH_FAILED", "The diff has no hunks.")
+		return "", kbErr("PATCH_FAILED", "The diff has no hunks.")
 	}
-	return nil
+	rebuilt := strings.Join(out, "\n")
+	if trailingNL {
+		rebuilt += "\n"
+	}
+	return rebuilt, nil
 }
 func (s *Service) deleteEntry(p Principal, a map[string]any) (any, []fileChange, error) {
 	e, r, err := s.resolveEntry(p, a, roleEditor)
@@ -578,13 +693,21 @@ func (s *Service) readEntry(p Principal, a map[string]any) (any, error) {
 	}
 	if hs || he {
 		var ok bool
-		start, ok = numeric(a["start_line"])
-		if !hs || !he || !ok {
-			return nil, badArg("Both integer line bounds are required.")
+		if hs {
+			start, ok = numeric(a["start_line"])
+			if !ok || start < 1 {
+				return nil, badArg("start_line must be a positive integer.")
+			}
+		} else {
+			start = 1
 		}
-		end, ok = numeric(a["end_line"])
-		if !ok || start < 1 || end < start {
-			return nil, badArg("Invalid line range.")
+		if he {
+			end, ok = numeric(a["end_line"])
+			if !ok || end < start {
+				return nil, badArg("Invalid line range.")
+			}
+		} else {
+			end = len(lines)
 		}
 		if start > len(lines) {
 			return nil, kbErr("RANGE_OUT_OF_BOUNDS", "The start line is beyond EOF.")
@@ -598,9 +721,14 @@ func (s *Service) readEntry(p Principal, a map[string]any) (any, error) {
 		}
 	}
 	if hsect {
-		m, ok := section.(map[string]any)
-		if !ok {
-			return nil, badArg("section must be an object.")
+		var m map[string]any
+		switch s := section.(type) {
+		case string:
+			m = map[string]any{"heading": s}
+		case map[string]any:
+			m = s
+		default:
+			return nil, badArg("section must be a heading string or {heading, occurrence} object.")
 		}
 		start, end, err = headingBounds(b, m)
 		if err != nil {
