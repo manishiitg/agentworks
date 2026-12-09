@@ -332,7 +332,7 @@ the account in the project. Each person can fold the list or hide single apps
 (`POST /api/company-apps/view`, saved in their `preferences/company_apps.json`);
 hiding never disconnects anything. The project panel also shows a
 "Company apps" row with the apps that need the person (`needs_you`, counted
-in `to_connect`) and a dot on the plug button; the person can hide the row
+in `to_connect`), then the connected ones, and a dot on the plug button; the person can hide the row
 (`panel_hidden`) and the dot stays. **Google, Slack and GitHub** are built-in company apps:
 listed and counted in every project once their sign-in app is set (no admin
 pick needed); Google's and Slack's Connect opens their own setup in the

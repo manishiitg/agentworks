@@ -35,6 +35,11 @@ func TestCompanyBuiltinAppsFollowTheSignInAppAndThePersonsAccounts(t *testing.T)
 		{"used here, signed out", inventory(projectVaultItem{ID: "g3", Kind: "google", Status: "needs_attention", Selected: true}), "sign_in_again"},
 		{"only a Slack account", inventory(projectVaultItem{ID: "s1", Kind: "slack", Status: "connected", Selected: true}), "connect"},
 	}
+	// Reported 9 Dec: Slack as me used here showed "Not connected" because it is listed as its Vault MCP connection.
+	slack := *companyBuiltinFor("Slack")
+	if row, _ := slack.row(context.Background(), "owner", "Crew/demo", inventory(projectVaultItem{ID: "s2", Kind: "mcp", App: "slack", Status: "connected", Selected: true})); row.State != "connected" {
+		t.Errorf("Slack used here as its MCP connection: row = %+v, want connected", row)
+	}
 	for _, c := range cases {
 		row, ok := google.row(context.Background(), "owner", "Crew/demo", c.inv)
 		if !ok || row.State != c.state || row.Opens != "mcp:gmail" {
