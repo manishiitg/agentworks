@@ -23,7 +23,7 @@ vi.mock('../../utils/appNavigation',()=>({openAppProduct:(...args:unknown[])=>f.
 vi.mock('../../utils/openAgentTab',()=>({openAgentTab:(id:string)=>f.open(id)}))
 vi.mock('../../utils/chatIdentity',()=>({captureChatIdentity:()=>f.identity,isChatIdentityCurrent:(value:number)=>value===f.identity,getAccountScopedStorageKey:(k:string)=>k,onChatIdentityInvalidate:()=>()=>{}}))
 vi.mock('../../stores/useConnectedWorkStore',()=>({hasDesktopConnections:()=>true,useConnectedWorkStore:{getState:()=>({refresh:f.refresh})}}))
-vi.mock('../../services/api',()=>({default:{post:(...args:unknown[])=>f.post(...args)},getAuthToken:()=>'',getApiBaseUrl:()=>'',getDesktopApiBaseUrl:()=>''}))
+vi.mock('../../services/api',()=>({default:{post:(...args:unknown[])=>f.post(...args)},getAuthToken:()=>'',getApiBaseUrl:()=>'',getDesktopApiBaseUrl:()=>'',onAuthTokenChange:()=>()=>{}}))
 vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,teamAgentFor:(rows:any[])=>rows?.find(row=>row.id==='peer'),crewChatPresence:vi.fn().mockResolvedValue({people:[]}),crewPairManage:vi.fn().mockResolvedValue({ok:true}),crewPairQueue:vi.fn().mockResolvedValue({messages:[]}),crewPairSend:(...args:unknown[])=>f.pairSend(...args),crewPairCancelQueued:vi.fn().mockResolvedValue({cancelled:true}),teamFailure:(e:unknown)=>({code:'',message:e instanceof Error?e.message:'failed'})}))
 afterEach(async()=>{await act(async()=>root.render(null));vi.clearAllMocks();f.tabs={};f.events={};f.team={};f.identity=1;f.pairSend.mockReset().mockResolvedValue({});vi.unstubAllGlobals()})
 it('opens the exact observed teammate tab rather than Main or a different Crew with the same key',()=>{
@@ -167,15 +167,16 @@ it('shows the chat of an Only-me agent its owner is pairing with you',async()=>{
  expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
 })
 
-// #4976 & #5108: Pairing (online) hides Quick answer / Use my agent, shows the Pairing mode strip,
+// #4976 & #5108: Pairing (online) hides Quick answer / Use my agent, shows the live box,
 // announces when the owner stops pairing on a shared chat, and locks cleanly on a private chat.
 it('hides Quick answer and Use my agent while Pairing is live and announces when the owner stops it',async()=>{
  f.tabs.watch={name:'Peer agent',metadata:{agentProfileId:'work',agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileTabOwnerName:'Colleague',agentProfileConversationKey:'peer-native'}}
  f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',activity:'idle',in_team:true,can_pair_write:true,chat_share:''},{id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'}],reachable:[{agent_id:'peer',online:true,chat_readable:true,address:'agent:colleague/review'}]}}
  await render()
  expect(host.querySelector('[role="radiogroup"]')).toBeNull()
- expect(host.querySelector('[data-testid="teammate-mode-strip"][data-mode="pairing"]')).toBeTruthy()
- expect(host.textContent).toContain('auto-stops after 2 h idle')
+ // Owner, 9 Dec: no "You're pairing" strip; the live box is the Pairing mode (the header intro explains it once).
+ expect(host.querySelector('[data-testid="teammate-mode-strip"]')).toBeNull()
+ expect(host.querySelector('[data-testid="team-ask-input"]')).toBeTruthy()
  expect(host.textContent).not.toContain('Quick answer')
  expect(host.textContent).not.toContain('Use my agent')
  // Owner stops Pairing on shared chat: teammate sees aligned revert notice.
@@ -188,7 +189,7 @@ it('hides Quick answer and Use my agent while Pairing is live and announces when
  f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:true,chat_share:''},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0]}]}}
  await render()
  expect(host.querySelector('[role="status"]')).toBeNull()
- expect(host.querySelector('[data-testid="teammate-mode-strip"][data-mode="pairing"]')).toBeTruthy()
+ expect(host.querySelector('[data-testid="team-ask-input"]')).toBeTruthy()
  // Owner stops Pairing on a private (not in_team) chat: teammate sees locked private card instead of Ask box.
  f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],in_team:false,can_pair_write:false,chat_share:''},f.team.view.agents[1]],reachable:[]}}
  await render()

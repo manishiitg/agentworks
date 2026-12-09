@@ -248,9 +248,9 @@ function createOptimisticPairUserMessage(
  * (instant optimistic send, attachments, image paste/drop, compact Send button) and lets the teammate cancel only
  * their own unstarted queued messages. Owner controls stay locked/hidden. */
 function TeamPairComposer({
- tabId, sessionId, target, agentId, name, person, place, working, runtime, keepOpen, joined, startedAt, actions, onPairEnded,
+ tabId, sessionId, target, agentId, name, person, place, working, runtime, joined, startedAt, actions, onPairEnded,
 }: {
- tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; keepOpen?: boolean; joined?: boolean; startedAt?: string; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
+ tabId: string; sessionId?: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; joined?: boolean; startedAt?: string; actions?: ReactNode; onPairEnded: (message: string, code?: string) => void
 }) {
  const authUser = useAuthStore(s => s.user)
  const viewerLabel = (authUser?.username || authUser?.email || 'You').split('@')[0].trim() || 'You'
@@ -496,9 +496,6 @@ function TeamPairComposer({
    <ChatComposerArea product className="px-3">
     {sessionId && <TodoBar key={sessionId} sessionId={sessionId} busy={working} />}
     {error && <p role="alert" className="mb-1 px-1 text-xs text-destructive">{error}</p>}
-    <ModeStrip mode="pairing" title="You're pairing." actions={actions}>
-     What you send goes to {name}, and it acts on it. {person || 'The owner'} and everyone pairing see it. Runs on {place} with {person ? `${person}'s` : 'their'} files · {keepOpen ? 'stays open until stopped' : 'auto-stops after 2 h idle'}.
-    </ModeStrip>
     <ChatComposerForm product className={modeBoxClass('pairing')} onSubmit={event => { event.preventDefault(); void send() }}>
      {files.length > 0 && <ChatComposerAttachmentTiles files={files} onRemove={index => setFiles(old => old.filter((_, at) => at !== index))} />}
      {skill && <div className="flex px-2 pt-1"><span className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground">Skill: {skill.name}<button type="button" aria-label={`Remove skill ${skill.name}`} onClick={() => setSkill(null)} className="text-muted-foreground hover:text-foreground">×</button></span></div>}
@@ -537,6 +534,8 @@ function TeamPairComposer({
       <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
        <ComposerAttachButton uploading={uploadingFiles > 0} onAttach={() => { picker.current?.click() }} />
        {runtimeLabel && <span title={`Only ${person} can change engine, model or settings`} className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground"><CodingCliIcon provider={runtime?.cli || runtime?.engine} className="inline-flex h-3 w-3 shrink-0 items-center" /><span className="truncate">{runtimeLabel}</span></span>}
+       {/* Summarize and Fork sit in the box; what pairing means is explained once by the header's intro (owner, 9 Dec). */}
+       {actions}
       </span>
       <span className="flex shrink-0 items-center gap-1">
        {working && <Button type="button" variant="ghost" size="icon" data-testid={TID.COMPOSER_STOP} aria-label={`Stop ${name}`} title={`Stop ${name}'s current turn`} disabled={stopping} onClick={() => void stopTurn()} className="h-6 w-6 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del">{stopping ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <Square className="h-3 w-3" fill="currentColor" aria-hidden="true" />}</Button>}
@@ -683,7 +682,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
      onEarlier={() => {}}
     />
    )}
-   <TeamPairComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} keepOpen={Boolean(identity.pair?.keep_open)} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at} actions={boxActions}
+   <TeamPairComposer tabId={tabId} sessionId={sessionId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} joined={Boolean(identity.pair?.joined)} startedAt={identity.pair?.started_at} actions={boxActions}
     onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
      const isPrivate = code === 'pair_ended_private' || !identity.inTeam
