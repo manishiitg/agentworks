@@ -564,6 +564,7 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 		var in struct {
 			Name   string `json:"name"`
 			Remove bool   `json:"remove"`
+			companyAppSignIn
 		}
 		if json.Unmarshal(args, &in) != nil || strings.TrimSpace(in.Name) == "" {
 			return "", errors.New("name the catalog app, for example {\"name\":\"Linear\"}")
@@ -578,9 +579,12 @@ func (api *StreamingAPI) capLayerConnectionAccess(ctx context.Context, userID, o
 			}
 			return "Removed " + in.Name + " from the company's apps. Accounts people already connected keep working.", nil
 		}
-		name, err := api.addCompanyApp(userID, in.Name, "chat")
+		name, err := api.addCompanyApp(ctx, userID, in.Name, "chat", in.companyAppSignIn)
 		if err != nil {
 			return "", err
+		}
+		if in.SignsIn == companySignsInCompany {
+			return "Saved " + name + " as one company account (" + in.VaultKind + " " + in.VaultItem + "). People the Vault item is shared with use it in a project with Use here; others can ask for access.", nil
 		}
 		return "Added " + name + " to the company's apps. It now shows in every project's Connections list with a Connect button; if it needs a company OAuth app, set it up with configure_sign_in_app (company_apps shows app_key).", nil
 	}

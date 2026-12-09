@@ -66,3 +66,18 @@ it('shows nothing when no app is connected or needs the person', async () => {
   const host = await render()
   expect(host.textContent).toBe('')
 })
+
+// Owner, 9 Dec: Brain and company accounts — people without access ask an admin; a company account needs no sign-in.
+it('offers Ask for access and shows a company account as such', async () => {
+  apiGet.mockResolvedValue({ data: { collapsed: false, panel_hidden: false, to_connect: 1, apps: [
+    { name: 'Brain', state: 'ask_access', needs_you: true },
+    { name: 'Sentry', state: 'connected', company_account: true },
+  ] } })
+  apiPost.mockResolvedValue({ data: { name: 'Brain', asked: true, message: 'Asked. An administrator sees it in Company › Apps.' } })
+  const host = await render()
+  await act(async () => { (host.querySelector('[aria-expanded="false"]') as HTMLButtonElement).click() })
+  expect(host.querySelector('[data-testid="company-app-panel-Sentry"]')?.textContent).toContain('Connected · company account')
+  await act(async () => { button(host, 'Ask for access').click() })
+  expect(apiPost).toHaveBeenCalledWith('/api/company-apps/connect', { workspace_path: 'Crew/demo', name: 'Brain' })
+  expect(host.textContent).toContain('Asked. An administrator sees it in Company › Apps.')
+})

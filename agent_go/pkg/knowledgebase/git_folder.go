@@ -119,6 +119,16 @@ func (s *Service) EnsureGitRepository(ctx context.Context) (GitFolder, error) {
 // bypasses every folder role.
 func (s *Service) CanEditWholeBrain(p Principal) bool { return s.effectiveRaw(p, "") >= roleOwner }
 
+// CanReadSomewhere reports whether p has any folder role (administrators always do): Company apps offers Brain to
+// them, and asks an administrator for access otherwise.
+func (s *Service) CanReadSomewhere(p Principal) bool {
+	if p.IsAdmin {
+		return true
+	}
+	var one int
+	return s.db.QueryRow(`SELECT 1 FROM grants WHERE identity_id=? AND role>=? LIMIT 1`, p.IdentityID, roleReader).Scan(&one) == nil
+}
+
 // CanWriteSomewhere reports whether p is Editor or Owner of at least one folder (administrators always are). Only
 // writers and Owners get the Brain chat and its folder; Readers see Brain's files in the Brain tab (owner, 2026-10-06).
 func (s *Service) CanWriteSomewhere(p Principal) bool {

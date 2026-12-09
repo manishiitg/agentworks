@@ -352,7 +352,14 @@ server Vault and that project decide and sign-ins run on the server; an
 unlinked Mac project lists the apps of the one server the Mac is signed in to,
 with states from the Mac's own Vault (fold and hide stay on the Mac). Server
 log lines: `[COMPANY_APPS] event=added|removed|refused|connect|connect_refused|
-connect_forwarded|list|server_list_skipped|view_saved ... source= reason=`.
+connect_forwarded|list|server_list_skipped|view_saved ... source= reason=`. **Brain** is a built-in company app wherever Brain is on: a person with a
+Brain folder role sees it connected, or *Use here* when the project has Brain
+off (the owner turns it on); without a role they *Ask for access*. An admin
+can also make any company app **one company account**: a company Vault
+connection or key (`signs_in=company`, `vault_kind`, `vault_item`); people
+the Vault shares it with use it with *Use here*, others ask. Asks are kept in
+`<tokens>/_platform/company_app_requests.json`, listed on Company › Apps and
+closed by an admin or automatically once the person has access.
 
 ## Architecture
 

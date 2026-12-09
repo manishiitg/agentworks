@@ -33,20 +33,26 @@ export function CompanyAppsPanelRow({ companyApps, onOpenConnections, onHidden, 
   if (!data || data.panel_hidden) return null
   const needs = data.apps.filter(app => app.needs_you)
   const working = data.apps.filter(app => app.state === 'connected')
-  if (needs.length === 0 && working.length === 0) return null
-  const listed = [...needs, ...working]
+  const asked = data.apps.filter(app => app.state === 'asked' && !app.hidden)
+  if (needs.length === 0 && working.length === 0 && asked.length === 0) return null
+  const listed = [...needs, ...asked, ...working]
   const shown = listed.slice(0, MAX_ROWS)
   const connected = working.length
   const action = (app: PersonCompanyApp) => {
     if (app.state === 'connected') return null
+    if (app.state === 'asked') return <span className="text-muted-foreground">Asked</span>
     const step = pending[app.name]
     if (step === 'working') return <span className="text-muted-foreground">Connecting…</span>
     if (step === 'signing_in') return <span className="text-muted-foreground">Finish signing in…</span>
     return <button type="button" onClick={() => void connect(app)} className="rounded-md bg-primary px-2 py-0.5 font-medium text-primary-foreground hover:bg-primary/90">
-      {app.state === 'sign_in_again' ? 'Sign in' : app.state === 'use_here' ? 'Use here' : 'Connect'}
+      {app.state === 'sign_in_again' ? 'Sign in' : app.state === 'use_here' ? 'Use here' : app.state === 'ask_access' ? 'Ask for access' : 'Connect'}
     </button>
   }
-  const detail = (app: PersonCompanyApp) => app.state === 'connected' ? <span className="text-emerald-600 dark:text-emerald-400">Connected</span>
+  const detail = (app: PersonCompanyApp) => app.state === 'connected' ? <span className="text-emerald-600 dark:text-emerald-400">{app.company_account ? 'Connected · company account' : 'Connected'}</span>
+    : app.state === 'ask_access' ? <span className="text-amber-600 dark:text-amber-400">You don’t have access yet</span>
+    : app.state === 'asked' ? 'Waiting for an admin'
+    : app.state === 'use_here' && app.company_account ? 'Company account, not used here yet'
+    : app.state === 'use_here' && app.name === 'Brain' ? 'You can read it, not used here yet'
     : app.state === 'sign_in_again' ? <span className="text-amber-600 dark:text-amber-400">Signed out</span>
     : app.state === 'use_here' ? 'Connected, not used here yet' : 'Not connected'
   return <section aria-label="Company apps" data-testid="company-apps-panel-row" className="space-y-0.5 border-t border-border pt-1.5">
