@@ -812,9 +812,6 @@ func TestAppendCodexCLIIntegrationOptionsEnablesMCPBridge(t *testing.T) {
 	if overrides, ok := got[codexcli.MetadataKeyConfigOverrides].([]string); ok && strings.Contains(strings.Join(overrides, "\n"), "MCP_API_TOKEN") {
 		t.Fatalf("Codex config overrides leaked bridge credentials: %#v", overrides)
 	}
-	if got[codexcli.MetadataKeyStreamTranscript] != true {
-		t.Fatalf("Codex transcript streaming metadata = %#v, want true", got[codexcli.MetadataKeyStreamTranscript])
-	}
 }
 
 func TestCodingCLIStreamingKeepsTranscriptAndTerminalSnapshots(t *testing.T) {
@@ -829,19 +826,14 @@ func TestCodingCLIStreamingKeepsTranscriptAndTerminalSnapshots(t *testing.T) {
 		append          func(*Agent) ([]llmtypes.CallOption, error)
 	}{
 		{
+			// Transcript tailing is the tmux transport's stream; Claude's default SDK
+			// transport and Codex's app-server stream their own events.
 			name:            "claude",
 			metadataKey:     claudecode.MetadataKeyStreamTranscript,
 			tmuxMetadataKey: claudecode.MetadataKeyStreamTmuxScreen,
 			append: func(agent *Agent) ([]llmtypes.CallOption, error) {
+				agent.claudeCodeTransport = llmtypes.CodingProviderTransportTmux
 				return agent.appendClaudeCodeIntegrationOptions(nil, LLMModel{})
-			},
-		},
-		{
-			name:            "codex",
-			metadataKey:     codexcli.MetadataKeyStreamTranscript,
-			tmuxMetadataKey: codexcli.MetadataKeyStreamTmuxScreen,
-			append: func(agent *Agent) ([]llmtypes.CallOption, error) {
-				return agent.appendCodexCLIIntegrationOptions(nil, LLMModel{})
 			},
 		},
 		{

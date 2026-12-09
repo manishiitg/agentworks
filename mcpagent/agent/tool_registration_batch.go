@@ -2,11 +2,11 @@ package mcpagent
 
 import "github.com/manishiitg/mcpagent/agent/codeexec"
 
-// DeferToolRegistryPublication batches setup-time RegisterCustomTool calls.
+// deferToolRegistryPublication batches setup-time RegisterCustomTool calls.
 // Call the returned function before serving tools; defer it too for error exits.
 // Agent.mu serializes begin/finish with registrations and publication.
 // Existing canonical definitions and authorization closures are unchanged.
-func (a *Agent) DeferToolRegistryPublication() func() {
+func (a *Agent) deferToolRegistryPublication() func() {
 	a.mu.Lock()
 	a.toolRegistrationDepth++
 	a.mu.Unlock()

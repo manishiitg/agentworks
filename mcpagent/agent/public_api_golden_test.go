@@ -19,8 +19,10 @@ import (
 // skill the host installed but did not attach, and the host only knows its
 // workspace path after construction, so RuntimeConfig could not carry it
 // without a new parameter on a 25-argument constructor and every call site.
+// PromptPartSizes was added deliberately: the chat's context pane shows how much
+// of the prompt each part (instructions, skills, runtime, tools) takes.
 func TestAgentPublicMethodSurface(t *testing.T) {
-	want := []string{"Close", "Definition", "Run", "SetInstalledSkillResolver", "Start"}
+	want := []string{"Close", "Definition", "PromptPartSizes", "Run", "SetInstalledSkillResolver", "Start"}
 
 	typeOfAgent := reflect.TypeOf((*Agent)(nil))
 	got := make([]string, 0, typeOfAgent.NumMethod())
@@ -28,8 +30,8 @@ func TestAgentPublicMethodSurface(t *testing.T) {
 		got = append(got, typeOfAgent.Method(i).Name)
 	}
 
-	if len(got) != 5 {
-		t.Fatalf("exported *Agent method count = %d, want final surface 5; methods=%v", len(got), got)
+	if len(got) != len(want) {
+		t.Fatalf("exported *Agent method count = %d, want final surface %d; methods=%v", len(got), len(want), got)
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("exported *Agent methods changed\n got: %v\nwant: %v", got, want)
@@ -73,11 +75,13 @@ func TestPackageFunctionSurfaceDoesNotRegrow(t *testing.T) {
 		"BuildClaudeNativeQuestionSettings",
 		"BuildSafeEnvironment",
 		"ClearHTTPSessionStopped",
+		"ClearModelNotFoundSkip",
 		"ClearSessionsStopped",
 		"CloseAllSessions",
 		"CloseHTTPSession",
 		"CloseSession",
 		"CloseSessionServer",
+		"CompactAgentSessionIdle",
 		"ConvertToolChoice",
 		"DeliverAgentControlKey",
 		"DeliverAgentInput",
@@ -104,9 +108,11 @@ func TestPackageFunctionSurfaceDoesNotRegrow(t *testing.T) {
 		"RemoveIsolatedSessionWorkspace",
 		"ResolveConnectionSessionID",
 		"SetAccountPhraseResolver",
+		"SetNativeRuntimeObserver",
 		"SnapshotAgentSession",
 		"StartAgentTransportSession",
 		"SubscribeAgentEvents",
+		"UnregisterHTTPSession",
 	}
 	fset := token.NewFileSet()
 	packages, err := parser.ParseDir(fset, ".", func(info fs.FileInfo) bool {
@@ -142,6 +148,7 @@ func TestAgentFacadeFunctionSurface(t *testing.T) {
 	want := []string{
 		"AgentSupportsSteering",
 		"ApplyAgentResumeHandle",
+		"CompactAgentSessionIdle",
 		"DeliverAgentControlKey",
 		"DeliverAgentInput",
 		"InvokeAgentVirtualTool",
@@ -231,7 +238,8 @@ func expressionMentionsAgent(expression ast.Expr) bool {
 // (tmux-delivered) turn never calls Run again, so a cached ID goes stale the
 // moment Send starts a new retained turn.
 func TestSessionPublicMethodSurface(t *testing.T) {
-	want := []string{"ActiveTurnID", "Close", "Events", "ObserveNativeInput", "PrepareNativeInterrupt", "Run", "Send", "Snapshot"}
+	// SendIdentified carries the app's message IDs so a queued message keeps its identity.
+	want := []string{"ActiveTurnID", "Close", "Events", "ObserveNativeInput", "PrepareNativeInterrupt", "Run", "Send", "SendIdentified", "Snapshot"}
 	typeOfSession := reflect.TypeOf((*Session)(nil))
 	got := make([]string, 0, typeOfSession.NumMethod())
 	for i := 0; i < typeOfSession.NumMethod(); i++ {

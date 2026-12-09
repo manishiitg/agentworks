@@ -78,8 +78,9 @@ func layer2ShortName(provider llm.Provider) string {
 }
 
 // layer2TmuxProviders is the persistent-tmux subset, DERIVED from the Layer-1
-// contracts: every coding provider whose contract declares the tmux
-// transport, in canonical order. A new tmux CLI lands here automatically
+// contracts: every coding provider whose contract is registered on the tmux
+// transport (Claude, Muse, Agy can all still be switched to tmux even though
+// their default is now SDK/MSP/ACP), in canonical order. A new tmux CLI lands here automatically
 // once it joins layer2ProviderOrder + layer2ShortName — the evidence gate
 // then requires its rows. (Agy's pane is its TUI sidecar: paste prompt,
 // await completion, extract reply; usage, tool calls, and resume identity
@@ -87,8 +88,8 @@ func layer2ShortName(provider llm.Provider) string {
 func layer2TmuxProviders() []string {
 	var out []string
 	for _, provider := range layer2ProviderOrder {
-		contract, ok := llm.GetCodingAgentProviderContract(provider, "")
-		if !ok || contract.Transport != llm.CodingAgentTransportTmux {
+		transport, ok := llm.CodingAgentProviderBaseTransport(provider)
+		if !ok || transport != llm.CodingAgentTransportTmux {
 			continue
 		}
 		if name := layer2ShortName(provider); name != "" {

@@ -83,12 +83,13 @@ func TestLayer2ProviderSetsDerived(t *testing.T) {
 	// enrolled in the tmux rows, every coding contract in the json rows.
 	var wantTmux, wantJSON []string
 	for _, p := range layer2ProviderOrder {
-		contract, ok := llm.GetCodingAgentProviderContract(p, "")
-		if !ok {
+		if _, ok := llm.GetCodingAgentProviderContract(p, ""); !ok {
 			continue
 		}
 		wantJSON = append(wantJSON, layer2ShortName(p))
-		if contract.Transport == llm.CodingAgentTransportTmux {
+		// Tmux rows cover providers whose base transport is tmux, even when
+		// another transport (SDK, ACP, MSP) is the current default.
+		if base, _ := llm.CodingAgentProviderBaseTransport(p); base == llm.CodingAgentTransportTmux {
 			wantTmux = append(wantTmux, layer2ShortName(p))
 		}
 	}

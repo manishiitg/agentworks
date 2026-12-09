@@ -2389,9 +2389,11 @@ func (a *Agent) emitTotalTokenUsageEvent(ctx context.Context, conversationDurati
 	a.tokenTrackingMutex.RLock()
 	defer a.tokenTrackingMutex.RUnlock()
 
-	// Native ACP does not report token counts. An empty counter is unknown,
-	// not a measured zero-token turn (PLAT-872-21).
-	if contract, ok := a.codingContract(); ok && !contract.SurfacesTokenUsage && a.cumulativeTotalTokens == 0 && a.cumulativePromptTokens == 0 && a.cumulativeCompletionTokens == 0 {
+	// An empty counter is unknown usage (the CLI reported none, or the turn
+	// ended before any model call), never a measured zero-token turn
+	// (PLAT-872-21). Every provider now reports usage, so this no longer
+	// depends on the contract.
+	if a.cumulativeTotalTokens == 0 && a.cumulativePromptTokens == 0 && a.cumulativeCompletionTokens == 0 {
 		return
 	}
 
