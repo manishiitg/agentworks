@@ -820,7 +820,13 @@ func callCrewMacFor(ctx context.Context, owner, project string, call crewChatCal
 	if err != nil {
 		return failure(504, "Your Mac did not answer in time. Ask again to see whether your message arrived.")
 	}
-	log.Printf("[CREW_CHAT_RELAY] completed owner=%s project=%s operation=%s action=%s caller=%q status=%d", owner, project, call.Operation, call.Action, call.Caller, result.Status)
+	line := "[CREW_CHAT_RELAY] completed owner=%s project=%s operation=%s action=%s caller=%q status=%d"
+	if call.Operation == "agent_read" {
+		// Pairing polls agent_read every few seconds; an unchanged result logs once per change (log check 9 Dec: 2.8/min).
+		logOnChange("crew_chat_relay|"+owner+"|"+project+"|"+call.Caller, line, owner, project, call.Operation, call.Action, call.Caller, result.Status)
+	} else {
+		log.Printf(line, owner, project, call.Operation, call.Action, call.Caller, result.Status)
+	}
 	return result
 }
 

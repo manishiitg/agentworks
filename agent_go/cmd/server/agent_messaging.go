@@ -1300,7 +1300,12 @@ func (api *StreamingAPI) kickAgentMessagesTo(id string, to int) {
 			// a timeout during pre-turn preparation or routing falls through to retry/undeliverable.
 			stillRunning := agentDeliveryTimedOutRunning(steer, tracker.started.Load(), deliveryErr, deliveryCtx.Err())
 			cancel()
-			log.Printf("[AGENT_MESSAGE] kind=%s delivery call for %s returned after %dms (session=%s started=%t err=%v)", msg.MessageType, msg.ID, time.Since(deliveryStart).Milliseconds(), session, tracker.started.Load(), deliveryErr)
+			if deliveryErr != nil {
+				// A retried failure (paused watcher, no turn) logs once per change, not every retry.
+				logOnChange("agent_message_delivery_err|"+msg.ID, "[AGENT_MESSAGE] kind=%s delivery call for %s failed (session=%s started=%t err=%v)", msg.MessageType, msg.ID, session, tracker.started.Load(), deliveryErr)
+			} else {
+				log.Printf("[AGENT_MESSAGE] kind=%s delivery call for %s returned after %dms (session=%s started=%t err=<nil>)", msg.MessageType, msg.ID, time.Since(deliveryStart).Milliseconds(), session, tracker.started.Load())
+			}
 			if stillRunning {
 				log.Printf("[AGENT_MESSAGE] delivery %s in %s: the receiving turn is still queued or running after %s; counted as delivered", msg.ID, conv.ID, agentMessageDeliveryWait)
 				deliveryErr = nil
@@ -1350,7 +1355,7 @@ func (api *StreamingAPI) kickAgentMessagesTo(id string, to int) {
 									}
 								}
 							}
-							log.Printf("[AGENT_MESSAGE] action=delivery thread=%s message=%s outcome=%s recipient=%s", c.ID, m.ID, m.Delivery, c.Endpoints[1-msg.From].ID)
+							logOnChange("agent_message_outcome|"+m.ID, "[AGENT_MESSAGE] action=delivery thread=%s message=%s outcome=%s recipient=%s", c.ID, m.ID, m.Delivery, c.Endpoints[1-msg.From].ID)
 							break
 						}
 					}

@@ -31,9 +31,9 @@ type crewMacTeamTab struct {
 	crewTeamMessagePreview
 	WorkContext    *crewTeamWorkContext  `json:"work_context,omitempty"`
 	WorkFiles      []crewTeamWorkFileSet `json:"-"` // ephemeral in-memory only; never written to *-mac-tabs.json
-	Person         string               // whose Mac it is
-	Tab            string // "main" or the Mac tab id
-	ConversationID string // the Mac conversation, as the relay addresses it
+	Person         string                // whose Mac it is
+	Tab            string                // "main" or the Mac tab id
+	ConversationID string                // the Mac conversation, as the relay addresses it
 	Name           string
 	Examples       []string
 	Purpose        string // its one line, from the Mac's tab
@@ -286,7 +286,7 @@ func crewMacTabsBackedOff(key string, now time.Time) bool {
 	return now.Before(v.(crewMacTabsFailure).nextRetryAt)
 }
 
-func noteCrewMacTabsFailure(person, project string) {
+func noteCrewMacTabsFailure(person, project, reason string) {
 	key := crewMacTabsBackoffKey(project, person)
 	failures := 1
 	if v, ok := crewMacTabsFailures.Load(key); ok {
@@ -297,9 +297,10 @@ func noteCrewMacTabsFailure(person, project string) {
 		failures:    failures,
 		nextRetryAt: time.Now().Add(backoff),
 	})
+	// reason= says why the list read failed (log check 9 Dec: backoff lines did not).
 	logOnChange(crewMacTabsBackoffLogKey(key),
-		"[CREW_MAC_TABS] event=backoff person=%s project=%s failures=%d backoff=%s",
-		sanitizeUserIDForPath(person), project, failures, backoff)
+		"[CREW_MAC_TABS] event=backoff person=%s project=%s failures=%d backoff=%s reason=%s",
+		sanitizeUserIDForPath(person), project, failures, backoff, reason)
 }
 
 func clearCrewMacTabsBackoff(person, project string) {
@@ -338,7 +339,7 @@ func readPersonMacTabsNow(ctx context.Context, person, project, pair string, wit
 	result := callCrewMacPair(ctx, person, project, pair, crewChatCall{Operation: "tabs", Query: map[string][]string{"team_preview": {"1"}}}, 10*time.Second)
 	var rows []AgentProfileSideChat
 	if result.Status != http.StatusOK || json.Unmarshal(result.Body, &rows) != nil {
-		noteCrewMacTabsFailure(person, project)
+		noteCrewMacTabsFailure(person, project, crewMacTabsFailureReason(result))
 		return nil, false
 	}
 	clearCrewMacTabsBackoff(person, project)
@@ -867,4 +868,23 @@ func withServerCrewMacTabs(ctx context.Context, project, viewer string, rows []A
 		}
 	}
 	return out
+}
+
+// crewMacTabsFailureReason is the status and the Mac's or server's short error text for a failed agent-list read.
+func crewMacTabsFailureReason(result crewChatResult) string {
+	if result.Status == http.StatusOK {
+		return "bad_reply"
+	}
+	var body struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(result.Body, &body)
+	text := strings.Join(strings.Fields(body.Error), "_")
+	if len(text) > 60 {
+		text = text[:60]
+	}
+	if text == "" {
+		return fmt.Sprintf("status_%d", result.Status)
+	}
+	return fmt.Sprintf("status_%d:%s", result.Status, text)
 }

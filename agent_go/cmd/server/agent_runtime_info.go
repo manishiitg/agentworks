@@ -9,7 +9,6 @@ import (
 	"io"
 	"log"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -152,16 +151,9 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, calle
 	// row's identity in the key to prevent alternating polls from logging every time.
 	// Single-agent lookups (rows=1) differ only by which agent was read: one key per caller, or every agent opened
 	// logged a line (~14/min on a busy server, all enriched=0).
-	firstID := ""
-	if len(rows) > 1 {
-		for _, field := range []string{"id", "agent_name", "chat_id"} {
-			if value, _ := rows[0][field].(string); strings.TrimSpace(value) != "" {
-				firstID = strings.TrimSpace(value)
-				break
-			}
-		}
-	}
-	logOnChangeEvery("agent_activity|directory|"+caller+"|"+strconv.Itoa(len(rows))+"|"+firstID, logOnChangeSteady, "[AGENT_ACTIVITY] caller=%s action=batch source=directory rows=%d enriched=%d", caller, len(rows), count)
+	// A summary of a successful polled read: at most one line per caller every 10 minutes (log check 9 Dec: the
+	// per-batch-size keys still wrote ~1.5 lines a minute per caller).
+	logAtMostEvery("agent_activity|directory|"+caller, logOnChangeRepeat, "[AGENT_ACTIVITY] caller=%s action=batch source=directory rows=%d enriched=%d", caller, len(rows), count)
 }
 
 // Runtime facts are public to callers who already see the agent. Project

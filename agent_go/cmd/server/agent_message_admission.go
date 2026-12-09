@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -66,8 +65,11 @@ func (api *StreamingAPI) recheckAgentMessageAdmission(ctx context.Context, c age
 				retErr = ctx.Err()
 			}
 			retErr = agentAdmissionRuleError{Rule: check, Err: retErr}
-			log.Printf("[AGENT_MESSAGE] action=admission_failed thread=%s message=%s rule=%s class=%s", c.ID, m.ID, check, agentAdmissionErrorClass(retErr))
-			logAgentMessageIdentityRefusal(c.ID, "delivery", check, nil, "")
+			// Retries of the same message log once per change (log check 9 Dec: one message to a paused watcher
+			// wrote four lines a minute for hours).
+			if logOnChange("agent_message_admission|"+m.ID, "[AGENT_MESSAGE] action=admission_failed thread=%s message=%s rule=%s class=%s err=%v", c.ID, m.ID, check, agentAdmissionErrorClass(retErr), retErr) {
+				logAgentMessageIdentityRefusal(c.ID, "delivery", check, nil, "")
+			}
 		}
 	}()
 	source, dest := c.Endpoints[m.From], c.Endpoints[1-m.From]
