@@ -97,7 +97,7 @@ it('scopes ChatChangesRow storageKey by server, user, and workspace path', async
   expect(f.changesKeys.at(-1)).toBe(JSON.stringify(['agentworks.changes-panel', 'remote-1', 'peer', 'Crew/demo']))
 })
 
-it('hides the bottom footer and opens the in-place ← More card submenu from the 5th ⋯ strip button (#5769)', async () => {
+it('hides the bottom footer and ⋯ button, placing project tools inside ← Connections (#5769, #6657)', async () => {
   const search = vi.fn()
   window.addEventListener('open-quick-switcher', search)
   try {
@@ -106,11 +106,12 @@ it('hides the bottom footer and opens the in-place ← More card submenu from th
     ))
     expect(host.querySelector('footer')).toBeNull()
     expect(host.textContent).not.toContain('Full menu')
-    const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="context-more"]')!
-    expect(moreBtn).toBeTruthy()
-    await act(async () => moreBtn.click())
-    expect(host.querySelector('h2')?.textContent).toContain('More')
-    // Chat history was removed from the Crew Project Menu (#6492): live, archived, and closed chats live in the left sidebar.
+    expect(host.querySelector('[data-testid="context-more"]')).toBeNull()
+    const connBtn = host.querySelector<HTMLButtonElement>('[data-testid="context-connections"]')!
+    expect(connBtn).toBeTruthy()
+    await act(async () => connBtn.click())
+    expect(host.querySelector('h2')?.textContent).toContain('Connections')
+    // Chat history was removed (#6492) and Workflows moved into Automations (#6657).
     expect(host.textContent).not.toContain('Chat history')
     const filesBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Files')!
     await act(async () => filesBtn.click())
@@ -124,7 +125,7 @@ it('hides the bottom footer and opens the in-place ← More card submenu from th
 
     const backBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Back to workspace"]')!
     await act(async () => backBtn.click())
-    expect(host.querySelector('[data-testid="context-more"]')).toBeTruthy()
+    expect(host.querySelector('[data-testid="context-connections"]')).toBeTruthy()
   } finally {
     window.removeEventListener('open-quick-switcher', search)
   }

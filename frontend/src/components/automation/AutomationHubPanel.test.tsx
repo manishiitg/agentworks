@@ -87,6 +87,33 @@ describe('project automation panel (#5396)', () => {
     expect(await renderTabs()).toEqual(['Schedules', 'Watchers', 'Webhooks'])
   })
 
+  it('shows Workflows tab inside Automations when workflowsContent is provided (#6657)', async () => {
+    const scope = { profileId: 'work', projectId: 'proj-1' } as const
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <AutomationHubPanel
+            entityType="product"
+            workspacePath="Crew/proj-1"
+            productTriggerScope={scope}
+            workflowsContent={<div>Workflows body</div>}
+          />,
+        )
+      })
+      const tabs = Array.from(host.querySelectorAll('nav[aria-label="Automations"] button > span:first-child')).map(el => el.textContent?.trim())
+      expect(tabs).toEqual(['Schedules', 'Watchers', 'Workflows', 'Webhooks'])
+      const workflowsBtn = Array.from(host.querySelectorAll<HTMLButtonElement>('nav[aria-label="Automations"] button')).find(btn => btn.textContent?.includes('Workflows'))!
+      await act(async () => workflowsBtn.click())
+      expect(host.querySelector('[data-testid="automation-hub-workflows"]')?.textContent).toContain('Workflows body')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+
   it('renders PageCard status pills in a separate wrapped row below the title/hint header', async () => {
     const host = document.createElement('div')
     document.body.append(host)

@@ -23,7 +23,7 @@ const CrewFunctionsView = lazy(() => import('./CrewFunctionsView'))
 const WorkflowFunctionsView = lazy(() => import('../workflow/WorkflowFunctionsView'))
 const ConditionTriggersView = lazy(() => import('./ConditionTriggersView'))
 
-export type AutomationHubSection = 'chats' | 'schedules' | 'triggers' | 'functions' | 'bots' | 'conditions' | 'email'
+export type AutomationHubSection = 'chats' | 'schedules' | 'workflows' | 'triggers' | 'functions' | 'bots' | 'conditions' | 'email'
 
 type AutomationHubPanelProps = {
   entityType: 'workflow' | 'product'
@@ -32,6 +32,7 @@ type AutomationHubPanelProps = {
   productTriggerScope?: ProductTriggerScope
   chatContent?: ReactNode
   botContent?: ReactNode
+  workflowsContent?: ReactNode
   canManage?: boolean
   scopeNoun?: 'automation' | 'project'
   initialSection?: AutomationHubSection
@@ -48,6 +49,7 @@ export function AutomationHubPanel({
   productTriggerScope,
   chatContent,
   botContent,
+  workflowsContent,
   canManage,
   scopeNoun = entityType === 'product' ? 'project' : 'automation',
   initialSection = 'schedules',
@@ -88,13 +90,14 @@ export function AutomationHubPanel({
     ...(chatContent ? ['chats' as const] : []),
     ...(['schedules' as const]),
     ...((isWorkflow || productTriggerScope?.profileId === 'work' || productTriggerScope?.profileId === 'work') ? ['conditions' as const] : []),
+    ...(workflowsContent ? ['workflows' as const] : []),
     // Project pages also show their workflows' webhooks (owner, 2 Dec, #5396) on server projects.
     ...(!localInteractive && (entityType === 'workflow' || Boolean(productTriggerScope)) ? ['triggers' as const] : []),
     // Functions (PLAT-357): a Crew's declared functions, or a workflow's
     // function triggers plus its assistant ask.
     ...(!localInteractive && ((entityType === 'product' && productTriggerScope) || entityType === 'workflow') ? ['functions' as const] : []),
     ...(botContent ? ['bots' as const] : []),
-  ]), [botContent, chatContent, entityType, productTriggerScope, incomingEnabled, isWorkflow, localInteractive])
+  ]), [botContent, chatContent, workflowsContent, entityType, productTriggerScope, incomingEnabled, isWorkflow, localInteractive])
   // Watchers keep their own tab on the Automations page (owner, 19 Nov); the side menu counts them with Schedules.
   const crewPage = entityType === 'product' && productTriggerScope?.profileId === 'work'
   const fallbackSection = availableSections.has(initialSection) ? initialSection : 'schedules'
@@ -207,7 +210,7 @@ export function AutomationHubPanel({
       />}
 
       {crewPage && <PageTabs label="Automations" value={section} onChange={setSection} onBack={onBack}
-        tabs={([['schedules', 'Schedules', 'when it runs'], ['conditions', 'Watchers', 'when something happens'], ['triggers', 'Webhooks', 'when another app calls'], ['email', 'Inbox', 'mail it gets']] as const)
+        tabs={([['schedules', 'Schedules', 'when it runs'], ['conditions', 'Watchers', 'when something happens'], ['workflows', 'Workflows', 'step-by-step runs'], ['triggers', 'Webhooks', 'when another app calls'], ['email', 'Inbox', 'mail it gets']] as const)
           .filter(([id]) => availableSections.has(id)).map(([id, label, hint]) => ({ id, label, hint }))} />}
       <div className="min-h-0 flex-1 overflow-hidden">
         <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading…</div>}>
@@ -230,6 +233,11 @@ export function AutomationHubPanel({
         />}
         {section === 'email' && inCard(inboxView(crewPage ? '' : 'h-full overflow-y-auto p-4'))}
         {section === 'conditions' && inCard(watchersView)}
+        {section === 'workflows' && workflowsContent && (
+          <div data-testid="automation-hub-workflows" className="h-full min-h-0 overflow-hidden">
+            {workflowsContent}
+          </div>
+        )}
 
         {section === 'triggers' && inCard(productWebhooksView(crewPage ? '' : 'h-full overflow-auto'))}
         {section === 'functions' && entityType === 'workflow' && <WorkflowFunctionsView

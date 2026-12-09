@@ -325,8 +325,9 @@ it('exposes All tools search and Terminal from the ← More submenu only when of
  try {
   await act(async () => root.render(page(menu)))
   expect(host.querySelector('footer')).toBeNull()
-  await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="context-more"]')!.click())
-  expect(host.querySelector('h2')?.textContent).toContain('More')
+  expect(host.querySelector('[data-testid="context-more"]')).toBeNull()
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="context-connections"]')!.click())
+  expect(host.querySelector('h2')?.textContent).toContain('Connections')
   expect(host.textContent).toContain('Database')
   expect(host.textContent).toContain('Terminal')
   const searchButton = host.querySelector<HTMLButtonElement>('[data-testid="context-all-tools"]')!

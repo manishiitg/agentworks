@@ -490,6 +490,7 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
             scopeNoun="project"
             productTriggerScope={enabledPanels?.has('triggers') === false ? undefined : { profileId: product.profileId, projectId }}
             workflowScope={{ workflowId: projectId, workspacePath, label: projectTitle }}
+            workflowsContent={canEditConnections ? <CrewWorkflowPage projectId={projectId} chatTabId={tabId} /> : undefined}
             onAskAI={async message => { await ask(message) }}
           />}
         </Suspense>
