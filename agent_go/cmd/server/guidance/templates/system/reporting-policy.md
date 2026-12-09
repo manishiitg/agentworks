@@ -14,7 +14,7 @@ The reference covers both paths using available capabilities; it prescribes no v
 ## Shared dashboard authoring
 
 Read `builder-reference/references/dashboard-authoring.md` with read_skill
-before choosing components, authoring index.tsx, previewing or publishing.
+before choosing components, authoring index.tsx, previewing or saving.
 It is the same canonical authoring procedure as panel-dashboard in Crew. It owns the TSX contract, shared shadcn/Recharts components, default theme, design workflow
 and shared widget/API examples. Use dashboard action=catalog for the current
 component contracts. The sections below cover this project's own report data and

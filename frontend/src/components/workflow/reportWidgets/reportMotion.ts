@@ -32,6 +32,8 @@ export interface ReportMotionPlayer {
 
 export interface ReportMotionApi {
   create: (options: ReportMotionOptions) => ReportMotionPlayer
+  /** Called with every player this page creates (now and later); the dashboard runtime uses it for the page's playback. */
+  watch: (listener: (player: ReportMotionPlayer) => void) => () => void
 }
 
 const hosts = new WeakMap<Document, ReportMotionApi>()
@@ -62,6 +64,7 @@ export function reportMotionFor(doc: Document, onError: (error: unknown) => void
   if (installed) return installed
   const win = doc.defaultView!
   const players = new Map<string, ReportMotionPlayer>()
+  const watchers = new Set<(player: ReportMotionPlayer) => void>()
   hostPlayers.set(doc, players)
   const preference = win.matchMedia?.('(prefers-reduced-motion: reduce)')
   const finite = (value: number, label: string) => {
@@ -153,11 +156,18 @@ export function reportMotionFor(doc: Document, onError: (error: unknown) => void
         },
       })
       players.set(options.id, player)
+      for (const watcher of watchers) { try { watcher(player) } catch (error) { onError(error) } }
       paint()
       // Refresh replaces the painter, preserving the person's playback position.
       // A changed reduced-motion preference never starts playback automatically.
       if (previous?.playing && !preference?.matches) player.play()
       return player
+    },
+    watch(listener: (player: ReportMotionPlayer) => void) {
+      watchers.add(listener)
+      const latest = Array.from(players.values()).pop()
+      if (latest) listener(latest)
+      return () => { watchers.delete(listener) }
     },
   })
   const pauseAll = () => { for (const player of players.values()) player.pause() }

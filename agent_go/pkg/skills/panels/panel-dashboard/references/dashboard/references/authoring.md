@@ -93,8 +93,9 @@ Use `dashboard action=catalog` for the actual shared component props. FunctionBu
 published function form; the person presses Run to execute it. Current project and
 function permissions apply.
 
-Use `report.motion.create()` for recorded-data playback, pass its clock to
-MotionControls, and drive chart progress through React state. Use this shared toolbar
+Use `report.motion.create()` for recorded-data playback, add MotionControls (a bare
+`<MotionControls/>` controls the page's clock), and drive chart progress through React state.
+Using either makes the page a motion dashboard; there is no label to set. Use this shared toolbar
 by default rather than duplicating transport buttons. It floats inside the authored
 positioned playback area; reserve space to keep data visible. Labels, visible controls,
 theme and placement remain customizable, including placement="inline". See the

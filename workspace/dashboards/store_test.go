@@ -164,7 +164,8 @@ func TestDashboardScriptsStayPrivate(t *testing.T) {
 	}
 }
 
-func TestMotionLabelFollowsRevision(t *testing.T) {
+// A page is a motion dashboard when its own code uses the shared motion clock; there is no label (owner, 9 Dec 2026).
+func TestMotionComesFromThePageCode(t *testing.T) {
 	docs := t.TempDir()
 	root := "Crew/example"
 	if err := os.MkdirAll(filepath.Join(docs, root), 0755); err != nil {
@@ -181,27 +182,18 @@ func TestMotionLabelFollowsRevision(t *testing.T) {
 	}
 	first := call(Request{Action: "create", ID: "playback", Title: "Playback", Edit: true, Files: map[string]string{"index.html": "<title>Playback</title>"}})
 	if first.Dashboard.Motion {
-		t.Fatal("ordinary dashboard classified as motion")
+		t.Fatal("a page without playback classified as motion")
 	}
 	rev1 := first.Dashboard.Revision
-	yes, no := true, false
-	labelled := call(Request{Action: "update", ID: "playback", ExpectedRevision: rev1, Edit: true, Motion: &yes})
-	rev2 := labelled.Dashboard.Revision
-	if !labelled.Dashboard.Motion || rev1 == rev2 {
-		t.Fatal("motion label must create a revision")
+	played := call(Request{Action: "update", ID: "playback", ExpectedRevision: rev1, Edit: true, Files: map[string]string{"index.html": "<title>Playback</title><script>window.report.motion.create({id:'p',duration:3,render(){}})</script>"}})
+	if !played.Dashboard.Motion || !call(Request{Action: "list"}).Dashboards[0].Motion {
+		t.Fatal("a page using the motion clock is not listed as motion")
 	}
-	if !call(Request{Action: "list"}).Dashboards[0].Motion {
-		t.Fatal("saved motion label missing from the list")
+	still := call(Request{Action: "update", ID: "playback", ExpectedRevision: played.Dashboard.Revision, Edit: true, Files: map[string]string{"index.html": "<title>Playback</title>"}})
+	if still.Dashboard.Motion {
+		t.Fatal("removing playback must leave Motion")
 	}
-	unchanged := call(Request{Action: "update", ID: "playback", ExpectedRevision: rev2, Edit: true, Title: "Spending history"})
-	if !unchanged.Dashboard.Motion {
-		t.Fatal("omitted motion must preserve label")
-	}
-	ordinary := call(Request{Action: "update", ID: "playback", ExpectedRevision: unchanged.Dashboard.Revision, Edit: true, Motion: &no})
-	if ordinary.Dashboard.Motion {
-		t.Fatal("explicit false ignored")
-	}
-	restored := call(Request{Action: "restore", ID: "playback", ExpectedRevision: ordinary.Dashboard.Revision, Revision: rev2, Edit: true})
+	restored := call(Request{Action: "restore", ID: "playback", ExpectedRevision: still.Dashboard.Revision, Revision: played.Dashboard.Revision, Edit: true})
 	if !restored.Dashboard.Motion || !call(Request{Action: "list"}).Dashboards[0].Motion {
 		t.Fatal("restore lost revisioned motion metadata")
 	}

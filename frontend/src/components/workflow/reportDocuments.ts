@@ -111,18 +111,16 @@ export async function loadReportDocumentCatalog(workspacePath: string): Promise<
   } catch { /* a project without reports is valid */ }
 
   const managedTitles: Record<string, string> = {}
-  const motionByPath: Record<string, boolean> = {}
   const artifactByPath: Record<string, boolean> = {}
   try {
     let offset = 0
     let hasMore = true
     while (hasMore) {
-      const { data } = await api.post<{ dashboards?: { document_path: string; title: string; managed: boolean; motion?: boolean; artifact?: boolean }[]; has_more?: boolean }>('/api/dashboards', { workspace: workspacePath, action: 'list', limit: 200, offset })
+      const { data } = await api.post<{ dashboards?: { document_path: string; title: string; managed: boolean; artifact?: boolean }[]; has_more?: boolean }>('/api/dashboards', { workspace: workspacePath, action: 'list', limit: 200, offset })
       const dashboards = data.dashboards || []
       for (const dashboard of dashboards) {
         if (!paths.includes(dashboard.document_path)) paths.push(dashboard.document_path)
         managedTitles[dashboard.document_path] = dashboard.title
-        motionByPath[dashboard.document_path] = dashboard.motion === true
         artifactByPath[dashboard.document_path] = dashboard.artifact === true
       }
       offset += dashboards.length
@@ -158,7 +156,7 @@ export async function loadReportDocumentCatalog(workspacePath: string): Promise<
     }
   }))
   const catalog = buildReportDocumentCatalog(paths, manifestText, Object.fromEntries(htmlEntries))
-  return { ...catalog, documents: catalog.documents.map(document => ({ ...document, motion: motionByPath[document.path] === true, artifact: artifactByPath[document.path] === true })) }
+  return { ...catalog, documents: catalog.documents.map(document => ({ ...document, artifact: artifactByPath[document.path] === true })) }
 }
 
 function selectionKey(workspacePath: string): string {
