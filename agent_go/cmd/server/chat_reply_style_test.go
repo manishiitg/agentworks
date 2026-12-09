@@ -13,22 +13,34 @@ func TestChatRulesLiveInThePromptNotTheMessage(t *testing.T) {
 	if !strings.Contains(prompt, "```next") || !strings.Contains(prompt, "Reply concisely") || !strings.Contains(prompt, "new tab") || !strings.Contains(prompt, "never an agent message") {
 		t.Fatalf("card, style and unrelated question are prompt rules for the person's own turns, got %q", prompt)
 	}
-	if note := chatRulesTurnNote(on, true, false, false); note != "" {
+	if note := chatRulesTurnNote(on, true, false, false, false); note != "" {
 		t.Fatalf("the person's message stays what they typed, got %q", note)
 	}
-	note := chatRulesTurnNote(on, true, true, false)
+	note := chatRulesTurnNote(on, true, true, false, false)
 	if !strings.HasPrefix(note, chatRepliesMarker) || !strings.Contains(note, "Reminder") || len(note) > 220 {
 		t.Fatalf("a due reminder is one short marked line, got %q", note)
 	}
-	if note := chatRulesTurnNote(on, false, false, false); !strings.Contains(note, "not from the person") {
+	if note := chatRulesTurnNote(on, true, true, false, true); !strings.Contains(note, "Plan turn") || !strings.Contains(note, "do not include") {
+		t.Fatalf("a plan turn suppresses the next card even when a reminder would be due, got %q", note)
+	}
+	if note := chatRulesTurnNote(ProductAgentIdentity{NextSteps: "off", UnrelatedTask: "ask"}, true, true, false, true); note != "" {
+		t.Fatalf("a plan turn with next card already off adds no note, got %q", note)
+	}
+	if note := chatRulesTurnNote(on, false, false, false, false); !strings.Contains(note, "not from the person") {
 		t.Fatalf("an agent/schedule/Slack turn is told the rules don't apply, got %q", note)
 	}
 	// Owner 8 Dec: a worker's scheduled turn may end with a next card, since it goes to the parent when nobody picks.
-	if note := chatRulesTurnNote(on, false, false, true); !strings.Contains(note, "```next") {
+	if note := chatRulesTurnNote(on, false, false, true, false); !strings.Contains(note, "```next") {
 		t.Fatalf("a worker's own unattended turn is allowed its next card, got %q", note)
 	}
-	if note := chatRulesTurnNote(ProductAgentIdentity{ReplyStyle: "concise", NextSteps: "off", UnrelatedTask: "here"}, false, true, false); note != "" {
+	if note := chatRulesTurnNote(ProductAgentIdentity{ReplyStyle: "concise", NextSteps: "off", UnrelatedTask: "here"}, false, true, false, false); note != "" {
 		t.Fatalf("with no card or question on, nothing is ever added, got %q", note)
+	}
+	if !isNativePlanTurnRequest(&QueryRequest{Query: "add auth", PlanMode: true}) || !isNativePlanTurnRequest(&QueryRequest{Query: "/plan add auth"}) {
+		t.Fatal("plan switch and /plan <task> must be recognized as plan turns")
+	}
+	if isNativePlanTurnRequest(&QueryRequest{Query: "/plan"}) || isNativePlanTurnRequest(&QueryRequest{Query: "add auth", PlanMode: true, AgentMessageInbox: "inbox-1"}) {
+		t.Fatal("bare /plan and agent messages must not be treated as plan turns")
 	}
 	if line := chatReplyStylePrompt(ProductAgentIdentity{ReplyStyle: "Learning"}); !strings.Contains(line, "Teach as you go") {
 		t.Fatalf("the style is a prompt line, got %q", line)

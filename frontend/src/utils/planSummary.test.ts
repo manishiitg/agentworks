@@ -17,4 +17,11 @@ describe('summarizePlan', () => {
   it('handles an empty plan', () => {
     expect(summarizePlan('')).toEqual({ title: 'Plan', steps: 0, peek: '', body: '' })
   })
+
+  it('strips markdown links, backticks and inline bold from the title and peek line', () => {
+    const plan = 'Created the implementation plan: [implementation_plan.md](file:///workspace/implementation_plan.md) (`draft`).\n\nSee [docs](https://example.com) and **details**.'
+    const summary = summarizePlan(plan)
+    expect(summary.title).toBe('Created the implementation plan: implementation_plan.md (draft).')
+    expect(summary.peek).toBe('See docs and details.')
+  })
 })
