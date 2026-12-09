@@ -373,7 +373,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     ...(canMakeOnlineProject ? [{ id: 'online:new', kind: 'online_new' as const, name: 'Online', line: `Creates “${projectName} online” on the server · Runs with your Mac closed` }] : []),
     ...sshChoices.flatMap(machine => {
       const online = useConnectedWorkStore.getState().connections.some(item => item.id === machine.connectionId && item.ssh_state === 'online')
-      const reason = online ? undefined : sshConnectionUnavailableReason(machine.connectionId)
+      const reason = (online ? undefined : sshConnectionUnavailableReason(machine.connectionId))
+        || (machine.unreachable ? `${machine.machineName} can’t be reached right now.` : undefined)
       const base = { kind: 'ssh' as const, name: machine.machineName, unavailable: Boolean(reason) }
       if (machine.linked.length > 0) {
         return machine.linked.map(item => ({ ...base, id: `ssh:${machine.connectionId}:${item.id}`, line: reason || `${item.name} · Runs on ${machine.machineName}` }))

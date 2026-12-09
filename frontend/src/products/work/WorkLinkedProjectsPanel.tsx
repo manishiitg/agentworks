@@ -41,6 +41,8 @@ export interface CrewLinkedProjectsResponse {
   can_edit: boolean
   linked_projects: CrewLinkedProjectItem[]
   available_projects: CrewLinkedProjectItem[]
+  /** With ?ssh_machines=1: the SSH machines a new agent here may run on (the server decides: same company only). */
+  ssh_machines?: { connection_id: string; unreachable?: boolean }[]
 }
 
 interface SelectableProjectAgent {
