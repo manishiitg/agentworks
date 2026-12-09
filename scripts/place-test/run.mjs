@@ -193,7 +193,9 @@ async function setUp() {
   await addAccount(machine)
   await addAccount(online)
   await tid('sidebar-agent').click()
-  await tid('agent-new').waitFor()
+  const left = await tid('agent-new').waitFor({ timeout: 10_000 }).then(() => true, () => false)
+  record(computer.label, 'Opening the chat from the left menu leaves New project', left ? 'pass' : 'fail', left ? '' : 'New project stays open')
+  if (!left) await page.getByRole('button', { name: 'Cancel', exact: true }).click()
 }
 
 /** The online project's folder is the server's choice, so its file is made when its first chat is. */
@@ -245,14 +247,14 @@ function summarize() {
 try {
   await start()
   await setUp()
-  record('both', 'The app starts and the machine connects', 'pass')
+  record('all', 'The app starts and the machine connects', 'pass')
 } catch (error) {
   await shot('FAILED-setup')
   await anna?.screenshot({ path: path.join(out, 'screenshots', 'FAILED-setup-browser.png') }).catch(() => {})
   log(String(error?.stack || error))
-  record('both', 'The app starts and the machine connects', 'fail', firstLine(error))
+  record('all', 'The app starts and the machine connects', 'fail', firstLine(error))
 }
-if (results[0].state === 'pass') {
+if (results.some(row => row.place === 'all' && row.state === 'pass')) {
   const context = { page, places, shot, log, projectId: computer.project, useTestAI, prepareOnline }
   for (const [index, check] of checks.entries()) {
     for (const place of places) {
