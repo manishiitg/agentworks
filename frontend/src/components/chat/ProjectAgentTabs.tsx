@@ -31,7 +31,7 @@ import { ProjectWorkspaceTitle } from './ProjectWorkspaceTitle'
 import { MobileWorkspaceNavigationContext } from '../workspace/MobileWorkspaceNavigation'
 import { openCrewAccess, openCrewAskThread, useCrewAsking, useCrewLivesOnMac, useYourComputerSummary, type CloudState } from '../../products/work/YourComputerPanel'
 import { agentSetupForTab, createOnlineAgent, createOnlineProjectForMac, forgetOnlineProjects, teamAgentForTab, teamChanged, teamFailure, useTeamTab } from '../../products/work/teamApi'
-import { createSSHChat, listLinkedSSHProjects, type LinkedSSHProject } from '../../products/work/sshChatPlaces'
+import { createSSHChat, linkSSHMachineProject, listSSHMachineChoices, sshConnectionUnavailableReason, type SSHMachineChoice } from '../../products/work/sshChatPlaces'
 import { LINKED_PROJECTS_CHANGED_EVENT } from '../../products/work/WorkLinkedProjectsPanel'
 import type { ChatTabPillProps } from './ChatTabPill'
 import { AgentHeaderLine, useCrewAgentsStore, useOpenAgentStore, type CrewAgentActions, type CrewAgentRow, type CrewClosedAgent } from './AgentCard'
@@ -106,7 +106,9 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const [newWhere, setNewWhere] = useState('mac')
   const [makingOnline, setMakingOnline] = useState(false)
   const [forking, setForking] = useState(false)
-  const [sshChoices, setSSHChoices] = useState<LinkedSSHProject[]>([])
+  const [sshChoices, setSSHChoices] = useState<SSHMachineChoice[]>([])
+  // On a machine with no project linked here yet: the project on it to use ('' = a new one), per machine.
+  const [sshProject, setSSHProject] = useState<Record<string, string>>({})
   // A chat without a name (#4439): the server names it from its first message, then from a short AI title.
   const startBlankChat = async () => {
     if (opening) return
@@ -184,18 +186,21 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       return
     }
     if (where.startsWith('ssh:')) {
-      const target = sshChoices.find(item => `ssh:${item.connectionId}:${item.id}` === where)
-      if (!target || !placeProject) return
+      const [, connectionId, targetId] = where.split(':')
+      const machine = sshChoices.find(item => item.connectionId === connectionId)
+      if (!machine || !placeProject) return
       setMakingOnline(true)
       try {
+        const target = machine.linked.find(item => item.id === targetId)
+          ?? await linkSSHMachineProject(placeProject, projectName, machine, sshProjectFor(machine))
         const created = await createSSHChat('work', target, name)
         console.info('[CREW_PLACE]', { event: 'new_agent_place', project: placeProject, place: 'ssh', target_project: target.id, connection: target.connectionId })
         replaceEmptyChat(); setNewTabName(null); setAddMode(null); setNewWhere('mac')
         window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId: placeProject } }))
         window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId: placeProject, key: created.conversation_key } }))
       } catch (cause) {
-        const msg = cause instanceof Error ? cause.message : `Could not start a chat on ${target.machineName}.`
-        console.warn('[CREW_PLACE]', { event: 'new_agent_refused', project: placeProject, place: 'ssh', target_project: target.id, connection: target.connectionId, reason: msg })
+        const msg = teamFailure(cause).message
+        console.warn('[CREW_PLACE]', { event: 'new_agent_refused', project: placeProject, place: 'ssh', target_project: targetId || '', connection: machine.connectionId, reason: msg })
         useChatStore.getState().addToast(msg, 'error')
       } finally {
         setMakingOnline(false)
@@ -348,7 +353,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     if (surface !== 'work' || !placeProject || !macProject) { setSSHChoices([]); return }
     let cancelled = false
     const load = () => {
-      void listLinkedSSHProjects(placeProject).then(items => { if (!cancelled) setSSHChoices(items) }).catch(() => { if (!cancelled) setSSHChoices([]) })
+      void listSSHMachineChoices(placeProject).then(items => { if (!cancelled) setSSHChoices(items) }).catch(() => { if (!cancelled) setSSHChoices([]) })
     }
     load()
     const onLinked = (event: Event) => {
@@ -360,12 +365,34 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   }, [surface, placeProject, macProject, sshConnectionKey])
   // Online with no online project yet = the same make-one path Continue online uses (#6730).
   const canMakeOnlineProject = Boolean(macProject && teamState.target?.connection && onlineChoices.length === 0)
-  const placeChoices: Array<{ id: string; kind: 'mac' | 'online' | 'online_new' | 'ssh'; name: string; line: string }> = [
+  const sshProjectFor = (machine: SSHMachineChoice) => sshProject[machine.connectionId]
+    ?? machine.available.find(item => item.name.toLowerCase() === projectName.trim().toLowerCase())?.id ?? ''
+  const placeChoices: Array<{ id: string; kind: 'mac' | 'online' | 'online_new' | 'ssh'; name: string; line: string; unavailable?: boolean; pick?: SSHMachineChoice }> = [
     { id: 'mac', kind: 'mac', name: desktopLabels().thisComputer, line: localFolder ? `${localFolder} · Only while your Mac is on` : 'Only while your Mac is on' },
     ...onlineChoices.map(item => ({ id: `online:${item.project_id}`, kind: 'online' as const, name: `Online · ${item.name}`, line: 'Runs with your Mac closed' })),
     ...(canMakeOnlineProject ? [{ id: 'online:new', kind: 'online_new' as const, name: 'Online', line: `Creates “${projectName} online” on the server · Runs with your Mac closed` }] : []),
-    ...sshChoices.map(item => ({ id: `ssh:${item.connectionId}:${item.id}`, kind: 'ssh' as const, name: item.machineName, line: `${item.name} · Runs on ${item.machineName}` })),
+    ...sshChoices.flatMap(machine => {
+      const online = useConnectedWorkStore.getState().connections.some(item => item.id === machine.connectionId && item.ssh_state === 'online')
+      const reason = online ? undefined : sshConnectionUnavailableReason(machine.connectionId)
+      const base = { kind: 'ssh' as const, name: machine.machineName, unavailable: Boolean(reason) }
+      if (machine.linked.length > 0) {
+        return machine.linked.map(item => ({ ...base, id: `ssh:${machine.connectionId}:${item.id}`, line: reason || `${item.name} · Runs on ${machine.machineName}` }))
+      }
+      const picked = machine.available.find(item => item.id === sshProjectFor(machine))
+      return [{ ...base, id: `ssh:${machine.connectionId}`, line: reason || (picked ? `${picked.name} · Runs on ${machine.machineName}` : `Creates “${projectName}” on ${machine.machineName}`), pick: machine }]
+    }),
   ]
+  const sshProjectPicker = (machine?: SSHMachineChoice) => machine && machine.available.length > 0 && (
+    <select
+      aria-label={`Project on ${machine.machineName}`}
+      value={sshProjectFor(machine)}
+      onChange={event => setSSHProject(current => ({ ...current, [machine.connectionId]: event.target.value }))}
+      className="mt-1.5 h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+    >
+      <option value="">New project “{projectName}”</option>
+      {machine.available.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+    </select>
+  )
   const hasExtraPlacesRef = useRef(false)
   hasExtraPlacesRef.current = Boolean(macProject) && placeChoices.length > 1
   const crewOwner = team && !team.can_switch && !team.team.change_on_mac ? team.people.find(person => person.note === 'owner')?.name : undefined
@@ -863,7 +890,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {forkToProject && placeProject && <ForkToProjectDialog tabId={forkToProject.tabId} sourceProjectId={placeProject} name={forkToProject.name} close={() => setForkToProject(null)} />}
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
-      {surface === 'work' && (nativeHeader ? nativeHeader.node : openTab?.metadata?.agentProfileOnlineProject ? <OnlineAgentLine tab={openTab} name={sideChatName(openTab)} team={teamState} /> : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} localPlaceLabel={macProject && localFolder ? `${desktopLabels().thisComputer} · ${localFolder}` : undefined} onOpenIdentity={onOpenIdentity} />)}
+      {surface === 'work' && (nativeHeader ? nativeHeader.node : openTab?.metadata?.agentProfileOnlineProject ? <OnlineAgentLine tab={openTab} name={sideChatName(openTab)} team={teamState} /> : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
       {/* Viewing someone else's agent: no New agent in its header (owner, 19 Nov). The agents menu keeps it.
           Nor on your own online agent (owner, 28 Nov: it made a Mac chat there, "its confusing"). */}
       {surface === 'work' && (nativeHeader ? nativeHeader.own : !watchingOther && !openTab?.metadata?.agentProfileOnlineProject) && !hideAddAgent && addAgentButton}
@@ -940,8 +967,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
               <fieldset className="space-y-1.5" disabled={opening || makingOnline}>
                 <legend className="sr-only">Where does it run?</legend>
                 {placeChoices.map(option => (
-                  <label key={option.id} className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${newWhere === option.id ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/40'}`}>
-                    <input type="radio" name="new-agent-place" value={option.id} checked={newWhere === option.id} onChange={() => setNewWhere(option.id)} className="mt-1" />
+                  <label key={option.id} className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${option.unavailable ? 'opacity-60' : 'cursor-pointer'} ${newWhere === option.id ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/40'}`}>
+                    <input type="radio" name="new-agent-place" disabled={option.unavailable} value={option.id} checked={newWhere === option.id} onChange={() => setNewWhere(option.id)} className="mt-1" />
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5 font-medium">
                         {option.kind === 'mac' && <Laptop aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
@@ -950,6 +977,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
                         <span className="truncate">{option.name}</span>
                       </span>
                       <span className="block text-xs text-muted-foreground">{option.line}</span>
+                      {newWhere === option.id && sshProjectPicker(option.pick)}
                     </span>
                   </label>
                 ))}
@@ -965,9 +993,9 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
               {placeChoices.length > 1 && <fieldset className="space-y-1.5" disabled={opening || makingOnline}>
                 <legend className="mb-1 text-sm font-medium">Where does it run?</legend>
                 {placeChoices.map(option =>
-                  <label key={option.id} className={`flex cursor-pointer items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${newWhere === option.id ? 'border-primary bg-primary/5' : 'border-border'}`}>
-                    <input type="radio" name="new-agent-where" value={option.id} checked={newWhere === option.id} onChange={() => setNewWhere(option.id)} className="mt-1" />
-                    <span className="min-w-0"><span className="flex items-center gap-1.5 font-medium">{(option.kind === 'online' || option.kind === 'online_new') && <Cloud aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-sky-500" />}{option.kind === 'ssh' && <span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground">⌂</span>}{option.name}</span><span className="block text-xs text-muted-foreground">{option.line}</span></span>
+                  <label key={option.id} className={`flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm ${option.unavailable ? 'opacity-60' : 'cursor-pointer'} ${newWhere === option.id ? 'border-primary bg-primary/5' : 'border-border'}`}>
+                    <input type="radio" name="new-agent-where" disabled={option.unavailable} value={option.id} checked={newWhere === option.id} onChange={() => setNewWhere(option.id)} className="mt-1" />
+                    <span className="min-w-0"><span className="flex items-center gap-1.5 font-medium">{(option.kind === 'online' || option.kind === 'online_new') && <Cloud aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-sky-500" />}{option.kind === 'ssh' && <span aria-hidden="true" className="shrink-0 text-xs text-muted-foreground">⌂</span>}{option.name}</span><span className="block text-xs text-muted-foreground">{option.line}</span>{newWhere === option.id && sshProjectPicker(option.pick)}</span>
                   </label>)}
               </fieldset>}
               <div className="flex justify-end gap-2">

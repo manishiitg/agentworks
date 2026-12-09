@@ -6,7 +6,9 @@ import { getRawActiveWorkspaceId } from '../../stores/useWorkspaceConnectionStor
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { registerRemoteProject, registerRemoteSession } from '../../utils/remoteSessions'
 import { isLocalDeployment } from '../productSurfaceConfig'
-import type { CrewLinkedProjectsResponse } from './WorkLinkedProjectsPanel'
+import { notifyLinkedProjectsChanged, type CrewLinkedProjectItem, type CrewLinkedProjectsResponse } from './WorkLinkedProjectsPanel'
+import { createWorkSession } from './workSessions'
+import { CREW_PRODUCT } from './projectProduct'
 
 export interface LinkedSSHProject {
   id: string
@@ -14,6 +16,14 @@ export interface LinkedSSHProject {
   connectionId: string
   machineName: string
   workspacePath?: string
+}
+
+/** A connected SSH machine New agent can use: its projects linked to this one, and those that could be. */
+export interface SSHMachineChoice {
+  connectionId: string
+  machineName: string
+  linked: LinkedSSHProject[]
+  available: LinkedSSHProject[]
 }
 
 /**
@@ -25,6 +35,14 @@ export async function listLinkedSSHProjects(
   projectId: string,
   workspace = getRawActiveWorkspaceId(),
 ): Promise<LinkedSSHProject[]> {
+  return (await listSSHMachineChoices(projectId, workspace)).flatMap(machine => machine.linked)
+}
+
+/** Every SSH machine this Mac is connected to, linked to this project or not. */
+export async function listSSHMachineChoices(
+  projectId: string,
+  workspace = getRawActiveWorkspaceId(),
+): Promise<SSHMachineChoice[]> {
   if (!projectId || !isLocalDeployment() || !hasDesktopConnections() || workspace !== 'local') return []
   const connections = useConnectedWorkStore.getState().connections
   const sshById = new Map(connections.filter(conn => conn.kind === 'ssh').map(conn => [conn.id, conn]))
@@ -33,21 +51,44 @@ export async function listLinkedSSHProjects(
     `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
     { skipSessionContext: true },
   )
-  const linked = response.data?.linked_projects || []
-  const out: LinkedSSHProject[] = []
-  for (const item of linked) {
-    if (!item.id || !item.connection_id) continue
-    const conn = sshById.get(item.connection_id)
-    if (!conn) continue
-    out.push({
+  const on = (items: CrewLinkedProjectItem[] | undefined, conn: { id: string; name: string }): LinkedSSHProject[] =>
+    (items || []).filter(item => item.id && item.connection_id === conn.id).map(item => ({
       id: item.id,
       name: (item.name || item.id).trim(),
       connectionId: conn.id,
       machineName: (item.machine_name || conn.name || conn.id).trim(),
       workspacePath: item.remote_workspace_path || item.workspace_path || undefined,
-    })
+    }))
+  return [...sshById.values()].map(conn => ({
+    connectionId: conn.id,
+    machineName: (conn.name || conn.id).trim(),
+    linked: on(response.data?.linked_projects, conn),
+    available: on(response.data?.available_projects, conn),
+  }))
+}
+
+/**
+ * Links a project on an SSH machine to this Mac project so its chats list here: the one picked, or a new one with
+ * this project's name. Uses the existing Linked Projects link, so the server checks access.
+ */
+export async function linkSSHMachineProject(
+  projectId: string,
+  projectName: string,
+  machine: SSHMachineChoice,
+  existingId?: string,
+): Promise<LinkedSSHProject> {
+  let target = machine.available.find(item => item.id === existingId)
+  if (!target) {
+    const made = await createWorkSession(projectName, '', CREW_PRODUCT, undefined, undefined, undefined, machine.connectionId)
+    target = { id: made.id, name: made.title, connectionId: machine.connectionId, machineName: machine.machineName, workspacePath: made.workspacePath }
   }
-  return out
+  const { data } = await api.post<CrewLinkedProjectsResponse>(
+    `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
+    { workspace_path: `machine:ssh:${machine.connectionId}:${target.id}` },
+    { skipSessionContext: true },
+  )
+  notifyLinkedProjectsChanged(projectId, data)
+  return target
 }
 
 /**

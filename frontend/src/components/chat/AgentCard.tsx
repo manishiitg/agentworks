@@ -400,7 +400,7 @@ function AgentAutomationList({ items, empty, explain = false }: { items: TeamTab
 }
 
 /** The Crew header shows only the current agent; switching and ordering stay in the sidebar. */
-export function AgentHeaderLine({ agent: row, workerFor, crewName, projectId, onOpenIdentity, onReturn, localPlaceLabel }: { agent?: CrewAgentRow; /** A worker chat: the chat its questions go to. */ workerFor?: string; crewName: string; projectId?: string; onOpenIdentity?: () => void; onReturn?: () => void; localPlaceLabel?: string }) {
+export function AgentHeaderLine({ agent: row, workerFor, crewName, projectId, onOpenIdentity, onReturn }: { agent?: CrewAgentRow; /** A worker chat: the chat its questions go to. */ workerFor?: string; crewName: string; projectId?: string; onOpenIdentity?: () => void; onReturn?: () => void }) {
   // Other mounted Crews also project the sidebar/open-agent stores. The header
   // must use this pane's own row and actions, not whichever projection ran last.
   const info = row?.info
@@ -454,15 +454,6 @@ export function AgentHeaderLine({ agent: row, workerFor, crewName, projectId, on
         </button>}
       </AgentHoverCard> : <span data-testid={TID.BREADCRUMB_AGENT} data-id={agentRowId} title={name} className="min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] truncate font-semibold">{name}</span>}
       {workerFor && <HeaderWorkerBadge workerFor={workerFor} onStop={row?.actions?.setWorker ? () => row.actions!.setWorker!(false) : undefined} />}
-      {localPlaceLabel && (
-        <span
-          data-chat-place="mac"
-          title={localPlaceLabel}
-          className="hidden max-w-44 shrink-0 truncate rounded-full bg-muted px-2 py-0.5 text-[11px] font-normal text-muted-foreground lg:inline-block"
-        >
-          {localPlaceLabel}
-        </span>
-      )}
     </>}
   </div>
 }
