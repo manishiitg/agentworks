@@ -167,7 +167,7 @@ func readPersonMacTabsWithPair(ctx context.Context, person, project, pair string
 	// A list read before is answered at once; an online Mac is asked again in the background when it is older than
 	// 15 s. Waiting on the Mac here held every Team tab up to 20 s whenever that Mac was busy (owner, 10 Nov).
 	if v, ok := cached.(crewMacTeamTabsRead); ok {
-		if online && time.Since(v.at) >= 15*time.Second && !crewMacTabsBackedOff(key, time.Now()) {
+		if online && time.Since(v.at) >= 15*time.Second && !crewMacTabsBackedOff(person, time.Now()) {
 			refreshPersonMacTabs(key, person, project, pair, withDefault)
 		}
 		return v.tabs, true
@@ -176,12 +176,12 @@ func readPersonMacTabsWithPair(ctx context.Context, person, project, pair string
 	// agents still waits for the Mac instead of being refused as not shared.
 	if tabs, ok := readSavedCrewMacTabs(project, person); ok {
 		crewMacTeamTabsCache.Store(key, crewMacTeamTabsRead{tabs: tabs}) // zero time: read the Mac again once it is back
-		if online && !crewMacTabsBackedOff(key, time.Now()) {
+		if online && !crewMacTabsBackedOff(person, time.Now()) {
 			refreshPersonMacTabs(key, person, project, pair, withDefault)
 		}
 		return tabs, true
 	}
-	if !online || crewMacTabsBackedOff(key, time.Now()) {
+	if !online || crewMacTabsBackedOff(person, time.Now()) {
 		return nil, false
 	}
 	// Never read from this Mac: ask it now, briefly.
@@ -251,17 +251,30 @@ type crewMacTabsFailure struct {
 	nextRetryAt time.Time
 }
 
+const crewMacTabsMaxInFlightPerPerson = 2
+
 var (
-	crewMacTabsFailures     sync.Map // project\x00person -> crewMacTabsFailure
+	crewMacTabsFailures     sync.Map // person -> crewMacTabsFailure (shared across all projects on that person's Mac)
+	crewMacTabsPersonSlots  sync.Map // person -> chan struct{} (bounded concurrency per Mac)
 	crewMacTabsBackoffSteps = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute}
 )
 
-func crewMacTabsBackoffKey(project, person string) string {
-	return project + "\x00" + person
+func crewMacTabsBackoffKey(person string) string {
+	return strings.TrimSpace(person)
 }
 
-func crewMacTabsBackoffLogKey(key string) string {
-	return "crew_mac_tabs_backoff|" + key
+func crewMacTabsBackoffLogKey(person string) string {
+	return "crew_mac_tabs_backoff|" + crewMacTabsBackoffKey(person)
+}
+
+func crewMacTabsPersonSlot(person string) chan struct{} {
+	key := crewMacTabsBackoffKey(person)
+	if v, ok := crewMacTabsPersonSlots.Load(key); ok {
+		return v.(chan struct{})
+	}
+	ch := make(chan struct{}, crewMacTabsMaxInFlightPerPerson)
+	actual, _ := crewMacTabsPersonSlots.LoadOrStore(key, ch)
+	return actual.(chan struct{})
 }
 
 func crewMacTabsBackoffDuration(failures int) time.Duration {
@@ -278,8 +291,8 @@ func crewMacTabsBackoffDuration(failures int) time.Duration {
 	return crewMacTabsBackoffSteps[idx]
 }
 
-func crewMacTabsBackedOff(key string, now time.Time) bool {
-	v, ok := crewMacTabsFailures.Load(key)
+func crewMacTabsBackedOff(person string, now time.Time) bool {
+	v, ok := crewMacTabsFailures.Load(crewMacTabsBackoffKey(person))
 	if !ok {
 		return false
 	}
@@ -287,7 +300,7 @@ func crewMacTabsBackedOff(key string, now time.Time) bool {
 }
 
 func noteCrewMacTabsFailure(person, project, reason string) {
-	key := crewMacTabsBackoffKey(project, person)
+	key := crewMacTabsBackoffKey(person)
 	failures := 1
 	if v, ok := crewMacTabsFailures.Load(key); ok {
 		failures = v.(crewMacTabsFailure).failures + 1
@@ -297,30 +310,47 @@ func noteCrewMacTabsFailure(person, project, reason string) {
 		failures:    failures,
 		nextRetryAt: time.Now().Add(backoff),
 	})
-	// reason= says why the list read failed (log check 9 Dec: backoff lines did not).
+	// Shared per-person backoff stops a slow/wedged Mac from firing a parallel 10+ project
+	// timeout wave on every Team poll (#6375).
 	logOnChange(crewMacTabsBackoffLogKey(key),
-		"[CREW_MAC_TABS] event=backoff person=%s project=%s failures=%d backoff=%s reason=%s",
+		"[CREW_MAC_TABS] event=backoff person=%s project=%s scope=person failures=%d backoff=%s reason=%s",
 		sanitizeUserIDForPath(person), project, failures, backoff, reason)
 }
 
 func clearCrewMacTabsBackoff(person, project string) {
-	key := crewMacTabsBackoffKey(project, person)
+	key := crewMacTabsBackoffKey(person)
 	prev, had := crewMacTabsFailures.LoadAndDelete(key)
 	logOnChangeLast.Delete(crewMacTabsBackoffLogKey(key))
 	if had {
-		log.Printf("[CREW_MAC_TABS] event=recovered person=%s project=%s after_failures=%d",
+		log.Printf("[CREW_MAC_TABS] event=recovered person=%s project=%s scope=person after_failures=%d",
 			sanitizeUserIDForPath(person), project, prev.(crewMacTabsFailure).failures)
 	}
 }
 
-// refreshPersonMacTabs reads a Mac's agent list again in the background, once at a time per Mac; a failed read keeps
-// the list it had (an empty answer from a busy Mac made its agents disappear from the Team tab).
+// refreshPersonMacTabs reads a Mac's agent list again in the background, bounded per person
+// (at most crewMacTabsMaxInFlightPerPerson concurrent probes across all projects on that Mac);
+// a failed read keeps the cached list and backs off the person's Mac across all projects.
 func refreshPersonMacTabs(key, person, project, pair string, withDefault bool) {
+	if crewMacTabsBackedOff(person, time.Now()) {
+		return
+	}
+	slots := crewMacTabsPersonSlot(person)
+	select {
+	case slots <- struct{}{}:
+	default:
+		// Another project on this person's Mac already fills the concurrent probe slots;
+		// serve stale cached tabs instead of launching a 10+ project parallel wave (#6375).
+		return
+	}
 	if _, running := crewMacTabsRefreshing.LoadOrStore(key, true); running {
+		<-slots
 		return
 	}
 	go func() {
-		defer crewMacTabsRefreshing.Delete(key)
+		defer func() {
+			crewMacTabsRefreshing.Delete(key)
+			<-slots
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 		if tabs, ok := readPersonMacTabsNow(ctx, person, project, pair, withDefault); ok {
