@@ -321,12 +321,20 @@ func startAgentProcess(agent Agent, opts *llmtypes.CallOptions, owner, workdir s
 	return c, cmd.Env, nil
 }
 
+var (
+	// handshakeTimeout bounds initialize, authenticate, session/new, and config setup.
+	handshakeTimeout = 90 * time.Second
+	// sessionLoadTimeout bounds session/load separately: resuming a large conversation
+	// (e.g. hundreds of steps right after a restart) can legitimately take over 90s.
+	sessionLoadTimeout = 3 * time.Minute
+)
+
 // handshake runs initialize, authentication and session setup on a started
 // agent: session/load when resuming an agent that can load sessions,
 // otherwise session/new.
-func (s *session) handshake(ctx context.Context, resume string, servers []mcpServer, system string) error {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
-	defer cancel()
+func (s *session) handshake(parentCtx context.Context, resume string, servers []mcpServer, system string) error {
+	initCtx, cancelInit := context.WithTimeout(parentCtx, handshakeTimeout)
+	defer cancelInit()
 	init := map[string]any{
 		"protocolVersion": 1,
 		"clientCapabilities": map[string]any{
@@ -349,8 +357,8 @@ func (s *session) handshake(ctx context.Context, resume string, servers []mcpSer
 			Version string `json:"version"`
 		} `json:"agentInfo"`
 	}
-	if err := s.rpc.call(ctx, "initialize", init, &initialized); err != nil {
-		return s.setupError(err)
+	if err := s.rpc.call(initCtx, "initialize", init, &initialized); err != nil {
+		return s.handshakeError(parentCtx, "initialize", handshakeTimeout, err)
 	}
 	s.caps = initialized.AgentCapabilities
 	s.steersWithPrompt = s.agent.SteersWithPrompt != nil && s.agent.SteersWithPrompt(initialized.AgentInfo.Version)
@@ -360,8 +368,8 @@ func (s *session) handshake(ctx context.Context, resume string, servers []mcpSer
 	for _, method := range initialized.AuthMethods {
 		s.authMethods = append(s.authMethods, method.ID)
 	}
-	if err := s.authenticate(ctx); err != nil {
-		return err
+	if err := s.authenticate(initCtx); err != nil {
+		return s.handshakeError(parentCtx, "authenticate", handshakeTimeout, err)
 	}
 	params := map[string]any{"cwd": s.workdir, "mcpServers": servers}
 	if s.agent.SessionMeta != nil && strings.TrimSpace(system) != "" {
@@ -371,7 +379,24 @@ func (s *session) handshake(ctx context.Context, resume string, servers []mcpSer
 	switch {
 	case resume != "" && s.caps.LoadSession:
 		params["sessionId"] = resume
-		if err := s.rpc.call(ctx, "session/load", params, &opened); err != nil {
+		loadCtx, cancelLoad := context.WithTimeout(parentCtx, sessionLoadTimeout)
+		err := s.rpc.call(loadCtx, "session/load", params, &opened)
+		cancelLoad()
+		if err != nil {
+			if parentCtx.Err() != nil {
+				log.Printf("[ACP_CLI] session=%s agent=%s native_session=%s action=load_failed reason=canceled", s.rpc.owner, s.agent.ID, resume)
+				return parentCtx.Err()
+			}
+			if errors.Is(err, context.DeadlineExceeded) {
+				log.Printf("[ACP_CLI] session=%s agent=%s native_session=%s action=load_failed reason=timeout timeout=%s", s.rpc.owner, s.agent.ID, resume, sessionLoadTimeout)
+				return s.handshakeError(parentCtx, "session/load", sessionLoadTimeout, err)
+			}
+			var rpc *RPCError
+			if !errors.As(err, &rpc) {
+				// Process exit or broken pipe does not mean the conversation is gone.
+				log.Printf("[ACP_CLI] session=%s agent=%s native_session=%s action=load_failed reason=transport err=%q", s.rpc.owner, s.agent.ID, resume, err.Error())
+				return s.setupError(err)
+			}
 			mapped := s.setupError(err)
 			if llmtypes.IsCodingAgentAuthRequiredError(mapped) {
 				return mapped
@@ -380,7 +405,7 @@ func (s *session) handshake(ctx context.Context, resume string, servers []mcpSer
 				// A strict agent resumes the chat's own conversation by its exact id. When the agent no longer has
 				// it, a fresh conversation is opened only with the chat's recovered context to hand over; without
 				// one the turn fails rather than continuing blind.
-				if llmtypes.CodingAgentResumeFallbackForSession(ctx, s.rpc.owner) == nil {
+				if llmtypes.CodingAgentResumeFallbackForSession(parentCtx, s.rpc.owner) == nil {
 					return mapped
 				}
 				log.Printf("[ACP_CLI] session=%s agent=%s action=new_session reason=load_failed_recovered lost=%s err=%q", s.rpc.owner, s.agent.ID, resume, err.Error())
@@ -399,9 +424,11 @@ func (s *session) handshake(ctx context.Context, resume string, servers []mcpSer
 		log.Printf("[ACP_CLI] session=%s agent=%s action=new_session reason=load_unsupported", s.rpc.owner, s.agent.ID)
 		resume = ""
 	}
+	openCtx, cancelOpen := context.WithTimeout(parentCtx, handshakeTimeout)
+	defer cancelOpen()
 	if resume == "" {
-		if err := s.rpc.call(ctx, "session/new", params, &opened); err != nil {
-			return s.setupError(err)
+		if err := s.rpc.call(openCtx, "session/new", params, &opened); err != nil {
+			return s.handshakeError(parentCtx, "session/new", handshakeTimeout, err)
 		}
 	}
 	if opened.SessionID == "" {
@@ -412,7 +439,32 @@ func (s *session) handshake(ctx context.Context, resume string, servers []mcpSer
 	s.mu.Unlock()
 	s.rememberSetup(opened)
 	log.Printf("[ACP_CLI] session=%s agent=%s native_session=%s action=opened resumed=%t mcp_servers=%d load_session=%t fork=%t models=%d", s.rpc.owner, s.agent.ID, opened.SessionID, resume != "", len(servers), s.caps.LoadSession, s.caps.SessionCapabilities.Fork != nil, len(s.models))
-	return s.applyFullToolsConfig(ctx)
+	if err := s.applyFullToolsConfig(openCtx); err != nil {
+		return s.handshakeError(parentCtx, "config", handshakeTimeout, err)
+	}
+	return nil
+}
+
+// handshakeError separates a caller cancellation from an internal startup/load
+// timeout. Internal timeouts return a retryable KindTimeout error that does not
+// wrap context.DeadlineExceeded so downstream cancellation checks never swallow
+// them as user cancellations.
+func (s *session) handshakeError(parentCtx context.Context, step string, timeout time.Duration, err error) error {
+	if err == nil {
+		return nil
+	}
+	if parentCtx.Err() != nil {
+		return parentCtx.Err()
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return &llmerrors.Error{
+			Provider: s.agent.providerID(),
+			Model:    s.handleModel(),
+			Kind:     llmerrors.KindTimeout,
+			Err:      fmt.Errorf("%s timed out during %s after %s; try again", s.agent.Label, step, timeout.Round(time.Second)),
+		}
+	}
+	return s.setupError(err)
 }
 
 func (s *session) authenticate(ctx context.Context) error {
@@ -431,6 +483,9 @@ func (s *session) authenticate(ctx context.Context) error {
 		return nil
 	}
 	if err := s.rpc.call(ctx, "authenticate", map[string]any{"methodId": method}, nil); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return err
+		}
 		return s.signInError(err)
 	}
 	return nil
