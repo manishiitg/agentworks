@@ -3,6 +3,7 @@ package mcpclient
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -593,7 +594,39 @@ func MergeMCPConfigs(base, overlay *MCPConfig) *MCPConfig {
 			original.Description += " Separate base connection for " + name + "; account/workspace identity must be verified using this connection's read-only tools."
 			result.MCPServers[alias] = original
 		}
+		if exists {
+			cfg = keepBuiltinSignIn(name, original, cfg)
+		}
 		result.MCPServers[name] = cfg
 	}
 	return result
+}
+
+// keepBuiltinSignIn stops an overlay entry that only repeats a built-in app's
+// address (a server-wide connection record, or a hand-added copy) from wiping
+// the app's sign-in: without it the app can't be connected at all. An overlay
+// entry with its own sign-in, headers or a different address is a real custom
+// setup and wins unchanged.
+func keepBuiltinSignIn(name string, base, overlay MCPServerConfig) MCPServerConfig {
+	if base.OAuth == nil || overlay.OAuth != nil || len(overlay.Headers) > 0 || overlay.Command != "" {
+		return overlay
+	}
+	baseURL := strings.TrimRight(strings.TrimSpace(base.URL), "/")
+	overlayURL := strings.TrimRight(strings.TrimSpace(overlay.URL), "/")
+	if baseURL == "" || (overlayURL != "" && overlayURL != baseURL) {
+		return overlay
+	}
+	signIn := *base.OAuth
+	overlay.OAuth = &signIn
+	if overlay.URL == "" {
+		overlay.URL = base.URL
+	}
+	if overlay.Protocol == "" {
+		overlay.Protocol = base.Protocol
+	}
+	if overlay.Description == "" {
+		overlay.Description = base.Description
+	}
+	log.Printf("[MCP_CONFIG] event=builtin_oauth_kept name=%s reason=overlay_has_no_oauth", name)
+	return overlay
 }
