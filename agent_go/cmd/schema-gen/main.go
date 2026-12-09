@@ -409,6 +409,7 @@ func apiSchemaTargets() []apiSchemaTarget {
 		{name: "sidebar.schema.json", schema: apicontract.SidebarSchema{}},
 		{name: "team.schema.json", schema: apicontract.TeamSchema{}},
 		{name: "team-subdomains.schema.json", schema: apicontract.TeamSubdomainsSchema{}},
+		{name: "workflow-webhooks.schema.json", schema: apicontract.WorkflowWebhooksSchema{}},
 		{name: "workspace-git.schema.json", schema: apicontract.WorkspaceGitSchema{}},
 	}
 }
