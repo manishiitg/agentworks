@@ -1,0 +1,127 @@
+import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
+import type { AgentProfileSideChat } from '../../services/api-types'
+import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { getRawActiveWorkspaceId } from '../../stores/useWorkspaceConnectionStore'
+import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
+import { registerRemoteProject, registerRemoteSession } from '../../utils/remoteSessions'
+import { isLocalDeployment } from '../productSurfaceConfig'
+import type { CrewLinkedProjectsResponse } from './WorkLinkedProjectsPanel'
+
+export interface LinkedSSHProject {
+  id: string
+  name: string
+  connectionId: string
+  machineName: string
+  workspacePath?: string
+}
+
+/**
+ * Linked projects on connected SSH machines for a local Mac project (#6730, #6396).
+ * Uses the existing Linked Projects API and matches each linked entry's connection_id
+ * against the Mac's connected `kind === 'ssh'` machines.
+ */
+export async function listLinkedSSHProjects(
+  projectId: string,
+  workspace = getRawActiveWorkspaceId(),
+): Promise<LinkedSSHProject[]> {
+  if (!projectId || !isLocalDeployment() || !hasDesktopConnections() || workspace !== 'local') return []
+  const connections = useConnectedWorkStore.getState().connections
+  const sshById = new Map(connections.filter(conn => conn.kind === 'ssh').map(conn => [conn.id, conn]))
+  if (sshById.size === 0) return []
+  const response = await api.get<CrewLinkedProjectsResponse>(
+    `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
+    { skipSessionContext: true },
+  )
+  const linked = response.data?.linked_projects || []
+  const out: LinkedSSHProject[] = []
+  for (const item of linked) {
+    if (!item.id || !item.connection_id) continue
+    const conn = sshById.get(item.connection_id)
+    if (!conn) continue
+    out.push({
+      id: item.id,
+      name: (item.name || item.id).trim(),
+      connectionId: conn.id,
+      machineName: (item.machine_name || conn.name || conn.id).trim(),
+      workspacePath: item.remote_workspace_path || item.workspace_path || undefined,
+    })
+  }
+  return out
+}
+
+/**
+ * Tunnel-state reason from `/api/desktop-connections` (via `useConnectedWorkStore`),
+ * never the generic 502 proxy text (#6730).
+ */
+export function sshConnectionUnavailableReason(connectionId?: string): string | undefined {
+  if (!connectionId) return undefined
+  const conn = useConnectedWorkStore.getState().connections.find(item => item.id === connectionId && item.kind === 'ssh')
+  if (!conn) return 'This SSH machine is no longer connected.'
+  const err = conn.ssh_error?.trim()
+  if (err) return err
+  const name = conn.name || connectionId
+  if (conn.ssh_state === 'connecting') return `Connecting to ${name}…`
+  if (conn.ssh_state === 'reconnecting') return `Reconnecting to ${name}…`
+  if (conn.ssh_state === 'offline') return `${name} is offline. Check the SSH tunnel in Settings → Servers.`
+  return undefined
+}
+
+/**
+ * Lists the person's own chats on SSH machines linked to this Mac project (#6730).
+ * Each chat registers its own remote project and session so requests route to the
+ * SSH machine over `/api/connections/<id>/...`, while the Mac project stays local.
+ * Team is off on SSH (#6360), so SSH chats show only to their owner.
+ */
+export async function sshAgentSideChats(
+  profileId: string,
+  projectId: string,
+  workspace = getRawActiveWorkspaceId(),
+): Promise<AgentProfileSideChat[]> {
+  const identity = captureChatIdentity()
+  const linked = await listLinkedSSHProjects(projectId, workspace)
+  if (linked.length === 0 || !isChatIdentityCurrent(identity)) return []
+  const headers = { Authorization: `Bearer ${getAuthToken() || ''}` }
+  const connections = useConnectedWorkStore.getState().connections
+  const out: AgentProfileSideChat[] = []
+  for (const target of linked) {
+    registerRemoteProject(target.id, target.connectionId, target.workspacePath)
+    const conn = connections.find(item => item.id === target.connectionId)
+    if (conn?.ssh_state === 'offline') {
+      console.info('[CREW_PLACE]', { event: 'ssh_list_skipped', project: projectId, target_project: target.id, connection: target.connectionId, reason: 'tunnel_offline' })
+      continue
+    }
+    const base = `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(target.connectionId)}`
+    try {
+      const reply = await fetch(
+        `${base}/api/agent-profiles/${encodeURIComponent(profileId)}/side-chats?project_id=${encodeURIComponent(target.id)}`,
+        { headers },
+      )
+      if (!isChatIdentityCurrent(identity)) return []
+      if (!reply.ok) continue
+      const rows = (await reply.json()) as AgentProfileSideChat[]
+      for (const row of rows || []) {
+        if (!row.session_id || !row.conversation_key || row.can_write === false) continue
+        registerRemoteSession(row.session_id, target.connectionId)
+        out.push({
+          ...row,
+          is_default_agent: false,
+          chat_location: undefined,
+          agent_id: undefined,
+          tab_owner_id: '',
+          tab_owner_name: '',
+          can_write: true,
+          online_project: {
+            id: target.id,
+            name: target.name,
+            connection: target.connectionId,
+            kind: 'ssh',
+            machineName: target.machineName,
+          },
+        })
+      }
+    } catch {
+      // Unreachable tunnel is surfaced via sshConnectionUnavailableReason when selected.
+    }
+  }
+  return out
+}

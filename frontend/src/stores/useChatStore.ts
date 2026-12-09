@@ -456,7 +456,8 @@ export interface ChatTab {
     // when the project names no account (Models shows it).
     agentProfileChatLocation?: 'mac'
     /** The tab's agent runs in this online project on the server (#4121); its chat requests go through connection. */
-    agentProfileOnlineProject?: { id: string; name: string; connection: string }
+    /** Remote project (online server or SSH machine) this agent tab runs in (#4121, #6730). */
+    agentProfileOnlineProject?: { id: string; name: string; connection: string; kind?: 'online' | 'ssh'; machineName?: string }
     agentProfileChatProvider?: string
     agentProfileChatConnectionID?: string
     // True only for an explicit caller-owned chat-model registry choice.
