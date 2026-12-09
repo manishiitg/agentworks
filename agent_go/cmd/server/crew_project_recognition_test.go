@@ -319,8 +319,8 @@ func TestLocalProjectRecognitionAndResumeHTTP(t *testing.T) {
 	if gone := request(http.MethodPost, "", body, owner); gone.Code != 404 {
 		t.Fatalf("resumed removed source: %d", gone.Code)
 	}
-	// PLAT-746-335: Cursor is the owner's explicit same-conversation exception.
-	// Read the real CLI SQLite layout; never reinterpret it as an SDK agent.
+	// Cursor CLI chats are listed and previewed from the real CLI SQLite layout, but never continued: Cursor runs
+	// on the SDK only, which cannot open them (owner, #6722). Their recent messages start a new chat.
 	cursorID := "33333333-3333-4333-8333-333333333333"
 	config := filepath.Join(home, ".cursor")
 	cursorPath := recognitionCursorStore(t, config, root, cursorID)
@@ -341,28 +341,17 @@ func TestLocalProjectRecognitionAndResumeHTTP(t *testing.T) {
 	if other := request(http.MethodGet, "?root_path="+url.QueryEscape(newRoot)+"&native_id="+cursorKey, "", owner); other.Code != 404 {
 		t.Fatal("Cursor history crossed folder")
 	}
-	// Existing-store adapters need the commands present, but opening a tab must
-	// execute neither. These exit if accidentally launched during the request.
-	bin := t.TempDir()
-	for _, name := range []string{"cursor-agent", "tmux"} {
-		recognitionWrite(t, filepath.Join(bin, name), "#!/bin/sh\nexit 99\n")
-		if err := os.Chmod(filepath.Join(bin, name), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cursorBody := fmt.Sprintf(`{"project_id":%q,"id":%q}`, project, cursorKey)
-	continued := request(http.MethodPost, "", cursorBody, owner)
-	if continued.Code != 200 {
-		t.Fatalf("Cursor continue: %d %s", continued.Code, continued.Body.String())
+	if refused := request(http.MethodPost, "", cursorBody, owner); refused.Code != http.StatusUnprocessableEntity || !strings.Contains(refused.Body.String(), "native_copy_unavailable") {
+		t.Fatalf("Cursor CLI chat was continued: %d %s", refused.Code, refused.Body.String())
 	}
-	_ = json.Unmarshal(continued.Body.Bytes(), &response)
-	cursorRuntime, found, err := ReadChatHistoryRuntimeForSession("default", response.SessionID, virtual)
-	if err != nil || !found || cursorRuntime.AgentSessionHandle.Provider.NativeSessionID != cursorID || cursorRuntime.AgentSessionHandle.Provider.Transport != "tmux" || cursorRuntime.AgentSessionHandle.Provider.NativeFormat != "cursor-cli-sqlite" || cursorRuntime.AgentSessionHandle.ConnectionID != "global:cursor-cli" {
-		t.Fatalf("Cursor lost original identity/account/transport: %+v %v", cursorRuntime, err)
+	imported := request(http.MethodPost, "", fmt.Sprintf(`{"project_id":%q,"id":%q,"recent_only":true}`, project, cursorKey), owner)
+	if imported.Code != 200 {
+		t.Fatalf("Cursor recent import: %d %s", imported.Code, imported.Body.String())
 	}
-	if again := request(http.MethodPost, "", cursorBody, owner); again.Code != 200 || !strings.Contains(again.Body.String(), response.SessionID) {
-		t.Fatal("Cursor reopening replaced the tab")
+	_ = json.Unmarshal(imported.Body.Bytes(), &response)
+	if cursorRuntime, found, err := ReadChatHistoryRuntimeForSession("default", response.SessionID, virtual); err != nil || (found && cursorRuntime != nil && cursorRuntime.AgentSessionHandle != nil) {
+		t.Fatalf("Cursor recent import claimed the CLI conversation: %+v %v", cursorRuntime, err)
 	}
 	current, _ := os.ReadFile(cursorPath)
 	if !bytes.Equal(current, cursorOriginal) || f.upstreamCalls.Load() != 0 {

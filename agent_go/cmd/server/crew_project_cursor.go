@@ -4,14 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/cursorcli"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/sessiontransfer"
 )
@@ -158,38 +156,6 @@ func readLocalNativeMessages(session localProjectNativeSession) ([]builderConver
 		return boundedLocalCursorMessages(builderConversationMessagesFromLLMTypes(transcript.Messages)), nil
 	}
 	return nil, fmt.Errorf("this conversation's AI program is unavailable")
-}
-
-// PLAT-746-335: the owner chose same-session continuation for Cursor. The CLI
-// launcher links this admitted account's native store into its private config;
-// no journal or credentials are copied and the SDK store is never substituted.
-func (api *StreamingAPI) continueLocalCursorRuntime(r *http.Request, roots crewroot.Roots, conversation ProductConversationRecord, selected localProjectNativeSession, model string) (*ChatHistoryAgentRuntime, error) {
-	for _, command := range []string{"cursor-agent", "tmux"} {
-		if _, err := exec.LookPath(command); err != nil {
-			return nil, fmt.Errorf("install Cursor CLI and tmux on this Mac, then try Continue again")
-		}
-	}
-	destination := conversation
-	destination.Provider, destination.ModelID, destination.ConnectionID = selected.Provider, model, selected.Source.ConnectionID
-	store, runtimeDir, err := api.crewProgramStore(r.Context(), GetUserFromContext(r.Context()), roots, destination, "tmux", false)
-	if err != nil {
-		return nil, err
-	}
-	expected, err := cursorcli.PrivateRuntimeConfigDirectory(runtimeDir, []string{"CURSOR_CONFIG_DIR=" + selected.Source.Root})
-	if err != nil {
-		return nil, err
-	}
-	if filepath.Clean(store) != filepath.Clean(expected) && filepath.Clean(store) != filepath.Clean(selected.Source.Root) {
-		return nil, fmt.Errorf("this Cursor account points to a different local chat store; choose the original account in AI accounts")
-	}
-	cwd, err := crewCLIWorkingDir(roots.Virtual, roots.Owner, conversation.SessionID, selected.Provider, false)
-	if err != nil {
-		return nil, err
-	}
-	if cwd != roots.Files {
-		return nil, fmt.Errorf("this Cursor conversation belongs to a different project folder")
-	}
-	return crewNativeRuntime(destination, conversation.SessionID, &sessiontransfer.Bundle{Provider: "cursor-cli", Transport: "tmux", Format: "cursor-cli-sqlite", SessionID: selected.NativeID}, cwd, runtimeDir), nil
 }
 
 // Cursor uses a full SQLite reader. Keep its preview/import response bounded
