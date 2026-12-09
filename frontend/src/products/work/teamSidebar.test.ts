@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import api from '../../services/api'
-import { onlineAgentSideChats, teamSideChats } from './teamApi'
+import { teamSideChats } from './teamApi'
 vi.mock('../../services/api', () => ({ default: { get: vi.fn() }, getAuthToken: () => 'test', onAuthTokenChange: vi.fn(), getDesktopApiBaseUrl: () => 'http://desktop', getLocalApiBaseUrl: () => 'http://local' }))
 vi.mock('../../utils/desktopConnection', () => ({ getRawActiveWorkspaceId: () => 'local' }))
 vi.mock('../../stores/useConnectedWorkStore', () => ({ hasDesktopConnections: () => true, useConnectedWorkStore: {} }))
@@ -24,22 +24,14 @@ it('loads only admitted teammates through each unopened Mac Crew own binding', a
   } finally { vi.unstubAllGlobals() }
 })
 
-it('tags teammates shared agents from linked online projects with project:<id>/<maker> owner ID (#5061)', async () => {
+it('lists a teammate\'s chat in an online project of the Team under the key and owner the Team panel opens (#5061, #6793)', async () => {
   vi.mocked(api.get).mockResolvedValue({ data: { binding: { connection_id: 'saved', peer_project_id: 'team-peer', side: 'local' } } } as never)
-  const fetch = vi.fn()
-    .mockResolvedValueOnce({ ok: true, json: async () => ({ online_projects: [{ id: 'project:srv-proj', project_id: 'srv-proj', name: 'Server Proj', line: 'Online', can_make_agents: true }] }) })
-    .mockResolvedValueOnce({ ok: true, json: async () => [
-      { conversation_key: 'srv-proj:chat:helper', session_id: 'helper-session', can_write: false, tab_owner_id: 'teammate', name: 'Helper' },
-    ] })
-  vi.stubGlobal('fetch', fetch)
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => [
+    { conversation_key: 'team-peer:team:srv-proj:chat:helper', session_id: 'helper-session', can_write: false, tab_owner_id: 'project:srv-proj/teammate', name: 'Helper' },
+  ] }))
   try {
-    const rows = await onlineAgentSideChats('work', 'mac-proj')
-    expect(rows).toEqual([
-      expect.objectContaining({
-        conversation_key: 'mac-proj:team:srv-proj:chat:helper',
-        tab_owner_id: 'project:srv-proj/teammate',
-        can_write: false,
-      }),
+    expect(await teamSideChats('work', 'mac-proj')).toEqual([
+      expect.objectContaining({ conversation_key: 'mac-proj:team:srv-proj:chat:helper', tab_owner_id: 'project:srv-proj/teammate', can_write: false }),
     ])
   } finally { vi.unstubAllGlobals() }
 })

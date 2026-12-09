@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"log"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,7 +21,10 @@ func (api *StreamingAPI) onlineProjectTabs(r *http.Request, project, person stri
 	if err != nil || !t.On || !t.member(person) {
 		return nil
 	}
-	var out []AgentProfileSideChat
+	out := crewTeamOnlineTeammateTabs(r.Context(), t, person)
+	if !own {
+		return out
+	}
 	for _, p := range t.Projects {
 		online := p.ProjectID
 		if online == project || !crewTeamProjectMakerAllowed(t, online, person) {
@@ -38,18 +43,7 @@ func (api *StreamingAPI) onlineProjectTabs(r *http.Request, project, person stri
 			continue
 		}
 		for _, row := range rows {
-			if row.SessionID == "" || !strings.HasPrefix(row.ConversationKey, online+":") {
-				continue
-			}
-			if !row.CanWrite {
-				maker := crewTeamProjectMakerID(online, row.TabOwnerID)
-				if agent, ok := t.registeredAgent(maker, row.ConversationKey); ok && crewTeamReachRow(t, person, agent) {
-					row.ConversationKey, row.TabOwnerID, row.AgentID = project+":team:"+row.ConversationKey, maker, ""
-					out = append(out, row)
-				}
-				continue
-			}
-			if !own {
+			if !row.CanWrite || row.SessionID == "" || !strings.HasPrefix(row.ConversationKey, online+":") {
 				continue
 			}
 			row.IsDefaultAgent, row.AgentID = false, ""
@@ -58,5 +52,26 @@ func (api *StreamingAPI) onlineProjectTabs(r *http.Request, project, person stri
 			out = append(out, row)
 		}
 	}
+	return out
+}
+
+// crewTeamOnlineTeammateTabs are the Team's agents of other people in its online projects that person may reach, by the
+// Team's own rows: the project's list shows a person working there through the Team only their own chats.
+func crewTeamOnlineTeammateTabs(ctx context.Context, t crewTeam, person string) []AgentProfileSideChat {
+	var out []AgentProfileSideChat
+	for _, a := range t.Agents {
+		maker := crewTeamProjectMaker(a.OwnerID)
+		if maker == "" || !crewTeamReachRow(t, person, a) {
+			continue
+		}
+		record, ok, err := defaultProductConversationRegistryStore().lookupEntry(ctx, maker, crewProfileID, a.ChatKey)
+		if err != nil || !ok || record.SessionID == "" {
+			logOnChange("online_teammate_tab|"+t.ProjectID+"|"+a.ID, "[CREW_PLACE] project=%s event=online_teammate_chat_left_out agent=%s found=%t reason=no_chat", t.ProjectID, a.ID, ok)
+			continue
+		}
+		out = append(out, AgentProfileSideChat{ConversationKey: t.ProjectID + ":team:" + a.ChatKey, ConversationID: record.ConversationID, SessionID: record.SessionID,
+			Name: firstNonEmptyTrimmed(a.Name, "Agent"), Purpose: a.Purpose, Examples: a.Examples, Pinned: true, TabOwnerID: a.OwnerID, TabOwnerName: crewOwnerDisplayName(maker)})
+	}
+	slices.SortFunc(out, func(a, b AgentProfileSideChat) int { return strings.Compare(a.ConversationKey, b.ConversationKey) })
 	return out
 }
