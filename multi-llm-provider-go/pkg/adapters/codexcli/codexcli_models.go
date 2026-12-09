@@ -13,15 +13,14 @@ var knownCodexCLIModels = []string{
 	"low",
 	"gpt-6.2-sol",
 	"gpt-6.2-astra",
-	"gpt-6-astra",
-	"gpt-6.1-sol",
 	"gpt-6.1-terra",
-	"gpt-6-sol",
 	"gpt-6-luna",
 }
 
-// gpt-5.3-codex-spark is not in this list on purpose (owner, 2026-10-04): OpenAI refuses it for Codex signed in with a ChatGPT account. Its pricing
-// metadata stays in GetModelMetadata so a saved selection still resolves.
+// Superseded versions (gpt-6.1-sol, gpt-6-sol, gpt-6-astra) and
+// gpt-5.3-codex-spark (refused on ChatGPT accounts) are omitted from the
+// picker on purpose. Their pricing/metadata stay in GetModelMetadata so
+// saved selections still resolve.
 
 // GetAllCodexCLIModels returns the frontend-visible Codex CLI models.
 func GetAllCodexCLIModels() []*llmtypes.ModelMetadata {
@@ -47,14 +46,8 @@ func GetAllCodexCLIModels() []*llmtypes.ModelMetadata {
 			meta.ModelName = "GPT-6.2 Sol"
 		case "gpt-6.2-astra":
 			meta.ModelName = "GPT-6.2 Astra"
-		case "gpt-6-astra":
-			meta.ModelName = "GPT-6 Astra"
-		case "gpt-6.1-sol":
-			meta.ModelName = "GPT-6.1 Sol"
 		case "gpt-6.1-terra":
 			meta.ModelName = "GPT-6.1 Terra"
-		case "gpt-6-sol":
-			meta.ModelName = "GPT-6 Sol"
 		case "gpt-6-luna":
 			meta.ModelName = "GPT-6 Luna"
 		}
