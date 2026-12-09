@@ -6,9 +6,10 @@ import { Input } from '../../../components/ui/Input'
 import { SecretField } from '../../../components/ui/SecretField'
 import ConfirmationDialog from '../../../components/ui/ConfirmationDialog'
 import { errorText, parseGoogleClientFile } from './signInApps'
+import { GoogleSetupGuide, SlackSetupGuide } from './SignInAppGuides'
 
 /** One provider's sign-in app as GET /api/admin/mcp-apps lists it (never the secret). */
-export type SignInApp = { key: string; label?: string; configured: boolean; client_id?: string; updated_at?: string; set_during_deploy?: boolean; scopes?: string[] }
+export type SignInApp = { key: string; label?: string; configured: boolean; client_id?: string; updated_at?: string; set_during_deploy?: boolean; scopes?: string[]; servers?: string[] }
 type Setup = { apps: SignInApp[]; redirect_uri: string }
 type Key = 'google' | 'slack' | 'github'
 
@@ -141,11 +142,7 @@ function GoogleForm({ app, redirectURI, onSaved, onCancel }: { app?: SignInApp; 
     finally { setBusy(false) }
   }
   return <form aria-label="Google sign-in app" className="space-y-4 text-sm" onSubmit={event => { event.preventDefault(); void save() }}>
-    <ol className="list-decimal space-y-3 pl-5 text-xs leading-5">
-      <li>In <b>Google Cloud</b>, open <b>Google Auth Platform → Audience</b> and choose <b>Internal</b>. Then only your company’s Google accounts can sign in, and Google doesn’t need to review the app. <a href="https://console.cloud.google.com/auth/audience" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary">Open Google Cloud<ExternalLink aria-hidden="true" className="h-3 w-3"/></a></li>
-      <li>Under <b>Clients</b>, create a <b>Web application</b> client and add this address under <b>Authorized redirect URIs</b>:<RedirectURL uri={redirectURI} label="Google"/></li>
-      <li>Download the client file and add it here.</li>
-    </ol>
+    <GoogleSetupGuide app={app} redirectURI={redirectURI}/>
     {file ? <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/5 p-3 text-xs">
       <p className="flex items-center gap-1.5 font-medium"><CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-emerald-600"/>{file.name}</p>
       <p className="mt-1 text-muted-foreground">Client ID {file.client_id}. The secret is read from the file and never shown.</p>
@@ -180,13 +177,7 @@ function SlackForm({ app, redirectURI, onSaved, onCancel }: { app?: SignInApp; r
     finally { setBusy(false) }
   }
   return <form aria-label="Slack sign-in app" className="space-y-4 text-sm" onSubmit={event => { event.preventDefault(); void save() }}>
-    <ol className="list-decimal space-y-3 pl-5 text-xs leading-5">
-      <li>Create an app for your workspace at <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary">api.slack.com/apps<ExternalLink aria-hidden="true" className="h-3 w-3"/></a></li>
-      <li>In <b>OAuth &amp; Permissions → Redirect URLs</b>, add this address:<RedirectURL uri={redirectURI} label="Slack"/></li>
-      <li>Under <b>Agents</b>, turn on <b>Slack MCP Server</b>, add its <b>User Token Scopes</b>, then install the app in your workspace. <a href="https://docs.slack.dev/ai/slack-mcp-server/#oauth-scopes-needed-on-user-token-for-different-tools" target="_blank" rel="noreferrer" className="text-primary underline">Slack’s setup guide</a>
-        {!!app?.scopes?.length && <details className="mt-1"><summary className="cursor-pointer text-muted-foreground">Permissions to add ({app.scopes.length})</summary><div className="mt-2 flex flex-wrap gap-1.5">{app.scopes.map(scope => <code key={scope} className="rounded bg-muted px-1.5 py-1 text-[11px]">{scope}</code>)}</div></details>}</li>
-      <li>Copy the two values from <b>Basic Information → App Credentials</b>. They are not the bot or app tokens.</li>
-    </ol>
+    <SlackSetupGuide app={app} redirectURI={redirectURI}/>
     <label className="block text-xs font-medium">Client ID<Input aria-label="Slack client ID" value={clientID} disabled={busy} onChange={event => setClientID(event.target.value)} autoComplete="off"/></label>
     <SecretField label="Client secret" value={secret} onChange={setSecret} disabled={busy} placeholder={app?.configured ? 'Saved · enter a new secret to change it' : 'From App Credentials'}/>
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
