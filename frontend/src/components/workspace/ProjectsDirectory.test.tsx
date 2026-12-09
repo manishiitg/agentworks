@@ -13,6 +13,7 @@ import { useSidebarExpansionStore } from '../../stores/useSidebarExpansionStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { agentApi } from '../../services/api'
 import { useSidebarProjectAction } from '../../products/work/sidebarProjectActions'
+import { desktopLabels } from '../../utils/desktopPlatform'
 
 const f = vi.hoisted(() => ({
   open: vi.fn(),
@@ -153,7 +154,7 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     expect(moreToggle.getAttribute('aria-expanded')).toBe('false')
     await act(async () => moreToggle.click())
     expect(moreToggle.getAttribute('aria-expanded')).toBe('true')
-    const macGroupToggle = [...side().querySelectorAll('button')].find(b => b.textContent?.includes('This Mac'))!
+    const macGroupToggle = [...side().querySelectorAll('button')].find(b => b.textContent?.includes(desktopLabels().ThisComputer))!
     const serverGroupToggle = [...side().querySelectorAll('button')].find(b => b.textContent?.includes('Team space'))!
     expect(macGroupToggle.getAttribute('aria-expanded')).toBe('false')
     expect(serverGroupToggle.getAttribute('aria-expanded')).toBe('false')
@@ -231,6 +232,15 @@ it('keeps More projects collapsed when > 5 total projects have pins/sections and
     // Expanding persists across unmount/remount; collapsing persists too.
     await act(async () => moreBtn().click())
     expect(moreBtn().getAttribute('aria-expanded')).toBe('true')
+
+    // Real report (9 Dec): opening a project moved it to the top of the list, out of its server's group.
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent?.includes(desktopLabels().ThisComputer))!.click())
+    const order = () => [...new Set([...host.textContent!.matchAll(/Project \d/g)].map(match => match[0]))]
+    const before = order()
+    expect(before).toEqual(['Project 1', 'Project 2', 'Project 3', 'Project 4', 'Project 5', 'Project 6'])
+    await act(async () => activeRoot!.render(<DesktopConnections projects={localProjects.map(project => ({ ...project, selected: project.id === 'p5' }))} />))
+    expect(order()).toEqual(before)
+    await act(async () => activeRoot!.render(<DesktopConnections projects={localProjects} />))
     await act(async () => activeRoot!.unmount())
     activeRoot = createRoot(host)
     await act(async () => activeRoot!.render(<DesktopConnections projects={localProjects} />))
