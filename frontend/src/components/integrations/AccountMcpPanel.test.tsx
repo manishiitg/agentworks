@@ -8,7 +8,6 @@ import { TooltipProvider } from '../ui/tooltip'
 const fixture = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), changed: undefined as undefined | (() => void) }))
 vi.mock('../../services/liveFeed', () => ({ liveFeed: { subscribe: (_kinds: unknown, _scope: unknown, changed: () => void) => { fixture.changed = changed; return () => {} } } }))
 vi.mock('../../services/api', () => ({ default: { get: fixture.get, post: fixture.post } }))
-vi.mock('../../hooks/useMcpOffers', () => ({ useMcpOffers: () => ({ catalog: { offers: {}, freshnessDays: 30 }, refresh: () => {} }) }))
 const host = document.createElement('div')
 document.body.append(host)
 const root = createRoot(host)
