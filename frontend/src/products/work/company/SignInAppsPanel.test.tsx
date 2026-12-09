@@ -97,3 +97,27 @@ it('reads Google client files and refuses anything else', () => {
   expect(() => parseGoogleClientFile('not json')).toThrow(/not the client file/)
   expect(() => parseGoogleClientFile('{"web":{"client_id":"i"}}')).toThrow(/no client ID and secret/)
 })
+
+// Teammate, 9 Dec: the sign-in apps must show every permission and step an admin needs, from the server's catalog.
+it('guides the admin through every API and permission the server asks for, folded once the app is set up', async () => {
+  apiGet.mockResolvedValueOnce(setup([
+    { key: 'google', configured: false, servers: ['GoogleGmail', 'GooglePeople'], scopes: ['https://www.googleapis.com/auth/gmail.readonly', 'https://www.googleapis.com/auth/contacts.readonly'] },
+    { key: 'slack', configured: true, client_id: 's', scopes: ['chat:write', 'search:read.public'] },
+  ]))
+  const host = await render()
+  await act(async () => { button(host.querySelector('[data-testid="sign-in-app-google"]') as HTMLElement, 'Set up').click() })
+  const google = host.querySelector('[data-testid="sign-in-app-google"]') as HTMLElement
+  expect(google.textContent).toContain('gmailmcp.googleapis.com')
+  expect(google.textContent).toContain('people.googleapis.com')
+  expect(google.textContent).not.toContain('drivemcp.googleapis.com')
+  expect(google.textContent).toContain('gmail.readonly')
+  expect(google.textContent).toContain('Use this client for an AI-powered agent')
+  expect(google.textContent).toContain(REDIRECT)
+  await act(async () => { button(host, 'Cancel').click() })
+  await act(async () => { button(host.querySelector('[data-testid="sign-in-app-slack"]') as HTMLElement, 'Change').click() })
+  const slack = host.querySelector('[data-testid="sign-in-app-slack"]') as HTMLElement
+  expect(slack.textContent).not.toContain('search:read.public')
+  await act(async () => { (slack.querySelector('button[aria-expanded="false"]') as HTMLButtonElement).click() })
+  expect(slack.textContent).toContain('search:read.public')
+  expect(slack.textContent).toContain('User Token Scopes')
+})

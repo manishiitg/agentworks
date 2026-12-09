@@ -312,7 +312,10 @@ it even with no Google server in the catalog. Personal and
 place connections then sign in with one click. The app's redirect URI must
 include `<public URL>/api/oauth/callback`. Google's `human-feedback` callback
 is for the Gmail bot channel, not MCP. The app is stored sealed at
-`<tokens>/_platform/apps/<key>.json` and read live at every connect.
+`<tokens>/_platform/apps/<key>.json` and read live at every connect. Each
+app's card has a step-by-step guide (open until it is set up) listing every
+Google API and MCP service and every permission to add, taken from the
+catalog servers and scopes the admin list returns (`servers`, `scopes`).
 
 **Company apps (#6340).** On the same **Company › Apps** tab an admin picks
 the catalog apps the company uses (Linear, Notion, Jira, ...); the list is
