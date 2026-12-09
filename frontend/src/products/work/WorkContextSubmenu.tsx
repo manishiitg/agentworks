@@ -62,7 +62,7 @@ export function WorkContextSubmenu({
   onOpenAutomation,
   onBack,
 }: {
-  view: 'full' | 'integrations' | 'more'
+  view: 'full' | 'integrations'
   scope: string
   workspacePath: string
   profileId: 'work'
@@ -97,15 +97,17 @@ export function WorkContextSubmenu({
     return <Row key={item.id} icon={item.icon} hint={connections.length && item.id !== 'mcp:connected' ? connections.map(row => row.detail).join('\n') : undefined} detail={view === 'integrations' && status ? <span className={color}>{status}</span> : undefined} onClick={() => onOpen(item)}>{item.label}</Row>
   }
 
-  const title = view === 'full' ? 'Full menu' : view === 'more' ? 'More' : 'Connections'
+  const title = view === 'full' ? 'Full menu' : 'Connections'
+  const hasIntegrationContent = integrations.length > 0 || setups.length > 0
   return <WorkspaceContextCard title={title} toolsAtTop={view === 'full'} onBack={onBack}>
-    {view === 'more' ? <div className="space-y-0.5">
-      {moreItems.map(item => <Row key={item.id} icon={item.icon} detail={item.detail} onClick={item.onClick}>{item.label}</Row>)}
-    </div> : view === 'integrations' ? <div className="space-y-0.5">
+    {view === 'integrations' ? <div className="space-y-0.5">
       {integrations.map(renderItem)}
       {integrations.some(item => item.id === 'mcp:connected') && <CompanyAppsConnections workspacePath={workspacePath} onOpenSetup={screen => { const item = inventory.find(entry => entry.id === screen) ?? integrations.find(entry => entry.id === screen); if (item) onOpen(item) }}/>}
-      {setups.length > 0 && <div className="mt-1.5 border-t border-border pt-1.5 space-y-0.5">
+      {setups.length > 0 && <div className={`${integrations.length > 0 ? 'mt-1.5 border-t border-border pt-1.5 ' : ''}space-y-0.5`}>
         {setups.map(item => <Row key={item.id} icon={item.icon} hint={item.line} detail={<span className="font-medium text-primary">{item.action}</span>} onClick={item.onClick}>{item.title}</Row>)}
+      </div>}
+      {moreItems.length > 0 && <div className={`${hasIntegrationContent ? 'mt-1.5 border-t border-border pt-1.5 ' : ''}space-y-0.5`}>
+        {moreItems.map(item => <Row key={item.id} icon={item.icon} detail={item.detail} onClick={item.onClick}>{item.label}</Row>)}
       </div>}
     </div> : crewFullMenuGroups(inventory).map(({ title, items }, index) =>
       <Group key={`${scope}:${title}`} title={title} count={items.length + (hasInboxRow && items.some(item => item.id === 'schedules') ? 1 : 0)} collapsed defaultOpen={index === 0}>

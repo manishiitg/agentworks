@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
-import { Activity, Cloud, Laptop, Layers, MoreHorizontal, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
+import { Activity, Cloud, Laptop, Layers, Plug, Plus, RefreshCw, Route, Server, Users, Zap } from 'lucide-react'
 import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
@@ -115,13 +115,13 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const byId = new Map(inventory.map(item => [item.id, item]))
   const accessItems = inventory.filter(item => item.group === 'Share' && item.view === 'mcp')
   const integrations = inventory.filter(item => item.id === 'browser' || item.group === 'Integrations' || (item.view === 'mcp' && item.group === 'Use'))
-  const [menu, setMenu] = useState<{ scope: string; view: 'full' | 'integrations' | 'more' }>()
+  const [menu, setMenu] = useState<{ scope: string; view: 'full' | 'integrations' }>()
 
   const [activityHidden, hideActivity] = useSetupPromptHidden(getAccountScopedStorageKey(`agentworks.project-activity-hidden:${projectId}`, user?.id ?? null))
   const [teamHidden, hideTeam] = useSetupPromptHidden(getAccountScopedStorageKey(`agentworks.team-prompt-hidden:${projectId}`, user?.id ?? null))
   const addToast = useChatStore(state => state.addToast)
 
-  const showMenu = (view: 'full' | 'integrations' | 'more') => {
+  const showMenu = (view: 'full' | 'integrations') => {
     if (!isSameRightPanelScope(user?.id, server)) return
     setMenu({ scope, view })
   }
@@ -182,7 +182,6 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const hasChangesRow = Boolean(!macElsewhere && reviewSessionId && allowed('files'))
   const moreOrder: Array<{ id: string; label?: string; detail?: string; skip?: boolean }> = [
     { id: 'database', skip: macElsewhere },
-    { id: 'workflow', detail: workflowRows.length > 0 ? String(workflowRows.length) : undefined, skip: macElsewhere },
     { id: 'costs' },
     { id: 'files', skip: macElsewhere || hasChangesRow },
     { id: 'shell', skip: macElsewhere || hasChangesRow },
@@ -210,7 +209,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       workspacePath={workspacePath}
       profileId={profileId}
       inventory={inventory}
-      integrations={integrations}
+      integrations={macElsewhere ? [] : integrations}
       apps={apps}
       details={data?.details}
       documents={documents}
@@ -329,7 +328,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const artifactsCount = artifactLines.reduce((sum, line) => sum + (line.count || 0), 0)
   const artifactsHint = artifactsCount > 0 ? `Artifacts · ${artifactsCount}` : 'Artifacts · None yet'
 
-  const canShowConnections = !macElsewhere && (byId.has('browser') || byId.has('mcp:connected') || admittedApps.length > 0 || integrations.length > 0 || hiddenSetups.length > 0)
+  const canShowConnections = (!macElsewhere && (byId.has('browser') || byId.has('mcp:connected') || admittedApps.length > 0 || integrations.length > 0 || hiddenSetups.length > 0)) || moreItems.length > 0
   const canShowAutomations = !macElsewhere && (byId.has('workflow') || byId.has('schedules'))
   const toolStripItems: WorkContextToolItem[] = [
     ...(canShowConnections ? [{
@@ -365,13 +364,6 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       testId: TID.CONTEXT_ARTIFACTS,
       onClick: () => open(artifactsItem),
     }] : []),
-    {
-      id: 'more' as const,
-      icon: MoreHorizontal,
-      hint: 'More tools',
-      testId: TID.CONTEXT_MORE,
-      onClick: () => showMenu('more'),
-    },
   ]
   const toolStripAttention = remoteItem && rcOffline ? 'Remote Control · Mac offline' : undefined
 

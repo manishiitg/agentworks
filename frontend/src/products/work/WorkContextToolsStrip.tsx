@@ -4,7 +4,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../../
 import { TID } from '../../testids'
 
 export type WorkContextToolItem = {
-  id: 'connections' | 'automations' | 'remote' | 'artifacts' | 'more'
+  id: 'connections' | 'automations' | 'remote' | 'artifacts'
   icon: LucideIcon
   hint: string
   count?: number
@@ -14,9 +14,9 @@ export type WorkContextToolItem = {
 }
 
 /**
- * Compact 1-click utility icon strip above Context in the right Project Menu (#5754, #5769).
- * Replaces full-width secondary rows (Connections, Automations, Remote Control, Artifacts)
- * and the bottom footer with a 5th `⋯` icon that opens the `← More` card submenu.
+ * Compact 1-click utility icon strip above Context in the right Project Menu (#5754, #5769, #6657).
+ * Shows Connections (including Database, Costs & usage, Settings and All tools), Automations,
+ * Remote Control, and Artifacts.
  */
 export function WorkContextToolsStrip({
   items,
