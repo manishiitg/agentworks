@@ -79,7 +79,7 @@ export function ProjectTasksPage({ projectId, workspacePath = '', onBack, wide =
     // Full screen (approved mockup, 9 Dec): the board first, one filter row, a task opens in a panel on the right.
     return <section data-testid={TID.PROJECT_TASKS} aria-label="Autopilot" className="text-sm">
       {/* One header row (owner, 9 Dec): title, state pill and the board's filters, then the view switch, lead and mode. */}
-      <ProjectPageHeader topBar onBack={onBack} title="Autopilot"
+      <ProjectPageHeader onBack={onBack} title="Autopilot"
         actions={row ? <>
           <span role="radiogroup" aria-label="View" className="inline-flex shrink-0 overflow-hidden rounded-md border border-border">
             {(['board', 'list'] as const).map(id => <button key={id} type="button" role="radio" aria-checked={layout === id} onClick={() => setLayout(id)}

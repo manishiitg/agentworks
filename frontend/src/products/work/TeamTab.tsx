@@ -1,7 +1,7 @@
 import { TeamInstructions } from './TeamInstructions'
 import { LinkHealthWord } from './LinkHealthNote'
 import { captureChatIdentity } from '../../utils/chatIdentity'
-import { PROJECT_PAGE_BODY, PROJECT_PAGE_HEADER, ProjectBackButton, ProjectPageHeader } from '../../components/workspace/ProjectPageHeader'
+import { PROJECT_PAGE_BODY, ProjectBackButton, ProjectPageHeader, TopBarHeader } from '../../components/workspace/ProjectPageHeader'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, Folder, Loader2, Terminal, X } from 'lucide-react'
@@ -194,7 +194,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   if (view.new_team && !noTeam) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
   return <div>
     {/* Pinned flat underline tab bar (#5570, #5602): flush at top-0 of the scroll pane with solid background so scrolled cards never peek above or bleed through. */}
-    {team.on && <div className={PROJECT_PAGE_HEADER}>
+    {team.on && <TopBarHeader>
       {back}
       <div role="tablist" aria-label="Team" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
         {tabs.map(tab => <button key={tab} type="button" role="tab"
@@ -226,7 +226,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
         {sideLinks.map(link => <button key={link} type="button" aria-pressed={selected === link} onClick={() => setSection({ project: projectId, tab: link })}
           className={`rounded-md px-1.5 py-1 text-[11px] ${selected === link ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>{tabLabel[link]}</button>)}
       </div>
-    </div>}
+    </TopBarHeader>}
     <div className={team.on ? 'mx-auto max-w-6xl space-y-3 p-4' : 'space-y-3'}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
       <div role={team.on ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={team.on && tabs.includes(selected) ? `${tabId}-${selected}` : undefined} aria-label={team.on && !tabs.includes(selected) ? tabLabel[selected] : undefined} tabIndex={0} className="space-y-3">
