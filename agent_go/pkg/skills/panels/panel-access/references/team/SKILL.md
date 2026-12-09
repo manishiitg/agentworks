@@ -34,7 +34,7 @@ and ask before creating one. Do not create it as a side effect of listing.
 
 ## Words people use
 
-- **Team page layout** (owner, 8 Dec): three daily tabs, **Catch up** (opens with nothing prefilled: Catch me up runs a live catch-up on click, plus search; stored daily summaries sit behind a "Past summaries" line, owner 9 Dec), **Always-on agents** (the Team's 24/7 server agents and their schedules) and **Get set up**; Live is the "● N working" pill; People, Agents and Files (shared folders and sync) are small links on the right.
+- **Team page layout** (owner, 8 Dec; 9 Dec added Instructions and Deploys as main tabs): main tabs **Catch up** (opens with nothing prefilled: Catch me up runs a live catch-up on click, plus search; stored daily summaries sit behind a "Past summaries" line, owner 9 Dec), **Always-on agents** (the Team's 24/7 server agents and their schedules), **Get set up**, **Instructions** (TEAM_INSTRUCTIONS.md, read live by every agent; change it through your agent) and **Deploys**; Live is the "● N working" pill; People, Agents and Files (shared folders and sync) are small links on the right.
 - **Get set up** (Team → Get set up; formerly Kit and Team Todos): everything an agent needs to
   work the Team's way, grouped by what the person has to do: **Your agent sets
   up** (setup steps, such as "Connect your agent chat", and the MCP tools,
@@ -43,7 +43,7 @@ and ask before creating one. Do not create it as a side effect of listing.
   has them automatically) and **Add if you want** (shared themes, schedules,
   skills and commands). Each row shows who shared it and who has it. Each
   person's own agent does the steps and ticks them. A setup step is not a task.
-- **Deploys** (Team → Deploys, a side link next to People, Agents and Files; formerly Release process): the Team's formal way of
+- **Deploys** (Team → Deploys, a main tab next to Instructions; formerly Release process): the Team's formal way of
   shipping, for everyone. Any teammate's agent writes it from
   `TEAM_INSTRUCTIONS.md` as `release-process.json` in the Team's shared folder
   (`team_sync write_file`): `{"version": N, "stages": [{"name", "owner",

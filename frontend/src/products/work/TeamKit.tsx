@@ -52,17 +52,6 @@ function Faces({ item, names }: { item: TeamKitItem; names: Record<string, strin
   </span>
 }
 
-function InstructionsText({ target }: { target: TeamTarget }) {
-  const [text, setText] = useState<string | null>()
-  useEffect(() => {
-    let active = true
-    void teamRequest<string>(target, `/file?path=${encodeURIComponent('TEAM_INSTRUCTIONS.md')}`, 'GET', undefined, true).then(value => { if (active) setText(value) }).catch(() => { if (active) setText(null) })
-    return () => { active = false }
-  }, [target.project, target.connection]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (text === undefined) return <p className="text-muted-foreground">Loading…</p>
-  return text ? <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 text-[11px]">{text}</pre> : <p className="text-muted-foreground">None yet. Anyone in the Team can add them by asking their agent.</p>
-}
-
 function KitRow({ item, names, target, projectId, onChanged }: { item: TeamKitItem; names: Record<string, string>; target: TeamTarget; projectId: string; onChanged: (line: string) => void }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -87,7 +76,6 @@ function KitRow({ item, names, target, projectId, onChanged }: { item: TeamKitIt
       <span className={`w-24 shrink-0 text-right text-[11px] ${tone}`}>{mine}</span>
     </button>
     {open && <div className="space-y-2 border-t border-border px-3 py-2.5 text-xs">
-      {item.kind === 'instructions' && <InstructionsText target={target} />}
       {!!item.people?.length && <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5">{item.people.map(p => <li key={p.person_id} className={p.state === 'have' ? 'text-emerald-500' : p.state === 'missing' ? 'text-amber-500' : 'text-muted-foreground'}>
         {p.state === 'have' ? '✓' : p.state === 'missing' ? '–' : '?'} {names[p.person_id] || 'Someone'}{p.total ? ` · ${p.done ?? 0} of ${p.total}` : p.state === 'unknown' ? ' · not checked yet' : ''}</li>)}</ul>}
       <div className="flex flex-wrap gap-2">
@@ -128,7 +116,8 @@ export function TeamKit({ target, projectId, list, refreshKey, folder }: { targe
     if (sendToOpenChat(projectId, view.apply_ask)) setLine('Asked your agent to set up what you are missing. It ticks each item once it has checked it.')
     else useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again. Nothing was sent.', 'info')
   }
-  const items = (view?.items ?? []).filter(item => item.kind !== 'step')
+  // Team instructions have their own tab (owner, 9 Dec); the Kit lists what each person sets up or already has.
+  const items = (view?.items ?? []).filter(item => item.kind !== 'step' && item.kind !== 'instructions')
   const setUp = items.filter(item => !item.everyone)
   const yours = items.filter(item => item.everyone)
   const group = 'space-y-1.5'
