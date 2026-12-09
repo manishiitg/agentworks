@@ -40,6 +40,10 @@ export type CompanySkillPackage = CompanySkillSummary & {
 
 export type CompanySkillsListResponse = {
   skills: CompanySkillSummary[]
+  available?: boolean
+  reason?: string
+  server_name?: string
+  error_message?: string
   can_publish: boolean
   can_publish_scripts: boolean
   current_user_id?: string
@@ -53,10 +57,18 @@ export type CompanyDirectoryUser = {
 }
 
 export const companySkillsApi = {
-  list: async (query?: string): Promise<CompanySkillsListResponse> =>
-    (await api.get<CompanySkillsListResponse>('/api/company-skills', { params: query ? { query } : undefined })).data,
-  get: async (slug: string): Promise<CompanySkillPackage> =>
-    (await api.get<CompanySkillPackage>(`/api/company-skills/${encodeURIComponent(slug)}`)).data,
+  list: async (query?: string, workspacePath?: string): Promise<CompanySkillsListResponse> => {
+    const params: Record<string, string> = {}
+    if (query) params.query = query
+    if (workspacePath) params.workspace_path = workspacePath
+    return (await api.get<CompanySkillsListResponse>('/api/company-skills', {
+      params: Object.keys(params).length > 0 ? params : undefined,
+    })).data
+  },
+  get: async (slug: string, workspacePath?: string): Promise<CompanySkillPackage> =>
+    (await api.get<CompanySkillPackage>(`/api/company-skills/${encodeURIComponent(slug)}`, {
+      params: workspacePath ? { workspace_path: workspacePath } : undefined,
+    })).data,
   publish: async (payload: {
     slug?: string
     files: CompanySkillFile[]

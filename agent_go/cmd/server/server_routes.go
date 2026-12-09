@@ -266,6 +266,7 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	// Company skills (#6524): standalone company-wide skill registry, decoupled from Brain knowledge.
 	apiRouter.HandleFunc("/company-skills", api.handleListCompanySkills).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills", api.handlePublishCompanySkill).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/company-skills/targets", api.handleListCompanySkillTargets).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills/{slug}", api.handleGetCompanySkill).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills/{slug}/access", api.handleUpdateCompanySkillAccess).Methods("PUT", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills/{slug}/install", workspaceSkillRoute(true, api.handleInstallCompanySkill)).Methods("POST", "OPTIONS")

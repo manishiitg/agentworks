@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/companyskills"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 	"github.com/manishiitg/mcpagent/mcpclient"
 
@@ -167,17 +168,31 @@ func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider
 }
 
 func appendCompanySkillChoices(r *http.Request, out *nativeSkillCatalog, requestedProvider string) {
-	if out == nil || r == nil || IsLocalMode() {
-		return
-	}
-	store, err := companySkillsStore()
-	if err != nil {
+	if out == nil || r == nil {
 		return
 	}
 	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
-	items, err := store.ListFor(actor, "")
-	if err != nil || len(items) == 0 {
-		return
+	var items []companyskills.SkillSummary
+	if IsLocalMode() {
+		conn, ok, _ := companySkillsRemoteServerFor(actor.UserID, r.URL.Query().Get("workspace_path"))
+		if !ok {
+			return
+		}
+		resp, _, ready := remoteCompanySkillsListCached(r.Context(), actor.UserID, conn, true)
+		if !ready || len(resp.Skills) == 0 {
+			return
+		}
+		items = resp.Skills
+	} else {
+		store, err := companySkillsStore()
+		if err != nil {
+			return
+		}
+		var err2 error
+		items, err2 = store.ListFor(actor, "")
+		if err2 != nil || len(items) == 0 {
+			return
+		}
 	}
 	listed := make(map[string]bool, len(out.Skills))
 	for _, existing := range out.Skills {
@@ -262,15 +277,13 @@ func (api *StreamingAPI) prepareRequestedSkill(r *http.Request, req *QueryReques
 		if strings.HasPrefix(skill.ID, companySkillSourcePrefix) {
 			slug := strings.TrimPrefix(skill.ID, companySkillSourcePrefix)
 			actor := companySkillActor(request.Context(), currentUserIsAdmin(request))
-			store, err := companySkillsStore()
+			ws := strings.TrimSpace(req.SelectedFolder)
+			pkg, err := fetchCompanySkillPackage(request.Context(), actor, ws, slug)
 			if err != nil {
-				return r, fmt.Errorf("Company skills are currently unavailable.")
-			}
-			if _, err := store.GetFor(actor, slug); err != nil {
 				return r, fmt.Errorf("You no longer have access to company skill %s.", slug)
 			}
-			if ws := strings.TrimSpace(req.SelectedFolder); ws != "" {
-				_, _ = installCompanySkillPackage(actor, getWorkspaceAPIURL(), ws, slug, false)
+			if ws != "" {
+				_, _ = installFetchedCompanySkillPackage(actor, getWorkspaceAPIURL(), ws, pkg, false)
 			}
 			log.Printf("[COMPANY_SKILLS] event=skill_invoked_from_picker session=%s provider=%s slug=%s actor=%s", session, provider, slug, actor.UserID)
 			req.requestedSkillName = skill.Name

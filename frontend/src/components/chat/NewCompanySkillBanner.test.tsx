@@ -189,3 +189,44 @@ it('shows removed banner when an installed company skill is removed and supports
   expect(onChanged).toHaveBeenCalledWith('Kept Revoked skill as a local project skill.')
   expect(host.textContent).toBe('')
 })
+
+it('skips company skills list when no installed skills have a company source marker', async () => {
+  listWorkspaceSkills.mockResolvedValueOnce({
+    skills: [{ folder_name: 'local-only', frontmatter: { name: 'Local only', description: '' } }],
+  })
+
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  await act(async () => {
+    createRoot(host).render(<NewCompanySkillBanner workspacePath="Crew/local-only" />)
+  })
+
+  expect(listCompanySkills).not.toHaveBeenCalled()
+  expect(host.textContent).toBe('')
+})
+
+it('does not show false removed banners when company server is unavailable or unlinked (local/SSH)', async () => {
+  listWorkspaceSkills.mockResolvedValueOnce({
+    skills: [
+      {
+        folder_name: 'release-notes',
+        frontmatter: { name: 'Release notes', description: '' },
+        brain_source: JSON.stringify({ slug: 'release-notes', version: 'v_1' }),
+      },
+    ],
+  })
+  listCompanySkills.mockResolvedValueOnce({
+    skills: [],
+    available: false,
+    reason: 'unreachable',
+  })
+
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  await act(async () => {
+    createRoot(host).render(<NewCompanySkillBanner workspacePath="Crew/ssh-proj" />)
+  })
+
+  expect(listCompanySkills).toHaveBeenCalledWith(undefined, 'Crew/ssh-proj')
+  expect(host.textContent).toBe('')
+})

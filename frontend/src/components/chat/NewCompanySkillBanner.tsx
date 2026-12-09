@@ -6,7 +6,6 @@ import {
   type CompanySkillSummary,
 } from '../../api/companySkills'
 import { skillsApi } from '../../api/skills'
-import { isLocalDeployment } from '../../products/productSurfaceConfig'
 
 type CompanySkillSourceMarker = {
   slug?: string
@@ -93,14 +92,25 @@ export function NewCompanySkillBanner({
   const [error, setError] = useState('')
 
   useEffect(() => {
-    if (isLocalDeployment() || !workspacePath) {
+    if (!workspacePath) {
       setNotices([])
       return
     }
     let cancelled = false
-    void Promise.all([companySkillsApi.list(), skillsApi.listSkills(workspacePath)])
-      .then(([companyResp, installedResp]) => {
+    void skillsApi.listSkills(workspacePath)
+      .then(async (installedResp) => {
         if (cancelled) return
+        const tracked = (installedResp.skills || []).filter(sk => Boolean(parseSourceMarker(sk.brain_source)))
+        if (tracked.length === 0) {
+          setNotices([])
+          return
+        }
+        const companyResp = await companySkillsApi.list(undefined, workspacePath)
+        if (cancelled) return
+        if (companyResp.available === false) {
+          setNotices([])
+          return
+        }
         const bySlug = new Map<string, CompanySkillSummary>()
         for (const item of companyResp.skills || []) {
           bySlug.set(item.slug, item)
@@ -108,7 +118,7 @@ export function NewCompanySkillBanner({
         const ignoredUpdates = readIgnoredUpdates(workspacePath)
         const next: InstalledSkillNotice[] = []
 
-        for (const sk of installedResp.skills || []) {
+        for (const sk of tracked) {
           const marker = parseSourceMarker(sk.brain_source)
           if (!marker) continue
           const slug = resolveMarkerSlug(marker, sk.folder_name)

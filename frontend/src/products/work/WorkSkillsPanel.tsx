@@ -22,7 +22,24 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
   const [discover, setDiscover] = useState(false)
   const [revision, setRevision] = useState(0)
   const [mode, setMode] = useState<'installed' | 'company'>('installed')
-  const showCompanyTab = !isLocalDeployment()
+  const [localCompanyAvailable, setLocalCompanyAvailable] = useState(false)
+  const local = isLocalDeployment()
+  useEffect(() => {
+    if (!local) {
+      setLocalCompanyAvailable(false)
+      return
+    }
+    let cancelled = false
+    void companySkillsApi.list(undefined, workspacePath)
+      .then((resp) => {
+        if (!cancelled) setLocalCompanyAvailable(resp.available !== false)
+      })
+      .catch(() => {
+        if (!cancelled) setLocalCompanyAvailable(false)
+      })
+    return () => { cancelled = true }
+  }, [local, workspacePath])
+  const showCompanyTab = !local || localCompanyAvailable
   const selectedSkills = useChatStore(state => state.chatTabs[tabId]?.config.selectedSkills || EMPTY_SKILLS)
   const pendingSkillSaves = useRef<Promise<void>>(Promise.resolve())
   const toggleSkill = async (folderName: string) => {
@@ -136,10 +153,15 @@ function CompanySkillsProjectBrowser({ workspacePath, onChanged, onUninstalled }
     setError('')
     try {
       const [companyResp, installedResp] = await Promise.all([
-        companySkillsApi.list(),
+        companySkillsApi.list(undefined, workspacePath),
         skillsApi.listSkills(workspacePath),
       ])
-      setSkills(companyResp.skills || [])
+      if (companyResp.available === false) {
+        setSkills([])
+        setError(companyResp.error_message || 'Company Skills are currently unavailable.')
+      } else {
+        setSkills(companyResp.skills || [])
+      }
       const map: Record<string, { edited: boolean }> = {}
       for (const sk of installedResp.skills || []) {
         map[sk.folder_name] = { edited: !!sk.brain_edited }
@@ -162,7 +184,7 @@ function CompanySkillsProjectBrowser({ workspacePath, onChanged, onUninstalled }
     setExpandedSlug(slug)
     if (!packages[slug]) {
       try {
-        const pkg = await companySkillsApi.get(slug)
+        const pkg = await companySkillsApi.get(slug, workspacePath)
         setPackages(prev => ({ ...prev, [slug]: pkg }))
         setSelectedFile(prev => ({ ...prev, [slug]: pkg.files[0]?.path || 'SKILL.md' }))
       } catch (cause) {
