@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -30,6 +33,8 @@ func TestBuildSSHTunnelArgsAndID(t *testing.T) {
 
 	mustContainPairs := [][2]string{
 		{"-o", "ExitOnForwardFailure=yes"},
+		{"-o", "ServerAliveInterval=10"},
+		{"-o", "ServerAliveCountMax=2"},
 		{"-o", "BatchMode=yes"},
 		{"-o", "StrictHostKeyChecking=yes"},
 		{"-o", "ControlPath=/tmp/ctrl.sock"},
@@ -435,5 +440,213 @@ func TestDesktopConnectionForResolvesSSHOutsideLockAndTeamServerConnectionsSkips
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("desktopConnectionFor(ssh) did not return after releaseRefresh closed")
+	}
+}
+
+func TestSSHTunnelReadinessRejectsHungForwardAndFixesWakeProbeLeak(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_DIR", t.TempDir())
+
+	origProbeTimeout := sshHealthProbeTimeout
+	origWaitBudget := sshHealthWaitBudget
+	origRetry := sshHealthRetryInterval
+	origLoginTimeout := sshLoginAttemptTimeout
+	origCompanyDo := sshCompanySetupDo
+	sshHealthProbeTimeout = 150 * time.Millisecond
+	sshHealthWaitBudget = 350 * time.Millisecond
+	sshHealthRetryInterval = 40 * time.Millisecond
+	sshLoginAttemptTimeout = 300 * time.Millisecond
+	sshCompanySetupDo = func(context.Context, string, desktopConnection, string, string, string, io.Reader) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+	}
+	t.Cleanup(func() {
+		sshHealthProbeTimeout = origProbeTimeout
+		sshHealthWaitBudget = origWaitBudget
+		sshHealthRetryInterval = origRetry
+		sshLoginAttemptTimeout = origLoginTimeout
+		sshCompanySetupDo = origCompanyDo
+	})
+
+	// Part 1: Hung/half-open forwarded Unix socket (accepts TCP/Unix dials, never sends HTTP bytes).
+	// Must fail health check quickly, NEVER call markReady, keep ActiveSocket empty, and log reason=health_timeout.
+	hungDir, err := os.MkdirTemp("/tmp", "aw-ssh-hung-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(hungDir) })
+	hungSock := filepath.Join(hungDir, "hung.sock")
+	hungLn, err := net.Listen("unix", hungSock)
+	if err != nil {
+		t.Fatalf("Listen hung unix: %v", err)
+	}
+	hungClose := make(chan struct{})
+	go func() {
+		for {
+			conn, aerr := hungLn.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(c net.Conn) {
+				<-hungClose
+				_ = c.Close()
+			}(conn)
+		}
+	}()
+	t.Cleanup(func() {
+		close(hungClose)
+		_ = hungLn.Close()
+	})
+
+	spawnFile := filepath.Join(t.TempDir(), "spawns.log")
+	fakeSSH := filepath.Join(t.TempDir(), "fake-ssh.sh")
+	script := `#!/bin/sh
+echo "spawn" >> "$TEST_SPAWN_LOG"
+LOCAL_SOCK=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-L" ]; then
+    shift
+    LOCAL_SOCK="${1%%:*}"
+  fi
+  shift
+done
+if [ -n "$LOCAL_SOCK" ] && [ -n "$TEST_REAL_SOCK" ]; then
+  ln -sf "$TEST_REAL_SOCK" "$LOCAL_SOCK"
+fi
+trap 'exit 0' TERM INT
+while true; do sleep 1; done
+`
+	if err := os.WriteFile(fakeSSH, []byte(script), 0700); err != nil {
+		t.Fatalf("write fake ssh: %v", err)
+	}
+	t.Setenv("TEST_SPAWN_LOG", spawnFile)
+	t.Setenv("TEST_REAL_SOCK", hungSock)
+
+	var buf sshPerfLogBuffer
+	prevOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(prevOut) })
+
+	hungID := "aa11bb22cc33dd44ee55ff6677889900"
+	sshVersionChecked.Store(hungID, "test")
+	sshSandboxProbed.Store(hungID, true)
+	t.Cleanup(func() {
+		sshVersionChecked.Delete(hungID)
+		sshSandboxProbed.Delete(hungID)
+	})
+
+	mgr := newSSHTunnelManager()
+	mgr.sshBin = func() string { return fakeSSH }
+	t.Cleanup(func() { mgr.StopAll() })
+
+	mgr.EnsureStarted("owner", desktopConnection{
+		ID:   hungID,
+		Kind: desktopConnectionKindSSH,
+		SSH:  &desktopSSHConfig{Target: "hung-box", RemoteSock: "/home/u/agent.sock"},
+	})
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(buf.String(), "[SSH_TUNNEL] event=tunnel_connect_failed") {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if gotSock := mgr.ActiveSocket(hungID); gotSock != "" {
+		t.Fatalf("hung tunnel must not expose ActiveSocket, got %q", gotSock)
+	}
+	hungLogs := buf.String()
+	if !strings.Contains(hungLogs, "event=tunnel_login_warn connection="+hungID+" reason=health_timeout") {
+		t.Fatalf("expected health_timeout tunnel_login_warn, got:\n%s", hungLogs)
+	}
+	if strings.Contains(hungLogs, "event=tunnel_ready connection="+hungID) {
+		t.Fatalf("hung tunnel must never log tunnel_ready:\n%s", hungLogs)
+	}
+	mgr.Stop(hungID)
+
+	// Part 2: Healthy tunnel + wake probes (nudgeCh) must NOT respawn or leak ssh;
+	// an unhealthy wake probe must recycle and spawn a fresh ssh immediately.
+	var healthFail atomic.Bool
+	remoteMux := http.NewServeMux()
+	remoteMux.HandleFunc("/api/health", func(w http.ResponseWriter, r *http.Request) {
+		if healthFail.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	remoteMux.HandleFunc("/api/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"token": "ssh-wake-jwt",
+			"user":  map[string]string{"id": "default", "username": "devuser"},
+		})
+	})
+	liveSock := startFakeSSHUnixServer(t, remoteMux)
+	liveSpawnFile := filepath.Join(t.TempDir(), "live-spawns.log")
+	t.Setenv("TEST_SPAWN_LOG", liveSpawnFile)
+	t.Setenv("TEST_REAL_SOCK", liveSock)
+
+	liveID := "1122334455667788aabbccddeeff0011"
+	sshVersionChecked.Store(liveID, "test")
+	sshSandboxProbed.Store(liveID, true)
+	t.Cleanup(func() {
+		sshVersionChecked.Delete(liveID)
+		sshSandboxProbed.Delete(liveID)
+	})
+
+	countSpawns := func() int {
+		raw, rerr := os.ReadFile(liveSpawnFile)
+		if rerr != nil {
+			return 0
+		}
+		return strings.Count(string(raw), "spawn")
+	}
+
+	entry := mgr.EnsureStarted("owner", desktopConnection{
+		ID:   liveID,
+		Kind: desktopConnectionKindSSH,
+		SSH:  &desktopSSHConfig{Target: "live-box", RemoteSock: "/home/u/agent.sock"},
+	})
+	waitCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, err := mgr.WaitReady(waitCtx, liveID); err != nil {
+		t.Fatalf("WaitReady(live): %v\nlogs:\n%s", err, buf.String())
+	}
+	if spawns := countSpawns(); spawns != 1 {
+		t.Fatalf("initial spawns = %d, want 1", spawns)
+	}
+
+	// Send two wake nudges while healthy: must log wake_probe_ok twice and stay at 1 ssh process.
+	for i := 1; i <= 2; i++ {
+		entry.nudgeCh <- struct{}{}
+		waitDeadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(waitDeadline) {
+			if strings.Count(buf.String(), "event=wake_probe_ok connection="+liveID) >= i {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if got := strings.Count(buf.String(), "event=wake_probe_ok connection="+liveID); got != 2 {
+		t.Fatalf("wake_probe_ok count = %d, want 2\nlogs:\n%s", got, buf.String())
+	}
+	if spawns := countSpawns(); spawns != 1 {
+		t.Fatalf("healthy wake probes must not respawn ssh, spawns = %d", spawns)
+	}
+
+	// Now fail /api/health, send a wake nudge -> must recycle once and spawn a fresh ssh immediately.
+	healthFail.Store(true)
+	entry.nudgeCh <- struct{}{}
+	recycleDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(recycleDeadline) {
+		if strings.Contains(buf.String(), "event=tunnel_recycled connection="+liveID) && countSpawns() >= 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(buf.String(), "event=tunnel_recycled connection="+liveID) || !strings.Contains(buf.String(), "reason=wake_probe_failed") {
+		t.Fatalf("expected tunnel_recycled wake_probe_failed log:\n%s", buf.String())
+	}
+	if spawns := countSpawns(); spawns < 2 {
+		t.Fatalf("unhealthy wake probe must spawn fresh ssh, spawns = %d", spawns)
 	}
 }

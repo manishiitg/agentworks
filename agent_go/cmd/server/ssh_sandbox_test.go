@@ -79,6 +79,8 @@ func TestSSHSandboxRecheckRouteAndLogging(t *testing.T) {
 
 	owner := "default"
 	sshID := sshConnectionID(owner, "dev@box.example.com", 22)
+	sshSandboxLastLogged.Delete(sshID)
+	t.Cleanup(func() { sshSandboxLastLogged.Delete(sshID) })
 	serverID := "srv-company-1"
 	initial := []desktopConnection{
 		{
@@ -318,6 +320,13 @@ func TestDesktopOverviewIncludesSSHSandbox(t *testing.T) {
 		sshTunnels.mu.Unlock()
 	})
 
+	var overviewLogs bytes.Buffer
+	oldWriter := log.Writer()
+	log.SetOutput(&overviewLogs)
+	t.Cleanup(func() { log.SetOutput(oldWriter) })
+	sshSandboxLastLogged.Delete(sshID)
+	t.Cleanup(func() { sshSandboxLastLogged.Delete(sshID) })
+
 	api := &StreamingAPI{}
 	req := httptest.NewRequest(http.MethodGet, "/api/desktop-connections/overview", nil)
 	req.Host = desktopBootstrapHost
@@ -328,6 +337,10 @@ func TestDesktopOverviewIncludesSSHSandbox(t *testing.T) {
 	api.handleDesktopOverview(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("overview status = %d (%s)", rec.Code, rec.Body.String())
+	}
+	// Polled overview reads must stay quiet and not emit [SSH_SANDBOX] event=state lines.
+	if strings.Contains(overviewLogs.String(), "[SSH_SANDBOX] event=state") {
+		t.Fatalf("polled overview must not emit [SSH_SANDBOX] event=state:\n%s", overviewLogs.String())
 	}
 	var out struct {
 		Places []overviewPlace `json:"places"`

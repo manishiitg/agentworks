@@ -77,13 +77,20 @@ func sshSandboxStatusEqual(a, b *sshSandboxStatus) bool {
 	return a.Level == b.Level && a.Reason == b.Reason && a.FixCommand == b.FixCommand
 }
 
-// logSSHSandboxState records the shown sandbox state for an SSH connection whenever it changes.
+var sshSandboxLastLogged sync.Map
+
+// logSSHSandboxState logs an SSH connection's sandbox level strictly on change (never on a poll timer).
 func logSSHSandboxState(connID string, sb *sshSandboxStatus) {
 	if strings.TrimSpace(connID) == "" || sb == nil || strings.TrimSpace(sb.Level) == "" {
 		return
 	}
-	logOnChange("ssh_sandbox_state:"+connID, "[SSH_SANDBOX] event=state connection=%s level=%s reason=%s",
-		connID, sb.Level, firstNonEmptyTrimmed(sb.Reason, "unknown"))
+	reason := firstNonEmptyTrimmed(sb.Reason, "unknown")
+	stateKey := sb.Level + "|" + reason
+	if prev, ok := sshSandboxLastLogged.Load(connID); ok && prev.(string) == stateKey {
+		return
+	}
+	sshSandboxLastLogged.Store(connID, stateKey)
+	log.Printf("[SSH_SANDBOX] event=state connection=%s level=%s reason=%s", connID, sb.Level, reason)
 }
 
 // sshSandboxCheckScript inspects whether the SSH machine restricts unprivileged user namespaces
@@ -201,11 +208,19 @@ func checkSSHSandboxIfMissing(owner, connID string, cfg desktopSSHConfig) {
 	if err != nil {
 		return
 	}
+	found := false
 	for _, c := range records {
-		if c.ID == connID && c.Kind == desktopConnectionKindSSH && c.Sandbox != nil {
-			logSSHSandboxState(connID, c.Sandbox)
-			return
+		if c.ID == connID && c.Kind == desktopConnectionKindSSH {
+			if c.Sandbox != nil {
+				logSSHSandboxState(connID, c.Sandbox)
+				return
+			}
+			found = true
+			break
 		}
+	}
+	if !found {
+		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()

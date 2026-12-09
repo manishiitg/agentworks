@@ -148,8 +148,8 @@ func buildSSHTunnelArgs(cfg desktopSSHConfig, localSock string, controlPath stri
 	args := []string{
 		"-N",
 		"-o", "ExitOnForwardFailure=yes",
-		"-o", "ServerAliveInterval=15",
-		"-o", "ServerAliveCountMax=3",
+		"-o", "ServerAliveInterval=10",
+		"-o", "ServerAliveCountMax=2",
 		"-o", "BatchMode=yes",
 		"-o", "ConnectTimeout=10",
 		"-o", "StrictHostKeyChecking=yes",
@@ -228,7 +228,7 @@ func (e *sshTunnelEntry) setState(state, errMsg string, localSock string) {
 func (e *sshTunnelEntry) activeSocket() string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.localSock == "" || e.state == "offline" {
+	if e.localSock == "" || e.state != "online" {
 		return ""
 	}
 	return e.localSock
@@ -497,6 +497,14 @@ func terminateSSHProcess(cmd *exec.Cmd) {
 	}
 }
 
+// Readiness probe and login deadlines (vars so tests can tighten them).
+var (
+	sshHealthProbeTimeout  = 2 * time.Second
+	sshHealthWaitBudget    = 6 * time.Second
+	sshHealthRetryInterval = 150 * time.Millisecond
+	sshLoginAttemptTimeout = 4 * time.Second
+)
+
 func waitForUnixSocket(ctx context.Context, sockPath string, procDone <-chan error) error {
 	ticker := time.NewTicker(120 * time.Millisecond)
 	defer ticker.Stop()
@@ -517,6 +525,88 @@ func waitForUnixSocket(ctx context.Context, sockPath string, procDone <-chan err
 			}
 		}
 	}
+}
+
+// probeSSHUnixHealthOnce verifies that the forwarded Unix socket actually carries HTTP
+// bytes end-to-end to the remote agent-server (any HTTP status < 500 proves the tunnel
+// is live; a hung/half-open forward times out within timeout).
+func probeSSHUnixHealthOnce(ctx context.Context, sockPath string, timeout time.Duration) error {
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, "http://unix/api/health", nil)
+	if err != nil {
+		return err
+	}
+	hc := httpClientForUnixSocket(sockPath, timeout)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	if resp.StatusCode >= http.StatusInternalServerError {
+		return fmt.Errorf("remote health returned HTTP %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// waitForSSHUnixHealth retries short-timeout /api/health reads over sockPath until the
+// forwarded channel passes bytes or ctx/procDone terminates.
+func waitForSSHUnixHealth(ctx context.Context, sockPath string, procDone <-chan error) (int, error) {
+	attempts := 0
+	var lastErr error
+	for {
+		attempts++
+		probeErrCh := make(chan error, 1)
+		probeCtx, probeCancel := context.WithCancel(ctx)
+		go func() {
+			probeErrCh <- probeSSHUnixHealthOnce(probeCtx, sockPath, sshHealthProbeTimeout)
+		}()
+		select {
+		case err := <-probeErrCh:
+			probeCancel()
+			if err == nil {
+				return attempts, nil
+			}
+			lastErr = err
+		case err := <-procDone:
+			probeCancel()
+			if err == nil {
+				return attempts, errors.New("SSH tunnel exited unexpectedly")
+			}
+			return attempts, err
+		case <-ctx.Done():
+			probeCancel()
+			if lastErr != nil {
+				return attempts, lastErr
+			}
+			return attempts, ctx.Err()
+		}
+
+		timer := time.NewTimer(sshHealthRetryInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			if lastErr != nil {
+				return attempts, lastErr
+			}
+			return attempts, ctx.Err()
+		case err := <-procDone:
+			timer.Stop()
+			if err == nil {
+				return attempts, errors.New("SSH tunnel exited unexpectedly")
+			}
+			return attempts, err
+		case <-timer.C:
+		}
+	}
+}
+
+func sshTunnelFailureReason(phase string, err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return phase + "_timeout"
+	}
+	return phase + "_failed"
 }
 
 func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry) {
@@ -585,13 +675,16 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 		cmd.Stderr = &limitedBuffer{buf: &stderrBuf, max: 4096}
 
 		connectStart := time.Now()
+		skipBackoff := false
 		if startErr := cmd.Start(); startErr != nil {
 			entry.setState("reconnecting", fmt.Sprintf("Could not start SSH tunnel: %v", startErr), "")
 			log.Printf("[SSH_TUNNEL] event=exec_failed connection=%s reason=start_failed err=%v", entry.id, startErr)
 		} else {
 			entry.mu.Lock()
 			entry.cmd = cmd
-			entry.localSock = localSock
+			// Do not publish entry.localSock until health + login succeed in markReady,
+			// so concurrent proxy callers never dial a half-open socket during startup.
+			entry.localSock = ""
 			if entry.state != "online" {
 				entry.state = "connecting"
 			}
@@ -605,55 +698,88 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 			waitCancel()
 			socketWaitMs := time.Since(connectStart).Milliseconds()
 
+			var healthMs, loginMs int64
+			healthAttempts := 0
+			token := ""
 			if readyErr == nil {
 				// Enforce owner-only 0600 permissions on the Mac tunnel socket inside the 0700 dir.
 				if chmodErr := os.Chmod(localSock, 0600); chmodErr != nil {
 					log.Printf("[SSH_TUNNEL] event=socket_chmod_failed connection=%s reason=chmod_failed err=%v", entry.id, chmodErr)
 				}
-				// Mint an in-memory session JWT over the private Unix socket so no remote token is persisted on disk.
-				loginStart := time.Now()
-				loginCtx, loginCancel := context.WithTimeout(ctx, 10*time.Second)
-				token, _, loginErr := loginOverSSHUnixSocket(loginCtx, localSock)
-				loginCancel()
-				loginMs := time.Since(loginStart).Milliseconds()
-				if loginErr != nil {
-					log.Printf("[SSH_TUNNEL] event=tunnel_login_warn connection=%s reason=login_failed err=%v", entry.id, loginErr)
+				// Verify the forwarded socket actually passes HTTP bytes before running login,
+				// so a dead/not-yet-forwarding socket or stale ControlMaster fails fast instead of hanging.
+				healthStart := time.Now()
+				healthCtx, healthCancel := context.WithTimeout(ctx, sshHealthWaitBudget)
+				healthAttempts, readyErr = waitForSSHUnixHealth(healthCtx, localSock, procDone)
+				healthCancel()
+				healthMs = time.Since(healthStart).Milliseconds()
+				if readyErr != nil {
+					log.Printf("[SSH_TUNNEL] event=tunnel_login_warn connection=%s reason=%s health_ms=%d attempts=%d err=%v",
+						entry.id, sshTunnelFailureReason("health", readyErr), healthMs, healthAttempts, readyErr)
+				} else {
+					// Mint an in-memory session JWT over the verified private Unix socket.
+					loginStart := time.Now()
+					loginCtx, loginCancel := context.WithTimeout(ctx, sshLoginAttemptTimeout)
+					var loginErr error
+					token, _, loginErr = loginOverSSHUnixSocket(loginCtx, localSock)
+					loginCancel()
+					loginMs = time.Since(loginStart).Milliseconds()
+					if loginErr != nil {
+						log.Printf("[SSH_TUNNEL] event=tunnel_login_warn connection=%s reason=%s health_ms=%d login_ms=%d err=%v",
+							entry.id, sshTunnelFailureReason("login", loginErr), healthMs, loginMs, loginErr)
+						readyErr = loginErr
+					}
 				}
+			}
 
+			if readyErr == nil {
 				backoff = 2 * time.Second
 				entry.markReady(localSock, token)
 				clearDesktopProxyUnreachable(entry.id)
-				log.Printf("[SSH_TUNNEL] event=tunnel_ready connection=%s transport=unix_0600 ms=%d socket_wait_ms=%d login_ms=%d", entry.id, time.Since(connectStart).Milliseconds(), socketWaitMs, loginMs)
+				log.Printf("[SSH_TUNNEL] event=tunnel_ready connection=%s transport=unix_0600 ms=%d socket_wait_ms=%d health_ms=%d health_attempts=%d login_ms=%d",
+					entry.id, time.Since(connectStart).Milliseconds(), socketWaitMs, healthMs, healthAttempts, loginMs)
 				if token != "" {
 					go pushCompanySetupToSSH(entry.owner, entry.id, entry.cfg)
 					go checkSSHSandboxIfMissing(entry.owner, entry.id, entry.cfg)
 				}
 
-				// Wait for process exit, context cancellation, or a manual reconnect nudge after sleep.
-				select {
-				case <-ctx.Done():
-					terminateSSHProcess(cmd)
-					_ = os.Remove(localSock)
-					return
-				case exitErr := <-procDone:
-					_ = os.Remove(localSock)
-					msg := summarizeSSHStderr(stderrBuf.String(), exitErr)
-					entry.setState("reconnecting", msg, "")
-					log.Printf("[SSH_TUNNEL] event=tunnel_exited connection=%s backoff=%s reason=%q", entry.id, backoff, msg)
-				case <-entry.nudgeCh:
-					// Probe if the existing Unix-socket tunnel is still responsive; if not, cycle it.
-					hc := httpClientForUnixSocket(localSock, 2*time.Second)
-					resp, herr := hc.Get("http://unix/health")
-					if herr == nil {
-						_ = resp.Body.Close()
-						continue
+				// Stay in the inner wait loop across healthy wake probes so we never leak
+				// or respawn an already-healthy ssh child process.
+				connected := true
+				for connected {
+					select {
+					case <-ctx.Done():
+						terminateSSHProcess(cmd)
+						_ = os.Remove(localSock)
+						return
+					case exitErr := <-procDone:
+						_ = os.Remove(localSock)
+						msg := summarizeSSHStderr(stderrBuf.String(), exitErr)
+						entry.setState("reconnecting", msg, "")
+						log.Printf("[SSH_TUNNEL] event=tunnel_exited connection=%s backoff=%s reason=%q", entry.id, backoff, msg)
+						connected = false
+					case <-entry.nudgeCh:
+						probeStart := time.Now()
+						herr := probeSSHUnixHealthOnce(ctx, localSock, sshHealthProbeTimeout)
+						probeMs := time.Since(probeStart).Milliseconds()
+						if herr == nil {
+							log.Printf("[SSH_TUNNEL] event=wake_probe_ok connection=%s ms=%d", entry.id, probeMs)
+							continue
+						}
+						terminateSSHProcess(cmd)
+						select {
+						case <-procDone:
+						case <-time.After(1 * time.Second):
+						}
+						_ = os.Remove(localSock)
+						if ctrl != "" {
+							_ = os.Remove(ctrl)
+						}
+						entry.setState("reconnecting", "Reconnecting after wake", "")
+						log.Printf("[SSH_TUNNEL] event=tunnel_recycled connection=%s ms=%d reason=wake_probe_failed", entry.id, probeMs)
+						connected = false
+						skipBackoff = true
 					}
-					terminateSSHProcess(cmd)
-					<-procDone
-					_ = os.Remove(localSock)
-					entry.setState("reconnecting", "Reconnecting after wake", "")
-					log.Printf("[SSH_TUNNEL] event=tunnel_recycled connection=%s reason=wake_probe_failed", entry.id)
-					continue
 				}
 			} else {
 				terminateSSHProcess(cmd)
@@ -662,10 +788,21 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 				case <-time.After(1 * time.Second):
 				}
 				_ = os.Remove(localSock)
+				// A failed health/login over a reused ControlMaster often means the master is half-open;
+				// evict it so the next attempt opens a fresh SSH transport.
+				if ctrl != "" {
+					_ = os.Remove(ctrl)
+				}
 				msg := summarizeSSHStderr(stderrBuf.String(), readyErr)
 				entry.setState("reconnecting", msg, "")
-				log.Printf("[SSH_TUNNEL] event=tunnel_connect_failed connection=%s ms=%d backoff=%s reason=%q", entry.id, time.Since(connectStart).Milliseconds(), backoff, msg)
+				log.Printf("[SSH_TUNNEL] event=tunnel_connect_failed connection=%s ms=%d socket_wait_ms=%d health_ms=%d login_ms=%d backoff=%s reason=%q",
+					entry.id, time.Since(connectStart).Milliseconds(), socketWaitMs, healthMs, loginMs, backoff, msg)
 			}
+		}
+
+		if skipBackoff {
+			backoff = 2 * time.Second
+			continue
 		}
 
 		timer := time.NewTimer(backoff)

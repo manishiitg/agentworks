@@ -77,7 +77,6 @@ func (api *StreamingAPI) handleDesktopOverview(w http.ResponseWriter, r *http.Re
 			if name == "" {
 				name = friendlyServerName(c.Name, c.Server)
 			}
-			logSSHSandboxState(c.ID, c.Sandbox)
 			places = append(places, overviewPlace{
 				ID:      c.ID,
 				Name:    name,
