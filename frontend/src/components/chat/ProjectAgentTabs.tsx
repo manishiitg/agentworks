@@ -6,7 +6,7 @@ import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useCo
 import { TeammateChatIdentity } from '../../products/work/TeammateChatIdentity'
 import { ChatPresencePills } from '../../products/work/ChatPresencePills'
 import { OverlapChip } from '../../products/work/OverlapChip'
-import { OnlineAgentLine } from '../../products/work/OnlineAgentLine'
+import { AgentPlacePill } from '../../products/work/AgentPlacePill'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { LocalMcpImportDialog } from '../../products/work/LocalMcpImport'
 import { ForkToTeammate } from './ForkToTeammate'
@@ -499,6 +499,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     if (theirs) return { info: { name: tabLabel(tab), purpose: theirs.purpose, examples: theirs.examples, owner: personName(tabOwnerId(tab)), presence: presenceOf(tabOwnerId(tab))?.line, tabId: tab.tabId, setup: setupOf(tab) } }
     const ago = ask && (ask.active ? 'now' : `${Math.max(1, Math.round((Date.now() - Date.parse(ask.started_at)) / 60000))} min ago`)
     const teamRow = placeProject ? teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, tab.tabId === canonicalTabId, true) : undefined
+    const elsewhere = tab.metadata?.agentProfileOnlineProject
     return {
       asking: ask?.active,
       info: purpose === undefined ? undefined : {
@@ -512,8 +513,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
         lastAsked: ask && placeProject ? { who: ask.sender, when: ago || '', active: ask.active, open: () => { void openCrewAskThread(placeProject, ask) } } : undefined,
         // Your own agents message it with this line, Team on or not (owner, 28 Nov: the menu must say how agents message it).
         // Only a project on this Mac: an online project has no such row (owner, 28 Nov: "this should not show online").
-        messageLine: onlineProject ? undefined : `Ask the "${tabLabel(tab)}" agent in ${projectName} to …`,
-        messageCopy: onlineProject ? undefined : agentMessagePrompt(tabLabel(tab), projectName),
+        messageLine: onlineProject || elsewhere ? undefined : `Ask the "${tabLabel(tab)}" agent in ${projectName} to …`,
+        messageCopy: onlineProject || elsewhere ? undefined : agentMessagePrompt(tabLabel(tab), projectName),
         instructions: { set: tab.tabId === canonicalTabId ? undefined : Boolean(listedFor(tab)?.has_instructions), onEdit: () => setUpAgentInstructions(tab.tabId) },
         onSharing: placeProject && id ? () => openCrewAccess(placeProject, id) : undefined,
         onRemove: isAgentTab(tab) && canControl(tab) ? () => closeProjectTab(tab.tabId) : undefined,
@@ -523,14 +524,14 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
         onAddAutomation: () => { sendToTab(tab.tabId, 'Add an automation for this agent. Ask what I want it to do and when, then use the existing automation tools.') },
         onAutomations: automationsAsk ? () => { sendToTab(tab.tabId, automationsAsk) } : undefined,
         // Bots live on the server (#4545); the server checks the agent is yours.
-        bot: !isLocalDeployment() && canControl(tab) && tab.metadata?.agentProfileWorkspace && tab.metadata?.agentProfileConversationKey
+        bot: !isLocalDeployment() && !elsewhere && canControl(tab) && tab.metadata?.agentProfileWorkspace && tab.metadata?.agentProfileConversationKey
           ? { workspace: tab.metadata.agentProfileWorkspace, agentKey: tab.metadata.agentProfileConversationKey, ask: (message: string) => { sendToTab(tab.tabId, message) } } : undefined,
         // Chat-first Watch Slack handoff (#5985); active pill still reflects live watches (#5963).
         onWatchSlack: surface === 'work' && placeProject && canControl(tab)
           ? () => { sendToTab(tab.tabId, WATCH_SLACK_CHAT_PROMPT) }
           : undefined,
         slackWatchSession: surface === 'work' && placeProject && canControl(tab)
-          ? { projectId: placeProject, sessionId: tab.sessionId || listedFor(tab)?.session_id || undefined }
+          ? { projectId: elsewhere?.id ?? placeProject, sessionId: tab.sessionId || listedFor(tab)?.session_id || undefined }
           : undefined,
       },
     }
@@ -547,21 +548,23 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     const before = position > 0 ? ownedListed[position - 1].conversation_key : undefined
     const after = position >= 0 ? ownedListed[position + 1]?.conversation_key : undefined
     const shareSource = canControl(tab) ? teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, tab.tabId === canonicalTabId, true) : undefined
+    // An agent running elsewhere has no actions that only this Mac's project can do.
+    const elsewhere = !!tab.metadata?.agentProfileOnlineProject
     return {
-      forkTo: surface === 'work' && canControl(tab) && team?.team.on && shareSource?.id ? () => setForkTo({ id: shareSource.id!, name: shareSource.name }) : undefined,
+      forkTo: surface === 'work' && !elsewhere && canControl(tab) && team?.team.on && shareSource?.id ? () => setForkTo({ id: shareSource.id!, name: shareSource.name }) : undefined,
       fork: surface === 'work' && isAgentTab(tab) && canControl(tab) ? () => forkChatTab(tab.tabId) : undefined,
-      forkToProject: surface === 'work' && isAgentTab(tab) && canControl(tab) && placeProject ? () => setForkToProject({ tabId: tab.tabId, name: tabLabel(tab) }) : undefined,
+      forkToProject: surface === 'work' && !elsewhere && isAgentTab(tab) && canControl(tab) && placeProject ? () => setForkToProject({ tabId: tab.tabId, name: tabLabel(tab) }) : undefined,
       // Continue online (#6721 v4): no popup; starts right away in this chat.
-      continueOnline: surface === 'work' && isAgentTab(tab) && canControl(tab) && macProject && !tab.metadata?.agentProfileOnlineProject && (tab.metadata?.agentProfileConversationKey || tab.tabId === canonicalTabId)
+      continueOnline: surface === 'work' && isAgentTab(tab) && canControl(tab) && macProject && !elsewhere && (tab.metadata?.agentProfileConversationKey || tab.tabId === canonicalTabId)
         ? () => { sendToTab(tab.tabId, CONTINUE_ONLINE_ASK) } : undefined,
-      terminal: surface === 'work' && isAgentTab(tab) && canControl(tab) && (tab.metadata?.agentProfileChatProvider || tab.metadata?.agentProfileEngine) === 'claude-code' ? () => continueInTerminal(tab.tabId) : undefined,
+      terminal: surface === 'work' && !elsewhere && isAgentTab(tab) && canControl(tab) && (tab.metadata?.agentProfileChatProvider || tab.metadata?.agentProfileEngine) === 'claude-code' ? () => continueInTerminal(tab.tabId) : undefined,
       orderKey: key,
       renameDraft: key ? sideChatName(tab) : undefined,
       rename: key ? name => renameSideChat(tab, name) : undefined,
-      moveUp: key && before ? () => { void moveSideChat(key, before) } : undefined,
-      moveDown: key && after ? () => { void moveSideChat(key, after) } : undefined,
-      dropHere: key ? from => { void moveSideChat(from, key) } : undefined,
-      forkParent: key && ownedSideChat && onForkParent ? (parentKey, makeWorker) => onForkParent(key, parentKey, makeWorker) : undefined,
+      moveUp: key && !elsewhere && before ? () => { void moveSideChat(key, before) } : undefined,
+      moveDown: key && !elsewhere && after ? () => { void moveSideChat(key, after) } : undefined,
+      dropHere: key && !elsewhere ? from => { void moveSideChat(from, key) } : undefined,
+      forkParent: key && !elsewhere && ownedSideChat && onForkParent ? (parentKey, makeWorker) => onForkParent(key, parentKey, makeWorker) : undefined,
       setWorker: key && ownedSideChat && onSetWorker && listedFor(tab)?.forked_from && listedFor(tab)?.session_id ? on => onSetWorker(key, listedFor(tab)!.session_id, on) : undefined,
       setSidebarHidden: surface === 'work' && key && ownedSideChat && onSetSidebarHidden ? hidden => { void saveSidebarHidden(key, hidden) } : undefined,
       watchSlack: surface === 'work' && placeProject && isAgentTab(tab) && canControl(tab) ? () => { sendToTab(tab.tabId, WATCH_SLACK_CHAT_PROMPT) } : undefined,
@@ -616,7 +619,11 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const openInfo = openTab ? agentFace(openTab)?.info : undefined
   // The person's own online agent (#4121) is theirs to type into, though grouped under its project.
   const watchingOther = !!openTab && tabOwnerId(openTab) !== '' && !openTab.metadata?.agentProfileOnlineProject
-  const headerAgent = crewAgents.find(agent => agent.tabId === openTab?.tabId)
+  const openAgent = crewAgents.find(agent => agent.tabId === openTab?.tabId)
+  // An agent running elsewhere has the same header (owner, 9 Dec, #6765): its own name, then one pill saying where.
+  const headerAgent = openAgent && openTab?.metadata?.agentProfileOnlineProject
+    ? { ...openAgent, name: sideChatName(openTab), place: undefined, placeLabel: undefined, info: openAgent.info && { ...openAgent.info, name: sideChatName(openTab) } }
+    : openAgent
   const openKey = openTab ? `${openTab.tabId}|${openInfo?.purpose ?? ''}|${JSON.stringify(openInfo?.examples)}|${openInfo?.sharedWith ?? ''}|${JSON.stringify(openInfo?.teamShare ?? null)}|${openInfo?.onSharing ? 1 : 0}|${JSON.stringify(openInfo?.setup ?? null)}|${openInfo?.activity ?? ''}|${openInfo?.presence ?? ''}` : ''
   useEffect(() => {
     useOpenAgentStore.getState().set(openTab?.tabId ?? null, openInfo ?? null)
@@ -916,7 +923,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {forkToProject && placeProject && <ForkToProjectDialog tabId={forkToProject.tabId} sourceProjectId={placeProject} name={forkToProject.name} close={() => setForkToProject(null)} />}
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
-      {surface === 'work' && (nativeHeader ? nativeHeader.node : openTab?.metadata?.agentProfileOnlineProject ? <OnlineAgentLine tab={openTab} name={sideChatName(openTab)} team={teamState} /> : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
+      {surface === 'work' && (nativeHeader ? nativeHeader.node  : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} workerFor={headerAgent?.worker ? crewAgents.find(agent => agent.key && agent.key === headerAgent.forkedFrom)?.name || 'its parent chat' : undefined} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
+      {surface === 'work' && !nativeHeader && openTab?.metadata?.agentProfileOnlineProject && <AgentPlacePill tab={openTab} />}
       {/* Viewing someone else's agent: no New agent in its header (owner, 19 Nov). The agents menu keeps it.
           Nor on your own online agent (owner, 28 Nov: it made a Mac chat there, "its confusing"). */}
       {surface === 'work' && (nativeHeader ? nativeHeader.own : !watchingOther && !openTab?.metadata?.agentProfileOnlineProject) && !hideAddAgent && addAgentButton}
