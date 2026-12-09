@@ -8,7 +8,7 @@ export class Skip extends Error {}
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const seen = (page, id) => page.getByTestId(id).filter({ visible: true }).first()
 
-async function until(what, find, timeout = 30_000) {
+export async function until(what, find, timeout = 30_000) {
   const end = Date.now() + timeout
   for (;;) {
     const found = await find()
@@ -19,27 +19,33 @@ async function until(what, find, timeout = 30_000) {
 }
 
 const sidebarChats = ({ page, projectId }) => page.locator(`[data-testid="sidebar-agent"][data-project-id="${projectId}"]`)
-const sidebarChat = (context, name) => sidebarChats(context).filter({ hasText: name }).first()
+// Until it is renamed, every place's chat has the same name, so its row is found by its id.
+const sidebarChat = (context, place) => place.chat === NEW ? sidebarChats(context).and(context.page.locator(`[data-id="${place.row}"]`)).first() : sidebarChats(context).filter({ hasText: place.chat }).first()
+const NEW = 'New chat'
 
 /** Opens this place's chat from the left menu. */
-async function openChat(context, place, name = place.chat) {
-  if (!name) throw new Error('This place has no chat: its first check failed')
-  const row = sidebarChat(context, name)
+async function openChat(context, place) {
+  if (!place.chat) throw new Error('This place has no chat: its first check failed')
+  const row = sidebarChat(context, place)
   if (await row.getAttribute('data-selected', { timeout: 15_000 }) !== 'true') await row.click()
-  await seen(context.page, 'breadcrumb-agent').filter({ hasText: name }).waitFor()
+  await seen(context.page, 'breadcrumb-agent').filter({ hasText: place.chat }).waitFor()
 }
 
 /** A new chat in this place, chosen in New agent. The machine's folder is picked the first time, then remembered. */
 async function newChat(context, place) {
-  const { page } = context
+  const { page, places } = context
   // Only a chat on this computer has New agent in its header.
-  if (!await seen(page, 'agent-new').isVisible()) await sidebarChats(context).filter({ hasNotText: context.machineName }).first().click()
+  if (!await seen(page, 'agent-new').isVisible()) {
+    if (places[0].chat) await openChat(context, places[0])
+    else await sidebarChats(context).first().click()
+  }
   const before = await seen(page, 'breadcrumb-agent').getAttribute('data-id')
   await seen(page, 'agent-new').click()
   const dialog = page.locator('[data-testid="add-agent-dialog"]')
   await dialog.waitFor()
-  await dialog.locator(`input[name="new-agent-place"][value="${place.connection ? `ssh:${place.connection}` : 'mac'}"]`).check()
-  if (place.connection && !place.folderChosen) {
+  const where = place.ssh ? `="ssh:${place.connection}"` : place.id === 'online' ? '^="online:"' : '="mac"'
+  await dialog.locator(`input[name="new-agent-place"][value${where}]`).check()
+  if (place.ssh && !place.folderChosen) {
     await dialog.getByTestId('new-project-folder').click()
     await dialog.getByRole('menuitem', { name: /Choose a folder/ }).click()
     const picker = page.getByRole('dialog', { name: /Choose a folder on/ })
@@ -117,16 +123,19 @@ export const checks = [
       const { page } = context
       await newChat(context, place)
       const pill = page.locator('[data-chat-place]').filter({ visible: true })
-      if (place.connection) {
+      if (place !== context.places[0]) {
         await pill.first().waitFor()
         const text = await pill.first().innerText()
-        assert.ok(text.includes(place.name) && text.includes('place-folder'), `The header says "${text}"`)
+        assert.ok(place.ssh ? text.includes(place.name) && text.includes('place-folder') : text.startsWith('Online · '), `The header says "${text}"`)
+        assert.equal(await page.getByRole('button', { name: /^Continue on this/ }).filter({ visible: true }).count(), 0, 'It offers Continue on this computer')
       } else {
         await sleep(1000)
         assert.equal(await pill.count(), 0, 'A local chat has no place in its header')
       }
       const key = await until('The new chat is not in its place\'s list', () => lastChat(context, place))
-      place.chat = 'New chat'
+      place.chat = NEW
+      place.row = await page.locator('[data-testid="sidebar-agent"][data-selected="true"]').first().getAttribute('data-id')
+      if (place.id === 'online') await context.prepareOnline(key)
       await context.useTestAI(place, key)
     },
   },
@@ -145,7 +154,7 @@ export const checks = [
       await dialog.getByTestId('add-agent-create').click()
       await seen(page, 'breadcrumb-agent').filter({ hasText: name }).waitFor()
       place.chat = name
-      await sidebarChat(context, name).waitFor()
+      await sidebarChat(context, place).waitFor()
       assert.deepEqual({ id: await seen(page, 'breadcrumb-agent').getAttribute('data-id'), count: await sidebarChats(context).count() }, before, 'A second chat was made')
     },
   },
@@ -161,10 +170,10 @@ export const checks = [
       await page.keyboard.press('Enter')
       await saved // the reload below must not cut the save off
       await seen(page, 'breadcrumb-agent').filter({ hasText: name }).waitFor()
-      await sidebarChat(context, name).waitFor()
       place.chat = name
+      await sidebarChat(context, place).waitFor()
       await page.reload()
-      await sidebarChat(context, name).waitFor({ timeout: 60_000 })
+      await sidebarChat(context, place).waitFor({ timeout: 60_000 })
       await openChat(context, place)
     },
   },
@@ -251,7 +260,7 @@ export const checks = [
       const forks = await dialog.getByTestId('fork-agent-option').allInnerTexts()
       await dialog.getByRole('button', { name: 'Close' }).click()
       assert.ok(forks.some(text => text.includes(named)), `Fork lists: ${forks.join(' / ')}`)
-      for (const other of place.others) if (place.connection) assert.ok(!forks.some(text => text.includes(other.chat)), `Fork lists ${other.label}'s chat`)
+      for (const other of place.others) if (place !== context.places[0]) assert.ok(!forks.some(text => text.includes(other.chat)), `Fork lists ${other.label}'s chat`)
     },
   },
   {
@@ -261,9 +270,9 @@ export const checks = [
       await openChat(context, place)
       await backToMenu(page)
       const row = seen(page, 'machine-state-section')
-      if (!place.connection) {
+      if (!place.ssh) {
         await sleep(2000)
-        assert.equal(await row.count(), 0, 'A local chat shows a machine')
+        assert.equal(await row.count(), 0, 'A chat that is not on a machine shows one')
         return
       }
       await row.filter({ hasText: /\d+%/ }).waitFor()
@@ -293,9 +302,12 @@ export const checks = [
 
 /** The newest chat this place's own backend lists for the project, once it is saved there. */
 async function lastChat(context, place) {
-  const project = place.connection
-    ? (await place.others[0].api('GET', `/api/crews/${context.projectId}/linked-projects`)).linked_projects?.find(item => item.connection_id === place.connection)?.id
-    : context.projectId
+  const [computer] = context.places
+  const project = place.ssh
+    ? (await computer.api('GET', `/api/crews/${context.projectId}/linked-projects`)).linked_projects?.find(item => item.connection_id === place.connection)?.id
+    : place.id === 'online'
+      ? (await place.api('GET', `/api/crew-teams/${place.team}/tab`)).online_projects?.[0]?.project_id
+      : context.projectId
   if (!project) return undefined
   const rows = await place.api('GET', `/api/agent-profiles/work/side-chats?project_id=${project}`)
   return rows?.map(row => row.conversation_key).find(key => key?.includes(':chat:'))

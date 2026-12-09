@@ -5,8 +5,8 @@ import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { _electron } from 'playwright'
-import { checks, Skip } from './checks.mjs'
+import { _electron, chromium } from 'playwright'
+import { checks, Skip, until } from './checks.mjs'
 import { MODEL, startFakeAI } from './fake-ai.mjs'
 
 const arg = name => process.argv[process.argv.indexOf(`--${name}`) + 1]
@@ -19,17 +19,21 @@ const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'place-test-'))
 const ai = await startFakeAI(log)
 const MODEL_ID = `openai-compatible/${MODEL}`
 const PROJECT = 'Place test'
+// The company server on this runner, and its two made-up people (setup-server.sh).
+const company = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.place-test-server.json'), 'utf8'))
 
 // A place a chat can run in. run() runs a command as that place's account, to check what really happened on its disk.
+const as = account => script => execFileSync('sudo', ['-u', account, 'bash', '-c', script], { encoding: 'utf8', cwd: '/' })
 const computer = {
   id: 'this-computer', label: 'This computer', user: os.userInfo().username, folder: path.join(os.homedir(), 'place-folder'),
   run: script => execFileSync('bash', ['-c', script], { encoding: 'utf8' }),
 }
 const machine = {
   id: 'machine', label: 'SSH machine', user: 'machine', folder: '/home/machine/place-folder', ssh: 'testbox',
-  run: script => execFileSync('sudo', ['-u', 'machine', 'bash', '-c', script], { encoding: 'utf8', cwd: '/' }),
+  run: as('machine'),
 }
-const places = [computer, machine]
+const online = { id: 'online', label: 'Online', user: 'company', folder: '', run: as('company') }
+const places = [computer, machine, online]
 for (const place of places) place.others = places.filter(item => item !== place)
 
 const results = []
@@ -57,8 +61,9 @@ const api = (method, route, body) => page.evaluate(async ({ method, route, body 
 }, { method, route, body })
 machine.api = (method, route, body) => api(method, `/api/connections/${machine.connection}${route}`, body)
 computer.api = api
+online.api = (method, route, body) => api(method, `/api/connections/${online.server}${route}`, body)
 
-/** Both places' AI account is the fake one; a chat's model is chosen with the model picker's own request. */
+/** Every place's AI account is the fake one; a chat's model is chosen with the model picker's own request. */
 async function addAccount(place) {
   const made = await place.api('POST', '/api/provider-connections', {
     provider: 'pi-cli', display_name: 'Test AI', credential: 'not-a-key', underlying_provider: 'openai-compatible',
@@ -67,8 +72,57 @@ async function addAccount(place) {
   place.account = made.id
 }
 
+const tid = id => page.getByTestId(id).filter({ visible: true }).first()
+
+/** Signs a person in to the company server's website, in their own browser. */
+let chrome
+async function browserFor(person) {
+  chrome ||= await chromium.launch({ channel: 'chrome' })
+  const tab = await (await chrome.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
+  tab.person = person
+  return tab
+}
+async function signIn(tab) {
+  await tab.locator('#username').fill(tab.person)
+  await tab.locator('#password').fill(company.people[tab.person])
+  await tab.getByRole('button', { name: 'Sign in', exact: true }).click()
+}
+
+/** The app asks for a sign-in in the browser; Anna approves it there. */
+let anna
+async function approve(click) {
+  await app.evaluate(({ shell }) => { globalThis.opened = ''; shell.openExternal = async url => { globalThis.opened = url } })
+  await click()
+  const url = await until('The app did not open the browser', () => app.evaluate(() => globalThis.opened))
+  const first = !anna
+  anna ||= await browserFor('anna')
+  await anna.goto(url)
+  if (first) await signIn(anna)
+  await anna.getByRole('button', { name: 'Connect this account' }).click()
+  await anna.getByText(/^Connected\b/).waitFor()
+}
+
+/** Start a Team: sign in to the company server, put the project there, invite Ben. */
+async function startTeam() {
+  await tid('team-start').click()
+  await page.getByLabel('Server address').fill(company.server)
+  await approve(() => page.getByRole('button', { name: 'Sign in with browser' }).click())
+  await page.getByRole('button', { name: 'Start Team' }).click()
+  const wizard = page.getByRole('region', { name: 'Set up the Team' })
+  await wizard.getByRole('checkbox', { name: /ben/i }).click({ timeout: 60_000 })
+  await shot('team-people')
+  await wizard.getByRole('button', { name: 'Continue' }).click()
+  await wizard.getByRole('button', { name: 'Turn the Team on' }).click()
+  await wizard.waitFor({ state: 'detached', timeout: 60_000 })
+  const { connections } = await api('GET', '/api/desktop-connections')
+  online.server = connections.find(item => item.kind !== 'ssh' && item.server === company.server).id
+  const { binding } = await api('GET', `/api/crew-sync/${computer.project}`)
+  online.team = binding.peer_project_id
+  await shot('team-on')
+  log('[setup] the Team is on')
+}
+
 async function connectMachine() {
-  const tid = id => page.getByTestId(id).filter({ visible: true }).first()
   await tid('sidebar-new-project').click()
   await tid('new-project-location').click()
   await page.getByRole('menuitem', { name: /Connect SSH machine/ }).click()
@@ -84,6 +138,9 @@ async function connectMachine() {
   await done.or(failed).first().waitFor({ timeout: 240_000 })
   await shot('machine-set-up')
   if (await failed.isVisible()) throw new Error('The machine could not be set up; see screenshots/machine-set-up.png')
+  const server = page.getByTestId('ssh-server-step')
+  await approve(() => server.getByRole('button', { name: /^(Link|Sign in)$/ }).click())
+  await server.getByText(/^Linked to/).waitFor()
   await done.first().click()
   const { connections } = await api('GET', '/api/desktop-connections')
   const found = connections.find(item => item.kind === 'ssh')
@@ -93,9 +150,10 @@ async function connectMachine() {
   log(`[setup] machine connected as ${found.name}`)
 }
 
+let app
 async function start() {
   fs.mkdirSync(path.join(userData, 'workspace-docs'), { recursive: true })
-  const app = await _electron.launch({
+  app = await _electron.launch({
     executablePath: exe, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'], timeout: 120_000,
     env: {
       ...process.env, RUNLOOP_USER_DATA_DIR: userData, RUNLOOP_DOCS_DIR: path.join(userData, 'workspace-docs'), CLI_UPDATE_ENABLED: 'false',
@@ -111,12 +169,10 @@ async function start() {
   await page.getByRole('button', { name: 'Next' }).click()
   await page.getByRole('button', { name: 'Continue to Home' }).click()
   await shot('app-started')
-  return app
 }
 
 async function setUp() {
-  await connectMachine()
-  for (const place of places) await addAccount(place)
+  await addAccount(computer)
   const project = await api('POST', '/api/agent-profiles/work/projects', {
     name: PROJECT, purpose: '', root_path: computer.folder,
     llm_config: { schema_version: 2, mode: 'explicit', builder_llm: { provider: 'pi-cli', connection_id: computer.account, model_id: MODEL_ID } },
@@ -130,6 +186,22 @@ async function setUp() {
   await page.getByTestId('new-project-send').filter({ visible: true }).first().click()
   await page.getByTestId('agent-new').filter({ visible: true }).first().waitFor()
   await shot('first-chat')
+  await startTeam()
+  await connectMachine()
+  await addAccount(machine)
+  await addAccount(online)
+  await page.locator(`[data-testid="sidebar-project"][data-id="${project.id}"]`).first().click()
+}
+
+/** The online project's folder is the server's choice, so its file is made when its first chat is. */
+async function prepareOnline(conversationKey) {
+  if (online.folder) return
+  const id = conversationKey.split(':chat:')[0]
+  log(`[setup] online project ${id}; ${JSON.stringify(await online.api('GET', '/api/agent-profiles/work/projects'))}`)
+  log(online.run('cd ~/app/docs && find . -maxdepth 6 -not -path "*/node_modules*" | head -120'))
+  online.folder = path.dirname(online.run(`grep -rl --include=product.json "${id}" ~/app/docs | head -1`).trim())
+  log(`[setup] online folder ${online.folder}`)
+  online.run(`echo "This file is only here." > ${online.folder}/only-on-online.txt`)
 }
 
 /** The chat's model on the machine, whose folder became a project there when its first chat started. */
@@ -148,6 +220,10 @@ function saveLogs() {
       fs.mkdirSync(path.join(out, 'machine-logs'), { recursive: true })
       fs.writeFileSync(path.join(out, 'machine-logs', `${name}.log`), text)
     } catch { /* that service has no log */ }
+    try {
+      fs.mkdirSync(path.join(out, 'server-logs'), { recursive: true })
+      fs.writeFileSync(path.join(out, 'server-logs', `${name}.log`), online.run(`tail -c 2000000 ~/app/logs/${name}.log`))
+    } catch { /* that service has no log */ }
   }
 }
 
@@ -163,18 +239,18 @@ function summarize() {
   return failed.length === 0
 }
 
-let app
 try {
-  app = await start()
+  await start()
   await setUp()
   record('both', 'The app starts and the machine connects', 'pass')
 } catch (error) {
   await shot('FAILED-setup')
+  await anna?.screenshot({ path: path.join(out, 'screenshots', 'FAILED-setup-browser.png') }).catch(() => {})
   log(String(error?.stack || error))
   record('both', 'The app starts and the machine connects', 'fail', firstLine(error))
 }
 if (results[0].state === 'pass') {
-  const context = { page, places, shot, log, projectId: computer.project, machineName: machine.name, useTestAI }
+  const context = { page, places, shot, log, projectId: computer.project, useTestAI, prepareOnline }
   for (const [index, check] of checks.entries()) {
     for (const place of places) {
       const name = `${String(index + 1).padStart(2, '0')}-${place.id}`
@@ -194,6 +270,7 @@ if (results[0].state === 'pass') {
   }
 }
 saveLogs()
+await chrome?.close().catch(() => {})
 await Promise.race([app?.close().catch(() => {}), new Promise(resolve => setTimeout(resolve, 15_000))])
 ai.server.close()
 process.exit(summarize() ? 0 : 1)
