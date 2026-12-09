@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ExternalLink } from 'lucide-react'
 import type { CrewPanelRow, ProjectTask } from './useCrewPanel'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
@@ -47,34 +47,57 @@ const toneBox: Record<Tone, string> = {
 }
 const toneDot: Record<Tone, string> = { ok: 'bg-emerald-500 animate-pulse', warn: 'bg-amber-500', bad: 'bg-red-500', idle: 'bg-muted-foreground' }
 
-export function AutopilotStatus({ row, sources, wide = false, onResume }: { row: CrewPanelRow; sources: ConditionTrigger[]; wide?: boolean; onResume?: () => void }) {
-  const open = row.open_count || 0
+/** Whether automation is working, in words: the tone, a one-word state and what is wrong or waiting. */
+export function autopilotState(row: CrewPanelRow, sources: ConditionTrigger[]): { tone: Tone; main: string; sub: string } {
   const needs = row.needs_you_count || 0
   const stuck = (row.tasks || []).filter(t => !t.done && t.chase === 'stuck')
   const broken = sources.filter(failing)
-  const working = workingNow(row).length
-  const doneDay = row.done_day || 0
   const mode = row.tasks_mode || 'auto'
-  let tone: Tone = 'ok', main = 'Running', sub = ''
-  if (mode === 'off') { tone = 'idle'; main = 'Off'; sub = 'A plain list: no agent hands work out or chases it' }
-  else if (row.paused) { tone = 'idle'; main = 'Paused'; sub = `${row.lead || 'The lead'} hands nothing out until you resume` }
-  else if (broken.length || stuck.length) {
-    tone = 'bad'; main = 'Needs a fix'
-    sub = [broken.length ? `${broken.length === 1 ? `Watcher "${broken[0].name}" is` : `${broken.length} Watchers are`} failing` : '', stuck.length ? `${stuck.length} task${stuck.length === 1 ? '' : 's'} stuck` : ''].filter(Boolean).join(' · ')
-  } else if (needs) { tone = 'warn'; sub = `${needs} need${needs === 1 ? 's' : ''} you` }
-  const counts = [`${doneDay} done in 24h`, working ? `${working} being worked on` : '', `${open} open`].filter(Boolean).join(' · ')
-  // Full screen keeps the numbers inside the status card, not a row of boxes (owner, 9 Dec).
-  const stats: [number, string, string][] = [[doneDay, 'done in 24h', ''], [working, 'being worked on', ''], [needs, 'need you', needs ? 'text-amber-600 dark:text-amber-400' : ''], [open, 'open', '']]
+  if (mode === 'off') return { tone: 'idle', main: 'Off', sub: 'A plain list: no agent hands work out or chases it' }
+  if (row.paused) return { tone: 'idle', main: 'Paused', sub: `${row.lead || 'The lead'} hands nothing out until you resume` }
+  if (broken.length || stuck.length) return {
+    tone: 'bad', main: 'Needs a fix',
+    sub: [broken.length ? `${broken.length === 1 ? `Watcher "${broken[0].name}" is` : `${broken.length} Watchers are`} failing` : '', stuck.length ? `${stuck.length === 1 ? `"${stuck[0].title}" is` : `${stuck.length} tasks are`} stuck` : ''].filter(Boolean).join(' · '),
+  }
+  if (needs) return { tone: 'warn', main: 'Running', sub: `${needs} need${needs === 1 ? 's' : ''} you` }
+  return { tone: 'ok', main: 'Running', sub: '' }
+}
+
+function autopilotCounts(row: CrewPanelRow): string {
+  const working = workingNow(row).length
+  return [`${row.done_day || 0} done in 24h`, working ? `${working} being worked on` : '', `${row.open_count || 0} open`].filter(Boolean).join(' · ')
+}
+
+const toneText: Record<Tone, string> = { ok: 'text-emerald-700 dark:text-emerald-300', warn: 'text-amber-700 dark:text-amber-300', bad: 'text-red-700 dark:text-red-300', idle: 'text-muted-foreground' }
+
+/** Side pane: the status card under the controls. */
+export function AutopilotStatus({ row, sources, onResume }: { row: CrewPanelRow; sources: ConditionTrigger[]; onResume?: () => void }) {
+  const { tone, main, sub } = autopilotState(row, sources)
   return <div role="status" className={`flex items-center gap-2.5 rounded-lg border px-2.5 py-2 ${toneBox[tone]}`}>
     <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${toneDot[tone]}`}/>
     <span className="min-w-0 flex-1">
       <span className="block text-[12px] font-semibold text-foreground">Autopilot · {main}</span>
-      <span className="block truncate text-[10.5px] text-muted-foreground">{wide ? sub : `${sub ? `${sub} · ` : ''}${counts}`}</span>
+      <span className="block truncate text-[10.5px] text-muted-foreground">{`${sub ? `${sub} · ` : ''}${autopilotCounts(row)}`}</span>
     </span>
-    {wide && <span className="hidden shrink-0 items-center gap-5 pr-1 sm:flex">{stats.map(([n, l, c]) => <span key={l} className="text-right">
-      <span className={`block text-base font-semibold leading-tight ${c || 'text-foreground'}`}>{n}</span><span className="block text-[10px] text-muted-foreground">{l}</span>
-    </span>)}</span>}
-    {row.paused && mode !== 'off' && onResume && <button type="button" onClick={onResume} className={`shrink-0 rounded-md border border-transparent bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 ${ring}`}>Resume</button>}
+    {row.paused && (row.tasks_mode || 'auto') !== 'off' && onResume && <button type="button" onClick={onResume} className={`shrink-0 rounded-md border border-transparent bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 ${ring}`}>Resume</button>}
+  </div>
+}
+
+/** Full screen: the state as a pill next to the page title, so it stays in sight while scrolling (owner, 9 Dec). */
+export function AutopilotStatusPill({ row, sources }: { row: CrewPanelRow; sources: ConditionTrigger[] }) {
+  const { tone, main, sub } = autopilotState(row, sources)
+  return <span role="status" title={sub || undefined} className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-px text-[11px] font-medium ${toneBox[tone]} ${toneText[tone]}`}>
+    <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${toneDot[tone]}`}/>{main}
+  </span>
+}
+
+/** Full screen: one line under the header saying what is wrong or waiting, the counts, and room for the old-tasks toggle. */
+export function AutopilotStrip({ row, sources, children }: { row: CrewPanelRow; sources: ConditionTrigger[]; children?: ReactNode }) {
+  const { tone, sub } = autopilotState(row, sources)
+  return <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-1 pb-2 text-[11px]">
+    {sub ? <span className={`min-w-0 truncate font-medium ${toneText[tone]}`}>{sub}</span> : null}
+    <span className="min-w-0 truncate text-muted-foreground">{autopilotCounts(row)}</span>
+    {children ? <span className="ml-auto shrink-0">{children}</span> : null}
   </div>
 }
 
@@ -152,27 +175,33 @@ export function AutopilotSources({ sources, onOpen }: { sources: ConditionTrigge
   </section>
 }
 
-/** Kanban: one column per step; the last column shows the latest finished tasks. */
+/** Kanban: one column per step; the last column shows the latest finished tasks.
+ *  Needs-you cards only carry a marker: the question itself is in Needs you above (owner, 9 Dec). */
 export function TaskBoard({ row, onOpenTask }: { row: CrewPanelRow; onOpenTask: (id: string) => void }) {
   const steps = row.steps || []
   const tasks = row.tasks || []
   const last = steps[steps.length - 1]
   return <div className="flex gap-2 overflow-x-auto pb-1">
     {steps.map(step => {
-      const items = tasks.filter(t => step === last ? t.done && !t.dismissed : !t.done && (t.step || steps[0]) === step).sort((a, b) => (b.needs_you ? 1 : 0) - (a.needs_you ? 1 : 0) || b.at - a.at)
-      return <section key={step} aria-label={step} className="flex min-w-56 flex-1 flex-col rounded-lg border border-border bg-muted/30 p-1.5">
-        <p className="flex items-center gap-1.5 px-1 pb-1 text-[11px] font-semibold text-foreground">{step}<span className="font-normal text-muted-foreground">{items.length}</span></p>
+      const finished = step === last
+      const items = tasks.filter(t => finished ? t.done && !t.dismissed : !t.done && (t.step || steps[0]) === step).sort((a, b) => (b.needs_you ? 1 : 0) - (a.needs_you ? 1 : 0) || b.at - a.at)
+      // The done column counts every closed task, as the Tasks heading does; the board lists the latest ones.
+      const count = finished ? row.done_count || items.length : items.length
+      const shown = items.slice(0, finished ? 8 : 30)
+      return <section key={step} aria-label={step} className={`flex flex-col rounded-lg border border-border p-1.5 ${finished ? 'w-52 shrink-0 bg-transparent' : 'min-w-56 flex-1 bg-muted/30'}`}>
+        <p className="flex items-center gap-1.5 px-1 pb-1 text-[11px] font-semibold text-foreground">{step}<span className="font-normal text-muted-foreground">{count}</span></p>
         {!items.length ? <p className="px-1 py-2 text-center text-[10.5px] text-muted-foreground">Nothing here</p> : null}
-        <div className="space-y-1">{items.slice(0, 30).map(task => <button key={task.id} type="button" onClick={() => task.id && onOpenTask(task.id)}
-          className={`block w-full rounded-md border bg-background px-2 py-1.5 text-left hover:border-foreground/30 ${task.needs_you ? 'border-amber-500/50' : 'border-border'} ${ring}`}>
-          <span className="line-clamp-2 text-[11.5px] text-foreground">{task.title}</span>
-          <span className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
-            {task.needs_you ? <span className="truncate font-medium text-amber-600 dark:text-amber-400">{task.needs_you}</span>
+        <div className="space-y-1">{shown.map(task => <button key={task.id} type="button" onClick={() => task.id && onOpenTask(task.id)}
+          className={`block w-full rounded-md border bg-background text-left hover:border-foreground/30 ${finished ? 'border-transparent px-1.5 py-1' : 'px-2 py-1.5'} ${task.needs_you ? 'border-l-2 border-l-amber-500 border-y-border border-r-border' : finished ? '' : 'border-border'} ${ring}`}>
+          <span className={`line-clamp-2 ${finished ? 'text-[11px] text-muted-foreground' : 'text-[11.5px] text-foreground'}`}>{task.title}</span>
+          {!finished && <span className="mt-0.5 flex items-center gap-1 text-[10px] text-muted-foreground">
+            {task.needs_you ? <span className="shrink-0 rounded bg-amber-500/15 px-1 font-medium text-amber-700 dark:text-amber-300">needs you</span>
               : <><CodingCliIcon provider={task.assignee_cli} className="inline-flex h-3 w-3 shrink-0 items-center"/><span className="truncate">{task.yours ? 'you' : task.assignee || 'not handed out'}</span></>}
-            {task.chase === 'stuck' && !task.done ? <span className="shrink-0 font-medium text-red-600 dark:text-red-400">stuck</span> : null}
-            <span className="ml-auto shrink-0">{formatRelativeSeconds(task.at)}</span>
-          </span>
+            {task.chase === 'stuck' ? <span className="shrink-0 font-medium text-red-600 dark:text-red-400">stuck</span> : null}
+            <span className="ml-auto shrink-0" title="Last update">{formatRelativeSeconds(task.at)}</span>
+          </span>}
         </button>)}</div>
+        {count > shown.length ? <p className="px-1 pt-1 text-[10px] text-muted-foreground">{count - shown.length} older not shown</p> : null}
       </section>
     })}
   </div>

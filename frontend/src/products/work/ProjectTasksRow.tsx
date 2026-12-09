@@ -5,7 +5,7 @@ import type { CrewPanelRow, ProjectTask, ProjectTaskGroup, ProjectTaskMove, Proj
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { formatRelativeSeconds } from '../../utils/relativeTime'
 import { GoalCards, GoalPage } from './ProjectGoals'
-import { AutopilotResults, AutopilotSources, AutopilotStatus, AutopilotWorking, TaskBoard, useAutopilotSources } from './AutopilotView'
+import { AutopilotResults, AutopilotSources, AutopilotStatus, AutopilotStrip, AutopilotWorking, TaskBoard, useAutopilotSources } from './AutopilotView'
 import { TID } from '../../testids'
 import api from '../../services/api'
 import { useChatStore } from '../../stores/useChatStore'
@@ -98,21 +98,61 @@ function dueLabel(due: string): string {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
-// One task in two lines, full width: the title, then who has it (with their
-// CLI logo) or what you need to do, the checklist, due date and counts.
-function TaskLine({ task, onOpen, onAgent, onDismiss, answers = false }: { task: ProjectTask; onOpen: () => void; onAgent?: Draft; onDismiss?: (task: ProjectTask) => void; answers?: boolean }) {
+const primary = `${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`
+
+function updatesToday(task: ProjectTask): number {
   const day = Date.now() / 1000 - 24 * 3600
-  const fresh = task.activity?.filter(a => a.at >= day).length || 0
+  return task.activity?.filter(a => a.at >= day).length || 0
+}
+
+// A Needs-you task (owner, 9 Dec): what you must answer leads, the task title sits
+// under it, and one row of answers; Dismiss shows on hover or keyboard focus.
+// At full width the answers sit on the right so each task stays two lines.
+function NeedsLine({ task, onOpen, onAgent, onDismiss, wide }: { task: ProjectTask; onOpen: () => void; onAgent?: Draft; onDismiss?: (task: ProjectTask) => void; wide?: boolean }) {
+  const fresh = updatesToday(task)
   const checks = task.checklist || []
   const ticked = checks.filter(c => c.done).length
-  // Every Needs-you task has Dismiss (owner, 6 Dec), so the buttons always show.
-  const quick = answers && onAgent && task.needs_you
+  const actions = onAgent ? <div className={`flex shrink-0 flex-wrap items-center gap-1 ${wide ? 'pt-1' : 'px-1.5 pb-1'}`}>
+    {task.yours && <button type="button" onClick={() => onAgent(projectTaskMessage('done', task))} className={primary}>Done</button>}
+    {task.proposed && !task.held && <button type="button" onClick={() => onAgent(projectTaskMessage('approve', task))} className={primary}>Approve</button>}
+    {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent(projectTaskAnswer(task, choice))} className={i === 0 && !task.proposed && !task.yours ? primary : button}>{choice}</button>)}
+    <button type="button" onClick={() => onAgent(projectTaskMessage('reply', task))} className={button}>Reply…</button>
+    {onDismiss && <button type="button" onClick={() => onDismiss(task)} title="Close it as not needed"
+      className={`rounded px-1 text-[10.5px] text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 ${ring}`}>Dismiss</button>}
+  </div> : null
+  return <div data-testid={TID.PROJECT_TASK} data-id={task.id} className={`group rounded-md hover:bg-background/40 ${wide ? 'flex items-start gap-3 px-1' : ''}`}>
+    <div className="min-w-0 flex-1">
+      <button type="button" onClick={onOpen} className={`block w-full rounded-md px-1.5 py-1 text-left ${ring}`}>
+        <span className="flex items-start gap-1.5">
+          {task.pinned && <Pin aria-label="Pinned" className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground"/>}
+          <span className="line-clamp-2 min-w-0 flex-1 text-[11.5px] font-medium leading-snug text-foreground">{task.needs_you}</span>
+          <span className="shrink-0 pt-px text-[10px] text-muted-foreground" title="Last update">{formatRelativeSeconds(task.at)}</span>
+        </span>
+        <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
+          <span className="min-w-0 truncate">{task.title}</span>
+          {checks.length ? <span className="shrink-0" title="Checklist done">☑ {ticked}/{checks.length}</span> : null}
+          {fresh ? <span className="shrink-0 text-sky-600 dark:text-sky-400" title="Updates in the last 24 hours">{fresh} update{fresh === 1 ? '' : 's'} today</span> : null}
+        </span>
+      </button>
+      {task.draft ? <p className="mx-1.5 mb-1 line-clamp-4 whitespace-pre-line rounded-r-md border-l-2 border-border bg-muted/50 px-2 py-1 text-[11px] text-foreground">{task.draft}</p> : null}
+    </div>
+    {actions}
+  </div>
+}
+
+// One task in two lines, full width: the title, then who has it (with their
+// CLI logo) or what you need to do, the checklist, due date and counts.
+function TaskLine({ task, onOpen, onAgent, onDismiss, answers = false, wide = false }: { task: ProjectTask; onOpen: () => void; onAgent?: Draft; onDismiss?: (task: ProjectTask) => void; answers?: boolean; wide?: boolean }) {
+  if (answers && task.needs_you) return <NeedsLine task={task} onOpen={onOpen} onAgent={onAgent} onDismiss={onDismiss} wide={wide}/>
+  const fresh = updatesToday(task)
+  const checks = task.checklist || []
+  const ticked = checks.filter(c => c.done).length
   return <div data-testid={TID.PROJECT_TASK} data-id={task.id} className="rounded-md hover:bg-background/40">
     <button type="button" onClick={onOpen} className={`block w-full rounded-md px-1.5 py-1 text-left ${ring}`}>
       <span className="flex items-start gap-1.5 text-[11.5px]">
         {task.pinned && <Pin aria-label="Pinned" className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground"/>}
         <span className="line-clamp-2 min-w-0 flex-1 leading-snug text-foreground">{task.title}</span>
-        <span className="shrink-0 pt-px text-[10px] text-muted-foreground">{formatRelativeSeconds(task.at)}</span>
+        <span className="shrink-0 pt-px text-[10px] text-muted-foreground" title="Last update">{formatRelativeSeconds(task.at)}</span>
       </span>
       <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px]">
         {task.done && task.dismissed ? <span className="text-muted-foreground">✕ Dismissed</span>
@@ -123,19 +163,11 @@ function TaskLine({ task, onOpen, onAgent, onDismiss, answers = false }: { task:
           : !task.done && !task.needs_you && task.from ? <span className="text-muted-foreground">↻ from {task.from}</span> : null}
         {task.due && !task.done ? <span className={`rounded px-1 text-[10px] ${task.overdue ? 'bg-amber-500/15 font-medium text-amber-700 dark:text-amber-300' : 'bg-muted text-muted-foreground'}`} title={`Due ${task.due}`}>{task.overdue ? 'overdue · ' : 'due '}{dueLabel(task.due)}</span> : null}
         {task.quiet_days ? <span className="rounded bg-muted px-1 text-[10px] text-muted-foreground" title="Nobody has updated it for a week or more">No update for {task.quiet_days} days</span> : null}
-        {checks.length ? <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground" title="Checklist done">☑ {ticked}/{checks.length}<span className="h-1 w-6 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-emerald-500" style={{ width: `${Math.round(ticked / checks.length * 100)}%` }}/></span></span> : null}
-        {task.links?.length ? <span className="text-muted-foreground">{task.links.length} linked</span> : null}
-        {fresh ? <span className="text-sky-600 dark:text-sky-400">{fresh} new</span> : null}
+        {checks.length ? <span className="text-[10px] text-muted-foreground" title="Checklist done">☑ {ticked}/{checks.length}</span> : null}
+        {task.links?.length ? <span className="text-muted-foreground">{task.links.length} link{task.links.length === 1 ? '' : 's'}</span> : null}
+        {fresh ? <span className="text-sky-600 dark:text-sky-400" title="Updates in the last 24 hours">{fresh} update{fresh === 1 ? '' : 's'} today</span> : null}
       </span>
     </button>
-    {answers && task.draft && task.needs_you ? <p className="mx-1.5 mb-1 line-clamp-4 whitespace-pre-line rounded-r-md border-l-2 border-border bg-muted/50 px-2 py-1 text-[11px] text-foreground">{task.draft}</p> : null}
-    {quick ? <div className="flex flex-wrap gap-1 px-1.5 pb-1">
-      {task.yours && <button type="button" onClick={() => onAgent!(projectTaskMessage('done', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Done</button>}
-      {task.proposed && !task.held && <button type="button" onClick={() => onAgent!(projectTaskMessage('approve', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Approve</button>}
-      {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent!(projectTaskAnswer(task, choice))} className={i === 0 && !task.proposed && !task.yours ? `${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90` : button}>{choice}</button>)}
-      {onDismiss && <button type="button" onClick={() => onDismiss(task)} className={button} title="Close it as not needed">Dismiss</button>}
-      <button type="button" onClick={() => onAgent!(projectTaskMessage('reply', task))} className={button}>Reply…</button>
-    </div> : null}
   </div>
 }
 
@@ -221,29 +253,28 @@ export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenT
   // Old tasks (owner, 2 Dec): a week without an update; settle each with one click.
   const old = rest.filter(t => t.quiet_days)
   const [showOld, setShowOld] = useState(false)
-  const line = (task: ProjectTask, answers = false) => <TaskLine key={task.id} task={task} onAgent={onAgent} onDismiss={onDismiss} answers={answers} onOpen={() => task.id && onOpenTask(task.id)}/>
+  const line = (task: ProjectTask, answers = false) => <TaskLine key={task.id} task={task} onAgent={onAgent} onDismiss={onDismiss} answers={answers} wide={wide} onOpen={() => task.id && onOpenTask(task.id)}/>
   const sections = [...groups.map(g => ({ name: g.name, note: g.note })), { name: 'Other', note: '' }]
     .map(g => ({ ...g, tasks: rest.filter(t => (t.group || 'Other') === g.name), all: all.filter(t => (t.group || 'Other') === g.name) }))
     .filter(g => g.tasks.length)
   const resume = onAgent ? () => onAgent(projectLeadMessage('resume', row.lead)) : undefined
   const needs = needsYou.length ? <section aria-label="Needs you" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-1">
       <p className="px-1.5 pb-0.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">Needs you <span className="font-normal">{needsYou.length}</span></p>
-      {needsYou.map(task => line(task, true))}
+      <div className={wide ? 'divide-y divide-amber-500/15' : ''}>{needsYou.map(task => line(task, true))}</div>
     </section>
     : row.tasks_mode !== 'off' ? <p className="rounded-lg border border-dashed border-border px-2 py-1.5 text-center text-[11px] text-muted-foreground">✓ Nothing needs you.</p> : null
-  const oldBox = old.length && onAgent ? <section aria-label="Look old" className="rounded-lg border border-border bg-muted/30 p-1">
-      <button type="button" aria-expanded={showOld} onClick={() => setShowOld(value => !value)} className={`flex w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[11px] ${ring}`}>
-        <span className="font-medium text-foreground">{old.length === 1 ? '1 task looks old' : `${old.length} tasks look old`}</span>
-        <span className="min-w-0 flex-1 truncate text-[10.5px] text-muted-foreground">no update for a week · still needed?</span>
-        <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 text-muted-foreground transition-transform ${showOld ? 'rotate-90' : ''}`}/>
-      </button>
-      {showOld && old.map(task => <div key={task.id} className="flex items-center gap-1.5 px-1.5 py-0.5">
-        <button type="button" onClick={() => task.id && onOpenTask(task.id)} className={`min-w-0 flex-1 truncate rounded text-left text-foreground hover:underline ${ring}`}>{task.title}</button>
-        <span className="shrink-0 text-[10px] text-muted-foreground">{task.quiet_days}d</span>
-        <button type="button" onClick={() => onDismiss(task)} className={button}>Dismiss</button>
-        <button type="button" onClick={() => onAgent(projectTaskMessage('keep', task))} className={button}>Still needed</button>
-      </div>)}
-    </section> : null
+  const oldToggle = old.length && onAgent ? <button type="button" aria-expanded={showOld} onClick={() => setShowOld(value => !value)} className={`flex w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[11px] ${ring}`}>
+      <span className="shrink-0 font-medium text-foreground">{old.length === 1 ? '1 task looks old' : `${old.length} tasks look old`}</span>
+      <span className="min-w-0 flex-1 truncate text-[10.5px] text-muted-foreground">no update for a week · still needed?</span>
+      <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 text-muted-foreground transition-transform ${showOld ? 'rotate-90' : ''}`}/>
+    </button> : null
+  const oldList = showOld && onAgent ? old.map(task => <div key={task.id} className="flex items-center gap-1.5 px-1.5 py-0.5">
+      <button type="button" onClick={() => task.id && onOpenTask(task.id)} className={`min-w-0 flex-1 truncate rounded text-left text-foreground hover:underline ${ring}`}>{task.title}</button>
+      <span className="shrink-0 text-[10px] text-muted-foreground">{task.quiet_days}d</span>
+      <button type="button" onClick={() => onDismiss(task)} className={button}>Dismiss</button>
+      <button type="button" onClick={() => onAgent(projectTaskMessage('keep', task))} className={button}>Still needed</button>
+    </div>) : null
+  const oldBox = oldToggle ? <section aria-label="Look old" className="rounded-lg border border-border bg-muted/30 p-1">{oldToggle}{oldList}</section> : null
   const list = <>
     <div className={wide && groups.length ? 'gap-x-4 gap-y-2 lg:grid lg:grid-cols-2' : ''}>
     {sections.map(g => {
@@ -291,10 +322,15 @@ export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenT
   const focus = row.focus ? <p className="rounded-md bg-muted/60 px-2 py-1 text-[11.5px] text-foreground">{row.focus}</p> : null
   // Full screen (owner, 9 Dec): the lead and mode sit in the page header; status, what needs you, the board, then
   // results beside goals, work in progress and sources.
+  // Full screen (owner, 9 Dec): the state sits in the page header; one line says what is wrong or waiting
+  // (old tasks fold into it), then Needs you, the board, and results beside goals, work in progress and sources.
   if (wide) return <div className="space-y-4 text-[11.5px]">
-    <AutopilotStatus row={row} sources={sources} wide onResume={resume}/>
+    <div>
+      <AutopilotStrip row={row} sources={sources}>{old.length && onAgent ? <span className="block w-72">{oldToggle}</span> : null}</AutopilotStrip>
+      {oldList ? <section aria-label="Look old" className="mt-1 rounded-lg border border-border bg-muted/30 p-1">{oldList}</section> : null}
+    </div>
     {focus}
-    {needsYou.length || old.length ? <div className="grid gap-3 lg:grid-cols-2">{needsYou.length ? needs : null}{oldBox}</div> : null}
+    {needsYou.length ? needs : null}
     {allTasks}
     <div className="grid gap-6 border-t border-border pt-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <div className="min-w-0"><AutopilotResults row={row} projectId={projectId} wide onOpenTask={onOpenTask}/></div>
@@ -317,7 +353,7 @@ const modes = [{ id: 'off', label: 'Off', title: 'A plain list: nobody hands wor
 
 // Organise vs drive (owner, 27 Nov): whether an agent runs the list is one
 // switch; the Autopilot status line under it says how it is going.
-export function AutopilotControls({ row, onAgent, onOpenWide }: { row: CrewPanelRow; onAgent?: Draft; onOpenWide?: () => void }) {
+export function AutopilotControls({ row, onAgent, onOpenWide, header = false }: { row: CrewPanelRow; onAgent?: Draft; onOpenWide?: () => void; header?: boolean }) {
   const mode = row.tasks_mode || 'auto'
   return <div className="flex items-center gap-2 px-1 text-[10.5px] text-muted-foreground">
     <span className="min-w-0 flex-1 truncate">{row.lead ? <>Lead: <b className="font-medium text-foreground">{row.lead}</b></> : 'No lead yet'}</span>
@@ -325,6 +361,8 @@ export function AutopilotControls({ row, onAgent, onOpenWide }: { row: CrewPanel
       {modes.map(m => <button key={m.id} type="button" role="radio" aria-checked={mode === m.id} title={m.title} onClick={() => mode !== m.id && onAgent(projectLeadMessage(m.id, row.lead))}
         className={`border-border px-2 py-0.5 text-[10.5px] [&:not(:first-child)]:border-l ${mode === m.id ? 'bg-foreground text-background' : 'hover:bg-background/40'} ${ring}`}>{m.label}</button>)}
     </span> : <span className="shrink-0">{modes.find(m => m.id === mode)?.label}</span>}
+    {/* In the page header, a paused lead gets its Resume button here (owner, 9 Dec). */}
+    {header && onAgent && row.paused && mode !== 'off' ? <button type="button" onClick={() => onAgent(projectLeadMessage('resume', row.lead))} className={primary}>Resume</button> : null}
     {onAgent && <LeadMenu row={row} onAgent={onAgent}/>}
     {onOpenWide && <button type="button" onClick={onOpenWide} aria-label="Open Autopilot wide" title="Open wide"
       className={`flex h-4 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background/40 hover:text-foreground ${ring}`}><Maximize2 aria-hidden="true" className="h-3 w-3"/></button>}
