@@ -1,6 +1,6 @@
 import { GripVertical, Users } from 'lucide-react'
 import { useEffect, useState, type ComponentProps } from 'react'
-import { describeAgentShare, type AgentTeamShare } from '../chat/AgentInTeamMark'
+import { AgentInTeamMark, describeAgentShare, type AgentTeamShare } from '../chat/AgentInTeamMark'
 import { AgentMark, AgentPlaceMark, AgentSetupMark, enabledAgentAutomations, shortAgo } from '../chat/AgentIcon'
 import { CodingCliIcon, codingCliName } from '../chat/CodingCliIcon'
 import type { AgentMenuState } from '../chat/agentMenuState'
@@ -79,8 +79,9 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
   onClick: () => void
 }) {
   const ago = shortAgo(lastAt)
-  // A calm row (owner, 7 Dec, updated 8 Dec): rows stay calm at rest, while schedule clock, coding CLI icon and
-  // last-active age reveal inline on hover/focus alongside the full row tooltip. Team sharing stays in the tooltip only.
+  // A calm row (owner, 7 Dec, updated 8–9 Dec): rows stay calm at rest, while Team sharing mark (except during live
+  // pairing so there is at most one people icon), schedule clock, coding CLI icon and last-active age reveal inline on
+  // hover/focus alongside the full row tooltip.
   const share = inTeam ? describeAgentShare(inTeam.share ?? (inTeam.on ? { inTeam: true } : undefined)) : null
   const pairLine = person ? (pairJoin === 'offline' ? `${person}’s paired chat (offline)` : pairJoin ? `Paired with ${person}` : `${person}’s chat`) : pairJoin === 'hosting' ? 'Pairing live with teammates' : ''
   const automations = enabledAgentAutomations(setup)
@@ -120,7 +121,8 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, forwa
     {pairJoin === 'offline' && <span title="Pairing: owner offline" className="shrink-0 text-[10px] text-muted-foreground/70">Offline</span>}
     {forwardAt && state !== 'running' && <ForwardCountdown at={forwardAt} parent={workerFor} />}
     {nextPick && !forwardAt && !active && state !== 'running' && <span data-testid="sidebar-next-pick" title="Waiting for you to pick a next step" aria-label="Waiting for you to pick a next step" className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-foreground/80">Pick</span>}
-    {/* Schedule clock, coding program and last-active age reveal inline on hover/focus (owner, 8 Dec); Team mark stays in the tooltip. */}
+    {/* Team sharing mark (skipped while Pairing shows its people icon), schedule clock, coding program and last-active age reveal inline on hover/focus (owner, 8–9 Dec). */}
+    {inTeam && !person && pairJoin !== 'hosting' && <AgentInTeamMark on={inTeam.on} share={inTeam.share} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />}
     <AgentSetupMark setup={setup ? { ...setup, reach: '' } : undefined} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />
     <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
     {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}

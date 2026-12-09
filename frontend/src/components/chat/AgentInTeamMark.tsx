@@ -1,4 +1,4 @@
-import { Lock, MessageSquareLock, UserCheck, UserLock, UserRoundCheck, Users, UsersRound } from 'lucide-react'
+import { FileText, Lock, MessageSquareLock, UserCheck, UserLock, UserRoundCheck, Users, UsersRound } from 'lucide-react'
 
 /** Server-backed Team sharing state for one of the viewer's own agents (display only, never an access gate). */
 export interface AgentTeamShare {
@@ -15,6 +15,7 @@ export interface AgentShareDisplay {
   tone: 'team-visible' | 'team-hidden' | 'chosen' | 'only-me'
   chosen: boolean
   hidden: boolean
+  summaries?: boolean
 }
 
 export function agentTeamShareFromRow(row?: {
@@ -29,14 +30,16 @@ export function agentTeamShareFromRow(row?: {
     inTeam: true,
     audience: row.audience,
     chosenPeople: row.chosen_people?.map(person => person.name).filter(Boolean),
-    chatShare: row.chat_share,
+    // Server omits chat_share (crewChatShareLive = "") when an in-team agent shares its whole chat.
+    chatShare: row.chat_share || 'live',
   }
 }
 
 /** Private is the default (owner, 26 Nov), so only shared agents show a mark or header pill. */
 export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | null {
   if (!share?.inTeam) return null
-  const hidden = share.chatShare === 'agent'
+  const summaries = share.chatShare === 'summaries' || share.chatShare === 'summaries_only'
+  const hidden = share.chatShare === 'agent' || summaries
   const pairWrite = share.chatShare === 'write'
   const knownChat = Boolean(share.chatShare)
   if (share.audience === 'chosen') {
@@ -45,14 +48,15 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
     const who = count ? names.join(', ') : 'nobody selected'
     const shortWho = count === 1 ? names[0] : count > 1 ? `${count} people` : 'Chosen people'
     const compactWho = count === 1 ? names[0] : count > 1 ? `${count} ppl` : 'Chosen'
-    const vis = pairWrite ? 'Chat together' : knownChat ? (hidden ? 'Private chat' : 'Chat readable') : ''
+    const vis = pairWrite ? 'Chat together' : knownChat ? (summaries ? 'Summaries only' : hidden ? 'Private chat' : 'Chat readable') : ''
     return {
       headerLabel: vis ? `${shortWho} · ${vis}` : shortWho,
-      shortLabel: pairWrite ? `${compactWho} · together` : hidden ? `${compactWho} · private` : compactWho,
+      shortLabel: pairWrite ? `${compactWho} · together` : summaries ? `${compactWho} · summaries` : hidden ? `${compactWho} · private` : compactWho,
       tooltip: vis ? `Shared with ${who} · ${vis}` : `Shared with ${who}`,
       tone: 'chosen',
       chosen: true,
       hidden,
+      ...(summaries ? { summaries: true } : {}),
     }
   }
   if (!knownChat) {
@@ -73,6 +77,17 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
       tone: 'team-visible',
       chosen: false,
       hidden: false,
+    }
+  }
+  if (summaries) {
+    return {
+      headerLabel: 'Team · Summaries only',
+      shortLabel: 'Summaries only',
+      tooltip: 'Summaries only: everyone on the Team can ask it and see summaries, not the full chat',
+      tone: 'team-hidden',
+      chosen: false,
+      hidden: true,
+      summaries: true,
     }
   }
   if (hidden) {
@@ -106,10 +121,11 @@ export const onlyMeShare: AgentShareDisplay = {
   hidden: true,
 }
 
-/** Single crisp icon per sharing state: Users (team visible), MessageSquareLock (team hidden),
- * UserCheck (chosen visible), UserLock (chosen hidden). */
+/** Single crisp icon per sharing state: Users (whole chat), FileText (summaries only),
+ * MessageSquareLock (private chat), UserCheck (chosen readable), UserLock (chosen private). */
 export function AgentShareIcon({ info, className = 'h-3.5 w-3.5 shrink-0' }: { info: AgentShareDisplay; className?: string }) {
   if (info.tone === 'only-me') return <Lock aria-hidden="true" className={className} />
+  if (info.summaries) return <FileText aria-hidden="true" className={className} />
   if (info.chosen) {
     return info.hidden
       ? <UserLock aria-hidden="true" className={className} />
@@ -121,14 +137,16 @@ export function AgentShareIcon({ info, className = 'h-3.5 w-3.5 shrink-0' }: { i
 }
 
 /** Only display the server's admitted own-row sharing state; this is not an access gate.
- * Private (Only me) agents stay clean; shared agents (Team, private or not, and Chat together)
- * render a crisp icon (revealed on hover in the Calm left menu, owner 29 Nov; #4889). */
+ * Private (Only me) agents stay clean; shared agents (Whole chat, Summaries only, Private chat,
+ * and Chat together) render a crisp icon revealed on hover in the Calm left menu (#4889, #6638). */
 export function AgentInTeamMark({ on, share, className = 'inline-flex' }: { on?: boolean; share?: AgentTeamShare; className?: string }) {
   const info = describeAgentShare(share ?? (on ? { inTeam: true } : undefined))
   if (!info) return null
-  const icon = info.chosen
-    ? (info.hidden ? <UserLock aria-hidden="true" className="h-3 w-3 shrink-0" /> : <UserRoundCheck aria-hidden="true" className="h-3 w-3 shrink-0" />)
-    : (info.hidden ? <MessageSquareLock aria-hidden="true" className="h-3 w-3 shrink-0" /> : <UsersRound aria-hidden="true" className="h-3 w-3 shrink-0" />)
+  const icon = info.summaries
+    ? <FileText aria-hidden="true" className="h-3 w-3 shrink-0" />
+    : info.chosen
+      ? (info.hidden ? <UserLock aria-hidden="true" className="h-3 w-3 shrink-0" /> : <UserRoundCheck aria-hidden="true" className="h-3 w-3 shrink-0" />)
+      : (info.hidden ? <MessageSquareLock aria-hidden="true" className="h-3 w-3 shrink-0" /> : <UsersRound aria-hidden="true" className="h-3 w-3 shrink-0" />)
   return (
     <span role="img" title={info.tooltip} aria-label={info.tooltip} className={`${className} shrink-0 items-center text-muted-foreground`}>
       {icon}

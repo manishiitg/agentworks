@@ -119,18 +119,30 @@ it('shows sharing marks only on shared agents and leaves private agents clean', 
    ? { inTeam: true, audience: 'whole_team', chatShare: 'agent' }
    : index === 1
    ? { inTeam: true, audience: 'chosen', chosenPeople: ['Ana', 'Sam'], chatShare: 'live' }
+   : index === 2
+   ? { inTeam: true, audience: 'whole_team', chatShare: 'summaries' }
    : { inTeam: true, audience: 'whole_team', chatShare: 'live' },
  }))
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" />))
-  // Only-me agents stay clean in the left menu (owner, 26 Nov); a shared agent's sharing is in its row tooltip, not an
-  // icon on the row (owner, 7 Dec calmer row).
+  // Only-me agents stay clean in the left menu (owner, 26 Nov); shared agents reveal their sharing mark on hover/focus
+  // and include it in the row tooltip (owner, 9 Dec).
+  expect(host.querySelector('[aria-current="page"] [aria-label="Only you"]')).toBeNull()
+  const privateMark = host.querySelector('button[role="listitem"] [aria-label*="Private chat"]')
+  expect(privateMark?.className).toContain('hidden')
+  expect(privateMark?.className).toContain('group-hover:inline-flex')
+  const summariesMark = host.querySelector('button[role="listitem"] [aria-label*="Summaries only"]')
+  expect(summariesMark?.className).toContain('hidden')
+  expect(summariesMark?.className).toContain('group-hover:inline-flex')
+  const chosenMark = host.querySelector('button[role="listitem"] [aria-label="Shared with Ana, Sam · Chat readable"]')
+  expect(chosenMark?.className).toContain('hidden')
+  expect(chosenMark?.className).toContain('group-hover:inline-flex')
   const tips = [...host.querySelectorAll('button[role="listitem"]')].map(row => row.getAttribute('title') || '')
   expect(tips.some(tip => tip.includes('Only you'))).toBe(false)
   expect(tips.some(tip => tip.includes('Private chat'))).toBe(true)
+  expect(tips.some(tip => tip.includes('Summaries only'))).toBe(true)
   expect(tips.some(tip => tip.includes('Shared with Ana, Sam · Chat readable'))).toBe(true)
   expect(tips.some(tip => tip.includes('Team: everyone on the Team can ask it, hand it work and read its chat'))).toBe(true)
-  expect(host.querySelector('button[role="listitem"] [aria-label*="Shared with"]')).toBeNull()
   expect(host.textContent).not.toMatch(/In team unless marked with a lock|All in team/)
  } finally { f.extra = []; await act(async () => root.unmount()) }
 })
