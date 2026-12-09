@@ -68,8 +68,6 @@ type StepBasedWorkflowOrchestrator struct {
 	workshopSubAgentCleanup *workshopSubAgentCleanup
 	codeLayoutVersion       atomic.Int32
 	crewAutomationCodeRoot  string
-	platformStoresDisabled  atomic.Bool
-	relayExecution          atomic.Bool
 	// Base orchestrator for common functionality
 	*orchestrator.BaseOrchestrator
 	// NEW: Store planning conversation for iterative refinement
@@ -564,14 +562,10 @@ func (hcpo *StepBasedWorkflowOrchestrator) GetType() string {
 }
 
 // UseKnowledgebase reports whether the knowledgebase prerequisite is enabled.
-// Relay product policy disables platform stores. For ordinary workflows the
-// knowledgebase is always enabled — the per-preset
-// "enable KB" toggle was removed. Steps read it by default; an explicit
-// knowledgebase_access="none" opts out, while writes still require an explicit
-// contribution contract. This prerequisite no longer acts as a global
-// kill-switch.
+// Every workflow has one — the per-preset "enable KB" toggle was removed. Steps
+// read it by default; an explicit knowledgebase_access="none" opts out.
 func (hcpo *StepBasedWorkflowOrchestrator) UseKnowledgebase() bool {
-	return hcpo.platformStoresEnabled()
+	return true
 }
 
 // KBShape returns the raw stored shape value. Retained for config compatibility;

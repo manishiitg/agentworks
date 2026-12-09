@@ -47,7 +47,7 @@ func TestStepBaselineRolePolicy(t *testing.T) {
 		name, manifest, soul string
 	}{
 		{"no goal", `{}`, ""},
-		{"Relay", `{"kind":"relay"}`, "## Objective\nTransform input."},
+		{"with objective", `{}`, "## Objective\nTransform input."},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			manifest, soul = test.manifest, test.soul

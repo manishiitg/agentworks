@@ -80,7 +80,7 @@ interface ChatTabItem {
   isActive: boolean
   lastAccessedAt: number
   tabId: string
-  /** Parent Goal/Relay for a named Builder chat. */
+  /** Parent Goal for a named Builder chat. */
   preset?: CustomPreset | PredefinedPreset
   activeSession?: ActiveSessionInfo
   hasLocalActivity: boolean

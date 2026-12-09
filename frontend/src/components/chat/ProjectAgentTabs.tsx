@@ -334,7 +334,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const setupOf = (tab: ChatTab) => agentSetupForTab(teamState, tab.metadata?.agentProfileConversationKey, tab.tabId === canonicalTabId, canControl(tab))
   const automationsAsk = team?.asks?.automations
   const agentFace = (tab: ChatTab): ChatTabPillProps['agent'] => {
-    // A Crew's agents only (owner, 4 Nov); Goal and Relay chat tabs keep their status dot.
+    // A Crew's agents only (owner, 4 Nov); Goal chat tabs keep their status dot.
     if (surface !== 'work' || !isAgentTab(tab)) return undefined
     const id = agentId(tab)
     const share = shareOf(tab)

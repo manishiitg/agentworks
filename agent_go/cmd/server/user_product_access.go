@@ -111,7 +111,8 @@ func userProductPolicy(userID, username, email string) (products []string, restr
 // userAllowedWorkflowID.
 func userAllowedProduct(claims *UserClaims, product string) bool {
 	product = productpolicy.Canonical(product)
-	if product == "relays" && !productpolicy.Enabled(product) {
+	// The retired Relays product is never allowed, whatever an old grant says.
+	if product == "relays" {
 		return false
 	}
 	// A local installation excludes products it does not ship. A server's
@@ -279,7 +280,7 @@ func filterWorkflowManifestsForUser(claims *UserClaims, discovered []DiscoveredW
 		}
 		if claims != nil && claims.AccessToken != nil && claims.AccessToken.ProjectKind != "" {
 			t := claims.AccessToken
-			if !t.AllowsWorkflow(workflow.Manifest.ID) || (workflow.Manifest.Kind == "relay") != (t.ProjectKind == "relay") {
+			if !t.AllowsWorkflow(workflow.Manifest.ID) {
 				continue
 			}
 		}

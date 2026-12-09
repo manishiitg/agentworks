@@ -78,7 +78,7 @@ func (q *Resolver) loadExecutable(root string) (ExecutableLayout, bool, error) {
 	if b.Root != root || b.ID == "" || b.ID == "." || b.ID == ".." || strings.ContainsAny(b.ID, "/\\") || (b.Kind != "workflow" && b.Kind != "script" && b.Kind != "relay") {
 		return ExecutableLayout{}, true, fmt.Errorf("invalid Crew executable binding")
 	}
-	// Relay storage is deliberately outside this refactor.
+	// Saved bindings of the retired Relay product stay ignored, never errors.
 	if b.Kind == "relay" {
 		return ExecutableLayout{}, false, nil
 	}

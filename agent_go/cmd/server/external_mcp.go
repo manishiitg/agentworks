@@ -558,8 +558,6 @@ func externalMCPToolIndex(allowed []externalTool) (string, string) {
 			group = "Dashboards"
 		case name == "sessions":
 			group = "Builder"
-		case strings.Contains(name, "relay"):
-			group = "Flows"
 		case strings.Contains(name, "crew"):
 			group = "Projects"
 		case name == "brain" || strings.HasPrefix(name, "brain_"):

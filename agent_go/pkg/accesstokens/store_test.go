@@ -355,24 +355,16 @@ func TestBuilderAccessRequiresExplicitBoundedConsent(t *testing.T) {
 	}
 }
 
-func TestRelayAuthoringConsentDoesNotGrantAgentWorksBuilder(t *testing.T) {
+// The Relay product is retired: its relays:write scope can't be issued, and a
+// stored grant that still carries it keeps only its current permissions.
+func TestRetiredRelayScopeIsRefusedAndStripped(t *testing.T) {
 	now := time.Now()
-	base := Token{Name: "Relay builder", UserID: "owner", Scopes: []string{"relays:write", "workflows:read", "files:read", "runs:execute"}, AllWorkflows: true, ExpiresAt: now.Add(time.Hour)}
-	if err := Validate(base, now); err != nil || !base.RelayBuilderAccess() || base.BuilderAccess() {
-		t.Fatalf("Relay consent: %+v %v", base, err)
+	token := Token{Name: "Old Flow builder", UserID: "owner", Scopes: []string{"relays:write", "workflows:read", "files:read", "runs:execute"}, AllWorkflows: true, ExpiresAt: now.Add(time.Hour)}
+	if Validate(token, now) == nil {
+		t.Fatal("retired relays:write scope was accepted")
 	}
-	for i := range base.Scopes {
-		token := base
-		token.Scopes = append(append([]string(nil), base.Scopes[:i]...), base.Scopes[i+1:]...)
-		if token.RelayBuilderAccess() {
-			t.Fatalf("missing %s still authorized", base.Scopes[i])
-		}
-	}
-	bounded := base
-	bounded.AllWorkflows = false
-	bounded.WorkflowIDs = []string{"relay-one"}
-	if Validate(bounded, now) != nil || !bounded.RelayBuilderAccess() || bounded.AllowsWorkflow("other") {
-		t.Fatal("bounded Relay consent widened")
+	if got := CurrentScopes(token.Scopes); len(got) != 3 || slices.Contains(got, "relays:write") {
+		t.Fatalf("retired scope kept: %v", got)
 	}
 }
 

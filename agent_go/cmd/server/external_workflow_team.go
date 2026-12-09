@@ -35,10 +35,6 @@ func externalWorkflowTeamDefinition(add func(string, string, bool, bool, map[str
 func (api *StreamingAPI) externalWorkflowTeamCall(w http.ResponseWriter, r *http.Request, args map[string]any, workflow DiscoveredWorkflow) {
 	action := externalArg(args, "action")
 	write := action != "get"
-	if workflow.Manifest.Kind == "relay" {
-		externalError(w, 400, "wrong_product", "Goal teams belong to workflows.")
-		return
-	}
 	if action != "update" && args["confirm"] != nil {
 		externalError(w, 400, "invalid_arguments", "confirm applies only to update.")
 		return
@@ -97,7 +93,7 @@ func (api *StreamingAPI) externalWorkflowTeamCall(w http.ResponseWriter, r *http
 		return
 	}
 	current, found, err := ReadWorkflowManifest(ctx, workflow.WorkspacePath)
-	if err != nil || !found || current == nil || current.ID != workflow.Manifest.ID || current.Kind == "relay" {
+	if err != nil || !found || current == nil || current.ID != workflow.Manifest.ID {
 		externalError(w, 404, "workflow_not_found", "Current workflow binding changed.")
 		return
 	}

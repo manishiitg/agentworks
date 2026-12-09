@@ -170,7 +170,7 @@ func (api *StreamingAPI) bindToolExecutionContextForSession(requestCtx context.C
 		switch tool {
 		// A dashboard save is what people open (no drafts, owner 9 Dec 2026), so it needs the Team's publish right
 		// that the old publish step needed.
-		case "create_dashboard", "update_dashboard", "restore_dashboard", "delete_dashboard", "undelete_dashboard", "share_dashboard_with_team", "publish_relay":
+		case "create_dashboard", "update_dashboard", "restore_dashboard", "delete_dashboard", "undelete_dashboard", "share_dashboard_with_team":
 			action = "publish"
 		}
 		if action != "" && strings.HasPrefix(req.SelectedFolder, "Workflow/") {

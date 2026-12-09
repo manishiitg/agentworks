@@ -19,7 +19,7 @@ type workflowSkillsPolicyKey struct{}
 // Native Builder authority is the current account and workflow role. MCP adds
 // its existing connection authoring consent; a website chat has no API token.
 func workflowSkillsAuthoringAllowed(claims *UserClaims, manifest *WorkflowManifest) bool {
-	if claims == nil || manifest == nil || manifest.Kind == "relay" {
+	if claims == nil || manifest == nil {
 		return false
 	}
 	account := userAccessForClaims(claims)

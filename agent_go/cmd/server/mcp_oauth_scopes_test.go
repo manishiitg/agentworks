@@ -21,23 +21,18 @@ func TestMCPOAuthAuthoringDoesNotNeedDeploymentSwitch(t *testing.T) {
 	}
 }
 
-// Where Builder is on, Relay authoring is still offered only to accounts that may edit and have the Relays product.
-func TestMCPOAuthRelayScopeFollowsTheAccount(t *testing.T) {
+// The retired Relay authoring scope is never offered.
+func TestMCPOAuthNeverOffersRetiredRelayScope(t *testing.T) {
 	t.Setenv("AGENTWORKS_MCP_BUILDER_ENABLED", "true")
-	all := slices.Clone(mcpOAuthScopes)
-	got := mcpOAuthScopesFor(&UserClaims{}, all)
-	if !slices.Contains(got, "builder:chat") {
-		t.Errorf("builder:chat must stay where the server enables it: %v", got)
+	if slices.Contains(mcpOAuthScopes, "relays:write") || slices.Contains(mcpOAuthScopesFor(&UserClaims{}, slices.Clone(mcpOAuthScopes)), "relays:write") {
+		t.Fatal("relays:write is still offered")
 	}
-	if userAllowedProduct(&UserClaims{}, "relays") && userAccessForClaims(&UserClaims{}).CanEdit {
-		t.Skip("the zero-value account has Relays here")
-	}
-	if slices.Contains(got, "relays:write") {
-		t.Errorf("an account without the Relays product was offered relays:write: %v", got)
+	if !slices.Contains(mcpOAuthScopesFor(&UserClaims{}, slices.Clone(mcpOAuthScopes)), "builder:chat") {
+		t.Fatal("builder:chat must stay where the server enables it")
 	}
 }
 
-// An administrator who takes the default scopes gets every supported scope the server and account allow (Brain, Builder, Relays,
+// An administrator who takes the default scopes gets every supported scope the server and account allow (Brain, Builder,
 // dashboards, file writes); an ordinary account keeps the default set, and a client that names its scopes gets exactly those.
 func TestAdminDefaultScopesAreEveryScopeTheAccountMayHave(t *testing.T) {
 	t.Setenv("MULTI_USER_MODE", "true")

@@ -149,7 +149,7 @@ function buildDirectoryItems(
       if (row.crew_id && row.crew_id !== thisCrewId) linkedCrewIds.add(row.crew_id)
       continue
     }
-    if (rowKind === 'goal' || rowKind === 'relay' || rowKind === 'crew_agent') continue
+    if (rowKind === 'goal' || rowKind === 'crew_agent') continue
     if (row.hidden === true) continue
 
     const target = (row.target || row.id || '').trim()
@@ -763,7 +763,7 @@ function buildDrilledProjectAgents(
   const seenTargets = new Set<string>()
   for (const row of rows) {
     const rowKind = (row.kind || '').trim()
-    if (rowKind === 'crew' || rowKind === 'goal' || rowKind === 'relay' || rowKind === 'crew_agent') continue
+    if (rowKind === 'crew' || rowKind === 'goal' || rowKind === 'crew_agent') continue
     if (row.hidden === true) continue
     if (!matchIds.has((row.crew_id || '').trim()) && !matchIds.has((row.team_project_id || '').trim())) continue
 

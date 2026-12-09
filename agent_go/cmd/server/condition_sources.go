@@ -48,9 +48,6 @@ func (c *conditionService) productSource(ctx context.Context, owner, profile, pr
 	if profile == "workflow" {
 		profile = "agentworks"
 	}
-	if profile == "relay" {
-		profile = "relays"
-	}
 	var source conditionSource
 	switch profile {
 	case "work":
@@ -70,13 +67,13 @@ func (c *conditionService) productSource(ctx context.Context, owner, profile, pr
 			return productScheduleJob{}, err
 		}
 		source = conditionSource{ProfileID: "work", ProjectID: manifest.ID, Path: binding.Binding.WorkspacePath, Label: manifest.displayTitle()}
-	case "agentworks", "relays":
+	case "agentworks":
 		workflows, err := DiscoverWorkflowManifests(ctx)
 		if err != nil {
 			return productScheduleJob{}, err
 		}
 		for _, w := range filterWorkflowManifestsForUser(&UserClaims{UserID: owner}, workflows) {
-			if w.Manifest == nil || (profile == "relays") != (w.Manifest.Kind == "relay") {
+			if w.Manifest == nil {
 				continue
 			}
 			if w.Manifest.ID != project && w.WorkspacePath != project {
@@ -91,7 +88,7 @@ func (c *conditionService) productSource(ctx context.Context, owner, profile, pr
 			return productScheduleJob{}, errors.New("watcher source is unavailable")
 		}
 	default:
-		return productScheduleJob{}, errors.New("watchers are available in projects, workflows and Flows")
+		return productScheduleJob{}, errors.New("watchers are available in projects and workflows")
 	}
 	return conditionCallerJob(owner, conditionCallerDefinition{Source: source}, productScheduleUserState{}), nil
 }

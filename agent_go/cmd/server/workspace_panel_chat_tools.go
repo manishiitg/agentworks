@@ -21,9 +21,6 @@ import (
 // handlers. The active project is supplied by the server, never by the model.
 func (api *StreamingAPI) registerWorkspacePanelChatTools(reg definitionToolRegistrar, gate *productToolGate, user, session, root, product string) error {
 	names := []string{"settings", "models", "workflow_team", "manage_project", "browser_connections", "manage_messaging"}
-	if product == "relays" {
-		names = []string{"settings", "models", "manage_project", "browser_connections", "manage_messaging", "list_relay_runs"}
-	}
 	if product == "work" {
 		// Browser and model chat tools already exist for Crews.
 		names = []string{"settings", "models", "manage_messaging", "list_crew_snapshots", "compare_crew_snapshot", "undo_crew_reply", "crew_file_limit", "crew_git_status", "crew_git_diff", "crew_git_branch_compare", "crew_git_branch_diff"}
@@ -159,7 +156,7 @@ func (api *StreamingAPI) registerWorkspacePanelChatTools(reg definitionToolRegis
 				clean["crew_id"] = manifest.ID
 			} else {
 				access, manifest := workflowAccessForWorkspacePath(ctx, claims, root)
-				if manifest == nil || (manifest.Kind == "relay") != (product == "relays") || access != WorkflowAccessOwner && access != WorkflowAccessWrite || !userAllowedProduct(claims, product) {
+				if manifest == nil || access != WorkflowAccessOwner && access != WorkflowAccessWrite || !userAllowedProduct(claims, product) {
 					return "", errors.New("Only this project's Builder can change its settings.")
 				}
 				if claims.AccessToken != nil {

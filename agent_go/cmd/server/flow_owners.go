@@ -128,46 +128,9 @@ func withoutID(list []string, id string) []string {
 	return out
 }
 
-// flowOwnerTurnOwner is the main owner of the Flow at workspacePath when callerID is one of its CO-owners, or "": such a
-// caller's Builder turn runs as the main owner for provider accounts and token limits.
-func flowOwnerTurnOwner(ctx context.Context, callerID, workspacePath string) string {
-	root := flowRootOfPath(workspacePath)
-	if root == "" {
-		return ""
-	}
-	manifest, found, err := ReadWorkflowManifest(ctx, root)
-	if err != nil || !found || manifest == nil || manifest.Kind != "relay" {
-		return ""
-	}
-	main := manifest.executionOwner()
-	person := sanitizeUserIDForPath(callerID)
-	if main == "" || sanitizeUserIDForPath(main) == person || !containsID(manifest.effectiveOwners(), callerID) {
-		return ""
-	}
-	return main
-}
-
-// flowRootOfPath is the Flow folder ("Workflow/<name>") a workspace path is in, or "".
-func flowRootOfPath(workspacePath string) string {
-	p := strings.Trim(strings.TrimSpace(workspacePath), "/")
-	parts := strings.Split(p, "/")
-	if len(parts) >= 2 && parts[0] == "Workflow" {
-		return parts[0] + "/" + parts[1]
-	}
-	return ""
-}
-
-// projectAccessKind is the dashboards target kind of a Goal ("workflow") or Flow ("relay").
-func projectAccessKind(manifest *WorkflowManifest) string {
-	if manifest.Kind == "relay" {
-		return "relay"
-	}
-	return "workflow"
-}
-
 // projectAccessState is a Goal's or Flow's People: its owners and who can use it (named people or everyone).
 func (api *StreamingAPI) projectAccessState(ctx context.Context, claims *UserClaims, root string, manifest *WorkflowManifest) (map[string]any, error) {
-	share, err := api.readRunShare(ctx, claims, dashboardTarget{Kind: projectAccessKind(manifest), ID: manifest.ID, Root: root})
+	share, err := api.readRunShare(ctx, claims, dashboardTarget{Kind: "workflow", ID: manifest.ID, Root: root})
 	if err != nil {
 		return nil, err
 	}
@@ -211,7 +174,7 @@ func (api *StreamingAPI) setProjectAccessLists(ctx context.Context, claims *User
 			peopleEmails = append(peopleEmails, email)
 		}
 		// The company-wide choice is its own setting: a people list never turns "everyone" into named people.
-		target := dashboardTarget{Kind: projectAccessKind(manifest), ID: manifest.ID, Root: root}
+		target := dashboardTarget{Kind: "workflow", ID: manifest.ID, Root: root}
 		if current, err := api.readRunShare(ctx, claims, target); err == nil && current.Mode == runShareEveryone {
 			return nil, fmt.Errorf("everyone in the company can already use it; to name people instead, first set the company-wide choice to Can't access with the share tool")
 		}
@@ -242,7 +205,7 @@ func (api *StreamingAPI) setProjectAccessLists(ctx context.Context, claims *User
 		}
 	}
 	if setPeople {
-		if _, err := api.applyRunShare(ctx, claims, dashboardTarget{Kind: projectAccessKind(manifest), ID: manifest.ID, Root: root, Title: manifest.Label}, runSharePeople, peopleEmails, false); err != nil {
+		if _, err := api.applyRunShare(ctx, claims, dashboardTarget{Kind: "workflow", ID: manifest.ID, Root: root, Title: manifest.Label}, runSharePeople, peopleEmails, false); err != nil {
 			return nil, err
 		}
 	}
@@ -289,8 +252,8 @@ func (api *StreamingAPI) handleDashboardOwners(w http.ResponseWriter, r *http.Re
 		externalError(w, http.StatusConflict, "unsupported", crewOwnersServerOnly)
 		return
 	}
-	if target.Kind != "relay" && target.Kind != "workflow" {
-		externalError(w, http.StatusNotFound, "not_found", "Owners are available for projects on the server, Goals and Flows.")
+	if target.Kind != "workflow" {
+		externalError(w, http.StatusNotFound, "not_found", "Owners are available for projects on the server and Goals.")
 		return
 	}
 	level, manifest := workflowAccessForWorkspacePath(r.Context(), claims, target.Root)

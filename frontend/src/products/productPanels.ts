@@ -5,7 +5,7 @@
 // Sections are the tabs inside a panel. ⌘/Ctrl+K lists them too ("Slack",
 // "Models", "Gmail") and opens the panel on that tab; keywords add search words.
 //
-// Workflows and Relays keep their richer registry in
+// Workflows keep their richer registry in
 // components/workflow/workspaceViews.ts (VIEWS); WORKFLOW_PANELS re-exports it.
 import {
   Archive, BookOpen, Brain, BrainCircuit, Database, DollarSign, Files, Fingerprint, KeyRound, LayoutDashboard,
@@ -71,8 +71,6 @@ export const INTEGRATION_SECTIONS: PanelSection[] = [
   ...PROJECT_INTEGRATION_SECTIONS.filter(section => section.value !== 'apps').map(section => ({ id: section.value, label: section.value === 'apps' ? 'Connection overview' : section.value === 'cli' ? 'MCP access' : section.label, keywords: section.value === 'apps' ? `${section.description} Tools & secrets Apps & tools` : section.description })),
   ...projectPluginTabs().map(tab => ({ id: tab.value, label: tab.label, keywords: 'mcp tools' })),
 ]
-/** Integrations sections a Relay offers (its panel shows only these). */
-export const RELAY_INTEGRATION_SECTION_IDS = new Set(['share', 'agentbridge', 'cli', 'slack-account', 'apps', 'gmail', 'slack', 'whatsapp', ...projectPluginTabs().map(tab => tab.value)])
 
 export const WORKFLOW_IDENTITY_SECTIONS: PanelSection[] = [
   { id: 'general', label: 'General', keywords: 'name soul persona identity' },

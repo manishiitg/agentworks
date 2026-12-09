@@ -174,8 +174,6 @@ func (api *StreamingAPI) costsProductVisible(ctx context.Context, c *UserClaims,
 	switch p.Kind {
 	case "workflow":
 		product, scope = "agentworks", "workflows:read"
-	case "relay":
-		product, scope = "relays", "workflows:read"
 	case "crew":
 		product, scope = "work", "crews:read"
 	case "vault":
@@ -349,7 +347,7 @@ func (api *StreamingAPI) queryCosts(ctx context.Context, c *UserClaims, q costsQ
 			switch q.GroupBy {
 			case "product":
 				owner := p.OwnerID
-				if p.Kind == "workflow" || p.Kind == "relay" || p.Kind == "crew" || p.Kind == "brain" {
+				if p.Kind == "workflow" || p.Kind == "crew" || p.Kind == "brain" {
 					owner = ""
 				}
 				key, label = costsKey(p.Kind, p.ID, owner), product.Name

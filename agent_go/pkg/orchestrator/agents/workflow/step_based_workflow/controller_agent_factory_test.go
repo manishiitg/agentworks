@@ -1283,11 +1283,6 @@ func TestSharedKnowledgebaseStepToolsFollowAccess(t *testing.T) {
 			t.Fatalf("%s missing/extra write tool", access)
 		}
 	}
-	hcpo.platformStoresDisabled.Store(true)
-	_, executors := hcpo.prepareCustomTools(&AgentConfigs{KnowledgebaseAccess: KBAccessReadWrite})
-	if len(executors) != 0 {
-		t.Fatal("disabled workflow admitted KB tools")
-	}
 }
 
 // guardCovers reports whether a folder-guard path list reaches target: an entry equal to it or one of its parents.

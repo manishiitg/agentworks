@@ -16,7 +16,6 @@ Supporting AI apps can follow long function calls as MCP Tasks, and show an elic
 |---|---|
 <!-- product:agentworks -->| Workflows | Scripts kept inside a project that run by themselves on a schedule, a webhook or a function call. |
 <!-- /product --><!-- product:crew -->| project | A reusable specialist or shared workspace for requests, knowledge, files and team actions; also coding work. |
-<!-- /product --><!-- product:relays -->| Flows | Repeatable code pipelines with a test, publish and production-run lifecycle. |
 <!-- /product --><!-- product:knowledgebase -->| Brain | Shared knowledge, files and reusable skill packages. |
 <!-- /product --><!-- product:mcp-gateway -->| Vault | Shared MCP integrations, secrets and centrally managed access. |
 <!-- /product --><!-- product:bullpen -->| AgentBridge | Connecting, finding and coordinating your external coding agents. |
@@ -45,15 +44,6 @@ Project combines the former Code and project products. Use it to work privately 
 - **Accounts and costs:** work uses the project's selected model and connected accounts under their current grants. Sharing does not switch accounts automatically. Show whose account will be used and attribute activity to the caller.
 - **Optional laptop access:** project runs on the server, including its files, shell, functions, schedules and background work. Connect your computer once (the project's Local laptop panel, or ask in chat), then choose it and its folders in the project's Local laptop panel. Each folder is Read (list and copy files into project) or Read & write (also write files); running terminal commands is a separate switch, "Run terminal commands", that also needs a Read & write folder. Use `manage_laptop_access` for settings and folder grants, `list_local_files`, `write_local_file`, `copy_local_file_to_project` for files and `execute_local_shell_command` for commands, using their live schemas. Laptop access belongs to the owner’s interactive Builder chat; Run callers and schedules do not inherit it. A disconnected laptop leaves normal server work available. There is no separate Publish copy, sync or copy back to the laptop; server secrets are not sent to laptop commands.
 - **Example:** develop an invoice assistant privately, expose a reconciliation function, then share the same project with the finance team. A workflow can call its published function.
-
-<!-- /product --><!-- product:relays -->### Flows
-
-Use a Flow when a repeatable code workflow should have an explicit release and execution lifecycle.
-
-- **Abilities:** edit source, test drafts, inspect test results, publish immutable versions and execute or inspect production runs; configure the workflow's supported triggers and integrations.
-- **MCP route:** load `relay-builder`; inspect the current source and schemas; edit through admitted source tools, test the draft, then publish with the current revision. A test is not a production publication.
-- **Access:** a Flow has one main owner (its creator) and can have co-owners; owners edit, test and publish it together on one shared draft, and everything runs as the main owner. A publish says whose version it replaced. Share its dashboard so others can use published work in Run mode and inspect runs, results and execution logs. Current connection and project checks still apply.
-- **Example:** validate incoming records and deliver the accepted records to a connected system.
 
 <!-- /product --><!-- product:knowledgebase -->### Brain
 
@@ -97,10 +87,6 @@ Sharing gives people the current Run experience: Ask, published actions and thei
 <!-- product:agentworks --><!-- product:crew -->### Should I use a workflow or the project's chat?
 
 Use a **workflow** for a job with known steps that should run the same way every time, on a schedule or when called. Use the **Project's chat** when the work needs an agent's judgment, files or a conversation. Both live in the same project: the agent can run a workflow when you ask, and a schedule can choose an agent to run on.
-
-<!-- /product --><!-- /product --><!-- product:crew --><!-- product:relays -->### Should I use a project or a Flow?
-
-Use a **Project** when the work needs an agent's judgment, standing instructions, files or conversation. Use a **Flow** for a Python process with simple inline agents or classifiers and a test/publish/run lifecycle. Flows do not call project; use a Goal when the process needs both project and Flow functions.
 
 <!-- /product --><!-- /product --><!-- product:knowledgebase --><!-- product:mcp-gateway -->### Should I put this in Brain or Vault?
 

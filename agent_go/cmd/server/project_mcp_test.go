@@ -58,7 +58,7 @@ func projectMCPCrewFixture(t *testing.T) (triggerLinkEnv, string) {
 
 func TestProjectMCPResourceCannotWiden(t *testing.T) {
 	t.Setenv("PUBLIC_URL", "https://agentworks.example.com")
-	for _, kind := range []string{"work", "workflow", "relay"} {
+	for _, kind := range []string{"work", "workflow"} {
 		for _, access := range []string{"view", "use"} {
 			resource := "https://agentworks.example.com" + projectMCPPrefix + kind + "/selected/" + access
 			if !validMCPResource(resource) {
@@ -75,7 +75,7 @@ func TestProjectMCPResourceCannotWiden(t *testing.T) {
 			if (kind == "work") != token.AllowsCrew("selected") {
 				t.Fatal("wrong Crew bound")
 			}
-			if (kind == "workflow" || kind == "relay") != token.AllowsWorkflow("selected") {
+			if (kind == "workflow") != token.AllowsWorkflow("selected") {
 				t.Fatal("wrong workflow bound")
 			}
 			if token.Allows("crews:run") || token.Allows("runs:execute") {
@@ -90,7 +90,7 @@ func TestProjectMCPResourceCannotWiden(t *testing.T) {
 			}
 		}
 	}
-	for _, resource := range []string{"https://agentworks.example.com" + projectMCPPrefix + "code/selected/view", "https://agentworks.example.com" + projectMCPPrefix + "code/selected/use", "https://evil.example" + projectMCPPrefix + "work/a/use", "https://agentworks.example.com" + projectMCPPrefix + "work/a/build", "https://agentworks.example.com" + projectMCPPrefix + "work/a/use?project=b", "https://agentworks.example.com" + projectMCPPrefix + "work/a/use#x", "https://agentworks.example.com" + projectMCPPrefix + "work/../use", "https://agentworks.example.com" + projectMCPPrefix + "work/%61/use"} {
+	for _, resource := range []string{"https://agentworks.example.com" + projectMCPPrefix + "relay/selected/use", "https://agentworks.example.com" + projectMCPPrefix + "code/selected/view", "https://agentworks.example.com" + projectMCPPrefix + "code/selected/use", "https://evil.example" + projectMCPPrefix + "work/a/use", "https://agentworks.example.com" + projectMCPPrefix + "work/a/build", "https://agentworks.example.com" + projectMCPPrefix + "work/a/use?project=b", "https://agentworks.example.com" + projectMCPPrefix + "work/a/use#x", "https://agentworks.example.com" + projectMCPPrefix + "work/../use", "https://agentworks.example.com" + projectMCPPrefix + "work/%61/use"} {
 		if validMCPResource(resource) {
 			t.Fatal("accepted", resource)
 		}
@@ -104,7 +104,7 @@ func TestProjectMCPCatalogExcludesGlobalAndBuilderTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"work", "workflow", "relay"} {
+	for _, kind := range []string{"work", "workflow"} {
 		for _, mode := range []string{"view", "use"} {
 			a := projectMCPAudience{kind, "selected", mode}
 			token := a.token(accesstokens.Token{Scopes: a.scopes()})
@@ -310,7 +310,7 @@ func TestProjectMCPOAuthDiscoveryPermissionsAndRevocation(t *testing.T) {
 					}
 				}
 				status, listed = call("workflow", map[string]any{"action": "list"})
-				if fixture.kind == "workflow" || fixture.kind == "relay" {
+				if fixture.kind == "workflow" {
 					rows, _ := listed["workflows"].([]any)
 					if status != 200 || len(rows) != 1 {
 						t.Fatal("workflow discovery", status, listed)
@@ -389,7 +389,7 @@ func TestProjectMCPOAuthDiscoveryPermissionsAndRevocation(t *testing.T) {
 					}
 				}
 				manifestFile := fixture.root + "/product.json"
-				if fixture.kind == "workflow" || fixture.kind == "relay" {
+				if fixture.kind == "workflow" {
 					manifestFile = manifestPath(fixture.root)
 				}
 				env.mock.mu.Lock()

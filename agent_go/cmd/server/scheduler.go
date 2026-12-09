@@ -678,10 +678,6 @@ func (s *SchedulerService) Stop() {
 // LoadSchedule registers a schedule for wall-clock evaluation from a ScheduleContext.
 func (s *SchedulerService) LoadSchedule(sctx *ScheduleContext) error {
 	if err := validateExecutableSchedule(context.Background(), sctx); err != nil {
-		if errors.Is(err, errFlowsDisabled) {
-			s.logf(sctx, "[SCHEDULER] %s", err.Error())
-			_ = s.recordScheduleFireDecision(context.Background(), sctx, "failed_to_start", err.Error(), "", time.Now().UTC())
-		}
 		return err
 	}
 
@@ -1317,10 +1313,6 @@ func (s *SchedulerService) triggerSavedSchedule(workspacePath, scheduleID, origi
 		sctx.TriggerSource = "manual"
 	}
 	if err := validateExecutableSchedule(ctx, sctx); err != nil {
-		if errors.Is(err, errFlowsDisabled) {
-			s.logf(sctx, "[SCHEDULER] %s", err.Error())
-			_ = s.recordScheduleFireDecision(ctx, sctx, "failed_to_start", err.Error(), "", time.Now().UTC())
-		}
 		return "", err
 	}
 	sctx.TriggerSource = "manual"

@@ -62,7 +62,6 @@ metadata:
   external-tools:
   - share
   - workspace
-  - relay_owners
   - bots
   - settings
   - integrations

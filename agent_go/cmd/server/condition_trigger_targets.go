@@ -55,9 +55,6 @@ func (c *conditionService) resolveTarget(ctx context.Context, job productSchedul
 var conditionChatIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func (c *conditionService) validateTarget(ctx context.Context, job productScheduleJob, cfg conditiontrigger.Config) error {
-	if job.Profile.ID == "relays" && !productEnabled("relays") {
-		return conditiontrigger.PermanentError{Err: errFlowsDisabled}
-	}
 	if cfg.Target.Kind == "feed" {
 		// The person's own Project activity in this Crew; nothing else is called.
 		if job.WatcherSource == nil || job.Profile.ID != crewProfileID {
@@ -70,10 +67,6 @@ func (c *conditionService) validateTarget(ctx context.Context, job productSchedu
 		case "work":
 			if cfg.Target.Kind != "function" && cfg.Target.Kind != "agent" {
 				return errors.New("Project watchers send to this project's chat or call a published function")
-			}
-		case "relays":
-			if cfg.Target.Kind != "function" {
-				return errors.New("Project and Flow watchers call a published function")
 			}
 		case "agentworks":
 			if cfg.Target.Kind != "route" && cfg.Target.Kind != "trigger" {
@@ -94,9 +87,6 @@ func (c *conditionService) validateTarget(ctx context.Context, job productSchedu
 	if err != nil {
 		return err
 	}
-	if job.WatcherSource != nil && job.Profile.ID == "relays" && (t.Manifest == nil || t.Manifest.Kind != "relay") {
-		return errors.New("a Flow watcher must call a Flow")
-	}
 	switch cfg.Target.Kind {
 	case "function":
 		functions, err := callableFunctions(ctx, t)
@@ -107,8 +97,8 @@ func (c *conditionService) validateTarget(ctx context.Context, job productSchedu
 			return conditiontrigger.PermanentError{Err: fmt.Errorf("target has no published function %q", cfg.Target.Function)}
 		}
 	case "route":
-		if t.Manifest == nil || t.Manifest.Kind == "relay" {
-			return errors.New("route targets must be workflows; call a published Flow function instead")
+		if t.Manifest == nil {
+			return errors.New("route targets must be workflows; call a published function instead")
 		}
 		if _, err := resolveWorkflowInvocationInputs(ctx, t.Path, cfg.Target.InputPreset, cfg.Target.Inputs); err != nil {
 			return err
@@ -147,12 +137,8 @@ func (c *conditionService) dispatchTarget(ctx context.Context, job productSchedu
 			return "", errors.New("watcher function was removed")
 		}
 		args := map[string]interface{}{}
-		if job.WatcherSource != nil && job.Profile.ID == "relays" {
-			args["INPUT"] = ev.Payload
-		} else {
-			for k, v := range ev.Payload {
-				args[k] = v
-			}
+		for k, v := range ev.Payload {
+			args[k] = v
 		}
 		for k, v := range cfg.Target.Arguments {
 			args[k] = v
@@ -162,7 +148,7 @@ func (c *conditionService) dispatchTarget(ctx context.Context, job productSchedu
 				return "", conditiontrigger.PermanentError{Err: fmt.Errorf("function inputs: %s", strings.Join(problems, "; "))}
 			}
 		}
-		if t.Manifest != nil && t.Manifest.Kind != "relay" {
+		if t.Manifest != nil {
 			sched, err := findWorkflowFunctionTrigger(t.Manifest, fn.Name)
 			if err != nil {
 				return "", conditiontrigger.PermanentError{Err: err}

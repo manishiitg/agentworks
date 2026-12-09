@@ -1045,11 +1045,7 @@ func (api *StreamingAPI) dispatchExternalCall(w http.ResponseWriter, r *http.Req
 			externalError(w, 403, "insufficient_scope", "This connection was not granted workflow access.")
 			return
 		}
-		kind := "workflow"
-		if selected.Manifest.Kind == "relay" {
-			kind = "relay"
-		}
-		api.externalMessagingCall(w, r, args, externalMessagingTarget{kind: kind, id: selected.Manifest.ID, label: selected.Manifest.Label, path: selected.WorkspacePath, workflow: selected, manifest: selected.Manifest})
+		api.externalMessagingCall(w, r, args, externalMessagingTarget{kind: "workflow", id: selected.Manifest.ID, label: selected.Manifest.Label, path: selected.WorkspacePath, workflow: selected, manifest: selected.Manifest})
 		return
 	}
 	if tool.Name == "query_database" {
@@ -1062,10 +1058,6 @@ func (api *StreamingAPI) dispatchExternalCall(w http.ResponseWriter, r *http.Req
 	}
 
 	if tool.Name == "manage_schedules" {
-		if selected.Manifest.Kind == "relay" {
-			externalError(w, 400, "relay_api_only", "Flows have no schedules; they run through function triggers.")
-			return
-		}
 		api.externalScheduleCall(w, r, args, externalScheduleTarget{workflow: selected})
 		return
 	}

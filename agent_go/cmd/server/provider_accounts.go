@@ -130,8 +130,6 @@ func productDisplayName(product string) string {
 		return "Workflows"
 	case productCrews:
 		return "Projects"
-	case "relays":
-		return "Flows"
 	}
 	if product == "" {
 		return product

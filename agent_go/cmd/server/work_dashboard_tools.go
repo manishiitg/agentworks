@@ -182,7 +182,7 @@ func (api *StreamingAPI) resolveCrewDatabaseReadTarget(ctx context.Context, clai
 		return "", unavailable
 	}
 	access, manifest := workflowAccessForWorkspacePath(ctx, claims, clean)
-	if access == WorkflowAccessNone || manifest == nil || manifest.Kind == "relay" || !userAllowedWorkflowID(claims, manifest.ID) {
+	if access == WorkflowAccessNone || manifest == nil || !userAllowedWorkflowID(claims, manifest.ID) {
 		return "", unavailable
 	}
 	if claims.AccessToken != nil && (!claims.AccessToken.Allows("workflows:read") || !claims.AccessToken.AllowsWorkflow(manifest.ID)) {

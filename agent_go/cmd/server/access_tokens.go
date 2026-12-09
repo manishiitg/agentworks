@@ -327,7 +327,7 @@ func (api *StreamingAPI) handleAccessTokens(w http.ResponseWriter, r *http.Reque
 			for _, wf := range visible {
 				if wf.Manifest != nil {
 					role := workflowAccessForManifest(c, wf.Manifest)
-					allowed[wf.Manifest.ID] = !(t.Allows("builder:chat") || t.Allows("relays:write")) || role == WorkflowAccessOwner || role == WorkflowAccessWrite
+					allowed[wf.Manifest.ID] = !t.Allows("builder:chat") || role == WorkflowAccessOwner || role == WorkflowAccessWrite
 				}
 			}
 			for _, id := range t.WorkflowIDs {
@@ -467,7 +467,7 @@ func externalTokenAllows(c *UserClaims, tool externalTool) bool {
 		t := c.AccessToken
 		switch tool.Name {
 		case "project_functions_define", "project_functions_delete":
-			return t.Allows("crews:write") || t.BuilderAccess() || t.RelayBuilderAccess()
+			return t.Allows("crews:write") || t.BuilderAccess()
 		case "project_functions_call", "project_functions_reply":
 			return t.Allows("crews:run") || t.Allows("runs:execute")
 		default:
@@ -538,7 +538,7 @@ func externalTokenAllows(c *UserClaims, tool externalTool) bool {
 		return userAllowedProduct(c, "work") && (c.AccessToken == nil || c.AccessToken.Allows("crews:write"))
 	}
 	if tool.Name == "workflow_crews" || isExternalWorkflowAccountTool(tool.Name) {
-		return c.AccessToken != nil && (c.AccessToken.BuilderAccess() || c.AccessToken.RelayBuilderAccess())
+		return c.AccessToken != nil && c.AccessToken.BuilderAccess()
 	}
 	if tool.Name == "write_file" || tool.Name == "patch_file" {
 		return externalFileAuthoringAllowed(c, nil)
@@ -591,12 +591,6 @@ func externalTokenAllows(c *UserClaims, tool externalTool) bool {
 		return t.Allows("files:read") || t.Allows("crews:read")
 	case "list_files", "read_file", "search_files", "list_step_code":
 		return t.Allows("files:read")
-	case "run_relay", "get_relay_run":
-		return t.Allows("runs:execute")
-	case "list_relay_runs":
-		return t.Allows("runs:execute") || t.Allows("workflows:read")
-	case "get_relay_releases":
-		return t.Allows("workflows:read")
 	case "query_database", "manage_messaging":
 		return reads || t.Allows("crews:read")
 	case "manage_crew_chats", externalBotsTool:

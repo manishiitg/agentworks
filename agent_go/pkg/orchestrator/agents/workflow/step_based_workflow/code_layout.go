@@ -53,8 +53,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) loadCodeLayout(ctx context.Context) e
 				hcpo.directCrewScript = &resolved.Definition
 				hcpo.directCrewScriptConfig = &resolved
 				hcpo.codeLayoutVersion.Store(1)
-				hcpo.platformStoresDisabled.Store(false)
-				hcpo.relayExecution.Store(false)
 				return nil
 			}
 		}
@@ -63,8 +61,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) loadCodeLayout(ctx context.Context) e
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "not found") || strings.Contains(err.Error(), "404") {
 			hcpo.codeLayoutVersion.Store(0)
-			hcpo.platformStoresDisabled.Store(false)
-			hcpo.relayExecution.Store(false)
 			return nil
 		}
 		return fmt.Errorf("read code layout: %w", err)
@@ -79,8 +75,10 @@ func (hcpo *StepBasedWorkflowOrchestrator) loadCodeLayout(ctx context.Context) e
 	if m.Version < 0 || m.Version > 1 {
 		return fmt.Errorf("unsupported code_layout_version %d", m.Version)
 	}
-	if err := hcpo.configureExecutionProduct(m.Kind); err != nil {
-		return err
+	// Saved files of retired products (for example old Relays) keep a kind;
+	// only kindless workflow.json files run.
+	if strings.TrimSpace(m.Kind) != "" {
+		return fmt.Errorf("unsupported workflow kind %q", m.Kind)
 	}
 	hcpo.codeLayoutVersion.Store(int32(m.Version))
 	return nil
@@ -158,16 +156,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) codeRuntimeEnv(env map[string]string)
 	// Durable data is separate from authored code after a Crew move. A path
 	// identifies the store; existing folder guards still decide write access.
 	env["WORKFLOW_DATA_ROOT"] = workflowAbsPath(hcpo.GetWorkspacePath())
-	if !hcpo.platformStoresEnabled() {
-		delete(env, "DB_PATH")
-		for key := range env {
-			if strings.HasPrefix(key, "WORKFLOW_KB_") {
-				delete(env, key)
-			}
-		}
-		env["WORKFLOW_KB_ACCESS"] = KBAccessNone
-		env[workflowDBAccessEnv] = DBAccessNone
-	}
 	if hcpo.directCrewScript != nil {
 		// A preset labels this invocation, never its run-folder identity. Set
 		// even the empty value so a previous launch cannot leak its label.
@@ -175,9 +163,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) codeRuntimeEnv(env map[string]string)
 		if opts := hcpo.GetExecutionOptions(); opts != nil {
 			env["VAR_GROUP_NAME"] = opts.InputPreset
 		}
-	}
-	if hcpo.isRelayExecution() {
-		delete(env, "VAR_GROUP_NAME")
 	}
 	delete(env, "WORKFLOW_TRIGGER_INPUT_FILE")
 	delete(env, "WORKFLOW_TRIGGER_CONTEXT_FILE")

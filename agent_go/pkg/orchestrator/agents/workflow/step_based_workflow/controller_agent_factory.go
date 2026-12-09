@@ -354,10 +354,6 @@ func grantScriptBridgeSessionDB(sessionID, workspacePath, dbAccess string) {
 // sidecars stays blocked even when the surrounding db/ folder is writable for
 // migrations, documentation, and db/assets.
 func ConfigureManagedWorkflowDBSession(sessionID, workspacePath string, readWrite bool) {
-	if !workspacePlatformStoresEnabled(workspacePath) {
-		configureWorkflowDBSession(sessionID, workspacePath, DBAccessNone, false)
-		return
-	}
 	dbAccess := DBAccessRead
 	if readWrite {
 		dbAccess = DBAccessReadWrite
@@ -507,9 +503,7 @@ func (hcpo *StepBasedWorkflowOrchestrator) setupExecutionFolderGuard(stepPath st
 			writePaths = append(writePaths, runWorkspacePath)
 		}
 		writePaths = append(writePaths, baseWorkspacePath+"/reports", toolOutputPath)
-		if hcpo.platformStoresEnabled() {
-			writePaths = append(writePaths, getDBPath(baseWorkspacePath)+"/assets")
-		}
+		writePaths = append(writePaths, getDBPath(baseWorkspacePath)+"/assets")
 	}
 
 	// db/ is available only when the product permits platform stores. Ordinary workflow execution resolves dbAccess
@@ -848,10 +842,8 @@ func (hcpo *StepBasedWorkflowOrchestrator) prepareCustomTools(stepConfig *AgentC
 	// DB and cost access come from capabilities, not from whether an explicit
 	// tool list was supplied. Filtering against the actual workspace pool below
 	// cannot introduce a tool withheld by the owning profile.
-	if hcpo.platformStoresEnabled() {
-		enabledTools = append(enabledTools, "workflow_db:query_workflow_db")
+	enabledTools = append(enabledTools, "workflow_db:query_workflow_db")
 
-	}
 	if hcpo.resolveDBAccess(stepConfig) == DBAccessReadWrite {
 		enabledTools = append(enabledTools, "workflow_db:mutate_workflow_db")
 	}
@@ -886,9 +878,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) prepareCustomTools(stepConfig *AgentC
 		}
 	}
 	tools, executors := orchestrator.FilterCustomToolsByCategory(hcpo.WorkspaceTools, hcpo.WorkspaceToolExecutors, enabledTools)
-	if !hcpo.platformStoresEnabled() {
-		tools, executors = withoutPlatformStoreTools(tools, executors)
-	}
 	tools, executors = hcpo.filterOrdinaryStepTools(tools, executors)
 	hcpo.GetLogger().Info(fmt.Sprintf("🔧 Filtered custom tools: %d tools enabled from %d entries: %v", len(tools), len(enabledTools), enabledTools))
 	return tools, executors
@@ -948,7 +937,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) configureSubAgentSessionGuard(session
 	if len(kbReadOverride) > 0 {
 		kbRead = kbReadOverride[0]
 	}
-	kbRead = kbRead && hcpo.platformStoresEnabled()
 	readPaths, writePaths, readOnlyPaths, folderEnv := appendWorkflowFolderAccess(hcpo.GetWorkspacePath(), readPaths, writePaths, kbRead)
 	readOnlyPaths = append(readOnlyPaths, hcpo.scriptSnapshotReadOnlyPaths()...)
 	if stateRoot := hcpo.pythonHelperStateRoot(); stateRoot != "" {
@@ -1221,19 +1209,17 @@ func (hcpo *StepBasedWorkflowOrchestrator) createExecutionOnlyAgent(ctx context.
 	toolsToRegister, executorsToUse := hcpo.prepareExecutionTools(stepConfig, planStep, subAgentExecCtx, dbAccess)
 	if selection, ok := ctx.Value(pythonAgentSelectionKey{}).(*pythonAgentSelection); ok && selection != nil {
 		toolsToRegister, executorsToUse = selection.filterTools(toolsToRegister, executorsToUse)
-		if hcpo.platformStoresEnabled() {
-			for _, name := range []string{"query_workflow_db", "mutate_workflow_db"} {
-				bound := false
-				for _, tool := range toolsToRegister {
-					if tool.Function != nil && tool.Function.Name == name && tool.Function.Parameters != nil {
-						execute, ok := executorsToUse[name].(func(context.Context, map[string]interface{}) (string, error))
-						bound = ok && execute != nil
-						break
-					}
+		for _, name := range []string{"query_workflow_db", "mutate_workflow_db"} {
+			bound := false
+			for _, tool := range toolsToRegister {
+				if tool.Function != nil && tool.Function.Name == name && tool.Function.Parameters != nil {
+					execute, ok := executorsToUse[name].(func(context.Context, map[string]interface{}) (string, error))
+					bound = ok && execute != nil
+					break
 				}
-				if !bound {
-					return nil, fmt.Errorf("This workflow's database tools are unavailable. Ask its project chat to reconnect them, then retry.")
-				}
+			}
+			if !bound {
+				return nil, fmt.Errorf("This workflow's database tools are unavailable. Ask its project chat to reconnect them, then retry.")
 			}
 		}
 	}

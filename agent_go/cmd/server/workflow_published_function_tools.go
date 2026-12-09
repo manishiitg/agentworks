@@ -61,7 +61,7 @@ func (api *StreamingAPI) registerWorkflowPublishedFunctionTools(ctx context.Cont
 				return "", fmt.Errorf("your account cannot use this workflow")
 			}
 			access, manifest := workflowAccessForWorkspacePath(ctx, &claims, workspace)
-			if manifest == nil || manifest.Kind == "relay" || access == WorkflowAccessNone {
+			if manifest == nil || access == WorkflowAccessNone {
 				return "", fmt.Errorf("you can no longer use this workflow")
 			}
 			if token := claims.AccessToken; token != nil {

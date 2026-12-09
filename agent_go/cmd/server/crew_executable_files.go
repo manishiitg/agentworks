@@ -130,7 +130,7 @@ func (api *StreamingAPI) registerCrewExecutableFileTools(registrar definitionToo
 			return "", fmt.Errorf("choose a workflow from this project's own list")
 		}
 		manifest, found, err := ReadWorkflowManifest(ctx, binding.Root)
-		if err != nil || !found || manifest.Kind == "relay" || workflowAccessForManifest(claims, manifest) != WorkflowAccessOwner {
+		if err != nil || !found || workflowAccessForManifest(claims, manifest) != WorkflowAccessOwner {
 			return "", fmt.Errorf("this workflow is unavailable")
 		}
 		if action == "edit" || action == "write" || action == "rename" || action == "delete" {

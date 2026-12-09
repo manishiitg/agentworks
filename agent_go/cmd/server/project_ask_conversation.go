@@ -39,7 +39,7 @@ func (api *StreamingAPI) handleProjectAskConversation(w http.ResponseWriter, r *
 		dashboardError(w, err)
 		return
 	}
-	product := map[string]string{"crew": "work", "workflow": "agentworks", "relay": "relays"}[target.Kind]
+	product := map[string]string{"crew": "work", "workflow": "agentworks"}[target.Kind]
 	if !userAllowedProduct(claims, product) {
 		externalError(w, 404, "not_found", "This app is unavailable.")
 		return
@@ -140,7 +140,7 @@ func (api *StreamingAPI) handleProjectAskConversation(w http.ResponseWriter, r *
 		nativeRequest.Header.Del("X-Session-ID")
 		nativeRequest.Header.Del("X-Conversation-Continuation")
 		record, err = api.resolveAgentProfileConversation(nativeRequest, profile, key, name)
-	case "workflow", "relay":
+	case "workflow":
 		access, manifest := workflowAccessForWorkspacePath(r.Context(), claims, target.Root)
 		if manifest == nil || access == WorkflowAccessNone {
 			externalError(w, 404, "not_found", "This app is unavailable.")

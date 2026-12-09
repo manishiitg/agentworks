@@ -19,7 +19,7 @@ const agentDirectoryMaxRows = 20
 // message, 20 rows at a time, following next_offset.
 func compactAgentDirectory(ctx context.Context, user string, directory map[string]any, query string, offset int) map[string]any {
 	all, _ := directory["agents"].([]map[string]any)
-	// #3666: projects (a Crew, Goal or Relay) are called through their functions or Ask, never messaged as a chat.
+	// #3666: projects (a Crew or Goal) are called through their functions or Ask, never messaged as a chat.
 	// They get their own section so the agent count covers agents only.
 	rows, projectRows := []map[string]any{}, []map[string]any{}
 	for _, row := range all {
@@ -249,7 +249,7 @@ func agentDirectoryProgramName(cli string) string {
 }
 
 func agentDirectoryProjectKind(kind string) bool {
-	return kind == "crew" || kind == "goal" || kind == "relay"
+	return kind == "crew" || kind == "goal"
 }
 
 func agentDirectoryBoundedStrings(raw any, maxItems, maxBytes int) []string {

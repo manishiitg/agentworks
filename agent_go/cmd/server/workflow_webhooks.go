@@ -465,11 +465,7 @@ func (s *SchedulerService) listWorkflowWebhooks(w http.ResponseWriter, r *http.R
 	hooks := []workflowWebhookResponse{}
 	for _, sched := range manifest.Schedules {
 		if sched.ScheduleType == "webhook" {
-			dto := workflowWebhookDTO(sched)
-			if manifest.Kind == "relay" {
-				dto.GroupNames = nil
-			}
-			hooks = append(hooks, dto)
+			hooks = append(hooks, workflowWebhookDTO(sched))
 		}
 	}
 	routes, routeErr := workflowWebhookRoutes(r.Context(), path)
@@ -488,10 +484,8 @@ func (s *SchedulerService) listWorkflowWebhooks(w http.ResponseWriter, r *http.R
 			variableNames = append(variableNames, v.Name)
 			inputs = append(inputs, apicontract.WorkflowWebhookInputDef{Name: v.Name, Type: stepworkflow.WorkflowInputType(v), Description: v.Description, Required: v.Required})
 		}
-		if manifest.Kind != "relay" {
-			for _, preset := range definitions.Groups {
-				presets = append(presets, preset.Name)
-			}
+		for _, preset := range definitions.Groups {
+			presets = append(presets, preset.Name)
 		}
 	}
 	if manifest.crewExecutable != nil && manifest.crewExecutable.Kind == "script" {
@@ -722,14 +716,12 @@ func (s *SchedulerService) saveWorkflowWebhook(w http.ResponseWriter, r *http.Re
 			http.Error(w, readErr.Error(), 400)
 			return
 		}
-		if manifest.Kind != "relay" {
-			schema, schemaErr := workflowCallerInputSchema(definitions, spec.Inputs, sched.InputPreset, sched.Inputs)
-			if schemaErr != nil {
-				http.Error(w, schemaErr.Error(), 400)
-				return
-			}
-			spec.InputSchema = schema
+		schema, schemaErr := workflowCallerInputSchema(definitions, spec.Inputs, sched.InputPreset, sched.Inputs)
+		if schemaErr != nil {
+			http.Error(w, schemaErr.Error(), 400)
+			return
 		}
+		spec.InputSchema = schema
 	}
 	if index >= 0 {
 		sched.Description = manifest.Schedules[index].Description
@@ -906,8 +898,6 @@ func (receiver webhookReceiver) receive(w http.ResponseWriter, r *http.Request) 
 		switch {
 		case errors.As(err, &invalid):
 			http.Error(w, invalid.msg, 400)
-		case errors.Is(err, errFlowsDisabled):
-			http.Error(w, err.Error(), http.StatusServiceUnavailable)
 		case errors.Is(err, ErrWebhookRunStoreMissing):
 			http.Error(w, "run storage is unavailable", 503)
 		default:

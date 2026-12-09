@@ -29,7 +29,7 @@ func (api *StreamingAPI) projectExtensionAccess(r *http.Request, workspace, prof
 			return "", err
 		}
 		_, manifest := workflowAccessForWorkspacePath(r.Context(), claims, workspace)
-		if manifest == nil || manifest.Kind == "relay" {
+		if manifest == nil {
 			return "", fmt.Errorf("Open a workflow browser")
 		}
 		return api.browserWorkspaceAccess(r, workspace, "workflow", true)

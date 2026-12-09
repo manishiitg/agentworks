@@ -7,7 +7,7 @@ function config() {
   return { baseURL: getApiBaseUrl(), headers: token ? { Authorization: `Bearer ${token}` } : {} }
 }
 
-/** The outline of a saved Python workflow, read by the server from its own code (the same graph JSON a Relay has). */
+/** The outline of a saved Python workflow, read by the server from its own code. */
 export const crewScriptGraphApi = {
   get: (workspacePath: string) => axios.get<RelaySourceGraph>('/api/crew-script-graph', { ...config(), params: { workspace_path: workspacePath } }).then(response => response.data),
 }

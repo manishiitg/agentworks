@@ -133,7 +133,14 @@ func (api *StreamingAPI) handleCreateWorkflowManifest(w http.ResponseWriter, r *
 		http.Error(w, "workspace_path is required", http.StatusBadRequest)
 		return
 	}
-	if !requireCreateIn(w, r, workflowKindProduct(req.Kind)) {
+	// Retired products (old Relays) cannot be created; only kindless
+	// workflow.json files are readable.
+	if strings.TrimSpace(req.Kind) != "" {
+		log.Printf("[WORKFLOW_CREATE] event=refused workspace=%s kind=%s reason=unsupported_kind", req.WorkspacePath, strings.TrimSpace(req.Kind))
+		http.Error(w, "unsupported workflow kind", http.StatusBadRequest)
+		return
+	}
+	if !requireCreateIn(w, r, "agentworks") {
 		return
 	}
 	if err := enforceDeploymentBrowserCapability(req.Capabilities); err != nil {
@@ -154,7 +161,6 @@ func (api *StreamingAPI) handleCreateWorkflowManifest(w http.ResponseWriter, r *
 
 	// Build manifest
 	manifest := NewWorkflowManifest(req.Label)
-	manifest.Kind = strings.TrimSpace(req.Kind)
 
 	manifest.Icon = strings.TrimSpace(req.Icon)
 	manifest.CreatedBy = GetUserIDFromContext(r.Context())
@@ -186,12 +192,8 @@ func (api *StreamingAPI) handleCreateWorkflowManifest(w http.ResponseWriter, r *
 	}
 
 	// PLAT-750-50: generate the starting page here, never from later reads/sync.
-	kind := "workflow"
-	if manifest.Kind == "relay" {
-		kind = "relay"
-	}
-	if _, _, err := api.ensureDefaultDashboard(r.Context(), GetUserFromContext(r.Context()), dashboardTarget{Root: req.WorkspacePath, Kind: kind, ID: manifest.ID, Title: manifest.Label, Edit: true}); err != nil {
-		log.Printf("[DASHBOARD_DEFAULT] creation failed kind=%s", kind)
+	if _, _, err := api.ensureDefaultDashboard(r.Context(), GetUserFromContext(r.Context()), dashboardTarget{Root: req.WorkspacePath, Kind: "workflow", ID: manifest.ID, Title: manifest.Label, Edit: true}); err != nil {
+		log.Printf("[DASHBOARD_DEFAULT] creation failed kind=workflow")
 	}
 
 	w.Header().Set("Content-Type", "application/json")
@@ -653,7 +655,7 @@ func (api *StreamingAPI) handleDuplicateWorkflowManifest(w http.ResponseWriter, 
 	}
 
 	// Deep-copy and assign new identity
-	if !requireCreateIn(w, r, workflowKindProduct(srcManifest.Kind)) {
+	if !requireCreateIn(w, r, "agentworks") {
 		return
 	}
 	if workflowAccessForManifest(GetUserFromContext(r.Context()), srcManifest) == WorkflowAccessNone {

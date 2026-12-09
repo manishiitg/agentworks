@@ -110,11 +110,10 @@ it('lists unscheduled workflows by their admitted Crew and opens the exact workf
   const surface = useProductSurfaceStore.getState(), app = useAppStore.getState(), target = useWorkflowRunNavigation.getState()
   const previousURL = window.location.href
   vi.mocked(workflowManifestApi.listWorkflowManifests).mockClear().mockResolvedValue({
-    success: true, total: 4, workflows: [
+    success: true, total: 3, workflows: [
       { workspace_path: 'Workflow/report', crew_id: 'example', manifest: { id: 'report', label: 'Expense review', description: 'Checks receipts.', schedules: [] } },
       { workspace_path: 'Workflow/other', crew_id: 'unlisted', manifest: { id: 'other', label: 'Unlisted work' } },
       { workspace_path: 'Workflow/legacy', manifest: { id: 'legacy', label: 'Standalone workflow' } },
-      { workspace_path: 'Workflow/relay', crew_id: 'example', manifest: { id: 'relay', label: 'Relay instead', kind: 'relay' } },
     ],
   } as never)
   vi.mocked(schedulerApi.listJobs).mockResolvedValue({ jobs: [], total: 0, limit: 200, offset: 0 })
@@ -136,7 +135,7 @@ it('lists unscheduled workflows by their admitted Crew and opens the exact workf
     // Workflows is the page's first tab.
     expect(host.textContent).toContain('Expense review')
     expect(host.textContent).toContain('Example Crew')
-    expect(host.textContent).not.toMatch(/Unlisted work|Standalone workflow|Relay instead/)
+    expect(host.textContent).not.toMatch(/Unlisted work|Standalone workflow/)
     expect(host.querySelector('[aria-label="Search workflows"]')).toBeTruthy()
     await click('Expense review')
     expect(host.textContent).toContain('Checks receipts.')

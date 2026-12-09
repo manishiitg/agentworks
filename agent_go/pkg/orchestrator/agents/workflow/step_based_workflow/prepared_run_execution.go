@@ -59,9 +59,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) executePreparedRun(ctx context.Contex
 	// Also resolve the browser session ID so we can mark it as stopped too.
 	// The actual stateful MCP connection lives under this ID, not the group session ID.
 	browserSessionID := hcpo.resolveWorkshopBrowserSessionID(setup.GroupName)
-	if hcpo.isRelayExecution() {
-		browserSessionID = runSessionID
-	}
 	hcpo.bindWorkshopBrowserSession(runSessionID, browserSessionID)
 	cdpPorts := hcpo.cdpPortsForCleanup()
 	browser.AcquireCDPTabOwnerLease(browserSessionID, cdpPorts)

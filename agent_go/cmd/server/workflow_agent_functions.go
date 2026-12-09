@@ -75,9 +75,6 @@ func (api *StreamingAPI) workflowAgentFunctionToolsForRun(ctx context.Context) s
 			product := "work"
 			if target.Kind == triggerCallerWorkflow {
 				product = "agentworks"
-				if target.Manifest != nil && target.Manifest.Kind == "relay" {
-					product = "relays"
-				}
 			}
 			if !userAllowedProduct(&actor, product) {
 				return fmt.Errorf("target product is unavailable to the execution account")

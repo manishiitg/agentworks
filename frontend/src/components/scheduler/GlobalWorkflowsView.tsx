@@ -45,7 +45,7 @@ export default function GlobalWorkflowsView({ crew }: { crew: boolean }) {
   }
   const crews = new Map(directory.projects.map(project => [project.id, project]))
   const rows = items.flatMap(item => {
-    if (item.manifest.kind === 'relay' || !item.manifest.id) return []
+    if (!item.manifest.id) return []
     const owner = item.crew_id ? crews.get(item.crew_id) : undefined
     // Join only on the server-resolved parent, never on its name, a saved
     // workflow field or a folder prefix. The directory also admits the link.

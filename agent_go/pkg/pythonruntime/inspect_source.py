@@ -10,8 +10,8 @@ import types
 def inspect_source(source):
     graph = {"native": False, "nodes": [], "edges": [], "errors": []}
     try:
-        tree = ast.parse(source, filename="relay.py")
-        compile(tree, "relay.py", "exec")
+        tree = ast.parse(source, filename="main.py")
+        compile(tree, "main.py", "exec")
         roots = [node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "run"]
         if len(roots) != 1:
             raise ValueError("Define one async def run(INPUT), or the existing run(INPUT, ctx)")

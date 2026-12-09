@@ -1958,17 +1958,10 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// tokens count toward, and are limited by, the target's owner.
 	botTokenOwner := botRouteTokenOwner(r.Context(), currentUserID, accountScope.WorkspacePath)
 	turnProvider, turnConnectionID := api.finalQueryTurnConnection(r.Context(), req, sessionID)
-	personalTabAccount, accountScopeErr := crewChatUsesPersonalAccountScope(r.Context(), currentUserID, sessionID, req, resolvedProfile, turnProvider, turnConnectionID)
+	_, accountScopeErr := crewChatUsesPersonalAccountScope(r.Context(), currentUserID, sessionID, req, resolvedProfile, turnProvider, turnConnectionID)
 	if accountScopeErr != nil {
 		http.Error(w, accountScopeErr.Error(), http.StatusConflict)
 		return
-	}
-	// Inherited Crew accounts use its main owner. An explicit saved tab account
-	// uses that tab's owner, including company-account limits and attribution.
-	if coOwnerOf := coOwnerTurnOwner(r.Context(), currentUserID, accountScope.WorkspacePath); botTokenOwner == "" && coOwnerOf != "" && !personalTabAccount {
-		botTokenOwner = coOwnerOf
-		accountScope.Principal = coOwnerOf
-		log.Printf("[CREW_OWNERS] session=%s turn by co_owner=%s runs as main owner=%s (accounts, limits)", sessionID, sanitizeUserIDForPath(currentUserID), coOwnerOf)
 	}
 	accountScope.TokenOwner = botTokenOwner
 	req.tokenOwner = botTokenOwner
@@ -5621,9 +5614,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			currentPolicy := resolveWorkflowChatPolicy(sessionID, req, activeForPolicy, currentUserIsReadOnly)
-			policyWorkflowKind := ""
-
-			policyKey := api.chatPolicySessionKey(currentPolicy, policyWorkflowKind)
+			policyKey := api.chatPolicySessionKey(currentPolicy)
 			policyRoleKey := currentPolicy.sessionKey()
 			codingProvider := common.IsCLIProvider(finalProvider)
 			api.conversationMux.RLock()

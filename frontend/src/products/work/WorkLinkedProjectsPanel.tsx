@@ -99,7 +99,7 @@ function extractSelectableProjectAgents(rows: DirectoryAgentRow[], projectId: st
   const seen = new Set<string>()
   for (const row of rows) {
     const kind = (row.kind || '').trim()
-    if (kind === 'crew' || kind === 'goal' || kind === 'relay' || kind === 'crew_agent') continue
+    if (kind === 'crew' || kind === 'goal' || kind === 'crew_agent') continue
     if (row.hidden === true) continue
     if (row.crew_id !== projectId && row.team_project_id !== projectId) continue
     const target = (row.target || row.id || '').trim()

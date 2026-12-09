@@ -107,7 +107,7 @@ func TestCrewTeamMemberHasPermissionsButNotIdentity(t *testing.T) {
 		t.Fatal("the workspace proxy gate ignores co-owners")
 	}
 
-	// Owner, 5 Nov: a Crew co-owner's turn runs on their own login, never the main owner's; nobody's turn borrows it.
+	// The main owner as the owner registry reads it.
 	crewOwners.mu.Lock()
 	crewOwners.entries = map[string]crewOwnerEntry{}
 	crewOwners.read = func(_ context.Context, r string) string {
@@ -118,11 +118,6 @@ func TestCrewTeamMemberHasPermissionsButNotIdentity(t *testing.T) {
 	}
 	crewOwners.mu.Unlock()
 	t.Cleanup(func() { crewOwners.mu.Lock(); crewOwners.read = nil; crewOwners.mu.Unlock() })
-	for _, who := range []string{"co", "owner", "ann"} {
-		if got := coOwnerTurnOwner(context.Background(), who, root+"/instructions.md"); got != "" {
-			t.Fatalf("%s's Crew turn runs as %q, want their own login", who, got)
-		}
-	}
 
 	// Every owner reads every Builder conversation on disk (owner, 2026-10-16); readers read none.
 	if crewBuilderDiskHiddenFromUser("co", root) || crewBuilderDiskHiddenFromUser("owner", root) || !crewBuilderDiskHiddenFromUser("ann", root) {

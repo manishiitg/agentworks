@@ -51,12 +51,8 @@ func (hcpo *StepBasedWorkflowOrchestrator) setupOrchestratorFolderGuard(step Pla
 		writePaths = append(writePaths, filepath.Join(baseWorkspacePath, "runs", hcpo.selectedRunFolder))
 	}
 	writePaths = append(writePaths, filepath.Join(baseWorkspacePath, "reports"), filepath.Join(baseWorkspacePath, "tool_output_folder"))
-	if hcpo.platformStoresEnabled() {
-		writePaths = append(writePaths, getDBPath(baseWorkspacePath)+"/assets")
-	}
-	if hcpo.platformStoresEnabled() {
-		readPaths, writePaths = appendManagedDBFileAccess(baseWorkspacePath, readPaths, writePaths)
-	}
+	writePaths = append(writePaths, getDBPath(baseWorkspacePath)+"/assets")
+	readPaths, writePaths = appendManagedDBFileAccess(baseWorkspacePath, readPaths, writePaths)
 	if kbAccessAllowsRead(kbAccessForGuard) {
 		readPaths = append(readPaths, getKnowledgebasePath(baseWorkspacePath))
 	}

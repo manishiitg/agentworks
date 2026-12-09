@@ -42,7 +42,7 @@ func projectCopyAvailable(c *UserClaims) bool {
 		return true
 	}
 	t := c.AccessToken
-	return (t.Allows("files:read") || t.Allows("crews:read")) && (t.BuilderAccess() || t.RelayBuilderAccess() || t.Allows("crews:write"))
+	return (t.Allows("files:read") || t.Allows("crews:read")) && (t.BuilderAccess() || t.Allows("crews:write"))
 }
 
 // Resolve both sides independently. A visible source never lends its owner's
@@ -77,11 +77,7 @@ func (api *StreamingAPI) projectCopyRoot(ctx context.Context, project string, wr
 	if role != WorkflowAccessOwner && role != WorkflowAccessWrite && role != WorkflowAccessRead {
 		return "", fmt.Errorf("Source or destination project is unavailable")
 	}
-	product := "agentworks"
-	if m.Kind == "relay" {
-		product = "relays"
-	}
-	if !userAllowedProduct(c, product) || !externalTokenAllows(c, externalTool{Name: "read_file"}) {
+	if !userAllowedProduct(c, "agentworks") || !externalTokenAllows(c, externalTool{Name: "read_file"}) {
 		return "", fmt.Errorf("This connection cannot read that project")
 	}
 	if write && !externalFileAuthoringAllowed(c, m) {

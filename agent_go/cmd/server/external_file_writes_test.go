@@ -63,7 +63,7 @@ func TestExternalWritesRequireScopeLiveRoleAndWorkflowGrant(t *testing.T) {
 	f := newExternalToolsFixture(t)
 	t.Setenv("AGENTWORKS_MCP_BUILDER_ENABLED", "true")
 	withMemoryUserDirectory(t, `{"users":[
- {"id":"owner","username":"owner","role":"creator","products":["agentworks","relays"]},
+ {"id":"owner","username":"owner","role":"creator","products":["agentworks"]},
  {"id":"reader","username":"reader","role":"editor","products":["agentworks"]},
  {"id":"readonly-owner","username":"readonly-owner","role":"viewer","products":["agentworks"]},
  {"id":"disabled","username":"disabled","role":"creator","disabled":true,"products":["agentworks"]},
@@ -77,7 +77,6 @@ func TestExternalWritesRequireScopeLiveRoleAndWorkflowGrant(t *testing.T) {
 	}{
 		{"owner", []string{"workflows:read", "files:read"}, []string{"invoices"}, 403},
 		{"owner", []string{"workflows:read", "files:read", "files:write"}, []string{"invoices"}, 403},
-		{"owner", []string{"workflows:read", "files:read", "runs:execute", "relays:write"}, []string{"invoices"}, 403},
 		{"reader", []string{"workflows:read", "files:read", "runs:execute", "builder:chat"}, []string{"invoices"}, 403},
 		{"readonly-owner", []string{"workflows:read", "files:read", "runs:execute", "builder:chat"}, []string{"invoices"}, 403},
 		{"disabled", []string{"workflows:read", "files:read", "runs:execute", "builder:chat"}, []string{"invoices"}, 403},

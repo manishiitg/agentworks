@@ -27,18 +27,16 @@ func Canonical(product string) string {
 }
 func ServerOnly(product string) bool {
 	switch Canonical(product) {
-	case "relays", "knowledgebase", "mcp-gateway", "llm-gateway":
+	case "knowledgebase", "mcp-gateway", "llm-gateway":
 		return true
 	default:
 		return false
 	}
 }
 
-// Flows are parked for this refactor; saved data and the runtime remain.
-const FlowsDisabledMessage = "Flows are turned off. Use a project workflow instead."
-
 func InstallationAvailable(product string) bool {
 	// Brain is a server product: a Mac never runs it (owner, 2026-11-22).
+	// The retired Relays product stays off even if an old config lists it.
 	if Canonical(product) == "relays" || (Canonical(product) == "knowledgebase" && Local()) {
 		return false
 	}
@@ -126,8 +124,6 @@ func ToolProduct(name string) string {
 		return "mcp-gateway"
 	case "list_review_workspaces", "get_review_costs", "list_review_files", "read_review_file", "get_review_audit":
 		return "work"
-	case "create_relay", "update_relay", "test_relay", "publish_relay", "run_relay", "get_relay_run", "list_relay_runs", "get_relay_releases", "inspect_relay_graph":
-		return "relays"
 	default:
 		return ""
 	}
@@ -137,7 +133,7 @@ func (s Selection) AllowsTool(name string) bool { p := ToolProduct(name); return
 // BindingProduct refers to trusted product.yaml tool-factory namespaces,
 // rather than external MCP names supplied by a private connection.
 func BindingProduct(id string) string {
-	for namespace, product := range map[string]string{"caplayer.": "mcp-gateway", "knowledgebase.": "knowledgebase", "relay.": "relays"} {
+	for namespace, product := range map[string]string{"caplayer.": "mcp-gateway", "knowledgebase.": "knowledgebase"} {
 		if strings.HasPrefix(id, namespace) {
 			return product
 		}
@@ -157,8 +153,6 @@ func SkillProduct(name string) string {
 		return "mcp-gateway"
 	case "code-mcp", "code-integrations", "code-workflow-files", "code-skills", "code-schedules-and-bots", "code-dashboard", "code-ui-control", "make-a-crew":
 		return "work"
-	case "relay-builder":
-		return "relays"
 	default:
 		return ""
 	}

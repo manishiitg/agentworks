@@ -20,7 +20,7 @@ export function useProjectPluginTab() {
   return usePersistentTab<PluginTab>('agentworks.tab.project-plugins', 'connected', projectPluginTabs(allowedProducts).map(item => item.value))
 }
 
-/** One plugin navigation and layout for Crew, Code, workflows and Relay. */
+/** One plugin navigation and layout for Crew, Code and workflows. */
 export function ProjectPluginsPanel({ connections, secrets, skills, vault, initialTab = 'connected', tab: controlledTab }: {
   connections?: (view: 'connected' | 'available') => ReactNode; secrets?: ReactNode; skills?: ReactNode; vault?: ReactNode; initialTab?: PluginTab; tab?: PluginTab
 }) {

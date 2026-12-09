@@ -58,9 +58,6 @@ func (api *StreamingAPI) homeInventory(ctx context.Context) ([]homeWork, error) 
 			continue
 		}
 		surface := "agentworks"
-		if item.Manifest.Kind == "relay" {
-			surface = "relays"
-		}
 		if !homeProductAllowed(claims, surface) {
 			continue
 		}
@@ -141,10 +138,7 @@ func (api *StreamingAPI) collectHome(r *http.Request) (homeResponse, error) {
 	places := make([]needsYouPlace, 0, len(work))
 	for _, item := range work {
 		kind := "workflow"
-		switch item.Surface {
-		case "relays":
-			kind = "relay"
-		case "work":
+		if item.Surface == "work" {
 			kind = "crew"
 		}
 		places = append(places, needsYouPlace{Kind: kind, ID: item.ID, Label: item.Label, path: item.WorkspacePath})

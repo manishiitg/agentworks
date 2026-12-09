@@ -85,7 +85,7 @@ func (api *StreamingAPI) resolveDashboardQuestionResource(ctx context.Context, c
 		return out, dashboardFailure(404, "dashboard unavailable")
 	}
 	out.Target = target
-	product := map[string]string{"crew": "work", "workflow": "agentworks", "relay": "relays"}[target.Kind]
+	product := map[string]string{"crew": "work", "workflow": "agentworks"}[target.Kind]
 	if product == "" || !userAllowedProduct(claims, product) {
 		return out, dashboardFailure(404, "dashboard unavailable")
 	}

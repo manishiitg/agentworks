@@ -9,7 +9,7 @@ import (
 
 // needsYouPlace is one workflow, Flow or Crew whose waiting questions Home shows.
 type needsYouPlace struct {
-	Kind  string `json:"kind"` // workflow, relay or crew
+	Kind  string `json:"kind"` // workflow or crew
 	ID    string `json:"id"`
 	Label string `json:"label,omitempty"`
 	path  string

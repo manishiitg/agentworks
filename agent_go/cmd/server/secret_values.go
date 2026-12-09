@@ -15,7 +15,7 @@ import (
 // Adding secret values from the CLI (`agentworks secret set/import`) and from the Vault tool
 // (manage_vault_secret_access operation=set_value). Both write through the paths the screens already use and keep their
 // permission rules: the Vault screen's administrator check for Vault, update_settings secrets.set (owner only) for a
-// workflow, Relay or Crew. Values live in memory for the call; nothing here logs, returns or stores one outside the
+// workflow or Crew. Values live in memory for the call; nothing here logs, returns or stores one outside the
 // secret stores. Responses carry names and outcomes only.
 
 const (
@@ -123,7 +123,7 @@ func externalErrorMessage(body map[string]any, fallback string) string {
 	return fallback
 }
 
-// importProjectSecrets saves values for a workflow, Relay or Crew through update_settings secrets.set: in the owner's
+// importProjectSecrets saves values for a workflow or Crew through update_settings secrets.set: in the owner's
 // Vault (My accounts), used by the project (owner only). Names the project already uses are skipped unless overwrite is
 // set. A non-200 answer returns its status and message.
 func (api *StreamingAPI) importProjectSecrets(r *http.Request, kind, id string, values map[string]string, overwrite, dryRun bool) ([]secretValueResult, int, string) {
@@ -184,7 +184,7 @@ func summarizeSecretResults(results []secretValueResult) map[string]int {
 }
 
 // handleSecretsImport is the person's own CLI route for `agentworks secret set/import`. Like the Brain secret route it takes
-// only the CLI sign-in. The body is {"target":{"kind":"vault|workflow|relay|crew","id":"..."},"secrets":{NAME:value},
+// only the CLI sign-in. The body is {"target":{"kind":"vault|workflow|crew","id":"..."},"secrets":{NAME:value},
 // "overwrite":false}; for dry_run send "names" instead of values.
 func (api *StreamingAPI) handleSecretsImport(w http.ResponseWriter, r *http.Request) {
 	if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer "+cliOAuthAccessPrefix) {
@@ -235,7 +235,7 @@ func (api *StreamingAPI) handleSecretsImport(w http.ResponseWriter, r *http.Requ
 			externalError(w, status, "forbidden", err.Error())
 			return
 		}
-	case "workflow", "relay", "crew":
+	case "workflow", "crew":
 		if id == "" {
 			externalError(w, http.StatusBadRequest, "invalid_arguments", "A project id is required for "+kind+".")
 			return
@@ -247,7 +247,7 @@ func (api *StreamingAPI) handleSecretsImport(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	default:
-		externalError(w, http.StatusBadRequest, "invalid_arguments", "target.kind must be vault, workflow, relay or crew.")
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "target.kind must be vault, workflow or crew.")
 		return
 	}
 	summary := summarizeSecretResults(results)

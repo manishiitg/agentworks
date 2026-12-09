@@ -2606,9 +2606,6 @@ export interface WorkflowManifest {
   schema_version: number
   id: string
   kind?: string
-  relay_runtime?: 'python' | string
-  relay_durability?: 'dbos' | ''
-  relay_output_step_id?: string
   version?: string
   label: string
   description?: string
@@ -2727,8 +2724,6 @@ export interface CreateWorkflowManifestRequest {
 
 export interface UpdateWorkflowManifestRequest {
   workspace_path: string
-  relay_output_step_id?: string
-  relay_durability?: 'dbos' | ''
   label?: string
   icon?: string
   capabilities?: WorkflowCapabilities

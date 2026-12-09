@@ -480,7 +480,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) resolveScriptedShellGuard(
 		ReadPaths:         readPaths,
 		WritePaths:        writePaths,
 		BlockedWritePaths: readOnlyPaths,
-		BlockedPaths:      hcpo.executionStoreBlockedPaths(),
 	}, nil
 }
 

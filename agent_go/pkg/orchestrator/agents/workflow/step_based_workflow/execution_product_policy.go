@@ -1,71 +1,13 @@
 package step_based_workflow
 
 import (
-	"encoding/json"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
-	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowkb"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
-	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
-// The validated workflow kind selects a product policy. Steps cannot override it.
-// loadCodeLayout applies it at every plan-read/direct-execution entry point,
-// including immutable Flow release workspaces.
-func (hcpo *StepBasedWorkflowOrchestrator) configureExecutionProduct(kind string) error {
-	hcpo.relayExecution.Store(strings.TrimSpace(kind) == "relay")
-	enabled, err := platformStoresForProduct(kind)
-	hcpo.platformStoresDisabled.Store(!enabled)
-	return err
-}
-
-func (hcpo *StepBasedWorkflowOrchestrator) isRelayExecution() bool {
-	return hcpo.relayExecution.Load()
-}
-
-func platformStoresForProduct(kind string) (bool, error) {
-	if strings.TrimSpace(kind) != "relay" {
-		return true, nil
-	}
-	return workflowtypes.LegacyRelayPlatformStoresEnabled, nil
-}
-
-// Managed Builder sessions are set up outside the controller. Use the same
-// product policy on setup and restore, without depending on a step config.
-func workspacePlatformStoresEnabled(workspacePath string) bool {
-	manifest, err := fsutil.WorkspacePath(GetPromptDocsRoot(), filepath.ToSlash(filepath.Join(workspacePath, "workflow.json")))
-	if err != nil {
-		return false
-	}
-	raw, err := os.ReadFile(manifest)
-	if os.IsNotExist(err) {
-		return true
-	}
-	if err != nil {
-		return false
-	}
-	var m struct {
-		Kind string `json:"kind"`
-	}
-	if json.Unmarshal(raw, &m) != nil {
-		return false
-	}
-	enabled, err := platformStoresForProduct(m.Kind)
-	return err == nil && enabled
-}
-
-func (hcpo *StepBasedWorkflowOrchestrator) platformStoresEnabled() bool {
-	return !hcpo.platformStoresDisabled.Load()
-}
 func (hcpo *StepBasedWorkflowOrchestrator) resolveDBAccess(cfg *AgentConfigs) string {
-	if !hcpo.platformStoresEnabled() {
-		return DBAccessNone
-	}
 	return resolveDBAccess(cfg)
 }
 func platformStoreBlockedPaths(workspacePath string) []string {
@@ -88,28 +30,4 @@ func configureNoPlatformStoresSession(sessionID, workspacePath string) {
 	common.ReplaceSessionShellEnvPrefix(sessionID, "WORKFLOW_KB_", nil)
 	// Empty DB_PATH also replaces a grant inherited from a restored parent session.
 	common.SetSessionShellEnv(sessionID, map[string]string{"DB_PATH": "", workflowDBAccessEnv: DBAccessNone, "WORKFLOW_KB_ACCESS": KBAccessNone})
-}
-
-func withoutPlatformStoreTools(tools []llmtypes.Tool, executors map[string]interface{}) ([]llmtypes.Tool, map[string]interface{}) {
-	blocked := map[string]bool{"query_workflow_db": true, "mutate_workflow_db": true, "create_workflow_database_snapshot": true}
-	for _, name := range knowledgebase.ToolNames() {
-		blocked[name] = true
-	}
-	filtered := make([]llmtypes.Tool, 0, len(tools))
-	for _, tool := range tools {
-		if tool.Function == nil || !blocked[tool.Function.Name] {
-			filtered = append(filtered, tool)
-		}
-	}
-	for name := range blocked {
-		delete(executors, name)
-	}
-	return filtered, executors
-}
-
-func (hcpo *StepBasedWorkflowOrchestrator) executionStoreBlockedPaths() []string {
-	if hcpo.platformStoresEnabled() {
-		return nil
-	}
-	return platformStoreBlockedPaths(hcpo.GetWorkspacePath())
 }

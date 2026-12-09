@@ -293,7 +293,7 @@ func (s *sqliteLedger) summarizeWorkflowOverview(from, to, workflowID string) (*
 	}
 	hasMore := false
 	if fromInclusive != "" {
-		filter, args := workflowCostSQL(workflowID)
+		filter, args := "workflow_id = ?", []any{workflowID}
 		args = append(args, fromInclusive)
 		err = s.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM cost_events WHERE `+filter+` AND occurred_at < ? LIMIT 1)`, args...).Scan(&hasMore)
 		if err != nil {
@@ -311,7 +311,7 @@ func (s *sqliteLedger) summarizeWorkflowTotals(workflowID string) (*Summary, err
 		BySourcePlatform: make(map[string]*Aggregate),
 		Coverage:         Coverage{Source: "sqlite"},
 	}
-	filter, args := workflowCostSQL(workflowID)
+	filter, args := "workflow_id = ?", []any{workflowID}
 	query := `
 SELECT scope,
        COALESCE(SUM(prompt_tokens + CASE
@@ -428,7 +428,7 @@ FROM cost_events`
 		args = append(args, executionID)
 	}
 	if workflowID = strings.TrimSpace(workflowID); workflowID != "" {
-		filter, workflowArgs := workflowCostSQL(workflowID)
+		filter, workflowArgs := "workflow_id = ?", []any{workflowID}
 		where = append(where, filter)
 		args = append(args, workflowArgs...)
 	}

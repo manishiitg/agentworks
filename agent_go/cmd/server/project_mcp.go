@@ -43,7 +43,7 @@ func projectMCPAudienceForPath(path string) (projectMCPAudience, bool) {
 		return audience, false
 	}
 	switch parts[0] {
-	case "work", "workflow", "relay":
+	case "work", "workflow":
 	default:
 		return audience, false
 	}
@@ -105,8 +105,6 @@ func projectMCPToolAllowed(kind, name string) bool {
 		"project_functions_list", "project_functions_call", "project_functions_get_call", "project_functions_reply",
 		"list_workflow_knowledge", "read_workflow_knowledge":
 		return true
-	case "run_relay", "get_relay_run", "list_relay_runs", "get_relay_releases":
-		return kind == "relay"
 	}
 	return false
 }
@@ -161,7 +159,7 @@ func (api *StreamingAPI) projectMCPTarget(ctx context.Context, claims *UserClaim
 		}
 		root := ""
 		for _, item := range items {
-			if item.Manifest != nil && item.Manifest.ID == a.ID && (item.Manifest.Kind == "relay") == (a.Kind == "relay") {
+			if item.Manifest != nil && item.Manifest.ID == a.ID {
 				if root != "" {
 					return dashboardTarget{}, dashboardFailure(403, "Project identity is ambiguous.")
 				}
@@ -290,7 +288,7 @@ func (api *StreamingAPI) handleProjectMCP(w http.ResponseWriter, r *http.Request
 	grant := mcpOAuthGrant{FamilyID: strings.TrimPrefix(token.ID, "oauth-"), UserID: claims.UserID, Resource: "https://audit.invalid" + r.URL.Path}
 	if token.ProjectKind != a.Kind || token.ProjectID != a.ID || token.ProjectAccess != a.Access || token.AllCrews || token.AllWorkflows ||
 		((a.Kind == "work") && (!slices.Equal(token.CrewIDs, []string{a.ID}) || len(token.WorkflowIDs) != 0)) ||
-		((a.Kind == "workflow" || a.Kind == "relay") && (!slices.Equal(token.WorkflowIDs, []string{a.ID}) || len(token.CrewIDs) != 0)) {
+		((a.Kind == "workflow") && (!slices.Equal(token.WorkflowIDs, []string{a.ID}) || len(token.CrewIDs) != 0)) {
 		projectMCPAudit(grant, "resource_mismatch", "handler_audience")
 		externalError(w, 403, "forbidden", "Approve this project's MCP connection first.")
 		return

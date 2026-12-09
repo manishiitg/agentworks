@@ -151,12 +151,8 @@ func (api *StreamingAPI) slackCLIFullAccess(ctx context.Context, session, worksp
 		}
 	}
 	if target := strings.Trim(strings.TrimSpace(workspace), "/"); strings.HasPrefix(target, "Workflow/") {
-		manifest, found, err := ReadWorkflowManifest(ctx, target)
-		if err != nil {
+		if _, _, err := ReadWorkflowManifest(ctx, target); err != nil {
 			return "", fmt.Errorf("cannot verify Slack target: %w", err)
-		}
-		if found && manifest.Kind == "relay" {
-			return "", fmt.Errorf("Flows do not support Slack")
 		}
 	}
 	connID := ""

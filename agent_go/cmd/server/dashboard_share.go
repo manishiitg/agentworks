@@ -217,7 +217,7 @@ func peopleForIDs(dir *userDirectory, ids []string) []runSharePerson {
 	return out
 }
 
-// workflowRunEveryone: a workflow or Relay its owner opened to every account that may use the product.
+// workflowRunEveryone: a workflow its owner opened to every account that may use the product.
 func workflowRunEveryone(claims *UserClaims, m *WorkflowManifest, product string) bool {
 	if claims == nil || m == nil || m.Access == nil || !m.Access.RunEveryone {
 		return false
@@ -232,7 +232,7 @@ func (api *StreamingAPI) dashboardShareOwner(ctx context.Context, claims *UserCl
 	case "crew":
 		crew, ok := resolveCrewPath(ctx, claims.UserID, target.Root)
 		return ok && crew.OwnerID == sanitizeUserIDForPath(claims.UserID)
-	case "workflow", "relay":
+	case "workflow":
 		access, _ := workflowAccessForWorkspacePath(ctx, claims, target.Root)
 		return access == WorkflowAccessOwner
 	}
@@ -252,7 +252,7 @@ func (api *StreamingAPI) readRunShare(ctx context.Context, claims *UserClaims, t
 				state.People = peopleForIDs(dir, rec.RunPeople)
 			}
 		}
-	case "workflow", "relay":
+	case "workflow":
 		manifest, found, err := ReadWorkflowManifest(ctx, target.Root)
 		if err != nil || !found || manifest == nil {
 			return state, dashboardFailure(404, "project unavailable")
@@ -399,7 +399,7 @@ func (api *StreamingAPI) applyRunShareChange(ctx context.Context, claims *UserCl
 		state, err := api.readRunShare(ctx, claims, target)
 		state.Unknown = unknown
 		return state, err
-	case "workflow", "relay":
+	case "workflow":
 		manifest, found, err := ReadWorkflowManifest(ctx, target.Root)
 		if err != nil || !found || manifest == nil || manifest.Access == nil {
 			return runShareState{}, dashboardFailure(404, "project unavailable")

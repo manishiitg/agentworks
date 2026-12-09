@@ -150,14 +150,7 @@ PY
   [[ -d "$APP_ROOT/logs" ]] || install -d -m 0755 "$APP_ROOT/logs"
   ln -sfn "$APP_ROOT/logs" "$RELEASE_DIR/logs"
 
-  # 4. Relays run on a pinned DBOS interpreter outside the releases (reused while its requirements are unchanged). A
-  # failure stops the deploy before the switch-over, so a Relay never runs without it.
-  source "$REPO_ROOT/deploy/common/relay-dbos.sh"
-  local relay_dbos_python
-  relay_dbos_python="$(relay_dbos_prepare "$REPO_ROOT" "$APP_ROOT")"
-  EXTRA_ENV=("${EXTRA_ENV[@]:-}" "RELAY_DBOS_PYTHON=$relay_dbos_python")
-
-  # 5. Private state, and the one remaining migration: MCP user config moved out of the releases into MCP_STATE_DIR; a
+  # 4. Private state, and the one remaining migration: MCP user config moved out of the releases into MCP_STATE_DIR; a
   # copy still in the live release is carried over once and never replaces the durable one.
   install -d -m 0700 "$STATE_ROOT" "$MCP_STATE_DIR"
   for file in "$APP_ROOT"/current/configs/mcp_servers_*_user.json; do
@@ -173,7 +166,7 @@ PY
     runtime_path="$slots_shim_dir:$runtime_path"
   fi
 
-  # 6. Env merge. EnvironmentFile= values win over Environment= for the same variable, so the managed values go into
+  # 5. Env merge. EnvironmentFile= values win over Environment= for the same variable, so the managed values go into
   # .env. Keys this deploy wrote last time and no longer lists are removed (merge_env.py remembers them in
   # .env.managed-keys); a line added by hand stays.
   if [[ -f "$env_file" ]]; then
@@ -185,7 +178,7 @@ PY
     mv "$env_next" "$env_file"
   fi
 
-  # 7. Units: any unit files the release ships, then one managed drop-in per service with the managed environment.
+  # 6. Units: any unit files the release ships, then one managed drop-in per service with the managed environment.
   install -d -m 0755 "$unit_dir" "$agent_dropin" "$workspace_dropin"
   # Daily backup of the server's own databases, kept 7 days (owner, 2026-11-04; deploy/common/backup-system-data.sh).
   install -m 0755 "$REPO_ROOT/deploy/common/backup-system-data.sh" "$RELEASE_DIR/bin/backup-system-data.sh"
@@ -287,7 +280,7 @@ UNIT
   XDG_RUNTIME_DIR="/run/user/$(id -u)"
   export XDG_RUNTIME_DIR
 
-  # 8. Drain: wait up to DRAIN_TIMEOUT_SECONDS for running turns (the agent's /health "drain" block). The default is 0, a
+  # 7. Drain: wait up to DRAIN_TIMEOUT_SECONDS for running turns (the agent's /health "drain" block). The default is 0, a
   # restart at once (owner: deploy fast); an agent without the field drains immediately.
   local deadline h idle
   deadline=$(($(date +%s) + ${DRAIN_TIMEOUT_SECONDS:-0}))
@@ -308,7 +301,7 @@ except Exception:
     sleep 5
   done
 
-  # 9. Switch: stop the old agent, point current at the new release, bootstrap Vault, then start everything on it. If a
+  # 8. Switch: stop the old agent, point current at the new release, bootstrap Vault, then start everything on it. If a
   # step fails while the services are stopped, activate_recover (the caller's EXIT trap) restarts them.
   ACTIVATE_STOPPED=1
   local switch_old switch_since switch_start phase_start
@@ -357,7 +350,7 @@ except Exception:
   sleep 2
   systemctl --user is-active "$UNIT_PREFIX-workspace" "$UNIT_PREFIX-agent" "$UNIT_PREFIX-gateway"
 
-  # 10. What the services actually received at exec time. `systemctl show` reports Environment= assignments but not a
+  # 9. What the services actually received at exec time. `systemctl show` reports Environment= assignments but not a
   # later override from EnvironmentFile=, which is how a broken deploy could otherwise pass.
   for unit in "$UNIT_PREFIX-agent" "$UNIT_PREFIX-workspace"; do
     pid="$(systemctl --user show "$unit" -p MainPID --value)"
@@ -380,7 +373,7 @@ except Exception:
   activate_log_switch_phase post_start_checks "$phase_start"
   phase_start=$(date +%s%3N)
 
-  # 11. Health. The agent listens a few seconds after systemd reports it active: retry instead of failing on
+  # 10. Health. The agent listens a few seconds after systemd reports it active: retry instead of failing on
   # "connection refused" while the new release is still starting.
   echo "==> [$RELEASE_ID] Verifying"
   activate_checks running
@@ -432,13 +425,13 @@ except Exception:
     done
   fi
 
-  # 12. Prune: keep the live release and any older files still used by running processes.
+  # 11. Prune: keep the live release and any older files still used by running processes.
   rm -f "$RELEASE_DIR/.deploying"
   python3 "$REPO_ROOT/deploy/common/prune-releases.py" "$APP_ROOT" --apply \
     --health-url "http://127.0.0.1:$AGENT_PORT/api/health" \
     --health-url "http://127.0.0.1:$WORKSPACE_PORT/health"
 
-  # 13. Self-tests on the live release. They never roll back; a failure fails the deploy loudly with what to fix.
+  # 12. Self-tests on the live release. They never roll back; a failure fails the deploy loudly with what to fix.
   # How this server differs from the standard runtime profile (docs/design/deploy_unification.md): a report only.
   python3 "$REPO_ROOT/deploy/common/profile_report.py" --profile "$REPO_ROOT/deploy/common/runtime_profile.json" --name "${PRODUCT:-$UNIT_PREFIX}" \
     --account "$SERVICE_ACCOUNT" --app "$APP_ROOT" --data "$STATE_ROOT" --workspace-port "$WORKSPACE_PORT" || true
