@@ -295,6 +295,10 @@
         "generation": {
           "type": "integer"
         },
+        "last_notifiable_completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
         "last_progress_at": {
           "format": "date-time",
           "type": "string"
@@ -320,6 +324,9 @@
         },
         "session_id": {
           "type": "string"
+        },
+        "silent_completion": {
+          "type": "boolean"
         },
         "started_at": {
           "format": "date-time",

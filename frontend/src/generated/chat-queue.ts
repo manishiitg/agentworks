@@ -94,6 +94,7 @@ export interface RuntimeSnapshot {
   forward_at?: string;
   forward_parent?: string;
   generation: number;
+  last_notifiable_completed_at?: string;
   last_progress_at: string;
   next_card_waiting?: boolean;
   observed_at: string;
@@ -102,6 +103,7 @@ export interface RuntimeSnapshot {
   reason?: string;
   revision: number;
   session_id: string;
+  silent_completion?: boolean;
   started_at: string;
   terminal_busy: boolean;
   terminals?: RuntimeTerminalSnapshot[];

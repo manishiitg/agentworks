@@ -1578,24 +1578,25 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       const isSyntheticTurn = activity.isSyntheticTurn
       const canSteer = activity.canSteer
       const isForegroundStreaming = activity.isStreaming
+      const silentCompletion = activity.silentCompletion
       if (sessionStatus === 'completed' || sessionStatus === 'error') {
         if (hasBgAgents) {
-          chatStore.setTabCompleted(tab.tabId, false)
-          chatStore.setTabStreaming(tab.tabId, false)
+          chatStore.setTabCompleted(tab.tabId, false, { silent: silentCompletion })
+          chatStore.setTabStreaming(tab.tabId, false, { silent: silentCompletion })
         } else {
-          chatStore.setTabCompleted(tab.tabId, true)
-          chatStore.setTabStreaming(tab.tabId, false)
+          chatStore.setTabCompleted(tab.tabId, true, { silent: silentCompletion })
+          chatStore.setTabStreaming(tab.tabId, false, { silent: silentCompletion })
         }
         chatStore.clearStreamingText(actualSessionId)
       } else if (sessionStatus === 'running') {
-        chatStore.setTabCompleted(tab.tabId, false)
-        chatStore.setTabStreaming(tab.tabId, isForegroundStreaming)
+        chatStore.setTabCompleted(tab.tabId, false, { silent: silentCompletion })
+        chatStore.setTabStreaming(tab.tabId, isForegroundStreaming, { silent: silentCompletion })
       } else if (sessionStatus === 'stopped' || sessionStatus === 'inactive') {
-        chatStore.setTabCompleted(tab.tabId, false)
-        chatStore.setTabStreaming(tab.tabId, false)
+        chatStore.setTabCompleted(tab.tabId, false, { silent: silentCompletion })
+        chatStore.setTabStreaming(tab.tabId, false, { silent: silentCompletion })
         chatStore.clearStreamingText(actualSessionId)
       }
-      chatStore.setTabHasRunningBgAgents(tab.tabId, hasBgAgents)
+      chatStore.setTabHasRunningBgAgents(tab.tabId, hasBgAgents, { silent: silentCompletion })
       setTabSyntheticTurn(tab.tabId, isSyntheticTurn)
       setTabCanSteer(tab.tabId, canSteer)
     } else if (

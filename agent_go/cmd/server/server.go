@@ -133,7 +133,13 @@ type ActiveSessionInfo struct {
 	// provider): the web chat's login provider, "bot_user" for the person's
 	// 1:1 Slack DM, "bot_owner" for their WhatsApp, "bot_route" for a shared
 	// Slack channel route. Set on every turn, never inherited.
-	TurnProvider                string           `json:"-"`
+	TurnProvider string `json:"-"`
+	// AgentMessageOnlyTurn is true when the current or most recently completed
+	// turn only received agent-to-agent input (no person input).
+	AgentMessageOnlyTurn bool `json:"-"`
+	// LastNotifiableCompletedAt records the latest non-silent completion time so
+	// a later agent-to-agent turn preserves any older unread reply meant for the person.
+	LastNotifiableCompletedAt *time.Time `json:"-"`
 	ParentSessionID             string           `json:"parent_session_id,omitempty"`
 	SessionKind                 string           `json:"session_kind,omitempty"`
 	AgentMode                   string           `json:"agent_mode"`
@@ -2581,6 +2587,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Track active session for page refresh recovery (no observer needed)
+	agentMessageOnlyTurn := isPureAgentMessageTurn(r.Context(), req)
 	api.trackActiveSession(sessionID, req.AgentMode, req.Query, currentUserID, req.BotPlatform, req.TriggeredBy, req.SessionTitle, req.ParentSessionID, req.SessionKind)
 	api.activeSessionsMux.Lock()
 	if sess, ok := api.activeSessions[sessionID]; ok {
@@ -2588,6 +2595,11 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		sess.TurnProvider = ""
 		if claims := GetUserFromContext(r.Context()); claims != nil {
 			sess.TurnProvider = claims.Provider
+		}
+		sess.AgentMessageOnlyTurn = agentMessageOnlyTurn
+		if !agentMessageOnlyTurn && strings.TrimSpace(req.TriggeredBy) == "" && strings.EqualFold(strings.TrimSpace(sess.TriggeredBy), "agent_message") {
+			sess.TriggeredBy = ""
+			sess.TriggeredByLabel = ""
 		}
 		if label := strings.TrimSpace(req.TriggeredByLabel); label != "" {
 			sess.TriggeredByLabel = label

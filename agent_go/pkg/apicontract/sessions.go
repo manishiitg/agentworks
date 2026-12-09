@@ -136,11 +136,17 @@ type RuntimeSnapshot struct {
 	// ForwardParent names that parent while a worker's next card counts down (the question card carries its own).
 	ForwardParent string `json:"forward_parent,omitempty"`
 	// NextCardWaiting: the chat's last reply ends with a next card nobody has picked yet (left-menu "Pick" badge).
-	NextCardWaiting bool       `json:"next_card_waiting,omitempty"`
-	LastProgressAt  time.Time  `json:"last_progress_at"`
-	StartedAt       time.Time  `json:"started_at"`
-	CompletedAt     *time.Time `json:"completed_at,omitempty"`
-	ObservedAt      time.Time  `json:"observed_at"`
+	NextCardWaiting bool `json:"next_card_waiting,omitempty"`
+	// SilentCompletion is true when the current or most recently completed turn is a pure
+	// agent-to-agent turn (no person input), so the left-menu green unread dot stays quiet.
+	SilentCompletion bool `json:"silent_completion,omitempty"`
+	// LastNotifiableCompletedAt records the latest non-silent completion time so a later
+	// silent agent-to-agent turn never hides an older unread reply meant for the person.
+	LastNotifiableCompletedAt *time.Time `json:"last_notifiable_completed_at,omitempty"`
+	LastProgressAt            time.Time  `json:"last_progress_at"`
+	StartedAt                 time.Time  `json:"started_at"`
+	CompletedAt               *time.Time `json:"completed_at,omitempty"`
+	ObservedAt                time.Time  `json:"observed_at"`
 }
 
 // ActiveSession is the wire representation of an active or recently finished

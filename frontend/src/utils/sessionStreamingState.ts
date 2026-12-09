@@ -39,5 +39,6 @@ export function sessionStreamingState(session: SessionActivitySnapshot) {
   const isCompleted = (status === 'completed' || status === 'error') && !hasRunningBgAgents
   const isActive = runtime ? runtimeDisplayStatus(runtime) === 'busy' || runtime.phase === 'waiting'
     : status === 'running' || status === 'paused' || hasRunningBgAgents
-  return { status, isStreaming, hasRunningBgAgents, isSyntheticTurn, canSteer, isCompleted, isActive }
+  const silentCompletion = runtime?.silent_completion === true
+  return { status, isStreaming, hasRunningBgAgents, isSyntheticTurn, canSteer, isCompleted, isActive, silentCompletion }
 }
