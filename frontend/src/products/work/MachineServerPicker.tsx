@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { desktopMachineRequest, startSSHServerSignIn } from '../../services/desktopConnections'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { openConnectedServers } from '../../components/workspace/ConnectedServersMenuItem'
+import { desktopLabels } from '../../utils/desktopPlatform'
 
 function hostOf(server: string) {
   try { return new URL(server).host } catch { return server }
@@ -84,8 +85,8 @@ export function MachineServerPicker({ sshConnectionId, machineName, projectServe
   if (otherServer && projectServer) return <p className="text-xs text-muted-foreground">{machineName} uses {otherServer}. This project uses {hostOf(projectServer)}, so its chats can't run on {machineName}.</p>
   if (!projectServer && servers.length === 0) {
     return <p className="text-xs text-muted-foreground">
-      This Mac isn't linked to a company server yet, so {machineName} works on its own.{' '}
-      <button type="button" className="text-primary hover:underline" onClick={() => openConnectedServers()}>Connect this Mac to a server</button>
+      {desktopLabels().ThisComputer} isn't linked to a company server yet, so {machineName} works on its own.{' '}
+      <button type="button" className="text-primary hover:underline" onClick={() => openConnectedServers()}>Connect {desktopLabels().thisComputer} to a server</button>
     </p>
   }
   return <div className="space-y-1.5">
