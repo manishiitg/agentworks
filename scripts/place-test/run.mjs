@@ -192,7 +192,8 @@ async function setUp() {
   await connectMachine()
   await addAccount(machine)
   await addAccount(online)
-  await page.locator(`[data-testid="sidebar-project"][data-id="${project.id}"]`).first().click()
+  await tid('sidebar-agent').click()
+  await tid('agent-new').waitFor()
 }
 
 /** The online project's folder is the server's choice, so its file is made when its first chat is. */
