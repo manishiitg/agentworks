@@ -84,10 +84,11 @@ type desktopConnection struct {
 	Name      string            `json:"name"`
 	Server    string            `json:"server"`
 	Kind      string            `json:"kind,omitempty"` // "" / "server" (online) or "ssh" (personal Linux remote machine)
-	MachineID string            `json:"machine_id,omitempty"`
-	Transport string            `json:"transport,omitempty"` // "ssh" (direct SSH tunnel) or "server" (outbound server relay)
-	RelayServerID string        `json:"relay_server_id,omitempty"`
-	SSH       *desktopSSHConfig `json:"ssh,omitempty"`
+	MachineID     string            `json:"machine_id,omitempty"`
+	Transport     string            `json:"transport,omitempty"` // "ssh" (direct SSH tunnel) or "server" (outbound server relay)
+	RelayServerID string            `json:"relay_server_id,omitempty"`
+	RemoteTunnel  bool              `json:"remote_tunnel,omitempty"` // On a Linux remote box: keep an outbound WSS tunnel to this server (#6756)
+	SSH           *desktopSSHConfig `json:"ssh,omitempty"`
 	// Runtime-only tunnel state returned on GET; never persisted in the sealed file.
 	SSHState string            `json:"ssh_state,omitempty"`
 	SSHError string            `json:"ssh_error,omitempty"`
@@ -359,6 +360,21 @@ var errSSHConnectionNotReady = errors.New("SSH machine is connecting; retrying")
 // sign-in the server returns, so a Mac in daily use is never signed out after the session's 7 days. A failed save is
 // only logged: the current sign-in still works. owner is the local person who saved the connection.
 func desktopServerDo(client *http.Client, owner string, c desktopConnection, req *http.Request) (*http.Response, error) {
+	if srvConn, machineID, useRelay := resolveRemoteMachineRelay(owner, c); useRelay {
+		if u, err := url.Parse(strings.TrimRight(srvConn.Server, "/")); err == nil && req.URL != nil {
+			origPath := req.URL.Path
+			if !strings.HasPrefix(origPath, "/") {
+				origPath = "/" + origPath
+			}
+			req.URL.Scheme = u.Scheme
+			req.URL.Host = u.Host
+			req.URL.User = nil
+			req.URL.Path = "/api/remote-machines/" + url.PathEscape(machineID) + "/proxy" + origPath
+			req.URL.RawPath = ""
+			req.Host = u.Host
+		}
+		return desktopServerDo(client, owner, srvConn, req)
+	}
 	if c.Kind == desktopConnectionKindSSH && (c.Token == "" || c.Server == "" || strings.HasPrefix(c.Server, "ssh://")) {
 		c = resolveSSHConnection(owner, c)
 		if c.Token == "" {
@@ -445,6 +461,7 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	go syncServerRelayedMachines(context.Background(), owner, false)
 	for i := range records {
 		records[i].Token, records[i].DeviceToken = "", ""
 		if records[i].Kind == desktopConnectionKindSSH {
@@ -455,8 +472,19 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 				if strings.TrimSpace(records[i].Name) == "" {
 					records[i].Name = sanitizeSSHDisplayName(records[i].SSH.Target, records[i].SSH.Target)
 				}
-			} else if records[i].SSHState == "" {
-				records[i].SSHState = "offline"
+				if records[i].SSHState != "online" {
+					if st, ok := remoteMachineRelayStatusFor(records[i].ID); ok && st.Online {
+						records[i].SSHState = "online"
+						records[i].SSHError = ""
+						records[i].Transport = remoteMachineTransportServer
+					}
+				}
+			} else {
+				if st, ok := remoteMachineRelayStatusFor(records[i].ID); ok && st.Online {
+					records[i].SSHState = "online"
+				} else {
+					records[i].SSHState = "offline"
+				}
 			}
 			records[i].Server = sshTunnelOrigin(records[i].ID)
 			continue
@@ -945,7 +973,15 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 	if isStream || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 		transport = streamTransport
 	}
+	relaySrv, relayMachineID, useRelay := resolveRemoteMachineRelay(owner, c)
 	target, _ := url.Parse(c.Server)
+	upstreamPath := path
+	upstreamToken := c.Token
+	if useRelay {
+		target, _ = url.Parse(strings.TrimRight(relaySrv.Server, "/"))
+		upstreamPath = "/api/remote-machines/" + url.PathEscape(relayMachineID) + "/proxy" + path
+		upstreamToken = relaySrv.Token
+	}
 	proxyStarted := time.Now()
 	sshProxyOp := ""
 	if c.Kind == desktopConnectionKindSSH && !isSSHProxyLongLivedStream(r, path, streamUpgrade) {
@@ -957,7 +993,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		FlushInterval: -1,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
-			pr.Out.URL.Path = path
+			pr.Out.URL.Path = upstreamPath
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = target.Host
 			if streamUpgrade {
@@ -978,10 +1014,10 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 				pr.Out.Header.Set("Sec-WebSocket-Key", r.Header.Get("Sec-WebSocket-Key"))
 				pr.Out.Header.Set("Sec-WebSocket-Version", r.Header.Get("Sec-WebSocket-Version"))
 			}
-			if c.Kind == desktopConnectionKindSSH {
+			if c.Kind == desktopConnectionKindSSH && !useRelay {
 				sshOAuthForwardedOrigin(pr.Out.Header, r)
 			}
-			pr.Out.Header.Set("Authorization", "Bearer "+c.Token)
+			pr.Out.Header.Set("Authorization", "Bearer "+upstreamToken)
 			setCrewMacPair(pr.Out.Header, owner, c, path)
 			// Session id is a request selector, validated against the remote user.
 			for _, key := range []string{"X-Chat-Input", "X-Session-ID", "X-Client-Submitted-At", "X-Conversation-Continuation", "X-Queued-Chat-Delivery"} {
@@ -996,7 +1032,11 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 				sshProxyRecorded = true
 				sshProxyLatency.record(c.ID, sshProxyOp, resp.StatusCode, time.Since(proxyStarted), isSSHProxyTimeout(nil, resp.StatusCode))
 			}
-			keepRenewedDesktopToken(owner, c, resp.Header)
+			if useRelay {
+				keepRenewedDesktopToken(owner, relaySrv, resp.Header)
+			} else {
+				keepRenewedDesktopToken(owner, c, resp.Header)
+			}
 			if c.Kind == desktopConnectionKindSSH {
 				keepSSHOAuthBindCookie(resp, owner, c.ID)
 			} else {

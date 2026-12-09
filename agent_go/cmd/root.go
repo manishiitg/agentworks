@@ -106,6 +106,7 @@ func init() {
 	// Add command groups
 	rootCmd.AddCommand(mcp.MCPCmd)
 	rootCmd.AddCommand(server.ServerCmd)
+	rootCmd.AddCommand(machineCmd)
 	rootCmd.AddCommand(testing.TestingCmd)
 }
 

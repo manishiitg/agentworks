@@ -363,7 +363,7 @@ func (api *StreamingAPI) handleSSHMachineRestart(w http.ResponseWriter, r *http.
 	}
 	var conn *desktopConnection
 	for i := range records {
-		if records[i].ID == id && records[i].Kind == desktopConnectionKindSSH && records[i].SSH != nil {
+		if records[i].ID == id && records[i].Kind == desktopConnectionKindSSH {
 			c := records[i]
 			conn = &c
 			break
@@ -372,6 +372,36 @@ func (api *StreamingAPI) handleSSHMachineRestart(w http.ResponseWriter, r *http.
 	if conn == nil {
 		log.Printf("[SSH_MACHINE] event=restart_refused connection=%s reason=not_found", id)
 		http.Error(w, `{"error":"This SSH machine isn't saved on this Mac.","reason":"not_found"}`, http.StatusNotFound)
+		return
+	}
+	if srvConn, machineID, useRelay := resolveRemoteMachineRelay(owner, *conn); useRelay {
+		started := time.Now()
+		reqCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+		defer cancel()
+		rReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, strings.TrimRight(srvConn.Server, "/")+"/api/remote-machines/"+machineID+"/proxy/api/machine/restart", nil)
+		if err != nil {
+			http.Error(w, `{"error":"Could not restart remote machine.","reason":"relay_error"}`, http.StatusBadGateway)
+			return
+		}
+		resp, err := desktopServerDo(crewTeamHTTPClient(reqCtx), owner, srvConn, rReq)
+		if err != nil || resp.StatusCode >= 300 {
+			if resp != nil && resp.Body != nil {
+				resp.Body.Close()
+			}
+			log.Printf("[SSH_MACHINE] event=restart_refused connection=%s reason=relay_failed ms=%d", id, time.Since(started).Milliseconds())
+			http.Error(w, `{"error":"Could not reach this remote machine over server relay.","reason":"relay_failed"}`, http.StatusBadGateway)
+			return
+		}
+		resp.Body.Close()
+		invalidateDesktopProxyCache(owner, id)
+		clearDesktopProxyUnreachable(id)
+		log.Printf("[SSH_MACHINE] event=service_restarted connection=%s via=server_relay ms=%d", id, time.Since(started).Milliseconds())
+		desktopJSON(w, map[string]any{"ok": true, "connection_id": id, "via": "server"})
+		return
+	}
+	if conn.SSH == nil {
+		log.Printf("[SSH_MACHINE] event=restart_refused connection=%s reason=no_ssh_config", id)
+		http.Error(w, `{"error":"This remote machine is offline.","reason":"no_ssh_config"}`, http.StatusBadGateway)
 		return
 	}
 	if err := validateSSHTarget(conn.SSH.Target); err != nil {

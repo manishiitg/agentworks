@@ -133,6 +133,15 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/ssh-preview/proxy/{port}/{path:.*}", api.handleSSHPreviewProxy)
 	apiRouter.HandleFunc("/machine/health", api.handleMachineHealth).Methods("GET")
 	apiRouter.HandleFunc("/machine/logs", api.handleMachineLogs).Methods("GET")
+	apiRouter.HandleFunc("/machine/restart", api.handleMachineSelfRestart).Methods("POST")
+	apiRouter.HandleFunc("/remote-machine/install.sh", api.handleRemoteMachineInstallScript).Methods("GET")
+	apiRouter.HandleFunc("/remote-machines/join/start", api.handleRemoteMachineJoinStart).Methods("POST")
+	apiRouter.HandleFunc("/remote-machines/join/approve", api.handleRemoteMachineJoinApprove).Methods("POST")
+	apiRouter.HandleFunc("/remote-machines/join/poll", api.handleRemoteMachineJoinPoll).Methods("POST")
+	apiRouter.HandleFunc("/remote-machines/tunnel", api.handleRemoteMachineTunnel).Methods("GET")
+	apiRouter.HandleFunc("/remote-machines", api.handleListRemoteMachines).Methods("GET")
+	apiRouter.HandleFunc("/remote-machines/{machine_id}", api.handleRevokeRemoteMachine).Methods("DELETE")
+	apiRouter.PathPrefix("/remote-machines/{machine_id}/proxy/{path:.*}").HandlerFunc(api.handleRemoteMachineProxy)
 	apiRouter.HandleFunc("/desktop-connections/sign-in/{state}", api.handleDesktopSignInStatus).Methods("GET")
 	apiRouter.HandleFunc("/desktop-connections/sign-in/{state}/complete", api.handleDesktopSignInComplete).Methods("POST")
 	apiRouter.HandleFunc("/desktop-connections/{connection}/inventory", api.handleDesktopConnectionInventory).Methods("GET")
@@ -822,6 +831,7 @@ func (api *StreamingAPI) registerPublicRoutes(router *mux.Router, actualPort int
 	router.HandleFunc(reportPreviewPagePath+"report-preview.js", api.reportPreviewScriptHandler).Methods("GET")
 	router.HandleFunc("/dashboard-react.js", api.dashboardRuntimeAssetHandler).Methods("GET")
 	router.HandleFunc("/dashboard.css", api.dashboardRuntimeAssetHandler).Methods("GET")
+	router.HandleFunc("/remote-machines/approve", api.handleRemoteMachineApprovePage).Methods("GET")
 	api.registerDashboardPublicRoutes(router)
 
 	// Static file serving (for frontend). Unknown GET/HEAD routes fall back to

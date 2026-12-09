@@ -1497,6 +1497,8 @@ func runServer(cmd *cobra.Command, args []string) {
 	defer stopThisMacConnections()
 	stopSSHTunnels := api.startSSHTunnels()
 	defer stopSSHTunnels()
+	stopRemoteMachineTunnels := api.startRemoteMachineTunnels(config.ListenUnix)
+	defer stopRemoteMachineTunnels()
 	stopMacWaiting := api.startCrewMacWaiting()
 	defer stopMacWaiting()
 
