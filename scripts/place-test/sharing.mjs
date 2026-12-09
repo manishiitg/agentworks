@@ -76,6 +76,17 @@ async function openAsBen({ ben: { page, api }, file, log }, place) {
   }
 }
 
+/** Ben opens a chat Anna pairs with him in, from the left menu: it can be private, so the Team panel does not list it. */
+async function joinAsBen({ ben: { page }, file }, place) {
+  await page.reload()
+  try {
+    await page.locator('[data-testid="sidebar-agent"]').filter({ hasText: place.chat }).filter({ hasText: 'Join' }).first().click()
+    await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor()
+  } finally {
+    await page.screenshot({ path: file(`ben-joins-${place.id}.png`) })
+  }
+}
+
 /** Every way to the chat is refused: reading it, and asking it when it is not shared at all. */
 async function allRefused(context, place) {
   for (const [what, request] of ways(context, place)) await refused(what, request, /: 40[0-9] /)
@@ -231,7 +242,7 @@ export const sharing = [
       await menu.getByRole('checkbox', { name: /ben/i }).click()
       await menu.getByRole('button', { name: /^Start pairing with/ }).click()
       await menu.waitFor({ state: 'detached' })
-      await openAsBen(context, place)
+      await joinAsBen(context, place)
       await writeAsBen(context, place, `Hello, pairing in private in ${place.id}`)
       await stopPairing(context, place)
       await until('Ben still sees the agent', async () => !await bensRow(context, place))

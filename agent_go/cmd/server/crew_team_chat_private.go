@@ -107,14 +107,19 @@ func crewChatShareName(share string) string {
 	return ""
 }
 
+// crewAgentPersonName is the person an agent is shared by; an online project's agent by the person who made it.
+func crewAgentPersonName(owner string) string {
+	return crewPersonShortName(firstNonEmptyTrimmed(crewTeamProjectMaker(owner), owner))
+}
+
 // crewChatPrivateLine is what a teammate sees in place of the chat, and what a refused read says.
 func crewChatPrivateLine(person string) string {
-	return crewPersonShortName(person) + " shares this agent, not the chat. Ask it what it's working on, how to do something, or hand it a task."
+	return crewAgentPersonName(person) + " shares this agent, not the chat. Ask it what it's working on, how to do something, or hand it a task."
 }
 
 // crewChatSummariesOnlyLine is what a teammate sees when an agent is shared as Summaries only (#5143).
 func crewChatSummariesOnlyLine(person string) string {
-	return crewPersonShortName(person) + " shares this agent for summaries only, not the chat. Ask it what it's working on, or check the team digest."
+	return crewAgentPersonName(person) + " shares this agent for summaries only, not the chat. Ask it what it's working on, or check the team digest."
 }
 
 // agentChatShare is what other people in the Team see of this agent's chat. The key is any name of the agent

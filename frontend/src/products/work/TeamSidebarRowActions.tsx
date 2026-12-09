@@ -3,12 +3,14 @@ import { useChatStore } from '../../stores/useChatStore'
 import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { AskToPairButton } from './PairButton'
+import { teamAgentPerson } from '../../components/chat/chatTabName'
 import type { TeamPairRequest, TeamTarget } from './teamApi'
 
 export type SidebarActionRow = {
   id: string
   name: string
   person: string
+  online_project?: string
   address?: string
   in_team?: boolean
   terminal?: boolean
@@ -30,6 +32,7 @@ export function TeamSidebarRowActions({
   row: SidebarActionRow
   onAsk: () => void
 }) {
+  const person = teamAgentPerson(row.person, row.online_project)
   const showAsk = Boolean(row.address)
   const showCatchUp = Boolean(row.address && row.chat_share !== 'agent')
   const showPair = Boolean(row.in_team && !row.terminal)
@@ -44,11 +47,11 @@ export function TeamSidebarRowActions({
   }
 
   const askThroughOwnAgent = () => {
-    draftToOwnAgent(`Ask ${row.person}’s ${row.name}: `)
+    draftToOwnAgent(`Ask ${person}’s ${row.name}: `)
   }
 
   const summarizeThroughOwnAgent = () => {
-    draftToOwnAgent(`Summarize what ${row.person}’s ${row.name} is working on, what’s done so far, and any blockers (read its chat without disturbing it).`)
+    draftToOwnAgent(`Summarize what ${person}’s ${row.name} is working on, what’s done so far, and any blockers (read its chat without disturbing it).`)
   }
 
   return (
@@ -61,7 +64,7 @@ export function TeamSidebarRowActions({
           type="button"
           onClick={askThroughOwnAgent}
           aria-label={`Ask ${row.name}`}
-          title={`Draft in your own agent — it knows your context and asks ${row.person}'s ${row.name} better questions`}
+          title={`Draft in your own agent — it knows your context and asks ${person}'s ${row.name} better questions`}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <MessageSquare aria-hidden="true" className="h-3 w-3 shrink-0" />
@@ -73,7 +76,7 @@ export function TeamSidebarRowActions({
           type="button"
           onClick={summarizeThroughOwnAgent}
           aria-label={`Summarize ${row.name}`}
-          title={`Draft in your own agent to summarize ${row.person}'s ${row.name} without disturbing it — faster and lets you follow up`}
+          title={`Draft in your own agent to summarize ${person}'s ${row.name} without disturbing it — faster and lets you follow up`}
           className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Sparkles aria-hidden="true" className="h-3 w-3 shrink-0" />
@@ -119,7 +122,7 @@ export function TeamSidebarRowActions({
             compact
             target={target}
             agentId={row.id}
-            ownerName={row.person}
+            ownerName={person}
             request={row.pair_request}
           />
         )
