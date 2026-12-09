@@ -36,7 +36,10 @@ export type SSHPreviewForward = {
   url: string
 }
 
+export type RemoteMachineTransport = 'ssh' | 'server'
+
 export type SSHMachineHealth = {
+  machine_id?: string
   cpu_percent: number
   mem_used_bytes: number
   mem_total_bytes: number
@@ -60,6 +63,9 @@ export type DesktopConnection = {
   name: string
   server: string
   kind?: 'server' | 'ssh' | string
+  machine_id?: string
+  transport?: RemoteMachineTransport
+  relay_server_id?: string
   ssh?: DesktopSSHInfo
   ssh_state?: 'connecting' | 'online' | 'reconnecting' | 'offline' | string
   ssh_error?: string

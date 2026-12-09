@@ -742,6 +742,7 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 				if token != "" {
 					go pushCompanySetupToSSH(entry.owner, entry.id, entry.cfg)
 					go checkSSHSandboxIfMissing(entry.owner, entry.id, entry.cfg)
+					go syncSSHMachineIDIfMissing(entry.owner, entry.id, localSock, token)
 				}
 
 				// Stay in the inner wait loop across healthy wake probes so we never leak

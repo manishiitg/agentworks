@@ -80,11 +80,14 @@ func consumeDesktopBootstrap() desktopBootstrap {
 }
 
 type desktopConnection struct {
-	ID     string            `json:"id"`
-	Name   string            `json:"name"`
-	Server string            `json:"server"`
-	Kind   string            `json:"kind,omitempty"` // "" / "server" (online) or "ssh" (personal Linux SSH machine)
-	SSH    *desktopSSHConfig `json:"ssh,omitempty"`
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Server    string            `json:"server"`
+	Kind      string            `json:"kind,omitempty"` // "" / "server" (online) or "ssh" (personal Linux remote machine)
+	MachineID string            `json:"machine_id,omitempty"`
+	Transport string            `json:"transport,omitempty"` // "ssh" (direct SSH tunnel) or "server" (outbound server relay)
+	RelayServerID string        `json:"relay_server_id,omitempty"`
+	SSH       *desktopSSHConfig `json:"ssh,omitempty"`
 	// Runtime-only tunnel state returned on GET; never persisted in the sealed file.
 	SSHState string            `json:"ssh_state,omitempty"`
 	SSHError string            `json:"ssh_error,omitempty"`
@@ -444,13 +447,18 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 	}
 	for i := range records {
 		records[i].Token, records[i].DeviceToken = "", ""
-		if records[i].Kind == desktopConnectionKindSSH && records[i].SSH != nil {
-			sshTunnels.EnsureStarted(owner, records[i])
-			records[i].SSHState, records[i].SSHError = sshTunnels.Status(records[i].ID)
-			records[i].Server = sshTunnelOrigin(records[i].ID)
-			if strings.TrimSpace(records[i].Name) == "" {
-				records[i].Name = sanitizeSSHDisplayName(records[i].SSH.Target, records[i].SSH.Target)
+		if records[i].Kind == desktopConnectionKindSSH {
+			records[i].Transport = desktopConnectionTransport(records[i])
+			if records[i].SSH != nil {
+				sshTunnels.EnsureStarted(owner, records[i])
+				records[i].SSHState, records[i].SSHError = sshTunnels.Status(records[i].ID)
+				if strings.TrimSpace(records[i].Name) == "" {
+					records[i].Name = sanitizeSSHDisplayName(records[i].SSH.Target, records[i].SSH.Target)
+				}
+			} else if records[i].SSHState == "" {
+				records[i].SSHState = "offline"
 			}
+			records[i].Server = sshTunnelOrigin(records[i].ID)
 			continue
 		}
 		// Every screen names a server the same way, as the Servers page does (owner, 10 Nov: the menu showed two
@@ -460,6 +468,7 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 	desktopJSON(w, map[string]any{
 		"connections":  records,
 		"device_id":    desktopMachineID(),
+		"machine_id":   remoteMachineID(),
 		"machine_name": desktopMachineDisplayName(),
 		"machine_kind": currentMachineKind(),
 	})
