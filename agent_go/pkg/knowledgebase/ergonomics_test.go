@@ -149,3 +149,48 @@ func TestBrainWriteTimeSecretGate(t *testing.T) {
 		"new_string":       fakeAWS,
 	}, "SECRET_DETECTED")
 }
+
+func TestBrainPromptFolderSummary(t *testing.T) {
+	s, admin, reader := fixture(t, true)
+	call(t, s, admin, "create_knowledgebase_folder", map[string]any{"folder_path": "", "name": "RTS"})
+	call(t, s, admin, "create_knowledgebase_folder", map[string]any{"folder_path": "RTS", "name": "Engineering"})
+	call(t, s, admin, "create_knowledgebase_folder", map[string]any{"folder_path": "RTS", "name": "Operations"})
+	call(t, s, admin, "create_knowledgebase_folder", map[string]any{"folder_path": "", "name": "Finance"})
+
+	// Admin sees depth-2 children collapsed (RTS omitted in favor of RTS/Engineering, RTS/Operations) + leaf Finance.
+	folders, total, canRead, canWrite := s.PromptFolderSummary(admin, 2, 12)
+	if !canRead || !canWrite {
+		t.Fatalf("expected admin canRead=true canWrite=true, got %v %v", canRead, canWrite)
+	}
+	want := "Finance,RTS/Engineering,RTS/Operations"
+	if got := strings.Join(folders, ","); got != want || total != 3 {
+		t.Fatalf("unexpected admin folders: got=%q total=%d want=%q", got, total, want)
+	}
+
+	// Cap at 2 folders preserves total count and deterministic alphabetical order.
+	capped, cappedTotal, _, _ := s.PromptFolderSummary(admin, 2, 2)
+	if got := strings.Join(capped, ","); got != "Finance,RTS/Engineering" || cappedTotal != 3 {
+		t.Fatalf("unexpected capped folders: got=%q total=%d", got, cappedTotal)
+	}
+
+	// Reader with no grants sees nothing.
+	outsider := Principal{IdentityID: "outsider"}
+	if f, _, cr, cw := s.PromptFolderSummary(outsider, 2, 12); cr || cw || len(f) != 0 {
+		t.Fatalf("expected outsider no access, got folders=%v canRead=%v canWrite=%v", f, cr, cw)
+	}
+
+	// Grant reader Reader on RTS/Engineering only -> sees only RTS/Engineering, read-only.
+	inspect := call(t, s, admin, "get_knowledgebase_access", map[string]any{"folder_path": "RTS/Engineering"})
+	call(t, s, admin, "manage_knowledgebase_access", map[string]any{
+		"action":               "grant",
+		"folder_path":          "RTS/Engineering",
+		"identity_id":          reader.IdentityID,
+		"role":                 "Reader",
+		"expected_acl_version": inspect["acl_version"],
+		"request_id":           "grant-reader-eng",
+	})
+	rf, rtotal, rRead, rWrite := s.PromptFolderSummary(reader, 2, 12)
+	if !rRead || rWrite || rtotal != 1 || strings.Join(rf, ",") != "RTS/Engineering" {
+		t.Fatalf("unexpected reader summary: folders=%v total=%d canRead=%v canWrite=%v", rf, rtotal, rRead, rWrite)
+	}
+}

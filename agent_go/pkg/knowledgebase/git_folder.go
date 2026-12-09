@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -146,4 +147,78 @@ func (s *Service) CanWriteSomewhere(p Principal) bool {
 	}
 	var one int
 	return s.db.QueryRow(`SELECT 1 FROM grants WHERE identity_id=? AND role>=? LIMIT 1`, p.IdentityID, roleEditor).Scan(&one) == nil
+}
+
+// PromptFolderSummary returns a compact, deterministic, cache-safe list of
+// readable Brain folder paths (up to maxDepth, capped at maxFolders) along with
+// whether p can read or write any folder. It reads only directory entries (no
+// file reads, no JSON parsing, and no volatile note counts) so routine Brain
+// edits never invalidate LLM prompt caches.
+func (s *Service) PromptFolderSummary(p Principal, maxDepth, maxFolders int) (folders []string, total int, canRead bool, canWrite bool) {
+	if maxDepth < 1 {
+		maxDepth = 2
+	}
+	if maxFolders < 1 {
+		maxFolders = 12
+	}
+	if rootRole := s.effective(p, ""); rootRole >= roleReader {
+		canRead = true
+		if rootRole >= roleEditor {
+			canWrite = true
+		}
+	}
+	readable := map[string]bool{}
+	var walk func(absDir, relDir string, depth int)
+	walk = func(absDir, relDir string, depth int) {
+		if depth > maxDepth {
+			return
+		}
+		entries, err := os.ReadDir(absDir)
+		if err != nil {
+			return
+		}
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") || entry.Type()&os.ModeSymlink != 0 || !entry.IsDir() {
+				continue
+			}
+			childRel := name
+			if relDir != "" {
+				childRel = relDir + "/" + name
+			}
+			role := s.effective(p, childRel)
+			if role >= roleReader {
+				canRead = true
+				readable[childRel] = true
+				if role >= roleEditor {
+					canWrite = true
+				}
+			}
+			if depth < maxDepth {
+				walk(filepath.Join(absDir, name), childRel, depth+1)
+			}
+		}
+	}
+	walk(s.live, "", 1)
+	if len(readable) == 0 {
+		return nil, 0, canRead, canWrite
+	}
+	hasReadableChild := map[string]bool{}
+	for path := range readable {
+		if idx := strings.LastIndex(path, "/"); idx > 0 {
+			hasReadableChild[path[:idx]] = true
+		}
+	}
+	for path := range readable {
+		if hasReadableChild[path] {
+			continue
+		}
+		folders = append(folders, path)
+	}
+	sort.Strings(folders)
+	total = len(folders)
+	if len(folders) > maxFolders {
+		folders = folders[:maxFolders]
+	}
+	return folders, total, canRead, canWrite
 }

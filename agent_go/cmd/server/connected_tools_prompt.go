@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 )
 
 // lastVaultSlackPromptLine keeps the last known Vault Slack prompt line per
@@ -188,10 +190,57 @@ func (api *StreamingAPI) buildConnectedToolsPrompt(ctx context.Context, profileI
 		}
 	}
 
+	// 6. Company Brain: compact, cache-safe folder map when enabled on this project.
+	if brainLine := connectedBrainPromptLine(ctx, claims, workspacePath, crewAskOnly, readOnly); brainLine != "" {
+		lines = append(lines, brainLine)
+	}
+
 	if len(lines) == 0 {
 		return ""
 	}
 	return "\n## Connected here\n\n" + strings.Join(lines, "\n") + "\n"
+}
+
+func connectedBrainPromptLine(ctx context.Context, claims *UserClaims, workspacePath string, crewAskOnly, readOnly bool) string {
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" || !productEnabled("knowledgebase") || !knowledgebaseMCPAllowed(claims) {
+		return ""
+	}
+	project, err := knowledgeProjectLoad(ctx, claims.UserID, workspacePath, false)
+	if err != nil || project.BrainMode() == "off" {
+		return ""
+	}
+	service, err := knowledgebaseService()
+	if err != nil {
+		return ""
+	}
+	access := userAccessForClaims(claims)
+	principal := knowledgebase.Principal{
+		IdentityID: claims.UserID,
+		IsAdmin:    access.Admin && !access.Disabled,
+	}
+	folders, total, canRead, canWrite := service.PromptFolderSummary(principal, 2, 12)
+	if !canRead {
+		return ""
+	}
+	effectiveWrite := !readOnly && !crewAskOnly && project.BrainMode() == "write" && canWrite
+	modeLabel := "read-only"
+	writeHint := ""
+	if effectiveWrite {
+		modeLabel = "read & write"
+		writeHint = "; save durable company knowledge there (never secrets)"
+	}
+	if len(folders) == 0 {
+		return "- **Brain**: " + modeLabel + " (search via `brain` `action=search` or `action=entries` before guessing on company architecture, decisions, or runbooks" + writeHint + ")"
+	}
+	quoted := make([]string, len(folders))
+	for i, f := range folders {
+		quoted[i] = "`" + f + "`"
+	}
+	folderList := strings.Join(quoted, ", ")
+	if total > len(folders) {
+		folderList += fmt.Sprintf(" (+%d more)", total-len(folders))
+	}
+	return "- **Brain**: " + modeLabel + " — folders: " + folderList + " (search via `brain` `action=search` or `action=entries` before guessing on company architecture, decisions, or runbooks" + writeHint + ")"
 }
 
 func connectedGoogleGrants(conn services.GmailConnection) []string {
