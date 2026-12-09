@@ -167,6 +167,9 @@ func crewTeamReachableFrom(ctx context.Context, t crewTeam, viewer string, peopl
 			}
 			if !online {
 				row.OfflineLine = crewTeamOfflineLine(row)
+			} else if a.Place == "mac" && registered.Kind != "terminal" && row.OnlineProject == "" {
+				// Pairing on this chat goes through its owner's Mac: say when that Mac's link is weak (#6567).
+				row.Link = crewPersonLinkHealth(p.UserID, p.Name, false)
 			}
 			out = append(out, row)
 			meta = append(meta, teamReachHierarchyMeta{scope: p.UserID, tab: a.Tab, parentTab: a.forkedFrom, worker: a.worker})

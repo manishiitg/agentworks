@@ -36,6 +36,7 @@ type crewRelayMessage struct {
 	DeviceID     string          `json:"device_id,omitempty"`
 	MacName      string          `json:"mac_name,omitempty"`
 	AppVersion   string          `json:"app_version,omitempty"` // the Mac app's version, in hello
+	LastDrop     string          `json:"last_drop,omitempty"`   // in hello: the error that ended this Mac's previous connection (#6567)
 	Platform     string          `json:"platform,omitempty"`    // the desktop app's OS ("darwin", "windows", "linux"), in hello
 	Crews        []crewRelayCrew `json:"crews,omitempty"`
 	Project      string          `json:"project,omitempty"`
@@ -56,10 +57,10 @@ type crewRelayMessage struct {
 }
 
 type crewMacSocket struct {
-	version                   string // the Mac app version it said in hello ("" from older apps)
-	app                       string // "Mac app", "Windows app", "Linux app"; "Desktop app" from apps that don't say
-	kind                      string // normalized machine kind ("mac", "linux", "windows")
-	owner, device, name       string
+	version             string // the Mac app version it said in hello ("" from older apps)
+	app                 string // "Mac app", "Windows app", "Linux app"; "Desktop app" from apps that don't say
+	kind                string // normalized machine kind ("mac", "linux", "windows")
+	owner, device, name string
 	claims              *UserClaims
 	send                func(crewRelayMessage) error
 	close               func()
@@ -198,6 +199,7 @@ func (api *StreamingAPI) crewRelayRegister(ctx context.Context, claims *UserClai
 		old.close()
 	}
 	crewDesktopAppSeen(claims.UserID, sock.app)
+	crewLinkRecordMacError(claims.UserID, hello.DeviceID, hello.LastDrop)
 	log.Printf("[CREW_RELAY] connect owner=%s device=%s mac=%q machine_kind=%s app_version=%q app=%q crews=%d", sanitizeUserIDForPath(claims.UserID), hello.DeviceID, sock.name, firstNonEmptyTrimmed(sock.kind, "unknown"), sock.version, sock.app, len(sock.twins))
 	sock.mu.Lock()
 	for project := range sock.twins {
@@ -491,13 +493,17 @@ func (sock *crewMacSocket) command(ctx context.Context, project string, call cre
 		delete(sock.pending, call.ID)
 		sock.mu.Unlock()
 	}()
+	started := time.Now()
 	if err := sock.send(crewRelayMessage{Type: "command", Project: project, Call: &call}); err != nil {
 		return crewChatResult{}, false, err
 	}
 	select {
 	case got := <-result:
+		crewLinkRecordReply(sock.owner, sock.device, time.Since(started), len(got.Body))
 		return got, true, nil
 	case <-ctx.Done():
+		// A reply that never came took at least this long: it counts toward the Mac's link rating (#6567).
+		crewLinkRecordReply(sock.owner, sock.device, time.Since(started), 0)
 		return crewChatResult{}, true, ctx.Err()
 	}
 }
@@ -544,6 +550,7 @@ func (api *StreamingAPI) handleCrewRelayConnect(w http.ResponseWriter, r *http.R
 		api.crewRelayHandle(r.Context(), sock, msg)
 	}
 	log.Printf("[CREW_RELAY] drop owner=%s device=%s reason=%q", sanitizeUserIDForPath(sock.owner), sock.device, reason)
+	crewLinkRecordDrop(sock.owner, sock.device)
 }
 
 // The last Crew state a Mac reported, kept on disk so a Mac that is off still

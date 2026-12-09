@@ -1,3 +1,5 @@
+import { LinkHealthWord } from './LinkHealthNote'
+import type { TeamLinkHealth } from '../../generated/team'
 import { agentPurposeTooltip } from '../../utils/agentPurposeTooltip'
 import type { TeamOnlineProject, TeamOverlap, TeamPairRequest, TeamTabPerson, TeamTarget, WorkContext } from './teamApi'
 import { TeamSidebarRowActions } from './TeamSidebarRowActions'
@@ -22,7 +24,7 @@ export type TeamPanelAgent = AvatarFields & {
  address?: string; in_team?: boolean; terminal?: boolean; can_fork?: boolean; pair_request?: TeamPairRequest; pair_joined?: boolean; in_chat?: boolean
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
- task_state?: string; chat_readable?: boolean; offline_line?: string; chat_share?: string; can_pair_write?: boolean; presence_count?: number
+ link?: TeamLinkHealth; task_state?: string; chat_readable?: boolean; offline_line?: string; chat_share?: string; can_pair_write?: boolean; presence_count?: number
  work_context?: WorkContext
  overlaps?: TeamOverlap[]
 }
@@ -87,6 +89,7 @@ export function TeamPanel({scope,connection,target,agents,onAsk,people=[],select
     {row.last_message&&<span className="text-muted-foreground"> · {!working(row)&&formatRelativeIso(row.last_message_at)?`${formatRelativeIso(row.last_message_at)} · `:''}{row.last_message}</span>}
    </span>
    {!row.online&&!working(row)&&row.offline_line&&<span className="block text-[10px] text-muted-foreground">{row.offline_line}</span>}
+   {row.online&&row.link&&<span className="block text-[10px]"><LinkHealthWord link={row.link}/></span>}
   </span>
  </button>
  const compactAgent=(row:TeamPanelAgent)=>{
