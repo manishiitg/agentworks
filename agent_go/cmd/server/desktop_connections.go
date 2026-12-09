@@ -356,15 +356,17 @@ var errSSHConnectionNotReady = errors.New("SSH machine is connecting; retrying")
 // sign-in the server returns, so a Mac in daily use is never signed out after the session's 7 days. A failed save is
 // only logged: the current sign-in still works. owner is the local person who saved the connection.
 func desktopServerDo(client *http.Client, owner string, c desktopConnection, req *http.Request) (*http.Response, error) {
-	if c.Kind == desktopConnectionKindSSH && (c.Token == "" || c.Server == "") {
+	if c.Kind == desktopConnectionKindSSH && (c.Token == "" || c.Server == "" || strings.HasPrefix(c.Server, "ssh://")) {
 		c = resolveSSHConnection(owner, c)
 		if c.Token == "" {
 			return nil, errSSHConnectionNotReady
 		}
-		if c.Server != "" && req.URL != nil && req.URL.Host == "" {
+		if c.Server != "" && req.URL != nil && (req.URL.Host == "" || req.URL.Scheme == "" || req.URL.Scheme == "ssh") {
 			if u, err := url.Parse(c.Server); err == nil {
 				req.URL.Scheme = u.Scheme
 				req.URL.Host = u.Host
+				req.URL.User = nil
+				req.Host = u.Host
 			}
 		}
 	}
