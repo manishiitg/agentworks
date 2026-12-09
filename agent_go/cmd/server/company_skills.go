@@ -76,39 +76,169 @@ func companySkillSlug(source string) (string, bool) {
 	}
 }
 
-// installCompanySkill copies one Company skill into a workspace's skills/ folder.
-func installCompanySkill(ctx context.Context, workspaceAPIURL, workspacePath, slug, productID string) (string, error) {
-	if slug == "" {
-		return "", fmt.Errorf("name the company skill slug, for example company:release-notes")
+func companySkillActor(ctx context.Context, isAdminOverride ...bool) companyskills.Actor {
+	claims := GetUserFromContext(ctx)
+	if claims == nil {
+		return companyskills.Actor{}
 	}
-	store, err := companySkillsStore()
-	if err != nil {
-		return "", fmt.Errorf("open company skills store: %w", err)
+	isAdmin := userAccessForClaims(claims).Admin
+	if len(isAdminOverride) > 0 {
+		isAdmin = isAdminOverride[0]
 	}
-	pkg, err := store.Get(slug)
-	if err != nil {
-		return "", fmt.Errorf("read company skill %s: %w", slug, err)
+	name := strings.TrimSpace(claims.Username)
+	email := strings.TrimSpace(claims.Email)
+	if name == "" || email == "" {
+		if dir, err := loadUserDirectory(); err == nil {
+			for _, u := range dir.Users {
+				if u.ID == claims.UserID {
+					if name == "" {
+						name = strings.TrimSpace(u.Username)
+					}
+					if email == "" {
+						email = strings.TrimSpace(u.Email)
+					}
+					break
+				}
+			}
+		}
 	}
+	return companyskills.Actor{
+		UserID:  strings.TrimSpace(claims.UserID),
+		Name:    name,
+		Email:   email,
+		IsAdmin: isAdmin,
+	}
+}
+
+func decodeCompanySkillPackageFiles(pkg *companyskills.SkillPackage) (map[string][]byte, error) {
 	files := map[string][]byte{}
 	for _, f := range pkg.Files {
 		if f.ContentBase64 != "" {
 			data, err := base64.StdEncoding.DecodeString(f.ContentBase64)
 			if err != nil {
-				return "", fmt.Errorf("company skill file %s is not valid base64", f.Path)
+				return nil, fmt.Errorf("company skill file %s is not valid base64", f.Path)
 			}
 			files[f.Path] = data
 		} else {
 			files[f.Path] = []byte(f.Content)
 		}
 	}
-	if edited, err := installedCompanySkillEdited(workspaceAPIURL, workspacePath, pkg.Slug); err == nil && edited {
-		return "", fmt.Errorf("the installed copy of %s was edited in this workspace, so installing company:%s again would overwrite those edits; uninstall_skill %s first if you want the company version", pkg.Slug, pkg.Slug, pkg.Slug)
+	return files, nil
+}
+
+// installCompanySkill copies one Company skill into a workspace's skills/ folder.
+func installCompanySkill(ctx context.Context, workspaceAPIURL, workspacePath, slug, productID string) (string, error) {
+	actor := companySkillActor(ctx)
+	pkg, err := installCompanySkillPackage(actor, workspaceAPIURL, workspacePath, slug, false)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("Installed company skill **%s** (version %s, %d files) into this workspace's skills/ folder as `%s`. Installed copies auto-update when new company versions are published unless edited locally. %s", pkg.Slug, shortSkillVersion(pkg.Version), len(pkg.Files), pkg.Slug, skillSelectionHintForContext(ctx, productID, "It")), nil
+}
+
+func installCompanySkillPackage(actor companyskills.Actor, workspaceAPIURL, workspacePath, slug string, forceReset bool) (*companyskills.SkillPackage, error) {
+	if slug == "" {
+		return nil, fmt.Errorf("name the company skill slug, for example company:release-notes")
+	}
+	store, err := companySkillsStore()
+	if err != nil {
+		return nil, fmt.Errorf("open company skills store: %w", err)
+	}
+	pkg, err := store.GetFor(actor, slug)
+	if err != nil {
+		return nil, err
+	}
+	files, err := decodeCompanySkillPackageFiles(pkg)
+	if err != nil {
+		return nil, err
+	}
+	if !forceReset {
+		if edited, err := installedCompanySkillEdited(workspaceAPIURL, workspacePath, pkg.Slug); err == nil && edited {
+			return nil, fmt.Errorf("the installed copy of %s was edited in this workspace, so installing company:%s again would overwrite those edits; uninstall_skill %s first or pass reset=true if you want the company version", pkg.Slug, pkg.Slug, pkg.Slug)
+		}
 	}
 	files[companySkillMarkerFile] = companySkillMarker(pkg.Slug, pkg.Version, files)
 	if err := skills.InstallSkillFilesIn(workspaceAPIURL, workspacePath, pkg.Slug, files); err != nil {
-		return "", fmt.Errorf("install company skill %s: %w", pkg.Slug, err)
+		return nil, fmt.Errorf("install company skill %s: %w", pkg.Slug, err)
 	}
-	return fmt.Sprintf("Installed company skill **%s** (version %s, %d files) into this workspace's skills/ folder as `%s`. Re-install it to take a newer version. %s", pkg.Slug, shortSkillVersion(pkg.Version), len(pkg.Files), pkg.Slug, skillSelectionHintForContext(ctx, productID, "It")), nil
+	log.Printf("[COMPANY_SKILLS] event=install slug=%s version=%s workspace=%s actor=%s reset=%t", pkg.Slug, pkg.Version, workspacePath, actor.UserID, forceReset)
+	return pkg, nil
+}
+
+// syncInstalledCompanySkills automatically updates unedited installed company skills when
+// the company registry has a newer version that actor can view.
+// Fast-path: returns immediately with zero store reads if no skill in inv came from Company Skills.
+func syncInstalledCompanySkills(ctx context.Context, actor companyskills.Actor, workspaceAPIURL, workspacePath string, inv *skills.WorkspaceInventory) int {
+	if inv == nil || workspacePath == "" {
+		return 0
+	}
+	hasCompany := false
+	for _, sk := range inv.Skills {
+		if sk.BrainSource != "" {
+			hasCompany = true
+			break
+		}
+	}
+	if !hasCompany {
+		return 0
+	}
+	store, err := companySkillsStore()
+	if err != nil {
+		return 0
+	}
+	visible, err := store.ListFor(actor, "")
+	if err != nil {
+		return 0
+	}
+	bySlug := make(map[string]companyskills.SkillSummary, len(visible))
+	for _, item := range visible {
+		bySlug[item.Slug] = item
+	}
+	updated := 0
+	for i := range inv.Skills {
+		sk := &inv.Skills[i]
+		if sk.BrainSource == "" || sk.BrainEdited {
+			continue
+		}
+		var rec companySkillRecord
+		if json.Unmarshal([]byte(sk.BrainSource), &rec) != nil {
+			continue
+		}
+		slug := rec.resolvedSlug()
+		if slug == "" {
+			continue
+		}
+		latest, ok := bySlug[slug]
+		if !ok || latest.Version == "" || latest.Version == rec.Version {
+			continue
+		}
+		pkg, err := store.GetFor(actor, slug)
+		if err != nil {
+			continue
+		}
+		files, err := decodeCompanySkillPackageFiles(pkg)
+		if err != nil {
+			continue
+		}
+		marker := companySkillMarker(pkg.Slug, pkg.Version, files)
+		files[companySkillMarkerFile] = marker
+		if err := skills.InstallSkillFilesIn(workspaceAPIURL, workspacePath, pkg.Slug, files); err != nil {
+			log.Printf("[COMPANY_SKILLS] event=auto_update_failed slug=%s workspace=%s err=%v", pkg.Slug, workspacePath, err)
+			continue
+		}
+		if skillMD, ok := files[companyskills.SkillFile]; ok {
+			if parsed, pErr := skills.ParseSkillFromContent(string(skillMD), sk.FolderName, sk.FilePath); pErr == nil {
+				sk.Frontmatter = parsed.Frontmatter
+				sk.Content = parsed.Content
+				sk.ValidationError = ""
+			}
+		}
+		sk.BrainSource = string(marker)
+		sk.BrainEdited = false
+		updated++
+		log.Printf("[COMPANY_SKILLS] event=auto_update slug=%s workspace=%s from=%s to=%s files=%d actor=%s", pkg.Slug, workspacePath, shortSkillVersion(rec.Version), shortSkillVersion(pkg.Version), len(pkg.Files), actor.UserID)
+	}
+	return updated
 }
 
 // companySkillSearch lists company skills matching query for search_skills (independent of Brain access).
@@ -117,14 +247,22 @@ func companySkillSearch(ctx context.Context, query string) string {
 	if err != nil {
 		return ""
 	}
-	list, err := store.List(query)
+	list, err := store.ListFor(companySkillActor(ctx), query)
 	if err != nil || len(list) == 0 {
 		return ""
 	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "## Company skills (%d)\n\nInstall with `install_skill` using source `company:<slug>`.\n\n", len(list))
 	for _, s := range list {
-		fmt.Fprintf(&sb, "- **%s** (company:%s) — %s\n", s.Name, s.Slug, s.Description)
+		pub := s.PublishedByName
+		if pub == "" {
+			pub = s.PublishedBy
+		}
+		if pub != "" {
+			fmt.Fprintf(&sb, "- **%s** (company:%s, by %s) — %s\n", s.Name, s.Slug, pub, s.Description)
+		} else {
+			fmt.Fprintf(&sb, "- **%s** (company:%s) — %s\n", s.Name, s.Slug, s.Description)
+		}
 	}
 	return sb.String() + "\n"
 }
@@ -183,7 +321,7 @@ func companySkillCurrentVersions(ctx context.Context, installed []skills.Skill) 
 	if err != nil {
 		return nil
 	}
-	list, err := store.List("")
+	list, err := store.ListFor(companySkillActor(ctx), "")
 	if err != nil {
 		return nil
 	}
@@ -232,10 +370,16 @@ func shortSkillVersion(v string) string {
 
 // externalCompanySkillsDefinition registers the standalone company_skills tool in the external MCP catalog.
 func externalCompanySkillsDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
-	add(externalCompanySkillsTool, "Company skills registry (separate from Brain knowledge). action=list finds company skills; action=get returns one skill's files to install into a workspace; action=publish shares a skill package (SKILL.md plus optional references/, scripts/, assets/) company-wide (text-only skills: any signed-in user; skills with scripts: administrators only); action=delete removes a company skill.", true, false, map[string]any{
-		"action": map[string]any{"type": "string", "enum": []any{"list", "get", "publish", "delete"}, "description": "Action to perform."},
-		"slug":   externalString("Skill slug (required for get and delete; optional for publish, defaults to SKILL.md frontmatter name)."),
-		"query":  externalString("Optional search query for list (matches slug, name, description)."),
+	add(externalCompanySkillsTool, "Company skills registry (separate from Brain knowledge). action=list finds accessible company skills; action=get returns one skill's files; action=publish shares a skill package (SKILL.md plus optional references/, scripts/, assets/) with the whole company or specific users (text-only skills: any signed-in user; updates require original author or admin; skills with scripts: administrators only); action=set_access changes who can see and install a skill; action=delete removes a company skill.", true, false, map[string]any{
+		"action": map[string]any{"type": "string", "enum": []any{"list", "get", "publish", "set_access", "delete"}, "description": "Action to perform."},
+		"slug":   externalString("Skill slug (required for get, set_access, and delete; optional for publish, defaults to SKILL.md frontmatter name)."),
+		"query":  externalString("Optional search query for list (matches slug, name, description, publisher)."),
+		"access": map[string]any{"type": "string", "enum": []any{"company", "users"}, "description": "Who can browse, install, and auto-update this skill: company (everyone) or users (only allowed_users + author + admins)."},
+		"allowed_users": map[string]any{
+			"type":        "array",
+			"items":       map[string]any{"type": "string"},
+			"description": "User IDs allowed when access is \"users\".",
+		},
 		"files": map[string]any{
 			"type":        "array",
 			"minItems":    1,
@@ -255,6 +399,26 @@ func externalCompanySkillsDefinition(add func(string, string, bool, bool, map[st
 	}, "action")
 }
 
+func parseStringSliceArg(raw any) []string {
+	if raw == nil {
+		return nil
+	}
+	arr, ok := raw.([]any)
+	if !ok {
+		if ss, ok := raw.([]string); ok {
+			return ss
+		}
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, v := range arr {
+		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+			out = append(out, strings.TrimSpace(s))
+		}
+	}
+	return out
+}
+
 func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *http.Request, args map[string]any) {
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
@@ -266,10 +430,11 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 		externalError(w, http.StatusInternalServerError, "STORAGE_UNAVAILABLE", err.Error())
 		return
 	}
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
 	action := externalArg(args, "action")
 	switch action {
 	case "list":
-		items, err := store.List(externalArg(args, "query"))
+		items, err := store.ListFor(actor, externalArg(args, "query"))
 		if err != nil {
 			writeCompanySkillsError(w, err)
 			return
@@ -280,7 +445,7 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 		if slug == "" {
 			slug = externalArg(args, "folder_path")
 		}
-		pkg, err := store.Get(slug)
+		pkg, err := store.GetFor(actor, slug)
 		if err != nil {
 			writeCompanySkillsError(w, err)
 			return
@@ -292,14 +457,21 @@ func (api *StreamingAPI) externalCompanySkillsCall(w http.ResponseWriter, r *htt
 			externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
 			return
 		}
-		summary, err := store.Publish(claims.UserID, currentUserIsAdmin(r), externalArg(args, "slug"), files)
+		summary, err := store.PublishFor(actor, externalArg(args, "slug"), files, externalArg(args, "access"), parseStringSliceArg(args["allowed_users"]))
+		if err != nil {
+			writeCompanySkillsError(w, err)
+			return
+		}
+		externalJSON(w, summary)
+	case "set_access":
+		summary, err := store.UpdateAccess(actor, externalArg(args, "slug"), externalArg(args, "access"), parseStringSliceArg(args["allowed_users"]))
 		if err != nil {
 			writeCompanySkillsError(w, err)
 			return
 		}
 		externalJSON(w, summary)
 	case "delete":
-		if err := store.Delete(claims.UserID, currentUserIsAdmin(r), externalArg(args, "slug")); err != nil {
+		if err := store.DeleteFor(actor, externalArg(args, "slug")); err != nil {
 			writeCompanySkillsError(w, err)
 			return
 		}
@@ -353,16 +525,18 @@ func (api *StreamingAPI) handleListCompanySkills(w http.ResponseWriter, r *http.
 		writeCompanySkillsError(w, err)
 		return
 	}
-	items, err := store.List(r.URL.Query().Get("query"))
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	items, err := store.ListFor(actor, r.URL.Query().Get("query"))
 	if err != nil {
 		writeCompanySkillsError(w, err)
 		return
 	}
-	isAdmin := currentUserIsAdmin(r)
 	externalJSON(w, map[string]any{
 		"skills":              items,
 		"can_publish":         true,
-		"can_publish_scripts": isAdmin,
+		"can_publish_scripts": actor.IsAdmin,
+		"current_user_id":     actor.UserID,
+		"is_admin":            actor.IsAdmin,
 	})
 }
 
@@ -376,7 +550,8 @@ func (api *StreamingAPI) handleGetCompanySkill(w http.ResponseWriter, r *http.Re
 		writeCompanySkillsError(w, err)
 		return
 	}
-	pkg, err := store.Get(mux.Vars(r)["slug"])
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	pkg, err := store.GetFor(actor, mux.Vars(r)["slug"])
 	if err != nil {
 		writeCompanySkillsError(w, err)
 		return
@@ -395,8 +570,10 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 		return
 	}
 	var req struct {
-		Slug  string                         `json:"slug"`
-		Files []companyskills.SkillFileInput `json:"files"`
+		Slug         string                         `json:"slug"`
+		Files        []companyskills.SkillFileInput `json:"files"`
+		Access       string                         `json:"access,omitempty"`
+		AllowedUsers []string                       `json:"allowed_users,omitempty"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<20)).Decode(&req); err != nil {
 		externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Invalid JSON body.")
@@ -407,12 +584,71 @@ func (api *StreamingAPI) handlePublishCompanySkill(w http.ResponseWriter, r *htt
 		writeCompanySkillsError(w, err)
 		return
 	}
-	summary, err := store.Publish(claims.UserID, currentUserIsAdmin(r), req.Slug, req.Files)
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	summary, err := store.PublishFor(actor, req.Slug, req.Files, req.Access, req.AllowedUsers)
 	if err != nil {
 		writeCompanySkillsError(w, err)
 		return
 	}
 	externalJSON(w, summary)
+}
+
+func (api *StreamingAPI) handleUpdateCompanySkillAccess(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	claims := GetUserFromContext(r.Context())
+	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
+		externalError(w, http.StatusUnauthorized, "UNAUTHENTICATED", "Authentication is required.")
+		return
+	}
+	var req struct {
+		Access       string   `json:"access"`
+		AllowedUsers []string `json:"allowed_users,omitempty"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		externalError(w, http.StatusBadRequest, "INVALID_ARGUMENT", "Invalid JSON body.")
+		return
+	}
+	store, err := companySkillsStore()
+	if err != nil {
+		writeCompanySkillsError(w, err)
+		return
+	}
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	summary, err := store.UpdateAccess(actor, mux.Vars(r)["slug"], req.Access, req.AllowedUsers)
+	if err != nil {
+		writeCompanySkillsError(w, err)
+		return
+	}
+	externalJSON(w, summary)
+}
+
+func (api *StreamingAPI) handleInstallCompanySkill(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	workspacePath := r.URL.Query().Get("workspace_path")
+	var req struct {
+		Reset bool `json:"reset,omitempty"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req)
+	}
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	pkg, err := installCompanySkillPackage(actor, getWorkspaceAPIURL(), workspacePath, mux.Vars(r)["slug"], req.Reset)
+	if err != nil {
+		writeCompanySkillsError(w, err)
+		return
+	}
+	externalJSON(w, map[string]any{
+		"installed": true,
+		"slug":      pkg.Slug,
+		"version":   pkg.Version,
+		"files":     len(pkg.Files),
+	})
 }
 
 func (api *StreamingAPI) handleDeleteCompanySkill(w http.ResponseWriter, r *http.Request) {
@@ -431,7 +667,8 @@ func (api *StreamingAPI) handleDeleteCompanySkill(w http.ResponseWriter, r *http
 		return
 	}
 	slug := mux.Vars(r)["slug"]
-	if err := store.Delete(claims.UserID, currentUserIsAdmin(r), slug); err != nil {
+	actor := companySkillActor(r.Context(), currentUserIsAdmin(r))
+	if err := store.DeleteFor(actor, slug); err != nil {
 		writeCompanySkillsError(w, err)
 		return
 	}

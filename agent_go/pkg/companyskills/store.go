@@ -31,7 +31,28 @@ const (
 	MaxSkillFiles      = 200
 	MaxTextFileBytes   = 10 << 20 // 10 MiB
 	MaxBinaryFileBytes = 50 << 20 // 50 MiB
+
+	AccessCompany = "company"
+	AccessUsers   = "users"
 )
+
+// Actor identifies the signed-in user performing a Company Skills action.
+type Actor struct {
+	UserID  string
+	Name    string
+	Email   string
+	IsAdmin bool
+}
+
+func (a Actor) displayName() string {
+	if s := strings.TrimSpace(a.Name); s != "" {
+		return s
+	}
+	if s := strings.TrimSpace(a.Email); s != "" {
+		return s
+	}
+	return strings.TrimSpace(a.UserID)
+}
 
 var (
 	slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
@@ -69,14 +90,109 @@ type SkillFileInput struct {
 }
 
 type SkillSummary struct {
-	Slug        string `json:"slug"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Version     string `json:"version"`
-	HasScripts  bool   `json:"has_scripts"`
-	FileCount   int    `json:"file_count"`
-	UpdatedAt   string `json:"updated_at"`
-	UpdatedBy   string `json:"updated_by"`
+	Slug             string   `json:"slug"`
+	Name             string   `json:"name"`
+	Description      string   `json:"description"`
+	Version          string   `json:"version"`
+	HasScripts       bool     `json:"has_scripts"`
+	FileCount        int      `json:"file_count"`
+	PublishedBy      string   `json:"published_by,omitempty"`
+	PublishedByName  string   `json:"published_by_name,omitempty"`
+	PublishedByEmail string   `json:"published_by_email,omitempty"`
+	UpdatedAt        string   `json:"updated_at"`
+	UpdatedBy        string   `json:"updated_by"`
+	UpdatedByName    string   `json:"updated_by_name,omitempty"`
+	Access           string   `json:"access"`
+	AllowedUsers     []string `json:"allowed_users,omitempty"`
+}
+
+// NormalizeAccess validates and normalizes access mode ("company" or "users").
+func NormalizeAccess(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", AccessCompany:
+		return AccessCompany, nil
+	case AccessUsers:
+		return AccessUsers, nil
+	default:
+		return "", csErr("INVALID_ARGUMENT", "access must be \"company\" or \"users\".")
+	}
+}
+
+// NormalizeAllowedUsers trims, deduplicates, and sorts user IDs.
+func NormalizeAllowedUsers(users []string) []string {
+	if len(users) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(users))
+	for _, u := range users {
+		u = strings.TrimSpace(u)
+		if u == "" || seen[u] {
+			continue
+		}
+		seen[u] = true
+		out = append(out, u)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func normalizeSummaryDefaults(s SkillSummary) SkillSummary {
+	if s.Access == "" {
+		s.Access = AccessCompany
+	}
+	if s.PublishedBy == "" && s.UpdatedBy != "" {
+		s.PublishedBy = s.UpdatedBy
+	}
+	if s.PublishedByName == "" {
+		s.PublishedByName = s.UpdatedByName
+	}
+	if s.Access != AccessUsers {
+		s.AllowedUsers = nil
+	} else {
+		s.AllowedUsers = NormalizeAllowedUsers(s.AllowedUsers)
+	}
+	return s
+}
+
+// CanView reports whether actor may browse, inspect, install, or receive auto-updates for s.
+func CanView(s SkillSummary, actor Actor) bool {
+	s = normalizeSummaryDefaults(s)
+	if actor.IsAdmin {
+		return true
+	}
+	if s.Access != AccessUsers {
+		return true
+	}
+	uid := strings.TrimSpace(actor.UserID)
+	if uid == "" {
+		return false
+	}
+	if s.PublishedBy == uid {
+		return true
+	}
+	email := strings.ToLower(strings.TrimSpace(actor.Email))
+	for _, allowed := range s.AllowedUsers {
+		if allowed == uid || (email != "" && strings.ToLower(allowed) == email) {
+			return true
+		}
+	}
+	return false
+}
+
+// CanManage reports whether actor may publish new versions, change access, or delete s.
+// Because installed company skills auto-update across projects, only the original author
+// (for text-only skills) or an administrator may modify or delete an existing skill.
+func CanManage(s SkillSummary, actor Actor) bool {
+	s = normalizeSummaryDefaults(s)
+	if actor.IsAdmin {
+		return true
+	}
+	if s.HasScripts {
+		return false
+	}
+	uid := strings.TrimSpace(actor.UserID)
+	return uid != "" && s.PublishedBy == uid
 }
 
 type SkillPackage struct {
@@ -152,8 +268,13 @@ func (s *Store) writeManifestLocked(m manifestRecord) error {
 	return os.Rename(tmp, s.manifestPath())
 }
 
-// List returns all company skills matching query (against slug, name, description).
+// List returns all company skills matching query (unfiltered; admin/internal callers).
 func (s *Store) List(query string) ([]SkillSummary, error) {
+	return s.ListFor(Actor{IsAdmin: true}, query)
+}
+
+// ListFor returns all company skills visible to actor matching query (against slug, name, description, publisher).
+func (s *Store) ListFor(actor Actor, query string) ([]SkillSummary, error) {
 	unlock, err := s.lock()
 	if err != nil {
 		return nil, err
@@ -163,8 +284,12 @@ func (s *Store) List(query string) ([]SkillSummary, error) {
 	m := s.reconcileManifestLocked()
 	q := strings.ToLower(strings.TrimSpace(query))
 	out := make([]SkillSummary, 0, len(m.Skills))
-	for _, item := range m.Skills {
-		if q != "" && !strings.Contains(strings.ToLower(item.Slug+" "+item.Name+" "+item.Description), q) {
+	for _, raw := range m.Skills {
+		item := normalizeSummaryDefaults(raw)
+		if !CanView(item, actor) {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(item.Slug+" "+item.Name+" "+item.Description+" "+item.PublishedByName), q) {
 			continue
 		}
 		out = append(out, item)
@@ -173,8 +298,13 @@ func (s *Store) List(query string) ([]SkillSummary, error) {
 	return out, nil
 }
 
-// Get returns a complete company skill package (all files) by slug.
+// Get returns a complete company skill package (all files) by slug (admin/internal callers).
 func (s *Store) Get(slug string) (*SkillPackage, error) {
+	return s.GetFor(Actor{IsAdmin: true}, slug)
+}
+
+// GetFor returns a complete company skill package by slug if actor has view access.
+func (s *Store) GetFor(actor Actor, slug string) (*SkillPackage, error) {
 	slug = NormalizeSlug(slug)
 	if !slugPattern.MatchString(slug) {
 		return nil, csErr("INVALID_ARGUMENT", "Invalid skill slug.")
@@ -190,17 +320,28 @@ func (s *Store) Get(slug string) (*SkillPackage, error) {
 		return nil, csErr("NOT_FOUND", "Company skill not found.")
 	}
 	m := s.reconcileManifestLocked()
-	pkg, err := readPackageFromDisk(dir, slug, m.Skills[slug])
+	cached := normalizeSummaryDefaults(m.Skills[slug])
+	if !CanView(cached, actor) {
+		log.Printf("[COMPANY_SKILLS] event=access_refused slug=%s actor=%s access=%s reason=not_allowed", slug, actor.UserID, cached.Access)
+		return nil, csErr("FORBIDDEN", "You do not have access to this company skill.")
+	}
+	pkg, err := readPackageFromDisk(dir, slug, cached)
 	if err != nil {
 		return nil, err
 	}
 	return pkg, nil
 }
 
-// Publish validates and atomically writes a company skill package.
-// Text-only skills can be published by any signed-in user; skills containing scripts require an admin.
+// Publish validates and atomically writes a company skill package (company-wide access).
 func (s *Store) Publish(actor string, isAdmin bool, slug string, files []SkillFileInput) (*SkillSummary, error) {
-	if strings.TrimSpace(actor) == "" {
+	return s.PublishFor(Actor{UserID: actor, IsAdmin: isAdmin}, slug, files, "", nil)
+}
+
+// PublishFor validates and atomically writes a company skill package with attribution and access control.
+// Text-only skills can be published by any signed-in user; updates to an existing skill require its
+// original author or an administrator; skills containing scripts always require an administrator.
+func (s *Store) PublishFor(actor Actor, slug string, files []SkillFileInput, access string, allowedUsers []string) (*SkillSummary, error) {
+	if strings.TrimSpace(actor.UserID) == "" {
 		return nil, csErr("UNAUTHENTICATED", "Authentication is required.")
 	}
 	if len(files) == 0 || len(files) > MaxSkillFiles {
@@ -258,9 +399,19 @@ func (s *Store) Publish(actor string, isAdmin bool, slug string, files []SkillFi
 	}
 
 	hasScripts := PathsHaveScripts(relPaths)
-	if hasScripts && !isAdmin {
-		log.Printf("[COMPANY_SKILLS] event=publish_refused slug=%s actor=%s reason=scripts_require_admin", slug, actor)
+	if hasScripts && !actor.IsAdmin {
+		log.Printf("[COMPANY_SKILLS] event=publish_refused slug=%s actor=%s reason=scripts_require_admin", slug, actor.UserID)
 		return nil, csErr("FORBIDDEN", "Publishing a company skill that contains scripts requires an administrator.")
+	}
+
+	var normAccess string
+	accessExplicit := strings.TrimSpace(access) != ""
+	if accessExplicit {
+		var err error
+		normAccess, err = NormalizeAccess(access)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	unlock, err := s.lock()
@@ -270,36 +421,127 @@ func (s *Store) Publish(actor string, isAdmin bool, slug string, files []SkillFi
 	defer unlock()
 
 	m := s.reconcileManifestLocked()
-	if prev, exists := m.Skills[slug]; exists && prev.HasScripts && !isAdmin {
-		log.Printf("[COMPANY_SKILLS] event=publish_refused slug=%s actor=%s reason=existing_scripts_require_admin", slug, actor)
-		return nil, csErr("FORBIDDEN", "Updating a company skill that contains scripts requires an administrator.")
+	prev, exists := m.Skills[slug]
+	if exists {
+		prev = normalizeSummaryDefaults(prev)
+		if prev.HasScripts && !actor.IsAdmin {
+			log.Printf("[COMPANY_SKILLS] event=publish_refused slug=%s actor=%s reason=existing_scripts_require_admin", slug, actor.UserID)
+			return nil, csErr("FORBIDDEN", "Updating a company skill that contains scripts requires an administrator.")
+		}
+		if !CanManage(prev, actor) {
+			log.Printf("[COMPANY_SKILLS] event=publish_refused slug=%s actor=%s owner=%s reason=not_author_or_admin", slug, actor.UserID, prev.PublishedBy)
+			return nil, csErr("FORBIDDEN", "Only the original publisher or an administrator can update this company skill.")
+		}
 	}
 
 	if err := s.writePackageAtomicLocked(slug, decoded); err != nil {
 		return nil, err
 	}
 
-	summary := SkillSummary{
-		Slug:        slug,
-		Name:        fmName,
-		Description: fmDesc,
-		Version:     computePackageVersion(decoded),
-		HasScripts:  hasScripts,
-		FileCount:   len(decoded),
-		UpdatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
-		UpdatedBy:   actor,
+	finalAccess := AccessCompany
+	var finalAllowed []string
+	if accessExplicit {
+		finalAccess = normAccess
+		if finalAccess == AccessUsers {
+			finalAllowed = NormalizeAllowedUsers(allowedUsers)
+		}
+	} else if exists {
+		finalAccess = prev.Access
+		finalAllowed = prev.AllowedUsers
 	}
+
+	pubBy := actor.UserID
+	pubName := actor.displayName()
+	pubEmail := strings.TrimSpace(actor.Email)
+	if exists && prev.PublishedBy != "" {
+		pubBy = prev.PublishedBy
+		if prev.PublishedByName != "" {
+			pubName = prev.PublishedByName
+		}
+		if prev.PublishedByEmail != "" {
+			pubEmail = prev.PublishedByEmail
+		}
+	}
+
+	summary := normalizeSummaryDefaults(SkillSummary{
+		Slug:             slug,
+		Name:             fmName,
+		Description:      fmDesc,
+		Version:          computePackageVersion(decoded),
+		HasScripts:       hasScripts,
+		FileCount:        len(decoded),
+		PublishedBy:      pubBy,
+		PublishedByName:  pubName,
+		PublishedByEmail: pubEmail,
+		UpdatedAt:        time.Now().UTC().Format(time.RFC3339Nano),
+		UpdatedBy:        actor.UserID,
+		UpdatedByName:    actor.displayName(),
+		Access:           finalAccess,
+		AllowedUsers:     finalAllowed,
+	})
 	m.Skills[slug] = summary
 	if err := s.writeManifestLocked(m); err != nil {
 		return nil, err
 	}
-	log.Printf("[COMPANY_SKILLS] event=publish slug=%s version=%s files=%d has_scripts=%t actor=%s", summary.Slug, summary.Version, summary.FileCount, summary.HasScripts, actor)
+	log.Printf("[COMPANY_SKILLS] event=publish slug=%s version=%s files=%d has_scripts=%t access=%s allowed=%d actor=%s", summary.Slug, summary.Version, summary.FileCount, summary.HasScripts, summary.Access, len(summary.AllowedUsers), actor.UserID)
 	return &summary, nil
 }
 
-// Delete removes a company skill. Admins may delete any skill; the publisher may delete their own text-only skill.
+// UpdateAccess updates who can view, install, and receive auto-updates for an existing company skill.
+func (s *Store) UpdateAccess(actor Actor, slug, access string, allowedUsers []string) (*SkillSummary, error) {
+	if strings.TrimSpace(actor.UserID) == "" {
+		return nil, csErr("UNAUTHENTICATED", "Authentication is required.")
+	}
+	slug = NormalizeSlug(slug)
+	if !slugPattern.MatchString(slug) {
+		return nil, csErr("INVALID_ARGUMENT", "Invalid skill slug.")
+	}
+	normAccess, err := NormalizeAccess(access)
+	if err != nil {
+		return nil, err
+	}
+
+	unlock, err := s.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
+	m := s.reconcileManifestLocked()
+	prev, exists := m.Skills[slug]
+	if !exists {
+		return nil, csErr("NOT_FOUND", "Company skill not found.")
+	}
+	prev = normalizeSummaryDefaults(prev)
+	if !CanManage(prev, actor) {
+		log.Printf("[COMPANY_SKILLS] event=update_access_refused slug=%s actor=%s reason=forbidden", slug, actor.UserID)
+		return nil, csErr("FORBIDDEN", "Only the original publisher or an administrator can change access for this company skill.")
+	}
+	prev.Access = normAccess
+	if normAccess == AccessUsers {
+		prev.AllowedUsers = NormalizeAllowedUsers(allowedUsers)
+	} else {
+		prev.AllowedUsers = nil
+	}
+	prev.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	prev.UpdatedBy = actor.UserID
+	prev.UpdatedByName = actor.displayName()
+	m.Skills[slug] = prev
+	if err := s.writeManifestLocked(m); err != nil {
+		return nil, err
+	}
+	log.Printf("[COMPANY_SKILLS] event=update_access slug=%s actor=%s access=%s allowed=%d", slug, actor.UserID, prev.Access, len(prev.AllowedUsers))
+	return &prev, nil
+}
+
+// Delete removes a company skill.
 func (s *Store) Delete(actor string, isAdmin bool, slug string) error {
-	if strings.TrimSpace(actor) == "" {
+	return s.DeleteFor(Actor{UserID: actor, IsAdmin: isAdmin}, slug)
+}
+
+// DeleteFor removes a company skill. Admins may delete any skill; the original publisher may delete their own text-only skill.
+func (s *Store) DeleteFor(actor Actor, slug string) error {
+	if strings.TrimSpace(actor.UserID) == "" {
 		return csErr("UNAUTHENTICATED", "Authentication is required.")
 	}
 	slug = NormalizeSlug(slug)
@@ -317,8 +559,9 @@ func (s *Store) Delete(actor string, isAdmin bool, slug string) error {
 	if !exists {
 		return csErr("NOT_FOUND", "Company skill not found.")
 	}
-	if !isAdmin && (prev.HasScripts || prev.UpdatedBy != actor) {
-		log.Printf("[COMPANY_SKILLS] event=delete_refused slug=%s actor=%s reason=forbidden", slug, actor)
+	prev = normalizeSummaryDefaults(prev)
+	if !CanManage(prev, actor) {
+		log.Printf("[COMPANY_SKILLS] event=delete_refused slug=%s actor=%s reason=forbidden", slug, actor.UserID)
 		return csErr("FORBIDDEN", "Only an administrator (or the author of a text-only skill) can delete this company skill.")
 	}
 	if err := os.RemoveAll(filepath.Join(s.root, slug)); err != nil {
@@ -328,7 +571,7 @@ func (s *Store) Delete(actor string, isAdmin bool, slug string) error {
 	if err := s.writeManifestLocked(m); err != nil {
 		return err
 	}
-	log.Printf("[COMPANY_SKILLS] event=delete slug=%s actor=%s", slug, actor)
+	log.Printf("[COMPANY_SKILLS] event=delete slug=%s actor=%s", slug, actor.UserID)
 	return nil
 }
 
@@ -421,14 +664,18 @@ func (s *Store) ImportFromBrainSkillsDir(brainLiveDir string) (int, error) {
 			fmName = slug
 		}
 		m.Skills[slug] = SkillSummary{
-			Slug:        slug,
-			Name:        fmName,
-			Description: fmDesc,
-			Version:     computePackageVersion(files),
-			HasScripts:  PathsHaveScripts(relPaths),
-			FileCount:   len(files),
-			UpdatedAt:   time.Now().UTC().Format(time.RFC3339Nano),
-			UpdatedBy:   "brain-import",
+			Slug:            slug,
+			Name:            fmName,
+			Description:     fmDesc,
+			Version:         computePackageVersion(files),
+			HasScripts:      PathsHaveScripts(relPaths),
+			FileCount:       len(files),
+			PublishedBy:     "brain-import",
+			PublishedByName: "Brain import",
+			UpdatedAt:       time.Now().UTC().Format(time.RFC3339Nano),
+			UpdatedBy:       "brain-import",
+			UpdatedByName:   "Brain import",
+			Access:          AccessCompany,
 		}
 		imported++
 		log.Printf("[COMPANY_SKILLS] event=import_from_brain slug=%s files=%d has_scripts=%t", slug, len(files), m.Skills[slug].HasScripts)
@@ -564,16 +811,23 @@ func readPackageFromDisk(dir, slug string, cached SkillSummary) (*SkillPackage, 
 	if fmName == "" {
 		fmName = slug
 	}
-	summary := SkillSummary{
-		Slug:        slug,
-		Name:        fmName,
-		Description: fmDesc,
-		Version:     computePackageVersion(rawMap),
-		HasScripts:  PathsHaveScripts(relPaths),
-		FileCount:   len(files),
-		UpdatedAt:   cached.UpdatedAt,
-		UpdatedBy:   cached.UpdatedBy,
-	}
+	cached = normalizeSummaryDefaults(cached)
+	summary := normalizeSummaryDefaults(SkillSummary{
+		Slug:             slug,
+		Name:             fmName,
+		Description:      fmDesc,
+		Version:          computePackageVersion(rawMap),
+		HasScripts:       PathsHaveScripts(relPaths),
+		FileCount:        len(files),
+		PublishedBy:      cached.PublishedBy,
+		PublishedByName:  cached.PublishedByName,
+		PublishedByEmail: cached.PublishedByEmail,
+		UpdatedAt:        cached.UpdatedAt,
+		UpdatedBy:        cached.UpdatedBy,
+		UpdatedByName:    cached.UpdatedByName,
+		Access:           cached.Access,
+		AllowedUsers:     cached.AllowedUsers,
+	})
 	return &SkillPackage{SkillSummary: summary, Files: files}, nil
 }
 

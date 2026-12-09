@@ -109,11 +109,13 @@ func listSkillsHandler(workspaceAPIURL string) http.HandlerFunc {
 			return
 		}
 
-		inventory, err := skills.DiscoverSkillsIn(workspaceAPIURL, r.URL.Query().Get("workspace_path"))
+		workspacePath := r.URL.Query().Get("workspace_path")
+		inventory, err := skills.DiscoverSkillsIn(workspaceAPIURL, workspacePath)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		syncInstalledCompanySkills(r.Context(), companySkillActor(r.Context(), currentUserIsAdmin(r)), workspaceAPIURL, workspacePath, inventory)
 
 		response := skills.ListSkillsResponse{
 			Skills: inventory.Skills,

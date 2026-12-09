@@ -114,3 +114,67 @@ func TestImportFromBrainSkillsDir(t *testing.T) {
 		t.Fatal("expected Brain/Skills source to remain untouched")
 	}
 }
+
+func TestStorePerUserACLsAndPublisherMetadata(t *testing.T) {
+	store, err := New(filepath.Join(t.TempDir(), "company-skills"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := Actor{UserID: "u-admin", Name: "Alex Rivera", Email: "alex@example.com", IsAdmin: true}
+	priya := Actor{UserID: "u-priya", Name: "Priya Nair", Email: "priya@example.com"}
+	sam := Actor{UserID: "u-sam", Name: "Sam Chen", Email: "sam@example.com"}
+
+	// Priya publishes a restricted skill shared only with Sam.
+	summary, err := store.PublishFor(priya, "finance-close", []SkillFileInput{
+		{Path: "SKILL.md", Content: "---\nname: finance-close\ndescription: Month-end close\n---\nBody\n"},
+	}, AccessUsers, []string{sam.UserID})
+	if err != nil {
+		t.Fatalf("publish failed: %v", err)
+	}
+	if summary.PublishedBy != priya.UserID || summary.PublishedByName != "Priya Nair" || summary.PublishedByEmail != "priya@example.com" {
+		t.Fatalf("unexpected publisher metadata: %+v", summary)
+	}
+	if summary.Access != AccessUsers || len(summary.AllowedUsers) != 1 || summary.AllowedUsers[0] != sam.UserID {
+		t.Fatalf("unexpected access metadata: %+v", summary)
+	}
+
+	maya := Actor{UserID: "u-maya", Name: "Maya Brooks", Email: "maya@example.com"}
+	// Maya cannot see or get the restricted skill.
+	if list, _ := store.ListFor(maya, ""); len(list) != 0 {
+		t.Fatalf("expected maya to see 0 skills, got %d", len(list))
+	}
+	if _, err := store.GetFor(maya, "finance-close"); err == nil {
+		t.Fatal("expected maya GetFor to fail with forbidden")
+	}
+	// Sam (allowed), Priya (author), and Admin can all see and get it.
+	for _, allowed := range []Actor{sam, priya, admin} {
+		if list, _ := store.ListFor(allowed, ""); len(list) != 1 {
+			t.Fatalf("expected %s to see 1 skill, got %d", allowed.UserID, len(list))
+		}
+		if _, err := store.GetFor(allowed, "finance-close"); err != nil {
+			t.Fatalf("expected %s GetFor to succeed: %v", allowed.UserID, err)
+		}
+	}
+
+	// Non-author (Sam) cannot overwrite Priya's skill or change its access.
+	if _, err := store.PublishFor(sam, "finance-close", []SkillFileInput{
+		{Path: "SKILL.md", Content: "---\nname: finance-close\ndescription: Hijacked\n---\n"},
+	}, "", nil); err == nil {
+		t.Fatal("expected non-author overwrite to fail")
+	}
+	if _, err := store.UpdateAccess(sam, "finance-close", AccessCompany, nil); err == nil {
+		t.Fatal("expected non-author UpdateAccess to fail")
+	}
+
+	// Admin updates access to company-wide and preserves original publisher.
+	updated, err := store.UpdateAccess(admin, "finance-close", AccessCompany, nil)
+	if err != nil {
+		t.Fatalf("admin UpdateAccess failed: %v", err)
+	}
+	if updated.Access != AccessCompany || len(updated.AllowedUsers) != 0 || updated.PublishedByName != "Priya Nair" {
+		t.Fatalf("unexpected updated summary: %+v", updated)
+	}
+	if list, _ := store.ListFor(maya, ""); len(list) != 1 {
+		t.Fatalf("expected maya to see skill after opening to company, got %d", len(list))
+	}
+}

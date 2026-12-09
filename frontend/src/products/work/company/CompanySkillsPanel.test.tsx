@@ -3,14 +3,15 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, expect, it, vi } from 'vitest'
 
-const { apiGet, apiPost, apiDelete } = vi.hoisted(() => ({
+const { apiGet, apiPost, apiPut, apiDelete } = vi.hoisted(() => ({
   apiGet: vi.fn(),
   apiPost: vi.fn(),
+  apiPut: vi.fn(),
   apiDelete: vi.fn(),
 }))
 
 vi.mock('../../../services/api', () => ({
-  default: { get: apiGet, post: apiPost, delete: apiDelete },
+  default: { get: apiGet, post: apiPost, put: apiPut, delete: apiDelete },
 }))
 vi.mock('../../../components/ui/ConfirmationDialog', () => ({
   default: ({ isOpen, onConfirm, title }: { isOpen: boolean; onConfirm: () => void; title: string }) =>
@@ -29,6 +30,7 @@ beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   apiGet.mockReset()
   apiPost.mockReset()
+  apiPut.mockReset()
   apiDelete.mockReset()
   useAuthStore.setState({ user: { id: 'teammate', username: 'teammate', is_admin: false } as never })
 })
@@ -116,9 +118,17 @@ it('lists company skills, inspects multiple files, and removes an authored text 
   expect(host.textContent).toContain('No company skills yet')
 })
 
-it('publishes an instruction-only skill from the Write SKILL.md tab', async () => {
+it('publishes an instruction-only skill from the Write SKILL.md tab with Specific people access', async () => {
   apiGet
     .mockResolvedValueOnce({ data: { can_publish: true, can_publish_scripts: false, skills: [] } })
+    .mockResolvedValueOnce({
+      data: {
+        users: [
+          { id: 'u-priya', username: 'Priya Nair', email: 'priya@example.com' },
+          { id: 'u-sam', username: 'Sam Chen', email: 'sam@example.com' },
+        ],
+      },
+    })
     .mockResolvedValueOnce({
       data: {
         can_publish: true,
@@ -131,6 +141,10 @@ it('publishes an instruction-only skill from the Write SKILL.md tab', async () =
             version: 'v_abcdef12',
             has_scripts: false,
             file_count: 1,
+            published_by: 'teammate',
+            published_by_name: 'Priya Nair',
+            access: 'users',
+            allowed_users: ['u-sam'],
             updated_at: new Date().toISOString(),
             updated_by: 'teammate',
           },
@@ -145,6 +159,10 @@ it('publishes an instruction-only skill from the Write SKILL.md tab', async () =
       version: 'v_abcdef12',
       has_scripts: false,
       file_count: 1,
+      published_by: 'teammate',
+      published_by_name: 'Priya Nair',
+      access: 'users',
+      allowed_users: ['u-sam'],
       updated_at: new Date().toISOString(),
       updated_by: 'teammate',
     },
@@ -164,14 +182,23 @@ it('publishes an instruction-only skill from the Write SKILL.md tab', async () =
     setInputValue(descInput, 'Summarize the week')
   })
   await act(async () => {
+    button(host, 'Specific people').click()
+  })
+  await act(async () => {
+    button(host, 'Sam Chen').click()
+  })
+  await act(async () => {
     button(host, 'Publish skill').click()
   })
   expect(apiPost).toHaveBeenCalledWith(
     '/api/company-skills',
     expect.objectContaining({
       slug: 'weekly-digest',
+      access: 'users',
+      allowed_users: ['u-sam'],
       files: [expect.objectContaining({ path: 'SKILL.md' })],
     }),
   )
   expect(host.textContent).toContain('Published company:weekly-digest')
+  expect(host.textContent).toContain('Published by Priya Nair')
 })

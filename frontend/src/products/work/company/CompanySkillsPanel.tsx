@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
-import { CheckCircle2, Copy, FileCode2, FileText, FolderUp, Search, ShieldAlert, Trash2 } from 'lucide-react'
+import { CheckCircle2, Copy, FileCode2, FileText, FolderUp, Lock, Search, ShieldAlert, Trash2, Users } from 'lucide-react'
 import { Button } from '../../../components/ui/Button'
 import { Input } from '../../../components/ui/Input'
 import ConfirmationDialog from '../../../components/ui/ConfirmationDialog'
 import {
   companySkillsApi,
+  type CompanyDirectoryUser,
+  type CompanySkillAccess,
   type CompanySkillFile,
   type CompanySkillPackage,
   type CompanySkillsListResponse,
@@ -118,6 +120,13 @@ export function CompanySkillsPanel() {
   const [error, setError] = useState('')
   const [openSlug, setOpenSlug] = useState<string | null>(null)
   const [packages, setPackages] = useState<Record<string, CompanySkillPackage>>({})
+  const [directoryUsers, setDirectoryUsers] = useState<CompanyDirectoryUser[]>([])
+  const [publishAccess, setPublishAccess] = useState<CompanySkillAccess>('company')
+  const [publishAllowedUsers, setPublishAllowedUsers] = useState<string[]>([])
+  const [editingAccessSlug, setEditingAccessSlug] = useState<string | null>(null)
+  const [editAccess, setEditAccess] = useState<CompanySkillAccess>('company')
+  const [editAllowedUsers, setEditAllowedUsers] = useState<string[]>([])
+  const [savingAccess, setSavingAccess] = useState(false)
   const [loadingSlug, setLoadingSlug] = useState<string | null>(null)
   const [selectedFileBySlug, setSelectedFileBySlug] = useState<Record<string, string>>({})
   const [adding, setAdding] = useState(false)
@@ -144,6 +153,22 @@ export function CompanySkillsPanel() {
   useEffect(() => {
     void load()
   }, [load])
+
+  const ensureDirectoryLoaded = useCallback(async () => {
+    if (directoryUsers.length > 0) return
+    try {
+      const users = await companySkillsApi.listDirectoryUsers()
+      setDirectoryUsers(users)
+    } catch {
+      // Directory lookup is best-effort; fallback shows raw IDs if unavailable.
+    }
+  }, [directoryUsers.length])
+
+  useEffect(() => {
+    if (adding || editingAccessSlug) {
+      void ensureDirectoryLoaded()
+    }
+  }, [adding, editingAccessSlug, ensureDirectoryLoaded])
 
   const inspectSkill = async (slug: string) => {
     if (openSlug === slug) {
@@ -198,7 +223,12 @@ export function CompanySkillsPanel() {
   const submitPublish = async () => {
     setError('')
     setNotice('')
-    let payload: { slug?: string; files: CompanySkillFile[] }
+    let payload: {
+      slug?: string
+      files: CompanySkillFile[]
+      access: CompanySkillAccess
+      allowed_users?: string[]
+    }
     if (addTab === 'folder') {
       if (folderFiles.length === 0) {
         setError('Choose a skill folder that contains a SKILL.md file.')
@@ -208,7 +238,12 @@ export function CompanySkillsPanel() {
         setError('The selected folder must include SKILL.md at its top level.')
         return
       }
-      payload = { slug: normalizeSlug(folderSlug) || undefined, files: folderFiles }
+      payload = {
+        slug: normalizeSlug(folderSlug) || undefined,
+        files: folderFiles,
+        access: publishAccess,
+        allowed_users: publishAccess === 'users' ? publishAllowedUsers : undefined,
+      }
     } else {
       const name = writeName.trim()
       const slug = normalizeSlug(name)
@@ -218,7 +253,12 @@ export function CompanySkillsPanel() {
       }
       const desc = writeDesc.trim()
       const md = `---\nname: ${slug}\ndescription: ${desc || name}\n---\n\n${writeBody.trim()}\n`
-      payload = { slug, files: [{ path: 'SKILL.md', content: md }] }
+      payload = {
+        slug,
+        files: [{ path: 'SKILL.md', content: md }],
+        access: publishAccess,
+        allowed_users: publishAccess === 'users' ? publishAllowedUsers : undefined,
+      }
     }
 
     setPublishing(true)
@@ -229,17 +269,52 @@ export function CompanySkillsPanel() {
       setFolderSlug('')
       setWriteName('')
       setWriteDesc('')
+      setPublishAccess('company')
+      setPublishAllowedUsers([])
       setPackages(prev => {
         const next = { ...prev }
         delete next[saved.slug]
         return next
       })
       await load()
-      setNotice(`Published company:${saved.slug}. Everyone at the company can now install it into any project.`)
+      setNotice(
+        saved.access === 'users'
+          ? `Published company:${saved.slug} for ${saved.allowed_users?.length || 0} selected people (+ author & admins).`
+          : `Published company:${saved.slug}. Everyone at the company can now install it into any project.`,
+      )
     } catch (cause) {
       setError(errorText(cause, 'Could not publish the company skill.'))
     } finally {
       setPublishing(false)
+    }
+  }
+
+  const startEditAccess = (skill: CompanySkillSummary) => {
+    setEditingAccessSlug(skill.slug)
+    setEditAccess(skill.access === 'users' ? 'users' : 'company')
+    setEditAllowedUsers(skill.allowed_users ? [...skill.allowed_users] : [])
+    setError('')
+    setNotice('')
+  }
+
+  const saveAccess = async (slug: string) => {
+    setSavingAccess(true)
+    setError('')
+    setNotice('')
+    try {
+      const updated = await companySkillsApi.updateAccess(slug, editAccess, editAllowedUsers)
+      setEditingAccessSlug(null)
+      setPackages(prev => (prev[slug] ? { ...prev, [slug]: { ...prev[slug], ...updated } } : prev))
+      await load()
+      setNotice(
+        updated.access === 'users'
+          ? `Updated access for ${slug}: visible to ${updated.allowed_users?.length || 0} selected people (+ author & admins).`
+          : `Updated access for ${slug}: visible to everyone at the company.`,
+      )
+    } catch (cause) {
+      setError(errorText(cause, `Could not update access for ${slug}.`))
+    } finally {
+      setSavingAccess(false)
     }
   }
 
@@ -271,8 +346,9 @@ export function CompanySkillsPanel() {
   const q = query.trim().toLowerCase()
   const skills = data?.skills ?? []
   const filtered = skills.filter(
-    s => !q || `${s.name} ${s.slug} ${s.description}`.toLowerCase().includes(q),
+    s => !q || `${s.name} ${s.slug} ${s.description} ${s.published_by_name || ''} ${s.updated_by_name || ''}`.toLowerCase().includes(q),
   )
+  const effectiveUserId = data?.current_user_id || currentUserId
 
   return (
     <section aria-label="Company skills" className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-7">
@@ -447,6 +523,19 @@ export function CompanySkillsPanel() {
             </div>
           )}
 
+          <div className="mt-4 rounded-md border border-border bg-muted/20 p-3">
+            <p className="mb-2 text-[11px] font-medium text-muted-foreground">Who can see &amp; install this skill</p>
+            <AccessControlPicker
+              access={publishAccess}
+              allowedUsers={publishAllowedUsers}
+              directoryUsers={directoryUsers}
+              onChangeAccess={setPublishAccess}
+              onToggleUser={uid =>
+                setPublishAllowedUsers(prev => (prev.includes(uid) ? prev.filter(id => id !== uid) : [...prev, uid]))
+              }
+            />
+          </div>
+
           <div className="mt-4 flex justify-end gap-2">
             <Button size="sm" variant="outline" onClick={() => setAdding(false)} disabled={publishing}>
               Cancel
@@ -494,21 +583,38 @@ export function CompanySkillsPanel() {
           {filtered.length === 0 ? (
             <p className="text-xs text-muted-foreground">No company skills match “{query}”.</p>
           ) : (
-            filtered.map(skill => (
-              <CompanySkillRow
-                key={skill.slug}
-                skill={skill}
-                open={openSlug === skill.slug}
-                loading={loadingSlug === skill.slug}
-                pkg={packages[skill.slug]}
-                selectedFile={selectedFileBySlug[skill.slug] || 'SKILL.md'}
-                canDelete={canPublishScripts || (!skill.has_scripts && skill.updated_by === currentUserId)}
-                onInspect={() => void inspectSkill(skill.slug)}
-                onSelectFile={path => setSelectedFileBySlug(prev => ({ ...prev, [skill.slug]: path }))}
-                onCopyInstall={() => copyInstall(skill.slug)}
-                onRemove={() => setRemoving(skill.slug)}
-              />
-            ))
+            filtered.map(skill => {
+              const ownerId = skill.published_by || skill.updated_by
+              const canManage = canPublishScripts || (!skill.has_scripts && ownerId === effectiveUserId)
+              return (
+                <CompanySkillRow
+                  key={skill.slug}
+                  skill={skill}
+                  open={openSlug === skill.slug}
+                  loading={loadingSlug === skill.slug}
+                  pkg={packages[skill.slug]}
+                  selectedFile={selectedFileBySlug[skill.slug] || 'SKILL.md'}
+                  canDelete={canManage}
+                  canEditAccess={canManage}
+                  editingAccess={editingAccessSlug === skill.slug}
+                  editAccess={editAccess}
+                  editAllowedUsers={editAllowedUsers}
+                  savingAccess={savingAccess}
+                  directoryUsers={directoryUsers}
+                  onStartEditAccess={() => startEditAccess(skill)}
+                  onCancelEditAccess={() => setEditingAccessSlug(null)}
+                  onChangeEditAccess={setEditAccess}
+                  onToggleEditUser={uid =>
+                    setEditAllowedUsers(prev => (prev.includes(uid) ? prev.filter(id => id !== uid) : [...prev, uid]))
+                  }
+                  onSaveAccess={() => void saveAccess(skill.slug)}
+                  onInspect={() => void inspectSkill(skill.slug)}
+                  onSelectFile={path => setSelectedFileBySlug(prev => ({ ...prev, [skill.slug]: path }))}
+                  onCopyInstall={() => copyInstall(skill.slug)}
+                  onRemove={() => setRemoving(skill.slug)}
+                />
+              )
+            })
           )}
         </>
       )}
@@ -527,6 +633,79 @@ export function CompanySkillsPanel() {
   )
 }
 
+function AccessControlPicker({
+  access,
+  allowedUsers,
+  directoryUsers,
+  onChangeAccess,
+  onToggleUser,
+}: {
+  access: CompanySkillAccess
+  allowedUsers: string[]
+  directoryUsers: CompanyDirectoryUser[]
+  onChangeAccess: (next: CompanySkillAccess) => void
+  onToggleUser: (userId: string) => void
+}) {
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => onChangeAccess('company')}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
+            access === 'company'
+              ? 'border-primary bg-primary/10 text-foreground'
+              : 'border-border bg-background text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Users aria-hidden="true" className="h-3.5 w-3.5" />
+          Everyone at company
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeAccess('users')}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
+            access === 'users'
+              ? 'border-primary bg-primary/10 text-foreground'
+              : 'border-border bg-background text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Lock aria-hidden="true" className="h-3.5 w-3.5" />
+          Specific people
+        </button>
+      </div>
+      {access === 'users' && (
+        <div>
+          {directoryUsers.length === 0 ? (
+            <p className="text-[11px] text-muted-foreground">No company directory users loaded yet (admins and author always have access).</p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {directoryUsers.map(user => {
+                const selected = allowedUsers.includes(user.id)
+                return (
+                  <button
+                    key={user.id}
+                    type="button"
+                    onClick={() => onToggleUser(user.id)}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      selected
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border bg-background text-foreground hover:bg-muted'
+                    }`}
+                  >
+                    {selected ? '✓ ' : ''}
+                    {user.username || user.email || user.id}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function CompanySkillRow({
   skill,
   open,
@@ -534,6 +713,17 @@ function CompanySkillRow({
   pkg,
   selectedFile,
   canDelete,
+  canEditAccess,
+  editingAccess,
+  editAccess,
+  editAllowedUsers,
+  savingAccess,
+  directoryUsers,
+  onStartEditAccess,
+  onCancelEditAccess,
+  onChangeEditAccess,
+  onToggleEditUser,
+  onSaveAccess,
   onInspect,
   onSelectFile,
   onCopyInstall,
@@ -545,12 +735,26 @@ function CompanySkillRow({
   pkg?: CompanySkillPackage
   selectedFile: string
   canDelete: boolean
+  canEditAccess: boolean
+  editingAccess: boolean
+  editAccess: CompanySkillAccess
+  editAllowedUsers: string[]
+  savingAccess: boolean
+  directoryUsers: CompanyDirectoryUser[]
+  onStartEditAccess: () => void
+  onCancelEditAccess: () => void
+  onChangeEditAccess: (next: CompanySkillAccess) => void
+  onToggleEditUser: (userId: string) => void
+  onSaveAccess: () => void
   onInspect: () => void
   onSelectFile: (path: string) => void
   onCopyInstall: () => void
   onRemove: () => void
 }) {
   const activeFile = pkg?.files.find(f => f.path === selectedFile) ?? pkg?.files[0]
+  const publisherLabel = skill.published_by_name || skill.updated_by_name || skill.published_by || skill.updated_by
+  const isRestricted = skill.access === 'users'
+  const allowedCount = skill.allowed_users?.length || 0
   return (
     <div
       data-testid={`company-skill-${skill.slug}`}
@@ -575,6 +779,16 @@ function CompanySkillRow({
                 Instructions
               </span>
             )}
+            {isRestricted ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+                <Lock aria-hidden="true" className="h-2.5 w-2.5" />
+                {allowedCount} {allowedCount === 1 ? 'person' : 'people'}
+              </span>
+            ) : (
+              <span className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                Everyone
+              </span>
+            )}
             <span className="rounded-full border border-border bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
               v_{shortVersion(skill.version)}
             </span>
@@ -583,8 +797,8 @@ function CompanySkillRow({
           <p className="mt-1 text-[11px] text-muted-foreground">
             <code className="rounded bg-muted px-1 py-0.5 text-[10px]">company:{skill.slug}</code> · {skill.file_count}{' '}
             {skill.file_count === 1 ? 'file' : 'files'}
+            {publisherLabel ? ` · Published by ${publisherLabel}` : ''}
             {skill.updated_at ? ` · Updated ${formatUpdatedAt(skill.updated_at)}` : ''}
-            {skill.updated_by ? ` by ${skill.updated_by}` : ''}
           </p>
         </div>
         <div className="flex items-center gap-1.5">
@@ -600,6 +814,42 @@ function CompanySkillRow({
 
       {open && (
         <div className="border-t border-border bg-muted/20 p-3.5">
+          <div className="mb-3 rounded-md border border-border bg-background p-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs">
+                <span className="font-medium">Access: </span>
+                <span className="text-muted-foreground">
+                  {isRestricted
+                    ? `Specific people (${allowedCount} selected + author & admins)`
+                    : 'Everyone at the company can browse, install, and receive auto-updates.'}
+                </span>
+              </div>
+              {canEditAccess && !editingAccess && (
+                <Button size="sm" variant="outline" onClick={onStartEditAccess}>
+                  Edit access
+                </Button>
+              )}
+            </div>
+            {editingAccess && (
+              <div className="mt-2.5 border-t border-border pt-2.5">
+                <AccessControlPicker
+                  access={editAccess}
+                  allowedUsers={editAllowedUsers}
+                  directoryUsers={directoryUsers}
+                  onChangeAccess={onChangeEditAccess}
+                  onToggleUser={onToggleEditUser}
+                />
+                <div className="mt-2.5 flex justify-end gap-2">
+                  <Button size="sm" variant="outline" onClick={onCancelEditAccess} disabled={savingAccess}>
+                    Cancel
+                  </Button>
+                  <Button size="sm" onClick={onSaveAccess} disabled={savingAccess}>
+                    {savingAccess ? 'Saving…' : 'Save access'}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
           {loading && !pkg ? (
             <p role="status" className="text-xs text-muted-foreground">Loading skill files…</p>
           ) : pkg ? (

@@ -1,12 +1,21 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Lock, Search } from 'lucide-react'
+import { companySkillsApi, type CompanySkillPackage, type CompanySkillSummary } from '../../api/companySkills'
+import { skillsApi } from '../../api/skills'
 import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
 import SkillsManagerPanel from '../../components/skills/SkillsManagerPanel'
 import { useChatStore } from '../../stores/useChatStore'
+import { isLocalDeployment } from '../productSurfaceConfig'
 import { useProjectProduct } from './projectProduct'
 
 const EMPTY_SKILLS: string[] = []
 
-/** User-installed project skills; automatic platform guidance stays in the runtime. */
+function shortSkillVer(version: string): string {
+  const clean = version.replace(/^v_/, '')
+  return clean.length > 8 ? clean.slice(0, 8) : clean
+}
+
+/** User-installed project skills plus in-project Company Skills browser on server deployments (#6596). */
 export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSkillsChange, onOpenFile }: {
   workspacePath: string
   projectId: string
@@ -17,6 +26,8 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
   const product = useProjectProduct()
   const [discover, setDiscover] = useState(false)
   const [revision, setRevision] = useState(0)
+  const [mode, setMode] = useState<'installed' | 'company'>('installed')
+  const showCompanyTab = !isLocalDeployment()
   const selectedSkills = useChatStore(state => state.chatTabs[tabId]?.config.selectedSkills || EMPTY_SKILLS)
   const pendingSkillSaves = useRef<Promise<void>>(Promise.resolve())
   const toggleSkill = async (folderName: string) => {
@@ -39,31 +50,294 @@ export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSki
     }
   }
 
-  return <><SkillsManagerPanel
-          key={revision}
-          headerAction={<button type="button" onClick={() => setDiscover(true)} className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted">Discover &amp; import…</button>}
-          compact
-          manageOwnScroll={false}
-          customOnly
-          allowManage
-          profileId={product.profileId}
-          profileVersion={product.profileVersion}
-          onOpenFile={onOpenFile ? path => onOpenFile(path.startsWith(`${workspacePath}/`) ? path : `${workspacePath}/${path}`) : undefined}
-          workspacePath={workspacePath}
-          selectedSkills={selectedSkills}
-          onBeforeUninstall={() => pendingSkillSaves.current}
-          onUninstalled={async name => {
-            const currentSelection = useChatStore.getState().chatTabs[tabId]?.config.selectedSkills || []
-            await onSelectedSkillsChange(currentSelection.filter(skill => skill !== name))
-            const store = useChatStore.getState()
-            for (const tab of Object.values(store.chatTabs)) {
-              if (tab.metadata?.agentProfileId !== product.profileId || tab.metadata?.agentProfileProjectId !== projectId) continue
-              store.setTabConfig(tab.tabId, { selectedSkills: (tab.config.selectedSkills || []).filter(skill => skill !== name) })
-              store.setTabMetadata(tab.tabId, { agentProfileRuntimeDirty: true })
-            }
-          }}
-          onToggleSkill={folderName => { void toggleSkill(folderName) }}
-          selectionScopeLabel="Project"
-          emptySelectionText={`No custom skills have been added to this ${product.noun} yet.`}
-        />{discover && <DiscoverSkillsDialog key={workspacePath} workspacePath={workspacePath} close={() => setDiscover(false)} onImported={() => setRevision(value => value + 1)} />}</>
+  const handleUninstalled = async (name: string) => {
+    const currentSelection = useChatStore.getState().chatTabs[tabId]?.config.selectedSkills || []
+    await onSelectedSkillsChange(currentSelection.filter(skill => skill !== name))
+    const store = useChatStore.getState()
+    for (const tab of Object.values(store.chatTabs)) {
+      if (tab.metadata?.agentProfileId !== product.profileId || tab.metadata?.agentProfileProjectId !== projectId) continue
+      store.setTabConfig(tab.tabId, { selectedSkills: (tab.config.selectedSkills || []).filter(skill => skill !== name) })
+      store.setTabMetadata(tab.tabId, { agentProfileRuntimeDirty: true })
+    }
+  }
+
+  return <>
+    {showCompanyTab && (
+      <div className="flex items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <div role="tablist" aria-label="Project skills source" className="inline-flex rounded-md bg-muted p-0.5 text-xs">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'installed'}
+            onClick={() => setMode('installed')}
+            className={`rounded px-2.5 py-1 font-medium transition-colors ${mode === 'installed' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            Installed
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'company'}
+            onClick={() => setMode('company')}
+            className={`rounded px-2.5 py-1 font-medium transition-colors ${mode === 'company' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+          >
+            Company
+          </button>
+        </div>
+        <button type="button" onClick={() => setDiscover(true)} className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted">
+          Discover &amp; import…
+        </button>
+      </div>
+    )}
+
+    {mode === 'installed' || !showCompanyTab ? (
+      <SkillsManagerPanel
+        key={revision}
+        headerAction={showCompanyTab ? undefined : <button type="button" onClick={() => setDiscover(true)} className="rounded-md border border-border px-3 py-1.5 text-sm hover:bg-muted">Discover &amp; import…</button>}
+        compact
+        manageOwnScroll={false}
+        customOnly
+        allowManage
+        profileId={product.profileId}
+        profileVersion={product.profileVersion}
+        onOpenFile={onOpenFile ? path => onOpenFile(path.startsWith(`${workspacePath}/`) ? path : `${workspacePath}/${path}`) : undefined}
+        workspacePath={workspacePath}
+        selectedSkills={selectedSkills}
+        onBeforeUninstall={() => pendingSkillSaves.current}
+        onUninstalled={handleUninstalled}
+        onToggleSkill={folderName => { void toggleSkill(folderName) }}
+        selectionScopeLabel="Project"
+        emptySelectionText={`No custom skills have been added to this ${product.noun} yet.`}
+      />
+    ) : (
+      <CompanySkillsProjectBrowser
+        workspacePath={workspacePath}
+        onChanged={() => setRevision(value => value + 1)}
+        onUninstalled={handleUninstalled}
+      />
+    )}
+
+    {discover && <DiscoverSkillsDialog key={workspacePath} workspacePath={workspacePath} close={() => setDiscover(false)} onImported={() => setRevision(value => value + 1)} />}
+  </>
+}
+
+function CompanySkillsProjectBrowser({ workspacePath, onChanged, onUninstalled }: {
+  workspacePath: string
+  onChanged: () => void
+  onUninstalled: (name: string) => Promise<void>
+}) {
+  const [skills, setSkills] = useState<CompanySkillSummary[]>([])
+  const [installedMap, setInstalledMap] = useState<Record<string, { edited: boolean }>>({})
+  const [query, setQuery] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [busySlug, setBusySlug] = useState<string | null>(null)
+  const [expandedSlug, setExpandedSlug] = useState<string | null>(null)
+  const [packages, setPackages] = useState<Record<string, CompanySkillPackage>>({})
+  const [selectedFile, setSelectedFile] = useState<Record<string, string>>({})
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const [companyResp, installedResp] = await Promise.all([
+        companySkillsApi.list(),
+        skillsApi.listSkills(workspacePath),
+      ])
+      setSkills(companyResp.skills || [])
+      const map: Record<string, { edited: boolean }> = {}
+      for (const sk of installedResp.skills || []) {
+        map[sk.folder_name] = { edited: !!sk.brain_edited }
+      }
+      setInstalledMap(map)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not load company skills.')
+    } finally {
+      setLoading(false)
+    }
+  }, [workspacePath])
+
+  useEffect(() => { void load() }, [load])
+
+  const toggleExpand = async (slug: string) => {
+    if (expandedSlug === slug) {
+      setExpandedSlug(null)
+      return
+    }
+    setExpandedSlug(slug)
+    if (!packages[slug]) {
+      try {
+        const pkg = await companySkillsApi.get(slug)
+        setPackages(prev => ({ ...prev, [slug]: pkg }))
+        setSelectedFile(prev => ({ ...prev, [slug]: pkg.files[0]?.path || 'SKILL.md' }))
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : `Could not read ${slug}.`)
+      }
+    }
+  }
+
+  const install = async (slug: string, reset = false) => {
+    setBusySlug(slug)
+    setError('')
+    try {
+      await companySkillsApi.installIntoWorkspace(slug, workspacePath, reset)
+      await load()
+      onChanged()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : `Could not install ${slug}.`)
+    } finally {
+      setBusySlug(null)
+    }
+  }
+
+  const remove = async (slug: string) => {
+    setBusySlug(slug)
+    setError('')
+    try {
+      await skillsApi.deleteSkill(slug, workspacePath)
+      await onUninstalled(slug)
+      await load()
+      onChanged()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : `Could not remove ${slug}.`)
+    } finally {
+      setBusySlug(null)
+    }
+  }
+
+  const q = query.trim().toLowerCase()
+  const filtered = skills.filter(
+    s => !q || `${s.name} ${s.slug} ${s.description} ${s.published_by_name || ''}`.toLowerCase().includes(q),
+  )
+
+  return (
+    <div className="flex flex-col">
+      <div className="border-b border-border bg-card px-3 py-2 text-[11px] text-muted-foreground">
+        Installed company skills auto-update when new versions are published (local edits are never overwritten).
+      </div>
+      <div className="border-b border-border px-3 py-2">
+        <label className="relative block">
+          <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" />
+          <input
+            aria-label="Search company skills"
+            value={query}
+            onChange={e => setQuery(e.target.value)}
+            placeholder="Search company skills or publisher…"
+            className="h-7 w-full rounded-md border border-input bg-background pl-8 pr-2.5 text-xs text-foreground focus:border-primary focus:outline-none"
+          />
+        </label>
+      </div>
+      {error && <p role="alert" className="border-b border-border px-3 py-2 text-xs text-destructive">{error}</p>}
+      {loading ? (
+        <p role="status" className="px-3 py-4 text-xs text-muted-foreground">Loading company skills…</p>
+      ) : filtered.length === 0 ? (
+        <p className="px-3 py-6 text-center text-xs text-muted-foreground">
+          {skills.length === 0 ? 'No company skills available yet.' : `No company skills match “${query}”.`}
+        </p>
+      ) : (
+        filtered.map(skill => {
+          const inst = installedMap[skill.slug]
+          const isBusy = busySlug === skill.slug
+          const isOpen = expandedSlug === skill.slug
+          const pkg = packages[skill.slug]
+          const activePath = selectedFile[skill.slug] || pkg?.files[0]?.path || 'SKILL.md'
+          const activeFile = pkg?.files.find(f => f.path === activePath) ?? pkg?.files[0]
+          const publisher = skill.published_by_name || skill.updated_by_name || skill.published_by || skill.updated_by
+          return (
+            <div key={skill.slug} className="border-b border-border px-3 py-2.5 last:border-b-0">
+              <div className="flex items-start gap-2">
+                <button
+                  type="button"
+                  onClick={() => void toggleExpand(skill.slug)}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-foreground">
+                    <span>{skill.name}</span>
+                    {skill.access === 'users' ? (
+                      <span className="inline-flex items-center gap-0.5 rounded-full border border-primary/35 bg-primary/10 px-1.5 py-0 text-[10px] text-primary">
+                        <Lock aria-hidden="true" className="h-2.5 w-2.5" />
+                        {skill.allowed_users?.length || 0}
+                      </span>
+                    ) : (
+                      <span className="rounded-full border border-border bg-muted px-1.5 py-0 text-[10px] text-muted-foreground">
+                        Everyone
+                      </span>
+                    )}
+                    {skill.has_scripts && (
+                      <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-0 text-[10px] text-amber-700 dark:text-amber-300">
+                        Scripts
+                      </span>
+                    )}
+                    {inst && (
+                      <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0 text-[10px] text-emerald-700 dark:text-emerald-300">
+                        {inst.edited ? 'Edited locally' : 'Installed'}
+                      </span>
+                    )}
+                  </div>
+                  {skill.description && <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">{skill.description}</p>}
+                  <p className="mt-1 text-[10.5px] text-muted-foreground">
+                    {publisher ? `Published by ${publisher} · ` : ''}v_{shortSkillVer(skill.version)} · {skill.file_count} {skill.file_count === 1 ? 'file' : 'files'}
+                  </p>
+                </button>
+                <div className="flex shrink-0 items-center gap-1">
+                  {inst?.edited && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void install(skill.slug, true)}
+                      className="rounded-md border border-border px-2 py-1 text-[11px] font-medium hover:bg-muted disabled:opacity-50"
+                    >
+                      Reset
+                    </button>
+                  )}
+                  {inst ? (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void remove(skill.slug)}
+                      className="rounded-md border border-destructive/40 px-2 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                    >
+                      {isBusy ? '…' : 'Remove'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void install(skill.slug, false)}
+                      className="rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                    >
+                      {isBusy ? '…' : 'Install'}
+                    </button>
+                  )}
+                </div>
+              </div>
+              {isOpen && pkg && (
+                <div className="mt-2 rounded-md border border-border bg-card p-2.5">
+                  <div className="mb-2 flex flex-wrap gap-1">
+                    {pkg.files.map(f => (
+                      <button
+                        key={f.path}
+                        type="button"
+                        onClick={() => setSelectedFile(prev => ({ ...prev, [skill.slug]: f.path }))}
+                        className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${
+                          activeFile?.path === f.path
+                            ? 'border-primary bg-primary/15 text-primary'
+                            : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {f.path}
+                      </button>
+                    ))}
+                  </div>
+                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded border border-border bg-background p-2 font-mono text-[10.5px]">
+                    {activeFile?.content ?? 'Binary file'}
+                  </pre>
+                </div>
+              )}
+            </div>
+          )
+        })
+      )}
+    </div>
+  )
 }
