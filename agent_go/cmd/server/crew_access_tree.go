@@ -299,7 +299,7 @@ func (api *StreamingAPI) crewAccessTreeFor(ctx context.Context, claims *UserClai
 				}
 				// The Dashboard row is how the project's dashboards are shared; a project with no published dashboard has
 				// nothing to share, so a new project shows no "Dashboard · Team" row (#6107).
-				published := hasPublishedDashboard(ctx, root)
+				published := hasDashboard(ctx, root)
 				if published {
 					f.Dashboard = crewAccessDashboardDetail(ctx, claims, project, root)
 				}

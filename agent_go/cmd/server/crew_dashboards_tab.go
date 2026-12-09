@@ -124,7 +124,7 @@ func (api *StreamingAPI) crewDashboardsTabWho(r *http.Request, root string, owne
 }
 
 // crewTeamForDashboards admits what crewTeamForTab admits for a read (the owner, co-owners and Team members) and also
-// a server project's Users (owner, 4 Dec): they work in the project, so its published dashboards are listed for them
+// a server project's Users (owner, 4 Dec): they work in the project, so its dashboards are listed for them
 // too, in their left menu and on its Artifacts page. Only the owner still changes who can open an item.
 func crewTeamForDashboards(w http.ResponseWriter, r *http.Request) (crewTeam, *UserClaims, bool) {
 	claims := GetUserFromContext(r.Context())
@@ -208,7 +208,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 	if rowsErrCode == "canceled" {
 		return crewDashboardsTab{}, false
 	}
-	tab := crewDashboardsTab{Workspace: root, Intro: "Artifacts and motion published from this project.", CanChange: owner && !crewOwnerOnlineOfMacCrew(r, t.ProjectID, GetUserIDFromContext(r.Context())), OnMac: onMac, PutOnline: owner && onMac, Filter: filter, Items: []crewDashboardsTabItem{}}
+	tab := crewDashboardsTab{Workspace: root, Intro: "Artifacts and motion made in this project.", CanChange: owner && !crewOwnerOnlineOfMacCrew(r, t.ProjectID, GetUserIDFromContext(r.Context())), OnMac: onMac, PutOnline: owner && onMac, Filter: filter, Items: []crewDashboardsTabItem{}}
 	counts := map[string]int{}
 	for _, row := range rows {
 		key, label := crewDashboardKind(row)
@@ -284,7 +284,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 	if len(tab.Items) == 0 {
 		// Nothing to open: no lines about items that are not there, and one line for a teammate.
 		tab.Intro, tab.Note, tab.PutOnline = "", "", false
-		tab.Empty = &crewDashboardsTabEmpty{Line: crewPersonShortName(t.OwnerID) + " hasn't published anything from this project yet."}
+		tab.Empty = &crewDashboardsTabEmpty{Line: crewPersonShortName(t.OwnerID) + " hasn't made any pages in this project yet."}
 		if owner {
 			// The Dashboards tab (owner, 9 Nov mock): one line and "Ask the Crew", which opens Main with this draft.
 			tab.Empty = &crewDashboardsTabEmpty{Title: "No artifacts yet", Line: "Ask the project to make a report, proposal or demo.",
@@ -317,7 +317,7 @@ func (api *StreamingAPI) handleCrewTeamDashboardsTab(w http.ResponseWriter, r *h
 	externalJSON(w, tab)
 }
 
-// crewTeamProjectDashboards lists, for the left menu, the published dashboards of the online projects in this Team
+// crewTeamProjectDashboards lists, for the left menu, the dashboards of the online projects in this Team
 // (owner, 4 Dec: a project in a Team shows its dashboards to the Team's people, who are its Users). Each is read as the
 // caller through the dashboard service, so a project the caller cannot read lists nothing; refusals are logged.
 func (api *StreamingAPI) crewTeamProjectDashboards(r *http.Request, t crewTeam, filter string) []crewDashboardsTabItem {

@@ -61,8 +61,7 @@ func TestDashboardFunctionRoutesFollowTheDashboardProject(t *testing.T) {
 		}
 		return out
 	}
-	created := op("create", "")
-	op("publish", created["dashboard"].(map[string]any)["revision"].(string))
+	op("create", "")
 	resource := op("get", "")["resource_id"].(string)
 	base := "/api/dashboards/" + resource
 

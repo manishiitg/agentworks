@@ -136,7 +136,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 					Dashboards []dashboards.Dashboard `json:"dashboards"`
 					HasMore    bool                   `json:"has_more"`
 				}
-				err := crewPanelRead(r.WithContext(ctx), api.handleDashboards, http.MethodPost, "/api/dashboards", nil, nil, map[string]any{"workspace": workspace, "action": "list", "published_only": true, "limit": 200, "offset": offset}, &data)
+				err := crewPanelRead(r.WithContext(ctx), api.handleDashboards, http.MethodPost, "/api/dashboards", nil, nil, map[string]any{"workspace": workspace, "action": "list", "limit": 200, "offset": offset}, &data)
 				if err != nil {
 					return section, err
 				}

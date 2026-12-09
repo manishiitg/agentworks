@@ -41,7 +41,7 @@ export async function loadDashboardDirectory(signal?: AbortSignal): Promise<{ da
   let offset = 0
   let partial = false
   for (;;) {
-    const { data } = await api.post<DashboardPage>('/api/dashboards', { action: 'list', published_only: true, limit: 200, offset }, { signal })
+    const { data } = await api.post<DashboardPage>('/api/dashboards', { action: 'list', limit: 200, offset }, { signal })
     signal?.throwIfAborted()
     dashboards.push(...data.dashboards)
     partial ||= Boolean(data.unavailable_projects?.length)

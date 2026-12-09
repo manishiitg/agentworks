@@ -12,7 +12,7 @@ import (
 )
 
 // DashboardOperation is service-token only. Project authorization and the
-// connection's effective draft/file rights are supplied by the agent service.
+// connection's effective edit/file rights are supplied by the agent service.
 func DashboardOperation(c *gin.Context) {
 	var req dashboards.Request
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Writer, c.Request.Body, 16<<20))

@@ -240,7 +240,7 @@ func (api *StreamingAPI) dashboardShareOwner(ctx context.Context, claims *UserCl
 }
 
 func (api *StreamingAPI) readRunShare(ctx context.Context, claims *UserClaims, target dashboardTarget) (runShareState, error) {
-	state := runShareState{Mode: runSharePrivate, NeedsDashboard: target.Kind == "crew" && !hasPublishedDashboard(ctx, target.Root)}
+	state := runShareState{Mode: runSharePrivate, NeedsDashboard: target.Kind == "crew" && !hasDashboard(ctx, target.Root)}
 	switch target.Kind {
 	case "crew":
 		if crewDashboardOpenToCompany(target.Root) {
@@ -336,11 +336,11 @@ func (api *StreamingAPI) applyRunShare(ctx context.Context, claims *UserClaims, 
 	// Sharing is sharing the dashboard: there must be one published to share. Making it private needs none.
 	madeDefault := false
 	stage = "dashboard"
-	if mode != runSharePrivate && !hasPublishedDashboard(ctx, target.Root) {
+	if mode != runSharePrivate && !hasDashboard(ctx, target.Root) {
 		if target.Kind == "crew" && !createDashboard {
 			return runShareState{NeedsDashboard: true}, dashboardFailure(409, "Create a dashboard for this project before sharing it. Ask the owner whether to create a standard dashboard, then retry with create_dashboard=true only if they agree.")
 		}
-		if _, generated, defaultErr := api.ensureDefaultDashboard(ctx, claims, target); defaultErr != nil || !hasPublishedDashboard(ctx, target.Root) {
+		if _, generated, defaultErr := api.ensureDefaultDashboard(ctx, claims, target); defaultErr != nil || !hasDashboard(ctx, target.Root) {
 			cause = defaultErr
 			return runShareState{}, dashboardFailure(409, "this project has no published dashboard and a standard one could not be made; build and publish a dashboard, then share it")
 		} else {
@@ -441,12 +441,12 @@ func (api *StreamingAPI) applyRunShareChange(ctx context.Context, claims *UserCl
 	}
 }
 
-func hasPublishedDashboard(ctx context.Context, root string) bool {
-	res, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "has_published"})
+func hasDashboard(ctx context.Context, root string) bool {
+	res, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "has_any"})
 	if err != nil {
 		return false
 	}
-	return res.HasPublished
+	return res.HasAny
 }
 
 func unknownSuffix(unknown []string) string {

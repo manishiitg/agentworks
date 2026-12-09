@@ -16,7 +16,7 @@ If motion is requested, also load
 ## Shared dashboard authoring
 
 Read `builder-reference/references/dashboard-authoring.md` with read_skill
-before choosing components, authoring index.tsx, previewing or publishing.
+before choosing components, authoring index.tsx, previewing or saving.
 It is the same canonical authoring procedure as panel-dashboard in Crew. It owns the TSX contract, shared shadcn/Recharts components, default theme, design workflow
 and shared widget/API examples. Use dashboard action=catalog for the current
 component contracts. The sections below cover this project's own report data and
@@ -99,8 +99,9 @@ prefer `query` when the data is already stored in `db/`.
 
 ## Validation
 
-For managed TSX dashboards, run `dashboard action=validate` and `dashboard action=preview`, repair errors,
-then `dashboard action=publish`. For HTML pages, run `dashboard action=validate` for every
+For managed TSX dashboards, run `dashboard action=validate` and `dashboard action=preview` and repair errors.
+Every save is live at once (there is no draft or publish step); fix what a save's `check` reports with another
+update. For HTML pages, run `dashboard action=validate` for every
 changed document and repair errors.
 It checks document structure, literal SQL, referenced files and dependencies.
 Dynamic queries/paths require separate verification.

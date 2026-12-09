@@ -91,7 +91,7 @@ func TestCrewDashboardListSkipsWorkflowWithoutStorage(t *testing.T) {
 		server.Close()
 	})
 	t.Setenv("WORKSPACE_API_URL", server.URL)
-	if found, err := crewPublishedDashboardExists(t.Context(), "Workflow/not-run-yet"); found || err != nil {
+	if found, err := crewDashboardExists(t.Context(), "Workflow/not-run-yet"); found || err != nil {
 		t.Fatalf("missing storage should mean no dashboards: found=%v err=%v", found, err)
 	}
 	if got := hits.Load(); got != 1 {
@@ -102,7 +102,7 @@ func TestCrewDashboardListSkipsWorkflowWithoutStorage(t *testing.T) {
 	// a real 503 failure is reported and never cached.
 	status.Store(http.StatusServiceUnavailable)
 	for i := 1; i <= 2; i++ {
-		_, err := crewPublishedDashboardExists(t.Context(), "Workflow/service-unavailable")
+		_, err := crewDashboardExists(t.Context(), "Workflow/service-unavailable")
 		if err == nil || wf.StatusCode(err) != http.StatusServiceUnavailable {
 			t.Fatalf("attempt %d: a real dashboard service failure must still be reported with 503, got %v", i, err)
 		}
@@ -112,7 +112,7 @@ func TestCrewDashboardListSkipsWorkflowWithoutStorage(t *testing.T) {
 	}
 }
 
-func TestCrewPublishedDashboardExistsUsesHasPublishedAction(t *testing.T) {
+func TestCrewDashboardExistsUsesHasAnyAction(t *testing.T) {
 	ensureProjectStateRoot(t)
 	var seenAction string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -122,16 +122,16 @@ func TestCrewPublishedDashboardExistsUsesHasPublishedAction(t *testing.T) {
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		seenAction = body.Action
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"has_published":true}`))
+		_, _ = w.Write([]byte(`{"has_any":true}`))
 	}))
 	t.Cleanup(server.Close)
 	t.Setenv("WORKSPACE_API_URL", server.URL)
 
-	found, err := crewPublishedDashboardExists(t.Context(), "Workflow/check-published")
+	found, err := crewDashboardExists(t.Context(), "Workflow/check-published")
 	if err != nil || !found {
-		t.Fatalf("crewPublishedDashboardExists = (%v, %v), want (true, nil)", found, err)
+		t.Fatalf("crewDashboardExists = (%v, %v), want (true, nil)", found, err)
 	}
-	if seenAction != "has_published" {
-		t.Fatalf("action = %q, want has_published", seenAction)
+	if seenAction != "has_any" {
+		t.Fatalf("action = %q, want has_any", seenAction)
 	}
 }

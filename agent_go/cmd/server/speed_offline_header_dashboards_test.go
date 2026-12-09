@@ -372,9 +372,9 @@ func TestDashboardWorkspaceRequestTTLCacheAndInvalidation(t *testing.T) {
 				pub = "v1"
 			}
 			_ = json.NewEncoder(w).Encode(dashboards.Result{
-				Dashboards: []dashboards.Dashboard{{ID: "main", Managed: true, Published: pub}},
+				Dashboards: []dashboards.Dashboard{{ID: "main", Managed: true, Revision: pub}},
 			})
-		case "publish":
+		case "update":
 			published.Store(true)
 			_ = json.NewEncoder(w).Encode(dashboards.Result{})
 		default:
@@ -390,7 +390,7 @@ func TestDashboardWorkspaceRequestTTLCacheAndInvalidation(t *testing.T) {
 		if err != nil {
 			t.Fatalf("list %d: %v", i, err)
 		}
-		if len(res.Dashboards) != 1 || res.Dashboards[0].Published != "" {
+		if len(res.Dashboards) != 1 || res.Dashboards[0].Revision != "" {
 			t.Fatalf("unexpected list result %d: %+v", i, res.Dashboards)
 		}
 	}
@@ -410,14 +410,14 @@ func TestDashboardWorkspaceRequestTTLCacheAndInvalidation(t *testing.T) {
 	}
 
 	// Mutation immediately invalidates the cache for that root.
-	if _, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Crew/ttl-test", Action: "publish", ID: "main"}); err != nil {
-		t.Fatalf("publish: %v", err)
+	if _, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Crew/ttl-test", Action: "update", ID: "main"}); err != nil {
+		t.Fatalf("update: %v", err)
 	}
 	after, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Crew/ttl-test", Action: "list"})
 	if err != nil {
 		t.Fatalf("post-publish list: %v", err)
 	}
-	if len(after.Dashboards) != 1 || after.Dashboards[0].Published != "v1" {
+	if len(after.Dashboards) != 1 || after.Dashboards[0].Revision != "v1" {
 		t.Fatalf("expected post-publish list to observe v1, got %+v", after.Dashboards)
 	}
 	if got := listCalls.Load(); got != 2 {

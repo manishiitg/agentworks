@@ -16,7 +16,7 @@ import (
 )
 
 func TestDashboardQuestionCapabilityMatrix(t *testing.T) {
-	allowed := dashboardQuestionPolicy{Authenticated: true, Active: true, Product: true, View: true, Published: true}
+	allowed := dashboardQuestionPolicy{Authenticated: true, Active: true, Product: true, View: true}
 	for _, tc := range []struct {
 		name   string
 		change func(*dashboardQuestionPolicy)
@@ -28,7 +28,6 @@ func TestDashboardQuestionCapabilityMatrix(t *testing.T) {
 		{"disabled", func(p *dashboardQuestionPolicy) { p.Active = false }, false, "account_disabled"},
 		{"product", func(p *dashboardQuestionPolicy) { p.Product = false }, false, "product_unavailable"},
 		{"private", func(p *dashboardQuestionPolicy) { p.View = false }, false, "dashboard_unavailable"},
-		{"draft", func(p *dashboardQuestionPolicy) { p.Published = false }, false, "not_published"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			policy := allowed
@@ -116,7 +115,6 @@ func TestDashboardQuestionHTTPContract(t *testing.T) {
 	root, slug := "Workflow/invoices", "overview"
 	created := op("create", root, slug, "", "Total: 42")
 	revision := created["dashboard"].(map[string]any)["revision"].(string)
-	op("publish", root, slug, revision, "")
 	get := op("get", root, slug, "", "")
 	resource := get["resource_id"].(string)
 	if _, err := uuid.Parse(resource); err != nil || strings.Contains(resource, "owner") {
@@ -156,8 +154,7 @@ func TestDashboardQuestionHTTPContract(t *testing.T) {
 	}
 	call("", http.MethodGet, base, nil, 401)
 	call("outsider", http.MethodGet, base, nil, 404)
-	second := op("create", root, "summary", "", "Second dashboard")
-	op("publish", root, "summary", second["dashboard"].(map[string]any)["revision"].(string), "")
+	op("create", root, "summary", "", "Second dashboard")
 	registryReads := f.questionRegistryReads.Load()
 	listed := call("reader", http.MethodPost, "/api/dashboards", map[string]any{"action": "list", "workspace": root}, 200)
 	if f.questionRegistryReads.Load()-registryReads != 1 || len(listed["dashboards"].([]any)) != 2 {
@@ -167,13 +164,12 @@ func TestDashboardQuestionHTTPContract(t *testing.T) {
 		t.Fatal("discovery did not reuse the resource id")
 	}
 
-	// Drafts never become published dashboard evidence, even for the Builder.
-	updated := op("update", root, slug, revision, "Private draft: 99")
-	draft := updated["dashboard"].(map[string]any)["revision"].(string)
-	if _, err := api.resolveDashboardQuestion(context.Background(), &UserClaims{UserID: "owner", Username: "owner"}, resource, draft); err == nil {
-		t.Fatal("unpublished draft became shared dashboard evidence")
+	// A save is what people open (no drafts, owner 9 Dec 2026): its revision is dashboard evidence for a reader at once.
+	updated := op("update", root, slug, revision, "Total: 99")
+	latest := updated["dashboard"].(map[string]any)["revision"].(string)
+	if _, err := api.resolveDashboardQuestion(context.Background(), &UserClaims{UserID: "reader", Username: "reader"}, resource, latest); err != nil {
+		t.Fatalf("a saved revision is not dashboard evidence: %v", err)
 	}
-	op("publish", root, slug, draft, "")
 	call("reader", http.MethodGet, base, nil, 200)
 	// Removing sharing rechecks access even for a previously discovered resource.
 	f.write(t, root+"/workflow.json", `{"id":"invoices","created_by":"owner","access":{"owners":["owner"]}}`)

@@ -64,23 +64,23 @@ func resolveDashboardExportSource(ctx context.Context, target dashboardTarget, o
 			return options, err
 		}
 		for _, item := range listed.Dashboards {
-			if item.Managed && item.Published != "" {
+			if item.Managed {
 				if options.Dashboard != "" {
-					return options, dashboardFailure(400, "Choose which published dashboard to export by passing its dashboard_id.")
+					return options, dashboardFailure(400, "Choose which dashboard to export by passing its dashboard_id.")
 				}
 				options.Dashboard = item.ID
 			}
 		}
 		if options.Dashboard == "" {
-			return options, dashboardFailure(404, "Publish a dashboard first, then export it as a video.")
+			return options, dashboardFailure(404, "Make a dashboard first, then export it as a video.")
 		}
 	}
 	result, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: target.Root, Action: "get", ID: options.Dashboard, Revision: options.Revision})
 	if err != nil {
 		return options, err
 	}
-	if result.Dashboard == nil || result.Dashboard.Published == "" {
-		return options, dashboardFailure(404, "Publish this dashboard before exporting it.")
+	if result.Dashboard == nil {
+		return options, dashboardFailure(404, "dashboard not found")
 	}
 	options.Revision, options.Title = result.Dashboard.Revision, result.Dashboard.Title
 	options.Document = dashboards.Document(options.Dashboard, options.Revision)

@@ -69,8 +69,7 @@ func TestDashboardShortLinkOpensOnlyForPeopleWithAccess(t *testing.T) {
 		}
 		return out
 	}
-	created := op("create", "")
-	op("publish", created["dashboard"].(map[string]any)["revision"].(string))
+	op("create", "")
 	got := op("get", "")
 	shortPath, _ := got["short_path"].(string)
 	if !strings.HasPrefix(shortPath, "/d/") || !validDashboardShortCode(strings.TrimPrefix(shortPath, "/d/")) {

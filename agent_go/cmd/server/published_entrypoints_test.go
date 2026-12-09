@@ -101,14 +101,14 @@ func TestPublicationRefreshesOnlyGeneratedDashboard(t *testing.T) {
 	}
 	get := func() dashboards.Result {
 		t.Helper()
-		result, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: record.Root, Action: "get", ID: defaultDashboardID, IncludeDraft: true})
+		result, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: record.Root, Action: "get", ID: defaultDashboardID, Edit: true})
 		if err != nil || result.Dashboard == nil || result.Snapshot == nil {
 			t.Fatalf("published default unavailable: %+v %v", result, err)
 		}
 		return result
 	}
 	refresh()
-	listedBefore, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: record.Root, Action: "list", IncludeDraft: true})
+	listedBefore, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: record.Root, Action: "list", Edit: true})
 	if err != nil || len(listedBefore.Dashboards) != 0 {
 		t.Fatalf("function publication created a missing dashboard: %+v %v", listedBefore, err)
 	}
@@ -125,17 +125,17 @@ func TestPublicationRefreshesOnlyGeneratedDashboard(t *testing.T) {
 	}
 	refresh()
 	after := get()
-	if after.Dashboard.Revision == before.Dashboard.Revision || !strings.Contains(after.Snapshot.Files["index.tsx"], `"name":"qa_ping"`) || !strings.Contains(after.Snapshot.Files["index.tsx"], `<FunctionButton name={action.name}`) || after.Dashboard.Published == "" {
+	if after.Dashboard.Revision == before.Dashboard.Revision || !strings.Contains(after.Snapshot.Files["index.tsx"], `"name":"qa_ping"`) || !strings.Contains(after.Snapshot.Files["index.tsx"], `<FunctionButton name={action.name}`) {
 		t.Fatalf("publication did not refresh its function button: %+v", after)
 	}
-	draft, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: record.Root, Action: "update", ID: defaultDashboardID, ExpectedRevision: after.Dashboard.Revision, IncludeDraft: true, Files: map[string]string{"index.html": "<html><title>Unfinished owner dashboard</title></html>"}})
+	draft, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: record.Root, Action: "update", ID: defaultDashboardID, ExpectedRevision: after.Dashboard.Revision, Edit: true, Files: map[string]string{"index.html": "<html><title>Unfinished owner dashboard</title></html>"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	refresh()
 	kept := get()
-	if kept.Dashboard.Revision != draft.Dashboard.Revision || kept.Dashboard.Published != after.Dashboard.Published {
-		t.Fatal("publication changed or published the owner's unfinished dashboard")
+	if kept.Dashboard.Revision != draft.Dashboard.Revision {
+		t.Fatal("publication changed the owner's own dashboard")
 	}
 	record.Revision = "authored-publication"
 	record.SourcePaths = []string{"db/reports/index.html"}
@@ -144,7 +144,7 @@ func TestPublicationRefreshesOnlyGeneratedDashboard(t *testing.T) {
 		t.Fatal(err)
 	}
 	refresh()
-	listed, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: record.Root, Action: "list", IncludeDraft: true})
+	listed, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: record.Root, Action: "list", Edit: true})
 	if err != nil || len(listed.Dashboards) != 1 || listed.Dashboards[0].Managed || !strings.Contains(f.read(t, record.sourceRoot()+"/db/reports/index.html"), "Authored source") {
 		t.Fatalf("authored immutable dashboard was replaced: %+v %v", listed, err)
 	}

@@ -6,7 +6,7 @@ import (
 	"net/http"
 )
 
-// The Crew's published dashboards, artifacts and motion (owner, 6 Nov): everyone in the Team sees all of them, with
+// The Crew's dashboards, artifacts and motion (owner, 6 Nov): everyone in the Team sees all of them, with
 // nothing to set. The Dashboards tab (crew_dashboards_tab.go) is the one reader; it is read when the tab opens, not in
 // /tab, which every screen re-reads on each panel notice.
 
@@ -20,7 +20,7 @@ type crewTeamDashboard struct {
 	UpdatedAt int64 `json:"updated_at,omitempty"`
 }
 
-// fetchCrewTeamDashboardRows lists the Crew's published dashboards, artifacts and motion for the Dashboards tab: one
+// fetchCrewTeamDashboardRows lists the Crew's dashboards, artifacts and motion for the Dashboards tab: one
 // read, one set of rows. A page's public link is Share's "Anyone with the link" (#6416).
 func (api *StreamingAPI) fetchCrewTeamDashboardRows(r *http.Request, t crewTeam, root string) ([]crewTeamDashboard, int, string, string) {
 	rows := []crewTeamDashboard{}
@@ -38,7 +38,7 @@ func (api *StreamingAPI) fetchCrewTeamDashboardRows(r *http.Request, t crewTeam,
 			} `json:"dashboards"`
 			HasMore bool `json:"has_more"`
 		}
-		status, raw := scheduleHandler(r, api.handleDashboards, http.MethodPost, "/api/dashboards", nil, nil, map[string]any{"workspace": root, "action": "list", "published_only": true, "skip_question_resources": true, "limit": 100, "offset": offset})
+		status, raw := scheduleHandler(r, api.handleDashboards, http.MethodPost, "/api/dashboards", nil, nil, map[string]any{"workspace": root, "action": "list", "skip_question_resources": true, "limit": 100, "offset": offset})
 		if status < 200 || status >= 300 {
 			var failure struct {
 				Error struct {

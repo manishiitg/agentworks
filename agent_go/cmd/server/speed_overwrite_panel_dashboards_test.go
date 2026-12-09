@@ -147,9 +147,9 @@ func TestDashboardListSingleflightCoalescesConcurrentRequests(t *testing.T) {
 				pub = "v1"
 			}
 			_ = json.NewEncoder(w).Encode(dashboards.Result{
-				Dashboards: []dashboards.Dashboard{{ID: "main", Managed: true, Published: pub}},
+				Dashboards: []dashboards.Dashboard{{ID: "main", Managed: true, Revision: pub}},
 			})
-		case "publish":
+		case "update":
 			published.Store(true)
 			_ = json.NewEncoder(w).Encode(dashboards.Result{})
 		default:
@@ -181,14 +181,14 @@ func TestDashboardListSingleflightCoalescesConcurrentRequests(t *testing.T) {
 	}
 
 	// Publish mutation is immediately visible to the next list call without staleness.
-	if _, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Crew/flight-test", Action: "publish", ID: "main"}); err != nil {
+	if _, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Crew/flight-test", Action: "update", ID: "main"}); err != nil {
 		t.Fatalf("publish error: %v", err)
 	}
 	after, err := dashboardWorkspaceRequest(context.Background(), dashboards.Request{Root: "Crew/flight-test", Action: "list"})
 	if err != nil {
 		t.Fatalf("post-publish list error: %v", err)
 	}
-	if len(after.Dashboards) != 1 || after.Dashboards[0].Published != "v1" {
+	if len(after.Dashboards) != 1 || after.Dashboards[0].Revision != "v1" {
 		t.Fatalf("expected post-publish list to see published=v1, got %+v", after.Dashboards)
 	}
 	if n := listCalls.Load(); n != 2 {
