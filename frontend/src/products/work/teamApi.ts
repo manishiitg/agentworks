@@ -220,6 +220,9 @@ export const STEADY_TEAM_REFUSAL_REASONS = new Set([
   'owner_inactive',
   'owner_mismatch',
   'account_mismatch',
+  'team_forbidden',
+  'chat_private',
+  'chat_signin_required',
 ])
 
 export type TeamUpdatedDetail = { own?: boolean; project?: string }
@@ -231,8 +234,8 @@ export function teamUpdateMatchesProject(event: Event, ...projects: Array<string
 }
 
 export function isSteadyTeamRefusal(cause: unknown): boolean {
-  const { status, reason } = teamFailure(cause)
-  return status === 403 && STEADY_TEAM_REFUSAL_REASONS.has(reason)
+  const { status, reason, code } = teamFailure(cause)
+  return status === 403 && STEADY_TEAM_REFUSAL_REASONS.has(reason || code)
 }
 
 // Endpoints whose server already returned a steady 403 refusal for this identity + project
@@ -240,12 +243,14 @@ export function isSteadyTeamRefusal(cause: unknown): boolean {
 // explicit retry(), or chat identity invalidation.
 const stoppedTeamReads = new Map<string, { project: string; localProject?: string; error: unknown }>()
 const stoppedOnlineProjects = new Map<string, { project: string; peer: string }>()
+const stoppedMacBindings = new Map<string, { project: string; error: unknown }>()
 
 function clearStoppedForProjects(...projects: Array<string | undefined>) {
   const wanted = new Set(projects.filter((project): project is string => Boolean(project)))
   if (!wanted.size) {
     stoppedTeamReads.clear()
     stoppedOnlineProjects.clear()
+    stoppedMacBindings.clear()
     return
   }
   for (const [key, entry] of stoppedTeamReads) {
@@ -258,18 +263,25 @@ function clearStoppedForProjects(...projects: Array<string | undefined>) {
       stoppedOnlineProjects.delete(key)
     }
   }
+  for (const [key, entry] of stoppedMacBindings) {
+    if (wanted.has(entry.project)) {
+      stoppedMacBindings.delete(key)
+    }
+  }
 }
 
 if (typeof window !== 'undefined') {
   window.addEventListener('agentworks:team-updated', event => {
-    const project = (event as CustomEvent<TeamUpdatedDetail | undefined>).detail?.project
+    const detail = (event as CustomEvent<TeamUpdatedDetail | undefined>).detail
+    const project = detail?.project
     if (project) clearStoppedForProjects(project)
-    else clearStoppedForProjects()
+    else if (detail?.own) clearStoppedForProjects()
   })
 }
 onChatIdentityInvalidate(() => {
   stoppedTeamReads.clear()
   stoppedOnlineProjects.clear()
+  stoppedMacBindings.clear()
   onlineProjectsSeen.clear()
   teamSideChatsRefusedUntil.clear()
 })
@@ -321,20 +333,33 @@ async function teamFetch<T>(target: TeamTarget, route: string, method: string, b
 async function macBinding(project: string, workspace = getRawActiveWorkspaceId()): Promise<{ connection: string; peer: string; side?: string } | undefined> {
   const ssh = isSSHConnectionId(workspace)
   if (workspace !== 'local' && !ssh) return undefined
+  const identity = captureChatIdentity()
+  const key = `${identity}\x00${workspace}\x00${project}`
+  const stopped = stoppedMacBindings.get(key)
+  if (stopped) throw stopped.error
   const route = `/api/crew-sync/${encodeURIComponent(project)}`
   type Binding = { binding?: { connection_id: string; peer_project_id: string; side?: string } }
   let data: Binding
-  if (ssh) {
-    const response = await fetch(`${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(workspace)}${route}`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` } })
-    if (!response.ok) throw new Error('The machine Team connection is unavailable.')
-    data = await response.json() as Binding
-  } else if (workspace === getRawActiveWorkspaceId()) {
-    data = (await api.get<Binding>(route, { skipSessionContext: true })).data
-  } else {
-    const response = await fetch(`${getLocalApiBaseUrl()}${route}`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` } })
-    if (!response.ok) throw new Error('The local Team connection is unavailable.')
-    data = await response.json() as Binding
+  try {
+    if (ssh) {
+      const response = await fetch(`${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(workspace)}${route}`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` } })
+      if (!response.ok) throw Object.assign(new Error('The machine Team connection is unavailable.'), { status: response.status })
+      data = await response.json() as Binding
+    } else if (workspace === getRawActiveWorkspaceId()) {
+      data = (await api.get<Binding>(route, { skipSessionContext: true })).data
+    } else {
+      const response = await fetch(`${getLocalApiBaseUrl()}${route}`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` } })
+      if (!response.ok) throw Object.assign(new Error('The local Team connection is unavailable.'), { status: response.status })
+      data = await response.json() as Binding
+    }
+  } catch (error) {
+    const status = teamFailure(error).status
+    if (isChatIdentityCurrent(identity) && (status === 401 || status === 403 || status === 404)) {
+      stoppedMacBindings.set(key, { project, error })
+    }
+    throw error
   }
+  stoppedMacBindings.delete(key)
   return data.binding?.connection_id ? { connection: data.binding.connection_id, peer: data.binding.peer_project_id, side: data.binding.side } : undefined
 }
 

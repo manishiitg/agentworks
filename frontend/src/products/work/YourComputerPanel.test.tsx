@@ -21,9 +21,10 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 beforeEach(() => { vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers(); vi.clearAllMocks() })
 
-// #4651: after a 403 crew_sync_forbidden refusal, stop polling GET /api/crew-sync/{project}.
-it('stops polling crew-sync status after a 403 refusal', async () => {
-  vi.mocked(api.get).mockRejectedValue({ response: { status: 403, data: { error: { code: 'crew_sync_forbidden' } } } })
+// #4651, #6687: after a 403 crew_sync_forbidden refusal, stop polling GET /api/crew-sync/{project}
+// and do not restart polling across remounts or non-own team-updated broadcasts.
+it('stops polling crew-sync status after a 403 refusal across remounts and team-updated', async () => {
+  vi.mocked(api.get).mockRejectedValue({ response: { status: 403, data: { error: { code: 'crew_sync_forbidden', reason: 'crew_sync_forbidden' } } } })
   const host = document.createElement('div'), root = createRoot(host)
   function Probe() {
     const place = useYourComputerSummary(true, 'refused-proj')
@@ -34,6 +35,17 @@ it('stops polling crew-sync status after a 403 refusal', async () => {
     expect(api.get).toHaveBeenCalledTimes(1)
     await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
     expect(api.get).toHaveBeenCalledTimes(1)
+    // Unscoped non-own team-updated broadcast and remount must not restart 403 polling.
+    await act(async () => { window.dispatchEvent(new Event('agentworks:team-updated')); await Promise.resolve() })
+    await act(async () => { root.unmount() })
+    const root2 = createRoot(host)
+    try {
+      await act(async () => { root2.render(<Probe />); await Promise.resolve() })
+      await act(async () => { vi.advanceTimersByTime(30_000); await Promise.resolve() })
+      expect(api.get).toHaveBeenCalledTimes(1)
+    } finally {
+      await act(async () => root2.unmount())
+    }
   } finally {
     await act(async () => root.unmount())
   }

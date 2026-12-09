@@ -269,8 +269,12 @@ func (api *StreamingAPI) handleCrewSync(w http.ResponseWriter, r *http.Request) 
 		code := crewSyncErrorCode(err)
 		msg := err.Error()
 		if r.Method == http.MethodGet && code == crewSyncForbiddenCode {
+			project := mux.Vars(r)["project"]
+			caller := GetUserIDFromContext(r.Context())
 			msg = "you don't have access to this project's online status"
-			log.Printf("[CREW_SYNC] event=status_refused project=%s reason=%s", mux.Vars(r)["project"], code)
+			logOnChangeEvery("crew_sync_status_refused:"+project+"\x00"+caller, logOnChangeSteady, "[CREW_SYNC] event=status_refused project=%s caller=%s reason=%s", project, caller, code)
+			externalErrorWithReason(w, status, code, code, msg)
+			return
 		}
 		externalError(w, status, code, msg)
 		return
