@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -386,6 +387,11 @@ func TestLinuxRemoteBundlePinsToAppVersion(t *testing.T) {
 		if !hasConfiguredLinuxRemoteBundle() {
 			t.Fatalf("version %q: hasConfiguredLinuxRemoteBundle() = false, want true", tc.version)
 		}
+	}
+	// Real failure: adding an already set-up machine from an app run from source refused instead of keeping it.
+	t.Setenv("AGENTWORKS_APP_VERSION", "")
+	if b, err := linuxRemoteSetupBundle(context.Background(), sshProbeResult{GoArch: "amd64", Installed: true, InstalledVersion: "1.25.180"}); err != nil || b.Version != "1.25.180" {
+		t.Fatalf("source run, installed machine: got %+v err=%v, want it kept", b, err)
 	}
 	for _, tc := range []struct {
 		installed        bool

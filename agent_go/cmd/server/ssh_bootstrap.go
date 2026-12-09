@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -1379,6 +1380,35 @@ func linuxRemoteReleaseBundle(appVersion, tarName string) (linuxRemoteBundle, er
 	return linuxRemoteBundle{Version: v, TarName: tarName, TarURL: base + "/" + tarName, SumsURL: base + "/SHA256SUMS"}, nil
 }
 
+// linuxRemoteSetupBundle is the bundle for adding a machine. An app run from source has no release version to match:
+// it keeps what the machine already runs, and a machine with nothing installed gets the latest release.
+func linuxRemoteSetupBundle(ctx context.Context, probe sshProbeResult) (linuxRemoteBundle, error) {
+	if hasConfiguredLinuxRemoteBundle() {
+		return linuxRemoteBundleFor(probe.GoArch)
+	}
+	tarName := fmt.Sprintf("agentworks-linux-remote-%s.tar.gz", probe.GoArch)
+	if probe.Installed && probe.InstalledVersion != "" {
+		return linuxRemoteBundle{Version: probe.InstalledVersion, TarName: tarName}, nil
+	}
+	// GitHub answers releases/latest with a redirect to the release's tag, so the machine still records a real version.
+	latestErr := errors.New("Could not find the latest AgentWorks release. Check this computer's internet connection, then try again.")
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, linuxRemoteReleasesURL+"/latest", nil)
+	if err != nil {
+		return linuxRemoteBundle{}, latestErr
+	}
+	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return linuxRemoteBundle{}, latestErr
+	}
+	resp.Body.Close()
+	bundle, err := linuxRemoteReleaseBundle(path.Base(resp.Header.Get("Location")), tarName)
+	if err != nil {
+		return linuxRemoteBundle{}, latestErr
+	}
+	return bundle, nil
+}
+
 // hasConfiguredLinuxRemoteBundle reports whether this process has either a local bundle override or a valid pinned
 // Mac app release version, so unversioned source runs skip redundant SSH upgrade probes.
 func hasConfiguredLinuxRemoteBundle() bool {
@@ -1614,7 +1644,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	}
 
 	// 3. Path A: install the pinned Linux bundle (or an explicit local test bundle).
-	bundle, bundleErr := linuxRemoteBundleFor(probe.GoArch)
+	bundle, bundleErr := linuxRemoteSetupBundle(ctx, probe)
 	if bundleErr != nil {
 		log.Printf("[SSH_BOOTSTRAP] event=install_refused job=%s target=%s reason=bundle_error bundle_dir_set=%t err=%q", job.ID, finalTarget, strings.TrimSpace(os.Getenv("AGENTWORKS_LINUX_REMOTE_BUNDLE_DIR")) != "", bundleErr.Error())
 		job.fail("install", bundleErr.Error())
