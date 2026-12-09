@@ -27,7 +27,9 @@ type Stage = 'pick' | 'trust' | 'auth' | 'review' | 'progress'
 
 const fileName = (path: string) => path.split('/').pop() || path
 
-export function ConnectSSHModal({ onConnected, onClose }: {
+export function ConnectSSHModal({ projectServer, onConnected, onClose }: {
+  /** Adding it from a project that uses a company server: the machine uses that one, so it is never asked (#6753). */
+  projectServer?: string
   onConnected: (connection: DesktopConnection) => void
   onClose: () => void
 }) {
@@ -685,7 +687,7 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                       </span>
                       <div className="min-w-0 flex-1 space-y-1.5">
                         <p className="font-medium text-foreground">Company server</p>
-                        <MachineServerPicker sshConnectionId={connected.id} machineName={connected.name} onLinked={() => setServerLinked(true)} />
+                        <MachineServerPicker sshConnectionId={connected.id} machineName={connected.name} projectServer={projectServer} onLinked={() => setServerLinked(true)} />
                       </div>
                     </div>
                   )}

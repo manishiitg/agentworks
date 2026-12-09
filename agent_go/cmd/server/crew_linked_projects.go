@@ -34,6 +34,7 @@ type crewLinkedProjectItem struct {
 	MachineName         string   `json:"machine_name,omitempty"`
 	MachineOffline      bool     `json:"machine_offline,omitempty"`
 	RemoteWorkspacePath string   `json:"remote_workspace_path,omitempty"`
+	Folder              string   `json:"folder,omitempty"`
 }
 
 type savedLinkedProjectConfig struct {
@@ -807,6 +808,7 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 				MachineName         string   `json:"machine_name"`
 				ProjectName         string   `json:"project_name"`
 				RemoteWorkspacePath string   `json:"remote_workspace_path"`
+				Folder              string   `json:"folder"`
 				SkipLinkBack        bool     `json:"skip_link_back"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
@@ -819,6 +821,7 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 					MachineName:         body.MachineName,
 					ProjectName:         body.ProjectName,
 					RemoteWorkspacePath: body.RemoteWorkspacePath,
+					Folder:              body.Folder,
 					SkipLinkBack:        skipLinkBack || body.SkipLinkBack,
 				}
 			}

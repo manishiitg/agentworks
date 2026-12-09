@@ -281,6 +281,8 @@ type WorkspaceNavigationItem struct {
 	Mac           *SidebarMacInfo        `json:"mac,omitempty"`
 	State         *SidebarMacCrewState   `json:"state,omitempty"`
 	TeamLive      *TeamLiveView          `json:"team_live,omitempty"`
+	// Folder is where the project's files are on this computer, on the full list in local mode (#6754).
+	Folder string `json:"folder,omitempty"`
 }
 
 // WorkspaceNavigationResponse is the response of POST /api/workspaces {"action":"list","detail":"navigation"}.

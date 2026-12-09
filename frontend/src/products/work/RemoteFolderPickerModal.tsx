@@ -63,7 +63,7 @@ export function RemoteFolderPickerModal({ connectionId, machineName, initialPath
         role="dialog"
         aria-modal="true"
         aria-labelledby="remote-folder-picker-title"
-        className="fixed inset-0 z-[100] flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm"
+        className="fixed inset-0 z-[120] flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm"
         onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}
         onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}
       >

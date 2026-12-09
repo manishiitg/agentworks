@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -31,6 +33,17 @@ func projectCreationGate(claims *UserClaims, profileID string) (int, string) {
 
 func projectCreationWarning(err error) string {
 	return "The project was created, but some setup needs attention: " + err.Error() + ". Open it to finish setup; you do not need to create it again."
+}
+
+// localProjectFolder is the folder that holds a project's files on this computer, or "" on a server.
+func localProjectFolder(workspacePath string) string {
+	if !IsLocalMode() {
+		return ""
+	}
+	if roots, bound, err := localCrewRoots(workspacePath); err == nil && bound {
+		return roots.Files
+	}
+	return filepath.Join(fsutil.WorkspaceDocsRoot(), filepath.FromSlash(crewFilesPath(workspacePath)))
 }
 
 func crewCreationPath(root, name, suffix string) string {
@@ -67,10 +80,17 @@ func (api *StreamingAPI) handleProjectCreationLocation(w http.ResponseWriter, r 
 	if IsLocalMode() {
 		root = filepath.Join(fsutil.WorkspaceDocsRoot(), filepath.FromSlash(root))
 	}
-	writeAgentProfileJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"folder":            crewCreationPath(root, r.URL.Query().Get("name"), "…"),
 		"can_choose_folder": IsLocalMode(),
-	})
+	}
+	if name := strings.TrimSpace(r.URL.Query().Get("name")); name != "" && IsLocalMode() {
+		// Where new_folder makes it (#6754).
+		if folder, err := crewTeamDefaultJoinFolder(name); err == nil {
+			out["new_folder"] = folder
+		}
+	}
+	writeAgentProfileJSON(w, http.StatusOK, out)
 }
 
 func (api *StreamingAPI) createdProjectResponse(ctx context.Context, claims *UserClaims, profileID, id string) (map[string]any, error) {
@@ -103,7 +123,7 @@ func (api *StreamingAPI) createdProjectResponse(ctx context.Context, claims *Use
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"workspace_id": profileID + ":" + id, "id": id, "workspace_path": root, "files_path": crewFilesPath(root), "product_manifest": manifest, "runtime_manifest": runtime}, nil
+	return map[string]any{"workspace_id": profileID + ":" + id, "id": id, "workspace_path": root, "files_path": crewFilesPath(root), "folder": localProjectFolder(root), "product_manifest": manifest, "runtime_manifest": runtime}, nil
 }
 
 func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, r *http.Request) {
@@ -125,12 +145,27 @@ func (api *StreamingAPI) handleCreateAgentProfileProject(w http.ResponseWriter, 
 	var input struct {
 		crewSpec
 		FirstMessage string `json:"first_message,omitempty"`
+		// NewFolder makes ~/AgentWorks/<name> on this computer for the project (#6754).
+		NewFolder bool `json:"new_folder,omitempty"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 2<<20)).Decode(&input); err != nil {
 		writeAgentProfileError(w, http.StatusBadRequest, "Send a project name and its optional settings.")
 		return
 	}
 	spec := input.crewSpec
+	if name := strings.TrimSpace(spec.Name); input.NewFolder && IsLocalMode() && spec.RootPath == "" && name != "" {
+		folder, err := crewTeamDefaultJoinFolder(name)
+		if err == nil {
+			err = os.MkdirAll(folder, 0o755)
+		}
+		if err != nil {
+			log.Printf("[CREW_PLACE] event=new_folder_failed reason=%q", err.Error())
+			writeAgentProfileError(w, http.StatusInternalServerError, "The new folder could not be made. Choose an existing folder instead.")
+			return
+		}
+		spec.RootPath = folder
+		log.Printf("[CREW_PLACE] event=new_folder_made folder=%q", filepath.Base(folder))
+	}
 	if existing, ok := api.existingProjectInFolder(r.Context(), claims, profileID, spec.RootPath); ok {
 		writeAgentProfileJSON(w, http.StatusOK, existing)
 		return

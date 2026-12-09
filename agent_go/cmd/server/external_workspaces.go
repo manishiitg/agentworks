@@ -409,6 +409,8 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 			if navigation {
 				root := binding.Binding.WorkspacePath
 				item.WorkspacePath = canonicalChatHistoryWorkspacePath(claims.UserID, root)
+			} else if item.OwnedByCaller {
+				item.Folder = localProjectFolder(binding.Binding.WorkspacePath)
 			}
 			if !IsLocalMode() {
 				// The caller's role, for the Mac app's project list (#4331): owner, co_owner or user.
