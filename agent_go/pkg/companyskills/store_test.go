@@ -140,6 +140,45 @@ func TestImportFromBrainSkillsDir(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(src, "SKILL.md")); err != nil {
 		t.Fatal("expected Brain/Skills source to remain untouched")
 	}
+	if pkg.DisplayVersion != "1.0" {
+		t.Fatalf("expected imported skill display_version=1.0, got %q", pkg.DisplayVersion)
+	}
+}
+
+func TestStoreMajorMinorVersioning(t *testing.T) {
+	store, err := New(filepath.Join(t.TempDir(), "company-skills"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	author := Actor{UserID: "u-alice", Name: "Alice"}
+	v1, err := store.PublishWithOptions(author, "release-notes", []SkillFileInput{{Path: "SKILL.md", Content: "---\nname: release-notes\n---\nInitial\n"}}, PublishOptions{})
+	if err != nil || v1.DisplayVersion != "1.0" {
+		t.Fatalf("expected 1.0, got %+v err=%v", v1, err)
+	}
+	// Re-publishing identical content keeps 1.0.
+	same, err := store.PublishWithOptions(author, "release-notes", []SkillFileInput{{Path: "SKILL.md", Content: "---\nname: release-notes\n---\nInitial\n"}}, PublishOptions{})
+	if err != nil || same.DisplayVersion != "1.0" {
+		t.Fatalf("expected unchanged 1.0, got %+v err=%v", same, err)
+	}
+	// Updating content auto-bumps minor to 1.1.
+	v11, err := store.PublishWithOptions(author, "release-notes", []SkillFileInput{{Path: "SKILL.md", Content: "---\nname: release-notes\n---\nUpdated\n"}}, PublishOptions{})
+	if err != nil || v11.DisplayVersion != "1.1" {
+		t.Fatalf("expected 1.1, got %+v err=%v", v11, err)
+	}
+	// Major bump moves to 2.0.
+	v20, err := store.PublishWithOptions(author, "release-notes", []SkillFileInput{{Path: "SKILL.md", Content: "---\nname: release-notes\n---\nMajor\n"}}, PublishOptions{Bump: "major"})
+	if err != nil || v20.DisplayVersion != "2.0" {
+		t.Fatalf("expected 2.0, got %+v err=%v", v20, err)
+	}
+	// Explicit version overrides.
+	v25, err := store.PublishWithOptions(author, "release-notes", []SkillFileInput{{Path: "SKILL.md", Content: "---\nname: release-notes\n---\nExplicit\n"}}, PublishOptions{DisplayVersion: "v2.5"})
+	if err != nil || v25.DisplayVersion != "2.5" {
+		t.Fatalf("expected 2.5, got %+v err=%v", v25, err)
+	}
+	// Invalid version rejected.
+	if _, err := store.PublishWithOptions(author, "release-notes", []SkillFileInput{{Path: "SKILL.md", Content: "---\nname: release-notes\n---\nBad\n"}}, PublishOptions{DisplayVersion: "abc"}); err == nil {
+		t.Fatal("expected invalid version error")
+	}
 }
 
 func TestStorePerUserACLsAndPublisherMetadata(t *testing.T) {

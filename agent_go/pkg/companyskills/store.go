@@ -57,8 +57,9 @@ func (a Actor) displayName() string {
 }
 
 var (
-	slugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
-	validSeg    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,127}$`)
+	slugPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	validSeg       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._()+-]{0,127}$`)
+	semverMinorPat = regexp.MustCompile(`^v?([0-9]+)\.([0-9]+)$`)
 
 	scriptExtensions = map[string]bool{
 		".py": true, ".sh": true, ".bash": true, ".zsh": true,
@@ -96,6 +97,7 @@ type SkillSummary struct {
 	Name             string   `json:"name"`
 	Description      string   `json:"description"`
 	Version          string   `json:"version"`
+	DisplayVersion   string   `json:"display_version,omitempty"`
 	HasScripts       bool     `json:"has_scripts"`
 	FileCount        int      `json:"file_count"`
 	PublishedBy      string   `json:"published_by,omitempty"`
@@ -143,6 +145,9 @@ func NormalizeAllowedUsers(users []string) []string {
 func normalizeSummaryDefaults(s SkillSummary) SkillSummary {
 	if s.Access == "" {
 		s.Access = AccessCompany
+	}
+	if strings.TrimSpace(s.DisplayVersion) == "" {
+		s.DisplayVersion = "1.0"
 	}
 	if s.PublishedBy == "" && s.UpdatedBy != "" {
 		s.PublishedBy = s.UpdatedBy
@@ -370,10 +375,69 @@ func (s *Store) Publish(actor string, isAdmin bool, slug string, files []SkillFi
 	return s.PublishFor(Actor{UserID: actor, IsAdmin: isAdmin}, slug, files, "", nil)
 }
 
+// PublishOptions configures access and optional major.minor versioning when publishing a skill.
+type PublishOptions struct {
+	Access         string
+	AllowedUsers   []string
+	AllowedTeams   []string
+	Bump           string // "", "minor" (default on content change), or "major"
+	DisplayVersion string // optional explicit "X.Y" (e.g. "2.0")
+}
+
+func resolveDisplayVersion(prevDisplay, prevHash, newHash, explicitVersion, bump string, exists bool) (string, error) {
+	explicit := strings.TrimSpace(explicitVersion)
+	if explicit != "" {
+		m := semverMinorPat.FindStringSubmatch(explicit)
+		if m == nil {
+			return "", csErr("INVALID_ARGUMENT", "version must be major.minor format such as 1.0 or 2.1.")
+		}
+		return m[1] + "." + m[2], nil
+	}
+	b := strings.ToLower(strings.TrimSpace(bump))
+	if b != "" && b != "minor" && b != "major" {
+		return "", csErr("INVALID_ARGUMENT", "bump must be \"minor\" or \"major\".")
+	}
+	if !exists {
+		return "1.0", nil
+	}
+	major, minor := 1, 0
+	if m := semverMinorPat.FindStringSubmatch(strings.TrimSpace(prevDisplay)); m != nil {
+		fmt.Sscanf(m[1], "%d", &major)
+		fmt.Sscanf(m[2], "%d", &minor)
+	}
+	switch {
+	case b == "major":
+		return fmt.Sprintf("%d.0", major+1), nil
+	case b == "minor" || newHash != prevHash:
+		return fmt.Sprintf("%d.%d", major, minor+1), nil
+	default:
+		return fmt.Sprintf("%d.%d", major, minor), nil
+	}
+}
+
 // PublishFor validates and atomically writes a company skill package with attribution and access control.
 // Text-only skills can be published by any signed-in user; updates to an existing skill require its
 // original author or an administrator; skills containing scripts always require an administrator.
 func (s *Store) PublishFor(actor Actor, slug string, files []SkillFileInput, access string, allowedUsers []string, allowedTeams ...[]string) (*SkillSummary, error) {
+	var teams []string
+	if len(allowedTeams) > 0 {
+		teams = allowedTeams[0]
+	}
+	return s.PublishWithOptions(actor, slug, files, PublishOptions{
+		Access:       access,
+		AllowedUsers: allowedUsers,
+		AllowedTeams: teams,
+	})
+}
+
+// PublishWithOptions validates and atomically writes a company skill package with attribution, ACLs, and major.minor versioning.
+func (s *Store) PublishWithOptions(actor Actor, slug string, files []SkillFileInput, opts PublishOptions) (*SkillSummary, error) {
+	access := opts.Access
+	allowedUsers := opts.AllowedUsers
+	allowedTeams := [][]string{opts.AllowedTeams}
+	if opts.AllowedTeams == nil {
+		allowedTeams = nil
+	}
 	if strings.TrimSpace(actor.UserID) == "" {
 		return nil, csErr("UNAUTHENTICATED", "Authentication is required.")
 	}
@@ -503,11 +567,17 @@ func (s *Store) PublishFor(actor Actor, slug string, files []SkillFileInput, acc
 		}
 	}
 
+	newHash := computePackageVersion(decoded)
+	displayVer, err := resolveDisplayVersion(prev.DisplayVersion, prev.Version, newHash, opts.DisplayVersion, opts.Bump, exists)
+	if err != nil {
+		return nil, err
+	}
 	summary := normalizeSummaryDefaults(SkillSummary{
 		Slug:             slug,
 		Name:             fmName,
 		Description:      fmDesc,
-		Version:          computePackageVersion(decoded),
+		Version:          newHash,
+		DisplayVersion:   displayVer,
 		HasScripts:       hasScripts,
 		FileCount:        len(decoded),
 		PublishedBy:      pubBy,
@@ -526,7 +596,7 @@ func (s *Store) PublishFor(actor Actor, slug string, files []SkillFileInput, acc
 	}
 	s.count.Store(int64(len(m.Skills)))
 	s.gen.Add(1)
-	log.Printf("[COMPANY_SKILLS] event=publish slug=%s version=%s files=%d has_scripts=%t access=%s allowed_users=%d allowed_teams=%d actor=%s", summary.Slug, summary.Version, summary.FileCount, summary.HasScripts, summary.Access, len(summary.AllowedUsers), len(summary.AllowedTeams), actor.UserID)
+	log.Printf("[COMPANY_SKILLS] event=publish slug=%s version=%s display_version=%s files=%d has_scripts=%t access=%s allowed_users=%d allowed_teams=%d actor=%s", summary.Slug, summary.Version, summary.DisplayVersion, summary.FileCount, summary.HasScripts, summary.Access, len(summary.AllowedUsers), len(summary.AllowedTeams), actor.UserID)
 	return &summary, nil
 }
 
@@ -761,6 +831,7 @@ func (s *Store) ImportFromBrainSkillsDir(brainLiveDir string) (int, error) {
 				Name:            fmName,
 				Description:     fmDesc,
 				Version:         computePackageVersion(files),
+				DisplayVersion:  "1.0",
 				HasScripts:      PathsHaveScripts(relPaths),
 				FileCount:       len(files),
 				PublishedBy:     "brain-import",

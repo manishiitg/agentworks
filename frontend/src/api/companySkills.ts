@@ -14,6 +14,7 @@ export type CompanySkillSummary = {
   name: string
   description: string
   version: string
+  display_version?: string
   has_scripts: boolean
   file_count: number
   published_by?: string
@@ -25,6 +26,12 @@ export type CompanySkillSummary = {
   access?: CompanySkillAccess
   allowed_users?: string[]
   allowed_teams?: string[]
+}
+
+export function formatCompanySkillVersion(skill: Pick<CompanySkillSummary, 'display_version' | 'version'>): string {
+  const dv = (skill.display_version ?? '').trim().replace(/^v/i, '')
+  if (dv) return `v${dv}`
+  return 'v1.0'
 }
 
 export type CompanySkillPackage = CompanySkillSummary & {

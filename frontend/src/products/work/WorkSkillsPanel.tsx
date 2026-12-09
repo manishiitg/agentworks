@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Lock, Search } from 'lucide-react'
-import { companySkillsApi, type CompanySkillPackage, type CompanySkillSummary } from '../../api/companySkills'
+import { companySkillsApi, formatCompanySkillVersion, type CompanySkillPackage, type CompanySkillSummary } from '../../api/companySkills'
 import { skillsApi } from '../../api/skills'
 import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
 import SkillsManagerPanel from '../../components/skills/SkillsManagerPanel'
@@ -9,11 +9,6 @@ import { isLocalDeployment } from '../productSurfaceConfig'
 import { useProjectProduct } from './projectProduct'
 
 const EMPTY_SKILLS: string[] = []
-
-function shortSkillVer(version: string): string {
-  const clean = version.replace(/^v_/, '')
-  return clean.length > 8 ? clean.slice(0, 8) : clean
-}
 
 /** User-installed project skills plus in-project Company Skills browser on server deployments (#6596). */
 export function WorkSkillsPanel({ workspacePath, projectId, tabId, onSelectedSkillsChange, onOpenFile }: {
@@ -276,7 +271,7 @@ function CompanySkillsProjectBrowser({ workspacePath, onChanged, onUninstalled }
                   </div>
                   {skill.description && <p className="mt-0.5 line-clamp-2 text-[11px] text-muted-foreground">{skill.description}</p>}
                   <p className="mt-1 text-[10.5px] text-muted-foreground">
-                    {publisher ? `Published by ${publisher} · ` : ''}v_{shortSkillVer(skill.version)} · {skill.file_count} {skill.file_count === 1 ? 'file' : 'files'}
+                    {publisher ? `Published by ${publisher} · ` : ''}{formatCompanySkillVersion(skill)} · {skill.file_count} {skill.file_count === 1 ? 'file' : 'files'}
                   </p>
                 </button>
                 <div className="flex shrink-0 items-center gap-1">
