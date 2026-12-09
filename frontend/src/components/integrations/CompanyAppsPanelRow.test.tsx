@@ -12,11 +12,12 @@ import { useCompanyApps } from './useCompanyApps'
 beforeEach(() => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   apiGet.mockReset(); apiPost.mockReset()
+  localStorage.clear()
 })
 
 function Panel({ onMore }: { onMore: () => void }) {
   const companyApps = useCompanyApps('Crew/demo')
-  return <CompanyAppsPanelRow companyApps={companyApps} onOpenConnections={onMore}/>
+  return <CompanyAppsPanelRow companyApps={companyApps} onOpenConnections={onMore} openKey="test.company-apps-open"/>
 }
 async function render(onMore = () => {}) {
   const host = document.createElement('div')
@@ -39,7 +40,11 @@ it('lists the apps that need the person and hides the row for them only', async 
   apiPost.mockResolvedValue({ data: {} })
   const more = vi.fn()
   const host = await render(more)
-  expect(host.textContent).toContain('4 to connect')
+  // Folded by default (owner, 9 Dec): one line with connected/total; a click opens it and is remembered.
+  expect(host.textContent).toContain('1/6')
+  expect(host.querySelector('[data-testid="company-app-panel-Jam"]')).toBeNull()
+  await act(async () => { (host.querySelector('[aria-expanded="false"]') as HTMLButtonElement).click() })
+  expect(localStorage.getItem('test.company-apps-open')).toBe('1')
   expect(host.querySelector('[data-testid="company-app-panel-Jam"]')?.textContent).toContain('Connect')
   expect(host.querySelector('[data-testid="company-app-panel-Notion"]')?.textContent).toContain('Sign in')
   expect(host.querySelector('[data-testid="company-app-panel-Sentry"]')).toBeNull()
