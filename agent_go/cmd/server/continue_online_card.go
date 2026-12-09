@@ -548,9 +548,13 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	if stopped() {
 		return
 	}
+	metaBranches := make([]continueOnlineMetaRepo, 0, len(branches))
+	for _, repo := range branches {
+		metaBranches = append(metaBranches, continueOnlineMetaRepo{Name: repo.Name, Remote: repo.Remote, Branch: repo.Branch, Checkout: repo.Checkout})
+	}
 	n := step("Starting the online agent with the conversation")
 	var reply continueOnlineReply
-	err := api.continueOnlineRemote(ctx, userID, plan.conn, plan.team, map[string]any{"project_id": plan.ProjectID, "name": plan.Chat, "source": plan.macName, "source_key": plan.sourceKey, "message": continueOnlineFirstMessage(plan, branches, copied, problems), "history": history}, &reply)
+	err := api.continueOnlineRemote(ctx, userID, plan.conn, plan.team, map[string]any{"project_id": plan.ProjectID, "name": plan.Chat, "source": plan.macName, "source_key": plan.sourceKey, "mac_project": plan.macProject, "branches": metaBranches, "message": continueOnlineFirstMessage(plan, branches, copied, problems), "history": history}, &reply)
 	if err != nil {
 		errDetail := laptopActionErrorText(err.Error())
 		fail(n, "start_agent_failed", errDetail, "The online agent could not be started: "+errDetail+". Try again.")
