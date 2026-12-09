@@ -10,6 +10,7 @@ import { cliUpdateNeeded, localFileError, useLatestCliVersion, useLocalFileDevic
 import { desktopRequest } from '../../services/desktopConnections'
 import { workspaceGitApi } from '../../services/workspaceGit'
 import { computerOS, unixCliInstallCommand, windowsDefenderNote, windowsInstallCommand } from '../../utils/computerInstall'
+import { desktopLabels } from '../../utils/desktopPlatform'
 
 function shellQuote(value: string) { return `'${value.replace(/'/g, "'\\''")}'` }
 
@@ -110,6 +111,8 @@ export function CodeLocalFilesSettings({ sessionId, thisMac }: { sessionId?: str
   const workspace = tab?.metadata?.agentProfileWorkspace
   const [mac, setMac] = useState<{ device_id: string; status: string }>()
   const [repoCopies, setRepoCopies] = useState<string[]>([])
+  // "This Mac" / "This PC" / "This computer": the app's own computer, named for its platform.
+  const here = desktopLabels()
   useEffect(() => {
     setMac(undefined)
     if (!thisMac) return
@@ -171,14 +174,14 @@ export function CodeLocalFilesSettings({ sessionId, thisMac }: { sessionId?: str
   return <SettingsCard unboxed icon={<Laptop className="h-4 w-4 text-primary" />} title="Laptop access" description="Choose your computer and the folders this project can use.">
     <div className="space-y-4">
       <p className="text-xs leading-5 text-muted-foreground">{thisMac
-        ? "This project runs on the server. These are your own folders on this Mac for it: only your chats here use them. Co-owners link their own. Schedules and Watchers use the main owner's own folders, while that Mac is online."
+        ? `This project runs on the server. These are your own folders on ${here.thisComputer} for it: only your chats here use them. Co-owners link their own. Schedules and Watchers use the main owner's own folders, while ${here.thisComputer.replace(/^this /, 'that ')} is online.`
         : "This project runs on the server. These are your own computer and folders for it: only your chats here use them, while AgentWorks is connected on that computer. Co-owners choose their own. Schedules use the main owner's own; people using the shared dashboard stay on the server. AgentBridge uses the same connection."}</p>
       {thisMac ? <div className="flex flex-wrap items-center gap-2 text-xs">
         <span role="status" className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 ${macOnline ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
-          <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${macOnline ? 'bg-emerald-500' : 'bg-muted-foreground'}`} />{macOnline ? 'This Mac is online' : mac?.status === 'not_connected' ? 'This Mac is not connected' : 'Connecting this Mac…'}
+          <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${macOnline ? 'bg-emerald-500' : 'bg-muted-foreground'}`} />{macOnline ? `${here.ThisComputer} is online` : mac?.status === 'not_connected' ? `${here.ThisComputer} is not connected` : `Connecting ${here.thisComputer}…`}
         </span>
         {settings.device_id && mac && settings.device_id !== mac.device_id && <><span className="text-muted-foreground">Uses your computer {settings.device_id}.</span>
-          <Button size="sm" variant="outline" disabled={busy || !macOnline} onClick={() => { setDirectory(undefined); void save({ device_id: mac.device_id, folders: [], commands: false }) }}>Use this Mac instead</Button></>}
+          <Button size="sm" variant="outline" disabled={busy || !macOnline} onClick={() => { setDirectory(undefined); void save({ device_id: mac.device_id, folders: [], commands: false }) }}>Use {here.thisComputer} instead</Button></>}
       </div> : <>
         <details className="rounded-lg border border-border p-3" onToggle={event => setComputerSetupOpen(event.currentTarget.open)}><summary className="cursor-pointer text-sm font-medium">Connect a computer</summary>{computerSetupOpen && <div className="mt-3"><LaptopAccountsPanel /></div>}</details>
         <label htmlFor="crew-laptop-device" className="block text-xs font-medium">Your computer</label>
@@ -191,7 +194,7 @@ export function CodeLocalFilesSettings({ sessionId, thisMac }: { sessionId?: str
       </>}
       {thisMac && mac && macOnline && settings.device_id === mac.device_id && repoCopies.filter(path => !settings.folders.some(folder => folder.path === path)).map(path => <div key={path} className="flex items-center gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3">
         <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 text-xs"><span className="block break-all font-medium">{path}</span><span className="text-muted-foreground">Same repo as this project, found on this Mac</span></span>
+        <span className="min-w-0 flex-1 text-xs"><span className="block break-all font-medium">{path}</span><span className="text-muted-foreground">Same repo as this project, found on {here.thisComputer}</span></span>
         <Button size="sm" disabled={busy} onClick={() => void addFolder(path, 'write')}>Link, Read &amp; write</Button>
       </div>)}
       {/* This Mac is the Mac app itself, which updates itself: the CLI update line is for other computers (#4535). */}
