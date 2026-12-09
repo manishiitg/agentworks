@@ -5,6 +5,8 @@ const TRANSPORT_CONTEXT_MARKERS = [
   '⚙️ Chat settings:',
   // Per-turn runtime context (turn_context_note.go: local time, one-time notices): for the agent, not the person.
   '⚙️ Turn context:',
+  // An API-model chat's mid-chat instructions change (mcpagent frozen_system_prompt.go): for the agent, not the person.
+  '[AgentWorks Instructions Changed]',
 ]
 
 

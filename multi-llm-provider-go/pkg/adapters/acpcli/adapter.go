@@ -9,7 +9,7 @@ import (
 
 	"github.com/manishiitg/multi-llm-provider-go/interfaces"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
-	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/internal/instructions"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/instructions"
 )
 
 // Adapter runs chat turns on an ACP agent. The model id names the agent.

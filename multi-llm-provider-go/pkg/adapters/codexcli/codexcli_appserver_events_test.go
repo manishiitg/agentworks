@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
-	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/internal/instructions"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/instructions"
 )
 
 // PLAT-872-19: the live agentic capture joined distinct messages into
