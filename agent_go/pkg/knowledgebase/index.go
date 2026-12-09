@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	indexSchemaVersion = "1"
+	indexSchemaVersion = "2"
 	maxGraphLinks      = 50
 )
 
@@ -118,6 +118,19 @@ CREATE TABLE IF NOT EXISTS aliases (
 	PRIMARY KEY (alias_norm, entry_id)
 );
 CREATE INDEX IF NOT EXISTS idx_aliases_entry ON aliases(entry_id);
+CREATE TABLE IF NOT EXISTS entry_chunks (
+	entry_id    TEXT NOT NULL,
+	chunk_index INTEGER NOT NULL,
+	start_line  INTEGER NOT NULL,
+	snippet     TEXT NOT NULL,
+	model       TEXT NOT NULL,
+	dims        INTEGER NOT NULL,
+	vector      BLOB NOT NULL,
+	fingerprint TEXT NOT NULL,
+	PRIMARY KEY (entry_id, chunk_index)
+);
+CREATE INDEX IF NOT EXISTS idx_chunks_entry ON entry_chunks(entry_id);
+CREATE INDEX IF NOT EXISTS idx_chunks_model ON entry_chunks(model);
 `)
 	return err
 }
@@ -198,8 +211,11 @@ func (s *Service) rebuildIndexLocked(reason string) error {
 		return err
 	}
 
-	// Prune aliases whose target entry no longer exists.
+	// Prune aliases and cached chunk embeddings whose target entry no longer exists.
 	if _, err := tx.Exec(`DELETE FROM aliases WHERE entry_id NOT IN (SELECT entry_id FROM entries_meta)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM entry_chunks WHERE entry_id NOT IN (SELECT entry_id FROM entries_meta)`); err != nil {
 		return err
 	}
 
@@ -449,6 +465,10 @@ func (s *Service) indexMutationLocked(tool string, result any) {
 			return
 		}
 		if _, err := tx.Exec(`DELETE FROM aliases WHERE entry_id = ?`, entryID); err != nil {
+			s.indexDirty = true
+			return
+		}
+		if _, err := tx.Exec(`DELETE FROM entry_chunks WHERE entry_id = ?`, entryID); err != nil {
 			s.indexDirty = true
 			return
 		}

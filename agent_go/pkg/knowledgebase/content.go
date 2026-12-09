@@ -1024,10 +1024,14 @@ func (s *Service) search(ctx context.Context, p Principal, a map[string]any) (an
 	}
 	mode := strings.ToLower(strings.TrimSpace(stringArg(a, "mode")))
 	if mode == "" {
-		mode = "fts"
+		if s.cfg.Embedder != nil {
+			mode = "hybrid"
+		} else {
+			mode = "fts"
+		}
 	}
-	if mode != "fts" && mode != "literal" {
-		return nil, badArg("mode must be fts or literal.")
+	if mode != "hybrid" && mode != "fts" && mode != "literal" {
+		return nil, badArg("mode must be hybrid, fts, or literal.")
 	}
 	r, rs, err := s.listingScope(p, a)
 	if err != nil {
@@ -1059,8 +1063,43 @@ func (s *Service) search(ctx context.Context, p Principal, a map[string]any) (an
 	effectiveMode := mode
 	fallback := "none"
 	candidates := len(allowed)
+	ftsHitCount := 0
+	vecHitCount := 0
 
-	if mode == "fts" {
+	if mode == "hybrid" {
+		if s.cfg.Embedder == nil {
+			effectiveMode = "fts"
+			fallback = "embedder_unconfigured"
+		} else if idxErr := s.openIndexLocked(); idxErr != nil || s.idx == nil {
+			effectiveMode = "literal"
+			fallback = "index_unavailable"
+		} else {
+			ftsQuery, tokenCount := buildFTSQuery(query, false)
+			hits, fHits, vHits, ftsCandidates, hFallback, hErr := s.searchHybridLocked(ctx, p, allowed, ftsQuery, query, tokenCount)
+			ftsHitCount = fHits
+			vecHitCount = vHits
+			candidates = ftsCandidates
+			if hErr != nil {
+				effectiveMode = "literal"
+				fallback = "hybrid_error"
+			} else {
+				if hFallback != "" {
+					fallback = hFallback
+					if hFallback == "embed_error" {
+						effectiveMode = "fts"
+					}
+				}
+				if len(hits) == 0 {
+					effectiveMode = "literal"
+					fallback = "zero_hybrid_hits"
+				} else {
+					items = hits
+				}
+			}
+		}
+	}
+
+	if effectiveMode == "fts" && len(items) == 0 {
 		ftsQuery, tokenCount := buildFTSQuery(query, false)
 		if tokenCount == 0 {
 			effectiveMode = "literal"
@@ -1071,6 +1110,7 @@ func (s *Service) search(ctx context.Context, p Principal, a map[string]any) (an
 		} else {
 			hits, ftsCandidates, qErr := s.searchFTSLocked(p, allowed, ftsQuery, query, tokenCount)
 			candidates = ftsCandidates
+			ftsHitCount = len(hits)
 			if qErr != nil {
 				effectiveMode = "literal"
 				fallback = "fts_error"
@@ -1091,7 +1131,7 @@ func (s *Service) search(ctx context.Context, p Principal, a map[string]any) (an
 		items = litItems
 	}
 
-	log.Printf("[BRAIN] event=search mode=%s hits=%d candidates=%d ms=%d fallback=%s", effectiveMode, len(items), candidates, time.Since(start).Milliseconds(), fallback)
+	log.Printf("[BRAIN] event=search mode=%s hits=%d fts_hits=%d vec_hits=%d candidates=%d ms=%d fallback=%s", effectiveMode, len(items), ftsHitCount, vecHitCount, candidates, time.Since(start).Milliseconds(), fallback)
 	out, err := s.paginate(p, "search_knowledgebase", a, items)
 	if err != nil {
 		return nil, err
@@ -1099,6 +1139,154 @@ func (s *Service) search(ctx context.Context, p Principal, a map[string]any) (an
 	out["matches"] = out["items"]
 	out["mode"] = effectiveMode
 	return out, nil
+}
+
+// searchHybridLocked merges FTS5 BM25 hits with ACL-filtered vector cosine similarity hits
+// using Reciprocal Rank Fusion (k=60) + backlink boost. Falls back to pure FTS5 if embedding fails.
+func (s *Service) searchHybridLocked(ctx context.Context, p Principal, allowed map[string]Entry, ftsQuery, rawQuery string, tokenCount int) ([]any, int, int, int, string, error) {
+	var ftsHits []ftsHit
+	scanned := 0
+	if tokenCount > 0 && ftsQuery != "" {
+		h, sc, err := s.runFTSQuery(allowed, ftsQuery)
+		scanned = sc
+		if err == nil {
+			ftsHits = h
+			if len(ftsHits) == 0 && tokenCount > 1 {
+				if orQuery, _ := buildFTSQuery(rawQuery, true); orQuery != "" {
+					if oh, osc, oerr := s.runFTSQuery(allowed, orQuery); oerr == nil {
+						ftsHits = oh
+						scanned = osc
+					}
+				}
+			}
+		}
+	}
+
+	vecHits, vecErr := s.vectorSearchLocked(ctx, allowed, rawQuery)
+	if vecErr != nil {
+		// Graceful fallback to FTS5 when the embedding API is unavailable or times out.
+		if len(ftsHits) == 0 {
+			return nil, 0, 0, scanned, "embed_error", nil
+		}
+		items, sc, err := s.searchFTSLocked(p, allowed, ftsQuery, rawQuery, tokenCount)
+		return items, len(items), 0, sc, "embed_error", err
+	}
+	if len(ftsHits) == 0 && len(vecHits) == 0 {
+		return nil, 0, 0, scanned, "", nil
+	}
+
+	const rrfK = 60.0
+	type merged struct {
+		entry    Entry
+		rrfScore float64
+		hasFTS   bool
+		hasVec   bool
+		vecSim   float64
+		ftsSnip  string
+		vecSnip  string
+		vecLine  int
+	}
+	byID := map[string]*merged{}
+	for rank, h := range ftsHits {
+		m := &merged{
+			entry:    h.entry,
+			rrfScore: 1.0 / (rrfK + float64(rank+1)),
+			hasFTS:   true,
+			ftsSnip:  h.snippet,
+		}
+		byID[h.entry.ID] = m
+	}
+	for rank, vh := range vecHits {
+		m, exists := byID[vh.entry.ID]
+		if !exists {
+			m = &merged{entry: vh.entry}
+			byID[vh.entry.ID] = m
+		}
+		m.rrfScore += 1.0 / (rrfK + float64(rank+1))
+		m.hasVec = true
+		m.vecSim = vh.similarity
+		m.vecSnip = vh.snippet
+		m.vecLine = vh.lineNumber
+	}
+
+	ids := make([]string, 0, len(byID))
+	for id := range byID {
+		ids = append(ids, id)
+	}
+	backlinks := s.visibleBacklinkCountsLocked(p, ids)
+
+	firstTok := ""
+	for _, r := range rawQuery {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			firstTok += string(unicode.ToLower(r))
+		} else if firstTok != "" {
+			break
+		}
+	}
+
+	type scored struct {
+		item  map[string]any
+		score float64
+		path  string
+	}
+	scoredList := make([]scored, 0, len(byID))
+	for _, m := range byID {
+		bl := backlinks[m.entry.ID]
+		finalScore := m.rrfScore * (1.0 + 0.15*math.Log1p(float64(bl)))
+		lineNum := 1
+		snippet := strings.ReplaceAll(m.ftsSnip, "\n", " ")
+		if m.hasFTS && firstTok != "" {
+			if b, err := s.entryContent(m.entry); err == nil {
+				for idx, line := range contentLines(string(b)) {
+					if strings.Contains(strings.ToLower(line), firstTok) {
+						lineNum = idx + 1
+						if snippet == "" {
+							snippet = strings.TrimSpace(line)
+						}
+						break
+					}
+				}
+			}
+		} else if m.hasVec {
+			if m.vecLine > 0 {
+				lineNum = m.vecLine
+			}
+			if snippet == "" {
+				snippet = m.vecSnip
+			}
+		}
+		if snippet == "" {
+			snippet = m.entry.Title
+		}
+		if len(snippet) > 500 {
+			snippet = snippet[:500]
+		}
+		source := "fts"
+		if m.hasFTS && m.hasVec {
+			source = "both"
+		} else if m.hasVec {
+			source = "vector"
+		}
+		item := publicEntry(m.entry)
+		item["line_number"] = lineNum
+		item["snippet"] = snippet
+		item["score"] = finalScore
+		item["backlink_count"] = bl
+		item["match_source"] = source
+		scoredList = append(scoredList, scored{item: item, score: finalScore, path: m.entry.Path})
+	}
+
+	sort.Slice(scoredList, func(i, j int) bool {
+		if scoredList[i].score != scoredList[j].score {
+			return scoredList[i].score > scoredList[j].score
+		}
+		return scoredList[i].path < scoredList[j].path
+	})
+	items := make([]any, len(scoredList))
+	for i, s := range scoredList {
+		items[i] = s.item
+	}
+	return items, len(ftsHits), len(vecHits), scanned, "", nil
 }
 
 type ftsHit struct {
