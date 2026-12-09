@@ -2355,10 +2355,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     void onSubmit(trimmed, { sourceTabId: activeTabId, planMode: true, deliveryMode: 'steer', submissionId: randomUUID() })
   }, [activeTabId, setTabConfig, onSubmit])
 
+  // A plan reply is waiting to be started: PlanReadyBar lets the user read, revise, exit, or start.
+  const planReady = planOn && tabConfig?.planAwaitingStart === true && !isTurnInFlight && !pendingNativeChoice && planNeedsStartButton(effectiveProviderForSteer)
   const composerIdle = !isTurnInFlight && !inputText.length && !requestedSkillId && !showNativeSkillPicker && !isViewOnly && !pendingNativeChoice && !micActive && !isUploadingFiles && !chatFileContext.length && !pendingComposerAttachments.length && !showCommandDialog && !showFileDialog && !showCrewReferences && !showSkillPopup && !showServerPopup
   // The summary and next-steps card replaces the grey suggestion while it shows, as in Claude Desktop.
   // Like Claude Desktop: the card stays while the person types and goes when they send; typing only drops its Cmd+Enter shortcut.
-  const nextSteps = useNextSteps(tabSessionId, !isTurnInFlight && !isViewOnly)
+  // Hide while a plan approval surface or blocking choice card is active so two Approve bars never compete.
+  const nextSteps = useNextSteps(tabSessionId, !isTurnInFlight && !isViewOnly && !planReady && !pendingNativeChoice && !typedAnswer?.plan)
   // A card answer may be a goal or a plan (owner, 28 Nov); where this chat's app has neither, its plain text is sent.
   const nextModes = useMemo(() => ({ goal: nativeGoalSupported && !isViewOnly, plan: nativePlanSupported }), [nativeGoalSupported, isViewOnly, nativePlanSupported])
   const pickNextOption = useCallback((option: NextOption) => {
@@ -3102,8 +3105,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const submitButtonDisabled = pendingNativeChoice || !hasValidQuery || !hasSubmitTarget || isViewOnly || isCdpDisconnected || (isUploadingFiles && !uploadingFiles?.canSend && !pendingUploadBatchRef.current?.submitted)
   const sendButtonLabel = isStreaming || transcriptTurnActive ? 'Steer' : 'Send'
 
-  // A plan reply is waiting to be started: PlanReadyBar lets the user read, revise, exit, or start.
-  const planReady = planOn && tabConfig?.planAwaitingStart === true && !isTurnInFlight && !pendingNativeChoice && planNeedsStartButton(effectiveProviderForSteer)
   const latestPlanEvent = useChatStore(state => (tabConfig?.planAwaitingStart && tabSessionId) ? latestPlanReplyEvent(state.tabEvents[tabSessionId]) : undefined)
   const latestPlanText = useMemo(() => planReplyText(latestPlanEvent), [latestPlanEvent])
 

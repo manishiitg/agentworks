@@ -682,14 +682,15 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		}
 		if replyTabFound && !strings.Contains(req.Query, chatRepliesMarker) {
 			attended := chatPersonAppTurn(ctx, req, sessionID)
+			planTurn := isNativePlanTurnRequest(req)
 			reason := ""
-			if attended && (chatNextStepsOn(replyTab.Identity) || normalizedUnrelatedAsk(replyTab.Identity)) && api.eventStore != nil {
+			if attended && !planTurn && (chatNextStepsOn(replyTab.Identity) || normalizedUnrelatedAsk(replyTab.Identity)) && api.eventStore != nil {
 				reason = chatRulesReminderReason(sessionID, req.Query, time.Now(), chatNextStepsOn(replyTab.Identity), api.eventStore.LastEventsRaw(sessionID, 200))
 			}
 			workerUnattended := !attended && req.worker == nil && strings.TrimSpace(req.AgentMessageInbox) == "" && replyTab.Identity.workerOn()
-			if note := chatRulesTurnNote(replyTab.Identity, attended, reason != "", workerUnattended); note != "" {
+			if note := chatRulesTurnNote(replyTab.Identity, attended, reason != "", workerUnattended, planTurn); note != "" {
 				req.Query = strings.TrimRight(req.Query, "\n") + "\n\n" + note
-				log.Printf("[CHAT_REPLIES] session=%s action=note attended=%t reminder=%q worker_card=%t", sessionID, attended, reason, workerUnattended)
+				log.Printf("[CHAT_REPLIES] session=%s action=note attended=%t reminder=%q worker_card=%t plan_turn=%t", sessionID, attended, reason, workerUnattended, planTurn)
 			}
 		}
 	}

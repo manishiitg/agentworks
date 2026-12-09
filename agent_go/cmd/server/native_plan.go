@@ -75,6 +75,18 @@ func (api *StreamingAPI) prepareNativePlanQuery(w http.ResponseWriter, r *http.R
 	return r.WithContext(llmtypes.WithNativePlanMode(r.Context(), sessionID)), false
 }
 
+// isNativePlanTurnRequest reports whether req asks for a native plan turn
+// (either "/plan <task>" or the composer Plan switch with a non-empty query).
+func isNativePlanTurnRequest(req *QueryRequest) bool {
+	if req == nil || req.IsAutoNotification || req.AgentMessageInbox != "" || req.RequestedSkillID != "" {
+		return false
+	}
+	if task, ok := parseNativePlanCommand(req.Query); ok {
+		return task != ""
+	}
+	return req.PlanMode && strings.TrimSpace(req.Query) != ""
+}
+
 // nativePlanPrompt is the agent's prompt for a plan turn: the task without the command word.
 func nativePlanPrompt(query string) string {
 	if task, ok := parseNativePlanCommand(query); ok && task != "" {

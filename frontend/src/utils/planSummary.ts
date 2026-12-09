@@ -42,7 +42,12 @@ export function planReplyText(event: PollingEvent | undefined): string {
   return event ? planEventText(event) : ''
 }
 
-const clean = (line: string) => line.replace(/^#+\s*/, '').replace(/^\*\*(.+)\*\*$/, '$1').replace(/^plan:\s*/i, '').trim()
+const stripInlineMarkdown = (line: string) => line
+  .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+  .replace(/`([^`]*)`/g, '$1')
+  .replace(/\*\*(.+?)\*\*/g, '$1')
+
+const clean = (line: string) => stripInlineMarkdown(line.replace(/^#+\s*/, '')).replace(/^plan:\s*/i, '').trim()
 
 export function summarizePlan(text: string): PlanSummary {
   const body = text.trim()
@@ -53,6 +58,6 @@ export function summarizePlan(text: string): PlanSummary {
   const numbered = lines.filter(line => /^\d+[.)]\s/.test(line)).length
   const bullets = lines.filter(line => /^[-*]\s/.test(line)).length
   const peekLine = lines.find(line => line !== titleLine && !/^#{1,6}\s/.test(line)) || ''
-  const peek = peekLine.replace(/^[-*]\s+|^\d+[.)]\s+/, '').replace(/\*\*/g, '').replace(/`/g, '')
+  const peek = stripInlineMarkdown(peekLine.replace(/^[-*]\s+|^\d+[.)]\s+/, '')).replace(/\*\*/g, '').replace(/`/g, '')
   return { title, steps: numbered || bullets, peek, body }
 }
