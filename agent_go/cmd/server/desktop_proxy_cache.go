@@ -557,7 +557,7 @@ func serveDesktopProxyCachedGET(w http.ResponseWriter, r *http.Request, owner st
 				res := fetchDesktopProxyGET(bgCtx, owner, c, path, rawQuery, origHeaders, transport)
 				if res.err != nil {
 					if !errors.Is(res.err, context.Canceled) && !errors.Is(res.err, errDesktopProxyRedirectRefused) {
-						markDesktopProxyUnreachable(c.ID)
+						markDesktopProxyFailed(c.ID, path, res.err)
 					}
 					return
 				}
@@ -613,7 +613,7 @@ func serveDesktopProxyCachedGET(w http.ResponseWriter, r *http.Request, owner st
 		}
 		if res.err != nil || res.status == http.StatusBadGateway || res.status == http.StatusServiceUnavailable || res.status == http.StatusGatewayTimeout {
 			if res.err != nil && r.Context().Err() == nil && !errors.Is(res.err, context.Canceled) {
-				markDesktopProxyUnreachable(c.ID)
+				markDesktopProxyFailed(c.ID, path, res.err)
 				logOnChange("proxy_err|"+c.ID, "[CREW_CONNECTION] event=proxy_failed connection=%s path=%q err=%v", c.ID, path, res.err)
 			}
 			if hasErrFallback {

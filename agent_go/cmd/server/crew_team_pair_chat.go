@@ -525,6 +525,11 @@ func (api *StreamingAPI) cancelOwnPairQueuedMessage(ctx context.Context, ownerID
 	return http.StatusNotFound, fmt.Errorf("queued message not found")
 }
 
+// crewPairMacPollWait caps how long a polled pair read (queue, running tasks) waits for the chat owner's Mac. It stays
+// under the pairing person's Mac proxy read timeout (6 s), so a slow owner Mac yields an empty answer instead of a
+// proxy timeout (#6551).
+const crewPairMacPollWait = 4 * time.Second
+
 // handleCrewTeamPairQueue is GET /api/crew-teams/{project}/pair-queue?agent_id=<id>.
 func (api *StreamingAPI) handleCrewTeamPairQueue(w http.ResponseWriter, r *http.Request) {
 	if IsLocalMode() {
@@ -548,10 +553,11 @@ func (api *StreamingAPI) handleCrewTeamPairQueue(w http.ResponseWriter, r *http.
 		if tab == macDefaultTab {
 			tab = ""
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), crewPairMacPollWait)
 		defer cancel()
 		res, _, err := sock.command(ctx, project, crewChatCall{ID: uuid.NewString(), Operation: "pair_queue", Tab: tab, Caller: admitted.senderID})
 		if err != nil {
+			logOnChange("pair_queue_mac|"+project+"|"+agentID, "[CREW_PAIR] event=pair_queue project=%s agent=%s owner=%s place=mac source=mac_timeout shown=0", project, agentID, logUsernameForUserID(admitted.ownerID))
 			externalJSON(w, map[string]any{"messages": []crewPairQueuedRow{}})
 			return
 		}
