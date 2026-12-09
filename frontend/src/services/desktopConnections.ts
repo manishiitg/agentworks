@@ -18,6 +18,12 @@ export type DesktopSSHInfo = {
   identity_file?: string
 }
 
+export type SSHSandboxStatus = {
+  level: 'full' | 'reduced' | string
+  reason: string
+  fix_command?: string
+}
+
 export type DesktopConnection = {
   id: string
   name: string
@@ -26,6 +32,7 @@ export type DesktopConnection = {
   ssh?: DesktopSSHInfo
   ssh_state?: 'connecting' | 'online' | 'reconnecting' | 'offline' | string
   ssh_error?: string
+  sandbox?: SSHSandboxStatus
   user?: AuthUser
 }
 
@@ -178,6 +185,13 @@ export const trustSSHHost = (payload: { target: string; port?: number; fingerpri
 /** Connect a saved SSH machine with another key file (the old one moved). */
 export const setSSHConnectionKey = (connectionId: string, identityFile: string) =>
   desktopRequest<{ ok: boolean }>(`/ssh/connections/${encodeURIComponent(connectionId)}/key`, 'POST', { identity_file: identityFile })
+
+/** Re-checks an SSH machine's sandbox level after running the sudo rule command (#6557). */
+export const recheckSSHSandbox = (connectionId: string) =>
+  desktopRequest<{ connection_id: string; sandbox: SSHSandboxStatus }>(
+    `/ssh/connections/${encodeURIComponent(connectionId)}/sandbox-recheck`,
+    'POST',
+  )
 
 export const stopSSHAuthSession = (id: string) =>
   desktopRequest<void>(`/ssh/auth-sessions/${encodeURIComponent(id)}`, 'DELETE')

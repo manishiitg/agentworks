@@ -25,10 +25,13 @@ type overviewCell struct {
 }
 
 type overviewPlace struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	SignedInAs string `json:"signed_in_as,omitempty"`
-	Reachable  bool   `json:"reachable"`
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	Kind       string            `json:"kind,omitempty"`
+	Target     string            `json:"target,omitempty"`
+	SignedInAs string            `json:"signed_in_as,omitempty"`
+	Reachable  bool              `json:"reachable"`
+	Sandbox    *sshSandboxStatus `json:"sandbox,omitempty"`
 }
 
 // GET /api/desktop-connections/overview?providers=a,b -> {"places": [...], "cells": {"<program>": {"<place>": cell}}}
@@ -62,6 +65,28 @@ func (api *StreamingAPI) handleDesktopOverview(w http.ResponseWriter, r *http.Re
 
 	// Each server: the company account it lends you, and your own account there.
 	for _, c := range connections {
+		if c.Kind == desktopConnectionKindSSH {
+			name := strings.TrimSpace(c.Name)
+			target := ""
+			if c.SSH != nil {
+				target = c.SSH.Target
+				if name == "" {
+					name = sanitizeSSHDisplayName(c.SSH.Target, c.SSH.Target)
+				}
+			}
+			if name == "" {
+				name = friendlyServerName(c.Name, c.Server)
+			}
+			logSSHSandboxState(c.ID, c.Sandbox)
+			places = append(places, overviewPlace{
+				ID:      c.ID,
+				Name:    name,
+				Kind:    desktopConnectionKindSSH,
+				Target:  target,
+				Sandbox: c.Sandbox,
+			})
+			continue
+		}
 		places = append(places, overviewPlace{ID: c.ID, Name: friendlyServerName(c.Name, c.Server), SignedInAs: firstNonEmptyTrimmed(c.User.Email, c.User.Username)})
 	}
 	for index, c := range connections {

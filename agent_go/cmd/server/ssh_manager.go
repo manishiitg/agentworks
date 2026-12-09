@@ -532,7 +532,7 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 	// Once per Mac app run (a setup that just installed counts): bring the machine to this app's bundle version.
 	if _, checked := sshVersionChecked.Load(entry.id); !checked {
 		upgradeCtx, upgradeCancel := context.WithTimeout(ctx, 5*time.Minute)
-		upgradeSSHMachineIfOutdated(upgradeCtx, entry.id, entry.cfg)
+		upgradeSSHMachineIfOutdated(upgradeCtx, entry.owner, entry.id, entry.cfg)
 		upgradeCancel()
 	}
 
@@ -626,6 +626,7 @@ func (m *sshTunnelManager) supervise(ctx context.Context, entry *sshTunnelEntry)
 				log.Printf("[SSH_TUNNEL] event=tunnel_ready connection=%s transport=unix_0600 ms=%d socket_wait_ms=%d login_ms=%d", entry.id, time.Since(connectStart).Milliseconds(), socketWaitMs, loginMs)
 				if token != "" {
 					go pushCompanySetupToSSH(entry.owner, entry.id, entry.cfg)
+					go checkSSHSandboxIfMissing(entry.owner, entry.id, entry.cfg)
 				}
 
 				// Wait for process exit, context cancellation, or a manual reconnect nudge after sleep.

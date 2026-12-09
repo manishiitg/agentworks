@@ -440,7 +440,10 @@ $BASE/bin/video-studio-landlock-runner flags=(unconfined) {
 $BASE/bin/workspace-server flags=(unconfined) {
   userns,
 }"
-  if [ "$(cat "$USERNS_PROFILE" 2>/dev/null)" = "$USERNS_BODY" ]; then
+  if [ -r "$USERNS_PROFILE" ] \
+    && grep -Fq "$BASE/bin/video-studio-landlock-runner" "$USERNS_PROFILE" 2>/dev/null \
+    && grep -Fq "$BASE/bin/workspace-server" "$USERNS_PROFILE" 2>/dev/null \
+    && grep -Fq "userns," "$USERNS_PROFILE" 2>/dev/null; then
     echo "SANDBOX_USERNS=present"
   elif sudo -n true >/dev/null 2>&1 && sudo -n sh -c 'command -v apparmor_parser' >/dev/null 2>&1; then
     printf '%s\n' "$USERNS_BODY" | sudo -n tee "$USERNS_PROFILE" >/dev/null && sudo -n apparmor_parser -r "$USERNS_PROFILE" \
@@ -449,6 +452,8 @@ $BASE/bin/workspace-server flags=(unconfined) {
   else
     echo "SANDBOX_USERNS=no_passwordless_sudo"
   fi
+else
+  echo "SANDBOX_USERNS=not_restricted"
 fi
 
 SOCK="$BASE/run/agent.sock"
@@ -1422,7 +1427,8 @@ type linuxRemoteService struct {
 	Manager        string // "systemd" or "tmux"
 	Sock           string
 	SurvivesReboot bool
-	SockWaitMs     int // how long the machine took to open its socket after the service started
+	SockWaitMs     int    // how long the machine took to open its socket after the service started
+	SandboxUserns  string // "present" | "installed" | "not_restricted" | "no_passwordless_sudo" | "failed"
 }
 
 // startLinuxRemoteService writes the machine's env and start script and makes sure the service runs; restart starts
@@ -1450,8 +1456,9 @@ func startLinuxRemoteService(ctx context.Context, ep sshEndpoint, restart bool) 
 		case "SURVIVES_REBOOT":
 			svc.SurvivesReboot = v == "1"
 		case "SANDBOX_USERNS":
-			// present / installed / failed / no_passwordless_sudo: whether terminals can use the sandbox on this machine.
-			log.Printf("[SSH_SANDBOX] event=userns_profile target=%s status=%s", ep.Target, v)
+			// present / installed / not_restricted / failed / no_passwordless_sudo: whether terminals can use the sandbox on this machine.
+			svc.SandboxUserns = v
+			log.Printf("[SSH_SANDBOX] event=userns_profile status=%s", v)
 		case "SOCK_WAIT_DS":
 			if ds, err := strconv.Atoi(v); err == nil {
 				svc.SockWaitMs = ds * 100
@@ -1468,7 +1475,7 @@ var sshVersionChecked sync.Map
 // upgradeSSHMachineIfOutdated brings a saved SSH machine to this Mac app's bundle before its tunnel opens, so
 // updating the Mac app updates the machine too. A machine that can't be checked or updated keeps running its
 // current version; the reason is logged.
-func upgradeSSHMachineIfOutdated(ctx context.Context, connID string, cfg desktopSSHConfig) {
+func upgradeSSHMachineIfOutdated(ctx context.Context, owner, connID string, cfg desktopSSHConfig) {
 	started := time.Now()
 	if !hasConfiguredLinuxRemoteBundle() {
 		sshVersionChecked.Store(connID, "no_matching_bundle")
@@ -1505,6 +1512,11 @@ func upgradeSSHMachineIfOutdated(ctx context.Context, connID string, cfg desktop
 		return
 	}
 	serviceMs := time.Since(serviceStart).Milliseconds()
+	if sb := sshSandboxStatusFor(svc.SandboxUserns, cfg.RemoteUser, cfg.RemoteHome); sb != nil {
+		if _, _, saveErr := saveSSHSandboxStatus(owner, connID, sb); saveErr == nil {
+			logSSHSandboxState(connID, sb)
+		}
+	}
 	sshVersionChecked.Store(connID, bundle.Version)
 	log.Printf("[SSH_UPGRADE] event=upgraded connection=%s from=%q to=%q service=%s survives_reboot=%t ms=%d install_ms=%d service_ms=%d", connID, probe.InstalledVersion, bundle.Version, svc.Manager, svc.SurvivesReboot, time.Since(started).Milliseconds(), installMs, serviceMs)
 }
@@ -1661,9 +1673,10 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 		displayName = sanitizeSSHDisplayName(finalTarget, finalTarget)
 	}
 	conn := desktopConnection{
-		ID:   connID,
-		Name: displayName,
-		Kind: desktopConnectionKindSSH,
+		ID:      connID,
+		Name:    displayName,
+		Kind:    desktopConnectionKindSSH,
+		Sandbox: sshSandboxStatusFor(svc.SandboxUserns, probe.User, probe.Home),
 		SSH: &desktopSSHConfig{
 			Target:     finalTarget,
 			Port:       req.Port,
@@ -1727,6 +1740,7 @@ func (api *StreamingAPI) runSSHBootstrapJob(job *sshBootstrapJob, req sshBootstr
 	invalidateDesktopProxyCache(job.Owner, conn.ID)
 	forgetDesktopInventory(job.Owner, conn.ID)
 	clearDesktopProxyUnreachable(conn.ID)
+	logSSHSandboxState(conn.ID, conn.Sandbox)
 	log.Printf("[SSH_BOOTSTRAP] event=job_complete job=%s connection=%s target=%s user=%s service=%s key_source=%s ms=%d probe_ms=%d install_ms=%d service_ms=%d tunnel_ms=%d", job.ID, conn.ID, finalTarget, probe.User, serviceMgr, ep.keySource(), time.Since(jobStart).Milliseconds(), probeMs, installMs, serviceMs, tunnelMs)
 	job.setStep("tunnel", "done", "Connected over private Unix socket")
 	job.complete(conn)

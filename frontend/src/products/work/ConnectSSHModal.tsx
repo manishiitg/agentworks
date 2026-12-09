@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, ArrowLeft, Check, CheckCircle2, KeyRound, Loader2, ShieldAlert, ShieldCheck, Terminal, UserPlus, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Info, KeyRound, Loader2, ShieldAlert, ShieldCheck, Terminal, UserPlus, X } from 'lucide-react'
 import ModalPortal from '../../components/ui/ModalPortal'
 import {
   fixSSHKeyPermissions,
@@ -21,6 +21,7 @@ import {
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { MachineAITools } from './MachineAITools'
 import { MachineServerPicker } from './MachineServerPicker'
+import { SSHSandboxSetupCard } from './SSHSandboxStatusCard'
 
 type Stage = 'pick' | 'trust' | 'auth' | 'review' | 'progress'
 
@@ -450,6 +451,11 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                   <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   <span>Uses your Mac&apos;s own <code>ssh</code>. AgentWorks stores no passwords or keys, and opens no firewall ports on the Linux machine.</span>
                 </div>
+
+                <div data-testid="ssh-sudo-hint" className="flex items-start gap-2 rounded-lg border border-primary/30 bg-primary/5 p-3 text-xs text-muted-foreground">
+                  <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                  <span><strong className="font-medium text-foreground">Better security with sudo:</strong> An account with <code>sudo</code> lets AgentWorks install one system rule so agents run with full command sandboxing. Without sudo they still work, with file limits only.</span>
+                </div>
               </>
             )}
 
@@ -652,6 +658,14 @@ export function ConnectSSHModal({ onConnected, onClose }: {
                       </div>
                     </div>
                   ))}
+                  {connected && connected.sandbox && (
+                    <SSHSandboxSetupCard
+                      connectionId={connected.id}
+                      machineName={connected.name}
+                      sandbox={connected.sandbox}
+                      onUpdated={next => setConnected(prev => prev ? { ...prev, sandbox: next } : prev)}
+                    />
+                  )}
                   {connected && (
                     <div className="flex items-start gap-2.5 rounded-lg border border-border/70 px-3 py-2.5 text-sm" data-testid="ssh-ai-step">
                       <span className="mt-0.5 shrink-0">

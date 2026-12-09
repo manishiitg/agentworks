@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react'
 import { openOnServerWebsite } from '../../utils/openOnServerWebsite'
 import { Loader2, Plus, Server } from 'lucide-react'
-import { desktopRequest } from '../../services/desktopConnections'
+import { desktopRequest, type SSHSandboxStatus } from '../../services/desktopConnections'
+import { SSHSandboxBadge, SSHSandboxFixDrawer } from '../../products/work/SSHSandboxStatusCard'
 import type { ProviderManifestEntry } from '../../services/llm-config-api'
 import { codingProviderName } from '../../utils/codingProviderName'
 import { takePendingServerAddress } from '../workspace/ConnectedServersMenuItem'
@@ -11,7 +12,15 @@ import { desktopLabels } from '../../utils/desktopPlatform'
 
 /** One box of the overview, as the Mac's backend decides it (desktop_overview.go). */
 type OverviewCell = { state: 'ready' | 'sign_in' | 'off' | 'absent'; use?: string; detail?: string; action?: string }
-type OverviewPlace = { id: string; name: string; signed_in_as?: string; reachable: boolean }
+type OverviewPlace = {
+  id: string
+  name: string
+  kind?: 'server' | 'ssh' | string
+  target?: string
+  signed_in_as?: string
+  reachable: boolean
+  sandbox?: SSHSandboxStatus
+}
 type Overview = { places: OverviewPlace[]; cells: Record<string, Record<string, OverviewCell>> }
 
 function useOverview(providers: ProviderManifestEntry[]) {
@@ -44,6 +53,8 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
   const [actionError, setActionError] = useState('')
   // Disconnect asks on the card itself (a browser confirm can be blocked in the app window).
   const [confirming, setConfirming] = useState<string | null>(null)
+  const [expandedSandbox, setExpandedSandbox] = useState<Record<string, boolean>>({})
+  const [sandboxOverrides, setSandboxOverrides] = useState<Record<string, SSHSandboxStatus>>({})
   const disconnect = async (id: string) => {
     setConfirming(null); setActionError('')
     try {
@@ -61,29 +72,73 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
       {!overview && loading && <p className="flex items-center gap-2 text-sm text-gray-500"><Loader2 className="h-4 w-4 animate-spin" />Checking your servers…</p>}
       <div className="grid gap-4">
         {servers.map(server => {
+          const isSSH = server.kind === 'ssh'
+          const sandbox = sandboxOverrides[server.id] ?? server.sandbox
+          const isReducedSandbox = isSSH && Boolean(sandbox) && sandbox!.level !== 'full'
+          const drawerOpen = Boolean(expandedSandbox[server.id])
           const on = Object.entries(overview?.cells ?? {})
             .map(([id, byPlace]) => ({ id, cell: byPlace[server.id] }))
             .filter(entry => entry.cell?.state === 'ready')
           return (
-            <section key={server.id} className="rounded-xl border border-gray-200 p-4 dark:border-gray-700">
+            <section key={server.id} className="rounded-xl border border-border p-4">
               <div className="flex flex-wrap items-center gap-3">
-                <span className="grid h-9 w-9 place-items-center rounded-lg bg-gray-100 text-gray-500 dark:bg-gray-800 dark:text-gray-400"><Server className="h-4 w-4" /></span>
+                <span className="grid h-9 w-9 place-items-center rounded-lg bg-muted text-muted-foreground"><Server className="h-4 w-4" /></span>
                 <div className="min-w-0">
-                  <p className="font-semibold text-gray-900 dark:text-gray-100">{server.name}</p>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">{server.reachable ? <span className="text-emerald-600 dark:text-emerald-400">● Connected</span> : <span className="text-amber-600">● Cannot reach</span>}{server.signed_in_as && <> · signed in as {server.signed_in_as}</>}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-semibold text-foreground">{server.name}</p>
+                    {isSSH && sandbox && <SSHSandboxBadge sandbox={sandbox} />}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {server.reachable
+                      ? <span className="text-emerald-600 dark:text-emerald-400">● Connected</span>
+                      : <span className="text-amber-600 dark:text-amber-400">● {isSSH ? 'Offline' : 'Cannot reach'}</span>}
+                    {isSSH ? (
+                      <>
+                        {server.target && <> · {server.target}</>}
+                        {sandbox && <> · {sandbox.level === 'full' ? 'Commands & files sandboxed' : 'File limits only'}</>}
+                      </>
+                    ) : (
+                      server.signed_in_as && <> · signed in as {server.signed_in_as}</>
+                    )}
+                  </p>
                 </div>
-                <div className="ml-auto flex gap-2">
-                  <button type="button" onClick={() => void openOnServerWebsite(server.id)} className="rounded-lg border border-border px-3 py-1.5 text-xs">Open website</button>
+                <div className="ml-auto flex flex-wrap gap-2">
+                  {isReducedSandbox && (
+                    <button
+                      type="button"
+                      onClick={() => setExpandedSandbox(prev => ({ ...prev, [server.id]: !prev[server.id] }))}
+                      className="rounded-lg border border-amber-500/40 bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+                    >
+                      {drawerOpen ? 'Hide fix' : 'Fix sandbox'}
+                    </button>
+                  )}
+                  {!isSSH && (
+                    <button type="button" onClick={() => void openOnServerWebsite(server.id)} className="rounded-lg border border-border px-3 py-1.5 text-xs">Open website</button>
+                  )}
                   {confirming === server.id
                     ? <>
-                      <button type="button" onClick={() => void disconnect(server.id)} className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-500">Disconnect {server.name}</button>
-                      <button type="button" onClick={() => setConfirming(null)} className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs dark:border-gray-600">Cancel</button>
+                      <button type="button" onClick={() => void disconnect(server.id)} className="rounded-lg bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground hover:opacity-90">Disconnect {server.name}</button>
+                      <button type="button" onClick={() => setConfirming(null)} className="rounded-lg border border-border px-3 py-1.5 text-xs">Cancel</button>
                     </>
-                    : <button type="button" onClick={() => setConfirming(server.id)} className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs text-gray-600 hover:text-red-600 dark:border-gray-600 dark:text-gray-300">Disconnect</button>}
+                    : <button type="button" onClick={() => setConfirming(server.id)} className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:text-destructive">Disconnect</button>}
                 </div>
               </div>
+              {isReducedSandbox && drawerOpen && sandbox && (
+                <SSHSandboxFixDrawer
+                  connectionId={server.id}
+                  machineName={server.name}
+                  online={server.reachable}
+                  sandbox={sandbox}
+                  onUpdated={next => {
+                    setSandboxOverrides(prev => ({ ...prev, [server.id]: next }))
+                    if (next.level === 'full') {
+                      setExpandedSandbox(prev => ({ ...prev, [server.id]: false }))
+                    }
+                  }}
+                />
+              )}
               {on.length > 0 && <div className="mt-4 flex flex-wrap gap-2">
-                {on.map(entry => <span key={entry.id} className="rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs dark:border-gray-700"><strong className="font-medium">{name(entry.id)}</strong> <span className="text-emerald-600 dark:text-emerald-400">✓ {entry.cell!.use === 'Yours' ? 'your account' : 'company'}</span></span>)}
+                {on.map(entry => <span key={entry.id} className="rounded-lg border border-border px-2.5 py-1.5 text-xs"><strong className="font-medium">{name(entry.id)}</strong> <span className="text-emerald-600 dark:text-emerald-400">✓ {entry.cell!.use === 'Yours' ? 'your account' : 'company'}</span></span>)}
               </div>}
             </section>
           )
