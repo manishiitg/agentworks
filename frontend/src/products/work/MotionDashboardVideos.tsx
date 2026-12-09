@@ -75,7 +75,7 @@ function Player({ page, video, onClose }: { page: Page; video: Video; onClose: (
       <span>{when(video.created_at)} · {video.created_by_name}{video.duration_s ? ` · ${length(video.duration_s)}` : ''}</span>
       <button type="button" onClick={onClose} aria-label="Close video" className="rounded p-1 hover:bg-muted hover:text-foreground"><X className="h-3.5 w-3.5"/></button>
     </div>
-    <div className="flex aspect-video items-center justify-center overflow-hidden rounded-md border border-border bg-black">
+    <div className="flex aspect-video items-center justify-center overflow-hidden rounded-md border border-border bg-muted">
       {src ? <video src={src} controls autoPlay className="h-full w-full"/> : <Loader2 className="h-5 w-5 animate-spin text-muted-foreground"/>}
     </div>
     <button type="button" onClick={() => void download(page, video)} className={headerButton}><Download className="h-3.5 w-3.5"/>Download</button>
@@ -167,7 +167,7 @@ export function MotionDashboardVideoActions({ workspace, page }: { workspace: st
         {!finished.length && <p className="text-xs text-muted-foreground">No videos yet.{canExport ? ' Use Export video to make one.' : ' The people who build this project can make one.'}</p>}
         <div className="max-h-[50vh] space-y-2 overflow-y-auto">
           {finished.map(video => <div key={video.export_id} className="flex items-center gap-2.5">
-            <button type="button" onClick={() => setPlaying(video)} aria-label="Play video" className="relative"><Picture page={page} video={video}/><Play className="absolute inset-0 m-auto h-4 w-4 text-white drop-shadow"/></button>
+            <button type="button" onClick={() => setPlaying(video)} aria-label="Play video" className="relative"><Picture page={page} video={video}/><Play className="absolute inset-0 m-auto h-4 w-4 text-primary-foreground drop-shadow"/></button>
             <div className="min-w-0 flex-1 text-xs">
               <p className="truncate font-medium">{when(video.created_at)}</p>
               <p className="truncate text-muted-foreground">{video.created_by_name}{video.duration_s ? ` · ${length(video.duration_s)}` : ''}{video.theme ? ` · ${video.theme}` : ''}</p>
