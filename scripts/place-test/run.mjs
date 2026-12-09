@@ -105,6 +105,8 @@ async function approve(click) {
 /** Start a Team: sign in to the company server, put the project there, invite Ben. */
 async function startTeam() {
   await tid('team-start').click()
+  await page.getByRole('button', { name: 'Start a Team' }).filter({ visible: true }).last().click()
+  await shot('start-a-team')
   await page.getByLabel('Server address').fill(company.server)
   await approve(() => page.getByRole('button', { name: 'Sign in with browser' }).click())
   await page.getByRole('button', { name: 'Start Team' }).click()
