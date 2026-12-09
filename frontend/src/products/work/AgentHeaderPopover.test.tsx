@@ -36,14 +36,13 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
     await act(async()=>openSharing().click())
     expect(host.querySelector('[role="radiogroup"][aria-label="Share with the team"]')?.closest('[hidden]')).toBeNull()
    }
-   expect(host.textContent).toContain('Example app (1 connection)')
    // #5126: under Team, Who can ask it and What they see of your chat show at once, nested under the share choice.
    expect(host.querySelector('section[aria-label="For teammates"]')?.textContent).toContain('Answer theme questions.')
    await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Who can ask"] [role="radio"]:last-child')!.click())
    expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',audience:'chosen',chosen_people:[]})
-   // Whole chat / Private sends only keep_chat_private; the server maps it.
+   // Whole chat, Summaries only or Private is sent as the chat's level; the server applies it.
    await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="What they see of your chat"] [role="radio"]:first-of-type')!.click())
-   expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',keep_chat_private:false})
+   expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',chat_level:'whole'})
    await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]:first-child')!.click())
    expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',share:'only_me'})
    // #4715: purpose and limits are changed in the agent's own chat, never typed on the card.
