@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, Check, ChevronRight, ExternalLink, Sparkles } from 'lucide-react'
+import { Check, ChevronRight, ExternalLink, Sparkles } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import type {
@@ -77,8 +77,7 @@ function LinkChips({ links, compact = false }: { links?: TeamDigestLink[]; compa
 export function hasStructuredBriefing(briefing?: TeamDigestBriefingData): briefing is TeamDigestBriefingData {
   return Boolean(
     briefing &&
-      ((briefing.needs_attention?.length ?? 0) > 0 ||
-        (briefing.highlights?.length ?? 0) > 0 ||
+      ((briefing.highlights?.length ?? 0) > 0 ||
         (briefing.people?.length ?? 0) > 0),
   )
 }
@@ -114,7 +113,6 @@ export function TeamDigestBriefing({
     )
   }
 
-  const needsAttention = briefing.needs_attention ?? []
   const highlights = briefing.highlights ?? []
   const personSections = briefing.people ?? []
 
@@ -128,30 +126,8 @@ export function TeamDigestBriefing({
 
   return (
     <div className="space-y-4">
-      {/* 3-Tile KPI Pulse Strip */}
-      <div className="grid grid-cols-3 gap-2.5" aria-label="Team summary highlights">
-        <div
-          className={`rounded-xl border px-3 py-2.5 ${
-            needsAttention.length > 0
-              ? 'border-amber-500/35 bg-amber-500/10'
-              : 'border-border bg-muted/25'
-          }`}
-        >
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Needs attention
-          </div>
-          <div
-            className={`mt-0.5 text-lg font-bold leading-tight ${
-              needsAttention.length > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-foreground'
-            }`}
-          >
-            {needsAttention.length}
-          </div>
-          <div className="mt-0.5 truncate text-[10.5px] text-muted-foreground">
-            {needsAttention.length > 0 ? 'Blockers & overlaps' : 'All clear'}
-          </div>
-        </div>
-
+      {/* KPI Pulse Strip */}
+      <div className="grid grid-cols-2 gap-2.5" aria-label="Team summary highlights">
         <div
           className={`rounded-xl border px-3 py-2.5 ${
             highlights.length > 0
@@ -186,57 +162,6 @@ export function TeamDigestBriefing({
           </div>
         </div>
       </div>
-
-      {/* Needs Attention Actionable Callout Cards */}
-      {needsAttention.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <h4 className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-              <AlertTriangle className="h-3.5 w-3.5 text-amber-500" aria-hidden="true" />
-              Needs attention
-              <span className="rounded-full border border-amber-500/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-                {needsAttention.length}
-              </span>
-            </h4>
-            <span className="text-[10.5px] text-muted-foreground">Click Ask agent to act right in chat</span>
-          </div>
-          <div className="space-y-2">
-            {needsAttention.map((item, idx) => (
-              <div
-                key={idx}
-                className="flex flex-wrap items-center gap-2.5 rounded-xl border border-amber-500/35 border-l-4 border-l-amber-500 bg-amber-500/10 px-3 py-2.5"
-              >
-                <div className="min-w-[200px] flex-1 space-y-1">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
-                      {item.badge || 'Attention'}
-                    </span>
-                    {item.agent && (
-                      <span className="rounded-full border border-border bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground">
-                        {item.agent}
-                      </span>
-                    )}
-                    <LinkChips links={item.links} />
-                  </div>
-                  <p className="text-xs leading-relaxed text-foreground">{item.text}</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onAsk(
-                      `Help me check or resolve this item from today's Team summary: "${item.text}". Inspect the latest status and tell me the fastest next step.`,
-                    )
-                  }
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-500/40 bg-background/85 px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-background"
-                >
-                  <Sparkles className="h-3 w-3 text-amber-500" aria-hidden="true" />
-                  Ask agent
-                </button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Highlights Scannable Cards */}
       {highlights.length > 0 && (

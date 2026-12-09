@@ -667,42 +667,12 @@
       ],
       "type": "object"
     },
-    "TeamDigestAttentionItem": {
-      "additionalProperties": false,
-      "properties": {
-        "agent": {
-          "type": "string"
-        },
-        "badge": {
-          "type": "string"
-        },
-        "links": {
-          "items": {
-            "$ref": "#/$defs/TeamDigestLink"
-          },
-          "type": "array"
-        },
-        "text": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "text"
-      ],
-      "type": "object"
-    },
     "TeamDigestBriefing": {
       "additionalProperties": false,
       "properties": {
         "highlights": {
           "items": {
             "$ref": "#/$defs/TeamDigestHighlightItem"
-          },
-          "type": "array"
-        },
-        "needs_attention": {
-          "items": {
-            "$ref": "#/$defs/TeamDigestAttentionItem"
           },
           "type": "array"
         },

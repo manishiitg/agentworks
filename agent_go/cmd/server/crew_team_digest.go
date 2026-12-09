@@ -29,7 +29,7 @@ import (
 // One scheduled job per Team (default every day at 08:00) that reads
 // ONLY new turns since its last run across Whole-chat and Summaries-only agents (skipping
 // Private and Only-me), and writes:
-//   - team/digests/<YYYY-MM-DD>.md (Needs attention, Highlights, per-person Done/In progress/Blocked)
+//   - team/digests/<YYYY-MM-DD>.md (Highlights, per-person Done/In progress/Blocked; team/DIGEST.md may change it)
 // When nothing is new, it writes nothing and spends zero turns.
 
 const (
@@ -495,7 +495,7 @@ func normalizeDigestItemStatus(raw string) string {
 		return "done"
 	case "in_progress", "in progress", "working", "pending", "waiting":
 		return "in_progress"
-	case "blocked", "needs_attention", "needs attention":
+	case "blocked":
 		return "blocked"
 	default:
 		return "note"
@@ -515,22 +515,6 @@ func parseCrewTeamDigestBriefingJSON(raw string) *crewTeamDigestBriefing {
 		return nil
 	}
 	out := &crewTeamDigestBriefing{}
-	for _, item := range in.NeedsAttention {
-		text := strings.TrimSpace(item.Text)
-		if text == "" {
-			continue
-		}
-		badge := strings.TrimSpace(item.Badge)
-		if badge == "" {
-			badge = "Attention"
-		}
-		out.NeedsAttention = append(out.NeedsAttention, apicontract.TeamDigestAttentionItem{
-			Badge: badge,
-			Text:  text,
-			Agent: strings.TrimSpace(item.Agent),
-			Links: sanitizeDigestLinks(item.Links),
-		})
-	}
 	for _, hl := range in.Highlights {
 		title := strings.TrimSpace(hl.Title)
 		if title == "" {
@@ -568,7 +552,7 @@ func parseCrewTeamDigestBriefingJSON(raw string) *crewTeamDigestBriefing {
 			})
 		}
 	}
-	if len(out.NeedsAttention) == 0 && len(out.Highlights) == 0 && len(out.People) == 0 {
+	if len(out.Highlights) == 0 && len(out.People) == 0 {
 		return nil
 	}
 	return out
@@ -878,7 +862,7 @@ func collectCrewTeamDigestInputs(
 	people []crewTeamAgentsPerson,
 	since, until time.Time,
 	runID string,
-) (collected []crewTeamDigestCollectedPerson, needsYou []string, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe int) {
+) (collected []crewTeamDigestCollectedPerson, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe int) {
 	live := crewTeamLiveFrom(ctx, t, people, t.OwnerID, nil)
 	liveByID := map[string]crewTeamLiveAgent{}
 	for _, list := range [][]crewTeamLiveAgent{live.Agents, live.Idle} {
@@ -1016,52 +1000,13 @@ func collectCrewTeamDigestInputs(
 		}
 	}
 
-	// Collect Team-wide attention items (open Needs-you cards + active overlaps).
-	seenNeed := map[string]bool{}
-	for _, n := range live.Needs {
-		if n == nil {
-			continue
-		}
-		line := fmt.Sprintf("%s (%s) waiting on %s: %s", firstNonEmptyTrimmed(n.Person, n.Agent, "Teammate"), firstNonEmptyTrimmed(n.Agent, "agent"), firstNonEmptyTrimmed(n.For, "someone"), firstNonEmptyTrimmed(n.Line, n.Message))
-		if n.Link != "" {
-			line += fmt.Sprintf(" [link](%s)", n.Link)
-		}
-		if !seenNeed[line] {
-			seenNeed[line] = true
-			needsYou = append(needsYou, line)
-		}
-	}
-	for _, list := range [][]crewTeamLiveAgent{live.Agents, live.Idle} {
-		for _, a := range list {
-			for _, ov := range a.Overlaps {
-				if ov.PeerMine {
-					continue
-				}
-				var line string
-				if ov.Kind == "branch" {
-					line = fmt.Sprintf("%s and %s are on the same branch `%s` (`overlap`)", a.Person, ov.PeerOwner, ov.PeerBranch)
-				} else if len(ov.Files) > 0 {
-					shown := ov.Files
-					if len(shown) > 2 {
-						shown = shown[:2]
-					}
-					line = fmt.Sprintf("%s and %s both changed `%s` on different branches (`overlap`)", a.Person, ov.PeerOwner, strings.Join(shown, "`, `"))
-				}
-				if line != "" && !seenNeed[line] {
-					seenNeed[line] = true
-					needsYou = append(needsYou, line)
-				}
-			}
-		}
-	}
-	return collected, needsYou, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe
+	return collected, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe
 }
 
 func buildCrewTeamDigestPrompt(
 	t crewTeam,
 	dateStr string,
 	since, until time.Time,
-	needsAttention []string,
 	collected []crewTeamDigestCollectedPerson,
 ) string {
 	digestPath := crewTeamDigestsDir + "/" + dateStr + ".md"
@@ -1081,10 +1026,9 @@ func buildCrewTeamDigestPrompt(
 	fmt.Fprintf(&b, "Write these shared Team files (via `team_sync save_file` or direct write in the Team folder):\n")
 	fmt.Fprintf(&b, "1. `%s` — Today's team summary using this exact Markdown structure:\n", digestPath)
 	fmt.Fprintf(&b, "   - `# Team summary · %s`\n", dateStr)
-	b.WriteString("   - `## Needs attention` (omit if none): `- <short line> <source>`\n")
 	b.WriteString("   - `## Highlights`: 2-4 top bullets with `<source>`\n")
 	b.WriteString("   - `## <Person>` (append ` · Summaries only` if all their agents are Summaries only): `- **Done:** ... <source>`, `- **In progress:** ... <source>`, `- **Blocked:** ... <source>` (omit empty kinds)\n")
-	fmt.Fprintf(&b, "2. `%s` — Matching structured JSON for the Team Hub Briefing cards (plain text, `https://` links only): `{\"needs_attention\":[{\"badge\":\"Overlap|CI / Deploy|Blocked|Attention\",\"text\":\"...\",\"agent\":\"optional\",\"links\":[{\"label\":\"PR #1\",\"url\":\"https://...\"}]}],\"highlights\":[{\"title\":\"...\",\"detail\":\"optional\",\"agent\":\"optional\",\"links\":[]}],\"people\":[{\"name\":\"...\",\"items\":[{\"status\":\"done|in_progress|blocked|note\",\"text\":\"...\",\"agent\":\"optional\",\"links\":[]}]}]}`.\n\n", briefingPath)
+	fmt.Fprintf(&b, "2. `%s` — Matching structured JSON for the Team Hub Briefing cards (plain text, `https://` links only): `{\"highlights\":[{\"title\":\"...\",\"detail\":\"optional\",\"agent\":\"optional\",\"links\":[{\"label\":\"PR #1\",\"url\":\"https://...\"}]}],\"people\":[{\"name\":\"...\",\"items\":[{\"status\":\"done|in_progress|blocked|note\",\"text\":\"...\",\"agent\":\"optional\",\"links\":[]}]}]}`.\n\n", briefingPath)
 	b.WriteString("End your final reply with one concise summary line: `Digest complete`.\n\n")
 
 	customInst := readCrewTeamDigestInstructions(t.ProjectID)
@@ -1096,12 +1040,6 @@ func buildCrewTeamDigestPrompt(
 	)
 
 	b.WriteString("---\nCollected Team turns and status:\n")
-	if len(needsAttention) > 0 {
-		b.WriteString("\n### Needs attention\n")
-		for _, line := range needsAttention {
-			fmt.Fprintf(&b, "- %s\n", line)
-		}
-	}
 
 	budget := crewTeamDigestMaxPromptRunes - utf8.RuneCountInString(b.String())
 	for _, p := range collected {
@@ -1239,9 +1177,9 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 	signalReady func(),
 ) {
 	started := time.Now().UTC()
-	collected, needsAttention, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe := collectCrewTeamDigestInputs(ctx, t, people, since, until, runID)
+	collected, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe := collectCrewTeamDigestInputs(ctx, t, people, since, until, runID)
 
-	if agentsRead == 0 && len(needsAttention) == 0 {
+	if agentsRead == 0 {
 		durMs := time.Since(started).Milliseconds()
 		_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
 			if c.ActiveRunID != runID {
@@ -1259,7 +1197,7 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 		return
 	}
 
-	prompt := buildCrewTeamDigestPrompt(t, dateStr, since, until, needsAttention, collected)
+	prompt := buildCrewTeamDigestPrompt(t, dateStr, since, until, collected)
 
 	// Pick runner: online project agent first, else caller's idle own shared agent.
 	cfg := readCrewTeamDigestConfig(t.ProjectID)

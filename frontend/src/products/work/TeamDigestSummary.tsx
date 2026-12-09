@@ -17,7 +17,6 @@ type DigestPerson = {
 }
 type ParsedDigest = {
   structured: boolean
-  needsAttention: DigestRow[]
   highlights: DigestRow[]
   people: DigestPerson[]
   addedToday: DigestRow[]
@@ -47,12 +46,11 @@ function extractSource(raw: string): { text: string; source?: DigestSource } {
 
 function parseDigestMarkdown(markdown: string): ParsedDigest {
   const lines = markdown.split(/\r?\n/)
-  const needsAttention: DigestRow[] = []
   const highlights: DigestRow[] = []
   const people: DigestPerson[] = []
   const addedToday: DigestRow[] = []
 
-  let mode: 'none' | 'needs' | 'highlights' | 'person' | 'added' = 'none'
+  let mode: 'none' | 'highlights' | 'person' | 'added' = 'none'
   let currentPerson: DigestPerson | null = null
   let foundSections = 0
 
@@ -63,10 +61,7 @@ function parseDigestMarkdown(markdown: string): ParsedDigest {
     if (headingMatch) {
       foundSections++
       const title = headingMatch[1].trim()
-      if (/^needs\s+(attention|you)\b/i.test(title)) {
-        mode = 'needs'
-        currentPerson = null
-      } else if (/^highlights\b/i.test(title)) {
+      if (/^highlights\b/i.test(title)) {
         mode = 'highlights'
         currentPerson = null
       } else if (/^added\s+today\b/i.test(title)) {
@@ -86,10 +81,7 @@ function parseDigestMarkdown(markdown: string): ParsedDigest {
     if (!bulletMatch) continue
     const body = bulletMatch[1].trim()
 
-    if (mode === 'needs') {
-      const { text, source } = extractSource(body)
-      needsAttention.push({ text, source })
-    } else if (mode === 'highlights') {
+    if (mode === 'highlights') {
       const { text, source } = extractSource(body)
       highlights.push({ text, source })
     } else if (mode === 'added') {
@@ -114,8 +106,7 @@ function parseDigestMarkdown(markdown: string): ParsedDigest {
   }
 
   return {
-    structured: foundSections > 0 && (needsAttention.length > 0 || highlights.length > 0 || people.some(p => p.rows.length > 0)),
-    needsAttention,
+    structured: foundSections > 0 && (highlights.length > 0 || people.some(p => p.rows.length > 0)),
     highlights,
     people,
     addedToday,
@@ -250,11 +241,6 @@ export function TeamDigestSummary({
             Team summary · {formatDigestDate(activeDate)}
           </span>
         </button>
-        {parsed && parsed.needsAttention.length > 0 && !expanded && (
-          <span className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-[10px] font-semibold text-amber-700 dark:text-amber-300">
-            {parsed.needsAttention.length} attention
-          </span>
-        )}
         <button
           type="button"
           title="Daily digest settings"
@@ -275,22 +261,6 @@ export function TeamDigestSummary({
             </div>
           ) : parsed?.structured ? (
             <>
-              {parsed.needsAttention.length > 0 && (
-                <div className="rounded-md border border-amber-500/35 bg-amber-500/10 p-2">
-                  <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                    Needs attention · {parsed.needsAttention.length}
-                  </div>
-                  <div className="space-y-1">
-                    {parsed.needsAttention.map((item, i) => (
-                      <div key={i} className="flex items-baseline gap-1.5">
-                        <span className="min-w-0 flex-1 text-foreground">{item.text}</span>
-                        <DigestSourcePill source={item.source} />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
               {parsed.highlights.length > 0 && (
                 <div>
                   <div className="mb-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">

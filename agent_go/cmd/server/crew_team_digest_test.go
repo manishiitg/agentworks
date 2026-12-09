@@ -440,7 +440,7 @@ func TestTeamDigestCustomInstructions(t *testing.T) {
 	if emptyView.Instructions.Exists || emptyView.Instructions.Bytes != 0 || emptyView.Instructions.Path != crewTeamDigestInstructionsFile {
 		t.Fatalf("expected absent instructions view, got %+v", emptyView.Instructions)
 	}
-	emptyDigestPrompt := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil, nil)
+	emptyDigestPrompt := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil)
 	if strings.Contains(emptyDigestPrompt, "This team's own digest instructions") {
 		t.Fatal("absent team/DIGEST.md must not add custom instructions section")
 	}
@@ -455,7 +455,7 @@ func TestTeamDigestCustomInstructions(t *testing.T) {
 			view.Instructions.Exists, view.Instructions.Truncated, view.Instructions.Bytes, len(view.Instructions.Content))
 	}
 
-	digestPrompt := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil, nil)
+	digestPrompt := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil)
 	catchUpPrompt := buildDeepCatchUpPrompt(team, "Today", "entire team", now.Add(-24*time.Hour), now.Add(-24*time.Hour), now, nil, nil, nil, nil)
 	askPrompt := buildAskTeamPrompt(team, "Any blockers?", nil, nil)
 
@@ -547,11 +547,8 @@ func TestCrewTeamDigestScheduleSupportsMacAndOnlineModes(t *testing.T) {
 // (replacing browser-side Markdown regex scraping).
 func TestCrewTeamDigestBriefingJSON(t *testing.T) {
 	raw := `{
-		"needs_attention": [
-			{"badge": "Overlap", "text": "version.ts changed on two branches", "links": [{"label": "PR #12", "url": "https://example.com/pr/12"}, {"label": "bad", "url": "javascript:alert(1)"}]}
-		],
 		"highlights": [
-			{"title": "Webhook retries shipped", "detail": "Verified end to end", "agent": "Release agent", "links": [{"label": "#551", "url": "https://example.com/issues/551"}]}
+			{"title": "Webhook retries shipped", "detail": "Verified end to end", "agent": "Release agent", "links": [{"label": "PR #12", "url": "https://example.com/pr/12"}, {"label": "bad", "url": "javascript:alert(1)"}]}
 		],
 		"people": [
 			{"name": "Alex K.", "items": [
@@ -564,8 +561,8 @@ func TestCrewTeamDigestBriefingJSON(t *testing.T) {
 	if b == nil {
 		t.Fatal("expected structured briefing")
 	}
-	if len(b.NeedsAttention) != 1 || len(b.NeedsAttention[0].Links) != 1 || b.NeedsAttention[0].Links[0].Label != "PR #12" {
-		t.Fatalf("expected javascript: link stripped, got %+v", b.NeedsAttention)
+	if len(b.Highlights) != 1 || len(b.Highlights[0].Links) != 1 || b.Highlights[0].Links[0].Label != "PR #12" {
+		t.Fatalf("expected javascript: link stripped, got %+v", b.Highlights)
 	}
 	if len(b.People) != 1 || len(b.People[0].Items) != 2 || b.People[0].Items[0].Status != "done" || b.People[0].Items[1].Status != "blocked" {
 		t.Fatalf("unexpected normalized person items: %+v", b.People)
@@ -629,7 +626,7 @@ func TestTeamDigestExcludesChosenAudienceAgents(t *testing.T) {
 		{UserID: "u-asha", Name: "Asha", MacOn: true, Agents: []crewTeamAgent{{ID: "asha-whole", Name: "Public helper", Tab: "t1", ChatKey: project + ":chat:t1", Place: "mac", InTeam: true, Address: "agent:asha/t1", lastWorkedAt: recentAt}}},
 		{UserID: "u-ravi", Name: "Ravi", MacOn: true, Agents: []crewTeamAgent{{ID: "ravi-chosen", Name: "Chosen only", Tab: "t2", ChatKey: project + ":chat:t2", Place: "mac", InTeam: true, Address: "agent:ravi/t2", lastWorkedAt: recentAt}}},
 	}
-	collected, _, agentsRead, turnsRead, skippedPrivate, _ := collectCrewTeamDigestInputs(context.Background(), team, people, now.Add(-time.Hour), now, "dg-chosen")
+	collected, agentsRead, turnsRead, skippedPrivate, _ := collectCrewTeamDigestInputs(context.Background(), team, people, now.Add(-time.Hour), now, "dg-chosen")
 	if agentsRead != 1 || turnsRead != 1 || skippedPrivate != 1 || len(collected) != 1 || collected[0].UserID != "u-asha" {
 		t.Fatalf("expected only whole-team agent read and chosen-audience skipped: agentsRead=%d turnsRead=%d skippedPrivate=%d collected=%+v", agentsRead, turnsRead, skippedPrivate, collected)
 	}

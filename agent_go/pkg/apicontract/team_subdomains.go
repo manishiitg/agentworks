@@ -290,13 +290,6 @@ type TeamDigestLink struct {
 	URL   string `json:"url"`
 }
 
-type TeamDigestAttentionItem struct {
-	Badge string           `json:"badge,omitempty"`
-	Text  string           `json:"text"`
-	Agent string           `json:"agent,omitempty"`
-	Links []TeamDigestLink `json:"links,omitempty"`
-}
-
 type TeamDigestHighlightItem struct {
 	Title  string           `json:"title"`
 	Detail string           `json:"detail,omitempty"`
@@ -317,9 +310,8 @@ type TeamDigestPersonSection struct {
 }
 
 type TeamDigestBriefing struct {
-	NeedsAttention []TeamDigestAttentionItem `json:"needs_attention,omitempty"`
-	Highlights     []TeamDigestHighlightItem `json:"highlights,omitempty"`
-	People         []TeamDigestPersonSection `json:"people,omitempty"`
+	Highlights []TeamDigestHighlightItem `json:"highlights,omitempty"`
+	People     []TeamDigestPersonSection `json:"people,omitempty"`
 }
 
 type TeamDigestView struct {
