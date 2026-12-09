@@ -80,10 +80,10 @@ export function ChatEmptyState({ tabId, canImportChat = false }: { tabId?: strin
   }
   const options = starting ? [
     { key: 'name', testId: TID.AGENT_START_NAME, icon: Pencil, label: 'Give it a name…', line: 'Otherwise it is named from your first message', run: () => ask('name') },
-    { key: 'fork', icon: GitFork, label: 'Fork an existing agent…', line: 'Start from a copy of one of this project’s agents', run: () => ask('fork') },
-    importsChat && { key: 'chat', icon: MessageSquare, label: 'Import a chat…', line: 'From Claude Code, Codex or Cursor, in this folder or another', run: () => ask('chat') },
-    setup.hasOwn ? { key: 'setup', icon: Sparkles, label: 'Bring in this folder’s setup…', line: setup.own?.summary || 'Rules, agents, commands, MCP servers and more', run: setup.open }
-      : setup.canPickOther && setup.pickOther && { key: 'setup', icon: Sparkles, label: 'Bring in setup from another folder…', line: 'Agents, rules, commands and MCP servers from Claude Code, Codex or Cursor', run: () => void setup.pickOther?.() },
+    { key: 'fork', testId: TID.AGENT_START_FORK, icon: GitFork, label: 'Fork an existing agent…', line: 'Start from a copy of one of this project’s agents', run: () => ask('fork') },
+    importsChat && { key: 'chat', testId: TID.AGENT_START_IMPORT, icon: MessageSquare, label: 'Import a chat…', line: 'From Claude Code, Codex or Cursor, in this folder or another', run: () => ask('chat') },
+    setup.hasOwn ? { key: 'setup', testId: TID.AGENT_START_SETUP, icon: Sparkles, label: 'Bring in this folder’s setup…', line: setup.own?.summary || 'Rules, agents, commands, MCP servers and more', run: setup.open }
+      : setup.canPickOther && setup.pickOther && { key: 'setup', testId: TID.AGENT_START_SETUP, icon: Sparkles, label: 'Bring in setup from another folder…', line: 'Agents, rules, commands and MCP servers from Claude Code, Codex or Cursor', run: () => void setup.pickOther?.() },
   ].filter(Boolean) as { key: string; testId?: string; icon: typeof Pencil; label: string; line: string; run: () => void }[] : []
   if (options.length === 0) return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-sm text-muted-foreground">
     {!isDefault && tab?.name && <p className="font-medium text-foreground/70">{tab.name}</p>}
