@@ -458,8 +458,9 @@ def agent(name: str, message: str | Sequence[str], *, model: str | None = None,
     pass reply.conversation_id; omitted settings retain its original selections.
     reasoning optionally selects "low", "medium" or "high" where the selected
     model supports it; unsupported choices are refused, never silently ignored.
-    knowledge defaults to "read" for the owning workflow; "write" also allows
-    its normal knowledge-note writes. Continued conversations keep their setting.
+    Every agent may read the workflow folder and write knowledgebase/notes/.
+    knowledge is a retired option kept only so older scripts still run; it is
+    ignored.
     browser uses this automation's connected browser and defaults to False.
     browser_secrets (optional mapping of key name -> secret value, requires
     browser=True) binds ephemeral browser-only secrets for this call only so the
@@ -514,6 +515,8 @@ def agent(name: str, message: str | Sequence[str], *, model: str | None = None,
         return _call("agent", {"name": name, "messages": messages, "model": model,
                      "tier": tier, "reasoning": reasoning, "scripts": list(scripts), "mcp": list(mcp),
                      "skills": list(skills), "tools": list(tools), "apps": list(apps), "browser": browser,
+                     # Retired and ignored; still sent so keyed results from
+                     # older runs keep the same arguments hash on Resume.
                      "knowledge": knowledge, "timeout_seconds": timeout_seconds,
                      "conversation_id": conversation_id, "source_call": source_call,
                      **({"browser_secrets": secrets_payload} if secrets_payload else {}),

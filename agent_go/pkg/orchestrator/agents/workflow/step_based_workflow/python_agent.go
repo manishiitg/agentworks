@@ -99,7 +99,6 @@ type pythonAgentArguments struct {
 	Tools          []string `json:"tools"`
 	Apps           []string `json:"apps"`
 	Browser        bool     `json:"browser"`
-	Knowledge      string   `json:"knowledge"`
 	TimeoutSeconds *float64 `json:"timeout_seconds"`
 	ConversationID string   `json:"conversation_id"`
 }
@@ -193,7 +192,7 @@ func (hcpo *StepBasedWorkflowOrchestrator) preparePythonAgent(ctx context.Contex
 		if saved.WorkspacePath != hcpo.GetWorkspacePath() || saved.RunFolder != hcpo.selectedRunFolder || saved.ParentStepID != parent.GetID() || saved.StepID != args.ConversationID {
 			return nil, nil, fmt.Errorf("This conversation does not belong to this script and run.")
 		}
-		if args.Reasoning != "" && args.Reasoning != saved.Settings.Reasoning || args.Knowledge != "" && args.Knowledge != saved.Settings.Knowledge || args.Model != "" && args.Model != saved.Settings.Model || args.Tier != "" && args.Tier != saved.Settings.Tier || len(args.MCP) > 0 && !reflect.DeepEqual(args.MCP, saved.Settings.MCP) || len(args.Skills) > 0 && !reflect.DeepEqual(args.Skills, saved.Settings.Skills) || len(args.Scripts) > 0 && !reflect.DeepEqual(args.Scripts, saved.Settings.Scripts) || len(args.Tools) > 0 && !reflect.DeepEqual(args.Tools, saved.Settings.Tools) || len(args.Apps) > 0 && !reflect.DeepEqual(args.Apps, saved.Settings.Apps) || args.Browser && !saved.Settings.Browser {
+		if args.Reasoning != "" && args.Reasoning != saved.Settings.Reasoning || args.Model != "" && args.Model != saved.Settings.Model || args.Tier != "" && args.Tier != saved.Settings.Tier || len(args.MCP) > 0 && !reflect.DeepEqual(args.MCP, saved.Settings.MCP) || len(args.Skills) > 0 && !reflect.DeepEqual(args.Skills, saved.Settings.Skills) || len(args.Scripts) > 0 && !reflect.DeepEqual(args.Scripts, saved.Settings.Scripts) || len(args.Tools) > 0 && !reflect.DeepEqual(args.Tools, saved.Settings.Tools) || len(args.Apps) > 0 && !reflect.DeepEqual(args.Apps, saved.Settings.Apps) || args.Browser && !saved.Settings.Browser {
 			return nil, nil, fmt.Errorf("A continued conversation keeps its original model, tier, reasoning and resource selections. Start a fresh agent to change them.")
 		}
 	} else {
@@ -249,17 +248,10 @@ func (hcpo *StepBasedWorkflowOrchestrator) preparePythonAgent(ctx context.Contex
 		}
 
 	}
-	if saved.Settings.Knowledge == "" {
-		saved.Settings.Knowledge = "read"
-	}
-	switch saved.Settings.Knowledge {
-	case "read":
-		saved.Config.KnowledgebaseAccess = KBAccessRead
-	case "write":
-		saved.Config.KnowledgebaseAccess = KBAccessReadWrite
-	default:
-		return nil, nil, fmt.Errorf("Choose knowledge=read or knowledge=write for this agent.")
-	}
+	// Owner decision (2026-12-09): every Python workflow agent may write the
+	// workflow's knowledgebase/notes/, like reports/; there is no per-agent
+	// knowledge choice. A legacy "knowledge" argument is ignored.
+	saved.Config.KnowledgebaseAccess = KBAccessReadWrite
 
 	selection := &pythonAgentSelection{Servers: append([]string{}, saved.Settings.MCP...), Browser: saved.Settings.Browser}
 	selection.Runtime, _ = ctx.Value(pythonScriptRuntimeKey{}).(pythonScriptRuntime)
@@ -559,6 +551,9 @@ func (hcpo *StepBasedWorkflowOrchestrator) runPythonAgent(ctx context.Context, p
 	if err != nil {
 		return pythonHelperReply{Error: err.Error()}
 	}
+	if legacy := retiredKnowledgeArgument(arguments); legacy != "" {
+		hcpo.GetLogger().Info(fmt.Sprintf("[PYTHON_AGENT] event=knowledge_option_ignored run=%s step=%s value=%s kb_access=%s reason=option_retired", hcpo.selectedRunFolder, saved.StepID, legacy, resolveKnowledgebaseAccess(&saved.Config, hcpo.UseKnowledgebase())))
+	}
 	if len(browserSecrets) > 0 && !saved.Settings.Browser {
 		return pythonHelperReply{Error: "Use browser=True when passing browser_secrets."}
 	}
@@ -599,7 +594,7 @@ func (hcpo *StepBasedWorkflowOrchestrator) runPythonAgent(ctx context.Context, p
 	runRoot := filepath.ToSlash(filepath.Join(hcpo.GetWorkspacePath(), "runs", hcpo.selectedRunFolder))
 	// The native cwd is this writable run root. Frozen source uses read-only
 	// modes; deliberate chmod by the service UID is an accepted boundary limit.
-	read, write := hcpo.setupAgentFolderGuard(saved.StepID, saved.StepID, &saved.Config, AgentWriteAccess{DB: true, Knowledgebase: saved.Settings.Knowledge == "write"})
+	read, write := hcpo.setupAgentFolderGuard(saved.StepID, saved.StepID, &saved.Config, AgentWriteAccess{DB: true, Knowledgebase: true})
 	write = append(write, hcpo.GetWorkspacePath()+"/.sandbox-cache")
 	// A native continuation retains its original private cwd and owner session.
 	// Derive the runtime identity only from this validated, server-owned
@@ -647,7 +642,7 @@ func (hcpo *StepBasedWorkflowOrchestrator) runPythonAgent(ctx context.Context, p
 		}
 		return made, nil
 	}, TurnVars: func(item AgentItem, message string, opening bool) map[string]string {
-		vars := hcpo.buildAgentTemplateVars(agentCtx, step, item, 0, saved.StepID, message, read, write, AgentWriteAccess{DB: true, Knowledgebase: saved.Settings.Knowledge == "write"})
+		vars := hcpo.buildAgentTemplateVars(agentCtx, step, item, 0, saved.StepID, message, read, write, AgentWriteAccess{DB: true, Knowledgebase: true})
 		vars["WorkspacePath"], vars["StepExecutionPath"] = workflowAbsPath(runRoot), workflowAbsPath(runRoot)
 		vars["BaseDescription"] = message
 		return vars
@@ -911,4 +906,19 @@ func ExpireFailedPythonAgentSessionsWithStats(docs, workspace, folder string, no
 		}
 	}
 	return stats, nil
+}
+
+// retiredKnowledgeArgument reports a legacy agent(knowledge=...) value an older
+// script still passes, as "read", "write" or "other", so the log can name
+// scripts to clean up without echoing script text. "" when none was passed.
+func retiredKnowledgeArgument(arguments map[string]interface{}) string {
+	value, ok := arguments["knowledge"].(string)
+	if !ok || strings.TrimSpace(value) == "" {
+		return ""
+	}
+	switch value {
+	case "read", "write":
+		return value
+	}
+	return "other"
 }
