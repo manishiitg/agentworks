@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import api from '../../services/api'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { remoteProjectConnection, remoteSessionConnection, unregisterRemoteProject } from '../../utils/remoteSessions'
-import { createSSHChat, sshAgentSideChats, sshConnectionUnavailableReason } from './sshChatPlaces'
+import { createSSHChat, linkSSHMachineProject, listSSHMachineChoices, sshAgentSideChats, sshConnectionUnavailableReason } from './sshChatPlaces'
 
 describe('sshChatPlaces (#6730)', () => {
   const runtimeWindow = window as Window & {
@@ -117,5 +117,27 @@ describe('sshChatPlaces (#6730)', () => {
     })
     expect(remoteProjectConnection('ssh-proj-1')).toBe('ssh-box')
     expect(remoteSessionConnection('ssh-new-sess')).toBe('ssh-box')
+  })
+
+  // Real report (9 Dec): New agent left out a connected SSH machine because no project on it was linked yet.
+  it('lists a connected SSH machine with nothing linked, and links the project picked on it', async () => {
+    runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'local' }
+    runtimeWindow.electronAPI = { getDesktopConnection: () => 'local' }
+    useConnectedWorkStore.setState({
+      connections: [
+        { id: 'local', name: 'Local', server: '' },
+        { id: 'ssh-box', name: 'gpu-1', server: '', kind: 'ssh', ssh_state: 'online' },
+      ],
+    })
+    const row = { id: 'ssh-proj-1', name: 'gpu-app', workspace_path: 'machine:ssh:ssh-box:ssh-proj-1', owner: 'me', access: 'owner', connection_id: 'ssh-box', machine_name: 'gpu-1', remote_workspace_path: 'Crew/gpu-app' }
+    const reply = { project_id: 'mac-proj', workspace_path: 'Crew/mac-proj', can_edit: true }
+    vi.spyOn(api, 'get').mockResolvedValueOnce({ data: { ...reply, linked_projects: [], available_projects: [row] } } as never)
+    const [machine] = await listSSHMachineChoices('mac-proj', 'local')
+    expect(machine).toMatchObject({ connectionId: 'ssh-box', machineName: 'gpu-1', linked: [], available: [{ id: 'ssh-proj-1' }] })
+
+    const post = vi.spyOn(api, 'post').mockResolvedValueOnce({ data: { ...reply, linked_projects: [row], available_projects: [] } } as never)
+    const target = await linkSSHMachineProject('mac-proj', 'mac-proj', machine, 'ssh-proj-1')
+    expect(target).toMatchObject({ id: 'ssh-proj-1', connectionId: 'ssh-box' })
+    expect(post.mock.calls[0].slice(0, 2)).toEqual(['/api/crews/mac-proj/linked-projects', { workspace_path: 'machine:ssh:ssh-box:ssh-proj-1' }])
   })
 })
