@@ -6409,12 +6409,23 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				tailReason := "work_path_move"
+				seededFromHeader := false
+				headerDiskMessages := 0
+				headerOverlap := 0
 				if !willMoveWorkPath {
 					_, _, _, tailReason, _, _ = api.persistableChatTailWithReason(currentUserID, sessionID, resolvedTarget.SessionID, resolvedTarget.ConversationPath, persistedHistory)
+					if tailReason == "no_source" {
+						if ok, diskCount, overlap := api.seedResumeSourceFromHeaderTail(currentUserID, sessionID, resolvedTarget.SessionID, resolvedTarget.ConversationPath, persistedHistory); ok {
+							seededFromHeader = true
+							headerDiskMessages = diskCount
+							headerOverlap = overlap
+							_, _, _, tailReason, _, _ = api.persistableChatTailWithReason(currentUserID, sessionID, resolvedTarget.SessionID, resolvedTarget.ConversationPath, persistedHistory)
+						}
+					}
 				}
 				if tailReason == "" {
-					logfWithContext(queryLogCtx, "[CHAT_PERSIST_TARGET] event=resolve mode=header_tail session=%s persisted_session=%s path=%s messages=%d ms=%d",
-						sessionID, resolvedTarget.SessionID, resolvedTarget.ConversationPath, len(persistedHistory), time.Since(resolveStarted).Milliseconds())
+					logfWithContext(queryLogCtx, "[CHAT_PERSIST_TARGET] event=resolve mode=header_tail seeded_from_header=%t session=%s persisted_session=%s path=%s disk_messages=%d messages=%d overlap=%d ms=%d",
+						seededFromHeader, sessionID, resolvedTarget.SessionID, resolvedTarget.ConversationPath, headerDiskMessages, len(persistedHistory), headerOverlap, time.Since(resolveStarted).Milliseconds())
 				} else {
 					fullTarget, fullOK, fullErr := readRestoredChatHistoryPersistTargetFromPath(currentUserID, resolvedTarget.ConversationPath)
 					if fullErr != nil {

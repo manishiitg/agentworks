@@ -7,6 +7,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"reflect"
 	"strings"
 	"time"
 
@@ -138,8 +139,125 @@ func readChatConversationHeaderWithLogState(path string) (map[string]interface{}
 	return header, isLog, historyCount, nil
 }
 
+// seedResumeSourceFromHeaderTail seeds resumeHistorySources from the small
+// jsonl-v1 header file (which carries history_count and the inline recent tail)
+// when a restored or idle-evicted session arrives with fallback=no_source (#6303).
+// It never opens .history.jsonl and returns false whenever alignment is ambiguous.
+func (api *StreamingAPI) seedResumeSourceFromHeaderTail(user, liveSession, persistSession, path string, history []llmtypes.MessageContent) (seeded bool, diskCount int, overlap int) {
+	if api == nil || strings.TrimSpace(path) == "" || !appendableHistoryShape(history) {
+		return false, 0, 0
+	}
+	body := chatHistoryBody(history)
+	if len(body) == 0 {
+		return false, 0, 0
+	}
+	stat := statResumeHistory(user, "", path)
+	if stat == nil || stat.log == nil {
+		return false, 0, 0
+	}
+	raw, err := os.ReadFile(resolvedChatHistoryPath(chatHistoryStoragePath(path)))
+	if err != nil {
+		return false, 0, 0
+	}
+	var hdr struct {
+		UserID     string                    `json:"user_id"`
+		HistoryLog string                    `json:"history_log"`
+		Count      int                       `json:"history_count"`
+		System     json.RawMessage           `json:"history_system"`
+		Tail       []llmtypes.MessageContent `json:"conversation_history"`
+	}
+	if json.Unmarshal(raw, &hdr) != nil || hdr.HistoryLog != "jsonl-v1" || hdr.Count <= 0 {
+		return false, 0, 0
+	}
+	if hdr.UserID != "" && hdr.UserID != user {
+		return false, hdr.Count, 0
+	}
+	tailBody := chatHistoryBody(hdr.Tail)
+	if len(tailBody) == 0 {
+		return false, hdr.Count, 0
+	}
+
+	// Find the largest suffix of the disk tail that matches a prefix of body.
+	maxK := min(len(tailBody), len(body))
+	matched := 0
+	for k := maxK; k >= 1; k-- {
+		if samePersistedPrefix(tailBody[len(tailBody)-k:], body, k) {
+			matched = k
+			break
+		}
+	}
+	if matched == 0 {
+		// Safety guard: if body contains the end of disk's tail embedded later inside
+		// body, then body started before the header tail window; let full_merge align it.
+		lastTail := tailBody[len(tailBody)-1]
+		if len(tailBody) >= 2 {
+			prevTail := tailBody[len(tailBody)-2]
+			for i := 1; i < len(body); i++ {
+				if reflect.DeepEqual(body[i], lastTail) && reflect.DeepEqual(body[i-1], prevTail) {
+					return false, hdr.Count, 0
+				}
+			}
+		} else {
+			for i := 0; i < len(body); i++ {
+				if reflect.DeepEqual(body[i], lastTail) {
+					return false, hdr.Count, 0
+				}
+			}
+		}
+	}
+
+	base := hdr.Count - matched
+	if base < 0 {
+		return false, hdr.Count, 0
+	}
+	hasSystem := len(hdr.System) > 0 && string(hdr.System) != "null"
+
+	api.conversationMux.Lock()
+	defer api.conversationMux.Unlock()
+	if api.resumeHistorySources[liveSession] != nil {
+		return false, hdr.Count, 0
+	}
+	if persistSession != "" && persistSession != liveSession && api.resumeHistorySources[persistSession] != nil {
+		return false, hdr.Count, 0
+	}
+	if matched > 0 {
+		currentBody := chatHistoryBody(api.conversationHistory[liveSession])
+		if len(currentBody) < matched || !samePersistedPrefix(body, currentBody, matched) {
+			return false, hdr.Count, 0
+		}
+	}
+
+	source := *stat
+	source.target = resolvedResumeTarget{
+		SessionID:        firstNonEmptyTrimmed(persistSession, liveSession),
+		ConversationPath: path,
+		Base:             base,
+	}
+	source.persistedBody = matched
+	source.persistedSystem = hasSystem && len(history) > 0 && history[0].Role == llmtypes.ChatMessageTypeSystem
+	source.persistedTurns = visibleResumeUserCount(body[:matched])
+	source.prefixStable = true
+
+	if api.resumeHistorySources == nil {
+		api.resumeHistorySources = map[string]*resumeHistorySource{}
+	}
+	api.resumeHistorySources[liveSession] = &source
+	if persistSession != "" && persistSession != liveSession {
+		copySource := source
+		api.resumeHistorySources[persistSession] = &copySource
+	}
+	return true, hdr.Count, matched
+}
+
 func (api *StreamingAPI) tryPersistChatTail(liveSession, persistSession, mode, user string, history []llmtypes.MessageContent, runtime *ChatHistoryAgentRuntime, ui []internalevents.Event, path string, patch map[string]interface{}, now time.Time, bot *ChatHistoryBotMetadata) (bool, string) {
 	source, tail, lookupSession, fallback, detailReason, mismatchIdx := api.persistableChatTailWithReason(user, liveSession, persistSession, path, history)
+	seededFromHeader := false
+	if fallback == "no_source" {
+		if ok, _, _ := api.seedResumeSourceFromHeaderTail(user, liveSession, persistSession, path, history); ok {
+			seededFromHeader = true
+			source, tail, lookupSession, fallback, detailReason, mismatchIdx = api.persistableChatTailWithReason(user, liveSession, persistSession, path, history)
+		}
+	}
 	if fallback != "" {
 		if fallback != "no_source" {
 			switch {
@@ -236,7 +354,7 @@ func (api *StreamingAPI) tryPersistChatTail(liveSession, persistSession, mode, u
 		log.Printf("[CHAT_PERSIST_TAIL] session=%s index_error=true", liveSession)
 		return false, "index_error"
 	}
-	log.Printf("[CHAT_PERSIST_TAIL] session=%s prior_messages=%d appended_messages=%d messages=%d window_base=%d", liveSession, source.persistedBody, len(tail), len(history), source.target.Base)
+	log.Printf("[CHAT_PERSIST_TAIL] session=%s seeded_from_header=%t prior_messages=%d appended_messages=%d messages=%d window_base=%d", liveSession, seededFromHeader, source.persistedBody, len(tail), len(history), source.target.Base)
 	return true, ""
 }
 
