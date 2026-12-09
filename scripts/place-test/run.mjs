@@ -82,6 +82,7 @@ async function browserFor(person) {
   chrome ||= await chromium.launch({ channel: 'chrome' })
   const tab = await (await chrome.newContext({ viewport: { width: 1400, height: 900 } })).newPage()
   tab.person = person
+  tab.on('console', message => fs.appendFileSync(path.join(out, 'screen-console.log'), `${new Date().toISOString()} ${person} ${message.type()} ${message.text()}\n`))
   return tab
 }
 async function signIn(tab) {
@@ -180,7 +181,7 @@ async function start() {
   })
   page = await app.firstWindow()
   page.setDefaultTimeout(30_000)
-  page.on('console', message => fs.appendFileSync(path.join(out, 'screen-console.log'), `${message.type()} ${message.text()}\n`))
+  page.on('console', message => fs.appendFileSync(path.join(out, 'screen-console.log'), `${new Date().toISOString()} app ${message.type()} ${message.text()}\n`))
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1500, 950)).catch(() => {})
   await page.getByTestId('sidebar-new-project').first().waitFor({ timeout: 180_000 })
   // The first start's two setup steps.

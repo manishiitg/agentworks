@@ -53,7 +53,7 @@ async function share(context, place, ...options) {
 const inChat = place => `from-agent-${place.id}.txt`
 
 /** Ben opens the chat on the website, from Anna's agents in the Team panel, and reads it. */
-async function openAsBen({ ben: { page }, file }, place) {
+async function openAsBen({ ben: { page, api }, file, log }, place) {
   const row = page.locator(`[data-testid="team-agent"][data-id="${place.agentId}"]`).first()
   let session
   const sessions = request => { session = request.url().match(/\/api\/sessions\/([^/]+)\/events/)?.[1] || session }
@@ -66,6 +66,10 @@ async function openAsBen({ ben: { page }, file }, place) {
     await row.click()
     await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor()
     place.session = session
+  } catch (error) {
+    const listed = await api('GET', `/api/agent-profiles/work/side-chats?project_id=${place.team}`).catch(failed => failed.message)
+    log(`Ben at ${page.url()} is listed: ${JSON.stringify(listed).slice(0, 4000)}`)
+    throw error
   } finally {
     page.off('request', sessions)
     await page.screenshot({ path: file(`ben-${place.id}.png`) })

@@ -353,7 +353,8 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 			}
 			crewTeamPresenceNote(t.ProjectID, out[i].UserID, out[i].UserID == caller, *agent)
 		}
-		if out[i].UserID != caller {
+		// The caller's own agents in an online project stay listed when not shared, as their others do (#6792).
+		if out[i].UserID != caller && !crewTeamProjectOwnedBy(t, out[i].UserID, caller) {
 			person := out[i].UserID
 			pairNow := now.UTC()
 			out[i].Agents = slices.DeleteFunc(out[i].Agents, func(a crewTeamAgent) bool {
