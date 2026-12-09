@@ -421,7 +421,6 @@ func (api *StreamingAPI) registerCrewTeamRoutes(r *mux.Router) {
 	r.HandleFunc("/crew-teams/{project}/{op:resolve}", api.handleCrewTeamHistory).Methods("POST")
 	r.HandleFunc("/crew-teams/{project}/sync/{op:plan|commit|changes}", api.handleCrewTeamSync).Methods("POST")
 	r.HandleFunc("/crew-teams/{project}/chunks", api.handleCrewTeamChunks).Methods("PUT", "POST")
-	r.HandleFunc("/desktop-connections/{connection}/relay/reconnect", api.handleDesktopRelayReconnect).Methods("POST")
 	r.HandleFunc("/desktop-connections/{connection}/crew-teams/{project}/local", api.handleDesktopTeamStatus).Methods("GET")
 	r.HandleFunc("/desktop-connections/{connection}/crew-teams/{project}/sync-anyway", api.handleDesktopTeamSyncAnyway).Methods("POST")
 	r.HandleFunc("/desktop-connections/{connection}/crew-teams/{project}", api.handleDesktopCrewTeam).Methods("GET", "PUT")

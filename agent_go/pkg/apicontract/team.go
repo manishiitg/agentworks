@@ -644,32 +644,31 @@ type TeamReachableAgent struct {
 	Purpose  string   `json:"purpose,omitempty"`
 	Examples []string `json:"examples,omitempty"`
 	UserAvatarFields
-	Team          string          `json:"team_project_id"`
-	TeamName      string          `json:"team_name"`
-	ID            string          `json:"agent_id"`
-	Kind          string          `json:"kind"`
-	Name          string          `json:"name"`
-	PersonID      string          `json:"person_id,omitempty"`
-	OnlineProject string          `json:"online_project,omitempty"`
-	Person        string          `json:"person,omitempty"`
-	Place         string          `json:"place,omitempty"`
-	MachineKind   string          `json:"machine_kind,omitempty"`
-	MachineName   string          `json:"machine_name,omitempty"`
-	Online        bool            `json:"online"`
-	Activity      string          `json:"activity,omitempty"`
-	ChatShare     string          `json:"chat_share,omitempty"`
-	Audience      string          `json:"audience,omitempty"`
-	Address       string          `json:"address"`
-	TaskState     string          `json:"task_state,omitempty"`
-	ChatReadable  bool            `json:"chat_readable,omitempty"`
-	Terminal      bool            `json:"terminal,omitempty"`
-	OfflineSince  time.Time       `json:"offline_since,omitempty"`
-	OfflineLine   string          `json:"offline_line,omitempty"`
-	Link          *TeamLinkHealth `json:"link,omitempty"` // the owner's Mac connection when it is weak (place mac)
-	Parent        string          `json:"parent,omitempty"`
-	Children      []string        `json:"children,omitempty"`
-	Worker        bool            `json:"worker,omitempty"`
-	Workers       []string        `json:"workers,omitempty"`
+	Team          string    `json:"team_project_id"`
+	TeamName      string    `json:"team_name"`
+	ID            string    `json:"agent_id"`
+	Kind          string    `json:"kind"`
+	Name          string    `json:"name"`
+	PersonID      string    `json:"person_id,omitempty"`
+	OnlineProject string    `json:"online_project,omitempty"`
+	Person        string    `json:"person,omitempty"`
+	Place         string    `json:"place,omitempty"`
+	MachineKind   string    `json:"machine_kind,omitempty"`
+	MachineName   string    `json:"machine_name,omitempty"`
+	Online        bool      `json:"online"`
+	Activity      string    `json:"activity,omitempty"`
+	ChatShare     string    `json:"chat_share,omitempty"`
+	Audience      string    `json:"audience,omitempty"`
+	Address       string    `json:"address"`
+	TaskState     string    `json:"task_state,omitempty"`
+	ChatReadable  bool      `json:"chat_readable,omitempty"`
+	Terminal      bool      `json:"terminal,omitempty"`
+	OfflineSince  time.Time `json:"offline_since,omitempty"`
+	OfflineLine   string    `json:"offline_line,omitempty"`
+	Parent        string    `json:"parent,omitempty"`
+	Children      []string  `json:"children,omitempty"`
+	Worker        bool      `json:"worker,omitempty"`
+	Workers       []string  `json:"workers,omitempty"`
 }
 
 // TeamPanelReachableAgent decorates a TeamReachableAgent with runtime labels, message preview,
@@ -698,19 +697,6 @@ type TeamTabPresence struct {
 	Tone        TeamTabPresenceTone `json:"tone"`
 	MachineKind string              `json:"machine_kind,omitempty"`
 	MachineName string              `json:"machine_name,omitempty"`
-	Link        *TeamLinkHealth     `json:"link,omitempty"`
-}
-
-// TeamLinkHealth is the server's rating of a person's Mac connection over the last 10 minutes, worded for the
-// reader. Absent when the link is good. State "slow" shows amber, "dropping" red.
-type TeamLinkHealth struct {
-	State        string `json:"state" jsonschema:"enum=slow,enum=dropping"`
-	Label        string `json:"label"`
-	Title        string `json:"title"`
-	Line         string `json:"line"`
-	Drops        int    `json:"drops"`
-	ReplySeconds int    `json:"reply_seconds"`
-	KBps         int    `json:"kbps,omitempty"`
 }
 
 // TeamTabPerson is one person row in TeamTabView.
@@ -859,7 +845,6 @@ type TeamCatchUpBadge struct {
 
 // TeamTabView is the response of GET /api/crew-teams/{id}/tab.
 type TeamTabView struct {
-	MyLink          *TeamLinkHealth           `json:"my_link,omitempty"` // the viewer's own Mac connection when it is weak
 	Reachable       []TeamPanelReachableAgent `json:"reachable"`
 	OnlineProjects  []TeamOnlineProject       `json:"online_projects,omitempty"`
 	Team            Team                      `json:"team"`

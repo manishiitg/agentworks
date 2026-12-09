@@ -1,5 +1,4 @@
 import { TeamInstructions } from './TeamInstructions'
-import { LinkHealthWord } from './LinkHealthNote'
 import { captureChatIdentity } from '../../utils/chatIdentity'
 import { PagePinMenu } from './PagePinMenu'
 import { PROJECT_PAGE_BODY, ProjectBackButton, ProjectPageHeader, TopBarHeader } from '../../components/workspace/ProjectPageHeader'
@@ -650,7 +649,7 @@ function PersonLine({ connection, person, activity, pending, closed, onRemove }:
       <span className="block truncate">{person.name}{person.owner && <span className="ml-1.5 rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">Owner</span>}{person.you && <span className="text-muted-foreground"> · you</span>}</span>
       {person.note && <span className="block text-xs text-muted-foreground">{person.note}</span>}
       {/* Where they are and when (owner, 13 Nov): shown as text, not only as the dot's tooltip. */}
-      {(activity?.active_label || activity?.presence?.link) && <span className="block truncate text-xs text-muted-foreground">{activity?.active_label}{activity?.active_label && activity?.presence?.link && ' · '}<LinkHealthWord link={activity?.presence?.link} /></span>}
+      {activity?.active_label && <span className="block truncate text-xs text-muted-foreground">{activity.active_label}</span>}
     </span>
     {/* Your own picture, right where people look for it (owner, 17 Nov); saved on the Team's server, same as Settings > Profile. */}
     {person.you && <button type="button" onClick={() => setPhoto(true)} className="shrink-0 text-xs text-primary hover:underline">Change photo</button>}
