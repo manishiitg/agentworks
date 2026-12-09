@@ -44,7 +44,7 @@ describe('Calm left menu (#4797)', () => {
     expect(expanded[k2]).toBe(true)
   })
 
-  it('AgentRowLine keeps rows calm at rest, reveals schedule, CLI icon and age on hover, and keeps Team sharing in the tooltip (owner, 8 Dec)', async () => {
+  it('AgentRowLine keeps rows calm at rest and reveals sharing, schedule, CLI icon and age on hover (owner, 8–9 Dec)', async () => {
     const recentIso = new Date(Date.now() - 5 * 60_000).toISOString()
     await act(async () => root.render(
       <AgentRowLine
@@ -60,8 +60,10 @@ describe('Calm left menu (#4797)', () => {
     const button = host.querySelector('button')!
     expect(button.className).toContain('group')
 
-    // Team sharing remains in the tooltip only (no extra people icon on the row).
-    expect(button.querySelector('[aria-label*="Team: everyone"]')).toBeNull()
+    // Team sharing mark reveals on hover; setup.reach stays suppressed so there is no duplicate people icon.
+    const teamMark = button.querySelector('[aria-label*="Team: everyone"]')!
+    expect(teamMark.className).toContain('hidden')
+    expect(teamMark.className).toContain('group-hover:inline-flex')
     expect(button.querySelector('[aria-label*="Shared with team"]')).toBeNull()
 
     const scheduleMark = button.querySelector('[aria-label*="Daily"]')!
@@ -81,6 +83,21 @@ describe('Calm left menu (#4797)', () => {
 
     const doneMark = host.querySelector('[data-theme-agent-state="done"]')!
     expect(doneMark.className).not.toContain('hidden')
+
+    // Summaries-only sharing renders its own hover mark and tooltip text.
+    await act(async () => root.render(
+      <AgentRowLine
+        name="Digest agent"
+        inTeam={{ on: true, share: { inTeam: true, chatShare: 'summaries' as const } }}
+        state={null}
+        onClick={() => {}}
+      />
+    ))
+    const summariesRow = host.querySelector('button')!
+    const summariesMark = summariesRow.querySelector('[aria-label*="Summaries only"]')!
+    expect(summariesMark.className).toContain('hidden')
+    expect(summariesMark.className).toContain('group-hover:inline-flex')
+    expect(summariesRow.getAttribute('title')).toContain('Summaries only')
   })
 
   it('AgentRowLine keeps one clean left text spine and quiets nested sub-chats (#6103)', async () => {

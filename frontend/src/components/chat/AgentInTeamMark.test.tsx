@@ -18,6 +18,12 @@ describe('AgentInTeamMark and describeAgentShare', () => {
     expect(describeAgentShare(undefined)).toBeNull()
     expect(describeAgentShare({ inTeam: false, audience: 'whole_team', chatShare: 'live' })).toBeNull()
     expect(agentTeamShareFromRow({ mine: true, in_team: false, audience: 'whole_team', chat_share: 'live' })).toBeUndefined()
+    expect(agentTeamShareFromRow({ mine: true, in_team: true, audience: 'whole_team' })).toEqual({
+      inTeam: true,
+      audience: 'whole_team',
+      chosenPeople: undefined,
+      chatShare: 'live',
+    })
 
     const host = document.createElement('div')
     const root = createRoot(host)
@@ -27,6 +33,9 @@ describe('AgentInTeamMark and describeAgentShare', () => {
 
       await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, audience: 'whole_team', chatShare: 'agent' }} />))
       expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Private chat: everyone on the Team can ask it and hand it work, not read its chat')
+
+      await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, audience: 'whole_team', chatShare: 'summaries' }} />))
+      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Summaries only: everyone on the Team can ask it and see summaries, not the full chat')
 
       await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, audience: 'chosen', chosenPeople: ['Ana'], chatShare: 'agent' }} />))
       expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Shared with Ana · Private chat')
@@ -70,6 +79,24 @@ describe('AgentInTeamMark and describeAgentShare', () => {
       tone: 'chosen',
       chosen: true,
       hidden: false,
+    })
+    expect(describeAgentShare({ inTeam: true, audience: 'whole_team', chatShare: 'summaries' })).toEqual({
+      headerLabel: 'Team · Summaries only',
+      shortLabel: 'Summaries only',
+      tooltip: 'Summaries only: everyone on the Team can ask it and see summaries, not the full chat',
+      tone: 'team-hidden',
+      chosen: false,
+      hidden: true,
+      summaries: true,
+    })
+    expect(describeAgentShare({ inTeam: true, audience: 'chosen', chosenPeople: ['Ana'], chatShare: 'summaries' })).toEqual({
+      headerLabel: 'Ana · Summaries only',
+      shortLabel: 'Ana · summaries',
+      tooltip: 'Shared with Ana · Summaries only',
+      tone: 'chosen',
+      chosen: true,
+      hidden: true,
+      summaries: true,
     })
   })
 })
