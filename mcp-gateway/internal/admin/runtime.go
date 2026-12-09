@@ -90,8 +90,10 @@ func (a *Admin) runtimeRoutes(mux *http.ServeMux) {
 				Skills   []upstream.SkillEntry `json:"skills,omitempty"`
 			}
 			type group struct {
-				MemberCount int                    `json:"member_count"`
-				ProjectRoot string                 `json:"project_root,omitempty"`
+				MemberCount int    `json:"member_count"`
+				ProjectRoot string `json:"project_root,omitempty"`
+				// Kind is "vault" for a person's own vault; empty for a company group an admin manages.
+				Kind        string                 `json:"kind,omitempty"`
 				ID          string                 `json:"id"`
 				Name        string                 `json:"name"`
 				Description string                 `json:"description"`
@@ -121,7 +123,7 @@ func (a *Admin) runtimeRoutes(mux *http.ServeMux) {
 			for _, gid := range memberships {
 				g, ok := a.Store.GetGroup(gid)
 				if ok && g.WorkspaceID == a.WorkspaceID && !hidden(g.ID) {
-					groups = append(groups, group{ID: g.ID, Name: g.Name, Description: g.Description, MemberCount: len(a.Store.MembersOf(g.ID)), ProjectRoot: g.ProjectRoot, Servers: []row{}, Secrets: a.Store.ListSecrets(a.WorkspaceID, actor, gid, false)})
+					groups = append(groups, group{ID: g.ID, Name: g.Name, Description: g.Description, MemberCount: len(a.Store.MembersOf(g.ID)), ProjectRoot: g.ProjectRoot, Kind: g.Kind, Servers: []row{}, Secrets: a.Store.ListSecrets(a.WorkspaceID, actor, gid, false)})
 				}
 			}
 			rows := []row{}

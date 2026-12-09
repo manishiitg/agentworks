@@ -344,10 +344,14 @@ type vaultAccessInventory struct {
 }
 type vaultSecretMetadata struct {
 	Name string `json:"name"`
+	// VaultID is set for a secret in someone's own vault; empty for a company secret.
+	VaultID string `json:"vault_id,omitempty"`
 }
 type vaultAccessGroup struct {
-	MemberCount int                   `json:"member_count"`
-	ProjectRoot string                `json:"project_root,omitempty"`
+	MemberCount int    `json:"member_count"`
+	ProjectRoot string `json:"project_root,omitempty"`
+	// Kind is "vault" for a person's own vault; empty for a company group (company_apps_vault_shared.go).
+	Kind        string                `json:"kind,omitempty"`
 	ID          string                `json:"id"`
 	Name        string                `json:"name"`
 	Description string                `json:"description"`
@@ -589,6 +593,7 @@ func (api *StreamingAPI) vaultServerConfigForCrewVault(person, connector, crewVa
 	// Shell-facing host.docker.internal URLs cannot be used for this connection.
 	return mcpclient.MCPServerConfig{URL: api.GetAPIURL() + "/internal/vault/mcp", Protocol: mcpclient.ProtocolHTTP, Headers: map[string]string{"Authorization": "Bearer " + token}}, nil
 }
+
 const ownAppBlockedTurnError = "personal Vault apps are only available on your own chat turns, schedules, Watchers, and own-agent messages"
 
 func (api *StreamingAPI) handleVaultRuntimeMCP(w http.ResponseWriter, r *http.Request) {

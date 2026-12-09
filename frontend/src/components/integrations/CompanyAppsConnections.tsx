@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Minus } from 'lucide-react'
 import type { PersonCompanyApp } from '../../api/companyApps'
 import { useCompanyApps } from './useCompanyApps'
 import { CompanyAppIcon } from './CompanyAppIcon'
+import { CompanyVaultSharedList } from './CompanyVaultSharedList'
 
 /**
  * "Your company's apps" in a project's Connections list (#6340): the apps an administrator picked, each with a
@@ -11,9 +12,12 @@ import { CompanyAppIcon } from './CompanyAppIcon'
  * that is saved on their account for every project and never disconnects anything.
  */
 export function CompanyAppsConnections({ workspacePath, onOpenSetup }: { workspacePath: string; onOpenSetup?: (screen: string) => boolean | void }) {
-  const { data, pending, error, note, connect, saveView } = useCompanyApps(workspacePath, true, onOpenSetup)
+  const { data, pending, error, note, connect, saveView, addVaultItem } = useCompanyApps(workspacePath, true, onOpenSetup)
   const [showHidden, setShowHidden] = useState(false)
-  if (!data || data.apps.length === 0) return null
+  if (!data) return null
+  // The company Vault list shows whenever the server sends it (a project on a server with Vault), even with no apps.
+  const vaultList = data.vault_shared ? <CompanyVaultSharedList items={data.vault_shared} pending={pending} onUse={item => void addVaultItem(item)}/> : null
+  if (data.apps.length === 0) return vaultList && <div>{vaultList}{note && <p role="status" className="px-2 pt-1 text-[11px] text-muted-foreground">{note}</p>}{error && <p role="alert" className="px-2 pt-1 text-[11px] text-destructive">{error}</p>}</div>
 
   const shown = data.apps.filter(app => !app.hidden)
   const hidden = data.apps.filter(app => app.hidden)
@@ -53,8 +57,9 @@ export function CompanyAppsConnections({ workspacePath, onOpenSetup }: { workspa
         </button>}
         {showHidden && hidden.map(app => row(app, true))}
       </>}
+    {!data.collapsed && <p className="px-2 pt-1 text-[11px] text-muted-foreground">Accounts you connect are your own; company accounts are shared by your admin through the company Vault.</p>}
+    {vaultList}
     {note && <p role="status" className="px-2 pt-1 text-[11px] text-muted-foreground">{note}</p>}
     {error && <p role="alert" className="px-2 pt-1 text-[11px] text-destructive">{error}</p>}
-    {!data.collapsed && <p className="px-2 pt-1 text-[11px] text-muted-foreground">Accounts you connect are your own; company accounts are shared by your admin through the company Vault.</p>}
   </div>
 }

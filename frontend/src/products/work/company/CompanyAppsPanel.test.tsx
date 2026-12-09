@@ -5,6 +5,8 @@ import { beforeEach, expect, it, vi } from 'vitest'
 
 const { apiGet, apiPut, apiDelete } = vi.hoisted(() => ({ apiGet: vi.fn(), apiPut: vi.fn(), apiDelete: vi.fn() }))
 vi.mock('../../../services/api', () => ({ default: { get: apiGet, put: apiPut, delete: apiDelete } }))
+// The company Vault table reads on its own (CompanyVaultSharedTable.test.tsx); kept out of these request sequences.
+vi.mock('./CompanyVaultSharedTable', () => ({ CompanyVaultSharedTable: () => null }))
 vi.mock('../../../components/ui/ConfirmationDialog', () => ({
   default: ({ isOpen, onConfirm, title }: { isOpen: boolean; onConfirm: () => void; title: string }) =>
     isOpen ? <div role="dialog"><p>{title}</p><button type="button" onClick={onConfirm}>Confirm remove</button></div> : null,

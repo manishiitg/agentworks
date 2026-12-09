@@ -361,6 +361,18 @@ the Vault shares it with use it with *Use here*, others ask. Asks are kept in
 `<tokens>/_platform/company_app_requests.json`, listed on Company › Apps and
 closed by an admin or automatically once the person has access.
 
+**From the company Vault** lists, under the company apps in a project's
+Connections, the company Vault connections and keys shared with the person
+(their company groups' grants, plus company keys for everyone), by name only,
+each with its state here: *Used here*, *Use here*
+(`POST /api/company-apps/vault-use`), *Used automatically* (an online
+project's company keys) or *Not used here* (online projects use their Project
+vault). It is info only and never counts toward the panel's dot. Admins see
+each item's groups and people count on Company › Apps
+(`GET /api/admin/company-apps-vault-shared`). Logs: `[COMPANY_APPS]
+event=vault_shared_shown|vault_shared_skipped|vault_use|vault_use_refused|
+vault_shared_admin_shown|vault_shared_admin_refused ... reason=`.
+
 ## Architecture
 
 ### Complete OAuth Flow

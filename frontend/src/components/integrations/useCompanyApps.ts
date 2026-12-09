@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { companyAppsApi, safeSignInURL, type PersonCompanyApp, type PersonCompanyApps } from '../../api/companyApps'
+import { companyAppsApi, safeSignInURL, type CompanyVaultShared, type PersonCompanyApp, type PersonCompanyApps } from '../../api/companyApps'
 import { errorText } from '../../products/work/company/signInApps'
 import { githubConnectionChanged } from '../../utils/githubConnectionEvents'
 
@@ -106,5 +106,23 @@ export function useCompanyApps(workspacePath: string, enabled = true, onOpenSetu
     }
   }, [workspacePath, load, announce])
 
-  return { data, pending, error, note, connect, saveView, reload: load }
+  // Use here for a company Vault item shared with the person (vault: prefix keeps it apart from app names).
+  const addVaultItem = useCallback(async (item: CompanyVaultShared) => {
+    const key = `vault:${item.kind}:${item.id}`
+    setError(''); setNote('')
+    setPending(current => ({ ...current, [key]: 'working' }))
+    try {
+      await companyAppsApi.vaultUse(workspacePath, item)
+      setNote(`${item.name} is now used in this project.`)
+      await load()
+      announce()
+    } catch (cause) {
+      setError(errorText(cause, `Could not use ${item.name} here. Try again.`))
+      void load()
+    } finally {
+      setPending(current => { const next = { ...current }; delete next[key]; return next })
+    }
+  }, [workspacePath, load, announce])
+
+  return { data, pending, error, note, connect, saveView, addVaultItem, reload: load }
 }

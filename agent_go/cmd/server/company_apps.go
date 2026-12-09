@@ -458,6 +458,9 @@ type personCompanyAppsView struct {
 	Collapsed   bool               `json:"collapsed"`
 	PanelHidden bool               `json:"panel_hidden"`
 	ToConnect   int                `json:"to_connect"`
+	// VaultShared is what the company Vault gives the person, for a project (company_apps_vault_shared.go). Info only:
+	// it never counts toward ToConnect.
+	VaultShared []companyVaultSharedItem `json:"vault_shared"`
 }
 
 // withPrefs applies a person's minimize choices and decides which apps need them.
@@ -615,9 +618,10 @@ func (api *StreamingAPI) handlePersonCompanyApps(w http.ResponseWriter, r *http.
 		writeUsersJSON(w, http.StatusOK, view)
 		return
 	}
-	view, _, err := api.personCompanyApps(r.Context(), claims.UserID, workspace)
+	view, inventory, err := api.personCompanyApps(r.Context(), claims.UserID, workspace)
 	if err == nil {
 		logCompanyAppsShown(claims.UserID, workspace, "local", view)
+		view.VaultShared = api.vaultSharedFor(r.Context(), claims.UserID, workspace, inventory)
 	}
 	if err != nil {
 		log.Printf("[COMPANY_APPS] event=list_refused person=%s reason=%q", logUsernameForUserID(claims.UserID), err.Error())

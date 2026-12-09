@@ -257,10 +257,12 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/admin/company-apps", requireAdmin(api.handleListCompanyApps)).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/admin/company-apps/{name}", requireAdmin(api.handlePutCompanyApp)).Methods("PUT", "DELETE", "OPTIONS")
 	apiRouter.HandleFunc("/admin/company-apps-vault", requireAdmin(api.handleCompanyAppsVault)).Methods("GET", "OPTIONS")
+	apiRouter.HandleFunc("/admin/company-apps-vault-shared", requireAdmin(api.handleCompanyAppsVaultShared)).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/admin/company-app-requests/{id}", requireAdmin(api.handleCompanyAppRequestDone)).Methods("DELETE", "OPTIONS")
 	apiRouter.HandleFunc("/company-apps", api.handlePersonCompanyApps).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/company-apps/view", api.handleCompanyAppsView).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/company-apps/connect", api.handleConnectCompanyApp).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/company-apps/vault-use", api.handleCompanyVaultUse).Methods("POST", "OPTIONS")
 	// Company skills (#6524): standalone company-wide skill registry, decoupled from Brain knowledge.
 	apiRouter.HandleFunc("/company-skills", api.handleListCompanySkills).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/company-skills", api.handlePublishCompanySkill).Methods("POST", "OPTIONS")
