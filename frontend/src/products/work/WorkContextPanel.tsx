@@ -7,6 +7,7 @@ import { useProjectDashboardPage } from './projectDashboardOpen'
 import { ChatChangesRow } from '../../components/workspace/ChatChangesRow'
 import { ProjectActionsRow } from '../../components/workspace/ProjectActionsRow'
 import { ChatContextSection } from '../../components/workspace/ChatContextSection'
+import { MachineStateSection } from './MachineStateSection'
 import { WorkspaceContextCard, WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
 import { WorkspaceDashboardMenu } from '../../components/workspace/WorkspaceDashboardMenu'
 import { WorkspaceCompactGroup } from '../../components/workspace/WorkspaceCompactGroup'
@@ -376,7 +377,10 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   // This chat's context, cost and plan use sit at the very end, after Team and the tools strip (owner, 22 Nov).
   return <WorkspaceContextCard
     hideFooter
-    endContent={!macElsewhere && reviewSessionId ? <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} /> : undefined}
+    endContent={(!macElsewhere && reviewSessionId) || sshMachine ? <>
+      {!macElsewhere && reviewSessionId && <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} />}
+      {sshMachine && <MachineStateSection key={sshMachine.id} connectionId={sshMachine.id} machineName={sshMachine.name} enabled={panelVisible} />}
+    </> : undefined}
     toolsContent={<WorkContextToolsStrip items={toolStripItems} attentionNote={toolStripAttention} />}
     footerContent={showAccessFooter && <WorkContextAccessFooter
       projectId={mainProjectId}

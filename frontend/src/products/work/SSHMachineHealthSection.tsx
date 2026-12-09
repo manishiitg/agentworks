@@ -24,8 +24,8 @@ function meterColor(pct: number): { text: string; bar: string } {
   return { text: 'text-foreground', bar: 'bg-emerald-500' }
 }
 
-/** Compact live CPU / Memory / Disk / Active chats strip shown on online SSH Settings rows (#6718). */
-export function SSHMachineHealthMetrics({ health }: { health: SSHMachineHealth }) {
+/** Compact live CPU / Memory / Disk / Active chats strip shown on online SSH Settings rows (#6718); narrow stacks it for the right menu. */
+export function SSHMachineHealthMetrics({ health, narrow = false }: { health: SSHMachineHealth; narrow?: boolean }) {
   const memPct = health.mem_total_bytes > 0
     ? Math.min(100, Math.round((health.mem_used_bytes / health.mem_total_bytes) * 100))
     : 0
@@ -36,7 +36,7 @@ export function SSHMachineHealthMetrics({ health }: { health: SSHMachineHealth }
   return (
     <div
       data-testid="ssh-machine-health-metrics"
-      className="mt-3 grid grid-cols-2 gap-2.5 rounded-lg border border-border bg-muted/50 px-3 py-2.5 sm:grid-cols-4"
+      className={narrow ? 'mt-1 grid gap-2.5' : 'mt-3 grid grid-cols-2 gap-2.5 rounded-lg border border-border bg-muted/50 px-3 py-2.5 sm:grid-cols-4'}
     >
       <div className="space-y-1">
         <div className="flex items-center justify-between text-[11px] text-muted-foreground">
