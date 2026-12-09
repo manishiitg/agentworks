@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"regexp"
 	"strings"
 	"time"
 
@@ -25,6 +26,23 @@ var silentPromptAfter, silentCheckEvery = 15 * time.Minute, time.Minute
 
 // retryCheckEvery paces the check for a model request the agent is retrying by itself (RetryWatch).
 var retryCheckEvery = 10 * time.Second
+
+// maxResumableRetries caps how many times a turn automatically resends "continue" after transient
+// mid-turn failures (such as agy's 404 NOT_FOUND or bare 400 INVALID_ARGUMENT).
+var maxResumableRetries = 3
+
+// agyWarningBannerRe matches the raw single-line error banner agy's ACP server emits as an
+// agent_message_chunk right before ending a failed prompt (e.g. "\n⚠ NOT_FOUND (code 404): Requested entity was not found.\n").
+// Suppressing it avoids leaving scary raw API errors stuck in chat text while AgentWorks shows
+// a clean NativeRetry indicator or the typed failure card.
+var agyWarningBannerRe = regexp.MustCompile(`^⚠ [A-Z0-9_]+ \(code [45]\d\d\):[^\r\n]*$`)
+
+func isAgyWarningBanner(agentID, text string) bool {
+	if agentID != "agy" {
+		return false
+	}
+	return agyWarningBannerRe.MatchString(strings.TrimSpace(text))
+}
 
 // pump reads every event for the life of the process: a running turn gets
 // them; between turns, requests are answered with no person attending and
@@ -297,7 +315,9 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 		if json.Unmarshal(msg.Params, &envelope) != nil || envelope.SessionID != sessionID {
 			return ""
 		}
-		s.handleUpdateWithImages(envelope.Update, meta, tools, &text, genImages, emit)
+		if !s.handleUpdateWithImages(envelope.Update, meta, tools, &text, genImages, emit) {
+			return ""
+		}
 		return envelope.Update.Kind
 	}
 	// After the latest prompt has answered, the turn may be held open while the agent's work goes on (hold.go).
@@ -379,7 +399,7 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 	}
 	defer func() { endRetry(turnErr == nil && turnResp != nil) }()
 	cancelled := false
-	resumed := false
+	resumed := 0
 	for {
 		select {
 		case <-retryTick:
@@ -496,15 +516,25 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 			}
 			if outcome != nil {
 				if failure := outcome(label, result.StopReason); failure != nil {
-					// A failure the conversation can carry on from is resent once into the same turn (T3 Code #39869).
+					// A failure the conversation can carry on from is resent into the same turn (up to maxResumableRetries)
+					// with a NativeRetry indicator so transient 404/400 hiccups recover cleanly without failing the turn.
 					var resumable ResumableFailure
-					if errors.As(failure, &resumable) && resumable.ResumeWith() != "" && s.steersWithPrompt && !resumed {
-						resumed = true
+					if errors.As(failure, &resumable) && resumable.ResumeWith() != "" && s.steersWithPrompt && resumed < maxResumableRetries {
+						endRetry(false)
+						resumed++
+						retry = &llmtypes.NativeRetry{
+							Provider:        s.agent.providerID(),
+							NativeSessionID: sessionID,
+							Phase:           "start",
+							Attempt:         resumed,
+							Error:           failure.Error(),
+						}
+						turnEmit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeNativeRetry, NativeRetry: retry})
 						endBlock()
 						steeredUsage = addUsage(steeredUsage, promptUsage(result))
 						seq++
 						sendPrompt(seq, map[string]any{"sessionId": sessionID, "prompt": []any{map[string]any{"type": "text", "text": resumable.ResumeWith()}}})
-						log.Printf("[ACP_CLI] session=%s agent=%s action=resent reason=resumable_failure prompt=%d err=%q", s.rpc.owner, s.agent.ID, seq, failure.Error())
+						log.Printf("[ACP_CLI] session=%s agent=%s action=resent reason=resumable_failure attempt=%d/%d prompt=%d err=%q", s.rpc.owner, s.agent.ID, resumed, maxResumableRetries, seq, failure.Error())
 						continue
 					}
 					return nil, failure
@@ -579,7 +609,7 @@ func (s *session) handleUpdate(u sessionUpdate, meta map[string]any, tools map[s
 	s.handleUpdateWithImages(u, meta, tools, text, nil, emit)
 }
 
-func (s *session) handleUpdateWithImages(u sessionUpdate, meta map[string]any, tools map[string]*toolCall, text *strings.Builder, genImages *generatedImagePromoter, emit func(llmtypes.StreamChunk)) {
+func (s *session) handleUpdateWithImages(u sessionUpdate, meta map[string]any, tools map[string]*toolCall, text *strings.Builder, genImages *generatedImagePromoter, emit func(llmtypes.StreamChunk)) bool {
 	switch u.Kind {
 	case "agent_message_chunk", "agent_thought_chunk":
 		var content struct {
@@ -587,17 +617,21 @@ func (s *session) handleUpdateWithImages(u sessionUpdate, meta map[string]any, t
 			Text string `json:"text"`
 		}
 		if json.Unmarshal(u.Content, &content) != nil || content.Type != "text" || content.Text == "" {
-			return
+			return false
 		}
 		kind := llmtypes.StreamChunkTypeContent
 		outText := content.Text
 		if u.Kind == "agent_thought_chunk" {
 			kind = llmtypes.StreamChunkTypeReasoning
 		} else {
+			if isAgyWarningBanner(s.agent.ID, outText) {
+				log.Printf("[ACP_CLI] session=%s agent=%s action=suppressed_warning text=%q", s.rpc.owner, s.agent.ID, strings.TrimSpace(outText))
+				return false
+			}
 			if genImages != nil {
 				outText = genImages.filterStreamChunk(outText)
 				if outText == "" {
-					return
+					return false
 				}
 			}
 			text.WriteString(outText)
@@ -607,6 +641,7 @@ func (s *session) handleUpdateWithImages(u sessionUpdate, meta map[string]any, t
 			chunkMeta[k] = v
 		}
 		emit(llmtypes.StreamChunk{Type: kind, Content: outText, Metadata: chunkMeta})
+		return true
 	case "tool_call", "tool_call_update":
 		t := tools[u.ToolCallID]
 		if t == nil && s.agent.StepsTool != "" && u.Title == "Run "+s.agent.StepsTool && (u.ToolKind == "" || u.ToolKind == "other") {
@@ -618,7 +653,7 @@ func (s *session) handleUpdateWithImages(u sessionUpdate, meta map[string]any, t
 				plan.Provider, plan.PlanID = s.agent.providerID(), s.currentSessionID()
 				emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeCodingAgentPlan, CodingAgentPlan: plan, Metadata: meta})
 			}
-			return
+			return true
 		}
 		if t == nil {
 			t = &toolCall{started: time.Now()}
@@ -663,7 +698,7 @@ func (s *session) handleUpdateWithImages(u sessionUpdate, meta map[string]any, t
 		}
 	case "usage_update":
 		if u.Used == nil || *u.Used < 0 {
-			return
+			return true
 		}
 		s.mu.Lock()
 		status := &llmtypes.StatusLine{Provider: s.agent.providerID(), Model: s.handleModel(), Metadata: map[string]interface{}{"acp_agent": s.agent.ID, s.agent.metaKey("session_id"): s.sessionID}}
@@ -693,6 +728,7 @@ func (s *session) handleUpdateWithImages(u sessionUpdate, meta map[string]any, t
 		// user_message_chunk, available_commands_update, current_mode_update,
 		// session_info_update and agent extensions carry nothing for the turn.
 	}
+	return true
 }
 
 // toolContentText summarizes a tool call's content blocks: text as is, a
