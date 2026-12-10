@@ -122,8 +122,21 @@ describe('Full Mac app Remote Control (#6929)', () => {
       await act(async () => { btn!.click() })
       const popover = host.querySelector('[data-testid="sidebar-remote-control-popover"]')
       expect(popover).not.toBeNull()
+      expect(popover?.textContent).toContain('Remote Control · Online')
+      expect(popover?.textContent).toContain('amber-cedar.trycloudflare.com')
+      expect(popover?.textContent).toContain('Website and phone')
+      expect(popover?.textContent).toContain('Open')
+      expect(popover?.textContent).toContain('Hide QR')
       expect(popover?.querySelector('[data-testid="mock-full-mac-qr"]')?.getAttribute('data-return-to')).toBe('/')
       expect(popover?.textContent).toContain('1 signed-in device')
+
+      // Clicking Change opens the link method switcher (Instant / Tailscale / Your own domain).
+      const changeBtn = Array.from(popover!.querySelectorAll<HTMLButtonElement>('button'))
+        .find(el => el.textContent?.trim() === 'Change')!
+      expect(changeBtn).toBeDefined()
+      await act(async () => { changeBtn.click() })
+      expect(popover?.textContent).toContain('Tailscale (private)')
+      expect(popover?.textContent).toContain('Your own domain')
 
       const settingsLink = Array.from(popover!.querySelectorAll<HTMLButtonElement>('button'))
         .find(el => el.textContent?.includes('Change scope or devices'))!
