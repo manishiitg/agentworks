@@ -174,42 +174,15 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	ctx, finishReads := startDirectoryRegistryReads(ctx)
 	defer finishReads()
 	agents := []map[string]interface{}{}
-	// Reuse an existing canonical registration without writing during discovery.
-	// A historical alias for this binding must not become a second row.
-	tSnap := time.Now()
-	hosted := map[hostedAgentKey]namedMessageAgent{}
-	named := map[string]namedMessageAgent{}
-	if snapshot, err := readAgentMessageSnapshot(ctx); err == nil {
-		for _, a := range uniqueHostedAgents(snapshot.Agents) {
-			if a.UserID == claims.UserID && a.Hosted != nil {
-				hosted[hostedAgentKey{a.UserID, *a.Hosted}] = a
-			}
-		}
-		for _, a := range snapshot.Agents {
-			if a.UserID == claims.UserID {
-				named[a.ID] = a
-			}
-		}
-	}
-	snapMS := time.Since(tSnap).Milliseconds()
 	here, _ := ctx.Value(directoryThisCrewKey{}).(string)
 	thisCrew := ""
-	// The same rows on the website and over MCP: the person's live access decides, not connection scopes.
-	tCrews := time.Now()
-	crews, err := listAccessibleWorkspaceProjects(ctx, claims, "")
-	crewsMS := time.Since(tCrews).Milliseconds()
-	if err != nil {
-		return nil, err
-	}
-	// Asked from inside a Crew, only this Crew, its Team and the Crews linked to it are listed, with their agents
-	// (owner, 7 and 19 Nov). Over MCP from outside a Crew there is no "here" and nothing changes.
-	reach, _ := crewReachFrom(ctx, here)
 	type cachedTeam struct {
 		team crewTeam
 		err  error
 	}
 	var teamCacheMu sync.Mutex
-	teamCache := make(map[string]cachedTeam, len(crews))
+	teamCache := make(map[string]cachedTeam, 16)
+	teamDiskReads := 0
 	getTeam := func(projectID string) (crewTeam, error) {
 		teamCacheMu.Lock()
 		if cached, ok := teamCache[projectID]; ok {
@@ -219,10 +192,102 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		teamCacheMu.Unlock()
 		team, err := readCrewTeam(projectID)
 		teamCacheMu.Lock()
+		if cached, ok := teamCache[projectID]; ok {
+			teamCacheMu.Unlock()
+			return cached.team, cached.err
+		}
+		teamDiskReads++
 		teamCache[projectID] = cachedTeam{team: team, err: err}
 		teamCacheMu.Unlock()
 		return team, err
 	}
+
+	// Run independent directory read stages concurrently and share their results
+	// across crew/bridge/named/annotate phases so each store is read once per request (#6901).
+	var (
+		snapshot           agentMessageStore
+		snapshotErr        error
+		hosted             = map[hostedAgentKey]namedMessageAgent{}
+		named              = map[string]namedMessageAgent{}
+		snapMS             int64
+		crews              []map[string]interface{}
+		crewsErr           error
+		crewsMS            int64
+		macRows            []map[string]any
+		callerReaches      []crewTeamReachableAgent
+		callerOwn          []crewTeamReachableAgent
+		viewerBridgeItems  []map[string]interface{}
+		teamBridgeMS       int64
+		preferences        productConversationRegistryDocument
+		preferenceErr      error
+		dirSource          agentInfoDirectorySource
+		hasDirSource       bool
+	)
+	var initWG sync.WaitGroup
+	initWG.Add(4)
+	go func() {
+		defer initWG.Done()
+		tSnap := time.Now()
+		snapshot, snapshotErr = readAgentMessageSnapshot(ctx)
+		if snapshotErr == nil {
+			for _, a := range uniqueHostedAgents(snapshot.Agents) {
+				if a.UserID == claims.UserID && a.Hosted != nil {
+					hosted[hostedAgentKey{a.UserID, *a.Hosted}] = a
+				}
+			}
+			for _, a := range snapshot.Agents {
+				if a.UserID == claims.UserID {
+					named[a.ID] = a
+				}
+			}
+		}
+		snapMS = time.Since(tSnap).Milliseconds()
+	}()
+	go func() {
+		defer initWG.Done()
+		// The same rows on the website and over MCP: the person's live access decides, not connection scopes.
+		tCrews := time.Now()
+		crews, crewsErr = listAccessibleWorkspaceProjects(ctx, claims, "")
+		crewsMS = time.Since(tCrews).Milliseconds()
+	}()
+	go func() {
+		defer initWG.Done()
+		tTeamBridge := time.Now()
+		if !IsLocalMode() {
+			macRows = macSharedAgentRows(claims.UserID)
+		}
+		callerReaches, callerOwn = crewTeamReachAndOwnProjectRows(ctx, claims.UserID, getTeam)
+		// A joined online project's Builder turn also lists the Team agents it may ask as the project (#3664).
+		if viewer := crewTeamViewer(ctx, claims.UserID); viewer != claims.UserID {
+			vReaches, vOwn := crewTeamReachAndOwnProjectRows(ctx, viewer, getTeam)
+			viewerBridgeItems = crewTeamBridgeDirectoryItemsFrom(vReaches, vOwn)
+		}
+		teamBridgeMS = time.Since(tTeamBridge).Milliseconds()
+	}()
+	go func() {
+		defer initWG.Done()
+		// Hiding and runtime metadata reuse this single per-request registry read.
+		if len(apis) > 0 && apis[0] != nil {
+			dirSource, preferenceErr = apis[0].agentDirectorySource(ctx, claims.UserID)
+			if preferenceErr == nil {
+				preferences = dirSource.Document
+				hasDirSource = true
+			}
+		} else {
+			registryPath := productConversationRegistryPath(claims.UserID)
+			registryMu := productConversationRegistryMutex(registryPath)
+			registryMu.RLock()
+			preferences, preferenceErr = defaultProductConversationRegistryStore().directoryReadDocument(ctx, registryPath)
+			registryMu.RUnlock()
+		}
+	}()
+	initWG.Wait()
+	if crewsErr != nil {
+		return nil, crewsErr
+	}
+	// Asked from inside a Crew, only this Crew, its Team and the Crews linked to it are listed, with their agents
+	// (owner, 7 and 19 Nov). Over MCP from outside a Crew there is no "here" and nothing changes.
+	reach, _ := crewReachFrom(ctx, here)
 	type crewDirSlice struct {
 		rows     []map[string]interface{}
 		thisCrew string
@@ -432,9 +497,8 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		agents = append(agents, res.rows...)
 	}
 	// Agents shared from Crews on their owners' Macs, for the people in each agent's audience (PLAT-856-509).
-	tTeamBridge := time.Now()
 	if !IsLocalMode() {
-		for _, row := range macSharedAgentRows(claims.UserID) {
+		for _, row := range macRows {
 			project, _ := row["crew_id"].(string)
 			if t, err := getTeam(project); err == nil && t.On && t.member(claims.UserID) {
 				continue
@@ -442,16 +506,16 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			agents = append(agents, row)
 		}
 	}
-	agents = append(agents, crewTeamBridgeDirectoryItems(ctx, claims.UserID)...)
-	// A joined online project's Builder turn also lists the Team agents it may ask as the project (#3664).
-	if viewer := crewTeamViewer(ctx, claims.UserID); viewer != claims.UserID {
-		agents = append(agents, crewTeamBridgeDirectoryItems(ctx, viewer)...)
+	agents = append(agents, crewTeamBridgeDirectoryItemsFrom(callerReaches, callerOwn)...)
+	if len(viewerBridgeItems) > 0 {
+		agents = append(agents, viewerBridgeItems...)
 	}
-	teamBridgeMS := time.Since(tTeamBridge).Milliseconds()
 	tNamed := time.Now()
-	connected, err := listNamedMessageAgents(ctx, claims.UserID)
-	namedMS := time.Since(tNamed).Milliseconds()
-	if err == nil {
+	// Reuse the already-loaded snapshot, macRows, and team bridge rows instead of
+	// calling listNamedMessageAgents (which would re-read snapshot + macShared + team-folders) (#6901).
+	if snapshotErr == nil && !userAccessForClaims(&UserClaims{UserID: claims.UserID}).Disabled {
+		macDirItems := macSharedAgentDirectoryItemsFromRows(macRows)
+		connected := namedMessageAgentDirectoryWithExtras(ctx, claims.UserID, snapshot, true, macDirItems, []map[string]interface{}{})
 		list, _ := connected["agents"].([]map[string]interface{})
 		for _, item := range list {
 			row := map[string]interface{}{"kind": "connected_agent", "reach": "messages action=send(target=<id>)"}
@@ -462,6 +526,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			agents = append(agents, row)
 		}
 	}
+	namedMS := time.Since(tNamed).Milliseconds()
 	localOnly := directoryLocalOnly(ctx)
 	var networkError string
 	hasRemote := false
@@ -477,34 +542,18 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	tAnnotate := time.Now()
 	agents = uniqueAgentDirectoryItems(agents)
 	projectAgentLabels(agents)
-	// Hiding is the caller's preference, not the agent owner's sharing policy.
-	// Reuse the request-scoped agentDirectorySource when StreamingAPI is present
-	// so the caller's conversation registry is only loaded once per request.
-	var (
-		preferences   productConversationRegistryDocument
-		preferenceErr error
-		dirSource     agentInfoDirectorySource
-		hasDirSource  bool
-	)
-	if len(apis) > 0 && apis[0] != nil {
-		dirSource, preferenceErr = apis[0].agentDirectorySource(ctx, claims.UserID)
-		if preferenceErr == nil {
-			preferences = dirSource.Document
-			hasDirSource = true
-		}
-	} else {
-		registryPath := productConversationRegistryPath(claims.UserID)
-		registryMu := productConversationRegistryMutex(registryPath)
-		registryMu.RLock()
-		preferences, preferenceErr = defaultProductConversationRegistryStore().directoryReadDocument(ctx, registryPath)
-		registryMu.RUnlock()
-	}
 	if preferenceErr == nil {
 		annotateDirectoryHiddenAgents(agents, preferences, desktopMachineID())
 	}
 	appCrews := map[string]string{}
 	if len(apis) > 0 && apis[0] != nil {
-		apis[0].annotateAgentRuntimeInfo(ctx, claims.UserID, agents)
+		var preloadedSource *agentInfoDirectorySource
+		if hasDirSource {
+			preloadedSource = &dirSource
+		}
+		apis[0].annotateAgentRuntimeInfoWithSource(ctx, claims.UserID, agents, preloadedSource, func() map[string]reachableAgentRuntime {
+			return apis[0].runtimeInfoForAdmittedReach(ctx, callerReaches)
+		}, getTeam)
 		if IsLocalMode() && hasDirSource {
 			agents = mergeOwnAppChatRows(agents, dirSource.Document.Entries, desktopMachineID())
 			projectAgentLabels(agents)
@@ -560,8 +609,11 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	})
 	annotateMS := time.Since(tAnnotate).Milliseconds()
 	if totalMS := time.Since(started).Milliseconds(); totalMS >= 200 || (networkRowsOnly && totalMS >= 100) {
-		log.Printf("[AGENT_DIRECTORY] event=slow_build local_only=%t network_rows=%t crews=%d rows=%d total_ms=%d snap_ms=%d crews_ms=%d loop_ms=%d team_bridge_ms=%d named_ms=%d remote_ms=%d annotate_ms=%d",
-			localOnly, networkRowsOnly, len(crews), len(agents), totalMS, snapMS, crewsMS, loopMS, teamBridgeMS, namedMS, remoteMS, annotateMS)
+		teamCacheMu.Lock()
+		reads := teamDiskReads
+		teamCacheMu.Unlock()
+		log.Printf("[AGENT_DIRECTORY] event=slow_build local_only=%t network_rows=%t crews=%d rows=%d team_reads=%d total_ms=%d snap_ms=%d crews_ms=%d loop_ms=%d team_bridge_ms=%d named_ms=%d remote_ms=%d annotate_ms=%d",
+			localOnly, networkRowsOnly, len(crews), len(agents), reads, totalMS, snapMS, crewsMS, loopMS, teamBridgeMS, namedMS, remoteMS, annotateMS)
 	}
 	out := map[string]interface{}{
 		"signed_in_as": firstNonEmptyTrimmed(claims.Email, claims.Username, claims.UserID),

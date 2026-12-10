@@ -32,15 +32,32 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFromReach(ctx context.Context, 
 }
 
 func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, caller string, rows []map[string]interface{}, reach func() map[string]reachableAgentRuntime) {
+	api.annotateAgentRuntimeInfoWithSource(ctx, caller, rows, nil, reach, nil)
+}
+
+// annotateAgentRuntimeInfoWithSource reuses an already-loaded agentDirectorySource and
+// request-scoped loadTeam helper when listAgentDirectory already fetched them (#6901).
+func (api *StreamingAPI) annotateAgentRuntimeInfoWithSource(ctx context.Context, caller string, rows []map[string]interface{}, preloaded *agentInfoDirectorySource, reach func() map[string]reachableAgentRuntime, loadTeam func(string) (crewTeam, error)) {
 	// Metadata is optional: an unavailable model catalog must not hide the
 	// already-authorized directory or prevent people messaging an agent.
 	if api.agentProfiles == nil && api.projectActions == nil {
 		log.Printf("[AGENT_INFO] caller=%s action=skipped reason=model_catalog_unavailable", caller)
 	}
-	source, err := api.agentDirectorySource(ctx, caller)
-	if err != nil {
-		log.Printf("[AGENT_INFO] caller=%s action=skipped reason=registry_unavailable detail=%s", caller, chatRegistryReadReason(err))
-		return
+	var (
+		source agentInfoDirectorySource
+		err    error
+	)
+	if preloaded != nil {
+		source = *preloaded
+	} else {
+		source, err = api.agentDirectorySource(ctx, caller)
+		if err != nil {
+			log.Printf("[AGENT_INFO] caller=%s action=skipped reason=registry_unavailable detail=%s", caller, chatRegistryReadReason(err))
+			return
+		}
+	}
+	if loadTeam == nil {
+		loadTeam = readCrewTeam
 	}
 	doc := source.Document
 	byAddress := map[string]ProductConversationRecord{}
@@ -57,7 +74,7 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, calle
 		posts, ok := doing[project]
 		if !ok {
 			posts = map[string]crewTeamActivityPost{}
-			if team, err := readCrewTeam(project); err == nil {
+			if team, err := loadTeam(project); err == nil {
 				posts = crewTeamActivityPostsFor(team, caller).Doing
 			}
 			doing[project] = posts

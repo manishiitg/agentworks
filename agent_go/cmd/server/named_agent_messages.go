@@ -167,6 +167,13 @@ func listNamedMessageAgents(ctx context.Context, userID string) (map[string]inte
 // Directory projection grants no messaging authority. Browser reads can use an
 // atomic workspace snapshot without waiting for mutation/receipt transactions.
 func namedMessageAgentDirectory(ctx context.Context, userID string, s agentMessageStore, withUsage bool) map[string]interface{} {
+	return namedMessageAgentDirectoryWithExtras(ctx, userID, s, withUsage, nil, nil)
+}
+
+// namedMessageAgentDirectoryWithExtras lets listAgentDirectory reuse already-computed
+// macSharedAgentDirectoryItems and skip redundant crewTeamBridgeDirectoryItems scans (#6901).
+// Passing nil for macItems or teamItems preserves the standalone scan behavior.
+func namedMessageAgentDirectoryWithExtras(ctx context.Context, userID string, s agentMessageStore, withUsage bool, macItems, teamItems []map[string]interface{}) map[string]interface{} {
 	items := []map[string]interface{}{}
 	now := time.Now().UTC()
 	activity := ownerAgentReceiptActivity(s, userID)
@@ -216,8 +223,14 @@ func namedMessageAgentDirectory(ctx context.Context, userID string, s agentMessa
 		hydrateOwnerUsage(ctx, userID, items, s.Agents)
 	}
 	items = append(items, s.sharedAgentItems(userID, now)...)
-	items = append(items, macSharedAgentDirectoryItems(userID)...)
-	items = append(items, crewTeamBridgeDirectoryItems(ctx, userID)...)
+	if macItems == nil {
+		macItems = macSharedAgentDirectoryItems(userID)
+	}
+	items = append(items, macItems...)
+	if teamItems == nil {
+		teamItems = crewTeamBridgeDirectoryItems(ctx, userID)
+	}
+	items = append(items, teamItems...)
 	items = uniqueAgentDirectoryItems(items)
 	projectAgentLabels(items)
 	sort.Slice(items, func(i, j int) bool { return items[i]["agent_name"].(string) < items[j]["agent_name"].(string) })

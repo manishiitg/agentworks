@@ -1148,16 +1148,23 @@ func (api *StreamingAPI) appendMacAgentMessage(inbox string, from int, text, sta
 
 // macSharedAgentDirectoryItems lists, among the agents a person's agents can message, those shared from Mac Crews to
 // that person, with their address and whether the owner's Mac is on.
-func macSharedAgentDirectoryItems(user string) []map[string]interface{} {
+func macSharedAgentDirectoryItemsFromRows(rows []map[string]any) []map[string]interface{} {
 	items := []map[string]interface{}{}
-	if IsLocalMode() {
+	if IsLocalMode() || len(rows) == 0 {
 		return items
 	}
-	for _, row := range macSharedAgentRows(user) {
+	// Read each project's shared-agents file at most once per call (#6901).
+	agentsByProject := make(map[string][]macSharedAgent, len(rows))
+	for _, row := range rows {
 		project, _ := row["crew_id"].(string)
 		owner := ownerOfCrewProjectID(project)
 		tab := macSharedAgentTab(project, fmt.Sprint(row["chat_id"]))
-		for _, agent := range readMacSharedAgents(project) {
+		sharedAgents, loaded := agentsByProject[project]
+		if !loaded {
+			sharedAgents = readMacSharedAgents(project)
+			agentsByProject[project] = sharedAgents
+		}
+		for _, agent := range sharedAgents {
 			if agent.Tab != tab || agent.Address == "" {
 				continue
 			}
@@ -1168,6 +1175,13 @@ func macSharedAgentDirectoryItems(user string) []map[string]interface{} {
 		}
 	}
 	return items
+}
+
+func macSharedAgentDirectoryItems(user string) []map[string]interface{} {
+	if IsLocalMode() {
+		return []map[string]interface{}{}
+	}
+	return macSharedAgentDirectoryItemsFromRows(macSharedAgentRows(user))
 }
 
 // crewMacAgentTabForKey maps the owner's saved default agent pointer as well as side
