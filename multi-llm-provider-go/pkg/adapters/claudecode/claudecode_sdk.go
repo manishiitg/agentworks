@@ -423,6 +423,23 @@ func claudeSDKToolDescription(tool string, input map[string]any) string {
 		"ExitWorktree":  "Allow Claude to leave its git worktree?",
 		"Artifact":      "Allow Claude to publish an artifact to your Claude account?",
 	}[tool]
+	if tool == "Artifact" {
+		// Claude asks a person before deleting or sharing an artifact (#6873); name the page it means.
+		switch action, _ := input["action"].(string); action {
+		case "delete":
+			question = "Allow Claude to delete this artifact from your Claude account? This can't be undone."
+		case "share":
+			question = "Allow Claude to share this artifact?"
+		}
+		if target, ok := input["__artifactDeleteTarget"].(map[string]any); ok {
+			if title, _ := target["title"].(string); strings.TrimSpace(title) != "" {
+				name = strings.TrimSpace(title)
+			}
+		}
+		if url, _ := input["url"].(string); name == "" && url != "" {
+			name = url
+		}
+	}
 	if name != "" {
 		question += "\n\n" + name
 	}

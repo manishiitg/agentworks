@@ -39,8 +39,16 @@ func TestCodingAgentModesContract(t *testing.T) {
 						t.Errorf("full Claude lacks %s: %s", want, tools)
 					}
 				}
+				// Full Claude never stops on an ordinary permission prompt: approvals are skipped, or (an attended
+				// turn, #6873) every native tool it has is pre-approved.
 				if got[claudecode.MetadataKeyDangerouslySkipPermissions] != true {
-					t.Error("full Claude must not stop on permission prompts")
+					allowed := strings.Split(fmt.Sprint(got[claudecode.MetadataKeyAllowedTools]), ",")
+					for _, tool := range strings.Split(tools, ",") {
+						// The plan tools go to the host, which allows EnterPlanMode without a card and asks about ExitPlanMode.
+						if tool != "ExitPlanMode" && tool != "EnterPlanMode" && !slices.Contains(allowed, tool) {
+							t.Errorf("full Claude would stop to ask for %s: allowed=%v", tool, allowed)
+						}
+					}
 				}
 			},
 			func(t *testing.T, got map[string]interface{}) {

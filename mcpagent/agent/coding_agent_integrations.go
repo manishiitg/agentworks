@@ -187,9 +187,20 @@ func (a *Agent) appendClaudeCodeIntegrationOptions(opts []llmtypes.CallOption, m
 		// and web tools run natively. The sandbox is the boundary, so Claude
 		// must not stop the turn to ask about a command or a read (live on server A
 		// 2026-09-29, a Bash read outside the folder stalled the turn on a
-		// prompt).
+		// prompt). Every tool is on the allowed list, so nothing ordinary asks.
+		//
+		// A turn a person attends (SDK, answer cards ready) runs in Claude's
+		// normal mode instead of skipping approvals, as Claude Code does: the few
+		// actions Claude always wants a person for (deleting or sharing an
+		// Artifact, writing .git/ or .claude/) reach the approval card. With
+		// approvals skipped Claude refused an Artifact delete outright (#6873).
+		// A turn nobody attends keeps skipping them: no card could be answered.
 		opts = append(opts, llm.WithClaudeCodeTools(nativeTools))
-		opts = append(opts, llmproviders.WithDangerouslySkipPermissions())
+		attended := sdk && nativeQuestions
+		if !attended {
+			opts = append(opts, llmproviders.WithDangerouslySkipPermissions())
+		}
+		a.logger.Info("[CLAUDE_PERMISSIONS] event=mode", loggerv2.String("session", a.sessionID), loggerv2.String("mode", map[bool]string{true: "default_preapproved", false: "skip_approvals"}[attended]), loggerv2.Any("sdk", sdk), loggerv2.Any("attended", nativeQuestions))
 	} else {
 		// Force Claude to use our custom tools by disabling its own internal ones.
 		opts = append(opts, llm.WithClaudeCodeTools(nativeTools))
