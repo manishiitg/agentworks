@@ -111,6 +111,11 @@ func (api *StreamingAPI) sendAgentTeamRequest(ctx context.Context, userID string
 	if m.Buttons, err = crewWorkNeedButtons(stringSliceFromToolArg(args["buttons"])); err != nil {
 		return nil, err
 	}
+	ttl, err := parsePersonNeedTTL(stringToolArg(args, "expires_in"))
+	if err != nil {
+		return nil, err
+	}
+	m.ExpiresAt = m.SentAt.Add(ttl)
 	dest := agentMessageEndpoint{Kind: agentTeamPersonKind, UserID: forID, ID: t.ProjectID, Label: labels[forID]}
 	message = strings.TrimSpace(message)
 	if message == "" || len([]rune(message)) > codeChatMessageMaxRune {
@@ -163,7 +168,8 @@ func (api *StreamingAPI) sendAgentTeamRequest(ctx context.Context, userID string
 	agentTeamRequestChanged(t)
 	go notifyTeamNeedCreated(forID, t.ProjectID, firstNonEmptyTrimmed(row.Name, asker.Label, "An agent"))
 	out := agentMessageReceipt(c.ID, m)
-	out["next"] = fmt.Sprintf("%s sees this pinned in the Team panel with your buttons. Their answer comes back to you in this inbox as a reply; carry on with other work until then.", firstNonEmptyTrimmed(dest.Label, "They"))
+	out["expires_at"] = m.ExpiresAt.Format(time.RFC3339)
+	out["next"] = fmt.Sprintf("%s sees this pinned in the Team panel with your buttons (auto-dismisses after %s if unanswered). Their answer comes back to you in this inbox as a reply; carry on with other work until then. If they answer directly in chat or this becomes moot, withdraw the card with send inbox_id=%s status=done.", firstNonEmptyTrimmed(dest.Label, "They"), formatPersonNeedTTL(ttl), c.ID)
 	return out, nil
 }
 
@@ -418,6 +424,9 @@ func (api *StreamingAPI) answerAgentPersonRequest(ctx context.Context, t crewTea
 	}
 	if before != "open" {
 		agentMessageMu.Unlock()
+		if _, hasReply := agentTaskLatestReply(*c, request); !hasReply && personNeedExpired(*c, request, now) {
+			return nil, crewWorkRefusal{"not_waiting", "That request expired"}
+		}
 		return nil, crewWorkRefusal{"not_waiting", "That request was already answered"}
 	}
 	choice, dismissed := "", crewWorkDismissing(button, request.Buttons)

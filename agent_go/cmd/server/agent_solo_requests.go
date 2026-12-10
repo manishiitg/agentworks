@@ -73,6 +73,10 @@ func (api *StreamingAPI) sendAgentSoloRequest(ctx context.Context, userID string
 	if err != nil {
 		return nil, err
 	}
+	ttl, err := parsePersonNeedTTL(stringToolArg(args, "expires_in"))
+	if err != nil {
+		return nil, err
+	}
 	message = strings.TrimSpace(message)
 	if message == "" || len([]rune(message)) > codeChatMessageMaxRune {
 		return nil, fmt.Errorf("message must contain 1 to %d characters", codeChatMessageMaxRune)
@@ -99,6 +103,7 @@ func (api *StreamingAPI) sendAgentSoloRequest(ctx context.Context, userID string
 		Buttons:     buttons,
 	}
 	m.DeliveredAt = m.SentAt
+	m.ExpiresAt = m.SentAt.Add(ttl)
 	m.Text = agentTaskMessageText(fields, message)
 	m.Title, m.Ref, m.Files = agentTaskTitle(fields, message), agentTaskRef(fields, message), fields.Files
 
@@ -138,14 +143,15 @@ func (api *StreamingAPI) sendAgentSoloRequest(ctx context.Context, userID string
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[NEEDS_YOU] event=created mode=solo inbox=%s request=%s project=%s person=%s agent=%q buttons=%d", c.ID, m.ID, projectID, userID, asker.Label, len(m.Buttons))
+	log.Printf("[NEEDS_YOU] event=created mode=solo inbox=%s request=%s project=%s person=%s agent=%q buttons=%d expires_at=%s", c.ID, m.ID, projectID, userID, asker.Label, len(m.Buttons), m.ExpiresAt.Format(time.RFC3339))
 	if projectID != "" {
 		publishCrewPanelChanged(projectID)
 	}
 	livefeed.Default.PublishToUser(livefeed.NeedsYou, userID, "")
 	go notifyTeamNeedCreated(userID, projectID, firstNonEmptyTrimmed(asker.Label, "An agent"))
 	out := agentMessageReceipt(c.ID, m)
-	out["next"] = "This is pinned in Needs you at the top of the app with your buttons. Their answer comes back to you in this inbox as a reply; carry on with other work until then."
+	out["expires_at"] = m.ExpiresAt.Format(time.RFC3339)
+	out["next"] = fmt.Sprintf("This is pinned in Needs you at the top of the app with your buttons (auto-dismisses after %s if unanswered). Their answer comes back to you in this inbox as a reply; carry on with other work until then. If they answer directly in chat or this becomes moot, withdraw the card with send inbox_id=%s status=done.", formatPersonNeedTTL(ttl), c.ID)
 	return out, nil
 }
 
@@ -206,6 +212,137 @@ func soloNeedsFromSnapshot(viewer string, s agentMessageStore) []soloWorkNeed {
 	return out
 }
 
+const openNeedsYouReminderMax = 3
+
+type openNeedsYouCardSummary struct {
+	inboxID string
+	title   string
+	at      time.Time
+}
+
+func openNeedsYouAskerMatchesChat(asker, dest agentMessageEndpoint, userID, projectID, chatKey, sessionID string) bool {
+	if strings.TrimSpace(userID) == "" || asker.UserID != userID {
+		return false
+	}
+	if sessionID != "" && asker.Session != "" && asker.Session == sessionID {
+		return true
+	}
+	// Only match across session rotations when the chat keeps stable withdraw authority
+	// (hosted/external named-agent binding or TeamAgentID).
+	if chatKey == "" || (!asker.External && asker.TeamAgentID == "") {
+		return false
+	}
+	if asker.ChatKey != chatKey && (asker.Hosted == nil || asker.Hosted.Chat != chatKey) {
+		return false
+	}
+	if projectID != "" {
+		sameProject := asker.ID == projectID || dest.ID == projectID || (asker.Hosted != nil && asker.Hosted.Project == projectID)
+		if !sameProject {
+			return false
+		}
+	}
+	return true
+}
+
+func compactNeedsYouReminderTitle(title, fallback string) string {
+	raw := firstNonEmptyTrimmed(title, fallback)
+	if raw == "" {
+		return "Needs you"
+	}
+	collapsed := strings.Join(strings.Fields(raw), " ")
+	runes := []rune(collapsed)
+	if len(runes) > 80 {
+		return string(runes[:79]) + "…"
+	}
+	return collapsed
+}
+
+// openNeedsYouReminderForChat returns a short per-turn context note when this chat
+// has open Needs-you cards waiting on userID, so the agent can withdraw a card with
+// status="done" if the user's direct chat reply answers or settles it (#6999).
+func openNeedsYouReminderForChat(ctx context.Context, userID, projectID, chatKey, sessionID string) (string, []string) {
+	if strings.TrimSpace(userID) == "" || (strings.TrimSpace(sessionID) == "" && strings.TrimSpace(chatKey) == "") {
+		return "", nil
+	}
+	s, err := readAgentMessageSnapshot(ctx)
+	if err != nil {
+		return "", nil
+	}
+	return openNeedsYouReminderFromSnapshot(userID, projectID, chatKey, sessionID, s, time.Now().UTC())
+}
+
+func openNeedsYouReminderFromSnapshot(userID, projectID, chatKey, sessionID string, s agentMessageStore, now time.Time) (string, []string) {
+	userID = strings.TrimSpace(userID)
+	projectID = strings.TrimSpace(projectID)
+	chatKey = strings.TrimSpace(chatKey)
+	sessionID = strings.TrimSpace(sessionID)
+	if userID == "" || (sessionID == "" && chatKey == "") {
+		return "", nil
+	}
+	var open []openNeedsYouCardSummary
+	for _, c := range s.Conversations {
+		if len(c.Messages) == 0 {
+			continue
+		}
+		dest := c.Endpoints[1]
+		if !agentTeamEndpoint(dest) || dest.UserID != userID {
+			continue
+		}
+		if !openNeedsYouAskerMatchesChat(c.Endpoints[0], dest, userID, projectID, chatKey, sessionID) {
+			continue
+		}
+		m := c.Messages[0]
+		if state, _ := agentTaskState(c, m, now); state != "open" {
+			continue
+		}
+		open = append(open, openNeedsYouCardSummary{
+			inboxID: c.ID,
+			title:   compactNeedsYouReminderTitle(m.Title, m.Text),
+			at:      m.SentAt,
+		})
+	}
+	if len(open) == 0 {
+		return "", nil
+	}
+	slices.SortFunc(open, func(a, b openNeedsYouCardSummary) int {
+		if cmp := b.at.Compare(a.at); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.inboxID, b.inboxID)
+	})
+	shown := open
+	extra := 0
+	if len(shown) > openNeedsYouReminderMax {
+		extra = len(shown) - openNeedsYouReminderMax
+		shown = shown[:openNeedsYouReminderMax]
+	}
+	inboxes := make([]string, len(open))
+	for i, item := range open {
+		inboxes[i] = item.inboxID
+	}
+	if len(open) == 1 {
+		item := open[0]
+		note := fmt.Sprintf(
+			"Open Needs-you card from this chat waiting on the user: inbox_id=%q (%q). If this reply answers or settles it, withdraw the card with messages (action=send, inbox_id=%q, status=\"done\", message=\"...\") so it clears from Needs you.",
+			item.inboxID, item.title, item.inboxID,
+		)
+		return note, inboxes
+	}
+	parts := make([]string, len(shown))
+	for i, item := range shown {
+		parts[i] = fmt.Sprintf("inbox_id=%q (%q)", item.inboxID, item.title)
+	}
+	suffix := ""
+	if extra > 0 {
+		suffix = fmt.Sprintf(" (+%d more)", extra)
+	}
+	note := fmt.Sprintf(
+		"Open Needs-you cards from this chat waiting on the user: %s%s. If this reply answers or settles any of them, withdraw it with messages (action=send, inbox_id=\"...\", status=\"done\", message=\"...\") so it clears from Needs you.",
+		strings.Join(parts, "; "), suffix,
+	)
+	return note, inboxes
+}
+
 // answerAgentSoloRequest records the owner's button click / note on a solo Needs-you card
 // and wakes the asking agent with the reply.
 func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, messageID, button, comment string) (apicontract.NeedAnswerResponse, error) {
@@ -237,6 +374,10 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 	}
 	if before != "open" {
 		agentMessageMu.Unlock()
+		if _, hasReply := agentTaskLatestReply(*c, request); !hasReply && personNeedExpired(*c, request, now) {
+			log.Printf("[NEEDS_YOU] event=answer_refused mode=solo reason=expired request=%s person=%s", messageID, person)
+			return apicontract.NeedAnswerResponse{}, crewWorkRefusal{"not_waiting", "That request expired"}
+		}
 		log.Printf("[NEEDS_YOU] event=answer_refused mode=solo reason=not_waiting request=%s person=%s", messageID, person)
 		return apicontract.NeedAnswerResponse{}, crewWorkRefusal{"not_waiting", "That request was already answered"}
 	}

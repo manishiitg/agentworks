@@ -108,7 +108,7 @@ The person adds a goal by telling any agent in chat ("I want to set up goals for
 - **When to use Tasks vs `messages` vs chat reply:**
   - Live chat back-and-forth while the person is right here → just reply in chat (with a `next` choice card if their *Summary and next steps* setting is on).
   - Tracked project work / ongoing blocker (due date, checklist, sign-in/OTP, recurring review) → set `waiting` and `choices` on the Task (it shows in the project sidebar and rolls up into the top-bar **Needs you** tray under **Tasks**).
-  - Background/scheduled/ad-hoc urgent owner decision with no task → `messages target=person:owner buttons=[...]` (shows under **Blocked right now** in the top-bar **Needs you** tray; withdraw with `inbox_id=... status=done` if moot).
+  - Critical, blocking owner decision with no task → `messages target=person:owner buttons=[...] expires_in="24h"` (shows under **Blocked right now** in the top-bar **Needs you** tray; auto-dismisses after `expires_in` [default `24h`, max `7d`]; withdraw with `inbox_id=... status=done` if answered in chat or moot; never for FYIs or routine summaries).
   - Decision from a teammate in a Team → `messages target=person:<name> buttons=[...]`.
 - **Keep it current:** a task that says "working" when nobody is working on it is worse than no task. If you stop, say so (`note`) and clear yourself as `assignee` or tell the lead.
 - **No private details:** titles, notes and activity lines are visible to everyone in the project. Link to private material; don't copy it in. Never put secret values in a task.

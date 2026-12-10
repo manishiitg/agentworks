@@ -97,20 +97,26 @@ Track work, progress and decisions in the project's own issue tracker (GitHub,
 Jira or its files) with your own tools; AgentBridge only carries the asks.
 
 A request can also go to a person with one to three `buttons` (for example
-Approve, Changes needed, Ask my agent):
+Approve, Changes needed, Ask my agent) — **reserve these for critical, blocking
+decisions only** (never routine FYIs or summaries), because they pin into the
+top header's **Needs you** tray:
 - **Project owner (any project, solo or Team):** `target=person:owner` (or
   `person:me`) pins a local Needs-you card under **Blocked right now** in the
-  top-bar **Needs you** tray. Use this for background/scheduled/ad-hoc asks
-  that need an immediate owner decision (when the person is right here in live
+  top-bar **Needs you** tray. Use this only for critical background/scheduled/ad-hoc
+  asks that need an immediate owner decision (when the person is right here in live
   chat, just reply in chat; for tracked ongoing project blockers with due dates
   or checklists, use Tasks `waiting`/`choices` instead).
 - **Teammate in a Team:** `target=person:<name>` pins a Needs-you card for that
   person in their **Needs you** tray and Team panel, showing links, attached
-  files (a PR, a plan `.md`) and a note box.
-- **Replies and withdrawal:** their click, their note, or both come back to you
-  as a reply in the same inbox. If the request becomes moot before they answer,
-  the asking agent can withdraw its own open card with `inbox_id=<that inbox>`
-  and `status=done`. See the Team guide for patterns.
+  files (a PR, a plan `.md`).
+- **Auto-dismiss timeline (`expires_in`):** set `expires_in` to how long the
+  decision stays relevant (`15m` to `7d`, e.g. `"2h"`, `"24h"`, `"3d"`;
+  defaults to `"24h"`). Unanswered cards auto-dismiss once the timeline passes.
+- **Replies and withdrawal:** their click comes back to you as a reply in the
+  same inbox. If the person answers you directly in chat or the request becomes
+  moot before they click the card, the asking agent should withdraw its own open
+  card with `inbox_id=<that inbox>` and `status=done`. See the Team guide for
+  patterns.
 
 Plain final chat text does not reply to the thread. An open request continues after each turn so the agent does the next step.
 An open task wakes its agent at most 12 times an hour and stops after two

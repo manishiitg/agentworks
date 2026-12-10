@@ -593,7 +593,7 @@ func externalAgentMessageDefinition(add func(string, string, bool, bool, map[str
 		"allowed_connection_ids": map[string]any{"type": "array", "maxItems": 32, "uniqueItems": true, "items": externalString("Active connection ID belonging to this account; register only. Defaults to the registering connection. A reconnect with a new connection ID must be explicitly allowed.")},
 		"crew_id":                externalString("Project ID for owner-only state inspection; not a peer target."),
 		"workflow_id":            externalString("Workflow ID for owner-only state inspection; not a peer target."),
-		"target":                 externalString("Exact AgentBridge agent: address from list_agents; never a product, chat ID or guessed name. For a Needs-you button card: person:owner (or person:me) in any project, or person:<name> in a Team (ask one person with 1-3 buttons; their click is the reply)."),
+		"target":                 externalString("Exact AgentBridge agent: address from list_agents; never a product, chat ID or guessed name. For a critical, blocking Needs-you card in the top header: person:owner (or person:me) in any project, or person:<name> in a Team (ask one person with 1-3 buttons and optional expires_in, default 24h, max 7d; their click is the reply; withdraw an open card you sent with inbox_id and status=done if answered in chat or moot)."),
 		"message":                externalString("Message to send; required for action send."),
 		"status":                 agentReplyStatusSchema(),
 		"examples":               agentPurposeExamplesSchema(),
