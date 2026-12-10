@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"unicode/utf8"
 
 	pkgevents "github.com/manishiitg/mcpagent/events"
@@ -134,6 +135,28 @@ func summarizeChatArtifactEvent(event Event, artifactID string, originalSize, te
 				} else if isDurableScalar(value) {
 					bounded[key] = value
 				}
+			}
+		}
+		if rawCombined, exists := metadata["combined_client_message_ids"]; exists {
+			var ids []string
+			switch list := rawCombined.(type) {
+			case []string:
+				for _, item := range list {
+					if trimmed := strings.TrimSpace(item); trimmed != "" && len(trimmed) <= 128 && len(ids) < 64 {
+						ids = append(ids, trimmed)
+					}
+				}
+			case []interface{}:
+				for _, item := range list {
+					if text, ok := item.(string); ok {
+						if trimmed := strings.TrimSpace(text); trimmed != "" && len(trimmed) <= 128 && len(ids) < 64 {
+							ids = append(ids, trimmed)
+						}
+					}
+				}
+			}
+			if len(ids) > 0 {
+				bounded["combined_client_message_ids"] = ids
 			}
 		}
 		if len(bounded) > 0 {

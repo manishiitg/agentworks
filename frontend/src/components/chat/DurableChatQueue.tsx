@@ -23,6 +23,24 @@ function markDelivering(sessionId: string, ids: Set<string>) {
   }))
 }
 
+/** Drop provisional queued bubbles whose queue row left the server queue cleanly (#6857).
+ * Durable echoes, failed sends, and still-unconfirmed delivering bubbles stay untouched. */
+export function pruneRemovedQueuedProvisionals<T extends { id?: string; type?: string; data?: unknown }>(
+  events: T[],
+  removedIds: ReadonlySet<string>,
+): T[] {
+  if (removedIds.size === 0) return events
+  return events.filter(event => {
+    if (!event.id || !removedIds.has(event.id)) return true
+    if (!isProvisionalUserMessage(event as never)) return true
+    const metadata = userMessageMetadata(event as never)
+    if (metadata.confirmation === 'failed') return true
+    if (metadata.delivery_status === 'queued_for_turn') return false
+    if (metadata.delivery_status === 'delivering' && metadata.confirmation === 'confirmed') return false
+    return true
+  })
+}
+
 /** This is the server queue, never a second browser dispatch worker. */
 export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
   sessionId: string; tabId: string; busy: boolean
@@ -65,9 +83,9 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
     if (removedIds.size) {
       const store = useChatStore.getState()
       const events = store.getTabEvents(sessionId)
-      // A removed queue row can no longer remain a queued provisional bubble.
+      // A removed queue row can no longer remain a queued or confirmed-delivering provisional bubble.
       // A durable user echo is always retained.
-      store.setTabEvents(sessionId, events.filter(event => !removedIds.has(event.id) || !isProvisionalUserMessage(event) || userMessageMetadata(event).delivery_status !== 'queued_for_turn' || userMessageMetadata(event).confirmation === 'failed'))
+      store.setTabEvents(sessionId, pruneRemovedQueuedProvisionals(events, removedIds))
     }
   }, [query.data, sessionId, owns])
 

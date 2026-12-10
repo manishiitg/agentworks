@@ -146,7 +146,10 @@ func normalizeQueuedChatSubmission(message string) string {
 // delivery. Its finish callback saves the result before exposing success.
 func (api *StreamingAPI) beginChatSubmission(w http.ResponseWriter, r *http.Request, session, project, message string) (http.ResponseWriter, *http.Request, func(), bool) {
 	owner := strings.TrimSpace(GetUserIDFromContext(r.Context()))
-	if accepted, ok := r.Context().Value(chatSubmissionContextKey{}).(chatSubmissionContext); ok && accepted.Owner == owner && accepted.Session == session && accepted.Message == message {
+	if accepted, ok := r.Context().Value(chatSubmissionContextKey{}).(chatSubmissionContext); ok && accepted.Owner == owner && accepted.Session == session && (accepted.Message == message || (conversationTurnQueueExecution(r.Context()) && accepted.ID != "")) {
+		if accepted.Message != message {
+			log.Printf("[CHAT_SUBMISSION] event=queued_identity_preserved session=%s submission=%s reason=query_enriched", session, accepted.ID)
+		}
 		return w, r, func() {}, true
 	}
 	if owner == "" || strings.TrimSpace(session) == "" {

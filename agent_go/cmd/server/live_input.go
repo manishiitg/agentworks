@@ -278,7 +278,7 @@ func (api *StreamingAPI) tryDeliverQueryAsLiveInput(w http.ResponseWriter, r *ht
 			// No live target took the message (e.g. no_active_session after a restart). The synchronous path falls
 			// through to a new turn here; this late path must do the same instead of marking the message failed.
 			log.Printf("[QUERY->LIVE] Background delivery for session %s found no live target; starting a new turn (recovered=%d)", sessionID, len(pending))
-			handled = api.startTurnAfterLateNoTarget(recorded, detached, sessionID, strings.Join(append(pending, message), "\n\n"))
+			handled = api.startTurnAfterLateNoTarget(recorded, detached, sessionID, strings.Join(append(pending, message), "\n\n"), len(pending) > 0)
 		}
 		status := recorded.status
 		if status == 0 {
@@ -312,7 +312,7 @@ func (api *StreamingAPI) tryDeliverQueryAsLiveInput(w http.ResponseWriter, r *ht
 // 202, found no live target (handled=false: nothing was sent). It replays the request handleQuery validated
 // (retainedQueueInputKey), or the session's last query, with live input off: never a second provider send, and it
 // cannot come back here. The chat submission in the context is reused when the message is unchanged.
-func (api *StreamingAPI) startTurnAfterLateNoTarget(w http.ResponseWriter, r *http.Request, sessionID, message string) bool {
+func (api *StreamingAPI) startTurnAfterLateNoTarget(w http.ResponseWriter, r *http.Request, sessionID, message string, recoveredJoined bool) bool {
 	input, known := r.Context().Value(retainedQueueInputKey{}).(retainedQueueInput)
 	req := input.Request
 	if !known {
@@ -341,9 +341,18 @@ func (api *StreamingAPI) startTurnAfterLateNoTarget(w http.ResponseWriter, r *ht
 	next.Header = r.Header.Clone()
 	next.Header.Set("Content-Type", "application/json")
 	next.Header.Set("X-Session-ID", sessionID)
-	if submission, ok := r.Context().Value(chatSubmissionContextKey{}).(chatSubmissionContext); ok && submission.Message != message {
-		// Recovered queue text was joined in: this is a different message from the original submission.
-		next.Header.Del("Idempotency-Key")
+	if submission, ok := r.Context().Value(chatSubmissionContextKey{}).(chatSubmissionContext); ok {
+		if recoveredJoined {
+			// Recovered queue text was joined in: mint a new journal key while preserving
+			// the original browser client_message_id so the provisional bubble still reconciles.
+			next.Header.Del("Idempotency-Key")
+			if origID := firstNonEmptyTrimmed(submission.ClientMessageID, submission.ID); origID != "" {
+				next.Header.Set(clientMessageIDHeader, origID)
+			}
+		} else if submission.Message != pendingAttachmentSubmissionQuery(req) {
+			submission.Message = pendingAttachmentSubmissionQuery(req)
+			next = next.WithContext(context.WithValue(next.Context(), chatSubmissionContextKey{}, submission))
+		}
 	}
 	if api.internalQueryHandler != nil {
 		api.internalQueryHandler(w, next)
@@ -1273,7 +1282,7 @@ func (api *StreamingAPI) recordAttributedCodingAgentUserMessageAt(at time.Time, 
 		"delivery_status": deliveryStatus,
 	}
 	// Display-only fields from admitted delivery; queue IDs/status remain authoritative.
-	for _, key := range []string{"source", "sender_label", "sender_kind", "sender_agent", "sender_channel", "sender_user_id", "display_content", "display_content_truncated", "agent_message_inbox", "agent_message_instructions", "shared_message_id", "system_notice_kind"} {
+	for _, key := range []string{"source", "sender_label", "sender_kind", "sender_agent", "sender_channel", "sender_user_id", "display_content", "display_content_truncated", "agent_message_inbox", "agent_message_instructions", "shared_message_id", "system_notice_kind", "combined_client_message_ids"} {
 		if value, ok := attribution[key]; ok {
 			eventData.Metadata[key] = value
 		}

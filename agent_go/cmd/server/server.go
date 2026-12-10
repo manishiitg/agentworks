@@ -1956,7 +1956,6 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		writeAgentProfileError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	r = r.WithContext(api.bindReadyChatAttachments(r.Context(), currentUserID, sessionID, &req))
 	// Only a message the person typed in the app reaches the coding program as human input; Claude's auto mode
 	// reads a human message as the answer to its own question, so agent messages, schedules and bots must not be.
 	personTyped := chatPersonAppTurn(r.Context(), &req, sessionID)
@@ -2186,6 +2185,11 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		}
 		defer finishSubmission()
 	}
+	// Bind already-finished uploads after beginChatSubmission so queued turns with
+	// pending attachments keep their original submission fingerprint and client_message_id
+	// when replayed after upload completion (#6857), while still storing ready attachments
+	// on the queued principal below.
+	r = r.WithContext(api.bindReadyChatAttachments(r.Context(), currentUserID, sessionID, &req))
 	if queueBehindCompaction != nil {
 		// Queue only after the submission is keyed (GitHub #5069). Unkeyed, the
 		// queue added its own "Queued" row and the started turn a fresh id, so
