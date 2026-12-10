@@ -367,30 +367,155 @@ func (api *StreamingAPI) desktopTeamTerminalCopy(ctx context.Context, project st
 	return crewChatResult{ID: call.ID, Status: 200, Body: raw}
 }
 
+// crewTeamTerminalLookup holds one request-scoped agent-message snapshot and
+// per-connection claims lookup for teamAgentsByPersonWithDefault, avoiding
+// 2x readAgentMessageSnapshot and 2x agentMessageConnectionClaims per terminal
+// agent (#6933). Never retained across calls.
+type crewTeamTerminalLookup struct {
+	snapshot    agentMessageStore
+	snapshotErr error
+	loaded      bool
+	storeReads  int
+	byID        map[string]namedMessageAgent
+	byName      map[string][]namedMessageAgent
+	claimsByID  map[string]struct {
+		claims *UserClaims
+		err    error
+	}
+	claimsReads int
+}
+
+func (l *crewTeamTerminalLookup) ensureSnapshot(ctx context.Context) (agentMessageStore, error) {
+	if l.loaded {
+		return l.snapshot, l.snapshotErr
+	}
+	l.loaded = true
+	l.storeReads++
+	l.snapshot, l.snapshotErr = readAgentMessageSnapshot(ctx)
+	if l.snapshotErr != nil {
+		return agentMessageStore{}, l.snapshotErr
+	}
+	l.byID = make(map[string]namedMessageAgent, len(l.snapshot.Agents))
+	l.byName = make(map[string][]namedMessageAgent, len(l.snapshot.Agents))
+	for _, a := range l.snapshot.Agents {
+		l.byID[a.UserID+"\x00"+a.ID] = a
+		nameKey := a.UserID + "\x00" + a.Name
+		l.byName[nameKey] = append(l.byName[nameKey], a)
+	}
+	return l.snapshot, nil
+}
+
+func (l *crewTeamTerminalLookup) namedByID(ctx context.Context, userID, id string) (namedMessageAgent, error) {
+	if _, err := l.ensureSnapshot(ctx); err != nil {
+		return namedMessageAgent{}, err
+	}
+	if a, ok := l.byID[userID+"\x00"+id]; ok {
+		return cloneNamedAgent(a), nil
+	}
+	return namedMessageAgent{}, fmt.Errorf("named agent unavailable or access denied")
+}
+
+func (l *crewTeamTerminalLookup) namedForClaims(ctx context.Context, claims *UserClaims, name string) (namedMessageAgent, error) {
+	norm, err := normalizeMessageAgentName(name)
+	if err != nil {
+		return namedMessageAgent{}, err
+	}
+	if _, err := l.ensureSnapshot(ctx); err != nil {
+		return namedMessageAgent{}, err
+	}
+	for _, a := range l.byName[claims.UserID+"\x00"+norm] {
+		if namedAgentConnectionAllowed(a, claims) {
+			return cloneNamedAgent(a), nil
+		}
+	}
+	return namedMessageAgent{}, fmt.Errorf("named agent unavailable or access denied")
+}
+
+func (l *crewTeamTerminalLookup) connectionClaims(ctx context.Context, connID string) (*UserClaims, error) {
+	if l.claimsByID == nil {
+		l.claimsByID = map[string]struct {
+			claims *UserClaims
+			err    error
+		}{}
+	}
+	if cached, ok := l.claimsByID[connID]; ok {
+		return cached.claims, cached.err
+	}
+	l.claimsReads++
+	claims, err := agentMessageConnectionClaims(ctx, connID)
+	l.claimsByID[connID] = struct {
+		claims *UserClaims
+		err    error
+	}{claims: claims, err: err}
+	return claims, err
+}
+
+func (l *crewTeamTerminalLookup) currentAttachment(ctx context.Context, claims *UserClaims, name, id string) (namedMessageAgent, *UserClaims, error) {
+	if connection, err := appAgentLoginID(claims); err == nil {
+		a, err := l.namedForClaims(ctx, claims, name)
+		if err != nil || a.Attachment == nil || a.Attachment.DeliveryRoute != appAgentDeliveryRoute || a.Attachment.ID != id || a.Attachment.ConnectionID != connection {
+			return namedMessageAgent{}, nil, fmt.Errorf("attachment changed")
+		}
+		return a, claims, nil
+	}
+	if claims == nil || claims.AccessToken == nil {
+		return namedMessageAgent{}, nil, fmt.Errorf("agent connection required")
+	}
+	live, err := l.connectionClaims(ctx, claims.AccessToken.ID)
+	if err != nil || live.UserID != claims.UserID || !namedAgentOperationAllowed(live, false) {
+		return namedMessageAgent{}, nil, errAgentLoginUnavailable
+	}
+	a, err := l.namedForClaims(ctx, live, name)
+	if err != nil || a.Attachment == nil || a.Attachment.DeliveryContract != 2 || a.Attachment.ID != id || a.Attachment.ConnectionID != live.AccessToken.ID {
+		return namedMessageAgent{}, nil, fmt.Errorf("attachment changed")
+	}
+	return a, live, nil
+}
+
 // Transport proof only; not an audience grant. The shared Team reach function
 // admits the sender/In-team row before using this per-row liveness adapter.
 func currentCrewTeamTerminal(ctx context.Context, t crewTeam, a crewTeamRegisteredAgent) (namedMessageAgent, error) {
-	return currentCrewTeamTerminalWithPair(ctx, t, a, func() (string, bool) { return crewMacPairForTeam(a.OwnerID, t) })
+	return currentCrewTeamTerminalWithLookup(ctx, t, a, func() (string, bool) { return crewMacPairForTeam(a.OwnerID, t) }, nil)
 }
 
 // Offline source uploads reuse the exact attachment proof but read the saved
 // maker pair after canonical owned-row admission, including Team Off.
 func currentCrewTeamTerminalWithPair(ctx context.Context, t crewTeam, a crewTeamRegisteredAgent, pairFor func() (string, bool)) (namedMessageAgent, error) {
+	return currentCrewTeamTerminalWithLookup(ctx, t, a, pairFor, nil)
+}
+
+func currentCrewTeamTerminalWithLookup(ctx context.Context, t crewTeam, a crewTeamRegisteredAgent, pairFor func() (string, bool), lookup *crewTeamTerminalLookup) (namedMessageAgent, error) {
 	if a.Kind != "terminal" || a.Terminal == nil {
 		return namedMessageAgent{}, fmt.Errorf("terminal route unavailable")
 	}
 	// The same named agent reattaching the same native session (a CLI update or reconnect) gets a new attachment
 	// ID; the row follows it (owner, 16 Nov: a reattach must never cut Team reach). A different session, provider,
 	// owner connection or Mac pair still refuses below.
-	named, err := namedAgentByID(ctx, a.OwnerID, a.Terminal.NamedAgentID)
+	var named namedMessageAgent
+	var err error
+	if lookup != nil {
+		named, err = lookup.namedByID(ctx, a.OwnerID, a.Terminal.NamedAgentID)
+	} else {
+		named, err = namedAgentByID(ctx, a.OwnerID, a.Terminal.NamedAgentID)
+	}
 	if err != nil || named.Attachment == nil || named.Attachment.SessionID != a.ChatKey || named.Attachment.Provider != a.Terminal.Provider {
 		return namedMessageAgent{}, fmt.Errorf("terminal attachment changed")
 	}
-	claims, err := agentMessageConnectionClaims(ctx, named.Attachment.ConnectionID)
+	var claims *UserClaims
+	if lookup != nil {
+		claims, err = lookup.connectionClaims(ctx, named.Attachment.ConnectionID)
+	} else {
+		claims, err = agentMessageConnectionClaims(ctx, named.Attachment.ConnectionID)
+	}
 	if err != nil || claims == nil || claims.UserID != a.OwnerID {
 		return namedMessageAgent{}, fmt.Errorf("terminal connection unavailable")
 	}
-	current, _, err := currentAgentAttachment(ctx, claims, named.Name, named.Attachment.ID)
+	var current namedMessageAgent
+	if lookup != nil {
+		current, _, err = lookup.currentAttachment(ctx, claims, named.Name, named.Attachment.ID)
+	} else {
+		current, _, err = currentAgentAttachment(ctx, claims, named.Name, named.Attachment.ID)
+	}
 	if err != nil || current.ID != named.ID {
 		return namedMessageAgent{}, fmt.Errorf("terminal attachment changed")
 	}
