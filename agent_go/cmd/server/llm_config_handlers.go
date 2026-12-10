@@ -470,10 +470,7 @@ func discoveryModelOptions(provider string) []string {
 		}
 		return []string{"codex-cli", "high", "medium", "low"}
 	case "cursor-cli":
-		if ids := cliDiscoveryModelIDs("cursor-cli", ""); len(ids) > 0 {
-			return ids
-		}
-		return []string{"cursor-cli", "composer-2.5", "gpt-5", "sonnet-4-thinking", "sonnet-4"}
+		return cliDiscoveryModelIDs("cursor-cli", "")
 	case "pi-cli":
 		return piCuratedModelIDs()
 	case "muse-cli":

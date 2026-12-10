@@ -88,14 +88,19 @@ func (t providerAccountTarget) label() string {
 // resolveProviderAccountTarget finds account id and builds the environment
 // its actions run with: a user account's own HOME, or the service HOME with
 // the server's keys for the server account.
+// globalProviderAccountTarget is the shared server account ("global:<provider>"): the server's own login and keys.
+func globalProviderAccountTarget(ctx context.Context, provider string) (providerAccountTarget, error) {
+	if !providerEnabled(provider) {
+		return providerAccountTarget{}, fmt.Errorf("provider is not enabled")
+	}
+	id := "global:" + provider
+	home, _ := os.UserHomeDir()
+	return providerAccountTarget{ID: id, Provider: provider, Server: true, Env: providerConnectionSetupEnvironment(providerConnectionEnvLabel(provider, id), MergedProviderAPIKeys(ctx), true), Home: home}, nil
+}
+
 func (api *StreamingAPI) resolveProviderAccountTarget(ctx context.Context, id, provider string) (providerAccountTarget, error) {
 	if strings.HasPrefix(id, "global:") {
-		provider = strings.TrimPrefix(id, "global:")
-		if !providerEnabled(provider) {
-			return providerAccountTarget{}, fmt.Errorf("provider is not enabled")
-		}
-		home, _ := os.UserHomeDir()
-		return providerAccountTarget{ID: id, Provider: provider, Server: true, Env: providerConnectionSetupEnvironment(providerConnectionEnvLabel(provider, id), MergedProviderAPIKeys(ctx), true), Home: home}, nil
+		return globalProviderAccountTarget(ctx, strings.TrimPrefix(id, "global:"))
 	}
 	providerConnectionsMu.Lock()
 	records, err := loadProviderConnections(ctx)
