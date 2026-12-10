@@ -1,4 +1,4 @@
-import type { DesktopConnection, DesktopInventory, DesktopProject } from '../../services/desktopConnections'
+import type { DesktopConnection, DesktopInventory, DesktopProject, OnlinePlace } from '../../services/desktopConnections'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 
 export type MenuProject = DesktopProject & { selected?: boolean }
@@ -28,6 +28,7 @@ export function collectSidebarMenuProjects<T extends MenuProject>({
   connections,
   inventory,
   selectedWorkProjectId,
+  onlinePlaces = [],
   captureMode = false,
   includeListedElsewhere = false,
 }: {
@@ -36,6 +37,8 @@ export function collectSidebarMenuProjects<T extends MenuProject>({
   connections: readonly DesktopConnection[]
   inventory: Record<string, DesktopInventory>
   selectedWorkProjectId: string | null | undefined
+  /** A project made for an online project's agents here or on a machine (#6952): they list in that project's own row. */
+  onlinePlaces?: readonly OnlinePlace[]
   captureMode?: boolean
   /** The Projects page keeps a project whose chats another project already lists (listed_in); the menu leaves it out. */
   includeListedElsewhere?: boolean
@@ -47,6 +50,7 @@ export function collectSidebarMenuProjects<T extends MenuProject>({
       .filter(connection => connection.id !== activeConnectionId)
       .flatMap(connection => (inventory[connection.id]?.projects || []).map(project => project.id)),
   )
+  const inOnlineProject = new Set(onlinePlaces.filter(place => place.whole).map(place => place.place_project))
   const projectsForConnection = (connection: DesktopConnection): T[] =>
     connection.id === activeConnectionId
       ? activeProjects.filter(project => !elsewhere.has(project.id))
@@ -58,7 +62,7 @@ export function collectSidebarMenuProjects<T extends MenuProject>({
       .filter(project => {
         if (project.kind !== 'crew') return false
         const open = isOpenSidebarProject(project, activeConnectionId, selectedWorkProjectId)
-        return captureMode ? open : (open || (isSidebarMenuListed(project) && (includeListedElsewhere || !project.listed_in)))
+        return captureMode ? open : (open || (isSidebarMenuListed(project) && (includeListedElsewhere || (!project.listed_in && !inOnlineProject.has(project.id)))))
       }))
     .sort((a, b) =>
       a.name.localeCompare(b.name)

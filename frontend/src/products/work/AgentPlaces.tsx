@@ -7,14 +7,26 @@ import { closeWorkspaceChatTab } from '../../utils/closeWorkspaceChatTab'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { TID } from '../../testids'
 import { AGENT_START_OPTION_EVENT, type AgentStartOption } from './agentStartOption'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { ConnectSSHModal } from './ConnectSSHModal'
 import { FolderChoice } from './FolderChoice'
+import { lastOnlinePlace, listOnlinePlaceChoices, onlineHostServer, startAtOnlinePlace } from './onlinePlaces'
 import { PlaceCards, type PlaceCard } from './PlaceCards'
 import { createSSHChat, linkSSHMachineFolder, listSSHMachineChoices, sshConnectionUnavailableReason, type SSHMachineChoice } from './sshChatPlaces'
 import { createOnlineAgent, createOnlineProjectForMac, forgetOnlineProjects, teamChanged, teamFailure, useTeamTab, type TeamTarget } from './teamApi'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 
-type AgentPlace = PlaceCard & { machine?: SSHMachineChoice; onlineProject?: string }
+type AgentPlace = PlaceCard & { machine?: SSHMachineChoice; onlineProject?: string
+  /** Choosing it opens a chat of this project itself. */
+  own?: boolean
+  /** The person must choose its folder first. */
+  needsFolder?: boolean }
+
+function machinePlace(machine: SSHMachineChoice, away: string): AgentPlace {
+  const connected = useConnectedWorkStore.getState().connections.some(item => item.id === machine.connectionId && item.ssh_state === 'online')
+  const reason = (connected ? undefined : sshConnectionUnavailableReason(machine.connectionId)) || (machine.unreachable ? `${machine.machineName} can’t be reached right now.` : undefined)
+  return { id: `ssh:${machine.connectionId}`, kind: 'ssh', name: machine.machineName, line: reason || away, unavailable: Boolean(reason), machine, needsFolder: machine.linked.length === 0 }
+}
 
 /** Where a new agent of a project on this Mac may run: here, its Team's online projects, the machines it may use. */
 function useAgentPlaces(projectId: string) {
@@ -40,16 +52,38 @@ function useAgentPlaces(projectId: string) {
   const away = `Keeps going with ${labels.yourComputer} closed`
   const online = (teamState.view?.online_projects || []).filter(item => item.can_make_agents && item.project_id)
   const places: AgentPlace[] = !onThisMac ? [] : [
-    { id: 'mac', kind: 'mac', name: labels.ThisComputer, line: `While ${labels.yourComputer} is on` },
+    { id: 'mac', kind: 'mac', name: labels.ThisComputer, line: `While ${labels.yourComputer} is on`, own: true },
     ...online.map(item => ({ id: `online:${item.project_id}`, kind: 'online' as const, name: online.length > 1 ? `Online · ${item.name}` : 'Online', line: away, onlineProject: item.project_id })),
     ...(online.length === 0 && teamState.target?.connection ? [{ id: 'online:new', kind: 'online' as const, name: 'Online', line: away }] : []),
-    ...machines.map(machine => {
-      const connected = useConnectedWorkStore.getState().connections.some(item => item.id === machine.connectionId && item.ssh_state === 'online')
-      const reason = (connected ? undefined : sshConnectionUnavailableReason(machine.connectionId)) || (machine.unreachable ? `${machine.machineName} can’t be reached right now.` : undefined)
-      return { id: `ssh:${machine.connectionId}`, kind: 'ssh' as const, name: machine.machineName, line: reason || away, unavailable: Boolean(reason), machine }
-    }),
+    ...machines.map(machine => machinePlace(machine, away)),
   ]
-  return { places, target: teamState.target, server, setMachines }
+  return { places, target: teamState.target, server, readMachines: async () => { const items = await listSSHMachineChoices(projectId); setMachines(items); return items } }
+}
+
+/** The same for an online project in the Mac app (#6952): online, this Mac, the person's machines. */
+function useOnlineProjectPlaces(projectId: string) {
+  const onlinePlaces = useConnectedWorkStore(state => state.onlinePlaces)
+  const sshStates = useConnectedWorkStore(state => state.connections.filter(item => item.kind === 'ssh').map(item => `${item.id}:${item.ssh_state || ''}`).join(','))
+  // Which server it is on can be known a moment after the project opens, with the connection list.
+  useConnectedWorkStore(state => state.connections)
+  const connection = remoteProjectConnection(projectId)
+  const server = onlineHostServer(projectId)
+  const hosted = Boolean(server)
+  const [machines, setMachines] = useState<SSHMachineChoice[]>([])
+  useEffect(() => {
+    if (!hosted) { setMachines([]); return }
+    let cancelled = false
+    void listOnlinePlaceChoices(projectId).then(items => { if (!cancelled) setMachines(items) }).catch(() => { if (!cancelled) setMachines([]) })
+    return () => { cancelled = true }
+  }, [projectId, hosted, connection, sshStates, onlinePlaces])
+  const labels = desktopLabels()
+  const away = `Keeps going with ${labels.yourComputer} closed`
+  const places: AgentPlace[] = !hosted ? [] : [
+    { id: 'online', kind: 'online', name: 'Online', line: away, own: true },
+    { id: 'mac', kind: 'mac', name: labels.ThisComputer, line: `While ${labels.yourComputer} is on`, needsFolder: !lastOnlinePlace(projectId) },
+    ...machines.map(machine => machinePlace(machine, away)),
+  ]
+  return { places, server: server?.server, readMachines: async () => { const items = await listOnlinePlaceChoices(projectId); setMachines(items); return items } }
 }
 
 /** Starts an empty chat online or on a machine and returns its conversation key. */
@@ -98,26 +132,30 @@ export function replaceEmptyChat(emptyTabId: string, isReplacement: (tab: { tabI
 /**
  * Where a new agent runs, in its empty chat (#6841; owner, 10 Dec: "default to local mac, but then clearly show also we
  * can have it online or a machine"). New agent opens a chat on this Mac at once; another place starts an empty chat
- * there, which takes this one's place. Shown until the first message, for a project on this Mac.
+ * there, which takes this one's place. Shown until the first message, for a project on this Mac; in the Mac app also
+ * for an online project, whose new chats start online (owner, 10 Dec, #6952).
  */
 export function AgentPlaces({ tabId, projectId, projectName, current }: { tabId: string; projectId: string; projectName: string; current?: OnlineProjectRef }) {
-  const { places, target, server, setMachines } = useAgentPlaces(projectId)
+  const mac = useAgentPlaces(projectId)
+  const hosted = useOnlineProjectPlaces(projectId)
+  const onlineHost = hosted.places.length > 0
+  const { places, server, readMachines } = onlineHost ? hosted : mac
   const [picked, setPicked] = useState<string>()
   const [busy, setBusy] = useState<string>()
   const [adding, setAdding] = useState(false)
   if (places.length === 0) return null
-  const here = !current ? 'mac' : current.kind === 'ssh' ? `ssh:${current.connection}` : `online:${current.id}`
+  const here = current?.kind === 'ssh' ? `ssh:${current.connection}` : current?.kind === 'mac' || (!current && !onlineHost) ? 'mac' : current ? `online:${current.id}` : 'online'
   const chosen = picked ?? here
   const start = async (place: AgentPlace, folder?: string) => {
     if (busy) return
     setPicked(undefined)
     setBusy(place.id)
     try {
-      if (place.kind === 'mac') {
+      if (place.own) {
         await new Promise<void>(done => window.dispatchEvent(new CustomEvent<AgentStartOption>(AGENT_START_OPTION_EVENT, { detail: { projectId, tabId, option: 'mac', done } })))
         return
       }
-      const key = await startElsewhere(projectId, projectName, target, place, folder)
+      const key = onlineHost ? await startAtOnlinePlace(projectId, projectName, place.machine, folder) : await startElsewhere(projectId, projectName, mac.target, place, folder)
       replaceEmptyChat(tabId, tab => tab.key === key)
       window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId, key } }))
     } catch (cause) {
@@ -131,27 +169,28 @@ export function AgentPlaces({ tabId, projectId, projectName, current }: { tabId:
     if (!place || place.unavailable) return
     if (id === here) { setPicked(undefined); return }
     // Making an online project, or choosing a machine's folder, takes one more click.
-    if (id === 'online:new' || (place.machine && place.machine.linked.length === 0)) { setPicked(id); return }
+    if (id === 'online:new' || place.needsFolder) { setPicked(id); return }
     void start(place)
   }
   const machineAdded = async (machine: { id: string; name: string }) => {
     setAdding(false)
     try {
       await useConnectedWorkStore.getState().refresh(true)
-      const machines = await listSSHMachineChoices(projectId)
-      setMachines(machines)
+      const machines = await readMachines()
       if (machines.some(item => item.connectionId === machine.id)) setPicked(`ssh:${machine.id}`)
       else useChatStore.getState().addToast(`${machine.name} uses another company’s server, so it can’t run ${projectName} chats.`, 'error')
     } catch (cause) { useChatStore.getState().addToast(teamFailure(cause).message, 'error') }
   }
   const at = places.find(item => item.id === chosen)
-  const folder = at?.machine && chosen === here ? current?.folder ?? null : null
+  const hasFolder = Boolean(at?.machine || (onlineHost && at?.kind === 'mac'))
+  const folder = chosen !== here ? null : current?.folder ?? (at?.kind === 'mac' ? 'new' : null)
   return <div className="w-full max-w-xl" data-testid={TID.AGENT_PLACES}>
     <p className="mb-1.5 text-xs text-muted-foreground">Runs on</p>
     <PlaceCards places={places} value={chosen} busy={busy} onPick={pick} />
     <div className="mt-2 flex min-h-7 flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      {at?.machine && !busy && <><span>Folder on {at.name}</span>
-        <FolderChoice key={at.id} value={folder} onChange={next => { void start(at, next) }} connection={at.machine.connectionId} machineName={at.name} newFolderName={projectName} newFolderLine={`named “${projectName}”`} /></>}
+      {at && hasFolder && !busy && <><span>Folder on {at.machine ? at.name : desktopLabels().thisComputer}</span>
+        <FolderChoice key={at.id} value={folder} onChange={next => { void start(at, next) }} connection={at.machine?.connectionId} machineName={at.machine && at.name} newFolderName={projectName} newFolderLine={`named “${projectName}”`} />
+        {onlineHost && <span>Only you see this agent</span>}</>}
       {chosen === 'online:new' && at && !busy && <><span>Makes “{projectName} online” on the server.</span>
         <button type="button" onClick={() => void start(at)} className="rounded-md bg-primary px-2.5 py-1 text-primary-foreground hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Start online</button></>}
       <button type="button" onClick={() => setAdding(true)} className="ml-auto rounded text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">+ Add a machine</button>

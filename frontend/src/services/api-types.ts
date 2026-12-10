@@ -264,14 +264,15 @@ export interface AgentProfileEffectiveChatModel extends AgentProfileChatModel {
   error?: string
 }
 
-/** A remote project an agent tab runs in (online server or SSH machine): its ID, name, connection, and kind (#4121, #6730). */
+/** Another project an agent tab runs in (online server, SSH machine, or this Mac for an online project's agent): its ID,
+ * name, connection (none on this Mac), and kind (#4121, #6730, #6952). */
 export type OnlineProjectRef = {
   id: string
   name: string
   connection: string
-  kind?: 'online' | 'ssh'
+  kind?: 'online' | 'ssh' | 'mac'
   machineName?: string
-  /** Where its files are on the SSH machine, when known. */
+  /** Where its files are on this Mac or the SSH machine, when known. */
   folder?: string
 }
 

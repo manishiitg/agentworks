@@ -63,8 +63,16 @@ export function setServerProjectList(connectionId: string, ids: readonly string[
   for (const id of ids) if (!serverListed.has(id)) serverListed.set(id, connectionId)
 }
 
+// This Mac's projects whose chats list in an online project (#6952): that project is the one open, so its own requests go
+// to its server, but a request about one of these chats is answered here.
+const placeProjects = new Set<string>()
+export function setPlaceProjects(ids: readonly string[]) {
+  placeProjects.clear()
+  for (const id of ids) placeProjects.add(id)
+}
+
 export function remoteProjectConnection(projectId?: string | null): string | undefined {
-  if (!projectId || windowListed.has(projectId)) return undefined
+  if (!projectId || windowListed.has(projectId) || placeProjects.has(projectId)) return undefined
   return projects.get(projectId) ?? serverListed.get(projectId)
 }
 
@@ -140,17 +148,22 @@ export function remoteRequestConnection(request: { url?: string; params?: unknow
   if (namedProject) {
     // This window's own project stays here even while a teammate's server agent is its open chat (the left menu's
     // group change for a Mac project went to the Team server and was refused).
-    if (windowListed.has(namedProject)) return undefined
+    if (windowListed.has(namedProject) || placeProjects.has(namedProject)) return undefined
     const own = remoteProjectConnection(namedProject)
     if (own) return own
     // A server project restored before it was registered still follows its own chat, never another project's.
     const chat = read('session_id') || (typeof headers['X-Session-ID'] === 'string' ? headers['X-Session-ID'] : undefined)
     return chat && (chat.includes(namedProject) || sessionProject(chat) === namedProject) ? remoteSessionConnection(chat) : undefined
   }
+  const chat = read('session_id')
+  const openChat = typeof headers['X-Session-ID'] === 'string' && CHAT_REQUEST_PATH.test(path) ? headers['X-Session-ID'] : undefined
+  const from = chat || (conversation ? undefined : openChat)
+  const chatProject = chat ? sessionProject(chat) : conversation ? conversation.split(':')[0] : openChat ? sessionProject(openChat) : undefined
+  if (chatProject && placeProjects.has(chatProject) && !conversation?.includes(':team:') && !sessions.has(from || '')) return undefined
   // Every request carries the open chat's X-Session-ID, so it routes only a chat request (send, stop, steer, the chat's
   // own reads): a list such as this Mac's projects must never follow an open server chat to its server.
-  return remoteSessionConnection(read('session_id'))
-    || (typeof headers['X-Session-ID'] === 'string' && CHAT_REQUEST_PATH.test(path) ? remoteSessionConnection(headers['X-Session-ID']) : undefined)
+  return remoteSessionConnection(chat)
+    || remoteSessionConnection(openChat)
     || (conversation ? remoteProjectConnection(conversation.split(':')[0]) : undefined)
     || (workspace?.startsWith('work:') ? remoteProjectConnection(workspace.slice(5)) : undefined)
     || (document ? folderConnection(decoded(document)) : undefined)

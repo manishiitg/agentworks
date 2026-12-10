@@ -7,6 +7,7 @@ import { AddPreviewTabDialog } from '../../products/work/SidebarToolTabCanvas'
 import { markSidebarInteraction, revealSidebarTarget, sidebarProjectShortcuts } from '../../utils/sidebarProjectOrder'
 import { teamSideChats } from '../../products/work/teamApi'
 import { queueTeammateAgent } from '../../products/work/openTeammateAgent'
+import { onlinePlaceSideChats } from '../../products/work/onlinePlaces'
 import { matchesWorkConversation, workConversationAgent } from '../../utils/workConversationKey'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { agentApi, getAuthToken, getDesktopApiBaseUrl, getLocalApiBaseUrl } from '../../services/api'
@@ -172,6 +173,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     activeProjects: projects,
     connections,
     inventory,
+    onlinePlaces: current ? state.onlinePlaces : [],
     selectedWorkProjectId,
     captureMode,
     includeListedElsewhere: Boolean(directory),
@@ -709,6 +711,8 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
           }
           result = await response.json()
         }
+        // An online project's agents on this Mac and the person's machines are in the same list (#6952).
+        if (!current) result = [...(Array.isArray(result) ? result : []), ...await onlinePlaceSideChats('work', projectId)]
         // A failed Team read leaves the person's own agents listed (owner, 11 Nov: a Team failure hid them all), and
         // keeps the teammates' agents last read, so they do not drop out and come back (owner, 20 Nov).
         const teammates = await teamSideChats('work', projectId, connectionId).catch(() => undefined)
@@ -736,6 +740,12 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     if (chat.can_write === false && connectionId === getRawActiveWorkspaceId()) {
       queueTeammateAgent({ projectId, key: chat.conversation_key, owner: chat.tab_owner_id })
       openAppProduct({ surface: 'work', id: projectId })
+      window.dispatchEvent(new Event('close-app-sidebar'))
+      return
+    }
+    if (chat.online_project && connectionId !== getRawActiveWorkspaceId()) {
+      queueTeammateAgent({ projectId, key: chat.conversation_key })
+      openProjectInPlace(connectionId, { surface: 'work', id: projectId }, 'left_menu_chat')
       window.dispatchEvent(new Event('close-app-sidebar'))
       return
     }
@@ -782,8 +792,8 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     sidebarHidden,
     sidebarOrder,
     lastMessageAt: chat.last_message_at,
-    place: chat.machine_name ? 'ssh' : chat.online_project ? 'server' : chat.chat_location === 'mac' ? 'mac' : undefined,
-    placeLabel: chat.machine_name,
+    place: chat.machine_name || chat.online_project?.kind === 'ssh' ? 'ssh' : chat.online_project?.kind === 'mac' ? 'laptop' : chat.online_project ? 'server' : chat.chat_location === 'mac' ? 'mac' : undefined,
+    placeLabel: chat.machine_name || chat.online_project?.machineName,
     ownerId: chat.can_write === false ? (chat.tab_owner_id || 'teammate') : undefined,
     owner: chat.can_write === false ? (chat.tab_owner_name || 'Teammate') : undefined,
     sessionId: chat.session_id,

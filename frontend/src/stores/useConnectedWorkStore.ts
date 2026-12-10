@@ -2,12 +2,12 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import { useSidebarExpansionStore } from './useSidebarExpansionStore'
 import { connectionDisplayName } from '../utils/connectedWorkPresentation'
-import { desktopRequest, type DesktopConnection, type DesktopInventory } from '../services/desktopConnections'
+import { desktopRequest, postOnlinePlace, type DesktopConnection, type DesktopInventory, type OnlinePlace } from '../services/desktopConnections'
 import { agentApi, connectionApiBase, getAuthToken } from '../services/api'
 import type { ActiveSessionInfo, HeaderSummaryResponse } from '../services/api-types'
 import { connectionLiveFeed, liveFeed } from '../services/liveFeed'
 import { captureChatIdentity, isChatIdentityCurrent } from '../utils/chatIdentity'
-import { setServerProjectList } from '../utils/remoteSessions'
+import { setPlaceProjects, setServerProjectList } from '../utils/remoteSessions'
 import { getRawActiveWorkspaceId, useWorkspaceConnectionStore } from './useWorkspaceConnectionStore'
 
 export const localConnection: DesktopConnection = { id: 'local', name: 'Local', server: '' }
@@ -52,6 +52,8 @@ async function readActivity(id: string, identity: number, set: ConnectedWorkSet)
 export const useConnectedWorkStore = create<{
   identity: number
   connections: DesktopConnection[]
+  /** Where this person's agents of online projects also run: this Mac and their machines (#6952). */
+  onlinePlaces: OnlinePlace[]
   inventory: Record<string, DesktopInventory>
   activity: Record<string, LocationActivity>
   loaded: boolean
@@ -63,14 +65,14 @@ export const useConnectedWorkStore = create<{
   /** One network's agents changed: read its activity again, ignoring the shared freshness window. */
   refreshConnectionActivity: (id: string) => Promise<void>
 }>(set => ({
-  identity: captureChatIdentity(), connections: [localConnection], inventory: {}, activity: {}, loaded: false, error: '',
+  identity: captureChatIdentity(), connections: [localConnection], onlinePlaces: [], inventory: {}, activity: {}, loaded: false, error: '',
   refresh: async (force = false) => {
     if (!hasDesktopConnections()) return
     const identity = captureChatIdentity()
     if (ownerIdentity !== identity) {
       ownerIdentity = identity
       directoryPending = undefined; activityPending = undefined; directoryAt = 0; activityAt = 0
-      set({ identity, connections: [localConnection], inventory: {}, activity: {}, loaded: false, error: '' })
+      set({ identity, connections: [localConnection], onlinePlaces: [], inventory: {}, activity: {}, loaded: false, error: '' })
     }
     // A forced refresh (a machine was just added or removed) must not reuse a read that started before the change.
     if (directoryPending && !force) return directoryPending
@@ -79,8 +81,9 @@ export const useConnectedWorkStore = create<{
     directoryAt = Date.now()
     const pending = (async () => {
       try {
-        const data = await desktopRequest<{ connections: DesktopConnection[] }>()
+        const data = await desktopRequest<{ connections: DesktopConnection[]; online_places?: OnlinePlace[] | null }>()
         if (!isChatIdentityCurrent(identity)) return
+        setOnlinePlaces(data.online_places)
         const connections = [localConnection, ...data.connections.map(connection => ({ ...connection, name: useSidebarExpansionStore.getState().connectionNames[connection.id] || connectionDisplayName(connection) }))]
         const ids = new Set(connections.map(connection => connection.id))
         set(state => ({ connections, loaded: true, error: '',
@@ -131,6 +134,18 @@ export const useConnectedWorkStore = create<{
     await readActivity(id, identity, set)
   },
 }))
+
+function setOnlinePlaces(places?: OnlinePlace[] | null) {
+  setPlaceProjects((places || []).filter(place => place.kind === 'mac').map(place => place.place_project))
+  useConnectedWorkStore.setState({ onlinePlaces: places || [] })
+}
+
+/** Remembers where a new agent of an online project runs (#6952); every screen knows it from then on. */
+export async function saveOnlinePlace(connectionId: string, place: OnlinePlace): Promise<void> {
+  const identity = captureChatIdentity()
+  const saved = await postOnlinePlace(connectionId, place)
+  if (isChatIdentityCurrent(identity)) setOnlinePlaces(saved.online_places)
+}
 
 // Every screen that shows other networks (menu, activity panel, Home) shares one set of readers. Each network's own
 // live stream says when its agents change (owner, 20 Nov, #3383: status on every network shows at once, not after a

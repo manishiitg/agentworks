@@ -96,6 +96,7 @@ import { ChatEmptyState, startInChat, useChatShareLines } from './ChatEmptyState
 import { changeChatContext, chatSendMessageEvent } from './ChatContextItems'
 import { ProjectWelcome, useProjectWelcome } from './ProjectWelcome'
 import { onMacRemoteControl, onlineAgentSideChats, teamSideChats } from './teamApi'
+import { keepOnlinePlaceChat, onlinePlaceSideChats } from './onlinePlaces'
 import { sshAgentSideChats, sshConnectionUnavailableReason } from './sshChatPlaces'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 import { reportClientEvent } from '../../services/clientEvents'
@@ -959,11 +960,12 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
         // website (they are read from the server; only their owner types).
         // The person's own agents in online projects the Team uses are real tabs here too, running on the server (#4121);
         // they open from the right side (Team panel, Team › Always-on agents), not the left menu (owner, 9 Dec).
-        const [rows, teammates, online, sshChats] = await Promise.all([
+        const [rows, teammates, online, sshChats, placeChats] = await Promise.all([
           listProjectSideChats(profileId, projectId, true, force),
           teamSideChats(profileId, projectId).catch(() => undefined),
           onlineAgentSideChats(profileId, projectId).catch(() => undefined),
           sshAgentSideChats(profileId, projectId).catch(() => undefined),
+          onlinePlaceSideChats(profileId, projectId).catch(() => []),
         ])
         if (cancelled || !isChatIdentityCurrent(identity)) return
         ensureCurrentWorkAgentCaches()
@@ -975,6 +977,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
           ...(teammates ?? lastTeammateAgents.get(scopeKey) ?? []),
           ...(online ?? lastOnlineAgents.get(scopeKey) ?? []),
           ...(sshChats ?? lastSSHAgents.get(scopeKey) ?? []),
+          ...placeChats,
         )
         if (cancelled || !isChatIdentityCurrent(identity)) return
         // Main is one of the server's agent rows, listed like every other (PLAT-746-885): a browser tab whose
@@ -1223,10 +1226,11 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       if (tab) state.setTabMetadata(tab.tabId, { agentProfileTabPinned: saved.pinned })
     }} />
     {importLocalChat && <LocalChatPicker key={projectId} projectId={projectId} otherOnly={localImportProject !== projectId} onClose={() => setImportLocalChat(false)} onImported={openImportedChat} />}
-    {importPlace && <LocalChatPicker key={importPlace.place.id} projectId={importPlace.place.id} connection={importPlace.place.connection || undefined} machineLabel={importPlace.place.machineName || importPlace.place.name} otherOnly={importPlace.otherOnly}
+    {importPlace && <LocalChatPicker key={importPlace.place.id} projectId={importPlace.place.id} connection={importPlace.place.connection || undefined} machineLabel={importPlace.place.kind === 'mac' ? undefined : importPlace.place.machineName || importPlace.place.name} otherOnly={importPlace.otherOnly}
       onClose={() => setImportPlace(null)} onImported={async chat => {
         // The machine's own list gives the tab its place; it opens as New agent there does.
         if (importPlace.place.connection) registerRemoteSession(chat.session_id, importPlace.place.connection)
+        await keepOnlinePlaceChat(projectId, importPlace.place.id, chat.conversation_key)
         window.dispatchEvent(new CustomEvent('agentworks:open-team-agent', { detail: { projectId, key: chat.conversation_key } }))
       }} />}
     {discoverSkills && <DiscoverSkillsDialog key={projectSession.workspacePath} workspacePath={projectSession.workspacePath} close={() => setDiscoverSkills(false)} />}
@@ -1715,7 +1719,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   // the like follow the chat's place.
   const connectionsTarget = useWorkspaceViewTargetStore(state => state.workspaceViewTarget?.view === 'mcp' ? state.workspaceViewTarget.target : undefined)
   const mainProjectPage = Boolean(activeOnlineProject) && workspaceView === 'mcp' && isMainProjectPage(connectionsTarget, selected?.id)
-  const activePlaceKind: 'mac' | 'online' | 'ssh' = activeOnlineProject ? (activeOnlineProject.kind === 'ssh' ? 'ssh' : 'online') : 'mac'
+  const activePlaceKind: 'mac' | 'online' | 'ssh' = activeOnlineProject ? activeOnlineProject.kind ?? 'online' : 'mac'
   const activeSSHConnection = useConnectedWorkStore(state =>
     activeOnlineProject?.kind === 'ssh' ? state.connections.find(item => item.id === activeOnlineProject.connection && item.kind === 'ssh') : undefined,
   )
@@ -1736,7 +1740,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   useEffect(() => {
     if (!activeOnlineProject) return
     let cancelled = false
-    const place = activeOnlineProject.kind === 'ssh' ? 'ssh' : 'online'
+    const place = activeOnlineProject.kind ?? 'online'
     if (activeOnlineProject.connection) registerRemoteProject(activeOnlineProject.id, activeOnlineProject.connection)
     setRemotePaneErrors(current => {
       if (!(activeOnlineKey in current)) return current

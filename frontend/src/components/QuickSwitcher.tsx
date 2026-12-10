@@ -620,6 +620,7 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
       activeProjects: activeSidebarProjects,
       connections: effectiveConnections,
       inventory: remoteInventory,
+      onlinePlaces: currentConnected ? connectedWork.onlinePlaces : [],
       selectedWorkProjectId,
       captureMode: isCaptureMode(),
     }).map(project => {
