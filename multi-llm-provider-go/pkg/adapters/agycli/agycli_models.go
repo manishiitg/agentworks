@@ -48,7 +48,7 @@ var knownAgyCLIModels = []knownAgyModel{
 var agyReasoningEffortLevels = []string{"low", "medium", "high", "xhigh"}
 
 // agyEffortSuffix is the effort tier agy bakes into a model slug.
-var agyEffortSuffix = regexp.MustCompile(`-(minimal|low|medium|high|xhigh)$`)
+var agyEffortSuffix = regexp.MustCompile(`-(minimal|low|medium|high|xhigh|max)$`)
 
 // agyPricedBase names the API model an agy slug runs, for its price. The
 // account's own list (`agy models`) offers more slugs than the catalog above,
@@ -66,16 +66,16 @@ func agyPricedBase(modelID string) string {
 	return base
 }
 
-func agyModelPrice(base string) (input, out, cached float64) {
+func agyModelBaseMetadata(base string) (input, out, cached float64, contextWindow int) {
 	if price, err := vertex.GetVertexGeminiModelMetadata(base); err == nil {
-		return price.InputCostPer1MTokens, price.OutputCostPer1MTokens, price.CachedInputCostPer1MTokens
+		return price.InputCostPer1MTokens, price.OutputCostPer1MTokens, price.CachedInputCostPer1MTokens, price.ContextWindow
 	}
 	if strings.HasPrefix(base, "claude-") {
 		if price, err := anthropic.GetAnthropicModelMetadata(base); err == nil {
-			return price.InputCostPer1MTokens, price.OutputCostPer1MTokens, price.CachedInputCostPer1MTokens
+			return price.InputCostPer1MTokens, price.OutputCostPer1MTokens, price.CachedInputCostPer1MTokens, price.ContextWindow
 		}
 	}
-	return 0, 0, 0
+	return 0, 0, 0, 0
 }
 
 // GetAgyModelMetadata returns catalog metadata for an agy slug, priced by the
@@ -92,12 +92,13 @@ func GetAgyModelMetadata(modelID string) (*llmtypes.ModelMetadata, error) {
 			break
 		}
 	}
-	input, out, cached := agyModelPrice(base)
+	input, out, cached, contextWindow := agyModelBaseMetadata(base)
 	return &llmtypes.ModelMetadata{
 		Provider:                   "agy-cli",
 		ModelID:                    modelID,
 		ModelName:                  name,
 		ModelSelectionMode:         "dynamic",
+		ContextWindow:              contextWindow,
 		SupportsToolCalls:          true,
 		SupportsReasoningEffort:    true,
 		ReasoningEffortLevels:      append([]string(nil), agyReasoningEffortLevels...),

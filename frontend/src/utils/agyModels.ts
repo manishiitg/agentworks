@@ -2,8 +2,8 @@
  * Antigravity puts the effort in the model id ("gemini-4-neon-high" is Gemini 4 Neon at high effort, its name
  * "Gemini 4 Neon (High)"). The composer shows it like Claude: the model in one chip, its effort in another.
  */
-const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
-const AGY_EFFORT_LABEL: Record<string, string> = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max' }
+const AGY_EFFORTS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+const AGY_EFFORT_LABEL: Record<string, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max' }
 const AGY_EFFORT_SUFFIX = new RegExp(`-(${AGY_EFFORTS.join('|')})$`)
 
 export type AgyModelChoice = { id: string; label: string }
@@ -14,9 +14,9 @@ export function agyModelParts(modelId: string): { base: string; effort: string }
   return match ? { base: modelId.slice(0, -match[0].length), effort: match[1] } : { base: modelId, effort: '' }
 }
 
-/** "Gemini 4 Neon" from the listed name ("Gemini 4 Neon (High)") or, before the list loads, from the id. */
+/** "Gemini 4 Neon" from the listed name ("Gemini 4 Neon (High)" or "Gemini 4 Neon (XHigh)") or, before the list loads, from the id. */
 export function agyModelName(modelId: string, listedName?: string): string {
-  const name = (listedName || '').replace(/\s*\((?:Low|Medium|High|Extra High|Max)\)\s*$/i, '').trim()
+  const name = (listedName || '').replace(/\s*\((?:Minimal|Low|Medium|High|XHigh|Extra High|Max)\)\s*$/i, '').trim()
   if (name && name !== modelId) return name
   const { base } = agyModelParts(modelId)
   return base.split('-').filter(Boolean).map(word => /^[a-z]/.test(word) ? word.charAt(0).toUpperCase() + word.slice(1) : word).join(' ')
