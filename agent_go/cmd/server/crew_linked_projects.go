@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
@@ -699,10 +700,15 @@ func linkedProjectAgentSummary(ctx context.Context, api *StreamingAPI, claims *U
 }
 
 func buildLinkedProjectsResponse(ctx context.Context, api *StreamingAPI, userID, projectID, sourceWorkspace string, canEdit bool) (crewLinkedProjectsResponse, error) {
+	resp, _, err := buildLinkedProjectsResponseWithStats(ctx, api, userID, projectID, sourceWorkspace, canEdit)
+	return resp, err
+}
+
+func buildLinkedProjectsResponseWithStats(ctx context.Context, api *StreamingAPI, userID, projectID, sourceWorkspace string, canEdit bool) (crewLinkedProjectsResponse, int, error) {
 	sourceCanonical := canonicalCrewWorkspaceRoot(sourceWorkspace)
 	savedConfigs, err := readSavedLinkedProjectConfigs(ctx, sourceWorkspace)
 	if err != nil {
-		return crewLinkedProjectsResponse{}, err
+		return crewLinkedProjectsResponse{}, 0, err
 	}
 	savedByRoot := make(map[string]savedLinkedProjectConfig, len(savedConfigs))
 	for _, cfg := range savedConfigs {
@@ -710,7 +716,7 @@ func buildLinkedProjectsResponse(ctx context.Context, api *StreamingAPI, userID,
 	}
 	crews, err := listAccessibleCrewProjects(ctx, userID, "")
 	if err != nil {
-		return crewLinkedProjectsResponse{}, err
+		return crewLinkedProjectsResponse{}, 0, err
 	}
 	claims := GetUserFromContext(ctx)
 	if claims == nil && userID != "" {
@@ -747,7 +753,7 @@ func buildLinkedProjectsResponse(ctx context.Context, api *StreamingAPI, userID,
 			available = append(available, item)
 		}
 	}
-	linked, available = appendLinkedMachineProjects(ctx, userID, sourceWorkspace, linked, available)
+	linked, available, sshCalls := appendLinkedMachineProjectsWithStats(ctx, userID, sourceWorkspace, linked, available)
 	resp := crewLinkedProjectsResponse{
 		ProjectID:         projectID,
 		ProjectName:       readProjectDisplayName(ctx, sourceWorkspace, projectID),
@@ -755,6 +761,45 @@ func buildLinkedProjectsResponse(ctx context.Context, api *StreamingAPI, userID,
 		CanEdit:           canEdit,
 		LinkedProjects:    linked,
 		AvailableProjects: available,
+	}
+	if IsLocalMode() {
+		resp.DeviceID = desktopMachineID()
+		resp.MachineName = desktopMachineDisplayName()
+	}
+	return resp, sshCalls, nil
+}
+
+// buildSavedLinkedProjectsResponse returns only this project's saved local and
+// machine links from disk without scanning all accessible projects, calling
+// listAgentDirectory, or making live SSH fan-out calls (#6834).
+func buildSavedLinkedProjectsResponse(ctx context.Context, userID, projectID, sourceWorkspace string, canEdit bool) (crewLinkedProjectsResponse, error) {
+	savedConfigs, err := readSavedLinkedProjectConfigs(ctx, sourceWorkspace)
+	if err != nil {
+		return crewLinkedProjectsResponse{}, err
+	}
+	linked := make([]crewLinkedProjectItem, 0, len(savedConfigs))
+	for _, cfg := range savedConfigs {
+		targetID := crewProjectIDOfRoot(cfg.Root)
+		item := crewLinkedProjectItem{
+			ID:            targetID,
+			Name:          readProjectDisplayName(ctx, cfg.Root, firstNonEmptyTrimmed(targetID, filepath.Base(cfg.Root))),
+			WorkspacePath: cfg.Root,
+			AgentMode:     "all",
+		}
+		if len(cfg.Agents) > 0 {
+			item.AgentMode = "specific"
+			item.SelectedAgents = cfg.Agents
+		}
+		linked = append(linked, item)
+	}
+	linked = appendSavedLinkedMachineProjects(ctx, userID, sourceWorkspace, linked)
+	resp := crewLinkedProjectsResponse{
+		ProjectID:         projectID,
+		ProjectName:       readProjectDisplayName(ctx, sourceWorkspace, projectID),
+		WorkspacePath:     sourceWorkspace,
+		CanEdit:           canEdit,
+		LinkedProjects:    linked,
+		AvailableProjects: []crewLinkedProjectItem{},
 	}
 	if IsLocalMode() {
 		resp.DeviceID = desktopMachineID()
@@ -779,13 +824,35 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 
 	switch r.Method {
 	case http.MethodGet:
-		resp, err := buildLinkedProjectsResponse(r.Context(), api, claims.UserID, project, workspace, binding.OwnedByCaller)
+		started := time.Now()
+		wantSSHMachines := binding.OwnedByCaller && r.URL.Query().Get("ssh_machines") == "1"
+		savedOnly := r.URL.Query().Get("saved_only") == "1" && !wantSSHMachines
+		var (
+			resp     crewLinkedProjectsResponse
+			sshCalls int
+			err      error
+		)
+		if savedOnly {
+			resp, err = buildSavedLinkedProjectsResponse(r.Context(), claims.UserID, project, workspace, binding.OwnedByCaller)
+		} else {
+			resp, sshCalls, err = buildLinkedProjectsResponseWithStats(r.Context(), api, claims.UserID, project, workspace, binding.OwnedByCaller)
+		}
 		if err != nil {
 			externalError(w, http.StatusInternalServerError, "read_failed", "Could not load linked projects.")
 			return
 		}
-		if binding.OwnedByCaller && r.URL.Query().Get("ssh_machines") == "1" {
+		if wantSSHMachines {
 			resp.SSHMachines = crewSSHMachinesFor(r.Context(), claims.UserID, project, workspace)
+		}
+		elapsedMS := time.Since(started).Milliseconds()
+		if savedOnly {
+			if elapsedMS >= 50 {
+				log.Printf("[CREW_LINK] event=list mode=saved_only project=%s linked=%d ssh_calls=0 ms=%d", project, len(resp.LinkedProjects), elapsedMS)
+			} else {
+				logOnChange("crew_link_list_saved:"+project, "[CREW_LINK] event=list mode=saved_only project=%s linked=%d ssh_calls=0 ms=%d", project, len(resp.LinkedProjects), elapsedMS)
+			}
+		} else {
+			log.Printf("[CREW_LINK] event=list mode=full project=%s linked=%d available=%d ssh_calls=%d ms=%d", project, len(resp.LinkedProjects), len(resp.AvailableProjects), sshCalls, elapsedMS)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)

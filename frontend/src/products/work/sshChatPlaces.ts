@@ -69,7 +69,7 @@ async function readSSHPlaces(projectId: string, workspace: string, withMachines 
   if (sshById.size === 0 && !remoteControl) return { sshById }
   const { data } = await api.get<CrewLinkedProjectsResponse>(
     `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
-    { skipSessionContext: true, ...(withMachines ? { params: { ssh_machines: 1 } } : {}) },
+    { skipSessionContext: true, params: withMachines ? { ssh_machines: 1 } : { saved_only: 1 } },
   )
   if (remoteControl) {
     for (const item of data.linked_projects || []) {

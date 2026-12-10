@@ -674,7 +674,80 @@ func summarizeRemoteMachineAgents(rows []map[string]interface{}, side, scopeID, 
 	return count, names
 }
 
+// appendSavedLinkedMachineProjects builds linked machine entries purely from
+// saved manifest state on disk without live SSH/network fan-out. Used by
+// GET /api/crews/{project}/linked-projects?saved_only=1 (#6834).
+func appendSavedLinkedMachineProjects(ctx context.Context, userID, sourceWorkspace string, linked []crewLinkedProjectItem) []crewLinkedProjectItem {
+	saved, err := readSavedLinkedMachineProjects(ctx, sourceWorkspace)
+	if err != nil {
+		log.Printf("[CREW_LINK] event=read_machine_links_failed source=%s err=%q", canonicalCrewWorkspaceRoot(sourceWorkspace), err.Error())
+		return linked
+	}
+	if len(saved) == 0 {
+		return linked
+	}
+	for _, m := range saved {
+		switch m.Side {
+		case linkedMachineSideSSH:
+			if !IsLocalMode() {
+				continue
+			}
+			machineName := firstNonEmptyTrimmed(m.MachineName, "SSH machine")
+			if c, cErr := desktopConnectionFor(userID, m.ConnectionID); cErr == nil && c.Kind == desktopConnectionKindSSH {
+				machineName = sshConnectionDisplayName(c)
+			}
+			item := crewLinkedProjectItem{
+				ID:                  m.ProjectID,
+				Name:                firstNonEmptyTrimmed(m.ProjectName, m.ProjectID),
+				WorkspacePath:       m.targetRef(),
+				Owner:               machineName,
+				Access:              "owner",
+				ConnectionID:        m.ConnectionID,
+				MachineName:         machineName,
+				RemoteWorkspacePath: m.Workspace,
+				Folder:              m.Folder,
+				TeamTabPrefix:       crewMachineTabPrefix(m.ConnectionID, m.ProjectID),
+				CanLinkBack:         true,
+				LinkedBack:          m.LinkedBack,
+				AgentMode:           "all",
+			}
+			if len(m.Agents) > 0 {
+				item.AgentMode = "specific"
+				item.SelectedAgents = m.Agents
+			}
+			linked = append(linked, item)
+		case linkedMachineSideDevice:
+			machineName := firstNonEmptyTrimmed(m.MachineName, "Mac")
+			item := crewLinkedProjectItem{
+				ID:                  m.ProjectID,
+				Name:                firstNonEmptyTrimmed(m.ProjectName, m.ProjectID),
+				WorkspacePath:       m.targetRef(),
+				Owner:               machineName,
+				Access:              "owner",
+				DeviceID:            m.DeviceID,
+				MachineName:         machineName,
+				RemoteWorkspacePath: m.Workspace,
+				Folder:              m.Folder,
+				CanLinkBack:         true,
+				LinkedBack:          m.LinkedBack,
+				AgentMode:           "all",
+			}
+			if len(m.Agents) > 0 {
+				item.AgentMode = "specific"
+				item.SelectedAgents = m.Agents
+			}
+			linked = append(linked, item)
+		}
+	}
+	return linked
+}
+
 func appendLinkedMachineProjects(ctx context.Context, userID, sourceWorkspace string, linked, available []crewLinkedProjectItem) ([]crewLinkedProjectItem, []crewLinkedProjectItem) {
+	l, a, _ := appendLinkedMachineProjectsWithStats(ctx, userID, sourceWorkspace, linked, available)
+	return l, a
+}
+
+func appendLinkedMachineProjectsWithStats(ctx context.Context, userID, sourceWorkspace string, linked, available []crewLinkedProjectItem) ([]crewLinkedProjectItem, []crewLinkedProjectItem, int) {
 	saved, err := readSavedLinkedMachineProjects(ctx, sourceWorkspace)
 	if err != nil {
 		log.Printf("[CREW_LINK] event=read_machine_links_failed source=%s err=%q", canonicalCrewWorkspaceRoot(sourceWorkspace), err.Error())
@@ -689,6 +762,7 @@ func appendLinkedMachineProjects(ctx context.Context, userID, sourceWorkspace st
 			savedDevice = append(savedDevice, m)
 		}
 	}
+	sshCalls := 0
 
 	// 1. On desktop/Mac: list projects from connected SSH machines.
 	if IsLocalMode() {
@@ -701,6 +775,7 @@ func appendLinkedMachineProjects(ctx context.Context, userID, sourceWorkspace st
 				}
 			}
 		}
+		sshCalls = len(sshConns)
 		type sshFetchResult struct {
 			conn     desktopConnection
 			projects []sshRemoteCrewProject
@@ -826,7 +901,7 @@ func appendLinkedMachineProjects(ctx context.Context, userID, sourceWorkspace st
 		}
 	}
 
-	return linked, available
+	return linked, available, sshCalls
 }
 
 // crewSSHMachine is one of the owner's SSH machines, as a place for a project's new agent.
