@@ -2888,9 +2888,9 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
               ...(currentTab.metadata.agentProfileId === 'knowledgebase' && knowledgebaseFolderPath ? { knowledgebase_folder_path: knowledgebaseFolderPath } : {}),
             },
             tabSessionId,
-            { identity, submissionId: receipt.id, submittedAtClientTime, continuation: hasLocalSessionEvents || Boolean(pendingRestoredConversationPath) || currentTab.metadata?.isRestored === true, queuedDelivery: options?.queuedDelivery },
+            { identity, submissionId: receipt.id, submittedAtClientTime, continuation: hasLocalSessionEvents || Boolean(pendingRestoredConversationPath) || currentTab.metadata?.isRestored === true, queuedDelivery: options?.queuedDelivery, dictated: options?.dictated },
           )
-        : await agentApi.startQuery(requestPayload, tabSessionId, { identity, submissionId: receipt.id, submittedAtClientTime, queuedDelivery: options?.queuedDelivery })
+        : await agentApi.startQuery(requestPayload, tabSessionId, { identity, submissionId: receipt.id, submittedAtClientTime, queuedDelivery: options?.queuedDelivery, dictated: options?.dictated })
       recordChatSubmissionTelemetry('api_acknowledged', response.session_id || tabSessionId, receipt.id, {
         tabId: currentTab.tabId,
         elapsedMS: performance.now() - submittedAtPerformanceMS,
@@ -3089,12 +3089,14 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       ? useChatStore.getState().getTab(pending.targetTabId) : undefined
     const retry = retryTarget && retryTarget.sessionId === pending?.sessionId ? pending : undefined
     const submissionId = options?.submissionId ?? retry?.id ?? randomUUID()
-    rememberIfVoice(submissionId)
+    const voiceSubmitted = rememberIfVoice(submissionId)
+    const dictated = Boolean(options?.dictated || voiceSubmitted)
     const captured: ChatSubmissionOptions = { ...options, identity,
       deliveryMode: retry?.deliveryMode ?? options?.deliveryMode,
       sourceTabId: sourceTab?.tabId,
       sourceSessionId: options?.sourceSessionId ?? (!isBuilder ? sourceTab?.sessionId ?? undefined : undefined),
       submissionId,
+      ...(dictated ? { dictated: true } : {}),
       submittedAtPerformanceMS: options?.submittedAtPerformanceMS ?? performance.now(),
       submittedAtClientTime: options?.submittedAtClientTime ?? new Date().toISOString(),
       builderHandoff: retry ? { tabId: retry.targetTabId, sessionId: retry.sessionId } : builder?.target,

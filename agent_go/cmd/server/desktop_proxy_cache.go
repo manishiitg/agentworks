@@ -473,7 +473,7 @@ func fetchDesktopProxyGET(ctx context.Context, owner string, c desktopConnection
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	setCrewMacPair(req.Header, owner, c, path)
-	for _, key := range []string{"X-Chat-Input", "X-Session-ID", "X-Client-Submitted-At", "X-Conversation-Continuation", "X-Queued-Chat-Delivery"} {
+	for _, key := range []string{"X-Chat-Input", "X-Chat-Dictated", "X-Session-ID", "X-Client-Submitted-At", "X-Conversation-Continuation", "X-Queued-Chat-Delivery"} {
 		if value := origHeaders.Get(key); value != "" {
 			req.Header.Set(key, value)
 		}

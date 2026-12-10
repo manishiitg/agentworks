@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -64,5 +65,36 @@ func TestTakeCrewSkippedSecretsNoteDeduplicatesPerSession(t *testing.T) {
 	}
 	if got := rememberCrewSkippedSecretsNote("sess-1", noteB); got != noteB {
 		t.Fatalf("re-appearing note = %q, want %q", got, noteB)
+	}
+}
+
+func TestDictatedChatRequestAppendsTurnContextHint(t *testing.T) {
+	if isDictatedChatRequest(nil) {
+		t.Fatal("nil request must not be treated as dictated")
+	}
+	req, _ := http.NewRequest(http.MethodPost, "/api/query", nil)
+	if isDictatedChatRequest(req) {
+		t.Fatal("missing header must not be treated as dictated")
+	}
+	req.Header.Set(chatDictatedHeader, "false")
+	if isDictatedChatRequest(req) {
+		t.Fatal("false header must not be treated as dictated")
+	}
+	req.Header.Set(chatDictatedHeader, "TRUE")
+	if !isDictatedChatRequest(req) {
+		t.Fatal("case-insensitive true header must be treated as dictated")
+	}
+
+	got := appendTurnContextNote("fix the login bug", dictatedTurnContextNote)
+	if !strings.Contains(got, turnContextMarker) || !strings.Contains(got, dictatedTurnContextNote) {
+		t.Fatalf("expected dictated hint under turn context marker, got %q", got)
+	}
+	// Re-applying on retry must not duplicate the note.
+	if again := appendTurnContextNote(got, dictatedTurnContextNote); again != got {
+		t.Fatalf("expected idempotent append, got %q", again)
+	}
+	// Leading slash commands stay untouched.
+	if slash := appendTurnContextNote("/compact", dictatedTurnContextNote); slash != "/compact" {
+		t.Fatalf("slash command must stay untouched, got %q", slash)
 	}
 }

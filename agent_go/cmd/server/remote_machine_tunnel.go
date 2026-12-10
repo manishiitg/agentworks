@@ -1045,7 +1045,7 @@ func (api *StreamingAPI) handleRemoteMachineProxy(w http.ResponseWriter, r *http
 				pr.Out.Header.Set("Sec-WebSocket-Key", r.Header.Get("Sec-WebSocket-Key"))
 				pr.Out.Header.Set("Sec-WebSocket-Version", r.Header.Get("Sec-WebSocket-Version"))
 			}
-			for _, key := range []string{"X-Chat-Input", "X-Session-ID", "X-Client-Submitted-At", "X-Conversation-Continuation", "X-Queued-Chat-Delivery"} {
+			for _, key := range []string{"X-Chat-Input", "X-Chat-Dictated", "X-Session-ID", "X-Client-Submitted-At", "X-Conversation-Continuation", "X-Queued-Chat-Delivery"} {
 				if value := r.Header.Get(key); value != "" {
 					pr.Out.Header.Set(key, value)
 				}

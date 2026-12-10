@@ -705,6 +705,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // micBannerHost, above the composer.
   const micRef = useRef<MicButtonHandle>(null)
   const micStateRef = useRef<MicState>('idle')
+  // Tracks whether the current composer draft includes dictated speech (#6941).
+  const dictatedDraftRef = useRef(false)
   const [micBannerHost, setMicBannerHost] = useState<HTMLDivElement | null>(null)
   // While dictating, the mic keeps the send corner even if the box already has text.
   const showMicrophone = useChatDisplayStore(state => state.showMicrophone)
@@ -789,6 +791,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const base = localInputText
     const joined = base && !base.endsWith(' ') && !base.endsWith('\n') ? `${base} ${text}` : `${base}${text}`
     writeComposerText(joined)
+    if (text.trim()) {
+      dictatedDraftRef.current = true
+    }
     // On a phone the spoken message is sent straight away (owner, 3 Nov), together with anything already typed; the
     // desktop keeps it in the box to edit.
     if (window.matchMedia('(max-width: 767px), (pointer: coarse)').matches && text.trim()) {
@@ -822,6 +827,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         }
       }
       inputOwnerTabIdRef.current = activeTabId
+      dictatedDraftRef.current = false
       latestInputTextRef.current = storedInputText
       setLocalInputText(storedInputText)
       return
@@ -833,6 +839,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTabId, storedInputText]) // Intentionally exclude localInputText to avoid loops
+
+  useEffect(() => {
+    if (!localInputText.trim()) {
+      dictatedDraftRef.current = false
+    }
+  }, [localInputText])
 
   // Cleanup timeout refs on unmount
   useEffect(() => {
@@ -2236,6 +2248,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         // the composer now instead of leaving the submitted text looking stuck.
         const pendingAttachments = isUploadingFiles && uploadBatch && !uploadBatch.submitted ? [...uploadBatch.pending] : undefined
         if (pendingAttachments?.length && uploadBatch) { uploadBatch.submitted = true; setUploadingFiles(null) }
+        const dictated = dictatedDraftRef.current
+        dictatedDraftRef.current = false
         clearInputState(true)
         const clearedDraft = captureChatDraft(submittedTabId)
         let accepted: boolean | void
@@ -2250,6 +2264,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             deliveryMode: deliveryOverride ?? 'steer',
             submissionId,
             ...(sendPlan ? { planMode: true } : {}),
+            ...(dictated ? { dictated: true } : {}),
             onRejected: failure => { restoreRefusedDraft = !isAccessRefusal(failure) },
           })
         } catch (error) {
@@ -2266,6 +2281,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           // from. Otherwise put the original text/attachments back for retry.
           if (restoreRefusedDraft && updateOwnedChatDraft(clearedDraft, submittedDraft) && composerMountedRef.current && inputOwnerTabIdRef.current === submittedTabId) {
             lastSubmittedPromptRef.current = null
+            dictatedDraftRef.current = dictated
             latestInputTextRef.current = submittedDraft.inputText
             setLocalInputText(submittedDraft.inputText)
           }
@@ -2287,6 +2303,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       if (submittedTabId && submittedDraft.inputText.trim()) {
         lastSubmittedPromptRef.current = { tabId: submittedTabId, text: submittedDraft.inputText, at: Date.now() }
       }
+      const dictated = dictatedDraftRef.current
+      dictatedDraftRef.current = false
       clearInputState(true)
       const clearedDraft = captureChatDraft(submittedTabId)
       let accepted: boolean | void
@@ -2294,6 +2312,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       try {
         accepted = await onSubmit(query, { sourceTabId: submittedTabId, requestedSkillId, fileContext: submittedDraft.fileContext, fileContextConsumed: true, deliveryMode: deliveryOverride ?? 'steer', submissionId,
           ...(sendPlan ? { planMode: true } : {}),
+          ...(dictated ? { dictated: true } : {}),
           onRejected: failure => { restoreRefusedDraft = !isAccessRefusal(failure) },
         })
       } catch (error) {
@@ -2302,6 +2321,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       }
       if (accepted === false && restoreRefusedDraft && updateOwnedChatDraft(clearedDraft, submittedDraft) && composerMountedRef.current && inputOwnerTabIdRef.current === submittedTabId) {
         lastSubmittedPromptRef.current = null
+        dictatedDraftRef.current = dictated
         latestInputTextRef.current = submittedDraft.inputText
         setLocalInputText(submittedDraft.inputText)
         addToast('Message was not accepted. Your draft was kept.', 'warning')

@@ -43,6 +43,7 @@ type crewChatCall struct {
 	ConversationID      string               `json:"conversation_id,omitempty"`
 	ID                  string               `json:"id"`
 	ComposerInput       bool                 `json:"composer_input,omitempty"`
+	Dictated            bool                 `json:"dictated,omitempty"`
 	Operation           string               `json:"operation"`
 	Message             string               `json:"message,omitempty"`
 	DeliveryMode        string               `json:"delivery_mode,omitempty"`

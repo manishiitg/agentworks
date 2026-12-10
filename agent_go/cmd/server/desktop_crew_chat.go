@@ -464,6 +464,9 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 	if call.Operation == "send" && call.ComposerInput {
 		r.Header.Set("X-Chat-Input", "composer")
 	}
+	if call.Operation == "send" && call.Dictated {
+		r.Header.Set(chatDictatedHeader, "true")
+	}
 	r = mux.SetURLVars(r, map[string]string{"id": "work", "session_id": conversation.SessionID})
 	capture := &internalResponseCapture{}
 	handler(capture, r)

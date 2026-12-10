@@ -1817,6 +1817,11 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	if len(req.AgentContextRefs) > 0 {
 		api.admitTurnAgentRefs(r.Context(), &req)
 	}
+	if isDictatedChatRequest(r) {
+		before := req.Query
+		req.Query = appendTurnContextNote(req.Query, dictatedTurnContextNote)
+		log.Printf("[VOICE] event=dictated_message session_id=%s appended=%t", r.Header.Get("X-Session-ID"), req.Query != before)
+	}
 
 	// Validate required fields
 	if req.Query == "" && len(req.PendingAttachments) == 0 && req.RequestedSkillID == "" {

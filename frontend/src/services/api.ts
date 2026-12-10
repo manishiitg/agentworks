@@ -24,6 +24,7 @@ export interface ChatRequestContext {
   continuation?: boolean
   identity?: number
   queuedDelivery?: boolean
+  dictated?: boolean
 }
 
 function chatRequestConfig(sessionId?: string, context: ChatRequestContext = {}) {
@@ -38,6 +39,7 @@ function chatRequestConfig(sessionId?: string, context: ChatRequestContext = {})
       ...(context.submittedAtClientTime ? { 'X-Client-Submitted-At': context.submittedAtClientTime } : {}),
       ...(context.continuation ? { 'X-Conversation-Continuation': 'true' } : {}),
       ...(context.queuedDelivery ? { 'X-Queued-Chat-Delivery': 'true' } : {}),
+      ...(context.dictated ? { 'X-Chat-Dictated': 'true' } : {}),
     },
   }
 }
