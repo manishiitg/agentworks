@@ -431,9 +431,13 @@ func crewTeamWhereFor(project, user string) string {
 // handleDesktopCrewTeamAddToMac moves the member's agents of a Team's Crew back to this Mac's existing copy ("Add to
 // this Mac instead"); a Mac without one adds it from the Team invite.
 func (api *StreamingAPI) handleDesktopCrewTeamAddToMac(w http.ResponseWriter, r *http.Request) {
-	if !desktopConnectionGate(w, r) {
-		return
+	if desktopConnectionGate(w, r) {
+		api.addCrewTeamBackToMac(w, r)
 	}
+}
+
+// addCrewTeamBackToMac is called only by the desktop gate or the person's own chat (team_sync move_here).
+func (api *StreamingAPI) addCrewTeamBackToMac(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
 	connectionID, project := mux.Vars(r)["connection"], mux.Vars(r)["project"]
 	if !crewTeamClientID(project) {

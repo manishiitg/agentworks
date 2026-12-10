@@ -146,6 +146,8 @@ rather than copying action names or old workflow-team policy fields:
 - Chat `status` / MCP `invites` lists the caller’s own invitations. Both tools
   admit `accept` and `decline`, using the returned chat `project` or MCP `crew_id`.
   Answer only from the person’s own chat. An invitation is not proof they joined.
+  Chat `move_here` (`project`) is **Add to this Mac instead**: a joined Team's project
+  that works on the website works on this Mac's copy again. Only when the person asks.
   Chat `leave` and **Leave this Team** let members leave; the page shows what
   happens and what stays first. The owner stops the Team with **Stop this Team**
   (the same box first); the people list is kept for when it starts again.
