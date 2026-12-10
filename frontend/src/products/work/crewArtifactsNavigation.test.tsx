@@ -13,12 +13,16 @@ import { desktopLabels } from '../../utils/desktopPlatform'
 import type { ProductPanel } from '../productPanels'
 import type { WorkWorkspaceView } from './WorkWorkspacePane'
 
+const mockState = vi.hoisted(() => ({
+  connections: [] as Array<{ id: string; name: string; server: string; kind?: string }>,
+}))
+
 vi.mock('../../services/api', () => ({ default: { get: vi.fn() }, getAuthToken: () => '', getDesktopApiBaseUrl: () => '', getLocalApiBaseUrl: () => '', onAuthTokenChange: () => () => {} }))
 vi.mock('../../services/desktopConnections', () => ({ desktopRequest: vi.fn() }))
 vi.mock('../../stores/useChatStore', () => ({ useChatStore: { getState: () => ({ chatTabs: {} }) } }))
 vi.mock('../../utils/sessionRestore', () => ({ hydrateTabEvents: vi.fn() }))
 vi.mock('../../utils/activateTab', () => ({ activateTab: vi.fn() }))
-vi.mock('../../stores/useConnectedWorkStore', () => ({ hasDesktopConnections: () => false, useConnectedWorkStore: (select: (state: unknown) => unknown) => select({ connections: [] }) }))
+vi.mock('../../stores/useConnectedWorkStore', () => ({ hasDesktopConnections: () => mockState.connections.length > 0, useConnectedWorkStore: (select: (state: unknown) => unknown) => select({ connections: mockState.connections }) }))
 vi.mock('../../utils/desktopConnection', () => ({ getRawActiveWorkspaceId: () => 'local' }))
 vi.mock('./codeLocalFiles', () => ({ useLocalFileDevices: () => ({ devices: [] }) }))
 vi.mock('./CodeFilesPanel', () => ({ CodeLocalFilesSettings: () => null }))
@@ -27,7 +31,11 @@ vi.mock('./TeamTab', () => ({ AskButton: () => null, teamCard: '' }))
 vi.mock('./ShareCrew', () => ({ ShareCrew: () => null }))
 vi.mock('./teamApi', () => ({ useTeamTab: () => ({}) }))
 vi.mock('./CrewDashboardsTab', () => ({ CrewDashboardsTab: ({ projectId }: { projectId: string }) => <p>Artifacts for {projectId}</p> }))
-vi.mock('./RemoteControlPhoneQr', () => ({ RemoteControlPhoneQr: ({ targetProjectId }: { targetProjectId: string }) => <div data-testid="rc-phone-qr">QR for {targetProjectId}</div> }))
+vi.mock('./RemoteControlPhoneQr', () => ({
+  RemoteControlPhoneQr: ({ targetProjectId, reachLink, desktopConnectionId }: { targetProjectId: string; reachLink: string; desktopConnectionId?: string }) => (
+    <div data-testid="rc-phone-qr" data-reach-link={reachLink} data-desktop-connection-id={desktopConnectionId || ''}>QR for {targetProjectId}</div>
+  ),
+}))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 // Owner screenshot regression: Artifacts is a sibling destination, not an
@@ -65,7 +73,7 @@ it('opens old Artifacts links as a standalone page and leaves only Online tabs',
     expect(host.querySelector('[aria-label="Artifacts page"]')).not.toBeNull()
     const panels: ProductPanel<WorkWorkspaceView>[] = [{ id: 'mcp', label: 'Connections', icon: Globe }]
     const items = crewProjectMenuItems({ panels })
-    expect(items.filter(item => item.group === 'Share').map(item => item.id)).toEqual(['mcp:team', 'mcp:artifacts'])
+    expect(items.filter(item => item.group === 'Share').map(item => item.id)).toEqual(['mcp:team', 'mcp:online', 'mcp:artifacts'])
     expect(items.find(item => item.id === 'mcp:slack-bot')?.group).toBe('Integrations')
     expect(items.find(item => item.id === 'mcp:message-agents')).toBeUndefined()
     // Chat history is omitted from the Crew Project Menu (#6492).
@@ -89,10 +97,10 @@ it('local mode: no Slack bot, keeps My Slack account and Remote Control', () => 
     // AgentBridge has no row any more (#4510): each agent's menu says how other agents message it.
     expect(items.find(item => item.id === 'mcp:agentbridge')).toBeUndefined()
     expect(items.find(item => item.id === 'mcp:slack-account')?.group).toBe('Integrations')
-    // A server project opened in the Mac app is always on the web: neither row (owner screenshot, 27 Nov).
+    // Online server projects also show Remote Control so users can scan a pre-logged-in phone QR (#6906).
     registerRemoteProject('server-project', 'srv')
     const server = crewProjectMenuItems({ panels, projectId: 'server-project' })
-    expect(server.find(item => item.id === 'mcp:online')).toBeUndefined()
+    expect(server.find(item => item.id === 'mcp:online')?.group).toBe('Share')
     // #6730: an online chat's right pane hides Mac-only items (Folders on this Mac, Computer use).
     const onlinePane = crewProjectMenuItems({ panels, projectId: 'server-project', hideMacOnly: true })
     expect(onlinePane.find(item => item.id === 'mcp:mac-folders')).toBeUndefined()
@@ -121,4 +129,48 @@ it('shows one Remote Control destination with on and off status', async () => {
     expect(host.textContent).toBe('Remote ControlOff')
     expect(host.querySelector('.bg-muted-foreground')).not.toBeNull()
   } finally { await act(async () => root.unmount()) }
+})
+
+// #6906: online (server-hosted) projects show a compact Remote Control QR card without a disabled Mac switch or Laptop card.
+it('renders compact Remote Control QR card for online server projects on web and inside the Mac app', async () => {
+  vi.mocked(api.get).mockResolvedValue({ data: {
+    place: 'online',
+    role: 'owner',
+    access_view: 'server_crew',
+    access_co_owners: true,
+    access_laptop: true,
+    access_tabs: [
+      { id: 'mac', label: 'Remote Control', group: 'online' },
+      { id: 'team', label: 'People', group: 'team' },
+      { id: 'dashboards', label: 'Artifacts', group: 'online' },
+    ],
+  } } as never)
+
+  const host = document.createElement('div'), root = createRoot(host)
+  try {
+    // 1. Web view: uses window.location.origin and direct authApi (no desktopConnectionId).
+    mockState.connections = []
+    await act(async () => root.render(<YourComputerPanel projectId="online-web-proj" />))
+    expect(host.querySelector('section[aria-label="Online project"]')).not.toBeNull()
+    expect(host.textContent).toContain('Always reachable on your phone — no Mac needed.')
+    expect(host.querySelector('button[role="switch"]')).toBeNull()
+    expect(host.querySelector('section[aria-label="Laptop access"]')).toBeNull()
+    const webQr = host.querySelector('[data-testid="rc-phone-qr"]')!
+    expect(webQr.textContent).toContain('QR for online-web-proj')
+    expect(webQr.getAttribute('data-desktop-connection-id')).toBe('')
+
+    // 2. Mac app viewing an online project in place: routes QR through its server connection and uses the server URL.
+    mockState.connections = [{ id: 'srv-1', name: 'agents.example.com', server: 'https://agents.example.com', kind: 'server' }]
+    registerRemoteProject('online-mac-proj', 'srv-1')
+    await act(async () => root.render(<YourComputerPanel projectId="online-mac-proj" />))
+    expect(host.textContent).toContain('Online · agents.example.com')
+    const macQr = host.querySelector('[data-testid="rc-phone-qr"]')!
+    expect(macQr.textContent).toContain('QR for online-mac-proj')
+    expect(macQr.getAttribute('data-reach-link')).toBe('https://agents.example.com/projects/online-mac-proj')
+    expect(macQr.getAttribute('data-desktop-connection-id')).toBe('srv-1')
+  } finally {
+    unregisterRemoteProject('online-mac-proj')
+    mockState.connections = []
+    await act(async () => root.unmount())
+  }
 })
