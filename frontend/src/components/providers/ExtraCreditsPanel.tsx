@@ -169,8 +169,8 @@ export function ExtraCreditsCard({
         </div>
 
         <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
-          <li>Click <strong className="text-foreground">Sign in with Google</strong> below — AgentWorks creates an isolated Pi account and opens Pi sign-in right here (no Terminal needed).</li>
-          <li>When Pi opens, run <code className="rounded bg-muted px-1 py-0.5 text-foreground">/login google-ai-ultra</code> and approve in your browser (renews every 7 days).</li>
+          <li>Click <strong className="text-foreground">Sign in with Google</strong> below — AgentWorks creates an isolated Pi account and starts <code className="rounded bg-muted px-1 py-0.5 text-foreground">/login google-ai-ultra</code> for you.</li>
+          <li>Approve in your browser when the Google sign-in link appears (renews every 7 days).</li>
         </ol>
 
         {error && <p role="alert" className="mt-2.5 text-xs text-destructive">{error}</p>}
@@ -179,6 +179,7 @@ export function ExtraCreditsCard({
           <div className="mt-3">
             <GuidedProviderTerminal
               session={session}
+              initialCommand="/login google-ai-ultra"
               onFinished={finish}
               onClose={finish}
             />

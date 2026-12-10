@@ -14,6 +14,8 @@ interface GuidedProviderTerminalProps {
   onClose: () => void
   /** A connected server's sign-in, reached from the Mac app through its connection (serverAccounts.ts). */
   remote?: { streamUrl: (sessionId: string) => string; cancel: (sessionId: string) => Promise<void> }
+  /** Optional command to type once after the CLI finishes its startup banner (cancelled if the user types first). */
+  initialCommand?: string
 }
 
 const terminalTheme = {
@@ -41,16 +43,22 @@ const PROVIDER_NAMES: Record<string, string> = {
 
 const providerName = (provider: string) => PROVIDER_NAMES[provider] || provider
 
+const NON_LOGIN_URL = /\/(changelog|releases|docs|issues|blog)(\/|$|\?|#)/i
+
 const latestURL = (text: string): string | null => {
   // Replace terminal ESC bytes before matching so ANSI colour sequences do
   // not become part of a detected login URL.
   const printableText = Array.from(text, character => character.charCodeAt(0) === 27 ? ' ' : character).join('')
   const matches = printableText.match(/https?:\/\/[^\s<>"']+/g)
   if (!matches?.length) return null
-  return matches[matches.length - 1].replace(/[),.;]+$/, '')
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const cleaned = matches[i].replace(/[),.;]+$/, '')
+    if (!NON_LOGIN_URL.test(cleaned)) return cleaned
+  }
+  return null
 }
 
-export default function GuidedProviderTerminal({ session, onFinished, onClose, remote }: GuidedProviderTerminalProps) {
+export default function GuidedProviderTerminal({ session, onFinished, onClose, remote, initialCommand }: GuidedProviderTerminalProps) {
   const displayName = providerName(session.provider)
   const isInspection = session.action === 'inspect'
   const isInstallation = session.action === 'install'
@@ -92,6 +100,19 @@ export default function GuidedProviderTerminal({ session, onFinished, onClose, r
     let disposed = false
     let outputText = ''
     let resizeTimer: number | undefined
+    let initialCommandTimer: number | undefined
+    let initialCommandDone = !initialCommand
+    const scheduleInitialCommand = () => {
+      if (initialCommandDone || !initialCommand) return
+      if (initialCommandTimer !== undefined) window.clearTimeout(initialCommandTimer)
+      initialCommandTimer = window.setTimeout(() => {
+        if (disposed || initialCommandDone) return
+        const current = socketRef.current
+        if (current?.readyState !== WebSocket.OPEN) return
+        initialCommandDone = true
+        current.send(JSON.stringify({ type: 'input', data: `${initialCommand}\r` }))
+      }, 900)
+    }
     const sendResize = () => {
       if (disposed || mount.clientWidth === 0 || mount.clientHeight === 0) return
       try {
@@ -143,6 +164,7 @@ export default function GuidedProviderTerminal({ session, onFinished, onClose, r
       outputText = `${outputText}${new TextDecoder().decode(bytes)}`.slice(-64 * 1024)
       const foundURL = latestURL(outputText)
       if (foundURL) setLoginURL(foundURL)
+      scheduleInitialCommand()
     }
     socket.onerror = () => {
       if (!disposed) setTerminalError('The guided terminal could not connect to the server.')
@@ -155,6 +177,8 @@ export default function GuidedProviderTerminal({ session, onFinished, onClose, r
     }
 
     const input = terminal.onData(data => {
+      initialCommandDone = true
+      if (initialCommandTimer !== undefined) window.clearTimeout(initialCommandTimer)
       if (socket.readyState === WebSocket.OPEN) {
         setTerminalError(null)
         socket.send(JSON.stringify({ type: 'input', data }))
@@ -164,13 +188,14 @@ export default function GuidedProviderTerminal({ session, onFinished, onClose, r
     return () => {
       disposed = true
       if (resizeTimer !== undefined) window.clearTimeout(resizeTimer)
+      if (initialCommandTimer !== undefined) window.clearTimeout(initialCommandTimer)
       resizeObserver.disconnect()
       input.dispose()
       socket.close()
       socketRef.current = null
       terminal.dispose()
     }
-  }, [reconnectToken, session.id])
+  }, [initialCommand, reconnectToken, session.id])
 
   const cancel = async () => {
     setCancelling(true)
