@@ -19,7 +19,7 @@ import type { AgentProfileProviderOption } from '../../utils/agentProfileCapabil
 import { AccountModelPicker } from '../../components/ui/AccountModelPicker'
 import { SharedTokenUsageItems } from '../../components/providers/SharedTokenUsageNotice'
 import { sharedAccountProvider } from '../../utils/tokenLimits'
-import { ACCOUNT_LISTED_PROVIDERS, ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
+import { isAccountListedProvider, ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
 import { fetchChatContextShared, useChatContextView } from './useChatContextView'
 import { agyEffortChoices, agyModelId, agyModelName, agyModelParts } from '../../utils/agyModels'
 import { byokServiceOf, openChatModelPickerEvent } from '../../utils/byok'
@@ -314,7 +314,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     const now = Date.now()
     for (const option of sources.options) {
       const provider = option.provider || ''
-      if (!ACCOUNT_LISTED_PROVIDERS.has(provider) || option.id === selectedOption?.id || !workProviderIds.includes(provider)) continue
+      if (!isAccountListedProvider(provider, sources.providerManifest) || option.id === selectedOption?.id || !workProviderIds.includes(provider)) continue
       const connId = switchAccountFor(option) || `global:${provider}`
       const warmKey = `${sourceConnection || macProject || 'local'}:${effectiveWorkspacePath}:${provider}:${connId}`
       if (now - (lastWarmedRef.current.get(warmKey) ?? 0) < 60_000) continue
@@ -468,7 +468,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const openUsage = () => window.dispatchEvent(new CustomEvent('agentworks:open-chat-usage', { detail: { projectId } }))
   // Cursor and Antigravity list every variant of a model as its own entry; show them the way the Models page does:
   // by company, one row per model, variants as chips, older versions folded away.
-  const accountChoices = ACCOUNT_LISTED_PROVIDERS.has(selectedOption.provider || '') && !accountSelectionDisabled
+  const accountChoices = isAccountListedProvider(selectedOption.provider, sources.providerManifest) && !accountSelectionDisabled
     ? accountModels.filter(model => models.some(choice => choice.id === model.model_id)) : []
   const separator = <Menu.Separator className="my-1 h-px bg-border" />
   const subContentClass = accountChoices.length > 1 ? `${contentClass} w-[min(340px,calc(100vw-24px))]` : contentClass

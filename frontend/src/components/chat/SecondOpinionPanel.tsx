@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Github, Loader2, LogIn, Sparkles, X } from 'lucide-react'
 import { MarkdownRenderer } from '../ui/MarkdownRenderer'
 import { useChatStore } from '../../stores/useChatStore'
-import { ACCOUNT_LISTED_PROVIDERS, useWorkModelSources } from '../../products/work/useWorkModelChoices'
+import { isAccountListedProvider, useWorkModelSources } from '../../products/work/useWorkModelChoices'
 import { llmConfigService } from '../../services/llm-config-api'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
@@ -89,7 +89,7 @@ export const SecondOpinionPanel: React.FC<{
   const [listedModels, setListedModels] = useState<Record<string, ListedModel[]>>({})
   const [loadingListed, setLoadingListed] = useState<string[]>([])
   const listedAccounts = modelsLoaded ? builtOptions
-    .filter(option => ACCOUNT_LISTED_PROVIDERS.has(option.provider))
+    .filter(option => isAccountListedProvider(option.provider, sources.providerManifest))
     .map(option => `${option.provider}|${option.connectionId || `global:${option.provider}`}`)
     .join(',') : ''
   const accountProduct = meta?.agentProfileId || 'work'

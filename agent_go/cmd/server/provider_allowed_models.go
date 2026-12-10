@@ -10,7 +10,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/llmguard"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
-	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
 // Allowed models per provider account (the decisions log, 2026-10-03).
@@ -79,25 +79,29 @@ func normalizePersonAllowedModels(models []string) ([]string, error) {
 // effectiveAllowedModels is a person's list on a shared account: their
 // override when they have one ("*" = every model, nil), else the account's.
 func effectiveAllowedModels(account, override []string) []string {
+	return effectiveAllowedModelsForProvider("", account, override)
+}
+
+func effectiveAllowedModelsForProvider(provider string, account, override []string) []string {
 	switch {
 	case len(override) == 0:
-		return currentAllowedModels(account)
+		return currentAllowedModels(provider, account)
 	case containsFold(override, allModelsMarker):
 		return nil
 	}
-	return currentAllowedModels(override)
+	return currentAllowedModels(provider, override)
 }
 
 // currentAllowedModels swaps retired model ids in a saved list for their
-// replacement (Muse Ember 1.0 -> 1.1), so an admin's list keeps offering the
-// model family without being re-saved.
-func currentAllowedModels(models []string) []string {
+// replacement from the shared retired-model table, so an admin's list keeps
+// offering the model family without being re-saved.
+func currentAllowedModels(provider string, models []string) []string {
 	if len(models) == 0 {
 		return models
 	}
 	out := make([]string, 0, len(models))
 	for _, model := range models {
-		if current := musecli.CurrentMuseModelID(model); !containsFold(out, current) {
+		if current := llmtypes.CurrentModelID(provider, model); current != "" && !containsFold(out, current) {
 			out = append(out, current)
 		}
 	}
@@ -201,7 +205,7 @@ func accountAllowedModels(ctx context.Context, provider, connectionID string) ([
 		if err != nil {
 			return nil, adminManagedProviderAccountName, err
 		}
-		allowed := effectiveAllowedModels(serverAccountModels(settings, provider), personAccountAllowedModels(modelLimitPerson(ctx), provider))
+		allowed := effectiveAllowedModelsForProvider(provider, serverAccountModels(settings, provider), personAccountAllowedModels(modelLimitPerson(ctx), provider))
 		return allowed, adminManagedProviderAccountName, nil
 	}
 	providerConnectionsMu.Lock()
@@ -212,7 +216,7 @@ func accountAllowedModels(ctx context.Context, provider, connectionID string) ([
 	}
 	for _, record := range records {
 		if record.ID == connectionID && (provider == "" || record.Provider == provider) {
-			return currentAllowedModels(record.AllowedModels), record.DisplayName, nil
+			return currentAllowedModels(record.Provider, record.AllowedModels), record.DisplayName, nil
 		}
 	}
 	return nil, "", nil
@@ -221,9 +225,11 @@ func accountAllowedModels(ctx context.Context, provider, connectionID string) ([
 // checkAccountModel refuses a model the account does not allow. An empty model
 // (the provider's own default) passes: resolveAccountModel picks the model.
 func checkAccountModel(ctx context.Context, provider, connectionID, model string) error {
-	if strings.TrimSpace(model) == "" {
+	model = strings.TrimSpace(model)
+	if model == "" {
 		return nil
 	}
+	model = llmtypes.CurrentModelID(provider, model)
 	allowed, name, err := accountAllowedModels(ctx, provider, connectionID)
 	if err != nil {
 		return fmt.Errorf("cannot read the allowed models of the account: %w", err)
@@ -254,12 +260,21 @@ func resolveAccountModel(ctx context.Context, provider, connectionID, model stri
 
 func resolveAllowedModel(ctx context.Context, provider, connectionID, model string) (resolved string, changed bool, err error) {
 	model = strings.TrimSpace(model)
+	remapped := false
+	if next, retired := llmtypes.ResolveRetiredModelID(provider, model); retired {
+		accountID := canonicalProviderConnectionID(provider, connectionID)
+		logOnChange("cli_models|retired|"+provider+"|"+accountID+"|"+model+"|"+next,
+			"[CLI_MODELS] event=retired_model_remapped provider=%s account=%s from=%s to=%s",
+			provider, accountID, model, next)
+		model = next
+		remapped = true
+	}
 	allowed, _, err := accountAllowedModels(ctx, provider, connectionID)
 	if err != nil {
-		return model, false, fmt.Errorf("cannot read the allowed models of the account: %w", err)
+		return model, remapped, fmt.Errorf("cannot read the allowed models of the account: %w", err)
 	}
 	if len(allowed) == 0 || (model != "" && modelAllowed(allowed, model)) {
-		return model, false, nil
+		return model, remapped, nil
 	}
 	if model != "" {
 		accountID := canonicalProviderConnectionID(provider, connectionID)
@@ -351,19 +366,40 @@ func accountAllowedModelsSummary(in map[string][]string) string {
 }
 
 // knownProviderModelIDs is the provider's model catalog as the pickers list
-// it (dynamic providers from their live list, others from the metadata
-// registry); empty when the server knows none.
+// it (live account-listed / dynamic models merged with the code catalog);
+// empty when the server knows none.
 func knownProviderModelIDs(provider string) []string {
+	var ids []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || llmtypes.IsRetiredModelID(provider, id) {
+			return
+		}
+		key := strings.ToLower(id)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		ids = append(ids, id)
+	}
+	if hasAccountModelLister(provider) {
+		for _, model := range cachedAccountModelsForProvider(provider) {
+			add(model.ModelID)
+		}
+	}
 	if providerModelSelectionMode(provider) == "dynamic" {
-		var ids []string
 		if resp := getDynamicModels(provider, true, false); resp != nil {
 			for _, model := range resp.Models {
-				ids = append(ids, model.ModelID)
+				add(model.ModelID)
 			}
 		}
 		return ids
 	}
-	return providerModelIDs(provider)
+	for _, id := range providerModelIDs(provider) {
+		add(id)
+	}
+	return ids
 }
 
 // checkKnownModels refuses a model id the provider's catalog does not list,
@@ -375,7 +411,8 @@ func checkKnownModels(provider string, models []string) error {
 	}
 	var unknown []string
 	for _, model := range models {
-		if model != allModelsMarker && !containsFold(catalog, model) {
+		current := llmtypes.CurrentModelID(provider, model)
+		if current != allModelsMarker && !containsFold(catalog, current) {
 			unknown = append(unknown, model)
 		}
 	}

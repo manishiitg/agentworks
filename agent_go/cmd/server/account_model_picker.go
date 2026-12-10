@@ -18,19 +18,234 @@ import (
 	"time"
 	"unicode"
 
+	llm "github.com/manishiitg/multi-llm-provider-go"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/agycli"
 	"golang.org/x/sync/singleflight"
 )
 
-// accountModelLister is how one program lists the models a signed-in account
-// may run. Cursor and Antigravity both answer per account (PLAT-872), so the
-// picker asks the selected account rather than a fixed catalog.
+// accountModelLister is how one coding-agent CLI lists the models a signed-in
+// account may run. Providers can supply either a CLI command (`command` +
+// `parse`, e.g. `cursor-agent --list-models`, `agy models`) or a direct
+// Go/RPC/SDK callback (`list`, e.g. Muse MSP `model/list`, Codex app-server
+// `model/list`, Claude Agent SDK `supportedModels()`). All listers share the
+// same per-account admission, singleflight, SWR memory+disk cache, connected-
+// server remote proxy, code-catalog pricing enrichment, and Allowed models
+// enforcement (#6808).
 type accountModelLister struct {
 	name     string
 	command  func(context.Context) (providerSetupCommand, error)
 	parse    func(string) []dynamicModelEntry
+	list     func(ctx context.Context, target providerAccountTarget) ([]dynamicModelEntry, string, error)
+	cacheTag string
 	fallback func() []dynamicModelEntry
 	choices  func([]dynamicModelEntry) []dynamicModelEntry
+}
+
+func hasAccountModelLister(provider string) bool {
+	_, ok := accountModelListers[strings.ToLower(strings.TrimSpace(provider))]
+	return ok
+}
+
+func (l accountModelLister) cacheKey(accountID string, target providerAccountTarget, spec providerSetupCommand) string {
+	if l.list != nil {
+		tag := strings.TrimSpace(l.cacheTag)
+		if tag == "" {
+			tag = "rpc"
+		}
+		return accountID + "\x00" + target.Home + "\x00" + tag
+	}
+	return accountID + "\x00" + target.Home + "\x00" + spec.command + "\x00" + strings.Join(spec.args, "\x00")
+}
+
+func (l accountModelLister) fallbackModels(provider string) []dynamicModelEntry {
+	if l.fallback != nil {
+		return enrichDynamicModelsFromCatalog(provider, l.name, l.fallback())
+	}
+	return catalogFallbackModels(provider)
+}
+
+func (l accountModelLister) formatChoices(models []dynamicModelEntry) []dynamicModelEntry {
+	if l.choices != nil {
+		return l.choices(models)
+	}
+	return models
+}
+
+func (l accountModelLister) fetch(ctx context.Context, provider string, target providerAccountTarget, spec providerSetupCommand) ([]dynamicModelEntry, string, error) {
+	var models []dynamicModelEntry
+	var raw string
+	var err error
+	if l.list != nil {
+		models, raw, err = l.list(ctx, target)
+	} else {
+		raw, err = runProviderAccountCommand(ctx, target, spec, 20*time.Second)
+		if err == nil && l.parse != nil {
+			models = l.parse(raw)
+		}
+	}
+	if err != nil {
+		return nil, raw, err
+	}
+	return enrichDynamicModelsFromCatalog(provider, l.name, models), raw, nil
+}
+
+// catalogFallbackModels builds fallback entries from the static code catalog,
+// excluding retired model IDs.
+func catalogFallbackModels(provider string) []dynamicModelEntry {
+	defaultModel := llm.GetDefaultModel(llm.Provider(provider))
+	meta := providerModelMetadata(provider)
+	models := make([]dynamicModelEntry, 0, len(meta))
+	seen := map[string]bool{}
+	for _, m := range meta {
+		if m == nil {
+			continue
+		}
+		id := strings.TrimSpace(m.ModelID)
+		if id == "" || llmtypes.IsRetiredModelID(provider, id) {
+			continue
+		}
+		key := strings.ToLower(id)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		name := strings.TrimSpace(m.ModelName)
+		if name == "" {
+			name = id
+		}
+		models = append(models, dynamicModelEntry{
+			ModelID:       id,
+			ModelName:     name,
+			IsDefault:     strings.EqualFold(id, defaultModel),
+			SupportsTools: m.SupportsToolCalls,
+			ContextWindow: m.ContextWindow,
+			CostInput:     m.InputCostPer1MTokens,
+			CostOutput:    m.OutputCostPer1MTokens,
+		})
+	}
+	return models
+}
+
+// enrichDynamicModelsFromCatalog attaches pricing, context window, and display
+// names from the static code catalog onto live CLI-reported models without
+// dropping newly released model IDs. Retired IDs are remapped and deduped.
+func enrichDynamicModelsFromCatalog(provider, defaultGroup string, models []dynamicModelEntry) []dynamicModelEntry {
+	if len(models) == 0 {
+		return models
+	}
+	catalogByID := map[string]*llmtypes.ModelMetadata{}
+	for _, m := range providerModelMetadata(provider) {
+		if m == nil {
+			continue
+		}
+		if key := strings.ToLower(strings.TrimSpace(m.ModelID)); key != "" {
+			catalogByID[key] = m
+		}
+	}
+	defaultModel := llm.GetDefaultModel(llm.Provider(provider))
+	hasDefault := false
+	for _, m := range models {
+		if m.IsDefault {
+			hasDefault = true
+			break
+		}
+	}
+	out := make([]dynamicModelEntry, 0, len(models))
+	seen := map[string]bool{}
+	for _, m := range models {
+		id := strings.TrimSpace(m.ModelID)
+		if id == "" {
+			continue
+		}
+		if current, retired := llmtypes.ResolveRetiredModelID(provider, id); retired {
+			id = current
+		}
+		key := strings.ToLower(id)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		m.ModelID = id
+		if meta := catalogByID[key]; meta != nil {
+			if strings.TrimSpace(m.ModelName) == "" {
+				m.ModelName = meta.ModelName
+			}
+			if m.ContextWindow == 0 && meta.ContextWindow > 0 {
+				m.ContextWindow = meta.ContextWindow
+			}
+			if m.CostInput == 0 && meta.InputCostPer1MTokens > 0 {
+				m.CostInput = meta.InputCostPer1MTokens
+			}
+			if m.CostOutput == 0 && meta.OutputCostPer1MTokens > 0 {
+				m.CostOutput = meta.OutputCostPer1MTokens
+			}
+			if !m.SupportsTools && meta.SupportsToolCalls {
+				m.SupportsTools = true
+			}
+		}
+		if strings.TrimSpace(m.ModelName) == "" {
+			m.ModelName = id
+		}
+		if strings.TrimSpace(m.Group) == "" && strings.TrimSpace(defaultGroup) != "" {
+			m.Group = defaultGroup
+		}
+		if !hasDefault && defaultModel != "" && strings.EqualFold(id, defaultModel) {
+			m.IsDefault = true
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// cachedAccountModelsForProvider returns the freshest cached live model list
+// for a provider's shared server account ("global:<provider>"). Personal
+// accounts are intentionally never read here so one person's account inventory
+// can never leak to server-wide discovery or other callers (PLAT-387/872).
+func cachedAccountModelsForProvider(provider string) []dynamicModelEntry {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" {
+		return nil
+	}
+	globalAccount := "global:" + provider
+	prefix := globalAccount + "\x00"
+
+	accountModelCatalog.Lock()
+	loadAccountModelDiskLocked()
+	var best []dynamicModelEntry
+	var bestAt time.Time
+	for key, models := range accountModelCatalog.models {
+		if !strings.HasPrefix(key, prefix) || len(models) == 0 {
+			continue
+		}
+		ts := accountModelCatalog.fetched[key]
+		if len(best) == 0 || ts.After(bestAt) {
+			best = models
+			bestAt = ts
+		}
+	}
+	if len(best) == 0 {
+		for _, entry := range accountModelCatalog.diskEntries {
+			if !strings.EqualFold(entry.Provider, provider) || entry.AccountID != globalAccount || len(entry.Models) == 0 {
+				continue
+			}
+			if len(best) == 0 || entry.FetchedAt.After(bestAt) {
+				best = entry.Models
+				bestAt = entry.FetchedAt
+			}
+		}
+	}
+	out := append([]dynamicModelEntry(nil), best...)
+	accountModelCatalog.Unlock()
+
+	if len(out) == 0 {
+		return nil
+	}
+	defaultGroup := ""
+	if lister, ok := accountModelListers[provider]; ok {
+		defaultGroup = lister.name
+	}
+	return enrichDynamicModelsFromCatalog(provider, defaultGroup, out)
 }
 
 var accountModelListers = map[string]accountModelLister{
@@ -42,6 +257,8 @@ var accountModelListers = map[string]accountModelLister{
 }
 
 type persistedAccountModelEntry struct {
+	Provider  string              `json:"provider,omitempty"`
+	AccountID string              `json:"account_id,omitempty"`
 	Models    []dynamicModelEntry `json:"models"`
 	FetchedAt time.Time           `json:"fetched_at"`
 }
@@ -102,7 +319,7 @@ func loadAccountModelDiskLocked() {
 	}
 }
 
-func snapshotAccountModelDiskLocked(cacheKey string, models []dynamicModelEntry, fetchedAt time.Time) (string, map[string]persistedAccountModelEntry) {
+func snapshotAccountModelDiskLocked(cacheKey, provider, accountID string, models []dynamicModelEntry, fetchedAt time.Time) (string, map[string]persistedAccountModelEntry) {
 	path := accountModelCatalogCachePath()
 	if path == "" {
 		return "", nil
@@ -123,6 +340,8 @@ func snapshotAccountModelDiskLocked(cacheKey string, models []dynamicModelEntry,
 			}
 		}
 		accountModelCatalog.diskEntries[dk] = persistedAccountModelEntry{
+			Provider:  provider,
+			AccountID: accountID,
 			Models:    append([]dynamicModelEntry(nil), models...),
 			FetchedAt: fetchedAt,
 		}
@@ -132,6 +351,8 @@ func snapshotAccountModelDiskLocked(cacheKey string, models []dynamicModelEntry,
 	snap := make(map[string]persistedAccountModelEntry, len(accountModelCatalog.diskEntries))
 	for k, v := range accountModelCatalog.diskEntries {
 		snap[k] = persistedAccountModelEntry{
+			Provider:  v.Provider,
+			AccountID: v.AccountID,
 			Models:    append([]dynamicModelEntry(nil), v.Models...),
 			FetchedAt: v.FetchedAt,
 		}
@@ -232,14 +453,17 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	spec, err := lister.command(ctx)
-	if err != nil {
-		logOnChange("account_models|refused|setup_incomplete|"+provider+"|"+id+"|"+caller,
-			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s reason=setup_incomplete error=%v", provider, id, caller, err)
-		http.Error(w, lister.name+" is still being set up. Try again shortly.", http.StatusServiceUnavailable)
-		return
+	var spec providerSetupCommand
+	if lister.list == nil {
+		spec, err = lister.command(ctx)
+		if err != nil {
+			logOnChange("account_models|refused|setup_incomplete|"+provider+"|"+id+"|"+caller,
+				"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s reason=setup_incomplete error=%v", provider, id, caller, err)
+			http.Error(w, lister.name+" is still being set up. Try again shortly.", http.StatusServiceUnavailable)
+			return
+		}
 	}
-	cacheKey := id + "\x00" + target.Home + "\x00" + spec.command + "\x00" + strings.Join(spec.args, "\x00")
+	cacheKey := lister.cacheKey(id, target, spec)
 	accountModelCatalog.Lock()
 	loadAccountModelDiskLocked()
 	cached, fetchedAt := accountModelCatalog.models[cacheKey], accountModelCatalog.fetched[cacheKey]
@@ -275,7 +499,7 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 	accountModelCatalog.Unlock()
 
 	if triggerBG {
-		go func(key string, t providerAccountTarget, s providerSetupCommand, parse func(string) []dynamicModelEntry) {
+		go func(key string, t providerAccountTarget, l accountModelLister, s providerSetupCommand) {
 			defer func() {
 				accountModelCatalog.Lock()
 				delete(accountModelCatalog.refreshing, key)
@@ -284,13 +508,13 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 			bgCtx, bgCancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer bgCancel()
 			val, _, _ := accountModelFetchGroup.Do(key, func() (any, error) {
-				out, runErr := runProviderAccountCommand(bgCtx, t, s, 20*time.Second)
+				listed, out, runErr := l.fetch(bgCtx, provider, t, s)
 				if runErr != nil {
 					logOnChange("account_models|refused|bg_list_failed|"+provider+"|"+id,
 						"[ACCOUNT_MODELS] event=refused provider=%s account=%s reason=list_command_failed error=%v detail=%q", provider, id, runErr, safeProviderText(out))
 					return []dynamicModelEntry(nil), nil
 				}
-				return parse(out), nil
+				return listed, nil
 			})
 			refreshed, _ := val.([]dynamicModelEntry)
 			var diskPath string
@@ -300,15 +524,15 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 				now := time.Now()
 				accountModelCatalog.models[key] = append([]dynamicModelEntry(nil), refreshed...)
 				accountModelCatalog.fetched[key] = now
-				diskPath, diskSnap = snapshotAccountModelDiskLocked(key, refreshed, now)
+				diskPath, diskSnap = snapshotAccountModelDiskLocked(key, provider, id, refreshed, now)
 			} else {
 				// Clear fetched timestamp so a signed-out account surfaces on the next check (PLAT-872-64).
 				accountModelCatalog.fetched[key] = time.Time{}
-				diskPath, diskSnap = snapshotAccountModelDiskLocked(key, nil, time.Time{})
+				diskPath, diskSnap = snapshotAccountModelDiskLocked(key, provider, id, nil, time.Time{})
 			}
 			accountModelCatalog.Unlock()
 			writeAccountModelDiskSnapshot(diskPath, diskSnap)
-		}(cacheKey, target, spec, lister.parse)
+		}(cacheKey, target, lister, spec)
 	}
 
 	var listErr error
@@ -322,11 +546,11 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 		val, _, _ := accountModelFetchGroup.Do(cacheKey, func() (any, error) {
 			fetchCtx, fetchCancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 			defer fetchCancel()
-			out, runErr := runProviderAccountCommand(fetchCtx, target, spec, 20*time.Second)
+			listed, out, runErr := lister.fetch(fetchCtx, provider, target, spec)
 			if runErr != nil {
 				return listResult{out: out, err: runErr}, nil
 			}
-			return listResult{models: lister.parse(out), out: out}, nil
+			return listResult{models: listed, out: out}, nil
 		})
 		if res, ok := val.(listResult); ok {
 			listErr, listOutput = res.err, res.out
@@ -352,7 +576,9 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 		models = append([]dynamicModelEntry(nil), accountModelCatalog.models[cacheKey]...)
 		source, detail = "account_cache", lister.name+" models could not be refreshed. Check this account in Settings → AI accounts."
 		if len(models) == 0 {
-			models, source = lister.fallback(), "fallback_metadata"
+			models, source = lister.fallbackModels(provider), "fallback_metadata"
+			logOnChange("cli_models|fallback|"+provider+"|"+id+"|"+reason,
+				"[CLI_MODELS] event=fallback_to_catalog provider=%s account=%s reason=%s count=%d", provider, id, reason, len(models))
 		}
 		if configured, ok := cachedProviderAccountConfigured(id); ok && configured != nil && !*configured {
 			detail = lister.name + " — sign in again in Settings → AI accounts. Models are shown for reference."
@@ -361,16 +587,20 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 		now := time.Now()
 		accountModelCatalog.models[cacheKey] = append([]dynamicModelEntry(nil), models...)
 		accountModelCatalog.fetched[cacheKey] = now
-		syncDiskPath, syncDiskSnap = snapshotAccountModelDiskLocked(cacheKey, models, now)
+		syncDiskPath, syncDiskSnap = snapshotAccountModelDiskLocked(cacheKey, provider, id, models, now)
 	}
 	accountModelCatalog.Unlock()
 	writeAccountModelDiskSnapshot(syncDiskPath, syncDiskSnap)
-	allowed, _, err := accountAllowedModels(withModelLimitPerson(r.Context(), caller), provider, id)
-	if err != nil {
-		logOnChange("account_models|refused|policy_unreadable|"+provider+"|"+id+"|"+caller,
-			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s reason=policy_unreadable error=%v", provider, id, caller, err)
-		http.Error(w, "Account model settings could not be loaded. Try again.", http.StatusServiceUnavailable)
-		return
+	adminFull := r.URL.Query().Get("full") == "true" && currentUserIsAdmin(r)
+	var allowed []string
+	if !adminFull {
+		allowed, _, err = accountAllowedModels(withModelLimitPerson(r.Context(), caller), provider, id)
+		if err != nil {
+			logOnChange("account_models|refused|policy_unreadable|"+provider+"|"+id+"|"+caller,
+				"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s reason=policy_unreadable error=%v", provider, id, caller, err)
+			http.Error(w, "Account model settings could not be loaded. Try again.", http.StatusServiceUnavailable)
+			return
+		}
 	}
 	filtered := make([]dynamicModelEntry, 0, len(models))
 	for _, m := range models {
@@ -379,7 +609,7 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 		}
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(dynamicModelsResponse{Provider: provider, ModelSelectionMode: "dynamic", Models: lister.choices(filtered), Source: source, Error: detail, SelectionDisabled: selectionDisabled})
+	json.NewEncoder(w).Encode(dynamicModelsResponse{Provider: provider, ModelSelectionMode: "dynamic", Models: lister.formatChoices(filtered), Source: source, Error: detail, SelectionDisabled: selectionDisabled})
 }
 
 // handleRemoteAccountModelPicker fetches an account-listed provider's models from the connected server that

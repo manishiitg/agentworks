@@ -388,17 +388,35 @@ func providerOptionOffersModel(option agentprofiles.ProviderOption, modelID stri
 }
 
 // accountListedModel is a model the selected account itself lists, which the static catalog cannot know:
-// Pi's "<service>/<model>" on a person's key, and any Cursor model from the account's live --list-models
-// (Auto and DeepSeek on paid plans were refused with 422 once the static list dropped Auto, PLAT-872).
-// The account's own models are enforced when the turn runs.
+// Pi's "<service>/<model>" on a person's key, Cursor's live --list-models, and any coding-agent CLI
+// registered in accountModelListers (#6808). The account's own allowed models are enforced when the turn runs.
 func accountListedModel(provider, modelID string) bool {
-	switch strings.ToLower(strings.TrimSpace(provider)) {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	switch p {
 	case "pi-cli":
 		return piServiceModelID(modelID)
 	case "cursor-cli":
 		return cursorModelID(modelID)
 	}
+	if hasAccountModelLister(p) {
+		return validAccountCLIModelID(modelID)
+	}
 	return false
+}
+
+// validAccountCLIModelID checks that a dynamically listed CLI model ID is a
+// non-empty safe identifier (no whitespace or control characters).
+func validAccountCLIModelID(modelID string) bool {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" || len(modelID) > 200 {
+		return false
+	}
+	for _, r := range modelID {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_.:/@+", r)) {
+			return false
+		}
+	}
+	return true
 }
 
 // cursorModelID is one plain Cursor selector ("auto", "composer-2.5", "deepseek-v41-flash-1017-max").

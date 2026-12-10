@@ -22,7 +22,7 @@ import { workLLMSelectionFromConfig } from './workSessions'
 import type { WorkRuntimeSelection } from './workTabs'
 import { ProviderChangeNotice } from '../../components/chat/ProviderChangeNotice'
 import { allowedModelOrFirst } from '../../utils/allowedModels'
-import { ACCOUNT_LISTED_PROVIDERS, ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
+import { isAccountListedProvider, ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
 import { SharedTokenUsageNotice } from '../../components/providers/SharedTokenUsageNotice'
 import { sharedAccountProvider } from '../../utils/tokenLimits'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
@@ -311,7 +311,7 @@ export function WorkModelsPanel({
                 </div>
               )}
               {accountModelsError && <p role="alert" className="text-sm text-destructive">{accountModelsError}</p>}
-              {ACCOUNT_LISTED_PROVIDERS.has(selectedOption?.provider || '') && !keyService
+              {isAccountListedProvider(selectedOption?.provider, sources.providerManifest) && !keyService
                 ? <AccountModelPicker
                     models={accountSelectionDisabled ? accountModels : accountModels.filter(model => selectableModels.some(choice => choice.model_id === model.model_id))}
                     selectedModelId={currentModelId}

@@ -18,7 +18,6 @@ import (
 	"github.com/manishiitg/mcpagent/llm"
 	llmproviders "github.com/manishiitg/multi-llm-provider-go"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
-	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/agycli"
 )
 
 // supportedLLMProviders is the product offering: coding-agent CLIs only.
@@ -468,17 +467,16 @@ func discoveryModelOptions(provider string) []string {
 	case "codex-cli":
 		return []string{"codex-cli", "high", "medium", "low"}
 	case "cursor-cli":
+		if ids := cliDiscoveryModelIDs("cursor-cli", ""); len(ids) > 0 {
+			return ids
+		}
 		return []string{"cursor-cli", "composer-2.5", "gpt-5", "sonnet-4-thinking", "sonnet-4"}
 	case "pi-cli":
 		return piCuratedModelIDs()
 	case "muse-cli":
-		return []string{llmproviders.DefaultMuseCLIModel, "muse-wonder-1.0", "muse-ember-1.1", "muse-spark-1.3-contributor"}
+		return cliDiscoveryModelIDs("muse-cli", llmproviders.DefaultMuseCLIModel)
 	case "agy-cli":
-		var ids []string
-		for _, model := range agycli.GetAllAgyCLIModels() {
-			ids = append(ids, model.ModelID)
-		}
-		return ids
+		return cliDiscoveryModelIDs("agy-cli", "")
 	case "claude-code":
 		options := append([]string{}, claudeCodeCapabilityModels()...)
 		for _, alias := range []string{"high", "medium", "low"} {
@@ -490,6 +488,39 @@ func discoveryModelOptions(provider string) []string {
 	default:
 		return nil
 	}
+}
+
+// cliDiscoveryModelIDs returns discovery options for a coding-agent CLI from
+// the shared server account's cached live list when available, falling back to
+// the static code catalog (excluding retired IDs, defaultModel first if set).
+func cliDiscoveryModelIDs(provider, defaultModel string) []string {
+	var ids []string
+	seen := map[string]bool{}
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || llmtypes.IsRetiredModelID(provider, id) {
+			return
+		}
+		key := strings.ToLower(id)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		ids = append(ids, id)
+	}
+	if defaultModel != "" {
+		add(defaultModel)
+	}
+	if cached := cachedAccountModelsForProvider(provider); len(cached) > 0 {
+		for _, m := range cached {
+			add(m.ModelID)
+		}
+		return ids
+	}
+	for _, id := range providerModelIDs(provider) {
+		add(id)
+	}
+	return ids
 }
 
 func discoverySetupHint(provider string, runtimeMissing bool) string {
