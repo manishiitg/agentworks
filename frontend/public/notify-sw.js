@@ -17,6 +17,7 @@ self.addEventListener('push', event => {
       badge: '/icon-192.png',
       silent: tabs.length > 0 && Boolean(msg.sound),
       tag: msg.session || undefined,
+      renotify: Boolean(msg.session),
       data: { route: typeof msg.route === 'string' && msg.route.startsWith('/') ? msg.route : '/' },
     })
   })())

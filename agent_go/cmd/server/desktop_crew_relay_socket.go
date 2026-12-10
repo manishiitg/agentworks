@@ -603,15 +603,15 @@ func (api *StreamingAPI) desktopCrewLastLine(ctx context.Context, local, pair st
 // desktopCrewConversationLastLine is the last line of one local Crew conversation's
 // latest reply (main chat when conversation is empty).
 func (api *StreamingAPI) desktopCrewConversationLastLine(ctx context.Context, local, pair, conversation string) string {
-	lastLine, _ := api.desktopCrewConversationSummary(ctx, local, pair, conversation)
+	lastLine, _, _ := api.desktopCrewConversationSummary(ctx, local, pair, conversation)
 	return lastLine
 }
 
 // desktopCrewConversationSummary reads the latest durable messages once and returns the preview
-// line plus whether the latest assistant reply carries a ```next block (#6881).
-func (api *StreamingAPI) desktopCrewConversationSummary(ctx context.Context, local, pair, conversation string) (string, bool) {
+// line, any ```next card question/summary prompt, and whether a ```next block is present (#6881, #6892).
+func (api *StreamingAPI) desktopCrewConversationSummary(ctx context.Context, local, pair, conversation string) (string, string, bool) {
 	if local == "" {
-		return "", false
+		return "", "", false
 	}
 	result := api.runDesktopCrewChat(ctx, local, pair, crewChatCall{
 		ID:             "last-line",
@@ -620,7 +620,7 @@ func (api *StreamingAPI) desktopCrewConversationSummary(ctx context.Context, loc
 		Query:          url.Values{"view": {"messages"}, "durable_chat": {"1"}, "limit": {"6"}},
 	})
 	if result.Status != 200 {
-		return "", false
+		return "", "", false
 	}
 	return crewEventsSummary(result.Body)
 }
@@ -702,11 +702,11 @@ func crewEventPreviewText(raw string) string {
 }
 
 func crewEventsLastLine(raw []byte) string {
-	lastLine, _ := crewEventsSummary(raw)
+	lastLine, _, _ := crewEventsSummary(raw)
 	return lastLine
 }
 
-func crewEventsSummary(raw []byte) (string, bool) {
+func crewEventsSummary(raw []byte) (string, string, bool) {
 	var envelope struct {
 		Events []struct {
 			Type string          `json:"type"`
@@ -714,7 +714,7 @@ func crewEventsSummary(raw []byte) (string, bool) {
 		} `json:"events"`
 	}
 	if json.Unmarshal(raw, &envelope) != nil {
-		return "", false
+		return "", "", false
 	}
 	for idx, kinds := range [][]string{{"unified_completion", "conversation_end", "agent_end", "llm_generation_end", "assistant_message"}, {"user_message"}} {
 		for i := len(envelope.Events) - 1; i >= 0; i-- {
@@ -725,18 +725,24 @@ func crewEventsSummary(raw []byte) (string, bool) {
 			var data any
 			if json.Unmarshal(event.Data, &data) == nil {
 				if text := crewEventText(data, 0); text != "" {
-					hasNext := idx == 0 && hasNextFenceBlock(text)
+					var nextPrompt string
+					var hasNext bool
+					if idx == 0 {
+						question, summary, ok := extractNextFenceCard(text)
+						hasNext = ok
+						nextPrompt = firstNonEmptyTrimmed(question, summary)
+					}
 					if preview := crewEventPreviewText(text); preview != "" {
-						return preview, hasNext
+						return preview, nextPrompt, hasNext
 					}
 					if hasNext {
-						return "", true
+						return "", nextPrompt, true
 					}
 				}
 			}
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 func crewEventText(value any, depth int) string {

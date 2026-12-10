@@ -491,8 +491,9 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 
 // desktopCrewOwnTab is one of the owner's own tabs in a local Crew: the default agent or a side tab on the strip.
 type desktopCrewOwnTab struct {
-	Record    ProductConversationRecord
-	IsDefault bool
+	Record       ProductConversationRecord
+	IdentityName string
+	IsDefault    bool
 }
 
 // desktopCrewOwnTabs lists the owner's existing, currently admitted tabs of a local Crew; a failure is
@@ -532,7 +533,11 @@ func desktopCrewOwnTabs(ctx context.Context, claims *UserClaims, profile agentpr
 		if !main && (!isSide || !crewMacTabID(side)) {
 			continue
 		}
-		out = append(out, desktopCrewOwnTab{Record: record, IsDefault: main})
+		out = append(out, desktopCrewOwnTab{
+			Record:       record,
+			IdentityName: strings.TrimSpace(tab.Identity.Name),
+			IsDefault:    main,
+		})
 	}
 	return out, 0
 }

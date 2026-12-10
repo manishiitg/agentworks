@@ -39,17 +39,19 @@ type crewRelayMessage struct {
 	LastDrop     string          `json:"last_drop,omitempty"`   // in hello: the error that ended this Mac's previous connection (#6567)
 	Platform     string          `json:"platform,omitempty"`    // the desktop app's OS ("darwin", "windows", "linux"), in hello
 	Crews        []crewRelayCrew `json:"crews,omitempty"`
-	Project      string          `json:"project,omitempty"`
-	Conversation string          `json:"conversation,omitempty"`
-	Seq          int             `json:"seq,omitempty"`
-	Since        int             `json:"since,omitempty"`
-	Event        json.RawMessage `json:"event,omitempty"`
-	State        string          `json:"state,omitempty"`
-	AgentName    string          `json:"agent_name,omitempty"`
-	Outcome      string          `json:"outcome,omitempty"`
-	TurnCount    int             `json:"turn_count,omitempty"`
-	CostUSD      float64         `json:"cost_usd,omitempty"`
+	Project              string          `json:"project,omitempty"`
+	Conversation         string          `json:"conversation,omitempty"`
+	TabID                string          `json:"tab_id,omitempty"`
+	Seq                  int             `json:"seq,omitempty"`
+	Since                int             `json:"since,omitempty"`
+	Event                json.RawMessage `json:"event,omitempty"`
+	State                string          `json:"state,omitempty"`
+	AgentName            string          `json:"agent_name,omitempty"`
+	Outcome              string          `json:"outcome,omitempty"`
+	TurnCount            int             `json:"turn_count,omitempty"`
+	CostUSD              float64         `json:"cost_usd,omitempty"`
 	LastLine             string          `json:"last_line,omitempty"`
+	Prompt               string          `json:"prompt,omitempty"`                  // waiting approval/question or ```next card question (#6892)
 	MacActive            *bool           `json:"mac_active,omitempty"`              // true while user is actively using their Mac (#6881)
 	HasNextSteps         bool            `json:"has_next_steps,omitempty"`          // true when a finished reply carries a ```next card (#6881)
 	AgentMessageOnlyTurn bool            `json:"agent_message_only_turn,omitempty"` // true for automated/background turns that shouldn't buzz mobile (#6881)
@@ -480,9 +482,11 @@ func (api *StreamingAPI) crewRelayHandle(ctx context.Context, sock *crewMacSocke
 		// The Mac's own report that a turn started or ended in one of its chats (desktop_crew_relay_socket.go).
 		if msg.Conversation != "" && (msg.State == "running" || msg.State == "waiting" || msg.State == "idle") {
 			crewRelayStreams.setTurnStateWithMeta(sock.owner, msg.Project, msg.Conversation, msg.State, crewRelayTurnMeta{
+				tabID:                msg.TabID,
 				agentName:            msg.AgentName,
 				outcome:              msg.Outcome,
 				lastLine:             msg.LastLine,
+				prompt:               msg.Prompt,
 				turnCount:            msg.TurnCount,
 				costUSD:              msg.CostUSD,
 				macActive:            msg.MacActive,
@@ -648,6 +652,7 @@ type crewRelayStream struct {
 	// never fabricated on disconnect, so mobile Recently finished shows cross-project Mac completions (#4973).
 	finishedAt      time.Time
 	finishedOutcome string
+	tabID           string
 	agentName       string
 	lastLine        string
 	turnCount       int
@@ -656,9 +661,11 @@ type crewRelayStream struct {
 }
 
 type crewRelayTurnMeta struct {
+	tabID                string
 	agentName            string
 	outcome              string
 	lastLine             string
+	prompt               string
 	turnCount            int
 	costUSD              float64
 	macActive            *bool
@@ -723,6 +730,9 @@ func (s *crewRelayStreamSet) setTurnStateWithMeta(owner, project, conversation, 
 	stream := s.get(owner + "/" + project + "/" + conversation)
 	stream.last = now
 	stream.activityAt = now
+	if tabID := strings.TrimSpace(meta.tabID); tabID != "" && (tabID == macDefaultTab || crewMacTabID(tabID)) {
+		stream.tabID = tabID
+	}
 	if name := clampCrewRelayText(meta.agentName, 120); name != "" {
 		stream.agentName = name
 	}
@@ -754,10 +764,14 @@ func (s *crewRelayStreamSet) setTurnStateWithMeta(owner, project, conversation, 
 		stream.running, stream.waiting, stream.since = running, waiting, now
 	}
 	resolvedAgentName := stream.agentName
+	resolvedTabID := stream.tabID
 	s.Unlock()
 	if changed {
 		if meta.agentName == "" {
 			meta.agentName = resolvedAgentName
+		}
+		if meta.tabID == "" {
+			meta.tabID = resolvedTabID
 		}
 		log.Printf("[CREW_RELAY] turn owner=%s project=%s conversation=%s state=%s", sanitizeUserIDForPath(owner), project, conversation, state)
 		go publishCrewPanelChanged(project)
