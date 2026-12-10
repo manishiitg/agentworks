@@ -137,11 +137,26 @@ export const useConnectedWorkStore = create<{
 // 10 s poll); a network whose stream is down is polled every 10 s, every network again each minute and on focus.
 const ACTIVITY_POLL_MS = 10_000
 const DIRECTORY_POLL_MS = 60_000
+// A machine still connecting (just after the app starts, or after a drop) is asked about this often until it settles.
+const SETTLING_POLL_MS = 2_000
 // A busy server sends many "sessions changed" notices: read its activity at most this often.
 const LIVE_READ_MIN_MS = 2_000
 let pollSubscribers = 0
 let stopPolling: (() => void) | undefined
 const feedFor = (id: string) => id === getRawActiveWorkspaceId() ? liveFeed : connectionLiveFeed(locationApiBase(id))
+
+const settling = (connection: DesktopConnection) => connection.kind === 'ssh' && (connection.ssh_state === 'connecting' || connection.ssh_state === 'reconnecting')
+let settlingPending = false
+/** Reads only the connection list while a machine is connecting; everything else is read again once one has settled. */
+async function readSettlingMachines() {
+  const waiting = new Set(useConnectedWorkStore.getState().connections.filter(settling).map(connection => connection.id))
+  if (!waiting.size || settlingPending) return
+  settlingPending = true
+  try {
+    const data = await desktopRequest<{ connections: DesktopConnection[] }>()
+    if (data.connections.some(connection => waiting.has(connection.id) && !settling(connection))) await useConnectedWorkStore.getState().refresh(true)
+  } catch { /* The next read tries again. */ } finally { settlingPending = false }
+}
 
 /** Keep one live stream open per connected network while any screen shows them; returns a stop function. */
 function watchConnectionStreams(): () => void {
@@ -185,11 +200,12 @@ export function useConnectedWorkPolling(enabled = true) {
         const hasOfflineSSH = snapshot.connections.some(c => c.kind === 'ssh' && snapshot.inventory[c.id]?.status !== 'connected')
         if (hasOfflineSSH) void desktopRequest('/ssh/reconnect', 'POST').catch(() => {})
       }
+      const machines = () => { if (!document.hidden) void readSettlingMachines() }
       const focus = () => { nudgeSSHIfNeeded(); void store().refresh(); void store().refreshActivity() }
       const online = () => { nudgeSSHIfNeeded(); void store().refresh(true); void store().refreshActivity() }
       void store().refresh().then(() => store().refreshActivity())
       const stopStreams = watchConnectionStreams()
-      const timers = [window.setInterval(activity, ACTIVITY_POLL_MS), window.setInterval(directory, DIRECTORY_POLL_MS)]
+      const timers = [window.setInterval(activity, ACTIVITY_POLL_MS), window.setInterval(directory, DIRECTORY_POLL_MS), window.setInterval(machines, SETTLING_POLL_MS)]
       window.addEventListener('focus', focus)
       window.addEventListener('online', online)
       stopPolling = () => { stopStreams(); timers.forEach(window.clearInterval); window.removeEventListener('focus', focus); window.removeEventListener('online', online) }
