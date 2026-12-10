@@ -291,6 +291,14 @@ type crewTeamWait struct {
 }
 
 func crewTeamMessageWaitStarts(ctx context.Context, project string, people []crewTeamAgentsPerson) map[string]crewTeamWait {
+	store, err := readAgentMessageSnapshot(ctx)
+	if err != nil {
+		return map[string]crewTeamWait{}
+	}
+	return crewTeamMessageWaitStartsWithSnapshot(project, people, store)
+}
+
+func crewTeamMessageWaitStartsWithSnapshot(project string, people []crewTeamAgentsPerson, store agentMessageStore) map[string]crewTeamWait {
 	out := map[string]crewTeamWait{}
 	allowed := map[string]bool{}
 	for _, person := range people {
@@ -300,8 +308,7 @@ func crewTeamMessageWaitStarts(ctx context.Context, project string, people []cre
 			}
 		}
 	}
-	store, err := readAgentMessageSnapshot(ctx)
-	if err != nil {
+	if len(allowed) == 0 {
 		return out
 	}
 	for _, conversation := range store.Conversations {

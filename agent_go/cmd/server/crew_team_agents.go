@@ -139,6 +139,7 @@ func teamAgentsByPerson(ctx context.Context, t crewTeam, caller string) []crewTe
 }
 
 func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defaultKey string) []crewTeamAgentsPerson {
+	started := time.Now()
 	labels := crewTeamPersonLabels(t)
 	owner := crewTeamAgentsPerson{UserID: t.OwnerID, Name: labels[t.OwnerID], Owner: true, You: t.OwnerID == caller, Agents: []crewTeamAgent{}}
 	onMac := crewRelayTwin(t.ProjectID)
@@ -273,6 +274,8 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		named namedMessageAgent
 		err   error
 	}{}
+	termLookup := &crewTeamTerminalLookup{}
+	terminalCount := 0
 	// The registry owns identity and admission. A cold/offline Mac discovery
 	// read may omit runtime metadata, but must not remove a registered teammate.
 	for i := range out {
@@ -291,7 +294,8 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		for _, a := range missing {
 			row := crewTeamAgent{ID: a.ID, Tab: a.Tab, ChatKey: a.ChatKey, Name: a.Name, Purpose: a.Purpose, Examples: a.Examples, Place: a.Place, InTeam: a.InTeam}
 			if a.Kind == "terminal" {
-				named, bindingErr := currentCrewTeamTerminal(ctx, t, a)
+				terminalCount++
+				named, bindingErr := currentCrewTeamTerminalWithLookup(ctx, t, a, func() (string, bool) { return crewMacPairForTeam(a.OwnerID, t) }, termLookup)
 				if bindingErr != nil && caller != a.OwnerID {
 					continue
 				}
@@ -316,7 +320,11 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		}
 	}
 	now := time.Now()
-	waits := crewTeamMessageWaitStarts(ctx, t.ProjectID, out)
+	waits := map[string]crewTeamWait{}
+	if store, err := termLookup.ensureSnapshot(ctx); err == nil {
+		waits = crewTeamMessageWaitStartsWithSnapshot(t.ProjectID, out, store)
+	}
+	logAtMostEvery("crew_team_agents_build|"+t.ProjectID, logOnChangeRepeat, "[CREW_TEAM] project=%s event=agents_build people=%d terminals=%d store_reads=%d claims_reads=%d ms=%d", t.ProjectID, len(out), terminalCount, termLookup.storeReads, termLookup.claimsReads, time.Since(started).Milliseconds())
 	ownerOf := map[string]string{} // chat key -> its person's name, to say who a wait is on
 	for _, person := range out {
 		for _, agent := range person.Agents {
