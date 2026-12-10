@@ -72,11 +72,15 @@ func crewAccessMachineOnline(machine, kind string, teamOn bool) *crewAccessMacCa
 	return crewAccessMachineCardFor(true, "Online · "+machine, "Your files and chats are saved only on this Mac, never on the server. Your Mac does the work; use this project from the website and phone while it is on.", teamOn, kind, machine)
 }
 
+var crewAccessOnlineTab = crewAccessTab{
+	ID:     "mac",
+	Label:  "Remote Control",
+	Detail: "you, from your phone or the website",
+	Group:  "online",
+}
+
 var crewAccessMacTabs = func() []crewAccessTab {
-	tabs := []crewAccessTab{
-		{ID: "mac", Label: "Remote Control", Detail: "you, from your phone or the website", Group: "online"},
-	}
-	return append(tabs, crewAccessPeopleTabs...)
+	return append([]crewAccessTab{crewAccessOnlineTab}, crewAccessPeopleTabs...)
 }()
 
 // Team and Artifacts have their own pages; Online is Remote Control. Slack stays in Connections (owner, 15 Nov).
@@ -85,11 +89,15 @@ var crewAccessPeopleTabs = []crewAccessTab{
 	{ID: "dashboards", Label: "Artifacts", Detail: "what this project publishes", Group: "online"},
 }
 
-var crewAccessTeamTab = crewAccessPeopleTabs
+// Online projects and Team members also get Remote Control so they can scan a pre-logged-in QR on their phone (#6906).
+var crewAccessTeamTab = func() []crewAccessTab {
+	return append([]crewAccessTab{crewAccessOnlineTab}, crewAccessPeopleTabs...)
+}()
 
 // A Crew that lives on the server has co-owners instead of a Team (owner, 21 Nov): the Team page is its People page
-// (co-owners, Users and Teams; #4545).
+// (co-owners, Users and Teams; #4545), and Remote Control provides the pre-logged-in phone QR (#6906).
 var crewAccessCoOwnerTabs = []crewAccessTab{
+	crewAccessOnlineTab,
 	{ID: "team", Label: "People", Detail: "who works in it with you", Group: "team"},
 	{ID: "dashboards", Label: "Artifacts", Detail: "what this project publishes", Group: "online"},
 }

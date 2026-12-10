@@ -702,3 +702,65 @@ func TestDesktopMacPresenceAndRelayActiveSuppression(t *testing.T) {
 		t.Fatal("expected needs_you push once Mac went away")
 	}
 }
+
+func TestCrewAccessPageIncludesRemoteControlForOnlineProjects(t *testing.T) {
+	stateRoot := t.TempDir()
+	t.Setenv("AGENTWORKS_STATE_ROOT", stateRoot)
+	t.Setenv("AGENTWORKS_STATE_DIR", stateRoot)
+	t.Setenv("MULTI_USER_MODE", "true")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+
+	registry := newTestRegistry(t)
+	prev := defaultProjectOwnersOverride
+	defaultProjectOwnersOverride = registry
+	t.Cleanup(func() { defaultProjectOwnersOverride = prev })
+	if err := registry.Register(projectOwnerRecord{Product: "work", Folder: "online-proj-1", OwnerID: "owner-1", Shared: true, ProjectID: "online-proj-1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	hasRemoteTab := func(tabs []crewAccessTab) bool {
+		for _, tab := range tabs {
+			if tab.ID == "mac" && tab.Label == "Remote Control" && tab.Group == "online" {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Owner of a server-hosted online project gets Remote Control (for pre-logged-in phone QR) alongside People & Artifacts.
+	ownerReply := crewSyncReply{ProjectID: "online-proj-1", Place: "online", Role: "owner", AccessView: "server_crew"}
+	crewAccessPage(&ownerReply)
+	if !hasRemoteTab(ownerReply.AccessTabs) {
+		t.Fatalf("owner online project missing Remote Control tab: %+v", ownerReply.AccessTabs)
+	}
+	if !ownerReply.AccessCoOwners || !ownerReply.AccessLaptop {
+		t.Fatalf("expected AccessCoOwners=true and AccessLaptop=true, got coOwners=%v laptop=%v", ownerReply.AccessCoOwners, ownerReply.AccessLaptop)
+	}
+	if ownerReply.AccessMac != nil {
+		t.Fatalf("online server project should not fabricate AccessMac card: %+v", ownerReply.AccessMac)
+	}
+
+	// Co-owner gets Remote Control + People without owner laptop access.
+	coOwnerReply := crewSyncReply{ProjectID: "online-proj-1", Place: "online", Role: "co_owner", AccessView: "server_crew"}
+	crewAccessPage(&coOwnerReply)
+	if !hasRemoteTab(coOwnerReply.AccessTabs) {
+		t.Fatalf("co-owner online project missing Remote Control tab: %+v", coOwnerReply.AccessTabs)
+	}
+	if !coOwnerReply.AccessCoOwners || coOwnerReply.AccessLaptop {
+		t.Fatalf("expected AccessCoOwners=true and AccessLaptop=false for co-owner, got coOwners=%v laptop=%v", coOwnerReply.AccessCoOwners, coOwnerReply.AccessLaptop)
+	}
+
+	// Team member gets Remote Control alongside Team & Artifacts.
+	memberReply := crewSyncReply{ProjectID: "team-proj-1", Place: "online", Role: "member", AccessView: "team"}
+	crewAccessPage(&memberReply)
+	if !hasRemoteTab(memberReply.AccessTabs) {
+		t.Fatalf("team member missing Remote Control tab: %+v", memberReply.AccessTabs)
+	}
+
+	// Summary-only viewers (ProjectUser / shared ask-only) do not gain access tabs.
+	summaryReply := crewSyncReply{ProjectID: "online-proj-1", Place: "online", Role: "user", AccessView: "summary"}
+	crewAccessPage(&summaryReply)
+	if len(summaryReply.AccessTabs) != 0 {
+		t.Fatalf("summary-only viewer should have no access tabs, got %+v", summaryReply.AccessTabs)
+	}
+}

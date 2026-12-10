@@ -208,3 +208,29 @@ it('renders Connections, Automations, Remote Control, and Artifacts as a compact
     runtimeWindow.__APP_RUNTIME_CONFIG__ = previous
   }
 })
+
+it('shows Remote Control in the right tool strip on online server projects (#6906)', async () => {
+  const runtimeWindow = window as Window & { __APP_RUNTIME_CONFIG__?: { deploymentMode?: string } }
+  const previous = runtimeWindow.__APP_RUNTIME_CONFIG__
+  runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'server' }
+  f.panelData = {
+    sections: [
+      { id: 'connections', rows: [] },
+      { id: 'access', rows: [], access: { place: 'online', role: 'owner', tree: [] } },
+    ],
+    details: {},
+  }
+  try {
+    await act(async () => root.render(
+      <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={panels} onOpen={f.opened} />,
+    ))
+    const rc = host.querySelector<HTMLButtonElement>('[data-testid="context-remote"]')!
+    expect(rc).toBeTruthy()
+    expect(rc.dataset.status).toBe('on')
+    expect(rc.getAttribute('aria-label')).toContain('Remote Control · On — click for QR & phone link')
+    await act(async () => rc.click())
+    expect(f.opened).toHaveBeenCalledWith('mcp')
+  } finally {
+    runtimeWindow.__APP_RUNTIME_CONFIG__ = previous
+  }
+})

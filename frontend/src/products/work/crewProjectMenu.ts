@@ -17,7 +17,7 @@ export type CrewMenuItem = {
 }
 
 /** One inventory for the Crew menu and panel search. All old feature gates apply. */
-export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, projectId, mainProjectId, isSSHProject: isSSHProjectOverride, hideMacOnly = false }: {
+export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, projectId, isSSHProject: isSSHProjectOverride, hideMacOnly = false }: {
   panels: ProductPanel<WorkWorkspaceView>[]; allowedProducts?: string[] | null; enabledPanels?: Set<string>
   canShare?: boolean; projectId?: string; isSSHProject?: boolean; hideMacOnly?: boolean
   /** The project open in the left menu, when the chat runs in its copy on another server or machine (projectId). */
@@ -46,13 +46,9 @@ export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, p
     // Two rows for every Crew (owner, 11 Nov: the one Share row split): Team, the people who work on it with you, and
     // Online, how everyone else reaches it (Mac online, Online agents); your agents and actions are Team › Agents. Each opens its own page.
     add('mcp', 'Share', 'Team', UsersRound, 'team')
-    // Remote Control turns on reaching a Mac or SSH machine project from your phone; an online server project is
-    // already on the web, so the row shows for local Mac projects and connected SSH machines (#6369).
+    // Remote Control opens phone QR / short-code sign-in for local Mac, SSH machine, and online server projects (#6906).
     const onThisMac = isLocalDeployment() && !remoteConnId
-    // Like Team, it belongs to the main project whichever chat is open (owner, 9 Dec).
-    const main = mainProjectId || projectId
-    const remoteControl = main === projectId ? onThisMac || isSSHProject : isLocalDeployment() && !remoteProjectConnection(main)
-    if (remoteControl) add('mcp', 'Share', 'Remote Control', Globe, 'online')
+    add('mcp', 'Share', 'Remote Control', Globe, 'online')
     add('mcp', 'Share', 'Artifacts', LayoutDashboard, 'artifacts')
     // The Slack bot row opens Connections → Slack bot on server projects (owner, 14 Nov).
     // Local Mac projects keep Slack as me only (owner, 25 Nov).

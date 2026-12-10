@@ -35,7 +35,7 @@ type Binding = { connection_id?: string; peer_server?: string; peer_project_id: 
 type AccessTab = { id: CrewAccessSection; label: string; detail?: string; group?: 'team' | 'online' }
 // The Mac online tab's This Mac card, worded by the server (crew_access_page.go crewAccessMacCard).
 type MacCard = { online: boolean; status: string; line: string; kept?: string; reach?: { who: string; how: string }[]; machine_kind?: string; machine_name?: string }
-type SyncStatus = { place?: CloudState; machine_kind?: string; machine_name?: string; message?: string; binding: Binding | null; shared_agents?: number
+type SyncStatus = { place?: CloudState; role?: string; machine_kind?: string; machine_name?: string; message?: string; binding: Binding | null; shared_agents?: number
   access_view?: string; access_summary?: string; access_here?: 'mac'; access_tabs?: AccessTab[]; access_mac?: MacCard; access_mac_locked?: string; access_laptop?: boolean; access_co_owners?: boolean
  }
 type LaptopSettings = { device_id: string; folders: { id: string; path: string; access: 'read' | 'write' }[]; commands: boolean }
@@ -275,8 +275,14 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     return () => window.removeEventListener('agentworks:open-crew-access', openTeam)
   }, [projectId])
   const allConnections = useConnectedWorkStore(state => state.connections)
-  const sshConnectionId = remoteProjectConnection(projectId)
-  const sshMachine = sshConnectionId ? allConnections.find(item => item.id === sshConnectionId && item.kind === 'ssh') : undefined
+  const remoteConnId = remoteProjectConnection(projectId)
+  const sshMachine = remoteConnId ? allConnections.find(item => item.id === remoteConnId && item.kind === 'ssh') : undefined
+  const activeWorkspaceId = getRawActiveWorkspaceId()
+  const remoteServerConnection = remoteConnId
+    ? allConnections.find(item => item.id === remoteConnId && item.kind !== 'ssh')
+    : (activeWorkspaceId && activeWorkspaceId !== 'local'
+        ? allConnections.find(item => item.id === activeWorkspaceId && item.kind !== 'ssh')
+        : undefined)
   const macServerConnections = allConnections.filter(item => item.id !== 'local' && item.kind !== 'ssh')
   const [sshServerConnections, setSSHServerConnections] = useState<DesktopConnection[]>([])
   const [sshConnectionsLoaded, setSSHConnectionsLoaded] = useState(!sshMachine)
@@ -381,8 +387,17 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
     <div className="min-w-0 flex-1"><p className="font-semibold">{title}</p><p className="text-[12.5px] text-muted-foreground">{line}</p></div>
     <div className="flex flex-wrap items-center gap-1.5">{action}</div>
   </div>
-  // Website and phone: the Mac app opens its Crew on the paired server; the website is that server.
-  const reachLink = here ? link : `${window.location.origin}/projects/${encodeURIComponent(projectId)}`
+  // Website and phone: the Mac app opens its Crew on the paired server; an online project opened inside the Mac app
+  // uses its connected server URL and connection proxy; the website uses its own origin.
+  const remoteServerBase = remoteServerConnection?.server ? remoteServerConnection.server.replace(/\/+$/, '') : ''
+  const reachLink = here
+    ? link
+    : remoteServerBase
+      ? `${remoteServerBase}/projects/${encodeURIComponent(projectId)}`
+      : `${window.location.origin}/projects/${encodeURIComponent(projectId)}`
+  const phoneQrConnectionId = remoteServerConnection?.id
+  let onlineHost = ''
+  try { onlineHost = reachLink ? new URL(reachLink).host : '' } catch { /* Invalid URL has no display host. */ }
   // Esc goes back too, unless the person is typing or a dialog is open.
   useEffect(() => {
     if (!onBack) return
@@ -485,14 +500,68 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
         />
       </section>
     )}
-    {here && online && shown === 'mac' && <MacDataLine>{`This project now runs on ${network}.`}</MacDataLine>}
+    {here && online && shown === 'mac' && (link && binding?.peer_project_id ? (
+      <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">
+        <section aria-label="Online project" className={teamCard}>
+          <div className="flex items-center gap-2.5">
+            <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 ring-2 ring-emerald-500/20" />
+            <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{onlineHost ? `Online · ${onlineHost}` : 'Online'}</span>
+          </div>
+          <p className="text-[12.5px] text-muted-foreground">{`This project now runs on ${network}.`}</p>
+          <div className="border-t border-border">
+            {way('Open on your phone', 'Scan once to sign in and open this project', <>
+              <Button className="h-7 rounded-full px-3" size="sm" variant="outline" onClick={() => window.open(link, '_blank', 'noopener,noreferrer')}>Open</Button>
+              <Button className="h-7 rounded-full px-3" size="sm" variant="outline" aria-expanded={open === 'code'} aria-controls={`crew-phone-code-${projectId}`} onClick={() => setOpen(open === 'code' ? '' : 'code')}>{open === 'code' ? 'Hide QR' : 'QR for phone'}</Button>
+            </>)}
+            {open === 'code' && (
+              <div id={`crew-phone-code-${projectId}`}>
+                <RemoteControlPhoneQr
+                  reachLink={link}
+                  targetProjectId={binding.peer_project_id}
+                  desktopConnectionId={binding.connection_id}
+                />
+              </div>
+            )}
+          </div>
+        </section>
+      </section>
+    ) : <MacDataLine>{`This project now runs on ${network}.`}</MacDataLine>)}
     {needsServer && shown !== 'mac' && <SignInToServer
       sshConnectionId={sshMachine?.id}
       machineName={sshMachine?.name}
       onConnected={() => setReload(value => value + 1)}
     />}
-    {/* Website / non-Mac view of a machine project: simplified card with collapsed Details and QR shown directly when reachable. */}
+    {/* Website / non-Mac view: online server projects get a compact phone QR card (#6906); Mac/Linux relay projects keep their machine card. */}
     {!here && shown === 'mac' && (() => {
+      const isServerOnlineProject = !status.access_mac && (status.access_view === 'server_crew' || status.place === 'online' || status.role === 'member')
+      if (isServerOnlineProject) {
+        return <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">
+          <section aria-label="Online project" className={teamCard}>
+            <div className="flex items-center gap-2.5">
+              <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 ring-2 ring-emerald-500/20" />
+              <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{onlineHost ? `Online · ${onlineHost}` : 'Online'}</span>
+            </div>
+            <p className="text-[12.5px] text-muted-foreground">Always reachable on your phone — no Mac needed.</p>
+            {reachLink && (
+              <div className="border-t border-border">
+                {way('Open on your phone', 'Scan once to sign in and open this project', <>
+                  <Button className="h-7 rounded-full px-3" size="sm" variant="outline" onClick={() => window.open(reachLink, '_blank', 'noopener,noreferrer')}>Open</Button>
+                  <Button className="h-7 rounded-full px-3" size="sm" variant="outline" aria-expanded={open === 'code'} aria-controls={`crew-phone-code-${projectId}`} onClick={() => setOpen(open === 'code' ? '' : 'code')}>{open === 'code' ? 'Hide QR' : 'QR for phone'}</Button>
+                </>)}
+                {open === 'code' && (
+                  <div id={`crew-phone-code-${projectId}`}>
+                    <RemoteControlPhoneQr
+                      reachLink={reachLink}
+                      targetProjectId={projectId}
+                      desktopConnectionId={phoneQrConnectionId}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </section>
+        </section>
+      }
       const cardIsLinux = status.access_mac?.machine_kind === 'linux' || status.machine_kind === 'linux'
       const cardHeading = cardIsLinux ? (status.access_mac?.machine_name || status.machine_name || 'Linux machine') : desktopLabels().ThisComputer
       return <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">
@@ -517,6 +586,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
                 <RemoteControlPhoneQr
                   reachLink={reachLink}
                   targetProjectId={projectId}
+                  desktopConnectionId={phoneQrConnectionId}
                 />
               </div>
             )}
@@ -559,7 +629,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
         ? <ShareDashboardButton workspacePath={workspacePath} variant="panel" coOwnersOnly />
         : <ShareCrew projectId={projectId} onBack={tabs.length > 1 ? undefined : onBack} goOnline={here ? { servers: connections.map(item => ({ id: item.id, name: item.name || networkName(item.id) })), go: via => run('relay', via), signIn: () => { setSection('mac') }, machineName: sshMachine?.name, sshConnectionId: sshMachine?.id, onJoined: () => { void useConnectedWorkStore.getState().refresh(true); setReload(value => value + 1) } } : undefined} />}
     </section>}
-    {status.access_laptop && <div className={flushTeamPage ? 'px-4 pb-4' : undefined}><LaptopCard sessionId={sessionId} /></div>}
+    {status.access_laptop && shown !== 'mac' && <div className={flushTeamPage ? 'px-4 pb-4' : undefined}><LaptopCard sessionId={sessionId} /></div>}
     {error && <p role="alert" className={`text-xs text-amber-600 ${flushTeamPage ? 'px-4 pb-4' : ''}`}>{error}</p>}
     </div>
     </TopBarClaim>
