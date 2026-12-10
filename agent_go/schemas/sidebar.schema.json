@@ -1001,9 +1001,6 @@
         "peer_owner_id": {
           "type": "string"
         },
-        "peer_share": {
-          "type": "string"
-        },
         "peer_tab": {
           "type": "string"
         },

@@ -158,7 +158,7 @@ func (api *StreamingAPI) previewCrewTeamJoinFolder(w http.ResponseWriter, r *htt
 		}
 		confirm := fmt.Sprintf("%s joins the Team %s. The Team's shared folders sync into it; your other files stay on %s.", target.Name, team, machineLabel)
 		if target.AgentCount > 0 {
-			confirm += fmt.Sprintf(" Your %d agents stay Only me until you share them.", target.AgentCount)
+			confirm += fmt.Sprintf(" Your %d agents stay Private until you share them.", target.AgentCount)
 		}
 		if strings.TrimSpace(target.chatInstructions) != "" {
 			confirm += " The Team's chat instructions replace this project's; yours are kept in a backup file."

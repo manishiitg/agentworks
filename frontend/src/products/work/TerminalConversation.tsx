@@ -14,7 +14,7 @@ import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { LoadingIndicator } from '../../components/ui/LoadingIndicator'
 import { describeToolStep } from '../../utils/describeToolStep'
 import { formatToolCallArguments, formatToolCallResult } from '../../utils/toolCallFormatting'
-import { teamRequest, teamFailure, useTeamTab, type TeamTarget, type TeamDigestView } from './teamApi'
+import { teamRequest, teamFailure, useTeamTab, type TeamTarget } from './teamApi'
 import type { TerminalConversationSelection } from './terminalConversationSelection'
 
 type Message = { native_message_id?: string; Role: string; Parts: { Text: string }[]; tool_id?: string; tool_name?: string; tool_phase?: 'call' | 'result' }
@@ -149,25 +149,23 @@ function useNativeIdentity(selection: TerminalConversationSelection) {
   const line = selection.kind === 'app'
     ? `${provider ? `${provider} agent` : 'Agent'} on ${place}`
     : `Native agent${provider ? ` · ${provider}` : ''} running in ${selection.owner ? 'your' : 'a'} terminal on ${place}`
-  const hidden = selection.kind === 'app' || (!selection.owner && (agent?.chat_share === 'agent' || reachable?.chat_share === 'agent' || !!agent?.chat_private_line))
-  // Summaries only (#6071): the chat feeds the daily Team summary but can't be read or forked; Agent only shares nothing.
-  const summaries = hidden && !selection.owner && (agent?.chat_share === 'summaries' || reachable?.chat_share === 'summaries')
+  const hidden = selection.kind === 'app' || (!selection.owner && !!agent?.chat_private_line)
   const privateLine = selection.owner && selection.kind === 'app'
     ? 'Online agent on the server. Ask it directly here.'
-    : agent?.chat_private_line || (summaries ? `${person.split('@')[0]} shares daily summaries of this chat, not the chat itself.` : `${person.split('@')[0]} shares this agent, not its chat.`)
+    : agent?.chat_private_line || "This agent's chat isn't open here."
   const purpose = (agent?.purpose || '').trim()
   const examples = (agent?.examples || []).map(item => item.trim()).filter(Boolean)
   const workContext = reachable?.work_context || agent?.work_context
   // The app it runs in (Claude Code or Codex), for the header's icon and subtitle.
   const program = /codex/i.test(engine + cli) ? 'codex' : /claude/i.test(engine + cli) ? 'claude' : ''
-  return { team, agent, reachable, line, state, hidden, summaries, privateLine, place, purpose, examples, workContext, owner, person, provider, program }
+  return { team, agent, reachable, line, state, hidden, privateLine, place, purpose, examples, workContext, owner, person, provider, program }
 }
 
 /** The same one header line as the app agents' (owner, 20 Nov; #6071): the agent, where and its state. Your own native
  * chat opens in place like your app agents, so it starts with the project name as theirs does, with no back arrow
  * (#6242); a teammate's agent keeps the back arrow its app chats have. Identity only: Fork and Ask to pair sit at the box. */
 export function TerminalConversationHeader({ selection, close, projectName }: { selection: TerminalConversationSelection; close: () => void; projectName?: string }) {
-  const { agent, state, hidden, summaries, place, line, purpose, workContext, provider, program } = useNativeIdentity(selection)
+  const { agent, state, hidden, place, line, purpose, workContext, provider, program } = useNativeIdentity(selection)
   const name = agent?.name || selection.agent.name
   // A native chat names its app (owner, 7 Dec mockup): its icon before the name, "Codex · this Mac · Working".
   const native = selection.kind === 'terminal'
@@ -179,7 +177,7 @@ export function TerminalConversationHeader({ selection, close, projectName }: { 
       <span className="flex min-w-0 items-center gap-2">
         {native && program && <CodingCliIcon provider={program} label={provider || undefined} />}
         <span className="min-w-0 shrink truncate font-semibold" title={line}>{name}</span>
-        <span className="min-w-0 truncate text-xs text-muted-foreground">{native && provider ? `${provider} · ` : ''}{place}{state && <> · <span className={state === 'Working' ? 'text-emerald-600 dark:text-emerald-400' : undefined}>{state}</span></>}{hidden && <> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">{summaries ? 'Summaries only' : 'Agent only'}</span></>}</span>
+        <span className="min-w-0 truncate text-xs text-muted-foreground">{native && provider ? `${provider} · ` : ''}{place}{state && <> · <span className={state === 'Working' ? 'text-emerald-600 dark:text-emerald-400' : undefined}>{state}</span></>}</span>
       </span>
       {purpose && <span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground" title={purpose}>{purpose}</span>}
     </span>
@@ -187,39 +185,10 @@ export function TerminalConversationHeader({ selection, close, projectName }: { 
   </div>
 }
 
-const STATUS_DOT: Record<string, string> = { done: 'bg-emerald-500', in_progress: 'bg-sky-500', blocked: 'bg-red-500', note: 'bg-muted-foreground/60' }
-
-/** Today card for a Summaries-only agent (owner, 6 Dec, #6071): its lines from today's daily Team summary, matched by
- * agent name. The chat itself stays unreadable; this is the same summary every teammate already sees in Team. */
-function TodayCard({ target, name, person }: { target: TeamTarget; name: string; person: string }) {
-  const [state, setState] = useState<{ items: { status?: string; text: string }[]; date?: string; error?: string } | null>(null)
-  useEffect(() => {
-    const abort = new AbortController()
-    teamRequest<TeamDigestView>(target, '/digest', 'GET', undefined, false, abort.signal).then(view => {
-      // Only the owner's own section: two people's agents can share a name ("Agent"), so lines from another person's
-      // section are never shown here (review of #6071).
-      const wanted = name.trim().toLowerCase()
-      const full = person.trim().toLowerCase(), owner = full.split('@')[0]
-      const ownerSection = (label: string) => { const n = label.trim().toLowerCase(); return !!owner && (n === full || n === owner || n.startsWith(owner) || owner.startsWith(n.split(/\s+/)[0] || '\u0000')) }
-      const sections = (view.digest_briefing?.people || []).filter(section => ownerSection(section.name))
-      const items = sections.flatMap(section => section.items.filter(item => (item.agent || '').trim().toLowerCase() === wanted))
-      setState({ items, date: view.selected_date || view.available_dates?.[0]?.date })
-    }).catch(error => { if (!abort.signal.aborted) setState({ items: [], error: teamFailure(error).message || 'Could not load the daily summary.' }) })
-    return () => abort.abort()
-  }, [target.connection, target.project, name, person]) // eslint-disable-line react-hooks/exhaustive-deps
-  return <div aria-label="Today" className="space-y-2 rounded-xl border border-border/70 bg-muted/20 p-4 text-xs">
-    <p className="flex items-center gap-2 text-[10.5px] font-medium uppercase tracking-wide text-muted-foreground">Today{state?.date && <span className="normal-case tracking-normal">· from the daily Team summary</span>}</p>
-    {!state ? <p role="status" className="text-muted-foreground">Loading today's summary…</p>
-      : state.error ? <p className="text-muted-foreground">{state.error}</p>
-      : state.items.length === 0 ? <p className="text-muted-foreground">No daily summary for {name} yet.</p>
-      : <ul className="space-y-1">{state.items.slice(0, 6).map((item, idx) => <li key={idx} className="flex items-baseline gap-2 text-foreground"><span aria-hidden="true" className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[item.status || 'note'] || STATUS_DOT.note}`} /><span className="min-w-0">{item.text}</span></li>)}</ul>}
-  </div>
-}
-
-/** Conversation above, one Ask box below. When the chat can't be shown (Summaries only, Agent only, or its Mac offline)
- * an About card (and Today for Summaries only) sits above the Ask box instead (#6071). */
+/** Conversation above, one Ask box below. When the chat can't be shown here (an online agent
+ * with no tab on this Mac), an About card sits above the Ask box instead (#6071). */
 export function TerminalConversation({ selection }: { selection: TerminalConversationSelection }) {
-  const { team: { view, error }, agent, reachable, hidden, summaries, privateLine, place, state, purpose, examples, workContext, owner, person } = useNativeIdentity(selection)
+  const { team: { view, error }, agent, reachable, hidden, privateLine, place, state, purpose, examples, workContext, owner, person } = useNativeIdentity(selection)
   const name = agent?.name || selection.agent.name
   const viewer = useAuthStore(state => state.user?.id)
   const address = reachable?.address || agent?.address || (selection.owner ? selection.agent.address : undefined)
@@ -233,7 +202,6 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
   const teammate = !selection.owner
   // Its owner just shared the chat itself: this card becomes that chat (#6794).
   const shared = teammate && selection.kind === 'app' && !!agent && !!reachable && !agent.chat_private_line
-    && ![agent.chat_share, reachable.chat_share].some(share => share === 'agent' || share === 'summaries')
   const sharedKey = shared ? agent.watch_key || agent.key : ''
   const sharedOwner = agent?.owner_id
   useEffect(() => { if (sharedKey) openTeammateAgent(selection.projectId, sharedKey, sharedOwner) }, [selection.projectId, sharedKey, sharedOwner])
@@ -268,11 +236,10 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
           )}
           {teammate && <p className="text-[11px] text-muted-foreground">{privateLine}</p>}
         </div>
-        {summaries && <TodayCard target={selection.target} name={name} person={owner} />}
       </div></div>
     )}
     <TeammateAsk target={selection.target} address={address} name={name} person={owner && person} self={selection.owner} own={selection.owner ? undefined : rankOwnAskAgents(view?.agents, viewer)} where={place} online={online} enabled={enabled} agent={{cli:reachable?.cli||agent?.cli,engine:reachable?.engine||agent?.engine,model_id:reachable?.model_id||agent?.model_id,reasoning_effort:reachable?.reasoning_effort||agent?.reasoning_effort}} scope={`${selection.identity}:${selection.target.connection}:${selection.target.project}:${selection.agent.id}`}
-      actions={fork} beforeSend={pair} share={hidden && teammate ? (summaries ? 'summaries' : 'private') : undefined}
+      actions={fork} beforeSend={pair}
       note={hidden ? (teammate ? undefined : privateLine) : offline ? `${place} is offline, so this chat can't be shown right now. It shows here again when it's back.` : undefined} />
   </section>
 }

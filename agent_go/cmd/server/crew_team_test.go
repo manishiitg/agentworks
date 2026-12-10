@@ -244,7 +244,7 @@ func TestCrewTeamFolderHTTPConflictRetryAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The registry, not a native chat's existence, owns Team choices.
-	if err := assignCrewTeamAgentIDs(mustReadCrewTeam(t, "team-test"), []crewTeamAgentsPerson{{UserID: "member", Agents: []crewTeamAgent{{Tab: macDefaultTab, ChatKey: memberMain, Name: "Main"}}}}); err != nil {
+	if err := assignCrewTeamAgentIDs(mustReadCrewTeam(t, "team-test"), []crewTeamAgentsPerson{{UserID: "member", Agents: []crewTeamAgent{{newForTeam: true, Tab: macDefaultTab, ChatKey: memberMain, Name: "Main"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	if w = call("member", "POST", base+"/agent-visibility", `{"agent_key":"*","in_team":false}`, ""); w.Code < 400 {

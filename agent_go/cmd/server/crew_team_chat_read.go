@@ -84,7 +84,7 @@ func sweepCrewTeamChatCache(now time.Time) {
 
 // crewTeamChatReadable: this agent shows its chat to teammates and some of it is on the server, so it can be read.
 func crewTeamChatReadable(t crewTeam, a crewTeamRegisteredAgent) bool {
-	if !crewChatShareReadable(a.Rule.ChatShare) {
+	if !a.InTeam {
 		return false
 	}
 	if _, ok := crewOfflineRowBinding(t, a); !ok {
@@ -214,10 +214,10 @@ func crewTeamSyncedChatBackupTail(t crewTeam, a crewTeamRegisteredAgent, maxLine
 	started := time.Now()
 	totalBytes := crewOfflineBatchesBytes(h)
 	var (
-		lines         []chatHistoryLine
-		stats         crewOfflineTailStats
-		older         bool
-		dropped       bool
+		lines   []chatHistoryLine
+		stats   crewOfflineTailStats
+		older   bool
+		dropped bool
 	)
 	for _, limit := range crewTeamChatBackupTailSteps {
 		history, _, s, rerr := readCrewOfflineTailMessages(dir, b, h, limit)
@@ -714,15 +714,9 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 		log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=refused reason=%s", t.ProjectID, a.ID, viewer, reason)
 		return nil, admissionRefused(text)
 	}
-	if !crewChatShareReadable(a.Rule.ChatShare) {
-		if crewChatShareSummariesOnly(a.Rule.ChatShare) && a.OwnerID != viewer {
-			return fail("summaries_only", crewChatSummariesOnlyLine(a.OwnerID))
-		}
-		if a.OwnerID == viewer {
-			// A Hidden chat is not copied to the server (owner, 28 Nov); its person reads it where it runs.
-			return fail("chat_hidden_own", "Your chat with "+row.Name+" is hidden from teammates, so the server keeps no copy of it. Open it in the app, or set it to Whole chat to keep a copy.")
-		}
-		return fail("chat_private", crewChatPrivateLine(a.OwnerID))
+	if !a.InTeam {
+		// Only its own person reaches a Private agent here; the server keeps no copy of its chat (owner, 28 Nov).
+		return fail("chat_private_own", row.Name+" is Private, so the server keeps no copy of its chat. Open it in the app, or share it with the team to keep a copy.")
 	}
 	chat, err := crewTeamSyncedChatLines(t, a)
 	if errors.Is(err, errCrewTeamNoSyncedChat) {

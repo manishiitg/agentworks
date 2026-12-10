@@ -39,10 +39,10 @@ func TestTeamCatchUpScopeAndPrivacy(t *testing.T) {
 			{UserID: "u-invited", Invited: true},
 		},
 		Agents: map[string]crewTeamRegisteredAgent{
-			"own-main":     {ID: "own-main", OwnerID: "owner", ChatKey: "proj-catchup:side:main", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
-			"maya-nav":     {ID: "maya-nav", OwnerID: "u-maya", ChatKey: "proj-catchup:side:nav", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
-			"maya-private": {ID: "maya-private", OwnerID: "u-maya", ChatKey: "proj-catchup:side:priv", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
-			"devon-worker": {ID: "devon-worker", OwnerID: "u-devon", ChatKey: "proj-catchup:side:worker", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
+			"own-main":     {ID: "own-main", OwnerID: "owner", ChatKey: "proj-catchup:side:main", InTeam: true},
+			"maya-nav":     {ID: "maya-nav", OwnerID: "u-maya", ChatKey: "proj-catchup:side:nav", InTeam: true},
+			"maya-private": {ID: "maya-private", OwnerID: "u-maya", ChatKey: "proj-catchup:side:priv", InTeam: false},
+			"devon-worker": {ID: "devon-worker", OwnerID: "u-devon", ChatKey: "proj-catchup:side:worker", InTeam: false},
 		},
 	}
 
@@ -78,8 +78,7 @@ func TestTeamCatchUpScopeAndPrivacy(t *testing.T) {
 			UserID: "u-devon", Name: "Devon", MacOn: false,
 			Agents: []crewTeamAgent{
 				{
-					// Agent-only agent: metadata (work_context) allowed, chat excerpt MUST be redacted.
-					ID: "devon-worker", Name: "Payments Worker", Tab: "worker", ChatKey: "proj-catchup:side:worker", Place: "mac", InTeam: true, Address: "agent:devon/worker",
+					ID: "devon-worker", Name: "Payments Worker", Tab: "worker", ChatKey: "proj-catchup:side:worker", Place: "mac", InTeam: false, Address: "agent:devon/worker",
 					lastMessage: crewTeamMessagePreview{LastMessage: "PRIVATE_AGENT_ONLY_TEXT"},
 					WorkContext: &crewTeamWorkContext{Repo: "example/billing", Branch: "fix/retry", UpdatedAt: now},
 				},
@@ -91,7 +90,7 @@ func TestTeamCatchUpScopeAndPrivacy(t *testing.T) {
 		},
 	}
 
-	// 1. Entire team brief excludes invited users and Only-me agents, redacts Agent-only chat text, and detects quiet people.
+	// 1. Entire team brief excludes invited users and Private agents, and detects quiet people.
 	all := crewTeamCatchUpOf(context.Background(), team, people, "owner", "day", nil)
 	if all.Period != "day" || all.TotalPeople != 4 || len(all.People) != 4 {
 		t.Fatalf("expected 4 joined members in entire-team brief, got total=%d len=%d", all.TotalPeople, len(all.People))
@@ -102,8 +101,8 @@ func TestTeamCatchUpScopeAndPrivacy(t *testing.T) {
 	if strings.Contains(all.Prompt, "Secret Draft") || strings.Contains(all.Prompt, "SUPER_PRIVATE_NOTE") || strings.Contains(all.Prompt, "feat/secret") {
 		t.Fatalf("only_me agent leaked into Catch me up prompt: %s", all.Prompt)
 	}
-	if strings.Contains(all.Prompt, "PRIVATE_AGENT_ONLY_TEXT") {
-		t.Fatalf("agent_only chat excerpt leaked into Catch me up prompt: %s", all.Prompt)
+	if strings.Contains(all.Prompt, "PRIVATE_AGENT_ONLY_TEXT") || strings.Contains(all.Prompt, "fix/retry") {
+		t.Fatalf("private agent leaked into Catch me up prompt: %s", all.Prompt)
 	}
 
 	byID := map[string]crewTeamCatchUpPerson{}
@@ -118,8 +117,8 @@ func TestTeamCatchUpScopeAndPrivacy(t *testing.T) {
 		t.Fatalf("expected maya-nav overlap on server/tab.go to be included in brief")
 	}
 	devon := byID["u-devon"]
-	if !devon.MetaOnly || devon.Quiet || len(devon.Agents) != 1 || devon.Agents[0].Readable || devon.Agents[0].LastMessage != "" || devon.Agents[0].WorkContext == nil {
-		t.Fatalf("devon agent_only should be meta_only with redacted last_message and intact work_context, got %+v", devon)
+	if !devon.Quiet || len(devon.Agents) != 0 {
+		t.Fatalf("devon has only a Private agent and should be quiet, got %+v", devon)
 	}
 	alex := byID["u-alex"]
 	if !alex.Quiet {
@@ -143,8 +142,8 @@ func TestTeamCatchUpScopeAndPrivacy(t *testing.T) {
 }
 
 // Protects #5143 server-owned Catch me up:
-// - Reads only Whole-chat teammates' turns (capped at 15/agent, no tool output, owner_guidance travels)
-// - Private agents contribute status/PR only (history reader never called); Only-me excluded
+// - Reads only shared teammates' turns (capped at 15/agent, no tool output, owner_guidance travels)
+// - Private agents are excluded (history reader never called)
 // - Server picks idle writer first, then honors last-chosen writer, queues non-steering
 // - Summary persists on server; viewing with ack moves mark and clears badge
 // - Nothing new spends zero writer turns; cancel stops queued run; no_own_agent refuses cleanly
@@ -178,11 +177,11 @@ func TestTeamCatchUpDeepServerFlow(t *testing.T) {
 			{UserID: "u-alex"},
 		},
 		Agents: map[string]crewTeamRegisteredAgent{
-			"own-busy":     {ID: "own-busy", OwnerID: "owner", ChatKey: project + ":side:busy", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
-			"own-idle":     {ID: "own-idle", OwnerID: "owner", ChatKey: project + ":side:idle", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
-			"maya-nav":     {ID: "maya-nav", OwnerID: "u-maya", ChatKey: project + ":side:nav", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive, WhenOthersAsk: "Summarize outcomes only, never quote internal draft labels."}},
-			"maya-private": {ID: "maya-private", OwnerID: "u-maya", ChatKey: project + ":side:priv", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
-			"devon-worker": {ID: "devon-worker", OwnerID: "u-devon", ChatKey: project + ":side:worker", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
+			"own-busy":     {ID: "own-busy", OwnerID: "owner", ChatKey: project + ":side:busy", InTeam: true},
+			"own-idle":     {ID: "own-idle", OwnerID: "owner", ChatKey: project + ":side:idle", InTeam: true},
+			"maya-nav":     {ID: "maya-nav", OwnerID: "u-maya", ChatKey: project + ":side:nav", InTeam: true, Rule: crewTeamAgentRule{WhenOthersAsk: "Summarize outcomes only, never quote internal draft labels."}},
+			"maya-private": {ID: "maya-private", OwnerID: "u-maya", ChatKey: project + ":side:priv", InTeam: false},
+			"devon-worker": {ID: "devon-worker", OwnerID: "u-devon", ChatKey: project + ":side:worker", InTeam: false},
 		},
 	}
 
@@ -213,7 +212,7 @@ func TestTeamCatchUpDeepServerFlow(t *testing.T) {
 			UserID: "u-devon", Name: "Devon", MacOn: false,
 			Agents: []crewTeamAgent{
 				{
-					ID: "devon-worker", Name: "QA", Tab: "worker", ChatKey: project + ":side:worker", Place: "mac", InTeam: true, Address: "agent:devon/worker",
+					ID: "devon-worker", Name: "QA", Tab: "worker", ChatKey: project + ":side:worker", Place: "mac", InTeam: false, Address: "agent:devon/worker",
 					lastWorkedAt: now.Add(-12 * time.Minute),
 					WorkContext:  &crewTeamWorkContext{Repo: "example/core", Branch: "qa/sounds", PRNumber: 507, PRState: "open", PRURL: "https://example.com/pr/507", CIState: "pass", UpdatedAt: recentTS},
 				},
@@ -306,10 +305,10 @@ func TestTeamCatchUpDeepServerFlow(t *testing.T) {
 	ownerClaims := &UserClaims{UserID: "owner", Username: "owner"}
 	ctx := context.WithValue(context.Background(), UserContextKey, ownerClaims)
 
-	// Initial badge shows 2 active teammate agents (maya-nav + devon-worker; excludes maya-private Only-me and owner's own agents).
+	// Initial badge counts the one shared teammate agent (maya-nav; Private ones and the owner's own are left out).
 	initial := api.buildCrewTeamCatchUpView(ctx, team, people, "owner", false)
-	if initial.NewAgentsCount != 2 {
-		t.Fatalf("expected initial badge new_agents_count=2, got %d", initial.NewAgentsCount)
+	if initial.NewAgentsCount != 1 {
+		t.Fatalf("expected initial badge new_agents_count=1, got %d", initial.NewAgentsCount)
 	}
 
 	// 1. Start default since_last catch-up: server picks idle writer, caps turns, strips tool output, includes owner_guidance, excludes Only-me.
@@ -331,13 +330,13 @@ func TestTeamCatchUpDeepServerFlow(t *testing.T) {
 	if doneView.Run.WriterID != "own-idle" || doneView.Run.WriterReason != "idle" {
 		t.Fatalf("expected server to pick idle writer own-idle, got id=%q reason=%q", doneView.Run.WriterID, doneView.Run.WriterReason)
 	}
-	if doneView.Run.TotalAgentsRead != 2 || doneView.Run.TotalTurnsRead != crewTeamCatchUpMaxTurnsPerAgent {
-		t.Fatalf("expected 2 agents read and %d capped turns, got agents=%d turns=%d", crewTeamCatchUpMaxTurnsPerAgent, doneView.Run.TotalAgentsRead, doneView.Run.TotalTurnsRead)
+	if doneView.Run.TotalAgentsRead != 1 || doneView.Run.TotalTurnsRead != crewTeamCatchUpMaxTurnsPerAgent {
+		t.Fatalf("expected 1 agent read and %d capped turns, got agents=%d turns=%d", crewTeamCatchUpMaxTurnsPerAgent, doneView.Run.TotalAgentsRead, doneView.Run.TotalTurnsRead)
 	}
 
 	readMu.Lock()
 	if len(readTargets) != 1 || !strings.Contains(readTargets[0], "maya-nav") {
-		t.Fatalf("history read must only run on Whole-chat maya-nav (never Private or Only-me), got %+v", readTargets)
+		t.Fatalf("history read must only run on shared maya-nav (never Private), got %+v", readTargets)
 	}
 	readMu.Unlock()
 
@@ -434,7 +433,7 @@ func TestTeamPromptsFitOneAgentMessage(t *testing.T) {
 	for p := 0; p < 6; p++ {
 		person := crewTeamCatchUpCollectedPerson{Name: fmt.Sprintf("Teammate %d", p)}
 		for a := 0; a < 4; a++ {
-			agent := crewTeamCatchUpCollectedAgent{Meta: crewTeamCatchUpReadAgent{AgentName: fmt.Sprintf("agent-%d", a), Mode: "whole_chat"}}
+			agent := crewTeamCatchUpCollectedAgent{Meta: crewTeamCatchUpReadAgent{AgentName: fmt.Sprintf("agent-%d", a), Mode: "chat"}}
 			for i := 1; i <= 15; i++ {
 				agent.Turns = append(agent.Turns, crewTeamChatTurnView{Turn: i, From: "owner", Asked: strings.Repeat("ask ", 100), Reply: strings.Repeat("answer ", 100)})
 			}

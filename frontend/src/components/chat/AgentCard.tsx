@@ -7,7 +7,7 @@ import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud,
 import { create } from 'zustand'
 import { useChatStore } from '../../stores/useChatStore'
 import { AGENT_KEY, AgentPlaceMark, enabledAgentAutomations } from './AgentIcon'
-import { AgentShareIcon, describeAgentShare, onlyMeShare, type AgentTeamShare } from './AgentInTeamMark'
+import { AgentShareIcon, describeAgentShare, privateShare, type AgentTeamShare } from './AgentInTeamMark'
 import { AgentDetailSection } from './AgentDetailSection'
 import { BotCard, botSummary } from '../../products/work/bots/BotCard'
 import { BotAvatar } from '../../products/work/bots/BotAvatar'
@@ -34,8 +34,11 @@ export interface AgentCardInfo {
   sharedChosen?: boolean
   /** Structured Team sharing state for the header pill (only present when shared with the Team). */
   teamShare?: AgentTeamShare
-  /** Your own agent kept to Only me while the project's Team is on: the header shows a lock to share it. */
-  onlyMe?: boolean
+  /** Your own agent kept Private while the project's Team is on: the header's pill says so. */
+  isPrivate?: boolean
+  /** "Pairing with Riya" while a teammate can type in this chat, and how many asked to. */
+  pairing?: string
+  pairRequests?: number
   lastAsked?: { who: string; when: string; active: boolean; open: () => void }
   /** Only on your own agents; a teammate's agent is theirs to change. */
   /** Only on your own agents: whether it has its own standing instructions (undefined when not known) and how to edit them. */
@@ -100,7 +103,7 @@ export interface CrewAgentActions {
   /** Sends a chat-first Watch Slack prompt to this agent (#5985). */
   watchSlack?: () => void
 }
-export interface CrewAgentRow { /** Its conversation key, for groups (#3288). */ key?: string; /** A teammate's agent shared with a private chat: it can be asked, not opened or added to a group. */ messageOnly?: boolean; /** When its chat last had a message (saved history), for "2m" before any session is live (#3406). */ lastMessageAt?: string; /** The conversation key of the agent it was forked from. */ forkedFrom?: string; /** Its questions go to that agent, not the person (the server's Worker switch). */ worker?: boolean; sidebarHidden?: boolean; sidebarOrder?: number; inTeam?:boolean; teamShare?: AgentTeamShare; tabId: string; name: string; isDefault: boolean; /** Where it runs: 'server' shows a cloud, 'ssh' shows the machine icon and name (#6730). */ place?: 'mac' | 'server' | 'ssh'; placeLabel?: string; /** Whose agent it is when it is someone else's (a Team or co-owner Crew), by account and with the server's display name; absent for your own. */ ownerId?: string; owner?: string; /** Its Cmd/Ctrl+number, in the left menu's order. */ shortcut?: number; asking?: boolean; info?: AgentCardInfo; activity?: 'running' | 'waiting' | null; actions?: CrewAgentActions; /** Loaded-project row metadata when the project is not the currently open one (#5744). */ sessionId?: string; session?: ActiveSessionInfo; provider?: string; remote?: boolean; onOpen?: () => void }
+export interface CrewAgentRow { /** Its conversation key, for groups (#3288). */ key?: string; /** When its chat last had a message (saved history), for "2m" before any session is live (#3406). */ lastMessageAt?: string; /** The conversation key of the agent it was forked from. */ forkedFrom?: string; /** Its questions go to that agent, not the person (the server's Worker switch). */ worker?: boolean; sidebarHidden?: boolean; sidebarOrder?: number; inTeam?:boolean; teamShare?: AgentTeamShare; tabId: string; name: string; isDefault: boolean; /** Where it runs: 'server' shows a cloud, 'ssh' shows the machine icon and name (#6730). */ place?: 'mac' | 'server' | 'ssh'; placeLabel?: string; /** Whose agent it is when it is someone else's (a Team or co-owner Crew), by account and with the server's display name; absent for your own. */ ownerId?: string; owner?: string; /** Its Cmd/Ctrl+number, in the left menu's order. */ shortcut?: number; asking?: boolean; info?: AgentCardInfo; activity?: 'running' | 'waiting' | null; actions?: CrewAgentActions; /** Loaded-project row metadata when the project is not the currently open one (#5744). */ sessionId?: string; session?: ActiveSessionInfo; provider?: string; remote?: boolean; onOpen?: () => void }
 /** An agent the server lists for the Crew that has no open tab here; open() opens it again and switches to it. */
 export interface CrewClosedAgent { /** A teammate's agent: their name. */ owner?: string; forkedFrom?: string; worker?: boolean; sidebarHidden?: boolean; sidebarOrder?: number; inTeam?:boolean; teamShare?: AgentTeamShare; key: string; name: string; examples?: string[]; purpose?: string; open: () => Promise<unknown> }
 export const useCrewAgentsStore = create<{ projectId: string | null; name: string; agents: CrewAgentRow[]; closed: CrewClosedAgent[]; canAdd: boolean; canImportChat: boolean; canDiscoverSkills: boolean; set: (projectId: string, name: string, agents: CrewAgentRow[], canAdd: boolean, closed?: CrewClosedAgent[], imports?: { chat: boolean; skills: boolean }) => void }>(set => ({
@@ -175,7 +178,7 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
   const content = typeof children === 'function' ? children(at?.view === 'details') : children
   if (!info) return <>{content}</>
   const enabled = enabledAgentAutomations(info.setup)
-  const shareInfo = shareShortcut && !info.owner ? describeAgentShare(info.teamShare) ?? (info.onlyMe ? onlyMeShare : null) : null
+  const shareInfo = shareShortcut && !info.owner ? describeAgentShare(info.teamShare) ?? (info.isPrivate ? privateShare : null) : null
   const bot = info.setup?.bot
   const open = (view: 'details' | 'automations' | 'sharing' | 'slack' = 'details', onBot = false) => {
     const rect = anchor.current?.getBoundingClientRect()
@@ -215,9 +218,10 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
         if (at?.view === 'details') dismiss(); else open()
       } : undefined}>
       {content}
-      {shareInfo && <button type="button" aria-label={shareInfo.tooltip} aria-expanded={at?.view === 'sharing'} aria-haspopup="dialog"
-        title={`${shareInfo.tooltip} — click to edit`}
-        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:w-10"
+      {/* Private, Team or Pairing with Riya (owner, 10 Dec, #6870): it opens the one sharing menu. */}
+      {shareInfo && <button type="button" aria-label={info.pairing || shareInfo.tooltip} aria-expanded={at?.view === 'sharing'} aria-haspopup="dialog" data-testid={TID.AGENT_SHARE_PILL}
+        title={`${info.pairing || shareInfo.tooltip} — click to edit`}
+        className={`inline-flex h-6 max-w-48 shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 ${info.pairing ? 'border-success/40 bg-success/10 text-success' : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}`}
         onClick={event => {
           event.stopPropagation()
           trigger.current = event.currentTarget
@@ -225,7 +229,9 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
           else if (info.sharing) open('sharing')
           else info.onSharing?.()
         }}>
-        <AgentShareIcon info={shareInfo} className="h-3.5 w-3.5 shrink-0" />
+        {info.pairing ? <span aria-hidden="true">●</span> : <AgentShareIcon info={shareInfo} className="h-3 w-3 shrink-0" />}
+        <span className="truncate">{info.pairing || shareInfo.label}</span>
+        {!!info.pairRequests && <span aria-label={`${info.pairRequests} asked to pair`} className="inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-warning px-1 text-[9px] font-bold text-warning-foreground">{info.pairRequests}</span>}
       </button>}
       {automationShortcut && activeSlackWaits.length > 0 && info.slackWatchSession && (() => {
         const hasError = activeSlackWaits.some(w => w.last_status === 'error')

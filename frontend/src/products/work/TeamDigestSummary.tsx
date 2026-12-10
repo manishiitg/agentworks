@@ -12,7 +12,6 @@ type DigestRow = {
 }
 type DigestPerson = {
   name: string
-  summariesOnly: boolean
   rows: DigestRow[]
 }
 type ParsedDigest = {
@@ -69,9 +68,7 @@ function parseDigestMarkdown(markdown: string): ParsedDigest {
         currentPerson = null
       } else {
         mode = 'person'
-        const summariesOnly = /\(summaries\s+only\)/i.test(title)
-        const cleanName = title.replace(/\s*\(summaries\s+only\)\s*/i, '').trim()
-        currentPerson = { name: cleanName, summariesOnly, rows: [] }
+        currentPerson = { name: title, rows: [] }
         people.push(currentPerson)
       }
       continue
@@ -281,11 +278,6 @@ export function TeamDigestSummary({
                 <div key={idx} className="border-t border-border/60 pt-1.5">
                   <div className="mb-0.5 flex items-center gap-1.5">
                     <span className="font-semibold text-foreground">{p.name}</span>
-                    {p.summariesOnly && (
-                      <span className="rounded-full border border-border bg-muted px-1.5 py-px text-[9.5px] text-muted-foreground">
-                        Summaries only
-                      </span>
-                    )}
                   </div>
                   <div className="space-y-0.5">
                     {p.rows.map((row, rIdx) => {

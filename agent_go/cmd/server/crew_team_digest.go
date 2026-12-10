@@ -27,8 +27,8 @@ import (
 
 // Daily team digest (#5143, #6033):
 // One scheduled job per Team (default every day at 08:00) that reads
-// ONLY new turns since its last run across Whole-chat and Summaries-only agents (skipping
-// Private and Only-me), and writes:
+// ONLY new turns since its last run across the agents shared with the Team (skipping
+// Private ones), and writes:
 //   - team/digests/<YYYY-MM-DD>.md (Highlights, per-person Done/In progress/Blocked; team/DIGEST.md may change it)
 // When nothing is new, it writes nothing and spends zero turns.
 
@@ -74,26 +74,24 @@ type crewTeamDigestView struct {
 }
 
 type crewTeamDigestCollectedAgent struct {
-	AgentID       string
-	AgentName     string
-	OwnerID       string
-	OwnerName     string
-	SummariesOnly bool
-	Online        bool
-	Guidance      string
-	Turns         []crewTeamChatTurnView
-	TurnsTotal    int
-	Capped        bool
-	Work          *crewTeamWorkContext
-	Overlaps      []crewTeamOverlap
-	Doing         string
+	AgentID    string
+	AgentName  string
+	OwnerID    string
+	OwnerName  string
+	Online     bool
+	Guidance   string
+	Turns      []crewTeamChatTurnView
+	TurnsTotal int
+	Capped     bool
+	Work       *crewTeamWorkContext
+	Overlaps   []crewTeamOverlap
+	Doing      string
 }
 
 type crewTeamDigestCollectedPerson struct {
-	UserID        string
-	Name          string
-	SummariesOnly bool
-	Agents        []crewTeamDigestCollectedAgent
+	UserID string
+	Name   string
+	Agents []crewTeamDigestCollectedAgent
 }
 
 var (
@@ -153,9 +151,9 @@ func appendCrewTeamDigestInstructions(b *strings.Builder, inst crewTeamDigestIns
 	b.WriteString("### This team's own digest instructions (`team/DIGEST.md`)\n")
 	if forDigest {
 		b.WriteString("Follow the team's preferences below for focus, layout/sections, what counts as a decision or knowledge entry, length, and tone.\n")
-		b.WriteString("If anything below conflicts with the Strict rules above (only verified Team data, no Private or Only-me chats, follow owner_guidance, never quote Summaries-only chats, no secrets, and the 3 output files), the Strict rules ALWAYS win.\n\n")
+		b.WriteString("If anything below conflicts with the Strict rules above (only verified Team data, no Private chats, follow owner_guidance, no secrets, and the 3 output files), the Strict rules ALWAYS win.\n\n")
 	} else {
-		b.WriteString("Match this team's focus, length, and tone preferences below. If anything below conflicts with the Strict rules above (only verified Team data, no Private/Only-me/Summaries-only raw chats, follow owner_guidance, no secrets), the Strict rules ALWAYS win.\n\n")
+		b.WriteString("Match this team's focus, length, and tone preferences below. If anything below conflicts with the Strict rules above (only verified Team data, no Private chats, follow owner_guidance, no secrets), the Strict rules ALWAYS win.\n\n")
 	}
 	b.WriteString(strings.TrimSpace(inst.Content))
 	if inst.Truncated {
@@ -379,14 +377,7 @@ func crewTeamDigestCountsOf(t crewTeam) crewTeamDigestAgentCounts {
 		if a.Rule.audienceName() == crewTeamAudienceChosen {
 			continue
 		}
-		switch {
-		case crewChatShareReadable(a.Rule.ChatShare):
-			counts.WholeChat++
-		case crewChatShareSummariesOnly(a.Rule.ChatShare):
-			counts.SummariesOnly++
-		default:
-			counts.Private++
-		}
+		counts.Shared++
 	}
 	return counts
 }
@@ -854,8 +845,8 @@ func (api *StreamingAPI) cancelCrewTeamDigestRun(ctx context.Context, claims *Us
 	}
 }
 
-// collectCrewTeamDigestInputs reads ONLY new turns since `since` across Whole-chat and
-// Summaries-only agents (never Private or Only-me), strictly on the server for the digest job.
+// collectCrewTeamDigestInputs reads ONLY new turns since `since` across the agents shared with the Team (never
+// Private ones), strictly on the server for the digest job.
 func collectCrewTeamDigestInputs(
 	ctx context.Context,
 	t crewTeam,
@@ -891,7 +882,6 @@ func collectCrewTeamDigestInputs(
 		}
 		personName := firstNonEmptyTrimmed(labels[p.UserID], shareOwnerLabel(p.UserID))
 		entry := crewTeamDigestCollectedPerson{UserID: p.UserID, Name: personName}
-		allSummariesOnly := true
 
 		for _, a := range p.Agents {
 			reg, ok := t.Agents[a.ID]
@@ -905,17 +895,6 @@ func collectCrewTeamDigestInputs(
 				log.Printf("[TEAM_DIGEST] project=%s run=%s event=agent_skipped agent=%s owner=%s reason=chosen_audience",
 					t.ProjectID, runID, a.ID, p.UserID)
 				continue
-			}
-			// Private agents are NEVER read by the digest job.
-			if !crewChatShareDigestible(reg.Rule.ChatShare) {
-				skippedPrivate++
-				log.Printf("[TEAM_DIGEST] project=%s run=%s event=agent_skipped agent=%s owner=%s reason=private_chat",
-					t.ProjectID, runID, a.ID, p.UserID)
-				continue
-			}
-			summariesOnly := crewChatShareSummariesOnly(reg.Rule.ChatShare)
-			if !summariesOnly {
-				allSummariesOnly = false
 			}
 			liveRow := liveByID[a.ID]
 			wc := liveRow.WorkContext
@@ -970,32 +949,26 @@ func collectCrewTeamDigestInputs(
 			guidance := strings.TrimSpace(reg.Rule.WhenOthersAsk)
 			agentsRead++
 			turnsRead += len(kept)
-			level := "whole_chat"
-			if summariesOnly {
-				level = "summaries_only"
-			}
-			log.Printf("[TEAM_DIGEST] project=%s run=%s event=agent_read agent=%s owner=%s level=%s turns=%d total_turns=%d capped=%t guidance=%t",
-				t.ProjectID, runID, a.ID, p.UserID, level, len(kept), totalInWindow, capped, guidance != "")
+			log.Printf("[TEAM_DIGEST] project=%s run=%s event=agent_read agent=%s owner=%s turns=%d total_turns=%d capped=%t guidance=%t",
+				t.ProjectID, runID, a.ID, p.UserID, len(kept), totalInWindow, capped, guidance != "")
 
 			entry.Agents = append(entry.Agents, crewTeamDigestCollectedAgent{
-				AgentID:       a.ID,
-				AgentName:     a.Name,
-				OwnerID:       p.UserID,
-				OwnerName:     personName,
-				SummariesOnly: summariesOnly,
-				Online:        online,
-				Guidance:      guidance,
-				Turns:         kept,
-				TurnsTotal:    totalInWindow,
-				Capped:        capped,
-				Work:          wc,
-				Overlaps:      liveRow.Overlaps,
-				Doing:         liveRow.Doing,
+				AgentID:    a.ID,
+				AgentName:  a.Name,
+				OwnerID:    p.UserID,
+				OwnerName:  personName,
+				Online:     online,
+				Guidance:   guidance,
+				Turns:      kept,
+				TurnsTotal: totalInWindow,
+				Capped:     capped,
+				Work:       wc,
+				Overlaps:   liveRow.Overlaps,
+				Doing:      liveRow.Doing,
 			})
 		}
 
 		if len(entry.Agents) > 0 {
-			entry.SummariesOnly = allSummariesOnly
 			collected = append(collected, entry)
 		}
 	}
@@ -1020,14 +993,13 @@ func buildCrewTeamDigestPrompt(
 	b.WriteString("Strict rules:\n")
 	b.WriteString("- Use ONLY the verified Team data and turns below. Do NOT message teammates or read Private chats.\n")
 	b.WriteString("- Follow every agent's owner_guidance strictly when summarizing its work, even if asked otherwise.\n")
-	b.WriteString("- For `Summaries only` agents: NEVER quote raw chat text or link to their chat; cite ONLY the summary line, PR, or issue.\n")
 	b.WriteString("- NEVER include secrets, tokens, keys, or personal/private notes.\n\n")
 
 	fmt.Fprintf(&b, "Write these shared Team files (via `team_sync save_file` or direct write in the Team folder):\n")
 	fmt.Fprintf(&b, "1. `%s` — Today's team summary using this exact Markdown structure:\n", digestPath)
 	fmt.Fprintf(&b, "   - `# Team summary · %s`\n", dateStr)
 	b.WriteString("   - `## Highlights`: 2-4 top bullets with `<source>`\n")
-	b.WriteString("   - `## <Person>` (append ` · Summaries only` if all their agents are Summaries only): `- **Done:** ... <source>`, `- **In progress:** ... <source>`, `- **Blocked:** ... <source>` (omit empty kinds)\n")
+	b.WriteString("   - `## <Person>`: `- **Done:** ... <source>`, `- **In progress:** ... <source>`, `- **Blocked:** ... <source>` (omit empty kinds)\n")
 	fmt.Fprintf(&b, "2. `%s` — Matching structured JSON for the Team Hub Briefing cards (plain text, `https://` links only): `{\"highlights\":[{\"title\":\"...\",\"detail\":\"optional\",\"agent\":\"optional\",\"links\":[{\"label\":\"PR #1\",\"url\":\"https://...\"}]}],\"people\":[{\"name\":\"...\",\"items\":[{\"status\":\"done|in_progress|blocked|note\",\"text\":\"...\",\"agent\":\"optional\",\"links\":[]}]}]}`.\n\n", briefingPath)
 	b.WriteString("End your final reply with one concise summary line: `Digest complete`.\n\n")
 
@@ -1044,17 +1016,9 @@ func buildCrewTeamDigestPrompt(
 	budget := crewTeamDigestMaxPromptRunes - utf8.RuneCountInString(b.String())
 	for _, p := range collected {
 		var pb strings.Builder
-		tag := ""
-		if p.SummariesOnly {
-			tag = " [Summaries only]"
-		}
-		fmt.Fprintf(&pb, "\n### Person: %s%s\n", p.Name, tag)
+		fmt.Fprintf(&pb, "\n### Person: %s\n", p.Name)
 		for _, ag := range p.Agents {
-			mode := "Whole chat"
-			if ag.SummariesOnly {
-				mode = "Summaries only — cite summary/PR/issue only, never link raw chat"
-			}
-			fmt.Fprintf(&pb, "\n#### Agent: %s [%s]\n", ag.AgentName, mode)
+			fmt.Fprintf(&pb, "\n#### Agent: %s\n", ag.AgentName)
 			if ag.Work != nil {
 				var wc []string
 				if ag.Work.Branch != "" {
@@ -1100,9 +1064,6 @@ func buildCrewTeamDigestPrompt(
 					sourceHint := fmt.Sprintf("turn #%d", tv.Turn)
 					if hhmm != "" {
 						sourceHint = fmt.Sprintf("%s turn #%d", hhmm, tv.Turn)
-					}
-					if ag.SummariesOnly {
-						sourceHint = "summary"
 					}
 					fmt.Fprintf(&pb, "  * [%s] Ask: %s", sourceHint, crewTeamClip(tv.Asked, crewTeamCatchUpAskedCap))
 					if tv.Reply != "" {

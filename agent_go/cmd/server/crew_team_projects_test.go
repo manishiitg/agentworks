@@ -217,7 +217,7 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	id := crewTeamAgentIDPrefix + "00000000-0000-4000-8000-000000000001"
 	member := crewTeamProjectMemberID("srv")     // the project itself, when it asks the Team
 	made := crewTeamProjectMakerID("srv", "bob") // the agent bob (its main owner) made there
-	row := crewTeamRegisteredAgent{ID: id, OwnerID: made, Tab: "t1", ChatKey: "srv" + codeChatSideMarker + "t1", Name: "Builder", Place: "server", InTeam: true, Rule: crewTeamDefaultRule()}
+	row := crewTeamRegisteredAgent{ID: id, OwnerID: made, Tab: "t1", ChatKey: "srv" + codeChatSideMarker + "t1", Name: "Builder", Place: "server", InTeam: true}
 	team := crewTeam{ProjectID: "mac", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "ann"}}, Projects: []crewTeamProject{{ProjectID: "srv"}}, Agents: map[string]crewTeamRegisteredAgent{id: row}}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
@@ -244,7 +244,7 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 		}
 	}
 	// A row saved under the bare project identity (before agents belonged to their makers) reaches no one.
-	if bare := (crewTeamRegisteredAgent{ID: id, OwnerID: member, InTeam: true, Rule: crewTeamDefaultRule()}); crewTeamReachRow(team, "ann", bare) {
+	if bare := (crewTeamRegisteredAgent{ID: id, OwnerID: member, InTeam: true}); crewTeamReachRow(team, "ann", bare) {
 		t.Fatal("an online project agent without a maker was reachable")
 	}
 	if got := crewTeamRowRunsAs(made); got != "bob" {
@@ -258,7 +258,7 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	}
 	// Live 2 Dec: a maker could not ask their own online agent (it is left out of their discovery). It is their own
 	// source, Only me included; a maker who is not in the Team, and anyone not chosen, still are not admitted.
-	annOwn := crewTeamRegisteredAgent{ID: id, OwnerID: annMade, Name: "Helper", Place: "server", Rule: crewTeamDefaultRule()}
+	annOwn := crewTeamRegisteredAgent{ID: id, OwnerID: annMade, Name: "Helper", Place: "server"}
 	if !crewTeamSourceRowAdmits(team, "ann", annOwn) {
 		t.Fatal("the maker was not admitted to their own online agent")
 	}
@@ -271,7 +271,7 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	// #5310: the maker's Mac learns that agent's network address from the directory, marked as theirs.
 	ownID := crewTeamAgentIDPrefix + "00000000-0000-4000-8000-000000000002"
 	withOwn := team
-	withOwn.Agents = map[string]crewTeamRegisteredAgent{id: row, ownID: {ID: ownID, OwnerID: annMade, Tab: "t2", ChatKey: "srv" + codeChatSideMarker + "t2", Name: "Helper", Place: "server", Rule: crewTeamDefaultRule()}}
+	withOwn.Agents = map[string]crewTeamRegisteredAgent{id: row, ownID: {ID: ownID, OwnerID: annMade, Tab: "t2", ChatKey: "srv" + codeChatSideMarker + "t2", Name: "Helper", Place: "server"}}
 	if err := writeCrewTeamAgentFixture(withOwn); err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +412,7 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	// The other direction (Team Module Manager rule 2): only a Builder turn of the joined project asks the Team as the
 	// project; a Run turn, a guest, another project or a project that left asks as its person and is refused.
 	annID := crewTeamAgentIDPrefix + "00000000-0000-4000-8000-000000000002"
-	annRow := crewTeamRegisteredAgent{ID: annID, OwnerID: "ann", Tab: "a1", ChatKey: "mac" + codeChatSideMarker + "a1", Name: "QA", Place: "mac", InTeam: true, Rule: crewTeamDefaultRule()}
+	annRow := crewTeamRegisteredAgent{ID: annID, OwnerID: "ann", Tab: "a1", ChatKey: "mac" + codeChatSideMarker + "a1", Name: "QA", Place: "mac", InTeam: true}
 	team.Agents[annID] = annRow
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)

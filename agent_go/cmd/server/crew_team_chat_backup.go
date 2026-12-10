@@ -44,16 +44,6 @@ func (api *StreamingAPI) handleCrewTeamChatBackup(w http.ResponseWriter, r *http
 		externalError(w, http.StatusForbidden, "not_reachable", "This agent is not shared with you in this Team.")
 		return
 	}
-	if !crewChatShareReadable(a.Rule.ChatShare) {
-		if crewChatShareSummariesOnly(a.Rule.ChatShare) {
-			log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=refused reason=summaries_only view=backup", t.ProjectID, a.ID, viewer)
-			externalError(w, http.StatusForbidden, "summaries_only", crewChatSummariesOnlyLine(a.OwnerID))
-			return
-		}
-		log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=refused reason=chat_private view=backup", t.ProjectID, a.ID, viewer)
-		externalError(w, http.StatusForbidden, "chat_private", crewChatPrivateLine(a.OwnerID))
-		return
-	}
 	person := firstNonEmptyTrimmed(row.Person, "your teammate")
 	where := person + "'s Mac"
 	state := "online"

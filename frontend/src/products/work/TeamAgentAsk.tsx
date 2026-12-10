@@ -691,8 +691,8 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
   </>
  }
  const activePairEnded = pairEnded && pairEnded.scope === pairScope ? pairEnded : null
- if (activePairEnded?.isPrivate || (!identity.inTeam && !canPairWrite && !readable)) {
-  return <div role="status" className="mx-3 my-3"><ModeStrip mode="private" title={activePairEnded?.message || `${person || 'The owner'} keeps this chat private.`} actions={identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}>You see its card only.</ModeStrip></div>
+ if (activePairEnded?.isPrivate || identity.hidden || (!identity.inTeam && !canPairWrite && !readable)) {
+  return <div role="status" className="mx-3 my-3"><ModeStrip mode="private" title={activePairEnded?.message || `${person || 'The owner'} keeps this chat private.`} actions={identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}/></div>
  }
  const canQuick = Boolean(readable && ask.address && own.length)
  if (canPairWrite && !pairRevokedNow && online === false && !canQuick) {
@@ -701,11 +701,6 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    <span className="min-w-0 flex-1 font-medium">{person ? `${person}'s` : 'The owner’s'} Mac is offline. Messaging here resumes automatically when it’s back online.</span>
    {identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}
   </div>
- }
- // Private (owner, 7 Dec): the owner shares no chat text (Agent only / Summaries only). A chat whose copy is only
- // briefly unreadable (a Team view reload) stays in Ask so open answers aren't lost.
- if (!canPairWrite && (identity.hidden || identity.chatShare === 'summaries')) {
-  return <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} own={own} actions={boxActions} beforeSend={composerActions} share={identity.hidden ? 'private' : identity.chatShare === 'summaries' ? 'summaries' : undefined} scope={`${tabId}:${ask.address||''}`}/>
  }
  const offlinePairNote = canPairWrite && !pairRevokedNow && online === false
   ? `${person}'s Mac is offline. Ask about its work from the saved copy; the shared chat box comes back when ${person}'s Mac is online.`
@@ -729,7 +724,7 @@ export function buildAskForMePrompt(person: string, name: string, address: strin
 /** Ask from the Team panel and terminal views (owner, 6 Dec, #6067: messages are for agents). Your own agent (self)
  * is messaged directly. A teammate's agent is asked by one of your own In-team agents, which brings the answer back
  * here; with none of yours in the Team, there is nothing to ask with. */
-export function TeammateAsk({target,address,name,person='',where,online,enabled,scope,agent,note,self=false,own=[],actions,beforeSend,share}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;note?:string;self?:boolean;own?:OwnAskAgent[];actions?:ReactNode;beforeSend?:ReactNode;share?:'private'|'summaries'}) {
+export function TeammateAsk({target,address,name,person='',where,online,enabled,scope,agent,note,self=false,own=[],actions,beforeSend}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;note?:string;self?:boolean;own?:OwnAskAgent[];actions?:ReactNode;beforeSend?:ReactNode}) {
  const offline=online===false
  if(self){
   const placeholder=offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers here.`
@@ -739,8 +734,7 @@ export function TeammateAsk({target,address,name,person='',where,online,enabled,
   </AgentAskThread>
  }
  const helper=own[0]
- const owner=person||'The owner'
- const privateTitle=share==='private'?`${owner} keeps this chat private.`:share==='summaries'?`${owner} shares only summaries of this chat.`:`${name}'s chat isn't open to read here.`
+ const privateTitle=`${name}'s chat isn't open to read here.`
  if(!helper)return <div className={note?'flex min-h-0 flex-1 flex-col':''}>
   {note&&<p role="note" className="flex flex-1 items-center justify-center px-4 py-3 text-center text-sm text-muted-foreground">{note}</p>}
   <div className="mx-3 my-3"><ModeStrip mode="private" title={privateTitle} actions={<>{actions}{beforeSend}</>}>To ask {name}, share one of your own agents with this Team. Your agent asks it for you and brings back the answer.</ModeStrip></div>

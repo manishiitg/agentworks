@@ -228,23 +228,9 @@ func teamFolderTestEntries(list string) string {
 	return string(raw)
 }
 
-// PLAT-746-1035: unknown/pre-join dates no longer decide sharing. Only a
-// real explicit choice overrides the single registry default.
-func TestTeamAgentDefaultKeepsExplicitOnlyMe(t *testing.T) {
-	for _, value := range []bool{false, true} {
-		if crewTeamDefaultInTeam(&value) != value {
-			t.Fatal("explicit choice overwritten")
-		}
-	}
-	// Owner, 1 Dec: a new agent starts shared with the Team, its chat Summaries only.
-	if !crewTeamDefaultInTeam(nil) || crewTeamDefaultRule().ChatShare != crewChatShareSummaries {
-		t.Fatal("new agent must start in the Team with a Summaries-only chat")
-	}
-}
-
 // #5277 (owner, 1 Dec): accepting a Team invite into a project already on this Mac. The real join handler refuses a
 // project that isn't the person's, is already in a Team or is online, before accepting the invite; a linked project
-// keeps its chats, backs up its chat instructions, and its existing agents start Only me.
+// keeps its chats, backs up its chat instructions, and its existing agents start Private.
 func TestTeamInviteIntoExistingProjectKeepsAgentsOnlyMe(t *testing.T) {
 	desktopTestEnvironment(t)
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")

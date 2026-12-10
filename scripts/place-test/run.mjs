@@ -146,6 +146,7 @@ async function joinAsBen() {
     log(String(error?.stack || error).slice(0, 1500))
     record('all', check, 'fail', firstLine(error))
     bensPage = undefined
+    await ben.goto(company.server) // it may still show the app's sign-in
     await requester(() => ben)('POST', `/api/crew-teams/${online.team}/invite`, { accept: true }) // the other checks need him in it
   }
   await ben.goto(company.server)
@@ -210,7 +211,7 @@ async function startBensApp() {
   ;[bensApp, bensPage] = await launch('bens-app', bensData, { HOME: home })
   await bensPage.getByLabel('Server address').fill(company.server)
   await approveIn(bensApp, ben, () => bensPage.getByRole('button', { name: 'Sign in with browser' }).click(), true)
-  await bensPage.getByText('Server connected.').waitFor()
+  await bensPage.getByText('Server connected', { exact: true }).waitFor()
   await bensPage.getByRole('button', { name: 'Continue to Home' }).click()
   await addAccount({ api: requester(() => bensPage) })
   const invite = bensPage.getByRole('group', { name: /^Team invite/ })

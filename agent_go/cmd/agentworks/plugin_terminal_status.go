@@ -27,7 +27,6 @@ type terminalStatus struct {
 	Crew     string                  `json:"crew_name"`
 	TeamOn   bool                    `json:"team_on"`
 	InTeam   bool                    `json:"in_team"`
-	Chat     string                  `json:"chat_level"`
 	Online   *int                    `json:"online"`
 	People   *int                    `json:"people_online"`
 	Unread   *int                    `json:"unread"`
@@ -102,13 +101,9 @@ func terminalStatusLine(s terminalStatus) string {
 		return line
 	}
 	if !s.InTeam {
-		return line + " · Not shared"
+		return line + " · Private"
 	}
 	line += " · Shared with team"
-	// What teammates see of this chat, so the person never has to open the app to check (#6242).
-	if chat := terminalChatLevelLabel(s.Chat); chat != "" {
-		line += " · " + chat
-	}
 	// People and agents apart: teammates active now, then their agents online.
 	online := []string{}
 	if s.People != nil && *s.People >= 0 {
@@ -125,18 +120,6 @@ func terminalStatusLine(s terminalStatus) string {
 	}
 	line += terminalStatusOverlapSuffix(s.Overlaps)
 	return line
-}
-
-func terminalChatLevelLabel(level string) string {
-	switch level {
-	case "whole":
-		return "Whole chat"
-	case "summaries":
-		return "Summaries only"
-	case "private":
-		return "Private chat"
-	}
-	return ""
 }
 
 // Exact own-session detection only: no session, owner or path overrides.

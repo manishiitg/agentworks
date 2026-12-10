@@ -191,7 +191,8 @@ type SidebarWorkFileSet struct {
 // SidebarAgent is one open side tab of a Code or Crew project as returned by
 // GET/POST /api/agent-profiles/{id}/side-chats.
 type SidebarAgent struct {
-	TeamNewInTeam *bool `json:"team_new_in_team,omitempty"`
+	// TeamNewInTeam: made while the project's Team was on, so it starts as Team.
+	TeamNewInTeam bool `json:"team_new_in_team,omitempty"`
 	SidebarMessagePreview
 	WorkContext     *SidebarWorkContext  `json:"work_context,omitempty"`
 	WorkFiles       []SidebarWorkFileSet `json:"work_files,omitempty"`

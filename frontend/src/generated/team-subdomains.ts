@@ -114,14 +114,12 @@ export interface TeamAskTeamRun {
   id: string;
   inbox_id?: string;
   message_id?: string;
-  private_count: number;
   prompt?: string;
   question: string;
   refusal_reason?: string;
+  shared_agents: number;
   started_at: string;
   status: string;
-  summaries_only_count: number;
-  whole_chat_agents: number;
   writer_address?: string;
   writer_busy?: boolean;
   writer_id?: string;
@@ -258,9 +256,7 @@ export interface TeamDigestConfig {
   updated_by?: string;
 }
 export interface TeamDigestCounts {
-  private: number;
-  summaries_only: number;
-  whole_chat: number;
+  shared: number;
 }
 export interface TeamDigestEntry {
   bytes?: number;
@@ -304,6 +300,8 @@ export interface TeamDigestView {
   own_agents?: TeamCatchUpOwnAgent[];
   placement: TeamDigestPlacement;
   project_id: string;
+  scheduled_skip_reason?: string;
+  scheduled_skipped?: boolean;
   selected_date?: string;
   team_name: string;
 }
@@ -409,7 +407,6 @@ export interface TeamSearchAllReply {
   mode: "browse" | "search";
   note?: string;
   person?: string;
-  privacy_notice?: string;
   project_id: string;
   query?: string;
   quiet_teams?: string[];
@@ -435,7 +432,6 @@ export interface TeamSearchChatHit {
   agent_name: string;
   asked?: string;
   at?: string;
-  chat_share: "own" | "whole_chat" | "summaries_only";
   from?: string;
   owner_guidance?: string;
   person: string;
@@ -455,7 +451,6 @@ export interface TeamSearchLiveAgent {
   address?: string;
   agent_name: string;
   branch?: string;
-  chat_share: "own" | "whole_chat" | "summaries_only" | "private";
   doing?: string;
   issue_ref?: string;
   last_active_at?: string;
@@ -465,12 +460,9 @@ export interface TeamSearchLiveAgent {
   pr_url?: string;
 }
 export interface TeamSearchVisibility {
-  private_agent_names?: string[];
-  private_agents: number;
-  summaries_only_agents: number;
+  shared_agents: number;
   unsynced_agents?: number;
   warming_agents?: number;
-  whole_chat_agents: number;
 }
 export interface TeamSearchReply {
   chats?: TeamSearchChatHit[];
@@ -481,7 +473,6 @@ export interface TeamSearchReply {
   mode: "browse" | "search";
   note?: string;
   person?: string;
-  privacy_notice?: string;
   project_id: string;
   query?: string;
   since: string;

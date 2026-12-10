@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import api from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useChatStore } from '../../stores/useChatStore'
-import { teamAgentFor, teamAgentForTab, useTeamTab } from './teamApi'
+import { teamAgentFor, teamAgentForTab, teamChanged, teamFailure, teamRequest, useTeamTab, type TeamTabAgent, type TeamTarget } from './teamApi'
 import { ProjectWelcome, useProjectWelcome } from './ProjectWelcome'
 import { CHAT_INSERT_QUOTE_EVENT, type InsertQuoteDetail } from '../../components/chat/ReplyQuote'
 import { GitFork, MessageSquare, Pencil, Sparkles } from 'lucide-react'
@@ -46,8 +46,22 @@ function usePlaceChatImport(projectId?: string) {
   return found && found.projectId === projectId ? found : undefined
 }
 
+/** A Team agent's new chat says who can read it, and can be made Private before its first message (owner, 10 Dec, #6870). */
+function TeamReadsThis({ target, agent }: { target: TeamTarget; agent: TeamTabAgent }) {
+  const [busy, setBusy] = useState(false)
+  const makePrivate = async () => {
+    setBusy(true)
+    try { await teamRequest(target, '/agent-rule', 'POST', { agent_key: agent.key, share: 'only_me' }); teamChanged() }
+    catch (error) { useChatStore.getState().addToast(teamFailure(error).message, 'error') }
+    finally { setBusy(false) }
+  }
+  return <p className="text-center text-xs text-muted-foreground">
+    {agent.audience === 'chosen' ? 'The people you picked can read this chat' : 'Your team can read this chat'} · <button type="button" disabled={busy} onClick={() => void makePrivate()} className="text-primary hover:underline disabled:opacity-50">Make private</button>
+  </p>
+}
+
 /** A new chat's light empty state (owner, 3 Nov): the tab's name and one line, plus, for your own agent In team, one
- * line saying the Team sees it (from the Team tab's server reading, the same words in the Mac app and on the website).
+ * line saying the Team can read it (from the Team tab's server reading, the same words in the Mac app and on the website).
  * Your own new agent also lists the other ways to start (owner, 7 Dec, #6198: they left the header's New agent arrow):
  * give it a name, fork an agent, import a chat, bring in the folder's setup. The first message replaces it all. */
 export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' }: { tabId?: string | null; canImportChat?: boolean; projectName?: string }) {
@@ -58,7 +72,7 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
   const macOff = useYourComputerSummary(tab?.metadata?.agentProfileChatLocation === 'mac', projectId) === 'mac_off'
   const team = useTeamTab(projectId)
   const agent = own ? teamAgentForTab(team, tab?.metadata?.agentProfileConversationKey, isDefault, own) : undefined
-  const shared = Boolean((team.view?.team.on || team.view?.shared_in) && agent?.in_team)
+  const shared = (team.view?.team.on || team.view?.shared_in) && agent?.in_team && team.target ? <TeamReadsThis target={team.target} agent={agent} /> : null
   // The project's welcome page, when it has one, replaces the line in your own new chats (owner, 25 Nov).
   const welcome = useProjectWelcome(own && !macOff ? projectId : undefined)
   const starting = own && !isDefault && !macOff && Boolean(projectId && tabId)
@@ -77,7 +91,7 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
   if (welcome && tabId) return <div className="flex flex-1 flex-col overflow-y-auto">
     <ProjectWelcome page={welcome} onStart={text => startInChat(tabId, text)} />
     {places && <div className="mx-auto w-full max-w-xl px-6 pb-4">{places}</div>}
-    {shared && <p className="pb-4 text-center text-xs text-muted-foreground">Shared with team · people in this project's Team can watch this agent</p>}
+    {shared && <div className="pb-4">{shared}</div>}
   </div>
   const ask = (option: AgentStartOption['option']) => {
     if (projectId && tabId) window.dispatchEvent(new CustomEvent<AgentStartOption>(AGENT_START_OPTION_EVENT, { detail: { projectId, tabId, option, ...(option === 'chat' && place ? { place, otherOnly: !placeImport?.chats } : {}) } }))
@@ -92,7 +106,7 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
   if (options.length === 0) return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center text-sm text-muted-foreground">
     {!isDefault && tab?.name && <p className="font-medium text-foreground/70">{tab.name}</p>}
     <p>Send a message to start.</p>
-    {shared && <p className="text-xs">Shared with team · people in this project's Team can watch this agent</p>}
+    {shared}
   </div>
   return <div data-theme-surface="empty" className="flex flex-1 flex-col items-center justify-center gap-3 overflow-y-auto p-6 text-sm">
     {setup.sheet}
@@ -102,6 +116,6 @@ export function ChatEmptyState({ tabId, canImportChat = false, projectName = '' 
       {options.map(entry => <button key={entry.key} type="button" data-testid={entry.testId} onClick={entry.run} className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <entry.icon className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0">{entry.label}<span className="block text-xs text-muted-foreground">{entry.line}</span></span></button>)}
     </div>
-    {shared && <p className="text-xs text-muted-foreground">Shared with team · people in this project's Team can watch this agent</p>}
+    {shared}
   </div>
 }

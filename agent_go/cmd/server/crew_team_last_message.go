@@ -213,7 +213,7 @@ func (api *StreamingAPI) desktopCrewTeamTabMetadata(ctx context.Context, owner, 
 		}
 		allowed := false
 		for _, agent := range team.Agents {
-			if agent.OwnerID == connection.User.ID && agent.Tab == tab && agent.InTeam && crewChatShareReadable(agent.Rule.ChatShare) {
+			if agent.OwnerID == connection.User.ID && agent.Tab == tab && agent.InTeam {
 				allowed = true
 				break
 			}
@@ -241,7 +241,7 @@ func crewTeamMessageTimeAfter(a, b string) bool {
 }
 
 // The same visible assistant stream used by chat, not tools, reasoning, terminal
-// frames or child agents. Call only after the current Team ChatShare gate.
+// frames or child agents. Call only after the current Team sharing gate.
 func crewTeamStreamingPreview(rows []storeEvents.Event) crewTeamMessagePreview {
 	var out crewTeamMessagePreview
 	text := ""
@@ -307,16 +307,6 @@ func crewTeamAgentMessagePreviews(ctx context.Context, team crewTeam, posts crew
 			}
 			return out
 		}
-		if registered.Rule.ChatShare == crewChatShareAgent {
-			post, found := posts.Doing[agent.ID]
-			if !found || post.OwnerID != person || post.AgentID != agent.ID || post.Line == "" {
-				return crewTeamMessagePreview{}
-			}
-			return crewTeamMessagePreview{LastMessage: crewTeamMessageLine(post.Line), LastMessageAt: post.At.UTC().Format(time.RFC3339Nano)}
-		}
-		if !crewChatShareReadable(registered.Rule.ChatShare) {
-			return crewTeamMessagePreview{}
-		}
 		preview := agent.lastMessage
 		if agent.Place != "mac" {
 			if cache[person] == nil {
@@ -334,7 +324,7 @@ func crewTeamAgentMessagePreviews(ctx context.Context, team crewTeam, posts crew
 }
 
 // Existing tab-wide monitor feed only: a notice has IDs, never excerpts. The
-// admitted /tab read applies the current audience and ChatShare every time.
+// admitted /tab read applies the current sharing every time.
 func (api *StreamingAPI) noteCrewTeamPreviewEvent(session string, event storeEvents.Event) {
 	if event.Data == nil || event.Data.HierarchyLevel != 0 {
 		return

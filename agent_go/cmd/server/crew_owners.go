@@ -26,7 +26,7 @@ func externalCrewOwnersDefinition(add func(string, string, bool, bool, map[strin
 		"action":       map[string]any{"type": "string", "enum": []any{"list", "add", "remove", "user_add", "user_remove", "user_files", "team_add", "team_remove", "team_agents"}},
 		"email":        externalString("The person's account email or user id; every action except list and the team ones."),
 		"team_id":      externalString("team_add, team_remove, team_agents: the Team's team_id from list (teams or team_choices)."),
-		"new_agents":   externalString("team_agents: how your new agents in this project start for the Team: whole_team or only_me."),
+		"new_agents":   externalString("team_agents: how your new agents in this project start for the Team: whole_team or only_me (Private)."),
 		"all_now":      externalString("team_agents: share every agent you made in this project with the whole Team (whole_team) or nobody (only_me) now."),
 		"locked_paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "user_files only: more files or folders (relative to the project) this user cannot change, besides the instructions, skills and settings. An empty list keeps only those."},
 	}, "crew_id", "action")
@@ -364,7 +364,7 @@ func (api *StreamingAPI) externalCrewOwnersCall(w http.ResponseWriter, r *http.R
 		_, err := setCrewTeamOnlineAgentsSharing(r.Context(), externalArg(args, "team_id"), rec.ProjectID, claims.UserID, externalArg(args, "new_agents"), externalArg(args, "all_now"))
 		switch {
 		case errors.Is(err, errCrewTeamOnlineAgentsChoice):
-			externalError(w, http.StatusBadRequest, "invalid_arguments", "Give new_agents and/or all_now as whole_team or only_me.")
+			externalError(w, http.StatusBadRequest, "invalid_arguments", "Give new_agents and/or all_now as whole_team or only_me (Private).")
 			return
 		case err != nil:
 			externalError(w, http.StatusForbidden, "not_in_team", "Choose a Team from list's teams that uses this project.")

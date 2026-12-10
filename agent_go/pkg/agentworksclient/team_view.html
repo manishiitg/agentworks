@@ -69,7 +69,6 @@
   let pane = null, open = null, kitOpen = null, showDone = false, busy = false, note = '';
   let updated = 0, full = false, canFull = true;
   let menu = false, shareBusy = false, shareNote = '', joinHidden = false, joinSent = false;
-  const LEVEL = { whole: 'Whole chat', summaries: 'Summaries only', private: 'Private' };
   const answered = {}, sent = {};
   let nextId = 1; const waiting = new Map();
 
@@ -211,18 +210,16 @@
   function joinHTML() {
     const p = esc(pane.folder_project);
     if (joinSent) return `<div class="status"><div>Asked your agent to join ${p}’s Team.</div><div class="dim small">It shows here once it has joined.</div></div>`;
-    return `<div class="status"><div>This folder is the project <b>${p}</b>.</div><div class="dim small" style="margin-top:4px">Join its Team so teammates see what this chat is doing and can ask it.</div><div class="btns" style="margin-top:8px"><button class="btn main" data-join="1">Join ${p}’s Team</button><button class="btn" data-nojoin="1">Not now</button></div></div>`;
+    return `<div class="status"><div>This folder is the project <b>${p}</b>.</div><div class="dim small" style="margin-top:4px">Join its Team so teammates can read this chat and ask it.</div><div class="btns" style="margin-top:8px"><button class="btn main" data-join="1">Join ${p}’s Team</button><button class="btn" data-nojoin="1">Not now</button></div></div>`;
   }
 
   function statusHTML() {
-    const shared = !!pane.in_team, level = pane.chat_level || 'whole';
+    const shared = !!pane.in_team;
     const people = (pane.people || []).length + 1;
     let h = `<div class="status"><div class="kv"><span class="k">Team</span><span><b>${esc(pane.crew_name)}</b> <span class="dim">· ${people} ${people === 1 ? 'person' : 'people'}</span></span></div>`;
-    h += `<div class="kv"><span class="k">Shared</span><span><span class="pill">${shared ? 'Team' : 'Only me'}</span> <span class="dim">${shared ? esc(LEVEL[level] || '') : 'Teammates can’t ask this chat'}</span> <button class="link" data-menu="1" ${shareBusy ? 'disabled' : ''}>${shareBusy ? 'Saving…' : 'Change'}</button></span></div>`;
+    h += `<div class="kv"><span class="k">Shared</span><span><span class="pill">${shared ? 'Team' : 'Private'}</span> <span class="dim">${shared ? 'Teammates can read and ask this chat' : 'Only you'}</span> <button class="link" data-menu="1" ${shareBusy ? 'disabled' : ''}>${shareBusy ? 'Saving…' : 'Change'}</button></span></div>`;
     if (menu) {
-      h += `<div class="menu"><div class="sub">Who can ask this chat</div><button class="${shared ? '' : 'sel'}" data-inteam="0">Only me</button><button class="${shared ? 'sel' : ''}" data-inteam="1">Team</button>`;
-      if (shared) h += `<div class="sub">What teammates see</div>` + Object.keys(LEVEL).map(k => `<button class="${k === level ? 'sel' : ''}" data-level="${k}">${LEVEL[k]}</button>`).join('');
-      h += '</div>';
+      h += `<div class="menu"><button class="${shared ? '' : 'sel'}" data-inteam="0">Private</button><button class="${shared ? 'sel' : ''}" data-inteam="1">Team</button></div>`;
     }
     if (shareNote) h += `<div class="warn small">${esc(shareNote)}</div><div class="btns" style="margin:4px 0"><button class="btn" data-sharehelp="1">Ask my agent</button></div>`;
     if (shared) {
@@ -330,7 +327,6 @@
     try {
       if (d.refresh) return refresh();
       if (d.inteam !== undefined) return setShare({ in_team: d.inteam === '1' });
-      if (d.level) return setShare({ chat_level: d.level });
       if (d.full) { const r = await askMode(full ? 'inline' : 'fullscreen'); full = (r && r.mode) ? r.mode === 'fullscreen' : !full; }
       else if (d.menu) { menu = !menu; shareNote = ''; }
       else if (d.sharehelp) { await say('Help me share this chat with the Team. AgentWorks said: “' + shareNote + '”'); shareNote = ''; }

@@ -38,7 +38,7 @@ func (r crewTeamAgentRule) chosen(viewer string) bool {
 
 // empty: no choice was made on this agent (every part at its default).
 func (r crewTeamAgentRule) empty() bool {
-	return r.WhenOthersAsk == "" && r.ChatShare == "" && r.Audience == "" && len(r.People) == 0
+	return r.WhenOthersAsk == "" && r.Audience == "" && len(r.People) == 0
 }
 
 // audienceName is the audience as tools and screens name it.
@@ -65,16 +65,6 @@ func (t crewTeam) audiencePeople(r crewTeamAgentRule) []crewTeamAudiencePerson {
 		}
 	}
 	return out
-}
-
-// agentChatShareFor is what this viewer sees of the agent's chat: its own choice, or Hidden when the viewer is not
-// among its chosen people.
-func (t crewTeam) agentChatShareFor(ctx context.Context, viewer, person, key string) string {
-	rule := t.agentRule(person, crewTeamRuleKey(ctx, t, person, strings.TrimSpace(key)))
-	if viewer != person && !rule.chosen(viewer) {
-		return crewChatShareAgent
-	}
-	return rule.ChatShare
 }
 
 // setCrewTeamAgentAudience saves who one of the person's own agents is shared with. audience is whole_team or chosen

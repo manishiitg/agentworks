@@ -191,11 +191,6 @@ export function TeamHubSearchBar({
         <div className="space-y-2 rounded-lg border border-border bg-card p-3 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <strong className="flex-1 text-foreground">{searchLabel || 'Search results'}</strong>
-            {searchResult.privacy_notice && (
-              <span className="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[10px] text-muted-foreground">
-                Includes high-level summaries only
-              </span>
-            )}
             <button
               type="button"
               onClick={() => { setSearchResult(null); setSearchInput('') }}
@@ -224,7 +219,7 @@ export function TeamHubSearchBar({
                     ))}
                     {(t.chats || []).slice(0, 2).map((c, idx) => (
                       <p key={`c-${idx}`} className="truncate text-muted-foreground">
-                        <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.snippet || c.reply || c.asked || (c.chat_share === 'summaries_only' ? 'Shared as summaries only. Ask your agent for a summary.' : '')}
+                        <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.snippet || c.reply || c.asked}
                       </p>
                     ))}
                   </div>
@@ -245,7 +240,7 @@ export function TeamHubSearchBar({
               ))}
               {(searchResult.chats || []).slice(0, 4).map((c, idx) => (
                 <p key={`sc-${idx}`} className="text-muted-foreground">
-                  <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.snippet || c.reply || c.asked || (c.chat_share === 'summaries_only' ? 'Shared as summaries only. Ask your agent for a summary.' : '')}
+                  <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.snippet || c.reply || c.asked}
                 </p>
               ))}
               {!searchResult.digests?.length && !searchResult.chats?.length && (

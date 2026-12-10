@@ -283,26 +283,6 @@
         "change_ask": {
           "type": "string"
         },
-        "chat_level": {
-          "enum": [
-            "whole",
-            "summaries",
-            "private"
-          ],
-          "type": "string"
-        },
-        "chat_options": {
-          "items": {
-            "$ref": "#/$defs/CrewShareChatLevelOption"
-          },
-          "type": "array"
-        },
-        "chat_private": {
-          "type": "boolean"
-        },
-        "chat_share": {
-          "type": "string"
-        },
         "copy_line": {
           "type": "string"
         },
@@ -356,44 +336,12 @@
         "line",
         "summary",
         "can_edit",
-        "chat_share",
         "share",
         "share_options",
-        "chat_level",
-        "chat_private",
-        "chat_options",
         "rules_label",
         "purpose",
         "limits",
         "needs_setup"
-      ],
-      "type": "object"
-    },
-    "CrewShareChatLevelOption": {
-      "additionalProperties": false,
-      "properties": {
-        "label": {
-          "type": "string"
-        },
-        "line": {
-          "type": "string"
-        },
-        "setup_ask": {
-          "type": "string"
-        },
-        "value": {
-          "enum": [
-            "whole",
-            "summaries",
-            "private"
-          ],
-          "type": "string"
-        }
-      },
-      "required": [
-        "value",
-        "label",
-        "line"
       ],
       "type": "object"
     },
@@ -1621,9 +1569,6 @@
         "peer_owner_id": {
           "type": "string"
         },
-        "peer_share": {
-          "type": "string"
-        },
         "peer_tab": {
           "type": "string"
         },
@@ -2064,9 +2009,6 @@
         "chat_readable": {
           "type": "boolean"
         },
-        "chat_share": {
-          "type": "string"
-        },
         "children": {
           "items": {
             "type": "string"
@@ -2268,9 +2210,6 @@
         },
         "chat_readable": {
           "type": "boolean"
-        },
-        "chat_share": {
-          "type": "string"
         },
         "children": {
           "items": {
@@ -2484,9 +2423,6 @@
         "chat_private_line": {
           "type": "string"
         },
-        "chat_share": {
-          "type": "string"
-        },
         "chosen_people": {
           "items": {
             "$ref": "#/$defs/TeamAudiencePerson"
@@ -2655,7 +2591,6 @@
         "has_rule",
         "can_edit_rule",
         "when_others_line",
-        "chat_share",
         "purpose",
         "can_set_purpose"
       ],
@@ -3067,9 +3002,6 @@
     "crew_share_ask": {
       "$ref": "#/$defs/CrewShareAsk"
     },
-    "crew_share_chat_level_option": {
-      "$ref": "#/$defs/CrewShareChatLevelOption"
-    },
     "crew_share_chat_option": {
       "$ref": "#/$defs/CrewShareChatOption"
     },
@@ -3264,7 +3196,6 @@
     "crew_dashboards_tab",
     "crew_share_option",
     "crew_share_chat_option",
-    "crew_share_chat_level_option",
     "crew_share_ask",
     "crew_share_agent",
     "crew_share_slack_rule",

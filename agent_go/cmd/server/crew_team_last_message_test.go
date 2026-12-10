@@ -11,25 +11,18 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
-// PLAT-746-926: cached Mac metadata must not bypass a current Only-me/Hidden
+// PLAT-746-926: cached Mac metadata must not bypass a current Private
 // choice; tool output and index rewrites must not become message previews.
 func TestCrewTeamLastMessageRequiresLiveSharedChat(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	newExternalCrewCommandFixture(t)
-	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}, Agents: crewTeamAgentFixtures("team", map[string]map[string]bool{"other": {"live": true, "hidden": true, "private": false, "unknown": true, "terminal-private": true, "terminal-live": true}})}
+	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}, Agents: crewTeamAgentFixtures("team", map[string]map[string]bool{"other": {"live": true, "private": false, "terminal-post": true, "terminal-live": true}})}
 	preview := crewTeamMessagePreview{Typing: true, LastMessage: "Visible update", LastMessageAt: time.Now().UTC().Format(time.RFC3339Nano)}
 	person := crewTeamAgentsPerson{UserID: "other", Name: "Colleague"}
 	for id, agent := range team.Agents {
 		switch agent.Tab {
-		case "hidden":
-			agent.Rule.ChatShare = crewChatShareAgent
-		case "unknown":
-			agent.Rule.ChatShare = "unknown"
-		case "terminal-private":
-			agent.Kind = "terminal"
-			agent.Rule.ChatShare = crewChatShareAgent
-		case "terminal-live":
+		case "terminal-post", "terminal-live":
 			agent.Kind = "terminal"
 		}
 		team.Agents[id] = agent
@@ -45,33 +38,26 @@ func TestCrewTeamLastMessageRequiresLiveSharedChat(t *testing.T) {
 		if row.Tab == "live" {
 			seen = row.LastMessage == preview.LastMessage && row.LastMessageAt == preview.LastMessageAt && row.Typing
 		} else if row.LastMessage != "" || row.LastMessageAt != "" || row.Typing {
-			t.Fatal("private/hidden/unknown chat metadata leaked")
+			t.Fatal("private chat metadata leaked")
 		}
 	}
 
-	// A terminal or Hidden chat shows only its explicit Team posts: its newest decision
-	// or the task it is doing (request threads, #2965), never chat text or typing.
+	// A terminal chat shows only its explicit Team posts, such as its newest decision, never chat text or typing.
 	posts := crewTeamActivityPostsFor(team, "owner")
 	for _, agent := range person.Agents {
 		registered := team.Agents[agent.ID]
 		switch registered.Tab {
-		case "terminal-private":
+		case "terminal-post":
 			posts.Decisions = append(posts.Decisions, crewTeamActivityPost{Kind: "decision", Line: "Explicit Team decision", AgentID: agent.ID, OwnerID: "other", At: time.Now().UTC()})
-		case "hidden":
-			posts.Doing[agent.ID] = crewTeamActivityPost{Kind: "doing", Line: "Reviewing the shared result", AgentID: agent.ID, OwnerID: "other", At: time.Now().UTC()}
 		}
 	}
 	reader := crewTeamAgentMessagePreviews(t.Context(), team, posts)
 	for _, agent := range person.Agents {
 		got := reader("other", agent)
 		switch team.Agents[agent.ID].Tab {
-		case "terminal-private":
+		case "terminal-post":
 			if got.LastMessage != "Explicit Team decision" || got.Typing {
 				t.Fatal("terminal preview exposed native text/typing or lost explicit post")
-			}
-		case "hidden":
-			if got.LastMessage != "Reviewing the shared result" || got.Typing {
-				t.Fatal("answers-only did not show Doing without private text/typing")
 			}
 		case "terminal-live":
 			// #6242: a native turn's end keeps it in Working now as a time only, never chat text.

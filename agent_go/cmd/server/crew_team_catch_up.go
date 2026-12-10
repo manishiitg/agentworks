@@ -18,8 +18,7 @@ import (
 // Person, multi-person, and entire-team Catch me up (#5110):
 // Builds one viewer-admitted brief for 1 person, a chosen subset (e.g. 3 people),
 // or the entire Team over "day" (24h) or "week" (7d). Strictly obeys Team
-// admission: Only-me teammate agents are excluded; Agent-only agents contribute
-// metadata (work_context + overlaps) only, never chat text. Works offline.
+// admission: Private teammate agents are excluded. Works offline.
 
 type crewTeamCatchUpAgent struct {
 	ID            string               `json:"id"`
@@ -28,7 +27,6 @@ type crewTeamCatchUpAgent struct {
 	Doing         string               `json:"doing,omitempty"`
 	Online        bool                 `json:"online,omitempty"`
 	Place         string               `json:"place,omitempty"`
-	ChatShare     string               `json:"chat_share,omitempty"`
 	Readable      bool                 `json:"readable,omitempty"`
 	Address       string               `json:"address,omitempty"`
 	LastMessage   string               `json:"last_message,omitempty"`
@@ -314,16 +312,13 @@ func crewTeamCatchUpOf(ctx context.Context, t crewTeam, people []crewTeamAgentsP
 		hasActiveMetadata := false
 		for _, row := range liveAgents {
 			rRow, hasReach := reachByID[row.ID]
-			chatShare := ""
 			address := ""
 			if hasReach {
-				chatShare = rRow.ChatShare
 				address = rRow.Address
 			} else if reg, ok := t.Agents[row.ID]; ok {
-				chatShare = reg.Rule.ChatShare
 				address = crewTeamAgentAddressIn(t, reg.ID)
 			}
-			readable := own || (hasReach && (rRow.ChatReadable || crewChatShareReadable(chatShare)))
+			readable := own || hasReach
 			if readable {
 				hasReadableAgent = true
 			}
@@ -343,7 +338,6 @@ func crewTeamCatchUpOf(ctx context.Context, t crewTeam, people []crewTeamAgentsP
 				Doing:         row.Doing,
 				Online:        row.Online,
 				Place:         row.Place,
-				ChatShare:     chatShare,
 				Readable:      readable,
 				Address:       address,
 				LastMessage:   lastMsg,
