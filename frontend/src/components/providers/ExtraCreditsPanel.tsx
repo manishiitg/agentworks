@@ -47,8 +47,8 @@ const KEY_GUIDES: Record<'claude' | 'codex', {
   claude: {
     provider: 'claude-code',
     displayName: 'Claude Code · API credits',
-    title: 'Use your Anthropic API credits key',
-    whatItIs: 'Uses your Anthropic Console API credits on top of your Claude Code subscription. Billed per use from your Console balance (separate from your Claude plan).',
+    title: 'Use your free Anthropic API credits',
+    whatItIs: 'Claude plans include free Anthropic API credits on top of your subscription. Create a key in Anthropic Console and paste it here to use those credits in AgentWorks.',
     linkLabel: 'Open Anthropic Console → API Keys',
     linkHref: 'https://console.anthropic.com/settings/keys',
     stepTwo: 'Click Create Key, copy the key (starts with sk-ant-api03- or sk-ant-usr-), and paste it below.',
@@ -57,8 +57,8 @@ const KEY_GUIDES: Record<'claude' | 'codex', {
   codex: {
     provider: 'codex-cli',
     displayName: 'Codex · API credits',
-    title: 'Use your OpenAI API credits key',
-    whatItIs: 'Uses your OpenAI Platform API credits on top of your ChatGPT / Codex subscription. Billed per use from your OpenAI API balance.',
+    title: 'Use your free OpenAI API credits',
+    whatItIs: 'ChatGPT / Codex plans include free OpenAI API credits on top of your subscription. Create a key in OpenAI Platform and paste it here to use those credits in AgentWorks.',
     linkLabel: 'Open OpenAI Platform → API Keys',
     linkHref: 'https://platform.openai.com/api-keys',
     stepTwo: 'Click Create new secret key, copy the key (starts with sk-proj- or sk-), and paste it below.',
@@ -66,14 +66,27 @@ const KEY_GUIDES: Record<'claude' | 'codex', {
   },
 }
 
+function isPiVersionBelow(version: string | undefined, minMajor: number, minMinor: number): boolean {
+  if (!version) return false
+  const match = version.trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)/)
+  if (!match) return false
+  const major = Number(match[1])
+  const minor = Number(match[2])
+  return major < minMajor || (major === minMajor && minor < minMinor)
+}
+
 export function ExtraCreditsCard({
   kind,
   existingAccounts,
+  piVersion,
+  onUpdatePi,
   onClose,
   onSaved,
 }: {
   kind: ExtraCreditsKind
   existingAccounts: ProviderConnection[]
+  piVersion?: string
+  onUpdatePi?: () => void
   onClose: () => void
   onSaved: () => void
 }) {
@@ -151,6 +164,7 @@ export function ExtraCreditsCard({
   }
 
   if (kind === 'ultra') {
+    const needsPiUpdate = isPiVersionBelow(piVersion, 1, 9)
     return (
       <section ref={cardRef} className="rounded-lg border border-primary/35 bg-card p-3.5 shadow-sm" aria-label="Use Google AI Ultra in Pi">
         <div className="flex items-start justify-between gap-3">
@@ -167,6 +181,19 @@ export function ExtraCreditsCard({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {needsPiUpdate && !session && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+            <span>
+              Pi <strong className="font-semibold">v{piVersion}</strong> is installed — Google AI Ultra sign-in requires <strong className="font-semibold">Pi 1.9.0+</strong>.
+            </span>
+            {onUpdatePi && (
+              <Button size="sm" variant="outline" onClick={onUpdatePi}>
+                Update Pi to 1.9.0+
+              </Button>
+            )}
+          </div>
+        )}
 
         <ol className="mt-3 list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
           <li>Click <strong className="text-foreground">Sign in with Google</strong> below — AgentWorks creates an isolated Pi account and starts <code className="rounded bg-muted px-1 py-0.5 text-foreground">/login google-ai-ultra</code> for you.</li>
