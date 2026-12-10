@@ -162,10 +162,13 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
   const profileId = meta?.agentProfileId || ''
   const onlineProject = meta?.agentProfileOnlineProject
   const projectId = onlineProject?.id || meta?.agentProfileProjectId || ''
-  const serverConnection = onlineProject?.connection || undefined
-  const sshConnectionId = serverConnection ? undefined : (projectId ? remoteProjectConnection(projectId) : undefined)
+  const isOnlineSSH = onlineProject?.kind === 'ssh'
+  const serverConnection = onlineProject && !isOnlineSSH ? (onlineProject.connection || undefined) : undefined
+  const sshConnectionId = isOnlineSSH
+    ? onlineProject.connection
+    : (serverConnection ? undefined : (projectId ? remoteProjectConnection(projectId) : undefined))
   const sshMachine = useConnectedWorkStore(state => sshConnectionId ? state.connections.find(entry => entry.id === sshConnectionId && entry.kind === 'ssh') : undefined)
-  const sourceConnection = serverConnection || sshMachine?.id
+  const sourceConnection = serverConnection || sshMachine?.id || (isOnlineSSH ? onlineProject?.connection : undefined)
   const key = meta?.agentProfileConversationKey
   const conversationKey = key && (key === projectId || key.startsWith(`${projectId}:chat:`)) ? key : meta?.agentProfileIsDefaultAgent ? projectId : ''
   const workspacePath = sourceConnection ? '' : (meta?.agentProfileWorkspace || '')

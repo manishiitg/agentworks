@@ -263,12 +263,15 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const profileId = meta?.agentProfileId || ''
   const onlineProject = meta?.agentProfileOnlineProject
   const projectId = onlineProject?.id || meta?.agentProfileProjectId || ''
-  const serverConnection = onlineProject?.connection || undefined
-  // A project on an SSH machine: its chats run there, so the tools, accounts and models are the machine's (#6345).
-  const sshConnectionId = serverConnection ? undefined : remoteProjectConnection(projectId)
+  const isOnlineSSH = onlineProject?.kind === 'ssh'
+  const serverConnection = onlineProject && !isOnlineSSH ? (onlineProject.connection || undefined) : undefined
+  // A project or single chat thread on an SSH machine (#6345, #6730): its chats run there, so the tools, accounts and models are the machine's.
+  const sshConnectionId = isOnlineSSH
+    ? onlineProject.connection
+    : (serverConnection ? undefined : remoteProjectConnection(projectId))
   const sshMachine = useConnectedWorkStore(state => sshConnectionId ? state.connections.find(entry => entry.id === sshConnectionId && entry.kind === 'ssh') : undefined)
   const [machineAccountsModal, setMachineAccountsModal] = useState<{ addProvider?: string } | null>(null)
-  const sourceConnection = serverConnection || (sshMachine ? sshMachine.id : undefined)
+  const sourceConnection = serverConnection || sshMachine?.id || (isOnlineSSH ? onlineProject?.connection : undefined)
   const macProject = meta?.agentProfileChatLocation === 'mac' && !sourceConnection && projectId ? projectId : undefined
   const effectiveWorkspacePath = sourceConnection || macProject ? '' : workspacePath
   const key = meta?.agentProfileConversationKey
