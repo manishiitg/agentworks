@@ -56,7 +56,7 @@ export async function listSSHMachineChoices(
       connectionId: conn.id,
       machineName: (conn.name || conn.id).trim(),
       unreachable: machine.unreachable,
-      linked: projectsOn(data?.linked_projects, conn),
+      linked: projectsOn(data?.linked_projects, conn).filter(hasOwnFolder),
     }] : []
   })
 }
@@ -91,6 +91,10 @@ const projectsOn = (items: CrewLinkedProjectItem[] | undefined, conn: { id: stri
     folder: item.folder || undefined,
     teamTabPrefix: item.team_tab_prefix || undefined,
   }))
+
+/** False for a project made without choosing a folder (#6754): it sits in AgentWorks' own hidden storage there, which is
+ * never a folder to offer. Its chats still list in this project. */
+const hasOwnFolder = (item: LinkedSSHProject) => !(item.folder && item.workspacePath && item.folder.endsWith(`/${item.workspacePath}`))
 
 /**
  * Uses a folder on an SSH machine for this Mac project's chats (#6754): a path on it, or 'new' for a folder AgentWorks
