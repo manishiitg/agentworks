@@ -269,6 +269,10 @@ func (api *StreamingAPI) notifyDeliver(ctx context.Context, user string, device 
 		result, reason = "skipped", "focused"
 		return
 	}
+	if !msg.Urgent && device.Kind == notifyKindWeb && crewUserActiveOnMac(user) {
+		result, reason = "skipped", "mac_active"
+		return
+	}
 	switch device.Kind {
 	case notifyKindMac:
 		target := device.ID
@@ -471,22 +475,71 @@ func crewProjectDisplayName(ctx context.Context, project string) string {
 	return strings.TrimSpace(manifest.Title)
 }
 
-// notifyMacRelayTurn notifies the owner's web/phone devices when a relayed Mac agent needs approval.
-// Finished turns are intentionally not pushed here (they appear in Recently finished without buzzing a phone
-// while the person is already working at their Mac). Payloads carry only project name and state, never chat
-// or code text; Mac devices are skipped to avoid duplicate local alerts.
-func notifyMacRelayTurn(owner, project, conversation, prevState, nextState string) {
+func notifyMacRelayTitle(agentName, projectName, verb string) string {
+	agentName = strings.TrimSpace(agentName)
+	projectName = strings.TrimSpace(projectName)
+	if agentName == "" {
+		return firstNonEmptyTrimmed(projectName, "Your Mac agent") + " " + verb
+	}
+	title := agentName + " " + verb
+	if projectName != "" && !strings.EqualFold(projectName, agentName) {
+		title += " · " + projectName
+	}
+	return title
+}
+
+// notifyMacRelayTurn notifies the owner's web/phone devices about Mac agent approvals,
+// failures, and finished/next-step turns when the user is away from their Mac (#6881).
+// Suppressed whenever the user is actively working on their Mac (mac_active=true).
+// Payloads carry only agent/project names and fixed status copy, never chat or code text;
+// Mac devices are skipped to avoid duplicate local alerts.
+func notifyMacRelayTurn(owner, project, conversation, prevState, nextState string, meta crewRelayTurnMeta) {
 	if IsLocalMode() || owner == "" || project == "" || conversation == "" {
 		return
 	}
-	if nextState != "waiting" || prevState == "waiting" {
+	session := crewChatSessionID(project, conversation)
+	activeOnMac := crewUserActiveOnMac(owner)
+	if meta.macActive != nil {
+		activeOnMac = *meta.macActive
+	}
+	var event, verb, body string
+	switch {
+	case nextState == "waiting" && prevState != "waiting":
+		event = notifyEventNeedsYou
+		verb = "needs you"
+		body = "Waiting for your approval on your Mac."
+	case nextState == "idle" && (prevState == "running" || prevState == "waiting"):
+		outcome := normalizeCrewRelayOutcome(meta.outcome)
+		if outcome == "stopped" {
+			log.Printf("[NOTIFY] user=%s project=%s session=%s event=finished result=skipped reason=stopped", logUsernameForUserID(owner), project, session)
+			return
+		}
+		if meta.agentMessageOnlyTurn {
+			log.Printf("[NOTIFY] user=%s project=%s session=%s event=finished result=skipped reason=agent_message_only", logUsernameForUserID(owner), project, session)
+			return
+		}
+		if outcome == "failed" {
+			event = notifyEventFailed
+			verb = "couldn't finish"
+			body = "Tap to see what happened."
+		} else if meta.hasNextSteps {
+			event = notifyEventFinished
+			verb = "has next steps"
+			body = "Tap to pick a next step."
+		} else {
+			event = notifyEventFinished
+			verb = "finished"
+			body = "Tap to open the chat."
+		}
+	default:
 		return
 	}
-	projectName := firstNonEmptyTrimmed(crewProjectDisplayName(context.Background(), project), "Your Mac agent")
-	event := notifyEventNeedsYou
-	title := projectName + " needs you"
-	body := "Waiting for your approval on your Mac."
-	session := crewChatSessionID(project, conversation)
+	if activeOnMac {
+		log.Printf("[NOTIFY] user=%s project=%s session=%s event=%s result=skipped reason=mac_active", logUsernameForUserID(owner), project, session, event)
+		return
+	}
+	projectName := firstNonEmptyTrimmed(crewProjectDisplayName(context.Background(), project), "Your Mac")
+	title := notifyMacRelayTitle(meta.agentName, projectName, verb)
 	route := "/projects/" + url.PathEscape(project) + "?mobile_tab=needs"
 	notifyEnqueue(notifyJob{
 		event:   event,

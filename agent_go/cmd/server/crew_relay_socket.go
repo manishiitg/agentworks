@@ -49,8 +49,11 @@ type crewRelayMessage struct {
 	Outcome      string          `json:"outcome,omitempty"`
 	TurnCount    int             `json:"turn_count,omitempty"`
 	CostUSD      float64         `json:"cost_usd,omitempty"`
-	LastLine     string          `json:"last_line,omitempty"`
-	At           string          `json:"at,omitempty"`
+	LastLine             string          `json:"last_line,omitempty"`
+	MacActive            *bool           `json:"mac_active,omitempty"`              // true while user is actively using their Mac (#6881)
+	HasNextSteps         bool            `json:"has_next_steps,omitempty"`          // true when a finished reply carries a ```next card (#6881)
+	AgentMessageOnlyTurn bool            `json:"agent_message_only_turn,omitempty"` // true for automated/background turns that shouldn't buzz mobile (#6881)
+	At                   string          `json:"at,omitempty"`
 	Call         *crewChatCall   `json:"call,omitempty"`
 	Result       *crewChatResult `json:"result,omitempty"`
 	Logs         []string        `json:"logs,omitempty"` // "log": the Mac's decision lines and screen errors (desktop_client_log.go)
@@ -69,8 +72,32 @@ type crewMacSocket struct {
 	pending             map[string]chan crewChatResult
 	dispatched          map[string]chan struct{}
 	lastSeen            time.Time
+	macActive           bool
+	macActiveAt         time.Time
 	consecutiveTimeouts int
 	lastTimeoutAt       time.Time
+}
+
+// crewUserActiveOnMac reports whether any live Mac relay socket owned by user recently reported active Mac use (#6881).
+func crewUserActiveOnMac(user string) bool {
+	if user == "" {
+		return false
+	}
+	now := time.Now()
+	crewMacSockets.Lock()
+	defer crewMacSockets.Unlock()
+	for _, sock := range crewMacSockets.byDevice {
+		if sock.owner != user {
+			continue
+		}
+		sock.mu.Lock()
+		active := sock.macActive && !sock.macActiveAt.IsZero() && now.Sub(sock.macActiveAt) < crewMacActiveTTL
+		sock.mu.Unlock()
+		if active {
+			return true
+		}
+	}
+	return false
 }
 
 var crewRelayDeadSocketTimeoutThreshold = 3
@@ -406,6 +433,10 @@ func crewMacLastSeen(owner, project, pair string) time.Time {
 func (api *StreamingAPI) crewRelayHandle(ctx context.Context, sock *crewMacSocket, msg crewRelayMessage) {
 	sock.mu.Lock()
 	sock.lastSeen = time.Now()
+	if msg.MacActive != nil {
+		sock.macActive = *msg.MacActive
+		sock.macActiveAt = time.Now()
+	}
 	pair, offered := sock.twins[msg.Project]
 	sock.mu.Unlock()
 	switch msg.Type {
@@ -449,11 +480,14 @@ func (api *StreamingAPI) crewRelayHandle(ctx context.Context, sock *crewMacSocke
 		// The Mac's own report that a turn started or ended in one of its chats (desktop_crew_relay_socket.go).
 		if msg.Conversation != "" && (msg.State == "running" || msg.State == "waiting" || msg.State == "idle") {
 			crewRelayStreams.setTurnStateWithMeta(sock.owner, msg.Project, msg.Conversation, msg.State, crewRelayTurnMeta{
-				agentName: msg.AgentName,
-				outcome:   msg.Outcome,
-				lastLine:  msg.LastLine,
-				turnCount: msg.TurnCount,
-				costUSD:   msg.CostUSD,
+				agentName:            msg.AgentName,
+				outcome:              msg.Outcome,
+				lastLine:             msg.LastLine,
+				turnCount:            msg.TurnCount,
+				costUSD:              msg.CostUSD,
+				macActive:            msg.MacActive,
+				hasNextSteps:         msg.HasNextSteps,
+				agentMessageOnlyTurn: msg.AgentMessageOnlyTurn,
 			})
 		}
 	case "event":
@@ -622,11 +656,14 @@ type crewRelayStream struct {
 }
 
 type crewRelayTurnMeta struct {
-	agentName string
-	outcome   string
-	lastLine  string
-	turnCount int
-	costUSD   float64
+	agentName            string
+	outcome              string
+	lastLine             string
+	turnCount            int
+	costUSD              float64
+	macActive            *bool
+	hasNextSteps         bool
+	agentMessageOnlyTurn bool
 }
 
 const crewRelayFinishedRetention = 24 * time.Hour
@@ -716,13 +753,17 @@ func (s *crewRelayStreamSet) setTurnStateWithMeta(owner, project, conversation, 
 	if changed {
 		stream.running, stream.waiting, stream.since = running, waiting, now
 	}
+	resolvedAgentName := stream.agentName
 	s.Unlock()
 	if changed {
+		if meta.agentName == "" {
+			meta.agentName = resolvedAgentName
+		}
 		log.Printf("[CREW_RELAY] turn owner=%s project=%s conversation=%s state=%s", sanitizeUserIDForPath(owner), project, conversation, state)
 		go publishCrewPanelChanged(project)
 		go livefeed.Default.PublishProject(livefeed.Sessions, project)
 		go pushCrewTeamBusy(project)
-		go notifyMacRelayTurn(owner, project, conversation, prevState, state)
+		go notifyMacRelayTurn(owner, project, conversation, prevState, state, meta)
 	}
 }
 

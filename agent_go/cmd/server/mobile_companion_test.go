@@ -27,8 +27,28 @@ func TestNotifyMacRelayTurnTransitionsAndWebOnly(t *testing.T) {
 	drainNotifyQueue()
 	t.Cleanup(drainNotifyQueue)
 
-	// Transition running -> waiting enqueues a privacy-safe Needs-you webOnly notification.
-	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "waiting")
+	// Active on Mac: must suppress both waiting approvals and finished turns on mobile.
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "waiting", crewRelayTurnMeta{
+		agentName: "claude fixes",
+		macActive: boolPtr(true),
+	})
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "idle", crewRelayTurnMeta{
+		agentName:    "claude fixes",
+		outcome:      "completed",
+		hasNextSteps: true,
+		macActive:    boolPtr(true),
+	})
+	select {
+	case extra := <-notifyQueue:
+		t.Fatalf("unexpected phone push while user is active on Mac: %+v", extra)
+	default:
+	}
+
+	// Away from Mac: running -> waiting enqueues a privacy-safe Needs-you webOnly notification.
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "waiting", crewRelayTurnMeta{
+		agentName: "claude fixes",
+		macActive: boolPtr(false),
+	})
 	select {
 	case job := <-notifyQueue:
 		if job.event != notifyEventNeedsYou {
@@ -37,34 +57,88 @@ func TestNotifyMacRelayTurnTransitionsAndWebOnly(t *testing.T) {
 		if len(job.direct) != 1 || !job.direct[0].webOnly || job.direct[0].user != "owner-1" {
 			t.Fatalf("unexpected direct target: %+v", job.direct)
 		}
+		if !strings.HasPrefix(job.direct[0].msg.Title, "claude fixes needs you") {
+			t.Fatalf("title = %q, want prefix 'claude fixes needs you'", job.direct[0].msg.Title)
+		}
 		if job.direct[0].msg.Route != "/projects/proj-alpha?mobile_tab=needs" {
 			t.Fatalf("route = %q, want /projects/proj-alpha?mobile_tab=needs", job.direct[0].msg.Route)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("expected needs_you notification on running -> waiting")
+		t.Fatal("expected needs_you notification on running -> waiting when away")
 	}
 
 	// Duplicate waiting -> waiting must not re-notify.
-	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "waiting", "waiting")
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "waiting", "waiting", crewRelayTurnMeta{macActive: boolPtr(false)})
 	select {
 	case extra := <-notifyQueue:
 		t.Fatalf("unexpected duplicate notification on waiting -> waiting: %+v", extra)
 	default:
 	}
 
-	// Transition running -> idle must NOT enqueue a finished push (avoids buzzing the phone on every Mac turn).
-	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "idle")
+	// Away from Mac: running -> idle (completed) enqueues a finished webOnly notification.
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "idle", crewRelayTurnMeta{
+		agentName: "claude fixes",
+		outcome:   "completed",
+		macActive: boolPtr(false),
+	})
 	select {
-	case extra := <-notifyQueue:
-		t.Fatalf("unexpected finished notification on running -> idle: %+v", extra)
-	default:
+	case job := <-notifyQueue:
+		if job.event != notifyEventFinished || len(job.direct) != 1 || !job.direct[0].webOnly {
+			t.Fatalf("unexpected finished job: %+v", job)
+		}
+		if !strings.HasPrefix(job.direct[0].msg.Title, "claude fixes finished") || job.direct[0].msg.Body != "Tap to open the chat." {
+			t.Fatalf("unexpected finished message: %+v", job.direct[0].msg)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected finished notification on running -> idle when away")
 	}
 
+	// Away from Mac: running -> idle with next steps enqueues a next-steps finished push.
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "idle", crewRelayTurnMeta{
+		agentName:    "claude fixes",
+		outcome:      "completed",
+		hasNextSteps: true,
+		macActive:    boolPtr(false),
+	})
+	select {
+	case job := <-notifyQueue:
+		if job.event != notifyEventFinished || !strings.HasPrefix(job.direct[0].msg.Title, "claude fixes has next steps") || job.direct[0].msg.Body != "Tap to pick a next step." {
+			t.Fatalf("unexpected next-steps message: %+v", job)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected next-steps notification when away")
+	}
+
+	// Away from Mac: running -> idle (failed) enqueues a failed notification.
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "idle", crewRelayTurnMeta{
+		agentName: "claude fixes",
+		outcome:   "failed",
+		macActive: boolPtr(false),
+	})
+	select {
+	case job := <-notifyQueue:
+		if job.event != notifyEventFailed || !strings.HasPrefix(job.direct[0].msg.Title, "claude fixes couldn't finish") {
+			t.Fatalf("unexpected failed job: %+v", job)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected failed notification when away")
+	}
+
+	// Stopped turns and agent-message-only turns must NOT buzz the phone even when away.
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "idle", crewRelayTurnMeta{
+		outcome:   "stopped",
+		macActive: boolPtr(false),
+	})
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "idle", crewRelayTurnMeta{
+		outcome:              "completed",
+		agentMessageOnlyTurn: true,
+		macActive:            boolPtr(false),
+	})
 	// Idle -> idle sends nothing.
-	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "idle", "idle")
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "idle", "idle", crewRelayTurnMeta{macActive: boolPtr(false)})
 	select {
 	case extra := <-notifyQueue:
-		t.Fatalf("unexpected notification on idle -> idle: %+v", extra)
+		t.Fatalf("unexpected notification on stopped/agent-message-only/idle: %+v", extra)
 	default:
 	}
 
@@ -386,5 +460,109 @@ func TestCrewEventsLastLineStripsNextBlockAndCodeFences(t *testing.T) {
 	]}`
 	if got := crewEventsLastLine([]byte(assistantMsg)); got != "Ready for your review." {
 		t.Fatalf("expected fallback to earlier readable assistant_message when trailing event is fence-only, got %q", got)
+	}
+
+	preview, hasNext := crewEventsSummary([]byte(withNext))
+	if preview != "Merged PR #123 and verified routes." || !hasNext {
+		t.Fatalf("crewEventsSummary(withNext) = (%q, %t), want (preview, true)", preview, hasNext)
+	}
+	if _, hasNext := crewEventsSummary([]byte(withCodeFence)); hasNext {
+		t.Fatal("ordinary code fence must not trigger hasNextSteps")
+	}
+}
+
+func TestDesktopMacPresenceAndRelayActiveSuppression(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	drainNotifyQueue()
+	t.Cleanup(drainNotifyQueue)
+
+	// 1. IOHIDSystem HIDIdleTime parsing and threshold logic.
+	sample := `    | |   "HIDIdleTime" = 45000000000`
+	idle, ok := parseIOHIDIdleTime(sample)
+	if !ok || idle != 45*time.Second {
+		t.Fatalf("parseIOHIDIdleTime = (%v, %t), want (45s, true)", idle, ok)
+	}
+	origIdleFn := macSystemIdleFn
+	t.Cleanup(func() {
+		macSystemIdleFn = origIdleFn
+		resetMacIdleCache()
+	})
+	macSystemIdleFn = func(context.Context) (time.Duration, bool) { return 30 * time.Second, true }
+	resetMacIdleCache()
+	if !desktopUserActiveOnMac(t.Context()) {
+		t.Fatal("expected active when HIDIdleTime=30s")
+	}
+	macSystemIdleFn = func(context.Context) (time.Duration, bool) { return 3 * time.Minute, true }
+	resetMacIdleCache()
+	if desktopUserActiveOnMac(t.Context()) {
+		t.Fatal("expected away when HIDIdleTime=3m")
+	}
+
+	// 2. Relay socket ping updates server-side Mac presence, suppressing web push while keeping Mac stream working.
+	api := &StreamingAPI{}
+	sock := &crewMacSocket{
+		owner:  "presence-owner",
+		device: "mac-presence-test",
+		send:   func(crewRelayMessage) error { return nil },
+		twins:  map[string]string{},
+	}
+	crewMacSockets.Lock()
+	crewMacSockets.byDevice[sock.device] = sock
+	crewMacSockets.Unlock()
+	t.Cleanup(func() {
+		crewMacSockets.Lock()
+		delete(crewMacSockets.byDevice, sock.device)
+		crewMacSockets.Unlock()
+	})
+
+	api.crewRelayHandle(t.Context(), sock, crewRelayMessage{Type: "ping", MacActive: boolPtr(true)})
+	if !crewUserActiveOnMac("presence-owner") {
+		t.Fatal("expected crewUserActiveOnMac=true after ping with mac_active=true")
+	}
+	// notifyMacRelayTurn with nil meta.macActive falls back to crewUserActiveOnMac and stays quiet.
+	notifyMacRelayTurn("presence-owner", "proj-alpha", "conv-1", "running", "waiting", crewRelayTurnMeta{agentName: "Agent"})
+	select {
+	case extra := <-notifyQueue:
+		t.Fatalf("expected relay turn push suppressed while socket reports mac_active=true, got %+v", extra)
+	default:
+	}
+
+	// Mac stream device still receives alerts while Mac is active, while web device is skipped.
+	const macDevice = "mac-presence-stream"
+	ch, stop := notifyStreamListen(macDevice)
+	defer stop()
+	if err := writeNotifyRecord(notifyRecord{
+		UserID: "presence-owner",
+		Devices: []notifyDevice{
+			{ID: macDevice, Kind: notifyKindMac},
+			{ID: "phone-web-1", Kind: notifyKindWeb, Endpoint: "https://web.push.apple.com/test"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	api.notifyDeliver(t.Context(), "presence-owner", notifyDevice{ID: macDevice, Kind: notifyKindMac}, notifyJob{event: notifyEventNeedsYou, session: "s1"}, notifyMessage{Title: "Need you"})
+	select {
+	case <-ch:
+	default:
+		t.Fatal("expected Mac device stream to still receive alert when mac_active=true")
+	}
+	// Web device with bogus endpoint would error if attempted; skipping mac_active prevents any HTTP call.
+	api.notifyDeliver(t.Context(), "presence-owner", notifyDevice{ID: "phone-web-1", Kind: notifyKindWeb, Endpoint: "https://127.0.0.1:1/never-called"}, notifyJob{event: notifyEventNeedsYou, session: "s1"}, notifyMessage{Title: "Need you"})
+
+	// Flip to away via ping -> crewUserActiveOnMac becomes false and waiting push fires.
+	api.crewRelayHandle(t.Context(), sock, crewRelayMessage{Type: "ping", MacActive: boolPtr(false)})
+	if crewUserActiveOnMac("presence-owner") {
+		t.Fatal("expected crewUserActiveOnMac=false after ping with mac_active=false")
+	}
+	notifyMacRelayTurn("presence-owner", "proj-alpha", "conv-1", "running", "waiting", crewRelayTurnMeta{agentName: "Agent"})
+	select {
+	case job := <-notifyQueue:
+		if job.event != notifyEventNeedsYou {
+			t.Fatalf("expected needs_you push after mac_active=false, got %+v", job)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected needs_you push once Mac went away")
 	}
 }

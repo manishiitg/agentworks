@@ -302,7 +302,7 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 	appVersion := desktopRelayAppVersion()
 	lastDrop, _ := desktopRelayLastDrop.LoadAndDelete(connectionID)
 	lastDropReason, _ := lastDrop.(string)
-	if err = send(crewRelayMessage{Type: "hello", DeviceID: desktopRelayDeviceID(connection.ID), MacName: desktopMacDisplayName(), AppVersion: appVersion, Platform: runtime.GOOS, Crews: crews, LastDrop: lastDropReason}); err != nil {
+	if err = send(crewRelayMessage{Type: "hello", DeviceID: desktopRelayDeviceID(connection.ID), MacName: desktopMacDisplayName(), AppVersion: appVersion, Platform: runtime.GOOS, Crews: crews, LastDrop: lastDropReason, MacActive: boolPtr(desktopUserActiveOnMac(session))}); err != nil {
 		return err
 	}
 	log.Printf("[CREW_RELAY] desktop connect connection=%s crews=%d machine_kind=%s version=%q", connectionID, len(crews), currentMachineKind(), appVersion)
@@ -356,7 +356,7 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 				busy.sweep()
 				busy.reportAll(session, true)
 			case <-ping.C:
-				if send(crewRelayMessage{Type: "ping"}) != nil {
+				if send(crewRelayMessage{Type: "ping", MacActive: boolPtr(desktopUserActiveOnMac(session))}) != nil {
 					_ = conn.Close()
 					return
 				}
@@ -603,8 +603,15 @@ func (api *StreamingAPI) desktopCrewLastLine(ctx context.Context, local, pair st
 // desktopCrewConversationLastLine is the last line of one local Crew conversation's
 // latest reply (main chat when conversation is empty).
 func (api *StreamingAPI) desktopCrewConversationLastLine(ctx context.Context, local, pair, conversation string) string {
+	lastLine, _ := api.desktopCrewConversationSummary(ctx, local, pair, conversation)
+	return lastLine
+}
+
+// desktopCrewConversationSummary reads the latest durable messages once and returns the preview
+// line plus whether the latest assistant reply carries a ```next block (#6881).
+func (api *StreamingAPI) desktopCrewConversationSummary(ctx context.Context, local, pair, conversation string) (string, bool) {
 	if local == "" {
-		return ""
+		return "", false
 	}
 	result := api.runDesktopCrewChat(ctx, local, pair, crewChatCall{
 		ID:             "last-line",
@@ -613,9 +620,9 @@ func (api *StreamingAPI) desktopCrewConversationLastLine(ctx context.Context, lo
 		Query:          url.Values{"view": {"messages"}, "durable_chat": {"1"}, "limit": {"6"}},
 	})
 	if result.Status != 200 {
-		return ""
+		return "", false
 	}
-	return crewEventsLastLine(result.Body)
+	return crewEventsSummary(result.Body)
 }
 
 func stripNextFenceBlock(raw string) string {
@@ -695,6 +702,11 @@ func crewEventPreviewText(raw string) string {
 }
 
 func crewEventsLastLine(raw []byte) string {
+	lastLine, _ := crewEventsSummary(raw)
+	return lastLine
+}
+
+func crewEventsSummary(raw []byte) (string, bool) {
 	var envelope struct {
 		Events []struct {
 			Type string          `json:"type"`
@@ -702,9 +714,9 @@ func crewEventsLastLine(raw []byte) string {
 		} `json:"events"`
 	}
 	if json.Unmarshal(raw, &envelope) != nil {
-		return ""
+		return "", false
 	}
-	for _, kinds := range [][]string{{"unified_completion", "conversation_end", "agent_end", "llm_generation_end", "assistant_message"}, {"user_message"}} {
+	for idx, kinds := range [][]string{{"unified_completion", "conversation_end", "agent_end", "llm_generation_end", "assistant_message"}, {"user_message"}} {
 		for i := len(envelope.Events) - 1; i >= 0; i-- {
 			event := envelope.Events[i]
 			if !slices.Contains(kinds, event.Type) {
@@ -713,14 +725,18 @@ func crewEventsLastLine(raw []byte) string {
 			var data any
 			if json.Unmarshal(event.Data, &data) == nil {
 				if text := crewEventText(data, 0); text != "" {
+					hasNext := idx == 0 && hasNextFenceBlock(text)
 					if preview := crewEventPreviewText(text); preview != "" {
-						return preview
+						return preview, hasNext
+					}
+					if hasNext {
+						return "", true
 					}
 				}
 			}
 		}
 	}
-	return ""
+	return "", false
 }
 
 func crewEventText(value any, depth int) string {
