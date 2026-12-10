@@ -159,17 +159,54 @@ func crewTeamRouteAsk(ctx context.Context, t crewTeam, row crewTeamReachableAgen
 	return crewTeamOfflineChoiceNeeded{Name: row.Name, Person: row.Person, Address: row.Address, Since: row.OfflineSince, Readable: row.ChatReadable}
 }
 
-// The bridge directory consumes exactly the same reachable rows as admission.
-func crewTeamBridgeDirectoryItems(ctx context.Context, viewer string) []map[string]interface{} {
-	items := []map[string]interface{}{}
-	rows := crewTeamReachableAgents(ctx, viewer)
-	// The viewer's own agents in online projects their Teams use: discovery leaves a person's own rows out, so a Mac
-	// never got their network address and the maker could not ask their own online agent (#5310). Same rows as the
-	// own-source admission (crewTeamAdmitOwnSource).
-	own := crewTeamOwnProjectRows(ctx, viewer)
-	for _, row := range own {
-		rows = append(rows, row)
+// crewTeamReachAndOwnProjectRows walks team-folders once to collect both reachable teammate agents
+// and the viewer's own online-project agents (#6901). Passing a request-scoped loadTeam avoids
+// re-reading team.json across directory phases.
+func crewTeamReachAndOwnProjectRows(ctx context.Context, viewer string, loadTeam func(string) (crewTeam, error)) ([]crewTeamReachableAgent, []crewTeamReachableAgent) {
+	reaches := []crewTeamReachableAgent{}
+	own := []crewTeamReachableAgent{}
+	if viewer == "" {
+		return reaches, own
 	}
+	root, err := crewroot.StateRoot()
+	if err != nil {
+		return reaches, own
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "team-folders"))
+	if err != nil {
+		return reaches, own
+	}
+	if loadTeam == nil {
+		loadTeam = readCrewTeam
+	}
+	askerActive := crewTeamAskerActive(viewer)
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		t, err := loadTeam(entry.Name())
+		if err != nil {
+			continue
+		}
+		if askerActive && crewTeamReachOpen(t, viewer) {
+			reaches = append(reaches, crewTeamReachableIn(ctx, t, viewer)...)
+		}
+		for _, row := range crewTeamOwnSourceRows(ctx, t, viewer) {
+			if _, isProject := crewTeamMemberProjectID(t.Agents[row.ID].OwnerID); isProject {
+				own = append(own, row)
+			}
+		}
+	}
+	return reaches, own
+}
+
+// crewTeamBridgeDirectoryItemsFrom formats already-resolved reachable and own-project Team rows
+// without re-scanning team-folders (#6901).
+func crewTeamBridgeDirectoryItemsFrom(reaches, own []crewTeamReachableAgent) []map[string]interface{} {
+	items := make([]map[string]interface{}, 0, len(reaches)+len(own))
+	rows := make([]crewTeamReachableAgent, 0, len(reaches)+len(own))
+	rows = append(rows, reaches...)
+	rows = append(rows, own...)
 	for i, row := range rows {
 		presence := "Offline"
 		if row.Online {
@@ -199,32 +236,16 @@ func crewTeamBridgeDirectoryItems(ctx context.Context, viewer string) []map[stri
 	return items
 }
 
+// The bridge directory consumes exactly the same reachable rows as admission.
+func crewTeamBridgeDirectoryItems(ctx context.Context, viewer string) []map[string]interface{} {
+	reaches, own := crewTeamReachAndOwnProjectRows(ctx, viewer, readCrewTeam)
+	return crewTeamBridgeDirectoryItemsFrom(reaches, own)
+}
+
 // crewTeamOwnProjectRows is the viewer's own online-project agents across the Teams they are in.
 func crewTeamOwnProjectRows(ctx context.Context, viewer string) []crewTeamReachableAgent {
-	out := []crewTeamReachableAgent{}
-	root, err := crewroot.StateRoot()
-	if err != nil || viewer == "" {
-		return out
-	}
-	entries, err := os.ReadDir(filepath.Join(root, "team-folders"))
-	if err != nil {
-		return out
-	}
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		t, err := readCrewTeam(entry.Name())
-		if err != nil {
-			continue
-		}
-		for _, row := range crewTeamOwnSourceRows(ctx, t, viewer) {
-			if _, isProject := crewTeamMemberProjectID(t.Agents[row.ID].OwnerID); isProject {
-				out = append(out, row)
-			}
-		}
-	}
-	return out
+	_, own := crewTeamReachAndOwnProjectRows(ctx, viewer, readCrewTeam)
+	return own
 }
 
 // Existing endpoint identity pins the Team row; the registry remains the only
