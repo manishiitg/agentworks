@@ -3134,6 +3134,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const sendButtonLabel = isStreaming || transcriptTurnActive ? 'Steer' : 'Send'
 
   const latestPlanEvent = useChatStore(state => (tabConfig?.planAwaitingStart && tabSessionId) ? latestPlanReplyEvent(state.tabEvents[tabSessionId]) : undefined)
+  const hasTabEvents = useChatStore(state => Boolean(tabSessionId && (state.tabEvents[tabSessionId]?.length ?? 0) > 0))
   const latestPlanText = useMemo(() => planReplyText(latestPlanEvent), [latestPlanEvent])
 
   // Memoized placeholder
@@ -3390,6 +3391,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 workspacePath={agentProfileWorkspace || ''}
                 sessionId={tabSessionId}
                 draft={inputText}
+                isEmptyChat={!hasTabEvents}
                 streaming={isTurnInFlight}
                 onSendPrompt={msg => routeSubmit(msg, 'queue')}
                 onToast={msg => addToast(msg, 'info')}
