@@ -266,7 +266,7 @@ func (api *StreamingAPI) enqueueConversationTurn(ctx context.Context, userID, se
 		turn.ID = ask.Query
 	}
 	if submission, ok := ctx.Value(chatSubmissionContextKey{}).(chatSubmissionContext); ok {
-		turn.SubmissionID = submission.ID
+		turn.SubmissionID = firstNonEmptyTrimmed(submission.ClientMessageID, submission.ID)
 		turn.ComposerInput = submission.ComposerInput && personQueuedRequest(turn)
 	}
 	path := conversationTurnQueuePath(userID)

@@ -2,9 +2,14 @@ package server
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
 // PLAT-746-828: an upload made by someone else, or in another Crew/tab/session, must not become an attachment to this
@@ -178,5 +183,97 @@ func TestCrewProfilePendingOnlyUploadWaitsForCommittedFile(t *testing.T) {
 	}
 	if !strings.Contains(req.Query, "Crew/example/uploads/image.png") || len(req.PendingAttachments) != 0 {
 		t.Fatal("attachment was not resolved")
+	}
+}
+
+// #6857: a queued message with a pending image upload must keep its original
+// browser client_message_id when replayed after the upload finishes, so the
+// durable user_message replaces the provisional bubble instead of leaving a
+// duplicate stuck at the bottom of the chat.
+func TestPendingAttachmentReplayPreservesClientMessageIDAfterUploadCompletes(t *testing.T) {
+	api := &StreamingAPI{}
+	user := GetDefaultUserID()
+	hash := strings.Repeat("d", 64)
+	req := QueryRequest{
+		AgentProfileID:              crewProfileID,
+		AgentProfileConversationKey: "project-example:chat:side",
+		Query:                       "Explain this screenshot",
+		PendingAttachments:          []pendingChatAttachment{{Hash: hash, Name: "shot.png"}},
+	}
+	key := pendingAttachmentKey(user, "chat-1", req, hash)
+	api.planPendingChatUpload(key)
+
+	// Upload finishes while the message waits in the turn queue.
+	api.finishPendingChatUpload(key, "Crew/example/uploads/shot.png", 2048)
+
+	turn := queuedConversationTurn{
+		ID:           "turn-1",
+		SubmissionID: "browser-sub-123",
+		UserID:       user,
+		SessionID:    "chat-1",
+		Request:      req,
+		Principal:    queuedPrincipalFromContext(internalBotRequestContext(context.Background(), user, nil)),
+	}
+	ctx, err := api.queuedConversationTurnContext(turn, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx = withConversationTurnQueueExecution(ctx)
+
+	// Replay path: beginChatSubmission runs before bindReadyChatAttachments.
+	replayReq := req
+	httpReq := httptest.NewRequest(http.MethodPost, "/api/query", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	_, nextReq, finish, ok := api.beginChatSubmission(w, httpReq, "chat-1", "Crew/example", pendingAttachmentSubmissionQuery(replayReq))
+	if !ok {
+		t.Fatal("queued replay submission was not accepted")
+	}
+	defer finish()
+	boundCtx := api.bindReadyChatAttachments(nextReq.Context(), user, "chat-1", &replayReq)
+	if got := clientMessageIDFromContext(boundCtx); got != "browser-sub-123" {
+		t.Fatalf("client_message_id = %q, want %q", got, "browser-sub-123")
+	}
+	if len(replayReq.PendingAttachments) != 0 || !strings.Contains(replayReq.Query, "Crew/example/uploads/shot.png") {
+		t.Fatalf("expected ready attachment to be bound into query, got pending=%d query=%q", len(replayReq.PendingAttachments), replayReq.Query)
+	}
+	if refs := admittedChatAttachmentsFromContext(boundCtx); len(refs) != 1 || refs[0].Path != "Crew/example/uploads/shot.png" {
+		t.Fatalf("expected admitted attachment in context, got %#v", refs)
+	}
+
+	// Defense-in-depth: even if req.Query was enriched before beginChatSubmission,
+	// a queued execution keeps its admitted client_message_id instead of minting a random UUID.
+	enrichedReq := httptest.NewRequest(http.MethodPost, "/api/query", nil).WithContext(ctx)
+	_, enrichedNext, finishEnriched, ok := api.beginChatSubmission(httptest.NewRecorder(), enrichedReq, "chat-1", "Crew/example", replayReq.Query)
+	if !ok {
+		t.Fatal("enriched queued replay submission was not accepted")
+	}
+	defer finishEnriched()
+	if got := clientMessageIDFromContext(enrichedNext.Context()); got != "browser-sub-123" {
+		t.Fatalf("enriched queued replay lost client_message_id: got %q, want %q", got, "browser-sub-123")
+	}
+}
+
+// #6857: batched queued messages delivered via live input must retain
+// combined_client_message_ids so every provisional bubble in the batch reconciles.
+func TestLiveInputBatchPreservesCombinedClientMessageIDs(t *testing.T) {
+	store := events.NewEventStore(100)
+	api := &StreamingAPI{eventStore: store}
+	attribution := map[string]interface{}{
+		"source":                      "queued_batch",
+		"combined_client_message_ids": []string{"sub-1", "sub-2"},
+		"display_content":             "combined",
+	}
+	api.recordAttributedCodingAgentUserMessageAt(time.Now(), "sess-batch", "combined", "unknown-provider", "msg-1", "queued_for_injection", "sub-1", attribution)
+	recorded := store.GetAllEventsRaw("sess-batch")
+	if len(recorded) != 1 {
+		t.Fatalf("expected 1 recorded user_message, got %d", len(recorded))
+	}
+	msg, ok := recorded[0].Data.Data.(*unifiedevents.UserMessageEvent)
+	if !ok {
+		t.Fatalf("expected UserMessageEvent, got %T", recorded[0].Data.Data)
+	}
+	ids, ok := msg.Metadata["combined_client_message_ids"].([]string)
+	if !ok || len(ids) != 2 || ids[0] != "sub-1" || ids[1] != "sub-2" {
+		t.Fatalf("expected combined_client_message_ids=[sub-1 sub-2], got %#v", msg.Metadata["combined_client_message_ids"])
 	}
 }
