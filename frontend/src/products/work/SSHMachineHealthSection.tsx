@@ -24,7 +24,7 @@ function meterColor(pct: number): { text: string; bar: string } {
   return { text: 'text-foreground', bar: 'bg-emerald-500' }
 }
 
-/** Compact live CPU / Memory / Disk / Active chats strip shown on online SSH Settings rows (#6718); narrow stacks it for the right menu. */
+/** Compact live CPU / Memory / Disk / Active chats strip shown on online SSH Settings rows (#6718); narrow stacks it for the right menu, without the service line. */
 export function SSHMachineHealthMetrics({ health, narrow = false }: { health: SSHMachineHealth; narrow?: boolean }) {
   const memPct = health.mem_total_bytes > 0
     ? Math.min(100, Math.round((health.mem_used_bytes / health.mem_total_bytes) * 100))
@@ -77,9 +77,9 @@ export function SSHMachineHealthMetrics({ health, narrow = false }: { health: SS
           <span>Active chats</span>
           <strong className="font-semibold tabular-nums text-foreground">{health.active_chats} running</strong>
         </div>
-        <p className="text-[11px] text-muted-foreground">
+        {!narrow && <p className="text-[11px] text-muted-foreground">
           {health.service_mgr || 'background'}{health.uptime_seconds > 0 ? ` · up ${formatUptimeShort(health.uptime_seconds)}` : ''}
-        </p>
+        </p>}
       </div>
     </div>
   )
