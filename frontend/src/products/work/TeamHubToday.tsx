@@ -9,6 +9,7 @@ import { TeamCatchUpModal, formatLocalCatchUpTime } from './TeamCatchUp'
 import { TeamHubSearchBar } from './TeamHubSearchBar'
 import { TeamHubSummaryCard } from './TeamHubSummaryCard'
 import { formatDigestDateLabel } from './teamDigestDates'
+import { openTeamSummarySchedule, teamSummaryWhen } from './teamSummarySchedule'
 import './TeamHubToday.css'
 import {
   teamCatchUpGet,
@@ -26,19 +27,21 @@ import {
  * `team-catchup-live-mockup`): nothing prefilled. A hero asks "What has the Team been doing?" with the server's count of
  * teammate agents that worked since the viewer's last catch-up, one Catch me up button that runs the server's live
  * catch-up in the page, and the Team search with its quick questions. Stored daily summaries sit behind a quiet
- * "Past summaries" line; the schedule is unchanged. Always-on agents have their own tab (TeamAlwaysOnAgents).
+ * "Past summaries" line; their schedule is under Always-on agents (owner, 10 Dec). Always-on agents have their own tab (TeamAlwaysOnAgents).
  */
 export function TeamHubToday({
   target,
   projectId,
   teamState,
   view,
+  showSummary = false,
   onSelectTab,
 }: {
   target: TeamTarget
   projectId: string
   teamState: TeamTabState
   view: TeamTabView
+  showSummary?: boolean
   onSelectTab: (tab: CrewTeamSection) => void
 }) {
   const [digest, setDigest] = useState<TeamDigestView | null>(null)
@@ -47,7 +50,7 @@ export function TeamHubToday({
   const [selectedDate, setSelectedDate] = useState('')
   const [catchUpOpen, setCatchUpOpen] = useState(false)
   const [catchUpAuto, setCatchUpAuto] = useState(false)
-  const [pastOpen, setPastOpen] = useState(false)
+  const [pastOpen, setPastOpen] = useState(showSummary)
   const [since, setSince] = useState<TeamCatchUpView | null>(null)
   const [refusalNote, setRefusalNote] = useState('')
 
@@ -56,7 +59,7 @@ export function TeamHubToday({
   useEffect(() => {
     setSince(null)
     setCatchUpOpen(false)
-    setPastOpen(false)
+    setPastOpen(showSummary)
     const abort = new AbortController()
     void teamCatchUpGet(target, false, abort.signal)
       .then(view => {
@@ -191,7 +194,8 @@ export function TeamHubToday({
         ))}
         {!digestLoading && !digest?.available_dates?.length && <span>none yet</span>}
         <span aria-hidden="true">·</span>
-        <button type="button" onClick={() => setPastOpen(!pastOpen)} className="text-primary hover:underline">{pastOpen ? 'Hide' : 'Settings'}</button>
+        {digest && <button type="button" title="Change when it runs" onClick={() => openTeamSummarySchedule(projectId)} className="text-primary hover:underline">{digest.config.enabled ? teamSummaryWhen(digest.config) : digest.config.updated_at ? 'Paused' : 'Set up'}</button>}
+        {pastOpen && <button type="button" onClick={() => setPastOpen(false)} className="text-primary hover:underline">Hide</button>}
       </p>
 
       {pastOpen && (
@@ -199,7 +203,6 @@ export function TeamHubToday({
           <TeamHubSummaryCard
             target={target}
             projectId={projectId}
-            teamName={view.team.name}
             people={view.people}
             activeAgentsFallback={(view.reachable || []).length}
             digest={digest}
@@ -207,8 +210,6 @@ export function TeamHubToday({
             error={digestError}
             selectedDate={selectedDate}
             onSelectDate={date => { setSelectedDate(date) }}
-            onDigestChange={setDigest}
-            onReload={loadDigest}
             onAskInChat={askInProjectChat}
           />
         </div>

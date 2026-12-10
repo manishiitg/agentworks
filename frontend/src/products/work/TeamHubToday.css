@@ -3,18 +3,6 @@
   container-name: team-hub;
 }
 
-.team-hub-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1rem;
-}
-
-@container team-hub (min-width: 720px) {
-  .team-hub-grid {
-    grid-template-columns: minmax(0, 1.65fr) minmax(260px, 1fr);
-  }
-}
-
 .team-hub-prose h1 {
   font-size: 1rem;
   line-height: 1.4;

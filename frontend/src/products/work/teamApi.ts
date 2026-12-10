@@ -407,6 +407,11 @@ export function runTeamOnlineSchedule(target: TeamTarget, onlineProjectId: strin
   )
 }
 
+/** Pauses or changes one online schedule from Team › Always-on agents (#6979); the server says who may. */
+export function changeTeamOnlineSchedule(target: TeamTarget, onlineProjectId: string, scheduleId: string, change: { enabled?: boolean; cron_expression?: string; timezone?: string; message?: string }): Promise<unknown> {
+  return teamRequest(target, `/online-schedules/${encodeURIComponent(onlineProjectId)}/${encodeURIComponent(scheduleId)}`, 'POST', change)
+}
+
 /** unbound: the Mac app's own Crew before Mac online pairs it, so there is no Team on a server yet (Team is off). */
 export type TeamTabState = { view?: TeamTabView; target?: TeamTarget; unbound?: boolean; localSetups?: Record<string, TeamTabSetup>; error: string }
 
@@ -991,6 +996,11 @@ export type TeamDigestScheduleWhere = 'online' | 'mac'
 
 /** Saves Daily team digest schedule settings. On a paired Mac project this routes through the local Mac backend so both
  * the Team server config and this Mac project's local schedule stay in sync. */
+/** What the Team summary focuses on: the Team's own team/DIGEST.md. */
+export function saveTeamDigestInstructions(target: TeamTarget, text: string, base = ''): Promise<unknown> {
+  return teamRequest(target, `/file?path=${encodeURIComponent('team/DIGEST.md')}&base=${encodeURIComponent(base)}&transfer=${encodeURIComponent(crypto.randomUUID())}`, 'PUT', text, true)
+}
+
 export async function saveTeamDigestSchedule(
   target: TeamTarget,
   localProjectId: string,

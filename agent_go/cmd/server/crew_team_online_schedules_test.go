@@ -285,6 +285,64 @@ func TestCrewTeamOnlineSchedulesAccessAndRun(t *testing.T) {
 		}
 	})
 
+	// (c3) #6979: only whoever may change a schedule in its online project can change it from the Team, and only they
+	// read what it does. The Team's own summary schedule is changed through its digest settings instead.
+	t.Run("only the schedule's person changes it", func(t *testing.T) {
+		change := func(id, body string, claims *UserClaims) *httptest.ResponseRecorder {
+			req := httptest.NewRequest(http.MethodPost, "/api/crew-teams/team/online-schedules/online-ops/"+id, strings.NewReader(body))
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req.WithContext(context.WithValue(req.Context(), UserContextKey, claims)))
+			return rec
+		}
+		row := func(claims *UserClaims, id string) apicontract.TeamOnlineSchedule {
+			t.Helper()
+			var view apicontract.TeamOnlineSchedulesView
+			if err := json.Unmarshal(doReq(http.MethodGet, "/api/crew-teams/team/online-schedules", claims).Body.Bytes(), &view); err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range view.Schedules {
+				if s.ID == id {
+					return s
+				}
+			}
+			t.Fatalf("schedule %s not listed", id)
+			return apicontract.TeamOnlineSchedule{}
+		}
+		owner := &UserClaims{UserID: "owner", Username: "owner"}
+		id := enabledJob.Schedule.ID
+		if s := row(teammate, id); s.CanEdit || s.Message != "" {
+			t.Fatalf("a teammate must not change or read the owner's schedule: %+v", s)
+		}
+		if rec := change(id, `{"enabled":false}`, teammate); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "schedule_not_yours") {
+			t.Fatalf("teammate changed the owner's schedule: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if s := row(owner, id); !s.CanEdit || s.Message != "Run the staging smoke suite." {
+			t.Fatalf("the owner must be able to change their schedule: %+v", s)
+		}
+		if rec := change(id, `{"enabled":false,"cron_expression":"15 7 * * 1-5","timezone":"Asia/Kolkata","message":"Check sign-up."}`, owner); rec.Code != http.StatusOK {
+			t.Fatalf("owner change status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if s := row(owner, id); s.Enabled || s.CronExpression != "15 7 * * 1-5" || s.Timezone != "Asia/Kolkata" || s.Message != "Check sign-up." {
+			t.Fatalf("change not saved: %+v", s)
+		}
+		if rec := change(id, `{"enabled":true}`, owner); rec.Code != http.StatusOK {
+			t.Fatalf("turn back on status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		digest, err := f.api.projectActions.CreateProjectSchedule(ownerCtx, "owner", crewProfileID, "online-ops", productschedule.Schedule{
+			Name: crewTeamDigestScheduleName, Enabled: true, CronExpression: "0 8 * * *", Timezone: "UTC", Isolated: true,
+			Messages: []string{crewTeamDigestSchedulePrompt("Example Team", "team")},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s := row(owner, digest.Schedule.ID); !s.TeamSummary || s.CanEdit {
+			t.Fatalf("the Team summary is changed through its digest settings: %+v", s)
+		}
+		if rec := change(digest.Schedule.ID, `{"enabled":false}`, owner); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "team_summary") {
+			t.Fatalf("Team summary changed around its settings: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	})
+
 	// (d) Disabled schedule and globally paused scheduler are refused cleanly.
 	t.Run("disabled schedule and global pause refused", func(t *testing.T) {
 		recDisabled := doReq(http.MethodPost, "/api/crew-teams/team/online-schedules/online-ops/"+disabledJob.Schedule.ID+"/run", teammate)

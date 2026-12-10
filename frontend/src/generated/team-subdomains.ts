@@ -375,13 +375,16 @@ export interface TeamKitView {
 }
 export interface TeamOnlineSchedule {
   cadence: string;
+  can_edit: boolean;
   can_run: boolean;
+  cron_expression?: string;
   description?: string;
   enabled: boolean;
   id: string;
   job_id: string;
   last_run_at?: string;
   last_status?: "running" | "ok" | "failed" | "paused" | "stopped";
+  message?: string;
   name: string;
   next_run_at?: string;
   online_project: string;
@@ -389,6 +392,8 @@ export interface TeamOnlineSchedule {
   refusal_reason?: string;
   run_session_id?: string;
   running: boolean;
+  team_summary?: boolean;
+  timezone?: string;
 }
 export interface TeamOnlineScheduleRunReply {
   already_running?: boolean;

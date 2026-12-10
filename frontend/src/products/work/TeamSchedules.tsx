@@ -5,6 +5,7 @@ import { schedulerApi } from '../../api/scheduler'
 import type { ScheduledJob } from '../../services/api-types'
 import { useChatStore } from '../../stores/useChatStore'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
+import { SCHEDULE_DAYS, cronOf, simpleWhen } from './scheduleWhen'
 import { teamFailure, teamRequest, type TeamTarget } from './teamApi'
 
 /** Schedules the Team shares (#3282, owner 19 Nov): optional both ways. Sharing puts one repeating message schedule in
@@ -23,15 +24,6 @@ const route = (path: string, hash = '') => `/file?path=${encodeURIComponent(path
 /** A Crew message schedule that repeats: the only kind that is shared (no workflow, one message, no calendar dates). */
 const shareable = (job: ScheduledJob, project: string) => job.entity_type === 'product' && job.id.startsWith(`product-project:work:${project}:`) && !job.target_workflow_id
   && job.kind !== 'condition' && job.schedule_type === 'cron' && !!job.cron_expression && job.messages?.length === 1 && !!job.messages[0]?.trim()
-
-const DAYS: { value: string; label: string }[] = [{ value: '*', label: 'Every day' }, { value: '1-5', label: 'Weekdays' }, ...['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].map((label, value) => ({ value: String(value), label: `Every ${label}` }))]
-/** The plain "days and time" form of a cron line, when it is one the form can show; anything else keeps its saved timing. */
-function simpleWhen(cron: string): { days: string; time: string } | null {
-  const match = /^(\d{1,2}) (\d{1,2}) \* \* (\*|\d|1-5)$/.exec(cron.trim())
-  if (!match || !DAYS.some(day => day.value === match[3])) return null
-  return { days: match[3], time: `${match[2].padStart(2, '0')}:${match[1].padStart(2, '0')}` }
-}
-const cronOf = (days: string, time: string) => { const [h, m] = time.split(':'); return `${Number(m)} ${Number(h)} * * ${days}` }
 
 /** `folder` is the Team's first shared folder; no shared folder means nothing to show here. */
 export function TeamSchedules({ target, folder }: { target: TeamTarget; folder?: string }) {
@@ -132,7 +124,7 @@ export function TeamSchedules({ target, folder }: { target: TeamTarget; folder?:
         {adding?.path === item.path && <div className="mt-2 space-y-2 border-t border-border pt-2 text-xs">
           <p className="text-muted-foreground">Created in your project, switched off, until you confirm the time.</p>
           {simple ? <div className="grid grid-cols-2 gap-2">
-            <label className="grid gap-0.5 text-muted-foreground">Days<select aria-label="Days" value={days} onChange={event => setDays(event.target.value)} className="rounded border border-input bg-background px-2 py-1 text-foreground">{DAYS.map(day => <option key={day.value} value={day.value}>{day.label}</option>)}</select></label>
+            <label className="grid gap-0.5 text-muted-foreground">Days<select aria-label="Days" value={days} onChange={event => setDays(event.target.value)} className="rounded border border-input bg-background px-2 py-1 text-foreground">{SCHEDULE_DAYS.map(day => <option key={day.value} value={day.value}>{day.label}</option>)}</select></label>
             <label className="grid gap-0.5 text-muted-foreground">Time<input aria-label="Time" type="time" value={time} onChange={event => setTime(event.target.value)} className="rounded border border-input bg-background px-2 py-1 text-foreground" /></label>
           </div> : <p className="text-muted-foreground">Runs {item.file.when || item.file.cron_expression}. You can change the time in Automations after adding it.</p>}
           <label className="grid gap-0.5 text-muted-foreground">Timezone<select aria-label="Timezone" value={zone} onChange={event => setZone(event.target.value)} className="rounded border border-input bg-background px-2 py-1 text-foreground">{zones.map(zoneName => <option key={zoneName} value={zoneName}>{zoneName === myZone ? `Your timezone (${zoneName})` : zoneName}</option>)}</select></label>
