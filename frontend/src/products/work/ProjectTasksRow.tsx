@@ -8,6 +8,7 @@ import { GoalCards, GoalPage } from './ProjectGoals'
 import { AutopilotResults, AutopilotSources, AutopilotStatus, AutopilotStrip, AutopilotWorking, useAutopilotSources } from './AutopilotView'
 import { TID } from '../../testids'
 import { PagePinMenuItem } from './sidebarPageRegistry'
+import { HeldDraft, isHeldDraft } from './HeldDraft'
 import api from '../../services/api'
 import { useChatStore } from '../../stores/useChatStore'
 
@@ -120,11 +121,12 @@ function updatesToday(task: ProjectTask): number {
 // A Needs-you task (owner, 9 Dec): what you must answer leads, the task title sits
 // under it, and one row of answers; Dismiss shows on hover or keyboard focus.
 // At full width the answers sit on the right so each task stays two lines.
-function NeedsLine({ task, onOpen, onAgent, onDismiss, wide }: { task: ProjectTask; onOpen: () => void; onAgent?: Draft; onDismiss?: (task: ProjectTask) => void; wide?: boolean }) {
+function NeedsLine({ projectId, task, onOpen, onAgent, onDismiss, wide }: { projectId: string; task: ProjectTask; onOpen: () => void; onAgent?: Draft; onDismiss?: (task: ProjectTask) => void; wide?: boolean }) {
   const fresh = updatesToday(task)
   const checks = task.checklist || []
   const ticked = checks.filter(c => c.done).length
-  const actions = onAgent ? <div className={`flex shrink-0 flex-wrap items-center gap-1 ${wide ? 'pt-1' : 'px-1.5 pb-1'}`}>
+  const held = isHeldDraft(task)
+  const actions = onAgent && !held ? <div className={`flex shrink-0 flex-wrap items-center gap-1 ${wide ? 'pt-1' : 'px-1.5 pb-1'}`}>
     {task.yours && <button type="button" onClick={() => onAgent(projectTaskMessage('done', task))} className={primary}>Done</button>}
     {task.proposed && !task.held && <button type="button" onClick={() => onAgent(projectTaskMessage('approve', task))} className={primary}>Approve</button>}
     {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent(projectTaskAnswer(task, choice))} className={i === 0 && !task.proposed && !task.yours ? primary : button}>{choice}</button>)}
@@ -146,7 +148,8 @@ function NeedsLine({ task, onOpen, onAgent, onDismiss, wide }: { task: ProjectTa
           {fresh ? <span className="shrink-0 text-sky-600 dark:text-sky-400" title="Updates in the last 24 hours">{fresh} update{fresh === 1 ? '' : 's'} today</span> : null}
         </span>
       </button>
-      {task.draft ? <p className="mx-1.5 mb-1 line-clamp-4 whitespace-pre-line rounded-r-md border-l-2 border-border bg-muted/50 px-2 py-1 text-[11px] text-foreground">{task.draft}</p> : null}
+      {held ? <div className="mx-1.5 mb-1"><HeldDraft projectId={projectId} task={task} styles={{ btn: button, primary, text: 'line-clamp-4 whitespace-pre-line rounded-r-md border-l-2 border-border bg-muted/50 px-2 py-1 text-[11px] text-foreground' }} buttonsClass="mt-1 flex flex-wrap items-center gap-1"/></div>
+        : task.draft ? <p className="mx-1.5 mb-1 line-clamp-4 whitespace-pre-line rounded-r-md border-l-2 border-border bg-muted/50 px-2 py-1 text-[11px] text-foreground">{task.draft}</p> : null}
     </div>
     {actions}
   </div>
@@ -154,8 +157,8 @@ function NeedsLine({ task, onOpen, onAgent, onDismiss, wide }: { task: ProjectTa
 
 // One task in two lines, full width: the title, then who has it (with their
 // CLI logo) or what you need to do, the checklist, due date and counts.
-function TaskLine({ task, onOpen, onAgent, onDismiss, answers = false, wide = false }: { task: ProjectTask; onOpen: () => void; onAgent?: Draft; onDismiss?: (task: ProjectTask) => void; answers?: boolean; wide?: boolean }) {
-  if (answers && task.needs_you) return <NeedsLine task={task} onOpen={onOpen} onAgent={onAgent} onDismiss={onDismiss} wide={wide}/>
+function TaskLine({ projectId, task, onOpen, onAgent, onDismiss, answers = false, wide = false }: { projectId: string; task: ProjectTask; onOpen: () => void; onAgent?: Draft; onDismiss?: (task: ProjectTask) => void; answers?: boolean; wide?: boolean }) {
+  if (answers && task.needs_you) return <NeedsLine projectId={projectId} task={task} onOpen={onOpen} onAgent={onAgent} onDismiss={onDismiss} wide={wide}/>
   const fresh = updatesToday(task)
   const checks = task.checklist || []
   const ticked = checks.filter(c => c.done).length
@@ -265,7 +268,7 @@ export function ProjectTasksPanel({ row, projectId, storageKey, onAgent, onOpenT
   // Old tasks (owner, 2 Dec): a week without an update; settle each with one click.
   const old = rest.filter(t => t.quiet_days)
   const [showOld, setShowOld] = useState(false)
-  const line = (task: ProjectTask, answers = false) => <TaskLine key={task.id} task={task} onAgent={onAgent} onDismiss={onDismiss} answers={answers} wide={wide} onOpen={() => task.id && onOpenTask(task.id)}/>
+  const line = (task: ProjectTask, answers = false) => <TaskLine key={task.id} projectId={projectId} task={task} onAgent={onAgent} onDismiss={onDismiss} answers={answers} wide={wide} onOpen={() => task.id && onOpenTask(task.id)}/>
   const sections = [...groups.map(g => ({ name: g.name, note: g.note })), { name: 'Other', note: '' }]
     .map(g => ({ ...g, tasks: rest.filter(t => (t.group || 'Other') === g.name), all: all.filter(t => (t.group || 'Other') === g.name) }))
     .filter(g => g.tasks.length)
@@ -428,8 +431,9 @@ export function ProjectTaskPage({ row, projectId, task, onAgent }: { row: CrewPa
     </ol>
     {task.needs_you && <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
       <p><span className="font-semibold text-amber-600 dark:text-amber-400">Needs you:</span> <span className="text-foreground">{task.needs_you}</span></p>
-      {task.draft ? <p className="mt-1.5 whitespace-pre-line rounded-r-md border-l-2 border-border bg-background/70 px-2 py-1.5 text-foreground">{task.draft}</p> : null}
-      {onAgent && <div className="mt-1.5 flex flex-wrap gap-1.5">
+      {isHeldDraft(task) ? <HeldDraft projectId={projectId} task={task} styles={{ btn: button, primary, text: 'mt-1.5 whitespace-pre-line rounded-r-md border-l-2 border-border bg-background/70 px-2 py-1.5 text-foreground' }}/>
+        : task.draft ? <p className="mt-1.5 whitespace-pre-line rounded-r-md border-l-2 border-border bg-background/70 px-2 py-1.5 text-foreground">{task.draft}</p> : null}
+      {onAgent && !isHeldDraft(task) && <div className="mt-1.5 flex flex-wrap gap-1.5">
         {task.yours && <button type="button" onClick={() => onAgent(projectTaskMessage('done', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Done</button>}
         {task.proposed && !task.held && <button type="button" onClick={() => onAgent(projectTaskMessage('approve', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Approve → {task.proposed}</button>}
         {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent(projectTaskAnswer(task, choice))} className={i === 0 && !task.yours ? `${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90` : button}>{choice}</button>)}
@@ -494,7 +498,7 @@ export function ProjectTasksItem({ row, projectId, id, onAgent, onOpenTask }: { 
     const tasks = (row.tasks || []).filter(t => t.goal === goal.id && !t.done)
     return <GoalPage g={goal} onAgent={onAgent}>
       <p className="mb-1 mt-3 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Tasks for this goal <span className="font-normal normal-case tracking-normal">{tasks.length}</span></p>
-      {tasks.length ? tasks.map(t => <TaskLine key={t.id} task={t} onAgent={onAgent} onDismiss={task => { void dismissProjectTask(projectId, task) }} answers onOpen={() => t.id && onOpenTask(t.id)}/>)
+      {tasks.length ? tasks.map(t => <TaskLine key={t.id} projectId={projectId} task={t} onAgent={onAgent} onDismiss={task => { void dismissProjectTask(projectId, task) }} answers onOpen={() => t.id && onOpenTask(t.id)}/>)
         : <p className="text-[10.5px] text-muted-foreground">No open tasks yet; the lead plans them at its next review.</p>}
     </GoalPage>
   }
