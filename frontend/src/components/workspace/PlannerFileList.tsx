@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { chatFileDragProps } from '../../utils/chatFileDrag'
 import { Folder, AlertCircle, Loader2, ChevronRight, ChevronDown, Trash2, MessageSquare, Upload, Plus, FilePlus, MoreHorizontal, Move, Download, CheckSquare, Edit2, FolderOpen } from 'lucide-react'
 import type { PlannerFile } from '../../services/api-types'
@@ -29,6 +29,7 @@ interface PlannerFileListProps {
   onFolderDelete: (folder: PlannerFile) => void
   onDeleteAllFilesInFolder?: (folder: PlannerFile) => void
   onRetry: () => void
+  errorAction?: ReactNode
   expandedFolders: Set<string>
   chatFileContext: Array<{name: string, path: string, type: 'file' | 'folder'}>
   addFileToContext: (file: {name: string, path: string, type: 'file' | 'folder'}) => void
@@ -81,6 +82,7 @@ export default function PlannerFileList({
   onFolderDelete,
   onDeleteAllFilesInFolder,
   onRetry,
+  errorAction,
   expandedFolders,
   chatFileContext,
   addFileToContext,
@@ -678,12 +680,18 @@ export default function PlannerFileList({
       <div className="flex flex-col items-center justify-center p-8 text-center">
         <AlertCircle className="w-8 h-8 text-destructive mb-2" />
         <p className="text-sm text-destructive mb-4">{error}</p>
-        <button
-          onClick={onRetry}
-          className="px-4 py-2 text-sm bg-destructive text-destructive-foreground rounded-md hover:bg-destructive/90 transition-colors"
-        >
-          Retry
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {errorAction}
+          <button
+            type="button"
+            onClick={onRetry}
+            className={errorAction
+              ? 'px-4 py-2 text-sm rounded-md border border-border bg-background text-foreground hover:bg-muted transition-colors'
+              : 'px-4 py-2 text-sm bg-destructive text-destructive-foreground rounded-md hover:bg-destructive/90 transition-colors'}
+          >
+            Retry
+          </button>
+        </div>
       </div>
     )
   }

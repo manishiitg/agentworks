@@ -103,3 +103,16 @@ it('#5146: project mode sits behind the ⋯ menu, not in the tab bar', async () 
   expect(host.querySelector('[data-testid="code-pane-project-mode"]')).toBeNull()
   act(() => root.unmount())
 })
+
+it('#6913: clicking the active Files tab resets back to All files when canResetActive is true', () => {
+  const onSelect = vi.fn()
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  act(() => root.render(<CodePaneTabs active="files" showTerminal={false} canResetActive onSelect={onSelect} />))
+  const filesTab = [...host.querySelectorAll('[role="tab"]')][1] as HTMLButtonElement
+  expect(filesTab.textContent).toBe('Files')
+  expect(filesTab.getAttribute('aria-selected')).toBe('true')
+  act(() => filesTab.click())
+  expect(onSelect).toHaveBeenCalledWith('files')
+  act(() => root.unmount())
+})

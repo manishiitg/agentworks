@@ -62,6 +62,7 @@ interface WorkspaceProps {
   hideManagedEntriesByDefault?: boolean
   title?: string
   headerAction?: ReactNode
+  errorAction?: ReactNode
 }
 
 type DownloadStatus = {
@@ -94,6 +95,7 @@ export default function Workspace({
   hideManagedEntriesByDefault = false,
   title = 'Workspace',
   headerAction,
+  errorAction,
 }: WorkspaceProps) {
   // Get mode-specific file context and handlers
   const selectedModeCategory = useModeStore(state => state.selectedModeCategory)
@@ -1945,6 +1947,7 @@ export default function Workspace({
                   activeFolder,
                   { force: true }
                 )}
+                errorAction={errorAction}
                 expandedFolders={expandedFolders}
                 chatFileContext={chatFileContext}
                 addFileToContext={addFileToContext}
