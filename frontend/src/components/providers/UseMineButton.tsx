@@ -133,7 +133,7 @@ export interface UseMineButtonProps {
   place: string
   provider: string
   label?: string
-  variant?: 'primary' | 'link'
+  variant?: 'primary' | 'outline' | 'link'
   disabled?: boolean
   className?: string
   /** Press it once on its own, right after an install the person asked for with the same button. */
@@ -194,8 +194,10 @@ export function UseMineButton({
     : null
 
   const baseClass = variant === 'link'
-    ? 'inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline disabled:opacity-50'
-    : 'inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50'
+    ? 'inline-flex items-center gap-1 whitespace-nowrap text-xs font-medium text-primary hover:underline disabled:opacity-50'
+    : variant === 'outline'
+      ? 'inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50'
+      : 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50'
 
   return (
     <>
