@@ -102,3 +102,128 @@ func messageText(m llmtypes.MessageContent) string {
 	}
 	return b.String()
 }
+
+// #6831: incremental byte-offset reads skip previously scanned bytes and pre-filter
+// streaming delta lines without json.Unmarshal, while handling partial trailing lines cleanly.
+func TestReadMuseTranscriptMessagesIncrementalAppendAndPrefilter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	initial := `{"payload_type":"runtime.command_intake.received","payload":{"record":{"command_id":"r1","command":{"prompt":"hello"}}}}` + "\n" +
+		`{"payload_type":"runtime.session","payload":{"kind":"run","run_id":"r1","event":{"kind":"text_delta","text":"chunk-1"}}}` + "\n"
+	if err := os.WriteFile(path, []byte(initial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	msgs, ok, st := readMuseTranscriptMessagesWithStats(path, "", false)
+	if !ok || len(msgs) != 1 || messageText(msgs[0]) != "hello" {
+		t.Fatalf("initial read = (%+v, %v), want 1 human msg", msgs, ok)
+	}
+	if st.mode != "full" || st.reason != "cold" || st.linesTotal != 2 || st.linesParsed != 1 {
+		t.Fatalf("initial stats = %+v, want full/cold linesTotal=2 linesParsed=1", st)
+	}
+
+	// Unchanged poll reads zero bytes.
+	msgs, ok, st = readMuseTranscriptMessagesWithStats(path, "", false)
+	if !ok || len(msgs) != 1 || st.mode != "unchanged" || st.bytesRead != 0 || st.bytesSkipped != int64(len(initial)) {
+		t.Fatalf("unchanged read = (len=%d, ok=%v, stats=%+v)", len(msgs), ok, st)
+	}
+
+	// Append streaming deltas + an incomplete trailing assistant line (no newline yet).
+	delta := `{"payload_type":"runtime.session","payload":{"kind":"run","run_id":"r1","event":{"kind":"text_delta","text":"chunk-2"}}}` + "\n"
+	partialPrefix := `{"payload_type":"runtime.session","payload":{"kind":"run","run_id":"r1","event":{"kind":"assistant_message_committed",`
+	partialSuffix := `"text":"final answer"}}}` + "\n"
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(delta + partialPrefix); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	msgs, ok, st = readMuseTranscriptMessagesWithStats(path, "", false)
+	if !ok || len(msgs) != 1 {
+		t.Fatalf("delta+partial read = (%+v, %v), want still 1 msg", msgs, ok)
+	}
+	if st.mode != "incremental" || st.bytesSkipped != int64(len(initial)) || st.bytesRead != int64(len(delta)+len(partialPrefix)) {
+		t.Fatalf("delta+partial stats = %+v, want incremental skipping %d bytes", st, len(initial))
+	}
+
+	// Complete the partial trailing line: reader re-reads from before partialPrefix and emits it once.
+	f, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(partialSuffix); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	msgs, ok, st = readMuseTranscriptMessagesWithStats(path, "", false)
+	if !ok || len(msgs) != 2 || messageText(msgs[1]) != "final answer" {
+		t.Fatalf("completed read = (%+v, %v), want 2 msgs with final answer", msgs, ok)
+	}
+	if st.mode != "incremental" || st.bytesSkipped != int64(len(initial)+len(delta)) || st.linesParsed != 1 {
+		t.Fatalf("completed stats = %+v, want incremental skipping %d bytes linesParsed=1", st, len(initial)+len(delta))
+	}
+}
+
+// #6831: truncation, file rotation (new inode), and in-place larger rewrites fall back cleanly to a full re-read.
+func TestReadMuseTranscriptMessagesTruncationAndRotationFallback(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	v1 := `{"payload_type":"runtime.command_intake.received","payload":{"record":{"command_id":"r1","command":{"prompt":"first prompt with padding"}}}}` + "\n" +
+		`{"payload_type":"runtime.session","payload":{"kind":"run","run_id":"r1","event":{"kind":"assistant_message_committed","text":"first answer with padding"}}}` + "\n"
+	if err := os.WriteFile(path, []byte(v1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	msgs, ok, _ := readMuseTranscriptMessagesWithStats(path, "", false)
+	if !ok || len(msgs) != 2 {
+		t.Fatalf("v1 read = (%+v, %v), want 2", msgs, ok)
+	}
+
+	// 1. Truncation to a shorter file triggers full re-read with reason=truncated.
+	v2 := `{"payload_type":"runtime.command_intake.received","payload":{"record":{"command_id":"r2","command":{"prompt":"short"}}}}` + "\n"
+	if err := os.WriteFile(path, []byte(v2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	msgs, ok, st := readMuseTranscriptMessagesWithStats(path, "", false)
+	if !ok || len(msgs) != 1 || messageText(msgs[0]) != "short" {
+		t.Fatalf("truncated read = (%+v, %v), want [short]", msgs, ok)
+	}
+	if st.mode != "full" || st.reason != "truncated" {
+		t.Fatalf("truncated stats = %+v, want full/truncated", st)
+	}
+
+	// 2. In-place overwrite to a larger file (same inode, changed bytes before offset) triggers reason=rewritten.
+	v3 := `{"payload_type":"runtime.command_intake.received","payload":{"record":{"command_id":"r3","command":{"prompt":"rewritten prompt much longer than v2"}}}}` + "\n"
+	if err := os.WriteFile(path, []byte(v3), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	msgs, ok, st = readMuseTranscriptMessagesWithStats(path, "", false)
+	if !ok || len(msgs) != 1 || messageText(msgs[0]) != "rewritten prompt much longer than v2" {
+		t.Fatalf("rewritten read = (%+v, %v)", msgs, ok)
+	}
+	if st.mode != "full" || st.reason != "rewritten" {
+		t.Fatalf("rewritten stats = %+v, want full/rewritten", st)
+	}
+
+	// 3. File rotation (atomic rename of a new file with new inode, larger than v3) triggers reason=rotated.
+	tmp := filepath.Join(dir, "session.jsonl.new")
+	v4 := `{"payload_type":"runtime.command_intake.received","payload":{"record":{"command_id":"r4","command":{"prompt":"rotated prompt even longer than rewritten v3"}}}}` + "\n" +
+		`{"payload_type":"runtime.session","payload":{"kind":"run","run_id":"r4","event":{"kind":"assistant_message_committed","text":"rotated reply"}}}` + "\n"
+	if err := os.WriteFile(tmp, []byte(v4), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatal(err)
+	}
+	msgs, ok, st = readMuseTranscriptMessagesWithStats(path, "", false)
+	if !ok || len(msgs) != 2 || messageText(msgs[0]) != "rotated prompt even longer than rewritten v3" || messageText(msgs[1]) != "rotated reply" {
+		t.Fatalf("rotated read = (%+v, %v)", msgs, ok)
+	}
+	if st.mode != "full" || st.reason != "rotated" {
+		t.Fatalf("rotated stats = %+v, want full/rotated", st)
+	}
+}
