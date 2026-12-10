@@ -4,6 +4,8 @@ export interface ChatSubmissionOptions {
   requestedSkillId?: string
   /** The Plan switch was on for this message (#3699). */
   planMode?: boolean
+  /** At least part of this message came from voice dictation (#6941). */
+  dictated?: boolean
   pendingAttachments?: { hash: string; name: string }[]
   fileContext?: FileContextItem[]
   fileContextConsumed?: boolean

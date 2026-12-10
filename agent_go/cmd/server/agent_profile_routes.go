@@ -530,7 +530,7 @@ func (api *StreamingAPI) handleAgentProfileChatQuery(w http.ResponseWriter, r *h
 	// check-in's own turns are not mistaken for family activity.
 	productInteractions.Note(r.Context(), GetUserIDFromContext(r.Context()), profile.Product)
 	stages.mark("profile")
-	if api.routeCrewMainChat(w, r, profile.ID, input.ConversationKey, crewChatCall{Operation: "send", Message: input.Message, DeliveryMode: string(input.DeliveryMode), RequestedSkillID: input.RequestedSkillID, PlanMode: input.PlanMode, PendingAttachments: input.PendingAttachments}) {
+	if api.routeCrewMainChat(w, r, profile.ID, input.ConversationKey, crewChatCall{Operation: "send", Message: input.Message, DeliveryMode: string(input.DeliveryMode), RequestedSkillID: input.RequestedSkillID, PlanMode: input.PlanMode, Dictated: isDictatedChatRequest(r), PendingAttachments: input.PendingAttachments}) {
 		return
 	}
 	stages.mark("route")

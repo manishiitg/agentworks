@@ -2,9 +2,22 @@ package server
 
 import (
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 )
+
+// chatDictatedHeader marks a chat submission whose text came from voice
+// dictation (#6941). The server turns it into a trailing turn-context note so
+// the agent expects minor speech-to-text homophones without touching the
+// cached system prompt or the visible user bubble.
+const chatDictatedHeader = "X-Chat-Dictated"
+
+const dictatedTurnContextNote = "This message was dictated by voice; expect minor speech-to-text homophones or misheard names and infer the intended meaning from context."
+
+func isDictatedChatRequest(r *http.Request) bool {
+	return r != nil && strings.EqualFold(strings.TrimSpace(r.Header.Get(chatDictatedHeader)), "true")
+}
 
 // turnContextMarker heads trailing per-turn context appended to req.Query (for
 // example local time of day or one-time notices). Placing it at the end keeps
