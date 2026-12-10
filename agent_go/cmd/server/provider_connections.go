@@ -247,7 +247,7 @@ func providerConnectionRuntimeKeys(record storedProviderConnection) (*llm.Provid
 	if err := checkPrivateProviderCredentialLinks(accountHome); err != nil {
 		return nil, err
 	}
-	keys.RuntimeEnvironment = map[string]string{"HOME": accountHome, "XDG_CONFIG_HOME": filepath.Join(accountHome, ".config"), "XDG_DATA_HOME": filepath.Join(accountHome, ".local", "share"), "XDG_STATE_HOME": filepath.Join(accountHome, ".local", "state"), "CODEX_HOME": filepath.Join(accountHome, ".codex"), "CLAUDE_CONFIG_DIR": filepath.Join(accountHome, ".claude")}
+	keys.RuntimeEnvironment = map[string]string{"HOME": accountHome, "XDG_CONFIG_HOME": filepath.Join(accountHome, ".config"), "XDG_DATA_HOME": filepath.Join(accountHome, ".local", "share"), "XDG_STATE_HOME": filepath.Join(accountHome, ".local", "state"), "CODEX_HOME": filepath.Join(accountHome, ".codex"), "CLAUDE_CONFIG_DIR": filepath.Join(accountHome, ".claude"), "PI_CODING_AGENT_DIR": filepath.Join(accountHome, ".pi", "agent")}
 	for _, dir := range keys.RuntimeEnvironment {
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			return nil, fmt.Errorf("cannot prepare provider connection storage")
@@ -403,7 +403,7 @@ func providerConnectionSetupEnvironment(label string, keys *llm.ProviderAPIKeys,
 // for the account never touches the server's own login.
 func providerSupportsPrivateCLILogin(provider string) bool {
 	switch provider {
-	case "claude-code", "codex-cli", "cursor-cli", "muse-cli", "agy-cli":
+	case "claude-code", "codex-cli", "cursor-cli", "muse-cli", "agy-cli", "pi-cli":
 		return true
 	}
 	return false
@@ -460,6 +460,7 @@ func ownDefaultProviderAccountID(ctx context.Context, userID, provider string) s
 var privateProviderCredentialPaths = []string{
 	".claude/.credentials.json", ".codex/auth.json", ".config/cursor/auth.json",
 	".cursor/cli-config.json", ".cursor/sdk/auth.json", ".config/muse/auth.json",
+	".pi/agent/auth.json",
 }
 
 func checkPrivateProviderCredentialLinks(home string) error {

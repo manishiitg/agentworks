@@ -356,6 +356,9 @@ func checkProviderAccountStatus(ctx context.Context, target providerAccountTarge
 	case "muse-cli":
 		status.State, status.Identity = museAccountStatus(target)
 	case "pi-cli":
+		if target.Record != nil && target.Record.AuthMethod == "cli_login" {
+			return piCLILoginAccountStatus(target)
+		}
 		// A model key account (PLAT-717): the real check is one request
 		// with the key; without it, the saved key counts as set up.
 		service, ok := byokServiceFor(target.Record)
@@ -373,6 +376,55 @@ func checkProviderAccountStatus(ctx context.Context, target providerAccountTarge
 		return byokAccountStatus(checkByokKey(ctx, service, target.Record.Credential))
 	default:
 		status.Detail = "This CLI has no status check."
+	}
+	return status
+}
+
+func piCLILoginAccountStatus(target providerAccountTarget) providerAccountStatus {
+	status := providerAccountStatus{State: "signed_out", Detail: "Sign in inside Pi with /login to use this account."}
+	agentDir := strings.TrimSpace(envValue(target.Env, "PI_CODING_AGENT_DIR"))
+	if agentDir == "" {
+		if home := strings.TrimSpace(envValue(target.Env, "HOME")); home != "" {
+			agentDir = filepath.Join(home, ".pi", "agent")
+		}
+	}
+	if agentDir == "" {
+		return status
+	}
+	raw, err := os.ReadFile(filepath.Join(agentDir, "auth.json"))
+	if err != nil {
+		return status
+	}
+	var entries map[string]map[string]any
+	if err := json.Unmarshal(raw, &entries); err != nil || len(entries) == 0 {
+		return status
+	}
+	want := ""
+	if target.Record != nil {
+		want = strings.TrimSpace(target.Record.UnderlyingProvider)
+	}
+	found := ""
+	if want != "" {
+		if len(entries[want]) > 0 {
+			found = want
+		}
+	} else {
+		for k, v := range entries {
+			if len(v) > 0 {
+				found = k
+				break
+			}
+		}
+	}
+	if found == "" {
+		return status
+	}
+	status.State = "signed_in"
+	status.Detail = ""
+	if found == "google-ai-ultra" {
+		status.Identity = "Google AI Ultra"
+	} else {
+		status.Identity = found
 	}
 	return status
 }
