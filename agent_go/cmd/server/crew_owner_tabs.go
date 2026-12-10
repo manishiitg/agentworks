@@ -32,14 +32,18 @@ type crewOwnerChat struct {
 }
 
 func crewOwnerTabPeople(caller, workspace string) []string {
-	if !isCrewProjectPath(workspace) || !crewProjectOwnedByCaller(caller, workspace) {
+	return crewOwnerTabPeopleWithTeamSet(caller, workspace, nil)
+}
+
+func crewOwnerTabPeopleWithTeamSet(caller, workspace string, teamSet *crewCallerTeamProjectSet) []string {
+	if !isCrewProjectPath(workspace) || !crewProjectOwnedByCallerWithTeamSet(caller, workspace, teamSet) {
 		return nil
 	}
 	owner, ok := crewProjectOwnerID(workspace)
 	if !ok {
 		return nil
 	}
-	return append([]string{owner}, crewCoOwnerIDs(workspace)...)
+	return append([]string{owner}, crewCoOwnerIDsWithTeamSet(workspace, teamSet)...)
 }
 
 var crewOwnerTabBatch = struct {
@@ -75,9 +79,13 @@ func maybeLogCrewOwnerTabBatch() {
 }
 
 func crewOwnerChatPeopleFor(caller, workspace string) []string {
-	people := crewOwnerTabPeople(caller, workspace)
+	return crewOwnerChatPeopleForWithTeamSet(caller, workspace, nil)
+}
+
+func crewOwnerChatPeopleForWithTeamSet(caller, workspace string, teamSet *crewCallerTeamProjectSet) []string {
+	people := crewOwnerTabPeopleWithTeamSet(caller, workspace, teamSet)
 	// A User lists only their own chats (crew_setup_lock.go); the owner's newest chat opened for them and was refused.
-	if len(people) == 0 || crewIsProjectUser(workspace, caller) {
+	if len(people) == 0 || crewIsProjectUserWithTeamSet(workspace, caller, teamSet) {
 		return []string{caller}
 	}
 	return people
@@ -109,9 +117,13 @@ func crewOwnerChatVisible(ctx context.Context, caller, person, project, workspac
 }
 
 func crewOwnerChatRecords(ctx context.Context, caller, profile, project, workspace string) ([]crewOwnerChat, error) {
+	return crewOwnerChatRecordsWithTeamSet(ctx, caller, profile, project, workspace, nil)
+}
+
+func crewOwnerChatRecordsWithTeamSet(ctx context.Context, caller, profile, project, workspace string, teamSet *crewCallerTeamProjectSet) ([]crewOwnerChat, error) {
 	crewOwnerTabBatch.fullBuilds.Add(1)
 	maybeLogCrewOwnerTabBatch()
-	people := crewOwnerChatPeopleFor(caller, workspace)
+	people := crewOwnerChatPeopleForWithTeamSet(caller, workspace, teamSet)
 	store := defaultProductConversationRegistryStore()
 	out := []crewOwnerChat{}
 	// One session is one tab. A project-wide session ID ("code:project:<id>") can sit in two

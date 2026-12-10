@@ -26,7 +26,11 @@ var errCrewSeatEnded = admissionRefused("That agent can no longer be reached: th
 
 // crewSeatBuilder: the main owner or a co-owner of the Crew at root, never one of its Users.
 func crewSeatBuilder(root, userID string) bool {
-	return strings.TrimSpace(userID) != "" && crewProjectOwnedByCaller(userID, root) && !crewIsProjectUser(root, userID)
+	return crewSeatBuilderWithTeamSet(root, userID, nil)
+}
+
+func crewSeatBuilderWithTeamSet(root, userID string, teamSet *crewCallerTeamProjectSet) bool {
+	return strings.TrimSpace(userID) != "" && crewProjectOwnedByCallerWithTeamSet(userID, root, teamSet) && !crewIsProjectUserWithTeamSet(root, userID, teamSet)
 }
 
 // crewSeatReaches says whether sender may message this hosted agent of another builder of the same server Crew: both

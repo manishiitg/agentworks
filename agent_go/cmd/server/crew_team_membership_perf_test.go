@@ -38,14 +38,21 @@ func TestCrewTeamMembershipSinglePassParityAndFailClosed(t *testing.T) {
 
 	docs := t.TempDir()
 	t.Setenv("WORKSPACE_DOCS_PATH", docs)
+	mockFiles := map[string]string{}
+	mock := &mockWorkspaceAPI{files: mockFiles}
+	ws := httptest.NewServer(mock)
+	t.Cleanup(ws.Close)
+	t.Setenv("WORKSPACE_API_URL", ws.URL)
 	registerProject := func(owner, projectID string, coOwners, users []string) string {
 		root := "Crew/" + projectID
+		manifestJSON := `{"schema_version":1,"product":"work","id":"` + projectID + `","title":"` + projectID + `"}`
 		if err := os.MkdirAll(filepath.Join(docs, "Crew", projectID), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(docs, "Crew", projectID, "product.json"), []byte(`{"id":"`+projectID+`","title":"`+projectID+`"}`), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(docs, "Crew", projectID, "product.json"), []byte(manifestJSON), 0o600); err != nil {
 			t.Fatal(err)
 		}
+		mockFiles[root+"/product.json"] = manifestJSON
 		if err := defaultProjectOwners().Register(projectOwnerRecord{
 			Product:   "work",
 			Folder:    projectID,
@@ -130,23 +137,125 @@ func TestCrewTeamMembershipSinglePassParityAndFailClosed(t *testing.T) {
 		}
 		for projID, root := range projects {
 			wantRole := crewRoleOf(root, caller)
+			wantCoOwner := crewIsCoOwner(root, caller)
+			wantShared := crewSharedWith(root, caller)
+			wantBuilder := crewSeatBuilder(root, caller)
+			wantPeople := crewOwnerChatPeopleFor(caller, root)
+
+			scansBefore := crewTeamsJoinedByRecordScans.Load()
 			gotRole := crewRoleOfWithTeamSet(root, caller, set)
+			gotCoOwner := crewIsCoOwnerWithTeamSet(root, caller, set)
+			gotShared := crewSharedWithTeamSet(root, caller, set)
+			gotBuilder := crewSeatBuilderWithTeamSet(root, caller, set)
+			gotPeople := crewOwnerChatPeopleForWithTeamSet(caller, root, set)
+			if delta := crewTeamsJoinedByRecordScans.Load() - scansBefore; delta != 0 {
+				t.Fatalf("expected 0 fallback team-folders scans with teamSet for caller=%s project=%s, got %d", caller, projID, delta)
+			}
+
 			if gotRole != wantRole {
 				t.Fatalf("crewRoleOf parity mismatch caller=%s project=%s: got=%q want=%q", caller, projID, gotRole, wantRole)
 			}
-			wantCoOwner := crewIsCoOwner(root, caller)
-			gotCoOwner := crewIsCoOwnerWithTeamSet(root, caller, set)
 			if gotCoOwner != wantCoOwner {
 				t.Fatalf("crewIsCoOwner parity mismatch caller=%s project=%s: got=%t want=%t", caller, projID, gotCoOwner, wantCoOwner)
+			}
+			if gotShared != wantShared {
+				t.Fatalf("crewSharedWith parity mismatch caller=%s project=%s: got=%t want=%t", caller, projID, gotShared, wantShared)
+			}
+			if gotBuilder != wantBuilder {
+				t.Fatalf("crewSeatBuilder parity mismatch caller=%s project=%s: got=%t want=%t", caller, projID, gotBuilder, wantBuilder)
+			}
+			if !reflect.DeepEqual(gotPeople, wantPeople) {
+				t.Fatalf("crewOwnerChatPeopleFor parity mismatch caller=%s project=%s: got=%v want=%v", caller, projID, gotPeople, wantPeople)
 			}
 		}
 		for _, owner := range []string{"owner-a", "owner-b"} {
 			wantHas := ownerHasCrewCoOwnedBy(context.Background(), profile, owner, caller)
+			scansBefore := crewTeamsJoinedByRecordScans.Load()
 			gotHas := ownerHasCrewCoOwnedByWithTeamSet(context.Background(), profile, owner, caller, set)
+			if delta := crewTeamsJoinedByRecordScans.Load() - scansBefore; delta != 0 {
+				t.Fatalf("expected 0 fallback scans in ownerHasCrewCoOwnedByWithTeamSet owner=%s caller=%s, got %d", owner, caller, delta)
+			}
 			if gotHas != wantHas {
 				t.Fatalf("ownerHasCrewCoOwnedBy parity mismatch owner=%s caller=%s: got=%t want=%t", owner, caller, gotHas, wantHas)
 			}
 		}
+	}
+
+	// #6988: cross-user queries on a single callerTeamSet (e.g. tab.OwnerID checks
+	// inside listAgentDirectory) and crewCoOwnersOnly must match legacy results
+	// with 0 fallback team-folders scans.
+	crossSet := buildCrewCallerTeamProjectSet("owner-a")
+	for projID, root := range projects {
+		wantUsers := crewUserIDs(root)
+		wantCoOwnersAll := crewCoOwnerIDs(root)
+		wantCoOwnersOnly := []string{}
+		for _, id := range wantCoOwnersAll {
+			if !containsID(wantUsers, id) {
+				wantCoOwnersOnly = append(wantCoOwnersOnly, id)
+			}
+		}
+
+		scansBefore := crewTeamsJoinedByRecordScans.Load()
+		gotUsers := crewUserIDsWithTeamSet(root, crossSet)
+		gotCoOwnersAll := crewCoOwnerIDsWithTeamSet(root, crossSet)
+		gotCoOwnersOnly := crewCoOwnersOnly(root)
+		if delta := crewTeamsJoinedByRecordScans.Load() - scansBefore; delta != 0 {
+			t.Fatalf("expected 0 fallback scans for crewUserIDs/crewCoOwnerIDs/crewCoOwnersOnly on %s, got %d", projID, delta)
+		}
+		if !reflect.DeepEqual(gotUsers, wantUsers) {
+			t.Fatalf("crewUserIDs parity mismatch project=%s: got=%v want=%v", projID, gotUsers, wantUsers)
+		}
+		if !reflect.DeepEqual(gotCoOwnersAll, wantCoOwnersAll) {
+			t.Fatalf("crewCoOwnerIDs parity mismatch project=%s: got=%v want=%v", projID, gotCoOwnersAll, wantCoOwnersAll)
+		}
+		if !reflect.DeepEqual(gotCoOwnersOnly, wantCoOwnersOnly) {
+			t.Fatalf("crewCoOwnersOnly parity mismatch project=%s: got=%v want=%v", projID, gotCoOwnersOnly, wantCoOwnersOnly)
+		}
+		for _, other := range callers {
+			wantBuilder := crewSeatBuilder(root, other)
+			scansBefore := crewTeamsJoinedByRecordScans.Load()
+			gotBuilder := crewSeatBuilderWithTeamSet(root, other, crossSet)
+			if delta := crewTeamsJoinedByRecordScans.Load() - scansBefore; delta != 0 {
+				t.Fatalf("expected 0 fallback scans for cross-user crewSeatBuilder(%s, %s), got %d", projID, other, delta)
+			}
+			if gotBuilder != wantBuilder {
+				t.Fatalf("cross-user crewSeatBuilder parity mismatch project=%s user=%s: got=%t want=%t", projID, other, gotBuilder, wantBuilder)
+			}
+		}
+	}
+
+	// #6988: listAccessibleCrewProjects and forEachProjectOfOwnerWithTeamSet must
+	// run 0 fallback crewTeamsJoinedByRecord scans across all owners/projects.
+	wantAccessible := map[string]int{
+		"member-joined": 1, // proj-in-on-team via active team-on
+		"co-owner":      1, // proj-in-on-team as direct co-owner
+		"outsider":      0,
+	}
+	for _, caller := range []string{"member-joined", "co-owner", "outsider"} {
+		scansBefore := crewTeamsJoinedByRecordScans.Load()
+		items, err := listAccessibleCrewProjects(context.Background(), caller, "")
+		if err != nil {
+			t.Fatalf("listAccessibleCrewProjects(%s): %v", caller, err)
+		}
+		if delta := crewTeamsJoinedByRecordScans.Load() - scansBefore; delta != 0 {
+			t.Fatalf("expected 0 fallback scans in listAccessibleCrewProjects(%s), got %d", caller, delta)
+		}
+		if len(items) != wantAccessible[caller] {
+			t.Fatalf("listAccessibleCrewProjects(%s) count=%d, want %d (items=%+v)", caller, len(items), wantAccessible[caller], items)
+		}
+		set := buildCrewCallerTeamProjectSet(caller)
+		scansBefore = crewTeamsJoinedByRecordScans.Load()
+		foundShared := 0
+		forEachProjectOfOwnerWithTeamSet(context.Background(), &UserClaims{UserID: caller, Username: caller}, profile, "owner-a", true, set, readCrewProjectMetadata, func(root string, m productProjectManifest) {
+			foundShared++
+		})
+		if delta := crewTeamsJoinedByRecordScans.Load() - scansBefore; delta != 0 {
+			t.Fatalf("expected 0 fallback scans in forEachProjectOfOwnerWithTeamSet(%s), got %d", caller, delta)
+		}
+		if foundShared != wantAccessible[caller] {
+			t.Fatalf("forEachProjectOfOwnerWithTeamSet(%s) count=%d, want %d", caller, foundShared, wantAccessible[caller])
+		}
+		t.Logf("[MEMBERSHIP_6988] caller=%s accessible_crews=%d shared_from_owner_a=%d fallback_scans=0", caller, len(items), foundShared)
 	}
 
 	// Explicit sanity assertions on critical permission boundaries.

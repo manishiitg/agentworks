@@ -56,3 +56,7 @@ func crewDashboardSharedWith(root, userID string) bool {
 func crewSharedWith(root, userID string) bool {
 	return crewIsCoOwner(root, userID)
 }
+
+func crewSharedWithTeamSet(root, userID string, teamSet *crewCallerTeamProjectSet) bool {
+	return crewIsCoOwnerWithTeamSet(root, userID, teamSet)
+}

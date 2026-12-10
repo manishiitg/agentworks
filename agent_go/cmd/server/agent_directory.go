@@ -223,6 +223,12 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		dirSource          agentInfoDirectorySource
 		hasDirSource       bool
 	)
+	var callerTeamSet *crewCallerTeamProjectSet
+	teamScans := 0
+	if !IsLocalMode() {
+		callerTeamSet = buildCrewCallerTeamProjectSet(claims.UserID)
+		teamScans = 1
+	}
 	var initWG sync.WaitGroup
 	initWG.Add(4)
 	go func() {
@@ -247,7 +253,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		defer initWG.Done()
 		// The same rows on the website and over MCP: the person's live access decides, not connection scopes.
 		tCrews := time.Now()
-		crews, crewsErr = listAccessibleWorkspaceProjects(ctx, claims, "")
+		crews, crewsErr = listAccessibleWorkspaceProjectsWithTeamSet(ctx, claims, "", callerTeamSet)
 		crewsMS = time.Since(tCrews).Milliseconds()
 	}()
 	go func() {
@@ -305,7 +311,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		}
 		owned := crewProjectOwnedByCallerStrict(claims.UserID, crewPath)
 		// A co-owner of a server project lists its chats like the main owner (#4774); Users do not.
-		builds := owned || profileID == crewProfileID && crewLivesOnServer(id) && crewSeatBuilder(crewPath, claims.UserID)
+		builds := owned || profileID == crewProfileID && crewLivesOnServer(id) && crewSeatBuilderWithTeamSet(crewPath, claims.UserID, callerTeamSet)
 		team, teamErr := getTeam(id)
 		inTeam := !IsLocalMode() && teamErr == nil && crewTeamAgentsVisible(team, claims.UserID) && team.OwnerID == owner
 		// Evaluate reach BEFORE reading crew functions or chats so out-of-reach
@@ -320,7 +326,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			if !builds {
 				return
 			}
-			tabs, err := crewOwnerChatRecords(ctx, claims.UserID, profileID, id, crewPath)
+			tabs, err := crewOwnerChatRecordsWithTeamSet(ctx, claims.UserID, profileID, id, crewPath, callerTeamSet)
 			if err != nil {
 				crewResults[idx] = crewDirSlice{err: err}
 				return
@@ -346,7 +352,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 						outRows = append(outRows, map[string]interface{}{"kind": "connected_agent", "id": address, "target": address, "agent_id": registered.ID, "owner_id": tab.OwnerID, "chat_id": record.ConversationKey, "crew_id": record.ResourceID, "crew_name": name, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "yours": true, "online": online, "presence": presence, "delivery_mode": mode, "reach": "Reply in the returned inbox_id"})
 					}
 				} else if builds && tab.OwnerID != claims.UserID && !hiddenFromTabStrip(tab.Record.ConversationKey) && !crewFunctionTabKey(tab.Record.ConversationKey) &&
-					tab.Record.SessionID != "" && crewLivesOnServer(id) && crewSeatBuilder(crewPath, tab.OwnerID) {
+					tab.Record.SessionID != "" && crewLivesOnServer(id) && crewSeatBuilderWithTeamSet(crewPath, tab.OwnerID, callerTeamSet) {
 					address := bridgeChatAddress(tab.OwnerID, profileID, id, tab.Record.ConversationKey)
 					if scopedOnly && !reach.allowsScopedAgent(crewPath, id, tab.Record.ConversationKey, address) && !reach.allowsTurnAgent(tab.Record.ConversationKey, address) {
 						continue
@@ -398,7 +404,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		}
 		var outRows []map[string]interface{}
 		if builds {
-			tabs, err := crewOwnerChatRecords(ctx, claims.UserID, profileID, id, crewPath)
+			tabs, err := crewOwnerChatRecordsWithTeamSet(ctx, claims.UserID, profileID, id, crewPath, callerTeamSet)
 			if err != nil {
 				crewResults[idx] = crewDirSlice{err: err}
 				return
@@ -428,7 +434,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 						hostedHidden++
 					}
 				} else if builds && tab.OwnerID != claims.UserID && !hiddenFromTabStrip(tab.Record.ConversationKey) && !crewFunctionTabKey(tab.Record.ConversationKey) &&
-					tab.Record.SessionID != "" && crewLivesOnServer(id) && crewSeatBuilder(crewPath, tab.OwnerID) {
+					tab.Record.SessionID != "" && crewLivesOnServer(id) && crewSeatBuilderWithTeamSet(crewPath, tab.OwnerID, callerTeamSet) {
 					// The same rule as crewSeatReaches, from the menu rows already read for this person.
 					// Another builder's agent this person sees in the menu: messageable by its address (#4774).
 					address := bridgeChatAddress(tab.OwnerID, profileID, id, tab.Record.ConversationKey)
@@ -608,12 +614,19 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		return rank(agents[i]) < rank(agents[j])
 	})
 	annotateMS := time.Since(tAnnotate).Milliseconds()
-	if totalMS := time.Since(started).Milliseconds(); totalMS >= 200 || (networkRowsOnly && totalMS >= 100) {
+	teamsChecked, teamScanMS := 0, int64(0)
+	if callerTeamSet != nil {
+		teamsChecked, teamScanMS = callerTeamSet.teamsScanned, callerTeamSet.scanMS
+	}
+	totalMS := time.Since(started).Milliseconds()
+	logAtMostEvery("agent_directory_membership|"+claims.UserID, logOnChangeRepeat, "[AGENT_DIRECTORY] event=membership_scan user=%s crews=%d team_scans=%d teams_checked=%d team_scan_ms=%d crews_ms=%d total_ms=%d",
+		claims.UserID, len(crews), teamScans, teamsChecked, teamScanMS, crewsMS, totalMS)
+	if totalMS >= 200 || (networkRowsOnly && totalMS >= 100) {
 		teamCacheMu.Lock()
 		reads := teamDiskReads
 		teamCacheMu.Unlock()
-		log.Printf("[AGENT_DIRECTORY] event=slow_build local_only=%t network_rows=%t crews=%d rows=%d team_reads=%d total_ms=%d snap_ms=%d crews_ms=%d loop_ms=%d team_bridge_ms=%d named_ms=%d remote_ms=%d annotate_ms=%d",
-			localOnly, networkRowsOnly, len(crews), len(agents), reads, totalMS, snapMS, crewsMS, loopMS, teamBridgeMS, namedMS, remoteMS, annotateMS)
+		log.Printf("[AGENT_DIRECTORY] event=slow_build local_only=%t network_rows=%t crews=%d rows=%d team_reads=%d team_scans=%d teams_checked=%d team_scan_ms=%d total_ms=%d snap_ms=%d crews_ms=%d loop_ms=%d team_bridge_ms=%d named_ms=%d remote_ms=%d annotate_ms=%d",
+			localOnly, networkRowsOnly, len(crews), len(agents), reads, teamScans, teamsChecked, teamScanMS, totalMS, snapMS, crewsMS, loopMS, teamBridgeMS, namedMS, remoteMS, annotateMS)
 	}
 	out := map[string]interface{}{
 		"signed_in_as": firstNonEmptyTrimmed(claims.Email, claims.Username, claims.UserID),

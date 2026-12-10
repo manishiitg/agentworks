@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	virtualtools "github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/virtual-tools"
@@ -138,6 +139,11 @@ func crewTeamRowProject(t crewTeam, owner string) string {
 	return t.ProjectID
 }
 
+// crewTeamsJoinedByRecordScans counts full team-folders directory scans made
+// via crewTeamsJoinedByRecord so perf tests can prove multi-project request
+// paths stay single-pass (#6988).
+var crewTeamsJoinedByRecordScans atomic.Int64
+
 // crewTeamsJoinedByRecord returns the raw saved Team records (without loading
 // online-project agent overrides) that are on and include project as a member.
 // Use this for membership-only checks; callers needing agent rules or online
@@ -146,6 +152,7 @@ func crewTeamsJoinedByRecord(project string) []crewTeam {
 	if project == "" {
 		return nil
 	}
+	crewTeamsJoinedByRecordScans.Add(1)
 	state, err := crewroot.StateRoot()
 	if err != nil {
 		return nil

@@ -31,14 +31,21 @@ func accessibleProjectIcon(icon, name string) string {
 }
 
 func listAccessibleCrewProjects(ctx context.Context, userID, query string) ([]map[string]interface{}, error) {
+	return listAccessibleCrewProjectsWithTeamSet(ctx, userID, query, nil)
+}
+
+func listAccessibleCrewProjectsWithTeamSet(ctx context.Context, userID, query string, teamSet *crewCallerTeamProjectSet) ([]map[string]interface{}, error) {
 	// List the caller's own Crews (logical Chats/Work/projects/<x> paths) and every other owner's Crews that are
 	// shared with others (physical _users/<owner>/... or Crew/<x> paths), all read-write for Crew-to-Crew work.
-	items, err := listCrewProjectsForOwner(ctx, userID, userID, query)
+	if teamSet == nil && !IsLocalMode() {
+		teamSet = buildCrewCallerTeamProjectSet(userID)
+	}
+	items, err := listCrewProjectsForOwnerWithTeamSet(ctx, userID, userID, query, teamSet)
 	if err != nil {
 		return nil, err
 	}
 	for _, ownerID := range crewProjectOwnerCandidates(userID) {
-		others, err := listCrewProjectsForOwner(ctx, userID, ownerID, query)
+		others, err := listCrewProjectsForOwnerWithTeamSet(ctx, userID, ownerID, query, teamSet)
 		if err != nil {
 			continue
 		}
@@ -54,6 +61,10 @@ func listAccessibleCrewProjects(ctx context.Context, userID, query string) ([]ma
 
 // listCrewProjectsForOwner lists one owner's Crew projects as seen by userID.
 func listCrewProjectsForOwner(ctx context.Context, userID, ownerID, query string) ([]map[string]interface{}, error) {
+	return listCrewProjectsForOwnerWithTeamSet(ctx, userID, ownerID, query, nil)
+}
+
+func listCrewProjectsForOwnerWithTeamSet(ctx context.Context, userID, ownerID, query string, teamSet *crewCallerTeamProjectSet) ([]map[string]interface{}, error) {
 	ctx = crewroot.EnsureReadResolver(ctx, fsutil.WorkspaceDocsRoot())
 	product := crewProduct
 	root := agentProfileRuntimeWorkspace(ownerID, product.ProjectsRoot)
@@ -72,6 +83,9 @@ func listCrewProjectsForOwner(ctx context.Context, userID, ownerID, query string
 		if record := directoryUserFor(ownerID, "", ""); record != nil && strings.TrimSpace(record.Username) != "" {
 			ownerLabel = record.Username
 		}
+		if teamSet == nil && !IsLocalMode() {
+			teamSet = buildCrewCallerTeamProjectSet(userID)
+		}
 	}
 	seen := map[string]bool{}
 	items := make([]map[string]interface{}, 0)
@@ -81,13 +95,18 @@ func listCrewProjectsForOwner(ctx context.Context, userID, ownerID, query string
 			continue
 		}
 		seen[candidate] = true
-		if !projectDiscoveryRootIsCurrent(strings.TrimSuffix(candidate, "/product.json")) {
+		projectRoot := strings.TrimSuffix(candidate, "/product.json")
+		if !projectDiscoveryRootIsCurrent(projectRoot) {
 			continue
 		}
 		// Another owner's Crew is listed for its People and for people one of its bots admits (Run mode, #4545); its
 		// dashboard's audience opens only the pages.
-		if projectRoot := strings.TrimSuffix(candidate, "/product.json"); access != "owner" && !crewSharedWith(projectRoot, userID) && !crewBotAdmitsAny(projectRoot, sanitizeUserIDForPath(userID)) {
-			continue
+		coOwner := false
+		if access != "owner" {
+			coOwner = crewSharedWithTeamSet(projectRoot, userID, teamSet)
+			if !coOwner && !crewBotAdmitsAny(projectRoot, sanitizeUserIDForPath(userID)) {
+				continue
+			}
 		}
 		raw, found, readErr := store.read(ctx, candidate)
 		if readErr != nil {
@@ -114,7 +133,7 @@ func listCrewProjectsForOwner(ctx context.Context, userID, ownerID, query string
 		}
 		// A co-owner builds the Crew with its owner, so the word for their access is the owner's.
 		itemAccess := access
-		if access != "owner" && crewIsCoOwner(strings.TrimSuffix(candidate, "/product.json"), userID) {
+		if access != "owner" && (coOwner || crewIsCoOwnerWithTeamSet(projectRoot, userID, teamSet)) {
 			itemAccess = "owner"
 		}
 		items = append(items, map[string]interface{}{
@@ -464,6 +483,10 @@ func (api *StreamingAPI) registerWorkWorkflowReferenceTools(registrar definition
 
 // Project discovery shares audience rules while keeping the two origin grants.
 func listAccessibleWorkspaceProjects(ctx context.Context, claims *UserClaims, query string) ([]map[string]interface{}, error) {
+	return listAccessibleWorkspaceProjectsWithTeamSet(ctx, claims, query, nil)
+}
+
+func listAccessibleWorkspaceProjectsWithTeamSet(ctx context.Context, claims *UserClaims, query string, teamSet *crewCallerTeamProjectSet) ([]map[string]interface{}, error) {
 	if claims == nil {
 		return nil, nil
 	}
@@ -471,8 +494,11 @@ func listAccessibleWorkspaceProjects(ctx context.Context, claims *UserClaims, qu
 	if !workspaceOriginAllowed(claims, crewProfileID) {
 		return rows, nil
 	}
+	if teamSet == nil && !IsLocalMode() {
+		teamSet = buildCrewCallerTeamProjectSet(claims.UserID)
+	}
 	for _, owner := range append([]string{claims.UserID}, crewProjectOwnerCandidates(claims.UserID)...) {
-		items, err := listCrewProjectsForOwner(ctx, claims.UserID, owner, query)
+		items, err := listCrewProjectsForOwnerWithTeamSet(ctx, claims.UserID, owner, query, teamSet)
 		if err != nil {
 			return nil, err
 		}
