@@ -128,6 +128,9 @@ type directRemoteManager struct {
 	devProxyURL string
 	devProxy    *httputil.ReverseProxy
 
+	// Bounded periodic throughput/compression/cache telemetry for tunnel requests.
+	perf directTunnelPerfTracker
+
 	// Test hooks (nil/zero in production).
 	downloadBaseURL  string
 	httpClient       *http.Client
