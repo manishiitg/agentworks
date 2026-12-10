@@ -7,6 +7,11 @@ import Foundation
 public actor CohereModelManager: VoiceHelperService {
     public static let modelSubdir = "cohere-transcribe-2.0-nano-coreml/q8"
     public static let modelSizeMB = 505
+    public static let engineID = "cohere_v2_nano_coreml"
+    public static let modelDisplayName = "Cohere Transcribe 2 Nano"
+    public static let supportedLanguageCodes: [String] = [
+        "en", "fr", "de", "es", "it", "pt", "nl", "pl", "el", "zh", "ja", "ko", "vi", "ar",
+    ]
     private static let baseDownloadURL = "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/main/q8/"
 
     /// Exact Core ML `q8` files required by `CoherePipeline.loadModels` with `model: .transcribe2Nano`,
@@ -84,7 +89,11 @@ public actor CohereModelManager: VoiceHelperService {
             activeStreams: activeStreams,
             error: lastError,
             modelDir: rootModelDir.path,
-            sizeMB: Self.modelSizeMB
+            sizeMB: Self.modelSizeMB,
+            engine: Self.engineID,
+            modelName: Self.modelDisplayName,
+            languages: Self.supportedLanguageCodes,
+            supportsTranscriptMode: true
         )
     }
 
@@ -150,33 +159,65 @@ public actor CohereModelManager: VoiceHelperService {
     }
 
     /// Single-window decode (<= 35 s) used for rolling live partials and short utterances.
-    public func transcribeWindow(samples: [Float]) async throws -> String {
+    public func transcribeWindow(
+        samples: [Float],
+        language overrideLanguage: CohereAsrConfig.Language?? = nil,
+        transcriptMode overrideMode: CohereAsrConfig.TranscriptMode? = nil
+    ) async throws -> String {
         if samples.isEmpty { return "" }
         let models = try await ensureModels()
+        let effectiveLanguage = overrideLanguage ?? self.language
+        let effectiveMode = overrideMode ?? self.transcriptMode
         let result: CoherePipeline.TranscriptionResult
         if samples.count <= CohereAsrConfig.maxSamples {
             result = try await pipeline.transcribe(
                 audio: samples,
                 models: models,
-                language: language,
-                transcriptMode: transcriptMode
+                language: effectiveLanguage,
+                transcriptMode: effectiveMode
             )
         } else {
             result = try await pipeline.transcribeLong(
                 audio: samples,
                 models: models,
-                language: language,
-                transcriptMode: transcriptMode
+                language: effectiveLanguage,
+                transcriptMode: effectiveMode
             )
         }
         return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    public func beginStreamSession() async -> any VoiceStreamHandler {
+    public func beginStreamSession(options: StreamOptions) async -> any VoiceStreamHandler {
         activeStreams += 1
         let active = activeStreams
-        logVoice("event=stream_opened engine=cohere_v2_nano_coreml active=\(active) mode=\(transcriptMode.rawValue) lang=\(language?.rawValue ?? "auto")")
-        return RollingStreamSession(manager: self)
+        let resolvedLanguage = resolveLanguage(options.language)
+        let resolvedMode = resolveTranscriptMode(options.mode)
+        logVoice(
+            "event=stream_opened engine=\(Self.engineID) active=\(active) mode=\(resolvedMode.rawValue) lang=\(resolvedLanguage?.rawValue ?? "auto")"
+        )
+        return RollingStreamSession(manager: self, language: resolvedLanguage, transcriptMode: resolvedMode)
+    }
+
+    private func resolveLanguage(_ raw: String?) -> CohereAsrConfig.Language? {
+        guard let raw, !raw.isEmpty, raw != "auto" else {
+            return nil
+        }
+        if let parsed = CohereAsrConfig.Language(rawValue: raw) {
+            return parsed
+        }
+        logVoice("event=stream_option_fallback field=language raw=\(raw) reason=unsupported_language")
+        return language
+    }
+
+    private func resolveTranscriptMode(_ raw: String?) -> CohereAsrConfig.TranscriptMode {
+        guard let raw, !raw.isEmpty else {
+            return transcriptMode
+        }
+        if let parsed = CohereAsrConfig.TranscriptMode(rawValue: raw) {
+            return parsed
+        }
+        logVoice("event=stream_option_fallback field=mode raw=\(raw) reason=unsupported_mode")
+        return transcriptMode
     }
 
     internal func finishStreamSession() {

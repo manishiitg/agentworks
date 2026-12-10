@@ -82,6 +82,8 @@ func (f *fakeVoiceService) ServeStream(upgrader *websocket.Upgrader, w http.Resp
 	}()
 
 	var totalSamples int
+	lang := r.URL.Query().Get("language")
+	mode := r.URL.Query().Get("mode")
 	for {
 		msgType, data, err := conn.ReadMessage()
 		if err != nil {
@@ -100,9 +102,13 @@ func (f *fakeVoiceService) ServeStream(upgrader *websocket.Upgrader, w http.Resp
 				Action string `json:"action"`
 			}
 			if json.Unmarshal(data, &ctrl) == nil && ctrl.Action == "finish" {
+				suffix := ""
+				if lang != "" || mode != "" {
+					suffix = fmt.Sprintf(" lang=%s mode=%s", lang, mode)
+				}
 				_ = conn.WriteJSON(StreamMessage{
 					Type:           "final",
-					Text:           fmt.Sprintf("final %d", totalSamples),
+					Text:           fmt.Sprintf("final %d%s", totalSamples, suffix),
 					EndOfUtterance: true,
 				})
 			}
@@ -244,7 +250,7 @@ func TestHelperClientLifecycleTranscribeAndStream(t *testing.T) {
 	}))
 	defer proxySrv.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(proxySrv.URL, "http")
+	wsURL := "ws" + strings.TrimPrefix(proxySrv.URL, "http") + "?language=en&mode=verbatim"
 	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
 	if err != nil {
 		t.Fatalf("dial proxy ws: %v", err)
@@ -266,8 +272,8 @@ func TestHelperClientLifecycleTranscribeAndStream(t *testing.T) {
 	if err := conn.ReadJSON(&final); err != nil {
 		t.Fatalf("read final: %v", err)
 	}
-	if final.Type != "final" || !final.EndOfUtterance || final.Text != "final 4" {
-		t.Fatalf("final = %+v, want final 'final 4'", final)
+	if final.Type != "final" || !final.EndOfUtterance || final.Text != "final 4 lang=en mode=verbatim" {
+		t.Fatalf("final = %+v, want final 'final 4 lang=en mode=verbatim'", final)
 	}
 	_ = conn.Close()
 
@@ -321,7 +327,7 @@ func TestHelperStatusRecognizesCohereCoreMLModel(t *testing.T) {
 	}
 	c := NewHelperClient("/nonexistent/voice-helper", dir)
 	st := c.Status()
-	if !st.Available || !st.Installed || st.SizeMB != CohereCoreMLModelSizeMB {
-		t.Fatalf("status = %+v, want available=true installed=true size_mb=%d", st, CohereCoreMLModelSizeMB)
+	if !st.Available || !st.Installed || st.SizeMB != CohereCoreMLModelSizeMB || st.Engine != EngineCohereCoreML || !st.SupportsTranscriptMode || len(st.Languages) != 14 {
+		t.Fatalf("status = %+v, want available=true installed=true size_mb=%d engine=%s supports_transcript_mode=true len(languages)=14", st, CohereCoreMLModelSizeMB, EngineCohereCoreML)
 	}
 }

@@ -79,6 +79,22 @@ func VADModelInstalled(dir string) bool {
 // ModelLanguages is the human label for what the pinned model understands.
 const ModelLanguages = "English"
 
+// Engine IDs and display metadata surfaced in Status so Settings → Voice can
+// adapt its model summary, language picker, and cleanup toggle to the active backend.
+const (
+	EngineNemotronSherpa  = "nemotron_sherpa"
+	NemotronModelName     = "Nemotron Streaming EN"
+	EngineCohereCoreML    = "cohere_v2_nano_coreml"
+	CohereCoreMLModelName = "Cohere Transcribe 2 Nano"
+)
+
+// NemotronLanguages and CohereCoreMLLanguages list the ISO-639-1 codes each
+// local speech engine understands.
+var (
+	NemotronLanguages     = []string{"en"}
+	CohereCoreMLLanguages = []string{"en", "fr", "de", "es", "it", "pt", "nl", "pl", "el", "zh", "ja", "ko", "vi", "ar"}
+)
+
 // CohereCoreMLModelSubdir and CohereCoreMLModelSizeMB describe the Apple Silicon
 // Core ML Cohere Transcribe 2.0 Nano bundle managed by desktop/voice-helper-swift.
 const (

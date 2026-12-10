@@ -1617,6 +1617,10 @@ export interface VoiceEngineStatus {
   error?: string;
   model_dir: string;
   size_mb: number;
+  engine?: string;
+  model_name?: string;
+  languages?: string[];
+  supports_transcript_mode?: boolean;
 }
 
 export interface WorkflowStatus {

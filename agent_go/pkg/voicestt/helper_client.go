@@ -12,6 +12,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -103,17 +104,46 @@ func NewHelperClient(binPath, modelDir string, extraArgs ...string) *HelperClien
 // compatible helper binary is present.
 func (*HelperClient) Available() bool { return true }
 
-func helperDiskModelState(modelDir string) (installed bool, sizeMB int) {
+type helperModelMeta struct {
+	installed              bool
+	sizeMB                 int
+	engine                 string
+	modelName              string
+	languages              []string
+	supportsTranscriptMode bool
+}
+
+func helperDiskModelState(modelDir string) helperModelMeta {
+	cohereMeta := func(installed bool) helperModelMeta {
+		return helperModelMeta{
+			installed:              installed,
+			sizeMB:                 CohereCoreMLModelSizeMB,
+			engine:                 EngineCohereCoreML,
+			modelName:              CohereCoreMLModelName,
+			languages:              append([]string(nil), CohereCoreMLLanguages...),
+			supportsTranscriptMode: true,
+		}
+	}
+	nemotronMeta := func(installed bool) helperModelMeta {
+		return helperModelMeta{
+			installed:              installed,
+			sizeMB:                 ModelSizeMB,
+			engine:                 EngineNemotronSherpa,
+			modelName:              NemotronModelName,
+			languages:              append([]string(nil), NemotronLanguages...),
+			supportsTranscriptMode: false,
+		}
+	}
 	if CohereCoreMLModelInstalled(modelDir) {
-		return true, CohereCoreMLModelSizeMB
+		return cohereMeta(true)
 	}
 	if ModelInstalled(modelDir) {
-		return true, ModelSizeMB
+		return nemotronMeta(true)
 	}
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
-		return false, CohereCoreMLModelSizeMB
+		return cohereMeta(false)
 	}
-	return false, ModelSizeMB
+	return nemotronMeta(false)
 }
 
 // Status returns a non-blocking snapshot of the voice engine state. When the
@@ -126,16 +156,20 @@ func (c *HelperClient) Status() Status {
 	lastErr := c.lastErr
 	c.mu.Unlock()
 
-	installed, sizeMB := helperDiskModelState(c.modelDir)
+	meta := helperDiskModelState(c.modelDir)
 	fallback := Status{
-		Available:     true,
-		Installed:     installed,
-		Downloading:   warming && !installed,
-		Loading:       warming && installed,
-		Ready:         false,
-		ActiveStreams: int(c.active.Load()),
-		ModelDir:      c.modelDir,
-		SizeMB:        sizeMB,
+		Available:              true,
+		Installed:              meta.installed,
+		Downloading:            warming && !meta.installed,
+		Loading:                warming && meta.installed,
+		Ready:                  false,
+		ActiveStreams:          int(c.active.Load()),
+		ModelDir:               c.modelDir,
+		SizeMB:                 meta.sizeMB,
+		Engine:                 meta.engine,
+		ModelName:              meta.modelName,
+		Languages:              meta.languages,
+		SupportsTranscriptMode: meta.supportsTranscriptMode,
 	}
 	if lastErr != nil {
 		fallback.Error = lastErr.Error()
@@ -167,7 +201,13 @@ func (c *HelperClient) Status() Status {
 		st.ModelDir = c.modelDir
 	}
 	if st.SizeMB == 0 {
-		st.SizeMB = ModelSizeMB
+		st.SizeMB = meta.sizeMB
+	}
+	if st.Engine == "" {
+		st.Engine = meta.engine
+		st.ModelName = meta.modelName
+		st.Languages = meta.languages
+		st.SupportsTranscriptMode = meta.supportsTranscriptMode
 	}
 	return st
 }
@@ -320,7 +360,8 @@ func (c *HelperClient) ServeStream(upgrader *websocket.Upgrader, w http.Response
 		WriteBufferSize: 32 * 1024,
 	}
 	headers := http.Header{helperTokenHeader: []string{proc.token}}
-	upstream, resp, err := dialer.DialContext(r.Context(), proc.wsURL(), headers)
+	upstreamURL := helperStreamURL(proc.wsURL(), r.URL.Query())
+	upstream, resp, err := dialer.DialContext(r.Context(), upstreamURL, headers)
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
@@ -568,6 +609,33 @@ func (c *HelperClient) spawn(ctx context.Context) (*helperProcess, error) {
 
 	log.Printf("[VOICE] started voice-helper on 127.0.0.1:%d (pid=%d)", proc.port, cmd.Process.Pid)
 	return proc, nil
+}
+
+func helperStreamURL(baseWS string, query url.Values) string {
+	forwarded := url.Values{}
+	if lang := strings.ToLower(strings.TrimSpace(query.Get("language"))); isSafeVoiceLang(lang) {
+		forwarded.Set("language", lang)
+	}
+	if mode := strings.ToLower(strings.TrimSpace(query.Get("mode"))); mode == "clean" || mode == "verbatim" {
+		forwarded.Set("mode", mode)
+	}
+	if len(forwarded) == 0 {
+		return baseWS
+	}
+	return baseWS + "?" + forwarded.Encode()
+}
+
+func isSafeVoiceLang(lang string) bool {
+	if lang == "" {
+		return false
+	}
+	if lang == "auto" {
+		return true
+	}
+	if len(lang) != 2 {
+		return false
+	}
+	return lang[0] >= 'a' && lang[0] <= 'z' && lang[1] >= 'a' && lang[1] <= 'z'
 }
 
 func randomHexToken(nBytes int) (string, error) {
