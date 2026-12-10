@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -121,6 +120,13 @@ func (api *StreamingAPI) handleCrewTeamWhere(w http.ResponseWriter, r *http.Requ
 		// one, and the previous machine is no longer admitted for this Crew.
 		if in.Pair == "" || in.Pair != person.MacPair {
 			if previous := person.MacPair; previous != "" {
+				// Another computer holds the place: it moves only on the person's own choice (a join or "Add to this
+				// Mac instead"). An app signing in on a second computer moved it in every Team by itself (#6806).
+				if in.Pair == "" && in.JoinID == "" {
+					log.Printf("[CREW_TEAM] project=%s actor=%s event=where_refused reason=place_on_another_machine machine_kind=%s machine=%q", project, logUsernameForUserID(claims.UserID), firstNonEmptyTrimmed(machineKind, "none"), machineName)
+					externalError(w, 409, "place_on_another_machine", "Your agents in this Team work on another computer of yours. To move them here, join the Team from this one.")
+					return
+				}
 				if prevName == "" {
 					if isLinuxMachineKind(prevKind) {
 						prevName = "your other machine"
@@ -341,28 +347,6 @@ func crewTeamOrphanCopyAt(ctx context.Context, user string, c desktopConnection,
 	return roots.ID
 }
 
-// repairCrewTeamMacCopy: the server says this member's agents in this Team work on a Mac, this Mac joined the Team's
-// folder, but no Crew here is paired with it (the copy failed, or it was paired with a Team that is gone). Pair one
-// now, so their agents reach the Team without the person doing anything.
-func (api *StreamingAPI) repairCrewTeamMacCopy(ctx context.Context, owner string, c desktopConnection, t crewTeam, root string) {
-	if t.OwnerID == c.User.ID || t.Where != "mac" || root == "" || crewTeamMemberCopy(t.ProjectID) != "" {
-		return
-	}
-	key := c.ID + "/" + t.ProjectID
-	if _, tried := crewTeamCopyRepairs.LoadOrStore(key, true); tried {
-		return
-	}
-	local, err := api.addCrewTeamToMac(ctx, &UserClaims{UserID: owner, Username: owner}, c, t.ProjectID, t, root)
-	if err != nil {
-		log.Printf("[CREW_TEAM_LOCAL] online_project=%s event=member_copy_repair_failed reason=%q", t.ProjectID, err)
-		return
-	}
-	log.Printf("[CREW_TEAM_LOCAL] project=%s event=member_copy_repaired online_project=%s", local, t.ProjectID)
-}
-
-// crewTeamCopyRepairs: one automatic repair per Team and connection while the app runs.
-var crewTeamCopyRepairs sync.Map
-
 // handleDesktopCrewTeamRemoveFromMac moves the member's own agents of a Team's Crew back to the website: the server
 // records web first, then this Mac stops offering its copy. The Crew and its folder stay on this Mac as they are.
 func (api *StreamingAPI) handleDesktopCrewTeamRemoveFromMac(w http.ResponseWriter, r *http.Request) {
@@ -470,7 +454,9 @@ func (api *StreamingAPI) handleDesktopCrewTeamAddToMac(w http.ResponseWriter, r 
 		externalError(w, 409, "team_unavailable", err.Error())
 		return
 	}
-	local, err := api.addCrewTeamToMac(r.Context(), claims, c, project, team, "")
+	// The person chose this, so the server may move their place from another computer.
+	ctx := context.WithValue(r.Context(), crewTeamJoinLogKey{}, uuid.NewString())
+	local, err := api.addCrewTeamToMac(ctx, claims, c, project, team, "")
 	if err != nil {
 		externalError(w, 409, "mac_copy_failed", err.Error())
 		return

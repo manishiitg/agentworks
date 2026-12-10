@@ -1077,7 +1077,8 @@ func TestCrewTeamMemberMacAdmittedOnlyWithTheirRecordedPair(t *testing.T) {
 	if !crewLivesOnMac("work", "team-test:chat:mine", "member") || crewOnMacRefusalFor("team-test:chat:mine", "member") != crewOnYourMacRefusal {
 		t.Fatal("a member on their Mac still gets server turns here, or the wrong refusal")
 	}
-	// A second Mac of the same member takes the one working copy: it gets a new pair and the first Mac is refused.
+	// A second Mac of the same member takes the one working copy when they join from it: it gets a new pair and the
+	// first Mac is refused. Without their own join, as when its app only signs in, it changes nothing (#6806).
 	router := mux.NewRouter()
 	api.registerCrewTeamRoutes(router.PathPrefix("/api").Subrouter())
 	where := func(body string) string {
@@ -1096,7 +1097,12 @@ func TestCrewTeamMemberMacAdmittedOnlyWithTheirRecordedPair(t *testing.T) {
 	if got := where(`{"where":"mac","pair":"member-pair"}`); got != "member-pair" {
 		t.Fatalf("the Mac that holds the copy lost its pair: %q", got)
 	}
-	second := where(`{"where":"mac"}`)
+	signedIn := httptest.NewRecorder()
+	router.ServeHTTP(signedIn, httptest.NewRequest("POST", "/api/crew-teams/team-test/where", strings.NewReader(`{"where":"mac"}`)).WithContext(context.WithValue(t.Context(), UserContextKey, member)))
+	if signedIn.Code != 409 || !strings.Contains(signedIn.Body.String(), "place_on_another_machine") || api.crewRelayAdmit(t.Context(), member, crewRelayCrew{Project: "team-test", Pair: "member-pair"}) != nil {
+		t.Fatalf("a second Mac took the place without the person joining from it: %d %s", signedIn.Code, signedIn.Body.String())
+	}
+	second := where(`{"where":"mac","join_id":"5f0c2f5e-0f6a-4a59-9f0a-6f2c0f0d9b11"}`)
 	if second == "" || second == "member-pair" || api.crewRelayAdmit(t.Context(), member, crewRelayCrew{Project: "team-test", Pair: "member-pair"}) == nil ||
 		api.crewRelayAdmit(t.Context(), member, crewRelayCrew{Project: "team-test", Pair: second}) != nil {
 		t.Fatal("a second Mac did not replace the first one's working copy")
