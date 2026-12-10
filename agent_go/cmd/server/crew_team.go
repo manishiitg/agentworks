@@ -18,6 +18,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -186,6 +187,86 @@ func crewTeamDir(project string) (string, error) {
 	return filepath.Join(root, "team-folders", project), nil
 }
 
+// crewTeamRecordFullDecodes and crewTeamRecordHeaderOnly track live team.json
+// decodes (full Agents-map decodes vs header-only admission skips) (#7004).
+var (
+	crewTeamRecordFullDecodes atomic.Int64
+	crewTeamRecordHeaderOnly  atomic.Int64
+)
+
+type crewTeamHeader struct {
+	RegistryVersion int               `json:"registry_version,omitempty"`
+	ProjectID       string            `json:"project_id"`
+	OwnerID         string            `json:"owner_id"`
+	On              bool              `json:"on"`
+	Folder          crewTeamFolder    `json:"folder"`
+	People          []crewTeamPerson  `json:"people"`
+	Projects        []crewTeamProject `json:"projects,omitempty"`
+}
+
+// readCrewTeamHeaderRaw reads team.json live from disk (never cached) and
+// decodes only membership/header fields (skipping the large Agents map).
+// Callers that admit the Team pass raw to decodeCrewTeamFull without a second
+// os.ReadFile (#7004).
+func readCrewTeamHeaderRaw(project string) (crewTeam, []byte, string, error) {
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		return crewTeam{}, nil, "", err
+	}
+	path := filepath.Join(dir, "team.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return crewTeam{}, nil, "", err
+	}
+	var h crewTeamHeader
+	if err := json.Unmarshal(b, &h); err != nil {
+		return crewTeam{}, nil, "", err
+	}
+	if h.RegistryVersion != 1 || h.ProjectID != project || h.OwnerID == "" {
+		return crewTeam{}, nil, "", fmt.Errorf("team record is unavailable")
+	}
+	return crewTeam{
+		RegistryVersion: h.RegistryVersion,
+		ProjectID:       h.ProjectID,
+		OwnerID:         h.OwnerID,
+		On:              h.On,
+		Folder:          h.Folder,
+		People:          h.People,
+		Projects:        h.Projects,
+	}, b, path, nil
+}
+
+// decodeCrewTeamFull decodes the full Team record (with online-project agent
+// overrides) from bytes already read by readCrewTeamHeaderRaw.
+func decodeCrewTeamFull(project, path string, raw []byte) (crewTeam, error) {
+	crewTeamRecordFullDecodes.Add(1)
+	t, err := decodeCrewTeamRecord(path, raw)
+	if err == nil && (t.RegistryVersion != 1 || t.ProjectID != project || t.OwnerID == "") {
+		err = fmt.Errorf("team record is unavailable")
+	}
+	if err == nil {
+		t = t.withProjectRecords()
+	}
+	return t, err
+}
+
+// evictCrewTeamParsed removes path from the stat-validated crewTeamParsed
+// table immediately on write so same-tick updates are never stale (#7004).
+func evictCrewTeamParsed(path string) {
+	crewTeamParsed.Lock()
+	delete(crewTeamParsed.byPath, path)
+	crewTeamParsed.Unlock()
+}
+
+// writeCrewTeamFileAtomic persists dir/team.json atomically and evicts any
+// cached parsed copy for that file. Callers hold crewTeamRecordMutex(dir).
+func writeCrewTeamFileAtomic(dir string, t crewTeam) error {
+	path := filepath.Join(dir, "team.json")
+	err := fsutil.WriteJSONAtomic(path, t, 0600)
+	evictCrewTeamParsed(path)
+	return err
+}
+
 // readCrewTeam is the Team record with each online project's agent row as the project's own record has it
 // (crew_team_project_record.go). Writers that save the whole record back may keep that copy; it is never read.
 func readCrewTeam(project string) (crewTeam, error) {
@@ -207,6 +288,7 @@ func readCrewTeamRecord(project string) (crewTeam, error) {
 	if err != nil {
 		return crewTeam{}, err
 	}
+	crewTeamRecordFullDecodes.Add(1)
 	t, err := decodeCrewTeamRecord(path, b)
 	if err == nil && (t.RegistryVersion != 1 || t.ProjectID != project || t.OwnerID == "") {
 		err = fmt.Errorf("team record is unavailable")
@@ -306,7 +388,7 @@ func updateCrewTeam(project string, mutate func(*crewTeam) (bool, error)) (crewT
 		return crewTeam{}, err
 	}
 	pruneRemovedCrewTeamAgents(&t)
-	err = fsutil.WriteJSONAtomic(filepath.Join(dir, "team.json"), t, 0600)
+	err = writeCrewTeamFileAtomic(dir, t)
 	mu.Unlock()
 	if err == nil {
 		notifyCrewTeamSaved(t)
@@ -369,7 +451,7 @@ func writeCrewTeamWithAgents(t crewTeam, choices func(map[string]crewTeamRegiste
 			return err
 		}
 		pruneRemovedCrewTeamAgents(&t)
-		err = fsutil.WriteJSONAtomic(filepath.Join(dir, "team.json"), t, 0600)
+		err = writeCrewTeamFileAtomic(dir, t)
 	}
 	mu.Unlock()
 	if err == nil {
@@ -1090,7 +1172,9 @@ func crewTeamContentDir(project string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	t, err := readCrewTeam(project)
+	// Live uncached header read: only Folder.ID/Folders are needed here, so
+	// ledger opens never decode the full Agents map or run withProjectRecords (#7004).
+	t, _, _, err := readCrewTeamHeaderRaw(project)
 	if err != nil {
 		return "", err
 	}
@@ -1130,6 +1214,9 @@ func moveCrewTeamToTwin(owner, previous, created string) {
 	if err != nil {
 		return
 	}
+	mu := crewTeamRecordMutex(to)
+	mu.Lock()
+	defer mu.Unlock()
 	if _, err = os.Lstat(to); !os.IsNotExist(err) {
 		return
 	}
@@ -1137,6 +1224,7 @@ func moveCrewTeamToTwin(owner, previous, created string) {
 		log.Printf("[CREW_TEAM] project=%s event=moved_failed from=%s reason=%q", created, previous, err)
 		return
 	}
+	evictCrewTeamParsed(filepath.Join(from, "team.json"))
 	old.ProjectID, old.On = created, false
 	for id, agent := range old.Agents {
 		if agent.ChatKey == previous {
@@ -1148,7 +1236,7 @@ func moveCrewTeamToTwin(owner, previous, created string) {
 	}
 	// This is the explicit identity-preserving move. Ordinary writes correctly
 	// reject a record belonging to a different project, including the renamed one.
-	if err = fsutil.WriteJSONAtomic(filepath.Join(to, "team.json"), old, 0600); err != nil {
+	if err = writeCrewTeamFileAtomic(to, old); err != nil {
 		log.Printf("[CREW_TEAM] project=%s event=moved_failed from=%s reason=%q", created, previous, err)
 		return
 	}
@@ -1191,6 +1279,7 @@ func deleteCrewTeamRecord(w http.ResponseWriter, caller, project, owner string) 
 		return
 	}
 	err = os.RemoveAll(dir)
+	evictCrewTeamParsed(filepath.Join(dir, "team.json"))
 	mu.Unlock()
 	if err != nil {
 		externalError(w, 500, "team_delete_failed", "The Team could not be deleted now. Try again in a minute.")

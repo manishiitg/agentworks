@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -176,6 +177,12 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	agents := []map[string]interface{}{}
 	here, _ := ctx.Value(directoryThisCrewKey{}).(string)
 	thisCrew := ""
+	var callerTeamSet *crewCallerTeamProjectSet
+	teamScans := 0
+	if !IsLocalMode() {
+		callerTeamSet = buildCrewCallerTeamProjectSet(claims.UserID)
+		teamScans = 1
+	}
 	type cachedTeam struct {
 		team crewTeam
 		err  error
@@ -184,6 +191,9 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	teamCache := make(map[string]cachedTeam, 16)
 	teamDiskReads := 0
 	getTeam := func(projectID string) (crewTeam, error) {
+		if callerTeamSet != nil && !callerTeamSet.knownTeamDirs[projectID] {
+			return crewTeam{}, os.ErrNotExist
+		}
 		teamCacheMu.Lock()
 		if cached, ok := teamCache[projectID]; ok {
 			teamCacheMu.Unlock()
@@ -223,12 +233,6 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		dirSource          agentInfoDirectorySource
 		hasDirSource       bool
 	)
-	var callerTeamSet *crewCallerTeamProjectSet
-	teamScans := 0
-	if !IsLocalMode() {
-		callerTeamSet = buildCrewCallerTeamProjectSet(claims.UserID)
-		teamScans = 1
-	}
 	var initWG sync.WaitGroup
 	initWG.Add(4)
 	go func() {

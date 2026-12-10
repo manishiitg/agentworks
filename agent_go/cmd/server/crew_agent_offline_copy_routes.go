@@ -68,16 +68,21 @@ func (api *StreamingAPI) externalOfflineCopyStatus(w http.ResponseWriter, r *htt
 		externalError(w, 403, "attachment_unavailable", "This exact source attachment is unavailable.")
 		return
 	}
-	t, a, joined, err := terminalCrewForNamed(named.ID)
+	joinedProjects, err := terminalCrewMemberships()
 	if err != nil {
 		externalError(w, 503, "copy_unavailable", "Copy status is unavailable.")
 		return
 	}
-	if !joined || crewOfflineSource(r.Context(), t, a.ID, b, name) != nil {
+	project, found := joinedProjects[named.ID]
+	if !found {
 		externalJSON(w, map[string]bool{"shared": false})
 		return
 	}
-	dir, err := crewTeamDir(t.ProjectID)
+	if project == "" {
+		externalError(w, 503, "copy_unavailable", "Copy status is unavailable.")
+		return
+	}
+	dir, err := crewTeamDir(project)
 	if err != nil {
 		externalError(w, 503, "copy_unavailable", "Copy status is unavailable.")
 		return
@@ -85,15 +90,23 @@ func (api *StreamingAPI) externalOfflineCopyStatus(w http.ResponseWriter, r *htt
 	mu := crewTeamRecordMutex(dir)
 	mu.Lock()
 	defer mu.Unlock()
-	current, err := readCrewTeam(t.ProjectID)
-	if err == nil {
-		err = crewOfflineSource(r.Context(), current, a.ID, b, name)
-	}
+	current, err := readCrewTeam(project)
 	if err != nil {
-		externalError(w, 403, "source_changed", "The source sharing or attachment changed.")
+		externalError(w, 503, "copy_unavailable", "Copy status is unavailable.")
 		return
 	}
-	dir, err = crewOfflineDirectory(t.ProjectID, a.ID)
+	var a crewTeamRegisteredAgent
+	for _, row := range current.Agents {
+		if row.Kind == "terminal" && row.Terminal != nil && row.Terminal.NamedAgentID == named.ID {
+			a = row
+			break
+		}
+	}
+	if a.ID == "" || crewOfflineSource(r.Context(), current, a.ID, b, name) != nil {
+		externalJSON(w, map[string]bool{"shared": false})
+		return
+	}
+	dir, err = crewOfflineDirectory(current.ProjectID, a.ID)
 	var h crewOfflineHistory
 	if err == nil {
 		h, err = readCrewOfflineHistory(dir, b)
@@ -102,7 +115,7 @@ func (api *StreamingAPI) externalOfflineCopyStatus(w http.ResponseWriter, r *htt
 		externalError(w, 409, "copy_unavailable", "The source history binding changed.")
 		return
 	}
-	externalJSON(w, map[string]any{"shared": true, "project": t.ProjectID, "agent": a.ID, "revision": h.Revision, "offset": h.Offset, "tail_hash": h.TailHash})
+	externalJSON(w, map[string]any{"shared": true, "project": current.ProjectID, "agent": a.ID, "revision": h.Revision, "offset": h.Offset, "tail_hash": h.TailHash})
 }
 
 func (api *StreamingAPI) handleCrewOfflineCopy(w http.ResponseWriter, r *http.Request) {

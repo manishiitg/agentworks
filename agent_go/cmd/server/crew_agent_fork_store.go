@@ -384,7 +384,7 @@ func prepareCrewAgentForkCopy(team crewTeam, offer crewAgentFork, person, place 
 	if err != nil {
 		return crewTeamRegisteredAgent{}, err
 	}
-	if err = fsutil.WriteJSONAtomic(filepath.Join(dir, "team.json"), team, 0600); err != nil {
+	if err = writeCrewTeamFileAtomic(dir, team); err != nil {
 		return crewTeamRegisteredAgent{}, err
 	}
 	return copy, nil

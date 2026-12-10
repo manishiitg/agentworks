@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -238,7 +237,7 @@ func pruneDeletedCrewAgents(project, person string, stale func(crewTeamRegistere
 		return
 	}
 	t.Revision++
-	err = fsutil.WriteJSONAtomic(filepath.Join(dir, "team.json"), t, 0600)
+	err = writeCrewTeamFileAtomic(dir, t)
 	mu.Unlock()
 	if err != nil {
 		log.Printf("[CREW_TEAM] project=%s person=%s event=deleted_agents_prune_failed count=%d", project, person, len(removed))

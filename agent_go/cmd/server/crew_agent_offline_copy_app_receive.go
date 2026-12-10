@@ -76,9 +76,23 @@ func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *ht
 		return
 	}
 	project := mux.Vars(r)["project"]
-	t, err := readCrewTeam(project)
 	claims := GetUserFromContext(r.Context())
-	if err != nil || claims == nil {
+	if claims == nil {
+		externalError(w, 403, "source_unavailable", "This source project is unavailable.")
+		return
+	}
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		externalError(w, 403, "source_unavailable", "This source project is unavailable.")
+		return
+	}
+	// Hold crewTeamRecordMutex before reading team.json so status checks read
+	// team.json once live instead of twice per poll (#7004).
+	mu := crewTeamRecordMutex(dir)
+	mu.Lock()
+	defer mu.Unlock()
+	t, err := readCrewTeam(project)
+	if err != nil {
 		externalError(w, 403, "source_unavailable", "This source project is unavailable.")
 		return
 	}
@@ -112,19 +126,6 @@ func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *ht
 	}
 	if crewOfflineRequestSource(r, t, source.ID, in.crewOfflineBinding, "") != nil {
 		externalError(w, 403, "source_unavailable", "The source app or pair changed.")
-		return
-	}
-	dir, err := crewTeamDir(project)
-	if err != nil {
-		externalError(w, 503, "copy_unavailable", "Copy storage is unavailable.")
-		return
-	}
-	mu := crewTeamRecordMutex(dir)
-	mu.Lock()
-	defer mu.Unlock()
-	current, err := readCrewTeam(project)
-	if err != nil || crewOfflineRequestSource(r, current, source.ID, in.crewOfflineBinding, "") != nil {
-		externalError(w, 403, "source_changed", "The source app or sharing changed.")
 		return
 	}
 	dir, err = crewOfflineWritableDirectory(project, source.ID)

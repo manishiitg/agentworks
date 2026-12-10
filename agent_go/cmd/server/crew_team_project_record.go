@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
 // Online project chats in a linked Team always use the project's own record (#4940, #6102). A Team that includes an
@@ -172,7 +171,7 @@ func setCrewTeamProjectAgentDefault(project, maker, value string) error {
 		mu.Lock()
 		defer mu.Unlock()
 		t := crewTeam{RegistryVersion: 1, ProjectID: project, OwnerID: owner, People: []crewTeamPerson{}, Agents: map[string]crewTeamRegisteredAgent{}, AgentDefaults: map[string]string{maker: crewShareOnlyMe}, Revision: 1}
-		return fsutil.WriteJSONAtomic(filepath.Join(dir, "team.json"), t, 0600)
+		return writeCrewTeamFileAtomic(dir, t)
 	}
 	_, err = updateCrewTeam(project, func(t *crewTeam) (bool, error) {
 		if t.AgentDefaults[maker] == value {
