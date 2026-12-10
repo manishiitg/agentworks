@@ -1,4 +1,4 @@
-import { desktopRequest } from '../../services/desktopConnections'
+import { desktopMachineRequest } from '../../services/desktopConnections'
 import { useEffect, useState } from 'react'
 import { authApi, type SharedAccountTokenUsage } from '../../services/api'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
@@ -12,20 +12,20 @@ const sharedUsageCache = new Map<string, { at: number; data: SharedAccountTokenU
 const sharedUsageInFlight = new Map<string, Promise<SharedAccountTokenUsage>>()
 let sharedUsageCacheIdentity = captureChatIdentity()
 
-function fetchSharedTokenUsageShared(serverConnection?: string): Promise<SharedAccountTokenUsage> {
+function fetchSharedTokenUsageShared(serverConnection?: string, hostConnection?: string): Promise<SharedAccountTokenUsage> {
   const identity = captureChatIdentity()
   if (identity !== sharedUsageCacheIdentity) {
     sharedUsageCacheIdentity = identity
     sharedUsageCache.clear()
     sharedUsageInFlight.clear()
   }
-  const key = `${identity}:${serverConnection || 'local'}`
+  const key = `${identity}:${hostConnection || ''}:${serverConnection || 'local'}`
   const cached = sharedUsageCache.get(key)
   if (cached && Date.now() - cached.at < SHARED_USAGE_DEDUPE_MS) return Promise.resolve(cached.data)
   const pending = sharedUsageInFlight.get(key)
   if (pending) return pending
   const promise = Promise.resolve().then(() => serverConnection
-    ? desktopRequest<SharedAccountTokenUsage>(`/${encodeURIComponent(serverConnection)}/token-usage`)
+    ? desktopMachineRequest<SharedAccountTokenUsage>(hostConnection, `/${encodeURIComponent(serverConnection)}/token-usage`)
     : authApi.getMyTokenUsage()
   ).then(data => {
     if (isChatIdentityCurrent(identity)) sharedUsageCache.set(key, { at: Date.now(), data })
@@ -44,7 +44,7 @@ function fetchSharedTokenUsageShared(serverConnection?: string): Promise<SharedA
  * cap when that is nearer. Amber from 80%, red at the limit, when new turns on
  * that account are refused.
  */
-function useSharedTokenUsage(serverConnection?: string, enabled = true): SharedAccountTokenUsage | null {
+function useSharedTokenUsage(serverConnection?: string, enabled = true, hostConnection?: string): SharedAccountTokenUsage | null {
   const [usage, setUsage] = useState<SharedAccountTokenUsage | null>(null)
   useEffect(() => {
     if (!enabled) { setUsage(null); return }
@@ -52,10 +52,10 @@ function useSharedTokenUsage(serverConnection?: string, enabled = true): SharedA
     const identity = captureChatIdentity()
     setUsage(null)
     // Through a promise so a missing client (older server, tests) is a quiet rejection. A company account on the
-    // Mac counts on its server: that server's figures, fetched over the connection.
+    // Mac or SSH machine counts on its server: that server's figures, fetched over the connection.
     const load = () => {
       if (typeof document !== 'undefined' && document.hidden) return
-      void fetchSharedTokenUsageShared(serverConnection)
+      void fetchSharedTokenUsageShared(serverConnection, hostConnection)
         .then(next => { if (!cancelled && isChatIdentityCurrent(identity)) setUsage(next) })
         .catch(() => undefined)
     }
@@ -64,7 +64,7 @@ function useSharedTokenUsage(serverConnection?: string, enabled = true): SharedA
     const timer = window.setInterval(load, 60_000)
     document.addEventListener('visibilitychange', onVisibility)
     return () => { cancelled = true; window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisibility) }
-  }, [serverConnection, enabled])
+  }, [serverConnection, hostConnection, enabled])
   return usage
 }
 
@@ -114,8 +114,8 @@ export function SharedTokenUsageChip({ accountProvider, sessionId }: { accountPr
 }
 
 /** The same limits as rows in a chat's model menu: "Today 3M of 50M" and "This week 13M of 200M"; resets in the tooltip. */
-export function SharedTokenUsageItems({ accountProvider, serverConnection }: { accountProvider?: string | null; serverConnection?: string }) {
-  const limits = chatTokenLimits(useSharedTokenUsage(serverConnection, accountProvider !== null), accountProvider)
+export function SharedTokenUsageItems({ accountProvider, serverConnection, hostConnection }: { accountProvider?: string | null; serverConnection?: string; hostConnection?: string }) {
+  const limits = chatTokenLimits(useSharedTokenUsage(serverConnection, accountProvider !== null, hostConnection), accountProvider)
   if (!limits) return null
   return <>
     <Menu.Separator className="my-1 h-px bg-border" />
@@ -136,8 +136,8 @@ export function SharedTokenUsageItems({ accountProvider, serverConnection }: { a
  * Week 70% (resets …)" with only the limits that exist, "no limit" when none. accountProvider is the
  * shared account's provider (null: the person's own account; undefined: not known yet, nothing shown).
  */
-export function SharedTokenUsageNotice({ className = '', accountProvider, inline = false, serverConnection }: { className?: string; accountProvider?: string | null; inline?: boolean; serverConnection?: string }) {
-  const usage = useSharedTokenUsage(serverConnection, accountProvider !== null && accountProvider !== undefined)
+export function SharedTokenUsageNotice({ className = '', accountProvider, inline = false, serverConnection, hostConnection }: { className?: string; accountProvider?: string | null; inline?: boolean; serverConnection?: string; hostConnection?: string }) {
+  const usage = useSharedTokenUsage(serverConnection, accountProvider !== null && accountProvider !== undefined, hostConnection)
   if (accountProvider === undefined) return null
   const base = inline ? 'text-xs' : 'rounded-lg border px-3 py-2 text-xs'
   if (accountProvider === null) {
@@ -187,8 +187,8 @@ export function SharedTokenUsageNotice({ className = '', accountProvider, inline
  * "of" their limit where one is set. The server computes the figures and the state; this only shows them. On the Mac,
  * serverConnection is the company server whose account it is, and whose figures count.
  */
-export function SharedAccountUsageLine({ provider, serverConnection }: { provider: string; serverConnection?: string }) {
-  const usage = useSharedTokenUsage(serverConnection)
+export function SharedAccountUsageLine({ provider, serverConnection, hostConnection }: { provider: string; serverConnection?: string; hostConnection?: string }) {
+  const usage = useSharedTokenUsage(serverConnection, true, hostConnection)
   if (!usage) return null
   const account = usage.accounts?.[provider]
   const figure = (used: number, limit: number | undefined, when: string) => `${formatTokens(used)}${limit ? ` of ${formatTokens(limit)}` : ''} ${when}`

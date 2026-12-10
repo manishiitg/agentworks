@@ -115,6 +115,12 @@ func (api *StreamingAPI) serveAccountLimits(w http.ResponseWriter, r *http.Reque
 		if !providerEnabled(record.Provider) {
 			continue
 		}
+		if record.ViaConnection != "" {
+			// Synced company/server-login records hold local proxy placeholders, not real
+			// provider credentials; their plan limits and sign-in health come from the
+			// company server's own /api/provider-accounts/limits endpoint.
+			continue
+		}
 		own := record.OwnerUserID == userID
 		if !admin && !own && (personalProviderConnectionsLocked(record.Provider) || api.userAccountAdmission(ctx, record, userID, run) == "") {
 			continue

@@ -13,6 +13,9 @@ import { ADMIN_MANAGED_ACCOUNT_LABEL } from '../../utils/providerAccountLabels'
 import { changeChatContext } from '../../products/work/ChatContextItems'
 import { workChatModelsQueryKey } from '../../products/work/useWorkChatModels'
 import { ownDefaultConnectionId, useWorkModelSources } from '../../products/work/useWorkModelChoices'
+import { MachineAIAccountsModal } from '../../products/work/MachineAITools'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { accountConfigured, accountUsable } from '../providers/ProviderAccounts'
 import type { AgentProfileProviderOption } from '../../utils/agentProfileCapabilities'
 
@@ -90,10 +93,10 @@ function barToneClass(percent: number): string {
   return 'bg-emerald-500'
 }
 
-function displayAccountName(account: AccountLimitsView, providerLabel: string, onThisMac = false): string {
+function displayAccountName(account: AccountLimitsView, providerLabel: string, onThisMac = false, machineName?: string): string {
   const name = (account.name || '').trim()
   if (account.shared_server && (!name || name === ADMIN_MANAGED_ACCOUNT_LABEL || name === 'Shared server account')) {
-    return `${providerLabel} · ${onThisMac ? 'This Mac' : 'Company'}`
+    return `${providerLabel} · ${machineName || (onThisMac ? 'This Mac' : 'Company')}`
   }
   return name || providerLabel
 }
@@ -154,22 +157,36 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
   const [search, setSearch] = useState('')
   const [switchingId, setSwitchingId] = useState<string | null>(null)
   const [refreshedAt, setRefreshedAt] = useState('')
+  const [machineAccountsOpen, setMachineAccountsOpen] = useState(false)
 
   const profileId = meta?.agentProfileId || ''
-  const projectId = meta?.agentProfileProjectId || ''
+  const onlineProject = meta?.agentProfileOnlineProject
+  const projectId = onlineProject?.id || meta?.agentProfileProjectId || ''
+  const serverConnection = onlineProject?.connection || undefined
+  const sshConnectionId = serverConnection ? undefined : (projectId ? remoteProjectConnection(projectId) : undefined)
+  const sshMachine = useConnectedWorkStore(state => sshConnectionId ? state.connections.find(entry => entry.id === sshConnectionId && entry.kind === 'ssh') : undefined)
+  const sourceConnection = serverConnection || sshMachine?.id
   const key = meta?.agentProfileConversationKey
   const conversationKey = key && (key === projectId || key.startsWith(`${projectId}:chat:`)) ? key : meta?.agentProfileIsDefaultAgent ? projectId : ''
-  const workspacePath = meta?.agentProfileWorkspace || ''
+  const workspacePath = sourceConnection ? '' : (meta?.agentProfileWorkspace || '')
   const canSwitch = Boolean(meta?.agentProfileCanOpenModels && !meta.isViewOnly && meta.agentProfileTabCanWrite !== false && projectId && conversationKey && profileId)
-  const onThisMac = typeof window !== 'undefined' && window.electronAPI?.getDesktopConnection?.() === 'local'
+  const onThisMac = !sourceConnection && typeof window !== 'undefined' && window.electronAPI?.getDesktopConnection?.() === 'local'
 
   const sources = useWorkModelSources({
     profileId,
     profileVersion: meta?.agentProfileVersion,
     accountProduct: profileId,
     workspacePath,
+    connection: sourceConnection,
     enabled: Boolean(open && profileId && projectId),
   })
+
+  const viaConnectionsKey = useMemo(
+    () => Array.from(new Set((sources.accounts ?? []).map(conn => conn.via_connection).filter((id): id is string => Boolean(id)))).sort().join(','),
+    [sources.accounts],
+  )
+  const sourcesAccountsRef = useRef(sources.accounts)
+  sourcesAccountsRef.current = sources.accounts
 
   const loadSeqRef = useRef(0)
   const loadLimits = useCallback(async () => {
@@ -178,9 +195,49 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
     setLoading(true)
     setError('')
     try {
-      const list = await llmConfigService.getAccountLimits()
+      const primary = await (sourceConnection ? llmConfigService.getAccountLimits(sourceConnection) : llmConfigService.getAccountLimits())
+      const primaryList = Array.isArray(primary) ? primary : []
+      const syncedAccounts = (sourcesAccountsRef.current ?? []).filter(conn => Boolean(conn.via_connection))
+      const viaIds = viaConnectionsKey ? viaConnectionsKey.split(',') : []
+      const companyViews: AccountLimitsView[] = []
+      if (viaIds.length > 0 && syncedAccounts.length > 0) {
+        const fetched = await Promise.all(viaIds.map(async viaId => {
+          try {
+            const list = sourceConnection
+              ? await llmConfigService.getAccountLimits(sourceConnection, viaId)
+              : await llmConfigService.getAccountLimits(viaId)
+            return [viaId, Array.isArray(list) ? list : []] as const
+          } catch {
+            return [viaId, [] as AccountLimitsView[]] as const
+          }
+        }))
+        const byVia = new Map(fetched)
+        const existingIds = new Set(primaryList.map(item => item.account_id))
+        for (const conn of syncedAccounts) {
+          if (!conn.via_connection || existingIds.has(conn.id)) continue
+          const remoteList = byVia.get(conn.via_connection) ?? []
+          const match = conn.own_on_server
+            ? remoteList.find(item => item.provider === conn.provider && !item.shared_server)
+            : remoteList.find(item => item.provider === conn.provider && item.account_id === `global:${conn.provider}`)
+          companyViews.push({
+            account_id: conn.id,
+            provider: conn.provider,
+            name: conn.display_name,
+            owner: match?.owner || 'Company server',
+            shared_server: !conn.own_on_server,
+            accent_color: conn.accent_color || match?.accent_color,
+            paused: Boolean(conn.paused || match?.paused),
+            snapshot: match?.snapshot,
+            sign_in: match?.sign_in,
+            status: match?.status || 'Not checked yet',
+            billing: match?.billing,
+            spend: match?.spend,
+          })
+          existingIds.add(conn.id)
+        }
+      }
       if (loadSeqRef.current !== seq || !isChatIdentityCurrent(identity)) return
-      setAccounts(Array.isArray(list) ? list : [])
+      setAccounts([...primaryList, ...companyViews])
       setRefreshedAt(new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))
     } catch {
       if (loadSeqRef.current !== seq || !isChatIdentityCurrent(identity)) return
@@ -188,7 +245,7 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
     } finally {
       if (loadSeqRef.current === seq) setLoading(false)
     }
-  }, [])
+  }, [sourceConnection, viaConnectionsKey])
 
   useEffect(() => {
     if (!open) return
@@ -241,7 +298,7 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
   const labelFor = (account: AccountLimitsView) => {
     const providerKey = account.provider.toLowerCase()
     const provLabel = providerDisplayName(account.provider, optionsByProvider.get(providerKey)?.label, manifestLabelsByProvider.get(providerKey))
-    return { provLabel, name: displayAccountName(account, provLabel, onThisMac) }
+    return { provLabel, name: displayAccountName(account, provLabel, onThisMac, sshMachine?.name) }
   }
 
   const list = accounts ?? []
@@ -298,12 +355,15 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
           },
         })
       } else {
-        await agentApi.setAgentProfileChatModel(profileId, projectId, {
+        const modelPayload = {
           conversation_key: conversationKey,
           engine: option.id,
           model_id: targetModel,
           connection_id: account.account_id,
-        })
+        }
+        await (sourceConnection
+          ? agentApi.setAgentProfileChatModel(profileId, projectId, modelPayload, sourceConnection)
+          : agentApi.setAgentProfileChatModel(profileId, projectId, modelPayload))
         if (!isChatIdentityCurrent(identity)) return
         await queryClient.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })
         if (!isChatIdentityCurrent(identity)) return
@@ -501,11 +561,22 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
       </div>
 
       <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
-        <button type="button" onClick={() => openWorkspaceSettings('providers')} className="truncate underline underline-offset-2 hover:text-foreground">
-          Manage AI accounts →
+        <button
+          type="button"
+          onClick={() => { if (sshMachine) setMachineAccountsOpen(true); else openWorkspaceSettings('providers') }}
+          className="truncate underline underline-offset-2 hover:text-foreground"
+        >
+          {sshMachine ? `AI accounts on ${sshMachine.name} →` : 'Manage AI accounts →'}
         </button>
         <span className="shrink-0">Esc to close</span>
       </div>
+      {machineAccountsOpen && sshMachine && (
+        <MachineAIAccountsModal
+          server={sshMachine}
+          onClose={() => { setMachineAccountsOpen(false); void sources.refresh(); void loadLimits() }}
+          onChanged={() => { void sources.refresh(); void loadLimits() }}
+        />
+      )}
     </div>
   )
 }

@@ -104,47 +104,70 @@ func (api *StreamingAPI) handleDesktopOverview(w http.ResponseWriter, r *http.Re
 			defer mu.Unlock()
 			places[index].Reachable = reachable
 			for _, provider := range providers {
-				company := false
-				for _, record := range records {
-					if record.OwnerUserID == owner && record.ViaConnection == c.ID && record.Provider == provider {
-						company = true
-					}
-				}
-				offered, mine, mineReady := false, false, false
-				for _, view := range own {
-					if view.Provider != provider {
-						continue
-					}
-					switch view.Relation {
-					case "server":
-						// The server has the program only when its own account is set up there.
-						offered = offered || view.Configured == nil || *view.Configured
-					case "own":
-						mine = true
-						mineReady = mineReady || view.Configured == nil || *view.Configured
-					}
-				}
-				cell := overviewCell{State: "absent", Detail: "Not on " + c.Name}
-				switch {
-				case !reachable && !company:
-					cell = overviewCell{State: "absent", Detail: "Cannot reach " + c.Name}
-				case company && mineReady:
-					cell = overviewCell{State: "ready", Use: "Company + yours", Detail: "Uses the company account"}
-				case company:
-					cell = overviewCell{State: "ready", Use: "Company", Detail: c.Name + "'s account"}
-				case mineReady:
-					cell = overviewCell{State: "ready", Use: "Yours", Detail: "Your own account there"}
-				case mine:
-					cell = overviewCell{State: "sign_in", Use: "Yours", Detail: "Sign in needed", Action: "sign_in_there"}
-				case offered:
-					cell = overviewCell{State: "off", Use: "Company: off", Action: "add_mine"}
-				}
-				cells[provider][c.ID] = cell
+				cells[provider][c.ID] = overviewCellForPlace(c, provider, own, records, owner, reachable)
 			}
 		}(c, index)
 	}
 	wg.Wait()
 	desktopJSON(w, map[string]any{"places": places, "cells": cells})
+}
+
+func overviewCellForPlace(c desktopConnection, provider string, own []providerAccountView, records []storedProviderConnection, owner string, reachable bool) overviewCell {
+	company := false
+	for _, record := range records {
+		if record.OwnerUserID == owner && record.ViaConnection == c.ID && record.Provider == provider {
+			company = true
+		}
+	}
+	offered, mine, mineReady := false, false, false
+	isSSH := c.Kind == desktopConnectionKindSSH
+	for _, view := range own {
+		if view.Provider != provider {
+			continue
+		}
+		configured := view.Configured == nil || *view.Configured
+		if isSSH && view.ViaConnection != "" {
+			if view.OwnOnServer {
+				mine = true
+				mineReady = mineReady || configured
+			} else if configured {
+				company = true
+			}
+			continue
+		}
+		switch view.Relation {
+		case "server":
+			if isSSH {
+				// On an SSH machine, global:<provider> is that machine's own default CLI login.
+				if configured {
+					mine = true
+					mineReady = true
+				}
+			} else {
+				// The server has the program only when its own account is set up there.
+				offered = offered || configured
+			}
+		case "own":
+			mine = true
+			mineReady = mineReady || configured
+		}
+	}
+	cell := overviewCell{State: "absent", Detail: "Not on " + c.Name}
+	switch {
+	case !reachable && !company:
+		cell = overviewCell{State: "absent", Detail: "Cannot reach " + c.Name}
+	case company && mineReady:
+		cell = overviewCell{State: "ready", Use: "Company + yours", Detail: "Uses the company account"}
+	case company:
+		cell = overviewCell{State: "ready", Use: "Company", Detail: c.Name + "'s account"}
+	case mineReady:
+		cell = overviewCell{State: "ready", Use: "Yours", Detail: "Your own account there"}
+	case mine:
+		cell = overviewCell{State: "sign_in", Use: "Yours", Detail: "Sign in needed", Action: "sign_in_there"}
+	case offered:
+		cell = overviewCell{State: "off", Use: "Company: off", Action: "add_mine"}
+	}
+	return cell
 }
 
 // remoteAccountViews lists every account the person sees on a connected server (metadata only).

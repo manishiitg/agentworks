@@ -14,14 +14,27 @@ const mocks = vi.hoisted(() => ({
   getStatus: vi.fn(),
   startInstall: vi.fn(),
   limitsAccounts: [] as Array<Record<string, unknown>>,
+  limitsByPlace: {} as Record<string, Array<Record<string, unknown>>>,
   refreshAccountHealth: vi.fn(),
   signInProps: [] as Array<{ provider: string; accountId: string }>,
+  sharedUsageProps: [] as Array<{ provider: string; serverConnection?: string; hostConnection?: string }>,
 }))
 
 vi.mock('../../components/providers/AccountHealth', () => ({
-  useAccountLimits: (places: string[]) => new Map(places.map(place => [place, { accounts: mocks.limitsAccounts }])),
+  nestedServerLimitsPlace: (hostId: string, serverConnId: string) => `nested:${hostId}:${serverConnId}`,
+  useAccountLimits: (places: string[]) => new Map(places.map(place => [
+    place,
+    { accounts: mocks.limitsByPlace[place] ?? mocks.limitsAccounts },
+  ])),
   refreshAccountHealth: () => mocks.refreshAccountHealth(),
   formatResetWhen: () => 'today 2:30 PM',
+}))
+
+vi.mock('../../components/providers/SharedTokenUsageNotice', () => ({
+  SharedAccountUsageLine: (props: { provider: string; serverConnection?: string; hostConnection?: string }) => {
+    mocks.sharedUsageProps.push(props)
+    return <p data-testid={`mock-shared-usage-${props.provider}`}>Your use: 1.2M of 50M today · 4.5M of 200M this week</p>
+  },
 }))
 
 vi.mock('../../services/llm-config-api', () => ({
@@ -81,6 +94,8 @@ afterEach(async () => {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.signInProps = []
+  mocks.sharedUsageProps = []
+  mocks.limitsByPlace = {}
   mocks.limitsAccounts = [
     {
       account_id: 'global:codex-cli',
@@ -248,6 +263,49 @@ describe('MachineAITools', () => {
 
     expect(mocks.remove).toHaveBeenCalledWith('acc-work')
     expect(onChanged).toHaveBeenCalled()
+  })
+
+  it('renders synced company accounts read-only with company server limits and token usage (#6805)', async () => {
+    mocks.listAll.mockResolvedValue([
+      { id: 'global:codex-cli', provider: 'codex-cli', display_name: 'Admin-managed account', scope: 'global', relation: 'server', configured: true, personal_accounts_allowed: true },
+      { id: 'acc-work', provider: 'codex-cli', display_name: 'Work Codex', scope: 'user', relation: 'own', auth_method: 'cli_login', configured: true },
+      { id: 'via-company-codex', provider: 'codex-cli', display_name: 'Company · Codex (company)', scope: 'user', relation: 'own', auth_method: 'api_key', via_connection: 'srv-company-1', configured: true, allowed_models: ['gpt-6-astra'] },
+    ])
+    mocks.limitsByPlace[`nested:${devbox.id}:srv-company-1`] = [
+      {
+        account_id: 'global:codex-cli',
+        provider: 'codex-cli',
+        shared_server: true,
+        billing: 'subscription',
+        snapshot: {
+          checked_at: '2026-12-10T03:00:00Z',
+          source: 'probe',
+          windows: [{ label: 'five_hour', used_percent: 33, resets_at: '2026-12-10T08:00:00Z' }],
+        },
+      },
+    ]
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    await act(async () => { root!.render(<MachineAITools server={devbox} />) })
+    await flush()
+
+    const companyRow = host.querySelector('[data-testid="machine-company-account-via-company-codex"]')
+    expect(companyRow).not.toBeNull()
+    expect(companyRow?.textContent).toContain('Company · Codex (company)')
+    expect(companyRow?.textContent).toContain('Company')
+    expect(companyRow?.textContent).not.toContain('API key')
+    expect(companyRow?.textContent).toContain('33% used')
+    expect(companyRow?.textContent).toContain('Your use: 1.2M of 50M today')
+    // Read-only: no Remove button and no local placeholder status probe.
+    expect(host.querySelector('[data-testid="machine-account-remove-via-company-codex"]')).toBeNull()
+    expect(mocks.getStatus).not.toHaveBeenCalledWith('via-company-codex', false)
+    expect(mocks.sharedUsageProps).toContainEqual({
+      provider: 'codex-cli',
+      serverConnection: 'srv-company-1',
+      hostConnection: devbox.id,
+    })
   })
 
   it('marks a machine ready when an added account is configured even if the machine default is not', () => {
