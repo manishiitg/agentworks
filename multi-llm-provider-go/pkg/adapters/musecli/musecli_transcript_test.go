@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
@@ -225,5 +226,59 @@ func TestReadMuseTranscriptMessagesTruncationAndRotationFallback(t *testing.T) {
 	}
 	if st.mode != "full" || st.reason != "rotated" {
 		t.Fatalf("rotated stats = %+v, want full/rotated", st)
+	}
+}
+
+// #6831 follow-up: cursor state drops on ReleaseNativeTranscriptCursor, sweeps
+// after idle TTL, and stays capped at museTranscriptCacheMaxEntries (16).
+func TestMuseTranscriptCursorReleaseIdleSweepAndCap(t *testing.T) {
+	museTranscriptCacheMu.Lock()
+	museTranscriptCache = map[museTranscriptCacheKey]*museTranscriptReaderState{}
+	museTranscriptLastLoggedEntries = -1
+	museTranscriptLastLoggedBucket = -1
+	museTranscriptCacheMu.Unlock()
+
+	dir := t.TempDir()
+	line := `{"payload_type":"runtime.command_intake.received","payload":{"record":{"command_id":"r1","command":{"prompt":"hi"}}}}` + "\n"
+	paths := make([]string, museTranscriptCacheMaxEntries+4)
+	for i := range paths {
+		p := filepath.Join(dir, "s-"+string(rune('a'+i))+".jsonl")
+		if err := os.WriteFile(p, []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths[i] = p
+		if _, ok := readMuseTranscriptMessages(p, ""); !ok {
+			t.Fatalf("read %s failed", p)
+		}
+	}
+
+	museTranscriptCacheMu.Lock()
+	count := len(museTranscriptCache)
+	museTranscriptCacheMu.Unlock()
+	if count > museTranscriptCacheMaxEntries {
+		t.Fatalf("cache entries = %d, want <= %d", count, museTranscriptCacheMaxEntries)
+	}
+
+	// ReleaseNativeTranscriptCursor immediately drops the target path.
+	target := paths[len(paths)-1]
+	ReleaseNativeTranscriptCursor(target)
+	museTranscriptCacheMu.Lock()
+	_, stillPresent := museTranscriptCache[museTranscriptCacheKey{logPath: target}]
+	museTranscriptCacheMu.Unlock()
+	if stillPresent {
+		t.Fatalf("expected %s to be dropped by ReleaseNativeTranscriptCursor", target)
+	}
+
+	// Idle sweep drops entries older than museTranscriptCacheIdleTTL.
+	idlePath := paths[len(paths)-2]
+	museTranscriptCacheMu.Lock()
+	if st, ok := museTranscriptCache[museTranscriptCacheKey{logPath: idlePath}]; ok {
+		st.lastUsed = time.Now().Add(-museTranscriptCacheIdleTTL - time.Second)
+	}
+	museSweepIdleTranscriptStatesLocked(time.Now())
+	_, idleStillPresent := museTranscriptCache[museTranscriptCacheKey{logPath: idlePath}]
+	museTranscriptCacheMu.Unlock()
+	if idleStillPresent {
+		t.Fatalf("expected idle entry %s to be swept", idlePath)
 	}
 }
