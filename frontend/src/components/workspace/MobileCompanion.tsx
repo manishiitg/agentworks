@@ -48,6 +48,7 @@ import { HeaderAgentSharing } from '../../products/work/ShareCrew'
 import { teamAgentForTab, teamRequest, useTeamTab, type TeamTarget } from '../../products/work/teamApi'
 import type { TeamNeedAnswer } from '../../products/work/TeamActivity'
 import { useTeamCrews } from './TeamMonitor'
+import { MobilePwaInstallBar } from './MobilePwaInstallBar'
 import { MarkdownRenderer } from '../ui/MarkdownRenderer'
 import {
   collectRecentAgents,
@@ -1281,6 +1282,8 @@ export function MobileCompanion({
           <Settings className="h-4 w-4" />
         </button>
       </header>
+
+      <MobilePwaInstallBar />
 
       {/* Main content area — Chat stays mounted so SSE streams and drafts never drop */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">

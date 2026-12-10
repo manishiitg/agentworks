@@ -614,7 +614,7 @@ func (api *StreamingAPI) handlePhoneLoginExchange(w http.ResponseWriter, r *http
 	}
 
 	if entry.DirectRemote {
-		directRemote.recordDevice(sessionID, r.UserAgent(), entry.DirectMethod)
+		directRemote.recordDevice(sessionID, r.UserAgent(), entry.DirectMethod, requestHasStandaloneDisplay(r))
 		directRemote.mu.Lock()
 		delete(directRemote.pendingCodeIDs, entry.CodeID)
 		directRemote.mu.Unlock()

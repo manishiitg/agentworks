@@ -341,7 +341,19 @@ export function DirectSignedInDevices({ devices, busy, onRevokeDevice }: DirectS
           <li key={dev.id} className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-1.5">
             <Smartphone aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-medium text-foreground" title={dev.name}>{dev.name}</p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <p className="truncate text-xs font-medium text-foreground" title={dev.name}>{dev.name}</p>
+                <span
+                  data-testid={dev.pwa ? 'device-pwa-badge' : 'device-browser-badge'}
+                  className={`inline-flex shrink-0 items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                    dev.pwa
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-muted text-muted-foreground'
+                  }`}
+                >
+                  {dev.pwa ? 'Home Screen app' : 'Browser tab'}
+                </span>
+              </div>
               <p className="text-[11px] text-muted-foreground">{formatRelativeSeen(dev.seen_at)}</p>
             </div>
             <Button

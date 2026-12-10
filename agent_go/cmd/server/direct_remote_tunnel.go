@@ -62,6 +62,18 @@ type directRemoteDevice struct {
 	Method   string `json:"method"`
 	SignedIn string `json:"signed_in_at"`
 	SeenAt   string `json:"seen_at"`
+	PWA      bool   `json:"pwa,omitempty"`
+}
+
+const directRemoteDisplayHeader = "X-AgentWorks-Display"
+
+// requestHasStandaloneDisplay reports whether the caller identified itself as an
+// installed Home Screen Web App (PWA) via X-AgentWorks-Display: standalone.
+func requestHasStandaloneDisplay(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(r.Header.Get(directRemoteDisplayHeader)), "standalone")
 }
 
 // directRemoteStatusResponse is the JSON payload for GET /api/direct-remote/status
@@ -595,7 +607,7 @@ func (m *directRemoteManager) saveConfigLocked() error {
 	return os.Rename(tmp, cfgPath)
 }
 
-func (m *directRemoteManager) recordDevice(sessionID, userAgent, method string) {
+func (m *directRemoteManager) recordDevice(sessionID, userAgent, method string, pwa ...bool) {
 	if sessionID == "" {
 		return
 	}
@@ -605,6 +617,7 @@ func (m *directRemoteManager) recordDevice(sessionID, userAgent, method string) 
 	if method == "" {
 		method = directRemoteMethodInstant
 	}
+	isPWA := len(pwa) > 0 && pwa[0]
 	m.mu.Lock()
 	m.loadConfigLocked()
 	m.devices[sessionID] = &directRemoteDevice{
@@ -613,13 +626,14 @@ func (m *directRemoteManager) recordDevice(sessionID, userAgent, method string) 
 		Method:   method,
 		SignedIn: now,
 		SeenAt:   now,
+		PWA:      isPWA,
 	}
 	m.deviceLastSaved[sessionID] = nowTime
 	if err := m.saveConfigLocked(); err != nil {
 		log.Printf("[DIRECT_TUNNEL] event=device_save_warning err=%v", err)
 	}
 	m.mu.Unlock()
-	log.Printf("[DIRECT_TUNNEL] event=device_signed_in session_id=%s device=%q method=%s", sessionID, name, method)
+	log.Printf("[DIRECT_TUNNEL] event=device_signed_in session_id=%s device=%q method=%s pwa=%t", sessionID, name, method, isPWA)
 }
 
 func (m *directRemoteManager) revokeDevice(sessionID string) bool {

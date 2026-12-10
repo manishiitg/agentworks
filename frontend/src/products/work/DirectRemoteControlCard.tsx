@@ -28,6 +28,7 @@ import {
   type RemoteServerOption,
 } from './DirectRemoteServerSection'
 import { MachineServerPicker } from './MachineServerPicker'
+import { DirectRemotePwaTip } from './DirectRemotePwaTip'
 import { RemoteControlDetails, RemoteControlQrSection } from './DirectRemoteReachDetails'
 import { notifyDirectRemoteChanged } from './useCrewPanel'
 
@@ -591,6 +592,15 @@ export function DirectRemoteControlCard({
             onStopDirect={() => { void stopDirect() }}
             onSelectTailscale={() => { setSelectedMethod('tailscale'); void startDirect('tailscale') }}
             onSwitchToServerMode={() => { setMode('server'); setUserPickedMode(true) }}
+          />
+          <DirectRemotePwaTip
+            isOn={isProjectAllowed}
+            method={activeDirectMethod}
+            devices={devices}
+            tailscaleAvailable={Boolean(remote?.tailscale_available)}
+            busy={busy}
+            onUseTailscale={() => { setSelectedMethod('tailscale'); void startDirect('tailscale') }}
+            onChangeLink={() => setShowOptions(true)}
           />
         </>
       ) : (

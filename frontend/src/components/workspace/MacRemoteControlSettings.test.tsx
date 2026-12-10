@@ -40,6 +40,7 @@ const baseStatus: DirectRemoteStatusResponse = {
 describe('Full Mac app Remote Control (#6929)', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    window.localStorage.clear()
     vi.mocked(openWorkspaceSettings).mockClear()
     vi.spyOn(agentApi, 'listOwnSharedProjects').mockResolvedValue({
       projects: [
@@ -144,6 +145,96 @@ describe('Full Mac app Remote Control (#6929)', () => {
       expect(openWorkspaceSettings).toHaveBeenCalledWith('connections', 'remote')
     } finally {
       await act(async () => root.unmount())
+    }
+  })
+
+  it('shows PWA guidance when no Home Screen app is connected and hides it once a PWA device connects (#6962)', async () => {
+    // 1. Instant link with browser-only device shows the amber Instant-link PWA tip.
+    vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue({
+      ...baseStatus,
+      status: 'on',
+      method: 'instant',
+      tailscale_available: true,
+      url: 'https://amber-cedar.trycloudflare.com',
+      host: 'amber-cedar.trycloudflare.com',
+      scope: 'all',
+      devices: [
+        { id: 'd1', name: 'iPhone · Safari', method: 'instant', signed_in_at: new Date().toISOString(), seen_at: new Date().toISOString(), pwa: false },
+      ],
+    })
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(<MacRemoteControlSidebarButton />))
+      const btn = host.querySelector<HTMLButtonElement>('[data-testid="sidebar-remote-control-button"]')!
+      await act(async () => { btn.click() })
+      const instantTip = host.querySelector('[data-testid="direct-remote-pwa-tip"]')
+      expect(instantTip?.getAttribute('data-variant')).toBe('instant')
+      expect(instantTip?.textContent).toContain('Want the phone Home Screen app?')
+      expect(instantTip?.textContent).toContain('Use Tailscale')
+    } finally {
+      await act(async () => root.unmount())
+    }
+
+    // 2. Tailscale with browser-only device shows fixed-link tip with expandable steps + Browser tab badge in Settings.
+    vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue({
+      ...baseStatus,
+      status: 'on',
+      method: 'tailscale',
+      url: 'https://studio-mac.tail8a4f.ts.net',
+      host: 'studio-mac.tail8a4f.ts.net',
+      scope: 'all',
+      devices: [
+        { id: 'd1', name: 'iPhone · Safari', method: 'tailscale', signed_in_at: new Date().toISOString(), seen_at: new Date().toISOString(), pwa: false },
+      ],
+    })
+    const host2 = document.createElement('div')
+    document.body.appendChild(host2)
+    const root2 = createRoot(host2)
+    try {
+      await act(async () => root2.render(<MacRemoteControlSettings />))
+      const fixedTip = host2.querySelector('[data-testid="direct-remote-pwa-tip"]')
+      expect(fixedTip?.getAttribute('data-variant')).toBe('fixed')
+      expect(fixedTip?.textContent).toContain('Install the Home Screen app on your phone')
+      expect(host2.querySelector('[data-testid="device-browser-badge"]')?.textContent).toBe('Browser tab')
+
+      const howBtn = Array.from(fixedTip!.querySelectorAll<HTMLButtonElement>('button'))
+        .find(el => el.textContent?.includes('How to install'))!
+      await act(async () => { howBtn.click() })
+      expect(fixedTip?.textContent).toContain('Add to Home Screen')
+    } finally {
+      await act(async () => root2.unmount())
+    }
+
+    // 3. Once any device reports pwa: true, tip disappears and Home Screen app badge shows in Settings & popover footer.
+    vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue({
+      ...baseStatus,
+      status: 'on',
+      method: 'tailscale',
+      url: 'https://studio-mac.tail8a4f.ts.net',
+      host: 'studio-mac.tail8a4f.ts.net',
+      scope: 'all',
+      devices: [
+        { id: 'd-pwa', name: 'iPhone · Safari', method: 'tailscale', signed_in_at: new Date().toISOString(), seen_at: new Date().toISOString(), pwa: true },
+      ],
+    })
+    const host3 = document.createElement('div')
+    document.body.appendChild(host3)
+    const root3 = createRoot(host3)
+    try {
+      await act(async () => root3.render(<><MacRemoteControlSettings /><MacRemoteControlSidebarButton /></>))
+      expect(host3.querySelector('[data-testid="direct-remote-pwa-tip"]')).toBeNull()
+      expect(host3.querySelector('[data-testid="device-pwa-badge"]')?.textContent).toBe('Home Screen app')
+
+      const btn = host3.querySelector<HTMLButtonElement>('[data-testid="sidebar-remote-control-button"]')!
+      await act(async () => { btn.click() })
+      const popover = host3.querySelector('[data-testid="sidebar-remote-control-popover"]')
+      expect(popover?.querySelector('[data-testid="direct-remote-pwa-tip"]')).toBeNull()
+      expect(popover?.textContent).toContain('Home Screen app')
+    } finally {
+      await act(async () => root3.unmount())
     }
   })
 })

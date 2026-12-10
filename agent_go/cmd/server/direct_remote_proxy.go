@@ -777,11 +777,18 @@ func (m *directRemoteManager) touchDeviceFromRequest(r *http.Request) {
 	}
 	nowTime := time.Now().UTC()
 	now := nowTime.Format(time.RFC3339)
+	isPWA := requestHasStandaloneDisplay(r)
+	var detectedDevice string
 	m.mu.Lock()
 	m.loadConfigLocked()
 	if dev, ok := m.devices[claims.ID]; ok {
 		dev.SeenAt = now
-		if nowTime.Sub(m.deviceLastSaved[claims.ID]) >= directRemoteDevicePersistInterval {
+		promotedPWA := isPWA && !dev.PWA
+		if promotedPWA {
+			dev.PWA = true
+			detectedDevice = dev.Name
+		}
+		if promotedPWA || nowTime.Sub(m.deviceLastSaved[claims.ID]) >= directRemoteDevicePersistInterval {
 			m.deviceLastSaved[claims.ID] = nowTime
 			if err := m.saveConfigLocked(); err != nil {
 				log.Printf("[DIRECT_TUNNEL] event=device_save_warning err=%v", err)
@@ -789,6 +796,9 @@ func (m *directRemoteManager) touchDeviceFromRequest(r *http.Request) {
 		}
 	}
 	m.mu.Unlock()
+	if detectedDevice != "" {
+		log.Printf("[DIRECT_TUNNEL] event=device_pwa_detected session_id=%s device=%q", claims.ID, detectedDevice)
+	}
 }
 
 func parseJWTClaimsForDeviceTouch(tokenString string, claims *UserClaims) (bool, error) {
