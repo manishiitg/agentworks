@@ -208,6 +208,7 @@ func (api *StreamingAPI) listProviderAccountViews(ctx context.Context, userID st
 			continue
 		}
 		view := providerAccountView{ProviderConnection: record.ProviderConnection, Kind: "user"}
+		view.AllowedModels = userAccountAllowedModels(record)
 		own := record.OwnerUserID == userID
 		switch {
 		case own:

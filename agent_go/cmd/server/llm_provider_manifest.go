@@ -998,6 +998,8 @@ func piModelGroup(provider string) string {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case "google":
 		return "Gemini"
+	case "google-ai-ultra":
+		return "Google AI Ultra"
 	case "google-vertex":
 		return "Google Vertex"
 	case "anthropic":

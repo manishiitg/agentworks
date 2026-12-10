@@ -2,8 +2,10 @@ package llmproviders
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/manishiitg/multi-llm-provider-go/interfaces"
@@ -1231,7 +1233,9 @@ func initializePiCLI(config Config) (llmtypes.Model, error) {
 	logger.Infof("Initializing Pi CLI adapter - model_id: %s", modelID)
 
 	piProvider := piProviderFromModelID(modelID)
-	if config.APIKeys != nil && len(config.APIKeys.RuntimeEnvironment) > 0 && piProviderKeyFromMap(config.APIKeys.PiProviderKeys, piProvider) == "" {
+	if config.APIKeys != nil && len(config.APIKeys.RuntimeEnvironment) > 0 &&
+		piProviderKeyFromMap(config.APIKeys.PiProviderKeys, piProvider) == "" &&
+		!piAuthFileHasProvider(config.APIKeys.RuntimeEnvironment, piProvider) {
 		return nil, fmt.Errorf("Pi connection does not provide credentials for selected model provider %s", piProvider)
 	}
 	apiKey, apiKeySource := piCLIAPIKeyForProvider(config.APIKeys, piProvider)
@@ -1276,6 +1280,39 @@ func piProviderFromModelID(modelID string) string {
 
 func normalizePiProviderID(provider string) string {
 	return strings.ToLower(strings.TrimSpace(provider))
+}
+
+// piAuthFileHasProvider checks whether an isolated Pi account's auth.json
+// contains a saved login for the requested Pi provider (for example
+// "google-ai-ultra"). Only keys are inspected; token values are never read or logged.
+func piAuthFileHasProvider(env map[string]string, provider string) bool {
+	provider = normalizePiProviderID(provider)
+	if provider == "" || len(env) == 0 {
+		return false
+	}
+	agentDir := strings.TrimSpace(env["PI_CODING_AGENT_DIR"])
+	if agentDir == "" {
+		if home := strings.TrimSpace(env["HOME"]); home != "" {
+			agentDir = filepath.Join(home, ".pi", "agent")
+		}
+	}
+	if agentDir == "" {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(agentDir, "auth.json"))
+	if err != nil {
+		return false
+	}
+	var entries map[string]map[string]any
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return false
+	}
+	for k, v := range entries {
+		if normalizePiProviderID(k) == provider && len(v) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func piCLIAPIKeyForProvider(keys *ProviderAPIKeys, provider string) (string, string) {

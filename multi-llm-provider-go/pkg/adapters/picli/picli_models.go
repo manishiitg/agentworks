@@ -3,17 +3,31 @@ package picli
 import "github.com/manishiitg/multi-llm-provider-go/llmtypes"
 
 const (
-	ModelGemini4Hydrogen    = "google/gemini-4-hydrogen"
-	ModelGemini4Neon        = "google/gemini-4-neon"
-	ModelGemini4Argon       = "google/gemini-4-argon"
-	ModelGemini4Carbon      = "google/gemini-4-carbon"
-	ModelGemini35FlashLite  = "google/gemini-3.5-flash-lite"
-	ModelGemini31ProPreview = "google/gemini-3.1-pro-preview"
-	ModelMiniMaxM3          = "minimax/MiniMax-M3"
-	ModelGLM53              = "zai/glm-5.3"
-	ModelGLM53Flash         = "zai/glm-5.3-flash"
-	ModelKimiK3             = "moonshotai/kimi-k3"
+	ModelGemini4Hydrogen        = "google/gemini-4-hydrogen"
+	ModelGemini4Neon            = "google/gemini-4-neon"
+	ModelGemini4Argon           = "google/gemini-4-argon"
+	ModelGemini4Carbon          = "google/gemini-4-carbon"
+	ModelGemini35FlashLite      = "google/gemini-3.5-flash-lite"
+	ModelGemini31ProPreview     = "google/gemini-3.1-pro-preview"
+	ModelUltraGemini4Neon       = "google-ai-ultra/gemini-4-neon"
+	ModelUltraGemini4Carbon     = "google-ai-ultra/gemini-4-carbon"
+	ModelUltraGemini4Hydrogen   = "google-ai-ultra/gemini-4-hydrogen"
+	ModelUltraGemini35FlashLite = "google-ai-ultra/gemini-3.5-flash-lite"
+	ModelMiniMaxM3              = "minimax/MiniMax-M3"
+	ModelGLM53                  = "zai/glm-5.3"
+	ModelGLM53Flash             = "zai/glm-5.3-flash"
+	ModelKimiK3                 = "moonshotai/kimi-k3"
 )
+
+// GoogleAIUltraModels returns the Pi 1.9+ model IDs included with a Google AI Ultra plan.
+func GoogleAIUltraModels() []string {
+	return []string{
+		ModelUltraGemini4Neon,
+		ModelUltraGemini4Carbon,
+		ModelUltraGemini4Hydrogen,
+		ModelUltraGemini35FlashLite,
+	}
+}
 
 var knownPiCLIModels = []string{
 	DefaultModelID,
@@ -23,6 +37,10 @@ var knownPiCLIModels = []string{
 	ModelGemini4Carbon,
 	ModelGemini35FlashLite,
 	ModelGemini31ProPreview,
+	ModelUltraGemini4Neon,
+	ModelUltraGemini4Carbon,
+	ModelUltraGemini4Hydrogen,
+	ModelUltraGemini35FlashLite,
 	ModelMiniMaxM3,
 	ModelGLM53,
 	ModelGLM53Flash,
@@ -43,15 +61,15 @@ func GetAllPiCLIModels() []*llmtypes.ModelMetadata {
 		switch modelID {
 		case DefaultModelID:
 			meta.ModelName = "Pi CLI (Gemini 3.8 Flash)"
-		case ModelGemini4Hydrogen:
+		case ModelGemini4Hydrogen, ModelUltraGemini4Hydrogen:
 			meta.ModelName = "Pi CLI (Gemini 4 Hydrogen)"
-		case ModelGemini4Neon:
+		case ModelGemini4Neon, ModelUltraGemini4Neon:
 			meta.ModelName = "Pi CLI (Gemini 4 Neon)"
 		case ModelGemini4Argon:
 			meta.ModelName = "Pi CLI (Gemini 4 Argon)"
-		case ModelGemini4Carbon:
+		case ModelGemini4Carbon, ModelUltraGemini4Carbon:
 			meta.ModelName = "Pi CLI (Gemini 4 Carbon)"
-		case ModelGemini35FlashLite:
+		case ModelGemini35FlashLite, ModelUltraGemini35FlashLite:
 			meta.ModelName = "Pi CLI (Gemini 3.5 Flash-Lite)"
 		case ModelGemini31ProPreview:
 			meta.ModelName = "Pi CLI (Gemini 3.1 Pro Preview)"

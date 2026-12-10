@@ -11,6 +11,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/picli"
 )
 
 // Allowed models per provider account (the decisions log, 2026-10-03).
@@ -189,6 +190,20 @@ func serverAccountModels(settings providerAccountSettings, provider string) []st
 	return models
 }
 
+// userAccountAllowedModels returns the effective allowed-model list for a
+// user-owned provider connection. A Pi Google AI Ultra CLI-login account
+// defaults to the Google AI Ultra plan models so model pickers and turns route
+// to google-ai-ultra/* rather than unrelated API-key providers.
+func userAccountAllowedModels(record storedProviderConnection) []string {
+	if len(record.AllowedModels) > 0 {
+		return currentAllowedModels(record.Provider, record.AllowedModels)
+	}
+	if record.Provider == "pi-cli" && record.AuthMethod == "cli_login" && strings.EqualFold(strings.TrimSpace(record.UnderlyingProvider), "google-ai-ultra") {
+		return picli.GoogleAIUltraModels()
+	}
+	return nil
+}
+
 // accountAllowedModels returns the allowed-model list of the account a model
 // runs on and the account's display name. An empty connectionID, a
 // "global:<provider>" id and the server-default marker all mean the
@@ -216,7 +231,7 @@ func accountAllowedModels(ctx context.Context, provider, connectionID string) ([
 	}
 	for _, record := range records {
 		if record.ID == connectionID && (provider == "" || record.Provider == provider) {
-			return currentAllowedModels(record.Provider, record.AllowedModels), record.DisplayName, nil
+			return userAccountAllowedModels(record), record.DisplayName, nil
 		}
 	}
 	return nil, "", nil
@@ -276,13 +291,22 @@ func resolveAllowedModel(ctx context.Context, provider, connectionID, model stri
 	if len(allowed) == 0 || (model != "" && modelAllowed(allowed, model)) {
 		return model, remapped, nil
 	}
+	replacement := allowed[0]
+	if _, suffix, ok := strings.Cut(model, "/"); ok && suffix != "" {
+		for _, candidate := range allowed {
+			if _, candSuffix, candOK := strings.Cut(candidate, "/"); candOK && strings.EqualFold(candSuffix, suffix) {
+				replacement = candidate
+				break
+			}
+		}
+	}
 	if model != "" {
 		accountID := canonicalProviderConnectionID(provider, connectionID)
-		logOnChange("provider_account|substituted|"+provider+"|"+accountID+"|"+model+"|"+allowed[0],
+		logOnChange("provider_account|substituted|"+provider+"|"+accountID+"|"+model+"|"+replacement,
 			"[PROVIDER_ACCOUNT] event=model_substituted provider=%s account=%s requested=%s substituted=%s reason=model_not_allowed",
-			provider, accountID, model, allowed[0])
+			provider, accountID, model, replacement)
 	}
-	return allowed[0], true, nil
+	return replacement, true, nil
 }
 
 // constrainProductChatModel applies the account's list to a product chat turn (Crew, Code, Goals, ...) before its runtime is bound. A model the
