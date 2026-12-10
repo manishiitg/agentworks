@@ -114,7 +114,8 @@ export default function MacRemoteControlSettings() {
   const isDirectOn = directStatus === 'on'
   const isDirectStarting = directStatus === 'starting' || directStatus === 'installing'
   const isDirectRefused = directStatus === 'refused'
-  const scope: DirectRemoteScope = remote?.scope === 'all' ? 'all' : 'selected'
+  // Default scope is all projects ("all") unless explicitly narrowed to "selected" (#6938).
+  const scope: DirectRemoteScope = remote?.scope === 'selected' ? 'selected' : 'all'
   const allowedProjects = remote?.allowed_projects ?? []
   const devices = remote?.devices ?? []
   const macName = remote?.mac_name || labels.thisComputer
@@ -127,7 +128,7 @@ export default function MacRemoteControlSettings() {
     opts?: { domainUrl?: string; domainToken?: string; scope?: DirectRemoteScope },
   ) => {
     const method = methodOverride || selectedMethod
-    const targetScope: DirectRemoteScope = opts?.scope ?? (remote?.scope === 'selected' && allowedProjects.length > 0 ? 'selected' : 'all')
+    const targetScope: DirectRemoteScope = opts?.scope ?? (remote?.scope === 'selected' ? 'selected' : 'all')
     setBusy(true)
     setLocalError('')
     setShowOptions(false)
