@@ -7,13 +7,13 @@ import { cn } from '../../lib/utils'
  * tooltip), the Team panel row, the Live board, Team › Always-on agents and the terminal view.
  * - Pairing: you work in the chat; what you send goes to the agent and it acts on it.
  * - Ask: you read it and ask questions; answers come from what it already said, so the agent isn't interrupted.
- * - Private: you see its card only; your own agent asks it for you. */
+ * - Private: its owner keeps it to themselves (it closed while you had it open). */
 export type TeammateChatMode = 'pairing' | 'ask' | 'private'
 
-/** Mode from the server's row: can_pair_write wins; an Agent-only, Summaries-only or private chat is Private. */
-export function teammateChatMode(row: { canPairWrite?: boolean; chatShare?: string; privateLine?: boolean }): TeammateChatMode {
+/** Mode from the server's row: can_pair_write wins. */
+export function teammateChatMode(row: { canPairWrite?: boolean; privateLine?: boolean }): TeammateChatMode {
  if (row.canPairWrite) return 'pairing'
- if (row.chatShare === 'agent' || row.chatShare === 'summaries' || row.privateLine) return 'private'
+ if (row.privateLine) return 'private'
  return 'ask'
 }
 
@@ -22,7 +22,7 @@ export const MODE_WORD: Record<TeammateChatMode, string> = { pairing: 'Pairing',
 export const MODE_LINE: Record<TeammateChatMode, string> = {
  pairing: 'You work in the chat together. What you send goes to the agent.',
  ask: "You can read it and ask questions. The agent isn't interrupted.",
- private: 'You see its card only. Your agent can ask it for you.',
+ private: 'Only its owner sees it.',
 }
 
 const TONE: Record<TeammateChatMode, { chip: string; dot: string; strip: string; box: string }> = {
@@ -76,7 +76,7 @@ export function ModeStrip({ mode, title, children, actions }: { mode: TeammateCh
 
 const INTRO_KEY = 'agentworks.teammateChatModes.seen'
 
-/** First visit to a teammate's chat explains the three modes once; afterwards the ⓘ next to the chip opens it again. */
+/** First visit to a teammate's chat explains the two modes once; afterwards the ⓘ next to the chip opens it again. */
 export function ModeIntro() {
  const [seen, setSeen] = useState(() => { try { return localStorage.getItem(INTRO_KEY) === '1' } catch { return true } })
  const [open, setOpen] = useState(false)
@@ -86,7 +86,7 @@ export function ModeIntro() {
   <button type="button" aria-label="How a teammate's chat works" title="How a teammate's chat works" onClick={() => shown ? close() : setOpen(true)} className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"><Info className="h-3 w-3" aria-hidden="true" /></button>
   {shown && <div role="dialog" aria-label="How a teammate's chat works" className="absolute left-0 top-6 z-30 w-80 rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-lg">
    <p className="mb-2 font-semibold">How a teammate's chat works</p>
-   {(['pairing', 'ask', 'private'] as TeammateChatMode[]).map(mode => <div key={mode} className="mb-1.5 flex items-start gap-2">
+   {(['pairing', 'ask'] as TeammateChatMode[]).map(mode => <div key={mode} className="mb-1.5 flex items-start gap-2">
     <ModeChip mode={mode} className="mt-0.5 w-[70px] justify-center" />
     <span className="min-w-0 text-muted-foreground">{MODE_LINE[mode]}</span>
    </div>)}

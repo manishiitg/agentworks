@@ -193,10 +193,7 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 	now := time.Now().UTC()
 	if !t.pairAllows(a.ID, caller, now) {
 		if a.InTeam && a.Rule.chosen(caller) {
-			if crewChatShareReadable(a.Rule.ChatShare) {
-				return crewPairAdmitted{}, http.StatusForbidden, "pair_ended_shared", ownerName + " stopped pairing — teammates can still ask and read this chat."
-			}
-			return crewPairAdmitted{}, http.StatusForbidden, "pair_ended_shared", ownerName + " stopped pairing. " + crewChatPrivateLine(owner)
+			return crewPairAdmitted{}, http.StatusForbidden, "pair_ended_shared", ownerName + " stopped pairing — teammates can still ask and read this chat."
 		}
 		return crewPairAdmitted{}, http.StatusForbidden, "pair_ended_private", ownerName + " stopped pairing. This chat is private again."
 	}

@@ -27,13 +27,12 @@ func TestCrewOfflineServerSourceSharedOnlyAndDeltaCapture(t *testing.T) {
 	if err := store.writeDocument(ctx, productConversationRegistryPath("owner"), productConversationRegistryDocument{Entries: map[string]ProductConversationRecord{key: record}, Agents: map[string]ProductAgentIdentity{key: {Name: "Source"}}}); err != nil {
 		t.Fatal(err)
 	}
-	// The source starts Only me, as the Team registry lists a new server agent.
-	private := false
+	// The source starts Private: this chat existed before the Team.
 	blank, err := readCrewTeamOrNew("alpha", "owner")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := assignCrewTeamAgentIDs(blank, []crewTeamAgentsPerson{{UserID: "owner", Agents: []crewTeamAgent{{Tab: crewAgentKeyTab(record.ConversationKey), ChatKey: record.ConversationKey, Name: "Source", Place: "server", initialInTeam: &private}}}}); err != nil {
+	if err := assignCrewTeamAgentIDs(blank, []crewTeamAgentsPerson{{UserID: "owner", Agents: []crewTeamAgent{{Tab: crewAgentKeyTab(record.ConversationKey), ChatKey: record.ConversationKey, Name: "Source", Place: "server"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	team, err := readCrewTeam("alpha")

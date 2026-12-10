@@ -51,10 +51,10 @@ type crewTeamOverviewTokens struct {
 type crewTeamOverviewPerson = apicontract.TeamOverviewPerson
 
 type crewTeamOverview struct {
-	Period    apicontract.TeamOverviewPeriod `json:"period"`
-	Label     string                         `json:"label"`
-	Now       []crewTeamOverviewNow          `json:"now"`
-	NowMore   int                            `json:"now_more,omitempty"`
+	Period  apicontract.TeamOverviewPeriod `json:"period"`
+	Label   string                         `json:"label"`
+	Now     []crewTeamOverviewNow          `json:"now"`
+	NowMore int                            `json:"now_more,omitempty"`
 	// Quiet: nobody is working and nothing was done in the period; the menu folds quiet Teams into one line.
 	Quiet     bool                     `json:"quiet,omitempty"`
 	Counts    crewTeamOverviewCounts   `json:"counts"`
@@ -416,7 +416,7 @@ func crewTeamOverviewTitleShared(t crewTeam, row crewTeamLiveAgent) bool {
 		return true
 	}
 	registered, ok := t.Agents[row.ID]
-	return ok && registered.InTeam && registered.Kind != "terminal" && crewChatShareReadable(registered.Rule.ChatShare)
+	return ok && registered.InTeam && registered.Kind != "terminal"
 }
 
 type crewTeamChatSession struct {

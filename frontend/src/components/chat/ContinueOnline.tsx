@@ -361,7 +361,7 @@ export function HandOffCard({ project, chatKey, streaming }: { project: string; 
         </div>
         <div className="flex items-center justify-between gap-2">
           <span className="text-muted-foreground">Who can see it</span>
-          <span className="text-muted-foreground">Only me (share it later)</span>
+          <span className="text-muted-foreground">Private (share it later)</span>
         </div>
       </div>}
       {error && <p role="alert" className="mt-2 text-destructive">{error}</p>}

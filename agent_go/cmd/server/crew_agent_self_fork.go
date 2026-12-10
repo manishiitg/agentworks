@@ -42,12 +42,6 @@ func crewAgentSelfForkAdmitReason(t crewTeam, viewer string, a crewTeamRegistere
 	if a.ID == "" || a.OwnerID == viewer || !t.On || !t.member(viewer) || !t.member(a.OwnerID) || !crewTeamSourceRowAdmits(t, viewer, a) {
 		return "not_shared", crewAgentCopyRefusal("This agent is not shared with you now.")
 	}
-	if !crewChatShareReadable(a.Rule.ChatShare) {
-		if crewChatShareSummariesOnly(a.Rule.ChatShare) {
-			return "summaries_only", crewAgentCopyRefusal("This chat is Summaries only. You can't fork it; ask the agent or read the team digest instead.")
-		}
-		return "private_chat", crewAgentCopyRefusal("This chat is private. You can't fork it; ask the agent instead.")
-	}
 	if a.Place == "server" {
 		return "server_agent", crewAgentCopyRefusal("Fork a teammate's Mac agent.")
 	}
@@ -104,10 +98,6 @@ func (api *StreamingAPI) forkCrewAgentFromSyncedCopy(t crewTeam, a crewTeamRegis
 	binding, ok := crewOfflineRowBinding(t, a)
 	if !ok {
 		who := crewPersonShortName(a.OwnerID)
-		if a.InTeam && a.Rule.ChatShare == crewChatShareAgent {
-			// A private chat stays on its person's Mac: there is nothing on the server to copy.
-			return offer, crewAgentCopyRefusal(who + " keeps this chat private, so it can't be copied. Ask " + who + " to stop keeping it private, or ask the agent instead.")
-		}
 		return offer, crewAgentCopyRefusal("This agent's chat hasn't reached the server yet. " + who + "'s Mac sends it while it is on; try again in a minute.")
 	}
 	dir, err := crewOfflineDirectory(t.ProjectID, a.ID)

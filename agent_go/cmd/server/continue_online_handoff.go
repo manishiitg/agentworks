@@ -21,7 +21,7 @@ import (
 
 // Hand off a task (#6721 v4, part 3): start a new online agent in the Team's online project from a GitHub repository
 // plus one task (+ menu, chat, or MCP tool from Claude Code / Codex). Unpushed changes go along only when switched on;
-// starts Only me; a card in the source chat follows it from working to done with Open and Continue on this Mac.
+// starts Private; a card in the source chat follows it from working to done with Open and Continue on this Mac.
 // Out of scope: hand-offs with no repository, and a board of many hand-offs.
 
 const handOffToolName = "hand_off"
@@ -461,7 +461,7 @@ func handOffToolDefinition(add func(name, description string, write, scoped bool
 		"crew_id":          map[string]any{"type": "string", "description": "Optional Mac project ID; omitted uses this project."},
 		"handoff_id":       map[string]any{"type": "string", "description": "Optional hand-off ID for action=status."},
 	}
-	add(handOffToolName, "Hand off a fresh task to a new online agent in your Team's online project (from the repository on GitHub plus one task; starts Only me; unpushed changes stay on this Mac unless include_unpushed=true). Use action=status to check how a hand-off is going.", true, false, props)
+	add(handOffToolName, "Hand off a fresh task to a new online agent in your Team's online project (from the repository on GitHub plus one task; starts Private; unpushed changes stay on this Mac unless include_unpushed=true). Use action=status to check how a hand-off is going.", true, false, props)
 }
 
 func (api *StreamingAPI) resolveMacProjectForHandOff(ctx context.Context, userID, crewID string) (string, error) {
@@ -555,7 +555,7 @@ func (api *StreamingAPI) runHandOffTool(ctx context.Context, userID, macProject,
 			"include_unpushed": rec.IncludeUnpushed,
 			"status":           rec.Status,
 			"summary":          rec.LastSummary,
-			"visibility":       "Only me (share it later)",
+			"visibility":       "Private (share it later)",
 		}, nil
 	default:
 		return nil, fmt.Errorf("action must be start or status")
@@ -595,7 +595,7 @@ func (api *StreamingAPI) registerHandOffTool(registrar definitionToolRegistrar, 
 		raw, _ := json.Marshal(res)
 		return string(raw), nil
 	}
-	description := "Hand off a fresh task to a new online agent in this Team's online project, starting from the repository on GitHub plus one task (this chat is not moved). Starts Only me; unpushed changes stay here unless include_unpushed=true. Use action=status to check how a hand-off is going."
+	description := "Hand off a fresh task to a new online agent in this Team's online project, starting from the repository on GitHub plus one task (this chat is not moved). Starts Private; unpushed changes stay here unless include_unpushed=true. Use action=status to check how a hand-off is going."
 	gate.Declare(handOffToolName)
 	return registrar.RegisterCustomTool(handOffToolName, description, params, execute, "code_chat_tools")
 }

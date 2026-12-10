@@ -677,6 +677,9 @@ func (api *StreamingAPI) handleResolveAgentProfileConversation(w http.ResponseWr
 		}
 		input.ConversationKey = key
 	}
+	if !copiedChat(r.Context()) {
+		r = r.WithContext(context.WithValue(r.Context(), newAgentForTeamKey{}, true))
+	}
 	conversation, err := api.resolveAgentProfileConversation(r, profile, input.ConversationKey, input.Name)
 	if err != nil {
 		log.Printf("[PRODUCT_CONVERSATION] resolve refused profile=%s key=%q: %v", profile.ID, input.ConversationKey, err)
@@ -797,6 +800,32 @@ func initializeProductConversationWorkspace(ctx context.Context, userID string, 
 }
 
 // A new side chat (tab) needs name; it becomes the tab's agent name and title.
+// newAgentForTeamKey marks a request in which a person (or their agent) makes a new agent, which may start as Team.
+// A copied conversation (a fork, Continue online, an imported chat) never carries it: its words existed before, so it
+// starts Private (#6870). copiedChatKey says so for a caller that opens its tab through the same route.
+type newAgentForTeamKey struct{}
+type copiedChatKey struct{}
+
+func newAgentForTeam(ctx context.Context) bool {
+	fresh, _ := ctx.Value(newAgentForTeamKey{}).(bool)
+	return fresh && !copiedChat(ctx)
+}
+
+func copiedChat(ctx context.Context) bool {
+	copied, _ := ctx.Value(copiedChatKey{}).(bool)
+	return copied
+}
+
+func withCopiedChat(ctx context.Context) context.Context {
+	return context.WithValue(ctx, copiedChatKey{}, true)
+}
+
+// crewChatNewForTeam is NewForTeam of one saved chat.
+func crewChatNewForTeam(ctx context.Context, user, key string) bool {
+	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(user))
+	return err == nil && doc.Entries[productConversationRegistryEntryKey(crewProfileID, key)].NewForTeam
+}
+
 func (api *StreamingAPI) resolveAgentProfileConversation(r *http.Request, profile agentprofiles.Profile, requestedKey, name string) (ProductConversationRecord, error) {
 	userID := productWorkspaceUserID(r.Context())
 	// Resolve current project access before treating a missing registry entry
@@ -923,6 +952,8 @@ func (api *StreamingAPI) resolveAgentProfileConversation(r *http.Request, profil
 		return ProductConversationRecord{}, fmt.Errorf("continuation requires an explicit session ID")
 	}
 	markQueryStage(r.Context(), "resolve_session")
+	// Only a fresh chat its person just made starts as Team: not one that takes over an earlier conversation.
+	binding.NewForTeam = preferredSessionID == "" && profile.ID == crewProfileID && newAgentForTeam(r.Context()) && crewNewAgentStartsTeam(binding.ResourceID)
 	store := defaultProductConversationRegistryStore()
 	record, err := store.resolveOrCreate(r.Context(), userID, profile, binding, preferredSessionID)
 	if err != nil {

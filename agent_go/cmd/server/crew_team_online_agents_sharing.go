@@ -92,13 +92,13 @@ func handleCrewTeamOnlineAgents(w http.ResponseWriter, r *http.Request, team, us
 		AllNow    string `json:"all_now"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil || in.ProjectID == "" {
-		externalError(w, 400, "invalid_choice", "Choose the online project and Only me or Whole Team.")
+		externalError(w, 400, "invalid_choice", "Choose the online project and Private or Whole Team.")
 		return
 	}
 	n, err := setCrewTeamOnlineAgentsSharing(r.Context(), team, in.ProjectID, user, in.NewAgents, in.AllNow)
 	switch {
 	case errors.Is(err, errCrewTeamOnlineAgentsChoice):
-		externalError(w, 400, "invalid_choice", "Choose Only me or Whole Team.")
+		externalError(w, 400, "invalid_choice", "Choose Private or Whole Team.")
 	case errors.Is(err, errCrewTeamAgentNotYours):
 		externalError(w, 403, "not_in_project", "Only people who work in that online project share the agents they made there.")
 	case err != nil:

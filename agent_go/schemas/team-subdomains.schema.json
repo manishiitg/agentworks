@@ -195,9 +195,6 @@
         "message_id": {
           "type": "string"
         },
-        "private_count": {
-          "type": "integer"
-        },
         "prompt": {
           "type": "string"
         },
@@ -207,17 +204,14 @@
         "refusal_reason": {
           "type": "string"
         },
+        "shared_agents": {
+          "type": "integer"
+        },
         "started_at": {
           "type": "string"
         },
         "status": {
           "type": "string"
-        },
-        "summaries_only_count": {
-          "type": "integer"
-        },
-        "whole_chat_agents": {
-          "type": "integer"
         },
         "writer_address": {
           "type": "string"
@@ -247,9 +241,7 @@
         "question",
         "started_at",
         "digests_included",
-        "whole_chat_agents",
-        "summaries_only_count",
-        "private_count"
+        "shared_agents"
       ],
       "type": "object"
     },
@@ -779,20 +771,12 @@
     "TeamDigestCounts": {
       "additionalProperties": false,
       "properties": {
-        "private": {
-          "type": "integer"
-        },
-        "summaries_only": {
-          "type": "integer"
-        },
-        "whole_chat": {
+        "shared": {
           "type": "integer"
         }
       },
       "required": [
-        "whole_chat",
-        "summaries_only",
-        "private"
+        "shared"
       ],
       "type": "object"
     },
@@ -1031,6 +1015,12 @@
         },
         "project_id": {
           "type": "string"
+        },
+        "scheduled_skip_reason": {
+          "type": "string"
+        },
+        "scheduled_skipped": {
+          "type": "boolean"
         },
         "selected_date": {
           "type": "string"
@@ -1384,9 +1374,6 @@
         "person": {
           "type": "string"
         },
-        "privacy_notice": {
-          "type": "string"
-        },
         "project_id": {
           "type": "string"
         },
@@ -1486,14 +1473,6 @@
         "at": {
           "type": "string"
         },
-        "chat_share": {
-          "enum": [
-            "own",
-            "whole_chat",
-            "summaries_only"
-          ],
-          "type": "string"
-        },
         "from": {
           "type": "string"
         },
@@ -1518,8 +1497,7 @@
       },
       "required": [
         "person",
-        "agent_name",
-        "chat_share"
+        "agent_name"
       ],
       "type": "object"
     },
@@ -1560,15 +1538,6 @@
         "branch": {
           "type": "string"
         },
-        "chat_share": {
-          "enum": [
-            "own",
-            "whole_chat",
-            "summaries_only",
-            "private"
-          ],
-          "type": "string"
-        },
         "doing": {
           "type": "string"
         },
@@ -1594,8 +1563,7 @@
       "required": [
         "person",
         "agent_name",
-        "online",
-        "chat_share"
+        "online"
       ],
       "type": "object"
     },
@@ -1642,9 +1610,6 @@
         "person": {
           "type": "string"
         },
-        "privacy_notice": {
-          "type": "string"
-        },
         "project_id": {
           "type": "string"
         },
@@ -1683,16 +1648,7 @@
     "TeamSearchVisibility": {
       "additionalProperties": false,
       "properties": {
-        "private_agent_names": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "private_agents": {
-          "type": "integer"
-        },
-        "summaries_only_agents": {
+        "shared_agents": {
           "type": "integer"
         },
         "unsynced_agents": {
@@ -1700,15 +1656,10 @@
         },
         "warming_agents": {
           "type": "integer"
-        },
-        "whole_chat_agents": {
-          "type": "integer"
         }
       },
       "required": [
-        "whole_chat_agents",
-        "summaries_only_agents",
-        "private_agents"
+        "shared_agents"
       ],
       "type": "object"
     },

@@ -95,18 +95,17 @@ func TestChatMessageSearchRechecksPrivateAndHiddenChats(t *testing.T) {
 	if w = call(f.api.handleChatMessageOpen, "other", input); w.Code != 200 || !strings.Contains(w.Body.String(), "needle shared text") {
 		t.Fatalf("admitted link = %d %s", w.Code, w.Body.String())
 	}
-	off := crewChatShareAgent
-	if _, err = setCrewTeamAgentRule(t.Context(), "team", "owner", macDefaultTab, nil, &off); err != nil {
+	if err = setCrewTeamAgentChoice(t.Context(), "team", "owner", macDefaultTab, false); err != nil {
 		t.Fatal(err)
 	}
 	if w = search("other"); w.Code != 200 || strings.Contains(w.Body.String(), "needle shared text") || !strings.Contains(w.Body.String(), "needle own text") {
-		t.Fatalf("hidden search = %d %s", w.Code, w.Body.String())
+		t.Fatalf("private search = %d %s", w.Code, w.Body.String())
 	}
 	if w = call(f.api.handleChatMessageOpen, "other", input); w.Code != 404 || strings.Contains(w.Body.String(), "needle shared text") {
-		t.Fatalf("old link bypassed Hidden = %d %s", w.Code, w.Body.String())
+		t.Fatalf("old link bypassed Private = %d %s", w.Code, w.Body.String())
 	}
 	if w = search("owner"); w.Code != 200 || !strings.Contains(w.Body.String(), "needle shared text") {
-		t.Fatalf("owner lost Hidden chat = %d %s", w.Code, w.Body.String())
+		t.Fatalf("owner lost Private chat = %d %s", w.Code, w.Body.String())
 	}
 	if w = call(f.api.handleChatMessageOpen, "other", map[string]any{"chat": "only-other", "id": "invented", "sequence": 1}); w.Code != 404 {
 		t.Fatalf("forged message ID accepted = %d", w.Code)

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -24,7 +25,7 @@ func TestCrewTeamAgentIdentitySurvivesDefaultKeyChangeAndSeparatesOwners(t *test
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	team := crewTeam{ProjectID: "identity-room", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "member"}}}
 	people := []crewTeamAgentsPerson{
-		{UserID: "owner", Agents: []crewTeamAgent{{Tab: macDefaultTab, ChatKey: team.ProjectID}}},
+		{UserID: "owner", Agents: []crewTeamAgent{{newForTeam: true, Tab: macDefaultTab, ChatKey: team.ProjectID}}},
 		{UserID: "member", Agents: []crewTeamAgent{{Tab: macDefaultTab, ChatKey: "member-main"}}},
 	}
 	if err := assignCrewTeamAgentIDs(team, people); err != nil {
@@ -34,15 +35,16 @@ func TestCrewTeamAgentIdentitySurvivesDefaultKeyChangeAndSeparatesOwners(t *test
 	if ownerID == "" || memberID == "" || ownerID == memberID {
 		t.Fatal("agents of different owners must have different IDs")
 	}
-	// Owner, 1 Dec: a discovered agent starts in the Team with its chat Summaries only (askable, never readable).
+	// #6870: an agent made while the Team is on starts as Team; a chat from before it, a fork or a moved chat stays
+	// Private, so no chat becomes readable by itself.
 	fresh, err := readCrewTeam(team.ProjectID)
-	if err != nil || !fresh.Agents[ownerID].InTeam || fresh.Agents[ownerID].Rule.ChatShare != crewChatShareSummaries || crewChatShareReadable(fresh.Agents[ownerID].Rule.ChatShare) {
-		t.Fatalf("a new agent must start in the Team with a Summaries-only chat: %v", err)
+	if err != nil || !fresh.Agents[ownerID].InTeam || fresh.Agents[memberID].InTeam {
+		t.Fatalf("a new agent must start as Team and an existing chat Private: %+v %v", fresh.Agents, err)
 	}
 	// This identity fixture has no account/project-owner grant. Seed the saved
 	// choice directly, as the rest of this fixture does; do not weaken admission.
 	live := fresh.Agents[ownerID]
-	live.Rule.ChatShare = crewChatShareAgent
+	live.InTeam = false
 	fresh.Agents[ownerID] = live
 	fixtureDir, err := crewTeamDir(team.ProjectID)
 	if err != nil {
@@ -62,8 +64,8 @@ func TestCrewTeamAgentIdentitySurvivesDefaultKeyChangeAndSeparatesOwners(t *test
 		t.Fatalf("registry unreadable after an agent without a chat: %v", err)
 	}
 	savedLive, err := readCrewTeam(team.ProjectID)
-	if err != nil || savedLive.Agents[ownerID].Rule.ChatShare != crewChatShareAgent {
-		t.Fatal("discovery replaced saved Hidden choice", err)
+	if err != nil || savedLive.Agents[ownerID].InTeam {
+		t.Fatal("discovery replaced the saved Private choice", err)
 	}
 	people[0].Agents[0] = crewTeamAgent{Tab: macDefaultTab, ChatKey: crewOwnerDefaultChatKey(team.ProjectID, team.OwnerID), Place: "server"}
 	if err := assignCrewTeamAgentIDs(team, people); err != nil {
@@ -93,38 +95,38 @@ func TestCrewTeamAgentIdentitySurvivesDefaultKeyChangeAndSeparatesOwners(t *test
 		t.Fatal(err)
 	}
 	named := namedMessageAgent{ID: "named-terminal", UserID: "member", Name: "research", Label: "Research", Attachment: &namedAgentAttachment{ID: "lease-one", Provider: "claude", SessionID: "native-one"}}
-	terminal, err := upsertCrewTeamTerminal(&current, "member", named, "mac-one")
+	terminal, err := upsertCrewTeamTerminal(&current, "member", named, "mac-one", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	terminal.InTeam = true
 	terminal.Purpose = "Researches open questions."
-	terminal.Rule = crewTeamAgentRule{WhenOthersAsk: "Keep it short.", ChatShare: crewChatShareAgent, Audience: crewTeamAudienceChosen, People: []string{"owner"}}
+	terminal.Rule = crewTeamAgentRule{WhenOthersAsk: "Keep it short.", Audience: crewTeamAudienceChosen, People: []string{"owner"}}
 	current.Agents[terminal.ID] = terminal
 	named.Attachment.ID, named.Attachment.SessionID = "lease-two", "native-two"
 	named.Label = "Research follow-up"
-	rotated, err := upsertCrewTeamTerminal(&current, "member", named, "mac-two")
+	rotated, err := upsertCrewTeamTerminal(&current, "member", named, "mac-two", false)
 	if err != nil || rotated.ID != terminal.ID || rotated.Tab != terminal.Tab || !rotated.InTeam || !reflect.DeepEqual(rotated.Rule, terminal.Rule) || rotated.ChatKey != "native-two" || rotated.Terminal.AttachmentID != "lease-two" || rotated.Terminal.MacPair != "mac-two" || rotated.Name != named.Label {
 		t.Fatalf("terminal rejoin lost identity, privacy or route: %+v %v", rotated, err)
 	}
 	// The same chat renamed (agentworks attach NEW-NAME renames the named agent in place, owner 8 Dec) keeps its row
-	// and every sharing choice: In team, chat level, who can ask, purpose and its limits. Only the name changes.
+	// and every sharing choice: Private or Team, who can ask, purpose and its limits. Only the name changes.
 	renamed := named
 	renamed.Name, renamed.Label = "fork-test", "Fork test"
-	moved, err := upsertCrewTeamTerminal(&current, "member", renamed, "mac-two")
+	moved, err := upsertCrewTeamTerminal(&current, "member", renamed, "mac-two", false)
 	if err != nil || moved.ID != terminal.ID || moved.Terminal.NamedAgentID != named.ID || moved.Name != renamed.Label || !moved.InTeam || moved.Purpose != terminal.Purpose || !reflect.DeepEqual(moved.Rule, terminal.Rule) {
 		t.Fatalf("a renamed chat must keep its Team row and sharing choices: %+v %v", moved, err)
 	}
-	if rotated, err = upsertCrewTeamTerminal(&current, "member", named, "mac-two"); err != nil || rotated.ID != terminal.ID {
+	if rotated, err = upsertCrewTeamTerminal(&current, "member", named, "mac-two", false); err != nil || rotated.ID != terminal.ID {
 		t.Fatalf("renaming back lost the row: %+v %v", rotated, err)
 	}
 	count := len(current.Agents)
 	named.Attachment.SessionID = ""
-	if _, err := upsertCrewTeamTerminal(&current, "member", named, "mac-two"); err == nil || len(current.Agents) != count {
+	if _, err := upsertCrewTeamTerminal(&current, "member", named, "mac-two", false); err == nil || len(current.Agents) != count {
 		t.Fatal("empty session must never enter the registry")
 	}
 	named.Attachment.SessionID = people[1].Agents[0].ChatKey
-	if _, err := upsertCrewTeamTerminal(&current, "member", named, "mac-two"); err == nil {
+	if _, err := upsertCrewTeamTerminal(&current, "member", named, "mac-two", false); err == nil {
 		t.Fatal("a terminal cannot reuse an app agent's owner/chat binding")
 	}
 	if err := fsutil.WriteJSONAtomic(filepath.Join(dir, "team.json"), current, 0600); err != nil {
@@ -226,16 +228,15 @@ func TestCrewTeamImportedDefaultAgentKeepsIdentityAndRejectsDuplicateBindings(t 
 		t.Fatalf("manifest Main not used for identity: %+v", discovered)
 	}
 	mainID := crewTeamAgentIDPrefix + uuid.NewString()
-	main := crewTeamRegisteredAgent{ID: mainID, OwnerID: "owner", Tab: macDefaultTab, ChatKey: key, Place: "server", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}}
+	main := crewTeamRegisteredAgent{ID: mainID, OwnerID: "owner", Tab: macDefaultTab, ChatKey: key, Place: "server", InTeam: false}
 	oldBinding := main
 	oldBinding.Tab = "root-example"
 	team.Agents = map[string]crewTeamRegisteredAgent{mainID: oldBinding}
 	if err := writeCrewTeam(team); err != nil {
 		t.Fatal(err)
 	}
-	// PLAT-746-1035: even a discovered "shared" choice may not overwrite saved Only me.
-	shared := true
-	discovered[0].initialInTeam = &shared
+	// PLAT-746-1035: even a new agent may not overwrite a saved Private.
+	discovered[0].newForTeam = true
 	people := []crewTeamAgentsPerson{{UserID: "owner", Agents: discovered}}
 	if err := assignCrewTeamAgentIDs(team, people); err != nil {
 		t.Fatal(err)
@@ -322,7 +323,7 @@ func TestCrewTeamImportedDefaultAgentKeepsIdentityAndRejectsDuplicateBindings(t 
 	// must retain both IDs and each chat's independent permissions.
 	secondKey := "team:chat:second"
 	secondID := crewTeamAgentIDPrefix + uuid.NewString()
-	second := crewTeamRegisteredAgent{ID: secondID, OwnerID: "owner", Tab: "second", ChatKey: secondKey, Place: "server", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent, WhenOthersAsk: "second rule"}}
+	second := crewTeamRegisteredAgent{ID: secondID, OwnerID: "owner", Tab: "second", ChatKey: secondKey, Place: "server", InTeam: false, Rule: crewTeamAgentRule{WhenOthersAsk: "second rule"}}
 	old := afterConflict.Agents[mainID]
 	old.InTeam, old.Rule.WhenOthersAsk = true, "first rule"
 	afterConflict.Agents[mainID], afterConflict.Agents[secondID] = old, second
@@ -574,5 +575,19 @@ func TestPruneDeletedCrewMacAgentsKeepsListedAndOthers(t *testing.T) {
 	}
 	if tabs["member/deleted"] || !tabs["member/kept"] || !tabs["owner/owner-tab"] || !tabs["member/terminal-x"] {
 		t.Fatalf("wrong agents after prune: %v", tabs)
+	}
+}
+
+// #6870: rows saved before sharing became Private or Team. A chat shared as Summaries only or Private was never
+// readable, so it becomes Private; a Whole chat stays shared.
+func TestCrewTeamLegacyChatLevelsDecode(t *testing.T) {
+	for saved, want := range map[string]bool{"": true, "write": true, "summaries": false, "agent": false} {
+		var a crewTeamRegisteredAgent
+		if err := json.Unmarshal([]byte(`{"id":"a","owner_id":"owner","in_team":true,"rule":{"chat_share":"`+saved+`","when_others_ask":"Be brief."}}`), &a); err != nil {
+			t.Fatal(err)
+		}
+		if a.InTeam != want || a.Rule.WhenOthersAsk != "Be brief." {
+			t.Fatalf("chat_share %q decoded to in_team=%t rule=%+v, want in_team=%t", saved, a.InTeam, a.Rule, want)
+		}
 	}
 }

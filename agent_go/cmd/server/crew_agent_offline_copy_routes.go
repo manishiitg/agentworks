@@ -217,7 +217,7 @@ func (api *StreamingAPI) handleCrewOfflineCopy(w http.ResponseWriter, r *http.Re
 			return
 		}
 		if ack.Revision > 0 && ack.Offset > 0 {
-			if row, ok := t.Agents[agent]; ok && row.InTeam && crewChatShareDigestible(row.Rule.ChatShare) {
+			if row, ok := t.Agents[agent]; ok && row.InTeam {
 				warmTeam = t
 				rowCopy := row
 				warmAgent = &rowCopy

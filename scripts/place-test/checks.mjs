@@ -161,6 +161,18 @@ export const checks = [
     },
   },
   {
+    // A chat on a machine is Private until it is shared.
+    name: 'A new chat is Team from the start and says so',
+    async run(context, place) {
+      const { page } = context
+      await openChat(context, place)
+      const line = page.getByText('Your team can read this chat').filter({ visible: true }).first()
+      if (!place.ssh) return line.waitFor({ timeout: 60_000 })
+      await page.locator('[data-testid="agent-share-pill"]').filter({ hasText: 'Private', visible: true }).first().waitFor({ timeout: 60_000 })
+      assert.ok(!await line.isVisible(), 'It says the team can read it')
+    },
+  },
+  {
     name: 'Give it a name renames that same chat',
     async run(context, place) {
       const { page } = context

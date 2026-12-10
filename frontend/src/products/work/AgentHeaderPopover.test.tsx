@@ -19,7 +19,7 @@ vi.mock('./openTeammateAgent', () => ({ openTeammateAgent: vi.fn() }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 afterEach(() => vi.clearAllMocks())
 
-const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', chat_share: 'agent', share: 'team', chat_private: true, chat_options: [{ value: 'whole', label: 'Whole chat', line: 'Read it.' }, { value: 'private', label: 'Private', line: 'Ask only.' }], share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'team', label: 'Team', line: 'Ask it.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
+const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Who can see and use this agent', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', share: 'team', share_options: [{ value: 'only_me', label: 'Private', line: 'Only you.' }, { value: 'team', label: 'Team', line: 'Read and ask it.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
 
 it('uses the same admitted agent-rule payloads in the header and right panel', async () => {
  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
@@ -29,21 +29,17 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
    await act(async () => root.render(<ShareAgentCard key={String(compact)} agent={agent} target={{project:'crew'}} projectId="crew" compact={compact} />))
    // #3084: on the Team page the agent is one line; its settings open from the row.
    if(!compact) await act(async()=>host.querySelector<HTMLButtonElement>('#team-agent-card-agent-1 > div > button[aria-expanded]')!.click())
-   expect(host.querySelector('[role="note"]')?.textContent).toBe('SERVER CURRENT CHOICES')
    if (compact) {
-    expect(host.querySelector('[role="note"]')?.closest('[hidden]')).toBeNull()
-    expect(host.querySelector('[role="radiogroup"][aria-label="Share with the team"]')?.closest('[hidden]')).not.toBeNull()
+    expect(host.querySelector('[role="radiogroup"][aria-label="Who can see and use this agent"]')?.closest('[hidden]')).not.toBeNull()
     await act(async()=>openSharing().click())
-    expect(host.querySelector('[role="radiogroup"][aria-label="Share with the team"]')?.closest('[hidden]')).toBeNull()
+    expect(host.querySelector('[role="radiogroup"][aria-label="Who can see and use this agent"]')?.closest('[hidden]')).toBeNull()
    }
-   // #5126: under Team, Who can ask it and What they see of your chat show at once, nested under the share choice.
+   // #6870: under Team, Who picks everyone or chosen people.
    expect(host.querySelector('section[aria-label="For teammates"]')?.textContent).toContain('Answer theme questions.')
-   await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Who can ask"] [role="radio"]:last-child')!.click())
+   const who = host.querySelector<HTMLSelectElement>('select[aria-label="Who"]')!
+   await act(async () => { who.value = 'chosen'; who.dispatchEvent(new Event('change', { bubbles: true })) })
    expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',audience:'chosen',chosen_people:[]})
-   // Whole chat, Summaries only or Private is sent as the chat's level; the server applies it.
-   await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="What they see of your chat"] [role="radio"]:first-of-type')!.click())
-   expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',chat_level:'whole'})
-   await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]:first-child')!.click())
+   await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Who can see and use this agent"] [role="radio"]:first-child')!.click())
    expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',share:'only_me'})
    // #4715: purpose and limits are changed in the agent's own chat, never typed on the card.
    expect(host.querySelector('textarea')).toBeNull()
@@ -55,21 +51,19 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
   const bare = {...agent,ask:{...agent.ask,on:false,share:'only_me',purpose:'',limits:'',needs_setup:true,share_options:agent.ask.share_options.map((option:any)=>option.value==='only_me'?option:{...option,setup_ask:'SET UP AS '+option.value})}}
   await act(async () => root.render(<ShareAgentCard key="needs-setup" agent={bare} target={{project:'crew'}} projectId="crew" compact bare />))
   vi.mocked(teamRequest).mockClear()
-  await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]:nth-child(2)')!.click())
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Who can see and use this agent"] [role="radio"]:nth-child(2)')!.click())
   expect(teamRequest).not.toHaveBeenCalled()
   expect(host.textContent).toContain("First, tell teammates what it's for")
   await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Set up in chat' && button.closest('[aria-label="Set up before sharing"]'))!.click())
   expect(sendAgentSetup).toHaveBeenLastCalledWith('exact-own-agent', 'SET UP AS team')
   expect(host.textContent).not.toContain("First, tell teammates what it's for")
   await act(async () => root.render(<ShareAgentCard agent={{...agent,ask:{...agent.ask,can_change:false,fixed:'Keep one shared'}}} target={{project:'crew'}} projectId="crew" compact />))
-  for(const button of host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]')) expect(button.disabled).toBe(true)
-  expect(host.querySelector('[role="note"]')?.textContent).toBe('SERVER CURRENT CHOICES')
+  for(const button of host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="Who can see and use this agent"] [role="radio"]')) expect(button.disabled).toBe(true)
   await act(async () => root.render(<ShareAgentCard key="off" agent={{...agent,ask:{...agent.ask,on:false}}} target={{project:'crew'}} projectId="crew" compact />))
   await act(async () => openSharing().click())
-  // Only me hides the Team settings and still lets the person pick Team.
-  expect(host.querySelector('section[aria-label="Who can ask it"]')).toBeNull()
-  expect(host.querySelector('[role="radiogroup"][aria-label="What they see of your chat"]')).toBeNull()
-  expect(host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]:last-child')!.disabled).toBe(false)
+  // Private hides the Team settings and still lets the person pick Team.
+  expect(host.querySelector('select[aria-label="Who"]')).toBeNull()
+  expect(host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Who can see and use this agent"] [role="radio"]:last-child')!.disabled).toBe(false)
 
  } finally { await act(async () => root.unmount());host.remove() }
 })

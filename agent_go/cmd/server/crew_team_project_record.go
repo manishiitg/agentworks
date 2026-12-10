@@ -16,7 +16,7 @@ import (
 
 // Online project chats in a linked Team always use the project's own record (#4940, #6102). A Team that includes an
 // online project keeps a row for each of the project's agents (owner project:<id>/<maker>) so the agent has an ID
-// and an address there. Whether it is shared, with whom, at which chat level and with which limits is saved once, on
+// and an address there. Whether it is shared, with whom, and with which limits is saved once, on
 // the project's own team.json by (maker, chat), and every read of the Team takes it from there. Changes made from the
 // Team are saved on the project's record, and the Teams are told to read again. An agent the project's record does
 // not have yet (its maker never shared or set it up there) keeps the Team row's own values.
@@ -84,8 +84,8 @@ func (t crewTeam) withProjectRecords() crewTeam {
 			agents = maps.Clone(t.Agents)
 		}
 		agents[id] = row
-		logOnChange("team_project_record_row|"+t.ProjectID+"|"+id, "[CREW_TEAM] project=%s event=project_record_row agent=%s online_project=%s team_copy_in_team=%t in_team=%t chat_share=%q audience=%q reason=%q",
-			t.ProjectID, id, crewTeamRowProject(t, a.OwnerID), a.InTeam, row.InTeam, row.Rule.ChatShare, row.Rule.audienceName(), "the project's own record differs from the Team's copy")
+		logOnChange("team_project_record_row|"+t.ProjectID+"|"+id, "[CREW_TEAM] project=%s event=project_record_row agent=%s online_project=%s team_copy_in_team=%t in_team=%t audience=%q reason=%q",
+			t.ProjectID, id, crewTeamRowProject(t, a.OwnerID), a.InTeam, row.InTeam, row.Rule.audienceName(), "the project's own record differs from the Team's copy")
 	}
 	if agents != nil {
 		t.Agents = agents
@@ -132,7 +132,7 @@ func crewTeamProjectRecordTarget(ctx context.Context, project, person, key strin
 		_ = updateCrewTeamRegisteredAgent(online, maker, id, func(a *crewTeamRegisteredAgent) {
 			a.InTeam, a.Rule = reg.InTeam, reg.Rule
 		})
-		log.Printf("[CREW_TEAM] project=%s event=project_record_seeded agent=%s online_project=%s project_agent=%s user=%s in_team=%t chat_share=%q", project, reg.ID, online, id, logUsernameForUserID(maker), reg.InTeam, reg.Rule.ChatShare)
+		log.Printf("[CREW_TEAM] project=%s event=project_record_seeded agent=%s online_project=%s project_agent=%s user=%s in_team=%t", project, reg.ID, online, id, logUsernameForUserID(maker), reg.InTeam)
 	}
 	log.Printf("[CREW_TEAM] project=%s event=project_record_target agent=%s online_project=%s user=%s outcome=moved", project, reg.ID, online, logUsernameForUserID(maker))
 	return online, maker, reg.ChatKey

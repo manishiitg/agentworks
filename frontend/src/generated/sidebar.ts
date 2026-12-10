@@ -199,7 +199,6 @@ export interface TeamOverlap {
   peer_online?: boolean;
   peer_owner: string;
   peer_owner_id: string;
-  peer_share?: string;
   peer_tab?: string;
   peer_watch_key?: string;
   repo: string;

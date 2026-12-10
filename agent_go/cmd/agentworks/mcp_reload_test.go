@@ -124,13 +124,13 @@ func TestReplacedProgramHandsMCPSessionToNewBuild(t *testing.T) {
 	current, _ := os.Stat(exe)
 	fresh := &mcpReloader{provider: "claude", version: "v2", exe: exe, started: current, in: newIn, out: newMCPReloadWriter(newOutW), logf: t.Logf,
 		probe: old.probe, exec: old.exec}
-	go func() { _ = fresh.serve(ctx, toolServer("work_brief", "chat_level"), &state) }()
+	go func() { _ = fresh.serve(ctx, toolServer("work_brief", "agent_rule"), &state) }()
 	freshOut := lines(newOutR)
 	if _, method := jsonRPCHead([]byte(next(freshOut))); method != "notifications/tools/list_changed" {
 		t.Fatal("the new build did not announce its changed tools first (or leaked the replayed handshake reply)")
 	}
 	reply := next(freshOut)
-	if id, _ := jsonRPCHead([]byte(reply)); id != "2" || !strings.Contains(reply, `"chat_level"`) {
+	if id, _ := jsonRPCHead([]byte(reply)); id != "2" || !strings.Contains(reply, `"agent_rule"`) {
 		t.Fatalf("the pending request was not answered by the new build: %s", reply)
 	}
 }

@@ -15,9 +15,9 @@ import (
 )
 
 // crewTerminalRuleKeys are the agent_rule fields the app's Sharing card and team_sync agent_rule accept.
-var crewTerminalRuleKeys = []string{"in_team", "share", "chat_level", "keep_chat_private", "audience", "chosen_people", "when_others_ask", "purpose"}
+var crewTerminalRuleKeys = []string{"in_team", "share", "audience", "chosen_people", "when_others_ask", "purpose"}
 
-// terminalTeamOwnRule lets a joined native chat set its own sharing (agent_rule) or In team / Only me
+// terminalTeamOwnRule lets a joined native chat set its own sharing (agent_rule) or Team / Private
 // (agent_visibility). The Team row is the one bound to this exact session, never a caller-chosen agent: an agent_key
 // naming anything else is refused. The change then goes through the same handler as the app, so the same checks apply.
 func (api *StreamingAPI) terminalTeamOwnRule(w http.ResponseWriter, r *http.Request, claims *UserClaims, named namedMessageAgent, action string, args map[string]any) {

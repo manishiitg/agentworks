@@ -250,6 +250,7 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 			ForkedFrom      string                `json:"forked_from,omitempty"`
 			Worker          bool                  `json:"worker,omitempty"`
 			MachineName     string                `json:"machine_name,omitempty"`
+			TeamNewInTeam   bool                  `json:"team_new_in_team,omitempty"`
 		}
 		rows := []tabRow{}
 		for _, tab := range tabs {
@@ -258,7 +259,7 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 			if preview.LastMessageAt == "" {
 				preview.LastMessageAt = tab.LastMessageAt
 			}
-			rows = append(rows, tabRow{crewTeamMessagePreview: preview, crewMacTabUsage: use, WorkContext: workContexts[tab.ConversationKey], WorkFiles: workFiles[tab.ConversationKey], IsDefaultAgent: tab.IsDefaultAgent, ConversationKey: tab.ConversationKey, ConversationID: tab.ConversationID, Name: tab.Name, Purpose: tab.Purpose, Position: tab.Position, Pinned: tab.Pinned, ForkedFrom: tab.ForkedFrom, Worker: tab.Worker, MachineName: tab.MachineName})
+			rows = append(rows, tabRow{crewTeamMessagePreview: preview, crewMacTabUsage: use, WorkContext: workContexts[tab.ConversationKey], WorkFiles: workFiles[tab.ConversationKey], IsDefaultAgent: tab.IsDefaultAgent, ConversationKey: tab.ConversationKey, ConversationID: tab.ConversationID, Name: tab.Name, Purpose: tab.Purpose, Position: tab.Position, Pinned: tab.Pinned, ForkedFrom: tab.ForkedFrom, Worker: tab.Worker, MachineName: tab.MachineName, TeamNewInTeam: tab.TeamNewInTeam})
 		}
 		data, _ := json.Marshal(rows)
 		return crewChatResult{ID: call.ID, Status: 200, Body: data}
@@ -299,7 +300,11 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 		if key == "" {
 			return fail(409, "The chat changed on your Mac. Reopen this project to continue it.")
 		}
-		if conversation, err = api.resolveAgentProfileConversation(r, profile, key, name); err != nil {
+		opening := r
+		if creating {
+			opening = r.WithContext(context.WithValue(r.Context(), newAgentForTeamKey{}, true))
+		}
+		if conversation, err = api.resolveAgentProfileConversation(opening, profile, key, name); err != nil {
 			return fail(409, err.Error())
 		}
 		if creating {

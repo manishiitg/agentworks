@@ -873,7 +873,7 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 		args := map[string]any{"crew_id": project, "action": "side_open", "name": name}
 		body, _ := json.Marshal(args)
 		rec := httptest.NewRecorder()
-		api.externalCrewChatsCall(rec, httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)).WithContext(ctx), args)
+		api.externalCrewChatsCall(rec, httptest.NewRequest(http.MethodPost, "/", bytes.NewReader(body)).WithContext(withCopiedChat(ctx)), args)
 		var opened struct {
 			ChatID string `json:"chat_id"`
 			Name   string `json:"name"`

@@ -228,7 +228,7 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 			}
 		}
 		newJoin = !known
-		record, joinErr := upsertCrewTeamTerminal(&team, claims.UserID, named, pair)
+		record, joinErr := upsertCrewTeamTerminal(&team, claims.UserID, named, pair, args["automatic"] == true)
 		if joinErr != nil {
 			crewTeamTerminalRefused(w, 409, project, named, "registry_changed", joinErr.Error())
 			return
@@ -262,11 +262,13 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 	if action == "join" && newJoin {
 		go api.crewTeamNativeJoinSetup(r.Context(), claims, team, named.ID)
 	}
-	notice := "Rejoining keeps this agent's existing sharing and chat choices."
+	notice := "Rejoining keeps this agent's existing sharing."
 	if newJoin {
 		notice = "Joined this project. Only you and your own agents can reach this session while its Team is off."
-		if team.On {
-			notice = "Teammates can now ask this agent. Switch to Only me in AgentWorks to hide it."
+		if registered.InTeam {
+			notice = "Teammates can now read this chat and ask this agent. Tell the person, and that they can say \"make this chat private\"."
+		} else if team.On {
+			notice = "This chat is Private: only the person can read and ask it. They can say \"share this chat with the team\"."
 		}
 	}
 	if action == "leave" {
@@ -291,7 +293,7 @@ func (api *StreamingAPI) externalTeamTerminalSync(w http.ResponseWriter, r *http
 	if team.On {
 		notice += " Team keys stay on the server."
 	}
-	externalJSON(w, map[string]any{"project": project, "agent_id": id, "copy": copy, "folders": folders, "team_on": team.On, "instructions": instructions, "outcome": action, "in_team": registered.InTeam && team.On, "chat_share": registered.Rule.ChatShare, "chat_share_label": crewChatShareName(registered.Rule.ChatShare), "notice": notice})
+	externalJSON(w, map[string]any{"project": project, "agent_id": id, "copy": copy, "folders": folders, "team_on": team.On, "instructions": instructions, "outcome": action, "in_team": registered.InTeam && team.On, "notice": notice})
 }
 
 // Reasons are fixed codes; neither provider text nor a caller's post enters logs.
@@ -419,9 +421,10 @@ func crewTeamTerminalRebind(project string, a crewTeamRegisteredAgent, previous,
 	log.Printf("[TEAM_TERMINAL_AGENT] project=%s agent=%s session=%s event=%s old=%s new=%s", project, a.ID, a.ChatKey, outcome, previous, next)
 }
 
-// A new join is In team, with no rule of its own (it helps teammates as it helps its owner).
-func newCrewTeamTerminalAgent(id, owner string, named namedMessageAgent) crewTeamRegisteredAgent {
-	return crewTeamRegisteredAgent{ID: id, OwnerID: owner, Tab: "terminal-" + uuid.NewString(), ChatKey: named.Attachment.SessionID, Name: firstNonEmptyTrimmed(named.Label, named.Name), Place: "mac", Kind: "terminal", InTeam: crewTeamDefaultInTeam(nil), Rule: crewTeamDefaultRule()}
+// A chat its person joins to a Team starts as Team; one that joined by itself, by starting in the project's folder, or
+// joined while the Team is off, starts Private (owner, 10 Dec: no chat becomes readable by itself, #6870).
+func newCrewTeamTerminalAgent(id, owner string, named namedMessageAgent, inTeam bool) crewTeamRegisteredAgent {
+	return crewTeamRegisteredAgent{ID: id, OwnerID: owner, Tab: "terminal-" + uuid.NewString(), ChatKey: named.Attachment.SessionID, Name: firstNonEmptyTrimmed(named.Label, named.Name), Place: "mac", Kind: "terminal", InTeam: inTeam}
 }
 
 // Same Team operations as the screen/chat, with actor stamped from the exact
@@ -457,7 +460,7 @@ func (api *StreamingAPI) terminalTeamAction(w http.ResponseWriter, r *http.Reque
 
 // A terminal agent has one Team identity across native session rotations.
 // Privacy choices belong to that stable identity, not to a provider journal.
-func upsertCrewTeamTerminal(team *crewTeam, person string, named namedMessageAgent, pair string) (crewTeamRegisteredAgent, error) {
+func upsertCrewTeamTerminal(team *crewTeam, person string, named namedMessageAgent, pair string, automatic bool) (crewTeamRegisteredAgent, error) {
 	if named.ID == "" || named.UserID != person || named.Attachment == nil || strings.TrimSpace(named.Attachment.SessionID) == "" {
 		return crewTeamRegisteredAgent{}, fmt.Errorf("Connect this exact session before joining the Team.")
 	}
@@ -481,7 +484,7 @@ func upsertCrewTeamTerminal(team *crewTeam, person string, named namedMessageAge
 		}
 	}
 	if record.ID == "" {
-		record = newCrewTeamTerminalAgent(crewTeamAgentIDPrefix+uuid.NewString(), person, named)
+		record = newCrewTeamTerminalAgent(crewTeamAgentIDPrefix+uuid.NewString(), person, named, team.On && !automatic)
 	}
 	for _, a := range team.Agents {
 		if a.ID != record.ID && a.OwnerID == person && (a.ChatKey == named.Attachment.SessionID || a.Tab == record.Tab) {

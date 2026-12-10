@@ -22,23 +22,9 @@ vi.mock('../../components/chat/chatTabName',()=>({ownerShortName:(v:string)=>v})
 vi.mock('../../services/api',()=>({default:{post:vi.fn()},getAuthToken:()=>'',getApiBaseUrl:()=>'',getDesktopApiBaseUrl:()=>'',onAuthTokenChange:()=>()=>{}}))
 vi.mock('./teamApi',()=>({useTeamTab:()=>({}),teamAgentFor:vi.fn()}))
 vi.mock('./TeamPanel',()=>({TeamPanel:({agents,onAsk,selectedPerson}:any)=><>{agents.map((row:any)=><button key={row.id} onClick={()=>onAsk(row)}>{row.name}</button>)}</>}))
-// #3426: a teammate agent with a hidden chat opens in the main chat like any agent (its notice and Ask there), never
-// its refused transcript and never a side view.
-it('opens a hidden-chat teammate agent in the main chat',async()=>{
- const native={agent_id:'native',kind:'agent',name:'Computer use',person:'Example teammate',person_id:'teammate',address:'agent:example/native',chat_share:'agent',engine:'codex',place:'mac',online:true,activity:'running'}
- const team:any={target:{project:'crew',connection:'server'},view:{team:{on:true},agents:[{id:'native',key:'native',mine:false,owner_id:'teammate',chat_share:'agent'}],reachable:[native]}}
- const host=document.createElement('div');const root=createRoot(host)
- try {
-  await act(async()=>root.render(<CrewTeamPanel scope="native-scope" projectId="crew" team={team} panelView="live" onPanelView={f.view}/>))
-  await act(async()=>host.querySelector('button')!.click())
-  expect(openTerminalConversation).toHaveBeenCalledWith('crew',team.target,{id:'native',name:'Computer use',address:'agent:example/native'},false,'app')
-  expect(openTeammateAgent).not.toHaveBeenCalled()
- } finally {await act(async()=>root.unmount())}
-})
-
 // Backend registry kind, never the name/model, selects the native main-pane view.
-it('opens a server-marked native peer in the main transcript even when its chat is private',async()=>{
- const native={id:'native',key:'native',kind:'terminal',name:'Review',mine:false,owner_id:'peer',chat_share:'agent'}
+it('opens a server-marked native peer in the main transcript',async()=>{
+ const native={id:'native',key:'native',kind:'terminal',name:'Review',mine:false,owner_id:'peer'}
  const team:any={target:{project:'crew',connection:'server'},view:{team:{on:true},agents:[native],reachable:[{agent_id:'native',name:'Review',kind:'agent',address:'agent:peer/review',place:'mac',online:true}]}}
  const host=document.createElement('div'),root=createRoot(host)
  await act(async()=>root.render(<CrewTeamPanel scope="s" projectId="crew" team={team} onPanelView={f.view}/>))
@@ -52,8 +38,8 @@ it('opens a server-marked native peer in the main transcript even when its chat 
 // #4940 (owner, 30 Nov): online server projects with co-owners / linked Teams (team.on=false, shared_in set)
 // render the same Team panel UI as regular Teams instead of a separate sidebar toggle.
 it('renders the Team panel for a server project with shared_in when team.on is false',async()=>{
- const peer={agent_id:'peer-1',kind:'agent',name:'Lead',person:'Owner',person_id:'owner',address:'seat:owner/lead',chat_share:'live',place:'server',online:true,activity:'running'}
- const team:any={target:{project:'crew',connection:'server'},view:{team:{on:false,name:'Project'},shared_in:'Co-owners',agents:[{id:'peer-1',key:'crew:chat:lead',mine:false,owner_id:'owner',chat_share:'live'}],reachable:[peer]}}
+ const peer={agent_id:'peer-1',kind:'agent',name:'Lead',person:'Owner',person_id:'owner',address:'seat:owner/lead',place:'server',online:true,activity:'running'}
+ const team:any={target:{project:'crew',connection:'server'},view:{team:{on:false,name:'Project'},shared_in:'Co-owners',agents:[{id:'peer-1',key:'crew:chat:lead',mine:false,owner_id:'owner'}],reachable:[peer]}}
  const host=document.createElement('div'),root=createRoot(host)
  try {
   await act(async()=>root.render(<CrewTeamPanel scope="s" projectId="crew" team={team} onPanelView={f.view}/>))

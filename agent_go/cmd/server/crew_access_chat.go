@@ -56,7 +56,7 @@ func (api *StreamingAPI) crewAccessChatAction(ctx context.Context, project, acti
 				agent := shared[at]
 				rule := team.agentRule(team.OwnerID, agent.Tab)
 				item["in_team"] = teamErr == nil && team.On && team.agentInTeam(team.OwnerID, agent.Tab)
-				item["when_others_ask"], item["teammates_see"] = rule.WhenOthersAsk, crewChatShareName(team.agentChatShare(ctx, team.OwnerID, agent.Tab))
+				item["when_others_ask"] = rule.WhenOthersAsk
 				if agent.Address != "" {
 					item["address_for_their_agents"] = "agent:" + agent.Address
 				}

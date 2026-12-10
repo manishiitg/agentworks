@@ -16,11 +16,8 @@ import (
 
 // Protects #5480 one-call Team search access, privacy, and payload-budget rules:
 //   - Non-members are refused with 403 team_forbidden on GET /api/crew-teams/{project}/search.
-//   - Whole-chat teammate agents match turns with address, turn number, and owner_guidance.
-//   - Summaries-only teammate agents match ONLY asked/reply (never tool outputs), omit address/turn,
-//     carry owner_guidance, and trigger the mandatory top-level privacy_notice.
-//   - Private teammate agents are never read (counted only in visibility.private_agents).
-//   - Only-me teammate agents are never read, listed in live, or counted in visibility.
+//   - Shared teammate agents match turns with address, turn number, and owner_guidance.
+//   - Private teammate agents are never read, listed in live, or counted in visibility.
 //   - Digest sections match person + query cleanly.
 //   - Browse mode skips pre-digest turns when a digest exists and enforces the 16 KB response budget.
 func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
@@ -58,19 +55,17 @@ func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 		Agents: map[string]crewTeamRegisteredAgent{
 			"asha-whole": {
 				ID: "asha-whole", OwnerID: "u-asha", Name: "Asha Dev", ChatKey: project + ":side:whole", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive, WhenOthersAsk: "Summarize PR status only."},
+				Rule: crewTeamAgentRule{WhenOthersAsk: "Summarize PR status only."},
 			},
 			"ravi-summary": {
 				ID: "ravi-summary", OwnerID: "u-ravi", Name: "Ravi Ops", ChatKey: project + ":side:sum", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries, WhenOthersAsk: "No internal hostnames."},
+				Rule: crewTeamAgentRule{WhenOthersAsk: "No internal hostnames."},
 			},
 			"dev-private": {
-				ID: "dev-private", OwnerID: "u-dev", Name: "Dev Private", ChatKey: project + ":side:priv", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent},
+				ID: "dev-private", OwnerID: "u-dev", Name: "Dev Private", ChatKey: project + ":side:priv", InTeam: false,
 			},
 			"asha-only-me": {
 				ID: "asha-only-me", OwnerID: "u-asha", Name: "Asha Secret", ChatKey: project + ":side:mine", InTeam: false,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
 			},
 		},
 	}
@@ -176,76 +171,49 @@ func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 		{
 			UserID: "u-dev", Name: "dev", MacOn: true,
 			Agents: []crewTeamAgent{
-				{ID: "dev-private", Name: "Dev Private", InTeam: true, Activity: "running", Place: "mac", Address: crewTeamAgentAddress(project, "dev-private")},
+				{ID: "dev-private", Name: "Dev Private", InTeam: false, Activity: "running", Place: "mac"},
 			},
 		},
 	}
 	reachRows := []crewTeamReachableAgent{
-		{Kind: "agent", ID: "asha-whole", Name: "Asha Dev", Person: "asha", ChatShare: crewChatShareLive, ChatReadable: true, Online: true, Address: crewTeamAgentAddress(project, "asha-whole")},
-		{Kind: "agent", ID: "ravi-summary", Name: "Ravi Ops", Person: "ravi", ChatShare: crewChatShareSummaries, ChatReadable: false, Online: true, Address: crewTeamAgentAddress(project, "ravi-summary")},
-		{Kind: "agent", ID: "dev-private", Name: "Dev Private", Person: "dev", ChatShare: crewChatShareAgent, ChatReadable: false, Online: true, Address: crewTeamAgentAddress(project, "dev-private")},
+		{Kind: "agent", ID: "asha-whole", Name: "Asha Dev", Person: "asha", ChatReadable: true, Online: true, Address: crewTeamAgentAddress(project, "asha-whole")},
+		{Kind: "agent", ID: "ravi-summary", Name: "Ravi Ops", Person: "ravi", ChatReadable: true, Online: true, Address: crewTeamAgentAddress(project, "ravi-summary")},
 	}
 	live := crewTeamLiveView{ProjectID: project, Name: team.Name}
 
-	// 2. Whole-team search for "billing": hits Whole chat + Summaries only, skips Private & Only me, sets PrivacyNotice.
+	// 2. Whole-team search for "billing": hits every shared agent and skips Private ones.
 	reply, err := api.crewTeamSearchFor(context.Background(), team, people, reachRows, live, "owner", "", "billing", false, "7d", "")
 	if err != nil {
 		t.Fatalf("whole-team search failed: %v", err)
 	}
-	if reply.Visibility.WholeChatAgents != 1 || reply.Visibility.SummariesOnlyAgents != 1 || reply.Visibility.PrivateAgents != 1 {
+	if reply.Visibility.SharedAgents != 2 {
 		t.Fatalf("unexpected visibility counts: %+v", reply.Visibility)
 	}
 	for _, row := range reply.Live {
-		if row.AgentName == "Asha Secret" {
-			t.Fatal("Only-me agent leaked into live rows")
+		if row.AgentName == "Asha Secret" || row.AgentName == "Dev Private" {
+			t.Fatal("Private agent leaked into live rows")
 		}
 	}
-	if reply.PrivacyNotice == "" {
-		t.Fatal("expected mandatory privacy_notice when summaries_only hits are returned")
-	}
-	var sawWhole, sawSummary bool
+	guidance := map[string]string{"Asha Dev": "Summarize PR status only.", "Ravi Ops": "No internal hostnames."}
+	seen := map[string]bool{}
 	for _, hit := range reply.Chats {
-		switch hit.AgentName {
-		case "Asha Dev":
-			sawWhole = true
-			if hit.ChatShare != "whole_chat" || hit.Turn == 0 || hit.Address == "" {
-				t.Fatalf("whole_chat hit missing metadata: %+v", hit)
-			}
-			if hit.OwnerGuidance != "Summarize PR status only." {
-				t.Fatalf("whole_chat hit missing owner_guidance: %+v", hit)
-			}
-		case "Ravi Ops":
-			sawSummary = true
-			if hit.ChatShare != "summaries_only" || hit.Turn != 0 || hit.Address != "" {
-				t.Fatalf("summaries_only hit must omit turn/address: %+v", hit)
-			}
-			if hit.OwnerGuidance != "No internal hostnames." {
-				t.Fatalf("summaries_only hit missing owner_guidance: %+v", hit)
-			}
-		default:
+		want, shared := guidance[hit.AgentName]
+		if !shared {
 			t.Fatalf("unexpected chat hit from %q", hit.AgentName)
 		}
+		seen[hit.AgentName] = true
+		if hit.Turn == 0 || hit.Address == "" || hit.OwnerGuidance != want {
+			t.Fatalf("shared agent hit missing turn, address or owner_guidance: %+v", hit)
+		}
 	}
-	if !sawWhole || !sawSummary {
-		t.Fatalf("expected both whole_chat and summaries_only hits, got %+v", reply.Chats)
-	}
-
-	// 3. Summaries-only search must NOT match tool-only text.
-	toolOnlyReply, err := api.crewTeamSearchFor(context.Background(), team, people, reachRows, live, "owner", "ravi", "secret_tool_only_marker", false, "7d", "")
-	if err != nil {
-		t.Fatalf("tool-only search failed: %v", err)
-	}
-	if len(toolOnlyReply.Chats) != 0 || toolOnlyReply.PrivacyNotice != "" {
-		t.Fatalf("summaries_only must not search tool output lines, got chats=%+v notice=%q", toolOnlyReply.Chats, toolOnlyReply.PrivacyNotice)
+	if len(seen) != 2 {
+		t.Fatalf("expected hits from both shared agents, got %+v", reply.Chats)
 	}
 
-	// 4. Person-scoped search matches Asha's digest without Ravi's hits, and omits PrivacyNotice.
+	// 3. Person-scoped search matches Asha's digest without Ravi's hits.
 	ashaReply, err := api.crewTeamSearchFor(context.Background(), team, people, reachRows, live, "owner", "asha", "billing", false, "7d", "")
 	if err != nil {
 		t.Fatalf("person-scoped search failed: %v", err)
-	}
-	if ashaReply.PrivacyNotice != "" {
-		t.Fatalf("unexpected privacy_notice when no summaries_only hit returned: %q", ashaReply.PrivacyNotice)
 	}
 	if len(ashaReply.Digests) == 0 {
 		t.Fatalf("expected digest hits for asha+billing, got digests=%+v", ashaReply.Digests)
@@ -256,7 +224,7 @@ func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 		}
 	}
 
-	// 5. Browse mode (no query) uses post-digest cutoff (skips preDigestAt turn) and enforces 16 KB budget.
+	// 4. Browse mode (no query) uses post-digest cutoff (skips preDigestAt turn) and enforces 16 KB budget.
 	browseReply, err := api.crewTeamSearchFor(context.Background(), team, people, reachRows, live, "owner", "asha", "", false, "", "")
 	if err != nil {
 		t.Fatalf("browse failed: %v", err)
@@ -273,7 +241,7 @@ func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 	oversized := browseReply
 	bigText := strings.Repeat("x", 2500)
 	for i := 0; i < 12; i++ {
-		oversized.Chats = append(oversized.Chats, crewTeamSearchChatHit{Person: "asha", AgentName: "Asha Dev", ChatShare: "whole_chat", Asked: bigText, Reply: bigText})
+		oversized.Chats = append(oversized.Chats, crewTeamSearchChatHit{Person: "asha", AgentName: "Asha Dev", Asked: bigText, Reply: bigText})
 	}
 	budgeted := crewTeamSearchEnforceBudget(&oversized, crewTeamSearchMaxBytes)
 	if len(budgeted) > crewTeamSearchMaxBytes || !oversized.Truncated {
@@ -286,8 +254,7 @@ func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 //   - Non-member Teams are strictly excluded (never listed in active_teams or quiet_teams, not counted in teams_checked).
 //   - Browse mode separates active Teams from quiet Teams (old digests outside 24h do not mark a quiet Team active),
 //     while query mode searches digests across all admitted Teams.
-//   - Summaries-only hits trigger top-level privacy_notice and strip turn/address/tools; Private chats stay unread;
-//     teammate Only-me agents stay invisible.
+//   - Teammates' Private agents stay unread and invisible.
 //   - Budget enforcement trims fairly across Teams to stay within crewTeamSearchAllMaxBytes.
 func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
@@ -339,19 +306,17 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 		Agents: map[string]crewTeamRegisteredAgent{
 			idAlphaWhole: {
 				ID: idAlphaWhole, OwnerID: "u-asha", Tab: "whole", Place: "mac", Name: "Asha Dev", ChatKey: projAlpha + ":side:whole", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive, WhenOthersAsk: "Summarize outcomes."},
+				Rule: crewTeamAgentRule{WhenOthersAsk: "Summarize outcomes."},
 			},
 			idAlphaSum: {
 				ID: idAlphaSum, OwnerID: "u-ravi", Tab: "sum", Place: "mac", Name: "Ravi Ops", ChatKey: projAlpha + ":side:sum", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries, WhenOthersAsk: "Keep internal details private."},
+				Rule: crewTeamAgentRule{WhenOthersAsk: "Keep internal details private."},
 			},
 			idAlphaPriv: {
-				ID: idAlphaPriv, OwnerID: "u-ravi", Tab: "priv", Place: "mac", Name: "Ravi Private", ChatKey: projAlpha + ":side:priv", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent},
+				ID: idAlphaPriv, OwnerID: "u-ravi", Tab: "priv", Place: "mac", Name: "Ravi Private", ChatKey: projAlpha + ":side:priv", InTeam: false,
 			},
 			idAlphaOnlyMe: {
 				ID: idAlphaOnlyMe, OwnerID: "u-asha", Tab: "mine", Place: "mac", Name: "Asha Private Tab", ChatKey: projAlpha + ":side:mine", InTeam: false,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
 			},
 		},
 	}
@@ -365,7 +330,6 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 		Agents: map[string]crewTeamRegisteredAgent{
 			idBetaOld: {
 				ID: idBetaOld, OwnerID: "u-asha", Tab: "old", Place: "mac", Name: "Beta Agent", ChatKey: projBeta + ":side:old", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
 			},
 		},
 	}
@@ -379,7 +343,6 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 		Agents: map[string]crewTeamRegisteredAgent{
 			idGammaWhole: {
 				ID: idGammaWhole, OwnerID: "u-outsider", Tab: "whole", Place: "mac", Name: "Gamma Agent", ChatKey: projGamma + ":side:whole", InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
 			},
 		},
 	}
@@ -422,7 +385,7 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 		case idAlphaPriv:
 			t.Fatalf("private chat must never be loaded by project=all search")
 		case idAlphaOnlyMe:
-			t.Fatalf("teammate only_me chat must never be loaded by project=all search")
+			t.Fatalf("teammate Private chat must never be loaded by project=all search")
 		case idGammaWhole:
 			t.Fatalf("non-member Team chat must never be loaded by project=all search")
 		case idAlphaWhole:
@@ -488,7 +451,7 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 		t.Fatalf("expected 400 for invalid regex, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	// 3. Browse mode (since=24h): alpha active, beta quiet, gamma excluded; summaries_only triggers privacy_notice.
+	// 3. Browse mode (since=24h): alpha active, beta quiet, gamma excluded; Private agents invisible.
 	rec := doReq("/api/crew-teams/all/search?since=24h", managerClaims)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for manager browse, got %d: %s", rec.Code, rec.Body.String())
@@ -506,46 +469,16 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 	if len(browse.QuietTeams) != 1 || browse.QuietTeams[0] != "Beta Team" {
 		t.Fatalf("expected only Beta Team in quiet_teams, got %+v", browse.QuietTeams)
 	}
-	if strings.Contains(rec.Body.String(), "Gamma") || strings.Contains(rec.Body.String(), "Asha Private Tab") {
-		t.Fatalf("non-member Team or only_me agent leaked in response: %s", rec.Body.String())
-	}
-	if browse.PrivacyNotice == "" {
-		t.Fatalf("expected top-level privacy_notice when summaries_only hit returned")
+	if strings.Contains(rec.Body.String(), "Gamma") || strings.Contains(rec.Body.String(), "Asha Private Tab") || strings.Contains(rec.Body.String(), "Ravi Private") {
+		t.Fatalf("non-member Team or Private agent leaked in response: %s", rec.Body.String())
 	}
 	alphaRes := browse.ActiveTeams[0]
-	if alphaRes.Visibility.PrivateAgents != 1 {
-		t.Fatalf("expected private_agents=1 on alpha, got %+v", alphaRes.Visibility)
-	}
-	sawSummaries := false
+	hits := map[string]bool{}
 	for _, hit := range alphaRes.Chats {
-		if hit.ChatShare == "summaries_only" && (hit.Turn != 0 || hit.Address != "" || hit.Tools != "") {
-			t.Fatalf("summaries_only hit leaked turn/address/tools: %+v", hit)
-		}
-		// A person's screen (no for=agent) never gets the words of a Summaries-only chat.
-		if hit.ChatShare == "summaries_only" {
-			sawSummaries = true
-			if hit.Asked != "" || hit.Reply != "" || hit.Snippet != "" {
-				t.Fatalf("summaries_only text reached a person's screen: %+v", hit)
-			}
-		}
+		hits[hit.AgentName] = true
 	}
-	if !sawSummaries {
-		t.Fatal("expected a summaries_only hit in browse mode")
-	}
-	// The team_sync agent tool (for=agent) still gets the text to summarise.
-	agentRec := doReq("/api/crew-teams/all/search?since=24h&for=agent", managerClaims)
-	var agentBrowse crewTeamSearchAllReply
-	if err := json.Unmarshal(agentRec.Body.Bytes(), &agentBrowse); err != nil || len(agentBrowse.ActiveTeams) == 0 {
-		t.Fatalf("agent browse failed: %d %s", agentRec.Code, agentRec.Body.String())
-	}
-	agentText := false
-	for _, hit := range agentBrowse.ActiveTeams[0].Chats {
-		if hit.ChatShare == "summaries_only" && (hit.Asked != "" || hit.Reply != "") {
-			agentText = true
-		}
-	}
-	if !agentText {
-		t.Fatal("agent search lost the summaries_only text it must summarise")
+	if !hits["Asha Dev"] || !hits["Ravi Ops"] {
+		t.Fatalf("expected both shared agents' turns, got %+v", alphaRes.Chats)
 	}
 
 	// 4. Query mode (query=migration): matches Beta's digest so Beta becomes active, Gamma still excluded.
@@ -564,12 +497,10 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 		t.Fatalf("non-member Team leaked in query mode: %s", qRec.Body.String())
 	}
 
-	// 5. Budget enforcement trims fairly across multiple active Teams without exceeding crewTeamSearchAllMaxBytes,
-	//    and clears PrivacyNotice if every summaries_only hit is trimmed away (#5705).
+	// 5. Budget enforcement trims fairly across multiple active Teams without exceeding crewTeamSearchAllMaxBytes.
 	big := crewTeamSearchAllReply{
-		ProjectID:     "all",
-		Mode:          "browse",
-		PrivacyNotice: crewTeamSearchSummariesPrivacyNotice,
+		ProjectID: "all",
+		Mode:      "browse",
 		ActiveTeams: []crewTeamSearchAllTeam{
 			{ProjectID: "t1", TeamName: "T1"},
 			{ProjectID: "t2", TeamName: "T2"},
@@ -577,16 +508,12 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 	}
 	chunk := strings.Repeat("a", 2500)
 	for i := 0; i < 6; i++ {
-		big.ActiveTeams[0].Chats = append(big.ActiveTeams[0].Chats, crewTeamSearchChatHit{Person: "asha", ChatShare: "whole_chat", Asked: chunk, Reply: chunk})
-		big.ActiveTeams[1].Chats = append(big.ActiveTeams[1].Chats, crewTeamSearchChatHit{Person: "ravi", ChatShare: "whole_chat", Asked: chunk, Reply: chunk})
+		big.ActiveTeams[0].Chats = append(big.ActiveTeams[0].Chats, crewTeamSearchChatHit{Person: "asha", Asked: chunk, Reply: chunk})
+		big.ActiveTeams[1].Chats = append(big.ActiveTeams[1].Chats, crewTeamSearchChatHit{Person: "ravi", Asked: chunk, Reply: chunk})
 	}
-	big.ActiveTeams[1].Chats = append(big.ActiveTeams[1].Chats, crewTeamSearchChatHit{Person: "ravi", ChatShare: "summaries_only", Asked: chunk, Reply: chunk})
 	raw := crewTeamSearchAllEnforceBudget(&big, crewTeamSearchAllMaxBytes)
 	if len(raw) > crewTeamSearchAllMaxBytes || !big.Truncated {
 		t.Fatalf("expected budgeted payload <= %d and truncated=true, got bytes=%d truncated=%v", crewTeamSearchAllMaxBytes, len(raw), big.Truncated)
-	}
-	if big.PrivacyNotice != "" {
-		t.Fatalf("expected PrivacyNotice cleared once trailing summaries_only hit was trimmed, got %q", big.PrivacyNotice)
 	}
 }
 
@@ -714,11 +641,9 @@ func TestCrewTeamSearchServerChatTimestampsAndReadAudit(t *testing.T) {
 		Agents: map[string]crewTeamRegisteredAgent{
 			uiAgentID: {
 				ID: uiAgentID, OwnerID: "owner", Name: "Server UI Agent", ChatKey: recUI.ConversationKey, InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
 			},
 			fbAgentID: {
 				ID: fbAgentID, OwnerID: "owner", Name: "Server Fallback Agent", ChatKey: recFallback.ConversationKey, InTeam: true,
-				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
 			},
 		},
 	}
@@ -734,8 +659,8 @@ func TestCrewTeamSearchServerChatTimestampsAndReadAudit(t *testing.T) {
 		},
 	}}
 	reachRows := []crewTeamReachableAgent{
-		{Kind: "agent", ID: uiAgentID, Name: "Server UI Agent", Person: "owner", ChatShare: crewChatShareLive, ChatReadable: true, Online: true, Address: crewTeamAgentAddress(project, uiAgentID)},
-		{Kind: "agent", ID: fbAgentID, Name: "Server Fallback Agent", Person: "owner", ChatShare: crewChatShareLive, ChatReadable: true, Online: true, Address: crewTeamAgentAddress(project, fbAgentID)},
+		{Kind: "agent", ID: uiAgentID, Name: "Server UI Agent", Person: "owner", ChatReadable: true, Online: true, Address: crewTeamAgentAddress(project, uiAgentID)},
+		{Kind: "agent", ID: fbAgentID, Name: "Server Fallback Agent", Person: "owner", ChatReadable: true, Online: true, Address: crewTeamAgentAddress(project, fbAgentID)},
 	}
 	live := crewTeamLiveView{ProjectID: project, Name: team.Name}
 
@@ -839,10 +764,9 @@ func TestCrewTeamSearchWarmRefreshSkipsColdAndPreservesIdleUsed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inTeam := true
 	if err := assignCrewTeamAgentIDs(team, []crewTeamAgentsPerson{{
 		UserID: "owner",
-		Agents: []crewTeamAgent{{Tab: crewAgentKeyTab(record.ConversationKey), ChatKey: record.ConversationKey, Name: "Warm Check", Place: "server", initialInTeam: &inTeam}},
+		Agents: []crewTeamAgent{{Tab: crewAgentKeyTab(record.ConversationKey), ChatKey: record.ConversationKey, Name: "Warm Check", Place: "server"}},
 	}}); err != nil {
 		t.Fatal(err)
 	}

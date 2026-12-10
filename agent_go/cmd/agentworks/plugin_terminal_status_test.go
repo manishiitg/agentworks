@@ -17,8 +17,8 @@ func TestTerminalStatusLineStatesAndControls(t *testing.T) {
 		{terminalStatus{}, ""},
 		{terminalStatus{Attached: true}, "AgentWorks · connected"},
 		{terminalStatus{Attached: true, Crew: "Design workspace"}, "AgentWorks · Project Design workspace"},
-		{terminalStatus{Attached: true, Crew: "Design workspace", TeamOn: true}, "AgentWorks · Project Design workspace · Not shared"},
-		{terminalStatus{Attached: true, Crew: "Design workspace", TeamOn: true, InTeam: true, Chat: "summaries", People: &one, Online: &two, Unread: &one}, "AgentWorks · Project Design workspace · Shared with team · Summaries only · 1 person · 2 agents online · 1 new"},
+		{terminalStatus{Attached: true, Crew: "Design workspace", TeamOn: true}, "AgentWorks · Project Design workspace · Private"},
+		{terminalStatus{Attached: true, Crew: "Design workspace", TeamOn: true, InTeam: true, People: &one, Online: &two, Unread: &one}, "AgentWorks · Project Design workspace · Shared with team · 1 person · 2 agents online · 1 new"},
 		{terminalStatus{
 			Attached: true, Crew: "Design workspace", TeamOn: true, InTeam: true,
 			Overlaps: []terminalStatusOverlap{{Kind: "file", PeerOwner: "Alex", PeerName: "Auth", Files: []string{"server/auth.go", "server/session.go"}}},
