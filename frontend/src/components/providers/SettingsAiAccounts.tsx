@@ -34,7 +34,7 @@ const icons: Record<string, string> = {
 }
 
 type GroupKey = 'company' | 'own' | 'mac'
-type FilterKey = 'all' | GroupKey
+type FilterKey = 'all' | GroupKey | 'places'
 
 const pct = (value: number) => Math.min(100, Math.max(0, Math.round(value)))
 
@@ -254,8 +254,9 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
     if (grouped.some(group => group.key === 'company')) tabs.push({ key: 'company', label: 'Company' })
     if (grouped.some(group => group.key === 'own')) tabs.push({ key: 'own', label: 'Yours' })
     if (onThisMac && grouped.some(group => group.key === 'mac')) tabs.push({ key: 'mac', label: machine.ThisComputer })
+    if (onThisMac && remoteServers.length > 0) tabs.push({ key: 'places', label: 'Places' })
     return tabs
-  }, [grouped, onThisMac])
+  }, [grouped, onThisMac, remoteServers.length, machine.ThisComputer])
 
   const providerIcon = (providerId: string, accentColor?: string) => (
     <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
@@ -416,15 +417,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
         </div>
       )}
 
-      {/* Places × tools table across This Mac, online servers, and SSH machines */}
-      {!loading && !error && (
-        <section className="space-y-2">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Where your AI works</h3>
-          <AiPlacesTable embedded />
-        </section>
-      )}
-
-      {/* Filter pills + compact grouped list */}
+      {/* Filter pills + compact grouped list (or Places table when Places tab is selected) */}
       {!loading && saved.length > 0 && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -447,6 +440,9 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
             <span className="text-xs text-muted-foreground">Also in chat: ask “list my AI accounts”</span>
           </div>
 
+          {filter === 'places' ? (
+            <AiPlacesTable embedded />
+          ) : (
           <div className="overflow-hidden rounded-xl border border-border bg-card">
             {visibleGroups.map((group, groupIndex) => (
               <section key={group.key} aria-label={group.title} className={groupIndex > 0 ? 'border-t border-border' : ''}>
@@ -533,6 +529,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
               </section>
             ))}
           </div>
+          )}
         </>
       )}
 
