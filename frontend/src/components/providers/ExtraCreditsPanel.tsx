@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ExternalLink, KeyRound, Loader2, Sparkles, X } from 'lucide-react'
 import {
   llmConfigService,
@@ -81,6 +81,11 @@ export function ExtraCreditsCard({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [session, setSession] = useState<ProviderSetupSession | null>(null)
+  const cardRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }, [kind])
 
   const finish = () => {
     window.dispatchEvent(new Event('provider-connections-changed'))
@@ -147,7 +152,7 @@ export function ExtraCreditsCard({
 
   if (kind === 'ultra') {
     return (
-      <section className="rounded-xl border border-primary/40 bg-card p-4 shadow-sm" aria-label="Use Google AI Ultra in Pi">
+      <section ref={cardRef} className="rounded-lg border border-primary/35 bg-card p-3.5 shadow-sm" aria-label="Use Google AI Ultra in Pi">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-2.5">
             <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
@@ -193,7 +198,7 @@ export function ExtraCreditsCard({
 
   const guide = KEY_GUIDES[kind]
   return (
-    <section className="rounded-xl border border-primary/40 bg-card p-4 shadow-sm" aria-label={guide.title}>
+    <section ref={cardRef} className="rounded-lg border border-primary/35 bg-card p-3.5 shadow-sm" aria-label={guide.title}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5">
           <KeyRound className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
@@ -225,6 +230,7 @@ export function ExtraCreditsCard({
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <input
           type="password"
+          autoFocus
           value={keyValue}
           onChange={event => setKeyValue(event.target.value)}
           onKeyDown={event => { if (event.key === 'Enter') void handleSaveKey() }}
