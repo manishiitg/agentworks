@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Cloud, Laptop, Lock, Server } from 'lucide-react'
 import {
+  agentApi,
   directRemoteApi,
   type DirectRemoteMethod,
   type DirectRemoteStatusResponse,
@@ -10,11 +11,13 @@ import { Switch } from '../../components/ui/Switch'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { AskButton, teamCard } from './TeamTab'
 import {
+  DirectAllowedProjectsSection,
   DirectLinkRouteRow,
   DirectLocalStatusAlerts,
   DirectMethodPicker,
   DirectSignedInDevices,
   directMethodLabel,
+  type DirectRemoteProjectChoice,
 } from './DirectRemoteLocalSection'
 import {
   RemoteServerConnectBox,
@@ -117,6 +120,8 @@ export function DirectRemoteControlCard({
   const [domainUrl, setDomainUrl] = useState('')
   const [domainToken, setDomainToken] = useState('')
   const [showOptions, setShowOptions] = useState(false)
+  const [manageProjectsOpen, setManageProjectsOpen] = useState(false)
+  const [localProjects, setLocalProjects] = useState<DirectRemoteProjectChoice[]>([])
   // Show the phone sign-in QR immediately when Remote Control is on (#5764).
   const [showQr, setShowQr] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -136,7 +141,10 @@ export function DirectRemoteControlCard({
       return
     }
     if (userPickedMode) return
-    const directActive = remote?.status === 'on' || remote?.status === 'starting' || remote?.status === 'installing'
+    const directActive =
+      remote?.status === 'starting' ||
+      remote?.status === 'installing' ||
+      (remote?.status === 'on' && (!Array.isArray(remote?.allowed_projects) || remote.allowed_projects.includes(projectId)))
     // A project's own server binding takes priority over the machine-wide direct tunnel
     // so server-connected projects never default to another project's direct link (#6424).
     if (isServerOn) {
@@ -148,7 +156,7 @@ export function DirectRemoteControlCard({
     } else {
       setMode('local')
     }
-  }, [hasServers, isServerOn, remote?.status, serverLocked, userPickedMode])
+  }, [hasServers, isServerOn, projectId, remote?.allowed_projects, remote?.status, serverLocked, userPickedMode])
 
   const refreshStatus = useCallback(async () => {
     try {
@@ -192,6 +200,25 @@ export function DirectRemoteControlCard({
     return () => window.clearInterval(timer)
   }, [shouldPollStatus, refreshStatus])
 
+  // Load projects on this machine when Direct Remote Control has per-project selection active.
+  const hasAllowedProjectsField = Array.isArray(remote?.allowed_projects)
+  const shouldLoadProjects = hasAllowedProjectsField && (remote?.status === 'on' || (remote?.allowed_projects?.length ?? 0) > 0 || manageProjectsOpen)
+  useEffect(() => {
+    if (!shouldLoadProjects) return
+    let active = true
+    void agentApi.listOwnSharedProjects('work', directConnectionId).then(res => {
+      if (!active) return
+      const rows = (res?.projects ?? [])
+        .filter(p => Boolean(p?.id))
+        .map(p => ({ id: p.id, title: (p.title || '').trim() || p.id }))
+        .sort((a, b) => a.title.localeCompare(b.title))
+      setLocalProjects(rows)
+    }).catch(() => {
+      // Fall back gracefully to showing allowed IDs if list fails.
+    })
+    return () => { active = false }
+  }, [directConnectionId, shouldLoadProjects])
+
   const startDirect = async (methodOverride?: DirectRemoteMethod, opts?: { domainUrl?: string; domainToken?: string }) => {
     const method = methodOverride || selectedMethod
     setBusy(true)
@@ -221,6 +248,7 @@ export function DirectRemoteControlCard({
         domain_url: method === 'domain' ? (opts?.domainUrl ?? domainUrl).trim() : undefined,
         domain_token: method === 'domain' && (opts?.domainToken ?? domainToken).trim() ? (opts?.domainToken ?? domainToken).trim() : undefined,
         auto_install: true,
+        project_id: projectId,
       }, directConnectionId)
       setRemote(res)
       setSelectedMethod(res.method || method)
@@ -237,15 +265,38 @@ export function DirectRemoteControlCard({
     }
   }
 
-  const stopDirect = async () => {
+  const stopDirect = async (clearProjects = false) => {
     setBusy(true)
     setLocalError('')
     try {
-      const res = await directRemoteApi.stop(directConnectionId)
+      const res = clearProjects
+        ? await directRemoteApi.stop(directConnectionId, true)
+        : await directRemoteApi.stop(directConnectionId)
       setRemote(res)
+      if (clearProjects) setManageProjectsOpen(false)
       notifyDirectRemoteChanged()
     } catch (cause) {
       setLocalError(extractErrorMessage(cause, "Couldn't stop Remote Control. Try again."))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const updateProjectAllowance = async (targetProjectId: string, allow: boolean) => {
+    setBusy(true)
+    setLocalError('')
+    try {
+      const res = await directRemoteApi.setProjects(
+        allow ? { add_project_id: targetProjectId } : { remove_project_id: targetProjectId },
+        directConnectionId,
+      )
+      setRemote(res)
+      if (allow && targetProjectId === projectId) {
+        setShowQr(true)
+      }
+      notifyDirectRemoteChanged()
+    } catch (cause) {
+      setLocalError(extractErrorMessage(cause, 'Could not update allowed projects. Try again.'))
     } finally {
       setBusy(false)
     }
@@ -268,8 +319,10 @@ export function DirectRemoteControlCard({
     setLocalError('')
     try {
       if (remote?.status === 'on' || remote?.status === 'starting') {
-        const stopped = await directRemoteApi.stop(directConnectionId)
-        setRemote(stopped)
+        const updated = Array.isArray(remote?.allowed_projects)
+          ? await directRemoteApi.setProjects({ remove_project_id: projectId }, directConnectionId)
+          : await directRemoteApi.stop(directConnectionId)
+        setRemote(updated)
         notifyDirectRemoteChanged()
       }
       await onServerTurnOn?.(viaId)
@@ -299,6 +352,10 @@ export function DirectRemoteControlCard({
   const isDirectOn = directStatus === 'on'
   const isDirectStarting = directStatus === 'starting' || directStatus === 'installing'
   const isDirectRefused = directStatus === 'refused'
+  const allowedProjects = remote?.allowed_projects ?? []
+  const isProjectAllowed = isDirectOn && (!hasAllowedProjectsField || allowedProjects.includes(projectId))
+  const otherAllowedCount = hasAllowedProjectsField ? allowedProjects.filter(id => id !== projectId).length : 0
+  const currentProjectTitle = localProjects.find(p => p.id === projectId)?.title || 'this project'
   const activeDirectMethod: DirectRemoteMethod = isDirectOn && remote ? remote.method : selectedMethod
   const devices = remote?.devices || []
   const macName = machineName || remote?.mac_name || labels.thisComputer
@@ -309,13 +366,13 @@ export function DirectRemoteControlCard({
   const activeServer = connections.find(c => c.id === selectedServerId) || connections[0]
   const activeServerLabel = serverBinding?.host || serverBinding?.name || activeServer?.host || activeServer?.name || 'your server'
 
-  const isCurrentModeOn = isLocalMode ? isDirectOn : isServerOn
-  const isOtherModeOn = isLocalMode ? isServerOn : isDirectOn
+  const isCurrentModeOn = isLocalMode ? isProjectAllowed : isServerOn
+  const isOtherModeOn = isLocalMode ? isServerOn : isProjectAllowed
   const isStarting = isLocalMode ? (isDirectStarting || busy) : serverBusy
-  const anyOn = isDirectOn || isServerOn
+  const anyOn = isProjectAllowed || isServerOn
 
   const reachLink = isLocalMode
-    ? (isDirectOn && remote?.url ? `${remote.url}/projects/${encodeURIComponent(projectId)}` : '')
+    ? (isProjectAllowed && remote?.url ? `${remote.url}/projects/${encodeURIComponent(projectId)}` : '')
     : (serverBinding?.peerServer ? `${serverBinding.peerServer}/projects/${encodeURIComponent(serverBinding.peerProjectId)}` : '')
   const reachHost = isLocalMode ? (remote?.host || hostOf(remote?.url)) : (serverBinding?.host || hostOf(reachLink))
 
@@ -327,6 +384,8 @@ export function DirectRemoteControlCard({
   } else if (isOtherModeOn) {
     statusTitle = isServerOn ? `Online via ${activeServerLabel}` : `Online via ${directMethodLabel(activeDirectMethod, hostOf(remote?.url))}`
     dotClass = 'bg-emerald-500 ring-2 ring-emerald-500/20'
+  } else if (isLocalMode && isDirectOn && !isProjectAllowed && otherAllowedCount > 0) {
+    statusTitle = 'Off for this project'
   } else if (isLocalMode && directStatus === 'installing') {
     statusTitle = 'Installing helper…'
     dotClass = 'bg-amber-500 ring-2 ring-amber-500/20 animate-pulse'
@@ -344,7 +403,7 @@ export function DirectRemoteControlCard({
   let subtitle = isLocalMode
     ? (isSSHMachine
         ? `Runs directly on ${macName}. Opens a QR-only link — works from your phone even when ${labels.thisComputer} is off.`
-        : `No server needed. Opens a QR-only link while ${labels.thisComputer} is awake.`)
+        : `No server needed. Only projects you turn on appear on your phone while ${labels.thisComputer} is awake.`)
     : `Uses your server so this project stays reachable from your phone.`
   if (serverLocked && !isSSHMachine) {
     subtitle = `Team is on — stays connected through your Team server.`
@@ -354,10 +413,16 @@ export function DirectRemoteControlCard({
           ? `Downloading Cloudflare’s free helper on ${hostNoun} once and verifying integrity…`
           : `Opening a private link to ${hostNoun} and waiting for it to be reachable…`)
       : `Connecting to ${activeServerLabel}…`
+  } else if (isLocalMode && isDirectOn && !isProjectAllowed && otherAllowedCount > 0) {
+    subtitle = `Direct link is running for ${otherAllowedCount} other ${otherAllowedCount === 1 ? 'project' : 'projects'}. Turn on to include ${currentProjectTitle} too.`
   }
 
   const handleTurnOnCurrent = () => {
     if (isLocalMode) {
+      if (isDirectOn && hasAllowedProjectsField && !isProjectAllowed) {
+        void updateProjectAllowance(projectId, true)
+        return
+      }
       if (selectedMethod === 'domain' && !remote?.has_domain_token && !domainToken.trim()) {
         setShowOptions(true)
         return
@@ -371,7 +436,7 @@ export function DirectRemoteControlCard({
     }
     const targetId = selectedServerId || connections[0]?.id || ''
     if (!targetId) return
-    if (isDirectOn) {
+    if (isProjectAllowed) {
       void switchToServerFromDirect(targetId)
     } else {
       void onServerTurnOn?.(targetId)
@@ -381,8 +446,12 @@ export function DirectRemoteControlCard({
 
   const handleSwitchToggle = (checked: boolean) => {
     if (!checked) {
-      if (isDirectOn || isDirectStarting) {
-        void stopDirect()
+      if (isProjectAllowed || isDirectStarting) {
+        if (hasAllowedProjectsField && !isDirectStarting) {
+          void updateProjectAllowance(projectId, false)
+        } else {
+          void stopDirect()
+        }
       } else if (isServerOn) {
         void onServerTurnOff?.()
       }
@@ -393,6 +462,9 @@ export function DirectRemoteControlCard({
 
   const switchDisabled = isStarting || (!anyOn && !isLocalMode && !hasServers) || (isLocalMode && isDirectRefused)
   const showPrimaryTurnOn = !anyOn && !isStarting && !showOptions && !(isLocalMode && (directStatus === 'needs_helper' || directStatus === 'error' || isDirectRefused)) && (isLocalMode || hasServers)
+  const primaryTurnOnLabel = isLocalMode && isDirectOn && !isProjectAllowed && otherAllowedCount > 0
+    ? `Include ${currentProjectTitle} on phone`
+    : 'Turn on Remote Control'
 
   return (
     <section aria-label={hostTitle} className={teamCard}>
@@ -465,6 +537,18 @@ export function DirectRemoteControlCard({
               onToggleOptions={() => setShowOptions(v => !v)}
             />
           )}
+          {!isStarting && hasAllowedProjectsField && (isDirectOn || allowedProjects.length > 0) && !isDirectRefused && (
+            <DirectAllowedProjectsSection
+              currentProjectId={projectId}
+              allowedIds={allowedProjects}
+              projects={localProjects}
+              manageOpen={manageProjectsOpen}
+              busy={busy}
+              onToggleManage={() => setManageProjectsOpen(v => !v)}
+              onToggleProject={(id, nextAllowed) => { void updateProjectAllowance(id, nextAllowed) }}
+              onStopAll={() => { void stopDirect(true) }}
+            />
+          )}
           {showOptions && !isDirectRefused && (
             <DirectMethodPicker
               selectedMethod={selectedMethod}
@@ -534,7 +618,7 @@ export function DirectRemoteControlCard({
 
       {showPrimaryTurnOn && (
         <Button type="button" className="h-9 w-full rounded-lg text-xs font-medium" onClick={handleTurnOnCurrent}>
-          Turn on Remote Control
+          {primaryTurnOnLabel}
         </Button>
       )}
 

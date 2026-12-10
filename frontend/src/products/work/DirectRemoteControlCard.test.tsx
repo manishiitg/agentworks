@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DirectRemoteControlCard } from './DirectRemoteControlCard'
 import { DIRECT_REMOTE_CHANGED_EVENT } from './useCrewPanel'
-import { directRemoteApi, getLocalApiBaseUrl, type DirectRemoteStatusResponse } from '../../services/api'
+import { agentApi, directRemoteApi, getLocalApiBaseUrl, type DirectRemoteStatusResponse } from '../../services/api'
 
 vi.mock('../../components/providers/ProvidersOverview', () => ({
   ConnectServerForm: () => <div data-testid="connect-server-form">Connect Server Form</div>,
@@ -96,6 +96,7 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
         domain_url: undefined,
         domain_token: undefined,
         auto_install: true,
+        project_id: 'proj-1',
       }, undefined)
       expect(onServerTurnOn).not.toHaveBeenCalled()
       expect(host.textContent).toContain('Online · MacBook Pro')
@@ -351,6 +352,79 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
       expect(getLocalApiBaseUrl()).toBe('')
     } finally {
       win.__APP_RUNTIME_CONFIG__ = prev
+    }
+  })
+
+  it('scopes Direct Remote Control to selected projects, manages checklist, and stops only removed projects (#6897)', async () => {
+    vi.spyOn(agentApi, 'listOwnSharedProjects').mockResolvedValue({
+      projects: [
+        { id: 'proj-1', title: 'Invoice Helper', workspace_path: 'Crew/invoice-helper', files_path: 'Crew/invoice-helper/_files' },
+        { id: 'proj-2', title: 'Quarterly Taxes', workspace_path: 'Crew/quarterly-taxes', files_path: 'Crew/quarterly-taxes/_files' },
+      ],
+    })
+    vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue({
+      ...baseStatus,
+      status: 'on',
+      url: 'https://amber-cedar-4821.trycloudflare.com',
+      host: 'amber-cedar-4821.trycloudflare.com',
+      allowed_projects: ['proj-2'],
+    })
+    const setProjectsSpy = vi.spyOn(directRemoteApi, 'setProjects').mockImplementation(async input => {
+      if (input.add_project_id === 'proj-1') {
+        return {
+          ...baseStatus,
+          status: 'on',
+          url: 'https://amber-cedar-4821.trycloudflare.com',
+          host: 'amber-cedar-4821.trycloudflare.com',
+          allowed_projects: ['proj-1', 'proj-2'],
+        }
+      }
+      return {
+        ...baseStatus,
+        status: 'on',
+        url: 'https://amber-cedar-4821.trycloudflare.com',
+        host: 'amber-cedar-4821.trycloudflare.com',
+        allowed_projects: ['proj-2'],
+      }
+    })
+    const stopAllSpy = vi.spyOn(directRemoteApi, 'stop').mockResolvedValue({
+      ...baseStatus,
+      status: 'off',
+      allowed_projects: [],
+    })
+
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(
+        <DirectRemoteControlCard projectId="proj-1" onServerConnected={vi.fn()} />,
+      ))
+
+      // Tunnel is running for proj-2 only: proj-1 shows Off for this project and hides QR.
+      expect(host.textContent).toContain('Off for this project')
+      expect(host.textContent).toContain('1 of 2 projects')
+      expect(host.querySelector('[data-testid="mock-phone-qr"]')).toBeNull()
+      const toggle = host.querySelector('[role="switch"]') as HTMLButtonElement
+      expect(toggle.getAttribute('aria-checked')).toBe('false')
+
+      // Include proj-1 without restarting the tunnel.
+      const includeBtn = findButtonByText(host, 'Include Invoice Helper on phone')
+      await act(async () => { includeBtn.click() })
+      expect(setProjectsSpy).toHaveBeenCalledWith({ add_project_id: 'proj-1' }, undefined)
+      expect(host.textContent).toContain('Online · MacBook Pro')
+      expect(host.textContent).toContain('2 of 2 projects')
+      expect(host.querySelector('[data-testid="mock-phone-qr"]')).not.toBeNull()
+
+      // Expand Manage checklist and click Stop all (shown when 2+ projects are enabled).
+      const manageBtn = findButtonByText(host, 'Manage')
+      await act(async () => { manageBtn.click() })
+      expect(host.textContent).toContain('Projects reachable on phone')
+      expect(host.textContent).toContain('This project')
+      const stopAllBtn = findButtonByText(host, 'Stop all')
+      await act(async () => { stopAllBtn.click() })
+      expect(stopAllSpy).toHaveBeenCalledWith(undefined, true)
+    } finally {
+      await act(async () => root.unmount())
     }
   })
 })

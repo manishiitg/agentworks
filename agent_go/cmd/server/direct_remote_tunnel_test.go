@@ -63,6 +63,7 @@ func setupDirectRemoteTestRouter(t *testing.T) (*mux.Router, *directRemoteManage
 	apiRouter.HandleFunc("/direct-remote/status", api.handleDirectRemoteStatus).Methods("GET")
 	apiRouter.HandleFunc("/direct-remote/start", api.handleDirectRemoteStart).Methods("POST")
 	apiRouter.HandleFunc("/direct-remote/stop", api.handleDirectRemoteStop).Methods("POST")
+	apiRouter.HandleFunc("/direct-remote/projects", api.handleDirectRemoteProjects).Methods("PUT", "POST")
 	apiRouter.HandleFunc("/direct-remote/qr", api.handleDirectRemoteQRCreate).Methods("POST")
 	apiRouter.HandleFunc("/direct-remote/qr/{code_id}", api.handleDirectRemoteQRCode).Methods("GET", "DELETE")
 	apiRouter.HandleFunc("/direct-remote/devices", api.handleDirectRemoteRevokeDevice).Methods("DELETE")
@@ -94,6 +95,7 @@ func TestDirectRemoteTunnelSecurityGateAndDeviceRevocation(t *testing.T) {
 	mgr.status = directRemoteStatusOn
 	mgr.method = directRemoteMethodInstant
 	mgr.url = "https://amber-cedar-4821.trycloudflare.com"
+	mgr.allowedProjects["demo"] = struct{}{}
 	mgr.mu.Unlock()
 
 	// 1. Tunnel blocks passwordless POST /api/auth/login.
@@ -1152,5 +1154,163 @@ func TestDirectTunnelGzipStaticAndAPISkipsSSEAndRewritesViteCache(t *testing.T) 
 		if !strings.Contains(logged, want) {
 			t.Fatalf("expected %q in [DIRECT_TUNNEL_PERF] log, got:\n%s", want, logged)
 		}
+	}
+}
+
+func TestDirectRemoteAllowedProjectsScopeAndAutoStop(t *testing.T) {
+	router, mgr, localToken := setupDirectRemoteTestRouter(t)
+	// Add stub project & session endpoints behind the router so we can assert
+	// allowed vs blocked behavior directly on wrapTunnelHandler.
+	router.HandleFunc("/api/crews/{project}/panel", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}).Methods("GET")
+	router.HandleFunc("/api/agent-profiles/work/side-chats", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`[]`))
+	}).Methods("GET")
+	router.HandleFunc("/api/sessions/{session_id}/events", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"events":[]}`))
+	}).Methods("GET")
+
+	mgr.setSessionWorkspaceResolver(func(sessionID string) (string, string, bool) {
+		switch sessionID {
+		case "sess-a":
+			return "Crew/proj-a", "proj-a", true
+		case "sess-b":
+			return "Crew/proj-b", "proj-b", true
+		default:
+			return "", "", false
+		}
+	})
+
+	tunnelHandler := mgr.wrapTunnelHandler(router)
+
+	// Simulate an active tunnel with empty allowlist (default-deny).
+	mgr.mu.Lock()
+	mgr.status = directRemoteStatusOn
+	mgr.method = directRemoteMethodInstant
+	mgr.url = "https://amber-cedar-4821.trycloudflare.com"
+	mgr.autoStart = true
+	mgr.mu.Unlock()
+
+	callTunnel := func(method, target string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, target, nil)
+		req.Header.Set("Authorization", "Bearer "+localToken)
+		rec := httptest.NewRecorder()
+		tunnelHandler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 1. Default-deny when allowed_projects is empty.
+	for _, target := range []string{
+		"/api/crews/proj-a/panel",
+		"/api/agent-profiles/work/side-chats?project_id=proj-a",
+		"/api/sessions/sess-a/events",
+		"/api/crew-dashboards?workspace_path=Crew/proj-a",
+	} {
+		rec := callTunnel(http.MethodGet, target)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "direct_project_not_allowed") {
+			t.Fatalf("empty allowlist must block %s with 403 direct_project_not_allowed, got %d: %s", target, rec.Code, rec.Body.String())
+		}
+	}
+	if reason := mgr.WorkspaceProxyRefusal("Crew/proj-a/product.json"); reason == "" {
+		t.Fatalf("expected WorkspaceProxyRefusal for unallowed project path")
+	}
+	for _, root := range []string{"", "Crew", "Chats/Work/projects", "Workflow/demo", "_users/default/chat_history/s1.json"} {
+		if reason := mgr.WorkspaceProxyRefusal(root); reason == "" {
+			t.Fatalf("expected WorkspaceProxyRefusal for root/non-project path %q", root)
+		}
+	}
+
+	// 2. Tunnel cannot mutate allowed projects itself.
+	req := httptest.NewRequest(http.MethodPut, "/api/direct-remote/projects", strings.NewReader(`{"add_project_id":"proj-a"}`))
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec := httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 mutating direct-remote projects over tunnel, got %d", rec.Code)
+	}
+
+	// 3. Add proj-a and proj-b locally via PUT /api/direct-remote/projects.
+	req = httptest.NewRequest(http.MethodPut, "/api/direct-remote/projects", strings.NewReader(`{"allowed_projects":["proj-a"]}`))
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 setting allowed_projects, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var st directRemoteStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("decode status: %v", err)
+	}
+	if len(st.AllowedProjects) != 1 || st.AllowedProjects[0] != "proj-a" {
+		t.Fatalf("expected allowed_projects=[proj-a], got %+v", st.AllowedProjects)
+	}
+
+	// 4. proj-a is now reachable over the tunnel; proj-b stays 403 everywhere.
+	for _, allowedPath := range []string{
+		"/api/crews/proj-a/panel",
+		"/api/agent-profiles/work/side-chats?project_id=proj-a",
+		"/api/sessions/sess-a/events",
+	} {
+		if got := callTunnel(http.MethodGet, allowedPath); got.Code != http.StatusOK {
+			t.Fatalf("expected 200 for allowed %s, got %d: %s", allowedPath, got.Code, got.Body.String())
+		}
+	}
+	if reason := mgr.WorkspaceProxyRefusal("Crew/proj-a/product.json"); reason != "" {
+		t.Fatalf("expected allowed Crew/proj-a/product.json, got refusal %q", reason)
+	}
+	for _, blockedPath := range []string{
+		"/api/crews/proj-b/panel",
+		"/api/agent-profiles/work/side-chats?project_id=proj-b",
+		"/api/sessions/sess-b/events",
+		"/api/crew-dashboards?workspace_path=Crew/proj-b",
+	} {
+		if got := callTunnel(http.MethodGet, blockedPath); got.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for blocked %s, got %d: %s", blockedPath, got.Code, got.Body.String())
+		}
+	}
+	if reason := mgr.WorkspaceProxyRefusal("Crew/proj-b/product.json"); reason == "" {
+		t.Fatalf("expected WorkspaceProxyRefusal for blocked Crew/proj-b/product.json")
+	}
+
+	// 5. QR minting refuses blocked projects and allows enabled projects.
+	req = httptest.NewRequest(http.MethodPost, "/api/direct-remote/qr", strings.NewReader(`{"return_to":"/projects/proj-b?mobile_tab=needs"}`))
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 minting QR for unallowed project, got %d: %s", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/direct-remote/qr", strings.NewReader(`{"return_to":"/projects/proj-a?mobile_tab=needs"}`))
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 minting QR for allowed project, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 6. Persisted allowlist survives a fresh manager reload.
+	reloaded := newDirectRemoteManager()
+	if !reloaded.AllowsProject("proj-a") || reloaded.AllowsProject("proj-b") {
+		t.Fatalf("reloaded manager did not restore persisted allowed_projects: %+v", reloaded.AllowedProjects())
+	}
+
+	// 7. Removing the last allowed project automatically stops the running tunnel.
+	req = httptest.NewRequest(http.MethodPut, "/api/direct-remote/projects", strings.NewReader(`{"remove_project_id":"proj-a"}`))
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 removing last project, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("decode final status: %v", err)
+	}
+	if st.Status != directRemoteStatusOff || len(st.AllowedProjects) != 0 {
+		t.Fatalf("expected tunnel auto-stopped with 0 allowed projects, got status=%q allowed=%+v", st.Status, st.AllowedProjects)
 	}
 }

@@ -362,6 +362,8 @@ func (api *StreamingAPI) crewSync(ctx context.Context, claims *UserClaims, id st
 				TailscaleAvailable: dr.TailscaleAvailable,
 				DeviceCount:        len(dr.Devices),
 				RefusalReason:      dr.RefusalReason,
+				AllowedProjects:    dr.AllowedProjects,
+				ProjectAllowed:     directRemote.AllowsProject(id),
 			}
 		}
 		return out, nil

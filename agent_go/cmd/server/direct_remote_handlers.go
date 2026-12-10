@@ -71,7 +71,39 @@ func (api *StreamingAPI) handleDirectRemoteStop(w http.ResponseWriter, r *http.R
 	if !directRemoteLocalOnlyGate(w, r) {
 		return
 	}
-	_ = json.NewEncoder(w).Encode(directRemote.Stop())
+	var req directRemoteStopRequest
+	if r.Body != nil {
+		body, err := io.ReadAll(io.LimitReader(r.Body, 4096))
+		if err == nil && len(strings.TrimSpace(string(body))) > 0 {
+			_ = json.Unmarshal(body, &req)
+		}
+	}
+	_ = json.NewEncoder(w).Encode(directRemote.StopWithOptions(req.ClearProjects))
+}
+
+func (api *StreamingAPI) handleDirectRemoteProjects(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if !directRemoteLocalOnlyGate(w, r) {
+		return
+	}
+	var req directRemoteProjectsRequest
+	if r.Body == nil {
+		http.Error(w, `{"error":"Invalid request body"}`, http.StatusBadRequest)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 64*1024))
+	if err != nil || len(strings.TrimSpace(string(body))) == 0 {
+		http.Error(w, `{"error":"Invalid request body"}`, http.StatusBadRequest)
+		return
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		http.Error(w, `{"error":"Invalid request body"}`, http.StatusBadRequest)
+		return
+	}
+	resp, code := directRemote.SetAllowedProjects(req)
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (api *StreamingAPI) handleDirectRemoteQRCreate(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +142,11 @@ func (api *StreamingAPI) handleDirectRemoteQRCreate(w http.ResponseWriter, r *ht
 			return
 		}
 		returnTo = safe
+	}
+	if pid := directTunnelProjectIDFromReturnTo(returnTo); pid != "" && !directRemote.AllowsProject(pid) {
+		log.Printf("[DIRECT_TUNNEL] event=qr_refused project=%s reason=project_not_allowed", pid)
+		http.Error(w, `{"error":"Turn on Remote Control for this project before creating a phone QR code."}`, http.StatusForbidden)
+		return
 	}
 
 	user := GetUserFromContext(r.Context())

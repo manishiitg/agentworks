@@ -100,6 +100,11 @@ func serverOwnedWrite(clean string) bool {
 func (p workspaceProxyPolicy) denies(key, raw string) string {
 	write := p.write && !workspaceProxySourceKeys[key]
 	clean := workspaceProxyCleanPath(raw)
+	if isDirectTunnelContext(p.ctx) {
+		if reason := directRemote.WorkspaceProxyRefusal(clean); reason != "" {
+			return reason
+		}
+	}
 	if write {
 		if reason := publishedWriteRefusal(p.ctx, clean); reason != "" {
 			return reason

@@ -20,7 +20,19 @@ import (
 	"time"
 )
 
+const directTunnelProjectNotAllowedMessage = "This project isn't on Remote Control. Open it on your Mac and turn on Remote Control to reach it here."
+
 type directTunnelContextKey struct{}
+
+// isDirectTunnelContext reports whether ctx came from the local Mac app's
+// dedicated Remote Control tunnel loopback listener.
+func isDirectTunnelContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(directTunnelContextKey{}).(bool)
+	return v
+}
 
 // isDirectTunnelRequest reports whether r arrived through the local Mac app's
 // dedicated Remote Control tunnel loopback listener.
@@ -28,8 +40,127 @@ func isDirectTunnelRequest(r *http.Request) bool {
 	if r == nil {
 		return false
 	}
-	v, _ := r.Context().Value(directTunnelContextKey{}).(bool)
-	return v
+	return isDirectTunnelContext(r.Context())
+}
+
+func writeDirectTunnelProjectForbidden(w http.ResponseWriter, r *http.Request, projectID string) {
+	pathStr := ""
+	if r != nil && r.URL != nil {
+		pathStr = r.URL.Path
+	}
+	log.Printf("[DIRECT_TUNNEL] event=refused path=%s project=%q reason=project_not_allowed", pathStr, projectID)
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"error": directTunnelProjectNotAllowedMessage,
+		"code":  "direct_project_not_allowed",
+	})
+}
+
+func directTunnelProjectIDFromReturnTo(returnTo string) string {
+	clean := strings.TrimSpace(returnTo)
+	if idx := strings.IndexAny(clean, "?#"); idx >= 0 {
+		clean = clean[:idx]
+	}
+	rest, ok := strings.CutPrefix(clean, "/projects/")
+	if !ok || rest == "" {
+		return ""
+	}
+	seg, _, _ := strings.Cut(rest, "/")
+	if decoded, err := url.PathUnescape(seg); err == nil {
+		seg = decoded
+	}
+	return strings.TrimSpace(seg)
+}
+
+func (api *StreamingAPI) directTunnelSessionWorkspacePath(sessionID string) (string, string, bool) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" || api == nil {
+		return "", "", false
+	}
+	if s, ok := api.getActiveSession(sid); ok && s != nil {
+		ws := strings.TrimSpace(s.WorkspacePath)
+		pid, _ := directTunnelProjectIDForWorkspacePath(ws)
+		return ws, pid, true
+	}
+	return "", "", false
+}
+
+// checkDirectTunnelProjectScope enforces the per-project Direct Remote Control
+// allowlist on URL paths, query parameters, and live session routes at the tunnel boundary.
+func (m *directRemoteManager) checkDirectTunnelProjectScope(w http.ResponseWriter, r *http.Request) bool {
+	p := r.URL.Path
+	if !strings.HasPrefix(p, "/api/") {
+		return true
+	}
+	// /api/crews/{project}/...
+	if rest, ok := strings.CutPrefix(p, "/api/crews/"); ok {
+		seg, _, _ := strings.Cut(rest, "/")
+		if decoded, err := url.PathUnescape(seg); err == nil {
+			seg = decoded
+		}
+		if seg != "" && !m.AllowsProject(seg) {
+			writeDirectTunnelProjectForbidden(w, r, seg)
+			return false
+		}
+	}
+	// /api/agent-profiles/{id}/projects/{project_id}/...
+	if rest, ok := strings.CutPrefix(p, "/api/agent-profiles/"); ok {
+		parts := strings.Split(rest, "/")
+		if len(parts) >= 3 && parts[1] == "projects" && parts[2] != "" && parts[2] != "reserve" {
+			pid := parts[2]
+			if decoded, err := url.PathUnescape(pid); err == nil {
+				pid = decoded
+			}
+			if !m.AllowsProject(pid) {
+				writeDirectTunnelProjectForbidden(w, r, pid)
+				return false
+			}
+		}
+	}
+	// /api/sessions/{session_id}/... (skip /api/sessions/active which filters per-session)
+	if rest, ok := strings.CutPrefix(p, "/api/sessions/"); ok {
+		seg, _, _ := strings.Cut(rest, "/")
+		if seg != "" && seg != "active" {
+			m.mu.Lock()
+			resolver := m.sessionWorkspaceResolver
+			m.mu.Unlock()
+			if resolver != nil {
+				if wsPath, pid, known := resolver(seg); known {
+					if pid != "" {
+						if !m.AllowsProject(pid) {
+							writeDirectTunnelProjectForbidden(w, r, pid)
+							return false
+						}
+					} else if wsPath != "" && !m.AllowsWorkspacePath(wsPath) {
+						writeDirectTunnelProjectForbidden(w, r, wsPath)
+						return false
+					}
+				}
+			}
+		}
+	}
+	q := r.URL.Query()
+	for _, key := range []string{"project_id", "crew_id", "mac_project"} {
+		if val := strings.TrimSpace(q.Get(key)); val != "" {
+			if !m.AllowsProject(val) {
+				writeDirectTunnelProjectForbidden(w, r, val)
+				return false
+			}
+		}
+	}
+	for _, key := range []string{"workspace_path", "folder"} {
+		if val := strings.TrimSpace(q.Get(key)); val != "" {
+			if pid, isScoped := directTunnelProjectIDForWorkspacePath(val); isScoped {
+				if pid == "" || !m.AllowsProject(pid) {
+					writeDirectTunnelProjectForbidden(w, r, pid)
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // wrapTunnelHandler wraps the main AgentWorks router on the dedicated
@@ -109,6 +240,11 @@ func (m *directRemoteManager) wrapTunnelHandler(next http.Handler) http.Handler 
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, `{"error":"This route is not available over Remote Control."}`, http.StatusForbidden)
+			return
+		}
+
+		// 5b. Enforce per-project Direct Remote Control allowlist on URL/query/session routes.
+		if !m.checkDirectTunnelProjectScope(w, r) {
 			return
 		}
 

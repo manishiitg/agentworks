@@ -577,7 +577,11 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 	activeSessions := make([]*ActiveSessionInfo, 0, len(allActiveSessions))
 	seenSessionIDs := make(map[string]struct{}, len(allActiveSessions))
 	crewExecByWorkspace := make(map[string]*crewExecutableBinding)
+	directScoped := isDirectTunnelContext(ctx)
 	for _, session := range allActiveSessions {
+		if directScoped && !directRemote.AllowsWorkspacePath(session.WorkspacePath) {
+			continue
+		}
 		// Include session if it belongs to this user (or if UserID is empty for backwards compat)
 		if monitorSessionVisibleTo(ctx, session) {
 			activeSessions = append(activeSessions, api.buildActiveSessionInfoSummaryWithContext(session, retainedTmux, crewExecByWorkspace))
@@ -589,6 +593,9 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 	// tracked workflow can outlive its chat row after restart, so synthesize the
 	// missing metadata here instead of making every UI surface merge three APIs.
 	for _, workflow := range api.listRunningWorkflowExecutions(currentUserID) {
+		if directScoped {
+			continue
+		}
 		if _, exists := seenSessionIDs[workflow.SessionID]; exists {
 			continue
 		}

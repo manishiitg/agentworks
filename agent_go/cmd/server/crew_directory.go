@@ -177,6 +177,9 @@ func (api *StreamingAPI) handleListSharedProjects(w http.ResponseWriter, r *http
 	rows := []sharedProjectSummary{}
 	for _, ownerID := range crewProjectOwnerCandidates(claims.UserID) {
 		for _, row := range listSharedProjectsForOwner(r.Context(), claims, profile, ownerID) {
+			if isDirectTunnelRequest(r) && !directRemote.AllowsProject(row.ID) {
+				continue
+			}
 			rows = append(rows, row)
 		}
 	}
@@ -217,6 +220,9 @@ func (api *StreamingAPI) handleListOwnSharedProjects(w http.ResponseWriter, r *h
 	}
 	rows := []ownProject{}
 	forEachProjectOfOwner(r.Context(), claims, profile, claims.UserID, false, readCrewProjectMetadata, func(root string, project productProjectManifest) {
+		if isDirectTunnelRequest(r) && !directRemote.AllowsProject(project.ID) {
+			return
+		}
 		rows = append(rows, ownProject{ID: project.ID, Title: project.Title, WorkspacePath: root, FilesPath: crewFilesPath(root)})
 	})
 
