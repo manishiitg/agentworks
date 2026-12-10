@@ -13,6 +13,12 @@ import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { accountRelation } from './ProviderAccounts'
 import { ServersOverview } from './ProvidersOverview'
 import AiPlacesTable from './AiPlacesTable'
+import {
+  dismissExtraCredits,
+  ExtraCreditsCard,
+  readDismissedExtraCredits,
+  type ExtraCreditsKind,
+} from './ExtraCreditsPanel'
 import { accountHealthOf, formatResetWhen, refreshAccountHealth, useAccountLimits } from './AccountHealth'
 import AccountManageDrawer, {
   accountAuthLabel,
@@ -62,6 +68,8 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
   const [companySetupServerId, setCompanySetupServerId] = useState('')
   const [updateSession, setUpdateSession] = useState<{ providerName: string; verb: 'Installing' | 'Updating'; session: ProviderSetupSession } | null>(null)
   const [actionError, setActionError] = useState('')
+  const [extraCreditsKind, setExtraCreditsKind] = useState<ExtraCreditsKind | null>(null)
+  const [dismissedExtra, setDismissedExtra] = useState<Record<string, boolean>>(() => readDismissedExtraCredits())
 
   const connections = useConnectedWorkStore(state => state.connections)
   const onThisMac = window.electronAPI?.getDesktopConnection?.() === 'local'
@@ -105,6 +113,10 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
   const providerMap = useMemo(() => new Map(providers.map(provider => [provider.id, provider])), [providers])
   const listedProviderIds = useMemo(() => new Set(saved.map(record => record.provider)), [saved])
   const isAdmin = useMemo(() => accounts.some(record => accountRelation(record) === 'server' && record.can_manage), [accounts])
+  const hasLocalClaudeKey = useMemo(() => accounts.some(record => !record.via_connection && record.provider === 'claude-code' && record.auth_method === 'api_key'), [accounts])
+  const hasLocalCodexKey = useMemo(() => accounts.some(record => !record.via_connection && record.provider === 'codex-cli' && record.auth_method === 'api_key'), [accounts])
+  const hasLocalPiUltra = useMemo(() => accounts.some(record => !record.via_connection && record.provider === 'pi-cli' && record.auth_method === 'cli_login'), [accounts])
+  const piEnabled = useMemo(() => providers.some(provider => provider.id === 'pi-cli'), [providers])
 
   const machine = desktopLabels()
   // Load health/limits from this Mac/server and any connected servers whose company accounts appear here.
@@ -417,6 +429,15 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
         </div>
       )}
 
+      {extraCreditsKind && (
+        <ExtraCreditsCard
+          kind={extraCreditsKind}
+          existingAccounts={accounts}
+          onClose={() => setExtraCreditsKind(null)}
+          onSaved={() => void refresh()}
+        />
+      )}
+
       {/* Filter pills + compact grouped list (or Places table when Places tab is selected) */}
       {!loading && saved.length > 0 && (
         <>
@@ -495,18 +516,34 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                               ? 'limit-reached'
                               : 'ready'
 
+                    const extraOffer: { kind: ExtraCreditsKind; label: string } | null =
+                      onThisMac && !record.via_connection && record.configured !== false
+                        ? record.provider === 'claude-code' && record.auth_method !== 'api_key' && !hasLocalClaudeKey && !dismissedExtra.claude
+                          ? { kind: 'claude', label: '+ Use API credits' }
+                          : record.provider === 'codex-cli' && record.auth_method !== 'api_key' && !hasLocalCodexKey && !dismissedExtra.codex
+                            ? { kind: 'codex', label: '+ Use API credits' }
+                            : record.provider === 'agy-cli' && piEnabled && !hasLocalPiUltra && !dismissedExtra.ultra
+                              ? { kind: 'ultra', label: '+ Use Ultra in Pi' }
+                              : null
+                        : null
+
                     return (
                       <li
                         key={record.id}
                         data-testid={TID.AI_ACCOUNT_ROW}
                         data-id={record.id}
                         data-status={accountStatus}
-                        className={`grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/30 sm:grid-cols-[36px_minmax(0,1fr)_185px_120px_84px] ${record.paused ? 'opacity-60' : ''}`}
+                        className={`grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/30 sm:grid-cols-[36px_minmax(0,1fr)_175px_100px_auto] ${record.paused ? 'opacity-60' : ''}`}
                       >
                         {providerIcon(record.provider, record.accent_color)}
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="truncate text-sm font-semibold">{name}</span>
+                            {record.provider === 'pi-cli' && record.auth_method === 'cli_login' && (
+                              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                                Plan
+                              </span>
+                            )}
                             {cliOutdated && (
                               <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
                                 Update CLI
@@ -517,7 +554,27 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                         </div>
                         <div className="col-start-2 sm:col-start-auto">{renderStatusCell(record, view, provider)}</div>
                         <div className="col-start-2 text-xs text-muted-foreground sm:col-start-auto">{accountWhoLabel(record, onThisMac)}</div>
-                        <div className="col-start-3 row-start-1 text-right sm:col-start-auto sm:row-start-auto">
+                        <div className="col-start-3 row-start-1 flex items-center justify-end gap-1.5 sm:col-start-auto sm:row-start-auto">
+                          {extraOffer && (
+                            <span className="inline-flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => setExtraCreditsKind(extraOffer.kind)}
+                                className="whitespace-nowrap rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/20"
+                              >
+                                {extraOffer.label}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Dismiss ${extraOffer.label}`}
+                                title="Dismiss"
+                                onClick={() => setDismissedExtra(dismissExtraCredits(extraOffer.kind))}
+                                className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </span>
+                          )}
                           <Button size="sm" variant="outline" onClick={() => setDrawer({ id: record.id, tab: 'overview' })}>
                             {canManage ? 'Manage' : 'View'}
                           </Button>
