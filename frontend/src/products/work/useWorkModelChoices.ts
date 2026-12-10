@@ -12,6 +12,61 @@ import { useMacProjectModelSourcesStore } from './useWorkChatModels'
 /** Fallback set of programs whose models come from the selected account itself; servers also advertise `account_models` in `providerManifest[].capabilities` (#6808). */
 export const ACCOUNT_LISTED_PROVIDERS = new Set(['cursor-cli', 'agy-cli'])
 
+interface CachedAccountModels {
+  models: DynamicModelEntry[]
+  error: string
+  selectionDisabled: boolean
+}
+
+const accountModelResponseCache = new Map<string, CachedAccountModels>()
+const accountModelInFlight = new Map<string, Promise<CachedAccountModels>>()
+
+function accountModelClientKey(
+  provider: string,
+  params: { connection_id: string; workspace_path: string; product: string; connection?: string; mac_project?: string },
+): string {
+  return `${params.connection || params.mac_project || 'local'}|${provider}|${params.connection_id}|${params.product}`
+}
+
+export function peekAccountModelsCache(
+  provider: string,
+  params: { connection_id: string; workspace_path: string; product: string; connection?: string; mac_project?: string },
+): CachedAccountModels | undefined {
+  return accountModelResponseCache.get(accountModelClientKey(provider, params))
+}
+
+/** Fetches account-listed models with client-side cache + in-flight deduplication (#6829). */
+export function fetchAccountModelsCached(
+  provider: string,
+  params: { connection_id: string; workspace_path: string; product: string; connection?: string; mac_project?: string },
+): Promise<CachedAccountModels> {
+  const key = accountModelClientKey(provider, params)
+  const existing = accountModelInFlight.get(key)
+  if (existing) return existing
+  const promise = llmConfigService.getProviderModels(provider, false, false, params).then(result => {
+    const entry: CachedAccountModels = {
+      models: result.models || [],
+      error: result.error || '',
+      selectionDisabled: result.selection_disabled === true,
+    }
+    if (entry.models.length > 0 && !entry.selectionDisabled) {
+      accountModelResponseCache.set(key, entry)
+    } else {
+      accountModelResponseCache.delete(key)
+    }
+    return entry
+  }).finally(() => {
+    if (accountModelInFlight.get(key) === promise) accountModelInFlight.delete(key)
+  })
+  accountModelInFlight.set(key, promise)
+  return promise
+}
+
+export function clearAccountModelClientCache(): void {
+  accountModelResponseCache.clear()
+  accountModelInFlight.clear()
+}
+
 /** Reports whether a provider lists runnable models directly from the selected account/CLI. */
 export function isAccountListedProvider(
   provider: string | undefined,
@@ -248,20 +303,34 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
   const [accountModelsLoading, setAccountModelsLoading] = useState(false)
   useEffect(() => {
     let cancelled = false
-    setAccountModels([]); setAccountModelsError(''); setAccountSelectionDisabled(false); setAccountModelsLoading(false)
-    if (fetchModels && accountListedProvider && listedAccountId) {
-      setAccountModelsLoading(true)
-      void llmConfigService.getProviderModels(accountListedProvider, false, false, {
-        connection_id: listedAccountId, workspace_path: connection || macProject ? '' : workspacePath, product: accountProduct, connection, mac_project: macProject,
-      }).then(result => {
-        if (!cancelled) {
-          setAccountModels(result.models || [])
-          setAccountModelsError(result.error || '')
-          setAccountSelectionDisabled(result.selection_disabled === true)
-        }
-      }).catch((cause: unknown) => { if (!cancelled) setAccountModelsError(accountModelLoadError(cause)) })
-        .finally(() => { if (!cancelled) setAccountModelsLoading(false) })
+    if (!fetchModels || !accountListedProvider || !listedAccountId) {
+      setAccountModels([]); setAccountModelsError(''); setAccountSelectionDisabled(false); setAccountModelsLoading(false)
+      return () => { cancelled = true }
     }
+    const params = {
+      connection_id: listedAccountId,
+      workspace_path: connection || macProject ? '' : workspacePath,
+      product: accountProduct,
+      connection,
+      mac_project: macProject,
+    }
+    const cached = peekAccountModelsCache(accountListedProvider, params)
+    if (cached && cached.models.length > 0) {
+      setAccountModels(cached.models)
+      setAccountModelsError(cached.error)
+      setAccountSelectionDisabled(cached.selectionDisabled)
+      setAccountModelsLoading(false)
+    } else {
+      setAccountModels([]); setAccountModelsError(''); setAccountSelectionDisabled(false); setAccountModelsLoading(true)
+    }
+    void fetchAccountModelsCached(accountListedProvider, params).then(result => {
+      if (!cancelled) {
+        setAccountModels(result.models)
+        setAccountModelsError(result.error)
+        setAccountSelectionDisabled(result.selectionDisabled)
+      }
+    }).catch((cause: unknown) => { if (!cancelled) setAccountModelsError(accountModelLoadError(cause)) })
+      .finally(() => { if (!cancelled) setAccountModelsLoading(false) })
     return () => { cancelled = true }
   }, [fetchModels, accountListedProvider, listedAccountId, workspacePath, accountProduct, connection, macProject])
 

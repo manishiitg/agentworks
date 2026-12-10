@@ -151,7 +151,7 @@ export function WorkModelsPanel({
   // A company account from a connected server counts on that server: its limits are shown from there.
   const companyServer = accounts?.find(account => account.id === inUseConnectionId)?.via_connection
   const {
-    workProviderIds, inUseAccount, keyService, accountModels, accountModelsError, accountSelectionDisabled,
+    workProviderIds, inUseAccount, keyService, accountModels, accountModelsError, accountModelsLoading, accountSelectionDisabled,
     defaultForOption, selectedAllowedModels, selectableModels, levelsForModel, effortForModel, effortForPick,
   } = useWorkModelChoices(sources, { selectedOption, selectedConnectionId, inUseConnectionId, workspacePath: effectiveWorkspacePath, accountProduct: effectiveAccountProduct, connection: sshMachine?.id })
   const [keyBrowserOpen, setKeyBrowserOpen] = useState(false)
@@ -316,6 +316,7 @@ export function WorkModelsPanel({
                     models={accountSelectionDisabled ? accountModels : accountModels.filter(model => selectableModels.some(choice => choice.model_id === model.model_id))}
                     selectedModelId={currentModelId}
                     onSelect={selectModel}
+                    loading={accountModelsLoading}
                     selectionDisabled={accountSelectionDisabled}
                     className="mt-3"
                   />

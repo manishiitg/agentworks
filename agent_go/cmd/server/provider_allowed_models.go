@@ -369,35 +369,26 @@ func accountAllowedModelsSummary(in map[string][]string) string {
 // it (live account-listed / dynamic models merged with the code catalog);
 // empty when the server knows none.
 func knownProviderModelIDs(provider string) []string {
-	var ids []string
-	seen := map[string]bool{}
-	add := func(id string) {
-		id = strings.TrimSpace(id)
-		if id == "" || llmtypes.IsRetiredModelID(provider, id) {
-			return
-		}
-		key := strings.ToLower(id)
-		if seen[key] {
-			return
-		}
-		seen[key] = true
-		ids = append(ids, id)
-	}
-	if hasAccountModelLister(provider) {
-		for _, model := range cachedAccountModelsForProvider(provider) {
-			add(model.ModelID)
-		}
-	}
 	if providerModelSelectionMode(provider) == "dynamic" {
+		var ids []string
+		seen := map[string]bool{}
 		if resp := getDynamicModels(provider, true, false); resp != nil {
 			for _, model := range resp.Models {
-				add(model.ModelID)
+				id := strings.TrimSpace(model.ModelID)
+				key := strings.ToLower(id)
+				if key == "" || seen[key] || llmtypes.IsRetiredModelID(provider, id) {
+					continue
+				}
+				seen[key] = true
+				ids = append(ids, id)
 			}
 		}
 		return ids
 	}
-	for _, id := range providerModelIDs(provider) {
-		add(id)
+	models, _ := catalogModelsForProvider(provider)
+	ids := make([]string, 0, len(models))
+	for _, model := range models {
+		ids = append(ids, model.ModelID)
 	}
 	return ids
 }

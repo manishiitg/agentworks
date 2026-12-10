@@ -299,3 +299,11 @@ func TestAccountModelPickerViaServerAndRefusalLogging(t *testing.T) {
 		t.Fatalf("expected remote_refused log, got: %s", logBuf.String())
 	}
 }
+
+// #6829: a persisted disk cache older than 2h (e.g. overnight sleep) must still
+// serve immediately via SWR without blocking on a slow CLI like `agy models`.
+func TestAccountModelPickerServesDayOldDiskCacheImmediately(t *testing.T) {
+	if accountModelsStale < 24*time.Hour {
+		t.Fatalf("accountModelsStale = %v, want >= 24h so overnight caches never block", accountModelsStale)
+	}
+}

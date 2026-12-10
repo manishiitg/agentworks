@@ -17,7 +17,6 @@ import (
 	llm "github.com/manishiitg/multi-llm-provider-go"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/picli"
-	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/utils"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
@@ -498,50 +497,14 @@ func (api *StreamingAPI) handleGetProviderModels(w http.ResponseWriter, r *http.
 		return
 	}
 
-	// Fixed tier / API — merge any cached live CLI models (from the shared
-	// server account) with the code catalog so admin pickers (Allowed models)
-	// see newly released CLI models without a deploy, while retired IDs stay hidden.
-	allMetadata := allProviderModelMetadata()
-	models := make([]dynamicModelEntry, 0)
-	seen := map[string]bool{}
-	source := "metadata_registry"
-	if hasAccountModelLister(provider) {
-		if live := cachedAccountModelsForProvider(provider); len(live) > 0 {
-			for _, m := range live {
-				key := strings.ToLower(strings.TrimSpace(m.ModelID))
-				if key == "" || seen[key] || llmtypes.IsRetiredModelID(provider, m.ModelID) {
-					continue
-				}
-				seen[key] = true
-				models = append(models, m)
-			}
-			source = "cli_account_cached+metadata_registry"
-		}
-	}
-	defaultModel := llm.GetDefaultModel(llm.Provider(provider))
-	for _, m := range allMetadata {
-		if m == nil || m.Provider != provider {
-			continue
-		}
-		id := strings.TrimSpace(m.ModelID)
-		key := strings.ToLower(id)
-		if key == "" || seen[key] || llmtypes.IsRetiredModelID(provider, id) {
-			continue
-		}
-		seen[key] = true
-		models = append(models, dynamicModelEntry{
-			ModelID:       id,
-			ModelName:     m.ModelName,
-			IsDefault:     id == defaultModel,
-			ContextWindow: m.ContextWindow,
-			CostInput:     m.InputCostPer1MTokens,
-			CostOutput:    m.OutputCostPer1MTokens,
-		})
-	}
+	// Fixed tier / API — read cached live CLI models merged with code catalog
+	// from the single shared helper so admin pickers see live models cleanly.
+	models, source := catalogModelsForProvider(provider)
 	if len(models) == 0 {
 		// A local CLI provider whose metadata registry has no rows would
 		// otherwise offer an empty Models list; fall back to the models the
 		// CLI itself runs (capability list, then tier defaults).
+		defaultModel := llm.GetDefaultModel(llm.Provider(provider))
 		for _, id := range fallbackProviderModelIDs(provider) {
 			models = append(models, dynamicModelEntry{ModelID: id, ModelName: id, IsDefault: id == defaultModel})
 		}
@@ -806,23 +769,6 @@ func inferCursorModelGroup(modelID, _ string) string {
 	default:
 		return "Other"
 	}
-}
-
-func cursorFallbackModels() []dynamicModelEntry {
-	allMetadata := utils.GetAllModelMetadata()
-	models := make([]dynamicModelEntry, 0)
-	for _, m := range allMetadata {
-		if m == nil || m.Provider != "cursor-cli" {
-			continue
-		}
-		models = append(models, dynamicModelEntry{
-			ModelID:   m.ModelID,
-			ModelName: m.ModelName,
-			Group:     "Default",
-			IsDefault: m.ModelID == "cursor-cli",
-		})
-	}
-	return models
 }
 
 func fetchPiCLIModels(full bool) *dynamicModelsResponse {

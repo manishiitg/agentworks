@@ -464,21 +464,13 @@ func discoveryCandidateKind(provider string) string {
 
 func discoveryModelOptions(provider string) []string {
 	switch provider {
-	case "codex-cli":
-		if ids := cliDiscoveryModelIDs("codex-cli", "codex-cli"); len(ids) > 0 {
-			return ids
-		}
-		return []string{"codex-cli", "high", "medium", "low"}
-	case "cursor-cli":
-		return cliDiscoveryModelIDs("cursor-cli", "")
 	case "pi-cli":
 		return piCuratedModelIDs()
-	case "muse-cli":
-		return cliDiscoveryModelIDs("muse-cli", llmproviders.DefaultMuseCLIModel)
-	case "agy-cli":
-		return cliDiscoveryModelIDs("agy-cli", "")
 	case "claude-code":
-		options := append([]string{}, claudeCodeCapabilityModels()...)
+		options := cliDiscoveryModelIDs("claude-code", "")
+		if len(options) == 0 {
+			options = append([]string{}, claudeCodeCapabilityModels()...)
+		}
 		for _, alias := range []string{"high", "medium", "low"} {
 			if !stringSliceContains(options, alias) {
 				options = append(options, alias)
@@ -486,6 +478,21 @@ func discoveryModelOptions(provider string) []string {
 		}
 		return options
 	default:
+		if !hasAccountModelLister(provider) {
+			return nil
+		}
+		defaultModel := ""
+		if provider == "muse-cli" {
+			defaultModel = llmproviders.DefaultMuseCLIModel
+		} else if provider == "codex-cli" {
+			defaultModel = "codex-cli"
+		}
+		if ids := cliDiscoveryModelIDs(provider, defaultModel); len(ids) > 0 {
+			return ids
+		}
+		if provider == "codex-cli" {
+			return []string{"codex-cli", "high", "medium", "low"}
+		}
 		return nil
 	}
 }
