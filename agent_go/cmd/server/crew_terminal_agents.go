@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -40,7 +41,9 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 	if !ok {
 		return
 	}
+	probeNow := time.Now()
 	out := []crewOwnTerminalAgent{}
+	staleByIndex := []bool{}
 	for _, a := range t.Agents {
 		if a.OwnerID != claims.UserID || a.Kind != "terminal" {
 			continue
@@ -65,38 +68,69 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 		if named.Attachment != nil && named.Attachment.ClientApp == "desktop" {
 			app = "desktop"
 		}
+		// Pre-check menu staleness (>3h without a turn, #6242): stale offline rows are
+		// always shown Offline below, so probing their Mac for 3s only discards the result (#6902).
+		_, isStale := crewOwnTerminalMenuStale(named, "Offline", probeNow)
 		out = append(out, crewOwnTerminalAgent{InTeam: t.On && a.InTeam, ID: a.ID, Name: firstNonEmptyTrimmed(named.Label, named.Name), Provider: provider, ProviderName: providerName, App: app, Address: "agent:" + named.Name, Online: online, Presence: presence})
+		staleByIndex = append(staleByIndex, !online && isStale)
 	}
-	// One short deadline for every row together, not N sequential Mac waits.
-	// A missing stream alone does not prove a process closed; timeouts stay Offline.
-	statusCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
-	defer cancel()
-	var checks sync.WaitGroup
-	for i := range out {
-		if out[i].Online {
-			continue
-		}
-		a := t.Agents[out[i].ID]
-		checks.Add(1)
-		go func(i int, a crewTeamRegisteredAgent) {
-			defer checks.Done()
-			payload, _ := json.Marshal(map[string]string{"provider": a.Terminal.Provider, "session": a.ChatKey, "attachment": a.Terminal.AttachmentID, "agent": a.Terminal.NamedAgentID})
-			result := api.readCrewTerminalMac(statusCtx, t.ProjectID, a, crewChatCall{Operation: "native_terminal_status", Args: payload})
-			var state struct {
-				Online bool `json:"online"`
-				Closed bool `json:"terminal_closed"`
-			}
-			if result.Status == 200 && json.Unmarshal(result.Body, &state) == nil {
-				out[i].Online = state.Online
-				if state.Online {
-					out[i].Presence = "online"
-				} else if state.Closed {
-					out[i].Presence = "Terminal closed"
+	// One short deadline for every non-stale offline row together, not N sequential Mac waits.
+	// Skip Mac probes completely when the owner's Mac has no live relay socket or is in per-person
+	// backoff (#6375/#6902); timeouts feed back into the shared per-person backoff.
+	probeStart := time.Now()
+	localMode := IsLocalMode()
+	hasSocket := localMode || crewMacOwnerHasSocket(claims.UserID)
+	backedOff := !localMode && crewMacTabsBackedOff(claims.UserID, probeNow)
+	toProbe, skippedStale, skippedOffline, skippedBackoff := planCrewTerminalMacProbes(out, staleByIndex, localMode, hasSocket, backedOff)
+	var probeTimeouts atomic.Int32
+	if len(toProbe) > 0 {
+		statusCtx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+		var checks sync.WaitGroup
+		for _, i := range toProbe {
+			a := t.Agents[out[i].ID]
+			checks.Add(1)
+			go func(i int, a crewTeamRegisteredAgent) {
+				defer checks.Done()
+				payload, _ := json.Marshal(map[string]string{"provider": a.Terminal.Provider, "session": a.ChatKey, "attachment": a.Terminal.AttachmentID, "agent": a.Terminal.NamedAgentID})
+				result := api.readCrewTerminalMac(statusCtx, t.ProjectID, a, crewChatCall{Operation: "native_terminal_status", Args: payload})
+				if result.Status == 503 && statusCtx.Err() != nil {
+					probeTimeouts.Add(1)
+					return
 				}
+				var state struct {
+					Online bool `json:"online"`
+					Closed bool `json:"terminal_closed"`
+				}
+				if result.Status == 200 && json.Unmarshal(result.Body, &state) == nil {
+					out[i].Online = state.Online
+					if state.Online {
+						out[i].Presence = "online"
+					} else if state.Closed {
+						out[i].Presence = "Terminal closed"
+					}
+				}
+			}(i, a)
+		}
+		checks.Wait()
+		if !localMode {
+			if probeTimeouts.Load() > 0 {
+				noteCrewMacTabsFailure(claims.UserID, t.ProjectID, "terminal_status_timeout")
+			} else {
+				clearCrewMacTabsBackoff(claims.UserID, t.ProjectID)
 			}
-		}(i, a)
+		}
 	}
-	checks.Wait()
+	probeMS := time.Since(probeStart).Milliseconds()
+	timeouts := int(probeTimeouts.Load())
+	if probeMS >= 500 || timeouts > 0 {
+		log.Printf("[TERMINAL_AGENTS] event=probe_summary project=%s total=%d probed=%d skipped_stale=%d skipped_backoff=%d skipped_offline=%d timeouts=%d ms=%d",
+			t.ProjectID, len(out), len(toProbe), skippedStale, skippedBackoff, skippedOffline, timeouts, probeMS)
+	} else if len(out) > 0 {
+		logOnChange("terminal_probe|"+t.ProjectID+"|"+claims.UserID,
+			"[TERMINAL_AGENTS] event=probe_summary project=%s total=%d probed=%d skipped_stale=%d skipped_backoff=%d skipped_offline=%d timeouts=%d ms=0",
+			t.ProjectID, len(out), len(toProbe), skippedStale, skippedBackoff, skippedOffline, timeouts)
+	}
 	// Re-read after metadata I/O; leaving or revoking membership cannot leave rows.
 	current, err := terminalCrewAdmission(t.ProjectID, claims.UserID)
 	if err != nil {
@@ -147,6 +181,41 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 }
 
 const crewOwnTerminalMenuStaleAfter = 3 * time.Hour
+
+func crewMacOwnerHasSocket(owner string) bool {
+	crewMacSockets.Lock()
+	defer crewMacSockets.Unlock()
+	for _, s := range crewMacSockets.byDevice {
+		if s.owner == owner {
+			return true
+		}
+	}
+	return false
+}
+
+// planCrewTerminalMacProbes decides which offline terminal rows should be probed on the owner's Mac (#6902).
+// Online rows, stale (>3h) rows, and rows whose owner has no Mac relay socket or is in per-person backoff are skipped.
+func planCrewTerminalMacProbes(out []crewOwnTerminalAgent, stale []bool, localMode, hasSocket, backedOff bool) (toProbe []int, skippedStale, skippedOffline, skippedBackoff int) {
+	for i := range out {
+		if out[i].Online {
+			continue
+		}
+		if i < len(stale) && stale[i] {
+			skippedStale++
+			continue
+		}
+		if !localMode && !hasSocket {
+			skippedOffline++
+			continue
+		}
+		if !localMode && backedOff {
+			skippedBackoff++
+			continue
+		}
+		toProbe = append(toProbe, i)
+	}
+	return toProbe, skippedStale, skippedOffline, skippedBackoff
+}
 
 // crewOwnTerminalMenuStale applies the owner's left-menu rule (#6242): a Claude Code or Codex chat with no turn in the
 // last 3 hours (owner, 9 Dec; was 24 hours) is listed Offline, because its host program (a desktop app left open) keeps the attachment alive. The
