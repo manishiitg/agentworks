@@ -74,6 +74,7 @@ beforeEach(() => {
     showMicrophone: true,
     voiceShortcutTipDismissed: false,
     voiceHoldSpaceEmpty: false,
+    voiceAutoSendPhone: true,
   })
   useCapabilitiesStore.setState({
     capabilities: { voice: notInstalled } as never,
@@ -205,4 +206,135 @@ it('supports Hold ⌥ push-to-talk (auto-dismissing tip), Esc cancel without ins
     vi.advanceTimersByTime(300)
   })
   expect(fixture.start).toHaveBeenCalledTimes(1)
+})
+
+function stubCompactTouch(matches: boolean) {
+  vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({
+    matches,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })))
+}
+
+it('shows thumb-friendly Cancel and Send/Done buttons on touch devices and switches label with voiceAutoSendPhone', async () => {
+  stubCompactTouch(true)
+  useCapabilitiesStore.setState({ capabilities: { voice: readyStatus } as never })
+  fixture.dictationState = 'listening'
+  fixture.transcript = 'check the pull request'
+  const onText = vi.fn()
+
+  await act(async () => {
+    root.render(<MicButton profileId="work" onText={onText} bannerHost={bannerHost} />)
+  })
+
+  const micBtn = host.querySelector<HTMLButtonElement>('[data-testid="chat-input-mic-button"]')!
+  expect(micBtn.className).toContain('h-9 w-9')
+
+  const cancelBtn = bannerHost.querySelector<HTMLButtonElement>('[data-testid="voice-cancel-button"]')!
+  const finishBtn = bannerHost.querySelector<HTMLButtonElement>('[data-testid="voice-finish-button"]')!
+  expect(cancelBtn.textContent).toContain('Cancel')
+  expect(finishBtn.textContent).toContain('Send')
+
+  // Clicking Cancel discards without calling onText.
+  await act(async () => cancelBtn.click())
+  expect(fixture.cancel).toHaveBeenCalledTimes(1)
+  expect(onText).not.toHaveBeenCalled()
+
+  // Turning off phone auto-send changes the primary button from Send to Done.
+  useChatDisplayStore.setState({ voiceAutoSendPhone: false })
+  await act(async () => {
+    root.render(<MicButton profileId="work" onText={onText} bannerHost={bannerHost} />)
+  })
+  const doneBtn = bannerHost.querySelector<HTMLButtonElement>('[data-testid="voice-finish-button"]')!
+  expect(doneBtn.textContent).toContain('Done')
+
+  await act(async () => doneBtn.click())
+  expect(fixture.stop).toHaveBeenCalledTimes(1)
+  expect(onText).toHaveBeenCalledWith('spoken text', false)
+})
+
+it('supports WhatsApp-style touch hold-to-talk, slide-left to cancel, and Lock to hands-free', async () => {
+  vi.useFakeTimers()
+  stubCompactTouch(true)
+  useCapabilitiesStore.setState({ capabilities: { voice: readyStatus } as never })
+  const onText = vi.fn()
+
+  const rerender = async () => {
+    await act(async () => {
+      root.render(<MicButton profileId="work" onText={onText} bannerHost={bannerHost} />)
+    })
+  }
+  await rerender()
+
+  const micBtn = host.querySelector<HTMLButtonElement>('[data-testid="chat-input-mic-button"]')!
+
+  // Press and hold > 250ms starts hold-touch recording.
+  await act(async () => {
+    micBtn.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, pointerType: 'touch', clientX: 200, clientY: 500, bubbles: true }))
+    vi.advanceTimersByTime(260)
+  })
+  expect(fixture.start).toHaveBeenCalledTimes(1)
+
+  fixture.dictationState = 'listening'
+  await rerender()
+  expect(bannerHost.textContent).toContain('Slide left to cancel')
+
+  // Slide left >= 72px switches hint to Release to cancel; releasing cancels without sending.
+  await act(async () => {
+    micBtn.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, pointerType: 'touch', clientX: 110, clientY: 500, bubbles: true }))
+  })
+  expect(bannerHost.textContent).toContain('Release to cancel')
+
+  await act(async () => {
+    micBtn.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, pointerType: 'touch', clientX: 110, clientY: 500, bubbles: true }))
+  })
+  expect(fixture.cancel).toHaveBeenCalledTimes(1)
+  expect(onText).not.toHaveBeenCalled()
+
+  // Second hold: release without sliding finishes and delivers transcript.
+  fixture.dictationState = 'idle'
+  fixture.start.mockClear()
+  fixture.stop.mockClear()
+  await rerender()
+
+  await act(async () => {
+    micBtn.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 2, pointerType: 'touch', clientX: 200, clientY: 500, bubbles: true }))
+    vi.advanceTimersByTime(260)
+  })
+  expect(fixture.start).toHaveBeenCalledTimes(1)
+
+  fixture.dictationState = 'listening'
+  await rerender()
+
+  await act(async () => {
+    micBtn.dispatchEvent(new PointerEvent('pointerup', { pointerId: 2, pointerType: 'touch', clientX: 200, clientY: 500, bubbles: true }))
+  })
+  expect(fixture.stop).toHaveBeenCalledTimes(1)
+  expect(onText).toHaveBeenCalledWith('spoken text', false)
+
+  // Third hold: sliding up locks into hands-free mode with Cancel/Send buttons.
+  fixture.dictationState = 'idle'
+  fixture.start.mockClear()
+  fixture.stop.mockClear()
+  await rerender()
+
+  await act(async () => {
+    micBtn.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 3, pointerType: 'touch', clientX: 200, clientY: 500, bubbles: true }))
+    vi.advanceTimersByTime(260)
+  })
+  fixture.dictationState = 'listening'
+  await rerender()
+
+  await act(async () => {
+    micBtn.dispatchEvent(new PointerEvent('pointermove', { pointerId: 3, pointerType: 'touch', clientX: 200, clientY: 430, bubbles: true }))
+    micBtn.dispatchEvent(new PointerEvent('pointerup', { pointerId: 3, pointerType: 'touch', clientX: 200, clientY: 430, bubbles: true }))
+  })
+  expect(fixture.stop).not.toHaveBeenCalled()
+  expect(bannerHost.querySelector('[data-testid="voice-cancel-button"]')).not.toBeNull()
+  expect(bannerHost.querySelector('[data-testid="voice-finish-button"]')).not.toBeNull()
 })

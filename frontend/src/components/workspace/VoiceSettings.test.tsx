@@ -64,6 +64,7 @@ beforeEach(() => {
     voiceLanguage: 'auto',
     voiceTranscriptMode: 'clean',
     voiceHoldSpaceEmpty: false,
+    voiceAutoSendPhone: true,
   })
   useCapabilitiesStore.setState({
     capabilities: { voice: cohereReadyStatus } as never,
@@ -118,6 +119,12 @@ it('syncs the microphone toggle with useChatDisplayStore and persists language/c
   expect(holdSpaceSwitch.getAttribute('aria-checked')).toBe('false')
   await act(async () => holdSpaceSwitch.click())
   expect(useChatDisplayStore.getState().voiceHoldSpaceEmpty).toBe(true)
+
+  const autoSendPhoneSwitch = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Send automatically on phone"]')!
+  expect(autoSendPhoneSwitch.getAttribute('aria-checked')).toBe('true')
+  await act(async () => autoSendPhoneSwitch.click())
+  expect(useChatDisplayStore.getState().voiceAutoSendPhone).toBe(false)
+  expect(host.textContent).toContain('Cancel & Done buttons')
 
   const wsUrl = buildVoiceStreamUrl()
   expect(wsUrl).toBe('ws://127.0.0.1:18743/api/voice/stream?language=fr&mode=verbatim&token=tok-123')

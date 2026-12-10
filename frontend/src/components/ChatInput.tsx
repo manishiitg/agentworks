@@ -795,9 +795,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (text.trim()) {
       dictatedDraftRef.current = true
     }
-    // On a phone the spoken message is sent straight away (owner, 3 Nov), together with anything already typed; the
-    // desktop keeps it in the box to edit.
-    if (window.matchMedia('(max-width: 767px), (pointer: coarse)').matches && text.trim()) {
+    // On a phone, auto-send spoken messages when enabled in Settings → Voice (on by default);
+    // otherwise keep the transcript in the box so the user can review and edit before sending.
+    const autoSendPhone = useChatDisplayStore.getState().voiceAutoSendPhone
+    if (autoSendPhone && window.matchMedia('(max-width: 767px), (pointer: coarse)').matches && text.trim()) {
       markNextSubmissionVoice()
       const submitTabId = activeTabId
       if (voiceSubmitTimeoutRef.current !== null) window.clearTimeout(voiceSubmitTimeoutRef.current)
