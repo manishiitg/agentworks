@@ -5,6 +5,7 @@ import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { formatRelativeSeconds } from '../../utils/relativeTime'
 import { dismissProjectTask, projectTaskAnswer, projectTaskMessage, projectTaskTick, ProjectTasksItem } from './ProjectTasksRow'
 import { TID } from '../../testids'
+import { HeldDraft, HeldDraftCardButtons, isHeldDraft } from './HeldDraft'
 
 // Autopilot board (approved mockup, 9 Dec, Linear-style): the page opens on the
 // board. One filter row (all, needs you, stuck, look old, goals, counts), then
@@ -83,7 +84,9 @@ function Card({ task, selected, onOpen, onAgent, projectId }: { task: ProjectTas
       {task.quiet_days ? <span className="shrink-0 rounded border border-border px-1" title="No update for a week or more">{task.quiet_days}d quiet</span> : null}
       <span className="ml-auto shrink-0" title="Last update">{formatRelativeSeconds(task.at)}</span>
     </div>
-    {task.needs_you && onAgent ? <div className="mt-2 flex flex-wrap items-center gap-1">
+    {isHeldDraft(task) && task.draft ? <p className="mt-1.5 line-clamp-3 whitespace-pre-line rounded-r-md border-l-2 border-border bg-muted/60 px-2 py-1 text-[11.5px] text-foreground">{task.draft}</p> : null}
+    {isHeldDraft(task) ? <div className="mt-2 flex flex-wrap items-center gap-1"><HeldDraftCardButtons projectId={projectId} task={task} styles={{ btn, primary }} onOpen={onOpen}/></div>
+    : task.needs_you && onAgent ? <div className="mt-2 flex flex-wrap items-center gap-1">
       {task.yours && <button type="button" onClick={stop(() => onAgent(projectTaskMessage('done', task)))} className={primary}>Done</button>}
       {task.proposed && !task.held && <button type="button" onClick={stop(() => onAgent(projectTaskMessage('approve', task)))} className={primary}>Approve</button>}
       {task.choices?.slice(0, 2).map((choice, i) => <button key={choice} type="button" onClick={stop(() => onAgent(projectTaskAnswer(task, choice)))} className={i === 0 && !task.yours && !task.proposed ? primary : btn}>{choice}</button>)}
@@ -219,8 +222,9 @@ function TaskPeekBody({ row, projectId, task, onAgent }: { row: CrewPanelRow; pr
         {task.needs_you && <div className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3.5 py-3">
           <p className="text-[10.5px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">Needs you</p>
           <p className="mt-0.5 text-[13.5px] leading-relaxed text-foreground">{task.needs_you}</p>
-          {task.draft ? <p className="mt-2.5 whitespace-pre-line rounded-r-md border-l-2 border-border bg-muted/60 px-2.5 py-1.5 text-[12.5px] text-foreground">{task.draft}</p> : null}
-          {onAgent && <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          {isHeldDraft(task) ? <HeldDraft projectId={projectId} task={task} styles={{ btn, primary, text: 'mt-2.5 whitespace-pre-line rounded-r-md border-l-2 border-border bg-muted/60 px-2.5 py-1.5 text-[12.5px] text-foreground' }} buttonsClass="mt-2.5 flex flex-wrap items-center gap-1.5"/>
+            : task.draft ? <p className="mt-2.5 whitespace-pre-line rounded-r-md border-l-2 border-border bg-muted/60 px-2.5 py-1.5 text-[12.5px] text-foreground">{task.draft}</p> : null}
+          {onAgent && !isHeldDraft(task) && <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
             {task.yours && <button type="button" onClick={() => onAgent(projectTaskMessage('done', task))} className={primary}>Done</button>}
             {task.proposed && !task.held && <button type="button" onClick={() => onAgent(projectTaskMessage('approve', task))} className={primary}>Approve → {task.proposed}</button>}
             {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent(projectTaskAnswer(task, choice))} className={i === 0 && !task.yours && !task.proposed ? primary : btn}>{choice}</button>)}
