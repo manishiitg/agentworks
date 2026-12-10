@@ -1,0 +1,105 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+// Protects GET /api/ai-places state/method decisions across Mac, online server, and SSH machine (#6842).
+func TestAIPlacesEvaluateAndUseMine(t *testing.T) {
+	yes := true
+	no := false
+
+	localCaps := map[string]aiPlaceLocalCapability{
+		"claude-code": {hasCLILogin: true},
+		"codex-cli":   {hasCLILogin: true},
+		"cursor-cli":  {hasAPIKey: true, keyAccount: "key-cursor-1"},
+	}
+
+	// Online server: company Claude (allows personal -> sign_in), missing Codex (-> move),
+	// missing Cursor (-> copy), locked Muse (-> not_allowed), expired Pi (-> expired + sign_in).
+	onlineViews := []providerAccountView{
+		{ProviderConnection: ProviderConnection{ID: "global:claude-code", Provider: "claude-code", PersonalAccountsAllowed: &yes}, Relation: "server", Usable: true, Configured: &yes},
+		{ProviderConnection: ProviderConnection{ID: "global:muse-cli", Provider: "muse-cli", PersonalAccountsAllowed: &no}, Relation: "server", Usable: false, Configured: &no},
+		{ProviderConnection: ProviderConnection{ID: "own-pi-1", Provider: "pi-cli"}, Relation: "own", Usable: true, Configured: &yes, Health: "sign_in_needed"},
+	}
+
+	claude := evaluateAIPlaceTool(context.Background(), "srv-1", "online", "Company", "claude-code", onlineViews, nil, localCaps, false)
+	if claude.State != "company" || claude.Method != "sign_in" {
+		t.Fatalf("online claude = %+v, want state=company method=sign_in", claude)
+	}
+	codex := evaluateAIPlaceTool(context.Background(), "srv-1", "online", "Company", "codex-cli", onlineViews, nil, localCaps, false)
+	if codex.State != "missing" || codex.Method != "move" {
+		t.Fatalf("online codex = %+v, want state=missing method=move", codex)
+	}
+	cursor := evaluateAIPlaceTool(context.Background(), "srv-1", "online", "Company", "cursor-cli", onlineViews, nil, localCaps, false)
+	if cursor.State != "missing" || cursor.Method != "copy" {
+		t.Fatalf("online cursor = %+v, want state=missing method=copy", cursor)
+	}
+	muse := evaluateAIPlaceTool(context.Background(), "srv-1", "online", "Company", "muse-cli", onlineViews, nil, localCaps, false)
+	if muse.State != "not_allowed" || muse.Method != "" {
+		t.Fatalf("online locked muse = %+v, want state=not_allowed method=''", muse)
+	}
+	pi := evaluateAIPlaceTool(context.Background(), "srv-1", "online", "Company", "pi-cli", onlineViews, nil, localCaps, false)
+	if pi.State != "expired" || pi.Method != "sign_in" || pi.AccountID != "own-pi-1" {
+		t.Fatalf("online expired pi = %+v, want state=expired method=sign_in account=own-pi-1", pi)
+	}
+
+	// SSH machine: Codex stays sign_in (never duplicated from Mac), machine's own global login counts as "yours",
+	// synced company account counts as "company", and not-installed runtime returns "not_installed".
+	machineViews := []providerAccountView{
+		{ProviderConnection: ProviderConnection{ID: "global:claude-code", Provider: "claude-code"}, Relation: "server", Usable: true, Configured: &yes},
+		{ProviderConnection: ProviderConnection{ID: "sync-cursor", Provider: "cursor-cli", ViaConnection: "srv-1"}, Relation: "own", Usable: true, Configured: &yes},
+	}
+	manifest := map[string]remoteProviderManifestInfo{
+		"agy-cli": {runtimeAvailable: &no},
+	}
+	mClaude := evaluateAIPlaceTool(context.Background(), "box-1", "machine", "linux-box", "claude-code", machineViews, manifest, localCaps, false)
+	if mClaude.State != "yours" || mClaude.AccountID != "global:claude-code" {
+		t.Fatalf("machine claude = %+v, want state=yours", mClaude)
+	}
+	mCodex := evaluateAIPlaceTool(context.Background(), "box-1", "machine", "linux-box", "codex-cli", machineViews, manifest, localCaps, false)
+	if mCodex.State != "missing" || mCodex.Method != "sign_in" {
+		t.Fatalf("machine codex = %+v, want state=missing method=sign_in", mCodex)
+	}
+	mCursor := evaluateAIPlaceTool(context.Background(), "box-1", "machine", "linux-box", "cursor-cli", machineViews, manifest, localCaps, false)
+	if mCursor.State != "company" || mCursor.Method != "copy" {
+		t.Fatalf("machine synced cursor = %+v, want state=company method=copy", mCursor)
+	}
+	mAgy := evaluateAIPlaceTool(context.Background(), "box-1", "machine", "linux-box", "agy-cli", machineViews, manifest, localCaps, false)
+	if mAgy.State != "not_installed" || mAgy.Method != "" {
+		t.Fatalf("machine uninstalled agy = %+v, want state=not_installed method=''", mAgy)
+	}
+
+	// HTTP handler: unknown place returns 404; missing params on use-mine returns 400; valid GET returns 200.
+	env := newProviderAccountsEnv(t, "")
+	aliceCtx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "alice"})
+
+	req404 := httptest.NewRequest(http.MethodGet, "/api/ai-places?place=nonexistent", nil).WithContext(aliceCtx)
+	w404 := httptest.NewRecorder()
+	env.api.handleAIPlaces(w404, req404)
+	if w404.Code != http.StatusNotFound {
+		t.Fatalf("unknown place GET /api/ai-places: got %d, want 404", w404.Code)
+	}
+
+	reqBad := httptest.NewRequest(http.MethodPost, "/api/ai-places/use-mine", nil).WithContext(aliceCtx)
+	wBad := httptest.NewRecorder()
+	env.api.handleAIPlaceUseMine(wBad, reqBad)
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("empty POST /api/ai-places/use-mine: got %d, want 400", wBad.Code)
+	}
+
+	reqOK := httptest.NewRequest(http.MethodGet, "/api/ai-places", nil).WithContext(aliceCtx)
+	wOK := httptest.NewRecorder()
+	env.api.handleAIPlaces(wOK, reqOK)
+	if wOK.Code != http.StatusOK {
+		t.Fatalf("GET /api/ai-places: got %d %s", wOK.Code, wOK.Body.String())
+	}
+	var resp aiPlacesResponse
+	if err := json.Unmarshal(wOK.Body.Bytes(), &resp); err != nil || len(resp.Places) != 1 || !resp.Places[0].Reachable {
+		t.Fatalf("unexpected GET /api/ai-places response: %s (err=%v)", wOK.Body.String(), err)
+	}
+}

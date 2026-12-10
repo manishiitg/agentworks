@@ -307,6 +307,8 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/provider-connections/{connectionID}/server-login", api.handleServerLogin).Methods("GET", "POST")
 	apiRouter.HandleFunc("/provider-connections/{connectionID}/move-to-server", api.handleMoveLoginToServer).Methods("POST")
 	apiRouter.HandleFunc("/provider-connections/{connectionID}/promote-to-company", api.handlePromoteServerLoginToCompany).Methods("POST")
+	apiRouter.HandleFunc("/ai-places", api.handleAIPlaces).Methods("GET", "OPTIONS")
+	apiRouter.HandleFunc("/ai-places/use-mine", api.handleAIPlaceUseMine).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/server-login/move-in", api.handleServerLoginMoveIn).Methods("POST")
 	apiRouter.HandleFunc("/provider-accounts/product-defaults", api.handleProductDefaults).Methods("GET", "PUT", "OPTIONS")
 	apiRouter.HandleFunc("/provider-accounts/costs", api.handleProviderAccountCosts).Methods("GET", "OPTIONS")

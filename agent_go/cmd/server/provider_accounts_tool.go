@@ -35,8 +35,9 @@ func providerAccountsToolDefinition(add func(string, string, bool, bool, map[str
 		"set_limits (admin only): set daily and/or weekly token limits or max_effort on a company account (global:<provider>) as the account default, a per-model cap (model), or a per-person override (user_id/email); omit account_id with user_id/email for a person's overall cap. 0 = unlimited/default, -1 = unlimited override for a person; max_effort caps reasoning effort (minimal/low/medium/high/xhigh/max, or \"\" to clear). "+
 		"usage (admin/reviewer): read per-person daily/weekly token usage, effective limits, and allowed models on company accounts (optionally filtered by account_id, user_id/email). "+
 		"set_key: save or replace the API key or setup token on a company account (global:<provider>, admin only) or on one of your own API-key accounts (owner only). Pass key directly or secret_name from your Vault (resolved without exposing the value). "+
+		"use_mine: bring your own account for a provider (claude-code, codex-cli, cursor-cli, pi-cli, muse-cli, agy-cli) to a place (mac, or a connected server/machine id from list); moves Codex, copies API keys, or starts a sign-in session. "+
 		"Use account_id from list and user IDs from targets.", true, false, map[string]any{
-		"action":           map[string]any{"type": "string", "enum": []any{"list", "targets", "status", "sign_in", "sign_out", "remove", "add_on_server", "move_to_server", "share", "promote_to_company", "set_models", "list_models", "try_model", "set_limits", "usage", "set_key"}},
+		"action":           map[string]any{"type": "string", "enum": []any{"list", "targets", "status", "sign_in", "sign_out", "remove", "add_on_server", "move_to_server", "share", "promote_to_company", "set_models", "list_models", "try_model", "set_limits", "usage", "set_key", "use_mine"}},
 		"account_id":       externalString("Account id from list; required except for list, targets, usage, list_models (when service is given), and overall per-person set_limits."),
 		"server":           externalString("Connected server id or name from list (servers). On Mac: destination for add_on_server/move_to_server, or target server for list/targets/share/promote_to_company/set_models/list_models/try_model/set_limits/usage/set_key/status/sign_in/sign_out/remove."),
 		"auth_method":      map[string]any{"type": "string", "enum": []any{"cli_login"}, "description": "add_on_server: pass \"cli_login\" to add a browser-login account on the server even when a local API key is set."},
@@ -59,6 +60,8 @@ func providerAccountsToolDefinition(add func(string, string, bool, bool, map[str
 		"max_effort":       map[string]any{"type": "string", "enum": []any{"", "minimal", "low", "medium", "high", "xhigh", "max"}, "description": "set_limits: cap maximum reasoning effort on a company account (global:<provider>); empty string clears the cap."},
 		"key":              externalString("set_key: API key or setup token to save on account_id (never logged or returned)."),
 		"secret_name":      externalString("set_key: name of a secret in your Vault whose value should be saved on account_id (alternative to key; never logged or returned)."),
+		"place":            externalString("use_mine: target place id (\"mac\" or a connected server/machine id from list; defaults to server when given)."),
+		"provider":         externalString("use_mine: coding CLI provider id (claude-code, codex-cli, cursor-cli, pi-cli, muse-cli, agy-cli)."),
 	}, "action")
 }
 
@@ -84,14 +87,14 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 		externalError(w, http.StatusForbidden, "forbidden", "This connection can look at AI accounts but not change them. Use AI accounts in Settings.")
 		return
 	}
-	if action != "list" && action != "targets" && action != "usage" && action != "set_limits" && action != "list_models" && id == "" {
+	if action != "list" && action != "targets" && action != "usage" && action != "set_limits" && action != "list_models" && action != "use_mine" && id == "" {
 		externalError(w, http.StatusBadRequest, "invalid_arguments", "Give account_id from ai_accounts action=list.")
 		return
 	}
 
 	// On the Mac app, forward server-targeted calls to the connected server's own ai_accounts tool so the server
 	// enforces authoritative ownership and admin rules.
-	if desktopBootstrapHost != "" && action != "add_on_server" && action != "move_to_server" {
+	if desktopBootstrapHost != "" && action != "add_on_server" && action != "move_to_server" && action != "use_mine" {
 		if handled := api.maybeForwardProviderAccountsToServer(w, r, claims, action, id, args); handled {
 			return
 		}
@@ -152,6 +155,14 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 	case "set_key":
 		api.providerAccountsSetKey(w, r, claims, id, path, vars, args)
 		return
+	case "use_mine":
+		place := firstNonEmptyTrimmed(externalArg(args, "place"), externalArg(args, "server"))
+		provider := strings.TrimSpace(externalArg(args, "provider"))
+		if place == "" || provider == "" {
+			externalError(w, http.StatusBadRequest, "invalid_arguments", "Give place (mac or connected server/machine id) and provider (e.g. claude-code, codex-cli).")
+			return
+		}
+		status, body = api.providerAccountsForward(r, http.MethodPost, "/api/ai-places/use-mine", nil, aiPlaceUseMineRequest{Place: place, Provider: provider}, api.handleAIPlaceUseMine)
 	case "add_on_server", "move_to_server":
 		server, err := providerAccountsServer(claims.UserID, externalArg(args, "server"))
 		if err != nil {
