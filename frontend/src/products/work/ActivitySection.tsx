@@ -43,42 +43,40 @@ export function CrewActivitySection({projectId,team,onNeedsCount,onAsk,enabled=t
 export type NeedAnswer=(need:string,button:string,helper?:string,comment?:string)=>Promise<TeamNeedAnswer>
 export type NeedFile=(need:string,file:TaskFile)=>Promise<TaskFileContent>
 
-/** One pinned Needs-you card: who asks, the question in full, then the answer buttons (the first is the main one) and an
- * optional note behind "Add a note". Only the person asked gets buttons; everyone else sees who it waits on. Its links
- * and files (a PR, a plan .md) open on the card. */
+/** One pinned Needs-you card: who asks, the question in full, then the answer buttons (the first is the main one) and
+ * Dismiss. Only the person asked gets buttons; everyone else sees who it waits on. Its links and files (a PR, a plan
+ * .md) open on the card. */
 export function NeedCard({need,onAnswer,openFile}:{need:TeamNeed;onAnswer?:NeedAnswer;openFile?:NeedFile}) {
  const [busy,setBusy]=useState('')
  const [note,setNote]=useState('')
- const [comment,setComment]=useState('')
- const [noting,setNoting]=useState(false)
  const [full,setFull]=useState(false)
  const [choose,setChoose]=useState<TeamNeedAnswer['choose_agent']>()
  const click=async(button:string,helper?:string)=>{
   if(!onAnswer)return
-  setBusy(button||'note');setNote('')
-  try {const out=await onAnswer(need.id,button,helper,button==='Dismiss'?undefined:comment.trim()||undefined);setChoose(out.choose_agent);if(!out.choose_agent){setNote(out.note||'');setComment('');setNoting(false)}}
+  setBusy(button);setNote('')
+  try {const out=await onAnswer(need.id,button,helper);setChoose(out.choose_agent);if(!out.choose_agent){setNote(out.note||'')}}
   catch(e){setNote(teamError(e))}
   finally{setBusy('')}
  }
  const long=(need.message?.length||0)>280
  const answering=need.for_me&&!!onAnswer
  const button='rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50'
+ const showLink=!need.links&&!need.files&&!!need.link
  return <li data-testid={TID.NEEDS_YOU_CARD} data-id={need.id} className="px-2.5 py-2 text-xs">
   <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground"><span className="min-w-0 truncate">{need.mine?'Your':`${need.person}'s`} <span className="font-medium text-foreground/80">{need.agent}</span> asks{!need.for_me&&need.for?` ${need.for}`:''}</span><span className="shrink-0">· {formatRelativeIso(need.at)}</span></div>
   {need.task&&<div className="mt-1 flex min-w-0 items-center gap-1 text-[11px]"><span className="shrink-0 rounded bg-primary/10 px-1 font-semibold text-primary">{need.task}</span><span className="min-w-0 truncate">{need.task_title}</span></div>}
   <p className="mt-1 break-words text-[13px] font-semibold leading-snug text-foreground">{need.line}</p>
-  {need.message&&<><p className={`mt-1 whitespace-pre-line break-words leading-relaxed text-foreground/80 ${long&&!full?'line-clamp-5':''}`}>{need.message}</p>
-   {long&&<button type="button" onClick={()=>setFull(!full)} className="mt-0.5 text-[11px] text-primary hover:underline">{full?'Show less':'Show all'}</button>}</>}
-  {need.links||need.files?<div className="mt-1"><TaskAttachments links={need.links} files={need.files} open={openFile&&(file=>openFile(need.id,file))}/></div>
-   :need.link&&<a href={need.link} target="_blank" rel="noreferrer" className="mt-1 inline-block text-[11px] text-primary">Open link ›</a>}
+  {need.message&&<p className={`mt-1 whitespace-pre-line break-words leading-relaxed text-foreground/80 ${long&&!full?'line-clamp-5':''}`}>{need.message}</p>}
+  {(long||showLink)&&<div className="mt-1 flex flex-wrap items-center gap-3 text-[11px]">
+   {long&&<button type="button" onClick={()=>setFull(!full)} className="text-primary hover:underline">{full?'Show less':'Show all'}</button>}
+   {showLink&&<a href={need.link} target="_blank" rel="noreferrer" className="text-primary hover:underline">Open link ›</a>}
+  </div>}
+  {need.links||need.files?<div className="mt-1"><TaskAttachments links={need.links} files={need.files} open={openFile&&(file=>openFile(need.id,file))}/></div>:null}
   {answering?<>
-   {noting&&<textarea aria-label="Note with your answer" autoFocus rows={2} value={comment} onChange={e=>setComment(e.target.value)} maxLength={4000} placeholder="Add a note, sent with your answer" className="mt-2 w-full resize-y rounded-md border border-border bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-primary/50"/>}
    <div className="mt-2 flex flex-wrap items-center gap-1.5">
     {need.buttons.map((label,i)=><button key={label} type="button" data-testid={needButtonTestId(label)} title={label==='Ask my agent'?`Hand this to one of your own agents: it handles it and answers ${need.agent} for you`:undefined} disabled={!!busy} onClick={()=>void click(label)} className={`${button} ${i===0?'bg-primary text-primary-foreground hover:bg-primary/90':'border border-border bg-background hover:bg-muted'}`}>{busy===label?'Sending…':label}</button>)}
-    {noting&&comment.trim()&&<button type="button" disabled={!!busy} onClick={()=>void click('')} className={`${button} border border-primary/50 bg-background text-primary hover:bg-muted`}>{busy==='note'?'Sending…':'Send note only'}</button>}
-    {!noting&&<button type="button" onClick={()=>setNoting(true)} className="ml-auto text-[11px] text-muted-foreground hover:text-foreground">Add a note</button>}
     {/* Every card can be closed without an answer (owner, 5 Dec); the asker is told it was dismissed. */}
-    {!need.buttons.some(label=>label.toLowerCase()==='dismiss')&&<button type="button" disabled={!!busy} onClick={()=>void click('Dismiss')} title={`Close this without answering; ${need.agent} is told you dismissed it`} className={`${noting?'ml-auto ':''}text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50`}>{busy==='Dismiss'?'Dismissing…':'Dismiss'}</button>}
+    {!need.buttons.some(label=>label.toLowerCase()==='dismiss')&&<button type="button" disabled={!!busy} onClick={()=>void click('Dismiss')} title={`Close this without answering; ${need.agent} is told you dismissed it`} className="ml-auto text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50">{busy==='Dismiss'?'Dismissing…':'Dismiss'}</button>}
    </div></>
    :!need.for_me&&<p className="mt-1 text-[11px] text-muted-foreground">Waiting for {need.for}</p>}
   {choose&&<div className="mt-2 text-[11px]"><p className="text-muted-foreground">Which of your agents should handle requests like this? It's remembered.</p><div className="mt-1 flex flex-wrap gap-1.5">{choose.map(agent=><button key={agent.id} type="button" disabled={!!busy} onClick={()=>void click('Ask my agent',agent.id)} className={`${button} border border-border bg-background hover:bg-muted`}>{agent.name}{!agent.online&&' (offline)'}</button>)}</div></div>}
