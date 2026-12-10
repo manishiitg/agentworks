@@ -16,6 +16,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -264,18 +265,59 @@ func (api *StreamingAPI) continueOnlineFetchCheck(ctx context.Context, userID st
 			hasKey, plan.CanAddKey, plan.OwnerName = check.GitHubToken, check.CanAddKeys, check.OwnerName
 		}
 	}
-	for i := range plan.Repos {
-		repo := &plan.Repos[i]
-		switch {
-		case hasKey || continueOnlinePublic(repo.Origin):
-			repo.Fetch = "ok"
-		case plan.NewProject:
-			repo.Fetch = "unknown"
-		default:
-			repo.Fetch = "needs_key"
+	if !hasKey {
+		// Deduplicate public checks by normalized HTTPS URL and run distinct URLs concurrently
+		// so multiple worktrees of the same repo never repeat sequential git ls-remote calls (#6900).
+		publicByURL := map[string]bool{}
+		distinctURLs := make([]string, 0, len(plan.Repos))
+		for i := range plan.Repos {
+			u := continueOnlineHTTPS(plan.Repos[i].Origin)
+			if u == "" {
+				continue
+			}
+			if _, seen := publicByURL[u]; !seen {
+				publicByURL[u] = false
+				distinctURLs = append(distinctURLs, u)
+			}
 		}
+		if len(distinctURLs) > 0 {
+			var wg sync.WaitGroup
+			var mu sync.Mutex
+			sem := make(chan struct{}, 4)
+			for _, rawURL := range distinctURLs {
+				wg.Add(1)
+				go func(target string) {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					ok := continueOnlinePublicCheck(target)
+					mu.Lock()
+					publicByURL[target] = ok
+					mu.Unlock()
+				}(rawURL)
+			}
+			wg.Wait()
+		}
+		for i := range plan.Repos {
+			repo := &plan.Repos[i]
+			switch {
+			case publicByURL[continueOnlineHTTPS(repo.Origin)]:
+				repo.Fetch = "ok"
+			case plan.NewProject:
+				repo.Fetch = "unknown"
+			default:
+				repo.Fetch = "needs_key"
+			}
+		}
+		return
+	}
+	for i := range plan.Repos {
+		plan.Repos[i].Fetch = "ok"
 	}
 }
+
+// continueOnlinePublicCheck allows tests to verify URL deduplication without hitting the network.
+var continueOnlinePublicCheck = continueOnlinePublic
 
 // continueOnlinePublic is whether anyone can fetch the repository, asked without this Mac's own credentials.
 func continueOnlinePublic(origin string) bool {

@@ -239,29 +239,39 @@ export function HandOffCard({ project, chatKey, streaming }: { project: string; 
   const [bringingBack, setBringingBack] = useState('')
   const [broughtBack, setBroughtBack] = useState<Record<string, ContinueToMacPayload>>({})
   const [error, setError] = useState('')
-  const inFlight = useRef(false)
+  const inFlightItems = useRef(false)
+  const inFlightFull = useRef(false)
 
-  const load = useCallback(() => {
-    if (inFlight.current) return Promise.resolve()
-    inFlight.current = true
-    return teamRequest<HandOffPreview>({ project }, `/hand-offs?key=${encodeURIComponent(chatKey)}`)
+  const load = useCallback((full = false) => {
+    const flag = full ? inFlightFull : inFlightItems
+    if (flag.current) return Promise.resolve()
+    flag.current = true
+    const qs = full
+      ? `/hand-offs?key=${encodeURIComponent(chatKey)}`
+      : `/hand-offs?key=${encodeURIComponent(chatKey)}&items_only=1`
+    return teamRequest<HandOffPreview>({ project }, qs)
       .then(result => {
         if (!result) return
-        setPreview(result)
-        setSelectedRepo(cur => cur || result.repos?.[0]?.name || '')
+        if (full) {
+          setPreview(result)
+          setSelectedRepo(cur => cur || result.repos?.[0]?.name || '')
+        } else {
+          // Background status check (#6900): update items without clobbering full compose preview metadata.
+          setPreview(cur => cur ? { ...cur, items: result.items || [] } : result)
+        }
       })
       .catch(() => undefined)
-      .finally(() => { inFlight.current = false })
+      .finally(() => { flag.current = false })
   }, [project, chatKey])
 
-  useEffect(() => { if (!streaming) void load() }, [streaming, load])
+  useEffect(() => { if (!streaming) void load(false) }, [streaming, load])
 
   useEffect(() => {
     const onOpen = (event: Event) => {
       const detail = (event as CustomEvent<{ project?: string; chatKey?: string }>).detail
       if (!detail || detail.project !== project) return
       setCompose(true); setError('')
-      void load()
+      void load(true)
     }
     window.addEventListener('agentworks:hand-off-open', onOpen)
     return () => window.removeEventListener('agentworks:hand-off-open', onOpen)
@@ -270,7 +280,7 @@ export function HandOffCard({ project, chatKey, streaming }: { project: string; 
   const hasWorking = Boolean(preview?.items?.some(item => item.status === 'working'))
   useEffect(() => {
     if (!hasWorking) return
-    const timer = window.setInterval(() => { if (!document.hidden) void load() }, 5000)
+    const timer = window.setInterval(() => { if (!document.hidden) void load(false) }, 5000)
     return () => window.clearInterval(timer)
   }, [hasWorking, load])
 

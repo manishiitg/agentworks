@@ -130,38 +130,82 @@ func handOffDiscoverRepos(filesRoot string) []handOffRepoOption {
 	candidates := []string{filesRoot}
 	if entries, err := os.ReadDir(filesRoot); err == nil {
 		for _, entry := range entries {
-			if entry.IsDir() && !strings.HasPrefix(entry.Name(), ".") {
-				candidates = append(candidates, filepath.Join(filesRoot, entry.Name()))
+			if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+				continue
 			}
+			sub := filepath.Join(filesRoot, entry.Name())
+			// Skip subdirectories that have no .git entry before spawning git (#6900).
+			if _, err := os.Stat(filepath.Join(sub, ".git")); err != nil {
+				continue
+			}
+			candidates = append(candidates, sub)
 		}
 	}
-	seen, names := map[string]bool{}, map[string]bool{}
-	out := []handOffRepoOption{}
+	seen := map[string]bool{}
+	tops := make([]string, 0, len(candidates))
 	for _, dir := range candidates {
 		top := continueOnlineGit(dir, "rev-parse", "--show-toplevel")
 		if top == "" || seen[top] {
 			continue
 		}
 		seen[top] = true
-		origin := continueOnlineGit(top, "remote", "get-url", "origin")
-		if origin == "" {
+		tops = append(tops, top)
+	}
+	if len(tops) == 0 {
+		return []handOffRepoOption{}
+	}
+	type rawRepo struct {
+		top           string
+		origin        string
+		defaultBranch string
+		dirtyCount    int
+		unpushed      int
+	}
+	found := make([]rawRepo, len(tops))
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, 4)
+	for i, top := range tops {
+		wg.Add(1)
+		go func(idx int, repoTop string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			origin := continueOnlineGit(repoTop, "remote", "get-url", "origin")
+			if origin == "" {
+				return
+			}
+			unpushed := 0
+			_, _ = fmt.Sscan(continueOnlineGit(repoTop, "rev-list", "--count", "HEAD", "--not", "--remotes"), &unpushed)
+			found[idx] = rawRepo{
+				top:           repoTop,
+				origin:        origin,
+				defaultBranch: handOffDefaultBranch(repoTop),
+				dirtyCount:    continueOnMacDirtyCount(repoTop),
+				unpushed:      unpushed,
+			}
+		}(i, top)
+	}
+	wg.Wait()
+
+	names := map[string]bool{}
+	out := make([]handOffRepoOption, 0, len(found))
+	for _, item := range found {
+		if item.origin == "" {
 			continue
 		}
-		name := strings.TrimSuffix(filepath.Base(continueOnlineHTTPS(origin)), ".git")
+		name := strings.TrimSuffix(filepath.Base(continueOnlineHTTPS(item.origin)), ".git")
 		if name == "" || name == "." || names[name] {
-			name = filepath.Base(top)
+			name = filepath.Base(item.top)
 		}
 		names[name] = true
-		unpushed := 0
-		_, _ = fmt.Sscan(continueOnlineGit(top, "rev-list", "--count", "HEAD", "--not", "--remotes"), &unpushed)
 		out = append(out, handOffRepoOption{
-			Root:          top,
-			Origin:        origin,
+			Root:          item.top,
+			Origin:        item.origin,
 			Name:          name,
-			Remote:        continueOnlineRemoteName(origin),
-			DefaultBranch: handOffDefaultBranch(top),
-			DirtyCount:    continueOnMacDirtyCount(top),
-			Unpushed:      unpushed,
+			Remote:        continueOnlineRemoteName(item.origin),
+			DefaultBranch: item.defaultBranch,
+			DirtyCount:    item.dirtyCount,
+			Unpushed:      item.unpushed,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -183,28 +227,75 @@ func handOffTitleFromTask(title, task string) string {
 	return firstNonEmptyTrimmed(line, "Online task")
 }
 
+type handOffStepTimings struct {
+	destMS    int64
+	reposMS   int64
+	fetchMS   int64
+	refreshMS int64
+}
+
 func (api *StreamingAPI) handOffContext(ctx context.Context, userID, macProject string) (crewroot.Roots, *continueOnlinePlan, []handOffRepoOption, error) {
+	roots, plan, repos, _, err := api.handOffContextTimed(ctx, userID, macProject)
+	return roots, plan, repos, err
+}
+
+func (api *StreamingAPI) handOffContextTimed(ctx context.Context, userID, macProject string) (crewroot.Roots, *continueOnlinePlan, []handOffRepoOption, handOffStepTimings, error) {
+	var timings handOffStepTimings
 	roots, err := continueOnMacProjectRoots(ctx, userID, macProject)
 	if err != nil {
-		return crewroot.Roots{}, nil, nil, err
+		return crewroot.Roots{}, nil, nil, timings, err
 	}
 	plan := &continueOnlinePlan{macProject: macProject, macRoot: roots.Virtual, files: roots.Files, macName: continueOnlineProjectName(ctx, roots.Virtual, roots)}
+	tDest := time.Now()
 	api.continueOnlineDestination(ctx, userID, plan)
+	timings.destMS = time.Since(tDest).Milliseconds()
+	tRepos := time.Now()
 	repos := handOffDiscoverRepos(roots.Files)
+	timings.reposMS = time.Since(tRepos).Milliseconds()
 	if len(repos) == 0 && plan.Problem == "" {
 		plan.Problem = "Hand off needs a repository on GitHub in this project. Clone or connect a repository here first."
 	}
 	for _, r := range repos {
 		plan.Repos = append(plan.Repos, continueOnlineRepo{Root: r.Root, Origin: r.Origin, Name: r.Name, Remote: r.Remote, Changed: 1})
 	}
+	tFetch := time.Now()
 	api.continueOnlineFetchCheck(ctx, userID, plan)
+	timings.fetchMS = time.Since(tFetch).Milliseconds()
 	for i := range repos {
 		if i < len(plan.Repos) {
 			repos[i].Fetch = plan.Repos[i].Fetch
 		}
 	}
 	plan.Ready = plan.Problem == ""
-	return roots, plan, repos, nil
+	return roots, plan, repos, timings, nil
+}
+
+// handOffRecordsOnly loads saved hand-off records without running git discovery, WAN /tab, or
+// GitHub fetch checks (#6900). Only when at least one record is still "working" does it resolve
+// the team binding and refresh status from the remote server.
+func (api *StreamingAPI) handOffRecordsOnly(ctx context.Context, userID, macProject string) ([]handOffRecord, int, int64, error) {
+	roots, err := continueOnMacProjectRoots(ctx, userID, macProject)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	handOffStoreMu.Lock()
+	all := loadHandOffRecords(roots.Private)
+	handOffStoreMu.Unlock()
+	working := 0
+	for _, rec := range all {
+		if rec.Status == "working" && rec.OnlineProject != "" && rec.ChatID != "" {
+			working++
+		}
+	}
+	if working == 0 {
+		return all, 0, 0, nil
+	}
+	tRefresh := time.Now()
+	if _, binding, conn, bindErr := api.desktopCrewChatBinding(ctx, macProject); bindErr == nil && binding != nil && conn.ID != "" {
+		plan := &continueOnlinePlan{macProject: macProject, conn: conn, team: binding.PeerProjectID}
+		all = api.refreshHandOffStatuses(ctx, userID, macProject, roots, plan, all)
+	}
+	return all, working, time.Since(tRefresh).Milliseconds(), nil
 }
 
 func (api *StreamingAPI) refreshHandOffStatuses(ctx context.Context, userID, macProject string, roots crewroot.Roots, plan *continueOnlinePlan, records []handOffRecord) []handOffRecord {
@@ -377,8 +468,37 @@ func (api *StreamingAPI) handleCrewTeamHandOffs(w http.ResponseWriter, r *http.R
 		return
 	}
 	if r.Method == http.MethodGet {
+		started := time.Now()
 		chatKey := strings.TrimSpace(r.URL.Query().Get("key"))
-		roots, plan, repos, err := api.handOffContext(r.Context(), claims.UserID, project)
+		itemsOnlyRaw := strings.TrimSpace(r.URL.Query().Get("items_only"))
+		itemsOnly := itemsOnlyRaw == "1" || strings.EqualFold(itemsOnlyRaw, "true")
+		if itemsOnly {
+			all, working, refreshMS, err := api.handOffRecordsOnly(r.Context(), claims.UserID, project)
+			if err != nil {
+				externalError(w, 409, "hand_off_unavailable", err.Error())
+				return
+			}
+			items := []handOffRecord{}
+			for _, rec := range all {
+				if chatKey == "" || rec.SourceKey == chatKey || rec.SourceKey == "" {
+					items = append(items, rec)
+				}
+			}
+			totalMS := time.Since(started).Milliseconds()
+			if totalMS >= 200 {
+				log.Printf("[HAND_OFFS] event=get project=%s mode=items_only items=%d working=%d repos=0 total_ms=%d dest_ms=0 repos_ms=0 fetch_ms=0 refresh_ms=%d",
+					project, len(items), working, totalMS, refreshMS)
+			} else {
+				logOnChange("hand_offs_get:"+project+":items_only", "[HAND_OFFS] event=get project=%s mode=items_only items=%d working=%d repos=0 total_ms=%d dest_ms=0 repos_ms=0 fetch_ms=0 refresh_ms=%d",
+					project, len(items), working, totalMS, refreshMS)
+			}
+			externalJSON(w, handOffPreview{
+				Repos: []handOffRepoOption{},
+				Items: items,
+			})
+			return
+		}
+		roots, plan, repos, timings, err := api.handOffContextTimed(r.Context(), claims.UserID, project)
 		if err != nil {
 			externalError(w, 409, "hand_off_unavailable", err.Error())
 			return
@@ -386,12 +506,28 @@ func (api *StreamingAPI) handleCrewTeamHandOffs(w http.ResponseWriter, r *http.R
 		handOffStoreMu.Lock()
 		all := loadHandOffRecords(roots.Private)
 		handOffStoreMu.Unlock()
+		working := 0
+		for _, rec := range all {
+			if rec.Status == "working" && rec.OnlineProject != "" && rec.ChatID != "" {
+				working++
+			}
+		}
+		tRefresh := time.Now()
 		all = api.refreshHandOffStatuses(r.Context(), claims.UserID, project, roots, plan, all)
+		timings.refreshMS = time.Since(tRefresh).Milliseconds()
 		items := []handOffRecord{}
 		for _, rec := range all {
 			if chatKey == "" || rec.SourceKey == chatKey || rec.SourceKey == "" {
 				items = append(items, rec)
 			}
+		}
+		totalMS := time.Since(started).Milliseconds()
+		if totalMS >= 200 {
+			log.Printf("[HAND_OFFS] event=get project=%s mode=full items=%d working=%d repos=%d total_ms=%d dest_ms=%d repos_ms=%d fetch_ms=%d refresh_ms=%d",
+				project, len(items), working, len(repos), totalMS, timings.destMS, timings.reposMS, timings.fetchMS, timings.refreshMS)
+		} else {
+			logOnChange("hand_offs_get:"+project+":full", "[HAND_OFFS] event=get project=%s mode=full items=%d working=%d repos=%d total_ms=%d dest_ms=%d repos_ms=%d fetch_ms=%d refresh_ms=%d",
+				project, len(items), working, len(repos), totalMS, timings.destMS, timings.reposMS, timings.fetchMS, timings.refreshMS)
 		}
 		externalJSON(w, handOffPreview{
 			Ready:             plan.Ready,
@@ -522,14 +658,10 @@ func (api *StreamingAPI) runHandOffTool(ctx context.Context, userID, macProject,
 	}
 	switch action {
 	case "status":
-		roots, plan, _, err := api.handOffContext(ctx, userID, macProject)
+		all, _, _, err := api.handOffRecordsOnly(ctx, userID, macProject)
 		if err != nil {
 			return nil, err
 		}
-		handOffStoreMu.Lock()
-		all := loadHandOffRecords(roots.Private)
-		handOffStoreMu.Unlock()
-		all = api.refreshHandOffStatuses(ctx, userID, macProject, roots, plan, all)
 		wantID := strings.TrimSpace(stringToolArg(args, "handoff_id"))
 		matched := []handOffRecord{}
 		for _, rec := range all {
