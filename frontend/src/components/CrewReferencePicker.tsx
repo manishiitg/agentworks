@@ -513,6 +513,7 @@ async function refreshGlobalReferences(
   storageKey: string,
   includeAgents: boolean,
   force = false,
+  includeRemote = true,
 ): Promise<boolean> {
   const identity = captureChatIdentity()
 
@@ -602,7 +603,7 @@ async function refreshGlobalReferences(
         entry.lastError = false
         persistGlobalCache(storageKey, entry)
         notifyReferenceCacheListeners()
-        if (hasRemote) {
+        if (hasRemote && (includeRemote || priorRemote.length === 0)) {
           runRemoteAgents()
         }
         return true
@@ -654,16 +655,18 @@ export function useWarmCrewReferences(projectId?: string) {
     if (active) {
       active.count += 1
     } else {
-      const triggerIfStale = (minAgeMs: number, force = false) => {
+      const triggerIfStale = (minAgeMs: number, force = false, includeRemote = true) => {
         const cur = globalReferenceCache.get(globalScopeKey)
         if (force || !cur || !cur.hasAgents || Date.now() - cur.updatedAt >= minAgeMs) {
-          void refreshGlobalReferences(globalScopeKey, storageKey, true, force)
+          void refreshGlobalReferences(globalScopeKey, storageKey, true, force, includeRemote)
         }
       }
 
       const intervalId = window.setInterval(() => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-        triggerIfStale(REFERENCE_BG_REFRESH_MS / 2, false)
+        // Background timer refreshes local rows without hammering WAN /api/agent-directory/remote (#6839);
+        // remote rows refresh on cold start, picker open, window focus, or link changes.
+        triggerIfStale(REFERENCE_BG_REFRESH_MS / 2, false, false)
       }, REFERENCE_BG_REFRESH_MS)
 
       const onFocus = () => {

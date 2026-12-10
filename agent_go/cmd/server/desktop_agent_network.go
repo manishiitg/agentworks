@@ -69,6 +69,7 @@ const (
 	desktopAgentNetworkFreshTTL    = 15 * time.Second
 	desktopAgentNetworkStaleTTL    = 60 * time.Second
 	desktopAgentNetworkStaleErrTTL = 3 * time.Minute
+	desktopAgentNetworkFailBackoff = 30 * time.Second
 	desktopAgentNetworkTimeout     = 4 * time.Second
 	desktopAgentNetworkSlowLogMS   = 200
 )
@@ -104,11 +105,13 @@ type desktopAgentNetworkCacheEntry struct {
 var desktopAgentNetworkCache = struct {
 	sync.Mutex
 	entries    map[string]desktopAgentNetworkCacheEntry
+	failUntil  map[string]time.Time
 	gen        map[string]uint64
 	refreshing map[string]bool
 	flight     singleflight.Group
 }{
 	entries:    map[string]desktopAgentNetworkCacheEntry{},
+	failUntil:  map[string]time.Time{},
 	gen:        map[string]uint64{},
 	refreshing: map[string]bool{},
 }
@@ -138,6 +141,7 @@ func invalidateDesktopAgentNetworkCache(owner, connID string) {
 func resetDesktopAgentNetworkCacheForTest() {
 	desktopAgentNetworkCache.Lock()
 	desktopAgentNetworkCache.entries = map[string]desktopAgentNetworkCacheEntry{}
+	desktopAgentNetworkCache.failUntil = map[string]time.Time{}
 	desktopAgentNetworkCache.gen = map[string]uint64{}
 	desktopAgentNetworkCache.refreshing = map[string]bool{}
 	desktopAgentNetworkCache.Unlock()
@@ -218,7 +222,8 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 	}
 	if found && now.Before(entry.staleUntil) {
 		rows := cloneNetworkAgentRows(entry.rows)
-		shouldRefresh := !desktopAgentNetworkCache.refreshing[cacheKey] && !desktopProxyInCooldown(connection.ID)
+		inCooldown := desktopProxyInCooldown(connection.ID) || now.Before(desktopAgentNetworkCache.failUntil[cacheKey])
+		shouldRefresh := !desktopAgentNetworkCache.refreshing[cacheKey] && !inCooldown
 		if shouldRefresh {
 			desktopAgentNetworkCache.refreshing[cacheKey] = true
 		}
@@ -233,19 +238,21 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 					desktopAgentNetworkCache.Unlock()
 				}()
 				fetched, err := fetchDesktopAgentNetworkRowsForConnection(context.Background(), owner, connection)
-				if err != nil {
-					return
-				}
 				storeNow := time.Now()
 				desktopAgentNetworkCache.Lock()
 				if desktopAgentNetworkCache.gen[scopeKey] == startGen && desktopAgentNetworkCache.gen[wildKey] == wildGen {
-					desktopAgentNetworkCache.entries[cacheKey] = desktopAgentNetworkCacheEntry{
-						owner:      owner,
-						connID:     connection.ID,
-						rows:       cloneNetworkAgentRows(fetched),
-						freshUntil: storeNow.Add(desktopAgentNetworkFreshTTL),
-						staleUntil: storeNow.Add(desktopAgentNetworkStaleTTL),
-						errUntil:   storeNow.Add(desktopAgentNetworkStaleErrTTL),
+					if err != nil {
+						desktopAgentNetworkCache.failUntil[cacheKey] = storeNow.Add(desktopAgentNetworkFailBackoff)
+					} else {
+						desktopAgentNetworkCache.entries[cacheKey] = desktopAgentNetworkCacheEntry{
+							owner:      owner,
+							connID:     connection.ID,
+							rows:       cloneNetworkAgentRows(fetched),
+							freshUntil: storeNow.Add(desktopAgentNetworkFreshTTL),
+							staleUntil: storeNow.Add(desktopAgentNetworkStaleTTL),
+							errUntil:   storeNow.Add(desktopAgentNetworkStaleErrTTL),
+						}
+						delete(desktopAgentNetworkCache.failUntil, cacheKey)
 					}
 				}
 				desktopAgentNetworkCache.Unlock()
@@ -258,9 +265,11 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 	if hasErrFallback {
 		fallbackRows = cloneNetworkAgentRows(entry.rows)
 	}
+	inFailBackoff := now.Before(desktopAgentNetworkCache.failUntil[cacheKey])
 	desktopAgentNetworkCache.Unlock()
 
-	if desktopProxyInCooldown(connection.ID) {
+	if desktopProxyInCooldown(connection.ID) || inFailBackoff {
+		logOnChange("agent_dir_remote_cd|"+connection.ID, "[AGENT_DIRECTORY] event=remote_fetch_skipped conn=%s reason=cooldown has_fallback=%t", connection.ID, hasErrFallback)
 		if hasErrFallback {
 			return fallbackRows, true
 		}
@@ -277,10 +286,10 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 		wildGen := desktopAgentNetworkCache.gen[wildKey]
 		desktopAgentNetworkCache.Unlock()
 		fetched, err := fetchDesktopAgentNetworkRowsForConnection(context.WithoutCancel(ctx), owner, connection)
-		if err == nil {
-			storeNow := time.Now()
-			desktopAgentNetworkCache.Lock()
-			if desktopAgentNetworkCache.gen[scopeKey] == startGen && desktopAgentNetworkCache.gen[wildKey] == wildGen {
+		storeNow := time.Now()
+		desktopAgentNetworkCache.Lock()
+		if desktopAgentNetworkCache.gen[scopeKey] == startGen && desktopAgentNetworkCache.gen[wildKey] == wildGen {
+			if err == nil {
 				desktopAgentNetworkCache.entries[cacheKey] = desktopAgentNetworkCacheEntry{
 					owner:      owner,
 					connID:     connection.ID,
@@ -289,9 +298,12 @@ func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, con
 					staleUntil: storeNow.Add(desktopAgentNetworkStaleTTL),
 					errUntil:   storeNow.Add(desktopAgentNetworkStaleErrTTL),
 				}
+				delete(desktopAgentNetworkCache.failUntil, cacheKey)
+			} else {
+				desktopAgentNetworkCache.failUntil[cacheKey] = storeNow.Add(desktopAgentNetworkFailBackoff)
 			}
-			desktopAgentNetworkCache.Unlock()
 		}
+		desktopAgentNetworkCache.Unlock()
 		return fetchOutcome{rows: fetched, err: err}, nil
 	})
 	select {

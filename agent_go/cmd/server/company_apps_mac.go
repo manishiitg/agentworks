@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,6 +29,38 @@ import (
 
 // companyAppsServerTimeout bounds one request to the company server; Connect may register an OAuth client there.
 var companyAppsServerTimeout = 10 * time.Second
+
+// companyAppsFailBackoff avoids repeating 10s timeouts against an unreachable
+// company server (#6839). No response caching: successful reads remain live.
+const companyAppsFailBackoff = 30 * time.Second
+
+var companyAppsCooldown = struct {
+	sync.Mutex
+	failUntil map[string]time.Time
+}{
+	failUntil: map[string]time.Time{},
+}
+
+func companyAppsCooldownKey(person, connID, crewID string) string {
+	return person + "\x00" + connID + "\x00" + crewID
+}
+
+func clearCompanyAppsCooldown(person, connID string) {
+	companyAppsCooldown.Lock()
+	defer companyAppsCooldown.Unlock()
+	prefix := person + "\x00" + connID + "\x00"
+	for k := range companyAppsCooldown.failUntil {
+		if strings.HasPrefix(k, prefix) {
+			delete(companyAppsCooldown.failUntil, k)
+		}
+	}
+}
+
+func resetCompanyAppsCooldownForTest() {
+	companyAppsCooldown.Lock()
+	companyAppsCooldown.failUntil = map[string]time.Time{}
+	companyAppsCooldown.Unlock()
+}
 
 // companyAppsServer is, on the Mac, the company server a project's company apps come from.
 type companyAppsServer struct {
@@ -117,6 +150,28 @@ func (s companyAppsServer) fetchList(ctx context.Context, person string) (person
 	return view, "ok"
 }
 
+// fetchListWithCooldown reads the server's list live while short-circuiting
+// when the server is in unreachable cooldown so outages do not stall for 10s (#6839).
+func (s companyAppsServer) fetchListWithCooldown(ctx context.Context, person string) (personCompanyAppsView, string, bool) {
+	key := companyAppsCooldownKey(person, s.conn.ID, s.crewID)
+	now := time.Now()
+	companyAppsCooldown.Lock()
+	inBackoff := now.Before(companyAppsCooldown.failUntil[key])
+	companyAppsCooldown.Unlock()
+	if desktopProxyInCooldown(s.conn.ID) || inBackoff {
+		return personCompanyAppsView{}, "unreachable", true
+	}
+	view, result := s.fetchList(ctx, person)
+	companyAppsCooldown.Lock()
+	if result == "unreachable" {
+		companyAppsCooldown.failUntil[key] = time.Now().Add(companyAppsFailBackoff)
+	} else {
+		delete(companyAppsCooldown.failUntil, key)
+	}
+	companyAppsCooldown.Unlock()
+	return view, result, false
+}
+
 // pairedCompanyApps answers the list for a paired Mac project from its server. handled is false when the project is
 // not paired, so the caller answers from the Mac.
 func (api *StreamingAPI) pairedCompanyApps(ctx context.Context, person, workspace string) (personCompanyAppsView, bool, string) {
@@ -125,8 +180,13 @@ func (api *StreamingAPI) pairedCompanyApps(ctx context.Context, person, workspac
 		return personCompanyAppsView{}, false, ""
 	}
 	started := time.Now()
-	view, result := src.fetchList(ctx, person)
-	log.Printf("[COMPANY_APPS] event=list source=paired_server person=%s crew=%s server=%s result=%s count=%d ms=%d", logUsernameForUserID(person), src.crewID, src.conn.Name, result, len(view.Apps), time.Since(started).Milliseconds())
+	view, result, skippedCooldown := src.fetchListWithCooldown(ctx, person)
+	elapsedMS := time.Since(started).Milliseconds()
+	if skippedCooldown {
+		logOnChange("company_apps_cd|"+person+"|"+src.crewID, "[COMPANY_APPS] event=list_skipped source=paired_server person=%s crew=%s server=%s reason=cooldown ms=%d", logUsernameForUserID(person), src.crewID, src.conn.Name, elapsedMS)
+		return personCompanyAppsView{}, true, result
+	}
+	log.Printf("[COMPANY_APPS] event=list source=paired_server person=%s crew=%s server=%s result=%s count=%d ms=%d", logUsernameForUserID(person), src.crewID, src.conn.Name, result, len(view.Apps), elapsedMS)
 	if result != "ok" {
 		return personCompanyAppsView{}, true, result
 	}
@@ -145,7 +205,11 @@ func (api *StreamingAPI) macServerCompanyApps(ctx context.Context, person, works
 		return apps
 	}
 	started := time.Now()
-	view, result := src.fetchList(ctx, person)
+	view, result, skippedCooldown := src.fetchListWithCooldown(ctx, person)
+	if skippedCooldown {
+		logOnChange("company_apps_signed_cd|"+person+"|"+src.conn.ID, "[COMPANY_APPS] event=list_skipped source=signed_in_server person=%s server=%s reason=cooldown ms=%d", logUsernameForUserID(person), src.conn.Name, time.Since(started).Milliseconds())
+		return apps
+	}
 	added := 0
 	for _, app := range view.Apps {
 		name := strings.TrimSpace(app.Name)
@@ -178,6 +242,7 @@ func (api *StreamingAPI) forwardCompanyAppConnect(w http.ResponseWriter, ctx con
 	}
 	if status == http.StatusOK {
 		// The new account is a server Vault app of this project; list it on the next look instead of the cached list.
+		clearCompanyAppsCooldown(person, src.conn.ID)
 		serverVaultToolsCache.Lock()
 		delete(serverVaultToolsCache.entries, serverVaultToolsCacheKey(person, src.conn.ID))
 		serverVaultToolsCache.Unlock()

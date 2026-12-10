@@ -3,7 +3,6 @@ import { Cable, MessageSquare } from 'lucide-react'
 import api from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
-import { useChatStore } from '../../stores/useChatStore'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 
 type Agent = {
@@ -15,7 +14,7 @@ const name = (agent: Agent) => agent.label || agent.name || agent.agent_name || 
 const providerLabel = (provider?: string) => ({ claude: 'Claude Code', codex: 'Codex', cursor: 'Cursor', muse: 'Muse', pi: 'Pi' } as Record<string, string>)[(provider || '').toLowerCase()] || provider || 'On your computer'
 
 /** The same authorized directory as chat/MCP, opened beside this project's chat. */
-export function ProjectAgentBridgePanel({ target, tabId, onAsk, onSend, view }: {
+export function ProjectAgentBridgePanel({ target, onAsk, onSend, view }: {
   target: string; tabId?: string; onAsk: (message: string) => void | Promise<unknown>
   onSend?: (message: string) => void | Promise<unknown>
   /** coding: coding apps on this Mac (Connections); others: discoverable agents (Full menu, Message other agents). */
@@ -23,7 +22,6 @@ export function ProjectAgentBridgePanel({ target, tabId, onAsk, onSend, view }: 
 }) {
   const user = useAuthStore(state => state.user?.id)
   const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
-  const streaming = useChatStore(state => tabId ? state.chatTabs[tabId]?.isStreaming === true : false)
   const scope = `${server}:${user}:${target}:${view}`
   const [snapshot, setSnapshot] = useState<{ scope: string; agents: Agent[] } | null>(null)
   const agents = snapshot?.scope === scope ? snapshot.agents : null
@@ -64,7 +62,7 @@ export function ProjectAgentBridgePanel({ target, tabId, onAsk, onSend, view }: 
       })
       .catch(() => { if (!controller.signal.aborted && isChatIdentityCurrent(identity)) setError('Could not load agents. Try again.') })
     return () => controller.abort()
-  }, [target, user, server, scope, streaming, attempt, view])
+  }, [target, user, server, scope, attempt, view])
   const ask = (message: string) => { void Promise.resolve().then(() => onAsk(message)).catch(cause => setError(cause instanceof Error ? cause.message : 'Could not open this chat.')) }
   const connected = agents?.filter(agent => ['connected_agent', 'agent'].includes(agent.kind)) || []
   // Provider identifies a native CLI, not which computer or person owns it.
