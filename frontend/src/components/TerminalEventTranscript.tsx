@@ -25,8 +25,9 @@ import { replyFileChangesByMessage, replyPullRequestsByMessage, replyReviewOutco
 import { ReplyReviewOutcome } from './chat/ReplyReviewOutcome'
 import { ReplyLinkedPullRequests } from './chat/ReplyLinkedPullRequests'
 import { ReplyEmailWatchOffers, ReplySlackReadOffers, ReplySlackWaits, useSessionSlackWaits } from './chat/ReplySlackWaits'
+import { ReplyLinkWatchOffers } from './chat/ReplyLinkWatchOffers'
 import { SlackDraftCards } from './chat/SlackDraftCards'
-import { emailSendTargetsByReply, slackReadTargetsByReply, slackWaitsByReply } from '../utils/slackWaits'
+import { emailSendTargetsByReply, linkWatchOffersByReply, slackReadTargetsByReply, slackWaitsByReply } from '../utils/slackWaits'
 import { TranscriptFind } from './chat/TranscriptFind'
 import { ChatTurnRail } from './chat/ChatTurnRail'
 import {
@@ -1909,6 +1910,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const slackWaitRows = useMemo(() => slackWaitsByReply(items.flatMap(item => item.kind === 'event' && isAgentResponseEvent(item.event) && item.event.id ? [{ id: item.event.id, timestamp: item.event.timestamp, session_id: item.event.session_id }] : []), slackWaits, slackSessionId), [items, slackWaits, slackSessionId])
   const slackReadOfferRows = useMemo(() => slackReadTargetsByReply(events ?? [], replyIds, projectTriggers.length ? projectTriggers : slackWaits, slackSessionId), [events, replyIds, projectTriggers, slackWaits, slackSessionId])
   const emailSendOfferRows = useMemo(() => emailSendTargetsByReply(events ?? [], replyIds, projectTriggers, slackSessionId), [events, replyIds, projectTriggers, slackSessionId])
+  const linkWatchOfferRows = useMemo(() => linkWatchOffersByReply(events ?? [], replyIds, projectTriggers.length ? projectTriggers : slackWaits, slackSessionId), [events, replyIds, projectTriggers, slackWaits, slackSessionId])
   // Retry belongs to the latest human turn, never an older failed message
   // after the user has continued the conversation.
   const retryItem = useMemo(() => [...items].reverse().find(item =>
@@ -2399,6 +2401,11 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           const slackWaitsHere = item.kind === 'event' && item.event.id ? slackWaitRows.get(item.event.id) : undefined
           const slackReadOffersHere = item.kind === 'event' ? origins.map(id => slackReadOfferRows.get(id)).find(Boolean) : undefined
           const emailSendOffersHere = item.kind === 'event' ? origins.map(id => emailSendOfferRows.get(id)).find(Boolean) : undefined
+          const rawLinkWatchOffersHere = item.kind === 'event' ? origins.map(id => linkWatchOfferRows.get(id)).find(Boolean) : undefined
+          const linkWatchOffersHere = rawLinkWatchOffersHere?.filter(offer => {
+            if (offer.kind !== 'github_pr' || !linkedPRs?.length) return true
+            return !linkedPRs.some(pr => pr.repository.toLowerCase() === (offer.githubRepo || '').toLowerCase() && pr.number === offer.githubNumber)
+          })
           const turnStreamingNow = Boolean(workingNow && index === turnSlots.length - 1)
           const replySessionId = item.kind === 'event' ? item.event.session_id || terminal?.session_id || '' : ''
           const displayedBody = (
@@ -2433,6 +2440,14 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
                   offers={emailSendOffersHere}
                   sessionId={slackSessionId}
                   streaming={turnStreamingNow}
+                />
+              )}
+              {!slackWaitsHere && !slackReadOffersHere && !emailSendOffersHere && linkWatchOffersHere && linkWatchOffersHere.length > 0 && (
+                <ReplyLinkWatchOffers
+                  offers={linkWatchOffersHere}
+                  sessionId={slackSessionId}
+                  streaming={turnStreamingNow}
+                  onStarted={refreshSlackWaits}
                 />
               )}
               {reviewOutcome && <ReplyReviewOutcome outcome={reviewOutcome} />}
