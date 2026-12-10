@@ -137,7 +137,8 @@ func TestPolicyOwnerAgreesAcrossBothBoundaries(t *testing.T) {
 func TestServerSetKeysReachTheChildProcess(t *testing.T) {
 	cfg := &agent.LLMAgentConfig{Provider: "claude-code"}
 	applySharedLLMAgentTuning(cfg, nil, nil)
-	environment := map[string]string{claudeAutoCompactWindowEnv: "445000"}
+	// #6851: Claude's Artifact switch was dropped here on its first live run.
+	environment := map[string]string{claudeAutoCompactWindowEnv: "445000", claudeArtifactEnv: "1"}
 	for key, value := range cfg.CodingAgentSecretEnvironment {
 		environment[key] = value
 	}

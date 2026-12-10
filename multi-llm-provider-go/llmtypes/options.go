@@ -322,10 +322,11 @@ func IsScopedCodingAgentEnvironmentEntry(key, value string) bool {
 // purpose. Every key the server writes into the coding-agent environment that is not a secret, variable, route,
 // workflow path or GitHub key belongs here. CLAUDE_CODE_AUTO_COMPACT_WINDOW ("Compact at 400K"), DISABLE_AUTOUPDATER,
 // the FUNCTION_* result locations and the published-runtime paths were set by the server and silently dropped
-// here until 27 Nov; the server now logs any key this list drops.
+// here until 27 Nov; the server now logs any key this list drops. CLAUDE_CODE_ARTIFACT (Claude's own Artifact tool on
+// the person's own login, #6851) was dropped the same way on its first live run.
 func isScopedAgentWorksControlKey(key string) bool {
 	switch key {
-	case "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "DISABLE_AUTOUPDATER",
+	case "CLAUDE_CODE_DISABLE_AUTO_MEMORY", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_ARTIFACT", "DISABLE_AUTOUPDATER",
 		"FUNCTION_CALL_ID", "FUNCTION_OUTPUT_DIR", "FUNCTION_RESULT_FILE",
 		"AGENTWORKS_PUBLICATION_SOURCE", "AGENTWORKS_PUBLICATION_RUNTIME":
 		return true
