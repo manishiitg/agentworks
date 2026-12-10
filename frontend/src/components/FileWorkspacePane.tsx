@@ -43,6 +43,7 @@ type FileWorkspacePaneProps = {
   hideManagedEntriesByDefault?: boolean
   testId?: string
   headerAction?: ReactNode
+  errorAction?: ReactNode
   /** A product can name its read-only library without changing the shared viewer. */
   treeHeader?: ReactNode
   /** Extra folders a product shows below its project tree, such as a Crew's Workflows (#4151). */
@@ -77,6 +78,7 @@ function FileWorkspacePaneBody({
   hideManagedEntriesByDefault = false,
   testId,
   headerAction,
+  errorAction,
   treeHeader,
   treeFooter,
   keepOpenRoots,
@@ -191,6 +193,7 @@ function FileWorkspacePaneBody({
                   hideManagedEntriesByDefault={hideManagedEntriesByDefault}
                   title={title}
                   headerAction={split ? undefined : headerAction}
+                  errorAction={errorAction}
                 /></div>{treeFooter && <div className="max-h-[45%] shrink-0 overflow-y-auto">{treeFooter}</div>}</div>}
               </WorkspacePanelHeaderBoundary>
             </div>
