@@ -12,17 +12,11 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
-	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/codexcli"
 )
 
 const publishedLLMsFilePath = "config/published-llms.json"
 const autoPublishedLLMSource = "auto_coding_agent"
 const autoPublishedLLMIDPrefix = "auto:"
-
-// gpt-5.3-codex-spark is not offered (owner, 2026-10-04): OpenAI refuses it for Codex signed in with a ChatGPT account.
-var autoPublishedCodexCLIModelIDs = []string{
-	"gpt-5.4-mini",
-}
 
 // StoredPublishedLLM is the workspace-backed published LLM record.
 // Secrets are intentionally not stored here; provider auth lives in config/provider-api-keys.json.
@@ -304,9 +298,6 @@ func autoPublishedCodingAgentModelMetadata(provider string) []*llmtypes.ModelMet
 		}
 	} else {
 		models = catalog
-		if provider == "codex-cli" {
-			models = append(models, autoPublishedCodexCLIModels()...)
-		}
 	}
 
 	filtered := make([]*llmtypes.ModelMetadata, 0, len(models))
@@ -334,27 +325,6 @@ func autoPublishedCodingAgentModelMetadata(provider string) []*llmtypes.ModelMet
 		return strings.ToLower(filtered[i].ModelID) < strings.ToLower(filtered[j].ModelID)
 	})
 	return filtered
-}
-
-func autoPublishedCodexCLIModels() []*llmtypes.ModelMetadata {
-	adapter := codexcli.NewCodexCLIAdapter("", "", nil)
-	models := make([]*llmtypes.ModelMetadata, 0, len(autoPublishedCodexCLIModelIDs))
-	for _, modelID := range autoPublishedCodexCLIModelIDs {
-		meta, err := adapter.GetModelMetadata(modelID)
-		if err != nil || meta == nil {
-			meta = &llmtypes.ModelMetadata{
-				ModelID:                 modelID,
-				ModelName:               modelID,
-				Provider:                "codex-cli",
-				SupportsReasoningEffort: true,
-				ReasoningEffortLevels:   []string{"low", "medium", "high", "xhigh"},
-			}
-		}
-		meta.ModelID = modelID
-		meta.Provider = "codex-cli"
-		models = append(models, meta)
-	}
-	return models
 }
 
 func isCodingAgentAliasModel(provider, modelID string) bool {
