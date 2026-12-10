@@ -12,9 +12,15 @@ import {
   type NotificationSoundVolume,
 } from '../utils/sound'
 import {
-  loadNotifySettings, notifyDeviceId, notifyErrorToast, removeNotifyDevice, saveNotifyNeedsMe,
-  turnNotificationsOff, turnNotificationsOn, type NotifyDevice, type NotifySettings,
+  browserTimezone, loadNotifySettings, notifyDeviceId, notifyErrorToast, removeNotifyDevice, saveNotifyNeedsMe,
+  saveNotifyPrefs, turnNotificationsOff, turnNotificationsOn, type NotifyDevice, type NotifyPhoneMode, type NotifySettings,
 } from '../services/notifications'
+
+const PHONE_MODES: readonly { id: NotifyPhoneMode; label: string; hint: string }[] = [
+  { id: 'away_only', label: 'When away from Mac', hint: 'Mutes phone while you are active on Mac; escalates unanswered approvals after 45s.' },
+  { id: 'approvals_only', label: 'Approvals only', hint: 'Only sends Needs-you cards and errors to your phone (skips finished turns).' },
+  { id: 'always', label: 'Always', hint: 'Sends alerts to your phone even while you are active on Mac.' },
+]
 
 const isMacApp = () => !!window.electronAPI?.getDesktopConnection
 const isPhoneLabel = (device: NotifyDevice) => /iPhone|iPad|Android/.test(device.label)
@@ -74,6 +80,12 @@ export function NotificationsPageContent() {
     setSettings({ ...current, devices })
   })
   const setNeedsMe = (needsMe: boolean) => run(async () => setSettings(await saveNotifyNeedsMe(needsMe)))
+  const setPhoneMode = (phone_mode: NotifyPhoneMode) => run(async () => setSettings(await saveNotifyPrefs({ phone_mode })))
+  const setQuietHours = (enabled: boolean, start?: string, end?: string) => run(async () => {
+    const quiet_start = enabled ? (start || settings?.quiet_start || '23:00') : ''
+    const quiet_end = enabled ? (end || settings?.quiet_end || '08:00') : ''
+    setSettings(await saveNotifyPrefs({ quiet_start, quiet_end, timezone: browserTimezone() }))
+  })
   const remove = (id: string) => run(async current => setSettings({ ...current, devices: await removeNotifyDevice(id) }))
 
   // Keep server device sound flag in sync when OS notifications are also enabled on this device.
@@ -218,6 +230,71 @@ export function NotificationsPageContent() {
           </div>
           <div className="py-3">
             <ToggleRow label="Also tell me when an agent needs me (a question or approval)" checked={settings.needs_me} disabled={busy} onCheckedChange={setNeedsMe} />
+          </div>
+          <div className="space-y-2 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium text-foreground">Phone delivery</span>
+              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Phone delivery mode">
+                {PHONE_MODES.map(opt => {
+                  const active = (settings.phone_mode || 'away_only') === opt.id
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setPhoneMode(opt.id)}
+                      aria-pressed={active}
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
+                        active
+                          ? 'bg-foreground text-background'
+                          : 'border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+            <p className="text-muted-foreground">
+              {PHONE_MODES.find(m => m.id === (settings.phone_mode || 'away_only'))?.hint}
+            </p>
+          </div>
+          <div className="space-y-2 py-3">
+            <ToggleRow
+              label="Quiet hours on phone"
+              description="Pause non-urgent phone push alerts while you sleep"
+              checked={Boolean(settings.quiet_start && settings.quiet_end)}
+              disabled={busy}
+              onCheckedChange={checked => setQuietHours(checked)}
+            />
+            {Boolean(settings.quiet_start && settings.quiet_end) && (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <label className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span>From</span>
+                  <input
+                    type="time"
+                    value={settings.quiet_start || '23:00'}
+                    disabled={busy}
+                    onChange={e => setQuietHours(true, e.target.value, settings.quiet_end || '08:00')}
+                    className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span>to</span>
+                  <input
+                    type="time"
+                    value={settings.quiet_end || '08:00'}
+                    disabled={busy}
+                    onChange={e => setQuietHours(true, settings.quiet_start || '23:00', e.target.value)}
+                    className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+                  />
+                </label>
+                <span className="text-[11px] text-muted-foreground">
+                  ({settings.timezone || browserTimezone()})
+                </span>
+              </div>
+            )}
           </div>
           <div className="pt-3">
             <p className="mb-1.5 text-muted-foreground">Your devices</p>

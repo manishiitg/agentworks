@@ -19,6 +19,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // What the server notifies about, decided here and only here (notifications.go).
@@ -30,6 +31,7 @@ type notifyJob struct {
 	snippet      string // cleaned 1-line preview of the reply, next-step question, or approval prompt (#6892)
 	hasNextSteps bool
 	turnCount    int
+	macActive    *bool // optional Mac presence override from relay turn metadata (#6972)
 	// direct: a message for named people, not about a chat (a Team clash): each gets their own text on their devices.
 	direct []notifyDirect
 }
@@ -126,6 +128,9 @@ func (api *StreamingAPI) notifyNeedsYou(sessionID string, event events.Event) {
 	if event.Type == "coding_agent_question" {
 		if q, ok := museQuestionEvent(event); ok {
 			if q.Kind == "settled" {
+				if active, ok := api.getActiveSession(sessionID); ok && active.UserID != "" {
+					notifyCancelPhoneFallback(active.UserID, sessionID, "settled")
+				}
 				return
 			}
 			snippet = cleanNotificationSnippet(museQuestionText(q), notifySnippetMaxRunes)
@@ -305,14 +310,9 @@ func (api *StreamingAPI) notifySend(ctx context.Context, job notifyJob) {
 			if err != nil {
 				continue
 			}
-			for _, device := range rec.Devices {
-				if d.webOnly && device.Kind != notifyKindWeb {
-					continue
-				}
-				msg := d.msg
-				msg.Event, msg.Sound = job.event, device.Sound
-				api.notifyDeliver(ctx, d.user, device, job, msg)
-			}
+			msg := d.msg
+			msg.Event = job.event
+			api.notifyDeliverUser(ctx, rec, job, msg, d.webOnly)
 		}
 		return
 	}
@@ -347,13 +347,72 @@ func (api *StreamingAPI) notifySend(ctx context.Context, job notifyJob) {
 			log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=recent_duplicate", logUsernameForUserID(user), job.event, job.session)
 			continue
 		}
-		for _, device := range rec.Devices {
-			api.notifyDeliver(ctx, user, device, job, notifyMessage{Title: title, Body: body, Route: chat.route, Session: job.session, Event: job.event, Sound: device.Sound})
+		api.notifyDeliverUser(ctx, rec, job, notifyMessage{Title: title, Body: body, Route: chat.route, Session: job.session, Event: job.event}, false)
+	}
+}
+
+// notifyDeliverUser applies smart Mac-vs-Phone routing per user (phone_mode, quiet hours,
+// Mac active with 45s fallback for approvals/failures, phone-active Mac mute, and finished burst coalescing).
+func (api *StreamingAPI) notifyDeliverUser(ctx context.Context, rec notifyRecord, job notifyJob, baseMsg notifyMessage, webOnly bool) {
+	user := rec.UserID
+	var webDevices []notifyDevice
+	for _, device := range rec.Devices {
+		if device.Kind == notifyKindWeb {
+			webDevices = append(webDevices, device)
+			continue
 		}
+		if webOnly {
+			continue
+		}
+		m := baseMsg
+		m.Sound = device.Sound
+		api.notifyDeliver(ctx, user, device, job, m)
+	}
+	if len(webDevices) == 0 {
+		return
+	}
+	if !baseMsg.Urgent {
+		if notifyInQuietHours(rec.Prefs, notifyNowFn()) {
+			log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=quiet_hours", logUsernameForUserID(user), job.event, job.session)
+			return
+		}
+		phoneMode := notifyNormalizePhoneMode(rec.Prefs.PhoneMode)
+		if phoneMode == apicontract.NotifyPhoneModeApprovalsOnly && job.event == notifyEventFinished {
+			log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=approvals_only", logUsernameForUserID(user), job.event, job.session)
+			return
+		}
+		activeOnMac := notifyUserActiveOnMac(ctx, user)
+		if job.macActive != nil {
+			activeOnMac = *job.macActive
+		}
+		if phoneMode != apicontract.NotifyPhoneModeAlways && activeOnMac {
+			if job.event == notifyEventNeedsYou || job.event == notifyEventFailed {
+				notifySchedulePhoneFallback(api, user, job.session, job.event, baseMsg)
+			} else {
+				log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=mac_active", logUsernameForUserID(user), job.event, job.session)
+			}
+			return
+		}
+		if notifyTryCoalesceWebFinished(api, user, job, baseMsg) {
+			return
+		}
+	}
+	for _, device := range webDevices {
+		m := baseMsg
+		m.Sound = device.Sound
+		api.notifyDeliverWebWithReason(ctx, user, device, job, m, "")
 	}
 }
 
 func (api *StreamingAPI) notifyDeliver(ctx context.Context, user string, device notifyDevice, job notifyJob, msg notifyMessage) {
+	if device.Kind == notifyKindWeb {
+		if !msg.Urgent && notifyUserActiveOnMac(ctx, user) {
+			log.Printf("[NOTIFY] user=%s device=%.8s kind=%s event=%s session=%s result=skipped reason=mac_active", logUsernameForUserID(user), device.ID, device.Kind, job.event, job.session)
+			return
+		}
+		api.notifyDeliverWebWithReason(ctx, user, device, job, msg, "")
+		return
+	}
 	result, reason := "sent", ""
 	defer func() {
 		log.Printf("[NOTIFY] user=%s device=%.8s kind=%s event=%s session=%s result=%s reason=%s", logUsernameForUserID(user), device.ID, device.Kind, job.event, job.session, result, firstNonEmptyTrimmed(reason, "-"))
@@ -366,40 +425,57 @@ func (api *StreamingAPI) notifyDeliver(ctx context.Context, user string, device 
 			})
 		}
 	}()
-	if !msg.Urgent && notifyFocused(device.ID, user, job.session, device.Kind == notifyKindMac) {
+	if !msg.Urgent && notifyFocused(device.ID, user, job.session, true) {
 		result, reason = "skipped", "focused"
 		return
 	}
-	if !msg.Urgent && device.Kind == notifyKindWeb && crewUserActiveOnMac(user) {
-		result, reason = "skipped", "mac_active"
+	if !msg.Urgent && notifyUserActiveOnPhone(user) {
+		result, reason = "skipped", "phone_active"
 		return
 	}
-	switch device.Kind {
-	case notifyKindMac:
-		target := device.ID
-		if IsLocalMode() {
-			target = notifyMacAppDevice
-		}
-		if !notifyStreamSend(target, msg) {
-			result, reason = "skipped", "offline"
-		}
-	case notifyKindWeb:
-		status, err := notifyWebPush(ctx, device, msg)
-		switch {
-		case status == http.StatusNotFound || status == http.StatusGone:
-			result, reason = "skipped", "gone"
+	target := device.ID
+	if IsLocalMode() {
+		target = notifyMacAppDevice
+	}
+	if !notifyStreamSend(target, msg) {
+		result, reason = "skipped", "offline"
+	}
+}
+
+func (api *StreamingAPI) notifyDeliverWebWithReason(ctx context.Context, user string, device notifyDevice, job notifyJob, msg notifyMessage, sentReason string) {
+	result, reason := "sent", sentReason
+	defer func() {
+		log.Printf("[NOTIFY] user=%s device=%.8s kind=%s event=%s session=%s result=%s reason=%s", logUsernameForUserID(user), device.ID, device.Kind, job.event, job.session, result, firstNonEmptyTrimmed(reason, "-"))
+		if result == "sent" {
 			_, _ = updateNotifyRecord(user, func(rec *notifyRecord) error {
-				rec.Devices = slices.DeleteFunc(rec.Devices, func(d notifyDevice) bool { return d.ID == device.ID })
+				if at := slices.IndexFunc(rec.Devices, func(d notifyDevice) bool { return d.ID == device.ID }); at >= 0 {
+					rec.Devices[at].LastSent = time.Now().UTC().Format(time.RFC3339)
+				}
 				return nil
 			})
-		case err != nil || status >= 300:
-			result, reason = "error", fmt.Sprintf("status_%d", status)
-			if err != nil {
-				reason = "unreachable"
-			}
+		}
+	}()
+	if !msg.Urgent && notifyFocused(device.ID, user, job.session, false) {
+		result, reason = "skipped", "focused"
+		return
+	}
+	status, err := notifyWebPushFn(ctx, device, msg)
+	switch {
+	case status == http.StatusNotFound || status == http.StatusGone:
+		result, reason = "skipped", "gone"
+		_, _ = updateNotifyRecord(user, func(rec *notifyRecord) error {
+			rec.Devices = slices.DeleteFunc(rec.Devices, func(d notifyDevice) bool { return d.ID == device.ID })
+			return nil
+		})
+	case err != nil || status >= 300:
+		result, reason = "error", fmt.Sprintf("status_%d", status)
+		if err != nil {
+			reason = "unreachable"
 		}
 	}
 }
+
+var notifyWebPushFn = notifyWebPush
 
 func notifyWebPush(ctx context.Context, device notifyDevice, msg notifyMessage) (int, error) {
 	vapid, err := notifyVAPIDPair()
@@ -705,6 +781,9 @@ func notifyMacRelayTurn(owner, project, conversation, prevState, nextState strin
 		return
 	}
 	session := crewChatSessionID(project, conversation)
+	if prevState == "waiting" && nextState != "waiting" {
+		notifyCancelPhoneFallback(owner, session, "state_"+nextState)
+	}
 	activeOnMac := crewUserActiveOnMac(owner)
 	if meta.macActive != nil {
 		activeOnMac = *meta.macActive
@@ -762,19 +841,17 @@ func notifyMacRelayTurn(owner, project, conversation, prevState, nextState strin
 	default:
 		return
 	}
-	if activeOnMac {
-		log.Printf("[NOTIFY] user=%s project=%s session=%s event=%s result=skipped reason=mac_active", logUsernameForUserID(owner), project, session, event)
-		return
-	}
 	if event == notifyEventFinished && notifyShouldSkipFinishedBurst(owner, session, title, body) {
 		log.Printf("[NOTIFY] user=%s project=%s session=%s event=%s result=skipped reason=recent_duplicate", logUsernameForUserID(owner), project, session, event)
 		return
 	}
 	route := notifyMacRelayRoute(owner, project, meta.tabID, event)
+	activeFlag := activeOnMac
 	notifyEnqueue(notifyJob{
-		event:   event,
-		session: session,
-		owner:   owner,
+		event:     event,
+		session:   session,
+		owner:     owner,
+		macActive: &activeFlag,
 		direct: []notifyDirect{{
 			user:    owner,
 			webOnly: true,

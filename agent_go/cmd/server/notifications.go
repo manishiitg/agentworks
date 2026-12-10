@@ -44,6 +44,10 @@ type notifyPrefs struct {
 	// Chats is "all" for every agent the person can see; "" is chats they started.
 	Chats      string `json:"chats,omitempty"`
 	NeedsMeOff bool   `json:"needs_me_off,omitempty"`
+	PhoneMode  string `json:"phone_mode,omitempty"`
+	QuietStart string `json:"quiet_start,omitempty"`
+	QuietEnd   string `json:"quiet_end,omitempty"`
+	Timezone   string `json:"timezone,omitempty"`
 }
 
 type notifyDevice struct {
@@ -204,6 +208,7 @@ func notifyPushHost(endpoint string) bool {
 type notifyFocusEntry struct {
 	user, session string
 	at            time.Time
+	isMac         bool
 }
 
 var notifyFocus sync.Map // device id -> notifyFocusEntry
@@ -289,8 +294,13 @@ func (api *StreamingAPI) handleNotifications(w http.ResponseWriter, r *http.Requ
 	rec, err := readNotifyRecord(user)
 	if r.Method == http.MethodPut {
 		var in apicontract.NotifySettingsUpdateRequest
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in) != nil || in.Chats != "" && in.Chats != apicontract.NotifyChatsMine && in.Chats != apicontract.NotifyChatsAll {
-			http.Error(w, `{"error":"Choose chats you started or every agent you can see."}`, http.StatusBadRequest)
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in) != nil ||
+			(in.Chats != "" && in.Chats != apicontract.NotifyChatsMine && in.Chats != apicontract.NotifyChatsAll) ||
+			!notifyValidPhoneModeInput(in.PhoneMode) ||
+			(in.QuietStart != nil && !notifyValidQuietClockInput(*in.QuietStart)) ||
+			(in.QuietEnd != nil && !notifyValidQuietClockInput(*in.QuietEnd)) ||
+			(in.Timezone != nil && !notifyValidTimezoneInput(*in.Timezone)) {
+			http.Error(w, `{"error":"Invalid notification settings."}`, http.StatusBadRequest)
 			return
 		}
 		rec, err = updateNotifyRecord(user, func(rec *notifyRecord) error {
@@ -300,9 +310,33 @@ func (api *StreamingAPI) handleNotifications(w http.ResponseWriter, r *http.Requ
 			if in.NeedsMe != nil {
 				rec.Prefs.NeedsMeOff = !*in.NeedsMe
 			}
+			if in.PhoneMode != "" {
+				if in.PhoneMode == apicontract.NotifyPhoneModeAwayOnly {
+					rec.Prefs.PhoneMode = ""
+				} else {
+					rec.Prefs.PhoneMode = string(in.PhoneMode)
+				}
+			}
+			if in.QuietStart != nil {
+				rec.Prefs.QuietStart = strings.TrimSpace(*in.QuietStart)
+			}
+			if in.QuietEnd != nil {
+				rec.Prefs.QuietEnd = strings.TrimSpace(*in.QuietEnd)
+			}
+			if in.Timezone != nil {
+				rec.Prefs.Timezone = strings.TrimSpace(*in.Timezone)
+			}
 			return nil
 		})
-		log.Printf("[NOTIFY] user=%s event=prefs chats=%s needs_me=%t", logUsernameForUserID(user), firstNonEmptyTrimmed(rec.Prefs.Chats, "mine"), !rec.Prefs.NeedsMeOff)
+		log.Printf("[NOTIFY] user=%s event=prefs chats=%s needs_me=%t phone_mode=%s quiet=%s-%s tz=%s",
+			logUsernameForUserID(user),
+			firstNonEmptyTrimmed(rec.Prefs.Chats, "mine"),
+			!rec.Prefs.NeedsMeOff,
+			notifyNormalizePhoneMode(rec.Prefs.PhoneMode),
+			firstNonEmptyTrimmed(rec.Prefs.QuietStart, "off"),
+			firstNonEmptyTrimmed(rec.Prefs.QuietEnd, "off"),
+			firstNonEmptyTrimmed(rec.Prefs.Timezone, "-"),
+		)
 	}
 	if err != nil {
 		http.Error(w, `{"error":"Notification settings could not be read. Try again."}`, http.StatusInternalServerError)
@@ -312,6 +346,10 @@ func (api *StreamingAPI) handleNotifications(w http.ResponseWriter, r *http.Requ
 	externalJSON(w, apicontract.NotifySettings{
 		Chats:          apicontract.NotifyChats(firstNonEmptyTrimmed(rec.Prefs.Chats, "mine")),
 		NeedsMe:        !rec.Prefs.NeedsMeOff,
+		PhoneMode:      notifyNormalizePhoneMode(rec.Prefs.PhoneMode),
+		QuietStart:     rec.Prefs.QuietStart,
+		QuietEnd:       rec.Prefs.QuietEnd,
+		Timezone:       rec.Prefs.Timezone,
 		Devices:        notifyViews(rec),
 		VapidPublicKey: vapid.Public,
 	})
@@ -408,7 +446,19 @@ func (api *StreamingAPI) handleNotifyFocus(w http.ResponseWriter, r *http.Reques
 	if in.Session == "" {
 		notifyFocus.Delete(in.Device)
 	} else {
-		notifyFocus.Store(in.Device, notifyFocusEntry{user: user, session: in.Session, at: time.Now()})
+		isMac := in.Device == notifyMacAppDevice || strings.TrimSpace(r.Header.Get("X-AgentWorks-Desktop")) != ""
+		if !isMac {
+			if rec, err := readNotifyRecord(user); err == nil {
+				for _, d := range rec.Devices {
+					if d.ID == in.Device && d.Kind == notifyKindMac {
+						isMac = true
+						break
+					}
+				}
+			}
+		}
+		notifyFocus.Store(in.Device, notifyFocusEntry{user: user, session: in.Session, at: notifyNowFn(), isMac: isMac})
+		notifyCancelPhoneFallback(user, in.Session, "focused")
 	}
 	log.Printf("[NOTIFY_FOCUS] user=%s device=%.8s focused=%t session=%s", logUsernameForUserID(user), in.Device, in.Session != "", in.Session)
 	w.WriteHeader(http.StatusNoContent)

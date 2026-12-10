@@ -72,18 +72,58 @@ type NotifyDevice struct {
 	LastSent string           `json:"last_sent,omitempty"`
 }
 
+// NotifyPhoneMode controls when web/phone push notifications are delivered
+// relative to Mac activity (#6972).
+type NotifyPhoneMode string
+
+const (
+	NotifyPhoneModeAwayOnly      NotifyPhoneMode = "away_only"
+	NotifyPhoneModeApprovalsOnly NotifyPhoneMode = "approvals_only"
+	NotifyPhoneModeAlways        NotifyPhoneMode = "always"
+)
+
+// AllNotifyPhoneModes returns every valid NotifyPhoneMode value in deterministic order.
+func AllNotifyPhoneModes() []NotifyPhoneMode {
+	return []NotifyPhoneMode{
+		NotifyPhoneModeAwayOnly,
+		NotifyPhoneModeApprovalsOnly,
+		NotifyPhoneModeAlways,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (NotifyPhoneMode) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllNotifyPhoneModes()))
+	for _, v := range AllNotifyPhoneModes() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "NotifyPhoneMode",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
 // NotifySettings is the response of GET /api/notifications and PUT /api/notifications.
 type NotifySettings struct {
-	Chats          NotifyChats    `json:"chats"`
-	NeedsMe        bool           `json:"needs_me"`
-	Devices        []NotifyDevice `json:"devices"`
-	VapidPublicKey string         `json:"vapid_public_key"`
+	Chats          NotifyChats     `json:"chats"`
+	NeedsMe        bool            `json:"needs_me"`
+	PhoneMode      NotifyPhoneMode `json:"phone_mode,omitempty"`
+	QuietStart     string          `json:"quiet_start,omitempty"`
+	QuietEnd       string          `json:"quiet_end,omitempty"`
+	Timezone       string          `json:"timezone,omitempty"`
+	Devices        []NotifyDevice  `json:"devices"`
+	VapidPublicKey string          `json:"vapid_public_key"`
 }
 
 // NotifySettingsUpdateRequest is the body of PUT /api/notifications.
 type NotifySettingsUpdateRequest struct {
-	Chats   NotifyChats `json:"chats,omitempty"`
-	NeedsMe *bool       `json:"needs_me,omitempty"`
+	Chats      NotifyChats     `json:"chats,omitempty"`
+	NeedsMe    *bool           `json:"needs_me,omitempty"`
+	PhoneMode  NotifyPhoneMode `json:"phone_mode,omitempty"`
+	QuietStart *string         `json:"quiet_start,omitempty"`
+	QuietEnd   *string         `json:"quiet_end,omitempty"`
+	Timezone   *string         `json:"timezone,omitempty"`
 }
 
 // NotifyDeviceKeys carries the browser Web Push encryption keys on registration.
@@ -133,6 +173,7 @@ type NotifyMessage struct {
 type NotificationsSchema struct {
 	Chats          NotifyChats                 `json:"chats"`
 	DeviceKind     NotifyDeviceKind            `json:"device_kind"`
+	PhoneMode      NotifyPhoneMode             `json:"phone_mode"`
 	Device         NotifyDevice                `json:"device"`
 	Settings       NotifySettings              `json:"settings"`
 	SettingsUpdate NotifySettingsUpdateRequest `json:"settings_update"`
