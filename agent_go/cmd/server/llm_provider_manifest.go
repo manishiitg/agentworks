@@ -1163,12 +1163,14 @@ func piFallbackModels() []dynamicModelEntry {
 			CostOutput:    0.87,
 		},
 		{
-			ModelID:       "deepseek/deepseek-v4-flash",
-			ModelName:     "DeepSeek V4 Flash",
+			// Pi's DeepSeek catalog names V4.1 Flash "deepseek-flash"; "deepseek-v4-flash" is a retired alias
+			// (remapped in llmtypes' retired-model table).
+			ModelID:       "deepseek/deepseek-flash",
+			ModelName:     "DeepSeek V4.1 Flash",
 			Group:         "DeepSeek",
-			ContextWindow: 1048576,
-			CostInput:     0.14,
-			CostOutput:    0.28,
+			ContextWindow: 1000000,
+			CostInput:     0.3,
+			CostOutput:    1.2,
 		},
 		{
 			ModelID:       "openrouter/openrouter/free",

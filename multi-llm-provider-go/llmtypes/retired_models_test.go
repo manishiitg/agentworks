@@ -24,4 +24,10 @@ func TestResolveRetiredModelID(t *testing.T) {
 	if got := CurrentModelID("muse-cli", "muse-ember-1.0"); got != "muse-ember-1.1" {
 		t.Fatalf("CurrentModelID = %q, want muse-ember-1.1", got)
 	}
+	if got := CurrentModelID("pi-cli", "deepseek/deepseek-v4-flash"); got != "deepseek/deepseek-flash" {
+		t.Fatalf("Pi retired DeepSeek Flash = %q, want deepseek/deepseek-flash", got)
+	}
+	if got := CurrentModelID("pi-cli", "openrouter/deepseek/deepseek-v4-flash-20260423"); got != "openrouter/deepseek/deepseek-v4-flash-20260423" {
+		t.Fatalf("an OpenRouter DeepSeek id must stay = %q", got)
+	}
 }
