@@ -11,6 +11,8 @@ export type ConditionEmailSource = "crew_inbox" | "personal_gmail";
 export type ConditionEventAuthMode = "bearer" | "github";
 export type ConditionGitHubPRMode = "checks" | "deployment" | "autofix" | "ready";
 export type ReplyWaitSource = "slack" | "github_issue";
+export type ReplyWaitMode = "observe" | "draft" | "safe" | "full";
+export type HeldReplyDraftStatus = "pending" | "sending" | "sent" | "dismissed" | "failed";
 
 export interface ConditionTriggersSchema {
   caller: WatcherCaller;
@@ -23,11 +25,15 @@ export interface ConditionTriggersSchema {
   event_auth_mode: ConditionEventAuthMode;
   github_pr: ConditionGitHubPR;
   github_pr_mode: ConditionGitHubPRMode;
+  held_draft_list: HeldReplyDraftListResponse;
+  held_reply_draft: HeldReplyDraft;
+  held_reply_draft_status: HeldReplyDraftStatus;
   history: ConditionHistory;
   history_check: ConditionHistoryCheck;
   history_event: ConditionHistoryEvent;
   list_response: ConditionTriggerListResponse;
   reply_wait: ReplyWaitConfig;
+  reply_wait_mode: ReplyWaitMode;
   reply_wait_source: ReplyWaitSource;
   target: ConditionTarget;
   target_kind: ConditionTargetKind;
@@ -168,18 +174,50 @@ export interface ConditionTrigger {
   target: ConditionTarget;
   timezone: string;
 }
+export interface HeldReplyDraftListResponse {
+  drafts: HeldReplyDraft[];
+}
+export interface HeldReplyDraft {
+  arguments?: {
+    [k: string]: unknown;
+  };
+  connection_id?: string;
+  created_at: number;
+  error?: string;
+  id: string;
+  label?: string;
+  project_id: string;
+  reason?: string;
+  sent_at?: number;
+  server: string;
+  session_id?: string;
+  source: ReplyWaitSource;
+  status: HeldReplyDraftStatus;
+  target_id: string;
+  task_id?: string;
+  text: string;
+  thread_id?: string;
+  tool: string;
+  watch_id?: string;
+}
 export interface ReplyWaitConfig {
   auto_reply?: boolean;
   chat_key?: string;
   connection_id?: string;
+  custom_rule?: string;
   expires_at?: number;
   label?: string;
   link?: string;
+  mentions_only?: boolean;
   ongoing?: boolean;
   preview?: string;
+  reactions_allowed?: boolean;
+  reply_mode?: ReplyWaitMode;
   sent_id?: string;
   session_id?: string;
   since_ts?: string;
+  skip_bots?: boolean;
+  skip_self?: boolean;
   source: ReplyWaitSource;
   target_id: string;
   thread_id?: string;

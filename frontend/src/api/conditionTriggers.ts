@@ -18,7 +18,11 @@ import type {
   ConditionTriggerCheckResponse,
   ConditionTriggerDeleteResponse,
   ConditionTriggerListResponse,
+  HeldReplyDraft,
+  HeldReplyDraftListResponse,
+  HeldReplyDraftStatus,
   ReplyWaitConfig,
+  ReplyWaitMode,
   ReplyWaitSource,
   WatcherCaller,
 } from '../generated/condition-triggers'
@@ -40,7 +44,11 @@ export type {
   ConditionTriggerCheckResponse,
   ConditionTriggerDeleteResponse,
   ConditionTriggerListResponse,
+  HeldReplyDraft,
+  HeldReplyDraftListResponse,
+  HeldReplyDraftStatus,
   ReplyWaitConfig,
+  ReplyWaitMode,
   ReplyWaitSource,
   WatcherCaller,
 }
@@ -113,6 +121,12 @@ export const conditionTriggersApi = {
       durationSeconds?: number
       ongoing?: boolean
       autoReply?: boolean
+      replyMode?: ReplyWaitMode
+      skipBots?: boolean
+      skipSelf?: boolean
+      mentionsOnly?: boolean
+      reactionsAllowed?: boolean
+      customRule?: string
     },
   ) => {
     const base = config()
@@ -131,6 +145,12 @@ export const conditionTriggersApi = {
           ? { expires_at: Math.floor(Date.now() / 1000) + opts.durationSeconds }
           : {}),
       ...(opts.autoReply ? { auto_reply: true } : {}),
+      ...(opts.replyMode ? { reply_mode: opts.replyMode } : {}),
+      ...(opts.skipBots ? { skip_bots: true } : {}),
+      ...(opts.skipSelf ? { skip_self: true } : {}),
+      ...(opts.mentionsOnly ? { mentions_only: true } : {}),
+      ...(opts.reactionsAllowed !== undefined ? { reactions_allowed: opts.reactionsAllowed } : {}),
+      ...(opts.customRule ? { custom_rule: opts.customRule } : {}),
     }
     delete replyWait.thread_ts
     const target: Record<string, unknown> = { kind: 'agent' }
@@ -149,4 +169,25 @@ export const conditionTriggersApi = {
     ).then(r => { invalidateConditionTriggersCache(projectId); return r.data })
   },
   history: (projectId: string, id: string, profileId = 'work') => axios.get<ConditionHistory>(`/api/condition-triggers/${encodeURIComponent(id)}/history`, { ...config(), params: { project_id: projectId, profile_id: profileId } }).then(r => r.data),
+  /** List outbound communication replies held by the send gate (#6961). */
+  listDrafts: (projectId: string, sessionId?: string, status: HeldReplyDraftStatus | '' = 'pending'): Promise<HeldReplyDraftListResponse> =>
+    axios.post<HeldReplyDraftListResponse>(
+      '/api/condition-triggers',
+      { project_id: projectId, profile_id: 'work', action: 'list_drafts', ...(sessionId ? { session_id: sessionId } : {}), ...(status ? { status } : {}) },
+      config(),
+    ).then(r => r.data),
+  /** Approve and deterministically execute a held outbound reply draft once (#6961). */
+  approveDraft: (projectId: string, draftId: string, text?: string): Promise<HeldReplyDraft> =>
+    axios.post<HeldReplyDraft>(
+      '/api/condition-triggers',
+      { project_id: projectId, profile_id: 'work', action: 'approve_draft', draft_id: draftId, ...(text !== undefined ? { text } : {}) },
+      config(),
+    ).then(r => { invalidateConditionTriggersCache(projectId); return r.data }),
+  /** Dismiss a held outbound reply draft without sending (#6961). */
+  dismissDraft: (projectId: string, draftId: string): Promise<HeldReplyDraft> =>
+    axios.post<HeldReplyDraft>(
+      '/api/condition-triggers',
+      { project_id: projectId, profile_id: 'work', action: 'dismiss_draft', draft_id: draftId },
+      config(),
+    ).then(r => { invalidateConditionTriggersCache(projectId); return r.data }),
 }

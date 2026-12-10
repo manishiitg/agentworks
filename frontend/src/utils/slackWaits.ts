@@ -1,4 +1,4 @@
-import type { ConditionTrigger, ReplyWaitSource } from '../api/conditionTriggers'
+import type { ConditionTrigger, ReplyWaitConfig, ReplyWaitMode, ReplyWaitSource } from '../api/conditionTriggers'
 import type { PollingEvent } from '../services/api-types'
 import { normalizeTranscriptChunkEvents } from './transcriptChunkUpdates'
 
@@ -24,6 +24,31 @@ export interface SessionActiveWatches {
 
 export function replyWaitDeliveredCount(wait: ConditionTrigger): number {
   return wait.reply_wait_replies ?? 0
+}
+
+/** Resolve the effective 4-state reply mode, staying backward-compatible with legacy auto_reply (#6961). */
+export function effectiveReplyMode(rw?: ReplyWaitConfig | null): ReplyWaitMode {
+  if (!rw) return 'draft'
+  if (rw.reply_mode) return rw.reply_mode
+  return rw.auto_reply ? 'full' : 'draft'
+}
+
+export function replyModeLabel(mode: ReplyWaitMode): string {
+  switch (mode) {
+    case 'observe': return 'Observe'
+    case 'draft': return 'Draft & ask'
+    case 'safe': return 'Auto (safe)'
+    case 'full': return 'Auto (full)'
+  }
+}
+
+export function replyModeDescription(mode: ReplyWaitMode): string {
+  switch (mode) {
+    case 'observe': return 'Reads messages and updates notes. Server blocks all outbound sends.'
+    case 'draft': return 'Holds outbound replies as a 1-click Send / Edit / Skip card for your approval.'
+    case 'safe': return 'Reacts and answers clear factual replies; holds uncertain or sensitive ones as drafts.'
+    case 'full': return 'Replies directly as you, following any custom channel rule below.'
+  }
 }
 
 export function slackWaitStatus(wait: ConditionTrigger): SlackWaitStatus {

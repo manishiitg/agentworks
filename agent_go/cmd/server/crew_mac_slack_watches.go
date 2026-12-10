@@ -95,9 +95,15 @@ func (api *StreamingAPI) desktopCrewSlackWatchUpdate(ctx context.Context, claims
 		Trigger  struct {
 			Enabled   *bool `json:"enabled"`
 			ReplyWait *struct {
-				Ongoing   bool  `json:"ongoing"`
-				ExpiresAt int64 `json:"expires_at"`
-				AutoReply bool  `json:"auto_reply"`
+				Ongoing          bool   `json:"ongoing"`
+				ExpiresAt        int64  `json:"expires_at"`
+				AutoReply        bool   `json:"auto_reply"`
+				ReplyMode        string `json:"reply_mode,omitempty"`
+				SkipBots         bool   `json:"skip_bots,omitempty"`
+				SkipSelf         bool   `json:"skip_self,omitempty"`
+				MentionsOnly     bool   `json:"mentions_only,omitempty"`
+				ReactionsAllowed *bool  `json:"reactions_allowed,omitempty"`
+				CustomRule       string `json:"custom_rule,omitempty"`
 			} `json:"reply_wait"`
 		} `json:"trigger"`
 	}
@@ -127,6 +133,16 @@ func (api *StreamingAPI) desktopCrewSlackWatchUpdate(ctx context.Context, claims
 			return crewChatFail(call, http.StatusConflict, "This Slack watch could not be changed. Try again.")
 		}
 		stored["ongoing"], stored["expires_at"], stored["auto_reply"] = next.Ongoing, next.ExpiresAt, next.AutoReply
+		stored["reply_mode"] = next.ReplyMode
+		stored["skip_bots"] = next.SkipBots
+		stored["skip_self"] = next.SkipSelf
+		stored["mentions_only"] = next.MentionsOnly
+		if next.ReactionsAllowed != nil {
+			stored["reactions_allowed"] = *next.ReactionsAllowed
+		} else {
+			delete(stored, "reactions_allowed")
+		}
+		stored["custom_rule"] = next.CustomRule
 		change["reply_wait"] = stored
 	}
 	saved, err := api.projectActions.conditionService().manage(internalBotRequestContext(ctx, claims.UserID), claims.UserID, crewProfileID, project,

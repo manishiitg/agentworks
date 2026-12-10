@@ -25,6 +25,7 @@ import { replyFileChangesByMessage, replyPullRequestsByMessage, replyReviewOutco
 import { ReplyReviewOutcome } from './chat/ReplyReviewOutcome'
 import { ReplyLinkedPullRequests } from './chat/ReplyLinkedPullRequests'
 import { ReplySlackReadOffers, ReplySlackWaits, useSessionSlackWaits } from './chat/ReplySlackWaits'
+import { SlackDraftCards } from './chat/SlackDraftCards'
 import { slackReadTargetsByReply, slackWaitsByReply } from '../utils/slackWaits'
 import { TranscriptFind } from './chat/TranscriptFind'
 import { ChatTurnRail } from './chat/ChatTurnRail'
@@ -2449,6 +2450,12 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
             </div>
           )
         }}
+      />
+      <SlackDraftCards
+        sessionId={slackSessionId}
+        waits={slackWaits}
+        refreshSignal={events?.length ?? 0}
+        onChanged={refreshSlackWaits}
       />
       </div>
       </MessageContextMenuContext.Provider>

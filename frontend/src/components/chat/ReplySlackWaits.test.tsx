@@ -79,12 +79,22 @@ it('names a direct message plainly, not "Message in a direct message" (#5650)', 
   expect(slackWaitWhere('#launch-plan')).toBe('Message in #launch-plan')
 })
 
-it('turns on Reply on Slack by itself for one wait (#5660)', async () => {
-  const view = await render([wait()])
-  const box = view.querySelector('[data-testid="slack-wait-auto-reply"]') as HTMLInputElement
-  expect(box.checked).toBe(false)
-  await act(async () => box.click())
-  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-1', { reply_wait: expect.objectContaining({ source: 'slack', target_id: 'C0CHAN0001', auto_reply: true }) }, 'rev-1', 'work')
+it('shows compact reply-mode chip instead of per-turn checkbox and opens Slack watch rules (#6961)', async () => {
+  const opened: string[] = []
+  const onOpen = (e: Event) => opened.push((e as CustomEvent<{ sessionId?: string }>).detail?.sessionId || '')
+  window.addEventListener('agentworks:open-slack-watches', onOpen)
+  try {
+    const view = await render([wait()])
+    expect(view.querySelector('[data-testid="slack-wait-auto-reply"]')).toBeNull()
+    expect(view.querySelector('input[type="checkbox"]')).toBeNull()
+    const chip = view.querySelector('[data-testid="slack-wait-reply-mode"]') as HTMLButtonElement
+    expect(chip).not.toBeNull()
+    expect(chip.textContent).toBe('Draft & ask')
+    await act(async () => chip.click())
+    expect(opened).toEqual(['chat-1'])
+  } finally {
+    window.removeEventListener('agentworks:open-slack-watches', onOpen)
+  }
 })
 
 it('renders GitHub issue reply_wait with reconnect hint and Wait again (#5723, #5798)', async () => {
@@ -96,7 +106,7 @@ it('renders GitHub issue reply_wait with reconnect hint and Wait again (#5723, #
   })
   let view = await render([issueWait()])
   expect(view.textContent).toContain('acme/app #42')
-  expect(view.querySelector('[data-testid="slack-wait-auto-reply"]')).toBeNull()
+  expect(view.querySelector('[data-testid="slack-wait-reply-mode"]')).toBeNull()
   host?.remove()
   view = await render([issueWait({ last_status: 'error', last_error: 'token expired' })])
   expect(view.textContent).toContain("Paused · can't read GitHub")

@@ -163,21 +163,34 @@ type ProjectFeedItem struct {
 	History []ProjectFeedMove `json:"history,omitempty"`
 }
 
+// ProjectTaskDraftTarget binds a task's Draft to a held outbound communication call
+// so 1-click Send runs approve_draft directly without asking the agent to resend (#6961).
+type ProjectTaskDraftTarget struct {
+	DraftID    string `json:"draft_id"`
+	Source     string `json:"source"`
+	Connection string `json:"connection,omitempty"`
+	Tool       string `json:"tool"`
+	TargetID   string `json:"target_id"`
+	ThreadID   string `json:"thread_id,omitempty"`
+	Label      string `json:"label,omitempty"`
+}
+
 // ProjectTask is one shared project task rendered in the Crew panel and Needs-you tray.
 type ProjectTask struct {
 	ProjectFeedItem
-	Assignee    string             `json:"assignee,omitempty"`
-	AssigneeCLI string             `json:"assignee_cli,omitempty"`
-	Sources     []ProjectTaskRef   `json:"sources,omitempty"`
-	Links       []ProjectTaskRef   `json:"links,omitempty"`
-	Activity    []ProjectTaskEvent `json:"activity,omitempty"`
-	Checks      []ProjectTaskCheck `json:"checklist,omitempty"`
-	Proposed    string             `json:"proposed,omitempty"`
-	Held        bool               `json:"held,omitempty"`
-	Goal        string             `json:"goal,omitempty"`
-	GoalName    string             `json:"goal_name,omitempty"`
-	Draft       string             `json:"draft,omitempty"`
-	Chase       ProjectTaskChase   `json:"chase,omitempty"`
+	Assignee    string                  `json:"assignee,omitempty"`
+	AssigneeCLI string                  `json:"assignee_cli,omitempty"`
+	Sources     []ProjectTaskRef        `json:"sources,omitempty"`
+	Links       []ProjectTaskRef        `json:"links,omitempty"`
+	Activity    []ProjectTaskEvent      `json:"activity,omitempty"`
+	Checks      []ProjectTaskCheck      `json:"checklist,omitempty"`
+	Proposed    string                  `json:"proposed,omitempty"`
+	Held        bool                    `json:"held,omitempty"`
+	Goal        string                  `json:"goal,omitempty"`
+	GoalName    string                  `json:"goal_name,omitempty"`
+	Draft       string                  `json:"draft,omitempty"`
+	DraftTarget *ProjectTaskDraftTarget `json:"draft_target,omitempty"`
+	Chase       ProjectTaskChase        `json:"chase,omitempty"`
 	ChaseAt     int64              `json:"chase_at,omitempty"`
 	From        string             `json:"from,omitempty"`
 	Choices     []string           `json:"choices,omitempty"`
@@ -217,7 +230,8 @@ type NeedsYouSchema struct {
 	AnswerRequest        NeedAnswerRequest     `json:"answer_request"`
 	AnswerResponse       NeedAnswerResponse    `json:"answer_response"`
 	ProjectTaskChase     ProjectTaskChase      `json:"project_task_chase"`
-	ProjectTaskRef       ProjectTaskRef        `json:"project_task_ref"`
+	ProjectTaskRef         ProjectTaskRef          `json:"project_task_ref"`
+	ProjectTaskDraftTarget ProjectTaskDraftTarget  `json:"project_task_draft_target"`
 	ProjectTaskCheck     ProjectTaskCheck      `json:"project_task_check"`
 	ProjectTaskEvent     ProjectTaskEvent      `json:"project_task_event"`
 	ProjectFeedTask      ProjectFeedTask       `json:"project_feed_task"`

@@ -227,6 +227,9 @@
         "draft": {
           "type": "string"
         },
+        "draft_target": {
+          "$ref": "#/$defs/ProjectTaskDraftTarget"
+        },
         "due": {
           "type": "string"
         },
@@ -336,6 +339,39 @@
       "required": [
         "text",
         "at"
+      ],
+      "type": "object"
+    },
+    "ProjectTaskDraftTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "connection": {
+          "type": "string"
+        },
+        "draft_id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "draft_id",
+        "source",
+        "tool",
+        "target_id"
       ],
       "type": "object"
     },
@@ -614,6 +650,9 @@
     "project_task_check": {
       "$ref": "#/$defs/ProjectTaskCheck"
     },
+    "project_task_draft_target": {
+      "$ref": "#/$defs/ProjectTaskDraftTarget"
+    },
     "project_task_event": {
       "$ref": "#/$defs/ProjectTaskEvent"
     },
@@ -642,6 +681,7 @@
     "answer_response",
     "project_task_chase",
     "project_task_ref",
+    "project_task_draft_target",
     "project_task_check",
     "project_task_event",
     "project_feed_task",

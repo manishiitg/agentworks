@@ -140,11 +140,17 @@ func slackReplyRole(w *conditiontrigger.ReplyWait, ownerUID string, addressed []
 	return "other"
 }
 
-// slackWaitReplyRule says whether the woken chat answers on Slack itself (#5660). It is read on every check, so
-// the person's switch takes effect from the next reply.
+// slackWaitReplyRule says whether the woken chat answers on Slack itself (#5660, #6961).
+// It is read on every check, so changes to reply_mode, filters, or custom_rule take effect from the next reply.
 func slackWaitReplyRule(w *conditiontrigger.ReplyWait) string {
-	if !w.AutoReply {
-		return "Off: do not send a Slack reply yourself. Tell the person what came in and, if a reply is needed, suggest what to send."
+	mode := w.EffectiveReplyMode()
+	custom := strings.TrimSpace(w.CustomRule)
+	customSuffix := ""
+	if custom != "" {
+		customSuffix = " Custom channel rule from the person: " + custom
+	}
+	if mode == conditiontrigger.ReplyModeObserve {
+		return "Off (Observe only): do not send any Slack reply or reaction — the server blocks outbound Slack sends for this watch. Read the messages and update tasks or notes if relevant." + customSuffix
 	}
 	where := "send to channel_id with thread_ts so it stays in the thread"
 	if strings.HasPrefix(w.TargetID, "D") || strings.HasPrefix(w.TargetID, "G") || slackUserChannel(w.TargetID) {
@@ -154,17 +160,33 @@ func slackWaitReplyRule(w *conditiontrigger.ReplyWait) string {
 	} else if w.ThreadID == "" {
 		where = "send to channel_id (include thread_ts when replying to a specific message)"
 	}
+	if mode == conditiontrigger.ReplyModeDraft {
+		return "Off: Draft & ask me mode — do not send directly on Slack; the server holds slack_send_message calls as a 1-click Send/Edit/Skip Draft card for the person to approve. If a reply is needed, call slack_send_message (" + where + ") once with your proposed reply so it is held as a Draft card (do not retry once held), or simply tell the person what came in if no reply is needed." + customSuffix
+	}
+	reactionRule := "just an emoji reaction when a reply only needs acknowledging (a status update, \"done\", \"will try\": eyes for seen, +1 for ok, white_check_mark for done) with slack_add_reaction on channel_id and that reply's ts; "
+	if !w.EffectiveReactionsAllowed() {
+		reactionRule = "do not send emoji reactions automatically (disabled by watch settings); "
+	}
+	if mode == conditiontrigger.ReplyModeSafe {
+		return "On: Auto (safe) — the person allowed you to handle clear, factual status replies and acknowledgements on Slack as them, without asking first. You decide how to answer each reply: " +
+			"a short factual text reply when it asks a straightforward question you can verify; " +
+			reactionRule +
+			"nothing for thanks or chatter. " +
+			"HOLD AS A DRAFT INSTEAD OF SENDING DIRECTLY whenever you are uncertain, making a commitment (dates, deploys, approvals, pricing), or touching private/sensitive info — use automations scope=watcher action=create_draft so the person gets a 1-click Send/Edit/Skip card. " +
+			"Each reply's role says who wrote it: recipient (who the message was for), other (someone else in the channel: answer only what is fine for everyone there and leave anything specific to the person), you or bot (do not answer these). Never send secrets, credentials, or other people's private or financial details they were not already part of. " +
+			"To reply directly, use slack_send_message (" + where + "), short and factual, then tell the person in one line what you sent or reacted." + customSuffix
+	}
 	// Owner, 4 Dec: a reaction is often the right answer, e.g. to "updating the app now" (#5673).
 	return "On: the person allowed you to answer on Slack yourself, as them, without asking first. You decide how to answer each reply: " +
-		"a text reply when it asks something or the task needs a response; just an emoji reaction when a reply only needs " +
-		"acknowledging (a status update, \"done\", \"will try\": eyes for seen, +1 for ok, white_check_mark for done) with " +
-		"slack_add_reaction on channel_id and that reply's ts; nothing for thanks or chatter. " +
+		"a text reply when it asks something or the task needs a response; " +
+		reactionRule +
+		"nothing for thanks or chatter. " +
 		"Before sending, weigh sensitivity and privacy against the original message and the task: share only what that message " +
 		"or the person already meant this recipient to see. Each reply's role says who wrote it: recipient (who the message " +
 		"was for), other (someone else in the channel: answer only what is fine for everyone there and leave anything " +
 		"specific to the person), you or bot (do not answer these). Never send secrets, credentials, or other people's private or " +
 		"financial details they were not already part of. When unsure, do not send: tell the person and suggest the reply. " +
-		"To reply, use slack_send_message (" + where + "), short and factual, then tell the person in one line what you sent or reacted."
+		"To reply, use slack_send_message (" + where + "), short and factual, then tell the person in one line what you sent or reacted." + customSuffix
 }
 
 func noteSlackChatSent(ts string, now time.Time) {
@@ -217,6 +239,7 @@ func slackWaitPoll(watchID, revision string, w *conditiontrigger.ReplyWait, raw 
 	if w.ThreadID != "" {
 		extra["thread_ts"] = w.ThreadID
 	}
+	mode := w.EffectiveReplyMode()
 	spec := replyWaitSpec{
 		Source:          conditiontrigger.ReplySourceSlack,
 		WatchID:         watchID,
@@ -228,7 +251,8 @@ func slackWaitPoll(watchID, revision string, w *conditiontrigger.ReplyWait, raw 
 		Link:            w.Link,
 		ExpiresAt:       w.ExpiresAt,
 		Ongoing:         w.Ongoing,
-		AutoReply:       w.AutoReply,
+		AutoReply:       mode == conditiontrigger.ReplyModeSafe || mode == conditiontrigger.ReplyModeFull,
+		ReplyMode:       mode,
 		OrderedByCursor: true,
 		EventKind:       "slack_replies",
 		IDField:         "ts",
@@ -237,6 +261,27 @@ func slackWaitPoll(watchID, revision string, w *conditiontrigger.ReplyWait, raw 
 		ReplyRule:       slackWaitReplyRule(w),
 		ExpiredNote:     "The wait for Slack replies reached its limit; stopped waiting. Tell the person in one short line if it matters for the task.",
 		ExtraPayload:    extra,
+		FilterFn: func(owner, role string, it replyItem) string {
+			if w.SkipBots && role == "bot" {
+				return "skip_bots"
+			}
+			if w.SkipSelf && role == "you" {
+				return "skip_self"
+			}
+			if w.MentionsOnly && w.ThreadID == "" && !strings.HasPrefix(w.TargetID, "D") && !strings.HasPrefix(w.TargetID, "G") && !slackUserChannel(w.TargetID) {
+				if role == "recipient" {
+					return ""
+				}
+				if owner != "" && strings.Contains(it.Text, "<@"+owner+">") {
+					return ""
+				}
+				if threadTS, _ := it.Extra["thread_ts"].(string); threadTS != "" && wasReplyChatSent(conditiontrigger.ReplySourceSlack, threadTS) {
+					return ""
+				}
+				return "mentions_only"
+			}
+			return ""
+		},
 	}
 	roleFn := func(owner string, addressed []string, it replyItem) string {
 		return slackReplyRole(w, owner, addressed, slackMsg{Name: it.AuthorName, UID: it.AuthorID, TS: it.ID, Text: it.Text, IsBot: it.IsBot})
@@ -364,6 +409,9 @@ func (c *conditionService) runSlackReplyWait(ctx context.Context, job productSch
 	}
 	if res.SkippedSent > 0 {
 		log.Printf("[SLACK_WAIT] event=skipped_sent watch=%s project=%s channel=%s thread=%s sent_by_chat=%d owner_known=%t", job.Schedule.ID, job.ProjectID, w.TargetID, w.ThreadID, res.SkippedSent, !res.OwnerUnknown)
+	}
+	if res.Filtered > 0 {
+		log.Printf("[SLACK_WAIT] event=filtered watch=%s project=%s channel=%s thread=%s skipped=%d reasons=%v", job.Schedule.ID, job.ProjectID, w.TargetID, w.ThreadID, res.Filtered, res.FilteredReasons)
 	}
 	if res.Delivered > 0 {
 		log.Printf("[SLACK_WAIT] event=reply_delivered watch=%s project=%s session=%s channel=%s thread=%s replies=%d roles=you:%d,bot:%d,recipient:%d,other:%d", job.Schedule.ID, job.ProjectID, w.SessionID, w.TargetID, w.ThreadID, res.Delivered, res.Roles["you"], res.Roles["bot"], res.Roles["recipient"], res.Roles["other"])
@@ -617,11 +665,20 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		skip("list_failed")
 		return
 	}
+	var inherited *apicontract.ReplyWaitConfig
 	if result, ok := listed.(apicontract.ConditionTriggerListResponse); ok {
 		for _, view := range result.Triggers {
 			if slackWaitCoversSend(view.ReplyWait, view.Enabled, chats.Self.SessionID, channel, threadTS, sentTS) {
 				log.Printf("[SLACK_WAIT] event=not_started session=%s channel=%s thread=%s sent=%s reason=already_waiting watch=%v", session, channel, threadTS, sentTS, view.ID)
 				return
+			}
+			// Inherit the channel's (or chat's) existing Slack reply policy so follow-up posts don't reset (#6961).
+			if view.Enabled && view.ReplyWait != nil && view.ReplyWait.Source == apicontract.ReplyWaitSourceSlack && view.ReplyWait.SessionID == chats.Self.SessionID {
+				if view.ReplyWait.TargetID == channel {
+					inherited = view.ReplyWait
+				} else if inherited == nil && (view.ReplyWait.ReplyMode != "" || view.ReplyWait.AutoReply) {
+					inherited = view.ReplyWait
+				}
 			}
 		}
 	}
@@ -633,6 +690,29 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		"sent_id":       sentTS,
 		"link":          link,
 		"label":         slackWaitLabel(channel, name),
+	}
+	if inherited != nil {
+		if inherited.ReplyMode != "" {
+			replyWait["reply_mode"] = string(inherited.ReplyMode)
+		}
+		if inherited.AutoReply {
+			replyWait["auto_reply"] = true
+		}
+		if inherited.SkipBots {
+			replyWait["skip_bots"] = true
+		}
+		if inherited.SkipSelf {
+			replyWait["skip_self"] = true
+		}
+		if inherited.MentionsOnly && inherited.TargetID == channel {
+			replyWait["mentions_only"] = true
+		}
+		if inherited.ReactionsAllowed != nil {
+			replyWait["reactions_allowed"] = *inherited.ReactionsAllowed
+		}
+		if inherited.CustomRule != "" && inherited.TargetID == channel {
+			replyWait["custom_rule"] = inherited.CustomRule
+		}
 	}
 	if preview := slackWaitPreview(args); preview != "" {
 		replyWait["preview"] = preview

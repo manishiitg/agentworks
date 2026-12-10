@@ -1725,11 +1725,16 @@ func (api *StreamingAPI) deliverNativeAgentMessage(ctx context.Context, c agentC
 		if senderChat == "" && source.Hosted != nil {
 			senderChat = source.Hosted.Chat
 		}
-		ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, map[string]interface{}{
+		deliveryMeta := map[string]interface{}{
 			"source": "agent_message", "sender_label": label, "sender_agent": senderAgent, "sender_channel": senderChannel, "sender_kind": agentMessageSenderKind(source), "sender_user_id": source.UserID, "sender_chat_key": senderChat,
 			"agent_message_inbox": c.ID, "message_id": m.ID, "queue_kind": m.QueuedRequest,
 			"display_content": m.Text, "agent_message_instructions": agentMessageInstructions(c.ID),
-		})
+		}
+		if source.ConditionJob != "" {
+			deliveryMeta["condition_job"] = source.ConditionJob
+			deliveryMeta["condition_user_id"] = source.UserID
+		}
+		ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, deliveryMeta)
 	}
 
 	var reqMap map[string]interface{}

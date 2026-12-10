@@ -7,7 +7,9 @@ import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIden
 import {
   activeWatchSourceLabel,
   activeWatchSourceOf,
+  effectiveReplyMode,
   isReplyWaitTrigger,
+  replyModeLabel,
   replyWaitDeliveredCount,
   replyWaitSessionId,
   replyWaitWhere,
@@ -16,6 +18,8 @@ import {
   type ActiveWatchSource,
   type ReplySlackReadOffer,
 } from '../../utils/slackWaits'
+
+export const OPEN_SLACK_WATCHES_EVENT = 'agentworks:open-slack-watches'
 
 const WAIT_LIMIT_SECONDS = 3 * 60 * 60
 const WAIT_DURATION_PRESETS = [
@@ -156,9 +160,11 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
     if (wait.completed_at) return conditionTriggersApi.waitReplies(projectId, sessionId, rw)
     return conditionTriggersApi.manage(projectId, 'update', wait.id, { enabled: true, reply_wait: { ...rw, expires_at: Math.floor(Date.now() / 1000) + WAIT_LIMIT_SECONDS } }, wait.revision, 'work')
   })
-  const setAutoReply = (wait: ConditionTrigger, on: boolean) => run(wait.id, () =>
-    conditionTriggersApi.manage(projectId, 'update', wait.id, { reply_wait: { ...wait.reply_wait!, auto_reply: on } }, wait.revision, 'work'),
-  )
+  const openWatchRules = () => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(OPEN_SLACK_WATCHES_EVENT, { detail: { sessionId } }))
+    }
+  }
   const btn = 'shrink-0 whitespace-nowrap rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
   return <div className="mt-1 flex flex-col gap-1 text-xs" aria-label="Reply waits from this turn">
     {waits.map(wait => {
@@ -168,8 +174,8 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
       const link = rw?.link
       const expiresAt = rw?.expires_at ?? 0
       const ongoing = Boolean(rw?.ongoing)
-      const autoReply = Boolean(rw?.auto_reply)
-      const supportsAutoReply = source === 'slack'
+      const replyMode = effectiveReplyMode(rw)
+      const supportsReplyRule = source === 'slack'
       const status = slackWaitStatus(wait)
       const replies = replyWaitDeliveredCount(wait)
       const where = replyWaitWhere(wait)
@@ -225,10 +231,15 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
               ))}
             </span>}
           </span>
-          {supportsAutoReply && <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap hover:text-foreground" title={`When on, the agent answers replies on ${sourceLabel} as you, without asking first`}>
-            <input type="checkbox" data-testid="slack-wait-auto-reply" className="h-3 w-3 accent-primary" checked={autoReply} disabled={busy === wait.id} onChange={event => void setAutoReply(wait, event.target.checked)} />
-            {`Reply on ${sourceLabel} by itself`}
-          </label>}
+          {supportsReplyRule && <button
+            type="button"
+            data-testid="slack-wait-reply-mode"
+            title="Click to manage Slack reply rules for this channel"
+            onClick={openWatchRules}
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {replyModeLabel(replyMode)}
+          </button>}
           <button type="button" disabled={busy === wait.id} className={btn} onClick={() => void stop(wait)}>Stop</button>
         </span>}
         {status === 'error' && <span className="inline-flex shrink-0 flex-wrap items-center gap-1.5 whitespace-nowrap">

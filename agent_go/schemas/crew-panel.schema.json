@@ -867,6 +867,9 @@
         "draft": {
           "type": "string"
         },
+        "draft_target": {
+          "$ref": "#/$defs/ProjectTaskDraftTarget"
+        },
         "due": {
           "type": "string"
         },
@@ -976,6 +979,39 @@
       "required": [
         "text",
         "at"
+      ],
+      "type": "object"
+    },
+    "ProjectTaskDraftTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "connection": {
+          "type": "string"
+        },
+        "draft_id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "target_id": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "draft_id",
+        "source",
+        "tool",
+        "target_id"
       ],
       "type": "object"
     },
