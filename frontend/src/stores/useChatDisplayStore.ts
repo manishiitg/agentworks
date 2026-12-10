@@ -3,6 +3,8 @@ import { create } from 'zustand'
 const KEY = 'agentworks-show-thinking'
 const VOICE_LANG_KEY = 'agentworks-voice-language'
 const VOICE_MODE_KEY = 'agentworks-voice-transcript-mode'
+const VOICE_TIP_DISMISSED_KEY = 'agentworks-voice-shortcut-tip-dismissed'
+const VOICE_HOLD_SPACE_KEY = 'agentworks-voice-hold-space-empty'
 const initial = () => { try { return localStorage.getItem(KEY) === 'true' } catch { return false } }
 
 export type VoiceTranscriptMode = 'clean' | 'verbatim'
@@ -32,6 +34,10 @@ export const useChatDisplayStore = create<{
   setVoiceLanguage: (language: string) => void
   voiceTranscriptMode: VoiceTranscriptMode
   setVoiceTranscriptMode: (mode: VoiceTranscriptMode) => void
+  voiceShortcutTipDismissed: boolean
+  dismissVoiceShortcutTip: () => void
+  voiceHoldSpaceEmpty: boolean
+  setVoiceHoldSpaceEmpty: (enabled: boolean) => void
   showTools: boolean
   setShowTools: (show: boolean) => void
   showThinking: boolean
@@ -56,6 +62,16 @@ export const useChatDisplayStore = create<{
     const normalized: VoiceTranscriptMode = voiceTranscriptMode === 'verbatim' ? 'verbatim' : 'clean'
     try { localStorage.setItem(VOICE_MODE_KEY, normalized) } catch { /* Device preference only. */ }
     set({ voiceTranscriptMode: normalized })
+  },
+  voiceShortcutTipDismissed: (() => { try { return localStorage.getItem(VOICE_TIP_DISMISSED_KEY) === 'true' } catch { return false } })(),
+  dismissVoiceShortcutTip: () => {
+    try { localStorage.setItem(VOICE_TIP_DISMISSED_KEY, 'true') } catch { /* Device preference only. */ }
+    set({ voiceShortcutTipDismissed: true })
+  },
+  voiceHoldSpaceEmpty: (() => { try { return localStorage.getItem(VOICE_HOLD_SPACE_KEY) === 'true' } catch { return false } })(),
+  setVoiceHoldSpaceEmpty: voiceHoldSpaceEmpty => {
+    try { localStorage.setItem(VOICE_HOLD_SPACE_KEY, String(voiceHoldSpaceEmpty)) } catch { /* Device preference only. */ }
+    set({ voiceHoldSpaceEmpty })
   },
   showTools: (() => { try { return localStorage.getItem('agentworks-show-tools') === 'true' } catch { return false } })(),
   setShowTools: showTools => {
