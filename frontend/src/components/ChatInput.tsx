@@ -3220,7 +3220,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       onText={handleVoiceText}
       onStateChange={handleMicStateChange}
       bannerHost={micBannerHost}
-      shortcutEnabled={!scopedTabId}
+      shortcutEnabled
       hideButton={compactComposerActions && !micInSendSlot}
       canHoldSpace={canHoldSpaceForVoice}
     />
