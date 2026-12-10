@@ -3206,7 +3206,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }
   // Shared controls are defined once and placed in the appropriate composer
   // group. The mic always stays with the right-hand send actions.
-  const micEl = voiceCapabilityEnabled && (showMicrophone || micActive) && (
+  const micMounted = voiceCapabilityEnabled && (showMicrophone || micActive)
+  // Compact chat box: the mic holds the send corner until there is something to send (or while dictating).
+  const micInSendSlot = compactComposerActions && micMounted && (!hasValidQuery || micActive)
+  const micEl = micMounted && (
     <MicButton
       ref={micRef}
       profileId={isProductProfile ? (agentProfileId ?? '') : ''}
@@ -3214,10 +3217,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       onStateChange={handleMicStateChange}
       bannerHost={micBannerHost}
       shortcutEnabled={!scopedTabId}
+      hideButton={compactComposerActions && !micInSendSlot}
     />
   )
-  // Compact chat box: the mic holds the send corner until there is something to send (or while dictating).
-  const micInSendSlot = compactComposerActions && Boolean(micEl) && (!hasValidQuery || micActive)
   const attachmentEl = (
     <ChatComposerAttachButton busy={isUploadingFiles} onClick={openAttachmentPicker}
       tip={isUploadingFiles ? 'Uploading files...' : isProductProfile ? 'Attach files to this chat' : `Upload file(s) to ${uploadTargetFolder}`} />
@@ -3911,13 +3913,22 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                         className="h-7 w-7 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del">
                         <Square className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true" />
                       </Button>}
-                      {!compactComposerActions && <span className={showStopButton && foregroundTurnActive ? 'max-md:hidden' : 'contents'}>{micEl}</span>}
+                      {/* Keep MicButton mounted at a stable tree position so typing in the compact
+                          composer never unmounts an in-flight model download banner or status poll. */}
+                      {micMounted && (
+                        <span
+                          data-send-slot={micInSendSlot ? '' : undefined}
+                          className={!compactComposerActions && showStopButton && foregroundTurnActive ? 'max-md:hidden' : 'contents'}
+                        >
+                          {micEl}
+                        </span>
+                      )}
                       {/* Chat and task actions share the popup. While the agent works Enter steers and Cmd/Ctrl+Enter queues next. */}
                       {/* Compact chat box: the mic and the send arrow share one corner slot, like ChatGPT. Empty box: the
                           mic; once there is something to send: the arrow (Steer while a turn runs). Without a mic
                           the arrow keeps its place while idle. While working with no mic, remove that empty
                           slot so Stop is the rightmost control. Typing brings back Send for steering. */}
-                      {micInSendSlot ? <span data-send-slot className="contents">{micEl}</span> : <span data-send-slot className={compactComposerActions && !hasValidQuery ? (showStopButton && foregroundTurnActive && !micEl ? 'hidden' : 'invisible') : 'contents'} aria-hidden={compactComposerActions && !hasValidQuery ? true : undefined}><Suspense fallback={<Button type="button" variant="ghost" size="xs" onClick={handleSendButtonClick} disabled={submitButtonDisabled} data-disabled={submitButtonDisabled ? 'true' : undefined} aria-label={sendButtonLabel} title={sendButtonLabel} data-testid={TID.COMPOSER_SEND} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">
+                      {!micInSendSlot && <span data-send-slot className={compactComposerActions && !hasValidQuery ? (showStopButton && foregroundTurnActive && !micMounted ? 'hidden' : 'invisible') : 'contents'} aria-hidden={compactComposerActions && !hasValidQuery ? true : undefined}><Suspense fallback={<Button type="button" variant="ghost" size="xs" onClick={handleSendButtonClick} disabled={submitButtonDisabled} data-disabled={submitButtonDisabled ? 'true' : undefined} aria-label={sendButtonLabel} title={sendButtonLabel} data-testid={TID.COMPOSER_SEND} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">
                         <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
                       </Button>}>
                       <ChatSendModeButton
