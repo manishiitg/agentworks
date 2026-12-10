@@ -12,6 +12,7 @@ import { codingProviderName } from '../../utils/codingProviderName'
 import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { accountRelation } from './ProviderAccounts'
 import { ServersOverview } from './ProvidersOverview'
+import AiPlacesTable from './AiPlacesTable'
 import { accountHealthOf, formatResetWhen, refreshAccountHealth, useAccountLimits } from './AccountHealth'
 import AccountManageDrawer, {
   accountAuthLabel,
@@ -413,6 +414,14 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
         <div role="status" className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" />Loading AI accounts…
         </div>
+      )}
+
+      {/* Places × tools table across This Mac, online servers, and SSH machines */}
+      {!loading && !error && (
+        <section className="space-y-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Where your AI works</h3>
+          <AiPlacesTable embedded />
+        </section>
       )}
 
       {/* Filter pills + compact grouped list */}
