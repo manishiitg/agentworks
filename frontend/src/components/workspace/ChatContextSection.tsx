@@ -4,6 +4,8 @@ import { useChatStore } from '../../stores/useChatStore'
 import { useChatContextView } from '../../products/work/useChatContextView'
 import { changeChatContext, chatLimitsPercent, chatLimitsText, resetDate, type ChatContextChange } from '../../products/work/ChatContextItems'
 import { openSubscriptionLimits } from '../../utils/subscriptionLimitsNavigation'
+import { useChatMachinePlace } from '../../products/work/chatMachinePlace'
+import { MachineAIAccountsModal } from '../../products/work/MachineAITools'
 import { ContextMeter } from '../chat/ContextMeter'
 import { formatTokens } from '../../utils/formatTokens'
 import { messageLimitKey, messageLimitText, openMessageLimitEvent } from '../chat/ChatModeMenu'
@@ -52,7 +54,9 @@ export function ChatContextSection({ sessionId, busy = false, enabled = true }: 
 
 function FocusedChatContext({ sessionId, busy, enabled }: { sessionId: string; busy: boolean; enabled: boolean }) {
   const view = useChatContextView(sessionId, busy, enabled)
-  const projectId = useChatStore(state => (state.activeTabId ? state.chatTabs[state.activeTabId]?.metadata?.agentProfileProjectId : '') || '')
+  const activeMeta = useChatStore(state => (state.activeTabId ? state.chatTabs[state.activeTabId]?.metadata : undefined))
+  const { projectId, sshMachine } = useChatMachinePlace(activeMeta)
+  const [machineAccountsOpen, setMachineAccountsOpen] = useState(false)
   // Closed by default at the end of the pane: its header carries the short line (size, plan use).
   const [open, setOpen] = useState(false)
   const [working, setWorking] = useState(false)
@@ -81,12 +85,19 @@ function FocusedChatContext({ sessionId, busy, enabled }: { sessionId: string; b
     {open && <div className="space-y-3 pb-1 pl-1.5 pr-1 text-xs">
       {/* Approved order (owner, 22 Nov): how full, plan use, cost in one line, then the detail folded away. */}
       {used > 0 && <FullnessBlock view={view} used={used} windowTokens={windowTokens} percent={percent} working={working} onAct={act} />}
-      <PlanBlock view={view} projectId={projectId} />
+      <PlanBlock view={view} projectId={projectId} onOpenAccounts={sshMachine ? () => setMachineAccountsOpen(true) : undefined} />
       {view.cost?.current && <CostBlock cost={view.cost} />}
       {view.message_limit && <MessageLimitBlock sessionId={sessionId} limit={view.message_limit} />}
       <DetailsBlock sessionId={sessionId} view={view} used={used} />
       <SettingsBlock view={view} working={working} onAct={act} />
     </div>}
+    {machineAccountsOpen && sshMachine && (
+      <MachineAIAccountsModal
+        server={sshMachine}
+        onClose={() => setMachineAccountsOpen(false)}
+        onChanged={() => window.dispatchEvent(new Event('provider-connections-changed'))}
+      />
+    )}
   </details>
 }
 
@@ -279,7 +290,7 @@ function SettingsBlock({ view, working, onAct }: { view: ChatContextView; workin
 }
 
 /** The account's plan windows with their reset times, and where to see every account and this Crew's usage. */
-function PlanBlock({ view, projectId }: { view: ChatContextView; projectId: string }) {
+function PlanBlock({ view, projectId, onOpenAccounts }: { view: ChatContextView; projectId: string; onOpenAccounts?: () => void }) {
   const limits = view.limits ?? []
   const link = 'text-[11px] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
   return <div>
@@ -294,7 +305,7 @@ function PlanBlock({ view, projectId }: { view: ChatContextView; projectId: stri
     })}
     {!limits.length && <p className="text-[11px] text-muted-foreground">{view.limits_note || 'This account has not reported its plan use yet.'}</p>}
     <div className="mt-1 flex flex-wrap gap-x-3">
-      <button type="button" className={link} onClick={openSubscriptionLimits}>All accounts and usage</button>
+      <button type="button" className={link} onClick={onOpenAccounts ?? openSubscriptionLimits}>All accounts and usage</button>
       {projectId && <button type="button" className={link} onClick={() => window.dispatchEvent(new CustomEvent('agentworks:open-chat-usage', { detail: { projectId } }))}>Usage history</button>}
     </div>
   </div>

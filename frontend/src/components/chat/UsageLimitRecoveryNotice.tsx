@@ -2,12 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { useQueuedMessageControlsStore } from '../../stores/useQueuedMessageControlsStore'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
+import { useSessionSSHMachine } from '../../products/work/chatMachinePlace'
+import { MachineAIAccountsModal } from '../../products/work/MachineAITools'
 import type { UsageLimitFallbackAccount, UsageLimitRecoveryStatus } from '../../../shared/session/types'
 import { TID } from '../../testids'
 
 /** Same current-chat queue projection/actions as the composer; no extra timer. */
 export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: string; eventId: string }) {
   const controls = useQueuedMessageControlsStore(state => state.bySession[sessionId])
+  const sshMachine = useSessionSSHMachine(sessionId)
+  const [machineAccountsOpen, setMachineAccountsOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [switching, setSwitching] = useState(false)
   const [switchedTo, setSwitchedTo] = useState<string | null>(null)
@@ -136,10 +140,10 @@ export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: st
           <span>No other ready account right now.</span>
           <button
             type="button"
-            onClick={() => openWorkspaceSettings('providers')}
+            onClick={() => { if (sshMachine) setMachineAccountsOpen(true); else openWorkspaceSettings('providers') }}
             className="rounded border border-border px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
           >
-            Open AI accounts
+            {sshMachine ? `AI accounts on ${sshMachine.name}` : 'Open AI accounts'}
           </button>
         </>}
       </div>
@@ -153,7 +157,16 @@ export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: st
 
     {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
       <span>{error}</span>
-      <button type="button" onClick={() => openWorkspaceSettings('providers')} className="underline">Open AI accounts</button>
+      <button type="button" onClick={() => { if (sshMachine) setMachineAccountsOpen(true); else openWorkspaceSettings('providers') }} className="underline">
+        {sshMachine ? `AI accounts on ${sshMachine.name}` : 'Open AI accounts'}
+      </button>
     </div>}
+    {machineAccountsOpen && sshMachine && (
+      <MachineAIAccountsModal
+        server={sshMachine}
+        onClose={() => setMachineAccountsOpen(false)}
+        onChanged={() => window.dispatchEvent(new Event('provider-connections-changed'))}
+      />
+    )}
   </div>
 }

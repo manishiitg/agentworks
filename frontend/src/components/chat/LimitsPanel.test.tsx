@@ -228,11 +228,11 @@ it('queries SSH machine and nested company server limits on an SSH project chat'
 
 // Single SSH machine chat thread inside an existing Mac project (#6730, #6805):
 // agentProfileOnlineProject has kind='ssh' while agentProfileProjectId stays the Mac project.
-it('recognizes a single SSH machine chat thread inside a Mac project', async () => {
+// Also verifies mobile/phone behavior where saved connections are not loaded in useConnectedWorkStore.
+it('recognizes a single SSH machine chat thread inside a Mac project even without saved connections', async () => {
   const sshId = '55556666777788885555666677778888'
-  useConnectedWorkStore.setState({
-    connections: [{ id: sshId, name: 'workbox', server: '', kind: 'ssh' }],
-  })
+  // Leave saved connections empty (matching phone/mobile PWA where Mac connections don't load).
+  useConnectedWorkStore.setState({ connections: [] })
   modelSourcesMock.accounts = [
     { id: 'global:codex-cli', provider: 'codex-cli', display_name: 'Admin-managed account', usable: true, configured: true },
     { id: 'via-company-claude', provider: 'claude-code', display_name: 'Company · Claude Code (company)', via_connection: 'srv-company-1', usable: true, configured: true },

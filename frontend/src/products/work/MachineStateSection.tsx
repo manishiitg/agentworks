@@ -66,6 +66,7 @@ export function MachineStateSection({ connectionId, machineName, enabled }: { co
         <MachineAIAccountsModal
           server={{ id: connectionId, name: machineName, server: '', kind: 'ssh' }}
           onClose={() => setAccountsOpen(false)}
+          onChanged={() => window.dispatchEvent(new Event('provider-connections-changed'))}
         />
       )}
     </div>}

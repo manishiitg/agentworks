@@ -16,8 +16,8 @@ func TestDesktopOverviewSSHClassifiesCompanyAndLocalAccounts(t *testing.T) {
 		{ProviderConnection: ProviderConnection{ID: "global:claude-code", Provider: "claude-code", Scope: "global"}, Relation: "server", Configured: &fl},
 		{ProviderConnection: ProviderConnection{ID: "via-1", Provider: "claude-code", Scope: "user", ViaConnection: "srv-1"}, Relation: "own", Configured: &tr},
 	}, nil, "owner", true)
-	if cell.State != "ready" || cell.Use != "Company" {
-		t.Fatalf("company-only on SSH = %+v, want ready/Company", cell)
+	if cell.State != "ready" || cell.Use != "Company" || cell.Detail != "Company server's account" {
+		t.Fatalf("company-only on SSH = %+v, want ready/Company/Company server's account", cell)
 	}
 
 	// Machine default CLI login only -> Yours (not Company: off).
