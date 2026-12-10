@@ -78,7 +78,7 @@ it('lists active Teams under their server and folds the quiet ones into one line
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
  try{
   await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
-  expect(f.list).toHaveBeenLastCalledWith('/api/crew-team-monitor')
+  expect(f.list).toHaveBeenLastCalledWith('/api/crew-team-monitor?company=0')
   await act(async()=>host.querySelector('button')!.click())
   const section=()=>document.querySelector('[aria-label="Your Teams"]')!
   const titles=()=>[...section().querySelectorAll<HTMLButtonElement>('button.font-semibold')].map(b=>b.textContent)
@@ -93,6 +93,7 @@ it('lists active Teams under their server and folds the quiet ones into one line
   expect([...section().querySelectorAll('details button')].map(b=>b.textContent)).toEqual(['Team 5 · 1h','Team 4 · 2h','Team 3 · 3h'])
   // The Company tab (everyone sees it), apart from their Teams: everyone on the server, activity only, as the server sent it.
   await act(async()=>[...section().querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(b=>b.textContent==='Company')!.click())
+  expect(f.list).toHaveBeenLastCalledWith('/api/crew-team-monitor')
   expect(section().textContent).toContain('Today: 2 chats')
   // Where they use AgentWorks, as the server names it (owner, 7 Dec).
   expect(section().querySelector('[role="img"][aria-label="Windows app · open now"]')).not.toBeNull()

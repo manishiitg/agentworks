@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"strings"
@@ -167,49 +168,53 @@ func crewTeamAdminUsageToday(ctx context.Context) map[string]*crewTeamAdminUsage
 }
 
 func crewTeamAdminReadUsage(ctx context.Context) map[string]*crewTeamAdminUsage {
+	return crewTeamAdminReadUsageAt(ctx, time.Now())
+}
+
+func crewTeamAdminReadUsageAt(ctx context.Context, now time.Time) map[string]*crewTeamAdminUsage {
+	started := time.Now()
 	users := map[string]*crewTeamAdminUsage{}
 	api := runningServerAPI
 	if api == nil || api.costLedger == nil {
 		return users
 	}
-	now := time.Now()
 	// A week for "last active", so someone who worked two days ago is not missing; counts stay the last 24 hours.
 	since := now.Add(-7 * 24 * time.Hour)
 	today := now.Add(-24 * time.Hour)
 	loc := costledger.DayLocation()
-	_ = api.costLedger.VisitEntries(ctx, since.In(loc).Format("2006-01-02"), now.In(loc).Format("2006-01-02"), func(e costledger.Entry) error {
-		user := firstNonEmptyTrimmed(e.ActorID, e.UserID)
-		if user == "" || e.Timestamp.Before(since) {
-			return nil
-		}
-		var a costledger.Aggregate
-		a.AddEntry(e)
-		n := crewTeamWorkTokens(a)
+	dayEnd := time.Date(now.In(loc).Year(), now.In(loc).Month(), now.In(loc).Day()+1, 0, 0, 0, 0, loc)
+	res, err := api.costLedger.CompanyUsageSummary(ctx, since, today, dayEnd)
+	if err != nil {
+		log.Printf("[CREW_TEAM_COMPANY] event=usage_read_failed err=%v ms=%d", err, time.Since(started).Milliseconds())
+		return users
+	}
+
+	userParts := func(user, activity, productKind, productID, productName, provider string) []*crewTeamAdminUse {
 		u := users[user]
 		if u == nil {
 			u = &crewTeamAdminUsage{crewTeamAdminUse: *newCrewTeamAdminUse(), projects: map[string]string{}, kinds: map[string]string{}, perProject: map[string]*crewTeamAdminUse{}, perAgent: map[string]*crewTeamAdminUse{}}
 			users[user] = u
 		}
 		parts := []*crewTeamAdminUse{&u.crewTeamAdminUse}
-		if e.Activity == "mac_app" {
+		if activity == "mac_app" {
 			u.desktop = true
 		} else {
 			u.website = true
 		}
 		// The name is looked up once per project, not on every entry: it reads the project's files.
-		if e.Activity != "mac_app" && e.ProductID != "" {
-			if u.projects[e.ProductID] == "" {
-				u.projects[e.ProductID] = firstNonEmptyTrimmed(e.ProductName, crewTeamAdminProductName(e.ProductKind, e.ProductID))
-				u.kinds[e.ProductID] = e.ProductKind
+		if activity != "mac_app" && productID != "" {
+			if u.projects[productID] == "" {
+				u.projects[productID] = firstNonEmptyTrimmed(productName, crewTeamAdminProductName(productKind, productID))
+				u.kinds[productID] = productKind
 			}
-			if u.perProject[e.ProductID] == nil {
-				u.perProject[e.ProductID] = newCrewTeamAdminUse()
+			if u.perProject[productID] == nil {
+				u.perProject[productID] = newCrewTeamAdminUse()
 			}
-			parts = append(parts, u.perProject[e.ProductID])
+			parts = append(parts, u.perProject[productID])
 		}
 		// Which AI program did the work; the Mac app's turns on the company account are named apart.
-		if agent := providerAccountProductName(firstNonEmptyTrimmed(e.EffectiveProvider, e.Provider)); agent != "" {
-			if e.Activity == "mac_app" {
+		if agent := providerAccountProductName(provider); agent != "" {
+			if activity == "mac_app" {
 				agent += " (Mac app)"
 			}
 			if u.perAgent[agent] == nil {
@@ -217,14 +222,34 @@ func crewTeamAdminReadUsage(ctx context.Context) map[string]*crewTeamAdminUsage 
 			}
 			parts = append(parts, u.perAgent[agent])
 		}
-		for _, part := range parts {
-			part.seen(e.Timestamp)
-			if !e.Timestamp.Before(today) {
-				part.add(e, n)
+		return parts
+	}
+
+	for _, g := range res.Groups {
+		for _, part := range userParts(g.Person, g.Activity, g.ProductKind, g.ProductID, g.ProductName, g.Provider) {
+			part.seen(g.LastAt)
+			part.tokens += g.DayTokens
+		}
+	}
+	for _, s := range res.Sessions {
+		for _, part := range userParts(s.Person, s.Activity, "", s.ProductID, "", s.Provider) {
+			part.sessions[s.SessionID] = true
+		}
+	}
+	for _, sl := range res.Slots {
+		startSlot, endSlot := sl.StartSlot, sl.EndSlot
+		if startSlot > endSlot {
+			startSlot = endSlot
+		}
+		for _, part := range userParts(sl.Person, sl.Activity, "", sl.ProductID, "", sl.Provider) {
+			for slot := startSlot; slot <= endSlot; slot++ {
+				part.slots[slot] = true
 			}
 		}
-		return nil
-	})
+	}
+
+	log.Printf("[CREW_TEAM_COMPANY] event=usage_read rows_summary=%d rows_sessions=%d rows_slots=%d users=%d ms=%d",
+		len(res.Groups), len(res.Sessions), len(res.Slots), len(users), time.Since(started).Milliseconds())
 	return users
 }
 

@@ -27,8 +27,9 @@ type crewTeamMonitorConnection struct {
 	Teams      []crewTeamLiveView `json:"teams"`
 	// Company is everyone on that server and their work, Teams or not: the Team menu's Company tab, kept apart from the
 	// viewer's Teams (owner, 1 Dec), shown to everyone (owner, 2 Dec).
-	Company []crewTeamAdminPerson `json:"company,omitempty"`
-	Error   string                `json:"error,omitempty"`
+	Company    []crewTeamAdminPerson `json:"company,omitempty"`
+	HasCompany bool                  `json:"has_company,omitempty"`
+	Error      string                `json:"error,omitempty"`
 }
 type crewTeamMonitorReply struct {
 	Connections []crewTeamMonitorConnection `json:"connections"`
@@ -97,7 +98,9 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	// The Team menu reads today; the Teams overview page also reads the last 7 days (period=week).
+	// Callers that do not show the Company view pass company=0 so we skip the Company usage read (#7003).
 	period, _, _ := crewTeamOverviewWindow(r.URL.Query().Get("period"))
+	includeCompany := r.URL.Query().Get("company") != "0"
 	teams, err := crewTeamMonitorFor(r.Context(), claims.UserID, period)
 	if err != nil {
 		externalError(w, 503, "team_unavailable", "Your Teams could not be loaded. Try again.")
@@ -106,7 +109,10 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 	local := crewTeamMonitorConnection{Connection: "local", Teams: teams}
 	// Everyone sees the Company tab (owner, 2 Dec: "yes make it for everyone"); a token limited to some projects does not.
 	if !IsLocalMode() && (claims.AccessToken == nil || claims.AccessToken.AllCrews) {
-		local.Company = crewTeamCompanyPeople(r.Context(), claims)
+		local.HasCompany = true
+		if includeCompany {
+			local.Company = crewTeamCompanyPeople(r.Context(), claims)
+		}
 	}
 	out := crewTeamMonitorReply{Connections: []crewTeamMonitorConnection{local}}
 	failed := []string{}
@@ -123,25 +129,36 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 			wg.Add(1)
 			go func(c desktopConnection) {
 				defer wg.Done()
+				key := crewTeamMonitorKey(claims.UserID, c.ID, period)
 				result := crewTeamMonitorConnection{Connection: c.ID, Network: crewTeamMonitorServerName(c), NetworkID: c.Server, Teams: []crewTeamLiveView{}}
+				_, hasCachedCompany := crewTeamMonitorCompany.Load(key)
 				// A recent good read answers this poll at once and the server is read again in the background: one server
 				// that doesn't answer held every poll for its whole wait (17-20 s) and slowed the whole app.
-				if teams, ok := crewTeamMonitorLastGood(claims.UserID, c.ID, period, true); ok {
+				// When the caller opens Company and we haven't fetched Company yet, do a fresh read with company=1.
+				if teams, ok := crewTeamMonitorLastGood(claims.UserID, c.ID, period, true); ok && (!includeCompany || hasCachedCompany) {
 					result.Teams = teams
-					crewTeamMonitorRefresh(claims.UserID, c, period, crewTeamMonitorRefreshWait)
+					crewTeamMonitorRefresh(claims.UserID, c, period, includeCompany, crewTeamMonitorRefreshWait)
 				} else if reason, failed := crewTeamMonitorRecentFailureForConnection(claims.UserID, c, period); failed {
 					// Honour the failure cooldown instead of launching another background poll on every request (#6376).
 					result.Error = reason
 				} else {
-					teams, err := crewTeamMonitorRead(r.Context(), claims.UserID, c, period, crewTeamMonitorFirstWait)
+					teams, err := crewTeamMonitorRead(r.Context(), claims.UserID, c, period, includeCompany, crewTeamMonitorFirstWait)
 					if err != nil {
 						result.Error = err.Error()
 					} else {
 						result.Teams = teams
 					}
 				}
-				if v, ok := crewTeamMonitorCompany.Load(crewTeamMonitorKey(claims.UserID, c.ID, period)); ok {
-					result.Company = v.([]crewTeamAdminPerson)
+				if includeCompany {
+					if v, ok := crewTeamMonitorCompany.Load(key); ok {
+						result.Company = v.([]crewTeamAdminPerson)
+					}
+				}
+				if v, ok := crewTeamMonitorHasCompany.Load(key); ok {
+					result.HasCompany = v.(bool)
+				}
+				if len(result.Company) > 0 {
+					result.HasCompany = true
 				}
 				if result.Error != "" {
 					label := result.Network
@@ -237,11 +254,11 @@ func refreshCrewTeamMonitorBackground(viewer, connection string) {
 	}
 	for _, c := range connections {
 		if c.ID == connection {
-			crewTeamMonitorRefresh(viewer, c, "day", crewTeamMonitorRefreshWait)
+			crewTeamMonitorRefresh(viewer, c, "day", false, crewTeamMonitorRefreshWait)
 			// The week view (Teams overview) is refreshed too once someone has read it, so it doesn't stay behind
 			// the day view; a week nobody opened is not read (review of 494248ca9a).
 			if _, read := crewTeamMonitorGoodReads.Load(crewTeamMonitorKey(viewer, connection, "week")); read {
-				crewTeamMonitorRefresh(viewer, c, "week", crewTeamMonitorRefreshWait)
+				crewTeamMonitorRefresh(viewer, c, "week", false, crewTeamMonitorRefreshWait)
 			}
 			return
 		}
@@ -289,14 +306,14 @@ func crewTeamMonitorRecentFailureForConnection(viewer string, c desktopConnectio
 }
 
 // crewTeamMonitorRefresh reads one server again in the background, one read per server at a time.
-func crewTeamMonitorRefresh(viewer string, c desktopConnection, period string, wait time.Duration) {
+func crewTeamMonitorRefresh(viewer string, c desktopConnection, period string, includeCompany bool, wait time.Duration) {
 	key := crewTeamMonitorKey(viewer, c.ID, period)
 	if _, busy := crewTeamMonitorRefreshing.LoadOrStore(key, true); busy {
 		return
 	}
 	go func() {
 		defer crewTeamMonitorRefreshing.Delete(key)
-		if _, err := crewTeamMonitorRead(context.Background(), viewer, c, period, wait); err != nil {
+		if _, err := crewTeamMonitorRead(context.Background(), viewer, c, period, includeCompany, wait); err != nil {
 			// A server that keeps failing drops out once its last good read is older than crewTeamMonitorLastGoodFor.
 			if _, _, _, transient := crewTeamMonitorFailure(err); !transient {
 				crewTeamMonitorGoodReads.Delete(key)
@@ -306,12 +323,16 @@ func crewTeamMonitorRefresh(viewer string, c desktopConnection, period string, w
 }
 
 // crewTeamMonitorRead reads one saved server's Teams and remembers a good read.
-func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection, period string, wait time.Duration) ([]crewTeamLiveView, error) {
+func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection, period string, includeCompany bool, wait time.Duration) ([]crewTeamLiveView, error) {
 	key := crewTeamMonitorKey(viewer, c.ID, period)
 	round, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
+	path := "/api/crew-team-monitor?period=" + period
+	if !includeCompany {
+		path += "&company=0"
+	}
 	var reply crewTeamMonitorReply
-	if err := crewTeamRemoteJSON(round, viewer, c, http.MethodGet, "/api/crew-team-monitor?period="+period, nil, &reply); err != nil {
+	if err := crewTeamRemoteJSON(round, viewer, c, http.MethodGet, path, nil, &reply); err != nil {
 		status, code, reason, transient := crewTeamMonitorFailure(err)
 		authFailed := !transient && (status == http.StatusUnauthorized || status == http.StatusForbidden)
 		cooldown := crewTeamMonitorFailureFor
@@ -331,7 +352,11 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 	}
 	teams := []crewTeamLiveView{}
 	company := []crewTeamAdminPerson{}
+	hasCompany := false
 	for _, source := range reply.Connections {
+		if source.HasCompany || len(source.Company) > 0 {
+			hasCompany = true
+		}
 		company = append(company, source.Company...)
 		for _, live := range source.Teams {
 			crewTeamLiveLocalSelf(&live, c)
@@ -345,7 +370,10 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 		}
 	}
 	crewTeamMonitorGoodReads.Store(key, crewTeamMonitorGood{at: time.Now(), teams: teams})
-	crewTeamMonitorCompany.Store(key, company)
+	crewTeamMonitorHasCompany.Store(key, hasCompany)
+	if includeCompany {
+		crewTeamMonitorCompany.Store(key, company)
+	}
 	crewTeamMonitorFailures.Delete(key)
 	logOnChangeLast.Delete(crewTeamMonitorFailureLogKey(viewer, c.ID, period))
 	return teams, nil
@@ -398,7 +426,8 @@ type crewTeamMonitorGood struct {
 
 var crewTeamMonitorGoodReads sync.Map // viewer\x00connection -> crewTeamMonitorGood
 
-var crewTeamMonitorCompany sync.Map // crewTeamMonitorKey -> []crewTeamAdminPerson from that server's last good read
+var crewTeamMonitorCompany sync.Map    // crewTeamMonitorKey -> []crewTeamAdminPerson from that server's last good read
+var crewTeamMonitorHasCompany sync.Map // crewTeamMonitorKey -> bool whether that server exposes the Company view
 
 func crewTeamMonitorLastGood(viewer, connection, period string, transient bool) ([]crewTeamLiveView, bool) {
 	if !transient {

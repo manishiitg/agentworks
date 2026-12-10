@@ -47,9 +47,10 @@ const newestTime=(team:MonitorTeam)=>Date.parse(team.work?.last_worked_at||'')||
 /** Every Crew in the person's menu, on this network and each connected one, with its Team as the server words it. */
 // Admin only: someone working on that server outside your Teams, as the server words it (activity, never chat text).
 export type AdminPerson = TeamAdminPerson
-export type MonitorSource={connectionId:string;network:string;networkId:string;crews:Crew[];company:AdminPerson[];error?:string}
+export type MonitorSource={connectionId:string;network:string;networkId:string;crews:Crew[];company:AdminPerson[];hasCompany?:boolean;error?:string}
 // period=week is the Teams overview page's "This week"; the menu always reads today.
-export function useTeamCrews(period:'day'|'week'='day'):{sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;loading:boolean} {
+// includeCompany is false while the Company view is closed so the server skips reading 7-day Company usage (#7003).
+export function useTeamCrews(period:'day'|'week'='day',includeCompany=false):{sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;loading:boolean} {
  const user=useAuthStore(state=>state.user?.id||'')
  const active=getRawActiveWorkspaceId()
  const allowed=(useAuthStore(state=>state.user?.allowed_products)||['work']).includes('work')
@@ -61,12 +62,16 @@ export function useTeamCrews(period:'day'|'week'='day'):{sources:MonitorSource[]
   if(!allowed||!user)return
   let disposed=false
   const identity=captureChatIdentity()
-  void api.get<TeamMonitorResponse>(`/api/crew-team-monitor${period==='week'?'?period=week':''}`).then(({data})=>{
+  const params=new URLSearchParams()
+  if(period==='week')params.set('period','week')
+  if(!includeCompany)params.set('company','0')
+  const qs=params.toString()
+  void api.get<TeamMonitorResponse>(`/api/crew-team-monitor${qs?`?${qs}`:''}`).then(({data})=>{
    if(disposed||!isChatIdentityCurrent(identity))return
-   setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id,name:live.name||'Team',team_live:live})),company:source.company||[],error:source.error}))})
+   setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id,name:live.name||'Team',team_live:live})),company:source.company||[],hasCompany:!!(source.has_company||source.company?.length),error:source.error}))})
   }).catch(()=>{if(!disposed&&isChatIdentityCurrent(identity))setLoaded({identity,period,sources:[],people:[],summary:'',notice:'Teams temporarily unavailable. Try again.'})})
   return()=>{disposed=true}
- },[active,user,allowed,refresh,period])
+ },[active,user,allowed,refresh,period,includeCompany])
  return loaded&&isChatIdentityCurrent(loaded.identity)&&loaded.period===period?{...loaded,loading:false}:{sources:[],notice:'',people:[],summary:'',loading:true}
 }
 
@@ -89,10 +94,10 @@ export const openTeamsOverview=()=>{
  * word; this only gathers each Crew's reply. The left menu keeps only the person's own agents (PLAT-746-926). */
 export function TeamMonitor() {
  const viewerId=useAuthStore(state=>state.user?.id||'')
- const {sources,notice,people,summary,loading}=useTeamCrews()
  const [showInHeader,setShowInHeader]=useTeamMonitorInHeader()
  const [view,setView]=useState<'team'|'person'|'company'>('team'),[openPerson,setOpenPerson]=useState('')
  const [open,setOpen]=useState(false),[only,setOnly]=useState(''),[revision,setRevision]=useState(0)
+ const {sources,notice,people,summary,loading}=useTeamCrews('day',open&&view==='company')
  const [pairOpen,setPairOpen]=useState(false),[pairToast,setPairToast]=useState<Row|null>(null)
  const [pairReqToast,setPairReqToast]=useState<{key:string;team:MonitorTeam;req:TeamPairRequest}|null>(null)
  const [answeringPairReqKeys,setAnsweringPairReqKeys]=useState<Set<string>>(()=>new Set()),[answeredPairReqKeys,setAnsweredPairReqKeys]=useState<Set<string>>(()=>new Set())
@@ -313,7 +318,8 @@ export function TeamMonitor() {
 // Company: everyone on the server and their work, kept apart from the viewer's Teams (owner, 1 Dec), for everyone (owner, 2 Dec).
  // A live reload can keep a list fetched before company existed; skip it instead of crashing the app.
  const companySources=sources.filter(source=>source.company?.length)
- const views:['team'|'person'|'company',string][]=[['team','By Team'],['person','By person'],...(companySources.length?[['company','Company'] as ['company',string]]:[])]
+ const hasCompany=sources.some(source=>source.hasCompany||source.company?.length)
+ const views:['team'|'person'|'company',string][]=[['team','By Team'],['person','By person'],...(hasCompany?[['company','Company'] as ['company',string]]:[])]
  const companyView=companySources.map(source=><div key={`company:${source.connectionId}`} className="min-w-0">
    {companySources.length>1&&source.network&&<h4 className={`${section} border-t border-border`}>{source.network}</h4>}
    {source.company.map(p=>{const key=`company:${source.connectionId}:${p.user_id}`,expanded=openPerson===key,projects=p.projects||[],agents=p.agents||[],more=projects.length+agents.length>0
@@ -402,7 +408,7 @@ export function TeamMonitor() {
    </div>
   </div>
  </div>,document.body)
- if(!notice&&!teams.length&&!companySources.length)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}{needsTray}</div>
+ if(!notice&&!teams.length&&!hasCompany)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}{needsTray}</div>
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
   {own}{ownPill}{needsTray}{pairPill}{pairInviteToast}{pairRequestToast}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. Users can also hide this pill and use Company › Teams (owner, 6 Dec). */}
