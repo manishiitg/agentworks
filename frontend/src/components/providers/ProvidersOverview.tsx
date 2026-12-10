@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
 import { openOnServerWebsite } from '../../utils/openOnServerWebsite'
-import { Loader2, Plus, Power, RefreshCw, Server, Terminal } from 'lucide-react'
-import { desktopRequest, getSSHMachineHealth, restartSSHMachine, type SSHMachineHealth, type SSHSandboxStatus } from '../../services/desktopConnections'
+import { KeyRound, Loader2, Plus, Power, RefreshCw, Server, Terminal } from 'lucide-react'
+import { desktopRequest, getSSHMachineHealth, restartSSHMachine, type DesktopConnection, type SSHMachineHealth, type SSHSandboxStatus } from '../../services/desktopConnections'
 import { SSHSandboxBadge, SSHSandboxFixDrawer } from '../../products/work/SSHSandboxStatusCard'
 import { SSHMachineHealthMetrics, SSHMachineLogsDrawer, formatBytesGB } from '../../products/work/SSHMachineHealthSection'
+import { MachineAIAccountsModal } from '../../products/work/MachineAITools'
 import type { ProviderManifestEntry } from '../../services/llm-config-api'
 import { codingProviderName } from '../../utils/codingProviderName'
 import { takePendingServerAddress } from '../workspace/ConnectedServersMenuItem'
@@ -58,6 +59,7 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
   const [sandboxOverrides, setSandboxOverrides] = useState<Record<string, SSHSandboxStatus>>({})
   const [sshHealth, setSSHHealth] = useState<Record<string, SSHMachineHealth>>({})
   const [logsOpen, setLogsOpen] = useState<Record<string, boolean>>({})
+  const [accountsModalServer, setAccountsModalServer] = useState<DesktopConnection | null>(null)
   const [confirmRestart, setConfirmRestart] = useState<string | null>(null)
   const [restarting, setRestarting] = useState<Record<string, boolean>>({})
 
@@ -152,6 +154,15 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
                       <button
                         type="button"
                         disabled={!server.reachable || isRestarting}
+                        onClick={() => setAccountsModalServer({ id: server.id, name: server.name, server: '', kind: 'ssh' })}
+                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                      >
+                        <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                        AI accounts
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!server.reachable || isRestarting}
                         onClick={() => setLogsOpen(prev => ({ ...prev, [server.id]: !prev[server.id] }))}
                         className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
                       >
@@ -231,13 +242,20 @@ export function ServersOverview({ providers }: { providers: ProviderManifestEntr
                 />
               )}
               {on.length > 0 && <div className="mt-4 flex flex-wrap gap-2">
-                {on.map(entry => <span key={entry.id} className="rounded-lg border border-border px-2.5 py-1.5 text-xs"><strong className="font-medium">{name(entry.id)}</strong> <span className="text-emerald-600 dark:text-emerald-400">✓ {entry.cell!.use === 'Yours' ? 'your account' : 'company'}</span></span>)}
+                {on.map(entry => <span key={entry.id} className="rounded-lg border border-border px-2.5 py-1.5 text-xs"><strong className="font-medium">{name(entry.id)}</strong> <span className="text-emerald-600 dark:text-emerald-400">✓ {entry.cell!.use === 'Yours' ? 'your account' : entry.cell!.use === 'Company + yours' ? 'company + yours' : 'company'}</span></span>)}
               </div>}
             </section>
           )
         })}
         <ConnectServerForm />
       </div>
+      {accountsModalServer && (
+        <MachineAIAccountsModal
+          server={accountsModalServer}
+          onClose={() => setAccountsModalServer(null)}
+          onChanged={() => serversChanged()}
+        />
+      )}
     </div>
   )
 }

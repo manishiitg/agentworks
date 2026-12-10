@@ -963,7 +963,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       </Menu.SubContent></Menu.Portal>
     </Menu.Sub>}
     {companyServer || serverConnection
-      ? <SharedTokenUsageItems accountProvider={selectedOption.provider} serverConnection={companyServer || serverConnection} />
+      ? <SharedTokenUsageItems accountProvider={selectedOption.provider} serverConnection={companyServer || serverConnection} hostConnection={companyServer ? sshMachine?.id : undefined} />
       : <SharedTokenUsageItems accountProvider={sharedAccountProvider(connectionId
         || (meta?.agentProfileChatProvider === selectedOption.provider ? meta?.agentProfileChatConnectionID : undefined), selectedOption.provider)} />}
     <ComposerDisplayMenu busy={busy} />

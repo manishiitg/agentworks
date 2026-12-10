@@ -142,8 +142,12 @@ export type MenuFilter = { filter?: string; network?: string }
 
 // LLM Configuration API service
 export const llmConfigService = {
-  getAccountLimits: async (): Promise<AccountLimitsView[]> => {
-    return (await llmConfigApi.get('/api/provider-accounts/limits')).data.accounts
+  getAccountLimits: async (connection?: string, nestedConnection?: string): Promise<AccountLimitsView[]> => {
+    const base = connection ? connectionApiBase(connection) : undefined
+    const path = nestedConnection
+      ? `/api/connections/${encodeURIComponent(nestedConnection)}/api/provider-accounts/limits`
+      : '/api/provider-accounts/limits'
+    return (await llmConfigApi.get(path, base ? { baseURL: base } : undefined)).data.accounts
   },
   // Count only, for the header badge; the server starts no usage checks for it.
   getSignInNeeded: async (): Promise<number> => {

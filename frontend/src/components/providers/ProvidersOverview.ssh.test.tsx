@@ -15,10 +15,19 @@ const api = vi.hoisted(() => ({
 
 vi.mock('../../services/desktopConnections', () => ({
   desktopRequest: api.desktopRequest,
+  desktopMachineRequest: api.desktopRequest,
   recheckSSHSandbox: api.recheckSSHSandbox,
   getSSHMachineHealth: api.getSSHMachineHealth,
   getSSHMachineLogs: api.getSSHMachineLogs,
   restartSSHMachine: api.restartSSHMachine,
+}))
+vi.mock('../../products/work/MachineAITools', () => ({
+  MachineAIAccountsModal: ({ server, onClose }: { server: { id: string; name: string }; onClose: () => void }) => (
+    <div data-testid="mock-machine-ai-modal" data-server-id={server.id}>
+      AI accounts on {server.name}
+      <button type="button" onClick={onClose}>Close modal</button>
+    </div>
+  ),
 }))
 vi.mock('../../stores/useConnectedWorkStore', () => ({
   useConnectedWorkStore: { getState: () => ({ refresh: vi.fn() }) },
@@ -75,7 +84,12 @@ describe('ServersOverview SSH sandbox status (#6557)', () => {
           sandbox: { level: 'full', reason: 'installed' },
         },
       ],
-      cells: {},
+      cells: {
+        'claude-code': {
+          'ssh-devbox': { state: 'ready', use: 'Company + yours' },
+          'ssh-gpu': { state: 'ready', use: 'Company' },
+        },
+      },
     })
     api.recheckSSHSandbox.mockResolvedValue({
       connection_id: 'ssh-devbox',
@@ -116,13 +130,22 @@ describe('ServersOverview SSH sandbox status (#6557)', () => {
       expect(sections[0].textContent).toContain('Full sandbox')
       expect(sections[0].querySelector('[data-testid="ssh-sandbox-drawer"]')).toBeNull()
 
-      // Offline reduced machine: Re-check, Logs, and Restart are disabled.
+      // Offline reduced machine: Re-check, AI accounts, Logs, and Restart are disabled.
       await act(async () => { button(sections[1], 'Fix sandbox').click() })
       const recheckOffline = button(sections[1], 'Re-check')
       expect(recheckOffline.disabled).toBe(true)
       expect(sections[1].textContent).toContain("Can't re-check while office-linux-pc is offline")
+      expect(button(sections[1], 'AI accounts').disabled).toBe(true)
       expect(button(sections[1], 'Logs').disabled).toBe(true)
       expect(button(sections[1], 'Restart').disabled).toBe(true)
+
+      // Online SSH cards show accurate company / company + yours badges and open AI accounts modal.
+      expect(sections[0].textContent).toContain('✓ company + yours')
+      expect(sections[2].textContent).toContain('✓ company')
+      await act(async () => { button(sections[0], 'AI accounts').click() })
+      expect(host.querySelector('[data-testid="mock-machine-ai-modal"]')?.getAttribute('data-server-id')).toBe('ssh-devbox')
+      await act(async () => { button(host, 'Close modal').click() })
+      expect(host.querySelector('[data-testid="mock-machine-ai-modal"]')).toBeNull()
 
       // Online machines show live CPU/Memory/Disk metrics and Low disk badge (>=90%).
       expect(sections[0].textContent).toContain('24%')

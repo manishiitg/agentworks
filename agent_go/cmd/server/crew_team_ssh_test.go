@@ -263,6 +263,7 @@ func TestSSHDesktopConnectionGateAndProxyAllowlist(t *testing.T) {
 		"/api/desktop-connections",
 		"/api/desktop-connections/sign-in/abc_123",
 		"/api/desktop-connections/srv-1",
+		"/api/desktop-connections/srv-1/token-usage",
 		"/api/desktop-connections/srv-1/crew-sync/proj-1",
 		"/api/desktop-connections/srv-1/member-crew/proj-1",
 		"/api/desktop-connections/srv-1/crew-teams/proj-1",
@@ -276,6 +277,7 @@ func TestSSHDesktopConnectionGateAndProxyAllowlist(t *testing.T) {
 		"/api/connections/srv-1/api/crew-teams/proj-1/tab",
 		"/api/connections/srv-1/api/crews/proj-1/panel",
 		"/api/connections/srv-1/api/account/avatars/user-1",
+		"/api/connections/srv-1/api/provider-accounts/limits",
 	}
 	for _, p := range allowed {
 		if !sshAllowedDesktopProxyPath(p) {
@@ -287,6 +289,8 @@ func TestSSHDesktopConnectionGateAndProxyAllowlist(t *testing.T) {
 		"/api/desktop-connections/ssh/bootstrap",
 		"/api/desktop-connections/overview",
 		"/api/desktop-connections/srv-1/provider-accounts",
+		"/api/desktop-connections/srv-1/token-usage/extra",
+		"/api/connections/srv-1/api/provider-connections",
 		"/api/connections/srv-1/api/connections/srv-2/api/crew-teams",
 		"/api/connections/srv-1/api/desktop-connections",
 		"/api/connections/srv-1/api/admin/users",

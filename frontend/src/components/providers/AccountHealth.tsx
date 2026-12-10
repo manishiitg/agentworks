@@ -17,10 +17,26 @@ const listeners = new Set<() => void>()
 let version = 0
 const changed = () => { version++; listeners.forEach(listener => listener()) }
 
+/** Encodes a company server reached through an SSH machine's own saved connection (#6805). */
+export const nestedServerLimitsPlace = (sshConnectionId: string, serverConnectionId: string) =>
+  `nested:${encodeURIComponent(sshConnectionId)}:${encodeURIComponent(serverConnectionId)}`
+
+function limitsUrlFor(place: string): string {
+  if (place.startsWith('nested:')) {
+    const parts = place.split(':')
+    const hostId = parts[1] ? decodeURIComponent(parts[1]) : ''
+    const serverConnId = parts[2] ? decodeURIComponent(parts[2]) : ''
+    if (hostId && serverConnId) {
+      return `${locationApiBase(hostId)}/api/connections/${encodeURIComponent(serverConnId)}/api/provider-accounts/limits`
+    }
+  }
+  return `${locationApiBase(place)}/api/provider-accounts/limits`
+}
+
 function load(place: string) {
   if (loading.has(place)) return
   loading.add(place)
-  void fetch(`${locationApiBase(place)}/api/provider-accounts/limits`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` }, signal: AbortSignal.timeout(20_000) })
+  void fetch(limitsUrlFor(place), { headers: { Authorization: `Bearer ${getAuthToken() || ''}` }, signal: AbortSignal.timeout(20_000) })
     .then(response => response.ok ? response.json() as Promise<{ accounts?: AccountLimitsView[] }> : Promise.reject(new Error('unavailable')))
     .then(data => places.set(place, { accounts: data.accounts ?? [] }), () => places.set(place, { ...places.get(place), failed: true }))
     .finally(() => { loading.delete(place); changed() })

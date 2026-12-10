@@ -272,7 +272,7 @@ export function WorkModelsPanel({
           configurationSource="agent_profile"
           product={effectiveAccountProduct}
           accountUsage={companyServer
-            ? <SharedTokenUsageNotice inline accountProvider={selectedOption?.provider} serverConnection={companyServer} />
+            ? <SharedTokenUsageNotice inline accountProvider={selectedOption?.provider} serverConnection={companyServer} hostConnection={sshMachine?.id} />
             : <SharedTokenUsageNotice inline accountProvider={inUseConnectionId || accounts !== null ? sharedAccountProvider(inUseConnectionId, selectedOption?.provider) : undefined} />}
         />
         <section

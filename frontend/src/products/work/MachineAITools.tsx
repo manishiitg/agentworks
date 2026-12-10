@@ -2,10 +2,12 @@
 // (machine default login + additional browser logins or API keys kept on that machine — never laptop
 // accounts). Everything runs against the machine's own routes through the SSH tunnel (serverAccounts.ts).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, CircleAlert, KeyRound, Loader2, LogIn, LogOut, Plus, RefreshCw, Terminal, Trash2, UserRound, X } from 'lucide-react'
+import { CheckCircle2, CircleAlert, KeyRound, Loader2, LogIn, LogOut, Plus, RefreshCw, Terminal, Trash2, UserRound, Users, X } from 'lucide-react'
 import GuidedProviderTerminal from '../../components/providers/GuidedProviderTerminal'
-import { formatResetWhen, refreshAccountHealth, useAccountLimits } from '../../components/providers/AccountHealth'
+import { formatResetWhen, nestedServerLimitsPlace, refreshAccountHealth, useAccountLimits } from '../../components/providers/AccountHealth'
+import { SharedAccountUsageLine } from '../../components/providers/SharedTokenUsageNotice'
 import { accountRelation, accountStatusText } from '../../components/providers/ProviderAccounts'
+import { allowedModelsText } from '../../utils/allowedModels'
 import { Segmented } from '../../components/providers/ChoiceChips'
 import { ServerSignIn } from '../../components/providers/ServerAccounts'
 import ModalPortal from '../../components/ui/ModalPortal'
@@ -133,7 +135,15 @@ export function MachineAITools({
   const [signingIn, setSigningIn] = useState<SigningInTarget | null>(null)
   const [confirming, setConfirming] = useState<ConfirmAction | null>(null)
   const [refreshing, setRefreshing] = useState(false)
-  const limitsMap = useAccountLimits(compact ? [] : [server.id])
+  const companyViaIds = useMemo(
+    () => Array.from(new Set(accounts.map(record => record.via_connection).filter((id): id is string => Boolean(id)))),
+    [accounts],
+  )
+  const limitPlaces = useMemo(
+    () => compact ? [] : [server.id, ...companyViaIds.map(via => nestedServerLimitsPlace(server.id, via))],
+    [compact, server.id, companyViaIds],
+  )
+  const limitsMap = useAccountLimits(limitPlaces)
 
   // Inline "+ Add account on <machine>" state.
   const [adding, setAdding] = useState(false)
@@ -189,6 +199,7 @@ export function MachineAITools({
     const toCheck = accounts.filter(record =>
       installedIds.has(record.provider)
       && record.configured !== false
+      && !record.via_connection
       && (accountRelation(record) === 'own' || tools.some(tool => tool.id === record.provider && tool.signedIn)),
     )
     for (const record of toCheck) {
@@ -336,9 +347,12 @@ export function MachineAITools({
     { value: 'key' as const, label: addProvider === 'claude-code' ? 'Paste a token' : 'Paste a key' },
   ]
   const totalAccounts = shown.reduce((sum, tool) => {
-    const ownCount = accounts.filter(record => record.provider === tool.id && accountRelation(record) === 'own').length
+    const ownCount = accounts.filter(record => record.provider === tool.id && accountRelation(record) === 'own' && !record.via_connection).length
     return sum + (tool.signedIn ? 1 : 0) + ownCount
   }, 0)
+  const companyAccountsCount = shown.reduce((sum, tool) => (
+    sum + accounts.filter(record => record.provider === tool.id && Boolean(record.via_connection)).length
+  ), 0)
 
   const renderStatus = (recordId: string, configured: boolean, isKey: boolean) => {
     const status = statuses[recordId]
@@ -369,17 +383,18 @@ export function MachineAITools({
     )
   }
 
-  const renderUsage = (providerId: string, accountId: string) => {
+  const renderUsage = (providerId: string, accountId: string, place = server.id, testIdAccountId = accountId, ownOnServer = false) => {
     if (compact) return null
-    const view: AccountLimitsView | undefined = limitsMap.get(server.id)?.accounts?.find(
+    const placeAccounts = limitsMap.get(place)?.accounts
+    const view: AccountLimitsView | undefined = placeAccounts?.find(
       item => item.provider === providerId && item.account_id === accountId,
-    )
+    ) ?? (ownOnServer ? placeAccounts?.find(item => item.provider === providerId && !item.shared_server) : undefined)
     if (!view) return null
     const windows = view.snapshot?.windows ?? []
     const showSpend = view.billing === 'api_key' && view.spend && (view.spend.today_usd > 0 || view.spend.week_usd > 0)
     if (!view.sign_in?.needed && windows.length === 0 && !showSpend) return null
     return (
-      <div data-testid={`machine-account-usage-${accountId}`} className="mt-2 space-y-1.5 pl-9 text-xs">
+      <div data-testid={`machine-account-usage-${testIdAccountId}`} className="mt-2 space-y-1.5 pl-9 text-xs">
         {view.sign_in?.needed && (
           <p className="text-destructive">
             Sign-in expired{view.sign_in.since ? ` (${formatResetWhen(view.sign_in.since)})` : ''} · sign in again to resume chats.
@@ -419,6 +434,7 @@ export function MachineAITools({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-xs text-muted-foreground">
             {shown.length} {shown.length === 1 ? 'CLI' : 'CLIs'} installed · {totalAccounts} {totalAccounts === 1 ? 'account' : 'accounts'} on {server.name}
+            {companyAccountsCount > 0 ? ` · ${companyAccountsCount} from company server` : ''}
           </p>
           <div className="flex items-center gap-1.5">
             <button
@@ -566,7 +582,8 @@ export function MachineAITools({
         <div className="space-y-2.5">
           {shown.map(tool => {
             const defaultRecord = accounts.find(record => record.provider === tool.id && accountRelation(record) === 'server')
-            const ownAccounts = accounts.filter(record => record.provider === tool.id && accountRelation(record) === 'own')
+            const ownAccounts = accounts.filter(record => record.provider === tool.id && accountRelation(record) === 'own' && !record.via_connection)
+            const companyAccounts = accounts.filter(record => record.provider === tool.id && Boolean(record.via_connection))
             const defaultId = defaultRecord?.id || `global:${tool.id}`
             const canAddForTool = !compact && defaultRecord?.personal_accounts_allowed !== false && tool.id !== 'pi-cli'
             const isSigningDefault = signingIn?.provider === tool.id && signingIn.accountId === ''
@@ -716,6 +733,45 @@ export function MachineAITools({
                       </li>
                     )
                   })}
+
+                  {/* Company or server-login accounts synced from the machine's linked company server (read-only). */}
+                  {companyAccounts.map(record => {
+                    const viaPlace = record.via_connection ? nestedServerLimitsPlace(server.id, record.via_connection) : server.id
+                    const serverAccountId = record.own_on_server ? record.id : `global:${tool.id}`
+                    return (
+                      <li key={record.id} data-testid={`machine-company-account-${record.id}`} className="px-3 py-2.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                            {record.own_on_server
+                              ? <UserRound className="h-3.5 w-3.5" aria-hidden="true" />
+                              : <Users className="h-3.5 w-3.5" aria-hidden="true" />}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="truncate text-sm font-medium text-foreground">{record.display_name}</span>
+                              <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                {record.own_on_server ? 'Server login' : 'Company'}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              {record.own_on_server
+                                ? `Your server login, used on ${server.name}. Manage it on the company server.`
+                                : `Shared from the linked company server · company limits apply and usage counts there.`}
+                            </p>
+                            {record.allowed_models && record.allowed_models.length > 0 && (
+                              <p className="mt-0.5 text-[11px] text-muted-foreground">Models: {allowedModelsText(record.allowed_models)}</p>
+                            )}
+                          </div>
+                        </div>
+                        {renderUsage(tool.id, serverAccountId, viaPlace, record.id, Boolean(record.own_on_server))}
+                        {!compact && !record.own_on_server && record.via_connection && (
+                          <div className="pl-9">
+                            <SharedAccountUsageLine provider={tool.id} serverConnection={record.via_connection} hostConnection={server.id} />
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
                 </ul>
               </section>
             )
@@ -772,7 +828,9 @@ export function MachineAITools({
       {machineReady(tools, accounts) && (
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-          Chats on {server.name} use these accounts only.
+          {companyAccountsCount > 0
+            ? `Chats on ${server.name} use these machine accounts and its linked company accounts.`
+            : `Chats on ${server.name} use these accounts only.`}
         </p>
       )}
     </div>
@@ -811,7 +869,7 @@ export function MachineAIAccountsModal({
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-semibold text-foreground">AI accounts on {server.name}</h2>
-              <p className="text-xs text-muted-foreground">Only accounts on {server.name} are shown here. Projects on this SSH machine never use your laptop's accounts.</p>
+              <p className="text-xs text-muted-foreground">Accounts on {server.name} and its linked company server. Projects on this SSH machine never use your laptop's accounts.</p>
             </div>
             <button type="button" aria-label="Close" onClick={onClose} className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
               <X className="h-4 w-4" />

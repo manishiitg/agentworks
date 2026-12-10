@@ -91,3 +91,84 @@ func TestAccountLimitsPrivateCacheRequiresAdmission(t *testing.T) {
 		t.Fatal("quota read granted model-use admission")
 	}
 }
+
+// #6805: synced company/server-login records (ViaConnection != "") hold local proxy
+// placeholders, not real credentials; /api/provider-accounts/limits must skip them
+// instead of probing placeholders locally or emitting bogus rows.
+func TestAccountLimitsSkipsViaConnectionPlaceholders(t *testing.T) {
+	env := newProviderAccountsEnv(t, "")
+	localAcc := env.addAccount(t, "alice", map[string]interface{}{
+		"provider":     "codex-cli",
+		"display_name": "Local Codex",
+		"credential":   "local-key",
+	})
+	providerConnectionsMu.Lock()
+	records, err := loadProviderConnections(sharedSecretsRequest(http.MethodGet, "/", "alice", nil).Context())
+	if err != nil {
+		providerConnectionsMu.Unlock()
+		t.Fatal(err)
+	}
+	records = append(records, storedProviderConnection{
+		ProviderConnection: ProviderConnection{
+			ID:            "via-company-codex",
+			Provider:      "codex-cli",
+			DisplayName:   "Company · Codex (company)",
+			OwnerUserID:   "alice",
+			Scope:         "user",
+			AuthMethod:    "api_key",
+			ViaConnection: "srv-company-1",
+		},
+		Credential: "sk-agentworks-placeholder",
+	})
+	if err := saveProviderConnections(sharedSecretsRequest(http.MethodGet, "/", "alice", nil).Context(), records); err != nil {
+		providerConnectionsMu.Unlock()
+		t.Fatal(err)
+	}
+	providerConnectionsMu.Unlock()
+
+	keys := []string{"codex-cli|" + localAcc.ID}
+	for _, provider := range serverAccountProviders() {
+		keys = append(keys, provider+"|global:"+provider)
+	}
+	chatUsageProbes.mu.Lock()
+	previous := map[string]chatUsageProbeResult{}
+	for _, key := range keys {
+		previous[key] = chatUsageProbes.results[key]
+		chatUsageProbes.results[key] = chatUsageProbeResult{expires: time.Now().Add(time.Hour)}
+	}
+	chatUsageProbes.mu.Unlock()
+	t.Cleanup(func() {
+		chatUsageProbes.mu.Lock()
+		defer chatUsageProbes.mu.Unlock()
+		for _, key := range keys {
+			if old := previous[key]; old.expires.IsZero() {
+				delete(chatUsageProbes.results, key)
+			} else {
+				chatUsageProbes.results[key] = old
+			}
+		}
+	})
+
+	w := env.do(t, env.api.handleAccountLimits, http.MethodGet, "/api/provider-accounts/limits", "alice", nil, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var response struct {
+		Accounts []accountLimitsView `json:"accounts"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	seenLocal := false
+	for _, row := range response.Accounts {
+		if row.AccountID == "via-company-codex" {
+			t.Fatalf("expected ViaConnection placeholder account to be excluded from local /limits, got %+v", row)
+		}
+		if row.AccountID == localAcc.ID {
+			seenLocal = true
+		}
+	}
+	if !seenLocal {
+		t.Fatalf("expected local account %s in limits response, got %+v", localAcc.ID, response.Accounts)
+	}
+}

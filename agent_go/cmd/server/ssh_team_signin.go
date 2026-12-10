@@ -33,6 +33,9 @@ func sshAllowedDesktopProxyPath(path string) bool {
 		if len(parts) == 1 && crewTeamClientID(parts[0]) && parts[0] != "ssh" && parts[0] != "overview" && parts[0] != "sign-in" {
 			return true
 		}
+		if len(parts) == 2 && crewTeamClientID(parts[0]) && parts[0] != "ssh" && parts[0] != "sign-in" && parts[1] == "token-usage" {
+			return true
+		}
 		if len(parts) >= 3 && crewTeamClientID(parts[0]) && parts[0] != "ssh" {
 			switch parts[1] {
 			case "crew-sync", "member-crew":
@@ -75,7 +78,8 @@ func sshAllowedDesktopProxyPath(path string) bool {
 			strings.HasPrefix(nested, "/api/account/avatars/"),
 			nested == "/api/header-summary",
 			nested == "/api/needs-you",
-			strings.HasPrefix(nested, "/api/needs-you/"):
+			strings.HasPrefix(nested, "/api/needs-you/"),
+			nested == "/api/provider-accounts/limits":
 			return true
 		}
 	}
