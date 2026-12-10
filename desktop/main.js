@@ -1601,8 +1601,14 @@ function checkForUpdates(manual = false) {
       console.log(`[UPDATE] event=available platform=${process.platform} arch=${process.arch} current=${currentVersion} version=${latestVersion} asset=${picked.assetName} nightly=${nightly} manual=${manual}`);
       sendUpdateProgress(getUpdateStatusPayload());
       if (tray) { try { tray.setToolTip(`AgentWorks — v${latestVersion} available`); } catch (_) {} }
-      // Background checks stay quiet in the sidebar footer; only manual checks pop the native dialog.
-      if (!manual) return;
+      // Background checks download the newest version quietly (progress only in
+      // the sidebar pill); the person is asked before restarting once it is ready.
+      // Only manual checks pop the native dialog.
+      if (!manual) {
+        console.log(`[UPDATE] event=auto_download platform=${process.platform} arch=${process.arch} current=${currentVersion} version=${latestVersion} nightly=${nightly}`);
+        downloadAndPrepareUpdate(latestVersion, { showDialogs: false, auto: true });
+        return;
+      }
       const choice = await dialog.showMessageBox({
         type: 'info',
         title: 'Update Available',
@@ -1666,6 +1672,7 @@ let updateState = {
   transferred: 0,
   total: 0,
   message: null,
+  auto: false,
 };
 
 function getUpdateStatusPayload() {
@@ -1681,6 +1688,7 @@ function getUpdateStatusPayload() {
     transferred: updateState.status === 'downloading' ? updateState.transferred : undefined,
     total: updateState.status === 'downloading' ? updateState.total : undefined,
     message: updateState.status === 'error' ? (updateState.message || undefined) : undefined,
+    auto: updateState.auto || undefined,
   };
 }
 
@@ -1761,6 +1769,7 @@ async function downloadAndPrepareUpdate(targetVersion, options = {}) {
     ...updateState,
     status: 'downloading',
     downloading: true,
+    auto: options.auto === true,
     version: versionNoV,
     releaseUrl: sameRelease ? updateState.releaseUrl : null,
     notes: sameRelease ? updateState.notes : '',
@@ -1783,7 +1792,7 @@ async function downloadAndPrepareUpdate(targetVersion, options = {}) {
   cleanUpdateCache();
   const destPath = path.join(dir, assetName);
 
-  console.log(`[UPDATE] event=download_started platform=${process.platform} version=${versionNoV} asset=${assetName} show_dialogs=${showDialogs} dest=${destPath}`);
+  console.log(`[UPDATE] event=download_started platform=${process.platform} version=${versionNoV} asset=${assetName} show_dialogs=${showDialogs} auto=${updateState.auto} dest=${destPath}`);
   sendUpdateProgress(getUpdateStatusPayload());
   if (tray) { try { tray.setToolTip(`AgentWorks — downloading v${versionNoV}…`); } catch (_) {} }
 
