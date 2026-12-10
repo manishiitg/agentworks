@@ -256,7 +256,7 @@ func (api *StreamingAPI) runtimeInfoForRecord(ctx context.Context, owner string,
 	if err == nil {
 		info.CLI, info.Engine, info.ModelID, info.ReasoningEffort = providerAccountProductName(model.Provider), model.Engine, model.ModelID, model.ReasoningEffort
 	} else {
-		log.Printf("[AGENT_INFO] owner=%s session=%s action=skipped reason=model_unavailable", owner, record.SessionID)
+		logOnChangeEvery("agent_info|model|"+owner+"|"+record.SessionID, logOnChangeSteady, "[AGENT_INFO] owner=%s session=%s action=skipped reason=model_unavailable err=%q", owner, record.SessionID, err)
 	}
 	return info
 }

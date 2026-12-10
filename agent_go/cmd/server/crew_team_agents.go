@@ -187,7 +187,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 			continue
 		}
 		if ownerTabsKnown && agent.Tab != macDefaultTab && !ownerTabs[agent.Tab] {
-			logOnChange("crew_team|shared_missing|"+t.ProjectID+"|"+agent.Tab, "[CREW_TEAM] project=%s event=shared_agent_skipped tab=%s reason=not_on_mac", t.ProjectID, agent.Tab)
+			logOnChangeEvery("crew_team|shared_missing|"+t.ProjectID+"|"+agent.Tab, logOnChangeSteady, "[CREW_TEAM] project=%s event=shared_agent_skipped tab=%s reason=not_on_mac", t.ProjectID, agent.Tab)
 			continue
 		}
 		place := "mac"
