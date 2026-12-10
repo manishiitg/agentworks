@@ -57,8 +57,12 @@ func spaStaticFileHandler(root string) http.Handler {
 					// Ensure iOS/Android browsers never reject a .webmanifest served as text/plain (#6397).
 					w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
 					w.Header().Set("Cache-Control", "no-cache")
-				} else if relativePath == "manifest.json" || relativePath == "notify-sw.js" {
+				} else if relativePath == "index.html" || relativePath == "manifest.json" || relativePath == "notify-sw.js" || relativePath == "runtime-config.js" || relativePath == "caplayer-config.js" {
 					w.Header().Set("Cache-Control", "no-cache")
+				} else {
+					// Un-hashed static assets (dashboard bundles, report preview, icons, fonts)
+					// get short browser caching + stale-while-revalidate instead of re-fetching on every load (#6908).
+					w.Header().Set("Cache-Control", "public, max-age=300, stale-while-revalidate=86400")
 				}
 				fileServer.ServeHTTP(w, r)
 				return

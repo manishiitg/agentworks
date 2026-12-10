@@ -980,3 +980,177 @@ func TestDirectRemoteQuickTunnelReadinessWait(t *testing.T) {
 		}
 	})
 }
+
+func TestDirectTunnelGzipStaticAndAPISkipsSSEAndRewritesViteCache(t *testing.T) {
+	t.Setenv("AGENTWORKS_CLI_BROWSER_URL", "")
+	mgr := newDirectRemoteManager()
+
+	bigJS := strings.Repeat("export const hello = 'agentworks-tunnel-compression-test';\n", 400)
+	bigJSON := `{"items":[` + strings.Repeat(`{"id":"item","title":"example-project-title"},`, 200) + `{"id":"end"}]}`
+
+	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/assets/index-abc123.js":
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			w.Header().Set("ETag", `"js-etag-1"`)
+			_, _ = w.Write([]byte(bigJS))
+		case "/api/capabilities":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(bigJSON))
+		case "/api/live":
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache, no-transform")
+			_, _ = w.Write([]byte("data: ping\n\n"))
+		case "/assets/not-modified.js":
+			w.Header().Set("ETag", `"nm-1"`)
+			w.WriteHeader(http.StatusNotModified)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	tunnelHandler := mgr.wrapTunnelHandler(inner)
+
+	// 1. Packaged static JS is gzipped, strong ETag weakened, wire bytes << raw bytes.
+	req := httptest.NewRequest(http.MethodGet, "/assets/index-abc123.js", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzipped static JS, got status=%d encoding=%q", rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+	if got := rec.Header().Get("ETag"); got != `W/"js-etag-1"` {
+		t.Fatalf("expected weak ETag after gzip, got %q", got)
+	}
+	if rec.Body.Len() >= len(bigJS)/4 {
+		t.Fatalf("expected high gzip compression on JS: wire=%d raw=%d", rec.Body.Len(), len(bigJS))
+	}
+	gzr, err := gzip.NewReader(bytes.NewReader(rec.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	unzipped, err := io.ReadAll(gzr)
+	_ = gzr.Close()
+	if err != nil || string(unzipped) != bigJS {
+		t.Fatalf("unzipped static JS mismatch: len=%d want=%d err=%v", len(unzipped), len(bigJS), err)
+	}
+
+	// 2. JSON API response over the tunnel is gzipped.
+	req = httptest.NewRequest(http.MethodGet, "/api/capabilities", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec = httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzipped JSON API, got status=%d encoding=%q", rec.Code, rec.Header().Get("Content-Encoding"))
+	}
+	if rec.Body.Len() >= len(bigJSON)/4 {
+		t.Fatalf("expected high gzip compression on JSON: wire=%d raw=%d", rec.Body.Len(), len(bigJSON))
+	}
+
+	// 3. SSE (text/event-stream / no-transform) is NEVER gzipped.
+	req = httptest.NewRequest(http.MethodGet, "/api/live", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec = httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "" || rec.Body.String() != "data: ping\n\n" {
+		t.Fatalf("SSE must bypass gzip: status=%d encoding=%q body=%q", rec.Code, rec.Header().Get("Content-Encoding"), rec.Body.String())
+	}
+
+	// 4. HEAD, Range, and 304 Not Modified bypass gzip.
+	headReq := httptest.NewRequest(http.MethodHead, "/assets/index-abc123.js", nil)
+	headReq.Header.Set("Accept-Encoding", "gzip")
+	headRec := httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(headRec, headReq)
+	if headRec.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("HEAD must not set Content-Encoding=gzip, got %q", headRec.Header().Get("Content-Encoding"))
+	}
+
+	rangeReq := httptest.NewRequest(http.MethodGet, "/assets/index-abc123.js", nil)
+	rangeReq.Header.Set("Accept-Encoding", "gzip")
+	rangeReq.Header.Set("Range", "bytes=0-15")
+	rangeRec := httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rangeRec, rangeReq)
+	if rangeRec.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("Range request must not gzip, got %q", rangeRec.Header().Get("Content-Encoding"))
+	}
+
+	nmReq := httptest.NewRequest(http.MethodGet, "/assets/not-modified.js", nil)
+	nmReq.Header.Set("Accept-Encoding", "gzip")
+	nmRec := httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(nmRec, nmReq)
+	if nmRec.Code != http.StatusNotModified || nmRec.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("304 must not gzip: status=%d encoding=%q", nmRec.Code, nmRec.Header().Get("Content-Encoding"))
+	}
+
+	// 5. Vite dev proxy cache-header rewrites: modules & deps become browser-cacheable while HTML/manifests stay no-cache.
+	mockVite := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/src/App.tsx":
+			w.Header().Set("Content-Type", "text/javascript")
+			w.Header().Set("Cache-Control", "no-cache")
+			if r.Header.Get("If-None-Match") == `W/"app-1"` {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			w.Header().Set("ETag", `W/"app-1"`)
+			_, _ = w.Write([]byte("export default function App() {}"))
+		case "/node_modules/.vite/deps/react.js":
+			w.Header().Set("Content-Type", "text/javascript")
+			w.Header().Set("Cache-Control", "no-cache")
+			_, _ = w.Write([]byte("export const version = '19';"))
+		case "/icon-192.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("pngbytes"))
+		case "/manifest.json":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-cache")
+			_, _ = w.Write([]byte(`{"name":"AgentWorks"}`))
+		default:
+			w.Header().Set("Content-Type", "text/html")
+			w.Header().Set("Cache-Control", "no-cache")
+			_, _ = w.Write([]byte("<!doctype html><html></html>"))
+		}
+	}))
+	defer mockVite.Close()
+	t.Setenv("AGENTWORKS_CLI_BROWSER_URL", mockVite.URL)
+
+	checkViteCache := func(path, wantCC string, headers map[string]string, wantCode int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.Header.Set("Accept-Encoding", "gzip")
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		w := httptest.NewRecorder()
+		tunnelHandler.ServeHTTP(w, r)
+		if w.Code != wantCode {
+			t.Fatalf("%s: status=%d want %d", path, w.Code, wantCode)
+		}
+		if got := w.Header().Get("Cache-Control"); got != wantCC {
+			t.Fatalf("%s: Cache-Control=%q want %q", path, got, wantCC)
+		}
+	}
+
+	checkViteCache("/src/App.tsx", "private, max-age=120, stale-while-revalidate=86400", nil, http.StatusOK)
+	checkViteCache("/src/App.tsx", "private, max-age=120, stale-while-revalidate=86400", map[string]string{"If-None-Match": `W/"app-1"`}, http.StatusNotModified)
+	checkViteCache("/node_modules/.vite/deps/react.js?v=deadbeef", "public, max-age=31536000, immutable", nil, http.StatusOK)
+	checkViteCache("/icon-192.png", "public, max-age=86400, stale-while-revalidate=604800", nil, http.StatusOK)
+	checkViteCache("/manifest.json", "no-cache", nil, http.StatusOK)
+	checkViteCache("/", "no-cache", nil, http.StatusOK)
+
+	// 6. Periodic [DIRECT_TUNNEL_PERF] log emits before/after byte savings & counts.
+	var logBuf syncLogBuffer
+	prevOut := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(prevOut)
+
+	mgr.perf.windowStartNano.Store(time.Now().Add(-2 * directTunnelPerfSummaryInterval).UnixNano())
+	mgr.perf.flushSummary(time.Now().UnixNano())
+	logged := logBuf.String()
+	for _, want := range []string{"[DIRECT_TUNNEL_PERF]", "gzip_responses=", "raw_bytes=", "wire_bytes=", "saved_pct=", "cache_rewritten=4", "sse_skipped=1", "not_modified=2"} {
+		if !strings.Contains(logged, want) {
+			t.Fatalf("expected %q in [DIRECT_TUNNEL_PERF] log, got:\n%s", want, logged)
+		}
+	}
+}

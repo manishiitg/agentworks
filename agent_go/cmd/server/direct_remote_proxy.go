@@ -5,14 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -113,17 +117,21 @@ func (m *directRemoteManager) wrapTunnelHandler(next http.Handler) http.Handler 
 
 		// 7. Source-dev frontend proxy: when AGENTWORKS_CLI_BROWSER_URL points to a
 		// separate local dev server (e.g. Vite on 127.0.0.1:51733), reverse-proxy
-		// non-API frontend requests through a pooled transport with gzip compression
-		// even if a stale static/index.html exists on disk (matching localFrontendRedirect),
-		// rewriting Host/Origin so Vite never rejects tunnel domains with 403.
+		// non-API frontend requests through a pooled transport with cache-header
+		// normalization and gzip compression even if a stale static/index.html exists
+		// on disk (matching localFrontendRedirect), rewriting Host/Origin so Vite
+		// never rejects tunnel domains with 403.
 		if !strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/ws") && !strings.HasPrefix(p, "/d/") && !strings.HasPrefix(p, "/p/") {
 			if devProxy := m.devFrontendProxy(); devProxy != nil {
-				serveWithOptionalGzip(devProxy, w, r)
+				serveWithOptionalGzip(devProxy, w, r, &m.perf, true)
 				return
 			}
 		}
 
-		next.ServeHTTP(w, r)
+		// 8. Packaged static assets and compressible JSON API responses over the
+		// tunnel also get gzip compression (skipping WebSockets, SSE/no-transform,
+		// HEAD, and Range requests).
+		serveWithOptionalGzip(next, w, r, &m.perf, false)
 	})
 }
 
@@ -269,7 +277,7 @@ func (m *directRemoteManager) devFrontendProxy() http.Handler {
 	}
 	m.mu.Unlock()
 
-	proxy := buildDirectTunnelDevFrontendProxy(raw, backendPort, tunnelPort)
+	proxy := buildDirectTunnelDevFrontendProxy(raw, backendPort, tunnelPort, &m.perf)
 	if proxy == nil {
 		return nil
 	}
@@ -281,7 +289,7 @@ func (m *directRemoteManager) devFrontendProxy() http.Handler {
 	return proxy
 }
 
-func buildDirectTunnelDevFrontendProxy(raw string, backendPort, tunnelPort int) *httputil.ReverseProxy {
+func buildDirectTunnelDevFrontendProxy(raw string, backendPort, tunnelPort int, perf *directTunnelPerfTracker) *httputil.ReverseProxy {
 	target, err := url.Parse(raw)
 	if err != nil || target.Host == "" || (target.Scheme != "http" && target.Scheme != "https") {
 		return nil
@@ -325,6 +333,15 @@ func buildDirectTunnelDevFrontendProxy(raw string, backendPort, tunnelPort int) 
 			req.Header.Del("Accept-Encoding")
 		}
 	}
+	proxy.ModifyResponse = func(res *http.Response) error {
+		if res == nil || res.Request == nil || res.Request.URL == nil {
+			return nil
+		}
+		if directTunnelApplyDevCacheHeaders(res.Request.URL.Path, res.Request.URL.RawQuery, res.StatusCode, res.Header) && perf != nil {
+			perf.cacheRewritten.Add(1)
+		}
+		return nil
+	}
 	proxy.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		log.Printf("[DIRECT_TUNNEL] event=dev_frontend_proxy_error target=%s path=%s err=%v", target.Host, r.URL.Path, err)
 		http.Error(w, "Local frontend preview is unavailable.", http.StatusBadGateway)
@@ -332,29 +349,208 @@ func buildDirectTunnelDevFrontendProxy(raw string, backendPort, tunnelPort int) 
 	return proxy
 }
 
-func serveWithOptionalGzip(h http.Handler, w http.ResponseWriter, r *http.Request) {
-	if r.Header.Get("Upgrade") != "" || !strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
-		h.ServeHTTP(w, r)
+// directTunnelApplyDevCacheHeaders upgrades Vite dev-server Cache-Control headers
+// on the remote tunnel boundary so mobile browsers don't revalidate hundreds of
+// unbundled modules with 304 round-trips on every reload, while keeping HTML,
+// runtime config, PWA manifests, and the push service worker uncached.
+func directTunnelApplyDevCacheHeaders(urlPath, rawQuery string, statusCode int, hdr http.Header) bool {
+	if statusCode != http.StatusOK && statusCode != http.StatusNotModified {
+		return false
+	}
+	ct := strings.ToLower(hdr.Get("Content-Type"))
+	if strings.Contains(ct, "text/html") {
+		return false
+	}
+	switch urlPath {
+	case "", "/", "/index.html", "/runtime-config.js", "/caplayer-config.js", "/manifest.json", "/manifest.webmanifest", "/notify-sw.js", "/auth/phone", "/auth/phone/":
+		return false
+	}
+	setIfDifferent := func(val string) bool {
+		if hdr.Get("Cache-Control") == val {
+			return false
+		}
+		hdr.Set("Cache-Control", val)
+		return true
+	}
+	if strings.HasPrefix(urlPath, "/node_modules/.vite/deps/") && strings.Contains(rawQuery, "v=") {
+		return setIfDifferent("public, max-age=31536000, immutable")
+	}
+	if strings.HasPrefix(urlPath, "/src/") ||
+		strings.HasPrefix(urlPath, "/@vite/") ||
+		strings.HasPrefix(urlPath, "/@fs/") ||
+		strings.HasPrefix(urlPath, "/@id/") ||
+		urlPath == "/@react-refresh" ||
+		strings.HasPrefix(urlPath, "/node_modules/") {
+		return setIfDifferent("private, max-age=120, stale-while-revalidate=86400")
+	}
+	switch strings.ToLower(path.Ext(urlPath)) {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".otf":
+		existing := strings.ToLower(strings.TrimSpace(hdr.Get("Cache-Control")))
+		if existing == "" || existing == "no-cache" {
+			return setIfDifferent("public, max-age=86400, stale-while-revalidate=604800")
+		}
+	}
+	return false
+}
+
+const directTunnelPerfSummaryInterval = 60 * time.Second
+
+type directTunnelPerfTracker struct {
+	requests        atomic.Int64
+	devProxy        atomic.Int64
+	gzipResponses   atomic.Int64
+	rawBytes        atomic.Int64
+	wireBytes       atomic.Int64
+	cacheRewritten  atomic.Int64
+	notModified     atomic.Int64
+	sseSkipped      atomic.Int64
+	totalMs         atomic.Int64
+	windowStartNano atomic.Int64
+	flushMu         sync.Mutex
+}
+
+func (p *directTunnelPerfTracker) record(devProxy, gzipped, sseSkipped, notModified bool, rawBytes, wireBytes, elapsedMs int64) {
+	if p == nil {
 		return
 	}
-	gw := &tunnelGzipResponseWriter{ResponseWriter: w}
-	defer gw.Close()
+	now := time.Now().UnixNano()
+	if p.windowStartNano.Load() == 0 {
+		p.windowStartNano.CompareAndSwap(0, now)
+	}
+	p.requests.Add(1)
+	if devProxy {
+		p.devProxy.Add(1)
+	}
+	if gzipped {
+		p.gzipResponses.Add(1)
+	}
+	if sseSkipped {
+		p.sseSkipped.Add(1)
+	}
+	if notModified {
+		p.notModified.Add(1)
+	}
+	if rawBytes > 0 {
+		p.rawBytes.Add(rawBytes)
+	}
+	if wireBytes > 0 {
+		p.wireBytes.Add(wireBytes)
+	}
+	if elapsedMs > 0 {
+		p.totalMs.Add(elapsedMs)
+	}
+	start := p.windowStartNano.Load()
+	if start > 0 && time.Duration(now-start) >= directTunnelPerfSummaryInterval {
+		p.flushSummary(now)
+	}
+}
+
+func (p *directTunnelPerfTracker) flushSummary(nowNano int64) {
+	p.flushMu.Lock()
+	defer p.flushMu.Unlock()
+	start := p.windowStartNano.Load()
+	if start == 0 || time.Duration(nowNano-start) < directTunnelPerfSummaryInterval {
+		return
+	}
+	p.windowStartNano.Store(nowNano)
+	reqs := p.requests.Swap(0)
+	if reqs == 0 {
+		return
+	}
+	dev := p.devProxy.Swap(0)
+	gz := p.gzipResponses.Swap(0)
+	raw := p.rawBytes.Swap(0)
+	wire := p.wireBytes.Swap(0)
+	rewritten := p.cacheRewritten.Swap(0)
+	notMod := p.notModified.Swap(0)
+	sse := p.sseSkipped.Swap(0)
+	totalMs := p.totalMs.Swap(0)
+	windowSec := max(int64(1), int64(time.Duration(nowNano-start)/time.Second))
+	savedPct := int64(0)
+	if raw > 0 && raw >= wire {
+		savedPct = ((raw - wire) * 100) / raw
+	}
+	avgMs := totalMs / reqs
+	log.Printf("[DIRECT_TUNNEL_PERF] window_s=%d requests=%d dev_proxy=%d gzip_responses=%d raw_bytes=%d wire_bytes=%d saved_pct=%d cache_rewritten=%d not_modified=%d sse_skipped=%d avg_ms=%d",
+		windowSec, reqs, dev, gz, raw, wire, savedPct, rewritten, notMod, sse, avgMs)
+}
+
+var tunnelGzipWriterPool = sync.Pool{
+	New: func() any {
+		gw, err := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		if err != nil {
+			return nil
+		}
+		return gw
+	},
+}
+
+func serveWithOptionalGzip(h http.Handler, w http.ResponseWriter, r *http.Request, perf *directTunnelPerfTracker, isDevProxy bool) {
+	start := time.Now()
+	// Bypass wrapper completely for WebSocket upgrades so http.Hijacker works untouched.
+	if r.Header.Get("Upgrade") != "" {
+		h.ServeHTTP(w, r)
+		perf.record(isDevProxy, false, false, false, 0, 0, time.Since(start).Milliseconds())
+		return
+	}
+	acceptGzip := r.Method != http.MethodHead &&
+		r.Header.Get("Range") == "" &&
+		strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip")
+	cw := &tunnelCountingResponseWriter{ResponseWriter: w}
+	gw := &tunnelGzipResponseWriter{
+		ResponseWriter: cw,
+		acceptGzip:     acceptGzip,
+	}
+	defer func() {
+		gw.Close()
+		perf.record(isDevProxy, gw.useGzip, gw.sseSkipped, gw.statusCode == http.StatusNotModified, gw.rawBytes, cw.bytesWritten, time.Since(start).Milliseconds())
+	}()
 	h.ServeHTTP(gw, r)
+}
+
+type tunnelCountingResponseWriter struct {
+	http.ResponseWriter
+	bytesWritten int64
+}
+
+func (c *tunnelCountingResponseWriter) Write(p []byte) (int, error) {
+	n, err := c.ResponseWriter.Write(p)
+	c.bytesWritten += int64(n)
+	return n, err
+}
+
+func (c *tunnelCountingResponseWriter) Flush() {
+	if fl, ok := c.ResponseWriter.(http.Flusher); ok {
+		fl.Flush()
+	}
+}
+
+func (c *tunnelCountingResponseWriter) Unwrap() http.ResponseWriter {
+	return c.ResponseWriter
 }
 
 type tunnelGzipResponseWriter struct {
 	http.ResponseWriter
 	gz          *gzip.Writer
+	acceptGzip  bool
 	wroteHeader bool
 	useGzip     bool
+	sseSkipped  bool
+	statusCode  int
+	rawBytes    int64
 }
 
 func isCompressibleTunnelContentType(ct string) bool {
 	ct = strings.ToLower(ct)
+	if strings.HasPrefix(ct, "text/event-stream") {
+		return false
+	}
 	return strings.HasPrefix(ct, "text/") ||
 		strings.Contains(ct, "javascript") ||
 		strings.Contains(ct, "json") ||
-		strings.Contains(ct, "svg+xml")
+		strings.Contains(ct, "svg+xml") ||
+		strings.Contains(ct, "xml") ||
+		strings.Contains(ct, "wasm")
 }
 
 func (g *tunnelGzipResponseWriter) WriteHeader(code int) {
@@ -362,12 +558,23 @@ func (g *tunnelGzipResponseWriter) WriteHeader(code int) {
 		return
 	}
 	g.wroteHeader = true
+	g.statusCode = code
 	hdr := g.Header()
-	if code == http.StatusOK && hdr.Get("Content-Encoding") == "" && isCompressibleTunnelContentType(hdr.Get("Content-Type")) {
+	ct := hdr.Get("Content-Type")
+	cc := strings.ToLower(hdr.Get("Cache-Control"))
+	if strings.HasPrefix(strings.ToLower(ct), "text/event-stream") || strings.Contains(cc, "no-transform") {
+		g.sseSkipped = true
+	} else if g.acceptGzip && code == http.StatusOK && hdr.Get("Content-Encoding") == "" && isCompressibleTunnelContentType(ct) {
 		g.useGzip = true
 		hdr.Del("Content-Length")
 		hdr.Set("Content-Encoding", "gzip")
-		hdr.Add("Vary", "Accept-Encoding")
+		if !strings.Contains(strings.ToLower(strings.Join(hdr.Values("Vary"), ",")), "accept-encoding") {
+			hdr.Add("Vary", "Accept-Encoding")
+		}
+		// RFC 9110 §8.8.3.3: weaken strong ETag when content-coding is applied on the fly.
+		if etag := strings.TrimSpace(hdr.Get("ETag")); strings.HasPrefix(etag, `"`) {
+			hdr.Set("ETag", "W/"+etag)
+		}
 	}
 	g.ResponseWriter.WriteHeader(code)
 }
@@ -379,16 +586,22 @@ func (g *tunnelGzipResponseWriter) Write(p []byte) (int, error) {
 		}
 		g.WriteHeader(http.StatusOK)
 	}
+	g.rawBytes += int64(len(p))
 	if !g.useGzip {
 		return g.ResponseWriter.Write(p)
 	}
 	if g.gz == nil {
-		gw, err := gzip.NewWriterLevel(g.ResponseWriter, gzip.BestSpeed)
-		if err != nil {
-			g.useGzip = false
-			return g.ResponseWriter.Write(p)
+		if pooled, ok := tunnelGzipWriterPool.Get().(*gzip.Writer); ok && pooled != nil {
+			pooled.Reset(g.ResponseWriter)
+			g.gz = pooled
+		} else {
+			gw, err := gzip.NewWriterLevel(g.ResponseWriter, gzip.BestSpeed)
+			if err != nil {
+				g.useGzip = false
+				return g.ResponseWriter.Write(p)
+			}
+			g.gz = gw
 		}
-		g.gz = gw
 	}
 	return g.gz.Write(p)
 }
@@ -402,9 +615,15 @@ func (g *tunnelGzipResponseWriter) Flush() {
 	}
 }
 
+func (g *tunnelGzipResponseWriter) Unwrap() http.ResponseWriter {
+	return g.ResponseWriter
+}
+
 func (g *tunnelGzipResponseWriter) Close() {
 	if g.gz != nil {
 		_ = g.gz.Close()
+		g.gz.Reset(io.Discard)
+		tunnelGzipWriterPool.Put(g.gz)
 		g.gz = nil
 	}
 }
