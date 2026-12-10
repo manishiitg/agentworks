@@ -226,8 +226,8 @@ describe('AgentHeaderLine sharing pill', () => {
     }
   })
 
-  // #5766: clicking the header "Worker for <parent>" pill explains what Worker does and offers a quick turn-off.
-  it('opens the header Worker popover and lets the person turn Worker off', async () => {
+  // #5766, #6981: clicking the icon-only header Worker button explains what Worker does and offers a quick turn-off.
+  it('opens the header Worker popover from the icon-only button and lets the person turn Worker off', async () => {
     const setWorker = vi.fn(async () => {})
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -237,6 +237,8 @@ describe('AgentHeaderLine sharing pill', () => {
         agent={{ key: 'w1', tabId: 't1', name: 'Fix login tests', isDefault: false, worker: true, actions: { setWorker } }} />))
       const pill = host.querySelector('[data-agent-header-worker]') as HTMLElement
       expect(pill).not.toBeNull()
+      expect(pill.textContent?.trim()).toBe('')
+      expect(pill.getAttribute('aria-label')).toBe('Worker for Release planner')
       await act(async () => { pill.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
       const pop = document.querySelector('[data-testid="header-worker-popover"]') as HTMLElement
       expect(pop).not.toBeNull()
