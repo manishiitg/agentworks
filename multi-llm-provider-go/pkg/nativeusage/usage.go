@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -511,6 +512,10 @@ func (r *Reader) readFileIncremental(ctx context.Context, provider, session, roo
 			rec.CacheRead = num(u, "cached_tokens")
 			rec.CacheWrite = num(u, "cache_write_tokens")
 			rec.Reasoning = num(u, "reasoning_tokens")
+			if p == rootPath && (rec.OwnerType == "" || rec.OwnerType == "main_root") && rec.Input > 0 {
+				fs.private.ContextUsed = rec.Input
+				fs.hasPrivate = true
+			}
 		case "pi-cli":
 			if str(row, "type") == "session" && str(row, "id") != session {
 				delete(r.files, p)
@@ -527,6 +532,16 @@ func (r *Reader) readFileIncremental(ctx context.Context, provider, session, roo
 			rec.Output = num(u, "output")
 			rec.CacheRead = num(u, "cacheRead")
 			rec.CacheWrite = num(u, "cacheWrite")
+			if costObj := obj(u["cost"]); costObj != nil {
+				if total, ok := costObj["total"].(float64); ok && total > 0 && !math.IsNaN(total) && !math.IsInf(total, 0) {
+					v := total
+					rec.EstimatedUSD = &v
+				}
+			}
+			if used := rec.Input + rec.CacheRead + rec.CacheWrite; used > 0 {
+				fs.private.ContextUsed = used
+				fs.hasPrivate = true
+			}
 		}
 		if rec.Input+rec.Output+rec.CacheRead+rec.CacheWrite == 0 {
 			continue
@@ -558,6 +573,10 @@ func mergeUsageRecord(old, r Record) Record {
 	r.Reasoning = max(r.Reasoning, old.Reasoning)
 	if r.Model == "" {
 		r.Model = old.Model
+	}
+	if old.EstimatedUSD != nil && (r.EstimatedUSD == nil || *old.EstimatedUSD > *r.EstimatedUSD) {
+		v := *old.EstimatedUSD
+		r.EstimatedUSD = &v
 	}
 	// Growing observations keep the call's first timestamp. Moving
 	// it into a later generation could charge the same call twice.

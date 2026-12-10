@@ -341,6 +341,14 @@ func (a *nativeCostAccountant) entry(r nativeusage.Record, c costledger.NativeCo
 		r.CacheRead = max(0, r.CacheRead-int64(old.CacheReadTokens))
 		r.CacheWrite = max(0, r.CacheWrite-int64(old.CacheWriteTokens))
 		r.Reasoning = max(0, r.Reasoning-int64(old.ReasoningTokens))
+		if r.EstimatedUSD != nil {
+			delta := *r.EstimatedUSD - old.TotalCostUSD
+			if delta > 0 {
+				r.EstimatedUSD = &delta
+			} else {
+				r.EstimatedUSD = nil
+			}
+		}
 		e = costobserver.NativeEntry(base, a.state.Provider, r)
 		e.LLMCallCount = 0
 		e.EventID += ":growth"

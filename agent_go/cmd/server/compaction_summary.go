@@ -74,6 +74,11 @@ func compactionSummariesFromFile(path, provider string) ([]compactionSummary, er
 					summary.Provider = provider
 					out = append(out, summary)
 				}
+			case bytes.Contains(line, []byte(`"type":"compaction"`)):
+				if summary, ok := piCompactionSummary(line); ok {
+					summary.Provider = provider
+					out = append(out, summary)
+				}
 			}
 		}
 		if readErr != nil {
@@ -159,6 +164,56 @@ func codexCompactionSummary(line []byte) (compactionSummary, bool) {
 	return compactionSummary{At: at, Kind: "kept_messages", Messages: messages}, true
 }
 
+func piCompactionSummary(line []byte) (compactionSummary, bool) {
+	var entry struct {
+		Type                 string          `json:"type"`
+		Timestamp            json.RawMessage `json:"timestamp"`
+		Summary              string          `json:"summary"`
+		TokensBefore         int             `json:"tokensBefore"`
+		TokensAfter          int             `json:"tokensAfter"`
+		EstimatedTokensAfter int             `json:"estimatedTokensAfter"`
+	}
+	if json.Unmarshal(line, &entry) != nil || entry.Type != "compaction" {
+		return compactionSummary{}, false
+	}
+	text := strings.TrimSpace(entry.Summary)
+	if text == "" {
+		return compactionSummary{}, false
+	}
+	after := entry.TokensAfter
+	if after <= 0 {
+		after = entry.EstimatedTokensAfter
+	}
+	return compactionSummary{
+		At:           parseCompactionTimestamp(entry.Timestamp),
+		Kind:         "summary",
+		Text:         boundCompactionText(text),
+		TokensBefore: entry.TokensBefore,
+		TokensAfter:  after,
+	}, true
+}
+
+func parseCompactionTimestamp(raw json.RawMessage) time.Time {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return time.Time{}
+	}
+	var asString string
+	if json.Unmarshal(trimmed, &asString) == nil && asString != "" {
+		if t, err := time.Parse(time.RFC3339Nano, asString); err == nil {
+			return t
+		}
+	}
+	var asNumber float64
+	if json.Unmarshal(trimmed, &asNumber) == nil && asNumber > 0 {
+		if asNumber >= 1e12 {
+			return time.UnixMilli(int64(asNumber)).UTC()
+		}
+		return time.Unix(int64(asNumber), 0).UTC()
+	}
+	return time.Time{}
+}
+
 func boundCompactionText(text string) string {
 	if len(text) <= compactionSummaryMaxText {
 		return text
@@ -222,7 +277,7 @@ func (api *StreamingAPI) chatCompactionSummary(ctx context.Context, owner string
 			}
 		}
 	}
-	if provider != "claude-code" && provider != "codex-cli" {
+	if provider != "claude-code" && provider != "codex-cli" && provider != "pi-cli" {
 		log.Printf("[COMPACTION_SUMMARY] session=%s provider=%s action=unavailable reason=provider_keeps_none", sessionID, provider)
 		return compactionSummary{}, errCompactionSummaryUnavailable
 	}

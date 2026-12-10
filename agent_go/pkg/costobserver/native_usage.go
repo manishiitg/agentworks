@@ -106,17 +106,26 @@ func NativeEntry(base costledger.Entry, provider string, r nativeusage.Record) c
 		// Accept exact model matches or explicit Claude Code retired-model replacements,
 		// while still rejecting generic default-model fallbacks for unknown IDs.
 		matched := meta.ModelID == model || (provider == "claude-code" && meta.ModelID == claudecode.CurrentClaudeCodeModel(model))
-		if !matched {
-			return e
-		}
-		prompt, out, cache := e.PromptTokens, e.CompletionTokens, e.CacheReadTokens
-		e.TotalCostUSD = llmtypes.ComputeUSDCostFromMetadata(meta, &llmtypes.GenerationInfo{PromptTokens: &prompt, CompletionTokens: &out, CachedContentTokens: &cache, Additional: map[string]interface{}{"prompt_tokens_include_cache": r.InputIncludesCache, "cache_creation_input_tokens": e.CacheWriteTokens}})
-		if e.TotalCostUSD > 0 {
-			e.BillingBasis = "token_estimate"
-			if IsSubscriptionCodingProvider(provider) {
-				e.BillingBasis = "subscription_shadow"
+		if matched {
+			prompt, out, cache := e.PromptTokens, e.CompletionTokens, e.CacheReadTokens
+			e.TotalCostUSD = llmtypes.ComputeUSDCostFromMetadata(meta, &llmtypes.GenerationInfo{PromptTokens: &prompt, CompletionTokens: &out, CachedContentTokens: &cache, Additional: map[string]interface{}{"prompt_tokens_include_cache": r.InputIncludesCache, "cache_creation_input_tokens": e.CacheWriteTokens}})
+			if e.TotalCostUSD > 0 {
+				e.BillingBasis = "token_estimate"
+				if IsSubscriptionCodingProvider(provider) {
+					e.BillingBasis = "subscription_shadow"
+				}
+				e.PricingSource = "model_registry"
 			}
-			e.PricingSource = "model_registry"
+		}
+	}
+	if e.TotalCostUSD == 0 && r.EstimatedUSD != nil && *r.EstimatedUSD > 0 {
+		e.TotalCostUSD = *r.EstimatedUSD
+		e.CostUSDSource = "provider"
+		e.PricingSource = "provider"
+		if IsSubscriptionCodingProvider(provider) {
+			e.BillingBasis = "subscription_shadow"
+		} else {
+			e.BillingBasis = "provider_actual"
 		}
 	}
 	return e
