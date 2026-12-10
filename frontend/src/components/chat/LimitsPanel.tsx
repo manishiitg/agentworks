@@ -14,8 +14,7 @@ import { changeChatContext } from '../../products/work/ChatContextItems'
 import { workChatModelsQueryKey } from '../../products/work/useWorkChatModels'
 import { ownDefaultConnectionId, useWorkModelSources } from '../../products/work/useWorkModelChoices'
 import { MachineAIAccountsModal } from '../../products/work/MachineAITools'
-import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
-import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { useChatMachinePlace } from '../../products/work/chatMachinePlace'
 import { accountConfigured, accountUsable } from '../providers/ProviderAccounts'
 import type { AgentProfileProviderOption } from '../../utils/agentProfileCapabilities'
 
@@ -160,20 +159,16 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
   const [machineAccountsOpen, setMachineAccountsOpen] = useState(false)
 
   const profileId = meta?.agentProfileId || ''
-  const onlineProject = meta?.agentProfileOnlineProject
-  const projectId = onlineProject?.id || meta?.agentProfileProjectId || ''
-  const isOnlineSSH = onlineProject?.kind === 'ssh'
-  const serverConnection = onlineProject && !isOnlineSSH ? (onlineProject.connection || undefined) : undefined
-  const sshConnectionId = isOnlineSSH
-    ? onlineProject.connection
-    : (serverConnection ? undefined : (projectId ? remoteProjectConnection(projectId) : undefined))
-  const sshMachine = useConnectedWorkStore(state => sshConnectionId ? state.connections.find(entry => entry.id === sshConnectionId && entry.kind === 'ssh') : undefined)
-  const sourceConnection = serverConnection || sshMachine?.id || (isOnlineSSH ? onlineProject?.connection : undefined)
+  const { projectId, sshMachine, sshMachineName, sourceConnection } = useChatMachinePlace(meta)
   const key = meta?.agentProfileConversationKey
   const conversationKey = key && (key === projectId || key.startsWith(`${projectId}:chat:`)) ? key : meta?.agentProfileIsDefaultAgent ? projectId : ''
   const workspacePath = sourceConnection ? '' : (meta?.agentProfileWorkspace || '')
   const canSwitch = Boolean(meta?.agentProfileCanOpenModels && !meta.isViewOnly && meta.agentProfileTabCanWrite !== false && projectId && conversationKey && profileId)
   const onThisMac = !sourceConnection && typeof window !== 'undefined' && window.electronAPI?.getDesktopConnection?.() === 'local'
+  const openAccounts = () => {
+    if (sshMachine) setMachineAccountsOpen(true)
+    else openWorkspaceSettings('providers')
+  }
 
   const sources = useWorkModelSources({
     profileId,
@@ -301,7 +296,7 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
   const labelFor = (account: AccountLimitsView) => {
     const providerKey = account.provider.toLowerCase()
     const provLabel = providerDisplayName(account.provider, optionsByProvider.get(providerKey)?.label, manifestLabelsByProvider.get(providerKey))
-    return { provLabel, name: displayAccountName(account, provLabel, onThisMac, sshMachine?.name) }
+    return { provLabel, name: displayAccountName(account, provLabel, onThisMac, sshMachineName) }
   }
 
   const list = accounts ?? []
@@ -470,7 +465,7 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
             <p className="mt-0.5 text-muted-foreground">{error}</p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" onClick={() => void loadLimits()} className="rounded border border-border bg-card px-2 py-1 text-xs font-medium hover:bg-muted">Retry</button>
-              <button type="button" onClick={() => openWorkspaceSettings('providers')} className="rounded border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">Open AI accounts</button>
+              <button type="button" onClick={openAccounts} className="rounded border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">{sshMachine ? `AI accounts on ${sshMachine.name}` : 'Open AI accounts'}</button>
             </div>
           </div>
         ) : list.length === 0 ? (
@@ -537,7 +532,7 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
                       {status === 'Sign-in needed' ? (
                         <button
                           type="button"
-                          onClick={() => openWorkspaceSettings('providers')}
+                          onClick={openAccounts}
                           className="shrink-0 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"
                         >
                           Sign in
@@ -566,7 +561,7 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
       <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
         <button
           type="button"
-          onClick={() => { if (sshMachine) setMachineAccountsOpen(true); else openWorkspaceSettings('providers') }}
+          onClick={openAccounts}
           className="truncate underline underline-offset-2 hover:text-foreground"
         >
           {sshMachine ? `AI accounts on ${sshMachine.name} →` : 'Manage AI accounts →'}
@@ -577,7 +572,7 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
         <MachineAIAccountsModal
           server={sshMachine}
           onClose={() => { setMachineAccountsOpen(false); void sources.refresh(); void loadLimits() }}
-          onChanged={() => { void sources.refresh(); void loadLimits() }}
+          onChanged={() => { window.dispatchEvent(new Event('provider-connections-changed')); void sources.refresh(); void loadLimits() }}
         />
       )}
     </div>

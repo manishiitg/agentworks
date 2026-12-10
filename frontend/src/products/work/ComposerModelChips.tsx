@@ -27,8 +27,7 @@ import { byokServiceOf, openChatModelPickerEvent } from '../../utils/byok'
 import { changeChatContext, chatContextChangedEvent, menuLabelClass, menuRowClass, openChatContextMenuEvent } from './ChatContextItems'
 import { openChatContextPanelEvent } from '../../components/workspace/ChatContextSection'
 import { desktopLabels } from '../../utils/desktopPlatform'
-import { remoteProjectConnection } from '../../utils/remoteSessions'
-import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { useChatMachinePlace } from './chatMachinePlace'
 import { MachineAIAccountsModal } from './MachineAITools'
 import { TID } from '../../testids'
 
@@ -261,17 +260,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   // A usage notice asks for this chat's usage: it is in the right pane now, not the model menu.
   useOpenFromStatusBar(sessionId, () => window.dispatchEvent(new CustomEvent(openChatContextPanelEvent, { detail: { sessionId } })))
   const profileId = meta?.agentProfileId || ''
-  const onlineProject = meta?.agentProfileOnlineProject
-  const projectId = onlineProject?.id || meta?.agentProfileProjectId || ''
-  const isOnlineSSH = onlineProject?.kind === 'ssh'
-  const serverConnection = onlineProject && !isOnlineSSH ? (onlineProject.connection || undefined) : undefined
-  // A project or single chat thread on an SSH machine (#6345, #6730): its chats run there, so the tools, accounts and models are the machine's.
-  const sshConnectionId = isOnlineSSH
-    ? onlineProject.connection
-    : (serverConnection ? undefined : remoteProjectConnection(projectId))
-  const sshMachine = useConnectedWorkStore(state => sshConnectionId ? state.connections.find(entry => entry.id === sshConnectionId && entry.kind === 'ssh') : undefined)
+  const { projectId, serverConnection, sshMachine, sourceConnection } = useChatMachinePlace(meta)
   const [machineAccountsModal, setMachineAccountsModal] = useState<{ addProvider?: string } | null>(null)
-  const sourceConnection = serverConnection || sshMachine?.id || (isOnlineSSH ? onlineProject?.connection : undefined)
   const macProject = meta?.agentProfileChatLocation === 'mac' && !sourceConnection && projectId ? projectId : undefined
   const effectiveWorkspacePath = sourceConnection || macProject ? '' : workspacePath
   const key = meta?.agentProfileConversationKey
@@ -397,7 +387,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     accounts: (sources.accounts || []).filter(account => account.provider === option.provider &&
       ((accountUsable(account) && accountConfigured(account)) || (option.id === selectedOption.id && account.id === currentAccountId))),
   })).filter(group => group.accounts.length > 0 || group.option.id === selectedOption.id)
-  const onThisMac = !serverConnection && !sshMachine && window.electronAPI?.getDesktopConnection?.() === 'local'
+  const onThisMac = !sourceConnection && window.electronAPI?.getDesktopConnection?.() === 'local'
   const isProviderMissing = (providerId?: string) => Boolean(
     providerId && sources.providerManifest.find(provider => provider.id === providerId)?.runtime_available === false,
   )

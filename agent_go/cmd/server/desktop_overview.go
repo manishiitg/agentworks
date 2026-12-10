@@ -159,7 +159,11 @@ func overviewCellForPlace(c desktopConnection, provider string, own []providerAc
 	case company && mineReady:
 		cell = overviewCell{State: "ready", Use: "Company + yours", Detail: "Uses the company account"}
 	case company:
-		cell = overviewCell{State: "ready", Use: "Company", Detail: c.Name + "'s account"}
+		detail := c.Name + "'s account"
+		if isSSH {
+			detail = "Company server's account"
+		}
+		cell = overviewCell{State: "ready", Use: "Company", Detail: detail}
 	case mineReady:
 		cell = overviewCell{State: "ready", Use: "Yours", Detail: "Your own account there"}
 	case mine:
