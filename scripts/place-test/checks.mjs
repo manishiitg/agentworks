@@ -80,7 +80,12 @@ async function newChatOpened(page, before) {
 /** Opens a tab of the code pane: files, terminal or changes. */
 async function openPane(page, tab) {
   const button = page.locator(`[data-testid="code-pane-tab"][data-id="${tab}"]`).filter({ visible: true }).first()
-  if (!await button.isVisible()) await seen(page, 'context-terminal').click()
+  // Switching chats changes the right side by itself, so the menu's Terminal may go away just as it is pressed.
+  await until(`The ${tab} tab did not open`, async () => {
+    if (await button.isVisible()) return true
+    await seen(page, 'context-terminal').click({ timeout: 1000 }).catch(() => {})
+    return button.isVisible()
+  })
   await button.click()
   await page.locator(`[data-testid="code-pane-tab"][data-id="${tab}"][aria-selected="true"]`).filter({ visible: true }).first().waitFor()
 }
