@@ -397,7 +397,7 @@ it('renders local agents immediately from scope=local while /api/agent-directory
     resolveRemote({
       data: {
         agents: [
-          { kind: 'connected_agent', name: 'Remote Ops', target: 'network:srv:agent:teammate/ops', owner: 'Sam', online: true },
+          { kind: 'team_agent', name: 'Remote Ops', target: 'network:srv:agent:teammate/ops', owner: 'Sam', online: true },
         ],
       },
     })
@@ -407,7 +407,7 @@ it('renders local agents immediately from scope=local while /api/agent-directory
   expect(labels()).toEqual(['Local Helper', 'Remote Ops'])
 })
 
-it('dedupes duplicate remote agent_id rows and adds short disambiguator tags for colliding CLI labels (#6937)', async () => {
+it('hides Connected CLIs on empty #, collapses unnamed duplicate CLI sessions to latest, and disambiguates across hosts (#6937)', async () => {
   const crewTab: ChatTab = {
     ...tab,
     tabId: 'crew-dedupe',
@@ -432,8 +432,8 @@ it('dedupes duplicate remote agent_id rows and adds short disambiguator tags for
           this_crew: 'proj-alpha',
           has_remote: true,
           agents: [
-            { kind: 'connected_agent', agent_id: 'agent-web-1', name: 'claude-webapp-a1b2c3d4', target: 'agent:claude-webapp-a1b2c3d4', provider: 'claude', online: true, yours: true },
-            { kind: 'connected_agent', agent_id: 'agent-ws-1', name: 'claude-workspace-11223344', target: 'agent:claude-workspace-11223344', provider: 'claude', online: true, yours: true },
+            { kind: 'connected_agent', agent_id: 'agent-web-local', name: 'claude-webapp-a1b2c3d4', target: 'agent:claude-webapp-a1b2c3d4', provider: 'claude', online: true, yours: true, last_seen_at: '2026-12-10T10:00:00Z' },
+            { kind: 'connected_agent', agent_id: 'agent-ws-1', name: 'claude-workspace-11223344', target: 'agent:claude-workspace-11223344', provider: 'claude', online: true, yours: true, last_seen_at: '2026-12-10T10:00:00Z' },
             { kind: 'connected_agent', agent_id: 'agent-bill-1', name: 'Billing Analyst', target: 'agent:owner/billing-analyst', crew_id: 'billing', crew_name: 'Billing Hub', online: true },
           ],
         },
@@ -443,10 +443,11 @@ it('dedupes duplicate remote agent_id rows and adds short disambiguator tags for
       return {
         data: {
           agents: [
-            // Mirror of the same local agent_id across a remote connection -> must collapse.
-            { kind: 'connected_agent', agent_id: 'agent-web-1', name: 'claude-webapp-a1b2c3d4', target: 'network:srv1:agent:claude-webapp-a1b2c3d4', provider: 'claude', network: 'https://build.example.com', online: true, yours: true },
-            // Distinct live session in the same folder on a remote server -> kept with short tag + network badge.
-            { kind: 'connected_agent', agent_id: 'agent-web-2', name: 'claude-webapp-c9d0e1f2', target: 'network:srv2:agent:claude-webapp-c9d0e1f2', provider: 'claude', network: 'https://build.example.com', online: true, yours: true },
+            // Mirror of the same local agent_id across a remote connection -> must collapse by agent_id.
+            { kind: 'connected_agent', agent_id: 'agent-web-local', name: 'claude-webapp-a1b2c3d4', target: 'network:srv1:agent:claude-webapp-a1b2c3d4', provider: 'claude', network: 'https://build.example.com', online: true, yours: true, last_seen_at: '2026-12-10T10:00:00Z' },
+            // Two separate unnamed auto-attached sessions in the same folder on the same remote host -> collapse to latest (c9d0).
+            { kind: 'connected_agent', agent_id: 'agent-web-old', name: 'claude-webapp-14780000', target: 'network:srv1:agent:claude-webapp-14780000', provider: 'claude', network: 'https://build.example.com', online: true, yours: true, last_seen_at: '2026-12-10T09:00:00Z' },
+            { kind: 'connected_agent', agent_id: 'agent-web-new', name: 'claude-webapp-c9d0e1f2', target: 'network:srv1:agent:claude-webapp-c9d0e1f2', provider: 'claude', network: 'https://build.example.com', online: true, yours: true, last_seen_at: '2026-12-10T11:00:00Z' },
           ],
         },
       } as never
@@ -459,17 +460,20 @@ it('dedupes duplicate remote agent_id rows and adds short disambiguator tags for
   </QueryClientProvider>))
   input = host.querySelector<HTMLTextAreaElement>('[data-chat-composer]')!
 
+  // Empty `#` hides Connected CLIs and other projects' agents, showing only Projects here.
   await edit('#')
   const options = () => [...(list()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
-  // Duplicate remote copy of agent-web-1 collapsed; Billing Analyst omitted from empty # list; Projects shown below.
+  expect(options().map(el => el.getAttribute('aria-label'))).toEqual(['Billing Hub'])
+
+  // Searching `#claude` reveals Connected CLIs with same-host unnamed duplicates collapsed to the latest (c9d0),
+  // while keeping distinct local (a1b2) vs remote (c9d0) sessions disambiguated.
+  await edit('#claude')
   expect(options().map(el => el.getAttribute('aria-label'))).toEqual([
     'claude-webapp',
     'claude-webapp',
     'claude-workspace',
-    'Billing Hub',
   ])
-  // The two distinct claude-webapp sessions get short tags; unique claude-workspace gets none.
-  const tags = options().slice(0, 3).map(el => el.querySelector('[data-reference-disambiguator]')?.textContent ?? null)
+  const tags = options().map(el => el.querySelector('[data-reference-disambiguator]')?.textContent ?? null)
   expect(tags).toEqual(['a1b2', 'c9d0', null])
   expect(options()[1].textContent).toContain('Claude Code · build.example.com')
 
