@@ -247,11 +247,11 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
   </QueryClientProvider>))
   input = host.querySelector<HTMLTextAreaElement>('[data-chat-composer]')!
 
-  // Agents first (This project -> Team -> Linked & other) before Projects; self and hidden excluded at rest; no mouse filter tabs.
+  // Compact empty `#` view: This project -> Team -> Connected CLIs -> Projects (other projects' agents stay inside `Projects -> agents ›` until searched).
   await edit('#')
   const labels = () => [...(list()?.querySelectorAll('[role="option"]') ?? [])].map(el => el.getAttribute('aria-label'))
   expect(host.querySelector('[role="tab"]')).toBeNull()
-  expect(labels()).toEqual(['agy fixes', 'Design Lead', 'claude fixes', 'ui/ux', 'Issue Lead', 'Team Module Manager', 'Billing Analyst', 'Billing Hub', 'Ops Desk'])
+  expect(labels()).toEqual(['agy fixes', 'Design Lead', 'claude fixes', 'ui/ux', 'Issue Lead', 'Team Module Manager', 'Billing Hub', 'Ops Desk'])
 
   // Calm 1-line rows show the teammate owner once on the row and preview the active item in the footer.
   const teamModuleRow = list()?.querySelector<HTMLElement>('[role="option"][aria-label="Team Module Manager"]')
@@ -405,4 +405,75 @@ it('renders local agents immediately from scope=local while /api/agent-directory
     await Promise.resolve()
   })
   expect(labels()).toEqual(['Local Helper', 'Remote Ops'])
+})
+
+it('dedupes duplicate remote agent_id rows and adds short disambiguator tags for colliding CLI labels (#6937)', async () => {
+  const crewTab: ChatTab = {
+    ...tab,
+    tabId: 'crew-dedupe',
+    metadata: {
+      ...tab.metadata,
+      agentProfileId: 'work',
+      agentProfileProjectId: 'proj-alpha',
+      agentProfileWorkspace: 'Crew/proj-alpha',
+      agentProfileConversationKey: 'proj-alpha:chat:self',
+    },
+  }
+  useChatStore.setState({ activeTabId: crewTab.tabId, chatTabs: { [crewTab.tabId]: crewTab }, activeSessionsCache: [], tabEvents: {} })
+  const billingCrew = productProjects.parseProductProjectManifest(
+    JSON.stringify({ schema_version: 1, product: 'work', id: 'billing', title: 'Billing Hub' }), 'Crew/billing', 'work',
+  )!
+  vi.mocked(productProjects.loadProductProjects).mockResolvedValue([billingCrew])
+
+  vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+    if (url === '/api/agent-directory') {
+      return {
+        data: {
+          this_crew: 'proj-alpha',
+          has_remote: true,
+          agents: [
+            { kind: 'connected_agent', agent_id: 'agent-web-1', name: 'claude-webapp-a1b2c3d4', target: 'agent:claude-webapp-a1b2c3d4', provider: 'claude', online: true, yours: true },
+            { kind: 'connected_agent', agent_id: 'agent-ws-1', name: 'claude-workspace-11223344', target: 'agent:claude-workspace-11223344', provider: 'claude', online: true, yours: true },
+            { kind: 'connected_agent', agent_id: 'agent-bill-1', name: 'Billing Analyst', target: 'agent:owner/billing-analyst', crew_id: 'billing', crew_name: 'Billing Hub', online: true },
+          ],
+        },
+      } as never
+    }
+    if (url === '/api/agent-directory/remote') {
+      return {
+        data: {
+          agents: [
+            // Mirror of the same local agent_id across a remote connection -> must collapse.
+            { kind: 'connected_agent', agent_id: 'agent-web-1', name: 'claude-webapp-a1b2c3d4', target: 'network:srv1:agent:claude-webapp-a1b2c3d4', provider: 'claude', network: 'https://build.example.com', online: true, yours: true },
+            // Distinct live session in the same folder on a remote server -> kept with short tag + network badge.
+            { kind: 'connected_agent', agent_id: 'agent-web-2', name: 'claude-webapp-c9d0e1f2', target: 'network:srv2:agent:claude-webapp-c9d0e1f2', provider: 'claude', network: 'https://build.example.com', online: true, yours: true },
+          ],
+        },
+      } as never
+    }
+    return { data: {} } as never
+  })
+
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <ChatInput tabId={crewTab.tabId} onSubmit={send} onStopStreaming={stop} hideRuntimeStatus />
+  </QueryClientProvider>))
+  input = host.querySelector<HTMLTextAreaElement>('[data-chat-composer]')!
+
+  await edit('#')
+  const options = () => [...(list()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
+  // Duplicate remote copy of agent-web-1 collapsed; Billing Analyst omitted from empty # list; Projects shown below.
+  expect(options().map(el => el.getAttribute('aria-label'))).toEqual([
+    'claude-webapp',
+    'claude-webapp',
+    'claude-workspace',
+    'Billing Hub',
+  ])
+  // The two distinct claude-webapp sessions get short tags; unique claude-workspace gets none.
+  const tags = options().slice(0, 3).map(el => el.querySelector('[data-reference-disambiguator]')?.textContent ?? null)
+  expect(tags).toEqual(['a1b2', 'c9d0', null])
+  expect(options()[1].textContent).toContain('Claude Code · build.example.com')
+
+  // Typing a query still finds Billing Analyst across projects.
+  await edit('#analyst')
+  expect(options().map(el => el.getAttribute('aria-label'))).toEqual(['Billing Analyst'])
 })
