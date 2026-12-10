@@ -4,8 +4,9 @@
 .aw-loader { display: inline-flex; flex-shrink: 0; vertical-align: -.125em; pointer-events: none; }
 .aw-loader > svg { width: 100%; height: 100%; overflow: visible; color: var(--aw-loader-color, inherit); }
 .aw-loader [data-loader-part] { display: none; transform-origin: 12px 12px; }
-.aw-loader [data-loader-part="ring"] { display: initial; }
-html[data-appearance-loader]:not([data-appearance-loader="ring"]) .aw-loader [data-loader-part="ring"] { display: none; }
+.aw-loader [data-loader-part="sparkle"] { display: initial; }
+html[data-appearance-loader]:not([data-appearance-loader="sparkle"]) .aw-loader [data-loader-part="sparkle"] { display: none; }
+html[data-appearance-loader="ring"] .aw-loader [data-loader-part="ring"],
 html[data-appearance-loader="dots"] .aw-loader [data-loader-part="dots"],
 html[data-appearance-loader="pulse"] .aw-loader [data-loader-part="pulse"],
 html[data-appearance-loader="orbit"] .aw-loader [data-loader-part="orbit"],
@@ -15,12 +16,51 @@ html[data-appearance-loader="bar"] .aw-loader [data-loader-part="bar"] { display
 @keyframes aw-loader-fade { 50% { opacity: .25; } }
 @keyframes aw-loader-pulse { 50% { transform: scale(.65); opacity: .4; } }
 @keyframes aw-loader-bar { 50% { transform: scaleY(.4); opacity: .4; } }
+@keyframes aw-loader-sparkle {
+  0%, 100% { transform: scale(.86) rotate(0deg); opacity: .78; }
+  50% { transform: scale(1.06) rotate(90deg); opacity: 1; }
+}
+@keyframes aw-loader-twinkle {
+  0%, 100% { transform: scale(.5); opacity: .2; }
+  50% { transform: scale(1.1); opacity: .95; }
+}
+@keyframes aw-working-shimmer-sweep {
+  0% { background-position: 120% 0; }
+  100% { background-position: -120% 0; }
+}
+
+.aw-working-shimmer {
+  display: inline-block;
+  color: hsl(var(--working-accent));
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  .aw-loader [data-loader-part="sparkle"] [data-sparkle-star] { transform-origin: 12px 12px; animation: aw-loader-sparkle calc(var(--aw-loader-duration, 1000ms) * 2.4) cubic-bezier(.45, 0, .55, 1) infinite paused; }
+  .aw-loader [data-loader-part="sparkle"] [data-sparkle-twinkle] { transform-origin: 19px 5px; animation: aw-loader-twinkle calc(var(--aw-loader-duration, 1000ms) * 2.4) ease-in-out infinite paused; }
   .aw-loader [data-loader-part="ring"], .aw-loader [data-loader-part="orbit"] { animation: aw-loader-turn var(--aw-loader-duration, 1000ms) linear infinite paused; }
   .aw-loader [data-loader-part="pulse"] { animation: aw-loader-pulse var(--aw-loader-duration, 1000ms) ease-in-out infinite paused; }
   .aw-loader [data-loader-part="dots"] circle { animation: aw-loader-fade var(--aw-loader-duration, 1000ms) ease-in-out infinite paused; }
   .aw-loader [data-loader-part="bar"] rect { transform-origin: center; transform-box: fill-box; animation: aw-loader-bar var(--aw-loader-duration, 1000ms) ease-in-out infinite paused; }
-  .aw-loader :is(circle,rect):nth-child(2) { animation-delay: calc(var(--aw-loader-duration, 1000ms) * -.25); }
-  .aw-loader :is(circle,rect):nth-child(3) { animation-delay: calc(var(--aw-loader-duration, 1000ms) * -.5); }
-  html[data-appearance-visible="true"] .aw-loader :is([data-loader-part], circle, rect) { animation-play-state: running; }
+  .aw-loader [data-loader-part="dots"] circle:nth-child(2),
+  .aw-loader [data-loader-part="bar"] rect:nth-child(2) { animation-delay: calc(var(--aw-loader-duration, 1000ms) * -.25); }
+  .aw-loader [data-loader-part="dots"] circle:nth-child(3),
+  .aw-loader [data-loader-part="bar"] rect:nth-child(3) { animation-delay: calc(var(--aw-loader-duration, 1000ms) * -.5); }
+  html[data-appearance-visible="true"] .aw-loader :is([data-loader-part], circle, rect, path) { animation-play-state: running; }
+  .aw-working-shimmer {
+    background-image: linear-gradient(
+      110deg,
+      hsl(var(--working-accent)) 0%,
+      hsl(var(--working-accent)) 38%,
+      color-mix(in srgb, hsl(var(--working-accent)) 55%, hsl(0 0% 100%) 45%) 50%,
+      hsl(var(--working-accent)) 62%,
+      hsl(var(--working-accent)) 100%
+    );
+    background-size: 240% 100%;
+    background-position: 120% 0;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: aw-working-shimmer-sweep 2.2s linear infinite paused;
+  }
+  html[data-appearance-visible="true"] .aw-working-shimmer { animation-play-state: running; }
 }

@@ -102,7 +102,7 @@ var appearanceCodeFonts = []string{"system-mono", "jetbrains-mono", "fira-code",
 var appearanceValueSelector = regexp.MustCompile(`(?i)\[\s*value\b`)
 
 var appearanceHex = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
-var appearanceLoaderStyles = []string{"ring", "dots", "pulse", "orbit", "bar"}
+var appearanceLoaderStyles = []string{"sparkle", "ring", "dots", "pulse", "orbit", "bar"}
 
 // appearanceSurfaces are the app surfaces with a material; the page has an opacity only (it has no backdrop).
 var appearanceSurfaces = []string{"page", "panel", "popover", "sidebar", "composer"}
