@@ -91,18 +91,21 @@ async function signIn(tab) {
   await tab.getByRole('button', { name: 'Sign in', exact: true }).click()
 }
 
-/** The app asks for a sign-in in the browser; Anna approves it there. */
+/** An app asks for a sign-in in the browser; its person approves it there. */
+async function approveIn(app_, tab, click, signedIn) {
+  await app_.evaluate(({ shell }) => { globalThis.opened = ''; shell.openExternal = async url => { globalThis.opened = url } })
+  await click()
+  const url = await until('The app did not open the browser', () => app_.evaluate(() => globalThis.opened))
+  await tab.goto(url)
+  if (!signedIn) await signIn(tab)
+  await tab.getByRole('button', { name: 'Connect this account' }).click()
+  await tab.getByText(/^Connected\b/).waitFor()
+}
 let anna
 async function approve(click) {
-  await app.evaluate(({ shell }) => { globalThis.opened = ''; shell.openExternal = async url => { globalThis.opened = url } })
-  await click()
-  const url = await until('The app did not open the browser', () => app.evaluate(() => globalThis.opened))
   const first = !anna
   anna ||= await browserFor('anna')
-  await anna.goto(url)
-  if (first) await signIn(anna)
-  await anna.getByRole('button', { name: 'Connect this account' }).click()
-  await anna.getByText(/^Connected\b/).waitFor()
+  await approveIn(app, anna, click, !first)
 }
 
 /** Start a Team: sign in to the company server, put the project there, invite Ben. */
@@ -127,15 +130,25 @@ async function startTeam() {
   log('[setup] the Team is on')
 }
 
-/** Ben signs in on the website and accepts the invitation. */
+/** Ben signs in on the website. */
 let ben
 async function joinAsBen() {
   ben = await browserFor('ben')
   await ben.goto(company.server)
   await signIn(ben)
   await ben.waitForFunction(() => localStorage.getItem('auth_token'))
-  await requester(() => ben)('POST', `/api/crew-teams/${online.team}/invite`, { accept: true })
-  await ben.reload()
+  const check = 'A teammate connects their own app and accepts the invitation'
+  try {
+    await startBensApp()
+    record('all', check, 'pass')
+  } catch (error) {
+    await bensPage?.screenshot({ path: path.join(out, 'screenshots', 'FAILED-bens-app.png') }).catch(() => {})
+    log(String(error?.stack || error).slice(0, 1500))
+    record('all', check, 'fail', firstLine(error))
+    bensPage = undefined
+    await requester(() => ben)('POST', `/api/crew-teams/${online.team}/invite`, { accept: true }) // the other checks need him in it
+  }
+  await ben.goto(company.server)
   await ben.waitForTimeout(5000)
   await ben.screenshot({ path: path.join(out, 'screenshots', 'ben-joined.png') })
   log('[setup] Ben joined the Team')
@@ -169,23 +182,48 @@ async function connectMachine() {
   log(`[setup] machine connected as ${found.name}`)
 }
 
-let app
-async function start() {
-  fs.mkdirSync(path.join(userData, 'workspace-docs'), { recursive: true })
-  app = await _electron.launch({
+async function launch(name, data, env = {}) {
+  fs.mkdirSync(path.join(data, 'workspace-docs'), { recursive: true })
+  const started = await _electron.launch({
     executablePath: exe, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'], timeout: 120_000,
     env: {
-      ...process.env, RUNLOOP_USER_DATA_DIR: userData, RUNLOOP_DOCS_DIR: path.join(userData, 'workspace-docs'), CLI_UPDATE_ENABLED: 'false',
-      ELECTRON_ENABLE_LOGGING: '1', AGENTWORKS_BYOK_ALLOW_PRIVATE_ENDPOINTS: '1',
+      ...process.env, RUNLOOP_USER_DATA_DIR: data, RUNLOOP_DOCS_DIR: path.join(data, 'workspace-docs'), CLI_UPDATE_ENABLED: 'false',
+      ELECTRON_ENABLE_LOGGING: '1', AGENTWORKS_BYOK_ALLOW_PRIVATE_ENDPOINTS: '1', ...env,
     },
   })
-  page = await app.firstWindow()
-  page.setDefaultTimeout(30_000)
-  page.on('console', message => fs.appendFileSync(path.join(out, 'screen-console.log'), `${new Date().toISOString()} app ${message.type()} ${message.text()}\n`))
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1500, 950)).catch(() => {})
-  await page.getByTestId('sidebar-new-project').first().waitFor({ timeout: 180_000 })
+  const window_ = await started.firstWindow()
+  window_.setDefaultTimeout(30_000)
+  window_.on('console', message => fs.appendFileSync(path.join(out, 'screen-console.log'), `${new Date().toISOString()} ${name} ${message.type()} ${message.text()}\n`))
+  await started.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setSize(1500, 950)).catch(() => {})
+  await window_.getByTestId('sidebar-new-project').first().waitFor({ timeout: 180_000 })
   // The first start's two setup steps.
-  await page.getByRole('button', { name: 'Next' }).click()
+  await window_.getByRole('button', { name: 'Next' }).click()
+  return [started, window_]
+}
+
+/** Ben's own app, as on another computer: he connects the company server at its first start and joins Anna's Team. */
+const bensData = fs.mkdtempSync(path.join(os.tmpdir(), 'place-test-ben-'))
+let bensApp, bensPage
+async function startBensApp() {
+  const home = path.join(bensData, 'home')
+  fs.mkdirSync(home)
+  ;[bensApp, bensPage] = await launch('bens-app', bensData, { HOME: home })
+  await bensPage.getByLabel('Server address').fill(company.server)
+  await approveIn(bensApp, ben, () => bensPage.getByRole('button', { name: 'Sign in with browser' }).click(), true)
+  await bensPage.getByText('Server connected.').waitFor()
+  await bensPage.getByRole('button', { name: 'Continue to Home' }).click()
+  await addAccount({ api: requester(() => bensPage) })
+  const invite = bensPage.getByRole('group', { name: /^Team invite/ })
+  await invite.getByRole('button', { name: /^New folder/ }).click({ timeout: 90_000 })
+  await invite.waitFor({ state: 'detached', timeout: 90_000 })
+  await bensPage.locator('[data-testid="sidebar-project"]').filter({ hasText: PROJECT }).first().click()
+  await bensPage.waitForTimeout(3000)
+  await bensPage.screenshot({ path: path.join(out, 'screenshots', 'bens-app-joined.png') })
+}
+
+let app
+async function start() {
+  [app, page] = await launch('app', userData)
   await page.getByRole('button', { name: 'Continue to Home' }).click()
   await shot('app-started')
 }
@@ -234,6 +272,7 @@ async function useTestAI(place, conversationKey) {
 function saveLogs() {
   const copy = (from, to) => { try { fs.cpSync(from, path.join(out, to), { recursive: true }) } catch (error) { log(`[logs] ${to}: ${firstLine(error)}`) } }
   copy(path.join(userData, 'logs'), 'app-logs')
+  copy(path.join(bensData, 'logs'), 'bens-app-logs')
   for (const name of ['agent', 'workspace', 'vault']) {
     try {
       const text = machine.run(`tail -c 2000000 ~/.local/share/agentworks/logs/${name}.log`)
@@ -259,9 +298,11 @@ function summarize() {
   return failed.length === 0
 }
 
+let ready = false
 try {
   await start()
   await setUp()
+  ready = true
   record('all', 'The app starts, the Team starts and the machine connects', 'pass')
 } catch (error) {
   await shot('FAILED-setup')
@@ -269,8 +310,8 @@ try {
   log(String(error?.stack || error))
   record('all', 'The app starts, the Team starts and the machine connects', 'fail', firstLine(error))
 }
-if (results.some(row => row.place === 'all' && row.state === 'pass')) {
-  const context = { page, places, shot, log, file: name => path.join(out, 'screenshots', name), projectId: computer.project, useTestAI, prepareOnline, anna: { api: online.api }, ben: { api: requester(() => ben), page: ben } }
+if (ready) {
+  const context = { page, places, shot, log, file: name => path.join(out, 'screenshots', name), projectId: computer.project, useTestAI, prepareOnline, anna: { api: online.api }, ben: { api: requester(() => ben), page: ben, app: bensPage } }
   for (const [index, check] of [...checks, ...sharing].entries()) {
     for (const place of places) {
       const name = `${String(index + 1).padStart(2, '0')}-${place.id}`
@@ -281,6 +322,7 @@ if (results.some(row => row.place === 'all' && row.state === 'pass')) {
       } catch (error) {
         if (error instanceof Skip) { record(place.label, check.name, 'skip', error.message); continue }
         await shot(`FAILED-${name}`)
+        await bensPage?.screenshot({ path: path.join(out, 'screenshots', `FAILED-${name}-bens-app.png`) }).catch(() => {})
         await ben?.screenshot({ path: path.join(out, 'screenshots', `FAILED-${name}-ben.png`) }).catch(() => {})
         log(String(error?.stack || error).slice(0, 1500))
         record(place.label, check.name, 'fail', firstLine(error))
@@ -292,6 +334,6 @@ if (results.some(row => row.place === 'all' && row.state === 'pass')) {
 }
 saveLogs()
 await chrome?.close().catch(() => {})
-await Promise.race([app?.close().catch(() => {}), new Promise(resolve => setTimeout(resolve, 15_000))])
+await Promise.race([Promise.all([app, bensApp].map(item => item?.close().catch(() => {}))), new Promise(resolve => setTimeout(resolve, 15_000))])
 ai.server.close()
 process.exit(summarize() ? 0 : 1)

@@ -52,15 +52,21 @@ async function share(context, place, ...options) {
 // Only this chat has this in it.
 const inChat = place => `from-agent-${place.id}.txt`
 
-/** Ben opens the chat on the website, from Anna's agents in the Team panel, and reads it. */
-async function openAsBen({ ben: { page, api }, file, log }, place) {
+/** This place's agent in the Team panel of Ben's screen, among Anna's agents. */
+async function bensPanelRow(page, place) {
   const row = page.locator(`[data-testid="team-agent"][data-id="${place.agentId}"]`).first()
-  let session
-  const sessions = request => { session = request.url().match(/\/api\/sessions\/([^/]+)\/events/)?.[1] || session }
-  await page.reload()
   const people = page.getByRole('button', { name: place.id === 'online' ? /^Show always-on agents in/ : /^Show Anna's agents/i }).first()
   await row.or(people).first().waitFor()
   if (!await row.isVisible()) await people.click()
+  return row
+}
+
+/** Ben opens the chat on the website, from Anna's agents in the Team panel, and reads it. */
+async function openAsBen({ ben: { page, api }, file, log }, place) {
+  let session
+  const sessions = request => { session = request.url().match(/\/api\/sessions\/([^/]+)\/events/)?.[1] || session }
+  await page.reload()
+  const row = await bensPanelRow(page, place)
   page.on('request', sessions)
   try {
     await row.click()
@@ -157,6 +163,30 @@ export const sharing = [
         const answer = await read(context, place).catch(error => { last = error.message; return undefined })
         return answer && JSON.stringify(answer).includes(inChat(place))
       }).catch(error => { throw new Error(`${error.message}; the server said: ${last}`) })
+    },
+  },
+  {
+    name: 'A teammate forks it in their own app, except an online one',
+    async run(context, place) {
+      needsAddress(place)
+      const { app: page } = context.ben
+      if (!page) throw new Skip('Ben\'s app did not join the Team')
+      const row = await bensPanelRow(page, place)
+      await row.click()
+      await page.getByText(inChat(place)).filter({ visible: true }).first().waitFor()
+      const fork = page.getByTestId('team-fork-to-mac').filter({ visible: true }).first()
+      if (place.id === 'online') return assert.ok(!await fork.isVisible(), 'It offers to fork an online agent')
+      await fork.click()
+      const dialog = page.getByRole('dialog', { name: /^Fork / })
+      await dialog.getByRole('button', { name: 'Fork to my Mac' }).click()
+      await dialog.getByText(/^Copied from the version saved/).or(dialog.getByRole('alert')).first().waitFor({ timeout: 120_000 })
+      const problem = dialog.getByRole('alert')
+      if (await problem.isVisible()) throw new Error(`The copy failed: ${await problem.innerText()}`)
+      await dialog.getByRole('button', { name: 'Done' }).click()
+      await page.locator('[data-testid="sidebar-agent"]').filter({ hasText: place.chat }).first().click()
+      await page.getByTestId('chat-input-textarea').filter({ visible: true }).first().waitFor() // it is his own chat now
+      await page.getByTestId('chat-messages').filter({ visible: true }).first().getByText(inChat(place)).first().waitFor()
+      await page.screenshot({ path: context.file(`bens-app-fork-${place.id}.png`) })
     },
   },
   {

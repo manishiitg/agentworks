@@ -6,8 +6,9 @@ online (a company server on the runner, run from the same build). Most bugs in m
 tried on a local chat; this runs the same list of checks on all three.
 
 Then sharing: Anna, who uses the app, shares each chat with the Team; Ben, a different person signed in to the website
-in Chrome, sees it, reads it, asks it and is refused, as the choice says. The people and their passwords are made up on
-the runner.
+in Chrome, sees it, reads it, asks it and is refused, as the choice says. Ben also has his own app, with its own home
+folder, where he accepts the invitation and forks Anna's chats. The people and their passwords are made up on the
+runner.
 
 - Runs on GitHub Actions: `.github/workflows/place-test.yml`, nightly, after merges that touch chats, and by hand
   (Actions › App test › Run workflow). It is not a gate for merges.
