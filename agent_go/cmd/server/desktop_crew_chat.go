@@ -195,6 +195,12 @@ func (api *StreamingAPI) runLocalCrewChat(ctx context.Context, claims *UserClaim
 	if call.Operation == "chat_context_set" {
 		return api.desktopCrewChatContext(ctx, claims, profile, project, call, true)
 	}
+	if call.Operation == "slack_watches" {
+		return api.desktopCrewSlackWatches(ctx, claims, profile, project, call)
+	}
+	if call.Operation == "slack_watch_update" {
+		return api.desktopCrewSlackWatchUpdate(ctx, claims, profile, project, call)
+	}
 	if call.Operation == "provider_models" {
 		return api.desktopCrewProviderModels(ctx, claims, project, call)
 	}

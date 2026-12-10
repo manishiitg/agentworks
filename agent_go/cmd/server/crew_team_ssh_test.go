@@ -92,10 +92,10 @@ func TestSSHTeamLinuxWordingAndMachineIdentity(t *testing.T) {
 	if got := crewChangeOnMacLine("proj-linux-twin"); got != "This project lives on devbox. Change it in the app there." {
 		t.Fatalf("crewChangeOnMacLine = %q", got)
 	}
-	if got := crewChatOnlyLineFor("Demo", "devbox", "linux", true); !strings.Contains(got, "from devbox") || strings.Contains(got, "Mac") {
+	if got := crewChatOnlyLineFor("devbox", "linux", true); !strings.Contains(got, "From devbox") || strings.Contains(got, "Mac") {
 		t.Fatalf("crewChatOnlyLineFor(online) = %q", got)
 	}
-	if got := crewChatOnlyLineFor("Demo", "devbox", "linux", false); !strings.Contains(got, "devbox is off") || strings.Contains(got, "Mac") {
+	if got := crewChatOnlyLineFor("devbox", "linux", false); !strings.Contains(got, "devbox is off") || strings.Contains(got, "Mac") {
 		t.Fatalf("crewChatOnlyLineFor(offline) = %q", got)
 	}
 

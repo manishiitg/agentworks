@@ -59,6 +59,7 @@ vi.mock('../../stores/useChatStore', () => {
   return { useChatStore }
 })
 vi.mock('../chat/AgentCard', () => ({
+  PhoneAgentSlack: ({ children }: { children: (watching: boolean) => unknown }) => children(false),
   useCrewAgentsStore: () => mocks.crewAgentsState,
 }))
 vi.mock('../../stores/useProductNavigationToolbarStore', () => ({

@@ -39,11 +39,12 @@ const DBG = '[skill-popup]'
 const ONLINE_TAB_MAC_FOLDER = 'This Mac'
 /** A stand-in root for the server project's listing in that picker; its paths come back project-relative. */
 const ONLINE_TAB_SERVER_ROOT = 'online-project'
-import { ArrowUp, Wand2, Globe, Layers, X, History, Server, Download, Square, Image as ImageIcon } from 'lucide-react'
+import { ArrowUp, Wand2, Globe, Layers, X, History, Server, Download, Square } from 'lucide-react'
 import { Button } from './ui/Button'
 import { SessionStopButton } from './SessionStopButton'
 import { attachmentDisplayName } from '../utils/chatMessageContent'
 import { BackgroundWorkPill } from './BackgroundWorkPill'
+import { useMobileViewport } from '../hooks/useMobileViewport'
 import { useHeldTurnInFlight } from '../hooks/useHeldTurnInFlight'
 import { useTabTurnActive } from '../hooks/useTabTurnActive'
 import { ChatComposerArea, ChatComposerAttachButton, ChatComposerBand, ChatComposerForm, ChatComposerControls, ChatComposerTextarea, resizeChatComposerTextarea } from './chat/ChatComposer'
@@ -165,6 +166,7 @@ import { TodoBar } from './chat/TodoBar'
 import { TODO_CONTINUE_MESSAGE } from '../utils/todoBar'
 import { useChatContextView } from '../products/work/useChatContextView'
 import { ContextRing } from './chat/ContextRing'
+import { PhoneComposerOptions } from './chat/PhoneComposerOptions'
 import { TID } from '../testids'
 import { ComposerPairButton } from '../products/work/PairButton'
 import { isPlanToggleKey, PLAN_START_MESSAGE, planNeedsStartButton } from '../utils/planMode'
@@ -653,6 +655,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const isTurnShownInFlight = useHeldTurnInFlight(foregroundTurnActive, activeTab?.isCompleted ?? false, activeTabId ?? null)
   const canSteer = activeTab?.canSteer ?? false
   const tabSessionId = activeTab?.sessionId ?? null
+  const phone = useMobileViewport()
   // Limit for each message (#4897): the chat's own is in the Mode menu; ⌥↵ sends one message with its own limit.
   const messageLimit = useChatContextView(agentProfileId === 'work' ? tabSessionId || '' : '', isTurnInFlight)?.message_limit
   // ⌥↵: the picker for this message's own limit; picking one sets it on the server and sends the message.
@@ -3465,10 +3468,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             )}
 <ChatComposerControls>
               <div className={'flex min-w-0 max-md:flex-1 max-md:flex-nowrap max-md:gap-0.5 max-md:overflow-hidden md:max-w-full md:flex-wrap md:gap-1 items-center'}>
-                {compactComposerActions && !unifiedComposerMenu && <ComposerActionsMenu
+                {compactComposerActions && (phone || !unifiedComposerMenu) && <ComposerActionsMenu
                   key={activeTabId}
                   uploading={isUploadingFiles}
                   onAttach={openAttachmentPicker}
+                  onImage={!isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false ? openImagePicker : undefined}
+                  phoneOptions={agentProfileId === 'work' && activeTabId && tabSessionId ? (rowClass, run) => <PhoneComposerOptions tabId={activeTabId} sessionId={tabSessionId}
+                    mode={planOn ? 'plan' : goalOn ? 'goal' : undefined} hasModes={nativePlanSupported || (nativeGoalSupported && !isViewOnly)} rowClass={rowClass} run={run} /> : undefined}
                   onHandOff={!onlineProject && !isViewOnly && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileProjectId && activeTab.metadata.agentProfileTabCanWrite !== false && activeTab.metadata.agentProfileChatLocation !== 'mac'
                     ? () => window.dispatchEvent(new CustomEvent('agentworks:hand-off-open', { detail: { project: activeTab.metadata!.agentProfileProjectId, chatKey: activeTab.sessionId || activeTab.metadata!.agentProfileConversationKey || activeTab.metadata!.agentProfileProjectId } }))
                     : undefined}
@@ -3478,19 +3484,6 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     onNewChat: showNewChatAction ? onNewChat : undefined,
                   }}
                 />}
-                {compactComposerActions && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && (
-                  <button
-                    type="button"
-                    disabled={isUploadingFiles}
-                    onClick={openImagePicker}
-                    aria-label={isUploadingFiles ? 'Uploading photo…' : 'Attach photo or screenshot'}
-                    title="Attach photo or screenshot"
-                    data-testid="mobile-photo-attach-button"
-                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60 md:hidden"
-                  >
-                    <ImageIcon className="h-4 w-4" aria-hidden="true" />
-                  </button>
-                )}
 
                 {chatInputStatusLine && (
                   <Tooltip>
@@ -3849,8 +3842,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                   return activeTab.metadata.agentProfileCanOpenModels
                     ? <Suspense fallback={label}><ComposerModelChips tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} label={crewModelLabel} fallback={label}
                       busy={isTurnInFlight}
-                      onAttachPhoto={openImagePicker}
-                      actions={{ uploading: isUploadingFiles, onAttach: openAttachmentPicker,
+                      actions={phone ? undefined : { uploading: isUploadingFiles, onAttach: openAttachmentPicker,
                         commands: commandPreview,
                         // New chat in the Context section starts over; no second Clear chat here.
                         sendOptions: { busy: isStreaming || transcriptTurnActive },
@@ -3875,14 +3867,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                   onReviewWith={agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
                     ? () => openReviewPicker(activeTabId, { target: 'reply' })
                     : undefined} />}
-                {/* On phones, ContextRing, laptop status, and shared usage move inside the + Chat controls sheet (#6909). */}
-                <span className="max-md:hidden contents">
-                  {agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
-                  {agentProfileId === 'work' && <CodeChatConnectionStatus sessionId={activeTab?.sessionId || ''} />}
-                  {/* A Code/Crew tab names its account: global:<provider> (or empty: the selected provider's server account) is a shared account with its own limit; anything else is the person's own. */}
-                  <SharedTokenUsageChip accountProvider={sharedAccountProvider(activeTab?.metadata?.agentProfileConnectionID
-                    || (activeTab?.metadata?.agentProfileChatProvider === currentOption?.provider ? activeTab?.metadata?.agentProfileChatConnectionID : undefined), currentOption?.provider)} sessionId={activeTab?.metadata?.agentProfileCanOpenModels ? tabSessionId || undefined : undefined} />
-                </span>
+                {agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
+                {agentProfileId === 'work' && !phone && <CodeChatConnectionStatus sessionId={activeTab?.sessionId || ''} />}
+                {/* A Code/Crew tab names its account: global:<provider> (or empty: the selected provider's server account) is a shared account with its own limit; anything else is the person's own. */}
+                <SharedTokenUsageChip accountProvider={sharedAccountProvider(activeTab?.metadata?.agentProfileConnectionID
+                  || (activeTab?.metadata?.agentProfileChatProvider === currentOption?.provider ? activeTab?.metadata?.agentProfileChatConnectionID : undefined), currentOption?.provider)} sessionId={activeTab?.metadata?.agentProfileCanOpenModels ? tabSessionId || undefined : undefined} />
               </div>
               <div className="ml-auto flex shrink-0 max-md:flex-nowrap md:min-w-0 md:max-w-full md:flex-wrap items-center justify-end gap-1">
                 {agentProfileId === 'work' && agentProfileProjectId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && !activeTab?.metadata?.isScheduledRun && !activeTab?.metadata?.isBotRun && (

@@ -123,7 +123,20 @@ function AgentOnlineCopyStatus({ setup }: { setup?: TeamTabSetup }) {
 
 let agentHoverCooldownUntil = 0
 
-export function AgentHoverCard({ info, children, side = 'below', clickToOpen = false, actions, sidebarHidden, shortcut, onRename, automationShortcut = false, shareShortcut = false }: { info?: AgentCardInfo; children: ReactNode | ((detailsOpen: boolean) => ReactNode); side?: 'below' | 'right'; clickToOpen?: boolean; actions?: CrewAgentActions; sidebarHidden?: boolean; shortcut?: number; onRename?: () => void; automationShortcut?: boolean; shareShortcut?: boolean }) {
+/** Opens the open agent's Slack watches in the phone header (#6909). */
+export const openSlackWatchesEvent = 'agentworks:open-slack-watches'
+
+/** The open agent's Slack watches in the phone's header (#6909), opening the computer's own list; nothing while it watches
+ * none. children is the rest of the header's agent buttons. */
+export function PhoneAgentSlack({ tabId, children }: { tabId: string | null; children: (watching: boolean) => ReactNode }) {
+  const agent = useOpenAgentStore()
+  const info = agent.tabId === tabId && !agent.info?.owner ? agent.info : null
+  const { waits } = useSessionSlackWaits(info?.slackWatchSession?.sessionId || '')
+  const watching = waits.some(wait => wait.reply_wait?.source === 'slack' && wait.enabled && !wait.completed_at)
+  return <>{children(watching)}{watching && info && <AgentHoverCard info={info} clickToOpen phoneHeader />}</>
+}
+
+export function AgentHoverCard({ info, children, side = 'below', clickToOpen = false, actions, sidebarHidden, shortcut, onRename, automationShortcut = false, shareShortcut = false, phoneHeader = false }: { info?: AgentCardInfo; children?: ReactNode | ((detailsOpen: boolean) => ReactNode); side?: 'below' | 'right'; clickToOpen?: boolean; actions?: CrewAgentActions; sidebarHidden?: boolean; shortcut?: number; onRename?: () => void; automationShortcut?: boolean; shareShortcut?: boolean; /** The phone's header (#6909): only the Slack watch, as an icon. */ phoneHeader?: boolean }) {
   const [automationsOpen, setAutomationsOpen] = useState(false)
   const [renameDraft, setRenameDraft] = useState<string | null>(null)
   const [forking, setForking] = useState(false)
@@ -172,6 +185,14 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('touchstart', close); document.removeEventListener('keydown', escape) }
   }, [at, clickToOpen, dismiss])
   useEffect(() => () => window.clearTimeout(timer.current), [])
+  // The phone's + menu opens the Slack watches from the message box.
+  const openSlack = useRef<() => void>(() => {})
+  useEffect(() => {
+    if (!phoneHeader) return
+    const listener = () => openSlack.current()
+    window.addEventListener(openSlackWatchesEvent, listener)
+    return () => window.removeEventListener(openSlackWatchesEvent, listener)
+  }, [phoneHeader])
   const content = typeof children === 'function' ? children(at?.view === 'details') : children
   if (!info) return <>{content}</>
   const enabled = enabledAgentAutomations(info.setup)
@@ -186,6 +207,7 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
     if (side === 'right') setAt({ top: Math.max(8, Math.min(rect.top - 8, window.innerHeight - 240)), left: rect.right + 8, view })
     else setAt({ top: rect.bottom + 8, left: Math.max(8, Math.min(rect.left - 8, window.innerWidth - 448)), view })
   }
+  openSlack.current = () => { if (info.slackWatchSession) open('slack') }
   const later = (ms: number, action: () => void) => { window.clearTimeout(timer.current); timer.current = window.setTimeout(action, ms) }
   const finish = (action: () => void) => { dismiss(); action() }
   const close = (label: string) => <button type="button" aria-label={label} onClick={() => { dismiss(); trigger.current?.focus() }}
@@ -209,7 +231,7 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
       onTouchMove={() => { if (!at) window.clearTimeout(timer.current) }}
       /* The click that ends a long press only opened the card; it does not also open the agent. */
       onClickCapture={event => { if (pressed.current) { pressed.current = false; event.preventDefault(); event.stopPropagation() } else if (!clickToOpen) dismiss() }}
-      onClick={clickToOpen ? event => {
+      onClick={clickToOpen && !phoneHeader ? event => {
         window.clearTimeout(timer.current)
         trigger.current = (event.target as Element).closest('button')
         if (at?.view === 'details') dismiss(); else open()
@@ -227,7 +249,7 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
         }}>
         <AgentShareIcon info={shareInfo} className="h-3.5 w-3.5 shrink-0" />
       </button>}
-      {automationShortcut && activeSlackWaits.length > 0 && info.slackWatchSession && (() => {
+      {(automationShortcut || phoneHeader) && activeSlackWaits.length > 0 && info.slackWatchSession && (() => {
         const hasError = activeSlackWaits.some(w => w.last_status === 'error')
         const hasOngoing = activeSlackWaits.some(w => w.reply_wait?.ongoing)
         const pillLabel = hasError
@@ -242,12 +264,12 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
             : 'bg-primary/10 text-primary hover:bg-primary/15'
         return <button type="button" data-testid="agent-header-slack-pill" aria-label={`Watching Slack: ${pillLabel}`} aria-expanded={at?.view === 'slack'} aria-haspopup="dialog"
           title={activeSlackWaits.map(w => `${slackWaitShortLabel(w)}${w.reply_wait?.ongoing ? ' · Keep watching' : ''}`).join('\n')}
-          className={`inline-flex h-7 max-w-44 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:px-2 ${pillTone}`}
+          className={`inline-flex shrink-0 items-center gap-1 rounded-md text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${phoneHeader ? 'h-9 w-9 justify-center' : 'h-7 max-w-44 px-1.5 max-md:h-10 max-md:px-2'} ${pillTone}`}
           onClick={event => {
             event.stopPropagation()
             trigger.current = event.currentTarget
             if (at?.view === 'slack') dismiss(); else open('slack')
-          }}><MessageSquare aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{pillLabel}</span></button>
+          }}><MessageSquare aria-hidden="true" className={phoneHeader ? 'h-4 w-4 shrink-0' : 'h-3.5 w-3.5 shrink-0'} />{!phoneHeader && <span className="truncate">{pillLabel}</span>}</button>
       })()}
       {automationShortcut && enabled.length > 0 && <button type="button" aria-label={`${enabled.length} enabled automation${enabled.length === 1 ? '' : 's'}`} aria-expanded={at?.view === 'automations'} aria-haspopup="dialog"
         title={enabled.map(item => `${item.kind}: ${item.name} · ${item.line}`).join('\n')}

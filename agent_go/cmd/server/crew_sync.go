@@ -301,13 +301,7 @@ func (api *StreamingAPI) handleCrewSync(w http.ResponseWriter, r *http.Request) 
 		}
 		crewAccessPage(&out)
 		if out.ChatOnly {
-			name := out.ProjectID
-			if _, doc, ok := api.resolveExternalWorkspace(r.Context(), GetUserFromContext(r.Context()), "work:"+out.ProjectID); ok {
-				if title := doc.displayTitle(); title != "" {
-					name = title
-				}
-			}
-			out.ChatOnlyLine = crewChatOnlyLineFor(name, out.MachineName, out.MachineKind, out.Place == "mac")
+			out.ChatOnlyLine = crewChatOnlyLineFor(out.MachineName, out.MachineKind, out.Place == "mac")
 		}
 	}
 	externalJSON(w, out)

@@ -36,22 +36,26 @@ func (api *StreamingAPI) handleCrewTeamMemberAction(w http.ResponseWriter, r *ht
 	}
 	// Sharing an agent someone made in one of the Team's online projects is that person's, whether or not they are in
 	// the Team (a co-owner of the project), and is never a change to the Team's Mac project (owner, 26 Nov).
-	onlineAgent := false
+	onlineAgent, sharingOnly := false, op == "agent-visibility"
 	if err == nil && (op == "agent-rule" || op == "agent-visibility") {
 		raw, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 		r.Body = io.NopCloser(bytes.NewReader(raw))
-		var peek struct {
-			Key string `json:"agent_key"`
-		}
+		var peek crewTeamAgentRuleChange
 		_ = json.Unmarshal(raw, &peek)
+		sharingOnly = sharingOnly || peek.sharingOnly()
 		_, onlineAgent = crewTeamMemberProjectID(crewTeamRuleActor(t, claims.UserID, peek.Key))
 	}
 	if err != nil || (!t.member(claims.UserID) && !onlineAgent && !serverBuilder) || ownerOfCrewProjectID(project) != t.OwnerID || !crewTeamAccountActive(t.OwnerID) {
 		externalError(w, 403, "team_member_required", "Join this project's Team first.")
 		return
 	}
-	if !onlineAgent && !serverBuilder && refuseCrewOwnerOnline(w, r, project, claims.UserID) {
+	// The owner may change how their agents are shared from their phone (owner, 10 Dec, #6909); an agent's purpose and
+	// limits, and leaving, stay on the Mac.
+	if !onlineAgent && !serverBuilder && !sharingOnly && refuseCrewOwnerOnline(w, r, project, claims.UserID) {
 		return
+	}
+	if sharingOnly && crewOwnerOnlineOfMacCrew(r, project, claims.UserID) {
+		log.Printf("[CREW_TEAM] project=%s actor=%s event=share_from_online op=%s", project, logUsernameForUserID(claims.UserID), op)
 	}
 	// The caller's own agent's "When others ask" rule (crew_when_others_ask.go).
 	if mux.Vars(r)["op"] == "agent-rule" {

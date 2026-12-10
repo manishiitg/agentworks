@@ -2,7 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ChatModeMenu, openCrewMacFoldersEvent, openMessageLimitEvent } from './ChatModeMenu'
+import { ChatModeMenu, openChatModeMenuEvent, openCrewMacFoldersEvent, openMessageLimitEvent } from './ChatModeMenu'
 import { changeChatContext } from '../../products/work/ChatContextItems'
 import { workFolderApi } from '../../services/api'
 import type { ChatContextView } from '../../services/api-types'
@@ -269,8 +269,9 @@ it('renders inside a full-width bottom sheet dialog on phone viewports', async (
     document.body.appendChild(host)
     root = createRoot(host)
     await act(async () => root!.render(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />))
-    const trigger = host.querySelector('[data-testid="composer-mode-chip"]') as HTMLButtonElement
-    await act(async () => { trigger.click() })
+    // Auto has no button of its own on a phone: the + menu opens this (#6909).
+    expect(host.querySelector('[data-testid="composer-mode-chip"]')).toBeNull()
+    await act(async () => { window.dispatchEvent(new CustomEvent(openChatModeMenuEvent, { detail: { sessionId: 's1' } })) })
     const dialog = document.querySelector('[role="dialog"][aria-modal="true"]')
     expect(dialog).not.toBeNull()
     expect(dialog?.querySelector('[data-testid="chat-mode-menu"]')).not.toBeNull()

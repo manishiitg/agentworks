@@ -31,7 +31,7 @@ import {
   type NotifySettings,
 } from '../../services/notifications'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
-import { useCrewAgentsStore } from '../chat/AgentCard'
+import { PhoneAgentSlack, useCrewAgentsStore } from '../chat/AgentCard'
 import { AgentShareIcon, agentTeamShareFromRow, describeAgentShare, onlyMeShare, type AgentShareDisplay } from '../chat/AgentInTeamMark'
 import { AgentPlaceMark } from '../chat/AgentIcon'
 import { useProductNavigationToolbarStore } from '../../stores/useProductNavigationToolbarStore'
@@ -1240,7 +1240,9 @@ export function MobileCompanion({
           </span>
         </div>
 
-        {/* Team sharing control (#6909): mirrors desktop AgentCard share pill and opens the same HeaderAgentSharing card */}
+        {/* Team sharing control (#6909): mirrors desktop AgentCard share pill and opens the same HeaderAgentSharing card.
+            While the agent watches Slack, its Slack button sits beside it and the pill is its icon, so the name keeps room. */}
+        {tab === 'chat' && <PhoneAgentSlack tabId={activeTabId}>{watching => <>
         {headerShareDisplay && activeTeamRow && (
           <button
             type="button"
@@ -1250,16 +1252,17 @@ export function MobileCompanion({
             aria-haspopup="dialog"
             title={headerShareDisplay.tooltip}
             data-testid="mobile-header-share-button"
-            className={`inline-flex h-8 max-w-[104px] shrink-0 items-center gap-1 rounded-full border px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`inline-flex shrink-0 items-center justify-center gap-1 rounded-full border text-[11px] ${watching ? 'h-9 w-9' : 'h-8 max-w-[104px] px-2'} font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               headerShareDisplay.tone === 'only-me'
                 ? 'border-border bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
                 : 'border-primary/35 bg-primary/10 text-primary hover:bg-primary/15'
             }`}
           >
             <AgentShareIcon info={headerShareDisplay} className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">{mobileHeaderShareLabel(headerShareDisplay)}</span>
+            {!watching && <span className="truncate">{mobileHeaderShareLabel(headerShareDisplay)}</span>}
           </button>
         )}
+        </>}</PhoneAgentSlack>}
 
         {/* Phone alerts bell */}
         <button
@@ -2088,8 +2091,8 @@ export function MobileCompanion({
       >
         <div className="space-y-4">
           <p className="text-sm leading-relaxed text-muted-foreground">
-            This project lives on your Mac. Change folders, connections, and Team settings in the AgentWorks app on your
-            Mac.
+            This project lives on your Mac. Change its folders, connections and Team members in the AgentWorks app on
+            your Mac. Who each agent is shared with also changes here, at the top of its chat.
           </p>
           <button
             type="button"

@@ -628,7 +628,7 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	// Server-project sharing card must keep CanChange=true and show active summary even though t.On is false.
 	for _, a := range otherTab.Agents {
 		if a.Mine && a.WatchKey == otherChat.ConversationKey {
-			card := crewShareAgentCard(teamRecord, a, false)
+			card := crewShareAgentCard(teamRecord, a)
 			if card.Ask == nil || !card.Ask.CanChange {
 				t.Fatalf("server project sharing card disabled CanChange when t.On is false: %+v", card.Ask)
 			}

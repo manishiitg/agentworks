@@ -779,10 +779,20 @@ func (s *ProjectActionDispatcher) conditionHTTP(w http.ResponseWriter, r *http.R
 	if profile == "" {
 		profile = crewProfileID
 	}
+	action, _ := args["action"].(string)
+	if action == "update" && profile == crewProfileID && s.api.routeCrewMacSlackWatchUpdate(w, r, project, args) {
+		return
+	}
 	out, err := s.conditionService().manage(ctx, claims.UserID, profile, project, args)
 	if err != nil {
 		http.Error(w, err.Error(), 400)
 		return
+	}
+	if result, ok := out.(apicontract.ConditionTriggerListResponse); ok && action == "list" && profile == crewProfileID && args["summary"] != true {
+		if watches, ok := s.api.crewMacSlackWatches(r, project); ok {
+			result.Triggers = append(result.Triggers, watches...)
+			out = result
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)

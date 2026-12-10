@@ -1,3 +1,4 @@
+import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { desktopMachineRequest } from '../../services/desktopConnections'
 import { useEffect, useState } from 'react'
 import { authApi, type SharedAccountTokenUsage } from '../../services/api'
@@ -99,7 +100,8 @@ const stateColor = (state: string | undefined) => state === 'over' ? 'text-red-5
  */
 export function SharedTokenUsageChip({ accountProvider, sessionId }: { accountProvider?: string | null; sessionId?: string }) {
   const limits = chatTokenLimits(useSharedTokenUsage(undefined, accountProvider !== null), accountProvider)
-  if (!limits) return null
+  const phone = useMobileViewport()
+  if (!limits || (phone && limits.tighter < 80)) return null
   const fill = Math.min(100, Math.max(limits.tighter, 4))
   return (
     <button type="button" data-testid="shared-token-usage-chip" title={limits.detail.join('\n')} aria-label={`Shared-account tokens: ${limits.detail.join(' ')}`}
