@@ -542,6 +542,39 @@ func (api *StreamingAPI) settleMirroredAutopilotDraft(ctx context.Context, userI
 	}
 }
 
+// dismissHeldDraftByID marks a pending held reply draft as dismissed when its
+// mirrored Autopilot task is dismissed or closed via task_update, so no stale
+// Send card lingers in chat (#6961). Callers must NOT hold projectTasksLock.
+func (api *StreamingAPI) dismissHeldDraftByID(ctx context.Context, userID, projectID, workspace, draftID, reason string) {
+	if api == nil || api.projectActions == nil || strings.TrimSpace(workspace) == "" || strings.TrimSpace(draftID) == "" {
+		return
+	}
+	storeCtx := internalBotRequestContext(ctx, userID)
+	replyDraftsMu.Lock()
+	doc, err := api.readReplyDraftsLocked(storeCtx, workspace)
+	if err != nil {
+		replyDraftsMu.Unlock()
+		return
+	}
+	changed := false
+	targetID := ""
+	for i := range doc.Drafts {
+		if doc.Drafts[i].ID == draftID && doc.Drafts[i].Status == apicontract.HeldReplyDraftStatusPending {
+			doc.Drafts[i].Status = apicontract.HeldReplyDraftStatusDismissed
+			targetID = doc.Drafts[i].TargetID
+			changed = true
+			break
+		}
+	}
+	if changed {
+		_ = api.writeReplyDraftsLocked(storeCtx, workspace, projectID, doc)
+	}
+	replyDraftsMu.Unlock()
+	if changed {
+		log.Printf("[SLACK_WAIT] event=draft_dismissed draft=%s project=%s channel=%s reason=%s", draftID, projectID, targetID, firstNonEmptyTrimmed(reason, "task_dismissed"))
+	}
+}
+
 // replyDraftsAction serves list_drafts, create_draft, approve_draft, and dismiss_draft
 // on /api/condition-triggers and the automations tool (#6961).
 func (c *conditionService) replyDraftsAction(ctx context.Context, actor, profile, project, action string, args map[string]interface{}) (interface{}, error) {
