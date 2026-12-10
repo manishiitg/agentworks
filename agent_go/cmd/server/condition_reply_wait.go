@@ -68,6 +68,7 @@ type replyWaitSpec struct {
 	ExpiresAt       int64
 	Ongoing         bool
 	AutoReply       bool
+	ReplyMode       string
 	OrderedByCursor bool
 	EventKind       string // e.g. "slack_replies", "reply_wait_updates"
 	IDField         string // per-reply ID field name in event payload ("ts" for Slack, "id" default)
@@ -76,15 +77,19 @@ type replyWaitSpec struct {
 	ReplyRule       string
 	ExpiredNote     string
 	ExtraPayload    map[string]interface{} // source-specific fields included in reply and expiry payloads
+	// FilterFn optionally drops incoming items before waking the LLM, returning a non-empty skip reason (#6961).
+	FilterFn func(ownerUID, role string, item replyItem) string
 }
 
 type replyWaitPollResult struct {
-	Out          conditiontrigger.Output
-	Delivered    int
-	SkippedSent  int // messages a chat sent itself
-	Expired      bool
-	OwnerUnknown bool
-	Roles        map[string]int // delivered replies per role, for the log
+	Out             conditiontrigger.Output
+	Delivered       int
+	SkippedSent     int // messages a chat sent itself
+	Filtered        int // messages dropped by pre-LLM wake filters (#6961)
+	FilteredReasons map[string]int
+	Expired         bool
+	OwnerUnknown    bool
+	Roles           map[string]int // delivered replies per role, for the log
 }
 
 // replyChatSent holds IDs of messages chats sent themselves ("source:id" -> when), so a wait
@@ -201,6 +206,7 @@ func replyWaitPoll(
 			"wait_ends":      waitEnds,
 			"ongoing":        spec.Ongoing,
 			"auto_reply":     spec.AutoReply,
+			"reply_mode":     spec.ReplyMode,
 			ruleField:        spec.ReplyRule,
 		}
 		for k, v := range spec.ExtraPayload {
@@ -255,6 +261,21 @@ func replyWaitPoll(
 		role := "other"
 		if roleFn != nil {
 			role = roleFn(state.OwnerUID, state.Addressed, it)
+		}
+		if spec.FilterFn != nil {
+			if skipReason := spec.FilterFn(state.OwnerUID, role, it); skipReason != "" {
+				res.Filtered++
+				if res.FilteredReasons == nil {
+					res.FilteredReasons = map[string]int{}
+				}
+				res.FilteredReasons[skipReason]++
+				if spec.OrderedByCursor {
+					cursor = orderKey
+				} else {
+					newlyDecided = append(newlyDecided, it.ID)
+				}
+				continue
+			}
 		}
 		reply := map[string]interface{}{
 			"from":           githubWatchText(it.AuthorName, 120),
@@ -372,6 +393,14 @@ func (c *conditionService) prepareReplyWait(ctx context.Context, job productSche
 	w.ThreadID = strings.TrimSpace(w.ThreadID)
 	w.SentID = strings.TrimSpace(w.SentID)
 	w.SinceTS = strings.TrimSpace(w.SinceTS)
+	w.ReplyMode = strings.ToLower(strings.TrimSpace(w.ReplyMode))
+	w.CustomRule = strings.TrimSpace(w.CustomRule)
+	if !conditiontrigger.ValidReplyMode(w.ReplyMode) {
+		return errors.New("reply_mode must be observe, draft, safe or full")
+	}
+	if w.ReplyMode != "" {
+		w.AutoReply = w.ReplyMode == conditiontrigger.ReplyModeSafe || w.ReplyMode == conditiontrigger.ReplyModeFull
+	}
 	if w.Source == conditiontrigger.ReplySourceSlack && w.ThreadID == "" && w.SentID != "" {
 		w.ThreadID = w.SentID
 	}

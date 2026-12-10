@@ -259,6 +259,7 @@ export interface ProjectTask {
   dismissed?: boolean;
   done?: boolean;
   draft?: string;
+  draft_target?: ProjectTaskDraftTarget;
   due?: string;
   from?: string;
   goal?: string;
@@ -292,6 +293,15 @@ export interface ProjectTaskCheck {
   by?: string;
   done?: boolean;
   text: string;
+}
+export interface ProjectTaskDraftTarget {
+  connection?: string;
+  draft_id: string;
+  label?: string;
+  source: string;
+  target_id: string;
+  thread_id?: string;
+  tool: string;
 }
 export interface ProjectTaskRef {
   at: number;

@@ -80,8 +80,9 @@ type projectTask struct {
 	Dismissed projectTaskFlag `json:"dismissed,omitempty"`
 	// Chase (owner, 27 Nov): where the lead's chasing stands, "nudged" or "stuck";
 	// handing the task to someone clears it. From is who had it before a move.
-	Goal     string              `json:"goal,omitempty"`  // the goal it works toward (a goal id)
-	Draft    string              `json:"draft,omitempty"` // what the lead wants to send or post, shown in full for approval
+	Goal        string                              `json:"goal,omitempty"`         // the goal it works toward (a goal id)
+	Draft       string                              `json:"draft,omitempty"`        // what the lead wants to send or post, shown in full for approval
+	DraftTarget *apicontract.ProjectTaskDraftTarget `json:"draft_target,omitempty"` // structured target for 1-click approve_draft (#6961)
 	Chase    string              `json:"chase,omitempty"`
 	ChaseAt  int64               `json:"chase_at,omitempty"`
 	From     string              `json:"from,omitempty"`
@@ -444,14 +445,14 @@ func projectTaskView(list projectTaskList, t projectTask, tasks *conditionFeedTa
 		}
 	}
 	view.Proposed, view.Held, view.Checks = t.Proposed, t.Held, t.Checks
-	view.From, view.Goal, view.Draft = t.From, t.Goal, t.Draft
+	view.From, view.Goal, view.Draft, view.DraftTarget = t.From, t.Goal, t.Draft, t.DraftTarget
 	for _, g := range list.Goals {
 		if g.ID == t.Goal {
 			view.GoalName = g.Name
 		}
 	}
 	if view.Done {
-		view.Draft = ""
+		view.Draft, view.DraftTarget = "", nil
 	}
 	// Tasks for you (owner, 6 Dec): work only the owner can do sits in Needs you; the lead never chases it.
 	view.Yours = !view.Done && t.Assignee == projectTaskYou
@@ -926,7 +927,7 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 		t.Dismissed = true
 		steps := list.steps()
 		step = steps[len(steps)-1]
-		t.Waiting, t.Choices, t.Proposed, t.Draft = "", nil, "", ""
+		t.Waiting, t.Choices, t.Proposed, t.Draft, t.DraftTarget = "", nil, "", "", nil
 		note = firstNonEmptyTrimmed(note, "Not needed")
 		changed = true
 	}

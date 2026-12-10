@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"net/http"
@@ -336,6 +338,30 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	// Pass server logger for proper debugging of session registry usage
 	executorHandlers := executor.NewExecutorHandlers(api.mcpConfigPath, api.logger)
 	executorHandlers.SetMCPServerResolver(api.resolveMCPServer)
+	api.executeApprovedMCPCall = func(ctx context.Context, sessionID, server, tool string, args map[string]any) ([]byte, int, error) {
+		body, err := json.Marshal(args)
+		if err != nil {
+			return nil, http.StatusBadRequest, err
+		}
+		if sessionID != "" {
+			ctx = context.WithValue(ctx, common.ChatSessionIDKey, sessionID)
+		}
+		resolvedCtx, realServer, realTool, err := api.vaultBridgeToolName(ctx, sessionID, server, tool)
+		if err != nil {
+			return nil, http.StatusForbidden, err
+		}
+		req, err := http.NewRequestWithContext(resolvedCtx, http.MethodPost, "/tools/mcp/"+server+"/"+tool, bytes.NewReader(body))
+		if err != nil {
+			return nil, http.StatusInternalServerError, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if sessionID != "" {
+			req.Header.Set("X-Session-ID", sessionID)
+		}
+		rec := newBufferedMCPResponseWriter()
+		executorHandlers.HandlePerToolMCPRequest(rec, req, realServer, realTool)
+		return rec.body.Bytes(), rec.code, nil
+	}
 
 	apiRouter.HandleFunc("/mcp/execute", api.requireOwnBodySession(executorHandlers.HandleMCPExecute)).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/custom/execute", api.requireOwnBodySessionAlways(executorHandlers.HandleCustomExecute)).Methods("POST", "OPTIONS")
@@ -378,21 +404,21 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 			writeUsersJSON(w, http.StatusForbidden, map[string]any{"success": false, "error": err.Error()})
 			return
 		}
-		if sid := strings.TrimSpace(r.Header.Get("X-Session-ID")); r.Method == http.MethodPost && (isSlackSendTool(realTool) || isSlackSendTool(tool)) {
-			// A chat's Slack send starts waiting for replies (#5550): keep the call's arguments and Slack's answer.
-			tee, body := newSlackSendTee(w, r)
-			executorHandlers.HandlePerToolMCPRequest(tee, r.WithContext(ctx), realServer, realTool)
-			api.recordMCPBridgeCall(sid, server, tool)
-			go api.noteSlackSend(sid, server, tool, body, tee.buf.Bytes())
-			return
-		}
-		if sid := strings.TrimSpace(r.Header.Get("X-Session-ID")); r.Method == http.MethodPost && (isGitHubIssueCommentTool(realTool) || isGitHubIssueCommentTool(tool)) {
-			// A chat's GitHub issue comment starts waiting for replies (#5723): keep arguments and GitHub's answer.
-			tee, body := newSlackSendTee(w, r)
-			executorHandlers.HandlePerToolMCPRequest(tee, r.WithContext(ctx), realServer, realTool)
-			api.recordMCPBridgeCall(sid, server, tool)
-			go api.noteGitHubIssueComment(sid, server, tool, body, tee.buf.Bytes())
-			return
+		if sid := strings.TrimSpace(r.Header.Get("X-Session-ID")); r.Method == http.MethodPost {
+			if _, isComm := classifyOutboundCommTool(realTool, tool); isComm {
+				tee, body := newSlackSendTee(w, r)
+				if api.checkOutboundReplyGate(w, r.WithContext(ctx), sid, server, realServer, tool, realTool, body) {
+					return
+				}
+				executorHandlers.HandlePerToolMCPRequest(tee, r.WithContext(ctx), realServer, realTool)
+				api.recordMCPBridgeCall(sid, server, tool)
+				if isSlackSendTool(realTool) || isSlackSendTool(tool) {
+					go api.noteSlackSend(sid, server, tool, body, tee.buf.Bytes())
+				} else if isGitHubIssueCommentTool(realTool) || isGitHubIssueCommentTool(tool) {
+					go api.noteGitHubIssueComment(sid, server, tool, body, tee.buf.Bytes())
+				}
+				return
+			}
 		}
 		executorHandlers.HandlePerToolMCPRequest(w, r.WithContext(ctx), realServer, realTool)
 		api.recordMCPBridgeCall(strings.TrimSpace(r.Header.Get("X-Session-ID")), server, tool)

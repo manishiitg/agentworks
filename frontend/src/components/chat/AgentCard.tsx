@@ -19,7 +19,7 @@ import type { TeamTabSetup } from '../../products/work/teamApi'
 import type { ActiveSessionInfo } from '../../services/api-types'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useSessionSlackWaits } from './ReplySlackWaits'
-import { ActiveSlackWatchList } from './SlackWatchPicker'
+import { ActiveSlackWatchList, groupSlackWatches } from './SlackWatchPicker'
 import { slackWaitShortLabel } from '../../utils/slackWaits'
 
 // A Crew agent's details (owner, 4 Nov, tab option B): the tab strip shows names only; hovering a name deliberately (1 second, or a
@@ -185,14 +185,19 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('touchstart', close); document.removeEventListener('keydown', escape) }
   }, [at, clickToOpen, dismiss])
   useEffect(() => () => window.clearTimeout(timer.current), [])
-  // The phone's + menu opens the Slack watches from the message box.
+  // Open the Slack watches popover from the phone's + menu or an inline turn's reply-mode chip (#6961).
   const openSlack = useRef<() => void>(() => {})
   useEffect(() => {
-    if (!phoneHeader) return
-    const listener = () => openSlack.current()
+    if (!phoneHeader && !automationShortcut) return
+    const session = info?.slackWatchSession?.sessionId
+    const listener = (event: Event) => {
+      const detail = (event as CustomEvent<{ sessionId?: string }>).detail
+      if (detail?.sessionId && session && detail.sessionId !== session) return
+      openSlack.current()
+    }
     window.addEventListener(openSlackWatchesEvent, listener)
     return () => window.removeEventListener(openSlackWatchesEvent, listener)
-  }, [phoneHeader])
+  }, [phoneHeader, automationShortcut, info?.slackWatchSession?.sessionId])
   const content = typeof children === 'function' ? children(at?.view === 'details') : children
   if (!info) return <>{content}</>
   const enabled = enabledAgentAutomations(info.setup)
@@ -252,11 +257,12 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
       {(automationShortcut || phoneHeader) && activeSlackWaits.length > 0 && info.slackWatchSession && (() => {
         const hasError = activeSlackWaits.some(w => w.last_status === 'error')
         const hasOngoing = activeSlackWaits.some(w => w.reply_wait?.ongoing)
+        const groupedSlack = groupSlackWatches(activeSlackWaits)
         const pillLabel = hasError
           ? 'Paused'
-          : activeSlackWaits.length === 1
-            ? slackWaitShortLabel(activeSlackWaits[0])
-            : `${activeSlackWaits.length} Slack`
+          : groupedSlack.length === 1
+            ? slackWaitShortLabel(groupedSlack[0].primary)
+            : `${groupedSlack.length} Slack`
         const pillTone = hasError
           ? 'bg-destructive/10 text-destructive hover:bg-destructive/15'
           : hasOngoing
@@ -301,6 +307,7 @@ export function AgentHoverCard({ info, children, side = 'below', clickToOpen = f
         </div>
         <ActiveSlackWatchList
           projectId={info.slackWatchSession.projectId}
+          sessionId={info.slackWatchSession.sessionId}
           activeWaits={allSlackWaits}
           onChanged={refreshSlackWaits}
           onAskWatchSlack={info.onWatchSlack}

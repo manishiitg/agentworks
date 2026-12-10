@@ -201,6 +201,7 @@ type StreamingAPI struct {
 
 	internalExternalBuilderTurn func(context.Context, map[string]interface{}, string, string) (internalSessionTurnResult, error)
 	postSlackMessage            func(context.Context, string, string, string) (string, error) // test seam; production uses SlackService
+	executeApprovedMCPCall      func(ctx context.Context, sessionID, server, tool string, args map[string]any) ([]byte, int, error)
 
 	botExecutionSessions sync.Map // session -> trusted connector request context
 
@@ -2066,6 +2067,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		common.SetSessionCrewReader(sessionID, currentUserIsReadOnly && resolvedProfile != nil && isProjectProfileID(resolvedProfile.Definition.ID))
 		common.SetSessionCrewAskReadOnly(sessionID, crewAskOnly)
 		common.SetSessionReadOnlyAccess(sessionID, access == WorkflowAccessRead)
+		api.syncSessionReplyGate(r.Context(), sessionID)
 	}
 	normalizeWorkflowConversationMode(&req, currentUserIsReadOnly)
 	persistStart := time.Now()

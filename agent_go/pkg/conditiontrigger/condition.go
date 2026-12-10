@@ -195,6 +195,23 @@ const (
 	ReplySourceGitHubIssue = "github_issue"
 )
 
+// ReplyMode controls how a communication reply-wait Watcher handles outbound replies (#6961).
+const (
+	ReplyModeObserve = "observe"
+	ReplyModeDraft   = "draft"
+	ReplyModeSafe    = "safe"
+	ReplyModeFull    = "full"
+)
+
+// ValidReplyMode reports whether mode is empty (legacy default) or one of the 4 reply modes.
+func ValidReplyMode(mode string) bool {
+	switch mode {
+	case "", ReplyModeObserve, ReplyModeDraft, ReplyModeSafe, ReplyModeFull:
+		return true
+	}
+	return false
+}
+
 // ValidReplyWaitSource reports whether source is one of the supported reply-wait sources.
 func ValidReplyWaitSource(source string) bool {
 	switch source {
@@ -208,20 +225,54 @@ func ValidReplyWaitSource(source string) bool {
 // owner's chat sent or chose (#5723, #5798, #5809). Legacy saved SlackThread records normalize
 // into ReplyWait (source="slack") via NormalizeReplyWait / EffectiveReplyWait.
 type ReplyWait struct {
-	Source       string `json:"source"`
-	ChatKey      string `json:"chat_key,omitempty"`
-	SessionID    string `json:"session_id,omitempty"`
-	ConnectionID string `json:"connection_id,omitempty"`
-	TargetID     string `json:"target_id"`
-	ThreadID     string `json:"thread_id,omitempty"`
-	SentID       string `json:"sent_id,omitempty"`
-	SinceTS      string `json:"since_ts,omitempty"`
-	Link         string `json:"link,omitempty"`
-	Label        string `json:"label,omitempty"`
-	Preview      string `json:"preview,omitempty"`
-	ExpiresAt    int64  `json:"expires_at,omitempty"`
-	Ongoing      bool   `json:"ongoing,omitempty"`
-	AutoReply    bool   `json:"auto_reply,omitempty"`
+	Source           string `json:"source"`
+	ChatKey          string `json:"chat_key,omitempty"`
+	SessionID        string `json:"session_id,omitempty"`
+	ConnectionID     string `json:"connection_id,omitempty"`
+	TargetID         string `json:"target_id"`
+	ThreadID         string `json:"thread_id,omitempty"`
+	SentID           string `json:"sent_id,omitempty"`
+	SinceTS          string `json:"since_ts,omitempty"`
+	Link             string `json:"link,omitempty"`
+	Label            string `json:"label,omitempty"`
+	Preview          string `json:"preview,omitempty"`
+	ExpiresAt        int64  `json:"expires_at,omitempty"`
+	Ongoing          bool   `json:"ongoing,omitempty"`
+	AutoReply        bool   `json:"auto_reply,omitempty"`
+	ReplyMode        string `json:"reply_mode,omitempty"`
+	SkipBots         bool   `json:"skip_bots,omitempty"`
+	SkipSelf         bool   `json:"skip_self,omitempty"`
+	MentionsOnly     bool   `json:"mentions_only,omitempty"`
+	ReactionsAllowed *bool  `json:"reactions_allowed,omitempty"`
+	CustomRule       string `json:"custom_rule,omitempty"`
+}
+
+// EffectiveReplyMode resolves the active reply policy mode, keeping full backward
+// compatibility with legacy AutoReply booleans (false -> draft, true -> full).
+func (w *ReplyWait) EffectiveReplyMode() string {
+	if w == nil {
+		return ReplyModeDraft
+	}
+	if w.ReplyMode != "" {
+		return w.ReplyMode
+	}
+	if w.AutoReply {
+		return ReplyModeFull
+	}
+	return ReplyModeDraft
+}
+
+// EffectiveReactionsAllowed reports whether emoji reactions are allowed to send
+// automatically without approval for this watch (defaults to true in safe/full modes).
+func (w *ReplyWait) EffectiveReactionsAllowed() bool {
+	if w == nil {
+		return false
+	}
+	if w.ReactionsAllowed != nil {
+		return *w.ReactionsAllowed
+	}
+	mode := w.EffectiveReplyMode()
+	return mode == ReplyModeSafe || mode == ReplyModeFull
 }
 
 // EffectiveReplyWait returns ReplyWait, or converts a legacy SlackThread when present.
@@ -351,6 +402,12 @@ func (c Config) Validate() error {
 		}
 		if (!w.Ongoing && w.ExpiresAt <= 0) || (w.Ongoing && w.ExpiresAt != 0) || len(w.Link) > 2048 || len(w.Label) > 200 || len(w.Preview) > 300 {
 			return errors.New("set when to stop waiting for replies")
+		}
+		if !ValidReplyMode(w.ReplyMode) {
+			return errors.New("reply_mode must be observe, draft, safe or full")
+		}
+		if len([]rune(w.CustomRule)) > 400 || strings.ContainsRune(w.CustomRule, '\x00') {
+			return errors.New("custom_rule can be at most 400 characters")
 		}
 		if c.CheckMode != "" && c.CheckMode != "schedule" || c.EmailSource != "" || len(c.Secrets) != 0 || c.Script != "" || c.Once || c.Target.Kind != "agent" || c.Target.ChatID == "" || c.Target.ChatID == "new" {
 			return errors.New("a reply wait checks on a schedule and sends to one existing project chat")

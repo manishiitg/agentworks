@@ -18,6 +18,7 @@ export interface NeedsYouSchema {
   project_task: ProjectTask;
   project_task_chase: ProjectTaskChase;
   project_task_check: ProjectTaskCheck;
+  project_task_draft_target: ProjectTaskDraftTarget;
   project_task_event: ProjectTaskEvent;
   project_task_need_group: ProjectTaskNeedGroup;
   project_task_ref: ProjectTaskRef;
@@ -89,6 +90,7 @@ export interface ProjectTask {
   dismissed?: boolean;
   done?: boolean;
   draft?: string;
+  draft_target?: ProjectTaskDraftTarget;
   due?: string;
   from?: string;
   goal?: string;
@@ -122,6 +124,15 @@ export interface ProjectTaskCheck {
   by?: string;
   done?: boolean;
   text: string;
+}
+export interface ProjectTaskDraftTarget {
+  connection?: string;
+  draft_id: string;
+  label?: string;
+  source: string;
+  target_id: string;
+  thread_id?: string;
+  tool: string;
 }
 export interface ProjectFeedMove {
   at: number;

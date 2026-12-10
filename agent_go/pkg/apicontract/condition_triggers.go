@@ -29,6 +29,33 @@ func (ReplyWaitSource) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Title: "ReplyWaitSource", Type: "string", Enum: values}
 }
 
+// ReplyWaitMode controls how outbound communication replies are gated on a watch (#6961).
+type ReplyWaitMode string
+
+const (
+	ReplyWaitModeObserve ReplyWaitMode = "observe"
+	ReplyWaitModeDraft   ReplyWaitMode = "draft"
+	ReplyWaitModeSafe    ReplyWaitMode = "safe"
+	ReplyWaitModeFull    ReplyWaitMode = "full"
+)
+
+func AllReplyWaitModes() []ReplyWaitMode {
+	return []ReplyWaitMode{
+		ReplyWaitModeObserve,
+		ReplyWaitModeDraft,
+		ReplyWaitModeSafe,
+		ReplyWaitModeFull,
+	}
+}
+
+func (ReplyWaitMode) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllReplyWaitModes()))
+	for _, v := range AllReplyWaitModes() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{Title: "ReplyWaitMode", Type: "string", Enum: values}
+}
+
 // ConditionGitHubPRMode selects how a native GitHub PR Watcher monitors a pull request.
 type ConditionGitHubPRMode string
 
@@ -175,20 +202,84 @@ type ConditionGitHubPR struct {
 
 // ReplyWaitConfig configures a native reply-wait Watcher (Slack or GitHub issue).
 type ReplyWaitConfig struct {
-	Source       ReplyWaitSource `json:"source"`
-	ChatKey      string          `json:"chat_key,omitempty"`
-	SessionID    string          `json:"session_id,omitempty"`
-	ConnectionID string          `json:"connection_id,omitempty"`
-	TargetID     string          `json:"target_id"`
-	ThreadID     string          `json:"thread_id,omitempty"`
-	SentID       string          `json:"sent_id,omitempty"`
-	SinceTS      string          `json:"since_ts,omitempty"`
-	Link         string          `json:"link,omitempty"`
-	Label        string          `json:"label,omitempty"`
-	Preview      string          `json:"preview,omitempty"`
-	ExpiresAt    int64           `json:"expires_at,omitempty"`
-	Ongoing      bool            `json:"ongoing,omitempty"`
-	AutoReply    bool            `json:"auto_reply,omitempty"`
+	Source           ReplyWaitSource `json:"source"`
+	ChatKey          string          `json:"chat_key,omitempty"`
+	SessionID        string          `json:"session_id,omitempty"`
+	ConnectionID     string          `json:"connection_id,omitempty"`
+	TargetID         string          `json:"target_id"`
+	ThreadID         string          `json:"thread_id,omitempty"`
+	SentID           string          `json:"sent_id,omitempty"`
+	SinceTS          string          `json:"since_ts,omitempty"`
+	Link             string          `json:"link,omitempty"`
+	Label            string          `json:"label,omitempty"`
+	Preview          string          `json:"preview,omitempty"`
+	ExpiresAt        int64           `json:"expires_at,omitempty"`
+	Ongoing          bool            `json:"ongoing,omitempty"`
+	AutoReply        bool            `json:"auto_reply,omitempty"`
+	ReplyMode        ReplyWaitMode   `json:"reply_mode,omitempty"`
+	SkipBots         bool            `json:"skip_bots,omitempty"`
+	SkipSelf         bool            `json:"skip_self,omitempty"`
+	MentionsOnly     bool            `json:"mentions_only,omitempty"`
+	ReactionsAllowed *bool           `json:"reactions_allowed,omitempty"`
+	CustomRule       string          `json:"custom_rule,omitempty"`
+}
+
+// HeldReplyDraftStatus tracks the lifecycle of an outbound reply held by the send gate (#6961).
+type HeldReplyDraftStatus string
+
+const (
+	HeldReplyDraftStatusPending   HeldReplyDraftStatus = "pending"
+	HeldReplyDraftStatusSending   HeldReplyDraftStatus = "sending"
+	HeldReplyDraftStatusSent      HeldReplyDraftStatus = "sent"
+	HeldReplyDraftStatusDismissed HeldReplyDraftStatus = "dismissed"
+	HeldReplyDraftStatusFailed    HeldReplyDraftStatus = "failed"
+)
+
+func AllHeldReplyDraftStatuses() []HeldReplyDraftStatus {
+	return []HeldReplyDraftStatus{
+		HeldReplyDraftStatusPending,
+		HeldReplyDraftStatusSending,
+		HeldReplyDraftStatusSent,
+		HeldReplyDraftStatusDismissed,
+		HeldReplyDraftStatusFailed,
+	}
+}
+
+func (HeldReplyDraftStatus) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllHeldReplyDraftStatuses()))
+	for _, v := range AllHeldReplyDraftStatuses() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{Title: "HeldReplyDraftStatus", Type: "string", Enum: values}
+}
+
+// HeldReplyDraft represents one outbound communication call intercepted by the server
+// reply send gate (or drafted explicitly in Auto-safe mode) awaiting owner approval (#6961).
+type HeldReplyDraft struct {
+	ID           string               `json:"id"`
+	ProjectID    string               `json:"project_id"`
+	SessionID    string               `json:"session_id,omitempty"`
+	WatchID      string               `json:"watch_id,omitempty"`
+	Source       ReplyWaitSource      `json:"source"`
+	ConnectionID string               `json:"connection_id,omitempty"`
+	Server       string               `json:"server"`
+	Tool         string               `json:"tool"`
+	TargetID     string               `json:"target_id"`
+	ThreadID     string               `json:"thread_id,omitempty"`
+	Label        string               `json:"label,omitempty"`
+	Text         string               `json:"text"`
+	Arguments    map[string]any       `json:"arguments,omitempty"`
+	Reason       string               `json:"reason,omitempty"`
+	Status       HeldReplyDraftStatus `json:"status"`
+	Error        string               `json:"error,omitempty"`
+	TaskID       string               `json:"task_id,omitempty"`
+	CreatedAt    int64                `json:"created_at"`
+	SentAt       int64                `json:"sent_at,omitempty"`
+}
+
+// HeldReplyDraftListResponse is returned by action=list_drafts on /api/condition-triggers.
+type HeldReplyDraftListResponse struct {
+	Drafts []HeldReplyDraft `json:"drafts"`
 }
 
 // ConditionTarget describes where matching Watcher events are sent.
@@ -329,23 +420,27 @@ type ConditionTriggerCheckResponse struct {
 
 // ConditionTriggersSchema is the root schema container for condition-triggers.schema.json.
 type ConditionTriggersSchema struct {
-	ReplyWaitSource  ReplyWaitSource                `json:"reply_wait_source"`
-	GitHubPRMode     ConditionGitHubPRMode          `json:"github_pr_mode"`
-	CheckMode        ConditionCheckMode             `json:"check_mode"`
-	EmailSource      ConditionEmailSource           `json:"email_source"`
-	EventAuthMode    ConditionEventAuthMode         `json:"event_auth_mode"`
-	TargetKind       ConditionTargetKind            `json:"target_kind"`
-	GitHubPR         ConditionGitHubPR              `json:"github_pr"`
-	ReplyWait        ReplyWaitConfig                `json:"reply_wait"`
-	Target           ConditionTarget                `json:"target"`
-	Trigger          ConditionTrigger               `json:"trigger"`
-	Caller           WatcherCaller                  `json:"caller"`
-	Chat             ConditionTriggerChat           `json:"chat"`
-	ListResponse     ConditionTriggerListResponse   `json:"list_response"`
-	Event            ConditionEvent                 `json:"event"`
-	HistoryEvent     ConditionHistoryEvent          `json:"history_event"`
-	HistoryCheck     ConditionHistoryCheck          `json:"history_check"`
-	History          ConditionHistory               `json:"history"`
-	DeleteResponse   ConditionTriggerDeleteResponse `json:"delete_response"`
-	CheckResponse    ConditionTriggerCheckResponse  `json:"check_response"`
+	ReplyWaitSource      ReplyWaitSource                `json:"reply_wait_source"`
+	ReplyWaitMode        ReplyWaitMode                  `json:"reply_wait_mode"`
+	HeldReplyDraftStatus HeldReplyDraftStatus           `json:"held_reply_draft_status"`
+	GitHubPRMode         ConditionGitHubPRMode          `json:"github_pr_mode"`
+	CheckMode            ConditionCheckMode             `json:"check_mode"`
+	EmailSource          ConditionEmailSource           `json:"email_source"`
+	EventAuthMode        ConditionEventAuthMode         `json:"event_auth_mode"`
+	TargetKind           ConditionTargetKind            `json:"target_kind"`
+	GitHubPR             ConditionGitHubPR              `json:"github_pr"`
+	ReplyWait            ReplyWaitConfig                `json:"reply_wait"`
+	HeldReplyDraft       HeldReplyDraft                 `json:"held_reply_draft"`
+	HeldDraftList        HeldReplyDraftListResponse     `json:"held_draft_list"`
+	Target               ConditionTarget                `json:"target"`
+	Trigger              ConditionTrigger               `json:"trigger"`
+	Caller               WatcherCaller                  `json:"caller"`
+	Chat                 ConditionTriggerChat           `json:"chat"`
+	ListResponse         ConditionTriggerListResponse   `json:"list_response"`
+	Event                ConditionEvent                 `json:"event"`
+	HistoryEvent         ConditionHistoryEvent          `json:"history_event"`
+	HistoryCheck         ConditionHistoryCheck          `json:"history_check"`
+	History              ConditionHistory               `json:"history"`
+	DeleteResponse       ConditionTriggerDeleteResponse `json:"delete_response"`
+	CheckResponse        ConditionTriggerCheckResponse  `json:"check_response"`
 }

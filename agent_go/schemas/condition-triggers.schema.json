@@ -492,6 +492,106 @@
       ],
       "type": "object"
     },
+    "HeldReplyDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "arguments": {
+          "type": "object"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "sent_at": {
+          "type": "integer"
+        },
+        "server": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/ReplyWaitSource"
+        },
+        "status": {
+          "$ref": "#/$defs/HeldReplyDraftStatus"
+        },
+        "target_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "thread_id": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "watch_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "project_id",
+        "source",
+        "server",
+        "tool",
+        "target_id",
+        "text",
+        "status",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "HeldReplyDraftListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "drafts": {
+          "items": {
+            "$ref": "#/$defs/HeldReplyDraft"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "drafts"
+      ],
+      "type": "object"
+    },
+    "HeldReplyDraftStatus": {
+      "enum": [
+        "pending",
+        "sending",
+        "sent",
+        "dismissed",
+        "failed"
+      ],
+      "title": "HeldReplyDraftStatus",
+      "type": "string"
+    },
     "ReplyWaitConfig": {
       "additionalProperties": false,
       "properties": {
@@ -504,6 +604,9 @@
         "connection_id": {
           "type": "string"
         },
+        "custom_rule": {
+          "type": "string"
+        },
         "expires_at": {
           "type": "integer"
         },
@@ -513,11 +616,20 @@
         "link": {
           "type": "string"
         },
+        "mentions_only": {
+          "type": "boolean"
+        },
         "ongoing": {
           "type": "boolean"
         },
         "preview": {
           "type": "string"
+        },
+        "reactions_allowed": {
+          "type": "boolean"
+        },
+        "reply_mode": {
+          "$ref": "#/$defs/ReplyWaitMode"
         },
         "sent_id": {
           "type": "string"
@@ -527,6 +639,12 @@
         },
         "since_ts": {
           "type": "string"
+        },
+        "skip_bots": {
+          "type": "boolean"
+        },
+        "skip_self": {
+          "type": "boolean"
         },
         "source": {
           "$ref": "#/$defs/ReplyWaitSource"
@@ -543,6 +661,16 @@
         "target_id"
       ],
       "type": "object"
+    },
+    "ReplyWaitMode": {
+      "enum": [
+        "observe",
+        "draft",
+        "safe",
+        "full"
+      ],
+      "title": "ReplyWaitMode",
+      "type": "string"
     },
     "ReplyWaitSource": {
       "enum": [
@@ -626,6 +754,15 @@
     "github_pr_mode": {
       "$ref": "#/$defs/ConditionGitHubPRMode"
     },
+    "held_draft_list": {
+      "$ref": "#/$defs/HeldReplyDraftListResponse"
+    },
+    "held_reply_draft": {
+      "$ref": "#/$defs/HeldReplyDraft"
+    },
+    "held_reply_draft_status": {
+      "$ref": "#/$defs/HeldReplyDraftStatus"
+    },
     "history": {
       "$ref": "#/$defs/ConditionHistory"
     },
@@ -640,6 +777,9 @@
     },
     "reply_wait": {
       "$ref": "#/$defs/ReplyWaitConfig"
+    },
+    "reply_wait_mode": {
+      "$ref": "#/$defs/ReplyWaitMode"
     },
     "reply_wait_source": {
       "$ref": "#/$defs/ReplyWaitSource"
@@ -656,6 +796,8 @@
   },
   "required": [
     "reply_wait_source",
+    "reply_wait_mode",
+    "held_reply_draft_status",
     "github_pr_mode",
     "check_mode",
     "email_source",
@@ -663,6 +805,8 @@
     "target_kind",
     "github_pr",
     "reply_wait",
+    "held_reply_draft",
+    "held_draft_list",
     "target",
     "trigger",
     "caller",

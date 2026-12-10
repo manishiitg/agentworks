@@ -24,7 +24,12 @@ var conditionConfigMu sync.Mutex
 
 func conditionToolSchema() map[string]interface{} {
 	return map[string]interface{}{"type": "object", "required": []string{"action"}, "properties": map[string]interface{}{
-		"action":            map[string]interface{}{"type": "string", "enum": []interface{}{"list", "create", "update", "delete", "history", "read_script", "check", "items", "item_update", "tasks", "task_add", "task_update", "task_sorted", "task_settings"}},
+		"action":            map[string]interface{}{"type": "string", "enum": []interface{}{"list", "create", "update", "delete", "history", "read_script", "check", "items", "item_update", "tasks", "task_add", "task_update", "task_sorted", "task_settings", "list_drafts", "create_draft"}},
+		"draft_id":          map[string]interface{}{"type": "string", "description": "Held reply draft id."},
+		"reply_channel":     map[string]interface{}{"type": "string", "description": "create_draft: target Slack channel/DM id or GitHub owner/repo#number."},
+		"reply_thread":      map[string]interface{}{"type": "string", "description": "create_draft: optional Slack thread_ts."},
+		"reply_text":        map[string]interface{}{"type": "string", "maxLength": 4000, "description": "create_draft: proposed outbound reply text to hold for 1-click Send/Edit/Skip approval."},
+		"reply_reason":      map[string]interface{}{"type": "string", "maxLength": 200, "description": "create_draft: short reason why the person should review before sending (e.g. release timing, sensitive detail)."},
 		"task_id":           map[string]interface{}{"type": "string", "description": "task_update/task_sorted: the Task's id from tasks."},
 		"title":             map[string]interface{}{"type": "string", "maxLength": 200, "description": "task_add/task_update: a short title saying what needs doing."},
 		"assignee":          map[string]interface{}{"type": "string", "maxLength": 60, "description": "task_add/task_update: who has the task: an agent's name, or \"you\" for work only the project owner can do (it shows under Needs you with Done and Dismiss; never nudge or reassign it); \"\" = not handed out. Linking a task sets it to that agent."},
@@ -153,7 +158,13 @@ func conditionReplyWaitContract(w *conditiontrigger.ReplyWait) *apicontract.Repl
 		Preview:      w.Preview,
 		ExpiresAt:    w.ExpiresAt,
 		Ongoing:      w.Ongoing,
-		AutoReply:    w.AutoReply,
+		AutoReply:        w.AutoReply,
+		ReplyMode:        apicontract.ReplyWaitMode(w.ReplyMode),
+		SkipBots:         w.SkipBots,
+		SkipSelf:         w.SkipSelf,
+		MentionsOnly:     w.MentionsOnly,
+		ReactionsAllowed: w.ReactionsAllowed,
+		CustomRule:       w.CustomRule,
 	}
 }
 
@@ -250,6 +261,9 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 	ctx = withAutomationActor(ctx, actor) // the Watcher's record names the person, though it is saved as the Crew owner
 	if action, _ := args["action"].(string); strings.HasPrefix(action, "task") {
 		return c.projectTasksAction(ctx, actor, profile, project, action, args)
+	}
+	if action, _ := args["action"].(string); action == "list_drafts" || action == "create_draft" || action == "approve_draft" || action == "dismiss_draft" {
+		return c.replyDraftsAction(ctx, actor, profile, project, action, args)
 	}
 	if action, _ := args["action"].(string); action == "items" || action == "item_update" {
 		// Project activity is the caller's own, even in a shared Crew (#3625), like its panel rows.
@@ -748,7 +762,7 @@ func (s *ProjectActionDispatcher) conditionHTTP(w http.ResponseWriter, r *http.R
 		http.Error(w, "sign in first", 401)
 		return
 	}
-	ctx := internalBotRequestContext(r.Context(), claims.UserID)
+	ctx := withReplyDraftDirectHTTP(internalBotRequestContext(r.Context(), claims.UserID))
 	if session := r.Header.Get("X-Session-ID"); session != "" {
 		ctx = context.WithValue(ctx, common.ChatSessionIDKey, session)
 	}

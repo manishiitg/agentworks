@@ -158,6 +158,62 @@ it('SlackWatchComposerChip detects pasted Slack link client-side and starts watc
   expect(onStarted).toHaveBeenCalledWith('https://example.slack.com/archives/C0CHAN0001/p1796284443679519', 'Slack thread')
 })
 
+it('ActiveSlackWatchList groups threads per channel, promotes to whole channel, and updates reply rules (#6961)', async () => {
+  const onChanged = vi.fn()
+  const nowSec = Math.floor(Date.now() / 1000)
+  const active: ConditionTrigger[] = [
+    {
+      id: 'cond-t1', name: 'Slack replies: #dev-qa', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-1',
+      target: { kind: 'agent', chat_id: 'abc' },
+      reply_wait: { source: 'slack', session_id: 'chat-1', connection_id: 'slack_c1', target_id: 'C0DEVQA01', thread_id: '1796284443.000001', label: '#dev-qa', preview: 'Build 101 ready', expires_at: nowSec + 3600 },
+    },
+    {
+      id: 'cond-t2', name: 'Slack replies: #dev-qa', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-2',
+      target: { kind: 'agent', chat_id: 'abc' },
+      reply_wait: { source: 'slack', session_id: 'chat-1', connection_id: 'slack_c1', target_id: 'C0DEVQA01', thread_id: '1796284443.000002', label: '#dev-qa', preview: 'Build 102 ready', expires_at: nowSec + 3600 },
+    },
+  ]
+  host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => {
+    root.render(
+      <ActiveSlackWatchList
+        projectId="project-1"
+        sessionId="chat-1"
+        activeWaits={active}
+        onChanged={onChanged}
+      />,
+    )
+  })
+  // Collapsed into 1 channel card for #dev-qa instead of 2 cards
+  expect(host.querySelectorAll('[data-testid="slack-active-watch-card"]')).toHaveLength(1)
+  expect(host.textContent).toContain('#dev-qa')
+  expect(host.textContent).toContain('2 threads')
+  expect(host.querySelector('[data-testid="slack-watch-mode-badge"]')?.textContent).toBe('Draft & ask')
+
+  // Open Rules drawer and switch to Auto (safe)
+  const rulesBtn = host.querySelector('[data-testid="slack-watch-rules-toggle"]') as HTMLButtonElement
+  await act(async () => rulesBtn.click())
+  const safeBtn = host.querySelector('[data-testid="slack-watch-mode-safe"]') as HTMLButtonElement
+  await act(async () => safeBtn.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-t1', { reply_wait: expect.objectContaining({ reply_mode: 'safe', auto_reply: true }) }, 'rev-1', 'work')
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-t2', { reply_wait: expect.objectContaining({ reply_mode: 'safe', auto_reply: true }) }, 'rev-2', 'work')
+
+  // Promote 2 threads to 1 whole-channel ongoing watch
+  api.manage.mockClear()
+  api.watchSlack.mockClear()
+  const promoteBtn = host.querySelector('[data-testid="slack-watch-promote-channel"]') as HTMLButtonElement
+  await act(async () => promoteBtn.click())
+  expect(api.watchSlack).toHaveBeenCalledWith('project-1', expect.objectContaining({
+    sessionId: 'chat-1',
+    ongoing: true,
+    target: expect.objectContaining({ channel_id: 'C0DEVQA01', label: '#dev-qa' }),
+  }))
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-t1', { enabled: false }, 'rev-1', 'work')
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-t2', { enabled: false }, 'rev-2', 'work')
+})
+
 it('ReplySlackReadOffers starts a 1-click watch for a Slack thread read during the turn', async () => {
   const onStarted = vi.fn()
   host = document.createElement('div')
