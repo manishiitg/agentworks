@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import axios from 'axios'
 import { Eye, FileText, GitPullRequest, Loader2, MessageSquare, NotebookText, Ticket, X } from 'lucide-react'
+import { useShallow } from 'zustand/react/shallow'
 import { conditionTriggersApi } from '../../api/conditionTriggers'
 import { useChatStore } from '../../stores/useChatStore'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
@@ -15,7 +16,7 @@ import {
 const THREE_HOURS_SECONDS = 3 * 60 * 60
 
 function useChatMeta(sessionId: string): { projectId: string; tabId: string } {
-  return useChatStore(state => {
+  return useChatStore(useShallow(state => {
     if (!sessionId) return { projectId: '', tabId: '' }
     for (const [key, item] of Object.entries(state.chatTabs)) {
       if (item.sessionId === sessionId) {
@@ -26,7 +27,7 @@ function useChatMeta(sessionId: string): { projectId: string; tabId: string } {
       }
     }
     return { projectId: '', tabId: '' }
-  })
+  }))
 }
 
 function linkIcon(kind: WatchableLinkKind) {
