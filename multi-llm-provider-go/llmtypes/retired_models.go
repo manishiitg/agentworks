@@ -10,6 +10,10 @@ var retiredModelAliases = map[string]map[string]string{
 	"muse-cli": {
 		"muse-ember-1.0": "muse-ember-1.1", // owner, 2026-12-10: offer only Ember 1.1
 	},
+	"pi-cli": {
+		// Pi's DeepSeek catalog dropped the V4 Flash alias for V4.1 Flash (#6808).
+		"deepseek/deepseek-v4-flash": "deepseek/deepseek-flash",
+	},
 }
 
 // ResolveRetiredModelID returns the replacement model ID if modelID is retired
