@@ -67,6 +67,9 @@ export interface DirectoryAgentRow {
   provider?: string
   network?: string
   connection_id?: string
+  created_at?: string
+  last_online_at?: string
+  last_seen_at?: string
   online?: boolean
   hidden?: boolean
   yours?: boolean
@@ -168,33 +171,95 @@ function directoryRowPriority(row: DirectoryAgentRow): number {
   return score
 }
 
-/** Collapse duplicate projections of the same registered agent_id (e.g. local + remote mirror), keeping the strongest row. */
+function rowRecencyMs(row: DirectoryAgentRow): number {
+  let latest = 0
+  for (const raw of [row.last_seen_at, row.last_online_at, row.created_at]) {
+    if (!raw) continue
+    const ts = Date.parse(raw)
+    if (Number.isFinite(ts) && ts > latest) latest = ts
+  }
+  return latest
+}
+
+function isUnnamedAutoCliRow(row: DirectoryAgentRow): boolean {
+  const rowKind = (row.kind || '').trim()
+  if (rowKind === 'team_agent' || rowKind === 'crew' || rowKind === 'goal' || rowKind === 'crew_agent') return false
+  if ((row.crew_id || '').trim()) return false
+  if ((row.purpose || row.description || '').trim()) return false
+  const rawName = (row.name || row.label || row.agent_name || '').trim()
+  if (!rawName) return false
+  return TRAILING_HEX_ID_RE.test(rawName) || TRAILING_UUID_RE.test(rawName)
+}
+
+function isBetterAutoCliRow(candidate: DirectoryAgentRow, current: DirectoryAgentRow): boolean {
+  const candOnline = candidate.online === true
+  const currOnline = current.online === true
+  if (candOnline !== currOnline) return candOnline
+  const candRecency = rowRecencyMs(candidate)
+  const currRecency = rowRecencyMs(current)
+  if (candRecency !== currRecency) return candRecency > currRecency
+  const candLocal = !isRemoteDirectoryRow(candidate)
+  const currLocal = !isRemoteDirectoryRow(current)
+  if (candLocal !== currLocal) return candLocal
+  return false
+}
+
+/**
+ * Collapse duplicate projections of the same registered agent_id (e.g. local + remote mirror),
+ * and collapse unnamed auto-attached CLI sessions (e.g. multiple `claude-<folder>-<hex>` sessions
+ * on the same host with no custom name or purpose) down to the single latest session.
+ */
 function dedupeDirectoryRows(rows: DirectoryAgentRow[]): DirectoryAgentRow[] {
   const bestByAgentId = new Map<string, { index: number; score: number }>()
-  const out: Array<DirectoryAgentRow | null> = []
+  const byAgentId: Array<DirectoryAgentRow | null> = []
 
   for (const row of rows) {
     const rowKind = (row.kind || '').trim()
     if (rowKind === 'crew' || rowKind === 'goal' || rowKind === 'crew_agent') {
-      out.push(row)
+      byAgentId.push(row)
       continue
     }
     const agentId = (row.agent_id || '').trim().toLowerCase()
     if (!agentId) {
-      out.push(row)
+      byAgentId.push(row)
       continue
     }
     const score = directoryRowPriority(row)
     const existing = bestByAgentId.get(agentId)
     if (!existing) {
-      const idx = out.length
-      out.push(row)
+      const idx = byAgentId.length
+      byAgentId.push(row)
       bestByAgentId.set(agentId, { index: idx, score })
     } else if (score > existing.score) {
+      byAgentId[existing.index] = null
+      const idx = byAgentId.length
+      byAgentId.push(row)
+      bestByAgentId.set(agentId, { index: idx, score })
+    }
+  }
+
+  const bestByAutoCli = new Map<string, { index: number; row: DirectoryAgentRow }>()
+  const out: Array<DirectoryAgentRow | null> = []
+  for (const row of byAgentId) {
+    if (!row) continue
+    if (!isUnnamedAutoCliRow(row)) {
+      out.push(row)
+      continue
+    }
+    const providerKey = (formatProviderLabel(row.provider) || row.provider || '').trim().toLowerCase()
+    const baseLabel = cleanAgentDisplayLabel(row, formatProviderLabel(row.provider)).toLowerCase()
+    const networkKey = (cleanNetworkLabel(row.network) || '').toLowerCase()
+    const cliKey = `${providerKey}\0${baseLabel}\0${networkKey}`
+    const existing = bestByAutoCli.get(cliKey)
+    if (!existing) {
+      const idx = out.length
+      out.push(row)
+      bestByAutoCli.set(cliKey, { index: idx, row })
+    } else if (isBetterAutoCliRow(row, existing.row)) {
       out[existing.index] = null
       const idx = out.length
       out.push(row)
-      bestByAgentId.set(agentId, { index: idx, score })
+      bestByAutoCli.set(cliKey, { index: idx, row })
     }
   }
   return out.filter((row): row is DirectoryAgentRow => row !== null)
@@ -1162,8 +1227,10 @@ export function CrewReferencePicker({
 
     for (let orderIndex = 0; orderIndex < SECTION_ORDER.length; orderIndex++) {
       const section = SECTION_ORDER[orderIndex]
-      // Keep the empty `#` list compact: other projects' agents are reachable via `Projects -> agents ›`
-      // or by typing any search query (which searches across all projects and agents).
+      // Keep the empty `#` list compact:
+      // - Standalone Connected CLIs are hidden at rest and appear as soon as you type.
+      // - Other projects' agents are reachable via `Projects -> agents ›` or by typing.
+      if (!query && section.key === 'cli') continue
       if (!query && section.key === 'linked' && allProjects.length > 0) continue
       const candidates =
         section.key === 'projects'
