@@ -68,6 +68,62 @@ func (api *StreamingAPI) handleCrewTeamHistory(w http.ResponseWriter, r *http.Re
 		externalError(w, 403, "team_folder_forbidden", e.Error())
 		return
 	}
+	// Read-only clashes and events queries use targeted SQLite reads without
+	// taking the exclusive workspace lock or decoding full versions/chunks (#6920).
+	if r.Method == http.MethodGet && (op == "clashes" || op == "events") {
+		team, _ := readCrewTeam(project)
+		allowedFor := func(onPurpose map[string]bool) func(string) bool {
+			return func(p string) bool {
+				if !crewTeamAllowed(p, onPurpose) || !team.Folder.holds(p) {
+					return false
+				}
+				return claims.AccessToken == nil || claims.AccessToken.FileGuard == nil || claims.AccessToken.FileGuard.Allows(p, false)
+			}
+		}
+		if op == "events" {
+			s, e := readCrewTeamLedgerEvents(project)
+			if e != nil {
+				externalError(w, 409, "team_history_unavailable", e.Error())
+				return
+			}
+			allowed := allowedFor(s.onPurpose())
+			out := make([]crewTeamEvent, 0, len(s.Events))
+			for _, event := range s.Events {
+				if allowed(event.Path) {
+					event.Source = "team_folder"
+					event.Author = shareOwnerLabel(event.Actor)
+					event.File = nil
+					event.Chunks = nil
+					out = append(out, event)
+				}
+			}
+			externalJSON(w, map[string]any{"events": out, "revision": s.Revision})
+			return
+		}
+		withText := r.URL.Query().Get("with_text") != ""
+		s, e := readCrewTeamLedgerOpenClashes(project, withText)
+		if e != nil {
+			externalError(w, 409, "team_history_unavailable", e.Error())
+			return
+		}
+		out := []crewTeamClashView{}
+		if len(s.Clashes) > 0 {
+			allowed := allowedFor(s.onPurpose())
+			store, _ := crewTeamChunkStore(project)
+			for i := len(s.Clashes) - 1; i >= 0; i-- {
+				c := s.Clashes[i]
+				if !c.Resolved && allowed(c.Path) {
+					view := crewTeamClashViewOf(store, s, c, withText && store != "")
+					view.Source = "team_folder"
+					view.WinningAuthor = shareOwnerLabel(c.WinningAuthor)
+					view.LosingAuthor = shareOwnerLabel(c.LosingAuthor)
+					out = append(out, view)
+				}
+			}
+		}
+		externalJSON(w, map[string]any{"clashes": out, "revision": s.Revision})
+		return
+	}
 	dir, _ := crewTeamContentDir(project)
 	lockDir, _ := crewTeamDir(project)
 	unlock, e := wf.LockWorkspace(r.Context(), lockDir)

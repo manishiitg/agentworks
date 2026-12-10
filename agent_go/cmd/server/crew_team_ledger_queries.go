@@ -189,3 +189,235 @@ func readCrewTeamLedgerChanges(project string, since uint64, limit int) (crewTea
 	}
 	return state, paths, through, tx.Commit()
 }
+
+// readCrewTeamLedgerOpenClashes reads only folders.revision and unresolved
+// clashes (plus on_purpose and targeted per-clash event/version rows ONLY when
+// open clashes exist), avoiding full versions/events/receipts loading on every
+// /clashes poll (#6920).
+func readCrewTeamLedgerOpenClashes(project string, withText bool) (crewTeamFileState, error) {
+	started := time.Now()
+	state := crewTeamFileState{
+		Versions:  map[string]crewTeamVersion{},
+		OnPurpose: map[string]string{},
+	}
+	l, err := openCrewTeamLedgerReadOnly(project, false)
+	if err != nil {
+		return state, err
+	}
+	defer l.db.Close()
+	tx, err := l.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return state, err
+	}
+	defer tx.Rollback()
+	if err = tx.QueryRow(`SELECT revision,history_floor FROM folders WHERE folder=?`, l.folder).Scan(&state.Revision, &state.HistoryFloor); err != nil && err != sql.ErrNoRows {
+		return state, err
+	}
+	rows, err := tx.Query(`SELECT source,path,winning_revision,losing_revision,winning_author,losing_author,resolved,merged,hunks FROM clashes WHERE folder=? AND resolved=0 ORDER BY ordinal ASC`, l.folder)
+	if err != nil {
+		return state, err
+	}
+	for rows.Next() {
+		var c crewTeamClash
+		if err = rows.Scan(&c.Source, &c.Path, &c.WinningRevision, &c.LosingRevision, &c.WinningAuthor, &c.LosingAuthor, &c.Resolved, &c.Merged, &c.Hunks); err != nil {
+			rows.Close()
+			return state, err
+		}
+		state.Clashes = append(state.Clashes, c)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return state, err
+	}
+	if len(state.Clashes) == 0 {
+		if err = tx.Commit(); err != nil {
+			return state, err
+		}
+		logAtMostEvery("crew_team_ledger_history|clashes|"+project, logOnChangeRepeat, "[CREW_TEAM_LEDGER] project=%s event=history_read op=clashes clashes=0 versions=0 events=0 ms=%d", project, time.Since(started).Milliseconds())
+		return state, nil
+	}
+
+	rows, err = tx.Query(`SELECT path,actor FROM on_purpose WHERE folder=?`, l.folder)
+	if err != nil {
+		return state, err
+	}
+	for rows.Next() {
+		var path, actor string
+		if err = rows.Scan(&path, &actor); err != nil {
+			rows.Close()
+			return state, err
+		}
+		state.OnPurpose[path] = actor
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return state, err
+	}
+
+	type winKey struct {
+		path string
+		rev  uint64
+	}
+	winLoaded := map[winKey]bool{}
+	loseLoaded := map[winKey]bool{}
+	var versionStmt *sql.Stmt
+	if withText {
+		versionStmt, err = tx.Prepare(`SELECT hash,size,executable,chunks,revision,author,modified_at FROM versions WHERE folder=? AND path=?`)
+		if err != nil {
+			return state, err
+		}
+		defer versionStmt.Close()
+	}
+	winEventStmt, err := tx.Prepare(`SELECT kind,at FROM events WHERE folder=? AND path=? AND revision=? ORDER BY ordinal ASC`)
+	if err != nil {
+		return state, err
+	}
+	defer winEventStmt.Close()
+	var loseEventStmt *sql.Stmt
+	if withText {
+		loseEventStmt, err = tx.Prepare(`SELECT kind,revision,hash,size,executable,chunks FROM events WHERE folder=? AND path=? AND revision<=? ORDER BY revision DESC, ordinal DESC LIMIT 1`)
+		if err != nil {
+			return state, err
+		}
+		defer loseEventStmt.Close()
+	}
+
+	for _, c := range state.Clashes {
+		if withText {
+			if _, ok := state.Versions[c.Path]; !ok {
+				var v crewTeamVersion
+				var hash sql.NullString
+				var size int64
+				var executable bool
+				var chunks string
+				err = versionStmt.QueryRow(l.folder, c.Path).Scan(&hash, &size, &executable, &chunks, &v.Revision, &v.Author, &v.ModifiedAt)
+				if err != nil && err != sql.ErrNoRows {
+					return state, err
+				}
+				if err == nil {
+					v.File = teamLedgerFile(hash, size, executable)
+					if err = json.Unmarshal([]byte(chunks), &v.Chunks); err != nil {
+						return state, err
+					}
+					state.Versions[c.Path] = v
+				}
+			}
+			lk := winKey{path: c.Path, rev: c.LosingRevision}
+			if !loseLoaded[lk] {
+				loseLoaded[lk] = true
+				var e crewTeamEvent
+				var hash sql.NullString
+				var size int64
+				var executable bool
+				var chunks string
+				err = loseEventStmt.QueryRow(l.folder, c.Path, c.LosingRevision).Scan(&e.Kind, &e.Revision, &hash, &size, &executable, &chunks)
+				if err != nil && err != sql.ErrNoRows {
+					return state, err
+				}
+				if err == nil {
+					e.Path = c.Path
+					e.File = teamLedgerFile(hash, size, executable)
+					if err = json.Unmarshal([]byte(chunks), &e.Chunks); err != nil {
+						return state, err
+					}
+					state.Events = append(state.Events, e)
+				}
+			}
+		}
+		wk := winKey{path: c.Path, rev: c.WinningRevision}
+		if !winLoaded[wk] {
+			winLoaded[wk] = true
+			erows, qerr := winEventStmt.Query(l.folder, c.Path, c.WinningRevision)
+			if qerr != nil {
+				return state, qerr
+			}
+			for erows.Next() {
+				var kind, at string
+				if qerr = erows.Scan(&kind, &at); qerr != nil {
+					erows.Close()
+					return state, qerr
+				}
+				state.Events = append(state.Events, crewTeamEvent{
+					Path:     c.Path,
+					Kind:     kind,
+					Revision: c.WinningRevision,
+					At:       at,
+				})
+			}
+			qerr = erows.Err()
+			erows.Close()
+			if qerr != nil {
+				return state, qerr
+			}
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return state, err
+	}
+	logAtMostEvery("crew_team_ledger_history|clashes|"+project, logOnChangeRepeat, "[CREW_TEAM_LEDGER] project=%s event=history_read op=clashes clashes=%d versions=%d events=%d ms=%d", project, len(state.Clashes), len(state.Versions), len(state.Events), time.Since(started).Milliseconds())
+	return state, nil
+}
+
+// readCrewTeamLedgerEvents reads only folders.revision, on_purpose, and event
+// metadata (no versions, clashes, receipts, or per-event chunk JSON), cutting
+// memory allocations and payload bloat on GET /api/crew-teams/{project}/events (#6920).
+func readCrewTeamLedgerEvents(project string) (crewTeamFileState, error) {
+	started := time.Now()
+	state := crewTeamFileState{
+		OnPurpose: map[string]string{},
+	}
+	l, err := openCrewTeamLedgerReadOnly(project, false)
+	if err != nil {
+		return state, err
+	}
+	defer l.db.Close()
+	tx, err := l.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return state, err
+	}
+	defer tx.Rollback()
+	if err = tx.QueryRow(`SELECT revision,history_floor FROM folders WHERE folder=?`, l.folder).Scan(&state.Revision, &state.HistoryFloor); err != nil && err != sql.ErrNoRows {
+		return state, err
+	}
+	rows, err := tx.Query(`SELECT path,actor FROM on_purpose WHERE folder=?`, l.folder)
+	if err != nil {
+		return state, err
+	}
+	for rows.Next() {
+		var path, actor string
+		if err = rows.Scan(&path, &actor); err != nil {
+			rows.Close()
+			return state, err
+		}
+		state.OnPurpose[path] = actor
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return state, err
+	}
+	rows, err = tx.Query(`SELECT source,path,kind,revision,actor,author,at FROM events WHERE folder=? ORDER BY ordinal DESC`, l.folder)
+	if err != nil {
+		return state, err
+	}
+	for rows.Next() {
+		var e crewTeamEvent
+		if err = rows.Scan(&e.Source, &e.Path, &e.Kind, &e.Revision, &e.Actor, &e.Author, &e.At); err != nil {
+			rows.Close()
+			return state, err
+		}
+		state.Events = append(state.Events, e)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return state, err
+	}
+	if err = tx.Commit(); err != nil {
+		return state, err
+	}
+	logAtMostEvery("crew_team_ledger_history|events|"+project, logOnChangeRepeat, "[CREW_TEAM_LEDGER] project=%s event=history_read op=events events=%d ms=%d", project, len(state.Events), time.Since(started).Milliseconds())
+	return state, nil
+}
