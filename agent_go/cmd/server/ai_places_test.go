@@ -113,11 +113,24 @@ func TestReadPiAuthExpiryFromHome(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// With a refresh token present, short-lived access-token `expires` must not mark the sign-in expired.
+	past := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
+	rawRefresh, _ := json.Marshal(map[string]any{
+		"google-ai-ultra": map[string]any{"refresh": "ref-token-present", "expires": past.UnixMilli()},
+	})
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), rawRefresh, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readPiAuthExpiryFromHome(home); got != nil {
+		t.Fatalf("refreshable Pi login returned expiry %v, want nil", got)
+	}
+
+	// Without a refresh token, `expires` is honored.
 	want := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
-	raw, _ := json.Marshal(map[string]any{
+	rawNoRefresh, _ := json.Marshal(map[string]any{
 		"google-ai-ultra": map[string]any{"expires": want.UnixMilli()},
 	})
-	if err := os.WriteFile(filepath.Join(dir, "auth.json"), raw, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), rawNoRefresh, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	got := readPiAuthExpiryFromHome(home)
