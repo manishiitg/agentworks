@@ -643,6 +643,192 @@ func workspaceGitStatusForWorkspace(ctx context.Context, r *http.Request, worksp
 	return workspaceGitStatusResult{Repos: repos, More: more}, http.StatusOK, nil
 }
 
+// workspaceGitDiscoverCheckouts lists lightweight checkout stubs (Root + Worktree)
+// under workspace without invoking git status subprocesses (#6836).
+func workspaceGitDiscoverCheckouts(r *http.Request, workspace string) (realBase string, stubs []workspaceGitRepo, dirsByRoot map[string]string, unavailable bool, more bool, status int, err error) {
+	base, ok := workspaceGitPhysicalPath(r, workspace)
+	if !ok {
+		return "", nil, nil, false, false, http.StatusBadRequest, errors.New("invalid workspace_path")
+	}
+	realBase, ok = workspaceGitConfined(base, base)
+	if !ok {
+		return "", []workspaceGitRepo{}, map[string]string{}, false, false, http.StatusOK, nil
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		return realBase, []workspaceGitRepo{}, map[string]string{}, true, false, http.StatusOK, nil
+	}
+	watch := workspaceGitWatchFor(realBase)
+	var dirs []string
+	if watch != nil {
+		dirs, more = watch.findRepos()
+	} else {
+		dirs, more = workspaceGitFindRepos(realBase)
+	}
+	stubs = make([]workspaceGitRepo, 0, len(dirs))
+	dirsByRoot = make(map[string]string, len(dirs))
+	for _, dir := range dirs {
+		real, ok := workspaceGitConfined(realBase, dir)
+		if !ok {
+			continue
+		}
+		rel, _ := filepath.Rel(realBase, real)
+		if rel == "." {
+			rel = ""
+		}
+		root := filepath.ToSlash(rel)
+		dirsByRoot[root] = real
+		if watch != nil {
+			if cached, ok := watch.cached(real); ok {
+				stubs = append(stubs, workspaceGitRepo{
+					Root:       root,
+					Repository: cached.Repository,
+					Worktree:   cached.Worktree,
+				})
+				continue
+			}
+		}
+		stub := workspaceGitRepo{Root: root}
+		if gitDir, common, ok := safegit.CheckoutInside(realBase, real); ok {
+			stub.Worktree = filepath.Clean(gitDir) != filepath.Clean(common)
+			stub.Repository = workspaceGitRepositoryName(common)
+		}
+		stubs = append(stubs, stub)
+	}
+	return realBase, stubs, dirsByRoot, false, more, http.StatusOK, nil
+}
+
+// workspaceGitStatusForRoots runs git status only for the checkout roots in
+// wantRoots, reusing the [WORKSPACE_GIT] watcher's clean cache for untouched
+// repos and filtering nested checkout folders against allStubs (#6836).
+func workspaceGitStatusForRoots(ctx context.Context, realBase string, allStubs []workspaceGitRepo, dirsByRoot map[string]string, wantRoots map[string]bool) ([]workspaceGitRepo, int64, int64, error) {
+	if len(wantRoots) == 0 || realBase == "" {
+		return []workspaceGitRepo{}, 0, 0, nil
+	}
+	started := time.Now()
+	gitCtx, cancel := context.WithTimeout(context.WithValue(ctx, workspaceGitRootKey{}, realBase), workspaceGitTimeout)
+	defer cancel()
+	watch := workspaceGitWatchFor(realBase)
+
+	targetRoots := make([]string, 0, len(wantRoots))
+	for root := range wantRoots {
+		if _, ok := dirsByRoot[root]; ok {
+			targetRoots = append(targetRoots, root)
+		}
+	}
+	sort.Strings(targetRoots)
+	if len(targetRoots) == 0 {
+		return []workspaceGitRepo{}, 0, 0, nil
+	}
+
+	soft := gitCtx
+	if deadline, ok := gitCtx.Deadline(); ok {
+		var softCancel context.CancelFunc
+		soft, softCancel = context.WithDeadline(gitCtx, deadline.Add(-time.Second))
+		defer softCancel()
+	}
+
+	var readCount, reusedCount atomic.Int64
+	type result struct {
+		repo workspaceGitRepo
+		ok   bool
+	}
+	results := make([]result, len(targetRoots))
+	jobs := make(chan struct{}, 8)
+	var wg sync.WaitGroup
+	for i, root := range targetRoots {
+		real := dirsByRoot[root]
+		select {
+		case jobs <- struct{}{}:
+		case <-soft.Done():
+			continue
+		}
+		wg.Add(1)
+		go func(i int, root, real string) {
+			defer wg.Done()
+			defer func() { <-jobs }()
+			if watch != nil {
+				if repo, ok := watch.cached(real); ok {
+					reusedCount.Add(1)
+					repo.FetchedAt = workspaceGitFetchedAt(repo.common)
+					results[i] = result{repo: repo, ok: true}
+					return
+				}
+			}
+			var token uint64
+			if watch != nil {
+				token = watch.begin(real)
+			}
+			readCount.Add(1)
+			repo, err := workspaceGitStatus(soft, real)
+			if err != nil {
+				return
+			}
+			repo.Root = root
+			gitDir, common, ok := safegit.CheckoutInside(realBase, real)
+			if ok {
+				repo.Worktree = filepath.Clean(gitDir) != filepath.Clean(common)
+				repo.Repository = workspaceGitRepositoryName(common)
+				repo.common = common
+				repo.FetchedAt = workspaceGitFetchedAt(common)
+				repo.GitHubRepo = workspaceGitOriginGitHubRepo(common)
+			}
+			if watch != nil {
+				watch.store(real, token, repo, gitDir, common)
+			}
+			results[i] = result{repo: repo, ok: true}
+		}(i, root, real)
+	}
+	wg.Wait()
+	if gitCtx.Err() != nil {
+		return nil, readCount.Load(), reusedCount.Load(), errors.New("Could not load changes. Try again.")
+	}
+
+	repos := make([]workspaceGitRepo, 0, len(targetRoots))
+	for _, r := range results {
+		if r.ok {
+			repos = append(repos, r.repo)
+		}
+	}
+	for i := range repos {
+		nested := map[string]bool{}
+		for _, other := range allStubs {
+			if other.Root == repos[i].Root {
+				continue
+			}
+			if repos[i].Root == "" {
+				nested[other.Root+"/"] = true
+			} else if rel, ok := strings.CutPrefix(other.Root, repos[i].Root+"/"); ok {
+				nested[rel+"/"] = true
+			}
+		}
+		if len(nested) == 0 {
+			continue
+		}
+		kept := repos[i].Files[:0]
+		for _, file := range repos[i].Files {
+			if !(file.Status == "untracked" && nested[file.Path]) {
+				kept = append(kept, file)
+			}
+		}
+		repos[i].Files = kept
+	}
+	sort.SliceStable(repos, func(i, j int) bool {
+		if repos[i].Repository != repos[j].Repository {
+			return repos[i].Repository < repos[j].Repository
+		}
+		if repos[i].Worktree != repos[j].Worktree {
+			return !repos[i].Worktree
+		}
+		return repos[i].Root < repos[j].Root
+	})
+	skipped := max(0, len(allStubs)-len(targetRoots))
+	if readCount.Load() > 0 || time.Since(started) >= 100*time.Millisecond {
+		log.Printf("[WORKSPACE_GIT] status_scoped total=%d scoped=%d skipped=%d read=%d reused=%d ms=%d",
+			len(allStubs), len(targetRoots), skipped, readCount.Load(), reusedCount.Load(), time.Since(started).Milliseconds())
+	}
+	return repos, readCount.Load(), reusedCount.Load(), nil
+}
+
 // handleWorkspaceGit serves GET /api/workspace-git?workspace_path=&op=
 //
 //	op=status              repos, branches and changed files (default)

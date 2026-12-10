@@ -149,6 +149,21 @@ func withMadeCheckouts(checkouts []chatCheckout, others []otherCheckout, repos [
 	return checkouts, made
 }
 
+// chatCheckoutsTouchedRoots collects the exact repo roots this chat edited or
+// created (via ThisChat worktrees) so git status runs only for those repos (#6836).
+func chatCheckoutsTouchedRoots(prelim []chatCheckout, others []otherCheckout) map[string]bool {
+	want := make(map[string]bool, len(prelim))
+	for _, checkout := range prelim {
+		want[checkout.Root] = true
+	}
+	for _, other := range others {
+		if other.ThisChat {
+			want[other.Root] = true
+		}
+	}
+	return want
+}
+
 func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.ResponseWriter, r *http.Request, store filesnapshots.Store, history chatFileReview, root, sessionID, prefix string, allow func(string) bool) {
 	started := time.Now()
 	ids := make([]string, 0, len(history.Replies))
@@ -159,9 +174,11 @@ func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.Response
 	var (
 		decisions   map[string]replyAttribution
 		decisionsMS int64
-		status      workspaceGitStatusResult
-		gitErr      error
-		gitMS       int64
+		realBase    string
+		stubs       []workspaceGitRepo
+		dirsByRoot  map[string]string
+		unavailable bool
+		discoverErr error
 	)
 	var initWG sync.WaitGroup
 	initWG.Add(2)
@@ -173,29 +190,59 @@ func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.Response
 	}()
 	go func() {
 		defer initWG.Done()
-		t0 := time.Now()
-		status, _, gitErr = workspaceGitStatusForWorkspace(ctx, r, workspace)
-		gitMS = time.Since(t0).Milliseconds()
+		realBase, stubs, dirsByRoot, unavailable, _, _, discoverErr = workspaceGitDiscoverCheckouts(r, workspace)
 	}()
 	initWG.Wait()
-	if gitErr != nil && r.Context().Err() != nil {
-		// The screen moved on (a newer read replaced this one): not a Git failure.
-		logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=canceled session=%s replies=%d elapsed_ms=%d", sessionID, len(ids), time.Since(started).Milliseconds())
-		return
-	}
-	if gitErr != nil {
-		logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=refused session=%s reason=git_status error=%q", sessionID, gitErr.Error())
+	if discoverErr != nil {
+		logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=refused session=%s reason=git_status error=%q", sessionID, discoverErr.Error())
 		externalError(w, http.StatusServiceUnavailable, "git_unavailable", "Could not read Git for this project. Refresh and try again.")
 		return
 	}
-	result := chatCheckouts(decisions, history.Replies, status.Repos, workspace)
-	result.GitUnavailable = status.Unavailable
+
+	// Match reply decisions against lightweight repo stubs before invoking git status.
+	prelim := chatCheckouts(decisions, history.Replies, stubs, workspace)
 	othersStart := time.Now()
-	result.Others = api.otherCheckouts(r, store, root, sessionID, status.Repos, result.Checkouts)
+	others := api.otherCheckouts(r, store, root, sessionID, stubs, prelim.Checkouts)
 	othersMS := time.Since(othersStart).Milliseconds()
-	var made int
-	result.Checkouts, made = withMadeCheckouts(result.Checkouts, result.Others, status.Repos, workspace)
-	baseMS, baseSumMS := withCheckoutBaseStates(ctx, r, workspace, sessionID, result.Checkouts, status.Repos)
+	wantRoots := chatCheckoutsTouchedRoots(prelim.Checkouts, others)
+
+	var (
+		result    chatCheckoutsResult
+		made      int
+		gitMS     int64
+		gitRead   int64
+		gitReused int64
+		baseMS    int64
+		baseSumMS int64
+	)
+	gitSkipped := max(0, len(stubs)-len(wantRoots))
+	if len(wantRoots) == 0 || unavailable {
+		// #6836: this chat touched or made zero git checkouts — skip git status completely.
+		result = prelim
+		result.GitUnavailable = unavailable
+		result.Others = others
+	} else {
+		tGit := time.Now()
+		scopedRepos, readCnt, reusedCnt, gitErr := workspaceGitStatusForRoots(ctx, realBase, stubs, dirsByRoot, wantRoots)
+		gitMS = time.Since(tGit).Milliseconds()
+		gitRead = readCnt
+		gitReused = reusedCnt
+		if gitErr != nil && r.Context().Err() != nil {
+			// The screen moved on (a newer read replaced this one): not a Git failure.
+			logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=canceled session=%s replies=%d elapsed_ms=%d", sessionID, len(ids), time.Since(started).Milliseconds())
+			return
+		}
+		if gitErr != nil {
+			logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=refused session=%s reason=git_status error=%q", sessionID, gitErr.Error())
+			externalError(w, http.StatusServiceUnavailable, "git_unavailable", "Could not read Git for this project. Refresh and try again.")
+			return
+		}
+		result = chatCheckouts(decisions, history.Replies, scopedRepos, workspace)
+		result.GitUnavailable = unavailable
+		result.Others = others
+		result.Checkouts, made = withMadeCheckouts(result.Checkouts, result.Others, scopedRepos, workspace)
+		baseMS, baseSumMS = withCheckoutBaseStates(ctx, r, workspace, sessionID, result.Checkouts, scopedRepos)
+	}
 	for i := range result.Outside.Paths {
 		result.Outside.Paths[i] = prefix + result.Outside.Paths[i]
 	}
@@ -204,11 +251,11 @@ func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.Response
 		roots = append(roots, fmt.Sprintf("%s:%d/%d", checkout.Name, checkout.FilesCount, checkout.NotCommitted))
 	}
 	// Logged when the answer changes, not on every read.
-	logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=listed session=%s replies=%d decided=%d checkouts=%d made_here=%d outside=%d pending=%t git_repos=%d roots=%q",
-		sessionID, len(ids), len(decisions), len(result.Checkouts), made, result.Outside.Count, result.Pending, len(status.Repos), strings.Join(roots, ","))
+	logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=listed session=%s replies=%d decided=%d checkouts=%d made_here=%d outside=%d pending=%t git_repos=%d git_scoped=%d git_skipped=%d git_read=%d git_reused=%d roots=%q",
+		sessionID, len(ids), len(decisions), len(result.Checkouts), made, result.Outside.Count, result.Pending, len(stubs), len(wantRoots), gitSkipped, gitRead, gitReused, strings.Join(roots, ","))
 	if ms := time.Since(started).Milliseconds(); ms >= 200 {
-		logOnChange("chat_checkouts_slow:"+sessionID, "[CHAT_CHECKOUTS] event=slow session=%s replies=%d checkouts=%d elapsed_ms=%d git_ms=%d decisions_ms=%d others_ms=%d base_ms=%d base_sum_ms=%d",
-			sessionID, len(ids), len(result.Checkouts), ms, gitMS, decisionsMS, othersMS, baseMS, baseSumMS)
+		logOnChange("chat_checkouts_slow:"+sessionID, "[CHAT_CHECKOUTS] event=slow session=%s replies=%d checkouts=%d elapsed_ms=%d git_ms=%d git_scoped=%d git_skipped=%d git_read=%d git_reused=%d decisions_ms=%d others_ms=%d base_ms=%d base_sum_ms=%d",
+			sessionID, len(ids), len(result.Checkouts), ms, gitMS, len(wantRoots), gitSkipped, gitRead, gitReused, decisionsMS, othersMS, baseMS, baseSumMS)
 	}
 	externalJSON(w, result)
 }
