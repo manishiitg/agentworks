@@ -169,7 +169,14 @@ func enrichDynamicModelsFromCatalog(provider, defaultGroup string, models []dyna
 		}
 		seen[key] = true
 		m.ModelID = id
-		if meta := catalogByID[key]; meta != nil {
+		meta := catalogByID[key]
+		if meta == nil && strings.EqualFold(strings.TrimSpace(provider), "agy-cli") {
+			// Live `agy models` includes slugs beyond the static fallback (e.g. Claude through
+			// Antigravity, Orchestrator, or newly released Gemini models); resolve pricing and
+			// context window dynamically by base model instead of leaving them at zero (#6808).
+			meta, _ = agycli.GetAgyModelMetadata(id)
+		}
+		if meta != nil {
 			if strings.TrimSpace(m.ModelName) == "" {
 				m.ModelName = meta.ModelName
 			}
@@ -884,6 +891,14 @@ func cursorModelMaker(family string) string {
 	return strings.SplitN(family, " ", 2)[0]
 }
 
+func splitAgyModelName(name string) (family, variant string) {
+	family = name
+	if open := strings.LastIndex(name, " ("); open > 0 && strings.HasSuffix(name, ")") {
+		return name[:open], name[open+2 : len(name)-1]
+	}
+	return family, ""
+}
+
 // parseAgyModelList reads `agy models`: one "<id>\t<name>" line per model the
 // signed-in account may run, e.g. "gemini-4-neon-high\tGemini 4 Neon (High)".
 // The name's parenthesis is the variant, so the picker shows one row per model
@@ -896,10 +911,7 @@ func parseAgyModelList(output string) []dynamicModelEntry {
 		if !ok || id == "" || name == "" || strings.ContainsAny(id, " /") {
 			continue
 		}
-		family, variant := name, ""
-		if open := strings.LastIndex(name, " ("); open > 0 && strings.HasSuffix(name, ")") {
-			family, variant = name[:open], name[open+2:len(name)-1]
-		}
+		family, variant := splitAgyModelName(name)
 		group := cursorModelMaker(family)
 		if strings.EqualFold(strings.SplitN(family, " ", 2)[0], "orchestrator") {
 			group = "Google"
@@ -914,7 +926,8 @@ func parseAgyModelList(output string) []dynamicModelEntry {
 func agyFallbackModels() []dynamicModelEntry {
 	var models []dynamicModelEntry
 	for _, m := range agycli.GetAllAgyCLIModels() {
-		models = append(models, dynamicModelEntry{ModelID: m.ModelID, ModelName: m.ModelName, Group: "Google"})
+		family, variant := splitAgyModelName(m.ModelName)
+		models = append(models, dynamicModelEntry{ModelID: m.ModelID, ModelName: m.ModelName, Family: family, Variant: variant, Group: "Google"})
 	}
 	return models
 }

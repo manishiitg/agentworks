@@ -158,3 +158,43 @@ func TestAgyPickerReadsAccountModelList(t *testing.T) {
 		t.Fatalf("agy models parsed as %v", got)
 	}
 }
+
+// #6808 parity: both fallback and live `agy models` entries (including Claude
+// and Orchestrator slugs outside the static list, plus unknown future slugs)
+// carry pricing, context windows, groups, and family/variant metadata.
+func TestAgyPickerEnrichesLiveAndFallbackModels(t *testing.T) {
+	lister := accountModelListers["agy-cli"]
+	fallback := lister.fallbackModels("agy-cli")
+	if len(fallback) == 0 {
+		t.Fatal("agy fallback models empty")
+	}
+	for _, m := range fallback {
+		if m.Group != "Google" || m.Family == "" || m.Variant == "" || !m.SupportsTools || m.ContextWindow <= 0 || m.CostInput <= 0 || m.CostOutput <= 0 {
+			t.Fatalf("fallback model missing enriched fields: %+v", m)
+		}
+	}
+
+	raw := "Fetching available models...\n" +
+		"gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n" +
+		"gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n" +
+		"claude-opus-5-5-high\tClaude Opus 5.5 (High)\n" +
+		"gemini-future-ultra-high\tGemini Future Ultra (High)\n"
+	live := enrichDynamicModelsFromCatalog("agy-cli", lister.name, parseAgyModelList(raw))
+	byID := map[string]dynamicModelEntry{}
+	for _, m := range live {
+		byID[m.ModelID] = m
+	}
+	for _, id := range []string{"gemini-4-neon-xhigh", "gemini-pro-orchestrator-neon", "claude-opus-5-5-high"} {
+		m, ok := byID[id]
+		if !ok {
+			t.Fatalf("missing live model %s", id)
+		}
+		if !m.SupportsTools || m.ContextWindow <= 0 || m.CostInput <= 0 || m.CostOutput <= 0 {
+			t.Fatalf("live model %s not dynamically enriched: %+v", id, m)
+		}
+	}
+	future, ok := byID["gemini-future-ultra-high"]
+	if !ok || future.Family != "Gemini Future Ultra" || future.Variant != "High" || future.Group != "Google" || !future.SupportsTools {
+		t.Fatalf("unknown future model dropped or malformed: %+v", future)
+	}
+}

@@ -5,6 +5,7 @@ import { llmConfigService, type ByokModel, type DynamicModelEntry, type ModelMet
 import { byokServiceOf } from '../../utils/byok'
 import { readyCodingProviders } from '../../utils/providerCatalogFilter'
 import { allowedModelOrFirst, filterAllowedModels } from '../../utils/allowedModels'
+import { agyModelParts } from '../../utils/agyModels'
 import { desktopLabels } from '../../utils/desktopPlatform'
 import { useMacProjectModelSourcesStore } from './useWorkChatModels'
 
@@ -363,7 +364,7 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
   }
   // The reasoning level saved with a newly picked model; Antigravity encodes it in the model id.
   const effortForPick = (modelId: string, requested: string | undefined, option = selectedOption) => option?.provider === 'agy-cli'
-    ? modelId.match(/-(low|medium|high)$/)?.[1]
+    ? (agyModelParts(modelId).effort || undefined)
     : effortForModel(modelId, requested, option)
 
   return {
