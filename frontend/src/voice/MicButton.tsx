@@ -39,6 +39,10 @@ interface MicButtonProps {
    * flipped mid-recording is read fresh at stop time, not from render-time
    * props. Omit to never auto-send. */
   autoSubmitOnStop?: () => boolean
+  /** Keep the voice engine state, download progress banner, and shortcuts mounted
+   * while hiding the mic button itself (e.g. when typing shows Send in the compact
+   * composer slot). */
+  hideButton?: boolean
 }
 
 type SetupPhase = 'unknown' | 'needed' | 'offer' | 'downloading' | 'ready' | 'failed'
@@ -76,6 +80,7 @@ export const MicButton = forwardRef(function MicButton({
   shortcutEnabled = true,
   disabled,
   autoSubmitOnStop,
+  hideButton = false,
 }: MicButtonProps, ref: React.ForwardedRef<MicButtonHandle>) {
   const initialStatus = useCapabilitiesStore(state => state.capabilities?.voice)
   // The capabilities snapshot is fetched once at app start. If the engine was still loading then,
@@ -280,64 +285,53 @@ export const MicButton = forwardRef(function MicButton({
             ? `Set up voice (one-time ${sizeLabel} download)`
             : 'Speak your message (tap ⌥, or ⌘⇧M)'
 
-  // Arbitrary-value colors, not `bg-slate-900`/`dark:bg-slate-950`: the VS Code
-  // theme retrofit (src/index.css, src/themes/vscode-*.css) remaps every
-  // hardcoded slate-900 utility to the active theme's `--background` with
-  // `!important`, so it can't stay literally dark. That's invisible in
-  // AgentWorks (its theme is forced dark), but this banner is meant to read as
-  // a dark caption box on ANY page — including a product surface's own light
-  // theme, where the remap turned it into white text on a near-white pill.
-  const bannerClass = 'flex items-start gap-2.5 rounded-2xl bg-[#0f172a] px-4 py-3 text-sm text-white shadow-[0_14px_32px_rgba(13,35,76,0.3)] dark:bg-[#020617] dark:ring-1 dark:ring-slate-700'
-  const bannerLabelClass = 'shrink-0 text-[11px] font-extrabold uppercase tracking-wider text-amber-300'
+  const bannerClass = 'flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-1.5 text-xs text-foreground shadow-sm'
   let banner: React.ReactNode = null
   if (preparing) {
     banner = (
       <span className={bannerClass} role="status">
-        <LoadingIndicator className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className={bannerLabelClass}>Starting</span>
-        <span className="min-w-0 flex-1 italic text-slate-300">Getting voice ready — this can take a moment the first time…</span>
+        <LoadingIndicator className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">Starting voice…</span>
       </span>
     )
   } else if (recording || micState === 'transcribing') {
     banner = (
-      <span className={bannerClass} role="status">
-        <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
+      <span className={`${bannerClass} items-start`} role="status">
+        <span className="mt-1 h-2 w-2 shrink-0 animate-pulse rounded-full bg-red-500" aria-hidden="true" />
         <span className="sr-only">{recording ? 'Listening' : 'Finishing'}</span>
         <span
-          className={`min-w-0 flex-1 whitespace-pre-wrap break-words leading-6 ${transcriptPreview ? '' : 'italic text-slate-300'}`}
+          className={`min-w-0 flex-1 whitespace-pre-wrap break-words leading-5 ${transcriptPreview ? '' : 'italic text-muted-foreground'}`}
           title={transcript || undefined}
         >
-          {transcriptPreview || 'Go ahead — start talking'}
+          {transcriptPreview || 'Listening…'}
         </span>
       </span>
     )
   } else if (setup === 'downloading') {
     const gotMB = Math.round((engine?.got_bytes ?? 0) / (1024 * 1024))
-    const totalMB = Math.round((engine?.total_bytes ?? 0) / (1024 * 1024)) || (engine?.size_mb ?? 690)
+    const totalMB = Math.round((engine?.total_bytes ?? 0) / (1024 * 1024)) || (engine?.size_mb ?? 505)
     banner = (
       <span className={bannerClass} role="status">
-        <LoadingIndicator className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className={bannerLabelClass}>Setting up</span>
-        <span className="min-w-0 flex-1">
+        <LoadingIndicator className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate tabular-nums">
           {engine?.downloading
-            ? `Downloading the voice model: ${gotMB} of ${totalMB}MB (${pct}%). One time only — you can talk as soon as it finishes.`
-            : 'Loading the voice model… almost there.'}
+            ? `Downloading voice model · ${gotMB} / ${totalMB} MB (${pct}%)`
+            : 'Loading voice model…'}
         </span>
-        <span className="relative h-2 w-36 shrink-0 overflow-hidden rounded-full bg-slate-700" aria-hidden="true">
-          <span className="absolute inset-y-0 left-0 rounded-full bg-amber-400 transition-[width] duration-500" style={{ width: `${engine?.downloading ? pct : 100}%` }} />
+        <span className="relative h-1.5 w-28 shrink-0 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+          <span className="absolute inset-y-0 left-0 rounded-full bg-primary transition-[width] duration-300" style={{ width: `${engine?.downloading ? pct : 100}%` }} />
         </span>
       </span>
     )
   } else if (setup === 'offer') {
     banner = (
       <span className={bannerClass} role="status">
-        <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
-        <span className={bannerLabelClass}>Voice</span>
-        <span className="min-w-0 flex-1">Talking instead of typing needs a one-time {sizeLabel} download on the server. It runs there, not in the cloud.</span>
-        <button type="button" className="shrink-0 rounded-full bg-amber-400 px-3 py-1 text-xs font-bold text-slate-900 hover:bg-amber-300" onClick={() => { void beginSetup() }}>
+        <Download className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate">Download voice model (~{sizeLabel}, one-time)</span>
+        <button type="button" className="shrink-0 rounded-full bg-primary px-2.5 py-0.5 text-xs font-medium text-primary-foreground hover:opacity-90" onClick={() => { void beginSetup() }}>
           Download
         </button>
-        <button type="button" className="shrink-0 text-slate-400 hover:text-white" onClick={() => setSetup('needed')} aria-label="Not now">✕</button>
+        <button type="button" className="shrink-0 text-muted-foreground hover:text-foreground" onClick={() => setSetup('needed')} aria-label="Not now">✕</button>
       </span>
     )
   }
@@ -347,6 +341,10 @@ export const MicButton = forwardRef(function MicButton({
       ? createPortal(<div className="mb-2">{banner}</div>, bannerHost)
       : <span className="absolute left-full top-1/2 z-10 ml-2 w-max max-w-[420px] -translate-y-1/2">{banner}</span>
   )
+
+  if (hideButton) {
+    return <>{bannerHost ? bannerNode : null}</>
+  }
 
   return (
     <span className="relative inline-flex items-center">
