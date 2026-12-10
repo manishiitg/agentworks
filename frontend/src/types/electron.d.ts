@@ -7,6 +7,8 @@ interface ElectronUpdateProgress {
   transferred?: number
   total?: number
   message?: string
+  /** True when a background check started the download on its own. */
+  auto?: boolean
 }
 
 interface ElectronBridge {

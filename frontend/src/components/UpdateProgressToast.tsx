@@ -28,9 +28,10 @@ export function UpdateProgressToast() {
     const api = window.electronAPI
     if (!api?.onUpdateProgress) return
     const unsubscribe = api.onUpdateProgress((p: ElectronUpdateProgress) => {
-      // Background availability stays quiet in the sidebar footer; the toast
-      // only surfaces active downloads, install-ready prompts, and errors.
-      if (p.status === 'idle' || p.status === 'available') {
+      // Background availability and automatic downloads stay quiet in the
+      // sidebar footer; the toast surfaces downloads the person started, errors
+      // for those, and always the install-ready prompt (the ask before restart).
+      if (p.status === 'idle' || p.status === 'available' || (p.auto && p.status !== 'ready')) {
         setProgress(null)
         return
       }
