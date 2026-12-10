@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 // Protects GET /api/ai-places state/method decisions across Mac, online server, and SSH machine (#6842).
@@ -101,5 +104,24 @@ func TestAIPlacesEvaluateAndUseMine(t *testing.T) {
 	var resp aiPlacesResponse
 	if err := json.Unmarshal(wOK.Body.Bytes(), &resp); err != nil || len(resp.Places) != 1 || !resp.Places[0].Reachable {
 		t.Fatalf("unexpected GET /api/ai-places response: %s (err=%v)", wOK.Body.String(), err)
+	}
+}
+
+func TestReadPiAuthExpiryFromHome(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".pi", "agent")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
+	raw, _ := json.Marshal(map[string]any{
+		"google-ai-ultra": map[string]any{"expires": want.UnixMilli()},
+	})
+	if err := os.WriteFile(filepath.Join(dir, "auth.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := readPiAuthExpiryFromHome(home)
+	if got == nil || !got.Equal(want) {
+		t.Fatalf("readPiAuthExpiryFromHome() = %v, want %v", got, want)
 	}
 }

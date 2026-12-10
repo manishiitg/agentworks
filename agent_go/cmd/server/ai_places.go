@@ -9,6 +9,8 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -332,6 +334,17 @@ func evaluateAIPlaceTool(
 		tool.LastWorkedAt = ownReady.LastWorkedAt
 		if isLocal {
 			tool.Billing = accountBilling(ctx, provider, ownReady.ID)
+			if provider == "pi-cli" {
+				if exp := readPiAuthExpiryForAccount(ownReady.ID); exp != nil {
+					tool.ExpiresAt = exp
+					if exp.Before(time.Now().UTC()) {
+						tool.State = "expired"
+						tool.Reason = fmt.Sprintf("Your %s sign-in on %s expired.", label, placeName)
+						tool.Method = "sign_in"
+						tool.Note = fmt.Sprintf("Sign in again to keep using %s on %s.", label, placeName)
+					}
+				}
+			}
 		}
 	case ownExpired != nil:
 		tool.State = "expired"
@@ -641,4 +654,54 @@ func ensureRemoteCLILoginAccount(ctx context.Context, userID string, c desktopCo
 		return "", http.StatusBadGateway, "invalid response creating account on " + desktopConnectionLabel(c)
 	}
 	return created.ID, http.StatusOK, ""
+}
+
+// readPiAuthExpiryForAccount reads only expiry metadata (never tokens) from a Pi account's auth.json.
+func readPiAuthExpiryForAccount(accountID string) *time.Time {
+	var home string
+	if strings.HasPrefix(accountID, "global:") {
+		home, _ = os.UserHomeDir()
+	} else {
+		home, _ = providerConnectionHome(accountID)
+	}
+	return readPiAuthExpiryFromHome(home)
+}
+
+func readPiAuthExpiryFromHome(home string) *time.Time {
+	if strings.TrimSpace(home) == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(home, ".pi", "agent", "auth.json"))
+	if err != nil {
+		return nil
+	}
+	var entries map[string]struct {
+		Expires   int64  `json:"expires"`
+		ExpiresAt string `json:"expires_at"`
+	}
+	if json.Unmarshal(raw, &entries) != nil {
+		return nil
+	}
+	var earliest *time.Time
+	for _, entry := range entries {
+		var t time.Time
+		switch {
+		case entry.Expires > 1e12:
+			t = time.UnixMilli(entry.Expires).UTC()
+		case entry.Expires > 0:
+			t = time.Unix(entry.Expires, 0).UTC()
+		case strings.TrimSpace(entry.ExpiresAt) != "":
+			if parsed, err := time.Parse(time.RFC3339, strings.TrimSpace(entry.ExpiresAt)); err == nil {
+				t = parsed.UTC()
+			}
+		}
+		if t.IsZero() {
+			continue
+		}
+		if earliest == nil || t.Before(*earliest) {
+			cp := t
+			earliest = &cp
+		}
+	}
+	return earliest
 }
