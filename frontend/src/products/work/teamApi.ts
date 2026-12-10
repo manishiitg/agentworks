@@ -839,6 +839,8 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
           return []
         }
       }
+      // Out of reach for a moment: the agents listed last stay (agentsElsewhere.ts).
+      if (reply.status >= 500) throw new Error('This project’s server can’t be reached.')
       return []
     }
     const view = await reply.json() as TeamTabView
@@ -851,6 +853,7 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
     // The project's own requests (attaching a file, listing its files for @) go to that server too (#4504).
     registerRemoteProject(online.project_id, binding.connection)
     const response = await fetch(`${base}/api/agent-profiles/${encodeURIComponent(profileId)}/side-chats?project_id=${encodeURIComponent(online.project_id)}`, { headers })
+    if (response.status >= 500) throw new Error('This project’s server can’t be reached.')
     if (!response.ok) continue
     const rows = await response.json() as AgentProfileSideChat[]
     for (const row of rows || []) {

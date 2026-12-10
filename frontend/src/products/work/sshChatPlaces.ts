@@ -154,6 +154,9 @@ export async function sshAgentSideChats(
   return isChatIdentityCurrent(identity) ? listSSHChats(profileId, projectId, linked) : []
 }
 
+// Each machine project's last chat list: a machine that can't be reached for a moment keeps its rows in the menu.
+const lastMachineChats = new Map<string, AgentProfileSideChat[]>()
+
 /** The person's own chats in these projects on SSH machines, as rows of the project open here. */
 export async function listSSHChats(profileId: string, projectId: string, linked: LinkedSSHProject[]): Promise<AgentProfileSideChat[]> {
   if (linked.length === 0) return []
@@ -163,9 +166,11 @@ export async function listSSHChats(profileId: string, projectId: string, linked:
   const out: AgentProfileSideChat[] = []
   for (const target of linked) {
     registerRemoteProject(target.id, target.connectionId, target.workspacePath)
+    const kept = `${identity}:${projectId}:${target.id}`
     const conn = connections.find(item => item.id === target.connectionId)
     if (conn?.ssh_state === 'offline') {
       console.info('[CREW_PLACE]', { event: 'ssh_list_skipped', project: projectId, target_project: target.id, connection: target.connectionId, reason: 'tunnel_offline' })
+      out.push(...lastMachineChats.get(kept) ?? [])
       continue
     }
     const base = `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(target.connectionId)}`
@@ -175,14 +180,16 @@ export async function listSSHChats(profileId: string, projectId: string, linked:
         { headers },
       )
       if (!isChatIdentityCurrent(identity)) return []
-      if (!reply.ok) continue
-      const rows = (await reply.json()) as AgentProfileSideChat[]
+      if (reply.status >= 500) throw new Error('unreachable')
+      const found: AgentProfileSideChat[] = []
+      const rows = reply.ok ? (await reply.json()) as AgentProfileSideChat[] : []
+      lastMachineChats.set(kept, found)
       for (const row of rows || []) {
         if (!row.session_id || !row.conversation_key || row.can_write === false) continue
         registerRemoteSession(row.session_id, target.connectionId)
         const tabId = row.conversation_key.split(':chat:')[1]
         if (target.teamTabPrefix && tabId) registerMachineTeamTab(row.conversation_key, target.teamTabPrefix + tabId)
-        out.push({
+        found.push({
           ...row,
           is_default_agent: false,
           chat_location: undefined,
@@ -200,7 +207,9 @@ export async function listSSHChats(profileId: string, projectId: string, linked:
           },
         })
       }
+      out.push(...found)
     } catch {
+      out.push(...lastMachineChats.get(kept) ?? [])
       // Unreachable tunnel is surfaced via sshConnectionUnavailableReason when selected.
     }
   }
