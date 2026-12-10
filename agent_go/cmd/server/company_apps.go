@@ -479,12 +479,17 @@ func (v personCompanyAppsView) withPrefs(pref companyAppsView) personCompanyApps
 
 // personCompanyApps decides each company app's state for the person in one project, from their Vault inventory.
 func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspace string) (personCompanyAppsView, projectVaultInventory, error) {
+	started := time.Now()
 	out := personCompanyAppsView{Apps: []personCompanyApp{}}
+	tRead := time.Now()
 	apps, err := readCompanyApps()
+	readMS := time.Since(tRead).Milliseconds()
 	if err != nil {
 		return out, projectVaultInventory{}, err
 	}
+	tMac := time.Now()
 	apps = api.macServerCompanyApps(ctx, person, workspace, apps)
+	macServerMS := time.Since(tMac).Milliseconds()
 	pref := loadCompanyAppsView(ctx, person)
 	builtins := readyCompanyBuiltins()
 	// Brain is per project (its Brain access); a names-only list without a project leaves it out.
@@ -494,13 +499,17 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 	}
 	// Without a project (a Mac asking for its signed-in server's list) only the names and readiness are answered.
 	var inventory projectVaultInventory
+	var vaultMS int64
 	if strings.TrimSpace(workspace) != "" {
+		tVault := time.Now()
 		inventory, err = api.projectVaultInventory(ctx, person, workspace)
+		vaultMS = time.Since(tVault).Milliseconds()
 		if err != nil {
 			return out, inventory, err
 		}
 	}
 	// Google, Slack and GitHub first, when their sign-in app is set (company_apps_builtin.go).
+	tBuiltins := time.Now()
 	for _, builtin := range builtins {
 		if row, ok := builtin.row(ctx, person, workspace, inventory); ok {
 			out.Apps = append(out.Apps, row)
@@ -511,7 +520,11 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 			out.Apps = append(out.Apps, row)
 		}
 	}
+	builtinsMS := time.Since(tBuiltins).Milliseconds()
+	tCatalog := time.Now()
 	catalog, _ := api.loadCompanyAppCatalog()
+	catalogMS := time.Since(tCatalog).Milliseconds()
+	tApps := time.Now()
 	var share *companyVaultShare // read once, only when a company account is listed
 	for _, app := range apps {
 		if companyBuiltinFor(app.Name) != nil {
@@ -540,6 +553,11 @@ func (api *StreamingAPI) personCompanyApps(ctx context.Context, person, workspac
 		out.Apps = append(out.Apps, row)
 	}
 	out.Apps = withAccessRequests(person, out.Apps)
+	appsMS := time.Since(tApps).Milliseconds()
+	if totalMS := time.Since(started).Milliseconds(); totalMS >= 150 {
+		log.Printf("[COMPANY_APPS] event=slow_build workspace=%q apps=%d total_ms=%d read_ms=%d mac_server_ms=%d vault_ms=%d builtins_ms=%d catalog_ms=%d apps_ms=%d",
+			workspace, len(out.Apps), totalMS, readMS, macServerMS, vaultMS, builtinsMS, catalogMS, appsMS)
+	}
 	return out.withPrefs(pref), inventory, nil
 }
 

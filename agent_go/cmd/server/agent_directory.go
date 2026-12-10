@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 func (api *StreamingAPI) authorizeAgentDirectoryRequest(w http.ResponseWriter, r *http.Request) (*UserClaims, context.Context, string, bool) {
@@ -85,8 +86,12 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 	if scope == "local" {
 		ctx = withDirectoryLocalOnly(ctx)
 	}
+	networkRows := r.URL.Query().Get("network_rows") == "1"
+	if networkRows {
+		ctx = withDirectoryNetworkRowsOnly(ctx)
+	}
 	rWithCtx := r.WithContext(ctx)
-	sharedKey := strings.Join([]string{"agent_directory", claims.UserID, project, view, query, scope}, "\x00")
+	sharedKey := strings.Join([]string{"agent_directory", claims.UserID, project, view, query, scope, strconv.FormatBool(networkRows)}, "\x00")
 	writeSharedRead(w, rWithCtx, sharedKey, func(outW http.ResponseWriter, req *http.Request) {
 		out, err := listAgentDirectory(req.Context(), claims, api)
 		if err != nil {
@@ -130,6 +135,7 @@ func (api *StreamingAPI) handleAgentDirectoryRemote(w http.ResponseWriter, r *ht
 // directoryThisCrewKey carries the folder of the Crew whose agent is asking, so the list can say which Crew is "this" one.
 type directoryThisCrewKey struct{}
 type directoryLocalOnlyKey struct{}
+type directoryNetworkRowsOnlyKey struct{}
 
 func withDirectoryThisCrew(ctx context.Context, crewPath string) context.Context {
 	if strings.TrimSpace(crewPath) == "" {
@@ -147,6 +153,15 @@ func directoryLocalOnly(ctx context.Context) bool {
 	return localOnly
 }
 
+func withDirectoryNetworkRowsOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, directoryNetworkRowsOnlyKey{}, true)
+}
+
+func directoryNetworkRowsOnly(ctx context.Context) bool {
+	networkRowsOnly, _ := ctx.Value(directoryNetworkRowsOnlyKey{}).(bool)
+	return networkRowsOnly
+}
+
 // directoryRelationRank orders the Crew rows: the Crew the agent works in, then the person's own, their Teams', then the rest.
 var directoryRelationRank = map[string]int{"this_crew": 0, "yours": 1, "team": 2, "shared": 3}
 
@@ -154,11 +169,14 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	if claims == nil || strings.TrimSpace(claims.UserID) == "" {
 		return map[string]interface{}{"agents": []map[string]interface{}{}}, nil
 	}
+	started := time.Now()
+	networkRowsOnly := directoryNetworkRowsOnly(ctx)
 	ctx, finishReads := startDirectoryRegistryReads(ctx)
 	defer finishReads()
 	agents := []map[string]interface{}{}
 	// Reuse an existing canonical registration without writing during discovery.
 	// A historical alias for this binding must not become a second row.
+	tSnap := time.Now()
 	hosted := map[hostedAgentKey]namedMessageAgent{}
 	named := map[string]namedMessageAgent{}
 	if snapshot, err := readAgentMessageSnapshot(ctx); err == nil {
@@ -173,10 +191,13 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			}
 		}
 	}
+	snapMS := time.Since(tSnap).Milliseconds()
 	here, _ := ctx.Value(directoryThisCrewKey{}).(string)
 	thisCrew := ""
 	// The same rows on the website and over MCP: the person's live access decides, not connection scopes.
+	tCrews := time.Now()
 	crews, err := listAccessibleWorkspaceProjects(ctx, claims, "")
+	crewsMS := time.Since(tCrews).Milliseconds()
 	if err != nil {
 		return nil, err
 	}
@@ -226,6 +247,49 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		// crews perform zero extra workspace reads.
 		scopedOnly := reach != nil && (builds || inTeam) && !reach.crew(crewPath, id)
 		if scopedOnly && !reach.hasScopedProject(crewPath, id) && len(reach.turnAgents) == 0 {
+			return
+		}
+		if networkRowsOnly {
+			// #6845: remote network-directory callers keep only agent: connected_agent rows.
+			// Skip readCrewFunctions, crewShareAgents, and crew/crew_agent row construction.
+			if !builds {
+				return
+			}
+			tabs, err := crewOwnerChatRecords(ctx, claims.UserID, profileID, id, crewPath)
+			if err != nil {
+				crewResults[idx] = crewDirSlice{err: err}
+				return
+			}
+			var outRows []map[string]interface{}
+			for _, tab := range tabs {
+				if tab.OwnerID == claims.UserID && profileID == crewProfileID && !hiddenFromTabStrip(tab.Record.ConversationKey) && !crewFunctionTabKey(tab.Record.ConversationKey) {
+					record := tab.Record
+					if hostedDirectoryTab(tab) {
+						address := bridgeChatAddress(tab.OwnerID, profileID, id, record.ConversationKey)
+						registered := hosted[hostedAgentKey{tab.OwnerID, hostedBindingForRecord(record)}]
+						if registered.ID != "" {
+							address = "agent:" + shareOwnerLabel(registered.UserID) + "/" + registered.Name
+						}
+						if scopedOnly && !reach.allowsScopedAgent(crewPath, id, record.ConversationKey, address, registered.ID) && !reach.allowsTurnAgent(record.ConversationKey, address, registered.ID) {
+							continue
+						}
+						online := hostedChatViewed(tab.OwnerID, hostedBindingForRecord(record))
+						presence, mode := "Runs when called", "on_request"
+						if online {
+							presence, mode = "Wakes now", "live"
+						}
+						outRows = append(outRows, map[string]interface{}{"kind": "connected_agent", "id": address, "target": address, "agent_id": registered.ID, "owner_id": tab.OwnerID, "chat_id": record.ConversationKey, "crew_id": record.ResourceID, "crew_name": name, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "yours": true, "online": online, "presence": presence, "delivery_mode": mode, "reach": "Reply in the returned inbox_id"})
+					}
+				} else if builds && tab.OwnerID != claims.UserID && !hiddenFromTabStrip(tab.Record.ConversationKey) && !crewFunctionTabKey(tab.Record.ConversationKey) &&
+					tab.Record.SessionID != "" && crewLivesOnServer(id) && crewSeatBuilder(crewPath, tab.OwnerID) {
+					address := bridgeChatAddress(tab.OwnerID, profileID, id, tab.Record.ConversationKey)
+					if scopedOnly && !reach.allowsScopedAgent(crewPath, id, tab.Record.ConversationKey, address) && !reach.allowsTurnAgent(tab.Record.ConversationKey, address) {
+						continue
+					}
+					outRows = append(outRows, map[string]interface{}{"kind": "connected_agent", "id": address, "target": address, "owner_id": tab.OwnerID, "owner": crewOwnerDisplayName(tab.OwnerID), "chat_id": tab.Record.ConversationKey, "crew_id": id, "crew_name": name, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "yours": false, "presence": "Runs when called", "delivery_mode": "on_request", "reach": "messages action=send(target=<id>); it answers in the returned inbox_id"})
+				}
+			}
+			crewResults[idx] = crewDirSlice{rows: outRows}
 			return
 		}
 		target := triggerTarget{Kind: triggerCallerCrew, Path: crewPath, Label: name, CrewID: id, CrewProfile: profileID, CrewOwner: owner}
@@ -338,6 +402,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		}
 		crewResults[idx] = crewDirSlice{rows: outRows, thisCrew: localThisCrew}
 	}
+	tLoop := time.Now()
 	if len(crews) <= 1 {
 		for i, crew := range crews {
 			processCrew(i, crew)
@@ -356,6 +421,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		}
 		wg.Wait()
 	}
+	loopMS := time.Since(tLoop).Milliseconds()
 	for _, res := range crewResults {
 		if res.err != nil {
 			return nil, res.err
@@ -366,6 +432,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		agents = append(agents, res.rows...)
 	}
 	// Agents shared from Crews on their owners' Macs, for the people in each agent's audience (PLAT-856-509).
+	tTeamBridge := time.Now()
 	if !IsLocalMode() {
 		for _, row := range macSharedAgentRows(claims.UserID) {
 			project, _ := row["crew_id"].(string)
@@ -380,7 +447,10 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	if viewer := crewTeamViewer(ctx, claims.UserID); viewer != claims.UserID {
 		agents = append(agents, crewTeamBridgeDirectoryItems(ctx, viewer)...)
 	}
+	teamBridgeMS := time.Since(tTeamBridge).Milliseconds()
+	tNamed := time.Now()
 	connected, err := listNamedMessageAgents(ctx, claims.UserID)
+	namedMS := time.Since(tNamed).Milliseconds()
 	if err == nil {
 		list, _ := connected["agents"].([]map[string]interface{})
 		for _, item := range list {
@@ -395,6 +465,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	localOnly := directoryLocalOnly(ctx)
 	var networkError string
 	hasRemote := false
+	tRemote := time.Now()
 	if localOnly {
 		hasRemote = desktopHasRemoteConnections(claims.UserID)
 	} else {
@@ -402,6 +473,8 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		networkRows, networkError = desktopAgentNetworkRows(ctx, claims.UserID)
 		agents = append(agents, networkRows...)
 	}
+	remoteMS := time.Since(tRemote).Milliseconds()
+	tAnnotate := time.Now()
 	agents = uniqueAgentDirectoryItems(agents)
 	projectAgentLabels(agents)
 	// Hiding is the caller's preference, not the agent owner's sharing policy.
@@ -485,6 +558,11 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		}
 		return rank(agents[i]) < rank(agents[j])
 	})
+	annotateMS := time.Since(tAnnotate).Milliseconds()
+	if totalMS := time.Since(started).Milliseconds(); totalMS >= 200 || (networkRowsOnly && totalMS >= 100) {
+		log.Printf("[AGENT_DIRECTORY] event=slow_build local_only=%t network_rows=%t crews=%d rows=%d total_ms=%d snap_ms=%d crews_ms=%d loop_ms=%d team_bridge_ms=%d named_ms=%d remote_ms=%d annotate_ms=%d",
+			localOnly, networkRowsOnly, len(crews), len(agents), totalMS, snapMS, crewsMS, loopMS, teamBridgeMS, namedMS, remoteMS, annotateMS)
+	}
 	out := map[string]interface{}{
 		"signed_in_as": firstNonEmptyTrimmed(claims.Email, claims.Username, claims.UserID),
 		"agents":       agents,
