@@ -466,7 +466,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const headerAgent = openAgent && openTab?.metadata?.agentProfileOnlineProject
     ? { ...openAgent, name: sideChatName(openTab), place: undefined, placeLabel: undefined, info: openAgent.info && { ...openAgent.info, name: sideChatName(openTab) } }
     : openAgent
-  const openKey = openTab ? `${openTab.tabId}|${openInfo?.purpose ?? ''}|${JSON.stringify(openInfo?.examples)}|${openInfo?.sharedWith ?? ''}|${JSON.stringify(openInfo?.teamShare ?? null)}|${openInfo?.onSharing ? 1 : 0}|${JSON.stringify(openInfo?.setup ?? null)}|${openInfo?.activity ?? ''}|${openInfo?.presence ?? ''}` : ''
+  const openKey = openTab ? `${openTab.tabId}|${openInfo?.purpose ?? ''}|${JSON.stringify(openInfo?.examples)}|${openInfo?.sharedWith ?? ''}|${JSON.stringify(openInfo?.teamShare ?? null)}|${openInfo?.onSharing ? 1 : 0}|${JSON.stringify(openInfo?.setup ?? null)}|${openInfo?.activity ?? ''}|${openInfo?.presence ?? ''}|${openInfo?.onlyMe ? 1 : 0}|${openInfo?.sharing?.agentKey ?? ''}|${openInfo?.slackWatchSession?.sessionId ?? ''}` : ''
   useEffect(() => {
     useOpenAgentStore.getState().set(openTab?.tabId ?? null, openInfo ?? null)
   // eslint-disable-next-line react-hooks/exhaustive-deps

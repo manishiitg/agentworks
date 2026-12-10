@@ -68,6 +68,13 @@ function useReach(open: boolean, reloadTick: number) {
 export const openCrewMacFoldersEvent = 'agentworks:open-crew-mac-folders'
 /** Opens this menu at Limit for each message ({ sessionId }) (#4897), e.g. from the Context section. */
 export const openMessageLimitEvent = 'agentworks:open-message-limit'
+/** Opens this menu ({ sessionId }) from the phone's + menu, where it has no button of its own (#6909). */
+export const openChatModeMenuEvent = 'agentworks:open-chat-mode'
+
+/** "Auto", "Plan", "Goal"… for a mode; Auto when none is saved. */
+export function chatModeLabel(mode?: string): string {
+  return (ROWS.find(item => item.id === mode) || ROWS[0]).label
+}
 
 const LIMIT_USD = [1, 5, 10, 0]
 const LIMIT_STEPS = [10, 50, 200, 500, 0]
@@ -178,8 +185,15 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
       setSubView('limit')
       setOpen(true)
     }
+    const opener = (event: Event) => {
+      if (sessionId && (event as CustomEvent<{ sessionId?: string }>).detail?.sessionId === sessionId) setOpen(true)
+    }
     window.addEventListener(openMessageLimitEvent, listener)
-    return () => window.removeEventListener(openMessageLimitEvent, listener)
+    window.addEventListener(openChatModeMenuEvent, opener)
+    return () => {
+      window.removeEventListener(openMessageLimitEvent, listener)
+      window.removeEventListener(openChatModeMenuEvent, opener)
+    }
   }, [sessionId])
 
   const reach = useReach(open && !access?.on_server, reachReload)
@@ -518,9 +532,10 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   // On phones a trigger-aligned dropdown overflows the right edge; show a viewport-fitted bottom sheet instead.
   if (phone) {
     return <span className="inline-flex items-center gap-0.5">
-      <button type="button" data-testid={TID.COMPOSER_MODE_CHIP} data-mode={current} data-state={open ? 'open' : 'closed'} aria-expanded={open} aria-pressed={plan?.on} aria-label={triggerLabel} title={triggerTitle} className={triggerClass} onClick={() => handleOpenChange(!open)}>
+      {/* Auto needs no button on a phone: it is in the + menu. Plan and Goal show while they are on (#6909). */}
+      {(!sessionId || goalChip || planChip) && <button type="button" data-testid={TID.COMPOSER_MODE_CHIP} data-mode={current} data-state={open ? 'open' : 'closed'} aria-expanded={open} aria-pressed={plan?.on} aria-label={triggerLabel} title={triggerTitle} className={triggerClass} onClick={() => handleOpenChange(!open)}>
         {triggerInner}
-      </button>
+      </button>}
       {open && typeof document !== 'undefined' && createPortal(
         <div data-mobile-sheet="" className="fixed inset-0 z-[100] flex flex-col justify-end bg-overlay/60 backdrop-blur-[2px]" role="dialog" aria-modal="true" aria-label="Chat mode and settings" onClick={() => handleOpenChange(false)}>
           <div data-testid="chat-mode-menu" className="max-h-[82dvh] w-full max-w-none overflow-y-auto overscroll-contain rounded-t-2xl border-t border-border bg-popover text-popover-foreground shadow-2xl pb-[max(1.25rem,env(safe-area-inset-bottom))]" onClick={event => event.stopPropagation()}>

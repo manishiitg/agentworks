@@ -281,7 +281,6 @@ func (api *StreamingAPI) crewShareSourceFor(ctx context.Context, viewer, project
 func (api *StreamingAPI) crewSharePageFor(r *http.Request, t crewTeam, viewer string) crewSharePage {
 	ctx := r.Context()
 	owner := viewer == t.OwnerID
-	onMac := crewOwnerOnlineOfMacCrew(r, t.ProjectID, viewer)
 	tab := crewTeamTabFor(ctx, t, viewer)
 	page := crewSharePage{Agents: []crewShareAgent{}}
 
@@ -302,7 +301,7 @@ func (api *StreamingAPI) crewSharePageFor(r *http.Request, t crewTeam, viewer st
 		if !a.Mine {
 			continue
 		}
-		card := crewShareAgentCard(t, a, onMac)
+		card := crewShareAgentCard(t, a)
 		if serverProject {
 			row := a
 			card.Row, card.Members = &row, tab.People
@@ -447,8 +446,8 @@ func crewCopySize(n int64) string {
 }
 
 // crewShareAgentCard is one of the viewer's own agents on the Share page and in its header menu, with its Team settings.
-func crewShareAgentCard(t crewTeam, a crewTeamTabAgent, onMac bool) crewShareAgent {
-	ask := &crewShareAsk{On: a.InTeam, CanChange: a.CanChange && !onMac, CanEdit: a.CanEditRule && !onMac,
+func crewShareAgentCard(t crewTeam, a crewTeamTabAgent) crewShareAgent {
+	ask := &crewShareAsk{On: a.InTeam, CanChange: a.CanChange, CanEdit: a.CanEditRule,
 		Title: "Share with the team", Line: "Not shared: only you and your agents can reach it.",
 		ChatShare: a.ChatShare, Share: crewShareMode(a.InTeam, a.ChatShare), ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"),
 		ChatLevel: crewChatShareLevel(a.ChatShare), ChatPrivate: crewChatSharePrivate(a.ChatShare), ChatOptions: crewShareChatOptions(a.Place == "mac" || a.Kind == "terminal", len(t.Projects) > 0),
@@ -472,8 +471,6 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent, onMac bool) crewShareAge
 	}
 	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	switch {
-	case onMac:
-		ask.Fixed = crewChangeOnMacLine(t.ProjectID)
 	case !t.On && !serverSharing:
 		ask.Line, ask.CanChange = "Turn on Team to share", false
 	}

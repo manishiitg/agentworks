@@ -2,6 +2,7 @@ import type { ChatMessageLimitView } from '../../services/api-types'
 import { useChatContextView } from '../../products/work/useChatContextView'
 import { openChatContextPanelEvent } from '../workspace/ChatContextSection'
 import { openMessageLimitEvent } from './ChatModeMenu'
+import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { TID } from '../../testids'
 
 /**
@@ -10,11 +11,14 @@ import { TID } from '../../testids'
  */
 export function ContextRing({ sessionId, busy = false }: { sessionId: string; busy?: boolean }) {
   const view = useChatContextView(sessionId, busy)
+  const phone = useMobileViewport()
   const limitChip = <MessageLimitChip sessionId={sessionId} limit={view?.message_limit} />
   const used = view?.used_tokens ?? 0
   const windowTokens = view?.window_tokens ?? 0
   if (!(used > 0) || !(windowTokens > 0)) return limitChip
   const percent = Math.min(100, Math.round((used / windowTokens) * 100))
+  // A phone's message box shows it only when nearly full; the + menu always says it (#6909).
+  if (phone && percent <= 75) return limitChip
   const r = 5, c = 2 * Math.PI * r
   const tone = percent > 90 ? 'text-diff-del' : percent > 75 ? 'text-amber-500' : 'text-muted-foreground'
   return (<>

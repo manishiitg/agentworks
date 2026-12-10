@@ -401,3 +401,33 @@ func TestCrewTeamAgentRulePersistsAndReturnsPurpose(t *testing.T) {
 		t.Fatal("member agent missing from Team tab")
 	}
 }
+
+// #6909 (owner, 10 Dec): on their phone the owner of a Mac project changes how its agents are shared and nothing else.
+func TestCrewOwnersPhoneChangesOnlySharing(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","products":["work"]}]}`)
+	if err := withProjectOwnerRegistry(t).Register(projectOwnerRecord{Product: "work", Folder: "phone", ProjectID: "phone", OwnerID: "owner"}); err != nil {
+		t.Fatal(err)
+	}
+	macCrewOnlineCopy(t, "phone")
+	if err := writeCrewTeam(crewTeam{ProjectID: "phone", OwnerID: "owner", Name: "Example", On: true}); err != nil {
+		t.Fatal(err)
+	}
+	router := mux.NewRouter()
+	(&StreamingAPI{}).registerCrewTeamRoutes(router.PathPrefix("/api").Subrouter())
+	for body, refusedOnPhone := range map[string]bool{
+		`{"agent_key":"main","share":"only_me"}`:                false,
+		`{"agent_key":"main","share":"only_me","purpose":"x"}`:  true,
+		`{"agent_key":"main","when_others_ask":"Ask me first"}`: true,
+	} {
+		r := httptest.NewRequest("POST", "/api/crew-teams/phone/agent-rule", strings.NewReader(body))
+		r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"}))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if got := strings.Contains(w.Body.String(), "change_on_mac"); got != refusedOnPhone {
+			t.Fatalf("%s from the owner's phone: %d %s", body, w.Code, w.Body.String())
+		}
+	}
+}

@@ -57,6 +57,7 @@ export function OwnerPairButton({
   agent,
   people,
   teamOn,
+  teamOnMac = false,
   sharedIn,
   requests,
   variant = 'header',
@@ -67,6 +68,8 @@ export function OwnerPairButton({
   agent: TeamTabAgent
   people: TeamTabPerson[]
   teamOn: boolean
+  /** The project's Team is changed on the owner's Mac, so it can't be turned on here. */
+  teamOnMac?: boolean
   sharedIn?: string
   requests?: TeamPairRequest[]
   variant?: 'header' | 'composer'
@@ -261,8 +264,8 @@ export function OwnerPairButton({
                       <X className="h-4 w-4" />
                     </button>
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">Pair connects teammates in your project Team. Turn on Team to invite someone to this chat.</p>
-                  {projectId && (
+                  <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{teamOnMac ? 'Pair connects teammates in your project Team. Turn on Team in the AgentWorks app on your Mac, then pair from here.' : 'Pair connects teammates in your project Team. Turn on Team to invite someone to this chat.'}</p>
+                  {projectId && !teamOnMac && (
                     <button
                       type="button"
                       onClick={() => { setOpen(false); openCrewAccess(projectId, '', 'team', 'people') }}
@@ -927,6 +930,7 @@ export function ComposerPairButton({
       agent={ownTeamRow}
       people={teamState.view?.people || []}
       teamOn={Boolean(teamState.view?.team?.on)}
+      teamOnMac={Boolean(teamState.view?.team?.change_on_mac)}
       sharedIn={teamState.view?.shared_in}
       requests={teamState.view?.pair_requests}
       variant="composer"

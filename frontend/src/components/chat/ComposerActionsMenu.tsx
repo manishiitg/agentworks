@@ -1,9 +1,9 @@
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { LoadingIndicator } from '../ui/LoadingIndicator'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { ChevronLeft, ChevronRight, Cloud, LogIn, Paperclip, Plus, RotateCcw, Search, Square, Wand2, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Cloud, Image as ImageIcon, LogIn, Paperclip, Plus, RotateCcw, Search, Square, Wand2, X } from 'lucide-react'
 import { SlashCommandsSubmenu, useComposerCommandPreviewList, type ComposerCommandPreview } from './SlashCommandsSubmenu'
 import { ChatSendOptions, ComposerSendKeys, type ChatSendOptionsProps } from './ChatSendModeButton'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
@@ -14,6 +14,10 @@ export type ComposerActions = {
   uploading: boolean
   /** Absent where files can't be attached (an online agent's tab, #4121): no Attach files row or button. */
   onAttach?: () => void
+  /** A phone's photo picker, its own row in the phone menu. */
+  onImage?: () => void
+  /** A phone's extra rows (mode, usage…): run closes the menu, then acts. */
+  phoneOptions?: (rowClass: string, run: (action: () => void) => void) => ReactNode
   /** Hand off a fresh task to an online agent (#6721 v4): Mac project chats only. */
   onHandOff?: () => void
   commands?: ComposerCommandPreview & { onOpenCommands: () => void }
@@ -49,7 +53,7 @@ function MobileSlashCommandList({ commands, onPick, onOpenAll }: {
   )
 }
 
-export function ComposerActionsMenu({ uploading, onAttach, onHandOff, commands, sendOptions, onOpenChange }: ComposerActions) {
+export function ComposerActionsMenu({ uploading, onAttach, onImage, phoneOptions, onHandOff, commands, sendOptions, onOpenChange }: ComposerActions) {
   const phone = useMobileViewport()
   const afterClose = useRef<(() => void) | null>(null)
   const [open, setOpen] = useState(false)
@@ -97,7 +101,7 @@ export function ComposerActionsMenu({ uploading, onAttach, onHandOff, commands, 
                   <span>Slash commands</span>
                 </button>
               ) : (
-                <span className="text-sm font-semibold text-foreground">Actions</span>
+                <span className="text-sm font-semibold text-foreground">Add and options</span>
               )}
               <button type="button" aria-label="Close" onClick={() => setSheetOpen(false)} className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
                 <X className="h-4 w-4" aria-hidden="true" />
@@ -111,10 +115,16 @@ export function ComposerActionsMenu({ uploading, onAttach, onHandOff, commands, 
               />
             ) : (
               <div className="space-y-0.5 p-2">
+                {onImage && (
+                  <button type="button" disabled={uploading} onClick={() => runAndClose(onImage)} data-testid="mobile-photo-attach-button" className={rowClass}>
+                    <ImageIcon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                    <span>{uploading ? 'Uploading…' : 'Photo or screenshot'}</span>
+                  </button>
+                )}
                 {onAttach && (
                   <button type="button" disabled={uploading} onClick={() => runAndClose(onAttach)} data-theme-action="attach" data-testid={TID.COMPOSER_ATTACH} data-disabled={uploading ? 'true' : undefined} className={rowClass}>
                     <Paperclip className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span>{uploading ? 'Uploading files…' : 'Attach files'}</span>
+                    <span>{uploading ? 'Uploading files…' : 'File'}</span>
                   </button>
                 )}
                 {onHandOff && (
@@ -130,10 +140,10 @@ export function ComposerActionsMenu({ uploading, onAttach, onHandOff, commands, 
                     <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   </button>
                 )}
-                <button type="button" onClick={() => runAndClose(() => openWorkspaceSettings('providers'))} className={rowClass}>
+                {phoneOptions ? phoneOptions(rowClass, runAndClose) : <button type="button" onClick={() => runAndClose(() => openWorkspaceSettings('providers'))} className={rowClass}>
                   <LogIn className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                   <span>AI accounts / Sign in</span>
-                </button>
+                </button>}
                 {sendOptions && (sendOptions.onNewChat || sendOptions.onOpenCommands || sendOptions.onStop) && <>
                   <div className="my-1.5 h-px bg-border" />
                   {sendOptions.onNewChat && (

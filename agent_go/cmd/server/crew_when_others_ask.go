@@ -147,6 +147,11 @@ func (c crewTeamAgentRuleChange) empty() bool {
 	return c.InTeam == nil && c.Audience == nil && c.People == nil && c.WhenOthersAsk == nil && c.ChatShare == nil && c.Share == nil && c.ChatLevel == nil && c.KeepChatPrivate == nil && c.Purpose == nil
 }
 
+// sharingOnly reports whether a change is only how the agent is shared: Private or Team, who with, what they see.
+func (c crewTeamAgentRuleChange) sharingOnly() bool {
+	return !c.empty() && c.WhenOthersAsk == nil && c.Purpose == nil
+}
+
 // errCrewShareUnknown refuses a share other than the two choices.
 var errCrewShareUnknown = errors.New("choose only_me or team")
 
