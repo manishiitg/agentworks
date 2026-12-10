@@ -11,7 +11,7 @@ import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useComposerCommandPreviewList } from '../../components/chat/SlashCommandsSubmenu'
 import { useQueryClient } from '@tanstack/react-query'
 import { agentApi } from '../../services/api'
-import { llmConfigService, type ProviderConnection } from '../../services/llm-config-api'
+import { type ProviderConnection } from '../../services/llm-config-api'
 import { useChatStore } from '../../stores/useChatStore'
 import { workChatModelsQueryKey } from './useWorkChatModels'
 import { useCommandDialogStore } from '../../stores/useCommandDialogStore'
@@ -19,7 +19,7 @@ import type { AgentProfileProviderOption } from '../../utils/agentProfileCapabil
 import { AccountModelPicker } from '../../components/ui/AccountModelPicker'
 import { SharedTokenUsageItems } from '../../components/providers/SharedTokenUsageNotice'
 import { sharedAccountProvider } from '../../utils/tokenLimits'
-import { isAccountListedProvider, ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
+import { fetchAccountModelsCached, isAccountListedProvider, ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
 import { fetchChatContextShared, useChatContextView } from './useChatContextView'
 import { agyEffortChoices, agyModelId, agyModelName, agyModelParts } from '../../utils/agyModels'
 import { byokServiceOf, openChatModelPickerEvent } from '../../utils/byok'
@@ -288,7 +288,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const connectionId = meta?.agentProfileConnectionID || undefined
   // A company account from a connected server counts on that server: its limits come from there.
   const companyServer = sources.accounts?.find(account => account.id === (connectionId || meta?.agentProfileChatConnectionID))?.via_connection
-  const { workProviderIds, selectableModels, switchAccountFor, accountModels, accountModelsError, accountSelectionDisabled, runtimeUnavailable, defaultForOption, levelsForModel, effortForModel, effortForPick } = useWorkModelChoices(sources, {
+  const { workProviderIds, selectableModels, switchAccountFor, accountModels, accountModelsError, accountModelsLoading, accountSelectionDisabled, runtimeUnavailable, defaultForOption, levelsForModel, effortForModel, effortForPick } = useWorkModelChoices(sources, {
     selectedOption, selectedConnectionId: connectionId,
     inUseConnectionId: connectionId || ownDefaultConnectionId(sources.accounts, selectedOption?.provider),
     workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: sourceConnection, macProject,
@@ -316,7 +316,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       const warmKey = `${sourceConnection || macProject || 'local'}:${effectiveWorkspacePath}:${provider}:${connId}`
       if (now - (lastWarmedRef.current.get(warmKey) ?? 0) < 60_000) continue
       lastWarmedRef.current.set(warmKey, now)
-      void llmConfigService.getProviderModels(provider, false, false, {
+      void fetchAccountModelsCached(provider, {
         connection_id: connId, workspace_path: effectiveWorkspacePath, product: profileId, connection: sourceConnection, mac_project: macProject,
       }).catch(() => undefined)
     }
@@ -671,7 +671,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
             ) : mobileSheetView === 'model' ? (
               <div className="space-y-1 p-2">
                 {accountChoices.length > 1 ? (
-                  <AccountModelPicker models={accountChoices} selectedModelId={currentModel} onSelect={modelId => { if (!pickModel(selectedOption, modelId)) onMenuOpen(false) }} />
+                  <AccountModelPicker models={accountChoices} selectedModelId={currentModel} loading={accountModelsLoading} onSelect={modelId => { if (!pickModel(selectedOption, modelId)) onMenuOpen(false) }} />
                 ) : models.length > 0 ? (
                   models.map(model => (
                     <button key={model.id} type="button" disabled={saving} data-testid={TID.MODEL_OPTION} data-id={model.id} data-selected={model.id === currentModel ? 'true' : undefined}
@@ -682,7 +682,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
                     </button>
                   ))
                 ) : (
-                  <p className="px-3 py-2 text-xs text-muted-foreground">{accountModelsError || 'No alternate models available for this CLI.'}</p>
+                  <p className="px-3 py-2 text-xs text-muted-foreground">{accountModelsLoading ? 'Loading models…' : accountModelsError || 'No alternate models available for this CLI.'}</p>
                 )}
               </div>
             ) : mobileSheetView === 'cli' ? (
@@ -867,14 +867,18 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
           {group.current && accountChoices.length > 1
             // The menu's type-to-jump would take the search box's keys.
             ? <div onKeyDown={event => event.stopPropagation()}>
-              <AccountModelPicker models={accountChoices} selectedModelId={currentModel} onSelect={modelId => { if (!pickModel(selectedOption, modelId)) setMenuOpen(false) }} />
+              <AccountModelPicker models={accountChoices} selectedModelId={currentModel} loading={accountModelsLoading} onSelect={modelId => { if (!pickModel(selectedOption, modelId)) setMenuOpen(false) }} />
             </div>
-            : group.models.length > 0
-              ? <ChoiceItems itemTestId={TID.MODEL_OPTION} choices={group.models} value={group.current ? currentModel : ''} onPick={modelId => { pickModel(group.option, modelId) }} keepOpenOnPick={Boolean(switchNote)} />
-              : <Menu.Item data-testid={TID.MODEL_OPTION} data-id={currentModel} data-selected={group.current ? 'true' : undefined} className={rowClass} disabled={group.current} onSelect={event => { if (pickModel(group.option)) event.preventDefault() }}>
-                <span className="min-w-0 flex-1 truncate">{group.current ? modelLabel : `Use ${group.option.label || group.option.provider}`}</span>
-                {group.current && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
-              </Menu.Item>}
+            : group.current && accountModelsLoading && group.models.length === 0
+              ? <Menu.Item disabled className={rowClass}>
+                <span className="min-w-0 flex-1 truncate text-muted-foreground">Loading models…</span>
+              </Menu.Item>
+              : group.models.length > 0
+                ? <ChoiceItems itemTestId={TID.MODEL_OPTION} choices={group.models} value={group.current ? currentModel : ''} onPick={modelId => { pickModel(group.option, modelId) }} keepOpenOnPick={Boolean(switchNote)} />
+                : <Menu.Item data-testid={TID.MODEL_OPTION} data-id={currentModel} data-selected={group.current ? 'true' : undefined} className={rowClass} disabled={group.current} onSelect={event => { if (pickModel(group.option)) event.preventDefault() }}>
+                  <span className="min-w-0 flex-1 truncate">{group.current ? modelLabel : `Use ${group.option.label || group.option.provider}`}</span>
+                  {group.current && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                </Menu.Item>}
           {group.current && runtimeUnavailable && accountModelsError && <>
             {separator}
             <p className="px-2.5 py-1.5 text-[11px] leading-relaxed text-muted-foreground">{accountModelsError}</p>
