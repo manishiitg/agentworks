@@ -1,0 +1,63 @@
+name: Voice Helper Swift CI
+
+# Compiles and tests desktop/voice-helper-swift with the exact Xcode 26.3 release
+# toolchain used by Desktop DMG (arm64), so Swift compiler or macOS SDK drift is
+# caught on pull requests before a release tag.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "desktop/voice-helper-swift/**"
+      - "scripts/build-darwin-voice-binary.sh"
+      - "scripts/desktop-minimum-os.py"
+      - ".github/workflows/voice-helper-swift-ci.yml"
+  pull_request:
+    paths:
+      - "desktop/voice-helper-swift/**"
+      - "scripts/build-darwin-voice-binary.sh"
+      - "scripts/desktop-minimum-os.py"
+      - ".github/workflows/voice-helper-swift-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: voice-helper-swift-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    env:
+      # Keep in sync with .github/workflows/desktop-release.yml (arm64 voice-helper build).
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@v4
+        with:
+          path: desktop/voice-helper-swift/.build
+          key: voice-helper-swift-${{ runner.os }}-xcode26.3-${{ hashFiles('desktop/voice-helper-swift/Package*.swift', 'desktop/voice-helper-swift/Package.resolved') }}
+          restore-keys: |
+            voice-helper-swift-${{ runner.os }}-xcode26.3-
+
+      - name: Run Swift unit tests
+        working-directory: desktop/voice-helper-swift
+        run: |
+          echo "Swift toolchain: $(swift --version | head -n 1) (DEVELOPER_DIR=${DEVELOPER_DIR})"
+          swift test
+
+      - name: Build release voice-helper (arm64) and verify macOS floor
+        run: |
+          OUT_DIR="$(mktemp -d)"
+          trap 'rm -rf "$OUT_DIR"' EXIT
+          bash scripts/build-darwin-voice-binary.sh agent_go/cmd/voice-helper "$OUT_DIR/voice-helper" arm64
+          VOICE_MINIMUM="$(python3 scripts/desktop-minimum-os.py "$OUT_DIR")"
+          echo "Detected voice-helper minimumSystemVersion: $VOICE_MINIMUM"
+          if [ "$VOICE_MINIMUM" != "15.0.0" ]; then
+            echo "Expected voice-helper minimumSystemVersion 15.0.0, got $VOICE_MINIMUM" >&2
+            exit 1
+          fi
