@@ -414,6 +414,9 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 			if local != "" && msg.State == "not_owner" {
 				api.repairDesktopCrewTwin(session, local, pair, connectionID)
 			}
+			if local != "" && (msg.State == "not_owner" || msg.State == "unavailable") {
+				go api.dropDeletedCrewTeam(session, owner, connectionID, local, msg.Project)
+			}
 			if msg.State == "unavailable" {
 				// The server could not admit it (for example its settings are unreadable there). Forget it as
 				// offered after a pause, so a ping offers it again: a repaired Crew is reached without a

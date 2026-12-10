@@ -347,6 +347,36 @@ func crewTeamOrphanCopyAt(ctx context.Context, user string, c desktopConnection,
 	return roots.ID
 }
 
+// crewTeamProjectDeleted is the server's answer for a Team whose project was deleted.
+const crewTeamProjectDeleted = "project_deleted"
+
+// dropDeletedCrewTeam: the server no longer takes this Mac's copy of a Team's project. When it says the project was
+// deleted, the Team leaves this Mac too: the copy becomes the person's own project, with its folder, files and chats
+// (owner, 10 Dec). Any other answer, or none, changes nothing.
+func (api *StreamingAPI) dropDeletedCrewTeam(ctx context.Context, owner, connection, local, project string) {
+	if project == "" || readCrewTeamState(local).MemberOf != project {
+		return
+	}
+	c, err := desktopConnectionFor(owner, connection)
+	if err != nil {
+		return
+	}
+	check, stop := context.WithTimeout(ctx, 15*time.Second)
+	defer stop()
+	var refused *crewRemoteHTTPError
+	err = crewTeamRemoteJSON(check, owner, c, http.MethodGet, "/api/crew-teams/"+url.PathEscape(project), nil, nil)
+	if !errors.As(err, &refused) || refused.Status != http.StatusNotFound || refused.Code != crewTeamProjectDeleted {
+		return
+	}
+	if err = writeCrewTeamState(local, func(s *crewTeamLocalState) { *s = crewTeamLocalState{} }); err != nil {
+		log.Printf("[CREW_TEAM_LOCAL] project=%s event=deleted_team_kept online_project=%s reason=%q", local, project, err)
+		return
+	}
+	removed := removeCrewSyncFiles(local)
+	log.Printf("[CREW_TEAM_LOCAL] project=%s event=deleted_team_removed online_project=%s sync_files_removed=%d", local, project, removed)
+	publishCrewPanelChanged(local)
+}
+
 // handleDesktopCrewTeamRemoveFromMac moves the member's own agents of a Team's Crew back to the website: the server
 // records web first, then this Mac stops offering its copy. The Crew and its folder stay on this Mac as they are.
 func (api *StreamingAPI) handleDesktopCrewTeamRemoveFromMac(w http.ResponseWriter, r *http.Request) {

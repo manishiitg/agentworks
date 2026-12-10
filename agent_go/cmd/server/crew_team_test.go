@@ -1173,3 +1173,55 @@ func TestCrewTeamCopyPairAdmitsOwnerOrJoinedMemberOnly(t *testing.T) {
 		}
 	}
 }
+
+// Owner, 10 Dec (#6813): when a Team's project was deleted, the Team leaves the member's computer too and the copy
+// becomes their own project. A Team that only refuses them, or a server that doesn't answer, changes nothing.
+func TestCrewTeamLeavesMembersComputerOnlyWhenItsProjectWasDeleted(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	crewTeamTestDocs(t, "alive", "alive")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","can_create":true,"products":["work"]},{"id":"member","username":"member","can_create":true,"products":["work"]}]}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "alive", OwnerID: "owner", ProjectID: "alive"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCrewTeam(crewTeam{ProjectID: "alive", OwnerID: "owner", On: true}); err != nil {
+		t.Fatal(err)
+	}
+	api := &StreamingAPI{}
+	router := mux.NewRouter()
+	api.registerCrewTeamRoutes(router.PathPrefix("/api").Subrouter())
+	member := &UserClaims{UserID: "member", Username: "member"}
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		router.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserContextKey, member)))
+	}))
+	defer remote.Close()
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	if err := writeDesktopConnections("member", []desktopConnection{
+		{ID: "saved", Server: remote.URL, Token: "remote-test-session", User: UserInfo{ID: "member"}},
+		{ID: "down", Server: down.URL, Token: "remote-test-session", User: UserInfo{ID: "member"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		local, project, connection string
+		leaves                     bool
+	}{
+		{"copy-of-deleted", "deleted", "saved", true},
+		{"copy-of-alive", "alive", "saved", false},
+		{"copy-while-offline", "deleted", "down", false},
+	} {
+		if err := writeCrewTeamState(c.local, func(s *crewTeamLocalState) { s.MemberOf, s.SharedBy = c.project, "owner" }); err != nil {
+			t.Fatal(err)
+		}
+		if err := crewroot.WriteSync(c.local, crewroot.SyncBinding{Mode: "relay", PairID: "pair", Side: "local", Editing: "local", ConnectionID: c.connection, PeerProjectID: c.project}); err != nil {
+			t.Fatal(err)
+		}
+		api.dropDeletedCrewTeam(t.Context(), "member", c.connection, c.local, c.project)
+		b, err := crewroot.ReadSync(c.local)
+		if left := readCrewTeamState(c.local) == (crewTeamLocalState{}); err != nil || left != c.leaves || (b == nil) != c.leaves {
+			t.Fatalf("%s: team left=%v pairing left=%v, want %v (%v)", c.local, left, b == nil, c.leaves, err)
+		}
+	}
+}
