@@ -27,7 +27,7 @@ const (
 )
 
 type chatUsageProbeResult struct {
-	limits []chatUsageLimit
+	windows []llmtypes.AccountUsageWindow
 	// note says why the account reports no plan use, when that is known (museAPIKeyPlanNote).
 	note    string
 	expires time.Time
@@ -115,6 +115,13 @@ func chatProbeProvider(provider string) string {
 // owner is the chat's tab owner; the account must be one they may run on. "" connectionID means the chat's
 // account is not known, so nothing is asked rather than guessing one.
 func (api *StreamingAPI) probedChatLimits(owner, provider, connectionID string, requestedBy ...string) []chatUsageLimit {
+	return api.probedChatLimitsForModel(owner, provider, "", connectionID, requestedBy...)
+}
+
+// probedChatLimitsForModel selects the account's plan windows for a specific model (for example,
+// Antigravity's Claude & GPT vs Gemini bucket, Claude's model-scoped weekly window, or Cursor's
+// Monthly Auto/API split). Cached raw windows are reused across models on the same account.
+func (api *StreamingAPI) probedChatLimitsForModel(owner, provider, model, connectionID string, requestedBy ...string) []chatUsageLimit {
 	provider, connectionID = chatProbeProvider(provider), strings.TrimSpace(connectionID)
 	if provider == "" || connectionID == "" {
 		return nil
@@ -131,7 +138,7 @@ func (api *StreamingAPI) probedChatLimits(owner, provider, connectionID string, 
 	if time.Now().Before(cached.expires) || chatUsageProbes.running[key] {
 		chatUsageProbes.mu.Unlock()
 		cancel()
-		return cached.limits
+		return selectChatUsageLimits(provider, model, cached.windows)
 	}
 	chatUsageProbes.running[key] = true
 	chatUsageProbes.mu.Unlock()
@@ -149,7 +156,7 @@ func (api *StreamingAPI) probedChatLimits(owner, provider, connectionID string, 
 		defer recoverDetachedGoroutine("chat_usage_probe", key)
 		refreshChatUsageProbe(ctx, key, owner, provider, connectionID, environment)
 	}()
-	return cached.limits
+	return selectChatUsageLimits(provider, model, cached.windows)
 }
 
 func refreshChatUsageProbe(ctx context.Context, key, owner, provider, connectionID string, environment func() []string) {
@@ -162,20 +169,12 @@ func refreshChatUsageProbe(ctx context.Context, key, owner, provider, connection
 	env := environment()
 	probeEnv := nativeUsageEnvironment(provider, env)
 	usage, err := readNativeAccountUsage(ctx, provider, probeEnv)
-	// Keep the complete selected-account snapshot for Limits. The chat chip
-	// below remains a deliberately reduced projection. Failed probes never erase
+	// Keep the complete selected-account snapshot for Limits. Failed probes never erase
 	// known native windows, and a newer live event wins over this request's start.
 	if err == nil {
 		subscriptionLimits.put(provider, connectionID, "probe", started, usage.Windows)
 	}
-	var limits []chatUsageLimit
-	for _, window := range usage.Windows {
-		var resets time.Time
-		if window.ResetsAt != nil {
-			resets = *window.ResetsAt
-		}
-		limits = appendChatUsageLimit(limits, chatProbeWindowName(window.Label), window.UsedPercent, resets)
-	}
+	windows := append([]llmtypes.AccountUsageWindow(nil), usage.Windows...)
 	ttl, reason := chatUsageProbeTTL, ""
 	if err != nil {
 		ttl, reason = chatUsageProbeFailedTTL, "probe_failed"
@@ -186,10 +185,11 @@ func refreshChatUsageProbe(ctx context.Context, key, owner, provider, connection
 	}
 	chatUsageProbes.mu.Lock()
 	if err != nil {
-		limits = chatUsageProbes.results[key].limits
+		windows = chatUsageProbes.results[key].windows
 	}
+	shown := selectChatUsageLimits(provider, "", windows)
 	note := ""
-	if len(limits) == 0 {
+	if len(shown) == 0 {
 		noteEnv := env
 		if provider == "cursor-cli" {
 			// Cursor SDK mode adds AGENT_CLI_CREDENTIAL_STORE=memory in probeEnv.
@@ -197,15 +197,191 @@ func refreshChatUsageProbe(ctx context.Context, key, owner, provider, connection
 		}
 		note = chatUsageProbeNote(provider, noteEnv, reason)
 	}
-	chatUsageProbes.results[key] = chatUsageProbeResult{limits: limits, note: note, expires: time.Now().Add(ttl)}
+	chatUsageProbes.results[key] = chatUsageProbeResult{windows: windows, note: note, expires: time.Now().Add(ttl)}
 	delete(chatUsageProbes.running, key)
 	chatUsageProbes.mu.Unlock()
 	// Provider errors can carry account details; log only the outcome.
-	log.Printf("[CHAT_USAGE] probe provider=%s account=%s owner=%s term=dumb success=%t windows=%d shown=%d reason=%s elapsed_ms=%d", provider, connectionID, owner, err == nil, len(usage.Windows), len(limits), reason, time.Since(started).Milliseconds())
+	log.Printf("[CHAT_USAGE] probe provider=%s account=%s owner=%s term=dumb success=%t windows=%d shown=%d reason=%s elapsed_ms=%d", provider, connectionID, owner, err == nil, len(usage.Windows), len(shown), reason, time.Since(started).Milliseconds())
 }
 
-// chatProbeWindowName maps the quota request's window labels to the names the chip knows. Windows of one model
-// ("Weekly · Opus") or of a second Codex limit after the first are left out by appendChatUsageLimit.
+// selectChatUsageLimits projects raw provider quota windows into the chat's plan limits for a specific
+// provider and model:
+//   - Antigravity: chooses the model's quota family (Claude & GPT vs Gemini / Argon / Carbon) instead of
+//     always taking Gemini first.
+//   - Claude Code: adds the model-scoped weekly window (for example "7d · Opus") when it matches model.
+//   - Cursor: includes "month · Auto" and "month · API" alongside "month" for expanded plan detail.
+func selectChatUsageLimits(provider, model string, windows []llmtypes.AccountUsageWindow) []chatUsageLimit {
+	if len(windows) == 0 {
+		return nil
+	}
+	key := chatProviderKey(provider)
+	switch key {
+	case "agy":
+		return selectAgyChatUsageLimits(model, windows)
+	case "claude":
+		return selectClaudeChatUsageLimits(model, windows)
+	case "cursor":
+		return selectCursorChatUsageLimits(windows)
+	}
+	var limits []chatUsageLimit
+	for _, w := range windows {
+		limits = appendChatUsageLimit(limits, chatProbeWindowName(w.Label), w.UsedPercent, windowResetTime(w))
+	}
+	return limits
+}
+
+func windowResetTime(w llmtypes.AccountUsageWindow) time.Time {
+	if w.ResetsAt != nil {
+		return *w.ResetsAt
+	}
+	return time.Time{}
+}
+
+func agyModelFamily(model string) string {
+	lower := strings.ToLower(strings.TrimSpace(model))
+	if lower == "" {
+		return ""
+	}
+	for _, marker := range []string{"claude", "opus", "sonnet", "haiku", "gpt", "openai", "o1", "o3", "o4"} {
+		if strings.Contains(lower, marker) {
+			return "Claude & GPT"
+		}
+	}
+	if strings.Contains(lower, "argon") {
+		return "Gemini Argon"
+	}
+	if strings.Contains(lower, "carbon") {
+		return "Gemini Carbon"
+	}
+	return "Gemini"
+}
+
+func filterWindowsByFamily(windows []llmtypes.AccountUsageWindow, family string) []llmtypes.AccountUsageWindow {
+	var matched []llmtypes.AccountUsageWindow
+	for _, w := range windows {
+		prefix, _, ok := strings.Cut(w.Label, " · ")
+		if ok && strings.EqualFold(strings.TrimSpace(prefix), family) {
+			matched = append(matched, w)
+		}
+	}
+	return matched
+}
+
+func selectAgyChatUsageLimits(model string, windows []llmtypes.AccountUsageWindow) []chatUsageLimit {
+	chosen := windows
+	if family := agyModelFamily(model); family != "" {
+		if matched := filterWindowsByFamily(windows, family); len(matched) > 0 {
+			chosen = matched
+		} else if strings.HasPrefix(family, "Gemini ") {
+			if fallback := filterWindowsByFamily(windows, "Gemini"); len(fallback) > 0 {
+				chosen = fallback
+			}
+		}
+	}
+	var limits []chatUsageLimit
+	// Emit 5h before 7d so the collapsed header and PlanBlock match Claude/Codex/Muse order.
+	for _, want := range []string{"five_hour", "seven_day"} {
+		for _, w := range chosen {
+			if name := chatProbeWindowName(w.Label); name == want {
+				limits = appendChatUsageLimit(limits, name, w.UsedPercent, windowResetTime(w))
+			}
+		}
+	}
+	return limits
+}
+
+func claudeModelScopedLabel(label string) (string, bool) {
+	trimmed := strings.TrimSpace(label)
+	if scope, ok := strings.CutPrefix(trimmed, "Weekly · "); ok && strings.TrimSpace(scope) != "" {
+		return strings.TrimSpace(scope), true
+	}
+	if rest, ok := strings.CutPrefix(trimmed, "Weekly "); ok {
+		if scope, ok := strings.CutSuffix(rest, " limit"); ok && strings.TrimSpace(scope) != "" {
+			return strings.TrimSpace(scope), true
+		}
+	}
+	return "", false
+}
+
+func claudeModelMatchesScope(model, scope string) bool {
+	modelLower := strings.ToLower(strings.TrimSpace(model))
+	scopeLower := strings.ToLower(strings.TrimSpace(scope))
+	if modelLower == "" || scopeLower == "" {
+		return false
+	}
+	if strings.Contains(modelLower, scopeLower) {
+		return true
+	}
+	fields := strings.Fields(scopeLower)
+	if len(fields) == 0 {
+		return false
+	}
+	for _, token := range fields {
+		if len(token) < 3 || !strings.Contains(modelLower, token) {
+			return false
+		}
+	}
+	return true
+}
+
+func selectClaudeChatUsageLimits(model string, windows []llmtypes.AccountUsageWindow) []chatUsageLimit {
+	var limits []chatUsageLimit
+	for _, w := range windows {
+		if name := chatProbeWindowName(w.Label); name != "" {
+			limits = appendChatUsageLimit(limits, name, w.UsedPercent, windowResetTime(w))
+		}
+	}
+	if strings.TrimSpace(model) == "" {
+		return limits
+	}
+	for _, w := range windows {
+		scope, ok := claudeModelScopedLabel(w.Label)
+		if !ok || !claudeModelMatchesScope(model, scope) {
+			continue
+		}
+		limits = appendCustomChatUsageLimit(limits, "7d · "+scope, w.UsedPercent, windowResetTime(w))
+	}
+	return limits
+}
+
+func selectCursorChatUsageLimits(windows []llmtypes.AccountUsageWindow) []chatUsageLimit {
+	var limits []chatUsageLimit
+	for _, w := range windows {
+		switch strings.TrimSpace(w.Label) {
+		case "Monthly total":
+			limits = appendChatUsageLimit(limits, "month", w.UsedPercent, windowResetTime(w))
+		case "Monthly Auto":
+			limits = appendCustomChatUsageLimit(limits, "month · Auto", w.UsedPercent, windowResetTime(w))
+		case "Monthly API":
+			limits = appendCustomChatUsageLimit(limits, "month · API", w.UsedPercent, windowResetTime(w))
+		}
+	}
+	return limits
+}
+
+// mergeExtraChatUsageLimits appends model-scoped or split windows (labels carrying " · ")
+// without overwriting live headline windows already reported by the active session.
+func mergeExtraChatUsageLimits(live, extra []chatUsageLimit) []chatUsageLimit {
+	for _, item := range extra {
+		if !strings.Contains(item.Label, " · ") {
+			continue
+		}
+		exists := false
+		for _, cur := range live {
+			if cur.Label == item.Label {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			live = append(live, item)
+		}
+	}
+	return live
+}
+
+// chatProbeWindowName maps the quota request's window labels to the headline names the chip knows.
+// Model-scoped windows ("Weekly · Opus", "Weekly Opus limit") are handled by selectClaudeChatUsageLimits.
 func chatProbeWindowName(label string) string {
 	if at := strings.LastIndex(label, " · "); at >= 0 && !strings.HasPrefix(label, "Weekly · ") {
 		label = label[at+len(" · "):]
@@ -292,6 +468,7 @@ func nativeUsageEnvironment(provider string, environment []string) []string {
 		"codex-cli":   {"CODEX_HOME", "CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL"},
 		"cursor-cli":  {"CURSOR_API_KEY", "CURSOR_AUTH_TOKEN", "AGENT_CLI_CREDENTIAL_STORE"},
 		"muse-cli":    {"META_API_KEY"},
+		"agy-cli":     {"GEMINI_API_KEY", "AGY_ACP_FORCE_FILE_STORAGE", "SSH_CONNECTION"},
 	}
 	for _, key := range credentials[provider] {
 		allowed[key] = true

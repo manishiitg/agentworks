@@ -299,7 +299,7 @@ function PlanBlock({ view, projectId, onOpenAccounts }: { view: ChatContextView;
       const value = Math.round(limit.used_percent)
       const resets = resetDate(limit.resets_at)
       return <div key={limit.label} className="mb-1 text-[11px] tabular-nums">
-        <div className="flex gap-2"><span className="w-8 shrink-0">{limit.label}</span><span className="flex-1 text-muted-foreground">{value}% used{resets ? ` · resets ${resets}` : ''}</span></div>
+        <div className="flex gap-2"><span className="min-w-8 shrink-0">{limit.label}</span><span className="flex-1 text-muted-foreground">{value}% used{resets ? ` · resets ${resets}` : ''}</span></div>
         <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-muted"><div className={`h-1 rounded-full ${value >= 90 ? 'bg-diff-del' : value >= 75 ? 'bg-amber-500' : 'bg-muted-foreground/60'}`} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} /></div>
       </div>
     })}

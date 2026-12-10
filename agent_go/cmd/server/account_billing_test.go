@@ -16,3 +16,17 @@ func TestClaudeTokenBillingTellsAPIKeyFromSubscription(t *testing.T) {
 		}
 	}
 }
+
+func TestServerAccountBillingAgyCLI(t *testing.T) {
+	t.Setenv("GEMINI_API_KEY", "")
+	if got := serverAccountBilling("agy-cli", nil); got != billingSubscription {
+		t.Fatalf("agy-cli without GEMINI_API_KEY = %q, want %q", got, billingSubscription)
+	}
+	t.Setenv("GEMINI_API_KEY", "test-key")
+	if got := serverAccountBilling("agy-cli", nil); got != billingAPIKey {
+		t.Fatalf("agy-cli with GEMINI_API_KEY = %q, want %q", got, billingAPIKey)
+	}
+	if got := serverAccountBilling("pi-cli", nil); got != billingAPIKey {
+		t.Fatalf("pi-cli = %q, want %q", got, billingAPIKey)
+	}
+}

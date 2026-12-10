@@ -112,6 +112,20 @@ func TestAgyAccountUsageEnvPreservesHostKeychainForDefaultHome(t *testing.T) {
 	}
 }
 
+func TestAgyAccountUsageSkipsCLIWhenGeminiAPIKeySet(t *testing.T) {
+	original := runAgyUsageCommand
+	t.Cleanup(func() { runAgyUsageCommand = original })
+	called := false
+	runAgyUsageCommand = func(_ context.Context, _ []string) ([]byte, []byte, error) {
+		called = true
+		return nil, nil, nil
+	}
+	usage, err := ReadAccountUsage(context.Background(), []string{"HOME=" + t.TempDir(), "GEMINI_API_KEY=example"})
+	if err != nil || len(usage.Windows) != 0 || called {
+		t.Fatalf("expected API-key account to skip agy usage probe, got usage=%+v err=%v called=%t", usage, err, called)
+	}
+}
+
 func TestAgyAccountUsageClassifiesFailures(t *testing.T) {
 	original := runAgyUsageCommand
 	t.Cleanup(func() { runAgyUsageCommand = original })

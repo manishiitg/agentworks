@@ -154,3 +154,92 @@ func TestChatUsageProbeNoteCoversAllProvidersAndFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeUsageEnvironmentAllowsAgyCredentials(t *testing.T) {
+	got := nativeUsageEnvironment("agy-cli", []string{
+		"HOME=/h",
+		"PATH=/usr/bin",
+		"GEMINI_API_KEY=example-key",
+		"AGY_ACP_FORCE_FILE_STORAGE=1",
+		"SSH_CONNECTION=127.0.0.1 1 127.0.0.1 22",
+		"UNRELATED_SECRET=nope",
+	})
+	if envValue(got, "GEMINI_API_KEY") != "example-key" ||
+		envValue(got, "AGY_ACP_FORCE_FILE_STORAGE") != "1" ||
+		envValue(got, "SSH_CONNECTION") == "" {
+		t.Fatalf("expected agy credentials/env preserved, got %v", got)
+	}
+	if envValue(got, "UNRELATED_SECRET") != "" {
+		t.Fatalf("unexpected secret leaked into agy probe env: %v", got)
+	}
+}
+
+func TestSelectChatUsageLimitsModelAwareAndSplitWindows(t *testing.T) {
+	t5h := time.Date(2026, 12, 10, 15, 0, 0, 0, time.UTC)
+	t7d := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+
+	// Antigravity: pick the active model's family bucket, ordering 5h before 7d.
+	agyWindows := []llmtypes.AccountUsageWindow{
+		{Label: "Gemini · Weekly limit", UsedPercent: 14, ResetsAt: &t7d},
+		{Label: "Gemini · 5-hour limit", UsedPercent: 34, ResetsAt: &t5h},
+		{Label: "Claude & GPT · Weekly limit", UsedPercent: 82, ResetsAt: &t7d},
+		{Label: "Claude & GPT · 5-hour limit", UsedPercent: 91, ResetsAt: &t5h},
+	}
+	agyClaude := selectChatUsageLimits("agy-cli", "claude-sonnet-4-6", agyWindows)
+	if len(agyClaude) != 2 || agyClaude[0].Label != "5h" || agyClaude[0].UsedPercent != 91 || agyClaude[1].Label != "7d" || agyClaude[1].UsedPercent != 82 {
+		t.Fatalf("agy claude model should pick Claude & GPT bucket (5h then 7d), got %+v", agyClaude)
+	}
+	agyGemini := selectChatUsageLimits("agy-cli", "gemini-3-pro", agyWindows)
+	if len(agyGemini) != 2 || agyGemini[0].Label != "5h" || agyGemini[0].UsedPercent != 34 || agyGemini[1].Label != "7d" || agyGemini[1].UsedPercent != 14 {
+		t.Fatalf("agy gemini model should pick Gemini bucket, got %+v", agyGemini)
+	}
+
+	// Claude Code: include only the matching model-scoped weekly window when model is known.
+	claudeWindows := []llmtypes.AccountUsageWindow{
+		{Label: "5-hour limit", UsedPercent: 20, ResetsAt: &t5h},
+		{Label: "Weekly limit", UsedPercent: 45, ResetsAt: &t7d},
+		{Label: "Weekly Opus limit", UsedPercent: 88, ResetsAt: &t7d},
+		{Label: "Weekly · Sonnet", UsedPercent: 30, ResetsAt: &t7d},
+	}
+	claudeOpus := selectChatUsageLimits("claude-code", "claude-opus-4-6", claudeWindows)
+	if len(claudeOpus) != 3 || claudeOpus[2].Label != "7d · Opus" || claudeOpus[2].UsedPercent != 88 {
+		t.Fatalf("claude opus should include 7d · Opus, got %+v", claudeOpus)
+	}
+	claudeSonnet := selectChatUsageLimits("claude-code", "claude-sonnet-4-6", claudeWindows)
+	if len(claudeSonnet) != 3 || claudeSonnet[2].Label != "7d · Sonnet" || claudeSonnet[2].UsedPercent != 30 {
+		t.Fatalf("claude sonnet should include 7d · Sonnet, got %+v", claudeSonnet)
+	}
+	claudeNoModel := selectChatUsageLimits("claude-code", "", claudeWindows)
+	if len(claudeNoModel) != 2 {
+		t.Fatalf("claude without model should keep only headline windows, got %+v", claudeNoModel)
+	}
+
+	// Cursor: keep Monthly total plus Auto and API splits; fallbackLimitAppliesToModel filters per model.
+	cursorWindows := []llmtypes.AccountUsageWindow{
+		{Label: "Monthly total", UsedPercent: 42, ResetsAt: &t7d},
+		{Label: "Monthly Auto", UsedPercent: 100, ResetsAt: &t7d},
+		{Label: "Monthly API", UsedPercent: 25, ResetsAt: &t7d},
+	}
+	cursorLimits := selectChatUsageLimits("cursor-cli", "claude-4-sonnet", cursorWindows)
+	if len(cursorLimits) != 3 || cursorLimits[0].Label != "month" || cursorLimits[1].Label != "month · Auto" || cursorLimits[2].Label != "month · API" {
+		t.Fatalf("cursor split windows = %+v", cursorLimits)
+	}
+	if fallbackLimitAppliesToModel("cursor-cli", "claude-4-sonnet", "month · Auto") {
+		t.Fatal("Cursor Auto exhaustion should not block an API model fallback")
+	}
+	if !fallbackLimitAppliesToModel("cursor-cli", "auto", "month · Auto") {
+		t.Fatal("Cursor Auto exhaustion must apply to auto model fallback")
+	}
+	if !fallbackLimitAppliesToModel("cursor-cli", "claude-4-sonnet", "month · API") {
+		t.Fatal("Cursor API limit must apply to API model fallback")
+	}
+
+	// mergeExtraChatUsageLimits appends split/model-scoped windows without overwriting live headline windows.
+	merged := mergeExtraChatUsageLimits(
+		[]chatUsageLimit{{Label: "5h", UsedPercent: 22}, {Label: "7d", UsedPercent: 46}},
+		claudeOpus,
+	)
+	if len(merged) != 3 || merged[0].UsedPercent != 22 || merged[2].Label != "7d · Opus" {
+		t.Fatalf("merged limits = %+v", merged)
+	}
+}

@@ -77,7 +77,12 @@ func serverAccountBilling(provider string, stored *StoredProviderKeys) string {
 	case "cursor-cli":
 		// A Cursor API key still draws on the Cursor plan.
 		return billingSubscription
-	case "pi-cli", "agy-cli":
+	case "agy-cli":
+		if env("GEMINI_API_KEY") != "" {
+			return billingAPIKey
+		}
+		return billingSubscription
+	case "pi-cli":
 		return billingAPIKey
 	}
 	return ""
