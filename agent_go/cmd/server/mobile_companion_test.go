@@ -28,7 +28,8 @@ func TestNotifyMacRelayTurnTransitionsAndWebOnly(t *testing.T) {
 	drainNotifyQueue()
 	t.Cleanup(drainNotifyQueue)
 
-	// Active on Mac: must suppress both waiting approvals and finished turns on mobile.
+	// Active on Mac: enqueues with macActive=true so notifyDeliverUser enforces phone_mode
+	// (deferring needs_you for 45s fallback and skipping finished unless phone_mode=always).
 	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "waiting", crewRelayTurnMeta{
 		agentName: "claude fixes",
 		macActive: boolPtr(true),
@@ -39,11 +40,17 @@ func TestNotifyMacRelayTurnTransitionsAndWebOnly(t *testing.T) {
 		hasNextSteps: true,
 		macActive:    boolPtr(true),
 	})
-	select {
-	case extra := <-notifyQueue:
-		t.Fatalf("unexpected phone push while user is active on Mac: %+v", extra)
-	default:
+	for _, wantEvent := range []string{notifyEventNeedsYou, notifyEventFinished} {
+		select {
+		case job := <-notifyQueue:
+			if job.event != wantEvent || job.macActive == nil || !*job.macActive {
+				t.Fatalf("expected macActive=true job for %s, got %+v", wantEvent, job)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("expected %s job carrying macActive=true", wantEvent)
+		}
 	}
+	drainNotifyQueue()
 
 	// Away from Mac: running -> waiting enqueues a privacy-safe Needs-you webOnly notification.
 	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "waiting", crewRelayTurnMeta{

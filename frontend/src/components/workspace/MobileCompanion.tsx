@@ -18,6 +18,7 @@ import {
 import { agentApi } from '../../services/api'
 import type { ActiveSessionInfo, PollingEvent } from '../../services/api-types'
 import {
+  browserTimezone,
   loadNotifySettings,
   notifyDeviceId,
   notifyDevicesChangedEvent,
@@ -25,9 +26,11 @@ import {
   notifyNeedsHomeScreen,
   NOTIFY_HOME_SCREEN_HINT,
   saveNotifyNeedsMe,
+  saveNotifyPrefs,
   turnNotificationsOff,
   turnNotificationsOn,
   webPushSupported,
+  type NotifyPhoneMode,
   type NotifySettings,
 } from '../../services/notifications'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
@@ -537,6 +540,21 @@ export function MobileCompanion({
       setNotifySettings(updated)
     } catch (err) {
       const [msg, tone] = notifyErrorToast(err)
+      addToast(msg, tone)
+    } finally {
+      setNotifyBusy(false)
+    }
+  }
+
+  const handleSavePhonePrefs = async (update: { phone_mode?: NotifyPhoneMode; quiet_start?: string; quiet_end?: string; timezone?: string }) => {
+    setNotifyBusy(true)
+    setNotifyError('')
+    try {
+      const updated = await saveNotifyPrefs(update)
+      setNotifySettings(updated)
+    } catch (err) {
+      const [msg, tone] = notifyErrorToast(err)
+      setNotifyError(msg)
       addToast(msg, tone)
     } finally {
       setNotifyBusy(false)
@@ -2039,19 +2057,106 @@ export function MobileCompanion({
           </div>
 
           {notifySettings && (
-            <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5">
-              <div>
-                <p className="text-sm font-medium text-foreground">Needs-you alerts</p>
-                <p className="text-muted-foreground">Notify when an agent pauses for approval or a Team request arrives.</p>
+            <>
+              <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card p-3.5">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Needs-you alerts</p>
+                  <p className="text-muted-foreground">Notify when an agent pauses for approval or a Team request arrives.</p>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={notifySettings.needs_me}
+                  disabled={notifyBusy}
+                  onChange={e => void handleToggleNeedsMe(e.target.checked)}
+                  className="h-4 w-4 accent-primary"
+                />
+              </label>
+
+              <div className="space-y-2 rounded-xl border border-border bg-card p-3.5">
+                <p className="text-sm font-medium text-foreground">When to notify this phone</p>
+                <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Phone delivery mode">
+                  {([
+                    { id: 'away_only', label: 'Away from Mac' },
+                    { id: 'approvals_only', label: 'Approvals only' },
+                    { id: 'always', label: 'Always' },
+                  ] as const).map(opt => {
+                    const active = (notifySettings.phone_mode || 'away_only') === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={notifyBusy}
+                        aria-pressed={active}
+                        onClick={() => void handleSavePhonePrefs({ phone_mode: opt.id })}
+                        className={`rounded-lg px-2 py-2 text-[11.5px] font-medium transition-colors disabled:opacity-50 ${
+                          active
+                            ? 'bg-primary text-primary-foreground'
+                            : 'border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {(notifySettings.phone_mode || 'away_only') === 'away_only'
+                    ? 'Quiet while you are at your Mac; unanswered approvals escalate here after 45s.'
+                    : (notifySettings.phone_mode || 'away_only') === 'approvals_only'
+                      ? 'Only Needs-you approvals and errors ping your phone.'
+                      : 'Always notify your phone, even while active on your Mac.'}
+                </p>
               </div>
-              <input
-                type="checkbox"
-                checked={notifySettings.needs_me}
-                disabled={notifyBusy}
-                onChange={e => void handleToggleNeedsMe(e.target.checked)}
-                className="h-4 w-4 accent-primary"
-              />
-            </label>
+
+              <div className="space-y-2 rounded-xl border border-border bg-card p-3.5">
+                <label className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-foreground">Quiet hours</p>
+                    <p className="text-muted-foreground">Pause non-urgent phone alerts overnight.</p>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(notifySettings.quiet_start && notifySettings.quiet_end)}
+                    disabled={notifyBusy}
+                    onChange={e => void handleSavePhonePrefs({
+                      quiet_start: e.target.checked ? (notifySettings.quiet_start || '23:00') : '',
+                      quiet_end: e.target.checked ? (notifySettings.quiet_end || '08:00') : '',
+                      timezone: browserTimezone(),
+                    })}
+                    className="h-4 w-4 accent-primary"
+                  />
+                </label>
+                {Boolean(notifySettings.quiet_start && notifySettings.quiet_end) && (
+                  <div className="flex items-center gap-2 pt-1">
+                    <input
+                      type="time"
+                      aria-label="Quiet hours start"
+                      value={notifySettings.quiet_start || '23:00'}
+                      disabled={notifyBusy}
+                      onChange={e => void handleSavePhonePrefs({
+                        quiet_start: e.target.value,
+                        quiet_end: notifySettings.quiet_end || '08:00',
+                        timezone: browserTimezone(),
+                      })}
+                      className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                    />
+                    <span className="text-muted-foreground">to</span>
+                    <input
+                      type="time"
+                      aria-label="Quiet hours end"
+                      value={notifySettings.quiet_end || '08:00'}
+                      disabled={notifyBusy}
+                      onChange={e => void handleSavePhonePrefs({
+                        quiet_start: notifySettings.quiet_start || '23:00',
+                        quiet_end: e.target.value,
+                        timezone: browserTimezone(),
+                      })}
+                      className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                    />
+                  </div>
+                )}
+              </div>
+            </>
           )}
 
           {notifyError && (

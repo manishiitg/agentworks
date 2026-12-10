@@ -8,6 +8,7 @@ import type {
   NotifyDeviceKind,
   NotifyDevicesResponse,
   NotifyFocusRequest,
+  NotifyPhoneMode,
   NotifySettings,
   NotifySettingsUpdateRequest,
 } from '../generated/notifications'
@@ -22,6 +23,7 @@ export type {
   NotifyDeviceKind,
   NotifyDevicesResponse,
   NotifyFocusRequest,
+  NotifyPhoneMode,
   NotifySettings,
   NotifySettingsUpdateRequest,
 }
@@ -69,6 +71,17 @@ function changedDevices(devices: NotifyDevice[]): NotifyDevice[] {
 
 export const saveNotifyNeedsMe = (needsMe: boolean) =>
   call<NotifySettings>(deviceBase(), '/api/notifications', 'PUT', { needs_me: needsMe } satisfies NotifySettingsUpdateRequest)
+
+export const saveNotifyPrefs = (update: NotifySettingsUpdateRequest) =>
+  call<NotifySettings>(deviceBase(), '/api/notifications', 'PUT', update)
+
+export function browserTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
 
 // removeNotifyDevice stops notifications on one of the person's devices; this device also drops its subscription.
 export async function removeNotifyDevice(id: string): Promise<NotifyDevice[]> {
@@ -156,7 +169,28 @@ onChatIdentityInvalidate(() => {
   lastFocus = ''
   lastFocusAt = 0
 })
+/**
+ * Clears any lingering local browser/PWA notification banners for `session` when
+ * the user opens or focuses that chat (iOS APNs-safe: no silent background push).
+ */
+export async function clearLocalNotificationsForSession(session: string): Promise<void> {
+  if (!session || isMacApp() || typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
+  try {
+    const registration = await navigator.serviceWorker.getRegistration('/notify-sw.js')
+    if (!registration || typeof registration.getNotifications !== 'function') return
+    const existing = await registration.getNotifications({ tag: session })
+    for (const item of existing) {
+      item.close()
+    }
+  } catch {
+    // Best-effort local cleanup only.
+  }
+}
+
 export function reportNotifyFocus(session: string | null) {
+  if (session) {
+    void clearLocalNotificationsForSession(session)
+  }
   const key = `${captureChatIdentity()}|${getApiBaseUrl()}|${session || ''}`
   if (key === lastFocus && (!session || Date.now() - lastFocusAt < 60_000)) return
   lastFocus = key

@@ -7,6 +7,7 @@
 
 export type NotifyChats = "all" | "mine";
 export type NotifyDeviceKind = "mac" | "web";
+export type NotifyPhoneMode = "away_only" | "approvals_only" | "always";
 
 export interface NotificationsSchema {
   chats: NotifyChats;
@@ -17,6 +18,7 @@ export interface NotificationsSchema {
   devices_response: NotifyDevicesResponse;
   focus_request: NotifyFocusRequest;
   message: NotifyMessage;
+  phone_mode: NotifyPhoneMode;
   settings: NotifySettings;
   settings_update: NotifySettingsUpdateRequest;
 }
@@ -61,9 +63,17 @@ export interface NotifySettings {
   chats: NotifyChats;
   devices: NotifyDevice[];
   needs_me: boolean;
+  phone_mode?: NotifyPhoneMode;
+  quiet_end?: string;
+  quiet_start?: string;
+  timezone?: string;
   vapid_public_key: string;
 }
 export interface NotifySettingsUpdateRequest {
   chats?: NotifyChats;
   needs_me?: boolean;
+  phone_mode?: NotifyPhoneMode;
+  quiet_end?: string;
+  quiet_start?: string;
+  timezone?: string;
 }

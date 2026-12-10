@@ -158,6 +158,15 @@
       ],
       "type": "object"
     },
+    "NotifyPhoneMode": {
+      "enum": [
+        "away_only",
+        "approvals_only",
+        "always"
+      ],
+      "title": "NotifyPhoneMode",
+      "type": "string"
+    },
     "NotifySettings": {
       "additionalProperties": false,
       "properties": {
@@ -172,6 +181,18 @@
         },
         "needs_me": {
           "type": "boolean"
+        },
+        "phone_mode": {
+          "$ref": "#/$defs/NotifyPhoneMode"
+        },
+        "quiet_end": {
+          "type": "string"
+        },
+        "quiet_start": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
         },
         "vapid_public_key": {
           "type": "string"
@@ -193,6 +214,18 @@
         },
         "needs_me": {
           "type": "boolean"
+        },
+        "phone_mode": {
+          "$ref": "#/$defs/NotifyPhoneMode"
+        },
+        "quiet_end": {
+          "type": "string"
+        },
+        "quiet_start": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
         }
       },
       "type": "object"
@@ -225,6 +258,9 @@
     "message": {
       "$ref": "#/$defs/NotifyMessage"
     },
+    "phone_mode": {
+      "$ref": "#/$defs/NotifyPhoneMode"
+    },
     "settings": {
       "$ref": "#/$defs/NotifySettings"
     },
@@ -235,6 +271,7 @@
   "required": [
     "chats",
     "device_kind",
+    "phone_mode",
     "device",
     "settings",
     "settings_update",
