@@ -1,28 +1,68 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { QrCode, Smartphone } from 'lucide-react'
-import { directRemoteApi, type DirectRemoteStatusResponse } from '../../services/api'
+import { Check, Copy, QrCode, Smartphone } from 'lucide-react'
+import {
+  directRemoteApi,
+  type DirectRemoteMethod,
+  type DirectRemoteStatusResponse,
+} from '../../services/api'
 import { isLocalDeployment } from '../../products/productSurfaceConfig'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
+import {
+  DirectLinkRouteRow,
+  DirectLocalStatusAlerts,
+  DirectMethodPicker,
+} from '../../products/work/DirectRemoteLocalSection'
 import { RemoteControlPhoneQr } from '../../products/work/RemoteControlPhoneQr'
 import { DIRECT_REMOTE_CHANGED_EVENT, notifyDirectRemoteChanged } from '../../products/work/useCrewPanel'
 import { Switch } from '../ui/Switch'
 import { Button } from '../ui/Button'
 import { desktopLabels } from '../../utils/desktopPlatform'
 
+function hostOf(rawUrl?: string): string {
+  if (!rawUrl) return ''
+  try { return new URL(rawUrl).host } catch { return '' }
+}
+
+function extractErrorMessage(cause: unknown, fallback: string): string {
+  const data = (cause as { response?: { data?: { error?: string } | string } } | null | undefined)?.response?.data
+  if (typeof data === 'object' && data && typeof data.error === 'string' && data.error.trim()) {
+    return data.error.trim()
+  }
+  if (typeof data === 'string' && data.trim() && !data.trim().startsWith('<')) {
+    return data.trim()
+  }
+  if (cause instanceof Error && cause.message) return cause.message
+  return fallback
+}
+
 /**
  * Compact inline QR icon button placed on the same footer row as the account
- * trigger in the local Mac app (#6929, #6938). Auto-hides on server deployments,
- * phone screens, or remote tunnel sessions where /api/direct-remote/status is forbidden.
+ * trigger in the local Mac app (#6929, #6938, #6945). Clicking opens a Remote
+ * Control popover matching the project Remote Control card (title, link row,
+ * method switcher, Website & phone Open/Copy/QR controls, and Settings link).
+ * Auto-hides on server deployments, phone screens, or remote tunnel sessions.
  */
 export function MacRemoteControlSidebarButton() {
   const local = isLocalDeployment()
   const labels = desktopLabels()
   const [remote, setRemote] = useState<DirectRemoteStatusResponse | null>(null)
   const [open, setOpen] = useState(false)
+  const [selectedMethod, setSelectedMethod] = useState<DirectRemoteMethod>('instant')
+  const [domainUrl, setDomainUrl] = useState('')
+  const [domainToken, setDomainToken] = useState('')
+  const [showOptions, setShowOptions] = useState(false)
+  const [showQr, setShowQr] = useState(true)
+  const [copiedLink, setCopiedLink] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const rootRef = useRef<HTMLDivElement>(null)
   const ignoreOwnBroadcastRef = useRef(false)
+
+  const broadcastChange = useCallback(() => {
+    ignoreOwnBroadcastRef.current = true
+    notifyDirectRemoteChanged()
+    ignoreOwnBroadcastRef.current = false
+  }, [])
 
   const refreshStatus = useCallback(async () => {
     if (!local) return
@@ -31,6 +71,8 @@ export function MacRemoteControlSidebarButton() {
       const data = await directRemoteApi.getStatus()
       if (data && typeof data.status === 'string') {
         setRemote(data)
+        setSelectedMethod(prev => (data.status === 'on' || prev === 'instant' ? data.method : prev))
+        if (data.domain_url) setDomainUrl(prev => prev || data.domain_url || '')
       }
     } catch {
       setRemote(null)
@@ -65,13 +107,18 @@ export function MacRemoteControlSidebarButton() {
 
   if (!local || !remote) return null
 
-  const isOn = remote.status === 'on'
-  const isStarting = remote.status === 'starting' || remote.status === 'installing' || busy
-  const isRefused = remote.status === 'refused'
+  const directStatus = remote.status
+  const isOn = directStatus === 'on'
+  const isDirectStarting = directStatus === 'starting' || directStatus === 'installing'
+  const isStarting = isDirectStarting || busy
+  const isRefused = directStatus === 'refused'
   // Default scope is all projects ("all") unless the user explicitly narrowed to "selected" (#6938).
   const isAll = remote.scope !== 'selected'
   const allowedCount = remote.allowed_projects?.length ?? 0
   const devicesCount = remote.devices?.length ?? 0
+  const activeMethod: DirectRemoteMethod = isOn ? remote.method : selectedMethod
+  const reachLink = isOn && remote.url ? remote.url : ''
+  const reachHost = remote.host || hostOf(remote.url)
 
   const appScopeLabel = labels.platform === 'darwin' ? 'Full Mac app' : 'Full desktop app'
   const statusLabel = isRefused
@@ -82,27 +129,71 @@ export function MacRemoteControlSidebarButton() {
         ? 'Remote Control · Connecting…'
         : 'Remote Control · Off (click for phone QR)'
 
-  const toggleRemote = async (nextOn: boolean) => {
+  const popoverTitle = isRefused
+    ? 'Remote Control disabled'
+    : isOn
+      ? 'Remote Control · Online'
+      : directStatus === 'installing'
+        ? 'Remote Control · Installing…'
+        : isStarting
+          ? 'Remote Control · Connecting…'
+          : 'Remote Control'
+
+  const startDirect = async (
+    methodOverride?: DirectRemoteMethod,
+    opts?: { domainUrl?: string; domainToken?: string },
+  ) => {
+    const method = methodOverride || selectedMethod
+    if (method === 'domain' && !remote.has_domain_token && !(opts?.domainToken ?? domainToken).trim()) {
+      setShowOptions(true)
+      return
+    }
     setBusy(true)
     setError('')
+    setShowOptions(false)
     try {
-      const res = nextOn
-        ? await directRemoteApi.start({
-            method: remote.method || 'instant',
-            auto_install: true,
-            scope: remote.scope === 'selected' ? 'selected' : 'all',
-          })
-        : await directRemoteApi.stop()
+      const res = await directRemoteApi.start({
+        method,
+        domain_url: method === 'domain' ? (opts?.domainUrl ?? domainUrl).trim() : undefined,
+        domain_token: method === 'domain' && (opts?.domainToken ?? domainToken).trim() ? (opts?.domainToken ?? domainToken).trim() : undefined,
+        auto_install: true,
+        scope: remote.scope === 'selected' ? 'selected' : 'all',
+      })
       setRemote(res)
-      ignoreOwnBroadcastRef.current = true
-      notifyDirectRemoteChanged()
-      ignoreOwnBroadcastRef.current = false
-    } catch {
-      setError(nextOn ? "Couldn't start Remote Control." : "Couldn't stop Remote Control.")
+      setSelectedMethod(res.method || method)
+      if (res.status === 'on') {
+        setShowQr(true)
+        setDomainToken('')
+      }
+      broadcastChange()
+    } catch (cause) {
+      setError(extractErrorMessage(cause, "Couldn't start Remote Control. Try again."))
       await refreshStatus()
     } finally {
       setBusy(false)
     }
+  }
+
+  const stopDirect = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const res = await directRemoteApi.stop()
+      setRemote(res)
+      broadcastChange()
+    } catch (cause) {
+      setError(extractErrorMessage(cause, "Couldn't stop Remote Control. Try again."))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const copyReachLink = () => {
+    if (!reachLink) return
+    void navigator.clipboard?.writeText(reachLink).then(() => {
+      setCopiedLink(true)
+      window.setTimeout(() => setCopiedLink(false), 1800)
+    }).catch(() => {})
   }
 
   return (
@@ -138,9 +229,9 @@ export function MacRemoteControlSidebarButton() {
       {open && (
         <div
           role="dialog"
-          aria-label="Remote Control quick QR"
+          aria-label="Remote Control"
           data-testid="sidebar-remote-control-popover"
-          className="absolute bottom-full left-0 z-50 mb-2 w-80 max-w-[calc(100vw-2rem)] space-y-3 rounded-xl border border-border bg-surface-popover p-3.5 text-foreground shadow-2xl"
+          className="absolute bottom-full left-0 z-50 mb-2 max-h-[calc(100dvh-5rem)] w-[360px] max-w-[calc(100vw-2rem)] space-y-2.5 overflow-y-auto rounded-xl border border-border bg-surface-popover p-3.5 text-foreground shadow-2xl"
         >
           <div className="flex items-center gap-2">
             <span
@@ -149,52 +240,134 @@ export function MacRemoteControlSidebarButton() {
                 isOn ? 'bg-emerald-500 ring-2 ring-emerald-500/20' : isStarting ? 'bg-amber-500 animate-pulse' : 'bg-muted-foreground/60'
               }`}
             />
-            <span className="min-w-0 flex-1 truncate text-xs font-semibold">
-              {isOn
-                ? (isAll ? `${appScopeLabel} · Online` : 'Remote Control · Online')
-                : isRefused
-                  ? 'Remote Control disabled'
-                  : 'Remote Control is off'}
-            </span>
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold">{popoverTitle}</span>
             <Switch
-              aria-label="Toggle Remote Control"
-              checked={isOn || remote.status === 'starting' || remote.status === 'installing'}
+              aria-label="Remote Control"
+              checked={isOn || isDirectStarting}
               disabled={isStarting || isRefused}
-              onCheckedChange={checked => { void toggleRemote(checked) }}
+              onCheckedChange={checked => {
+                if (checked) void startDirect(selectedMethod)
+                else void stopDirect()
+              }}
             />
           </div>
 
-          <p className="text-[11.5px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             {isRefused
               ? (remote.refusal_reason || 'Direct links are disabled by workspace policy.')
               : isOn
                 ? (isAll
-                    ? `All local projects and Needs-you home are reachable on your phone.`
+                    ? `${appScopeLabel} — all local projects are reachable on your phone.`
                     : `${allowedCount} selected ${allowedCount === 1 ? 'project is' : 'projects are'} reachable on your phone.`)
-                : `Turn on to pair your phone to ${labels.thisComputer} with one QR scan.`}
+                : `No server needed. Opens a QR-only link while ${labels.thisComputer} is awake.`}
           </p>
 
-          {!isRefused && !isOn && (
+          {!isStarting && directStatus !== 'needs_helper' && !isRefused && (
+            <DirectLinkRouteRow
+              isDirectOn={isOn}
+              reachHost={reachHost}
+              activeMethod={activeMethod}
+              domainHost={hostOf(domainUrl)}
+              showOptions={showOptions}
+              onToggleOptions={() => setShowOptions(v => !v)}
+            />
+          )}
+
+          {showOptions && !isRefused && (
+            <DirectMethodPicker
+              selectedMethod={selectedMethod}
+              onSelectMethod={setSelectedMethod}
+              domainUrl={domainUrl}
+              onDomainUrlChange={setDomainUrl}
+              domainToken={domainToken}
+              onDomainTokenChange={setDomainToken}
+              hasDomainToken={Boolean(remote.has_domain_token)}
+              isDirectOn={isOn}
+              isStarting={isStarting}
+              onClose={() => setShowOptions(false)}
+              onStartDirect={(method, opts) => { void startDirect(method, opts) }}
+            />
+          )}
+
+          <DirectLocalStatusAlerts
+            directStatus={directStatus}
+            remote={remote}
+            selectedMethod={selectedMethod}
+            isStarting={isStarting}
+            busy={busy}
+            hasServers={false}
+            onStartDirect={method => { void startDirect(method) }}
+            onStopDirect={() => { void stopDirect() }}
+            onSelectTailscale={() => { setSelectedMethod('tailscale'); void startDirect('tailscale') }}
+            onSwitchToServerMode={() => {
+              setOpen(false)
+              openWorkspaceSettings('connections', 'remote')
+            }}
+          />
+
+          {!isRefused && !isOn && !isStarting && !showOptions && directStatus !== 'needs_helper' && directStatus !== 'error' && (
             <Button
               type="button"
               size="sm"
               className="h-8 w-full rounded-lg text-xs"
-              disabled={isStarting}
-              onClick={() => { void toggleRemote(true) }}
+              onClick={() => { void startDirect(selectedMethod) }}
             >
               <Smartphone className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
-              {isStarting ? 'Connecting…' : `Turn on ${appScopeLabel} Remote Control`}
+              Turn on Remote Control
             </Button>
           )}
 
-          {isOn && remote.url && (
-            <RemoteControlPhoneQr
-              reachLink={remote.url}
-              targetProjectId=""
-              returnToOverride="/"
-              directRemote
-              onRedeemed={() => { void refreshStatus() }}
-            />
+          {isOn && reachLink && (
+            <div className="space-y-2 border-t border-border pt-2.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs">
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-foreground">Website and phone</p>
+                  <p className="truncate font-mono text-[11px] text-muted-foreground" title={reachLink}>
+                    {reachHost || reachLink}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 rounded-full px-2.5 text-xs"
+                    onClick={() => window.open(reachLink, '_blank', 'noopener,noreferrer')}
+                  >
+                    Open
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    aria-label="Copy link"
+                    className="h-7 rounded-full px-2 text-xs"
+                    onClick={copyReachLink}
+                  >
+                    {copiedLink ? <Check className="h-3.5 w-3.5 text-emerald-500" aria-hidden="true" /> : <Copy className="h-3.5 w-3.5" aria-hidden="true" />}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 rounded-full px-2.5 text-xs"
+                    onClick={() => setShowQr(v => !v)}
+                  >
+                    {showQr ? 'Hide QR' : 'QR'}
+                  </Button>
+                </div>
+              </div>
+
+              {showQr && (
+                <RemoteControlPhoneQr
+                  reachLink={reachLink}
+                  targetProjectId=""
+                  returnToOverride="/"
+                  directRemote
+                  onRedeemed={() => { void refreshStatus() }}
+                />
+              )}
+            </div>
           )}
 
           {error && <p role="alert" className="text-[11.5px] text-destructive">{error}</p>}
