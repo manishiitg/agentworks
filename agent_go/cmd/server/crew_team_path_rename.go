@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/workspace/crewsync"
@@ -117,6 +119,16 @@ func applyCrewTeamPathRenames(ctx context.Context, project, actor string, change
 	return nil
 }
 
+// hasFilesUnder is whether this copy last knew a file in the folder.
+func (b *crewTeamLocal) hasFilesUnder(folder string) bool {
+	for rel := range b.Files {
+		if crewTeamUnder(rel, folder) {
+			return true
+		}
+	}
+	return false
+}
+
 // Owner-path identities let an ordinary same-parent filesystem rename keep its
 // server-issued ID. A member's local rename is restored instead (reconcileMounts).
 func (b *crewTeamLocal) reconcileOwnedPaths(ctx context.Context, owner string, c desktopConnection, team *crewTeam) error {
@@ -197,6 +209,17 @@ func (b *crewTeamLocal) reconcileOwnedPaths(ctx context.Context, owner string, c
 		}
 		if err != nil && !os.IsNotExist(err) {
 			return err
+		}
+		if os.IsNotExist(err) && slices.Contains(team.Folder.Folders, rel) && !b.hasFilesUnder(rel) {
+			// A shared folder with no files never comes down with a download, so this computer makes it (as
+			// reconcileMounts does for a member). One that held files was removed here: that removal goes up first.
+			if err = os.MkdirAll(p, 0755); err != nil {
+				return err
+			}
+			if info, err = os.Lstat(p); err != nil {
+				return err
+			}
+			log.Printf("[CREW_TEAM_LOCAL] project=%s client=%s event=shared_folder_made path_id=%s", b.Project, b.Client, entry.ID)
 		}
 		if info != nil {
 			stamp := crewsync.StampOf(info)
