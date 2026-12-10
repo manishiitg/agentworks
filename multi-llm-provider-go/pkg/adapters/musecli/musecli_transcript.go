@@ -1,11 +1,16 @@
 package musecli
 
 import (
+	"bufio"
+	"bytes"
 	"encoding/json"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -302,90 +307,397 @@ func museAttachTurnCost(gi *llmtypes.GenerationInfo, model string, usage *llmtyp
 	}
 }
 
-// readMuseTranscriptMessages maps one run's committed prompts and assistant
-// texts to message content (file order). System rows, non-run envelopes,
-// and empty texts are skipped. ok=false only when the log is unreadable.
-func readMuseTranscriptMessages(logPath, runID string, includeTools ...bool) ([]llmtypes.MessageContent, bool) {
-	var out []llmtypes.MessageContent
-	seen, ended := map[string]bool{}, map[string]bool{}
-	starts := map[string]time.Time{}
-	raw, err := os.ReadFile(logPath)
-	if err != nil {
-		return nil, false
+type museTranscriptCacheKey struct {
+	logPath      string
+	runID        string
+	includeTools bool
+}
+
+type museTranscriptReadStats struct {
+	mode         string // "unchanged", "incremental", "full"
+	reason       string // "unchanged", "grew", "cold", "truncated", "rotated", "rewritten"
+	fileBytes    int64
+	bytesRead    int64
+	bytesSkipped int64
+	linesTotal   int
+	linesParsed  int
+	messages     int
+}
+
+type museTranscriptReaderState struct {
+	fileInfo       os.FileInfo
+	modTime        time.Time
+	offset         int64
+	tailSig        []byte // up to 64 bytes immediately preceding offset to detect in-place rewrites
+	messages       []llmtypes.MessageContent
+	seen           map[string]bool
+	ended          map[string]bool
+	starts         map[string]time.Time
+	lastUsed       time.Time
+	lastIncLog     time.Time
+	loggedIncFirst bool
+}
+
+const (
+	museTranscriptCacheMaxEntries = 256
+	museTranscriptTailSigBytes    = 64
+	museTranscriptIncLogInterval  = 60 * time.Second
+)
+
+var (
+	museTranscriptCacheMu sync.Mutex
+	museTranscriptCache   = map[museTranscriptCacheKey]*museTranscriptReaderState{}
+
+	museMarkerCommandIntake = []byte(`"runtime.command_intake.received"`)
+	museMarkerUserIntent    = []byte(`"runtime.user_intent.accepted"`)
+	museMarkerAssistantMsg  = []byte(`"assistant_message_committed"`)
+)
+
+func museLineNeedsMessageParse(line []byte, includeTools bool) bool {
+	if includeTools {
+		return true
 	}
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
+	return bytes.Contains(line, museMarkerCommandIntake) ||
+		bytes.Contains(line, museMarkerUserIntent) ||
+		bytes.Contains(line, museMarkerAssistantMsg)
+}
+
+func museParseTranscriptMessageLine(
+	rawLine []byte,
+	runID string,
+	includeTools bool,
+	out *[]llmtypes.MessageContent,
+	seen, ended map[string]bool,
+	starts map[string]time.Time,
+) bool {
+	trimmed := bytes.TrimSpace(rawLine)
+	if len(trimmed) == 0 {
+		return false
+	}
+	if !museLineNeedsMessageParse(trimmed, includeTools) {
+		return false
+	}
+	var rec map[string]any
+	if err := json.Unmarshal(trimmed, &rec); err != nil {
+		return false
+	}
+	if pt, _ := rec["payload_type"].(string); pt == "runtime.command_intake.received" {
+		if runID != "" && museLogString(rec, "payload", "record", "command_id") != runID {
+			return true
 		}
-		var rec map[string]any
-		if err := json.Unmarshal([]byte(line), &rec); err != nil {
-			continue
-		}
-		if pt, _ := rec["payload_type"].(string); pt == "runtime.command_intake.received" {
-			if runID != "" && museLogString(rec, "payload", "record", "command_id") != runID {
-				continue
-			}
-			if text := museStripResumeNote(museLogString(rec, "payload", "record", "command", "prompt")); strings.TrimSpace(text) != "" {
-				out = append(out, llmtypes.MessageContent{
-					Role:  llmtypes.ChatMessageTypeHuman,
-					Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: text}},
-				})
-			}
-			continue
-		}
-		// Muse 1.1.1 persistent-TUI follow-ups are recorded as accepted user
-		// intents rather than command_intake rows. Keep the first text refill
-		// block as the canonical human message; model_messages contains the same
-		// text and would otherwise duplicate it during chat-history resync.
-		if pt, _ := rec["payload_type"].(string); pt == "runtime.user_intent.accepted" {
-			payload, _ := rec["payload"].(map[string]any)
-			intentID := museLogString(payload, "intent_id")
-			if runID != "" && intentID != runID {
-				continue
-			}
-			if blocks, _ := payload["refill_blocks"].([]any); len(blocks) > 0 {
-				if block, _ := blocks[0].(map[string]any); block != nil {
-					if text, _ := block["text"].(string); strings.TrimSpace(museStripResumeNote(text)) != "" {
-						text = museStripResumeNote(text)
-						out = append(out, llmtypes.MessageContent{
-							Role:  llmtypes.ChatMessageTypeHuman,
-							Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: text}},
-						})
-					}
-				}
-			}
-			continue
-		}
-		if len(includeTools) > 0 && includeTools[0] {
-			for _, chunk := range museTranscriptLineToChunks(line, seen, ended, starts) {
-				if chunk.Type == llmtypes.StreamChunkTypeToolCallStart {
-					out = append(out, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeAI, Parts: []llmtypes.ContentPart{llmtypes.ToolCall{ID: chunk.ToolCallID, Type: "function", FunctionCall: &llmtypes.FunctionCall{Name: chunk.ToolName, Arguments: chunk.ToolArgs}}}})
-				}
-				if chunk.Type == llmtypes.StreamChunkTypeToolCallEnd {
-					out = append(out, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeTool, Parts: []llmtypes.ContentPart{llmtypes.ToolCallResponse{ToolCallID: chunk.ToolCallID, Content: chunk.ToolResult}}})
-				}
-			}
-		}
-		payload, _ := rec["payload"].(map[string]any)
-		if payload == nil || museLogString(payload, "kind") != "run" {
-			continue
-		}
-		if runID != "" && museLogString(payload, "run_id") != runID {
-			continue
-		}
-		event, _ := payload["event"].(map[string]any)
-		if event == nil || museLogString(event, "kind") != "assistant_message_committed" {
-			continue
-		}
-		if text := museLogString(event, "text"); strings.TrimSpace(text) != "" {
-			out = append(out, llmtypes.MessageContent{
-				Role:  llmtypes.ChatMessageTypeAI,
+		if text := museStripResumeNote(museLogString(rec, "payload", "record", "command", "prompt")); strings.TrimSpace(text) != "" {
+			*out = append(*out, llmtypes.MessageContent{
+				Role:  llmtypes.ChatMessageTypeHuman,
 				Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: text}},
 			})
 		}
+		return true
 	}
-	return out, true
+	// Muse 1.1.1 persistent-TUI follow-ups are recorded as accepted user
+	// intents rather than command_intake rows. Keep the first text refill
+	// block as the canonical human message; model_messages contains the same
+	// text and would otherwise duplicate it during chat-history resync.
+	if pt, _ := rec["payload_type"].(string); pt == "runtime.user_intent.accepted" {
+		payload, _ := rec["payload"].(map[string]any)
+		intentID := museLogString(payload, "intent_id")
+		if runID != "" && intentID != runID {
+			return true
+		}
+		if blocks, _ := payload["refill_blocks"].([]any); len(blocks) > 0 {
+			if block, _ := blocks[0].(map[string]any); block != nil {
+				if text, _ := block["text"].(string); strings.TrimSpace(museStripResumeNote(text)) != "" {
+					text = museStripResumeNote(text)
+					*out = append(*out, llmtypes.MessageContent{
+						Role:  llmtypes.ChatMessageTypeHuman,
+						Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: text}},
+					})
+				}
+			}
+		}
+		return true
+	}
+	if includeTools {
+		for _, chunk := range museTranscriptLineToChunks(string(trimmed), seen, ended, starts) {
+			if chunk.Type == llmtypes.StreamChunkTypeToolCallStart {
+				*out = append(*out, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeAI, Parts: []llmtypes.ContentPart{llmtypes.ToolCall{ID: chunk.ToolCallID, Type: "function", FunctionCall: &llmtypes.FunctionCall{Name: chunk.ToolName, Arguments: chunk.ToolArgs}}}})
+			}
+			if chunk.Type == llmtypes.StreamChunkTypeToolCallEnd {
+				*out = append(*out, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeTool, Parts: []llmtypes.ContentPart{llmtypes.ToolCallResponse{ToolCallID: chunk.ToolCallID, Content: chunk.ToolResult}}})
+			}
+		}
+	}
+	payload, _ := rec["payload"].(map[string]any)
+	if payload == nil || museLogString(payload, "kind") != "run" {
+		return true
+	}
+	if runID != "" && museLogString(payload, "run_id") != runID {
+		return true
+	}
+	event, _ := payload["event"].(map[string]any)
+	if event == nil || museLogString(event, "kind") != "assistant_message_committed" {
+		return true
+	}
+	if text := museLogString(event, "text"); strings.TrimSpace(text) != "" {
+		*out = append(*out, llmtypes.MessageContent{
+			Role:  llmtypes.ChatMessageTypeAI,
+			Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: text}},
+		})
+	}
+	return true
+}
+
+func museCloneBoolMap(src map[string]bool) map[string]bool {
+	dst := make(map[string]bool, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func museCloneTimeMap(src map[string]time.Time) map[string]time.Time {
+	dst := make(map[string]time.Time, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func museReadTailSig(f *os.File, offset int64) []byte {
+	if offset <= 0 {
+		return nil
+	}
+	n := int64(museTranscriptTailSigBytes)
+	if offset < n {
+		n = offset
+	}
+	buf := make([]byte, n)
+	got, err := f.ReadAt(buf, offset-n)
+	if err != nil && err != io.EOF {
+		return nil
+	}
+	return buf[:got]
+}
+
+func museTailSigMatches(f *os.File, offset int64, want []byte) bool {
+	if len(want) == 0 {
+		return offset == 0
+	}
+	if offset < int64(len(want)) {
+		return false
+	}
+	var buf [museTranscriptTailSigBytes]byte
+	got, err := f.ReadAt(buf[:len(want)], offset-int64(len(want)))
+	if (err != nil && err != io.EOF) || got != len(want) {
+		return false
+	}
+	return bytes.Equal(buf[:got], want)
+}
+
+func museEvictOldestTranscriptStateLocked() {
+	for len(museTranscriptCache) >= museTranscriptCacheMaxEntries {
+		var oldestKey museTranscriptCacheKey
+		var oldestTime time.Time
+		first := true
+		for k, st := range museTranscriptCache {
+			if first || st.lastUsed.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = st.lastUsed
+				first = false
+			}
+		}
+		delete(museTranscriptCache, oldestKey)
+	}
+}
+
+// readMuseTranscriptMessages maps one run's committed prompts and assistant
+// texts to message content (file order). System rows, non-run envelopes,
+// and empty texts are skipped. ok=false only when the log is unreadable.
+// Uses an incremental byte-offset reader per file with automatic full re-read
+// fallback on truncation, rotation, or in-place rewrite.
+func readMuseTranscriptMessages(logPath, runID string, includeTools ...bool) ([]llmtypes.MessageContent, bool) {
+	msgs, ok, _ := readMuseTranscriptMessagesWithStats(logPath, runID, len(includeTools) > 0 && includeTools[0])
+	return msgs, ok
+}
+
+func readMuseTranscriptMessagesWithStats(logPath, runID string, withTools bool) ([]llmtypes.MessageContent, bool, museTranscriptReadStats) {
+	started := time.Now()
+	f, err := os.Open(logPath)
+	if err != nil {
+		return nil, false, museTranscriptReadStats{}
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, false, museTranscriptReadStats{}
+	}
+	fileSize := info.Size()
+	key := museTranscriptCacheKey{logPath: logPath, runID: runID, includeTools: withTools}
+
+	museTranscriptCacheMu.Lock()
+	prev := museTranscriptCache[key]
+	var (
+		startOffset int64
+		mode        = "full"
+		reason      = "cold"
+		baseMsgs    []llmtypes.MessageContent
+		seen        map[string]bool
+		ended       map[string]bool
+		starts      map[string]time.Time
+		prevIncLog  time.Time
+		prevLogged  bool
+	)
+	if prev != nil {
+		prev.lastUsed = started
+		prevIncLog = prev.lastIncLog
+		prevLogged = prev.loggedIncFirst
+		sameFile := prev.fileInfo != nil && os.SameFile(prev.fileInfo, info)
+		if !sameFile {
+			reason = "rotated"
+		} else if fileSize < prev.offset {
+			reason = "truncated"
+		} else if fileSize == prev.offset && info.ModTime().Equal(prev.modTime) {
+			out := append([]llmtypes.MessageContent(nil), prev.messages...)
+			museTranscriptCacheMu.Unlock()
+			return out, true, museTranscriptReadStats{
+				mode:         "unchanged",
+				reason:       "unchanged",
+				fileBytes:    fileSize,
+				bytesRead:    0,
+				bytesSkipped: fileSize,
+				messages:     len(out),
+			}
+		} else if museTailSigMatches(f, prev.offset, prev.tailSig) {
+			mode = "incremental"
+			reason = "grew"
+			startOffset = prev.offset
+			baseMsgs = append([]llmtypes.MessageContent(nil), prev.messages...)
+			if withTools {
+				seen = museCloneBoolMap(prev.seen)
+				ended = museCloneBoolMap(prev.ended)
+				starts = museCloneTimeMap(prev.starts)
+			}
+		} else {
+			reason = "rewritten"
+		}
+	}
+	museTranscriptCacheMu.Unlock()
+
+	if withTools && seen == nil {
+		seen = map[string]bool{}
+		ended = map[string]bool{}
+		starts = map[string]time.Time{}
+	}
+
+	if startOffset > 0 {
+		if _, err := f.Seek(startOffset, io.SeekStart); err != nil {
+			// Fallback to full read if seek fails unexpectedly.
+			startOffset = 0
+			mode = "full"
+			reason = "seek_failed"
+			baseMsgs = nil
+			if withTools {
+				seen, ended, starts = map[string]bool{}, map[string]bool{}, map[string]time.Time{}
+			}
+		}
+	}
+
+	reader := bufio.NewReaderSize(f, 32*1024)
+	committedOffset := startOffset
+	var bytesRead int64
+	linesTotal := 0
+	linesParsed := 0
+	var trailingPartial []byte
+
+	for {
+		line, readErr := reader.ReadBytes('\n')
+		if len(line) > 0 {
+			bytesRead += int64(len(line))
+			if line[len(line)-1] == '\n' {
+				committedOffset += int64(len(line))
+				linesTotal++
+				if museParseTranscriptMessageLine(line, runID, withTools, &baseMsgs, seen, ended, starts) {
+					linesParsed++
+				}
+			} else {
+				// Unterminated trailing line: leave committedOffset before it so the
+				// next poll re-reads once Muse completes the line with '\n'.
+				trailingPartial = line
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return nil, false, museTranscriptReadStats{}
+		}
+	}
+
+	newTailSig := museReadTailSig(f, committedOffset)
+	out := append([]llmtypes.MessageContent(nil), baseMsgs...)
+	if len(trailingPartial) > 0 {
+		linesTotal++
+		var tailSeen, tailEnded map[string]bool
+		var tailStarts map[string]time.Time
+		if withTools {
+			tailSeen = museCloneBoolMap(seen)
+			tailEnded = museCloneBoolMap(ended)
+			tailStarts = museCloneTimeMap(starts)
+		}
+		if museParseTranscriptMessageLine(trailingPartial, runID, withTools, &out, tailSeen, tailEnded, tailStarts) {
+			linesParsed++
+		}
+	}
+
+	stats := museTranscriptReadStats{
+		mode:         mode,
+		reason:       reason,
+		fileBytes:    fileSize,
+		bytesRead:    bytesRead,
+		bytesSkipped: startOffset,
+		linesTotal:   linesTotal,
+		linesParsed:  linesParsed,
+		messages:     len(out),
+	}
+
+	now := time.Now()
+	shouldLog := mode == "full" ||
+		(mode == "incremental" && bytesRead > 0 && (linesParsed > 0 || !prevLogged || now.Sub(prevIncLog) >= museTranscriptIncLogInterval))
+	if shouldLog {
+		log.Printf(
+			"[MUSE_TRANSCRIPT] event=read mode=%s reason=%s file_bytes=%d bytes_read=%d bytes_skipped=%d lines_total=%d lines_parsed=%d messages=%d ms=%d",
+			stats.mode, stats.reason, stats.fileBytes, stats.bytesRead, stats.bytesSkipped, stats.linesTotal, stats.linesParsed, stats.messages, now.Sub(started).Milliseconds(),
+		)
+	}
+
+	museTranscriptCacheMu.Lock()
+	if _, exists := museTranscriptCache[key]; !exists {
+		museEvictOldestTranscriptStateLocked()
+	}
+	nextIncLog := prevIncLog
+	nextLogged := prevLogged
+	if mode == "incremental" && shouldLog {
+		nextIncLog = now
+		nextLogged = true
+	} else if mode == "full" {
+		nextLogged = false
+	}
+	museTranscriptCache[key] = &museTranscriptReaderState{
+		fileInfo:       info,
+		modTime:        info.ModTime(),
+		offset:         committedOffset,
+		tailSig:        newTailSig,
+		messages:       baseMsgs,
+		seen:           seen,
+		ended:          ended,
+		starts:         starts,
+		lastUsed:       now,
+		lastIncLog:     nextIncLog,
+		loggedIncFirst: nextLogged,
+	}
+	museTranscriptCacheMu.Unlock()
+
+	return out, true, stats
 }
 
 // museUsageForTurn resolves the session log and reads one turn's usage.
