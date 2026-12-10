@@ -254,6 +254,13 @@ export const MicButton = forwardRef(function MicButton({
     else if (micStateRef.current === 'idle') void begin(trigger)
   }, [finish, begin])
 
+  const beginRef = useRef(begin)
+  beginRef.current = begin
+  const finishRef = useRef(finish)
+  finishRef.current = finish
+  const toggleRef = useRef(toggle)
+  toggleRef.current = toggle
+
   const stopDictation = useCallback(() => {
     if (micStateRef.current !== 'recording') return
     void finish()
@@ -309,8 +316,8 @@ export const MicButton = forwardRef(function MicButton({
       if (!altHoldActiveRef.current) return
       altHoldActiveRef.current = false
       if (micStateRef.current === 'recording') {
-        void finish()
-      } else if (micStateRef.current === 'preparing') {
+        void finishRef.current()
+      } else {
         finishWhenListeningRef.current = true
       }
     }
@@ -327,7 +334,7 @@ export const MicButton = forwardRef(function MicButton({
             holdTimer = null
             if (!solo || micStateRef.current !== 'idle') return
             altHoldActiveRef.current = true
-            void begin('hold-alt')
+            void beginRef.current('hold-alt')
           }, ALT_HOLD_MS)
         }
         return
@@ -346,7 +353,7 @@ export const MicButton = forwardRef(function MicButton({
       }
       const wasTap = solo && Date.now() - downAt < ALT_HOLD_MS
       solo = false
-      if (wasTap) toggle('tap')
+      if (wasTap) toggleRef.current('tap')
     }
 
     const onInterrupt = () => {
@@ -365,7 +372,7 @@ export const MicButton = forwardRef(function MicButton({
       window.removeEventListener('mousedown', onInterrupt)
       window.removeEventListener('blur', onInterrupt)
     }
-  }, [shortcutEnabled, disabled, begin, finish, toggle])
+  }, [shortcutEnabled, disabled])
 
   // Optional Hold Space push-to-talk when the composer is focused and empty.
   useEffect(() => {
@@ -386,8 +393,8 @@ export const MicButton = forwardRef(function MicButton({
       if (!spaceHoldActiveRef.current) return
       spaceHoldActiveRef.current = false
       if (micStateRef.current === 'recording') {
-        void finish()
-      } else if (micStateRef.current === 'preparing') {
+        void finishRef.current()
+      } else {
         finishWhenListeningRef.current = true
       }
     }
@@ -413,7 +420,7 @@ export const MicButton = forwardRef(function MicButton({
         holdTimer = null
         if (!holding || micStateRef.current !== 'idle') return
         spaceHoldActiveRef.current = true
-        void begin('hold-space')
+        void beginRef.current('hold-space')
       }, SPACE_HOLD_MS)
     }
 
@@ -433,7 +440,7 @@ export const MicButton = forwardRef(function MicButton({
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', finishSpaceHold)
     }
-  }, [shortcutEnabled, disabled, holdSpaceEmpty, canHoldSpace, begin, finish])
+  }, [shortcutEnabled, disabled, holdSpaceEmpty, canHoldSpace])
 
   const stopOrStart = () => toggle('click')
 
