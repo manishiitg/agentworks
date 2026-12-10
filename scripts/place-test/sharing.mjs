@@ -247,7 +247,12 @@ export const sharing = [
     name: 'Private: Anna can still pair with a teammate in it',
     async run(context, place) {
       needsAddress(place)
-      const menu = await openMenu(context, place)
+      // From the message box this time; the sharing menu has the same controls.
+      await openChat(context, place)
+      await context.page.getByTestId('chat-pair-button').filter({ visible: true }).first().click()
+      const menu = context.page.getByRole('dialog', { name: 'Pair in this chat' })
+      await menu.getByRole('button', { name: 'Start pairing' }).waitFor()
+      await context.shot(`pair-in-the-message-box-${place.id}`)
       await menu.getByRole('button', { name: 'Start pairing' }).click()
       await menu.getByText(/Pairing with ben/i).waitFor()
       await context.page.keyboard.press('Escape')
