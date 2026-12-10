@@ -16,6 +16,7 @@ function selectPackagedAgent(resources, systemVersion) {
     if (!current || !required) throw new Error('Could not read the voice runtime macOS requirement');
     for (let i = 0; i < 3; i++) {
       if ((current[i] || 0) < (required[i] || 0)) {
+        console.info(`[VOICE] event=helper_disabled reason=macos_too_old current=${systemVersion} required=${minimum}`);
         return { binary, voiceHelperBinary: '', voiceUnavailableReason: `Voice needs macOS ${minimum} or later on this Mac.` };
       }
       if ((current[i] || 0) > (required[i] || 0)) {
@@ -24,7 +25,7 @@ function selectPackagedAgent(resources, systemVersion) {
     }
     return { binary, voiceHelperBinary: helper, voiceUnavailableReason: '' };
   } catch {
-    console.warn('[VOICE] Could not determine voice compatibility; disabling standalone voice helper');
+    console.warn(`[VOICE] event=helper_disabled reason=invalid_minimum_metadata current=${systemVersion}`);
     return { binary, voiceHelperBinary: '', voiceUnavailableReason: 'Voice is unavailable on this Mac' };
   }
 }

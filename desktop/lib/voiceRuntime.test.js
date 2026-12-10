@@ -16,10 +16,22 @@ test('packaged server selects standalone voice-helper only at or above its macOS
     const expectedAgent = path.join(root, 'agent-server');
     const expectedHelper = path.join(root, 'voice', 'voice-helper');
 
-    const old = selectPackagedAgent(root, '13.7.8');
+    const infoLogs = [];
+    const origInfo = console.info;
+    console.info = (...args) => infoLogs.push(args.join(' '));
+    let old;
+    try {
+      old = selectPackagedAgent(root, '13.7.8');
+    } finally {
+      console.info = origInfo;
+    }
     assert.equal(old.binary, expectedAgent);
     assert.equal(old.voiceHelperBinary, '');
     assert.match(old.voiceUnavailableReason, /15\.5\.0/);
+    assert.ok(
+      infoLogs.some(line => line.includes('[VOICE] event=helper_disabled reason=macos_too_old current=13.7.8 required=15.5.0')),
+      `expected structured macos_too_old log, got: ${infoLogs.join('; ')}`,
+    );
 
     for (const ver of ['15.5', '26', '26.4']) {
       const ok = selectPackagedAgent(root, ver);

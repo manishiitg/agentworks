@@ -29,6 +29,7 @@ if [ "$GOARCH" = "arm64" ] && [ "$(basename "$OUT")" = "voice-helper" ] && [ "${
   SWIFT_PKG="$ROOT/desktop/voice-helper-swift"
   test -f "$SWIFT_PKG/Package.swift" || { echo "Swift voice helper package not found under $SWIFT_PKG" >&2; exit 1; }
   echo "Building Apple Silicon Core ML voice-helper (FluidAudio + Cohere Transcribe 2.0 Nano)..."
+  echo "Swift toolchain: $(swift --version | head -n 1) (DEVELOPER_DIR=${DEVELOPER_DIR:-default})"
   (cd "$SWIFT_PKG" && MACOSX_DEPLOYMENT_TARGET=15.0 swift build -c release --arch arm64)
   BIN_DIR="$(cd "$SWIFT_PKG" && MACOSX_DEPLOYMENT_TARGET=15.0 swift build --show-bin-path -c release --arch arm64)"
   BUILT="$BIN_DIR/voice-helper"
